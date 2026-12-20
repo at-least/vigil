@@ -63,7 +63,7 @@ private func sending(
         lookedAt: declared.adding(-1), before: Exposure(sessions: .whole(0), crashed: .whole(0)),
         after: Exposure(sessions: .whole(0), crashed: .whole(0)),
         sessionsToDecide: Sampled(records: 100), regressions: [],
-        unsymbolicated: .none)))
+        unsymbolicated: .none, pendingReports: 0)))
   let watching = FixDeploy(
     deploy: DeployID(rawValue: 4), registeredAt: now, verification: .watching(nextLookAt: now))
   func lines(declaredAt: Timestamp, _ deploys: [FixDeploy]) -> [StatusLine] {

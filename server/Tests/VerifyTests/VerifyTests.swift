@@ -216,16 +216,23 @@ func regressions(_ look: Look) -> [Regression] {
       == .unknown(reason: .previousCommitMissing))
 }
 
-@Test func aVerdictWaitsWhileItsWindowHasUnreadReports() {
-  let unread = Windows(
+/// A verdict at the deadline, and a baseline's, waits for no report: each look says how many were still to be read.
+@Test func aVerdictWaitsWhileItsWindowHasReportsToRead() {
+  let pending = Windows(
     service: service, before: Exposure(sessions: .whole(1_000), crashed: .whole(10)),
     after: Exposure(sessions: .whole(1_000), crashed: .whole(0)),
-    groups: [], unread: 1)
-  let early = look(isBaseline: false, deployedAt: deployedAt, now: at(hours: 2), windows: unread)
-  #expect(verdict(early) == nil)
-  let late = look(
-    isBaseline: false, deployedAt: deployedAt, now: at(hours: 24 * 14), windows: unread)
-  #expect(verdict(late) == .pass)
+    groups: [], pendingReports: 1)
+  func looked(isBaseline: Bool = false, hours: Int64) -> (verdict: Verdict?, pendingReports: Int) {
+    switch look(
+      isBaseline: isBaseline, deployedAt: deployedAt, now: at(hours: hours), windows: pending)
+    {
+    case .wait(_, let evidence): (nil, evidence.pendingReports)
+    case .decide(let verdict, let evidence): (verdict, evidence.pendingReports)
+    }
+  }
+  #expect(looked(hours: 2) == (nil, 1))
+  #expect(looked(hours: 24 * 14) == (.pass, 1))
+  #expect(looked(isBaseline: true, hours: 1) == (.inconclusive(reason: .baseline), 1))
 }
 
 @Test func aReleaseComparedWithTooFewSessionsBeforeIsNoPass() {

@@ -199,6 +199,58 @@ func findingOneOfTwo(
 actor Folder {
   var url: URL?
 
+/// A report whose read keeps failing holds its window's verdict to `adoptionDeadline` and no longer; what is decided
+/// then names it, in the deploys answer and the journal.
+@Test func aVerdictAtItsDeadlineSaysTheReportsStillToBeRead() async throws {
+  let credentials = Credentials()
+  var seen: [String?] = []
+  try await timeline([
+    (
+      0,
+      { server in
+        let key = try await createProject(server, "shop")
+        let ci = try await createToken(server, "release-step", scope: "ci")
+        let agent = try await createToken(server, "daily-agent")
+        await credentials.set(key: key, ci: ci, agent: agent)
+        guard
+          try await uploadSymbolFile(
+            server, ci: ci, project: "shop", fixture("symbolicate/libcrasher.so")
+          ).status == 200
+        else { throw HarnessError(description: "the symbol file was refused") }
+        // each read of a crash fails from here on
+        try FileManager.default.setAttributes(
+          [.posixPermissions: 0o000],
+          ofItemAtPath: server.folder.appending(path: "blobs/symbols/1/elf/\(libcrasher)").path)
+        try await launches(server, key: key, version: "1.0", count: 100)
+      }
+    ),
+    (
+      hourSeconds,
+      { server in
+        // past the 250 that decide against 100 without a crash
+        try await launches(
+          server, key: await credentials.key, version: "2.0", count: 260,
+          exits: [try nativeCrash(pid: 7)])
+      }
+    ),
+    (
+      (14 * 24 + 2) * hourSeconds,
+      { server in
+        let rows = try await deploys(server, token: await credentials.agent)
+        let second = rows.first { $0.version == "2.0" }?.verification
+        seen.append(second?.verdict)
+        seen.append(second?.pendingReports.map(String.init))
+        seen.append(
+          rows.first { $0.version == "1.0" }?.verification.pendingReports.map(String.init))
+        let verdicts = try server.journal().filter { $0.contains(#""msg":"verdict""#) }
+        seen.append(
+          String(verdicts.count { $0.contains(#""pending_reports":1"#) }))
+      }
+    ),
+  ])
+  #expect(seen == ["pass", "1", nil, "1"])
+}
+
   func set(_ url: URL) {
     self.url = url
   }

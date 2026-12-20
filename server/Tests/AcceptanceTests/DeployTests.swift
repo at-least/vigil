@@ -35,6 +35,12 @@ struct DeploysAnswer: Decodable {
       var reason: String?
       var regressions: [Rose]?
       var unsymbolicated: Unsymbolicated?
+      var pendingReports: Int?
+
+      enum CodingKeys: String, CodingKey {
+        case state, verdict, reason, regressions, unsymbolicated
+        case pendingReports = "pending_reports"
+      }
     }
     var id: Int64
     var service: String

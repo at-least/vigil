@@ -131,10 +131,14 @@ public struct Evidence: Equatable, Sendable, Codable {
   public var regressions: [Regression]
   /// The deployed release's errors in the window after that made no group.
   public var unsymbolicated: Unsymbolicated
+  /// The deployed release's production reports in the window after that were still to be read at the look: waiting, or
+  /// their read failed and is due again. The crashes they hold are in no count here. A report the worker gave up on
+  /// is none of them.
+  public var pendingReports: Int
 
   public init(
     lookedAt: Timestamp, before: Exposure, after: Exposure, sessionsToDecide: Sampled,
-    regressions: [Regression], unsymbolicated: Unsymbolicated
+    regressions: [Regression], unsymbolicated: Unsymbolicated, pendingReports: Int
   ) {
     self.lookedAt = lookedAt
     self.before = before
@@ -142,6 +146,7 @@ public struct Evidence: Equatable, Sendable, Codable {
     self.sessionsToDecide = sessionsToDecide
     self.regressions = regressions
     self.unsymbolicated = unsymbolicated
+    self.pendingReports = pendingReports
   }
 }
 

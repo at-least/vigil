@@ -63,7 +63,7 @@ let deploy = DeployFacts(
   id: DeployID(rawValue: 4), release: release, at: at,
   range: .known(commits: [CommitSHA(rawValue: "c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2")]))
 
-func evidence(_ regression: Regression) -> Evidence {
+func evidence(_ regression: Regression, pendingReports: Int = 0) -> Evidence {
   Evidence(
     // sampled at a quarter after, so the estimate and those sampled differ where the brief shows them
     lookedAt: time(60), before: Exposure(sessions: .whole(1_034), crashed: .whole(5)),
@@ -71,7 +71,7 @@ func evidence(_ regression: Regression) -> Evidence {
       sessions: Counted(sampled: Sampled(records: 412), estimated: Estimated(weight: 1_648)),
       crashed: Counted(sampled: Sampled(records: 3), estimated: Estimated(weight: 12))),
     sessionsToDecide: Sampled(records: 100),
-    regressions: [regression], unsymbolicated: .none)
+    regressions: [regression], unsymbolicated: .none, pendingReports: pendingReports)
 }
 
 func groupBrief(
@@ -261,6 +261,7 @@ let briefs: [(name: String, markdown: String)] = {
       binary: long, offset: 1, function: long, file: long, line: 1,
       naming: .noSymbolFile(DebugID(kind: .elf, id: long))))
   var lacking = evidence(regression)
+  lacking.pendingReports = .max
   lacking.unsymbolicated = Unsymbolicated(
     errors: 1_000, missing: (0..<1_000).map { DebugID(kind: .elf, id: "\($0)\(long)") })
   let slug = String(repeating: "s", count: maxNameLength)
@@ -365,3 +366,20 @@ let briefs: [(name: String, markdown: String)] = {
 let untrackedWeek = Untracked(
   group: GroupID(rawValue: 3), events: 14, installs: GroupInstalls(installs: 10, isAtLeast: true),
   from: time(-7 * 1_440), to: at)
+
+/// A look may be made with reports still to be read, and its counts then leave their crashes out: the brief says how many.
+@Test func aBriefSaysTheReportsItsLookHadYetToRead() {
+  let newError = Regression(
+    subject: .group(id: GroupID(rawValue: 3), rule: .newError), before: 0, after: 12, expected: 0)
+  func brief(pending: Int) -> String {
+    render(
+      groupBrief(
+        .newError,
+        opening: .look(deploy, evidence(newError, pendingReports: pending), newError)))
+  }
+  #expect(
+    brief(pending: 2).contains(
+      "2 of the release's production reports in that window were still to be read"),
+    "\(brief(pending: 2))")
+  #expect(!brief(pending: 0).contains("still to be read"))
+}

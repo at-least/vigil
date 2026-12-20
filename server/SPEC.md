@@ -930,10 +930,12 @@ installs.
   when the release has `sessionsToDecide` sampled sessions and every production report of its window after is read (a
   waiting or failed report's crash is not yet counted, and a verdict without it would pass a release that crashed; a
   debug launch's report counts toward no rule, so it holds nothing back), or at
-  `adoptionDeadline`
-  (14 days), since an app reaches users over days of review and staged rollout. `sessionsToDecide` is the sessions
-  in which a doubled crash rate would show 5 crashes, `ceil(5 / (2 × smoothedRate))`, held between `minSessions` (100)
-  and 5,000, counted as sampled, not by weight: the test's power is in what was sampled, so a low rate makes a deploy
+  `adoptionDeadline`,
+  since an app reaches users over days of review and staged rollout. Every look's evidence holds how
+  many production reports of its window were still to be read (`pendingReports`), as a verdict at that end, and a
+  baseline's, is on what was read: the deploys tool, the verdict's journal line and a brief say the number. `sessionsToDecide` is the sessions
+  in which a doubled crash rate would show `roseMinCount` crashes, held between `minSessions`
+  and `maxSessionsToDecide`, counted as sampled, not by weight: the test's power is in what was sampled, so a low rate makes a deploy
   decide later; waiting dilutes the early bias, since a crash ends a session at once and a healthy one ends when the
   user leaves. The window before is as long as the window after, over the service's other releases. A halted rollout
   ends inconclusive at the deadline unless a rule found a regression. No data is `inconclusive`, never `pass`.

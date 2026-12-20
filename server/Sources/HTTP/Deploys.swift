@@ -160,12 +160,15 @@ struct DeployJSON: Encodable {
     var regressions: [Rose]?
     /// The release's errors in the window that made no group, when it had any, and the symbol files they lacked.
     var unsymbolicated: Unsymbolicated?
+    /// The release's production reports in the window still to be read at the verdict, when there were any.
+    var pendingReports: Int?
 
     enum CodingKeys: String, CodingKey {
       case state, verdict, reason, before, after, regressions, unsymbolicated
       case nextLookAtMs = "next_look_at_ms"
       case lookedAtMs = "looked_at_ms"
       case sessionsToDecide = "sessions_sampled_to_decide"
+      case pendingReports = "pending_reports"
     }
   }
 
@@ -232,6 +235,9 @@ struct DeployJSON: Encodable {
           missing: evidence.unsymbolicated.missing.map {
             Unsymbolicated.Missing(kind: $0.kind.rawValue, debugID: $0.id)
           })
+      }
+      if evidence.pendingReports > 0 {
+        decided.pendingReports = evidence.pendingReports
       }
       verification = decided
     }

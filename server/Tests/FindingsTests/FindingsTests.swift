@@ -191,7 +191,7 @@ func decidedDeploy(
         lookedAt: hours(looked), before: Exposure(sessions: .whole(0), crashed: .whole(0)),
         after: Exposure(sessions: sessions, crashed: .whole(0)),
         sessionsToDecide: Sampled(records: 100), regressions: [],
-        unsymbolicated: Unsymbolicated(errors: unsymbolicated, missing: []))))
+        unsymbolicated: Unsymbolicated(errors: unsymbolicated, missing: []), pendingReports: 0)))
 }
 
 @Test func eachDeployThatHeldAFixSaysWhyItSettledNothing() {

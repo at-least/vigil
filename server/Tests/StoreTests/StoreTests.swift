@@ -757,7 +757,8 @@ final class QueryEnd: Sendable {
   let evidence = Evidence(
     lookedAt: now, before: Exposure(sessions: .whole(0), crashed: .whole(0)),
     after: Exposure(sessions: .whole(0), crashed: .whole(0)),
-    sessionsToDecide: Sampled(records: 100), regressions: [], unsymbolicated: .none)
+    sessionsToDecide: Sampled(records: 100), regressions: [], unsymbolicated: .none,
+    pendingReports: 0)
   let fix = CommitSHA(rawValue: "c9c9c9c9c9c9c9c9c9c9c9c9c9c9c9c9c9c9c9c9")
   func returned(_ rules: [(GroupRule, FindingState)], registered: [CommitSHA] = [fix])
     async throws -> Bool
@@ -846,7 +847,8 @@ final class QueryEnd: Sendable {
   let evidence = Evidence(
     lookedAt: now, before: Exposure(sessions: .whole(0), crashed: .whole(0)),
     after: Exposure(sessions: .whole(0), crashed: .whole(0)),
-    sessionsToDecide: Sampled(records: 100), regressions: [], unsymbolicated: .none)
+    sessionsToDecide: Sampled(records: 100), regressions: [], unsymbolicated: .none,
+    pendingReports: 0)
   let read = try await store.write { tx in
     _ = try tx.insertProject(slug: "a")
     let ios = try tx.ensureService(project: project, name: "ios").id
@@ -930,7 +932,8 @@ final class QueryEnd: Sendable {
   let evidence = Evidence(
     lookedAt: now, before: Exposure(sessions: .whole(0), crashed: .whole(0)),
     after: Exposure(sessions: .whole(0), crashed: .whole(0)),
-    sessionsToDecide: Sampled(records: 100), regressions: [], unsymbolicated: .none)
+    sessionsToDecide: Sampled(records: 100), regressions: [], unsymbolicated: .none,
+    pendingReports: 0)
   let settled = try await store.write { tx in
     _ = try tx.insertProject(slug: "a")
     _ = try tx.ensureService(project: project, name: "ios")
@@ -973,10 +976,10 @@ final class QueryEnd: Sendable {
 }
 
 /// A debug launch's report, still waiting for the worker, holds no production deploy's verdict back: it counts toward
-/// no rule, and only a production sender's unread report is counted.
-@Test func aWaitingDebugReportIsNoUnreadReportOfItsRelease() async throws {
+/// no rule, and only a production sender's waiting report is counted.
+@Test func aWaitingDebugReportIsNoPendingReportOfItsRelease() async throws {
   let (store, _) = try await makeStore()
-  let unread = try await store.write { tx in
+  let pending = try await store.write { tx in
     _ = try tx.insertProject(slug: "a")
     _ = try tx.ensureService(project: project, name: "ios")
     let release = try tx.release(service: service, version: "1", build: "1", debugIDs: [])
@@ -985,7 +988,26 @@ final class QueryEnd: Sendable {
         service: service, release: release, instance: "i", at: now, kind: .androidExit,
         dedupeKey: key, loggedAt: nil, blobKey: "reports/\(key)", counts: counts, launch: launch)
     }
-    return try tx.read.unreadReports(release: release, since: now.adding(-60_000_000))
+    return try tx.read.pendingReports(release: release, minutes: now.minute - 1...now.minute)
   }
-  #expect(unread == 1)
+  #expect(pending == 1)
+}
+
+/// A verdict a stopped server made late says the reports of its window still to be read, not those received after the
+/// window ended.
+@Test func aPendingReportReceivedPastTheWindowIsNotTheWindows() async throws {
+  let (store, _) = try await makeStore()
+  let pending = try await store.write { tx in
+    _ = try tx.insertProject(slug: "a")
+    _ = try tx.ensureService(project: project, name: "ios")
+    let release = try tx.release(service: service, version: "1", build: "1", debugIDs: [])
+    for minute in now.minute - 2...now.minute + 1 {
+      _ = try tx.insertReport(
+        service: service, release: release, instance: "i",
+        at: Timestamp(rawValue: minute * 60_000_000), kind: .androidExit, dedupeKey: "\(minute)",
+        loggedAt: nil, blobKey: "reports/\(minute)", counts: true, launch: launch)
+    }
+    return try tx.read.pendingReports(release: release, minutes: now.minute - 1...now.minute)
+  }
+  #expect(pending == 2)
 }

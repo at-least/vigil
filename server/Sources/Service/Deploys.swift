@@ -108,9 +108,7 @@ private func lookAt(_ deploy: DueDeploy, now: Timestamp, tx: WriteTx) throws -> 
           group: $0.group, isNew: $0.isNew, wasVerified: $0.wasVerified,
           before: WholeCount(problems: $0.before), after: WholeCount(problems: $0.after))
       },
-      unread: try tx.read.unreadReports(
-        release: deploy.releaseID, since: Timestamp(rawValue: minutes.after.lowerBound * 60_000_000)
-      ),
+      pendingReports: try tx.read.pendingReports(release: deploy.releaseID, minutes: minutes.after),
       unsymbolicated: try tx.read.unsymbolicated(release: deploy.releaseID, minutes: minutes.after)
     ))
   let evidence: Evidence

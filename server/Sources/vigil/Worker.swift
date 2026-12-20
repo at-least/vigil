@@ -134,7 +134,8 @@ func verify(_ service: Service) async {
           beforeSessionsSampled: evidence.before.sessions.sampled.records,
           afterSessionsSampled: evidence.after.sessions.sampled.records,
           regressions: evidence.regressions.count,
-          unsymbolicated: evidence.unsymbolicated.errors, findings: one.opened.map(\.rawValue)))
+          unsymbolicated: evidence.unsymbolicated.errors, pendingReports: evidence.pendingReports,
+          findings: one.opened.map(\.rawValue)))
     }
   }
   if !outcomes.isEmpty {
@@ -220,12 +221,15 @@ struct VerdictLine: JournalEvent {
   var regressions: Int
   /// The release's errors in the window that made no group.
   var unsymbolicated: Int
+  /// The release's production reports in the window still to be read at the verdict.
+  var pendingReports: Int
   var findings: [Int64]
 
   enum CodingKeys: String, CodingKey {
     case msg, deploy, verdict, regressions, unsymbolicated, findings
     case beforeSessionsSampled = "before_sessions_sampled"
     case afterSessionsSampled = "after_sessions_sampled"
+    case pendingReports = "pending_reports"
   }
 }
 

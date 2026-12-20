@@ -38,21 +38,22 @@ public struct Windows: Equatable, Sendable {
   public var after: Exposure
   /// The groups with events in the deployed release in the window after.
   public var groups: [GroupCount]
-  /// The deployed release's production reports in the window after the worker has not read, or whose read
-  /// failed: their crashes are not yet in the counts.
-  public var unread: Int
+  /// The deployed release's production reports in the window after that are still to be read (waiting, or their read
+  /// failed and is due again): their crashes are not yet in the counts.
+  public var pendingReports: Int
   /// The deployed release's errors in the window after that made no group.
   public var unsymbolicated: Unsymbolicated
 
   public init(
-    service: ServiceID, before: Exposure, after: Exposure, groups: [GroupCount], unread: Int = 0,
+    service: ServiceID, before: Exposure, after: Exposure, groups: [GroupCount],
+    pendingReports: Int = 0,
     unsymbolicated: Unsymbolicated = .none
   ) {
     self.service = service
     self.before = before
     self.after = after
     self.groups = groups
-    self.unread = unread
+    self.pendingReports = pendingReports
     self.unsymbolicated = unsymbolicated
   }
 }
@@ -102,14 +103,15 @@ public func look(isBaseline: Bool, deployedAt: Timestamp, now: Timestamp, window
   func evidence(_ regressions: [Regression]) -> Evidence {
     Evidence(
       lookedAt: now, before: windows.before, after: windows.after, sessionsToDecide: need,
-      regressions: regressions, unsymbolicated: windows.unsymbolicated)
+      regressions: regressions, unsymbolicated: windows.unsymbolicated,
+      pendingReports: windows.pendingReports)
   }
   if isBaseline {
     return .decide(.inconclusive(reason: .baseline), evidence([]))
   }
   // a verdict before its window's crashes are read would pass a release that crashed
   let isDue =
-    (windows.after.sessions.sampled >= need && windows.unread == 0)
+    (windows.after.sessions.sampled >= need && windows.pendingReports == 0)
     || now >= deadline(deployedAt: deployedAt)
   let firstEvents = windows.groups.compactMap(firstEventRegression)
   guard isDue else {
