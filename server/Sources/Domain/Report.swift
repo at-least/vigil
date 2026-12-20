@@ -206,8 +206,6 @@ public enum Naming: Equatable, Sendable, Codable {
 }
 /// What a report's launch said of where it ran: what grouping and the counts read beside the body.
 public struct ReportLaunch: Equatable, Sendable, Codable {
-  /// Only a production launch's reports count toward sessions, groups and rules.
-  public var counts: Bool
   public var osVersion: String
   public var deviceModel: String
   /// iOS: the bundle's binaries, since a MetricKit frame names its binary but not whose it is.
@@ -217,10 +215,8 @@ public struct ReportLaunch: Equatable, Sendable, Codable {
   public var sampledAt: SamplingRate?
 
   public init(
-    counts: Bool, osVersion: String, deviceModel: String, appBinaries: [String],
-    sampledAt: SamplingRate?
+    osVersion: String, deviceModel: String, appBinaries: [String], sampledAt: SamplingRate?
   ) {
-    self.counts = counts
     self.osVersion = osVersion
     self.deviceModel = deviceModel
     self.appBinaries = appBinaries

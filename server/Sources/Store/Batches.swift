@@ -160,17 +160,19 @@ extension WriteTx {
   }
 
   /// Stores a report waiting for the worker, answering its id, or nil when its dedupe key is stored already.
-  /// `loggedAt` is a logged error's own time, the client's.
+  /// `loggedAt` is a logged error's own time, the client's. `counts` is `WaitingReport.counts`.
   public func insertReport(
     service: ServiceID, release: ReleaseID, instance: String, at now: Timestamp, kind: ReportKind,
-    dedupeKey: String, loggedAt: Timestamp?, blobKey: String, launch: ReportLaunch
+    dedupeKey: String, loggedAt: Timestamp?, blobKey: String, counts: Bool,
+    launch: ReportLaunch
   ) throws -> ReportID? {
     let id: Int64? = try db.value(
       """
       INSERT INTO reports (service_id, release_id, instance, received_at, kind, dedupe_key,
-      logged_at, blob_key, symbolication, launch)
+      logged_at, blob_key, symbolication, counts, launch)
       VALUES (\(service.rawValue), \(release.rawValue), \(instance), \(now.rawValue), \(kind.rawValue),
-      \(dedupeKey), \(loggedAt?.rawValue), \(blobKey), \(sql: waitingLiteral), \(try storedJSON(launch)))
+      \(dedupeKey), \(loggedAt?.rawValue), \(blobKey), \(sql: waitingLiteral), \(counts),
+      \(try storedJSON(launch)))
       ON CONFLICT (dedupe_key) DO NOTHING RETURNING id
       """)
     return id.map(ReportID.init(rawValue:))
@@ -242,14 +244,14 @@ extension ReadTx {
     try db.value("SELECT COUNT(*) FROM reports WHERE next_try_at IS NOT NULL") ?? 0
   }
 
-  /// The release's reports since `since` the worker has not read, or whose read failed, of production launches: a
+  /// The release's reports since `since` the worker has not read, or whose read failed, of production: a
   /// debug launch's report counts toward no rule, so its read holds no verdict back.
   public func unreadReports(release: ReleaseID, since: Timestamp) throws -> Int {
     try db.value(
       """
       SELECT COUNT(*) FROM reports WHERE release_id = \(release.rawValue) AND received_at >= \(since.rawValue)
       AND (symbolication = \(sql: waitingLiteral) OR next_try_at IS NOT NULL)
-      AND json_extract(launch, '$.counts')
+      AND counts
       """) ?? 0
   }
 }

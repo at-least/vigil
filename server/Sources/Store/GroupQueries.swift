@@ -147,7 +147,7 @@ extension ReadTx {
   }
 
   /// The project's errors that joined no group, received in [from, to] with an id below `beforeID`, newest first,
-  /// at most `limit`: each counted launch's crash, hang or logged error the worker read, with what it read and the launch's own
+  /// at most `limit`: each counted crash, hang or logged error the worker read, with what it read and the launch's own
   /// binaries, which say the files it lacked.
   public func ungroupedErrors(
     project: ProjectID, from: Timestamp, to: Timestamp, beforeID: ReportID?, limit: Int
@@ -159,7 +159,7 @@ extension ReadTx {
       json_extract(reports.symbolication, '$.done._0.outcome') AS outcome, reports.launch FROM reports JOIN releases ON releases.id = reports.release_id
       WHERE reports.service_id IN (\(sql: servicesOf(project))) AND reports.group_id IS NULL
       AND json_extract(reports.symbolication, '$.done._0.outcome') IN ('crash', 'hang', 'loggedError')
-      AND json_extract(reports.launch, '$.counts')
+      AND reports.counts
       AND reports.received_at BETWEEN \(from.rawValue) AND \(to.rawValue)
       AND (\(beforeID?.rawValue) IS NULL OR reports.id < \(beforeID?.rawValue))
       ORDER BY reports.id DESC LIMIT \(limit)

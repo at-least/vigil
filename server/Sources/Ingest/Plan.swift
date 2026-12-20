@@ -272,7 +272,7 @@ public func plan(_ batch: API.SendRecords.Input) throws(IngestRefusal) -> Ingest
     debugIDs: debugIDs, lines: ordered, operations: operations, reports: reports,
     unreadable: unreadable,
     launch: ReportLaunch(
-      counts: counts, osVersion: launch.osVersion, deviceModel: launch.deviceModel,
+      osVersion: launch.osVersion, deviceModel: launch.deviceModel,
       appBinaries: appBinaries, sampledAt: launch.sampled ? rate : nil))
 }
 

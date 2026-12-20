@@ -195,9 +195,10 @@ window's rows, never the table's.
   Evidence)`.
 - `batches(project_id, batch_id, received_at)`, primary key (project_id, batch_id): an app's batch is stored once.
 - `reports(id, service_id, release_id, instance, received_at, kind, dedupe_key UNIQUE, logged_at NULL, trace_id NULL,
-  blob_key NULL, symbolication JSON, next_try_at NULL, group_id NULL, launch JSON NULL)`. `logged_at` is a logged
+  blob_key NULL, symbolication JSON, next_try_at NULL, group_id NULL, counts, launch JSON NULL)`. `logged_at` is a logged
   error's own time, the instance's, which a brief's sample reads its instance's lines back from (5.3); a platform's
-  report has none. `launch` is what the app's launch that sent it said of where it ran (whether it counts, its OS
+  report has none. `counts` is whether its sender was in production, an app's launch or a server's process: no other
+  report counts toward sessions, groups and rules (6.1). `launch` is what the app's launch that sent it said of where it ran (its OS
   version and device model, the app's binaries on iOS: those the report's own release recorded, else the sending
   launch's `platform.ios.appBinaries`, and the rate its install was sampled at, none outside the sample, which a
   crash's session count reads), which grouping and the counts read beside the body; a server's report has none. `kind` is `androidExit`, `metricKitDiagnostic` or `loggedError`. `dedupe_key` is (install, pid, timestamp)
@@ -924,7 +925,7 @@ installs.
   which a baseline has.
 - An app's verification first looks an hour after its deploy (at the deploy its release has three installs), then
   hourly, and decides
-  when the release has `sessionsToDecide` sampled sessions and every production launch's report of its window after is read (a
+  when the release has `sessionsToDecide` sampled sessions and every production report of its window after is read (a
   waiting or failed report's crash is not yet counted, and a verdict without it would pass a release that crashed; a
   debug launch's report counts toward no rule, so it holds nothing back), or at
   `adoptionDeadline`
@@ -934,16 +935,21 @@ installs.
   decide later; waiting dilutes the early bias, since a crash ends a session at once and a healthy one ends when the
   user leaves. The window before is as long as the window after, over the service's other releases. A halted rollout
   ends inconclusive at the deadline unless a rule found a regression. No data is `inconclusive`, never `pass`.
-- A server's verification looks hourly too, and decides at `ServerWindow` (24 hours, a guess, measured on no app: one day's cycle of its
-  traffic) after its deploy, when every report of its window is read (a server's report has no launch, so each counts); its exposure is its sampled root operations,
-  with `MinRoots` (1,000, a guess, measured on no app) of them on each side for a pass. A server's next deploy ends a window still
-  watching, decided on what it holds, but for `volume` (below).
-- A look counts whole minutes: the window after runs from the deploy's minute to the look's, or to the deadline's for
-  a look a stopped server made late, so no look reads further back than one at the deadline; the window before is as
+- A server's verification looks hourly too, and its window after ends at `serverWindow` (24 hours, a guess, measured
+  on no app: one day's cycle of its traffic) after its deploy. From that end on it decides once every production report
+  received in that window is read, or at `serverDeadline` (48 hours after its deploy: a report whose read fails is read
+  again at least once a day, so each has been read again by then, and one that never reads holds no verdict for ever)
+  on what was read. Its exposure is its sampled root operations, with `minRoots` (1,000, a guess, measured on no app)
+  of them on each side for a pass. A server's next deploy decides a verification still watching at once, on what was
+  read: before its window's end it ends the window there, and `volume` is not judged (below); after that end the
+  window is whole, and `volume` is judged with the rest.
+- A look counts whole minutes: the window after runs from the deploy's minute to the look's and never past the window's
+  end (an app's `adoptionDeadline`, a server's `serverWindow`), so a look a stopped vigil made late reads no further
+  back than one at that end; the window before is as
   many minutes just before the deploy's. At the decision, regressions make it `regressed`; else no exposure of the
   release is `inconclusive(noData)`, enough exposure a `pass` when the window before had its minimum
   (else `inconclusive(tooFewBefore)`: its rates were compared with nothing, and no data is never a pass), and less
-  `inconclusive(deadline)`.
+  `inconclusive(deadline)` (a server's: its window ended with fewer than `minRoots`).
 - A window with unsymbolicated errors never passes (an error in a declared symbol-less binary is none from its
   declaration on, 6.2): what they are is unknown, so where every other rule would say
   pass the verdict is `inconclusive(unsymbolicated)`. Every verdict's evidence holds their count and the files they
@@ -994,7 +1000,7 @@ installs.
     least 200 sampled operations on each side (both a guess, measured on no app): fewer read a percentile from a handful.
   - `volume`: an operation's sampled count `fell` from what the window before predicts: per sampled session for an
     app; for a server, per hour, each origin scaled by its rate in each window (its records' rate; where none was sampled, the
-    rate its settings held) and summed, and only over a whole `ServerWindow`, so each
+    rate its settings held) and summed, and only over a whole `serverWindow`, so each
     window holds each hour of a day once: a window the next deploy ended judges no volume, as a server's night and
     its day differ by more than half. A feature that stopped
     being reached is as broken as one that fails, and leaves no problem to send.
@@ -1634,7 +1640,7 @@ What the server or an SDK needs is taken in this order:
     `platform` `server` and a record's own `sampled`, `rate` and `origin`. Ingest of
     server batches: services of kind `server`, their instances' hosts, a release a deploy at its first production
     record or settings call, the registration's
-    `service=`, root operations as exposure, `ServerWindow`, a server's logged errors. An end-to-end test on Linux: a
+    `service=`, root operations as exposure, `serverWindow` and `serverDeadline`, a server's logged errors. An end-to-end test on Linux: a
     harness server, a Hummingbird server with the SDK, and a request made inside an app SDK's operation (the Kotlin
     SDK's, on the JVM), read back as one trace. Depends on 24. Tests:
     `aServersLogAtTheThresholdIsALoggedErrorAtItsSite`, `aSpanIsAnOperationAndARootIsExposure`,
@@ -1643,7 +1649,8 @@ What the server or an SDK needs is taken in this order:
     `aServersVolumeIsJudgedOnAWholeWindowAlone`,
     `aTraceSampledOnOneServerIsSampledOnEvery`, `aProblemsTraceIsSentWholeWhateverTheRate`,
     `aTraceIsSampledAlikeOnEveryServer`, `anAppsFailedRequestAndTheServersLinesAreOneTrace`,
-    `aServerDeployDecidesAtTheEndOfItsWindow`, `aServerSendsAFewProblemTracesAMinuteAndCountsTheRest`,
+    `aServerDeployDecidesAtTheEndOfItsWindow`,
+    `aServersReportThatNeverReadsHoldsItsVerdictToItsDeadlineAlone`, `aServerSendsAFewProblemTracesAMinuteAndCountsTheRest`,
     `aSampledTraceIsSentWholePastTheProblemCap`, `aCarriedRateNoAppHasIsDecidedByTheServer`,
     `aFlagWithoutVigilsEntryIsDecidedByTheServer`, `aServersOperationsAreJudgedByOriginAndSummed`,
     `theServerQueueDropsItsOldestPastItsBound`, `theSDKsOwnSendsMakeNoSpanOrLine`.

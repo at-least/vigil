@@ -106,7 +106,7 @@ let project = ProjectID(rawValue: 1)
 let service = ServiceID(rawValue: 1)
 let now = Timestamp(rawValue: 1_796_939_940_123_456)
 let launch = ReportLaunch(
-  counts: true, osVersion: "14", deviceModel: "Pixel 8", appBinaries: [], sampledAt: .whole)
+  osVersion: "14", deviceModel: "Pixel 8", appBinaries: [], sampledAt: .whole)
 
 @Test func aBatchIsStoredOnce() async throws {
   let (store, _) = try await makeStore()
@@ -233,7 +233,8 @@ let launch = ReportLaunch(
     try tx.countSession(service: service, release: release, at: now, weight: Estimated(weight: 4))
     let report = WaitingReport(
       id: ReportID(rawValue: 1), projectID: project, serviceID: service, releaseID: release,
-      instance: "i", receivedAt: now, kind: .androidExit, blobKey: "r", launch: launch,
+      instance: "i", receivedAt: now, kind: .androidExit, blobKey: "r", counts: true,
+      launch: launch,
       attempts: 0)
     try tx.countCrashedSession(report, weight: Estimated(weight: 4))
     let minute = now.minute
@@ -263,7 +264,7 @@ let launch = ReportLaunch(
     return try ["k1", "k1", "k2"].map {
       try tx.insertReport(
         service: service, release: release, instance: "i1", at: now, kind: .androidExit,
-        dedupeKey: $0, loggedAt: nil, blobKey: "reports/\($0)", launch: launch)
+        dedupeKey: $0, loggedAt: nil, blobKey: "reports/\($0)", counts: true, launch: launch)
     }
   }
   // the refused insert spent an id of the AUTOINCREMENT sequence
@@ -332,7 +333,7 @@ let launch = ReportLaunch(
     let report = try #require(
       try tx.insertReport(
         service: service, release: release, instance: "i", at: now, kind: .androidExit,
-        dedupeKey: "k", loggedAt: nil, blobKey: "reports/k", launch: launch))
+        dedupeKey: "k", loggedAt: nil, blobKey: "reports/k", counts: true, launch: launch))
     let operation = try #require(
       try tx.insertOperation(
         StoredOperationInput(
@@ -405,7 +406,7 @@ let launch = ReportLaunch(
     for key in ["k1", "k2"] {
       _ = try tx.insertReport(
         service: service, release: release, instance: "i1", at: now, kind: .androidExit,
-        dedupeKey: key, loggedAt: nil, blobKey: "reports/\(key)", launch: launch)
+        dedupeKey: key, loggedAt: nil, blobKey: "reports/\(key)", counts: true, launch: launch)
     }
   }
   #expect(try await store.read { tx in try tx.nextDueReport(now: now) }?.blobKey == "reports/k1")
@@ -452,7 +453,7 @@ let launch = ReportLaunch(
         id: ReportID(rawValue: Int64(index + 1)), projectID: project, serviceID: service,
         releaseID: release,
         instance: "i\(index)", receivedAt: now, kind: .androidExit, blobKey: "r\(index)",
-        launch: launch, attempts: 0)
+        counts: true, launch: launch, attempts: 0)
       return try tx.countError(report, in: group)
     }
   }
@@ -485,7 +486,7 @@ let launch = ReportLaunch(
         id: ReportID(rawValue: id), projectID: project, serviceID: service, releaseID: release,
         instance: "i1",
         receivedAt: now.adding(minutesLater * minute), kind: .androidExit, blobKey: "r\(id)",
-        launch: launch, attempts: 0)
+        counts: true, launch: launch, attempts: 0)
     }
     return [
       try tx.countUnsymbolicated(report(1, minutesLater: 0), missing: [library]),
@@ -530,7 +531,7 @@ let launch = ReportLaunch(
     for (key, of) in [("k1", release), ("k2", release), ("k3", release), ("k4", other)] {
       _ = try tx.insertReport(
         service: service, release: of, instance: "i1", at: now, kind: .androidExit, dedupeKey: key,
-        loggedAt: nil, blobKey: "reports/\(key)", launch: launch)
+        loggedAt: nil, blobKey: "reports/\(key)", counts: true, launch: launch)
     }
     // k1 and k4 are read and keep their bodies; k2 is a kill, read and its body gone; k3 still waits
     for id: Int64 in [1, 2, 4] {
@@ -553,7 +554,7 @@ let launch = ReportLaunch(
     for key in ["k1", "k2"] {
       _ = try tx.insertReport(
         service: service, release: release, instance: "i1", at: now, kind: .androidExit,
-        dedupeKey: key, loggedAt: nil, blobKey: "reports/\(key)", launch: launch)
+        dedupeKey: key, loggedAt: nil, blobKey: "reports/\(key)", counts: true, launch: launch)
     }
     try tx.setSymbolication(.failed(failed), of: ReportID(rawValue: 1))
   }
@@ -860,7 +861,7 @@ final class QueryEnd: Sendable {
       let report = WaitingReport(
         id: ReportID(rawValue: service.rawValue), projectID: project, serviceID: service,
         releaseID: release, instance: "i", receivedAt: now, kind: .androidExit,
-        blobKey: "r\(service.rawValue)", launch: launch, attempts: 0)
+        blobKey: "r\(service.rawValue)", counts: true, launch: launch, attempts: 0)
       _ = try tx.countError(report, in: group)
       let byGroup = try tx.openUntracked(
         project: project,
@@ -912,7 +913,8 @@ final class QueryEnd: Sendable {
       let report = WaitingReport(
         id: ReportID(rawValue: Int64(index + 1)), projectID: project, serviceID: service,
         releaseID: release,
-        instance: "i", receivedAt: now, kind: .androidExit, blobKey: "r\(index)", launch: launch,
+        instance: "i", receivedAt: now, kind: .androidExit, blobKey: "r\(index)", counts: true,
+        launch: launch,
         attempts: 0)
       _ = try tx.countError(report, in: group)
     }
@@ -949,20 +951,39 @@ final class QueryEnd: Sendable {
   #expect(settled == [true, false, false])
 }
 
+/// An error no group holds is listed for the project only when its sender was in production: a debug launch's is
+/// judged by nothing, so its missing files are no one's to upload.
+@Test func aDebugErrorThatJoinedNoGroupIsNotListedAmongTheUngrouped() async throws {
+  let (store, _) = try await makeStore()
+  let read = Symbolication.done(Resolved(outcome: .crash, unreadTrace: nil, exceptions: []))
+  let listed = try await store.write { tx in
+    _ = try tx.insertProject(slug: "a")
+    _ = try tx.ensureService(project: project, name: "ios")
+    let release = try tx.release(service: service, version: "1", build: "1", debugIDs: [])
+    for (key, counts) in [("production", true), ("debug", false)] {
+      let id = try tx.insertReport(
+        service: service, release: release, instance: key, at: now, kind: .androidExit,
+        dedupeKey: key, loggedAt: nil, blobKey: "reports/\(key)", counts: counts, launch: launch)
+      try tx.setSymbolication(read, of: try #require(id))
+    }
+    return try tx.read.ungroupedErrors(
+      project: project, from: now, to: now, beforeID: nil, limit: 10)
+  }
+  #expect(listed.map(\.event.instance) == ["production"])
+}
+
 /// A debug launch's report, still waiting for the worker, holds no production deploy's verdict back: it counts toward
-/// no rule, and only a production launch's unread report is counted.
+/// no rule, and only a production sender's unread report is counted.
 @Test func aWaitingDebugReportIsNoUnreadReportOfItsRelease() async throws {
   let (store, _) = try await makeStore()
   let unread = try await store.write { tx in
     _ = try tx.insertProject(slug: "a")
     _ = try tx.ensureService(project: project, name: "ios")
     let release = try tx.release(service: service, version: "1", build: "1", debugIDs: [])
-    var debug = launch
-    debug.counts = false
-    for (key, launch) in [("debug", debug), ("production", launch)] {
+    for (key, counts) in [("debug", false), ("production", true)] {
       _ = try tx.insertReport(
         service: service, release: release, instance: "i", at: now, kind: .androidExit,
-        dedupeKey: key, loggedAt: nil, blobKey: "reports/\(key)", launch: launch)
+        dedupeKey: key, loggedAt: nil, blobKey: "reports/\(key)", counts: counts, launch: launch)
     }
     return try tx.read.unreadReports(release: release, since: now.adding(-60_000_000))
   }

@@ -119,7 +119,7 @@ extension Service {
   private func settle(
     _ report: WaitingReport, _ resolved: Resolved, symbolless: [String], tx: WriteTx
   ) throws -> Bool {
-    guard report.launch.counts else {
+    guard report.counts else {
       try tx.dropBodyAndContext(of: report.id)
       return true
     }

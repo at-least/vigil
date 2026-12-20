@@ -107,6 +107,7 @@ let schema: [SQL] = [
     "blob_key" TEXT,
     "symbolication" JSONTEXT NOT NULL,
     "next_try_at" INTEGER,
+    "counts" INTEGER NOT NULL,
     "launch" JSONTEXT NOT NULL,
     "group_id" INTEGER REFERENCES "groups"("id") ON DELETE SET NULL
   )

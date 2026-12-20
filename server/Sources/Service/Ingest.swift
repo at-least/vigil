@@ -187,7 +187,7 @@ private func storeReport(
     let id = try tx.insertReport(
       service: service, release: reportRelease, instance: plan.instance, at: now,
       kind: report.kind, dedupeKey: report.dedupeKey, loggedAt: report.loggedAt,
-      blobKey: key.rawValue, launch: launch)
+      blobKey: key.rawValue, counts: plan.counts, launch: launch)
   else { return nil }
   try blobs.write(report.body, to: key)
   return id

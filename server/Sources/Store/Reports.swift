@@ -12,6 +12,8 @@ public struct WaitingReport: Equatable, Sendable {
   public var receivedAt: Timestamp
   public var kind: ReportKind
   public var blobKey: String
+  /// Whether its sender was in production: no other report counts toward sessions, groups and rules.
+  public var counts: Bool
   public var launch: ReportLaunch
   /// The reads of it that failed so far.
   public var attempts: Int
@@ -24,7 +26,8 @@ extension WaitingReport {
       serviceID: try row.raw("service_id"), releaseID: try row.raw("release_id"),
       instance: try row["instance"], receivedAt: try row.raw("received_at"),
       kind: try row.raw("kind"),
-      blobKey: try row["blob_key"], launch: try row.json("launch"), attempts: try row["attempts"])
+      blobKey: try row["blob_key"], counts: try row["counts"], launch: try row.json("launch"),
+      attempts: try row["attempts"])
   }
 }
 
@@ -35,7 +38,7 @@ public struct StoredSymbolFile: Equatable, Sendable {
 
 private let waitingReportColumns: SQL = """
   id, (SELECT project_id FROM services WHERE services.id = reports.service_id) AS project_id, service_id,
-  release_id, instance, received_at, kind, blob_key, launch,
+  release_id, instance, received_at, kind, blob_key, counts, launch,
   COALESCE(\(sql: failedAttempts), 0) AS attempts
   """
 

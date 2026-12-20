@@ -190,11 +190,11 @@ It answers 200 and `{"batchID":"<the batch's>","settings":{…}}`; a 200 without
 written `T?` there. Then:
 
 ```sql
-SELECT id, kind, symbolication, launch FROM reports WHERE instance = 'dec0de00-0000-4000-8000-000000000001';
+SELECT id, kind, symbolication, counts, launch FROM reports WHERE instance = 'dec0de00-0000-4000-8000-000000000001';
 ```
 
 ```
-1|androidExit|{"done":{"_0":{"exceptions":[],"outcome":"other"}}}|{"appBinaries":[],"counts":false,"deviceModel":"curl","osVersion":"0"}
+1|androidExit|{"done":{"_0":{"exceptions":[],"outcome":"other"}}}|0|{"appBinaries":[],"deviceModel":"curl","osVersion":"0"}
 ```
 
 and the journal has `ingest: stored` with `"reports":1,"session":false`, then `worker: symbolicated`. Each check
