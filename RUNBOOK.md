@@ -1,7 +1,7 @@
 # Runbook
 
 For agents operating a vigil server. The server is server/'s, built from server/SPEC.md. What is checked from here
-is in deploy/, scripts/ and Gate; what lives on the box alone is marked *unchecked from here* and must be verified there
+is in deploy/, scripts/ and checks/; what lives on the box alone is marked *unchecked from here* and must be verified there
 before relying on it.
 
 ## The deployment
@@ -47,13 +47,14 @@ install -d -m 0700 /etc/vigil
 The builder is Debian 13 as the box is: the binary takes the builder's glibc, so it is built on no other system.
 
 ```
-gate test --all
-gate release-check            # builds bin/vigil-linux-amd64, starts it once here and once alone in bare Debian 13
+onegate test --all
+# builds bin/vigil-linux-amd64, starts it once here and once alone in bare Debian 13
+swift run --package-path checks --build-system native ReleaseSmoke --in-debian
 scp bin/vigil-linux-amd64 root@vigil.example.com:/opt/vigil/bin/vigil.new
 ssh root@vigil.example.com 'chown vigil:vigil /opt/vigil/bin/vigil.new && mv /opt/vigil/bin/vigil.new /opt/vigil/bin/vigil'
 ```
 
-- `gate release-check` is required before the copy: `gate test` builds the debug configuration alone. It refuses a
+- `ReleaseSmoke --in-debian` is required before the copy: `onegate test` builds the debug configuration alone. It refuses a
   binary that loads a library of a package step 1 does not install, needs a glibc newer than Debian 13's, or whose
   `vigil version` is not the checkout's commit.
 - Copy to `.new` and move it into place: Linux refuses to write a running executable, and scp fails with

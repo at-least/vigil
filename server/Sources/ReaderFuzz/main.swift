@@ -1,7 +1,8 @@
 // Runs the crafted inputs, then random mutations of server/testdata's fixtures for a given number of seconds, through
 // the reader entries the worker and the symbol upload call, each within its budget.
 // A watchdog ends the run with a failure when one input takes more than its processor time or the process past its memory, and the
-// input is left in the output folder. Usage: ReaderFuzz <seconds> <seed> <testdata folder> <output folder>
+// input is left in the folder the first line names. Usage: SWIFT_DETERMINISTIC_HASHING=1 ReaderFuzz <seconds> <testdata
+// folder> [<seed>], the seed a failed run's first line names, to repeat it, and a new one when it is left out.
 import Budget
 import CraftedInputs
 import DebugInfo
@@ -27,14 +28,45 @@ let maxResidentBytes = maxBytes + 512 << 20
   _exit(1)
 }
 
-let arguments = CommandLine.arguments.dropFirst()
-guard arguments.count == 4, let seconds = Double(arguments[arguments.startIndex]),
-  let seed = UInt64(arguments[arguments.startIndex + 1])
+let arguments = Array(CommandLine.arguments.dropFirst())
+guard arguments.count == 2 || arguments.count == 3, let seconds = Double(arguments[0]),
+  let seed = arguments.count == 3 ? UInt64(arguments[2]) : UInt64(Date().timeIntervalSince1970)
 else {
-  fail("usage: ReaderFuzz <seconds> <seed> <testdata folder> <output folder>")
+  fail("usage: ReaderFuzz <seconds> <testdata folder> [<seed>]")
 }
-let testdata = URL(filePath: arguments[arguments.startIndex + 2])
-let output = URL(filePath: arguments[arguments.startIndex + 3])
+guard ProcessInfo.processInfo.environment["SWIFT_DETERMINISTIC_HASHING"] == "1" else {
+  fail(
+    "run it with SWIFT_DETERMINISTIC_HASHING=1, without which a failure does not repeat by its seed"
+  )
+}
+let testdata = URL(filePath: arguments[1])
+let output = FileManager.default.temporaryDirectory.appending(
+  path: "vigil-fuzz-\(seed)-\(UUID().uuidString)")
+do {
+  try FileManager.default.createDirectory(at: output, withIntermediateDirectories: true)
+} catch {
+  fail("cannot make \(output.path): \(error)")
+}
+let pending = output.appending(path: "input")
+
+#if os(Linux)
+  // an allocation past 4 GiB fails at once, before the watchdog looks; macOS sets no such bound
+  var addressSpace = rlimit(rlim_cur: 4 << 30, rlim_max: 4 << 30)
+  let addressSpaceLimit = __rlimit_resource_t(RLIMIT_AS.rawValue)
+  guard unsafe setrlimit(addressSpaceLimit, &addressSpace) == 0,
+    unsafe getrlimit(addressSpaceLimit, &addressSpace) == 0
+  else {
+    fail("cannot bound the address space: errno \(errno)")
+  }
+  let bound = "its address space held to \(addressSpace.rlim_cur >> 20) MiB"
+#else
+  let bound = "its address space not held, as macOS holds none"
+#endif
+
+// said first, and to the file descriptor itself, as an input that ends the process leaves nothing said after it
+FileHandle.standardOutput.write(
+  Data(
+    "ReaderFuzz: seed \(seed), \(bound); the input being read is \(pending.path)\n".utf8))
 
 /// What an input is read as.
 enum Kind: String {
@@ -286,8 +318,6 @@ final class Running: Sendable {
   #endif
 }
 
-try? FileManager.default.createDirectory(at: output, withIntermediateDirectories: true)
-let pending = output.appending(path: "input")
 let running = Running()
 let watchdog = Thread {
   while true {
@@ -333,5 +363,9 @@ while Date() < deadline {
   run(mutated(fixtures[random.below(fixtures.count)], random: &random))
   count += 1
 }
-try? FileManager.default.removeItem(at: pending)
+do {
+  try FileManager.default.removeItem(at: output)
+} catch {
+  fail("cannot remove \(output.path): \(error)")
+}
 print("ReaderFuzz: \(count) inputs, seed \(seed): none aborted, hung or grew past its bounds")

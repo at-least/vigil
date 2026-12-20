@@ -1,0 +1,33 @@
+{
+  "originHash" : "f0d9b8cb86a5f443985020c58665e5d60acf1a075c4ae50872de87a6e0221d66",
+  "pins" : [
+    {
+      "identity" : "onerpc",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/at-least/OneRPC.git",
+      "state" : {
+        "revision" : "2201d5db03438122377ab71f097d252aac9aa1d8",
+        "version" : "0.23.0"
+      }
+    },
+    {
+      "identity" : "processrunner",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/at-least/ProcessRunner.git",
+      "state" : {
+        "revision" : "109028811c43dc6741b9710622996536c4162b8f",
+        "version" : "0.1.0"
+      }
+    },
+    {
+      "identity" : "swift-syntax",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/swiftlang/swift-syntax.git",
+      "state" : {
+        "revision" : "050f1a346fbbac0ca2cfb15a95274f7bd1cf0ccf",
+        "version" : "604.0.0"
+      }
+    }
+  ],
+  "version" : 3
+}

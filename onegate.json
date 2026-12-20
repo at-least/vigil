@@ -1,0 +1,229 @@
+{
+  "systems": ["linux", "macOS"],
+  "lock": "vigil",
+  "parts": [
+    {
+      "part": "server",
+      "checks": [
+        {
+          "check": "checks-build",
+          "run": ["swift", "build", "--build-tests", "--package-path", "checks", "--build-system", "native"],
+          "fix": "mend what the compiler says above, in checks/"
+        },
+        {
+          "check": "checks-tests",
+          "why": "the checks read the sources by rules of vigil's own, tested before they are trusted",
+          "swift-test": { "package": "checks", "build-system": "native" }
+        },
+        {
+          "check": "checks",
+          "run": [
+            "swift",
+            "run",
+            "--skip-build",
+            "--package-path",
+            "checks",
+            "--build-system",
+            "native",
+            "RunGateChecks",
+            "VigilWire=sdk/swift",
+            "VigilWireServer=sdk/swift"
+          ],
+          "tested-by": ["checks-tests"],
+          "fix": "mend each finding above, as server/SPEC.md sections 7 and 8 say"
+        },
+        {
+          "check": "testdata-scripts",
+          "why": "OneGate's standard reads no testdata folder",
+          "run": [
+            "swift",
+            "run",
+            "--skip-build",
+            "--package-path",
+            "checks",
+            "--build-system",
+            "native",
+            "ShellCheckTestdata"
+          ],
+          "tested-by": ["checks-tests"],
+          "only-on": "linux",
+          "says": "ShellCheckTestdata: ",
+          "fix": "mend each finding above as its code's page says"
+        },
+        {
+          "check": "build",
+          "why": "the native build system is deprecated, and rebuilds after an edit in seconds where the default one's planning alone takes about 10",
+          "run": ["swift", "build", "--build-tests", "--package-path", "server", "--build-system", "native"],
+          "fix": "mend what the compiler says above"
+        },
+        {
+          "check": "store-write-builds",
+          "why": "hazard 3: the plant of the check after this one is refused for its await alone",
+          "run": [
+            "swiftc",
+            "-typecheck",
+            "-swift-version",
+            "6",
+            "-I",
+            "server/.build/debug/Modules",
+            "-Xcc",
+            "-fmodule-map-file=server/.build/checkouts/OneSQLite/Sources/CSQLite/include/module.modulemap",
+            "server/testdata/plants/await-in-store-write.swift"
+          ],
+          "fix": "mend the plant, as it has to build without PLANT"
+        },
+        {
+          "check": "await-in-store-write",
+          "why": "hazard 3: Store.write's closure is synchronous, so an await inside it does not build",
+          "run": [
+            "swiftc",
+            "-typecheck",
+            "-swift-version",
+            "6",
+            "-I",
+            "server/.build/debug/Modules",
+            "-Xcc",
+            "-fmodule-map-file=server/.build/checkouts/OneSQLite/Sources/CSQLite/include/module.modulemap",
+            "server/testdata/plants/await-in-store-write.swift",
+            "-D",
+            "PLANT"
+          ],
+          "must-fail": true,
+          "prints": [
+            "await-in-store-write.swift:8:29: error: cannot pass function of type '@Sendable (WriteTx) async throws"
+          ],
+          "fix": "keep the closure of Store.write synchronous"
+        }
+      ],
+      "steps": [
+        {
+          "step": "tests-on-linux",
+          "why": "its end-to-end tests build an app of each SDK, and one runs the queries of RUNBOOK.md; Linux builds no test of the Swift SDK and its iOS app",
+          "swift-test": { "package": "server", "build-system": "native" },
+          "only-on": "linux",
+          "reads": ["server", "sdk", "e2e", "Package.swift", "RUNBOOK.md"]
+        },
+        {
+          "step": "tests-on-macos",
+          "why": "macOS builds none of the full disk and of the Android app, whose emulator runs under KVM",
+          "swift-test": { "package": "server", "build-system": "native" },
+          "only-on": "macOS",
+          "simulator": "iPhone 17 Pro",
+          "environment": { "VIGIL_SIMULATOR": "{udid}" },
+          "reads": ["server", "sdk", "e2e", "Package.swift", "RUNBOOK.md"]
+        },
+        {
+          "step": "fuzz-tests",
+          "why": "what the step fuzz runs is tested before it is trusted, in a step of its own so that another failing test keeps no fuzz run back",
+          "swift-test": { "package": "server", "targets": ["ReaderFuzzTests"], "build-system": "native" },
+          "reads": ["server", "sdk/swift"]
+        },
+        {
+          "step": "fuzz",
+          "why": "hazard 10: a reader is held to its budget on inputs nobody wrote, new ones each run; the hashing is fixed so that a seed repeats its run",
+          "run": [
+            "swift",
+            "run",
+            "--skip-build",
+            "--package-path",
+            "server",
+            "--build-system",
+            "native",
+            "ReaderFuzz",
+            "5",
+            "server/testdata"
+          ],
+          "tested-by": ["fuzz-tests"],
+          "environment": { "SWIFT_DETERMINISTIC_HASHING": "1" },
+          "stops-after": 120,
+          "says": "ReaderFuzz: ",
+          "reads": ["server", "sdk/swift"],
+          "fix": "ReaderFuzz's first line, which the file of all it printed holds, names the seed and the input it failed on: mend the reader; the seed given as ReaderFuzz's third word repeats the run"
+        }
+      ]
+    },
+    {
+      "part": "kotlin-sdk",
+      "only-on": "linux",
+      "checks": [
+        {
+          "check": "detekt",
+          "why": "an app takes the SDK as source, so detekt is not in its build and runs by its jar",
+          "detekt": {
+            "source-sets": [["sdk/android/src"]],
+            "jars": [
+              {
+                "url": "https://repo1.maven.org/maven2/org/jetbrains/kotlin/kotlin-stdlib/2.2.10/kotlin-stdlib-2.2.10.jar",
+                "sha256": "9c67cc79efd6b9215b49d2a4308f5f3433537376c7c88e89bdd6729bd096e61a",
+                "file": "sdk/android/settings.gradle",
+                "holds": "id 'org.jetbrains.kotlin.plugin.serialization' version '2.2.10'"
+              },
+              {
+                "url": "https://repo1.maven.org/maven2/org/jetbrains/kotlinx/kotlinx-serialization-core-jvm/1.9.0/kotlinx-serialization-core-jvm-1.9.0.jar",
+                "sha256": "1f0afa172110e45a7231ef1b44ae8fd84c1ebaff96f3fc3ad68ef8c48120b59c",
+                "file": "sdk/android/build.gradle",
+                "holds": "'org.jetbrains.kotlinx:kotlinx-serialization-json:1.9.0'"
+              },
+              {
+                "url": "https://repo1.maven.org/maven2/org/jetbrains/kotlinx/kotlinx-serialization-json-jvm/1.9.0/kotlinx-serialization-json-jvm-1.9.0.jar",
+                "sha256": "d94cc34cae39246a1af74fda63f9c4812ce12216ef641d5fa3bbbb539a6922d8",
+                "file": "sdk/android/build.gradle",
+                "holds": "'org.jetbrains.kotlinx:kotlinx-serialization-json:1.9.0'"
+              },
+              {
+                "url": "https://repo1.maven.org/maven2/junit/junit/4.13.2/junit-4.13.2.jar",
+                "sha256": "8e495b634469d64fb8acfa3495a065cbacc8a0fff55ce1e31007be4c16dc57d3",
+                "file": "sdk/android/build.gradle",
+                "holds": "testImplementation 'junit:junit:4.13.2'"
+              }
+            ],
+            "android-platform": {
+              "name": "android-37.0",
+              "file": "sdk/android/build.gradle",
+              "holds": "compileSdk = 37\n"
+            },
+            "jvm-target": "17",
+            "plant": { "kotlin-package": "vigil.sdk", "folder": "sdk/android/src/main/java/vigil/sdk" }
+          }
+        },
+        {
+          "check": "compile",
+          "run": ["onegate", "gradle", "sdk/android", "-q", "compileDebugUnitTestSources"],
+          "fix": "mend what the compiler says above"
+        }
+      ],
+      "steps": [
+        {
+          "step": "unit",
+          "gradle-test": { "project": "sdk/android", "task": "testDebugUnitTest", "sources": ["sdk/android/src/test"] },
+          "reads": ["sdk/android", "sdk/testdata"]
+        }
+      ]
+    },
+    {
+      "part": "swift-sdk",
+      "only-on": "macOS",
+      "why": "MetricKit is macOS's and iOS's alone",
+      "checks": [
+        {
+          "check": "root-build",
+          "why": "an app takes the SDK by the root's package",
+          "run": ["swift", "build"],
+          "fix": "mend what the compiler says above"
+        },
+        {
+          "check": "build",
+          "run": ["swift", "build", "--build-tests", "--package-path", "sdk/swift"],
+          "fix": "mend what the compiler says above"
+        }
+      ],
+      "steps": [
+        {
+          "step": "unit",
+          "swift-test": { "package": "sdk/swift" },
+          "reads": ["sdk/swift", "sdk/testdata"]
+        }
+      ]
+    }
+  ]
+}

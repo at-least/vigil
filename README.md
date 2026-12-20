@@ -71,46 +71,41 @@ parts its build order has not reached yet.
 
 ## Running it
 
-`gate test --all` is the whole gate: it runs every step its system can, and a
-run that passes names those it left to the other system, Linux or macOS. `gate` is
+`onegate test --all` is the whole gate: it runs every step its system can, and a
+run that passes names those it left to the other system, Linux or macOS. `onegate` is
 OneGate's command (github.com/at-least/OneGate, whose README installs it), which
-builds and runs this repository's Gate/. What it needs:
+runs what onegate.json says. What it needs:
 
-- On Linux, `gate test --all` runs in a container made from Gate/Dockerfile for
-  the run, which installs every package and tool the steps run (Swift, the
+- On Linux, `onegate test --all` runs in a container made from onegate.Dockerfile
+  for the run, which installs every package and tool the steps run (Swift, the
   JDK, the Android SDK with its NDK, emulator and system image) and is given
-  the machine's KVM for the emulator; `gate test` runs the same steps on the
+  the machine's KVM for the emulator; `onegate test` runs the same steps on the
   machine, which needs what that file installs. Their first build fetches the
   server's packages, ktfmt and detekt, so they need the network.
 - On macOS: Xcode, and xcodegen for the iOS app's end-to-end test.
 
-It runs these in this order. It stops at the first format, build or rule check
-that fails; a failing test lets the other tests run, and the last line names
-every step that failed:
+onegate.json has the checks and the steps in their order; `onegate test <part>` runs one
+part, and `onegate test --step <part>/<step>` one step. The rules no compiler holds
+(server/SPEC.md sections 7 and 8) are the package checks/. The gate stops at the first
+format, build or rule check that fails; a failing test lets the other tests run, and
+the last line names every step that failed.
 
-0. OneGate's standard (the layout by swift-format and, on Linux, ktfmt; every
-   Swift target's settings), then Gate's own tests.
-1. On Linux, ShellCheck over the scripts of server/testdata and sdk/testdata. Then the server's (server/): the checks of server/SPEC.md section
-   7 and of the repository's texts and build files (Gate), its build
-   with warnings as errors, its tests.
-2. On Linux the Kotlin SDK's: detekt, the compiler with its warnings as errors, and the
-   SDK's tests. On macOS the Swift SDK's: its build as an app takes it, and its
-   tests.
-
-A pass is recorded for the tree of the files and the machine's system: `gate test --all`
-on a tree that already passed says so and runs nothing. `gate test`, before each
+A pass is recorded for the tree of the files and the machine's system: `onegate test --all`
+on a tree that already passed says so and runs nothing. `onegate test`, before each
 commit, runs every check and only the test steps that have not passed for the files
-they read, and records no pass of the tree. `gate test --all` runs on GitHub's
-machines, Linux and macOS, at each push to main (.github/workflows/gate.yml), and by
-hand before a release. `gate passed` says whether a commit passed on both systems,
-from the notes those runs push on it.
+they read, and records no pass of the tree. At a push to main Linux's `onegate test --all`
+runs on GitHub's machine (.github/workflows/gate.yml) and macOS's on a Mac of the
+maintainer's (`onegate test-main`); by hand it runs before a release. `onegate passed`
+says whether a commit passed on both systems, from the notes those runs push on it.
 
-`gate format` rewrites the layout of the Swift and, on Linux, the Kotlin.
-`gate generate` writes the API's generated code anew, from
-sdk/swift/Schema/v1.
+`onegate format` rewrites the layout of the Swift and, on Linux, the Kotlin.
+The programs of checks/ run from the repository's root:
 
-`gate linux` builds the server's binary, for a Debian 13 server, and starts it once;
-`gate release-check` also runs it alone in a bare Debian 13 container.
+- `swift run --package-path checks --build-system native GenerateAPI` writes the
+  API's generated code anew, from sdk/swift/Schema/v1.
+- `swift run --package-path checks --build-system native ReleaseSmoke` builds the
+  server's binary, for a Debian 13 server, and starts it once; with `--in-debian`
+  after it, it also runs it alone in a bare Debian 13 container.
 
 Deployment and operations are RUNBOOK.md, an app's setup DESIGN.md, and the
 server's design server/SPEC.md. All three are for agents.

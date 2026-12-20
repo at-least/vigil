@@ -177,7 +177,7 @@ let package = Package(
     // inputs crafted to cost a reader more than their size, which the readers' tests and ReaderFuzz read
     .target(name: "CraftedInputs", dependencies: ["CZlib"], swiftSettings: strict),
     // the crafted inputs and mutations of server/testdata's fixtures through the reader entries, which
-    // `gate test` runs for a few seconds
+    // `onegate test` runs for a few seconds
     .executableTarget(
       name: "ReaderFuzz",
       dependencies: [
@@ -185,6 +185,8 @@ let package = Package(
         "Tombstone", .product(name: "VigilWire", package: "swift"),
       ],
       swiftSettings: strict),
+    .testTarget(
+      name: "ReaderFuzzTests", dependencies: ["ReaderFuzz", "VigilHarness"], swiftSettings: strict),
     .target(
       name: "Tombstone",
       dependencies: ["Budget"], swiftSettings: strict),

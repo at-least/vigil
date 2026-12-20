@@ -354,7 +354,7 @@ same refusal.
 
 - **One source.** The API is a OneRPC schema under sdk/swift/Schema/v1, plain Swift no target compiles:
   `SendRecords`' and `GetSettings`' inputs and outputs, the types their fields hold, and the error shape
-  (`ErrorBody`). Gate's GenerateAPI writes from it, with OneRPC at an exact tag and sdk/swift the root its paths
+  (`ErrorBody`). checks/'s GenerateAPI writes from it, with OneRPC at an exact tag and sdk/swift the root its paths
   follow from, `API.generated.swift` in VigilWire (the types and the client the Swift SDK calls; a target of
   sdk/swift/Package.swift and of the root Package.swift, so the SDK still takes nothing from outside, and the server
   takes sdk/swift by path for it), the server's `API.server.generated.swift` in VigilWireServer (`oneRPCAnswer` and
@@ -1111,7 +1111,7 @@ Each was met in the Go server this one replaces or in the Swift ports, but 16, w
    gate's import check refuses OneSQLite elsewhere, and its swift-syntax check a `SQL(trusted:)` outside the tests, which
    would take a text built at run time as a statement.
 3. **Waiting on the network while holding the writer.** OneSQLite's `write` takes a synchronous closure, so an `await` on
-   the network inside `Store.write` does not compile. Held by the compiler, and by a gate test that plants such a call
+   the network inside `Store.write` does not compile. Held by the compiler, and by a check of the gate that plants such a call
    and expects the build to fail: the gate typechecks server/testdata/plants/await-in-store-write.swift
    against the built Store as it is and with `-D PLANT`, and expects the compiler to refuse the closure that holds the
    planted await as `Store.write`'s argument. A blocking wait
@@ -1141,7 +1141,7 @@ Each was met in the Go server this one replaces or in the Swift ports, but 16, w
    swift-syntax check refusing in decision targets `Date()`, `Date(timeIntervalSinceNow:)`,
    `Date.timeIntervalSinceReferenceDate`, `systemUptime`, a clock type's `.now` and `ContinuousClock` and
    `SuspendingClock` themselves, and the C library's and Core Foundation's clock calls (`cClockCalls` in
-   Gate/Sources/GateChecks/SourceChecks.swift). The environment is read at an
+   checks/Sources/GateChecks/SourceChecks.swift). The environment is read at an
    executable's entry alone (`Main.swift`, `main.swift`), which passes the values down: a swift-syntax check refuses
    `ProcessInfo.processInfo.environment` and the C library's environment calls (`environmentCalls`, beside it) in any
    other source file.
@@ -1208,8 +1208,8 @@ Each was met in the Go server this one replaces or in the Swift ports, but 16, w
     LEB128, a cut, a repeated run), each through the entries the worker and the upload call (a mapping also through
     `symbolicate`, with a report of 64 causes naming it), a new seed each run, with `SWIFT_DETERMINISTIC_HASHING` set so
     one repeats; its watchdog fails the gate when one input takes more than 20 s of processor time or the process grows past `maxBytes` and 512
-    MiB resident (checked after each input as well), leaving the input, and on Linux the gate caps its address space at
-    4 GiB and its run at 120 s. The demanglers are left out of the rule: a name's length and its nesting are bounded
+    MiB resident (checked after each input as well), leaving the input; on Linux it caps its own address space at
+    4 GiB, and the gate its run at 120 s. The demanglers are left out of the rule: a name's length and its nesting are bounded
     where it is read, so no loop of theirs outgrows its name.
 11. **A refusal worded in an internal term.** Errors are typed (`throws(IngestRefusal)`, `throws(UploadRefusal)`,
     `throws(Refusal)`, `throws(QueryRefusal)`, `throws(AdminRefusal)`, a storage failure a case of the last two), and one switch per surface maps each case to its status and words. Held by the compiler's
@@ -1237,8 +1237,8 @@ Each was met in the Go server this one replaces or in the Swift ports, but 16, w
     died in 5 runs of 8. Held by the gate: VigilHarness's `spawn` (the C library's posix_spawn, the child closing
     every descriptor from 3 itself and starting with no signal blocked, which the tasks' threads block) is the one way
     a program is run, a test's command through its `run`; a swift-syntax check refuses `Process` and `NSTask` in
-    every target, and the C library's spawn, fork and exec calls outside VigilHarness; the gate's own
-    package, which the check does not read, runs every program by posix_spawn too (github.com/at-least/OneGate). A child's end says whether
+    every target, and the C library's spawn, fork and exec calls outside VigilHarness; the package
+    checks/, which the check does not read, runs every program by posix_spawn too (github.com/at-least/ProcessRunner). A child's end says whether
     it exited or a signal ended it (`ChildEnd`), so a signal's number is never read as an exit status.
 
 16. **A sampled count read as the whole, or the whole as sampled.** A rate of weights over a count of records, or a
@@ -1296,38 +1296,34 @@ Each was met in the Go server this one replaces or in the Swift ports, but 16, w
   dSYM's DWARF uploaded, the release registered) against a harness server on the Mac, installs it on the
   simulator `VIGIL_SIMULATOR` names, launches it, and reads its lines back, the error it logged as a group of its
   `#fileID` and `#function` that crashed no session, and no setup gap. The gate's
-  `tests-on-macos` step makes that simulator for the run and deletes it after (OneGate's `withSimulator`); run by hand with none, the test fails
+  `tests-on-macos` step makes that simulator for the run and deletes it after (onegate.json's `simulator`); run by hand with none, the test fails
   with the command that gives it one;
   the recorded iPhone payload goes through the SDK's subscriber path in `aMetricKitCrashSentByTheSwiftSDKIsBriefedWithItsFrames`.
   A person checks a real device's crash after each SDK release, and its payload is recorded as new testdata.
-- **The release binary**: `gate linux` builds what the box runs (scripts/release-build.sh: the release configuration
+- **The release binary**: checks/'s ReleaseSmoke builds what the box runs (scripts/release-build.sh: the release configuration
   with `--static-swift-stdlib`, since the plain release build needs 13 libraries of the toolchain that no Debian
-  package holds; stripped; stamped with the commit, 5.5's `version`) and the gate's ReleaseSmoke.swift runs that file: it
+  package holds; stripped; stamped with the commit, 5.5's `version`) and runs that file: it
   runs on Debian 13 alone and refuses one that loads a library of a package (`dpkg -S`) outside the run section of
   debian/packages.txt, needs a glibc symbol newer than Debian 13's, looks for a library in a home directory, or
   says another version than the checkout's; then `init` makes its database in an empty directory, and there, under
   the unit's umask, serve listens, the database is 0640, a project is created, RUNBOOK.md's
   deploy-check batch is answered 200 and an old format's 400, `/health` and the status tool (asked with a token made there) answer, SIGTERM ends it
-  with 0 and the journal holds no `error` line. `gate release-check` adds the same run alone in a bare `debian:trixie`
+  with 0 and the journal holds no `error` line. `--in-debian` adds the same run alone in a bare `debian:trixie`
   container holding only the run section's packages, as an account without rights; RUNBOOK.md's install
-  step runs it before the binary is copied. Neither is part of `gate test`: the release build takes 20 s when nothing
+  step runs it before the binary is copied. Neither is part of the gate: the release build takes 20 s when nothing
   changed, 1.5 to 2 minutes after a change to a base module and 3 to 4 from nothing, so a break only the release
-  configuration shows is found at `gate linux`, not at a commit's gate.
-- **The gate** (`gate test` before each commit, the test steps that have not passed for the files they read; `gate test --all` every step; each
-  runs `gate`, OneGate's command, which builds the package Gate/ and runs its program, its parts in Gate/Sources/gate,
-  after Gate's own tests, which run again only when Gate/ changed; Gate/ and the server are built with SwiftPM's
-  native build system (the Swift SDK with the default one, as an app builds it), deprecated but rebuilding an edit in seconds where the default one's planning alone takes about
-  10). Before Gate's tests, OneGate's standard: the layout by swift-format, shfmt and, on Linux, ktfmt, the shell scripts by shellcheck, every Swift target's
-  settings, and no configuration of the repository's own. Its logic is Swift, which a compiler checks, where a shell
-  script would run on past a mistake. A part on Linux alone: ShellCheck over server/testdata's and sdk/testdata's scripts, which the standard leaves out. The server's part: the checks of section 7 (Gate,
-  its own package so the server never links swift-syntax, with a planted case of each in its tests), the repository's checks, the build with
-  warnings as errors, strict memory safety and the upcoming features that make an import, its access and an `any`
-  written (each Swift target's `strict`, which the manifest check holds for the server's), each ending it where it fails; then, every one run whatever the others gave, the server's unit, acceptance and end-to-end tests, and `ReaderFuzz` (hazard 10).
-  Those tests are a step for each system, `tests-on-linux` and `tests-on-macos`, as each builds and runs some that the other does not. Then the SDKs'
-  parts the same way, the Kotlin one's on Linux and the Swift one's on macOS. Both systems have every part and step: a run that passes names those it left to the other system, and the last line of one that fails each step that failed
-  (github.com/at-least/OneGate, at an exact tag, whose own gate tests it). One run of `gate test` holds the machine at a
-  time, a second waiting and saying so, as two checkouts' runs would share its cores and its one Android emulator.
-- **The repository's checks** are Gate's too, run in the same step over the files git lists (those it has
+  configuration shows is found by ReleaseSmoke, not at a commit's gate.
+- **The gate** is onegate.json, run by OneGate's command (github.com/at-least/OneGate): `onegate test` before each
+  commit, the test steps that have not passed for the files they read; `onegate test --all` every step. Its checks and
+  steps, with what each runs and reads, are that file's, after OneGate's standard, which leaves the repository no
+  configuration of its own. What a check needs a program for is Swift, which a compiler checks, where a shell script
+  would run on past a mistake: the package checks/, its own so the server never links swift-syntax, its tests run
+  before it judges anything, with a planted case of each rule. checks/ and the server are built with SwiftPM's native
+  build system (the Swift SDK with the default one, as an app builds it), deprecated but rebuilding an edit in seconds
+  where the default one's planning alone takes about 10. The server's tests are a step for each system, as each builds
+  and runs some that the other does not, so a pass names the tests it left. One run holds the machine at a time, a
+  second waiting and saying so, as two checkouts' runs would share its cores and its one Android emulator.
+- **The repository's checks** are checks/'s too, run with those of section 7 over the files git lists (those it has
   and, but for the first check, those not yet added and not ignored), each with a planted case in its tests and a
   refusal when it reads too little:
   - No text marks whose decision a sentence is, with a date or without: a test named for the behavior holds it, and
@@ -1341,13 +1337,13 @@ Each was met in the Go server this one replaces or in the Swift ports, but 16, w
     sdk/swift/Package.swift name no package and the targets VigilWire and VigilSDK, the second depending on
     the first alone, and sdk/swift/Package.swift also VigilWireServer, depending on VigilWire alone;
     sdk/server/Package.swift takes swift-log, swift-distributed-tracing, AsyncHTTPClient and the
-    VigilWire target alone; Gate/Package.swift takes swift-syntax, OneRPC and OneGate alone. The packages server/Package.swift names are
+    VigilWire target alone; checks/Package.swift takes swift-syntax, OneRPC and ProcessRunner alone. The packages server/Package.swift names are
     held by the manifest check against the list of section 10, by URL (its direct ones: what they bring is theirs).
   - The two SDKs offer one surface: every declaration an app can name (Swift read with swift-syntax, Kotlin by its
     declarations' keywords) has the same name on both, letter case apart, and both have the severities info, warn,
     error and fatal; and the Swift SDK's queues take VigilWire's cap on a batch unless a test gives another.
   - A value two languages or two programs must each write is one in all of them, read in its own unit: the table
-    `sharedValues` of Gate/Sources/GateChecks/SharedValues.swift names each with what breaks when one differs. The
+    `sharedValues` of checks/Sources/GateChecks/SharedValues.swift names each with what breaks when one differs. The
     lines an SDK writes of its own (`vigil.queue status=full`) have the same words in both.
   - No document gives the value of a constant of the server or the SDKs beside its name: the code alone says it.
   - RUNBOOK.md lists each journal line with its level and fields as the `JournalEvent` types have them, and the
@@ -1390,11 +1386,11 @@ Each was met in the Go server this one replaces or in the Swift ports, but 16, w
 
 ## 10. Build order
 
-Stages 1 to 23 are built; 24 to 28 are not. Each stage is gated (`gate test`) and committed alone. A
+Stages 1 to 23 are built; 24 to 28 are not. Each stage is gated (`onegate test`) and committed alone. A
 stage names the tests that hold it; an acceptance test is seen failing on a planted mutation before its commit. The
 server's dependencies are these and no other (held by the gate's manifest check, whose list a stage adds a package's
 URL to), each added by the stage that first needs it: zstd's own SwiftPM package
-(3), swift-syntax (6, in Gate alone), OneRPC (7, in Gate alone, which generates the API's code), OneSQLite (8), swift-collections (where an ordered accumulator is first written),
+(3), swift-syntax (6, in checks/ alone), OneRPC (7, in checks/ alone, which generates the API's code), OneSQLite (8), swift-collections (where an ordered accumulator is first written),
 Hummingbird 2, swift-http-types and swift-nio (named for the types of Hummingbird's and AsyncHTTPClient's answers that
 HTTP and Outbound read), swift-argument-parser and swift-crypto (SHA-256 of a
 token and a diagnostic; Apple's, already built for AsyncHTTPClient) (9), AsyncHTTPClient (9, in Outbound); zlib
@@ -1423,7 +1419,7 @@ What the server or an SDK needs is taken in this order:
    Tombstone target reads protobuf's wire format itself, for the dozen fields of `tombstone.proto` it reads and the
    messages `keptTombstone` walks, since a package and its generated code for them would be most of the target.
 5. The API between the SDKs and the server is the owner's OneRPC (github.com/at-least/OneRPC, at an exact tag, in
-   Gate alone): both sides' types and calls are generated from one schema, sdk/swift/Schema/v1, so neither side's
+   checks/ alone): both sides' types and calls are generated from one schema, sdk/swift/Schema/v1, so neither side's
    code can drift from the other's, and what it generates is plain Codable and kotlinx.serialization, which rules 1 and
    2 take.
 6. SQLite is the owner's OneSQLite (github.com/at-least/OneSQLite, at an exact tag): SQLite's own interface is C, and OneSQLite holds
@@ -1471,7 +1467,7 @@ What the server or an SDK needs is taken in this order:
    dependencies (the decision and acceptance targets', OneSQLite in Store alone, Hummingbird in HTTP alone, NIO in HTTP and
    Outbound, AsyncHTTPClient in Outbound alone), written so they hold once those targets exist.
    Depends on 1. Tests: a planted case of each check is refused.
-7. **The API.** sdk/swift/Schema/v1's OneRPC schema and Gate's GenerateAPI (OneRPC at an exact tag, in the gate's
+7. **The API.** sdk/swift/Schema/v1's OneRPC schema and checks/'s GenerateAPI (OneRPC at an exact tag, in that
    package alone), writing VigilWire's `API.generated.swift`, VigilWireServer's `API.server.generated.swift` and
    the Android SDK's `Api.generated.kt`; `Domain` (Timestamp, the ids, `FindingSubject`, `FindingState`, `Verdict`,
    `Refusal`, `Line`) in server/. Tests: `theGeneratedFilesAreWhatTheSchemaGenerates`; the stored JSON
@@ -1579,7 +1575,7 @@ What the server or an SDK needs is taken in this order:
     `reportsWaitingLessThanTenMinutesAreNoBacklog`, `aSignalIsStaleFromADayOld`,
     `oneUnsymbolicatedErrorOfTheWeekIsAStatusLine`,
     `theStatusLinesStandInOneOrderTheServersFirstThenEachProjects`.
-20. **The repository's tests in Swift.** What the root Go tests held is Gate's repository checks
+20. **The repository's tests in Swift.** What the root Go tests held is checks/'s repository checks
     (section 8): no text marks whose decision a sentence is, a symbol file has one name, texts
     point at what exists (paths, the root's documents, and the tests this section names), every ported Swift file is
     in the notices, the SDKs' dependencies are the allowed list and one surface, no fixture names an account, no
