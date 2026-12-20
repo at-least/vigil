@@ -137,6 +137,15 @@ public struct ServiceSettings: Equatable, Sendable, Codable {
     rate == self.rate || replacedRates.contains { $0.rate == rate && $0.isHeld(at: now) }
   }
 
+  /// Every rate `holds` takes at `now`, the current one first.
+  public func heldRates(at now: Timestamp) -> [SamplingRate] {
+    replacedRates.reversed().filter { $0.isHeld(at: now) }.reduce(into: [rate]) { held, replaced in
+      if !held.contains(replaced.rate) {
+        held.append(replaced.rate)
+      }
+    }
+  }
+
   /// The least rate a record of the service made from `since` on may have been sampled at: its own, or one it replaced
   /// that was still held then, as installs and processes take a new rate over a day.
   public func leastRate(since: Timestamp) -> SamplingRate {

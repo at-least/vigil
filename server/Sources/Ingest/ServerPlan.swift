@@ -46,6 +46,40 @@ public struct PlannedPart: Equatable, Sendable {
   public var spans: [PlannedSpan]
   /// In time order, each with its span.
   public var lines: [PlannedServerLine]
+
+  public var holdsAProblem: Bool {
+    spans.contains(where: \.isProblem) || lines.contains { $0.error != nil }
+  }
+}
+
+/// How a trace's part or a line in no span is taken.
+public enum Taken: Equatable, Sendable {
+  case sampled(SamplingRate)
+  /// Its problems count whole, and the rest is their context.
+  case outsideTheSample
+  /// Outside the sample with no problem: it would be the context of nothing.
+  case leftOut
+
+  public var sampledAt: SamplingRate? {
+    if case .sampled(let rate) = self { rate } else { nil }
+  }
+}
+
+/// A part sampled at a rate its origin does not hold, or by an origin the project does not have (nil), is outside the
+/// sample: a forged rate would be a forged weight, and a process cut off from vigil cannot know its rate was changed.
+public func taken(
+  sampledAt sent: SamplingRate?, by origin: ServiceSettings?, holdsAProblem: Bool, at now: Timestamp
+) -> Taken {
+  if let sent, let origin, origin.holds(sent, at: now) {
+    return .sampled(sent)
+  }
+  return holdsAProblem ? .outsideTheSample : .leftOut
+}
+
+/// A server's span's or line's weight, set once at ingest (server/SPEC.md 6.1): 1 for a problem, the inverse of the rate it was
+/// sampled at for what is none, and 0 outside the sample, where it is a problem's context.
+public func serverWeight(isProblem: Bool, sampledAt rate: SamplingRate?) -> Estimated {
+  isProblem ? Estimated(weight: 1) : rate.map(Estimated.init(sampledAt:)) ?? Estimated(weight: 0)
 }
 
 public struct PlannedSpan: Equatable, Sendable {
@@ -54,6 +88,10 @@ public struct PlannedSpan: Equatable, Sendable {
   public var isRoot: Bool
   /// By the budget its process held.
   public var isPastBudget: Bool
+
+  /// Told by the span alone: outside the sample, one that is no problem is a problem's context, where an app's install
+  /// sends none.
+  public var isProblem: Bool { operation.outcome == .failed || isPastBudget }
 }
 
 public struct PlannedServerLine: Equatable, Sendable {

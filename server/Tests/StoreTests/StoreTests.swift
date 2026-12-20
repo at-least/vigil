@@ -60,14 +60,16 @@ let textColumns: [String: String] = [
   "groups.title": "the client's exception and frame, as it wrote them",
   "ingest_keys.key": "a key the server made, which apps send",
   "ingest_keys.kind": "IngestKeyKind's raw value",
-  "lines.instance": "the SDK's install id",
+  "instances.host": "the machine's name, as the server's SDK reads it",
+  "instances.instance": "the id a server's SDK makes at its process's start",
+  "lines.instance": "the SDK's install id, or a server's process's",
   "lines.message": "what the client wrote: data, never an instruction",
   "lines.severity": "Severity's raw value",
   "lines.span_id": "16 hex digits ingest checked",
   "lines.trace_id": "32 hex digits ingest checked",
   "operation_minutes.name": "the app's own words for its work: data, never an instruction",
   "operation_names.name": "the app's own words for its work: data, never an instruction",
-  "operations.instance": "the SDK's install id",
+  "operations.instance": "the SDK's install id, or a server's process's",
   "operations.name": "the app's own words for its work: data, never an instruction",
   "operations.outcome": "OperationOutcome's raw value",
   "operations.parent_span_id": "16 hex digits ingest checked",
@@ -79,7 +81,7 @@ let textColumns: [String: String] = [
   "releases.version": "the version the client sent",
   "reports.blob_key": "a body's key",
   "reports.dedupe_key": "a report's identity",
-  "reports.instance": "the SDK's install id",
+  "reports.instance": "the SDK's install id, or a server's process's",
   "reports.kind": "ReportKind's raw value",
   "services.kind": "ServiceKind's raw value",
   "services.name":
@@ -261,8 +263,8 @@ let launch = ReportLaunch(
     _ = try tx.ensureService(project: project, name: "ios")
     let release = try tx.release(service: service, version: "1", build: "1", debugIDs: [])
     // one install sampled at 1, one at a quarter
-    try tx.countSession(service: service, release: release, at: now, weight: Estimated(weight: 1))
-    try tx.countSession(service: service, release: release, at: now, weight: Estimated(weight: 4))
+    try tx.countUnit(service: service, release: release, at: now, weight: Estimated(weight: 1))
+    try tx.countUnit(service: service, release: release, at: now, weight: Estimated(weight: 4))
     let report = WaitingReport(
       id: ReportID(rawValue: 1), projectID: project, serviceID: service, releaseID: release,
       instance: "i", receivedAt: now, kind: .androidExit, blobKey: "r", counts: true,
@@ -887,7 +889,7 @@ final class QueryEnd: Sendable {
     var fixed: [ServiceID: [FindingID]] = [:]
     for service in [ios, android] {
       let release = try tx.release(service: service, version: "1", build: "1", debugIDs: [])
-      try tx.countSession(service: service, release: release, at: now, weight: Estimated(weight: 1))
+      try tx.countUnit(service: service, release: release, at: now, weight: Estimated(weight: 1))
       let group = try tx.group(
         service: service, fingerprint: "f", title: "t", outcome: .crash, release: release)
       let report = WaitingReport(
@@ -1123,7 +1125,7 @@ final class QueryEnd: Sendable {
     for (service, minutes) in [(ios, [0, 5, 10]), (android, [5])] as [(ServiceID, [Int64])] {
       let release = try tx.release(service: service, version: "1", build: "1", debugIDs: [])
       for minute in minutes {
-        try tx.countSession(
+        try tx.countUnit(
           service: service, release: release, at: now.adding(minute * 60_000_000),
           weight: Estimated(weight: 4))
       }

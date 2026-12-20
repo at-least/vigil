@@ -144,6 +144,15 @@ public final class Store: Sendable {
     }
   }
 
+  /// The `columns` of every row of a table in the order of its rowid, or of its `first` column where it names one, as
+  /// `storedValues` writes them: for the tests of a target that may write no SQL.
+  func storedRows(_ table: String, _ columns: [String], by first: String = "rowid") async throws
+    -> [[String]]
+  {
+    try await storedValues(
+      columns, "SELECT * FROM \(identifier: table) ORDER BY \(identifier: first)")
+  }
+
   /// Every column of every table, for the test that holds hazard 7's allow-list.
   public func columns() async throws -> [SchemaColumn] {
     try await database.read { tx in

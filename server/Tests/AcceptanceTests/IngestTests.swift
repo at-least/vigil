@@ -82,6 +82,7 @@ import VigilWire
       #expect(first.2 == "1")
       let logged = try server.journal().filter { $0.contains(#""limit":200"#) }
       #expect(logged.count == 1)
+      #expect(logged.first?.contains(#""key":"app""#) == true)
     }
   }
 }

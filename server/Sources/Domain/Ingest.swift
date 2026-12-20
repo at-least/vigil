@@ -1,8 +1,8 @@
-/// A release is a deploy once this many production installs have sent a batch of it or asked for settings naming
+/// An app's release is a deploy once this many production installs have sent a batch of it or asked for settings naming
 /// it: the developer's own device and the first testers run a build before it is out.
 public let liveInstalls = 3
 
-/// Calls (`SendRecords` and `GetSettings` together) a project may make in one second.
+/// Calls (a batch or a settings call) a project may make in one second with its keys of one kind.
 public let callsPerProjectPerSecond = 200
 
 public enum ReportKind: String, Sendable, Codable, CaseIterable {

@@ -610,3 +610,8 @@ let untrackedWeek = Untracked(
     termsText(.rate(.problemsOverRunsSampledByOrigin, perThousand: 50, over: 100)).contains(
       "each origin held to its own share"))
 }
+
+@Test func aServersReleaseIsShownByItsVersionAlone() {
+  #expect(releaseText(ReleaseName(version: "4b5887e", build: "")) == "4b5887e")
+  #expect(releaseText(release) == "2.0 (212)")
+}

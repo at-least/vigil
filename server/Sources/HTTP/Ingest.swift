@@ -8,15 +8,20 @@ import Service
 import VigilWire
 import VigilWireServer
 
-/// One window per project: the rate limit `serve` owns.
+/// One window per project and kind of key: the rate limit `serve` owns. Apart, so a flood sent with the app key any app
+/// binary holds shuts out no server of the project.
 actor IngestLimiter {
-  // lookup: a project's window, found by its id
-  private var windows: [ProjectID: RateWindow] = [:]
+  struct Caller: Hashable {
+    var project: ProjectID
+    var kind: IngestKeyKind
+  }
+  // lookup: a caller's window, found by its project and key's kind
+  private var windows: [Caller: RateWindow] = [:]
 
-  func admit(_ project: ProjectID, at second: Int64) -> RateWindow.Admission {
-    var window = windows[project] ?? RateWindow(second: second)
+  func admit(_ caller: Caller, at second: Int64) -> RateWindow.Admission {
+    var window = windows[caller] ?? RateWindow(second: second)
     let admission = window.admit(at: second, limit: callsPerProjectPerSecond)
-    windows[project] = window
+    windows[caller] = window
     return admission
   }
 }
@@ -58,9 +63,11 @@ extension Routes {
     ).response
   }
 
-  /// A batch or a settings call: the key is read, and the project's rate limit taken, before the body, so a call of
-  /// no project's costs no read.
-  func ingest(_ request: Request) async throws -> Response {
+  /// The project a batch or a settings call is of, its rate limit taken: read of the key before the body is, so a call
+  /// of no project's, or with the key of the other kind, costs no read. The path tells the kind it takes.
+  func admitCaller(_ request: Request, kind wanted: IngestKeyKind, at time: Timestamp) async throws
+    -> Project
+  {
     guard let key = bearer(request) else {
       throw APIError(
         status: .unauthorized, code: .notAuthorized,
@@ -73,25 +80,39 @@ extension Routes {
           "the ingest key is no project's: vigil key list <project> names a project's keys")
     }
     // only a project's servers' environments hold a server key, and every app binary holds an app key
-    guard kind == .app else {
-      var refusal = APIError(
-        status: .forbidden, code: .forbidden,
-        detail:
+    guard kind == wanted else {
+      let detail =
+        switch wanted {
+        case .app:
           "the ingest key is \(project.slug)'s server key, which an app's call is refused with: start the app's "
-          + "SDK with the app key vigil key list \(project.slug) names")
+            + "SDK with the app key vigil key list \(project.slug) names"
+        case .server:
+          "the ingest key is \(project.slug)'s app key, which a server's call is refused with, as every app binary "
+            + "holds it: start the server's SDK with the server key vigil key list \(project.slug) names, or vigil "
+            + "key create \(project.slug) --kind server makes"
+        }
+      var refusal = APIError(status: .forbidden, code: .forbidden, detail: detail)
       refusal.project = project.slug
       throw refusal
     }
-    let time = clock()
-    switch await limiter.admit(project.id, at: time.rawValue / 1_000_000) {
+    switch await limiter.admit(
+      IngestLimiter.Caller(project: project.id, kind: kind), at: time.rawValue / 1_000_000)
+    {
     case .admitted:
-      break
+      return project
     case .refusedFirst:
-      journal(RateLimited(project: project.slug, limit: callsPerProjectPerSecond))
+      journal(
+        RateLimited(project: project.slug, key: kind.rawValue, limit: callsPerProjectPerSecond))
       throw busy()
     case .refused:
       throw busy()
     }
+  }
+
+  /// An app's batch or settings call.
+  func ingest(_ request: Request) async throws -> Response {
+    let time = clock()
+    let project = try await admitCaller(request, kind: .app, at: time)
     return try await naming(project: project.slug) {
       let body = try await readBatch(request)
       let answer = await oneRPCAnswer(
@@ -115,7 +136,7 @@ extension Routes {
     APIError(
       status: .tooManyRequests, code: .busy,
       detail:
-        "past \(callsPerProjectPerSecond) calls a second for this project; send again after "
+        "past \(callsPerProjectPerSecond) calls a second with this project's keys of this kind; send again after "
         + "meta.retry_after_seconds", retryAfterSeconds: 1)
   }
 
@@ -329,6 +350,8 @@ struct RateLimited: JournalEvent {
   var level: JournalLevel { .notice }
   var msg = "ingest: refused"
   var project: String
+  /// The kind of the key they came with.
+  var key: String
   var limit: Int
   var detail = "past the requests a second; this second's further refusals are not logged"
 }

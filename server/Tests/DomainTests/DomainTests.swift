@@ -107,6 +107,11 @@ let at = Timestamp(rawValue: 1_765_400_000_000_000)
   #expect(settings.holds(.whole, at: first.adding(rateHeldFor)))
   #expect(!settings.holds(.whole, at: first.adding(rateHeldFor + 1)))
   #expect(settings.holds(third, at: first.adding(rateHeldFor + 1)))
+  // the rates a server is told to follow are those it holds, the current one first
+  #expect(settings.heldRates(at: second) == [tenth, third, .whole])
+  #expect(settings.heldRates(at: first.adding(rateHeldFor + 1)) == [tenth, third])
+  #expect(
+    settings.settingRate(third, at: second).heldRates(at: second) == [third, tenth, .whole])
   #expect(!settings.holds(third, at: second.adding(rateHeldFor + 1)))
   #expect(settings.holds(tenth, at: second.adding(rateHeldFor * 100)))
   // a change past two days drops what it replaced past them

@@ -433,8 +433,10 @@ func groupLines(_ lines: [GroupLine], none: String) -> String {
     .joined(separator: "\n"))
 }
 
+/// A server's release has no build: it is its version alone.
 func releaseText(_ release: ReleaseName) -> String {
-  "\(cut(release.version, to: maxNameBytes)) (\(cut(release.build, to: maxNameBytes)))"
+  let version = cut(release.version, to: maxNameBytes)
+  return release.build.isEmpty ? version : "\(version) (\(cut(release.build, to: maxNameBytes)))"
 }
 
 func sampleText(_ resolved: Resolved, of release: ReleaseName, frames: Int) -> String {

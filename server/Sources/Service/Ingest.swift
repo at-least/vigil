@@ -66,7 +66,7 @@ extension Service {
           lines: 0, operations: 0, reports: 0, duplicateReports: 0, session: plan.startsSession,
           deploy: nil)
         if plan.startsSession {
-          try tx.countSession(
+          try tx.countUnit(
             service: service, release: release, at: now, weight: Estimated(sampledAt: plan.rate))
         }
         if plan.counts {
@@ -176,6 +176,11 @@ extension WriteTx {
     guard let installs = try addInstall(installDigest(instance, of: release), to: release),
       installs == liveInstalls
     else { return nil }
+    return try makeDeploy(of: release, at: now)
+  }
+
+  /// Makes the release a deploy, its range read off what is registered.
+  func makeDeploy(of release: ReleaseID, at now: Timestamp) throws -> DeployID {
     let deploy = try insertDeploy(
       of: release, at: now, range: .unknown(reason: .notRegistered),
       verification: .watching(nextLookAt: firstLook(deployedAt: now)))

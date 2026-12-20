@@ -338,7 +338,8 @@ extension ReadTx {
     ).map { (reason: try $0["reason"], count: try $0["count"]) }
   }
 
-  /// The kept problem operations of the name, or any of it when `problemsAlone` is false: the first and the newest
+  /// The kept problem operations of the name, or with them the sampled ones when `problemsAlone` is false (never one sent as
+  /// a problem's context, which no rule read): the first and the newest
   /// `newest`, oldest first.
   public func sampleOperations(
     service: ServiceID, name: String, problemsAlone: Bool, newest: Int
@@ -349,7 +350,7 @@ extension ReadTx {
       operations.reason, operations.attributes FROM operations
       JOIN releases ON releases.id = operations.release_id
       WHERE operations.service_id = \(service.rawValue) AND operations.name = \(name) AND operations.counts
-      AND (operations.problem OR \(!problemsAlone))
+      AND (operations.problem OR (\(!problemsAlone) AND operations.sampled))
       """
     let rows =
       try db.rows("\(sql: read) ORDER BY operations.id LIMIT 1")

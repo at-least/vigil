@@ -18,23 +18,38 @@ extension Routes {
         throw .parameter(
           .required, name,
           "\(name) is required: POST "
-            + "/api/v1/releases?project=<slug>&service=<service>&version=<version>&build=<build> "
-            + "with the release's commits, newest first, one a line")
+            + "/api/v1/releases?project=<slug>&service=<service>&version=<version>&build=<build> (a server's "
+            + "without build) with the release's commits, newest first, one a line")
       }
       return value
     }
     let slug = try required("project")
     let serviceName = try required("service")
-    // a server's release is registered with its SDK, which is not built yet: any other name is a mistake
-    guard AppPlatform(rawValue: serviceName) != nil else {
-      throw APIError.parameter(
-        .invalid, "service",
-        "service is \(serviceName), and an app's release is registered as "
-          + AppPlatform.allCases.map(\.rawValue).joined(separator: " or ")
-          + ", the platform its SDK sends as")
+    let version: String
+    let build: String
+    switch ServiceKind(named: serviceName) {
+    case .app:
+      version = try required("version")
+      build = try required("build")
+    case .server:
+      guard isName(serviceName) else {
+        throw APIError.parameter(
+          .invalid, "service",
+          "service is \(serviceName): an app's release is registered as "
+            + AppPlatform.allCases.map(\.rawValue).joined(separator: " or ")
+            + ", and a server's by the name its SDK is configured with: a lower-case letter, then lower-case letters, "
+            + "digits and hyphens, at most \(maxNameLength)")
+      }
+      version = try required("version")
+      if let build = request.uri.queryParameters["build"] {
+        throw APIError.parameter(
+          .invalid, "build",
+          "build is \(build.isEmpty ? "empty" : String(build)), and \(serviceName) is a server's service, whose release is its version alone: leave "
+            + "build out, or register an app's release as "
+            + AppPlatform.allCases.map(\.rawValue).joined(separator: " or "))
+      }
+      build = ""
     }
-    let version = try required("version")
-    let build = try required("build")
     let body: String
     do {
       body = String(

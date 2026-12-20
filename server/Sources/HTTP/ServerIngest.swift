@@ -1,0 +1,200 @@
+import Domain
+import Foundation
+import Hummingbird
+import Ingest
+import Journal
+import Service
+import VigilServerWire
+import VigilServerWireServer
+
+/// The routes of sdk/swift/Schema/server-v1's methods, which a project's servers send every batch and settings call to.
+let sendServerRecordsPath = "/" + API.SendServerRecords.path
+let getServerSettingsPath = "/" + API.GetServerSettings.path
+
+/// The servers' API has no signed-out method: every batch is sent with its project's key.
+struct NoSignedOutServerMethod: OneRPCSignedOutHandler {
+  typealias Failure = ServerBatchFailure
+}
+
+/// `BatchFailure` of the servers' API, whose error body is a type of its own.
+enum ServerBatchFailure: OneRPCFailure {
+  case refused(APIError)
+  case unexpected(any Error)
+
+  var answer: APIError {
+    switch self {
+    case .refused(let error): error
+    case .unexpected(let error): .unexpected(cause: String(describing: error))
+    }
+  }
+  var status: Int { Int(answer.status.code) }
+  var body: API.ErrorBody { answer.serversErrorBody }
+
+  static func body(of unanswered: OneRPCUnanswered) -> API.ErrorBody {
+    APIError(unanswered).serversErrorBody
+  }
+}
+
+extension Routes {
+  /// A server's batch or settings call.
+  func ingestServer(_ request: Request) async throws -> Response {
+    let time = clock()
+    let project = try await admitCaller(request, kind: .server, at: time)
+    return try await naming(project: project.slug) {
+      let body = try await readBatch(request)
+      let answer = await oneRPCAnswer(
+        verb: request.method.rawValue, path: request.uri.path, body: body,
+        signedOut: NoSignedOutServerMethod(),
+        signedIn: ServerIngestHandler(service: service, time: time)
+      ) { call throws(ServerBatchFailure) in await call(project) }
+      switch answer.outcome {
+      case .output:
+        return jsonResponse(.ok, answer.response.body)
+      case .failed(_, .refused(let refusal)):
+        throw refusal
+      case .failed(_, .unexpected(let error)):
+        throw error
+      case .unanswered(let unanswered):
+        throw APIError(unanswered)
+      }
+    }
+  }
+}
+
+/// The handler of `SendServerRecords` and `GetServerSettings`: a batch planned, stored in one transaction and said in the
+/// journal; a settings call answered.
+struct ServerIngestHandler: OneRPCSignedInHandler {
+  let service: Service
+  let time: Timestamp
+
+  func sendServerRecords(_ input: API.SendServerRecords.Input, as project: Project)
+    async throws(ServerBatchFailure) -> API.SendServerRecords.Output
+  {
+    let plan: ServerPlan
+    do {
+      plan = try Ingest.plan(input)
+    } catch {
+      throw .refused(APIError(error))
+    }
+    let outcome: ServerIngestOutcome
+    let answer: ServerSettingsAnswer
+    do {
+      (outcome, answer) = try await service.ingest(plan, project: project.id, now: time)
+    } catch {
+      throw .unexpected(error)
+    }
+    switch outcome {
+    case .stored(let stored):
+      journal(
+        ServerBatchStored(
+          project: project.slug, service: plan.process.service, batch: plan.batchID,
+          lines: stored.lines, operations: stored.operations, roots: stored.roots,
+          notHeld: stored.notHeld, leftOut: stored.leftOut, unreadable: plan.unreadable,
+          deploy: stored.deploy?.rawValue))
+    case .alreadyStored:
+      journal(IngestAlreadyStored(project: project.slug, batch: plan.batchID))
+    }
+    return API.SendServerRecords.Output(batchID: plan.batchID, settings: serversWire(answer))
+  }
+
+  func getServerSettings(_ input: API.GetServerSettings.Input, as project: Project)
+    async throws(ServerBatchFailure) -> API.GetServerSettings.Output
+  {
+    let process: PlannedProcess
+    do {
+      process = try Ingest.plan(input)
+    } catch {
+      throw .refused(APIError(error))
+    }
+    do {
+      let (answer, deploy) = try await service.settings(
+        for: process, project: project.id, now: time)
+      journal(
+        SettingsAnswered(
+          project: project.slug, service: process.service, version: process.release.version,
+          build: process.release.build, counts: process.counts, deploy: deploy?.rawValue))
+      return API.GetServerSettings.Output(settings: serversWire(answer))
+    } catch {
+      throw .unexpected(error)
+    }
+  }
+}
+
+/// The settings as the servers' API says them.
+private func serversWire(_ answer: ServerSettingsAnswer) -> API.ServerSettings {
+  let threshold: API.ServerSeverity =
+    switch answer.settings.threshold {
+    case .info: .info
+    case .warn: .warn
+    case .error: .error
+    case .fatal: .fatal
+    }
+  return API.ServerSettings(
+    rate: answer.settings.rate.rawValue, threshold: threshold,
+    budgets: answer.settings.budgets.map {
+      API.ServerBudget(operation: $0.operation, milliseconds: $0.milliseconds)
+    },
+    origins: answer.origins.map {
+      API.OriginRates(service: $0.service, rates: $0.rates.map(\.rawValue))
+    })
+}
+
+struct ServerBatchStored: JournalEvent {
+  var level: JournalLevel { .info }
+  var msg = "ingest: stored"
+  var project: String
+  var service: String
+  var batch: String
+  var lines: Int
+  var operations: Int
+  /// The root operations sampled.
+  var roots: Int
+  /// The trace parts and lines of a rate or an origin vigil does not hold, taken as outside the sample.
+  var notHeld: Int
+  /// The trace parts and lines outside the sample with no problem, which are not stored.
+  var leftOut: Int
+  var unreadable: Int
+  var deploy: Int64?
+
+  enum CodingKeys: String, CodingKey {
+    case msg, project, service, batch, lines, operations, roots, unreadable, deploy
+    case notHeld = "rate_not_held"
+    case leftOut = "left_out"
+  }
+}
+
+extension APIError {
+  /// `errorBody` as the servers' API has it.
+  var serversErrorBody: API.ErrorBody {
+    API.ErrorBody(errors: [
+      API.ErrorEntry(
+        status: String(status.code), code: code.rawValue, title: status.reasonPhrase,
+        detail: detail, source: parameter.map { API.ErrorSource(parameter: $0) },
+        meta: retryAfterSeconds.map { API.ErrorMeta(retryAfterSeconds: $0) })
+    ])
+  }
+
+  /// A request the servers' `oneRPCAnswer` answers itself.
+  init(_ unanswered: OneRPCUnanswered) {
+    switch unanswered {
+    case .noSuchMethod(let path):
+      self.init(
+        status: .notFound, code: .notFound,
+        detail:
+          "\(path) is no method: the servers' SDK sends \(sendServerRecordsPath) and \(getServerSettingsPath)"
+      )
+    case .wrongVerb(let method, let allowed):
+      self.init(
+        status: .methodNotAllowed, code: .methodNotAllowed,
+        detail: "/\(API.pathPrefix)\(method) takes \(allowed.rawValue)")
+    case .unreadableInput(_, let why):
+      self.init(
+        status: .badRequest, code: .invalid, detail: "the body is not a batch: \(why)",
+        parameter: why.place)
+    case .unwritableOutput(_, let why):
+      self.init(
+        status: .internalServerError, code: .unexpected, detail: "the answer did not encode: \(why)"
+      )
+    }
+  }
+}

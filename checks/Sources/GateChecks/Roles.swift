@@ -41,9 +41,9 @@ public enum Role {
   public static let acceptanceTests = "AcceptanceTests"
   /// The one target that runs a program: the built vigil binary and a test's commands, by posix_spawn.
   public static let harness = "VigilHarness"
-  /// VigilSDK is an app's client of the same HTTP surface.
+  /// VigilSDK is an app's client of the same HTTP surface, and the two wires are its bodies' types.
   public static let acceptanceTestsMayTake: Set<String> = [
-    "VigilHarness", "VigilSDK", "VigilWire",
+    "VigilHarness", "VigilSDK", "VigilServerWire", "VigilWire",
   ]
 }
 

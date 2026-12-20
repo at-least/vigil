@@ -61,8 +61,14 @@ extension Gap {
   public func step(project slug: String) -> String {
     switch self {
     case .notRegistered(let service, _, _):
-      return "the release step registers the release last: git log --format=%H -n 1000 posted to "
-        + "/api/v1/releases?project=\(slug)&service=\(service)&version=<version>&build=<build> with a ci token"
+      // a server's release is its version alone
+      let (step, build) =
+        switch ServiceKind(named: service) {
+        case .app: ("the release step registers the release last", "&build=<build>")
+        case .server: ("the deploy step registers the release before it starts", "")
+        }
+      return "\(step): git log --format=%H -n 1000 posted to "
+        + "/api/v1/releases?project=\(slug)&service=\(service)&version=<version>\(build) with a ci token"
     case .noSymbolFile(_, _, _, let id, let binary):
       let upload =
         switch id.kind {

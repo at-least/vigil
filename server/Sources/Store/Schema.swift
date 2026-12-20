@@ -65,6 +65,17 @@ let schema: [SQL] = [
     PRIMARY KEY ("release_id", "install")
   )
   """,
+  // a server's processes alone, each once: the host its SDK named. Never swept, as a process may outlive the kept days,
+  // and its row is one a start
+  """
+  CREATE TABLE "instances" (
+    "service_id" INTEGER NOT NULL REFERENCES "services"("id") ON DELETE CASCADE,
+    "instance" TEXT NOT NULL,
+    "host" TEXT NOT NULL,
+    "first_seen" INTEGER NOT NULL,
+    PRIMARY KEY ("service_id", "instance")
+  )
+  """,
   """
   CREATE TABLE "deploys" (
     "id" INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -180,9 +191,9 @@ let schema: [SQL] = [
     PRIMARY KEY ("group_id", "dimension", "value")
   )
   """,
-  // `origin_service_id` is the service whose rate sampled it: an app's own, until a server follows an app's trace;
-  // `counts` is whether its launch was production's, and `problem` whether it failed, passed its budget or came from
-  // outside the sample, which sends problems alone
+  // `origin_service_id` is the service whose rate sampled it: an app's own, and of a server's
+  // the one its trace began at; `counts` is whether its sender was in production, and `problem` whether it failed, passed
+  // its budget or is an app's from outside the sample, which sends problems alone
   """
   CREATE TABLE "operations" (
     "id" INTEGER PRIMARY KEY AUTOINCREMENT,

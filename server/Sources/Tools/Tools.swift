@@ -147,7 +147,8 @@ public let tools: [Tool] = [
     summary:
       "A project's deploys in the window and its newest one, newest first, with their verdicts",
     details:
-      "A release is a deploy once \(liveInstalls) production installs sent it. Each has its commit range "
+      "An app's release is a deploy once \(liveInstalls) production installs sent it, and a server's at its first "
+      + "production record or settings call. Each has its commit range "
       + "(the registered commits since the previous deploy's, or why they are unknown), its verification "
       + "(watching until its next look, or decided: pass, regressed or inconclusive, with the sessions "
       + "and crashed sessions compared, estimated with those sampled beside them, the sessions sampled "

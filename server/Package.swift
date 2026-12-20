@@ -106,6 +106,11 @@ let package = Package(
         .product(name: "Crypto", package: "swift-crypto"),
       ],
       swiftSettings: strict),
+    // the writes of a call over a database of the test's own, which no target under Service makes and no answer shows
+    .testTarget(
+      name: "ServiceTests",
+      dependencies: ["Service", "Store", "Blobs", "Ingest", "Reports", "Domain"],
+      swiftSettings: strict),
     .target(name: "Tools", dependencies: ["Domain", "Findings"], swiftSettings: strict),
     .target(
       name: "Journal",
@@ -123,6 +128,8 @@ let package = Package(
         .product(name: "Logging", package: "swift-log"),
         .product(name: "VigilWire", package: "swift"),
         .product(name: "VigilWireServer", package: "swift"),
+        .product(name: "VigilServerWire", package: "swift"),
+        .product(name: "VigilServerWireServer", package: "swift"),
         .product(name: "HTTPTypes", package: "swift-http-types"),
         .product(name: "Hummingbird", package: "hummingbird"),
         .product(name: "NIOCore", package: "swift-nio"),
@@ -145,6 +152,7 @@ let package = Package(
       name: "AcceptanceTests",
       dependencies: [
         "VigilHarness", .product(name: "VigilWire", package: "swift"),
+        .product(name: "VigilServerWire", package: "swift"),
         // the Swift SDK's own queue and sender against a server; it is Apple's alone (MetricKit, os)
         .product(name: "VigilSDK", package: "swift", condition: .when(platforms: [.macOS])),
       ],

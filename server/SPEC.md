@@ -176,15 +176,15 @@ window's rows, never the table's.
   replaced with when (`replacedRates`), which ingest still takes for `rateHeldFor` after (an install asks for
   its settings once a day, and a batch sealed before may wait a day on its device), so two changes within that time
   refuse no install that asked before both; a change drops the replaced rates past it.
-- `releases(id, service_id, version, build NULL, registered_at NULL, commits JSON NULL, debug_ids JSON, app_binaries JSON NULL)`,
-  `UNIQUE(service_id, version, build)`; a server's release has no build. `debug_ids` holds every debug id of the
-  app's own the release named, with its kind and, when a report's frame said it, its binary's file name (`binaryName`,
-  which a declaration of a symbol-less binary takes): the launch's (the iOS executable's UUID, the R8 map id) and those
-  its reports' frames named in the app's own binaries (an embedded framework listed in `platform.ios.appBinaries`, an
-  NDK library inside the APK, under `/data/app/`). System libraries are never the app's: a report names a dozen beside
-  its own, and no upload can answer them. `app_binaries JSON NULL` is the binaries a production launch of the release
-  listed (`platform.ios.appBinaries`), recorded once: a diagnostic of the release is grouped by them whichever build's
-  launch sends it.
+- `releases(id, service_id, version, build, registered_at NULL, commits JSON NULL, debug_ids JSON, app_binaries JSON
+  NULL)`, `UNIQUE(service_id, version, build)`; a server's release has no build, kept as `''`. `debug_ids` holds every
+  debug id of the app's own the release named, with its kind and, when a report's frame said it, its binary's file name
+  (`binaryName`, which a declaration of a symbol-less binary takes): the launch's (the iOS executable's UUID, the R8 map
+  id) and those its reports' frames named in the app's own binaries (an embedded framework listed in
+  `platform.ios.appBinaries`, an NDK library inside the APK, under `/data/app/`). System libraries are never the app's:
+  a report names a dozen beside its own, and no upload can answer them. `app_binaries JSON NULL` is the binaries a
+  production launch of the release listed (`platform.ios.appBinaries`), recorded once: a diagnostic of the release is
+  grouped by them whichever build's launch sends it.
 - `release_installs(release_id, install)`: an app release's first `liveInstalls` production installs, the rule's whole
   need, so it holds no more rows a release and is never swept (it has no time to sweep by, and the last of those installs
   added again after a sweep would deploy a release twice). `install` is the first 8 bytes of the SHA-256 of the
@@ -193,7 +193,8 @@ window's rows, never the table's.
 - `deploys(id, release_id, at, previous_id NULL, range JSON, verification JSON)`, where `range` is
   `known([CommitSHA])` or `unknown(reason)` and `verification` is `watching(nextLookAt)` or `decided(Verdict,
   Evidence)`.
-- `batches(project_id, batch_id, received_at)`, primary key (project_id, batch_id): an app's batch is stored once.
+- `batches(project_id, batch_id, received_at)`, primary key (project_id, batch_id): a batch, an app's or a server's, is
+  stored once.
 - `reports(id, service_id, release_id, instance, received_at, kind, dedupe_key UNIQUE, logged_at NULL, trace_id NULL,
   blob_key NULL, symbolication JSON, next_try_at NULL, group_id NULL, counts, launch JSON NULL)`. `logged_at` is a logged
   error's own time, the instance's, which a brief's sample reads its instance's lines back from (5.3); a platform's
@@ -215,14 +216,16 @@ window's rows, never the table's.
   binary's file name and offset where none names one; no lines); the title the first exception (a logged error's
   site) and its message's first line; `outcome` its errors' (crash, hang, loggedError), which crash_rate's brief and
   the daily pass's order read.
-- `instances(service_id, instance, host, first_seen)`, a server's processes alone, written once an instance: the host
-  name its SDK sent, which `logs` and `trace` answer beside the instance, so an agent tells a cluster's machines apart.
+- `instances(service_id, instance, host, first_seen)`, a server's processes alone, written once an instance and never
+  swept (a process may outlive `keptDays`, and its row is one a start): the host name its SDK sent, which `logs` and
+  `trace` answer beside the instance, so an agent tells a cluster's machines apart.
 - `lines(id, service_id, release_id, instance, at, received_at, severity, message, attributes JSON, trace_id NULL,
   span_id NULL, weight, context_of_report NULL, context_of_operation NULL)`, indexed by (service_id, at), (service_id,
   severity, at) and (trace_id), and by each `context_of_` where it is set: `at` is the instance's time, which a window
   reads; `received_at` its arrival, which the sweep reads; `weight` 0 for a line sent only as a problem's context (the
   report or operation it came with, whose row takes it when deleted, and the worker with the report's body), which
-  counts nothing. The indexes over severity and trace come with their readers (stages 24 and 26).
+  counts nothing; a line sent with a server's trace as its problem's context names none, as its trace finds it. The
+  indexes over severity and trace come with their readers (stages 24 and 26).
 - `operations(id, service_id, release_id, instance, trace_id, span_id, parent_span_id NULL, name, started_at,
   received_at, duration_us, outcome, reason NULL, attributes JSON, count, weight, sampled, origin_service_id, is_root,
   counts, problem, UNIQUE(trace_id, span_id))`, indexed by (service_id, name), and by (trace_id) with its
@@ -488,14 +491,14 @@ such a file.
   vigil command, and answers the ids it read. A mapping without `pg_map_id` is refused: nothing in the app would
   name it; so is a stripped binary, which names no line. The body is stored once per id, under
   `symbols/<project>/<kind>/<debug id>`, an upload of the same kind and id replacing it.
-- `POST /api/v1/releases?project=&service=&version=&build=` (a server's without `build`) with the commits, newest first, as the body, one whole SHA (40 or
-  64 hex digits) a line as `git log --format=%H -n 1000` prints them (LF or CRLF), a line of anything else refused: a
-  registration. The step needs no previous release's name: a range starts after the previous deploy's newest commit,
-  of the same service, which must be among them. An app's
-  release step sends it last, so a release whose symbol files were refused is not registered; a server's deploy step
-  sends it before the new release starts, so the deploy its first record makes has its range. It never makes a
-  deploy, and CI never waits for a verdict. `service=` is `ios` or `android` until stage 25 takes a server's
-  registration: any other name is refused, as a typo would register nothing the apps send.
+- `POST /api/v1/releases?project=&service=&version=&build=` (a server's without `build`) with the commits, newest first,
+  as the body, one whole SHA (40 or 64 hex digits) a line as `git log --format=%H -n 1000` prints them (LF or CRLF), a
+  line of anything else refused: a registration. The step needs no previous release's name: a range starts after the
+  previous deploy's newest commit, of the same service, which must be among them. An app's release step sends it last,
+  so a release whose symbol files were refused is not registered; a server's deploy step sends it before the new release
+  starts, so the deploy its first record makes has its range. It never makes a deploy, and CI never waits for a verdict.
+  `service=` is `ios` or `android`, or a server's own name (`isName`), which takes no `build=`: one sent with it is
+  refused, as it is an app's registration under a mistyped name.
 - `project create` prints the curl calls, the apps' SDKs' start call and the server SDK's configuration.
 
 ### 5.3 The agents
@@ -647,19 +650,20 @@ left out in silence. The 400 drops every request the batch holds, so the SDK sen
 refuses a service, a version or a host the plan would, a span a library named "" goes as `unnamed`, and a duration is
 read off a clock that never steps back. A rate or an origin vigil does not hold is no such reason, as a process cut off
 from vigil cannot know its rate was changed: what was sampled by it is stored as outside the sample, its problems
-counted whole and the rest as their context, and the batch's journal line counts such parts. The SDK takes settings
-older than `rateHeldFor` as none, as the apps' do. Its settings (the rate, the threshold, each operation's time budget)
-are vigil's, set by `service set` as an app's are, so a server's are changed without a deploy; until it has them it
-sends its problems alone. Its queue is in memory, sent every few seconds and at a graceful stop: a process that dies
-loses the records of its last seconds, as a server's own crash is not vigil's to see (9). The queue holds at most
-`serverQueueBytes` (64 MiB, a guess, measured on no server): past it the oldest records go, and a `warn` line of its own
-in the queue says what went in the apps' words, `vigil.queue status=full dropped_lines=N dropped_payloads=M
-dropped_starts=0`, so one query reads every SDK's trims. A logger call and a span's end hand their record over and
-return: neither waits on the queue, the network or a lock held across a send, and neither throws, as both run on the
-server's request path. The SDK's own sends make no record: its AsyncHTTPClient is handed no Logger, and each send runs
-in a `ServiceContext` the SDK's own `Tracer` knows as its own, for which it makes no span, so a send can never be
-traced, sent and traced again. An `app` key is refused for a server batch, and a `server` key for an app's, as any app
-binary holds an app key and one forged record would make a service or deploy a release.
+counted whole and the rest as their context, its origin the server itself where the project has no service of the name.
+What is outside the sample with no problem is not stored, whoever said it was; the batch's journal line counts both
+(`rate_not_held`, `left_out`). The SDK takes settings older than `rateHeldFor` as none, as the apps' do. Its settings
+(the rate, the threshold, each operation's time budget) are vigil's, set by `service set` as an app's are, so a server's
+are changed without a deploy; until it has them it sends its problems alone. Its queue is in memory, sent every few
+seconds and at a graceful stop: a process that dies loses the records of its last seconds, as a server's own crash is
+not vigil's to see (9). The queue holds at most `serverQueueBytes` (64 MiB, a guess, measured on no server): past it the
+oldest records go, and a `warn` line of its own in the queue says what went in the apps' words, `vigil.queue status=full
+dropped_lines=N dropped_payloads=M dropped_starts=0`, so one query reads every SDK's trims. A logger call and a span's
+end hand their record over and return: neither waits on the queue, the network or a lock held across a send, and neither
+throws, as both run on the server's request path. The SDK's own sends make no record: its AsyncHTTPClient is handed no
+Logger, and each send runs in a `ServiceContext` the SDK's own `Tracer` knows as its own, for which it makes no span, so
+a send can never be traced, sent and traced again. An `app` key is refused for a server batch, and a `server` key for an
+app's, as any app binary holds an app key and one forged record would make a service or deploy a release.
 
 - **A line** is each logger call at its handler's level or above: its time, its level read into the four severities
   (`trace`, `debug`, `info` and `notice` info, `warning` warn, `error` error, `critical` fatal; swift-log's `notice`
@@ -769,10 +773,11 @@ AsyncHTTPClient logs nothing unless handed a Logger, and is handed none).
 ### 6.1 Ingest
 
 - An app's batch is one write transaction: its `batches` row, its session, its release and installs, its lines and
-  operations, its reports with their bodies. What was answered 2xx survives a crash. A batch already stored is
-  answered 200 and changes nothing. A server's batch is the same, its records of one process.
-- 429 (`BUSY`) past `callsPerProjectPerSecond` requests a second per project, from an actor `serve` owns; the first refusal
-  of a second is logged.
+  operations, its reports with their bodies. What was answered 2xx survives a crash. A batch already stored is answered
+  200 and changes nothing. A server's batch is the same, its records of one process; its origins are looked up by name
+  and never made, as a server's batch would else make an app's service.
+- 429 (`BUSY`) past `callsPerProjectPerSecond` requests a second per project and kind of key (a flood with the key any
+  app binary holds shuts out no server), from an actor `serve` owns; the first refusal of a second is logged.
 - A report's release is the one it names (an exit record's planted release, a diagnostic's own version and build),
   and the launch's when it names none (a version or a build left out or empty).
 - A production batch or settings call adds its install to `release_installs`; the `liveInstalls`th distinct install
@@ -1357,16 +1362,22 @@ Each was met in the Go server this one replaces or in the Swift ports, but 16, w
 
 ## 8. How it is verified
 
-- **Acceptance tests** are the `AcceptanceTests` target, whose only dependencies are `VigilHarness` (starts the
-  built `vigil` binary, server/.build/debug/vigil, which `swift test` builds, by posix_spawn (hazard 15), on a free port with a SQLite file and a `BLOB_DIR` of the test's own, and runs systemd's
-  notify socket in process, on POSIX sockets, as only HTTP and Outbound take NIO), `VigilWire` (to build batches)
-  and, on macOS, `VigilSDK` (an app's client of the same HTTP surface: its queue and sender against the server). They go in through HTTP and the CLI and read back
-  through them. Every process of a test's folder reads the test's own clock (`ServerClock`), which stands still until the test moves it, so no test rests on
-  how long its steps take; a test that reads back lines a real device stamped, as the iOS app's does, runs its server on the machine's (`withServerOnTheMachinesClock`). At most `testsAtOnce` of them hold a folder, and so run servers, at once (`withFolder`); the rest wait. The gate's import and manifest checks keep them from Store, Blobs, OneSQLite or a decision target. They are written from this file.
+- **Acceptance tests** are the `AcceptanceTests` target, whose only dependencies are `VigilHarness` (starts the built
+  `vigil` binary, server/.build/debug/vigil, which `swift test` builds, by posix_spawn (hazard 15), on a free port with
+  a SQLite file and a `BLOB_DIR` of the test's own, and runs systemd's notify socket in process, on POSIX sockets, as
+  only HTTP and Outbound take NIO), `VigilWire` and `VigilServerWire` (to build an app's and a server's batches) and, on
+  macOS, `VigilSDK` (an app's client of the same HTTP surface: its queue and sender against the server). They go in
+  through HTTP and the CLI and read back through them. Every process of a test's folder reads the test's own clock
+  (`ServerClock`), which stands still until the test moves it, so no test rests on how long its steps take; a test that
+  reads back lines a real device stamped, as the iOS app's does, runs its server on the machine's
+  (`withServerOnTheMachinesClock`). At most `testsAtOnce` of them hold a folder, and so run servers, at once
+  (`withFolder`); the rest wait. The gate's import and manifest checks keep them from Store, Blobs, OneSQLite or a
+  decision target. They are written from this file.
 - **Each acceptance test is seen failing** on a planted mutation of the code that decides it, before its stage is
   committed.
-- **Unit tests** of the decision targets take values and no database. `Store` tests write a SQLite file of their own.
-  The readers' tests read the recorded answers of the platforms' tools under server/testdata.
+- **Unit tests** of the decision targets take values and no database. `Store` tests and `Service`'s, which hold what a
+  call writes, write a SQLite file of their own. The readers' tests read the recorded answers of the platforms' tools
+  under server/testdata.
 - **The API**: GenerateAPITests holds the generated files to the schemas of sdk/swift/Schema, and OneRPC's own tests
   hold its wire format on Linux's and Apple's Foundation and in Kotlin; `Ingest.plan`'s unit tests hold what ingest
   refuses, skips and counts; AcceptanceTests on macOS (the SDK is Apple's alone) runs the Swift SDK's real queue and

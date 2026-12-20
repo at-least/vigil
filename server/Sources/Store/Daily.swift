@@ -31,7 +31,7 @@ let isYetToJudge: SQL = """
   json_array_length(deploys.verification, '$.watching.waitsFor') = 0
   """
 
-/// The minute a deploy's window after begins at. A release is a deploy at its third install, so what the first two met
+/// The minute a deploy's window after begins at. An app's release is a deploy at its third install, so what the first two met
 /// before it is in no window, and no verdict judges it.
 let firstMinuteJudged: SQL = "deploys.at / 60000000"
 

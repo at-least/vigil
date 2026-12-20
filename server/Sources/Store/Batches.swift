@@ -65,6 +65,17 @@ extension WriteTx {
       """)
   }
 
+  /// Keeps the host a server's process named, once.
+  public func addInstance(
+    _ instance: String, host: String, of service: ServiceID, at now: Timestamp
+  ) throws {
+    try db.execute(
+      """
+      INSERT INTO instances (service_id, instance, host, first_seen)
+      VALUES (\(service.rawValue), \(instance), \(host), \(now.rawValue)) ON CONFLICT DO NOTHING
+      """)
+  }
+
   /// Adds a production install of the release, by its digest (`installDigest`), while it has fewer than
   /// `liveInstalls`, the rule's whole need, answering how many distinct ones it then has; nil when the install was
   /// not added.
@@ -111,8 +122,9 @@ extension WriteTx {
     return DeployID(rawValue: id)
   }
 
-  /// Counts a session of the release in the minute `now` falls in: one sampled, and its weight.
-  public func countSession(
+  /// Counts a unit of the release's exposure, an app's session or a server's root operation, in the minute `now` falls in:
+  /// one sampled, and what it stands for.
+  public func countUnit(
     service: ServiceID, release: ReleaseID, at now: Timestamp, weight: Estimated
   ) throws {
     try db.execute(
@@ -125,8 +137,8 @@ extension WriteTx {
       """)
   }
 
-  /// Stores a line as a row at its own time by the instance's clock, with its weight: 1/rate for a sampled install's,
-  /// 0 for one sent as a problem's context (`contextOf`), which counts nothing.
+  /// Stores a line as a row at its own time by the instance's clock, with its weight: 0 for one sent as a
+  /// problem's context, which counts nothing. `contextOf` names an app's problem; a server's trace finds its own.
   public func insertLine(
     _ line: Line, weight: Estimated, contextOf: StoredContext?, service: ServiceID,
     release: ReleaseID, instance: String, receivedAt: Timestamp
@@ -148,7 +160,7 @@ extension WriteTx {
   }
 
   /// Stores an operation with its weight and whether its install was sampled, or answers nil when its trace's span
-  /// is stored already. An app's operation is a root, and its origin the app's own service.
+  /// is stored already.
   public func insertOperation(
     _ operation: StoredOperationInput, service: ServiceID, release: ReleaseID, instance: String,
     receivedAt: Timestamp
@@ -212,7 +224,7 @@ public struct StoredOperationInput: Equatable, Sendable {
   public var isRoot: Bool
   /// Only a production launch's operation counts toward rules and is shown as a sample.
   public var counts: Bool
-  /// It failed, passed its budget or came from outside the sample, which sends problems alone.
+  /// It failed or passed its budget, or an app's install outside the sample sent it, which sends problems alone.
   public var isProblem: Bool
 
   public init(
@@ -245,6 +257,12 @@ extension ReadTx {
     try db.value("SELECT app_binaries FROM releases WHERE id = \(release.rawValue)").map {
       try decoded([String].self, $0)
     }
+  }
+
+  /// Whether the release was deployed.
+  public func isDeployed(_ release: ReleaseID) throws -> Bool {
+    try db.value("SELECT EXISTS (SELECT 1 FROM deploys WHERE release_id = \(release.rawValue))")
+      ?? false
   }
 
   /// The reports the worker has not read.

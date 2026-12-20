@@ -310,8 +310,8 @@ compares them with the server's events.
 
 - `ingest: refused` (`method`, `path`, `status`, `code`, `detail`, `project`?, `token`?): a batch or a settings call
   refused; `project` once the key named one. A 400 is a batch the SDK then drops for good.
-- `ingest: refused` (`project`, `limit`, `detail`): a 429, past the requests a second. A second's first is written, the
-  rest of that second are not.
+- `ingest: refused` (`project`, `key`, `limit`, `detail`): a 429, past the requests a second with the project's keys of
+  that kind (`key`, `app` or `server`). A second's first is written, the rest of that second are not.
 - `ingest: old format refused` (`path`, `status`, `answered`): installed builds of an SDK from before `SendRecords`
   are sending to `/v1/batches`; each is answered 400 so the build drops the batch and stops. At most one line a
   second, `answered` the calls since the line before. Expected for months after an app moved to `SendRecords`, and
@@ -324,10 +324,16 @@ compares them with the server's events.
 **info**: what was stored and decided.
 
 - `ingest: stored` (`project`, `batch`, `lines`, `operations`, `reports`, `duplicate_reports`, `unreadable`,
-  `session`, `deploy`?): a batch; `deploy` when it made one.
+  `session`, `deploy`?): an app's batch; `deploy` when it made one.
+- `ingest: stored` (`project`, `service`, `batch`, `lines`, `operations`, `roots`, `rate_not_held`, `left_out`,
+  `unreadable`, `deploy`?): a server's batch; `roots` its sampled root operations, which are its exposure.
+  `left_out` counts the trace parts and lines outside the sample that held no problem, which are not stored, and
+  `rate_not_held` those sampled at a rate, or by a service, vigil does not hold, taken as outside it. That is above 0 for a
+  process cut off from vigil for two days while `service set` changed a rate, until its next batch is answered.
 - `ingest: already stored` (`project`, `batch`): a batch sent again.
-- `settings: answered` (`project`, `service`, `version`, `build`, `counts`, `deploy`?): an install's settings;
-  `counts` whether a production call counted its install, `deploy` when that install made one.
+- `settings: answered` (`project`, `service`, `version`, `build`, `counts`, `deploy`?): an install's
+  settings, or a server's process's (its `build` empty); `counts` whether it was a production call, `deploy` when it
+  made one.
 - `symbols: stored` (`project`, `symbol_files`): an upload, with the id of each symbol file it held.
 - `releases: registered` (`project`, `service`, `version`, `build`, `commits`): CI's registration, with how many
   commits.
@@ -396,7 +402,8 @@ SELECT r.version, r.build, sum(s.units_estimated), sum(s.units_sampled), sum(s.c
 FROM exposure_minutes s JOIN releases r ON r.id = s.release_id WHERE s.service_id = ? GROUP BY r.id;
 ```
 
-4. Why a release is no deploy yet (it needs `liveInstalls` production installs; `?` the service's id):
+4. Why an app's release is no deploy yet (it needs `liveInstalls` production installs; `?` the service's id; a server's
+   is one at its first production record or settings call, so one that is none sent nothing from production):
 
 ```sql
 SELECT r.version, r.build, count(*) FROM release_installs i JOIN releases r ON r.id = i.release_id

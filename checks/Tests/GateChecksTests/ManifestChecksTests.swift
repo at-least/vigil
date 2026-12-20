@@ -61,7 +61,7 @@ func messages(_ targets: [Target]) -> [String] {
       "remove \"AsyncHTTPClient\" from AcceptanceTests's dependencies in Package.swift: only Outbound "
         + "may import AsyncHTTPClient, so call Outbound's functions",
       "remove \"AsyncHTTPClient\" from AcceptanceTests's dependencies in Package.swift: AcceptanceTests takes only "
-        + "VigilHarness and VigilSDK and VigilWire, and goes in through HTTP and the CLI",
+        + "VigilHarness and VigilSDK and VigilServerWire and VigilWire, and goes in through HTTP and the CLI",
       "remove \"VigilWireServer\" from Worker's dependencies in Package.swift: only HTTP may import "
         + "VigilWireServer and VigilServerWireServer, the APIs' oneRPCAnswer and handler protocols, so call HTTP's "
         + "functions",
@@ -193,7 +193,8 @@ func messages(_ targets: [Target]) -> [String] {
     Target(
       name: "AcceptanceTests", type: .test,
       dependencies: [
-        .byName("VigilHarness"), .product("VigilWire"), .product("VigilSDK"),
+        .byName("VigilHarness"), .product("VigilWire"), .product("VigilServerWire"),
+        .product("VigilSDK"),
       ]),
   ]
   #expect(messages(allowed) == [])
@@ -207,7 +208,7 @@ func messages(_ targets: [Target]) -> [String] {
   #expect(
     messages(reaching) == [
       "remove \"Store\" from AcceptanceTests's dependencies in Package.swift: AcceptanceTests takes only "
-        + "VigilHarness and VigilSDK and VigilWire, and goes in through HTTP and the CLI",
+        + "VigilHarness and VigilSDK and VigilServerWire and VigilWire, and goes in through HTTP and the CLI",
       "remove \"Store\" from AcceptanceTests's dependencies in Package.swift: AcceptanceTests reaches Store "
         + "through AcceptanceTests → Store, and it reads back only through HTTP and the CLI",
       "remove \"VigilHarness\" from AcceptanceTests's dependencies in Package.swift: AcceptanceTests reaches "
