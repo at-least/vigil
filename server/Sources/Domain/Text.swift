@@ -48,6 +48,9 @@ func listed(_ numbers: [String]) -> String {
   return numbers.dropLast().joined(separator: ", ") + " and " + last
 }
 
+/// A setup item's id is this and the project's slug.
+public let setupPrefix = "setup-"
+
 /// Why no deploy settled a fix, in the one wording the status tool and the brief show: the deploys that held its
 /// commit, by what kept each from judging it; with none, the question whether the commit ever shipped.
 public func unsettledFixWords(_ unsettled: [UnsettledFix], project: String) -> String {
@@ -63,7 +66,7 @@ public func unsettledFixWords(_ unsettled: [UnsettledFix], project: String) -> S
     sentences.append(
       "\(deploys(unread.map(\.deploy))) held the commit, but \(unread.count == 1 ? "its window" : "their windows") "
         + "held unsymbolicated errors, any of which may be the error it fixed: vigil brief --id "
-        + "setup-\(project) names the missing symbol files.")
+        + "\(setupPrefix)\(project) names the missing symbol files.")
   }
   let few = unsettled.compactMap { one -> (DeployID, Sampled)? in
     if case .tooFewSessions(let sessions) = one.why { (one.deploy, sessions) } else { nil }

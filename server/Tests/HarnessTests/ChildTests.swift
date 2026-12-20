@@ -122,7 +122,7 @@ import Testing
 
 @Test func aMachineLockIsHeldByOneTakerAtATime() async throws {
   let name = "harness-test-\(UUID().uuidString)"
-  let path = "/tmp/vigil-\(name).lock"
+  let path = machineLockPath(name)
   defer { unsafe unlink(path) }
   let order = Mutex<[String]>([])
   try await withThrowingTaskGroup(of: Void.self) { group in

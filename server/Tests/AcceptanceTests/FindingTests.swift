@@ -117,27 +117,27 @@ func fixTimeline(
       let ci = try await createToken(server, "release-step", scope: "ci")
       let agent = try await createToken(server, "daily-agent")
       await credentials.set(key: key, ci: ci, agent: agent)
-      try await registerRelease(server, ci: ci, "1.0", ["c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1"])
+      try await registerRelease(server, ci: ci, "1.0", [c1])
       try await launches(server, key: key, version: "1.0", count: 4)
     },
     { server in
       let (key, ci) = (await credentials.key, await credentials.ci)
       try await registerRelease(
         server, ci: ci, "2.0",
-        ["c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2", "c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1"])
+        [c2, c1])
       try await launches(server, key: key, version: "2.0", count: 4, exits: [crashG(1)])
     },
     { server in
       let (key, ci, agent) = (await credentials.key, await credentials.ci, await credentials.agent)
       let fixed = try await verb(
         server, token: agent,
-        ["fix", "--id", "1", "--commit", "c9c9c9c9c9c9c9c9c9c9c9c9c9c9c9c9c9c9c9c9"])
+        ["fix", "--id", "1", "--commit", c9])
       guard fixed.end == .exited(0) else {
         throw HarnessError(description: "fix 1: \(fixed.end) \(fixed.stdout)")
       }
       try await registerRelease(
         server, ci: ci, "3.0",
-        ["c8c8c8c8c8c8c8c8c8c8c8c8c8c8c8c8c8c8c8c8", "c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2"])
+        [c8, c2])
       try await launches(server, key: key, version: "3.0", count: 100)
     },
     { server in
@@ -145,7 +145,7 @@ func fixTimeline(
       states.append(try await state(server, token: agent, "1"))
       try await registerRelease(
         server, ci: ci, "4.0",
-        ["c9c9c9c9c9c9c9c9c9c9c9c9c9c9c9c9c9c9c9c9", "c8c8c8c8c8c8c8c8c8c8c8c8c8c8c8c8c8c8c8c8"])
+        [c9, c8])
       // 3.0's 100 sessions without a crash ask 250 of 4.0 to decide
       try await launches(server, key: key, version: "4.0", count: 250, exits: fourth)
     },
@@ -245,7 +245,7 @@ func fixTimeline(
       { server, credentials in
         try await registerRelease(
           server, ci: await credentials.ci, "5.0",
-          ["cacacacacacacacacacacacacacacacacacacaca", "c9c9c9c9c9c9c9c9c9c9c9c9c9c9c9c9c9c9c9c9"])
+          [ca, c9])
         try await launches(
           server, key: await credentials.key, version: "5.0", count: 4, exits: [crashG(1)])
       },
@@ -299,7 +299,7 @@ actor WorkRows {
       #expect(
         try await verb(
           server, token: agent,
-          ["fix", "--id", "1", "--commit", "c9c9c9c9c9c9c9c9c9c9c9c9c9c9c9c9c9c9c9c9"]
+          ["fix", "--id", "1", "--commit", c9]
         ).end == .exited(0))
       #expect(try await work(server, token: agent).map(\.id) == ["setup-shop"])
       let all = try await work(server, token: agent, all: true)
@@ -460,20 +460,20 @@ actor DeployRows {
       let ci = try await createToken(server, "release-step", scope: "ci")
       let agent = try await createToken(server, "daily-agent")
       await credentials.set(key: key, ci: ci, agent: agent)
-      try await registerRelease(server, ci: ci, "1.0", ["c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1"])
+      try await registerRelease(server, ci: ci, "1.0", [c1])
       try await launches(server, key: key, version: "1.0", count: 4)
     },
     { server in
       try await registerRelease(
         server, ci: await credentials.ci, "2.0",
-        ["c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2", "c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1"])
+        [c2, c1])
       try await launches(
         server, key: await credentials.key, version: "2.0", count: 4, exits: [crashG(1)])
     },
     { server in
       let agent = await credentials.agent
       for deployed in [
-        "c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1", "c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2",
+        c1, c2,
       ] {
         let refused = try await verb(
           server, token: agent, ["fix", "--id", "1", "--commit", deployed])
@@ -485,7 +485,7 @@ actor DeployRows {
       #expect(try errors(Data(short.stdout.utf8)).map(\.code) == ["PARAMETER_ERROR.INVALID"])
       let fixed = try await verb(
         server, token: agent,
-        ["fix", "--id", "1", "--commit", "c9c9c9c9c9c9c9c9c9c9c9c9c9c9c9c9c9c9c9c9"])
+        ["fix", "--id", "1", "--commit", c9])
       #expect(fixed.end == .exited(0))
       #expect(try await state(server, token: agent, "1") == "fixed")
     },
@@ -501,9 +501,8 @@ actor DeployRows {
         String.init))
     let ci = try await createToken(server, "release-step", scope: "ci")
     let agent = try await createToken(server, "daily-agent")
-    let uuid = "3aa44474-dc71-3f3c-aded-94c8db9fbbbb"
     let ios = API.Platform.ios(
-      executableUUID: try #require(UUID(uuidString: uuid)), appBinaries: ["MXProbe"])
+      executableUUID: try #require(UUID(uuidString: mxProbe)), appBinaries: ["MXProbe"])
     let other = API.Platform.ios(executableUUID: UUID(), appBinaries: ["MXProbe"])
     #expect(
       try await sendRecords(
@@ -519,7 +518,7 @@ actor DeployRows {
     let gaps = try await work(server, token: agent).filter { $0.kind == "setup" }
     #expect(gaps.map(\.id) == ["setup-probe", "setup-shop"])
     let debugIDs = gaps.map { $0.gaps?.compactMap(\.debugID) }
-    #expect(debugIDs == [[uuid], [libcrasher]])
+    #expect(debugIDs == [[mxProbe], [libcrasher]])
     for (project, file) in [("probe", "ios/MXProbe.dwarf"), ("shop", "symbolicate/libcrasher.so")] {
       #expect(
         try await uploadSymbolFile(server, ci: ci, project: project, fixture(file)).status == 200)
@@ -538,7 +537,7 @@ actor DeployRows {
     try await waitForTheWorker(server)
     #expect(try await work(server, token: agent).map(\.id) == ["setup-shop"])
     for arguments in [
-      ["fix", "--commit", "c9c9c9c9c9c9c9c9c9c9c9c9c9c9c9c9c9c9c9c9"], ["note", "--text", "x"],
+      ["fix", "--commit", c9], ["note", "--text", "x"],
       ["dismiss", "--reason", "x"],
       ["reopen", "--reason", "x"],
     ] {

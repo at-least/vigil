@@ -54,42 +54,37 @@ func event(_ server: Server, token: String, _ id: Int64) async throws -> EventAn
   return try JSONDecoder().decode(EventAnswer.self, from: Data(run.stdout.utf8)).event
 }
 
-/// Waits until the worker has read every stored report, at most 20 s. The last one's journal line comes after its read
-/// is stored, so a test that reads the line waits for it (`waitForJournal`).
+/// Waits until the worker has read every stored report. The last one's journal line comes after its read is stored, so a
+/// test that reads the line waits for it (`waitForJournal`).
 func waitForTheWorker(_ server: Server) async throws {
-  for _ in 0..<400 {
-    let health = try await server.send(.get, "/health")
-    if String(decoding: health.body, as: UTF8.self).hasPrefix("ok, 0 reports waiting") {
-      return
-    }
-    try await Task.sleep(for: .milliseconds(50))
+  guard try await becomesTrue({ try await health(server).hasPrefix("ok, 0 reports waiting") })
+  else {
+    throw HarnessError(
+      description: "reports still wait after \(waitedBeforeGivingUp): \(try server.journal())")
   }
-  throw HarnessError(description: "reports still wait after 20 s: \(try server.journal())")
 }
 
-/// Waits until no report waits and none's read failed, at most 20 s: a failed read due again is read by the worker
-/// after the start's passes, which do not wait for it.
+/// Waits until no report waits and none's read failed: a failed read due again is read by the worker after the start's
+/// passes, which do not wait for it.
 func waitForTheFailedReads(_ server: Server) async throws {
-  for _ in 0..<400 {
-    let health = try await server.send(.get, "/health")
-    if String(decoding: health.body, as: UTF8.self) == "ok, 0 reports waiting\n" {
-      return
-    }
-    try await Task.sleep(for: .milliseconds(50))
+  guard try await becomesTrue({ try await health(server) == "ok, 0 reports waiting\n" }) else {
+    throw HarnessError(
+      description: "a read still fails after \(waitedBeforeGivingUp): \(try server.journal())")
   }
-  throw HarnessError(description: "a read still fails after 20 s: \(try server.journal())")
 }
 
-/// Waits for `count` journal lines holding `text`, at most 20 s.
+private func health(_ server: Server) async throws -> String {
+  String(decoding: try await server.send(.get, "/health").body, as: UTF8.self)
+}
+
+/// Waits for `count` journal lines holding `text`.
 func waitForJournal(_ server: Server, _ text: String, count: Int = 1) async throws {
-  for _ in 0..<400 {
-    if try server.journal().count(where: { $0.contains(text) }) >= count {
-      return
-    }
-    try await Task.sleep(for: .milliseconds(50))
+  guard try await becomesTrue({ try server.journal().count { $0.contains(text) } >= count }) else {
+    throw HarnessError(
+      description:
+        "fewer than \(count) journal lines hold \(text) after \(waitedBeforeGivingUp): \(try server.journal())"
+    )
   }
-  throw HarnessError(
-    description: "fewer than \(count) journal lines hold \(text): \(try server.journal())")
 }
 
 /// A native crash's exit record, its tombstone the recorded one, of the process `pid`.
@@ -102,6 +97,9 @@ func nativeCrash(pid: Int32) throws -> API.AndroidExit {
 }
 
 let libcrasher = "ebd996d6f8168c0919d9d8c41867b9bf28f72a65"
+
+/// The debug id of ios/MXProbe.dwarf, the executable the recorded MetricKit payloads are of.
+let mxProbe = "3aa44474-dc71-3f3c-aded-94c8db9fbbbb"
 
 @Test func aReportLeftWaitingByAStopIsSymbolicatedAtStart() async throws {
   // a stop between the batch's answer and the worker's reading leaves the reports waiting: a server without its
@@ -167,7 +165,7 @@ let libcrasher = "ebd996d6f8168c0919d9d8c41867b9bf28f72a65"
     let payload = String(decoding: try fixture("ios/crash-diagnostic.json"), as: UTF8.self)
     let ios = API.Platform.ios(
       executableUUID:
-        try #require(UUID(uuidString: "3AA44474-DC71-3F3C-ADED-94C8DB9FBBBB")),
+        try #require(UUID(uuidString: mxProbe)),
       appBinaries: ["MXProbe"])
     let batch = try makeBatch(diagnostics: [payload], platform: ios)
     #expect(try await sendRecords(server, key: key, batch).status == 200)

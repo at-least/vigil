@@ -37,7 +37,7 @@ import VigilWire
     #expect(elsewhere != payload)
     let ios = API.Platform.ios(
       executableUUID:
-        try #require(UUID(uuidString: "3AA44474-DC71-3F3C-ADED-94C8DB9FBBBB")),
+        try #require(UUID(uuidString: mxProbe)),
       appBinaries: ["MXProbe"])
     for body in [payload, elsewhere] {
       let batch = try makeBatch(diagnostics: [body], platform: ios)

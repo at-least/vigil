@@ -1,5 +1,10 @@
 import Foundation
 
+/// The file this machine's lock `name` is taken on.
+public func machineLockPath(_ name: String) -> String {
+  "/tmp/vigil-\(name).lock"
+}
+
 /// Runs `body` while holding this machine's lock `name`, which one taker holds at a time, in this process or another.
 /// It is an flock on a path under /tmp, which no checkout and no session's temporary folder owns, so the kernel
 /// releases it however its holder ends. A wait is said once on standard error, with what the holder wrote: its pid and
@@ -7,7 +12,7 @@ import Foundation
 public func withMachineLock<T>(
   _ name: String, holder: String, _ body: () async throws -> T
 ) async throws -> T {
-  let path = "/tmp/vigil-\(name).lock"
+  let path = machineLockPath(name)
   let descriptor = unsafe open(path, O_RDWR | O_CREAT | O_CLOEXEC, 0o666)
   guard descriptor >= 0 else {
     throw HarnessError(

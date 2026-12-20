@@ -33,11 +33,11 @@ struct Uploaded: Decodable, Equatable {
       ),
       (
         try fixture("symbolicate/libcrasher.so"),
-        [.init(kind: "elf", debugID: "ebd996d6f8168c0919d9d8c41867b9bf28f72a65")]
+        [.init(kind: "elf", debugID: libcrasher)]
       ),
       (
         try fixture("ios/MXProbe.dwarf"),
-        [.init(kind: "machO", debugID: "3aa44474-dc71-3f3c-aded-94c8db9fbbbb")]
+        [.init(kind: "machO", debugID: mxProbe)]
       ),
       (
         try fixture("debuginfo/names.dSYM"),

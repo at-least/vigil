@@ -240,7 +240,7 @@ func listeningPort(_ output: URL, errors: URL, serving: Child) async throws -> I
         description:
           "vigil serve exited before it listened; \(whatWasWritten(to: [output, errors]))")
     }
-    try await Task.sleep(for: .milliseconds(50))
+    try await Task.sleep(for: pollEvery)
   }
   throw HarnessError(
     description:

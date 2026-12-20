@@ -77,16 +77,19 @@ public func withServer(
   }
 }
 
-/// Waits until `server` answers /health 200 while `serving` runs, asking `polls` times 50 ms apart; throws, with what
+/// Waits until `server` answers /health 200 while `serving` runs, asking `polls` times (`becomesTrue(within:)`); throws, with what
 /// serve wrote to `errors`, that it ended first or that it did not answer when the polls run out. The refusal holds the
 /// text, not the file's path: the test's folder, `errors` with it, is deleted before the refusal is read.
-func waitForHealth(_ server: Server, serving: Child, errors: URL, polls: Int = 400) async throws {
-  for _ in 0..<polls where serving.isRunning {
-    if (try? await server.send(.get, "/health"))?.status == 200 {
-      return
-    }
-    try await Task.sleep(for: .milliseconds(50))
+func waitForHealth(
+  _ server: Server, serving: Child, errors: URL, polls: Int = pollsBeforeGivingUp
+) async throws {
+  var answered = false
+  _ = try await becomesTrue(within: polls) {
+    guard serving.isRunning else { return true }
+    answered = (try? await server.send(.get, "/health"))?.status == 200
+    return answered
   }
+  if answered { return }
   // whether it ended, taken before serve.err is read: an end seen after would come with a text read before serve's
   // last lines
   let hasEnded = !serving.isRunning
@@ -96,7 +99,7 @@ func waitForHealth(_ server: Server, serving: Child, errors: URL, polls: Int = 4
   }
   throw HarnessError(
     description:
-      "serve did not answer /health 200 at \(server.url) within \(polls) polls 50 ms apart; \(said)"
+      "serve did not answer /health 200 at \(server.url) within \(polls) polls \(pollEvery) apart; \(said)"
   )
 }
 

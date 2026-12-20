@@ -267,15 +267,13 @@ func findingOne(_ folder: URL) async throws -> String {
   }
 }
 
-/// Waits until serve fed the watchdog `count` times, at most 20 s.
+/// Waits until serve fed the watchdog `count` times.
 private func waitForWatchdog(_ notify: FakeNotifySocket, _ count: Int) async throws {
-  for _ in 0..<400 {
-    if notify.taken.count(where: { $0 == "WATCHDOG=1" }) >= count {
-      return
-    }
-    try await Task.sleep(for: .milliseconds(50))
+  guard try await becomesTrue({ notify.taken.count { $0 == "WATCHDOG=1" } >= count }) else {
+    throw HarnessError(
+      description:
+        "serve told systemd \(notify.taken), not \(count) WATCHDOG=1, \(waitedBeforeGivingUp) long")
   }
-  throw HarnessError(description: "serve told systemd \(notify.taken), not \(count) WATCHDOG=1")
 }
 
 @Test func serveTellsSystemdItIsReadyAndFeedsTheWatchdog() async throws {

@@ -14,24 +14,18 @@ struct DWARFSections {
   var strOffsets: [UInt8]?
   var rngLists: [UInt8]?
 
-  /// The names `store` keeps, each after "debug_".
-  static let kept = [
-    "abbrev", "info", "str", "line", "ranges", "addr", "line_str", "str_offsets", "rnglists",
-  ]
+  /// The sections kept, each by its name after "debug_".
+  static let kept: [(name: String, data: any WritableKeyPath<DWARFSections, [UInt8]?> & Sendable)] =
+    [
+      ("abbrev", \.abbrev), ("info", \.info), ("str", \.str), ("line", \.line),
+      ("ranges", \.ranges), ("addr", \.addr), ("line_str", \.lineStr),
+      ("str_offsets", \.strOffsets), ("rnglists", \.rngLists),
+    ]
 
+  /// Keeps `data` where `name` is a section's that is read, and drops any other's.
   mutating func store(_ data: [UInt8], as name: String) {
-    switch name {
-    case "abbrev": abbrev = data
-    case "info": info = data
-    case "str": str = data
-    case "line": line = data
-    case "ranges": ranges = data
-    case "addr": addr = data
-    case "line_str": lineStr = data
-    case "str_offsets": strOffsets = data
-    case "rnglists": rngLists = data
-    default: break
-    }
+    guard let section = Self.kept.first(where: { $0.name == name }) else { return }
+    self[keyPath: section.data] = data
   }
 }
 

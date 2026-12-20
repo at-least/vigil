@@ -21,7 +21,18 @@ public struct BlobKey: RawRepresentable, Hashable, Sendable, Codable {
   }
 
   public static func symbolFile(_ debugID: DebugID, project: ProjectID) -> BlobKey {
-    BlobKey(rawValue: "symbols/\(project.rawValue)/\(debugID.kind.rawValue)/\(debugID.id)")
+    BlobKey(
+      rawValue: "\(symbols)/\(project.rawValue)/\(debugID.kind.rawValue)/\(debugID.id)")
+  }
+
+  /// The folder of the symbol files, beside one for each `DatedBody`.
+  static let symbols = "symbols"
+
+  /// Every folder that holds bodies of the project.
+  public static func folders(of project: ProjectID) -> [BlobKey] {
+    (DatedBody.allCases.map(\.rawValue) + [symbols]).map {
+      BlobKey(rawValue: "\($0)/\(project.rawValue)")
+    }
   }
 }
 
@@ -136,7 +147,7 @@ public struct Blobs: Sendable {
   /// process's upload in flight has one.
   public func deleteInterruptedSymbolFileWrites() throws -> Int {
     var deleted = 0
-    let symbols = root.appending(path: "symbols")
+    let symbols = root.appending(path: BlobKey.symbols)
     for project in try names(in: symbols) {
       for kind in try names(in: symbols.appending(path: project)) {
         let folder = symbols.appending(path: "\(project)/\(kind)")

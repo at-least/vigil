@@ -17,6 +17,9 @@ func timeline(_ steps: [(offset: Int64, step: (Server) async throws -> Void)]) a
 
 let c1 = "c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1"
 let c2 = "c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2"
+let c3 = "c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3"
+let c4 = "c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4"
+let c5 = "c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5"
 let c8 = "c8c8c8c8c8c8c8c8c8c8c8c8c8c8c8c8c8c8c8c8"
 let c9 = "c9c9c9c9c9c9c9c9c9c9c9c9c9c9c9c9c9c9c9c9"
 let ca = "cacacacacacacacacacacacacacacacacacacaca"
@@ -196,9 +199,6 @@ func findingOneOfTwo(
   #expect(seen == ["ok, 0 reports waiting, 1 failed\n", "watching", "regressed", "1"])
 }
 
-actor Folder {
-  var url: URL?
-
 /// A report whose read keeps failing holds its window's verdict to `adoptionDeadline` and no longer; what is decided
 /// then names it, in the deploys answer and the journal.
 @Test func aVerdictAtItsDeadlineSaysTheReportsStillToBeRead() async throws {
@@ -250,6 +250,9 @@ actor Folder {
   ])
   #expect(seen == ["pass", "1", nil, "1"])
 }
+
+actor Folder {
+  var url: URL?
 
   func set(_ url: URL) {
     self.url = url

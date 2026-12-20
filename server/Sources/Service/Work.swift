@@ -129,9 +129,6 @@ extension Service {
   }
 }
 
-/// A setup item's id is this and the project's slug.
-public let setupPrefix = "setup-"
-
 private func move(
   _ finding: StoredFinding, _ event: FindingEvent, by token: TokenName, now: Timestamp, tx: WriteTx
 ) throws -> FindingState {

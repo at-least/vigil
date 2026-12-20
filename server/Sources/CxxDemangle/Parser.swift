@@ -21,8 +21,7 @@ struct Parser {
   /// What a substitution `S_`, `S0_`, ... refers to, in the order the name introduced it.
   var substitutions: [NodeID] = []
   var scope = TemplateScope()
-  /// Counted where the grammar recurses: in parseType, parseExpression, parseEncoding, parseTemplateArg, parseName,
-  /// parseUnresolvedName and parseTemplateParamDecl, which every recursion passes through.
+  /// Counted by `descend()`, whose callers are the productions every recursion of the grammar passes through.
   private var depth = 0
   /// One set per parse: a node of either set is told apart from a copy by identity.
   // lookup: read by the substitution's letter

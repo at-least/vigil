@@ -31,6 +31,30 @@ private func linesWhere(project: ProjectID, instance: String?, from: Timestamp, 
   """
 }
 
+/// The read of `ReadTx.lines`.
+func linesQuery(
+  project: ProjectID, instance: String?, from: Timestamp, to: Timestamp, skip: Int, limit: Int
+) -> SQL {
+  """
+  SELECT lines.at, lines.instance, releases.version, releases.build, lines.severity, lines.message
+  FROM lines JOIN releases ON releases.id = lines.release_id
+  WHERE \(sql: linesWhere(project: project, instance: instance, from: from, to: to))
+  ORDER BY lines.at, lines.id LIMIT \(limit) OFFSET \(skip)
+  """
+}
+
+/// The read of `ReadTx.lastLines`, newest first.
+func lastLinesQuery(
+  project: ProjectID, instance: String, from: Timestamp, to: Timestamp, limit: Int
+) -> SQL {
+  """
+  SELECT lines.at, lines.instance, releases.version, releases.build, lines.severity, lines.message
+  FROM lines JOIN releases ON releases.id = lines.release_id
+  WHERE \(sql: linesWhere(project: project, instance: instance, from: from, to: to))
+  ORDER BY lines.at DESC, lines.id DESC LIMIT \(limit)
+  """
+}
+
 extension ProjectSignal {
   init(row: SQLiteRow) throws {
     self.init(slug: try row["slug"], lastBatchAt: try row.rawIfAny("last_batch_at"))
@@ -51,12 +75,8 @@ extension ReadTx {
     project: ProjectID, instance: String?, from: Timestamp, to: Timestamp, skip: Int, limit: Int
   ) throws -> [StoredLine] {
     try db.rows(
-      """
-      SELECT lines.at, lines.instance, releases.version, releases.build, lines.severity, lines.message
-      FROM lines JOIN releases ON releases.id = lines.release_id
-      WHERE \(sql: linesWhere(project: project, instance: instance, from: from, to: to))
-      ORDER BY lines.at, lines.id LIMIT \(limit) OFFSET \(skip)
-      """
+      linesQuery(
+        project: project, instance: instance, from: from, to: to, skip: skip, limit: limit)
     ).map(StoredLine.init(row:))
   }
 
@@ -75,12 +95,7 @@ extension ReadTx {
     project: ProjectID, instance: String, from: Timestamp, to: Timestamp, limit: Int
   ) throws -> [StoredLine] {
     try db.rows(
-      """
-      SELECT lines.at, lines.instance, releases.version, releases.build, lines.severity, lines.message
-      FROM lines JOIN releases ON releases.id = lines.release_id
-      WHERE \(sql: linesWhere(project: project, instance: instance, from: from, to: to))
-      ORDER BY lines.at DESC, lines.id DESC LIMIT \(limit)
-      """
+      lastLinesQuery(project: project, instance: instance, from: from, to: to, limit: limit)
     ).map(StoredLine.init(row:)).reversed()
   }
 

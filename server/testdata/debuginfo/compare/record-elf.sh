@@ -35,13 +35,9 @@ sort "$list" |
     {
       printf "# llvm-symbolizer of the Android NDK %s (%s) on %s\n" "$ndk" \
         "$("$bin/llvm-symbolizer" --version | sed -n "s/.*LLVM version //p")" "${so##*/}"
-      awk "BEGIN { RS = \"\"; FS = \"\n\" } {
-        printf \"%s\", \$1
-        for (i = 2; i < NF; i += 2) { sub(/:[0-9]+\$/, \"\", \$(i + 1)); printf \"\n\t%s\t%s\", \$i, \$(i + 1) }
-        printf \"\n\"
-      }" "$so.raw.tmp"
+      awk -f "$2/../llvm-symbolizer-answers.awk" "$so.raw.tmp"
     } >"$so.llvm-symbolizer.tmp"
     rm "$so.raw.tmp"
     mv "$so.llvm-symbolizer.tmp" "$so.llvm-symbolizer.txt"
     echo "recorded $so.llvm-symbolizer.txt: $(wc -l <"$so.addresses") addresses"
-  ' _ {}
+  ' _ {} "$here"

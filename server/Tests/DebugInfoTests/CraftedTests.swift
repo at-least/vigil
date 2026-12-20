@@ -138,13 +138,14 @@ func symbolsSharingANameAreSortedWithoutComparingItForEach() throws {
   #expect(budget.bytesSpent < 4 * bytes.count)
 }
 
+/// No two names keep their bytes in one place, and every place has a name.
 @Test func eachKeptDWARFSectionIsStored() {
-  for name in DWARFSections.kept {
-    var sections = DWARFSections()
-    sections.store([1], as: name)
-    let stored = Mirror(reflecting: sections).children.filter {
-      String(describing: $0.value) != "nil"
-    }
-    #expect(stored.count == 1, "\(name)")
+  var sections = DWARFSections()
+  for (index, section) in DWARFSections.kept.enumerated() {
+    sections.store([UInt8(index)], as: section.name)
   }
+  for (index, section) in DWARFSections.kept.enumerated() {
+    #expect(sections[keyPath: section.data] == [UInt8(index)], "\(section.name)")
+  }
+  #expect(Mirror(reflecting: sections).children.count == DWARFSections.kept.count)
 }

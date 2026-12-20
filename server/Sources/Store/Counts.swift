@@ -212,11 +212,15 @@ extension ReadTx {
 
   /// The group's reports that arrived in `time`'s hour and keep their bodies.
   public func keptBodies(of group: GroupID, inHourOf time: Timestamp) throws -> Int {
-    let start = time.hour * 3_600_000_000
-    return try db.value(
-      """
-      SELECT COUNT(*) FROM reports WHERE group_id = \(group.rawValue) AND blob_key IS NOT NULL
-      AND received_at >= \(start) AND received_at < \(start + 3_600_000_000)
-      """) ?? 0
+    try db.value(keptBodiesQuery(of: group, inHourOf: time)) ?? 0
   }
+}
+
+/// The read of `ReadTx.keptBodies`.
+func keptBodiesQuery(of group: GroupID, inHourOf time: Timestamp) -> SQL {
+  let start = time.hour * 3_600_000_000
+  return """
+    SELECT COUNT(*) FROM reports WHERE group_id = \(group.rawValue) AND blob_key IS NOT NULL
+    AND received_at >= \(start) AND received_at < \(start + 3_600_000_000)
+    """
 }

@@ -467,8 +467,8 @@ let launch = ReportLaunch(
     "SELECT dimension, value, count FROM group_shares ORDER BY dimension")
   #expect(
     shares == [
-      ["TEXT device_model", "TEXT Pixel 8", "INTEGER 11"],
-      ["TEXT os_version", "TEXT 14", "INTEGER 11"],
+      ["TEXT device_model", "TEXT Pixel 8", "INTEGER \(installsPerHour + 1)"],
+      ["TEXT os_version", "TEXT 14", "INTEGER \(installsPerHour + 1)"],
     ])
 }
 
@@ -622,27 +622,24 @@ let launch = ReportLaunch(
 /// The logs tool's and the brief's reads of lines search the index over (service, time) first (SPEC section 4).
 @Test func linesAreFoundThroughTheirServicesTimeIndex() async throws {
   let (store, _) = try await makeStore()
-  let plan = try await store.storedValues(
-    ["detail"],
-    """
-    EXPLAIN QUERY PLAN SELECT message FROM lines WHERE service_id IN (1, 2) AND at BETWEEN 0 AND 10
-    AND instance = 'a' ORDER BY at, id
-    """)
-  #expect(
-    plan.flatMap { $0 }.contains {
-      $0.contains("USING INDEX lines_by_time (service_id=? AND at>? AND at<?)")
-    },
-    "\(plan)")
+  for query in [
+    linesQuery(project: project, instance: nil, from: now, to: now.adding(10), skip: 0, limit: 10),
+    linesQuery(project: project, instance: "a", from: now, to: now.adding(10), skip: 0, limit: 10),
+    lastLinesQuery(project: project, instance: "a", from: now, to: now.adding(10), limit: 10),
+  ] {
+    let plan = try await store.storedValues(["detail"], "EXPLAIN QUERY PLAN \(sql: query)")
+    #expect(
+      plan.flatMap { $0 }.contains {
+        $0.contains("USING INDEX lines_by_time (service_id=? AND at>? AND at<?)")
+      },
+      "\(plan)")
+  }
 }
 
 @Test func aGroupsReportsAreFoundThroughAnIndex() async throws {
   let (store, _) = try await makeStore()
-  let plan = try await store.storedValues(
-    ["detail"],
-    """
-    EXPLAIN QUERY PLAN SELECT COUNT(*) FROM reports WHERE group_id = 1 AND blob_key IS NOT NULL
-    AND received_at >= 0 AND received_at < 10
-    """)
+  let query = keptBodiesQuery(of: GroupID(rawValue: 1), inHourOf: now)
+  let plan = try await store.storedValues(["detail"], "EXPLAIN QUERY PLAN \(sql: query)")
   #expect(plan.flatMap { $0 }.contains { $0.contains("reports_by_group") }, "\(plan)")
 }
 

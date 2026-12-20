@@ -12,8 +12,8 @@ let strict: [SwiftSetting] = [
 ]
 
 // The demanglers are built optimized in every configuration, so their depth bounds hold on the stack of the
-// cooperative pool in the tests as in the server: SwiftDemangle's deepest accepted names take 16 to 32 MiB unoptimized
-// and 384 KiB optimized; CxxDemangle's deepest accepted names fit in 384 KiB, optimized.
+// cooperative pool in the tests as in the server: SwiftDemangle's deepest accepted names take 16 to 32 MiB unoptimized.
+// Each demangler's test theDeepestNamesDemangleOnA384KiBStack holds what they take optimized.
 let optimized: [SwiftSetting] = [.unsafeFlags(["-O"])]
 
 let package = Package(

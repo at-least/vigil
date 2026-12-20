@@ -31,15 +31,15 @@ public enum QueryRefusal: Error, Equatable, Sendable {
 /// How long an agent's question may hold a reader: a question past it is refused, never retried unchanged.
 public let queryTimeLimit: Duration = .seconds(10)
 
-/// The window a query reads: the last 24 hours unless given, refused when it ends before the kept days; `keptDays`
+/// The window a query reads: the last `defaultWindowHours` unless given, refused when it ends before the kept days; `keptDays`
 /// is nil for a question of rows no sweep deletes (the deploys), whose window is neither refused nor partial.
 public func window(fromMilliseconds: Int64?, toMilliseconds: Int64?, keptDays: Int?, now: Timestamp)
   throws(QueryRefusal) -> Window
 {
   let nowMilliseconds = now.milliseconds
   let to = toMilliseconds ?? nowMilliseconds
-  let dayBefore = to.subtractingReportingOverflow(86_400_000)
-  let from = fromMilliseconds ?? (dayBefore.overflow ? .min : dayBefore.partialValue)
+  let before = to.subtractingReportingOverflow(defaultWindowHours * 3_600_000)
+  let from = fromMilliseconds ?? (before.overflow ? .min : before.partialValue)
   guard from <= to else {
     throw .fromAfterTo(fromMilliseconds: from, toMilliseconds: to)
   }

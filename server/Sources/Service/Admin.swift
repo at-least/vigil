@@ -87,8 +87,8 @@ extension Service {
     try await admin {
       let project = try await existing(slug)
       try await store.write { tx in try tx.deleteProject(project.id) }
-      for kind in DatedBody.allCases.map(\.rawValue) + ["symbols"] {
-        let folder = blobs.root.appending(path: "\(kind)/\(project.id.rawValue)")
+      for key in BlobKey.folders(of: project.id) {
+        let folder = blobs.root.appending(path: key.rawValue)
         if FileManager.default.fileExists(atPath: folder.path) {
           try FileManager.default.removeItem(at: folder)
         }

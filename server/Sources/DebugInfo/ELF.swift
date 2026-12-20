@@ -51,7 +51,7 @@ private enum RelocationType {
 private let programTypeLoad: UInt32 = 1
 /// The longest name of a section DWARFSections keeps, compressed.
 private let maxDWARFSectionName =
-  ".zdebug_".utf8.count + (DWARFSections.kept.map(\.utf8.count).max() ?? 0)
+  ".zdebug_".utf8.count + (DWARFSections.kept.map(\.name.utf8.count).max() ?? 0)
 /// NT_GNU_BUILD_ID
 private let gnuBuildIDNote: UInt32 = 3
 private let symbolTypeFunction: UInt8 = 2

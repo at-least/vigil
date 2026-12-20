@@ -322,7 +322,7 @@ func platformCrash(_ number: Int, version: String, build: String? = nil) throws 
     #expect(
       try await uploadSymbolFile(server, ci: ci, project: "probe", fixture("ios/MXProbe.dwarf"))
         .status == 200)
-    let uuid = try #require(UUID(uuidString: "3aa44474-dc71-3f3c-aded-94c8db9fbbbb"))
+    let uuid = try #require(UUID(uuidString: mxProbe))
     let first = API.Platform.ios(executableUUID: uuid, appBinaries: ["MXProbe"])
     // the next build renamed its executable, and its first launch sends the crash that ended the build before it
     let second = API.Platform.ios(executableUUID: UUID(), appBinaries: ["Probe"])

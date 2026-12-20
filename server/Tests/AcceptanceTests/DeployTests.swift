@@ -352,8 +352,8 @@ func deployAndWaitPastTheDeadline(start: Bool) async throws -> [DeploysAnswer.Ro
       try await register(
         "1.0",
         [
-          "c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3", "c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2",
-          "c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1",
+          c3, c2,
+          c1,
         ]) == 200)
     try await launches(server, key: key, version: "1.0", count: 3)
     try await launches(server, key: key, version: "2.0", count: 3)
@@ -362,13 +362,13 @@ func deployAndWaitPastTheDeadline(start: Bool) async throws -> [DeploysAnswer.Ro
       try await register(
         "2.0",
         [
-          "c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5", "c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4",
-          "c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3",
+          c5, c4,
+          c3,
         ]) == 200)
     let rows = try await deploys(server, token: token)
     #expect(
       rows.map(\.range.commits) == [
-        ["c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5", "c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4"],
+        [c5, c4],
         nil,
       ])
     #expect(rows.map(\.range.unknown) == [nil, "baseline"])

@@ -7,12 +7,13 @@
 # when a fixture is rebuilt.
 set -euo pipefail
 cd "$(dirname "$0")"
-bin=${ANDROID_HOME:?the Android SDK}/ndk/29.0.14206865/toolchains/llvm/prebuilt/linux-x86_64/bin
+ndk=29.0.14206865
+bin=${ANDROID_HOME:?the Android SDK}/ndk/$ndk/toolchains/llvm/prebuilt/linux-x86_64/bin
 mkdir -p llvm-symbolizer
 record() {
   file=$1 arch=$2 step=$3
   out=llvm-symbolizer/$file${arch:+.$arch}.txt
-  printf '# llvm-symbolizer of the Android NDK 29.0.14206865 (%s) on %s%s\n' \
+  printf '# llvm-symbolizer of the Android NDK %s (%s) on %s%s\n' "$ndk" \
     "$("$bin/llvm-symbolizer" --version | sed -n 's/.*LLVM version //p')" "$file" "${arch:+, $arch}" >"$out"
   # POSIX sh's arithmetic reads the hexadecimal sizes and addresses, so any awk does
   "$bin/llvm-objdump" ${arch:+--arch="$arch"} -h "$file" |
@@ -22,11 +23,7 @@ record() {
       while [ "$a" -lt "$end" ]; do printf '0x%x\n' "$a"; a=$((a + step)); done
     done |
     "$bin/llvm-symbolizer" --obj="$file" ${arch:+--default-arch="$arch"} --no-demangle --inlines --addresses --functions=linkage |
-    awk 'BEGIN { RS = ""; FS = "\n" } {
-      printf "%s", $1
-      for (i = 2; i < NF; i += 2) { sub(/:[0-9]+$/, "", $(i + 1)); printf "\n\t%s\t%s", $i, $(i + 1) }
-      printf "\n"
-    }' >>"$out"
+    awk -f llvm-symbolizer-answers.awk >>"$out"
   echo "$out: $(grep -c '^0x' "$out") addresses"
 }
 record libnames.so "" 4

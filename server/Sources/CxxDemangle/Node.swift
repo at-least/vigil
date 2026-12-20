@@ -104,7 +104,8 @@ enum Node {
 }
 
 /// The deepest arrays, pointers, function pointers, pack expansions, expressions, templates and local names this bound
-/// accepts demangle within a 384 KiB stack (the cooperative pool's is 8 MiB); the deepest test name needs 43.
+/// accepts demangle within the stack theDeepestNamesDemangleOnA384KiBStack gives them (the cooperative pool's is
+/// 8 MiB); the deepest test name needs 43.
 let maxDepth = 256
 
 /// The most nodes one name's tree holds. A substitution's or a pack expansion's copy can hold copies of the one before,
