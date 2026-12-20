@@ -51,11 +51,15 @@ public struct Windows: Equatable, Sendable {
   public var unsymbolicated: Unsymbolicated
   /// A fix the release holds cannot be judged on the window so far, and can be on what it will hold.
   public var aFixNeedsMore: Bool
+  /// Of a server: the window is a whole day (`WatchedDeploy.isWholeDay`) that the deployed release served
+  /// (`servedTheDay`).
+  public var holdsAWholeDay: Bool
 
   public init(
     service: ServiceID, before: Exposure, after: Exposure, groups: [GroupCount],
     operations: [OperationWindow] = [], pendingReports: Int = 0,
-    unsymbolicated: Unsymbolicated = .none, aFixNeedsMore: Bool = false
+    unsymbolicated: Unsymbolicated = .none, aFixNeedsMore: Bool = false,
+    holdsAWholeDay: Bool = false
   ) {
     self.service = service
     self.before = before
@@ -65,6 +69,7 @@ public struct Windows: Equatable, Sendable {
     self.pendingReports = pendingReports
     self.unsymbolicated = unsymbolicated
     self.aFixNeedsMore = aFixNeedsMore
+    self.holdsAWholeDay = holdsAWholeDay
   }
 }
 
@@ -86,14 +91,24 @@ extension WatchedDeploy {
     }
   }
 
+  /// When the look after one at `now` is: an hour later, and a server's at its window's end at the latest, as its verdict
+  /// comes there.
+  func nextLook(after now: Timestamp) -> Timestamp {
+    let hourly = now.adding(lookEvery)
+    return switch kind {
+    case .app: hourly
+    case .server: min(hourly, windowEnd)
+    }
+  }
+
   /// Whether the window at `now` holds each hour of a day once, which a server's volume is judged on alone: its night
   /// and its day differ by more than half.
-  func isWholeDay(at now: Timestamp) -> Bool {
+  public func isWholeDay(at now: Timestamp) -> Bool {
     min(now, windowEnd) >= at.adding(serverWindow)
   }
 
   /// The minutes a look's windows cover: after from the deploy's minute to the look's, ending at the window's end, so a
-  /// look a stopped server made late reads no further back than one made on time; before as many minutes just before
+  /// look a stopped vigil made late reads no further back than one made on time; before as many minutes just before
   /// the deploy's.
   public func windowMinutes(at now: Timestamp) -> (
     before: ClosedRange<Int64>, after: ClosedRange<Int64>
@@ -132,6 +147,17 @@ extension WatchedDeploy {
   }
 }
 
+/// The most of a service's roots that its other releases answer in a day the deployed release is said to have served: the
+/// minutes in which a deploy replaces them, and well under the half a volume falls by. A guess, measured on no server.
+let mostServedByOthers = 0.1
+
+/// Whether the deployed release, with `own` of the `all` roots its service answered in the window, served it: one rolled
+/// back, or that stands beside an older one, ran a part of the day's operations alone, and an old release coming back
+/// makes no deploy that would end the window.
+public func servedTheDay(_ own: Estimated, of all: Estimated) -> Bool {
+  own.weight > 0 && own.weight >= (1 - mostServedByOthers) * all.weight
+}
+
 /// When a deploy's verification first looks: an hour after it, as at the deploy its release has three sessions.
 public func firstLook(deployedAt: Timestamp) -> Timestamp {
   deployedAt.adding(lookEvery)
@@ -139,7 +165,7 @@ public func firstLook(deployedAt: Timestamp) -> Timestamp {
 
 /// Whether a look may decide a deploy that is no baseline: an app's release has `sessionsToDecide` sessions and every
 /// report of its window is read, as a verdict before that would pass a release that crashed; or it is at its window's
-/// end, as a server's is judged on a whole day. Asked before `Windows.operations` is read, which only such a look
+/// end, where alone a server's is judged. Asked before `Windows.operations` is read, which only such a look
 /// judges.
 public func mayDecide(_ deploy: WatchedDeploy, now: Timestamp, windows: Windows) -> Bool {
   if now >= deploy.windowEnd { return true }
@@ -152,12 +178,12 @@ public func mayDecide(_ deploy: WatchedDeploy, now: Timestamp, windows: Windows)
   }
 }
 
-/// One look at a deploy's verification: a service's first deploy is a baseline; otherwise the release waits for
-/// `sessionsToDecide` sessions or its deadline, and then the rules judge it: what they find decides it at once, and with
-/// nothing found it may wait on, to its deadline at most, for what a fix it holds is judged on. A new or returned error holds at its
-/// first event, so a look while waiting answers those it sees, for their findings to open before the verdict. A window
-/// with unsymbolicated errors never passes: what the rules found in it stands, and where they found nothing, what
-/// those errors are is still unknown.
+/// One look at a deploy's verification: a service's first deploy is a baseline; otherwise it waits until it may decide
+/// (`mayDecide`), and then the rules judge it: what they find decides it at once, and with nothing found an app's may
+/// wait on, to its window's end at most, for what a fix it holds is judged on. A new or returned error holds at its first
+/// event, so a look while waiting answers those it sees, for their findings to open before the verdict. A window with
+/// unsymbolicated errors never passes: what the rules found in it stands, and where they found nothing, what those
+/// errors are is still unknown.
 public func look(_ deploy: WatchedDeploy, now: Timestamp, windows: Windows) -> Look {
   let need = deploy.unitsToDecide(before: windows.before)
   func evidence(_ regressions: [Regression]) -> Evidence {
@@ -173,16 +199,17 @@ public func look(_ deploy: WatchedDeploy, now: Timestamp, windows: Windows) -> L
     firstEventRegression($0, sessions: windows.after.units)
   }
   guard mayDecide(deploy, now: now, windows: windows) else {
-    return .wait(nextLookAt: now.adding(lookEvery), evidence(firstEvents))
+    return .wait(nextLookAt: deploy.nextLook(after: now), evidence(firstEvents))
   }
   let regressions =
-    firstEvents + errorRates(windows) + crashRate(windows) + operationRegressions(windows)
+    firstEvents + errorRates(windows) + crashRate(windows)
+    + operationRegressions(windows, of: deploy.kind)
   if !regressions.isEmpty {
     return .decide(.regressed, evidence(regressions))
   }
   // a fix is judged at its deploy's verdict alone
   if windows.aFixNeedsMore, now < deploy.windowEnd {
-    return .wait(nextLookAt: now.adding(lookEvery), evidence([]))
+    return .wait(nextLookAt: deploy.nextLook(after: now), evidence([]))
   }
   if windows.after.units.sampled == .zero {
     return .decide(.inconclusive(reason: .noData), evidence([]))

@@ -8,14 +8,22 @@ public enum FixRule: Equatable, Sendable {
   case eventRate(OpenedRate<Estimated>)
   /// The crash rate: the crashes sampled over the sessions sampled.
   case crashRate(OpenedRate<Sampled>)
-  /// An operation's failure_rate: its problems sampled over its runs sampled.
-  case failureRate(OpenedRate<Sampled>)
+  /// An operation's failure_rate: its problems sampled over its runs sampled, each origin's at its own rate.
+  case failureRate(OpenedRate<Sampled>, origins: [OriginWindow])
   /// An untracked operation: its problems, whole, over its estimated runs.
   case problemRate(OpenedRate<Estimated>)
   /// An operation's p95, in microseconds, before the regression and as it was opened at.
   case duration(p95Before: Int, opened: Int)
-  /// An operation's runs sampled over `sessions`: as the window before predicted them, and as it was opened at.
-  case volume(before: Expected<Sampled>, opened: Int, sessions: Sampled)
+  /// An operation's runs sampled: as the window before predicted them, and as it was opened at.
+  case volume(before: Expected<Sampled>, opened: Int, over: VolumeBase)
+}
+
+/// What an operation's runs are compared over.
+public enum VolumeBase: Equatable, Sendable {
+  /// An app's: the sessions sampled of the window it was opened at.
+  case sessions(Sampled)
+  /// A server's: a whole day against the day before the regression, by the origins that had fallen (`fallenOrigins`).
+  case wholeDay([OriginWindow])
 }
 
 /// The rate a finding was opened at, beside the rate before it.
@@ -112,11 +120,22 @@ public func fixRule(of found: FindingEvidence, outcome: Outcome?) -> FixRule {
     case .operation(_, _, .duration):
       return .duration(p95Before: regression.before, opened: regression.after)
     case .operation(_, _, .volume):
-      return .volume(
-        before: Expected(count: regression.expected), opened: regression.after,
-        sessions: regression.exposure.sampled)
+      guard case .days(let origins) = regression.basis else {
+        return .volume(
+          before: Expected(count: regression.expected), opened: regression.after,
+          over: .sessions(regression.exposure.sampled))
+      }
+      let fallen = fallenOrigins(origins)
+      let day = dayCompared(fallen, { $0.before }, in: fallen.map(\.after))
+      return .volume(before: day.expected, opened: day.seen.records, over: .wholeDay(fallen))
     case .operation(_, _, .failureRate), .operation(_, _, .untracked):
-      return .failureRate(OpenedRate(regression, over: regression.exposure.sampled))
+      guard case .origins(let origins) = regression.basis else {
+        preconditionFailure(
+          "a failure rate is held by origin: its rule writes the basis .origins, and this one has \(regression.basis)"
+        )
+      }
+      return .failureRate(
+        OpenedRate(regression, over: regression.exposure.sampled), origins: origins)
     }
   case .untracked(let week):
     var exposure = week.exposure
@@ -140,12 +159,20 @@ public func fixRule(of found: FindingEvidence, outcome: Outcome?) -> FixRule {
 public struct SubjectSeen: Equatable, Sendable {
   public var groupEvents: WholeCount
   public var operation: OperationCounts
+  /// The operation's runs by origin, those the finding was opened on among them.
+  public var origins: [OriginSeen]
+  /// Whether the window is a server's of a whole day its release served (`Windows.holdsAWholeDay`), which its volume is
+  /// judged on alone.
+  public var holdsAWholeDay: Bool
 
   public init(
-    groupEvents: WholeCount = WholeCount(problems: 0), operation: OperationCounts = .none
+    groupEvents: WholeCount = WholeCount(problems: 0), operation: OperationCounts = .none,
+    origins: [OriginSeen] = [], holdsAWholeDay: Bool = false
   ) {
     self.groupEvents = groupEvents
     self.operation = operation
+    self.origins = origins
+    self.holdsAWholeDay = holdsAWholeDay
   }
 }
 
@@ -206,15 +233,85 @@ private func isShownFixed(_ rule: FixRule, after: Exposure, subject: SubjectSeen
   case .duration(let before, let opened):
     guard let p95 = operation.durations.percentile(0.95) else { return false }
     return p95 <= fixedP95(before: before, opened: opened)
-  case .volume(_, let opened, let over):
-    return showsAFall(
-      to: opened, over: over, from: operation.count.sampled.records, over: after.units.sampled)
+  case .volume(let before, let opened, let base):
+    let volume = volumeSeen(base, before: before, after: after, subject: subject)
+    return showsAReturn(volume, from: opened)
   }
 }
 
-/// The sessions in which the runs `before` predicts show that an operation is back from the `opened` it had fallen to.
-private func sessionsThatShowAReturn(
-  to before: Expected<Sampled>, from opened: Int, over: Sampled
+/// A volume's runs in the window that judges its fix, what they are compared over, and the same of the window it was
+/// opened at: of an app its sessions sampled, of a server the runs that the day before the regression predicts.
+private struct VolumeSeen {
+  var runs: Sampled
+  var over: Estimated
+  var opened: Estimated
+  /// Of a server, what a fix that changed nothing leaves in the window, origin by origin: the one that fell may be
+  /// sampled less now, and the others' runs would stand in for its own.
+  var unchanged: Expected<Sampled>?
+}
+
+private func volumeSeen(
+  _ base: VolumeBase, before: Expected<Sampled>, after: Exposure, subject: SubjectSeen
+) -> VolumeSeen {
+  switch base {
+  case .sessions(let opened):
+    return VolumeSeen(
+      runs: subject.operation.count.sampled, over: Estimated(weight: after.units.sampled.amount),
+      opened: Estimated(weight: opened.amount), unchanged: nil)
+  case .wholeDay(let origins):
+    let day = dayCompared(origins, { $0.before }, in: subject.origins)
+    return VolumeSeen(
+      runs: day.seen, over: Estimated(weight: day.expected.count),
+      opened: Estimated(weight: before.count), unchanged: day.unchanged)
+  }
+}
+
+/// Whether the window's runs show more than the `opened` the volume was found at, by `showsAFall`'s test from them to
+/// that. A server's window stands for as many times the one opened at as what is unchanged in it does; opened at no run
+/// at all, as what is predicted of it does.
+private func showsAReturn(_ volume: VolumeSeen, from opened: Int) -> Bool {
+  if let unchanged = volume.unchanged, opened > 0 {
+    return showsAFall(
+      to: opened, over: Estimated(weight: Double(opened)), from: volume.runs.records,
+      over: Estimated(weight: unchanged.count))
+  }
+  return showsAFall(
+    to: opened, over: volume.opened, from: volume.runs.records, over: volume.over)
+}
+
+/// A failure rate against the window after, each origin's runs there at the share that origin was opened at and had
+/// before (`expectedFailures`): the origins' shares of the runs move between windows, and a window that holds less of the
+/// one that fails would read as a fix.
+private func failuresSeen(
+  _ rate: OpenedRate<Sampled>, origins: [OriginWindow], subject: SubjectSeen
+) -> RateSeen {
+  let runs = subject.operation
+  let unchanged = subject.origins.map { expectedFailures(of: origins, { $0.after.runs }, in: $0) }
+  let bound = failuresBound(origins, over: subject.origins)
+
+  return RateSeen(
+    chanceAtItsBound: poissonTail(runs.failed.records, bound),
+    isAtMostItsBound: runs.failed.amount <= bound,
+    // the runs of the mix opened at that an unchanged rate would fail as often in
+    over: unchanged.reduce(0) { $0 + $1.count } * rate.exposure.amount
+      / Double(max(rate.opened, 1)),
+    needed: rate.needed(toTell: runs.failed.records), sampled: runs.count.sampled, isEstimate: false
+  )
+}
+
+/// The most failures a fixed rate leaves in `window`, `OpenedRate.bound` origin by origin.
+private func failuresBound(_ origins: [OriginWindow], over window: [OriginSeen]) -> Double {
+  window.reduce(0) { sum, seen in
+    let unchanged = expectedFailures(of: origins, { $0.after.runs }, in: seen)
+    let before = expectedFailures(of: origins, { $0.before }, in: seen)
+    return sum + max(unchanged.count * fixedShareOfOpenedRate, before.count)
+  }
+}
+
+/// What a volume must be compared over (`VolumeSeen.over`) for the runs `before` predicts to show that an operation is
+/// back from the `opened` it had fallen to.
+private func exposureThatShowsAReturn(
+  to before: Expected<Sampled>, from opened: Int, over: Estimated
 ) -> Double {
   predictedRunsThatShowAReturn(from: opened, of: before.count) * over.amount / before.count
 }
@@ -237,7 +334,7 @@ private func rateSeen(_ rule: FixRule, after: Exposure, subject: SubjectSeen) ->
   return switch rule {
   case .eventRate(let rate): rate.seen(subject.groupEvents, over: after.units)
   case .crashRate(let rate): rate.seen(after.crashed.sampled, over: after.units.sampled)
-  case .failureRate(let rate): rate.seen(runs.failed, over: runs.count.sampled)
+  case .failureRate(let rate, let origins): failuresSeen(rate, origins: origins, subject: subject)
   case .problemRate(let rate): rate.seen(runs.problems, over: runs.count)
   case .anyEvent, .duration, .volume: nil
   }
@@ -258,23 +355,35 @@ private func isBack(
       let p95 = operation.durations.percentile(0.95)
     else { return false }
     return isSlower(p95, than: Int64(p95Before))
-  case .volume(let before, _, let over):
-    let sessions = after.units.sampled
-    return sessions >= minSessions
-      && fell(operation.count.sampled, expected: before.rescaled(from: over, to: sessions))
+  case .volume(let before, _, let base):
+    let volume = volumeSeen(base, before: before, after: after, subject: subject)
+    let isEnough =
+      switch base {
+      case .sessions: after.units.sampled >= minSessions
+      case .wholeDay: subject.holdsAWholeDay
+      }
+    let expected = Expected<Estimated>(count: before.count).rescaled(
+      from: volume.opened, to: volume.over)
+    return isEnough && fell(volume.runs, expected: Expected(count: expected.count))
   }
 }
 
 /// What a window holds of one thing a fix is judged on, and what it must hold.
 private struct Held {
+  enum Unit {
+    case sessions, runs
+    /// A day the release served whole, with enough of the operation's runs in it.
+    case day
+  }
+
   var have: Double
   var need: Double
-  /// Of the operation's runs, not the sessions.
-  var isOfRuns = false
+  var unit = Unit.sessions
 }
 
 /// What a window must hold for the rule to judge its fix: `minSessions` sampled of what a rate is over, with what shows
-/// its fall; of a duration what tells its p95 from the one opened at, and of a volume the sessions that show its return.
+/// its fall; of a duration what tells its p95 from the one opened at, and of a volume the sessions, or of a server the
+/// whole day, that show its return.
 private func held(_ rule: FixRule, after: Exposure, subject: SubjectSeen) -> [Held] {
   let sessions = after.units.sampled
   let enoughSessions = Held(have: sessions.amount, need: minSessions.amount)
@@ -283,33 +392,38 @@ private func held(_ rule: FixRule, after: Exposure, subject: SubjectSeen) -> [He
     return [enoughSessions]
   case .eventRate, .crashRate, .failureRate, .problemRate:
     guard let rate = rateSeen(rule, after: after, subject: subject) else { return [] }
-    let isOfRuns =
+    let unit: Held.Unit =
       switch rule {
-      case .failureRate, .problemRate: true
-      case .anyEvent, .eventRate, .crashRate, .duration, .volume: false
+      case .failureRate, .problemRate: .runs
+      case .anyEvent, .eventRate, .crashRate, .duration, .volume: .sessions
       }
     return [
-      Held(have: rate.sampled.amount, need: minSessions.amount, isOfRuns: isOfRuns),
-      Held(have: rate.over, need: rate.needed, isOfRuns: isOfRuns),
+      Held(have: rate.sampled.amount, need: minSessions.amount, unit: unit),
+      Held(have: rate.over, need: rate.needed, unit: unit),
     ]
   case .duration(let before, let opened):
     return [
       Held(
         have: subject.operation.count.sampled.amount,
-        need: runsThatTellAP95(before: before, opened: opened).amount, isOfRuns: true)
+        need: runsThatTellAP95(before: before, opened: opened).amount, unit: .runs)
     ]
-  case .volume(let before, let opened, let over):
+  case .volume(let before, let opened, let base):
+    let volume = volumeSeen(base, before: before, after: after, subject: subject)
     // runs that show the return already need no more than the fall would: the rest is for those that run a little under
-    let isBack = showsAFall(
-      to: opened, over: over, from: subject.operation.count.sampled.records, over: sessions)
-    return [
-      enoughSessions,
-      Held(
-        have: sessions.amount,
-        need: isBack
-          ? fellMinExpected / fellShare * over.amount / before.count
-          : sessionsThatShowAReturn(to: before, from: opened, over: over)),
-    ]
+    let isBack = showsAReturn(volume, from: opened)
+    let need =
+      isBack
+      ? fellMinExpected / fellShare * volume.opened.amount / before.count
+      : exposureThatShowsAReturn(to: before, from: opened, over: volume.opened)
+    switch base {
+    case .sessions:
+      return [enoughSessions, Held(have: volume.over.amount, need: need)]
+    case .wholeDay:
+      return [
+        Held(have: subject.holdsAWholeDay ? 1 : 0, need: 1, unit: .day),
+        Held(have: volume.over.amount, need: need, unit: .day),
+      ]
+    }
   }
 }
 
@@ -317,8 +431,11 @@ private func held(_ rule: FixRule, after: Exposure, subject: SubjectSeen) -> [He
 func exposureLacking(_ rule: FixRule, after: Exposure, subject: SubjectSeen) -> UnsettledFix.Why? {
   guard let lacking = held(rule, after: after, subject: subject).first(where: { $0.have < $0.need })
   else { return nil }
-  return lacking.isOfRuns
-    ? .tooFewOperations : .tooFewSessions(have: said(lacking.have), need: said(lacking.need))
+  return switch lacking.unit {
+  case .sessions: .tooFewSessions(have: said(lacking.have), need: said(lacking.need))
+  case .runs: .tooFewOperations
+  case .day: .noWholeDayOfEnoughRuns
+  }
 }
 
 /// An exposure as a sentence says it: whole, and held where a weight no rate gives would be past an Int.
@@ -369,18 +486,27 @@ public func terms(of rule: FixRule) -> FixTerms {
   case .anyEvent: .gone
   case .eventRate(let opened): rate(opened, .eventsOverSessions, estimated)
   case .crashRate(let opened): rate(opened, .crashesOverSessionsSampled, sampled)
-  case .failureRate(let opened): rate(opened, .problemsOverRunsSampled, sampled)
+  case .failureRate(let opened, let origins):
+    .rate(
+      origins.count > 1 ? .problemsOverRunsSampledByOrigin : .problemsOverRunsSampled,
+      perThousand: 1_000 * failuresBound(origins, over: origins.map(\.after))
+        / max(opened.exposure.amount, 1),
+      over: said(max(opened.needed(toTell: 0), minSessions.amount)))
   case .problemRate(let opened): rate(opened, .problemsOverRuns, estimated)
   case .duration(let before, let opened):
     .duration(
       atMost: fixedP95(before: before, opened: opened),
       past: Int64(slowerRatio * Double(before)),
       over: runsThatTellAP95(before: before, opened: opened).records)
-  case .volume(let before, let opened, let over):
+  case .volume(let before, _, .wholeDay): .dailyVolume(runs: before.count)
+  case .volume(let before, let opened, .sessions(let over)):
     .volume(
       perThousand: before.rescaled(from: over, to: sampled).count,
       over: said(
-        max(minSessions.amount, sessionsThatShowAReturn(to: before, from: opened, over: over))))
+        max(
+          minSessions.amount,
+          exposureThatShowsAReturn(
+            to: before, from: opened, over: Estimated(weight: over.amount)))))
   }
 }
 

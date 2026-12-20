@@ -444,8 +444,8 @@ let briefs: [(name: String, markdown: String)] = {
       deploy: DeployID(rawValue: Int64.max - Int64(index)),
       why: [
         .unsymbolicated(errors: 1), .pendingReports(1), .tooFewSessions(have: 1, need: 100),
-        .decidedBefore, .tooFewOperations, .tooCloseToTell,
-      ][index % 6])
+        .decidedBefore, .tooFewOperations, .noWholeDayOfEnoughRuns, .tooCloseToTell,
+      ][index % 7])
   }
   let fixed = render(huge)
   #expect(fixed.utf8.count <= maxBriefBytes)
@@ -581,4 +581,32 @@ let untrackedWeek = Untracked(
   #expect(
     termsText(.volume(perThousand: 358.6, over: 112)).hasPrefix(
       "about 358.6 runs of the operation sampled in 1,000 "))
+}
+
+/// A server's volume is said by the day.
+@Test func aServersVolumeIsSaidByTheDay() {
+  let day = OriginSeen(origin: ServiceID(rawValue: 1), runs: .none, leastRate: .whole)
+  func fallen(_ basis: RegressionBasis) -> String {
+    foundText(
+      Regression(
+        subject: .operation(service: ServiceID(rawValue: 1), name: "checkout", rule: .volume),
+        before: 100, after: 10, expected: 100, unsmoothed: 100, exposure: .whole(2_000),
+        basis: basis))
+  }
+  #expect(
+    fallen(.days([OriginWindow(before: .none, after: day)])).hasSuffix(
+      "by the day before, each origin's at the lower of its rates in the two."))
+  #expect(fallen(.exposure).hasSuffix("by the sessions sampled."))
+  #expect(
+    termsText(.dailyVolume(runs: 100)).hasPrefix(
+      "about 100.0 runs of the operation sampled in a whole day after a deploy, as before, from the origins that had "
+        + "fallen when it was found, verify it"
+    ))
+  #expect(
+    unsettledFixWords(
+      [UnsettledFix(deploy: DeployID(rawValue: 8), why: .noWholeDayOfEnoughRuns)], project: "shop"
+    ).contains("accepts the level its runs had fallen to"))
+  #expect(
+    termsText(.rate(.problemsOverRunsSampledByOrigin, perThousand: 50, over: 100)).contains(
+      "each origin held to its own share"))
 }

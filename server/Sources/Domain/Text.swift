@@ -97,6 +97,15 @@ public func unsettledFixWords(_ unsettled: [UnsettledFix], project: String) -> S
       "\(deploys(fewRuns.map(\.deploy))) held the commit, but decided on too few runs of its operation to judge this "
         + "fix on, or on a window between what a fix leaves and what reopens it.")
   }
+  let underADay = unsettled.filter { $0.why == .noWholeDayOfEnoughRuns }
+  if !underADay.isEmpty {
+    sentences.append(
+      "\(deploys(underADay.map(\.deploy))) held the commit, but served under a whole day, or a day with too few runs "
+        + "of its operation to judge this fix on, or with a count between what a fix leaves and what reopens it. To "
+        + "dismiss the finding accepts the level its runs had fallen to: a later fall reopens it only at half of that "
+        + "level or less, and no fall does where that level was under \(Int(fellMinExpected)) runs."
+    )
+  }
   let close = unsettled.filter { $0.why == .tooCloseToTell }
   if !close.isEmpty {
     sentences.append(

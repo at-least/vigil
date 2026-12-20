@@ -226,3 +226,40 @@ let at = Timestamp(rawValue: 1_765_400_000_000_000)
   #expect(fell(50, 100))
   #expect(!fell(51, 100))
 }
+
+/// The rate an origin's missing runs are counted at: the lowest any of its processes or installs may still have sent by
+/// since the window began, as they take a new rate over a day.
+@Test func theLeastRateIsOfThoseHeldSinceThen() throws {
+  let (tenth, half) = (
+    try #require(SamplingRate(rawValue: 0.1)), try #require(SamplingRate(rawValue: 0.5))
+  )
+  let hour: Int64 = 3_600_000_000
+  let settings = ServiceSettings.initial.settingRate(tenth, at: at).settingRate(
+    half, at: at.adding(hour))
+  #expect(settings.leastRate(since: at) == tenth)
+  // raised an hour before the window, and still held by some
+  #expect(settings.leastRate(since: at.adding(2 * hour)) == tenth)
+  #expect(settings.leastRate(since: at.adding(hour + rateHeldFor)) == tenth)
+  #expect(settings.leastRate(since: at.adding(hour + rateHeldFor + 1)) == half)
+}
+
+/// A count at one rate on both days is itself: 40 records' weights at 0.03 come back as 39.99999999999999 runs.
+@Test func aDaysRunsAtOneRateAreTheirCount() throws {
+  for hundredths in 1...99 {
+    let rate = try #require(SamplingRate(rawValue: Double(hundredths) / 100))
+    func runs(_ sampled: Int) -> OriginRuns {
+      var weight = 0.0
+      for _ in 0..<sampled { weight += 1 / rate.rawValue }
+      return OriginRuns(
+        count: Counted(sampled: Sampled(records: sampled), estimated: Estimated(weight: weight)),
+        failed: .zero)
+    }
+    let origin = OriginWindow(
+      before: runs(40),
+      after: OriginSeen(origin: ServiceID(rawValue: 1), runs: runs(20), leastRate: rate))
+    let day = dayCompared([origin], { $0.before }, in: [origin.after])
+    #expect(day.expected.count == 40, "at \(rate.rawValue)")
+    #expect(day.seen.records == 20, "at \(rate.rawValue)")
+    #expect(day.unchanged.count == 20, "at \(rate.rawValue)")
+  }
+}

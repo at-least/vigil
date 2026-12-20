@@ -107,6 +107,9 @@ public struct UnsettledFix: Equatable, Sendable, Codable {
     /// Its window held too few runs of the fix's operation to judge it on, or a count that told neither: a verdict's
     /// evidence keeps no count of an operation, so which is not known.
     case tooFewOperations
+    /// Of a server's volume: its release served under a whole day, or the day held too few of the operation's runs to tell
+    /// its return: a verdict's evidence keeps no count of an operation, so which is not known.
+    case noWholeDayOfEnoughRuns
     /// Its window held enough, and a count or a p95 between what a fix leaves and what reopens it.
     case tooCloseToTell
     /// Its verdict came before the fix was declared or its release registered the commit, so it judged no fix.
@@ -128,12 +131,13 @@ public enum Verdict: Equatable, Sendable, Codable {
 public enum InconclusiveReason: String, Sendable, Codable, CaseIterable {
   /// A service's first deploy: on an empty database every error would read as new.
   case baseline
-  /// The window held no session.
+  /// The window held no session sampled, or of a server no root operation.
   case noData
-  /// `adoptionDeadline` passed before the release had the sessions to decide.
+  /// Its window ended (an app's at `adoptionDeadline`, a server's at `serverWindow` or its next deploy) before the
+  /// release had the sessions, or the root operations, to decide.
   case deadline
-  /// The release had the sessions, but the window before had fewer than `minSessions`: its crash rate was compared
-  /// with nothing, so no pass can be claimed.
+  /// The release had enough, but the window before had fewer than `minSessions`, or of a server `minRoots`: its rates
+  /// were compared with nothing, so no pass can be claimed.
   case tooFewBefore
   /// Every other rule would pass it, but its window holds unsymbolicated errors: what they are is unknown.
   case unsymbolicated
@@ -152,6 +156,8 @@ public enum FixTerms: Equatable, Sendable {
   /// What a rate counts over what.
   public enum Counted: Equatable, Sendable {
     case eventsOverSessions, crashesOverSessionsSampled, problemsOverRuns, problemsOverRunsSampled
+    /// Of runs of several origins, each held to its own share: the bound is their sum over the mix it was opened at.
+    case problemsOverRunsSampledByOrigin
   }
 
   /// A crash or a hang: no event at all.
@@ -162,6 +168,8 @@ public enum FixTerms: Equatable, Sendable {
   case duration(atMost: Int64, past: Int64, over: Int)
   /// About the runs sampled a thousand sessions sampled held before, over at least `over`.
   case volume(perThousand: Double, over: Int)
+  /// A server's: about the runs sampled a whole day held before, of the origins that had fallen (`fallenOrigins`).
+  case dailyVolume(runs: Double)
 }
 
 extension FindingSubject {

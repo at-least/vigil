@@ -39,12 +39,15 @@ extension Service {
     for deploy in due {
       do {
         outcomes.append(
-          .looked(try await store.write { tx in try lookAt(deploy, now: now, tx: tx) }))
+          .looked(
+            try await store.write { tx in
+              try lookAt(try tx.read.dueDeploy(deploy), now: now, tx: tx)
+            }))
       } catch {
-        outcomes.append(.failed(deploy.id, String(describing: error)))
+        outcomes.append(.failed(deploy, String(describing: error)))
         // looked at again with the next hour's, not each second
         try await store.write { tx in
-          try tx.setVerification(.watching(nextLookAt: now.adding(lookEvery)), of: deploy.id)
+          try tx.setVerification(.watching(nextLookAt: now.adding(lookEvery)), of: deploy)
         }
       }
     }
@@ -99,7 +102,14 @@ private func lookAt(_ deploy: DueDeploy, now: Timestamp, tx: WriteTx) throws -> 
   let groups = try tx.read.groupWindowCounts(
     deploy: deploy.id, release: deploy.releaseID, before: minutes.before,
     after: minutes.after)
-  let fixes = try broughtFixes(by: deploy, groups: groups, after: minutes.after, tx: tx)
+  let holdsAWholeDay =
+    deploy.watched.kind == .server && deploy.watched.isWholeDay(at: now)
+    ? servedTheDay(
+      exposures.after.units.estimated,
+      of: try tx.read.exposedUnits(service: deploy.serviceID, minutes: minutes.after).estimated)
+    : false
+  let fixes = try broughtFixes(
+    by: deploy, groups: groups, after: minutes.after, holdsAWholeDay: holdsAWholeDay, tx: tx)
   var windows = Windows(
     service: deploy.serviceID, before: exposures.before, after: exposures.after,
     groups: groups.map {
@@ -109,7 +119,7 @@ private func lookAt(_ deploy: DueDeploy, now: Timestamp, tx: WriteTx) throws -> 
     },
     pendingReports: try tx.read.pendingReports(release: deploy.releaseID, minutes: minutes.after),
     unsymbolicated: try tx.read.unsymbolicated(release: deploy.releaseID, minutes: minutes.after),
-    aFixNeedsMore: false)
+    aFixNeedsMore: false, holdsAWholeDay: holdsAWholeDay)
   let waitsFor = fixes.filter {
     isWorthWaitingFor(
       fixOf: $0.finding.evidence, outcome: $0.finding.groupOutcome, by: deploy.id,
@@ -200,7 +210,8 @@ private struct BroughtFix {
 
 /// The fixed findings whose commit this deploy's release holds, with their counts in its window `after`.
 private func broughtFixes(
-  by deploy: DueDeploy, groups: [GroupWindowCount], after: ClosedRange<Int64>, tx: WriteTx
+  by deploy: DueDeploy, groups: [GroupWindowCount], after: ClosedRange<Int64>, holdsAWholeDay: Bool,
+  tx: WriteTx
 ) throws -> [BroughtFix] {
   // the build holds the fix only when its own registered commits do: a range says what changed since the previous
   // deploy, and an old build deployed after a newer one holds none of the newer one's commits
@@ -214,6 +225,12 @@ private func broughtFixes(
     case .operation(let service, let name, _):
       seen.operation = try tx.read.operationCounts(
         service: service, name: name, release: deploy.releaseID, minutes: after)
+      seen.holdsAWholeDay = holdsAWholeDay
+      if case .regression(let found, _) = finding.evidence, !found.basis.origins.isEmpty {
+        seen.origins = try tx.read.operationOrigins(
+          service: service, name: name, release: deploy.releaseID, minutes: after,
+          origins: found.basis.origins.map(\.after.origin))
+      }
     case .crashRate: break
     }
     return BroughtFix(finding: finding, seen: seen)

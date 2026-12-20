@@ -83,7 +83,8 @@ extension WriteTx {
       ?? 0
   }
 
-  /// Makes the release a deploy at `now`, after its service's latest deploy. A server's, still watching, is looked at
+  /// Makes the release a deploy at `now`, after the one of its service made last, whatever a clock set back since says
+  /// of their times. A server's, still watching, is looked at
   /// now: the next deploy ends its window.
   public func insertDeploy(
     of release: ReleaseID, at now: Timestamp, range: CommitRange, verification: Verification
@@ -92,7 +93,7 @@ extension WriteTx {
       """
       SELECT deploys.id FROM deploys JOIN releases ON releases.id = deploys.release_id
       WHERE releases.service_id = (SELECT service_id FROM releases WHERE id = \(release.rawValue))
-      ORDER BY deploys.at DESC, deploys.id DESC LIMIT 1
+      ORDER BY deploys.id DESC LIMIT 1
       """)?.raw("id")
     let id = try db.insert(
       """

@@ -328,7 +328,13 @@ func foundText(_ found: Regression) -> String {
     return "duration, the operation's p95: \(milliseconds(Int64(found.after))) after, "
       + "\(milliseconds(Int64(found.before))) before, over \(found.exposure.sampled.records) runs sampled after."
   case .operation(_, _, .volume):
-    return "volume, the operation's runs sampled: \(counts) by the sessions sampled."
+    let by =
+      if case .days = found.basis {
+        "the day before, each origin's at the lower of its rates in the two."
+      } else {
+        "the sessions sampled."
+      }
+    return "volume, the operation's runs sampled: \(counts) by " + by
   case .operation(_, _, let rule):
     return
       "\(rule.rawValue), the operation's runs sampled that failed or passed its time budget: \(counts), "
@@ -569,6 +575,11 @@ func termsText(_ terms: FixTerms) -> String {
       case .crashesOverSessionsSampled: ("crashed sessions", "sessions sampled")
       case .problemsOverRuns: ("problems", "runs of the operation, estimated, \(fewest)")
       case .problemsOverRunsSampled: ("problems", "runs of the operation sampled")
+      case .problemsOverRunsSampledByOrigin:
+        (
+          "problems",
+          "runs of the operation sampled in the mix of origins it was opened at, each origin held to its own share"
+        )
       }
     return
       "no \(count) in at least \(over) \(exposure), verify it, or at most \(tenths(perThousand)) in 1,000 over "
@@ -582,6 +593,11 @@ func termsText(_ terms: FixTerms) -> String {
     return
       "about \(tenths(perThousand)) runs of the operation sampled in 1,000 sessions sampled, as before, verify it, "
       + "over at least \(over) sessions sampled, and half of them or fewer by more than chance reopen it"
+  case .dailyVolume(let runs):
+    return
+      "about \(tenths(runs)) runs of the operation sampled in a whole day after a deploy, as before, from the origins that "
+      + "had fallen when it was found, verify it, and "
+      + "half of them or fewer by more than chance reopen it; where a sampling rate changed since, in its proportion"
   }
 }
 

@@ -144,7 +144,8 @@ public struct Evidence: Equatable, Sendable, Codable {
   public var before: Exposure
   /// The deployed release in the window after it.
   public var after: Exposure
-  /// The sessions sampled a doubled crash rate would show 5 crashes in.
+  /// The units sampled that decide it: of an app the sessions in which a doubled crash rate would show, of a server
+  /// `minRoots`.
   public var sessionsToDecide: Sampled
   public var regressions: [Regression]
   /// The deployed release's errors in the window after that made no group.
@@ -198,6 +199,23 @@ public struct Exposure: Equatable, Sendable, Codable {
   }
 }
 
+/// What a regression's `after` was held against.
+public enum RegressionBasis: Equatable, Sendable, Codable {
+  /// The window before, scaled by the exposures.
+  case exposure
+  /// Of a failure rate: each origin's runs apart, as their shares of the runs move between windows.
+  case origins([OriginWindow])
+  /// Of a server's volume: a whole day against the day before, each origin's runs apart (`dayCompared`).
+  case days([OriginWindow])
+
+  public var origins: [OriginWindow] {
+    switch self {
+    case .exposure: []
+    case .origins(let origins), .days(let origins): origins
+    }
+  }
+}
+
 /// What a rule found: the subject a finding opens on, and the counts it compared.
 public struct Regression: Equatable, Sendable, Codable {
   public var subject: FindingSubject
@@ -208,8 +226,9 @@ public struct Regression: Equatable, Sendable, Codable {
   /// The same in the window after.
   public var after: Int
   /// What the window before predicts for the window after, scaled by the rule's exposure: the sessions estimated for a
-  /// group, sampled for the crash rate and a volume, the runs sampled for a failure rate; the p95 before of a duration; 0
-  /// for a new or returned error.
+  /// group, sampled for the crash rate and an app's volume, the runs sampled for a failure rate; of a server's volume the
+  /// day before's, at the lower of each origin's two rates, as `after` is; the p95 before of a duration; 0 for a new or
+  /// returned error.
   public var expected: Double
   /// `expected` without the 1 a rule adds to a count before (`smoothedExpectation`), once for each origin of an
   /// operation: the rate before itself, which a fix may bring back. A rule that adds none has `expected` here too.
@@ -218,10 +237,11 @@ public struct Regression: Equatable, Sendable, Codable {
   /// the operation's runs. It is the rate a finding is opened
   /// at, which scales to another window's.
   public var exposure: Counted
+  public var basis: RegressionBasis
 
   public init(
     subject: FindingSubject, before: Int, after: Int, expected: Double, unsmoothed: Double,
-    exposure: Counted
+    exposure: Counted, basis: RegressionBasis = .exposure
   ) {
     self.subject = subject
     self.before = before
@@ -229,6 +249,7 @@ public struct Regression: Equatable, Sendable, Codable {
     self.expected = expected
     self.unsmoothed = unsmoothed
     self.exposure = exposure
+    self.basis = basis
   }
 }
 

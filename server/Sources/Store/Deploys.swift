@@ -48,23 +48,34 @@ extension WatchedDeploy {
 
 extension ReadTx {
   /// The deploys still watching whose next look is due at `now`, by id.
-  public func dueDeploys(now: Timestamp) throws -> [DueDeploy] {
+  public func dueDeploys(now: Timestamp) throws -> [DeployID] {
     try db.rows(
       """
-      SELECT deploys.id, services.project_id, releases.service_id, deploys.release_id,
-      \(sql: watchedColumns) FROM deploys
-      JOIN releases ON releases.id = deploys.release_id JOIN services ON services.id = releases.service_id
-      WHERE json_extract(deploys.verification, '$.watching.nextLookAt') <= \(now.rawValue) ORDER BY deploys.id
+      SELECT id FROM deploys WHERE json_extract(verification, '$.watching.nextLookAt') <= \(now.rawValue)
+      ORDER BY id
       """
-    ).map {
-      DueDeploy(
-        id: try $0.raw("id"), projectID: try $0.raw("project_id"),
-        serviceID: try $0.raw("service_id"), releaseID: try $0.raw("release_id"),
-        watched: try WatchedDeploy(row: $0))
-    }
+    ).map { try $0.raw("id") }
   }
 
-  /// Sessions and crashed sessions of `release` in the minutes `after`, and of the service's other releases in the
+  /// The deploy as its look reads it, in the look's own transaction: the service's next deploy may have been made since
+  /// the due ones were read, and ends its window.
+  public func dueDeploy(_ id: DeployID) throws -> DueDeploy {
+    guard
+      let row = try db.row(
+        """
+        SELECT deploys.id, services.project_id, releases.service_id, deploys.release_id,
+        \(sql: watchedColumns) FROM deploys
+        JOIN releases ON releases.id = deploys.release_id JOIN services ON services.id = releases.service_id
+        WHERE deploys.id = \(id.rawValue)
+        """)
+    else { throw StoreError.noDeploy(id) }
+    return DueDeploy(
+      id: try row.raw("id"), projectID: try row.raw("project_id"),
+      serviceID: try row.raw("service_id"), releaseID: try row.raw("release_id"),
+      watched: try WatchedDeploy(row: row))
+  }
+
+  /// The exposure of `release` in the minutes `after`, and of the service's other releases in the
   /// minutes `before`.
   public func exposures(
     service: ServiceID, release: ReleaseID, before: ClosedRange<Int64>, after: ClosedRange<Int64>
@@ -93,8 +104,8 @@ extension ReadTx {
     )
   }
 
-  /// The service's exposure in the minutes, over all its releases.
-  public func units(service: ServiceID, minutes: ClosedRange<Int64>) throws -> Counted {
+  /// The units of the service's exposure in the minutes, over all its releases.
+  public func exposedUnits(service: ServiceID, minutes: ClosedRange<Int64>) throws -> Counted {
     guard
       let row = try db.row(
         """

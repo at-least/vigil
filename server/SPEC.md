@@ -781,13 +781,14 @@ AsyncHTTPClient logs nothing unless handed a Logger, and is handed none).
 
 ### 6.2 Symbolication and grouping
 
-- One worker task drains `reports` whose symbolication is `waiting`, in id order, and is woken by ingest. A restart's
-  first pass is its ordinary pass, so nothing is recovered separately and ingest never answers 503 for a full queue.
-  A report whose body or symbol file cannot be read is `failed` (`worker: failed`), its body kept, and the pass goes
-  on, so one such report holds no other; it is due again a minute later, the wait doubling with each attempt up to a
-  day, and the tick wakes the worker each second, so a due one is read without a batch. A body whose file is gone is
-  `raw`, and so is one whose reading costs more than its budget (`tooMuchWork`, hazard 10). A failure
-  of the database ends the pass (`worker: stopped`), and the report stays due.
+- A server's logged error is grouped as it is stored, by the worker's own function, as its site needs no symbol file.
+  Every other report waits: one worker task drains `reports` whose symbolication is `waiting`, in id order, and is woken
+  by ingest. A restart's first pass is its ordinary pass, so nothing is recovered separately and ingest never answers
+  503 for a full queue. A report whose body or symbol file cannot be read is `failed` (`worker: failed`), its body kept,
+  and the pass goes on, so one such report holds no other; it is due again a minute later, the wait doubling with each
+  attempt up to a day, and the tick wakes the worker each second, so a due one is read without a batch. A body whose
+  file is gone is `raw`, and so is one whose reading costs more than its budget (`tooMuchWork`, hazard 10). A failure of
+  the database ends the pass (`worker: stopped`), and the report stays due.
 - A MetricKit payload's first crash diagnostic is read: no payload holding two, or a hang diagnostic, has been seen.
 - A logged error is read as one exception: its type is its severity, its message the instance's, its frames its site,
   a Swift site (an app's or a server's) one frame that needs no symbol file and a JVM site's frames retraced as a
@@ -873,26 +874,27 @@ installs.
   that moves on its own would make the window before and the window after differ in what was sampled, and a test's power with
   it. An app's settings reach an install within a day (5.1), a server's process within a day too (5.4); vigil
   never samples again at ingest, so a record's weight is the one it was sent with.
-- **A judgement reads estimates and is tested on what was sampled.** Each rule names the population of its count and of its
-  exposure. A group's events are problems, sent by every install and trace, so its count is whole and its exposure
+- **A judgement reads estimates and is tested on what was sampled.** Each rule names the population of its count and of
+  its exposure. A group's events are problems, sent by every install and trace, so its count is whole and its exposure
   the estimated sessions or roots (`error_rate`, a logged error's fix): sampling adds the noise of an estimate to the
   exposure alone, and a rate changed between the windows biases neither. `crash_rate` reads the sampled installs'
-  sessions and their crashes (an Android crash weighed by the sampling of the launch it ended, but across a change
-  of rate; an iOS crash by the launch that sends it, the next one, as a MetricKit payload names no launch it came
-  from: so an iOS install's first launch, which has no settings yet and counts no session, and around a change of
-  rate an install whose sample changed between the two, counts one crash where its session was not counted, or not
-  where it was, a cost stated), and `failure_rate`, `duration` and `volume` the sampled operations (a failure an install or a trace outside
-  the sample sent is in its name's `problems`, never in theirs, 6.1), each origin's a population
-  of its own: whether an install or a trace is sampled is a hash of its id, which nothing about its outcome moves, so
-  within one origin the sampled operations' failure share and durations are the whole's, at any rate and across a
-  rate changed between the windows. A server's operations mix origins (its own traces and each app's), whose shares
-  of the sample move with their rates, so a rule reads each origin apart and sums: `rose` and `fell` (6.4) take the
-  counts sampled against the sum of each origin's expectation, scaled to that origin's sampled count in the window
-  after, and `duration` reads its p95 from the histograms by weight. A lower rate makes a test slower to see a
-  change, never a false one, and a rate changed between the windows changes the power of the test, never its
-  expectation; an app has one origin, itself. The cost, stated: a
-  change that leaves no problem (an operation slower but within its budget, a feature used less) shows only in
-  sampled records, so at a low rate it is seen later or not at all.
+  sessions and their crashes (an Android crash weighed by the sampling of the launch it ended, but across a change of
+  rate; an iOS crash by the launch that sends it, the next one, as a MetricKit payload names no launch it came from: so
+  an iOS install's first launch, which has no settings yet and counts no session, and around a change of rate an install
+  whose sample changed between the two, counts one crash where its session was not counted, or not where it was, a cost
+  stated), and `failure_rate`, `duration` and `volume` the sampled operations (a failure an install or a trace outside
+  the sample sent is in its name's `problems`, never in theirs, 6.1), each origin's a population of its own: whether an
+  install or a trace is sampled is a hash of its id, which nothing about its outcome moves, so within one origin the
+  sampled operations' failure share and durations are the whole's, at any rate and across a rate changed between the
+  windows. A server's operations mix origins (its own traces and each app's), whose shares of the sample move with their
+  rates, so a rule reads each origin apart and sums: `rose` (6.4) takes the failures sampled against the sum of each
+  origin's expectation, scaled to that origin's sampled count in the window after, `fell` a server's runs of a day
+  against those of the day before, each origin's at the lower of its rates in the two on both sides (`dayCompared`: a
+  record sampled at a hundredth shows one run, not a hundred), and `duration` reads its p95 from the histograms by
+  weight. A lower rate makes a test slower to see a change, never a false one, and a rate changed between the windows
+  changes the power of the test, never its expectation; an app has one origin, itself. The cost, stated: a change that
+  leaves no problem (an operation slower but within its budget, a feature used less) shows only in sampled records, so
+  at a low rate it is seen later or not at all.
 - **A problem is kept with its context.** A problem's report or operation is kept by the rule below, and with it the
   lines that led to it (an app's ring of `contextLines` lines, a guess, measured on no app; on a server its whole trace); past the
   rule it is counted, and its body, its context and its rows are not stored.
@@ -909,14 +911,13 @@ installs.
   resolved: `group_releases` is never swept, or a swept count would read as new and open a false new_error.
 - Distinct installs are an exact set of up to `installsPerHour` per group and hour, said as "at least" past it:
   no rule needs more than a small exact count, so no HyperLogLog.
-- Reports, bodies, lines, operations, batches and their counts (the count minutes, the installs' hours, `tool_days`)
-  are kept `keptDays`, which the apps' privacy labels declare; rows from the start of that day, by their
-  arrival, so the sweep deletes their rows, then each older day's directory of bodies
-  (`<kind>/<project>/YYYY/MM/DD`, walked as the directories that exist), and a month's or a year's directory it
-  emptied. The sweep never deletes a minute an
-  undecided verification still reads (`earliestMinuteRead`, the window before of a look at its deadline): that bound holds it,
-  whether the sweep runs before a look or after it. Symbol files are never swept: an old build stays on phones
-  for months.
+- Reports, bodies, lines, operations, batches and their counts (the count minutes, the installs' hours, `tool_days`) are
+  kept `keptDays`, which the apps' privacy labels declare; rows from the start of that day, by their arrival, so the
+  sweep deletes their rows, then each older day's directory of bodies (`<kind>/<project>/YYYY/MM/DD`, walked as the
+  directories that exist), and a month's or a year's directory it emptied. The sweep never deletes a minute an undecided
+  verification still reads (`earliestMinuteRead`, the window before of a look at its window's end): that bound holds it,
+  whether the sweep runs before a look or after it. Symbol files are never swept: an old build stays on phones for
+  months.
 
 ### 6.4 Deploys and verification
 
@@ -1021,11 +1022,22 @@ installs.
     with at least `minOperationsForAP95` sampled operations on each side (both a guess, measured on no app): fewer
     read a percentile from a handful.
   - `volume`: an operation's sampled count `fell` from what the window before predicts: per sampled session for an app,
-    with at least `minSessions` on each side; for a server, per hour, each origin scaled by its rate in each window (its
-    records' rate; where none was sampled, the rate its settings held) and summed, and only over a whole `serverWindow`,
-    so each window holds each hour of a day once: a window the next deploy ended judges no volume, as a server's night
-    and its day differ by more than half. A feature that stopped being reached is as broken as one that fails, and
-    leaves no problem to send.
+    with at least `minSessions` on each side; for a server, over a whole `serverWindow` against the day before alone
+    (`dayCompared`), so each window holds each hour of a day once. Each origin's runs of both days are taken at the
+    lower of its two rates, that of the day after being the least its settings held for it (`leastRate`, one replaced up
+    to `rateHeldFor` before among them, as processes take a new rate over a day), so a rate changed alone is no fall; an
+    origin counts for no more than it ran the day before, as one that grew, or a new app's requests, would hide those
+    another lost. It is found only where a day back at the level before, or a little under it, would show the return
+    (`isToldBack`): 40 runs a day of the origins that fell where they stopped, and some 66 where they halved; as no
+    later day holds more, no verdict could be counted on to settle the fix of a smaller one, and its fall is told by
+    nothing (a cost stated). A window the next deploy ended judges no volume, as a server's night and its day differ by
+    more than half, nor does one of which the service's other releases answered more than `mostServedByOthers` of the
+    roots (`servedTheDay`): a release rolled back, or standing beside an older one, ran a part of each operation, and an
+    old release coming back makes no deploy. The costs, stated: a day is held against the day before and not the week
+    before, so a service used on weekdays alone reads a Saturday as a fall; runs that move from one origin to another (a
+    deploy that begins to follow the apps' `vigil=` entries moves them all) read as a fall of the first; and so does an
+    operation of a process the deploy step left on the old release, which the new one never ran. A feature that stopped
+    being reached is as broken as one that fails, and leaves no problem to send.
   - Each of an operation's rules counts its runs as independent, as the crash rate does its sessions: one install that
     retries a failing operation thirty times can open `failure_rate`, and a heavy user who leaves, `volume` (a cost
     stated: the counts by minute hold no install).
@@ -1069,17 +1081,25 @@ installs.
     estimate only with `minSessions` sampled, as one read off a few may be many times off. The rate an `untracked`
     logged error was opened at is its week's events over its service's sessions of that week. A logged error opened over
     no sampled session, by a deploy's look or by the daily pass, has no known rate, and any event is a recurrence. An
-    operation's rate is over its runs, not the sessions: a `failure_rate`'s over those sampled, an untracked one's
-    problems, whole, over the estimated runs of its week; where that week's runs were all from outside the sample its
-    rate is not known, and any problem is a recurrence. `duration` and `volume` are recurrences when their own rule
-    finds them against the window before the regression, on that rule's own minimum. Being under the rule's edge alone
-    is no fix, as a regression just past it is under it half the time, changed or not. So `duration` is verified when
-    its p95 is also nearer, as a ratio, the one before than the one opened at, over `minOperationsToTellAP95` runs
-    sampled where the one opened at is under `clearlySlowerRatio` times the one before (a p95 brought half the way back
-    settles nothing, at any size), and `volume` when its count shows a rise from the one opened at, by `fallenP`'s test,
-    over sessions of which half would still be `fellMinExpected`; a verdict waits for it until a return would show
-    though it ran a little under (`predictedRunsThatShowAReturn`). The cost, stated: one that fell by less than the half
-    the rule looks for is verified unchanged up to 6 times in a hundred (simulated).
+    operation's rate is over its runs, not the sessions: a `failure_rate`'s over those sampled, each origin's runs held
+    to the rate that origin was opened at and had before, as the origins' shares of the runs move between windows and a
+    window that holds few of the one that fails would read as a fix (a share is drawn toward the operation's by
+    `runsDrawnFromTheWhole`, as none of five failed says little of an origin, and one the finding was not opened on is
+    held to the operation's), an untracked one's problems, whole, over the estimated runs of its week; where that week's
+    runs were all from outside the sample its rate is not known, and any problem is a recurrence. `duration` and
+    `volume` are recurrences when their own rule finds them against the window before the regression, on that rule's own
+    minimum. Being under the rule's edge alone is no fix, as a regression just past it is under it half the time,
+    changed or not. So `duration` is verified when its p95 is also nearer, as a ratio, the one before than the one
+    opened at, over `minOperationsToTellAP95` runs sampled where the one opened at is under `clearlySlowerRatio` times
+    the one before (a p95 brought half the way back settles nothing, at any size), and `volume` when its count shows a
+    rise from the one opened at, by `fallenP`'s test, over sessions of which half would still be `fellMinExpected`; a
+    verdict waits for it until a return would show though it ran a little under (`predictedRunsThatShowAReturn`). A
+    server's `volume` is judged on a whole day its release served, by `dayCompared` against the day before the
+    regression, over the origins alone that had fallen to half or less (`fallenOrigins`), as the runs of one that never
+    fell are no return of another's, and its rise against what the level it was opened at leaves there. A server's
+    `failure_rate` opened at five or six failures of a whole day's runs is verified by no day of the same traffic, as a
+    fall from so few shows only over more of it: it stays fixed, and `status` says why. The cost, stated: one that fell
+    by less than the half the rule looks for is verified unchanged up to 6 times in a hundred (simulated).
   - A deploy that held the fix and whose verdict finds the fault again, in a window that cannot judge the fix by its
     own rule, reopens it; so does one whose own look found what the fix was for, its release registered only later.
   - Any of these in a window with unsymbolicated errors, or with reports still to be read at the verdict
@@ -1090,10 +1110,10 @@ installs.
     holding its commit still watching, whether none holds it, one decided on too little exposure or on a window with
     unsymbolicated errors or reports still to be read, or one was registered after its verdict, which judged no fix. Its
     words say which: each decided deploy whose release registered the commit is an `UnsettledFix` (the deploy, and
-    `unsymbolicated`, `pendingReports`, `tooFewSessions`, `tooFewOperations`, `tooCloseToTell` or `decidedBefore`),
-    computed by `unsettledFix` from what `judgeFix` read and worded once by `unsettledFixWords`, which `status` and the
-    brief's Next both show, naming the setup item's brief where a missing symbol file is the cause; whether the commit
-    was merged and released is asked only where no deploy's release holds it.
+    `unsymbolicated`, `pendingReports`, `tooFewSessions`, `tooFewOperations`, `noWholeDayOfEnoughRuns`, `tooCloseToTell`
+    or `decidedBefore`), computed by `unsettledFix` from what `judgeFix` read and worded once by `unsettledFixWords`,
+    which `status` and the brief's Next both show, naming the setup item's brief where a missing symbol file is the
+    cause; whether the commit was merged and released is asked only where no deploy's release holds it.
 - A verdict judges its fixes before it settles its regressions, so one of a fault whose fix it verifies (gone to a fifth
   of the rate it was opened at, and still over the other releases') is a finding of its own, not a line in the log of
   one that is done.
@@ -1107,14 +1127,14 @@ installs.
   errors again, and its verdict once more, so a finding the deploy opened or whose recurrence it logged logs nothing
   more at its later looks (a finding it opened takes the window's counts so far, 6.4), and its fix judged at the verdict
   logs no second `recurred`.
-- A dismissal holds for the same subject: a group's recurrence logs `recurred` on it (a typed entry, not words); a
-  group dismissed for its errors (`new_error`, `error_returned`, `untracked`) reopens when a verdict finds its rate
-  risen (`error_rate`'s test), as the dismissal accepted the level the group had then and a rise is news, and nearly
-  every group has such a finding once the daily pass has run; a dismissed rate (`error_rate`, `failure_rate`) reopens
-  only when its count `rose` over the dismissed rate scaled by exposure (the same test as every rate: at least twice
-  it and unlikely by chance, not merely above it), a dismissed `duration` or `volume` when it moves past the dismissed
-  level by its own rule; a crash rate's opens anew. One pure function, `settlement`, decides what a regression does
-  with the newest finding of its subject.
+- A dismissal holds for the same subject: a group's recurrence logs `recurred` on it (a typed entry, not words); a group
+  dismissed for its errors (`new_error`, `error_returned`, `untracked`) reopens when a verdict finds its rate risen
+  (`error_rate`'s test), as the dismissal accepted the level the group had then and a rise is news, and nearly every
+  group has such a finding once the daily pass has run; a dismissed rate (`error_rate`, `failure_rate`) reopens only
+  when its count `rose` over the dismissed rate scaled by exposure, a `failure_rate`'s by each origin's runs at that
+  origin's share (the same test as every rate: at least twice it and unlikely by chance, not merely above it), a
+  dismissed `duration` or `volume` when it moves past the dismissed level by its own rule; a crash rate's opens anew.
+  One pure function, `settlement`, decides what a regression does with the newest finding of its subject.
 - A dismissed finding a rate reopens stands for the rate it reopened at, a rate finding of its subject from then
   on (its evidence and subject both), which a later dismissal holds and a fix is judged by; its brief shows the
   reopening deploy with that deploy's look. The log's `opened` entry still names the deploy that opened it, whose
@@ -1710,20 +1730,23 @@ What the server or an SDK needs is taken in this order:
     record's own `sampled`, `rate` and `origin`. Ingest of server batches: services of kind `server`, their instances'
     hosts, a release a deploy at its first production record or settings call, the registration's `service=`, root
     operations as exposure, `serverWindow`, the keep rule for a problem operation's body, counted over its name's
-    problems (6.3), a server's logged errors, whose reports have no launch (`reports.launch` takes null). An end-to-end
-    test on Linux: a harness server, a Hummingbird server with the SDK, and a request made inside an app SDK's operation
-    (the Kotlin SDK's, on the JVM), read back as one trace. Depends on 24. Tests:
-    `aServersLogAtTheThresholdIsALoggedErrorAtItsSite`, `aSpanIsAnOperationAndARootIsExposure`,
-    `aServersReleaseIsADeployAtItsFirstRecord`, `aServerBatchWithoutAVersionIsRefused`,
-    `aServerBatchWithAnAppsKeyIsRefused`, `aSpanAnAppsOperationMadeIsStillAServersRoot`,
-    `aServersVolumeIsJudgedOnAWholeWindowAlone`, `aTraceSampledOnOneServerIsSampledOnEvery`,
-    `aProblemsTraceIsSentWholeWhateverTheRate`, `aTraceIsSampledAlikeOnEveryServer`,
-    `anAppsFailedRequestAndTheServersLinesAreOneTrace`, `aServerDeployDecidesAtTheEndOfItsWindow`,
-    
-    `aServerSendsAFewProblemTracesAMinuteAndCountsTheRest`, `aSampledTraceIsSentWholePastTheProblemCap`,
-    `aCarriedRateNoAppHasIsDecidedByTheServer`, `aFlagWithoutVigilsEntryIsDecidedByTheServer`,
-    `aServersOperationsAreJudgedByOriginAndSummed`, `theServerQueueDropsItsOldestPastItsBound`,
-    `theSDKsOwnSendsMakeNoSpanOrLine`.
+    problems (6.3), a server's logged errors, whose reports have no launch (`reports.launch` takes null) and which
+    ingest groups as it stores them; the words of a server's exposure, root operations and not sessions, wherever a
+    verdict is shown (the brief, the deploys and timeline tools, the `verdict` journal line), and, where its window held
+    no whole day its release served, that no volume was judged; in a brief the origins a rate or a volume was judged by,
+    each by its service's name with its runs before and after. An end-to-end test on Linux: a harness server, a
+    Hummingbird server with the SDK, and a request made inside an app SDK's operation (the Kotlin SDK's, on the JVM),
+    read back as one trace. Depends on 24. Tests: `aServersLogAtTheThresholdIsALoggedErrorAtItsSite`,
+    `aSpanIsAnOperationAndARootIsExposure`, `aServersReleaseIsADeployAtItsFirstRecord`,
+    `aServersLoggedErrorIsGroupedAsItIsStored`, `aServersVerdictIsSaidInRootOperations`,
+    `aServerBatchWithoutAVersionIsRefused`, `aServerBatchWithAnAppsKeyIsRefused`,
+    `aSpanAnAppsOperationMadeIsStillAServersRoot`, `aServersVolumeIsJudgedOnAWholeWindowAlone`,
+    `aTraceSampledOnOneServerIsSampledOnEvery`, `aProblemsTraceIsSentWholeWhateverTheRate`,
+    `aTraceIsSampledAlikeOnEveryServer`, `anAppsFailedRequestAndTheServersLinesAreOneTrace`,
+    `aServerDeployDecidesAtTheEndOfItsWindow`, `aServerSendsAFewProblemTracesAMinuteAndCountsTheRest`,
+    `aSampledTraceIsSentWholePastTheProblemCap`, `aCarriedRateNoAppHasIsDecidedByTheServer`,
+    `aFlagWithoutVigilsEntryIsDecidedByTheServer`, `aServersOperationsAreJudgedByOriginAndSummed`,
+    `theServerQueueDropsItsOldestPastItsBound`, `theSDKsOwnSendsMakeNoSpanOrLine`.
 26. **The agents' surface compacted.** Every answer as lines under a fields line; `status` whole (each service's
     newest deploy against the one before); `findings` as lines; the brief at 8 KiB with its Subject and Next; the five
     queries, `logs` with its filters, `operations` and `trace` new; `projects`, `timeline`, `events` and `deploys` go,

@@ -206,7 +206,10 @@ let launch = ReportLaunch(
           range: .unknown(reason: .notRegistered),
           verification: .watching(nextLookAt: at.adding(3_600_000_000)))
       }
-      return (try tx.read.dueDeploys(now: later), try tx.read.watchingDeploys())
+      return (
+        try tx.read.dueDeploys(now: later).map { try tx.read.dueDeploy($0) },
+        try tx.read.watchingDeploys()
+      )
     }
     let first = WatchedDeploy(at: now, kind: kind, isBaseline: true, replacedAt: later)
     #expect(due.map(\.watched) == (kind == .server ? [first] : []), "\(name)")
@@ -1094,8 +1097,10 @@ final class QueryEnd: Sendable {
   #expect(
     pay.origins == [
       OriginWindow(
-        origin: service, before: Sampled(records: 2), failedBefore: Sampled(records: 1),
-        after: Sampled(records: 2))
+        before: OriginRuns(count: two, failed: Sampled(records: 1)),
+        after: OriginSeen(
+          origin: service, runs: OriginRuns(count: two, failed: Sampled(records: 1)),
+          leastRate: .whole))
     ])
   _ = try await store.write { tx in
     try tx.sweep(eventsBefore: now, aggregatesBefore: later)
@@ -1123,9 +1128,77 @@ final class QueryEnd: Sendable {
           weight: Estimated(weight: 4))
       }
     }
-    return try tx.read.units(service: ios, minutes: now.minute...now.minute + 9)
+    return try tx.read.exposedUnits(service: ios, minutes: now.minute...now.minute + 9)
   }
   #expect(sessions == Counted(sampled: Sampled(records: 2), estimated: Estimated(weight: 8)))
+}
+
+/// The deploy made last is the one a new one follows, though a clock set back since gave it the earlier time: by times, the
+/// second here would have no next deploy and watch a window its release no longer served.
+@Test func aDeployFollowsTheOneMadeLastThoughTheClockWasSetBack() async throws {
+  let (store, _) = try await makeStore()
+  let replaced = try await store.write { tx in
+    _ = try tx.insertProject(slug: "a")
+    let service = try tx.ensureService(project: project, name: "api").id
+    let made = try [10, 9, 12].map { minute in
+      try tx.insertDeploy(
+        of: try tx.release(service: service, version: "\(minute)", build: "", debugIDs: []),
+        at: now.adding(minute * 60_000_000), range: .unknown(reason: .notRegistered),
+        verification: .watching(nextLookAt: now))
+    }
+    return try made.map { try tx.read.dueDeploy($0).watched.replacedAt }
+  }
+  #expect(replaced == [now.adding(9 * 60_000_000), now.adding(12 * 60_000_000), nil])
+}
+
+/// A server's runs are read apart by the service whose rate sampled them, and one that sent none in the window is
+/// answered all the same, with the least rate it held there.
+@Test func anOperationsRunsAreReadByOrigin() async throws {
+  let (store, _) = try await makeStore()
+  let tenth = try #require(SamplingRate(rawValue: 0.1))
+  let (windows, seen) = try await store.write { tx in
+    _ = try tx.insertProject(slug: "a")
+    let api = try tx.ensureService(project: project, name: "api").id
+    let ios = try tx.ensureService(project: project, name: "ios").id
+    let lowered = try storedJSON(ServiceSettings.initial.settingRate(tenth, at: now))
+    try tx.db.execute("UPDATE services SET settings = \(lowered) WHERE id = \(ios.rawValue)")
+    let releases = try ["1", "2"].map {
+      try tx.release(service: api, version: $0, build: "", debugIDs: [])
+    }
+    let later = now.adding(600_000_000)
+    #expect(try tx.operationName("pay", service: api) == "pay")
+    for (origin, weight, failed, release, time) in [
+      (api, 1.0, true, releases[0], now), (ios, 10.0, false, releases[0], now),
+      (ios, 10.0, true, releases[0], now), (api, 1.0, false, releases[1], later),
+    ] {
+      try tx.countOperation(
+        CountedOperation(
+          name: "pay", durationMicroseconds: 100_000, failed: failed, overBudget: false,
+          weight: Estimated(weight: weight), origin: origin),
+        service: api, release: release, at: time)
+    }
+    let after = later.minute...later.minute
+    return (
+      try tx.read.operationWindows(
+        service: api, release: releases[1], before: now.minute...now.minute, after: after),
+      try tx.read.operationOrigins(
+        service: api, name: "pay", release: releases[1], minutes: after, origins: [ios])
+    )
+  }
+  func runs(_ sampled: Int, _ estimated: Double, failed: Int) -> OriginRuns {
+    OriginRuns(
+      count: Counted(
+        sampled: Sampled(records: sampled), estimated: Estimated(weight: estimated)),
+      failed: Sampled(records: failed))
+  }
+  let (api, ios) = (ServiceID(rawValue: 1), ServiceID(rawValue: 2))
+  let expected = [
+    OriginSeen(origin: api, runs: runs(1, 1, failed: 0), leastRate: .whole),
+    OriginSeen(origin: ios, runs: .none, leastRate: tenth),
+  ]
+  #expect(windows.first?.origins.map(\.before) == [runs(1, 1, failed: 1), runs(2, 20, failed: 1)])
+  #expect(windows.first?.origins.map(\.after) == expected)
+  #expect(seen == expected)
 }
 
 /// The daily pass leaves a problem to the deploy that has yet to judge it. One that holds its verdict back for a fix

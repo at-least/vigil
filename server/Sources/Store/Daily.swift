@@ -60,7 +60,7 @@ extension ReadTx {
     ).map { row in
       let service: ServiceID = try row.raw("service_id")
       let read =
-        try unitsOf[service] ?? units(service: service, minutes: fromMinute...toMinute)
+        try unitsOf[service] ?? exposedUnits(service: service, minutes: fromMinute...toMinute)
       unitsOf[service] = read
       return GroupWeek(
         group: try row.raw("id"), events: try row["events"],

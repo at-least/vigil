@@ -187,6 +187,58 @@ func regressions(_ look: Look) -> [Regression] {
   #expect(decided(after: 0, hours: 24) == .inconclusive(reason: .noData))
 }
 
+/// A server's looks while its window is open find its new errors, and the last of them is at the window's end.
+@Test func aServersLooksBeforeItsWindowsEndOpenItsNewErrors() {
+  func waiting(_ kind: ServiceKind, minutes: Int64) -> (next: Timestamp, found: [FindingSubject])? {
+    let deploy = WatchedDeploy(at: deployedAt, kind: kind, isBaseline: false, replacedAt: nil)
+    let look = look(
+      deploy, now: deployedAt.adding(minutes * 60_000_000),
+      windows: windows(
+        before: (1_000, 0), after: (50, 0), groups: [group(1, isNew: true, before: 0, after: 1)]))
+    guard case .wait(let next, let evidence) = look else { return nil }
+    return (next, evidence.regressions.map(\.subject))
+  }
+  let early = waiting(.server, minutes: 70)
+  #expect(early?.next == deployedAt.adding(130 * 60_000_000))
+  #expect(early?.found == [.group(id: GroupID(rawValue: 1), rule: .newError)])
+  let last = 23 * 60 + 10
+  #expect(waiting(.server, minutes: Int64(last))?.next == at(hours: 24))
+  #expect(
+    waiting(.app, minutes: Int64(last))?.next == deployedAt.adding(Int64(last + 60) * 60_000_000))
+}
+
+/// A release that shared its day with another ran a part of the operations, which reads as a fall of each: one rolled
+/// back, or one beside an older one. The minutes in which a deploy replaces the instances are no such share.
+@Test func aReleaseServedTheDayWhereOthersAnsweredLittleOfIt() {
+  func served(_ own: Double, _ all: Double) -> Bool {
+    servedTheDay(Estimated(weight: own), of: Estimated(weight: all))
+  }
+  #expect(served(1_000, 1_000))
+  #expect(served(900, 1_000))
+  #expect(!served(899, 1_000))
+  #expect(!served(0, 0))
+}
+
+/// What the sweep keeps for a deploy still watching, and the share of its window gone by, are of its own window.
+@Test func aWatchedDeploysBoundsAreOfItsOwnWindow() {
+  func server(replacedAt: Timestamp?) -> WatchedDeploy {
+    WatchedDeploy(at: deployedAt, kind: .server, isBaseline: false, replacedAt: replacedAt)
+  }
+  #expect(server(replacedAt: nil).earliestMinuteRead == deployedAt.minute - 1_441)
+  #expect(server(replacedAt: at(hours: 2)).earliestMinuteRead == deployedAt.minute - 121)
+  #expect(server(replacedAt: nil).elapsed(at: at(hours: 6)) == 0.25)
+  #expect(deployed.elapsed(at: at(hours: 24 * 7)) == 0.5)
+  #expect(server(replacedAt: nil).isWholeDay(at: at(hours: 24)))
+  #expect(!server(replacedAt: nil).isWholeDay(at: at(hours: 23)))
+  #expect(!server(replacedAt: at(hours: 23)).isWholeDay(at: at(hours: 24)))
+  // replaced in its own minute, or by a clock set back: a window of that minute
+  for replacedAt in [deployedAt, at(hours: -1)] {
+    let window = server(replacedAt: replacedAt).windowMinutes(at: at(hours: 1))
+    #expect(window.after == deployedAt.minute...deployedAt.minute)
+    #expect(window.before == deployedAt.minute - 1...deployedAt.minute - 1)
+  }
+}
+
 @Test func aServersWindowEndsAtADayOrItsNextDeploy() {
   func minutes(replacedAt: Int64?, hours: Int64) -> Int {
     WatchedDeploy(
@@ -456,13 +508,24 @@ func counts(_ runs: Int, failed: Int = 0, milliseconds: Int64 = 100, weight: Dou
 func operation(_ name: String = "checkout", before: OperationCounts, after: OperationCounts)
   -> OperationWindow
 {
-  OperationWindow(
+  byOrigin(name, [(service, before, after)], before: before, after: after)
+}
+
+/// An operation's windows with each origin's counts, every rate held 1.
+func byOrigin(
+  _ name: String, _ origins: [(ServiceID, before: OperationCounts, after: OperationCounts)],
+  before: OperationCounts, after: OperationCounts, leastRate: SamplingRate = .whole
+) -> OperationWindow {
+  func runs(_ counts: OperationCounts) -> OriginRuns {
+    OriginRuns(count: counts.count, failed: counts.failed)
+  }
+  return OperationWindow(
     name: name, before: before, after: after,
-    origins: [
+    origins: origins.map {
       OriginWindow(
-        origin: service, before: before.count.sampled, failedBefore: before.failed,
-        after: after.count.sampled)
-    ])
+        before: runs($0.before),
+        after: OriginSeen(origin: $0.0, runs: runs($0.after), leastRate: leastRate))
+    })
 }
 
 /// The rules a verdict finds of one operation, over 1,000 sessions before and `sessions` after.
@@ -492,35 +555,29 @@ func operationRules(_ window: OperationWindow, sessions: Int = 1_000) -> [Operat
 /// rise, though the operation's failures over its runs went from a fiftieth to a tenth.
 @Test func eachOriginPredictsItsOwnFailures() {
   let app = ServiceID(rawValue: 2)
-  let window = OperationWindow(
-    name: "GET /cart", before: counts(1_100, failed: 22), after: counts(2_000, failed: 200),
-    origins: [
-      OriginWindow(
-        origin: service, before: Sampled(records: 1_000), failedBefore: Sampled(records: 2),
-        after: Sampled(records: 1_000)),
-      OriginWindow(
-        origin: app, before: Sampled(records: 100), failedBefore: Sampled(records: 20),
-        after: Sampled(records: 1_000)),
-    ])
+  let window = byOrigin(
+    "GET /cart",
+    [
+      (service, counts(1_000, failed: 2), counts(1_000, failed: 2)),
+      (app, counts(100, failed: 20), counts(1_000, failed: 198)),
+    ], before: counts(1_100, failed: 22), after: counts(2_000, failed: 200))
   #expect(operationRules(window) == [])
 }
 
 /// The 1 added to each origin's count before is in what a rise is found against and not in the rate before itself: from
 /// an origin with ten runs before and a thousand after, it alone is a hundred failures.
 @Test func aRegressionHoldsTheRateBeforeWithoutWhatItsRuleAdded() throws {
-  let window = OperationWindow(
-    name: "GET /cart", before: counts(1_010, failed: 10), after: counts(2_000, failed: 250),
-    origins: [
-      OriginWindow(
-        origin: service, before: Sampled(records: 1_000), failedBefore: Sampled(records: 10),
-        after: Sampled(records: 1_000)),
-      OriginWindow(
-        origin: ServiceID(rawValue: 2), before: Sampled(records: 10),
-        failedBefore: Sampled(records: 0), after: Sampled(records: 1_000)),
-    ])
+  let window = byOrigin(
+    "GET /cart",
+    [
+      (service, counts(1_000, failed: 10), counts(1_000, failed: 10)),
+      (ServiceID(rawValue: 2), counts(10), counts(1_000, failed: 240)),
+    ], before: counts(1_010, failed: 10), after: counts(2_000, failed: 250))
   let found = try #require(failureRate(window, service: service))
   #expect(found.expected == 111)
   #expect(found.unsmoothed == 10)
+  // by which its fix is judged
+  #expect(found.basis == .origins(window.origins))
   let crashes = try #require(crashRate(windows(before: (1_000, 10), after: (2_000, 100))).first)
   #expect(crashes.expected == 22)
   #expect(crashes.unsmoothed == 20)
@@ -529,6 +586,65 @@ func operationRules(_ window: OperationWindow, sessions: Int = 1_000) -> [Operat
   let rate = try #require(errorRates(events).first)
   #expect(rate.expected == 22)
   #expect(rate.unsmoothed == 20)
+}
+
+/// A server's runs are compared by the day, each origin's at the rate it is sampled at now, and only over a whole day:
+/// its night and its day differ by more than half.
+@Test func aServersVolumeIsJudgedOnAWholeWindowAlone() throws {
+  let app = ServiceID(rawValue: 2)
+  let tenth = try #require(SamplingRate(rawValue: 0.1))
+  let hundredth = try #require(SamplingRate(rawValue: 0.01))
+  func found(
+    _ origins: [(ServiceID, before: OperationCounts, after: OperationCounts)],
+    after: Int = 10, leastRate: SamplingRate = .whole, holdsAWholeDay: Bool = true
+  ) -> Regression? {
+    var windows = windows(before: (2_000, 0), after: (2_000, 0))
+    windows.holdsAWholeDay = holdsAWholeDay
+    windows.operations = [
+      byOrigin(
+        "GET /cart", origins, before: counts(100), after: counts(after), leastRate: leastRate)
+    ]
+    return operationRegressions(windows, of: .server).first
+  }
+  let fallen = try #require(found([(app, counts(100), counts(10))]))
+  #expect(fallen.subject == .operation(service: service, name: "GET /cart", rule: .volume))
+  #expect((fallen.before, fallen.after) == (100, 10))
+  #expect(fallen.expected == 100)
+  #expect(fallen.basis.origins.map(\.after.origin) == [app])
+  #expect(found([(app, counts(100), counts(90))]) == nil)
+  // a window the next deploy cut, or a release rolled back
+  #expect(found([(app, counts(100), counts(10))], holdsAWholeDay: false) == nil)
+  // a lowered rate alone is no fall: none came, or two did before every process had it
+  #expect(found([(app, counts(100), .none)]) != nil)
+  #expect(found([(app, counts(100), .none)], leastRate: tenth) == nil)
+  #expect(found([(app, counts(100), counts(2))], leastRate: hundredth) == nil)
+  // nor is a raised one: the one record of a hundredth stands for a hundred runs, and shows one
+  let one = OperationCounts(
+    count: Counted(sampled: Sampled(records: 1), estimated: Estimated(weight: 100)),
+    failed: .zero, problems: WholeCount(problems: 0), durations: DurationHistogram())
+  #expect(found([(app, one, counts(20))]) == nil)
+  // a new app's runs hide no fall of the server's own
+  #expect(
+    found([(service, counts(100), counts(10)), (app, .none, counts(400))], after: 410)?.after == 10)
+  // nor do those of one that had a run before
+  #expect(
+    found([(service, counts(100), counts(10)), (app, counts(1), counts(400))], after: 410)?.after
+      == 11)
+  // a rate raised in the days before hides none: some processes may still send at a tenth, and both days are read at it
+  #expect(found([(app, counts(1_000), counts(200))], after: 200, leastRate: tenth)?.after == 20)
+  // where a day back at the level before, a little under it, would not show the return, none is found
+  #expect(found([(app, counts(40), .none)]) != nil)
+  #expect(found([(app, counts(39), .none)]) == nil)
+  #expect(found([(app, counts(66), counts(33))], after: 33) != nil)
+  #expect(found([(app, counts(60), counts(30))], after: 30) == nil)
+  // an operation that stopped is found by the runs of all its origins, too few of one to show its fall among them
+  #expect(
+    found([(service, counts(30), .none), (app, counts(19), .none)], after: 0) != nil)
+  #expect(
+    found([(service, counts(39), .none), (app, counts(19), .none)], after: 0) != nil)
+  // nor where it is the few runs of one origin that went, beside another's
+  #expect(
+    found([(service, counts(30), .none), (app, counts(10), counts(10))], after: 10) == nil)
 }
 
 @Test func aSlowerP95OpensDuration() {
@@ -558,7 +674,7 @@ func operationRules(_ window: OperationWindow, sessions: Int = 1_000) -> [Operat
   #expect(rules(1_000, 0, sessions: 99) == [])
   var windows = windows(before: (99, 0), after: (1_000, 0))
   windows.operations = [operation(before: counts(1_000), after: counts(0))]
-  #expect(operationRegressions(windows) == [])
+  #expect(operationRegressions(windows, of: .app) == [])
 }
 
 /// Which names are past the cap changes with what arrives, so what moved in their one count is no operation's change.
