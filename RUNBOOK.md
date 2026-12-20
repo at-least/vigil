@@ -323,10 +323,13 @@ compares them with the server's events.
 
 **info**: what was stored and decided.
 
-- `ingest: stored` (`project`, `batch`, `lines`, `operations`, `reports`, `duplicate_reports`, `unreadable`,
-  `session`, `deploy`?): an app's batch; `deploy` when it made one.
-- `ingest: stored` (`project`, `service`, `batch`, `lines`, `operations`, `roots`, `rate_not_held`, `left_out`,
-  `unreadable`, `deploy`?): a server's batch; `roots` its sampled root operations, which are its exposure.
+- `ingest: stored` (`project`, `batch`, `lines`, `operations`, `past_keep`, `reports`, `duplicate_reports`, `unreadable`,
+  `session`, `deploy`?): an app's batch; `deploy` when it made one. `past_keep` counts the problem operations from
+  outside the sample that the keep rule (server/SPEC.md 6.3) counts and stores no row of.
+- `ingest: stored` (`project`, `service`, `batch`, `lines`, `operations`, `reports`, `counted`, `past_keep`, `roots`,
+  `rate_not_held`, `left_out`, `unreadable`, `deploy`?): a server's batch; `reports` its logged errors, `counted` the
+  problems it only said the number of, `past_keep` the trace parts and lines whose problems are all past the keep rule
+  (counted, and of them the logged errors' rows alone stored), and `roots` its sampled root operations, which are its exposure.
   `left_out` counts the trace parts and lines outside the sample that held no problem, which are not stored, and
   `rate_not_held` those sampled at a rate, or by a service, vigil does not hold, taken as outside it. That is above 0 for a
   process cut off from vigil for two days while `service set` changed a rate, until its next batch is answered.

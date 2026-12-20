@@ -1,6 +1,13 @@
+import Blobs
+import Budget
 public import Domain
+import Foundation
+import Grouping
 public import Ingest
+import Keep
+import Reports
 import Store
+import Symbolicate
 
 public enum ServerIngestOutcome: Equatable, Sendable {
   case stored(StoredServerBatch)
@@ -11,6 +18,13 @@ public enum ServerIngestOutcome: Equatable, Sendable {
 public struct StoredServerBatch: Equatable, Sendable {
   public var lines: Int
   public var operations: Int
+  /// Its logged errors, each a row whether its body is kept or not.
+  public var reports: Int
+  /// The problems its count records said: counted, with no row.
+  public var counted: Int
+  /// The trace parts and lines from outside the sample whose every problem is past the keep rule: of each its problems
+  /// are counted, and its logged errors' rows alone stored.
+  public var pastKeep: Int
   /// The root operations sampled: its exposure.
   public var roots: Int
   /// The trace parts and lines sampled by a rate or an origin vigil does not hold, taken as outside the sample.
@@ -41,7 +55,8 @@ extension Service {
   public func ingest(_ plan: ServerPlan, project: ProjectID, now: Timestamp) async throws
     -> (ServerIngestOutcome, ServerSettingsAnswer)
   {
-    try await store.write { tx in
+    let blobs = self.blobs
+    return try await store.write { tx in
       let held = try tx.ensureService(project: project, name: plan.process.service)
       let services = try tx.read.services(project: project)
       let answer = settingsAnswer(held.settings, services: services, now: now)
@@ -49,68 +64,25 @@ extension Service {
         return (.alreadyStored, answer)
       }
       let (release, deploy) = try tx.recordProcess(plan.process, of: held.id, at: now)
-      var stored = StoredServerBatch(
-        lines: 0, operations: 0, roots: 0, notHeld: 0, leftOut: 0, deploy: deploy)
-      func insert(_ line: Line, weight: Estimated) throws {
-        try tx.insertLine(
-          line, weight: weight, contextOf: nil, service: held.id, release: release,
-          instance: plan.process.instance, receivedAt: now)
-        stored.lines += 1
-      }
-      /// Nil for what is not stored.
-      func take(_ sent: SamplingRate?, by origin: ServiceSettings?, holdsAProblem: Bool) -> Taken? {
-        let taken = taken(sampledAt: sent, by: origin, holdsAProblem: holdsAProblem, at: now)
-        if sent != nil, taken.sampledAt == nil {
-          stored.notHeld += 1
-        }
-        guard taken != .leftOut else {
-          stored.leftOut += 1
-          return nil
-        }
-        return taken
-      }
+      var write = ServerBatchWrite(
+        tx: tx, blobs: blobs, project: project, service: held, services: services, release: release,
+        process: plan.process, now: now,
+        stored: StoredServerBatch(
+          lines: 0, operations: 0, reports: 0, counted: 0, pastKeep: 0, roots: 0, notHeld: 0,
+          leftOut: 0, deploy: deploy))
       for part in plan.parts {
-        // looked up and never made: a server's batch would else make an app's service
-        let origin = services.first { $0.name == part.origin }
-        guard
-          let taken = take(
-            part.sampledAt, by: origin?.settings, holdsAProblem: part.holdsAProblem)
-        else { continue }
-        for span in part.spans {
-          let isNew = try insertSpan(
-            span, sampledAt: taken.sampledAt, origin: origin?.id ?? held.id,
-            process: plan.process, service: held.id, release: release, now: now, tx: tx)
-          guard isNew else { continue }
-          stored.operations += 1
-          if plan.process.counts, span.isRoot, let rate = taken.sampledAt {
-            try tx.countUnit(
-              service: held.id, release: release, at: now, weight: Estimated(sampledAt: rate))
-            stored.roots += 1
-          }
-        }
-        for line in part.lines {
-          try insert(
-            line.line,
-            weight: serverWeight(isProblem: line.error != nil, sampledAt: taken.sampledAt))
-        }
+        try write.store(part)
       }
       for loose in plan.looseLines {
-        guard
-          let taken = take(
-            loose.sampledAt, by: held.settings, holdsAProblem: loose.line.error != nil)
-        else { continue }
-        for line in loose.before {
-          try insert(line, weight: Estimated(weight: 0))
-        }
-        try insert(
-          loose.line.line,
-          weight: serverWeight(isProblem: loose.line.error != nil, sampledAt: taken.sampledAt)
-        )
+        try write.store(loose)
+      }
+      for problems in plan.counted {
+        try write.count(problems)
       }
       for line in plan.ownLines {
-        try insert(line, weight: Estimated(weight: 1))
+        try write.insert(line, weight: Estimated(weight: 1), contextOf: nil)
       }
-      return (.stored(stored), answer)
+      return (.stored(write.stored), answer)
     }
   }
 
@@ -152,35 +124,206 @@ extension WriteTx {
   }
 }
 
-/// Stores a span and counts it, answering whether it was new. One that is a problem's context counts nothing, and its
-/// name takes no place of the service's.
-private func insertSpan(
-  _ span: PlannedSpan, sampledAt rate: SamplingRate?, origin: ServiceID, process: PlannedProcess,
-  service: ServiceID, release: ReleaseID, now: Timestamp, tx: WriteTx
-) throws -> Bool {
-  let operation = span.operation
-  let isCounted = process.counts && (rate != nil || span.isProblem)
-  let name =
-    isCounted ? try tx.operationName(operation.name, service: service) : operation.name
-  let own =
-    name == operation.name ? [] : [Attribute(key: ownNameAttribute, value: operation.name)]
-  let id = try tx.insertOperation(
-    StoredOperationInput(
-      name: name, span: operation.span, parentSpanID: operation.parentSpanID,
-      startedAt: operation.startedAt, durationMicroseconds: operation.durationMicroseconds,
-      outcome: operation.outcome, reason: operation.reason,
-      attributes: own + operation.attributes, count: operation.count,
-      weight: serverWeight(isProblem: span.isProblem, sampledAt: rate), sampled: rate != nil,
-      origin: origin, isRoot: span.isRoot, counts: process.counts, isProblem: span.isProblem),
-    service: service, release: release, instance: process.instance, receivedAt: now)
-  guard id != nil else { return false }
-  if isCounted {
+/// One server's batch being written, in its transaction.
+private struct ServerBatchWrite {
+  let tx: WriteTx
+  let blobs: Blobs
+  let project: ProjectID
+  let service: StoredService
+  let services: [StoredService]
+  let release: ReleaseID
+  let process: PlannedProcess
+  let now: Timestamp
+  var stored: StoredServerBatch
+
+  /// A part in the sample is stored whole. One outside it is stored whole while the keep rule keeps one of its problems,
+  /// which the rest is the context of, and else its problems are counted alone.
+  mutating func store(_ part: PlannedPart) throws {
+    // looked up and never made: a server's batch would else make an app's service
+    let origin = services.first { $0.name == part.origin }
+    guard
+      let taken = take(part.sampledAt, by: origin?.settings, holdsAProblem: part.holdsAProblem)
+    else { return }
+    let originID = origin?.id ?? service.id
+    let errors = try part.lines.compactMap(\.error).map { try store($0, trace: part.traceID) }
+    // a debug process's problems are counted nowhere, so no count could keep them by a rule
+    var keeps =
+      !process.counts || taken.sampledAt != nil || errors.contains(where: \.keepsBody)
+    // read of every problem before any is written, as each written is one more the rule counts
+    for span in part.spans where !keeps && span.isProblem {
+      keeps = try keepsProblem(span)
+    }
+    if !keeps {
+      stored.pastKeep += 1
+    }
+    for span in part.spans where keeps || span.isProblem {
+      try store(span, sampledAt: taken.sampledAt, origin: originID, keeps: keeps)
+    }
+    for line in part.lines where keeps {
+      try insert(
+        line.line, weight: serverWeight(isProblem: line.error != nil, sampledAt: taken.sampledAt),
+        contextOf: nil)
+    }
+  }
+
+  mutating func store(_ loose: PlannedLooseLine) throws {
+    guard
+      let taken = take(
+        loose.sampledAt, by: service.settings, holdsAProblem: loose.line.error != nil)
+    else { return }
+    let error = try loose.line.error.map { try store($0, trace: nil) }
+    if let error, error.keepsBody {
+      for line in loose.before {
+        try insert(line, weight: Estimated(weight: 0), contextOf: .report(error.id))
+      }
+    }
+    guard !process.counts || taken.sampledAt != nil || error?.keepsBody == true else {
+      stored.pastKeep += 1
+      return
+    }
+    try insert(
+      loose.line.line, weight: serverWeight(isProblem: error != nil, sampledAt: taken.sampledAt),
+      contextOf: nil)
+  }
+
+  /// Counts the problems past those its process sent whole. A debug process's count toward nothing.
+  mutating func count(_ problems: PlannedCount) throws {
+    guard process.counts else { return }
+    stored.counted += problems.count
+    switch problems.subject {
+    case .loggedError(let error):
+      guard let group = try group(of: read(error.body)) else {
+        // a site in the source has always a frame that decides
+        throw StoreError.noGroup(of: error.message)
+      }
+      _ = try tx.countErrors(
+        problems.count, in: group, release: release, instance: process.instance, launch: nil,
+        at: now)
+    case .operation(let name, let origin):
+      try tx.countProblems(
+        problems.count, of: try tx.operationName(name, service: service.id),
+        origin: services.first { $0.name == origin }?.id ?? service.id, service: service.id,
+        release: release, at: now)
+    }
+  }
+
+  mutating func insert(_ line: Line, weight: Estimated, contextOf: StoredContext?) throws {
+    try tx.insertLine(
+      line, weight: weight, contextOf: contextOf, service: service.id, release: release,
+      instance: process.instance, receivedAt: now)
+    stored.lines += 1
+  }
+
+  /// How a record is taken, nil for what is not stored.
+  private mutating func take(
+    _ sent: SamplingRate?, by origin: ServiceSettings?, holdsAProblem: Bool
+  ) -> Taken? {
+    let taken = taken(sampledAt: sent, by: origin, holdsAProblem: holdsAProblem, at: now)
+    if sent != nil, taken.sampledAt == nil {
+      stored.notHeld += 1
+    }
+    guard taken != .leftOut else {
+      stored.leftOut += 1
+      return nil
+    }
+    return taken
+  }
+
+  /// Stores a logged error's report, grouped and counted, with its body when the keep rule keeps it: never of a debug
+  /// process, whose errors join no group.
+  private mutating func store(_ logged: PlannedLoggedError, trace: String?) throws -> (
+    id: ReportID, keepsBody: Bool
+  ) {
+    let body = logged.error.body
+    let read = read(body)
+    var keeps = false
+    var group: GroupID?
+    if process.counts, let found = try self.group(of: read) {
+      group = found
+      let inRelease = try tx.countErrors(
+        1, in: found, release: release, instance: process.instance, launch: nil, at: now)
+      keeps = keepsBody(
+        reportsInRelease: inRelease,
+        keptThisHour: try tx.read.keptBodies(of: found, inHourOf: now, enough: keepPerHour))
+    }
+    let key = BlobKey.dated(
+      .reports, project: project, at: now, name: UUID().uuidString.lowercased())
+    // a batch is stored once a project, and a report's key is of the whole database
+    let id = try tx.insertReadError(
+      read, group: group, service: service.id, release: release, instance: process.instance,
+      at: now, dedupeKey: "\(project.rawValue):\(logged.dedupeKey)",
+      loggedAt: Timestamp(clampingMilliseconds: logged.error.atMilliseconds),
+      traceID: trace, blobKey: keeps ? key.rawValue : nil, counts: process.counts)
+    if keeps {
+      try blobs.write(body, to: key)
+    }
+    stored.reports += 1
+    return (id, keeps)
+  }
+
+  /// Reads a logged error as the worker reads an app's, with no symbol file: its site is in the source.
+  private func read(_ body: Data) -> Symbolication {
+    var budget = WorkBudget(reading: body.count)
+    do throws(Unresolved) {
+      let sent = try Reports.read(.loggedError, body: body, budget: &budget)
+      return .done(try symbolicate(sent, files: [:], budget: &budget, sharing: 0))
+    } catch {
+      return .raw(error)
+    }
+  }
+
+  private func group(of read: Symbolication) throws -> GroupID? {
+    guard case .done(let resolved) = read,
+      case .group(let key) = grouped(resolved, appBinaries: [], symbolless: [])
+    else { return nil }
+    return try tx.group(
+      service: service.id, fingerprint: key.fingerprint, title: key.title, outcome: key.outcome,
+      release: release)
+  }
+
+  private func keepsProblem(_ span: PlannedSpan) throws -> Bool {
+    try tx.read.keepsProblem(
+      try tx.operationName(span.operation.name, service: service.id), service: service.id,
+      release: release, at: now)
+  }
+
+  /// Stores a span when its part is kept, and counts it unless it was stored before. One that is a problem's context
+  /// counts nothing, and its name takes no place of the service's.
+  private mutating func store(
+    _ span: PlannedSpan, sampledAt rate: SamplingRate?, origin: ServiceID, keeps: Bool
+  ) throws {
+    let operation = span.operation
+    let isCounted = process.counts && (rate != nil || span.isProblem)
+    let name =
+      isCounted ? try tx.operationName(operation.name, service: service.id) : operation.name
+    if keeps {
+      let own =
+        name == operation.name ? [] : [Attribute(key: ownNameAttribute, value: operation.name)]
+      let id = try tx.insertOperation(
+        StoredOperationInput(
+          name: name, span: operation.span, parentSpanID: operation.parentSpanID,
+          startedAt: operation.startedAt, durationMicroseconds: operation.durationMicroseconds,
+          outcome: operation.outcome, reason: operation.reason,
+          attributes: own + operation.attributes, count: operation.count,
+          weight: serverWeight(isProblem: span.isProblem, sampledAt: rate), sampled: rate != nil,
+          origin: origin, isRoot: span.isRoot, counts: process.counts, isProblem: span.isProblem),
+        service: service.id, release: release, instance: process.instance, receivedAt: now)
+      guard id != nil else { return }
+      stored.operations += 1
+    } else if try tx.read.isStored(operation.span) {
+      return
+    }
+    guard isCounted else { return }
     try tx.countOperation(
       CountedOperation(
         name: name, durationMicroseconds: operation.durationMicroseconds,
         failed: operation.outcome == .failed, overBudget: span.isPastBudget,
         weight: rate.map(Estimated.init(sampledAt:)), origin: origin),
-      service: service, release: release, at: now)
+      service: service.id, release: release, at: now)
+    if span.isRoot, let rate {
+      try tx.countUnit(
+        service: service.id, release: release, at: now, weight: Estimated(sampledAt: rate))
+      stored.roots += 1
+    }
   }
-  return true
 }

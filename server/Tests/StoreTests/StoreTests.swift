@@ -83,6 +83,7 @@ let textColumns: [String: String] = [
   "reports.dedupe_key": "a report's identity",
   "reports.instance": "the SDK's install id, or a server's process's",
   "reports.kind": "ReportKind's raw value",
+  "reports.trace_id": "32 hex digits ingest checked",
   "services.kind": "ServiceKind's raw value",
   "services.name":
     "a service's name: an app's platform, or the name a server's SDK is configured with",
@@ -673,9 +674,19 @@ let launch = ReportLaunch(
 
 @Test func aGroupsReportsAreFoundThroughAnIndex() async throws {
   let (store, _) = try await makeStore()
-  let query = keptBodiesQuery(of: GroupID(rawValue: 1), inHourOf: now)
+  let query = keptBodiesQuery(of: GroupID(rawValue: 1), inHourOf: now, enough: 2)
   let plan = try await store.storedValues(["detail"], "EXPLAIN QUERY PLAN \(sql: query)")
   #expect(plan.flatMap { $0 }.contains { $0.contains("reports_by_group") }, "\(plan)")
+}
+
+/// Ingest asks it for each problem from outside the sample, in the transaction every other write waits for.
+@Test func aNamesKeptProblemsAreFoundThroughTheirOwnIndex() async throws {
+  let (store, _) = try await makeStore()
+  let query = keptProblemsQuery(
+    service: ServiceID(rawValue: 1), name: "checkout", release: ReleaseID(rawValue: 1), from: 0,
+    enough: 3)
+  let plan = try await store.storedValues(["detail"], "EXPLAIN QUERY PLAN \(sql: query)")
+  #expect(plan.flatMap { $0 }.contains { $0.contains("operations_problems") }, "\(plan)")
 }
 
 /// What a read's body met: its query stopped by the interrupt (true), or run to its end (false).

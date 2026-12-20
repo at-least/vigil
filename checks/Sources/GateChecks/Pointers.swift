@@ -13,7 +13,6 @@ let notYetBuilt: [Unbuilt] = [
   ("sdk/server", "stage 25, the servers' SDK"),
   ("sdk/server/Package.swift", "stage 25, the servers' SDK"),
   ("aProblemsTraceIsSentWholeWhateverTheRate", "stage 25, the servers' SDK"),
-  ("aServersLoggedErrorIsGroupedAsItIsStored", "stage 25, the servers' SDK"),
   ("aServersVerdictIsSaidInRootOperations", "stage 25, the servers' SDK"),
   ("aTraceSampledOnOneServerIsSampledOnEvery", "stage 25, the servers' SDK"),
   ("anAppsFailedRequestAndTheServersLinesAreOneTrace", "stage 25, the servers' SDK"),

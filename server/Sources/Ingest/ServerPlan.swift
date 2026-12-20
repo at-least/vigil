@@ -1,4 +1,5 @@
 public import Domain
+public import Foundation
 public import Reports
 public import VigilServerWire
 
@@ -106,6 +107,15 @@ public struct PlannedLoggedError: Equatable, Sendable {
   public var dedupeKey: String
 }
 
+extension LoggedError {
+  /// The body it is stored and read as, as an app's is.
+  public var body: Data { encoded(self) }
+}
+
+/// The most problems one count record says: far past what a process can meet in the minute it counts, and under what a
+/// few billion batches of them would take a stored sum past an Int64, which no read of it would survive.
+let maxCountedProblems = 1_000_000_000
+
 /// A line written in no span.
 public struct PlannedLooseLine: Equatable, Sendable {
   public var line: PlannedServerLine
@@ -118,7 +128,8 @@ public struct PlannedLooseLine: Equatable, Sendable {
 /// Problems past those a minute sends whole: how many more came.
 public struct PlannedCount: Equatable, Sendable {
   public enum Subject: Equatable, Sendable {
-    case loggedError(site: SourceFrame, severity: Severity, message: String)
+    /// What its errors are grouped by, as one sent whole is.
+    case loggedError(LoggedError)
     case operation(String, origin: String)
   }
   public var subject: Subject
@@ -324,14 +335,19 @@ private func planned(_ problems: API.CountedProblems, parameter: String) throws(
   guard problems.count >= 1 else {
     throw .under(parameter: "\(parameter).count", value: Int64(problems.count), least: 1)
   }
+  guard problems.count <= maxCountedProblems else {
+    throw .over(
+      parameter: "\(parameter).count", value: problems.count, most: maxCountedProblems)
+  }
   let subject: PlannedCount.Subject
   switch problems.of {
   case .loggedError(let error):
     subject = .loggedError(
-      site: frame(error.site),
-      severity: try severity(
-        error.severity, parameter: "\(parameter).of.loggedError.severity"),
-      message: error.message)
+      LoggedError(
+        atMilliseconds: 0,
+        severity: try severity(
+          error.severity, parameter: "\(parameter).of.loggedError.severity"),
+        message: error.message, count: problems.count, site: .swift(frame(error.site))))
   case .operation(let operation):
     for (field, value) in [("name", operation.name), ("origin", operation.origin)]
     where value.isEmpty {

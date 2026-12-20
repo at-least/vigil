@@ -2,6 +2,7 @@ import Blobs
 public import Domain
 import Foundation
 public import Ingest
+import Keep
 import Store
 import Verify
 import VigilWire
@@ -16,6 +17,8 @@ public struct StoredBatch: Equatable, Sendable {
   /// The lines stored: a line sent as the context of a problem stored before is not.
   public var lines: Int
   public var operations: Int
+  /// Problem operations from outside the sample past the keep rule: counted, and neither they nor their context stored.
+  public var pastKeep: Int
   public var reports: Int
   /// Reports stored before under the same dedupe key, from another batch.
   public var duplicateReports: Int
@@ -63,7 +66,8 @@ extension Service {
           try tx.setAppBinaries(plan.launch.appBinaries, of: release)
         }
         var stored = StoredBatch(
-          lines: 0, operations: 0, reports: 0, duplicateReports: 0, session: plan.startsSession,
+          lines: 0, operations: 0, pastKeep: 0, reports: 0, duplicateReports: 0,
+          session: plan.startsSession,
           deploy: nil)
         if plan.startsSession {
           try tx.countUnit(
@@ -91,22 +95,33 @@ extension Service {
           let own =
             name == operation.name
             ? [] : [Attribute(key: ownNameAttribute, value: operation.name)]
-          let id = try tx.insertOperation(
-            StoredOperationInput(
-              name: name, span: operation.span, parentSpanID: operation.parentSpanID,
-              startedAt: operation.startedAt,
-              durationMicroseconds: operation.durationMicroseconds, outcome: operation.outcome,
-              reason: operation.reason, attributes: own + operation.attributes,
-              count: operation.count,
-              weight: weight(
-                of: operation, sampled: plan.sampled, rate: plan.rate,
-                budget: budget),
-              sampled: plan.sampled, origin: service, isRoot: true, counts: plan.counts,
-              isProblem: isProblem(operation, sampled: plan.sampled, budget: budget)),
-            service: service, release: release, instance: plan.instance, receivedAt: now)
+          // a debug build's problems are counted nowhere, so no count could keep them by a rule
+          let keeps =
+            try plan.sampled || !plan.counts
+            || tx.read.keepsProblem(name, service: service, release: release, at: now)
+          let isStored = try !keeps && tx.read.isStored(operation.span)
+          let id =
+            !keeps
+            ? nil
+            : try tx.insertOperation(
+              StoredOperationInput(
+                name: name, span: operation.span, parentSpanID: operation.parentSpanID,
+                startedAt: operation.startedAt,
+                durationMicroseconds: operation.durationMicroseconds, outcome: operation.outcome,
+                reason: operation.reason, attributes: own + operation.attributes,
+                count: operation.count,
+                weight: weight(
+                  of: operation, sampled: plan.sampled, rate: plan.rate,
+                  budget: budget),
+                sampled: plan.sampled, origin: service, isRoot: true, counts: plan.counts,
+                isProblem: isProblem(operation, sampled: plan.sampled, budget: budget)),
+              service: service, release: release, instance: plan.instance, receivedAt: now)
           operationIDs.append(id)
+          if !keeps, !isStored {
+            stored.pastKeep += 1
+          }
           // one stored before was counted then
-          if plan.counts, id != nil {
+          if plan.counts, id != nil || (!keeps && !isStored) {
             try tx.countOperation(
               CountedOperation(
                 name: name, durationMicroseconds: operation.durationMicroseconds,
@@ -186,6 +201,18 @@ extension WriteTx {
       verification: .watching(nextLookAt: firstLook(deployedAt: now)))
     try setRange(range(try read.rangeInputs(of: deploy)), of: deploy)
     return deploy
+  }
+}
+
+extension ReadTx {
+  /// Whether a problem operation from outside the sample keeps its row.
+  func keepsProblem(_ name: String, service: ServiceID, release: ReleaseID, at now: Timestamp)
+    throws
+    -> Bool
+  {
+    let kept = try keptProblems(
+      service: service, name: name, release: release, at: now, enough: keepFirstPerRelease)
+    return keepsBody(reportsInRelease: kept.inRelease + 1, keptThisHour: kept.thisHour)
   }
 }
 

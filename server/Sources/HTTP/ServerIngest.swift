@@ -88,7 +88,8 @@ struct ServerIngestHandler: OneRPCSignedInHandler {
       journal(
         ServerBatchStored(
           project: project.slug, service: plan.process.service, batch: plan.batchID,
-          lines: stored.lines, operations: stored.operations, roots: stored.roots,
+          lines: stored.lines, operations: stored.operations, reports: stored.reports,
+          counted: stored.counted, pastKeep: stored.pastKeep, roots: stored.roots,
           notHeld: stored.notHeld, leftOut: stored.leftOut, unreadable: plan.unreadable,
           deploy: stored.deploy?.rawValue))
     case .alreadyStored:
@@ -147,6 +148,11 @@ struct ServerBatchStored: JournalEvent {
   var batch: String
   var lines: Int
   var operations: Int
+  var reports: Int
+  /// The problems its count records said, which have no row.
+  var counted: Int
+  /// The trace parts and lines whose problems are all past the keep rule: counted, their errors' rows alone stored.
+  var pastKeep: Int
   /// The root operations sampled.
   var roots: Int
   /// The trace parts and lines of a rate or an origin vigil does not hold, taken as outside the sample.
@@ -157,7 +163,9 @@ struct ServerBatchStored: JournalEvent {
   var deploy: Int64?
 
   enum CodingKeys: String, CodingKey {
-    case msg, project, service, batch, lines, operations, roots, unreadable, deploy
+    case msg, project, service, batch, lines, operations, reports, counted, roots, unreadable,
+      deploy
+    case pastKeep = "past_keep"
     case notHeld = "rate_not_held"
     case leftOut = "left_out"
   }

@@ -107,6 +107,61 @@ extension WriteTx {
   }
 }
 
+extension WriteTx {
+  /// Adds `count` problems of the name in the minute `now` falls in: those from outside the sample a server counted and
+  /// sent no record of.
+  public func countProblems(
+    _ count: Int, of name: String, origin: ServiceID, service: ServiceID, release: ReleaseID,
+    at now: Timestamp
+  ) throws {
+    try db.execute(
+      """
+      INSERT INTO operation_minutes (service_id, name, minute, release_id, origin_service_id, count, failed,
+      over_budget, durations, problems)
+      VALUES (\(service.rawValue), \(name), \(now.minute), \(release.rawValue), \(origin.rawValue), 0, 0, 0,
+      '{}', \(count))
+      ON CONFLICT DO UPDATE SET problems = problems + excluded.problems
+      """)
+  }
+}
+
+extension ReadTx {
+  /// The name's problem operations of the release whose rows are kept, those past `enough` left uncounted, and of them
+  /// those that arrived from the start of `now`'s hour on.
+  public func keptProblems(
+    service: ServiceID, name: String, release: ReleaseID, at now: Timestamp, enough: Int
+  ) throws -> (inRelease: Int, thisHour: Int) {
+    let start = now.hour * 3_600_000_000
+    func kept(from: Int64) throws -> Int {
+      try db.value(
+        keptProblemsQuery(
+          service: service, name: name, release: release, from: from, enough: enough)) ?? 0
+    }
+    return (
+      try kept(from: 0), try kept(from: start)
+    )
+  }
+
+  /// Whether the trace's span is stored.
+  public func isStored(_ span: SpanRef) throws -> Bool {
+    try db.value(
+      """
+      SELECT EXISTS (SELECT 1 FROM operations WHERE trace_id = \(span.traceID) AND span_id = \(span.spanID))
+      """) ?? false
+  }
+}
+
+/// The read of `ReadTx.keptProblems`: those that arrived at `from` or later.
+func keptProblemsQuery(
+  service: ServiceID, name: String, release: ReleaseID, from: Int64, enough: Int
+) -> SQL {
+  """
+  SELECT COUNT(*) FROM (SELECT 1 FROM operations WHERE service_id = \(service.rawValue) AND name = \(name)
+  AND release_id = \(release.rawValue) AND problem AND counts AND received_at >= \(from)
+  LIMIT \(enough))
+  """
+}
+
 /// The sums of `operation_minutes` rows an `OperationCounts` is read from, its durations apart.
 private let operationSums: SQL = """
   SUM(operation_minutes.count) AS runs, SUM(operation_minutes.failed + operation_minutes.over_budget) AS failed,

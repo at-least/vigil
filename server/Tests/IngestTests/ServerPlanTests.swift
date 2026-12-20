@@ -328,13 +328,21 @@ private func refusal(_ records: API.ServerRecord..., process: API.ServerProcess 
     plan.counted == [
       PlannedCount(
         subject: .loggedError(
-          site: SourceFrame(fileID: "Shop/Orders.swift", function: "place(_:)", line: 41),
-          severity: .error, message: "no stock"), count: 12),
+          LoggedError(
+            atMilliseconds: 0, severity: .error, message: "no stock", count: 12,
+            site: .swift(
+              SourceFrame(fileID: "Shop/Orders.swift", function: "place(_:)", line: 41)))),
+        count: 12),
       PlannedCount(subject: .operation("GET /orders", origin: "ios"), count: 1),
     ])
   #expect(
     refusal(counted(failures, 0))
       == .under(parameter: "records[0].counted.count", value: 0, least: 1))
+  // a stored sum past an Int64 is read by nothing again
+  #expect(
+    refusal(counted(failures, 1_000_000_001))
+      == .over(
+        parameter: "records[0].counted.count", value: 1_000_000_001, most: 1_000_000_000))
   for (operation, field) in [
     (API.CountedOperation(name: "", origin: "ios"), "name"),
     (API.CountedOperation(name: "GET /orders", origin: ""), "origin"),

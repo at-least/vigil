@@ -201,6 +201,28 @@ extension WriteTx {
   }
 }
 
+extension WriteTx {
+  /// Stores a server's logged error, read and grouped by ingest itself, as it lacks no symbol file: the worker never sees
+  /// it. `traceID` is nil of one logged in no span, `blobKey` of one whose body the keep rule does not keep, `group` of one that counts toward nothing.
+  public func insertReadError(
+    _ symbolication: Symbolication, group: GroupID?, service: ServiceID, release: ReleaseID,
+    instance: String, at now: Timestamp, dedupeKey: String, loggedAt: Timestamp, traceID: String?,
+    blobKey: String?, counts: Bool
+  ) throws -> ReportID {
+    let id: Int64? = try db.value(
+      """
+      INSERT INTO reports (service_id, release_id, instance, received_at, kind, dedupe_key,
+      logged_at, trace_id, blob_key, symbolication, counts, group_id)
+      VALUES (\(service.rawValue), \(release.rawValue), \(instance), \(now.rawValue),
+      \(ReportKind.loggedError.rawValue), \(dedupeKey), \(loggedAt.rawValue), \(traceID), \(blobKey),
+      \(try storedJSON(symbolication)), \(counts), \(group?.rawValue))
+      ON CONFLICT (dedupe_key) DO NOTHING RETURNING id
+      """)
+    guard let id else { throw StoreError.storedTwice(dedupeKey: dedupeKey) }
+    return ReportID(rawValue: id)
+  }
+}
+
 /// The stored problem a line was sent as the context of.
 public enum StoredContext: Equatable, Sendable {
   case report(ReportID)

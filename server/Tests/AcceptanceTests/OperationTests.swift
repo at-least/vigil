@@ -187,7 +187,8 @@ func eachFaultOfAnOperationIsAFindingOfItsOwn(second: Int64) async throws {
       let id = try #require(found.first?.id)
       let text = try await brief(server, token: agent, id)
       #expect(text.contains(": 40, in 600.0 runs (600 sampled)."), "\(text)")
-      #expect(text.contains("\n40: card declined\n"), "\(text)")
+      // the keep rule keeps the first three's rows, which the reasons are read of
+      #expect(text.contains("\n3: card declined\n"), "\(text)")
     },
   ])
 }

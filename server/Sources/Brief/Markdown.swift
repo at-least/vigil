@@ -380,7 +380,9 @@ func operationText(_ operation: OperationFacts) -> String {
   guard !operation.reasons.isEmpty else {
     return out + "\nNo failure of it that is kept gave a reason.\n"
   }
-  out += "\nThe reasons its kept failures gave, the most frequent first:\n\n"
+  out +=
+    "\nThe reasons its kept failures gave, the most frequent first (a problem from outside the sample past the first "
+    + "few is counted above and not kept):\n\n"
   return out
     + fenced(
       operation.reasons.prefix(maxBriefListRows).map {

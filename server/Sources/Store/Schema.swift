@@ -115,11 +115,12 @@ let schema: [SQL] = [
     "kind" TEXT NOT NULL,
     "dedupe_key" TEXT NOT NULL UNIQUE,
     "logged_at" INTEGER,
+    "trace_id" TEXT,
     "blob_key" TEXT,
     "symbolication" JSONTEXT NOT NULL,
     "next_try_at" INTEGER,
     "counts" INTEGER NOT NULL,
-    "launch" JSONTEXT NOT NULL,
+    "launch" JSONTEXT,
     "group_id" INTEGER REFERENCES "groups"("id") ON DELETE SET NULL
   )
   """,
@@ -223,6 +224,11 @@ let schema: [SQL] = [
   // a brief reads a name's samples and its failures' reasons
   """
   CREATE INDEX "operations_by_name" ON "operations"("service_id", "name")
+  """,
+  // the keep rule counts a name's problems of a release and an hour, for each from outside the sample
+  """
+  CREATE INDEX "operations_problems" ON "operations"("service_id", "name", "release_id", "received_at")
+  WHERE "problem" AND "counts"
   """,
   // the names a service's operations are counted under, at most `maxOperationNames`
   """

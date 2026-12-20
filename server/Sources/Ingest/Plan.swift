@@ -147,6 +147,8 @@ public enum IngestRefusal: Error, Equatable, Sendable {
   case halfASpan(parameter: String)
   /// A count or a duration under the least it can be.
   case under(parameter: String, value: Int64, least: Int64)
+  /// A count past the most it can be (`maxCountedProblems`).
+  case over(parameter: String, value: Int, most: Int)
   /// A line's `contextOf` that names no report or operation of the batch.
   case contextOfNoProblem(parameter: String, place: Int)
   /// A record sent as a problem's context by a sampled install, which sends every record of itself.
@@ -468,7 +470,7 @@ private func stored(_ logged: API.LoggedError, threshold: Severity, parameter: S
 }
 
 /// A body the server keeps: plain values, which always encode.
-private func encoded(_ value: some Encodable) -> Data {
+func encoded(_ value: some Encodable) -> Data {
   do {
     return try OneRPCWire.encoder.encode(value)
   } catch {

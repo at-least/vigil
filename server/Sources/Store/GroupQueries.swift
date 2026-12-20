@@ -167,7 +167,7 @@ extension ReadTx {
     ).map { row in
       (
         try GroupEvent(row: row), try row.json("symbolication"),
-        (try row.json("launch") as ReportLaunch).appBinaries
+        (try row.jsonIfAny("launch") as ReportLaunch?)?.appBinaries ?? []
       )
     }
   }

@@ -196,20 +196,21 @@ window's rows, never the table's.
 - `batches(project_id, batch_id, received_at)`, primary key (project_id, batch_id): a batch, an app's or a server's, is
   stored once.
 - `reports(id, service_id, release_id, instance, received_at, kind, dedupe_key UNIQUE, logged_at NULL, trace_id NULL,
-  blob_key NULL, symbolication JSON, next_try_at NULL, group_id NULL, counts, launch JSON NULL)`. `logged_at` is a logged
-  error's own time, the instance's, which a brief's sample reads its instance's lines back from (5.3); a platform's
-  report has none. `counts` is whether its sender was in production, an app's launch or a server's process: no other
-  report counts toward sessions, groups and rules (6.1). `launch` is what the app's launch that sent it said of where it ran (its OS
-  version and device model, the app's binaries on iOS: those the report's own release recorded, else the sending
-  launch's `platform.ios.appBinaries`, and the rate its install was sampled at, none outside the sample, which a
-  crash's session count reads), which grouping and the counts read beside the body; a server's report has none. `kind` is `androidExit`, `metricKitDiagnostic` or `loggedError`. `dedupe_key` is (install, pid, timestamp)
-  for an exit record, the payload's hash for a diagnostic, (instance, batch, its place in the batch) for a
-  logged error, an app's or a server's.
-  `symbolication` is `waiting`, `done(Resolved)` (the worker read the report: its outcome, and its error's exceptions
-  with their frames, each frame saying what its symbol file named), `raw(Unresolved)` (the body is no report the
-  server reads, or its file is gone) or `failed(FailedRead)` (a file it needs could not be read: which, the attempts,
-  and when it is read again, which `next_try_at` repeats, written with it, so the queue's query reads a plain index and
-  parses no JSON); the table is the symbolication queue.
+  blob_key NULL, symbolication JSON, next_try_at NULL, group_id NULL, counts, launch JSON NULL)`. `logged_at` is a
+  logged error's own time, the instance's, which a brief's sample reads its instance's lines back from (5.3); a
+  platform's report has none. `counts` is whether its sender was in production, an app's launch or a server's process:
+  no other report counts toward sessions, groups and rules (6.1). `launch` is what the app's launch that sent it said of
+  where it ran (its OS version and device model, the app's binaries on iOS: those the report's own release recorded,
+  else the sending launch's `platform.ios.appBinaries`, and the rate its install was sampled at, none outside the
+  sample, which a crash's session count reads), which grouping and the counts read beside the body; a server's report
+  has none. `kind` is `androidExit`, `metricKitDiagnostic` or `loggedError`. `dedupe_key` is (install, pid, timestamp)
+  for an exit record, the payload's hash for a diagnostic, (instance, batch, its place in the batch) for a logged error,
+  an app's or a server's. `symbolication` is `waiting`, `done(Resolved)` (the worker read the report: its outcome, and
+  its error's exceptions with their frames, each frame saying what its symbol file named), `raw(Unresolved)` (the body
+  is no report the server reads, or its file is gone) or `failed(FailedRead)` (a file it needs could not be read: which,
+  the attempts, and when it is read again, which `next_try_at` repeats, written with it, so the queue's query reads a
+  plain index and parses no JSON); the table is the symbolication queue. A server's logged error never waits in it: its
+  site needs no symbol file, so ingest reads, groups and counts it in the transaction that stores it.
 - `groups(id, service_id, fingerprint, title, outcome, first_release_id, UNIQUE(service_id, fingerprint))`,
   `first_release_id` the release of its first production report, which new_error reads: the fingerprint is the
   SHA-256 of the outcome and each exception's type with its innermost `framesPerFingerprint` deciding frames (function names, or the
@@ -228,10 +229,10 @@ window's rows, never the table's.
   indexes over severity and trace come with their readers (stages 24 and 26).
 - `operations(id, service_id, release_id, instance, trace_id, span_id, parent_span_id NULL, name, started_at,
   received_at, duration_us, outcome, reason NULL, attributes JSON, count, weight, sampled, origin_service_id, is_root,
-  counts, problem, UNIQUE(trace_id, span_id))`, indexed by (service_id, name), and by (trace_id) with its
-  reader (stage 26); `counts` is whether its launch was production's and `problem` whether it was one, which a brief's
-  samples and reasons read: a sampled operation, and every failed one or one past its budget; on a server, with
-  weight 0, one sent only as a held trace's context (stage 25: no app's operation is sent as context).
+  counts, problem, UNIQUE(trace_id, span_id))`, indexed by (service_id, name), and by (trace_id) with its reader (stage
+  26); `counts` is whether its launch was production's and `problem` whether it was one, which a brief's samples and
+  reasons read: a sampled operation, and each problem from outside the sample the keep rule keeps (6.3); on a server,
+  with weight 0, one sent only as a held trace's context (stage 25: no app's operation is sent as context).
 - Counts, written in the transaction that stores what they count: `exposure_minutes(service, release, minute,
   units_sampled, units_estimated, crashed_sampled, crashed_estimated)`, a unit being an app's session or a server's root
   operation, what was sampled (`Sampled`) beside its weights' sum (`Estimated`); the problem counts, whole
@@ -926,15 +927,20 @@ installs.
 - **A problem is kept with its context.** A problem's report or operation is kept by the rule below, and with it the
   lines that led to it (an app's ring of `contextLines` lines, a guess, measured on no app; on a server its whole trace); past the
   rule it is counted, and its body, its context and its rows are not stored.
-- Every report has a row and is counted. Its body is kept for a group's first `keepFirstPerRelease` reports in each
-  release (new_error and the brief's first sample read them) and `keepPerHour` an hour, the first ones counted among
-  them (the brief's newest samples); past those it is deleted after its transaction. A failed operation, or one past its
-  budget, is kept by the same rule counted over its name's problems from stage 25 on, as a server's loop makes them: an
-  app outside the sample sends one a launch a name, and one in it sends every operation, whose rows are kept whatever
-  their outcome. A report that is no error keeps no body; an unsymbolicated error, which has no group, keeps its by the
-  same rule counted over its release's unsymbolicated errors (the first `keepFirstPerRelease` of the days its counts are
-  kept, which are swept with the other minutes, and `keepPerHour` an hour), for whoever fills the gap to read. The keep
-  rule is a pure function of the counts.
+- Every report has a row and is counted. Its body is kept for a group's first `keepFirstPerRelease` events in each
+  release (new_error and the brief's first sample read them; those a server only counted are among them) and
+  `keepPerHour` an hour, the first ones counted among them (the brief's newest samples); past those it is deleted after
+  its transaction. A problem operation from outside the sample, an app's or a server's, keeps its row by the same rule,
+  counted over its name's problem rows kept of its release (swept with the other rows, so a release keeps three more
+  after each sweep), and past it neither it nor its context is stored; one in the sample keeps its row whatever its
+  outcome, as a rate rule counts it. Names past the cap are one name here too, `(other)`. Each part of a server's trace
+  from outside the sample, as its batch held it, is stored whole while the rule keeps one of its problems, and else its
+  problems are counted, and its logged errors' rows stored, alone. A debug sender's errors join no group and keep no
+  body, and its other records are stored whatever the sample, as no count could keep them by a rule. A report that is no
+  error keeps no body; an unsymbolicated error, which has no group, keeps its by the same rule counted over its
+  release's unsymbolicated errors (the first `keepFirstPerRelease` of the days its counts are kept, which are swept with
+  the other minutes, and `keepPerHour` an hour), for whoever fills the gap to read. The keep rule is a pure function of
+  the counts.
 - Rules and counts read only the aggregates, never report, line or operation rows, so a sweep cannot make a group look
   resolved: `group_releases` is never swept, or a swept count would read as new and open a false new_error.
 - Distinct installs are an exact set of up to `installsPerHour` per group and hour, said as "at least" past it:
@@ -1256,9 +1262,11 @@ Each was met in the Go server this one replaces or in the Swift ports, but 16, w
    other source file.
 7. **Text parsed back as data.** Rows hold Codable facts; words are rendered only at the edge (brief, a tool's answer, CLI). The only stored text is what a person, an agent or a client wrote. Held by a gate test listing every
    TEXT column against an allow-list of such text.
-8. **One report counted twice.** `batches`, `reports.dedupe_key` and an operation's trace and span are unique, and counts are written in the
-   transaction that inserts what they count, so a conflict means already counted. Held by the schema and acceptance
-   tests.
+8. **One report counted twice.** `batches`, `reports.dedupe_key` and an operation's trace and span are unique, and
+   counts are written in the transaction that inserts what they count, so a conflict means already counted. One
+   exception, a cost stated: an operation past the keep rule (6.3) has no row to conflict with, so one sent again under
+   another batch's id is counted again; an SDK sends a batch again under its own id. Held by the schema and acceptance
+   tests, and the exception by `aProblemPastTheKeepRuleSentAgainIsCountedAgain`.
 9. **State shared between tasks** (the rate limiter, the old format's refusal count). Each is an `actor`
    owned by `serve`. Held by Swift 6's strict concurrency.
 10. **Deep recursion on input from outside.** A Swift stack overflow kills the process. Every recursive reader has a

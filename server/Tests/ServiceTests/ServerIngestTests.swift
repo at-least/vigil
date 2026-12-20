@@ -46,10 +46,10 @@ private func process(
 
 private func batch(
   _ id: String = "b-1", process: PlannedProcess = process(), parts: [PlannedPart] = [],
-  loose: [PlannedLooseLine] = [], own: [Line] = []
+  loose: [PlannedLooseLine] = [], counted: [PlannedCount] = [], own: [Line] = []
 ) -> ServerPlan {
   ServerPlan(
-    batchID: id, process: process, parts: parts, looseLines: loose, counted: [], ownLines: own,
+    batchID: id, process: process, parts: parts, looseLines: loose, counted: counted, ownLines: own,
     unreadable: 0)
 }
 
@@ -72,6 +72,10 @@ private func span(
     isRoot: isRoot, isPastBudget: isPastBudget)
 }
 
+private let site = SourceFrame(fileID: "Shop/Orders.swift", function: "place(_:)", line: 41)
+
+/// A line of the message, a logged error of `site` when `isError`: its dedupe key is one of its own, as its place in its
+/// batch is.
 private func line(_ message: String, isError: Bool = false) -> PlannedServerLine {
   let severity: Severity = isError ? .error : .info
   return PlannedServerLine(
@@ -80,8 +84,8 @@ private func line(_ message: String, isError: Bool = false) -> PlannedServerLine
       ? PlannedLoggedError(
         error: LoggedError(
           atMilliseconds: now.rawValue / 1_000, severity: severity, message: message, count: 1,
-          site: .swift(SourceFrame(fileID: "Shop/Orders.swift", function: "place(_:)", line: 41))),
-        dedupeKey: message) : nil)
+          site: .swift(site)),
+        dedupeKey: UUID().uuidString) : nil)
 }
 
 private func stored(_ outcome: ServerIngestOutcome) throws -> StoredServerBatch {
@@ -370,4 +374,337 @@ extension Service {
     try tx.sampleOperations(service: server, name: "GET /orders", problemsAlone: false, newest: 2)
   }
   #expect(samples.map(\.traceID) == ["t-2"])
+}
+
+extension Service {
+  /// The groups' counts in each release.
+  fileprivate func events() async throws -> [[String]] {
+    try await store.storedRows("group_releases", ["group_id", "events"], by: "group_id")
+  }
+
+  /// Whether each report keeps its body, and its group.
+  fileprivate func reports() async throws -> [[String]] {
+    try await store.storedRows("reports", ["blob_key", "group_id"]).map { row in
+      [row[0] == "NULL" ? "no body" : "body", row[1]]
+    }
+  }
+}
+
+/// Grouped by its site, in the transaction that stores it: it lacks no symbol file, so it waits for no worker.
+@Test func aServersLoggedErrorIsGroupedAsItIsStored() async throws {
+  let (service, _, _) = try await makeService()
+  let sent = try await service.send(
+    batch(
+      parts: [part("t-1", sampledAt: quarter, lines: [line("no stock of 7", isError: true)])],
+      loose: [
+        PlannedLooseLine(line: line("no stock of 8", isError: true), sampledAt: nil, before: [])
+      ]))
+  #expect(sent.reports == 2)
+  #expect(
+    try await service.store.storedRows("groups", ["title", "outcome"]) == [
+      ["TEXT Shop/Orders.swift place(_:): no stock of 7", "TEXT loggedError"]
+    ])
+  #expect(try await service.events() == [["INTEGER 1", "INTEGER 2"]])
+  #expect(try await service.reports() == [["body", "INTEGER 1"], ["body", "INTEGER 1"]])
+  #expect(try await service.symbolicateNext(now: now) == nil)
+  // which the lines that led to it are found by
+  #expect(
+    try await service.store.storedRows("reports", ["trace_id"]) == [["TEXT t-1"], ["NULL"]])
+  // no launch said an OS version or a device model
+  #expect(try await service.store.storedRows("group_shares", ["value"]).isEmpty)
+  let stored = try await service.report(ReportID(rawValue: 1))
+  #expect(
+    try JSONDecoder().decode(LoggedError.self, from: try #require(stored?.body)).message
+      == "no stock of 7")
+}
+
+/// Outside the sample a problem past the keep rule is counted, and neither it nor its trace stored; in it the trace is
+/// stored, as its other records count, and the body alone goes.
+@Test func aServersErrorPastTheKeepRuleIsCountedAlone() async throws {
+  let (service, _, _) = try await makeService()
+  func outside(_ n: Int) -> PlannedPart {
+    part(
+      "t-\(n)", sampledAt: nil, spans: [span("t-\(n)", "\(n)")],
+      lines: [line("context \(n)"), line("no stock", isError: true)])
+  }
+  let first = try await service.send(batch(parts: (1...4).map(outside)))
+  #expect(first.reports == 4)
+  #expect(first.operations == 3)
+  #expect(first.lines == 6)
+  #expect(first.pastKeep == 1)
+  let sampled = try await service.send(
+    batch(
+      "b-2",
+      parts: [
+        part(
+          "t-5", sampledAt: quarter, spans: [span("t-5", "5")],
+          lines: [line("no stock", isError: true)])
+      ]))
+  #expect(sampled.operations == 1)
+  #expect(sampled.lines == 1)
+  #expect(sampled.pastKeep == 0)
+  #expect(
+    try await service.reports().map(\.[0]) == ["body", "body", "body", "no body", "no body"])
+  #expect(try await service.events() == [["INTEGER 1", "INTEGER 5"]])
+  // the next hour keeps its own newest
+  let later = try await service.send(
+    batch("b-3", parts: (6...8).map(outside)), at: now.adding(3_600_000_000))
+  #expect(later.operations == 2)
+  #expect(later.pastKeep == 1)
+  #expect(try await service.events() == [["INTEGER 1", "INTEGER 8"]])
+}
+
+/// A problem operation has no body, so its row is what the rule keeps; its count stays whole.
+@Test func aServersProblemOperationPastTheKeepRuleIsCountedAlone() async throws {
+  let (service, _, _) = try await makeService()
+  func outside(_ n: Int, name: String = "GET /orders", lines: [PlannedServerLine] = [])
+    -> PlannedPart
+  {
+    part(
+      "t-\(n)", sampledAt: nil,
+      spans: [
+        span("t-\(n)", "\(n)-root", name: name, failed: true),
+        span("t-\(n)", "\(n)-db", name: "db", isRoot: false),
+      ], lines: lines)
+  }
+  let sent = try await service.send(
+    batch(
+      parts: (1...5).map { outside($0) } + [
+        // a problem the rule keeps keeps its whole trace, the problem past the rule with it
+        outside(6, lines: [line("no stock", isError: true)]), outside(7, name: "POST /pay"),
+      ]))
+  #expect(sent.pastKeep == 2)
+  #expect(sent.operations == 10)
+  #expect(
+    try await service.spans().map(\.[0])
+      == [1, 2, 3, 6, 7].flatMap {
+        ["TEXT \($0)-db", "TEXT \($0)-root"]
+      })
+  #expect(
+    try await service.store.storedRows("operation_minutes", ["name", "problems"], by: "name")
+      == [["TEXT GET /orders", "INTEGER 6"], ["TEXT POST /pay", "INTEGER 1"]])
+  // one stored already is counted once, whether the rule would keep it now or not
+  _ = try await service.send(batch("b-2", parts: [outside(1)]))
+  #expect(
+    try await service.store.storedRows("operation_minutes", ["problems"], by: "name").first
+      == ["INTEGER 6"])
+}
+
+/// The lines before an error in no span are its report's, and go with its body.
+@Test func aLooseErrorsLinesBeforeAreItsReports() async throws {
+  let (service, _, _) = try await makeService()
+  let loose = (1...4).map { n in
+    PlannedLooseLine(
+      line: line("error \(n)", isError: true), sampledAt: n == 4 ? quarter : nil,
+      before: [line("before \(n)").line])
+  }
+  let sent = try await service.send(batch(loose: loose))
+  #expect(sent.reports == 4)
+  #expect(sent.pastKeep == 0)
+  let none = "NULL"
+  #expect(
+    try await service.store.storedRows("lines", ["message", "weight", "context_of_report"]) == [
+      ["TEXT before 1", "REAL 0.0", "INTEGER 1"], ["TEXT error 1", "REAL 1.0", none],
+      ["TEXT before 2", "REAL 0.0", "INTEGER 2"], ["TEXT error 2", "REAL 1.0", none],
+      ["TEXT before 3", "REAL 0.0", "INTEGER 3"], ["TEXT error 3", "REAL 1.0", none],
+      // in the sample its own line counts, whatever became of its body
+      ["TEXT error 4", "REAL 1.0", none],
+    ])
+  let past = try await service.send(
+    batch(
+      "b-2",
+      loose: [
+        PlannedLooseLine(
+          line: line("error 5", isError: true), sampledAt: nil, before: [line("before 5").line])
+      ]))
+  #expect(past.lines == 0)
+  #expect(past.pastKeep == 1)
+}
+
+/// Problems a process counted past its cap add to the counts every rule reads, and make a group and its title when no
+/// error sent whole has.
+@Test func aServersCountedProblemsAreCountedWithNoRow() async throws {
+  let (service, app, server) = try await makeService()
+  let errors = PlannedCount(
+    subject: .loggedError(
+      LoggedError(
+        atMilliseconds: 0, severity: .error, message: "no stock", count: 12, site: .swift(site))),
+    count: 12)
+  let sent = try await service.send(
+    batch(
+      loose: [PlannedLooseLine(line: line("no stock", isError: true), sampledAt: nil, before: [])],
+      counted: [
+        errors,
+        PlannedCount(subject: .operation("GET /orders", origin: "ios"), count: 7),
+        PlannedCount(subject: .operation("GET /orders", origin: "web"), count: 2),
+        // the server itself, as no service named web is known: added to the minute's
+        PlannedCount(subject: .operation("GET /orders", origin: "shop-api"), count: 3),
+      ]))
+  #expect(sent.counted == 24)
+  #expect(sent.reports == 1)
+  #expect(
+    try await service.store.storedRows("groups", ["title"])
+      == [["TEXT Shop/Orders.swift place(_:): no stock"]])
+  #expect(try await service.events() == [["INTEGER 1", "INTEGER 13"]])
+  #expect(
+    try await service.store.storedRows("error_minutes", ["count"]) == [["INTEGER 13"]])
+  #expect(
+    try await service.store.storedRows(
+      "operation_minutes", ["origin_service_id", "count", "problems"], by: "origin_service_id") == [
+        ["INTEGER \(app.rawValue)", "INTEGER 0", "INTEGER 7"],
+        ["INTEGER \(server.rawValue)", "INTEGER 0", "INTEGER 5"],
+      ])
+  // a count alone makes the group of the next release's first errors
+  _ = try await service.send(batch("b-3", process: process(version: "c2"), counted: [errors]))
+  #expect(
+    try await service.events() == [["INTEGER 1", "INTEGER 13"], ["INTEGER 1", "INTEGER 12"]])
+  // a debug process's count toward nothing
+  let debug = try await service.send(
+    batch("b-2", process: process(counts: false), counted: [errors]))
+  #expect(debug.counted == 0)
+  #expect(try await service.events().count == 2)
+}
+
+@Test func aCountAloneMakesItsGroupWithItsTitle() async throws {
+  let (service, _, _) = try await makeService()
+  _ = try await service.send(
+    batch(counted: [
+      PlannedCount(
+        subject: .loggedError(
+          LoggedError(
+            atMilliseconds: 0, severity: .error, message: "no stock", count: 4, site: .swift(site))),
+        count: 4)
+    ]))
+  #expect(
+    try await service.store.storedRows("groups", ["title", "outcome"]) == [
+      ["TEXT Shop/Orders.swift place(_:): no stock", "TEXT loggedError"]
+    ])
+  #expect(try await service.events() == [["INTEGER 1", "INTEGER 4"]])
+}
+
+/// Each release keeps a name's first problems, and each hour its newest; those of the sample are among them.
+@Test func aNamesProblemsAreKeptByReleaseAndHour() async throws {
+  let (service, _, _) = try await makeService()
+  func sent(_ n: Int, version: String = "c1", sampled: Bool = false, hours: Int64 = 0)
+    async throws -> Int
+  {
+    try await service.send(
+      batch(
+        "b-\(n)", process: process(version: version),
+        parts: [
+          part(
+            "t-\(n)", sampledAt: sampled ? quarter : nil,
+            spans: [span("t-\(n)", "\(n)", failed: true)])
+        ]), at: now.adding(hours * 3_600_000_000)
+    ).operations
+  }
+  for n in 1...3 {
+    #expect(try await sent(n, sampled: true) == 1)
+  }
+  #expect(try await sent(4) == 0)
+  #expect(try await sent(5, version: "c2") == 1)
+  #expect(try await sent(6, hours: 1) == 1)
+  #expect(try await sent(7, hours: 1) == 1)
+  #expect(try await sent(8, hours: 1) == 0)
+}
+
+/// It has no row that says it was counted: a cost stated (server/SPEC.md, hazard 8), as an SDK sends a batch again under
+/// its own id.
+@Test func aProblemPastTheKeepRuleSentAgainIsCountedAgain() async throws {
+  let (service, _, _) = try await makeService()
+  func send(_ id: String, _ spans: ClosedRange<Int>) async throws {
+    _ = try await service.send(
+      batch(
+        id,
+        parts: spans.map { n in
+          part("t-\(n)", sampledAt: nil, spans: [span("t-\(n)", "\(n)", failed: true)])
+        }))
+  }
+  try await send("b-1", 1...4)
+  try await send("b-2", 4...4)
+  #expect(
+    try await service.store.storedRows("operation_minutes", ["problems"]) == [["INTEGER 5"]])
+}
+
+/// A batch is stored once a project, so another project's key may send the same: each has its own report.
+@Test func theSameBatchOfTwoProjectsIsStoredInEach() async throws {
+  let (service, _, _) = try await makeService()
+  try await service.store.write { tx in _ = try tx.insertProject(slug: "notes") }
+  let plan = batch(
+    loose: [PlannedLooseLine(line: line("no stock", isError: true), sampledAt: nil, before: [])])
+  _ = try await service.send(plan)
+  let (outcome, _) = try await service.ingest(plan, project: ProjectID(rawValue: 2), now: now)
+  #expect(try stored(outcome).reports == 1)
+  #expect(
+    try await service.reports() == [["body", "INTEGER 1"], ["body", "INTEGER 2"]])
+}
+
+@Test func aDebugServersErrorJoinsNoGroup() async throws {
+  let (service, _, _) = try await makeService()
+  let sent = try await service.send(
+    batch(
+      process: process(counts: false),
+      parts: (1...5).map { n in
+        part("t-\(n)", sampledAt: nil, spans: [span("t-\(n)", "\(n)", failed: true)])
+      },
+      loose: [
+        PlannedLooseLine(line: line("no stock", isError: true), sampledAt: quarter, before: [])
+      ]))
+  #expect(try await service.reports() == [["no body", "NULL"]])
+  // no count could keep them by a rule
+  #expect(sent.operations == 5)
+  #expect(sent.pastKeep == 0)
+  let outside = try await service.send(
+    batch(
+      "b-2", process: process(counts: false),
+      parts: [
+        part(
+          "t-6", sampledAt: nil, spans: [span("t-6", "6")],
+          lines: [line("no stock", isError: true)])
+      ],
+      loose: [PlannedLooseLine(line: line("no stock", isError: true), sampledAt: nil, before: [])]))
+  #expect(outside.operations == 1)
+  #expect(outside.lines == 2)
+  #expect(outside.pastKeep == 0)
+  #expect(try await service.store.storedRows("groups", ["title"]).isEmpty)
+}
+
+/// An app's install outside the sample sends its problems alone, and a fleet of them one name's each: the rule holds them
+/// as it does a server's.
+@Test func anAppsProblemOperationPastTheKeepRuleIsCountedAlone() async throws {
+  let (service, _, _) = try await makeService()
+  func sent(_ n: Int, sampled: Bool = false) async throws -> StoredBatch {
+    let run = span("t-\(n)", "\(n)", name: "checkout", failed: true).operation
+    let plan = IngestPlan(
+      batchID: "b-\(n)", instance: "i-\(n)", service: .ios,
+      release: ReleaseName(version: "1", build: "1"), counts: true, startsSession: false,
+      sampled: sampled, rate: half, debugIDs: [],
+      lines: [
+        PlannedLine(
+          line: line("before").line, contextOf: sampled ? nil : .operation(0),
+          weight: Estimated(weight: 0))
+      ],
+      operations: [run], reports: [], unreadable: 0,
+      launch: ReportLaunch(osVersion: "18", deviceModel: "iPhone", appBinaries: [], sampledAt: nil))
+    guard case .stored(let stored) = try await ingest(plan, by: service) else {
+      throw TestFailure(description: "not stored")
+    }
+    return stored
+  }
+  for n in 1...3 {
+    #expect(try await sent(n).operations == 1)
+  }
+  let past = try await sent(4)
+  #expect(past.operations == 0)
+  #expect(past.lines == 0)
+  #expect(past.pastKeep == 1)
+  // one in the sample is stored whatever its outcome
+  #expect(try await sent(5, sampled: true).operations == 1)
+  #expect(
+    try await service.store.storedRows("operation_minutes", ["problems"]) == [["INTEGER 5"]])
+}
+
+private func ingest(_ plan: IngestPlan, by service: Service) async throws -> IngestOutcome {
+  let (outcome, _) = try await service.ingest(plan, project: shop, now: now)
+  return outcome
 }

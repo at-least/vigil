@@ -211,7 +211,7 @@ struct IngestHandler: OneRPCSignedInHandler {
       journal(
         IngestStored(
           project: project.slug, batch: plan.batchID, lines: stored.lines,
-          operations: stored.operations, reports: stored.reports,
+          operations: stored.operations, pastKeep: stored.pastKeep, reports: stored.reports,
           duplicateReports: stored.duplicateReports, unreadable: plan.unreadable,
           session: stored.session, deploy: stored.deploy?.rawValue))
     case .alreadyStored:
@@ -302,6 +302,8 @@ extension APIError {
         "\(parameter) is missing: a line's traceID and spanID are sent together or not at all")
     case .under(let parameter, let value, let least):
       self = .parameter(.invalid, parameter, "\(parameter) is \(value), under its least, \(least)")
+    case .over(let parameter, let value, let most):
+      self = .parameter(.invalid, parameter, "\(parameter) is \(value), past its most, \(most)")
     case .contextOfNoProblem(let parameter, let place):
       self = .parameter(
         .invalid, parameter,
@@ -363,6 +365,8 @@ struct IngestStored: JournalEvent {
   var batch: String
   var lines: Int
   var operations: Int
+  /// Problem operations counted and, past the keep rule, not stored.
+  var pastKeep: Int
   var reports: Int
   var duplicateReports: Int
   var unreadable: Int
@@ -371,6 +375,7 @@ struct IngestStored: JournalEvent {
 
   enum CodingKeys: String, CodingKey {
     case msg, project, batch, lines, operations, reports, unreadable, session, deploy
+    case pastKeep = "past_keep"
     case duplicateReports = "duplicate_reports"
   }
 }
