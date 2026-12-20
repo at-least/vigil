@@ -2346,18 +2346,18 @@ $s4main1fyySizFTf4eX_n ---> specialized f(_:)
 $s4main1fyySizFTf4r_n ---> specialized f(_:)
 $s4main1fyySizFTf4i_n ---> specialized f(_:)
 $s4main1fyySizFTf4s_n ---> specialized f(_:)
-$s4main1fyySizFTf4E_n ---> $s4main1fyySizFTf4E_n
+$s4main1fyySizF1gSiTf4E_n ---> specialized f(_:)
 $s4main1fyySizFTf4C0_n ---> specialized f(_:)
-$s4main1fyySizFTf4pk_n ---> $s4main1fyySizFTf4pk_n
-$s4main1fyySizFTf4pS_n ---> $s4main1fyySizFTf4pS_n
-$s4main1fyySizFTf4psb_n ---> $s4main1fyySizFTf4psb_n
-$s4main1fyySizFTf4psw_n ---> $s4main1fyySizFTf4psw_n
-$s4main1fyySizFTf4psc_n ---> $s4main1fyySizFTf4psc_n
+$s4main1fyySizF1gSiSSTf4pk_n ---> specialized f(_:)
+$s4main1fyySizFSiTf4pS_n ---> specialized f(_:)
+$s4main1fyySizF5helloTf4psb_n ---> specialized f(_:)
+$s4main1fyySizF5helloTf4psw_n ---> specialized f(_:)
+$s4main1fyySizF5helloTf4psc_n ---> specialized f(_:)
 $s4main1fyySizFTf4pi12_n ---> specialized f(_:)
 $s4main1fyySizFTf4pd3_n ---> specialized f(_:)
-$s4main1fyySizFTf4pf_n ---> $s4main1fyySizFTf4pf_n
-$s4main1fyySizFTf4pg_n ---> $s4main1fyySizFTf4pg_n
-$s4main1fyySizFTf4c_n ---> $s4main1fyySizFTf4c_n
+$s4main1fyySizF1gTf4pf_n ---> specialized f(_:)
+$s4main1fyySizF1gTf4pg_n ---> specialized f(_:)
+$s4main1fyySizF1gSiTf4c_n ---> specialized f(_:)
 $s4main1CC1xSivpWvd ---> direct field offset for C.x
 $s4main1CC1xSivpWvi ---> indirect field offset for C.x
 $s4main1fyySiFTf4n_o ---> specialized f(_:)

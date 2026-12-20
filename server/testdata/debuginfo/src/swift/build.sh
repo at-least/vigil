@@ -1,7 +1,8 @@
 #!/bin/sh
 # Builds two thin arm64 macOS binaries with Xcode's swiftc and clang and
-# prints their debug ids; ../../SwiftApp.dSYM is the first one's DWARF file
-# and LookupTests.swift names the ids.
+# prints their debug ids; ../../SwiftApp.dSYM is the first one's DWARF file.
+# The tests that name an id of them are found by searching server/Tests for the
+# old one.
 #   SwiftApp.dSYM: main.swift and bridge.swift with -g (DWARF), plain.swift
 #     without (symbol table only), and shim.c, the C that Swift calls into.
 #   SwiftAppNoDebug: the same sources, none with -g; the executable itself is
@@ -10,11 +11,11 @@
 # imported clang module into the dSYM (1.6 MB instead of 100 KB); those units
 # hold types only, no functions.
 set -eu
-cd "$(dirname "$0")"
 out=${1:?usage: build.sh <out dir>}
 mkdir -p "$out"
-# absolute, as the compiler writes it into the DWARF, so the prefix map below matches
+# the caller's folder, before the cd below; absolute, as the compiler writes it into the DWARF
 out=$(cd "$out" && pwd -P)
+cd "$(dirname "$0")"
 target=arm64-apple-macos14
 clang -target $target -O2 -g -fdebug-prefix-map="$PWD"=/build/swift -c shim.c -o "$out/shim.o"
 swiftc -target $target -O -parse-as-library -module-name Plain -emit-module -emit-module-path "$out/Plain.swiftmodule" \

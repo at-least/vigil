@@ -3,16 +3,23 @@ bigtype.txt and bigtype-demangle.txt
 are copied from test/Demangle/Inputs in
 https://github.com/swiftlang/swift at tag swift-6.4.2-RELEASE
 (83eb12448e4323abbf81b0153dced2faff02d22f), unchanged except that the lines
-of old-mangling names ("_T…", not "_T0…") are removed from manglings.txt
-and simplified-manglings.txt.
+of old-mangling names ("_T…", not "_T0…") that Swift demangles are removed
+from manglings.txt and simplified-manglings.txt; those left answer as
+themselves, or are a thunk's prefix.
 
 Copyright (c) 2014 - 2025 Apple Inc. and the Swift project authors.
 Licensed under the Apache License v2.0 with Runtime Library Exception;
 see https://swift.org/LICENSE.txt.
 
-names.txt is the mangled names of those files, each section under the name
-of the file it is taken from, and names written here under the two last
-headings; record-swift-demangle.sh gives them to swift-demangle.
+names.txt holds the mangled names of manglings.txt and simplified-manglings.txt,
+each once, under the first file that has it, but for the old-mangling names,
+those that start with no mangling prefix, and three whose lines in
+manglings.txt have two spaces before the arrow; then, under MalformedTests.swift's, names
+copied from symbolic-demangle/src/lib.rs in
+https://github.com/getsentry/symbolic at
+b4571fb2ba0fb3244edd0ed4e27fb7eff7475d33 (MIT), but for $STf0p, which a fuzzer
+found here; then names written here. record-swift-demangle.sh gives them to
+swift-demangle.
 
 The licences' texts are in THIRD_PARTY_NOTICES.md at the repository's root.
 

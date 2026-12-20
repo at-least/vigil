@@ -6,19 +6,23 @@
 # (or kind/index) with the count of names holding it.
 #   server/testdata/swiftdemangle/compare/sample.sh <corpus dir> <step> >names.txt
 set -eu
-corpus=$(cd "$1" && pwd)
-step=$2
+usage="usage: sample.sh <corpus dir> <step>"
+corpus=$(cd "${1:?$usage}" && pwd)
+step=${2:?$usage}
+[ "$step" -ge 1 ] || { echo "$usage: a step is 1 or more, not $step" >&2; exit 1; }
 . "$(dirname "$0")/toolchain.sh"
 tool=$toolchain/bin/swift-demangle
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
+grep -q -v -e '^#' -e '^$' "$corpus/names.txt" || { echo "sample.sh: $corpus/names.txt holds no name: run $(dirname "$0")/collect.sh $corpus first" >&2; exit 1; }
 grep -v -e "^#" -e "^$" "$corpus/names.txt" | split -l 2000 -a 4 - "$work/chunk."
 # shellcheck disable=SC2016
 printf '%s\n' "$work"/chunk.???? | xargs -P 8 -I{} sh -c '
   ulimit -v 1000000
   if ! timeout 120 xargs -d "\n" "$2" --tree-only -- <"$1" >"$1.trees" 2>/dev/null; then
+    echo "sample.sh: swift-demangle did not finish ${1##*/}: again, a name at a time" >&2
     while IFS= read -r name; do
-      timeout 3 "$2" --tree-only -- "$name" 2>/dev/null || true
+      timeout 3 "$2" --tree-only -- "$name" 2>/dev/null || echo "sample.sh: no tree for $name" >&2
     done <"$1" >"$1.trees"
   fi
   awk <"$1.trees" "
@@ -35,5 +39,5 @@ cut -f2 "$work/pairs" | LC_ALL=C sort | uniq -c | awk '{ print $2 "\t" $1 }' >"$
 {
   awk -F '\t' '{ print length($1) "\t" $2 "\t" $1 }' "$work/pairs" | LC_ALL=C sort -t "$(printf '\t')" -k2,2 -k1,1n -k3,3 |
     awk -F '\t' '$2 != kind { kind = $2; taken = 0 } taken < 3 { taken++; print $3 }'
-  grep -v -e "^#" -e "^$" "$corpus/names.txt" | awk -v step="$step" 'NR % step == 1'
+  grep -v -e "^#" -e "^$" "$corpus/names.txt" | awk -v step="$step" '(NR - 1) % step == 0'
 } | LC_ALL=C sort -u

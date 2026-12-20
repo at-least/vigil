@@ -2346,18 +2346,18 @@ $s4main1fyySizFTf4eX_n ---> function signature specialization <Arg[0] = Existent
 $s4main1fyySizFTf4r_n ---> function signature specialization <Arg[0] = InOut Converted to Out> of main.f(inout Swift.Int) -> ()
 $s4main1fyySizFTf4i_n ---> function signature specialization <Arg[0] = Value Promoted from Box> of main.f(inout Swift.Int) -> ()
 $s4main1fyySizFTf4s_n ---> function signature specialization <Arg[0] = Stack Promoted from Box> of main.f(inout Swift.Int) -> ()
-$s4main1fyySizFTf4E_n ---> $s4main1fyySizFTf4E_n
+$s4main1fyySizF1gSiTf4E_n ---> function signature specialization <Arg[0] = [Escaping Closure Propagated : g, Argument Types : [Swift.Int]> of main.f(inout Swift.Int) -> ()
 $s4main1fyySizFTf4C0_n ---> function signature specialization <Arg[0] = [Same As Argument 0]> of main.f(inout Swift.Int) -> ()
-$s4main1fyySizFTf4pk_n ---> $s4main1fyySizFTf4pk_n
-$s4main1fyySizFTf4pS_n ---> $s4main1fyySizFTf4pS_n
-$s4main1fyySizFTf4psb_n ---> $s4main1fyySizFTf4psb_n
-$s4main1fyySizFTf4psw_n ---> $s4main1fyySizFTf4psw_n
-$s4main1fyySizFTf4psc_n ---> $s4main1fyySizFTf4psc_n
+$s4main1fyySizF1gSiSSTf4pk_n ---> function signature specialization <Arg[0] = [Constant Propagated KeyPath : g<Swift.Int,Swift.String>]> of main.f(inout Swift.Int) -> ()
+$s4main1fyySizFSiTf4pS_n ---> function signature specialization <Arg[0] = [Constant Propagated Struct : Swift.Int]> of main.f(inout Swift.Int) -> ()
+$s4main1fyySizF5helloTf4psb_n ---> function signature specialization <Arg[0] = [Constant Propagated String : u8'hello']> of main.f(inout Swift.Int) -> ()
+$s4main1fyySizF5helloTf4psw_n ---> function signature specialization <Arg[0] = [Constant Propagated String : u16'hello']> of main.f(inout Swift.Int) -> ()
+$s4main1fyySizF5helloTf4psc_n ---> function signature specialization <Arg[0] = [Constant Propagated String : objc'hello']> of main.f(inout Swift.Int) -> ()
 $s4main1fyySizFTf4pi12_n ---> function signature specialization <Arg[0] = [Constant Propagated Integer : 12]> of main.f(inout Swift.Int) -> ()
 $s4main1fyySizFTf4pd3_n ---> function signature specialization <Arg[0] = [Constant Propagated Float : 3]> of main.f(inout Swift.Int) -> ()
-$s4main1fyySizFTf4pf_n ---> $s4main1fyySizFTf4pf_n
-$s4main1fyySizFTf4pg_n ---> $s4main1fyySizFTf4pg_n
-$s4main1fyySizFTf4c_n ---> $s4main1fyySizFTf4c_n
+$s4main1fyySizF1gTf4pf_n ---> function signature specialization <Arg[0] = [Constant Propagated Function : g]> of main.f(inout Swift.Int) -> ()
+$s4main1fyySizF1gTf4pg_n ---> function signature specialization <Arg[0] = [Constant Propagated Global : g]> of main.f(inout Swift.Int) -> ()
+$s4main1fyySizF1gSiTf4c_n ---> function signature specialization <Arg[0] = [Closure Propagated : g, Argument Types : [Swift.Int]> of main.f(inout Swift.Int) -> ()
 $s4main1CC1xSivpWvd ---> direct field offset for main.C.x : Swift.Int
 $s4main1CC1xSivpWvi ---> indirect field offset for main.C.x : Swift.Int
 $s4main1fyySiFTf4n_o ---> function signature specialization <Return = Guaranteed To Owned> of main.f(Swift.Int) -> ()

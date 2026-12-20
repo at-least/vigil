@@ -3,7 +3,7 @@
 # 0 when no address disagrees. Run on Linux:
 #   server/testdata/debuginfo/compare/compare.sh <corpus dir>
 set -eu
-corpus=$(cd "$1" && pwd)
+corpus=$(cd "${1:?usage: compare.sh <corpus dir>}" && pwd)
 cd "$(dirname "$0")/../../../.."
 swift build -c release --package-path server --product DebugInfoCompare
 server/.build/release/DebugInfoCompare "$corpus"

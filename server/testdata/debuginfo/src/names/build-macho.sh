@@ -1,11 +1,14 @@
 #!/bin/sh
 # Builds names.dSYM, a fat (arm64 + x86_64) Mach-O dSYM, with Xcode's clang.
 # Prints each slice's debug id; ../../names.dSYM is the dSYM's DWARF file
-# (names.dSYM/Contents/Resources/DWARF/names), and LookupTests.swift names the ids.
+# (names.dSYM/Contents/Resources/DWARF/names); the tests that name an id of it are
+# found by searching server/Tests for the old one.
 set -eu
-cd "$(dirname "$0")"
 out=${1:?usage: build-macho.sh <out dir>}
 mkdir -p "$out"
+# the caller's folder, resolved before the cd below
+out=$(cd "$out" && pwd -P)
+cd "$(dirname "$0")"
 for arch in arm64 x86_64; do
   clang -arch $arch -O2 -c nodebug.c -o "$out/nodebug-$arch.o"
   clang -arch $arch -O2 -g -fdebug-prefix-map="$PWD"=/build/names -c main.c -o "$out/main-$arch.o"

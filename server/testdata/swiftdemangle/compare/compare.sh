@@ -6,7 +6,7 @@
 #   server/testdata/swiftdemangle/compare/compare.sh <corpus dir> [<ELF or Mach-O file>...]
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
-corpus=$1
+corpus=${1:?usage: compare.sh <corpus dir> [<ELF or Mach-O file>...]}
 shift
 "$here/collect.sh" "$corpus" "$@"
 "$here/record.sh" "$corpus"

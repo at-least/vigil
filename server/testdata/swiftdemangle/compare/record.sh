@@ -5,11 +5,12 @@
 # grows) is run again a name at a time, each ended after three seconds.
 #   server/testdata/swiftdemangle/compare/record.sh <corpus dir>
 set -eu
-corpus=$(cd "$1" && pwd)
+corpus=$(cd "${1:?usage: record.sh <corpus dir>}" && pwd)
 . "$(dirname "$0")/toolchain.sh"
 tool=$toolchain/bin/swift-demangle
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
+grep -q -v -e '^#' -e '^$' "$corpus/names.txt" || { echo "record.sh: $corpus/names.txt holds no name: run $(dirname "$0")/collect.sh $corpus first" >&2; exit 1; }
 grep -v -e '^#' -e '^$' "$corpus/names.txt" | split -l 2000 -a 4 - "$work/chunk."
 for mode in simplified no-sugar; do
   # shellcheck disable=SC2016
@@ -20,6 +21,7 @@ for mode in simplified no-sugar; do
       && [ "$(wc -l <"$names.$mode")" -eq "$(wc -l <"$names")" ]; then
       paste "$names" "$names.$mode" | sed "s/\t/ ---> /" >"$names.$mode.lines"
     else
+      echo "record.sh: --$mode did not finish ${names##*/} ($(wc -l <"$names") names): again, a name at a time" >&2
       while IFS= read -r name; do
         if answer=$(timeout 3 "$tool" "--$mode" --compact -- "$name" 2>/dev/null); then
           printf "%s ---> %s\n" "$name" "$answer"
@@ -32,5 +34,5 @@ for mode in simplified no-sugar; do
     printf '# swift-demangle --%s of Swift %s (Linux): a name, an arrow and the answer a line\n' "$mode" "$version"
     cat "$work"/chunk.????."$mode".lines
   } >"$corpus/$mode.txt"
-  wc -l "$corpus/$mode.txt"
+  echo "$corpus/$mode.txt: $(grep -c ' ---> ' "$corpus/$mode.txt") names, $(grep -c ' ---> <no answer>$' "$corpus/$mode.txt" || true) without an answer"
 done

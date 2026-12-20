@@ -4,9 +4,9 @@
 # three seconds, since it crashes on some and on others never returns while
 # its memory grows (run over many names at once with no limit, it took all of
 # a Mac's memory and swap): swift-demangle/simplified.txt (--simplified, what
-# Xcode and atos show) and swift-demangle/no-sugar.txt (--no-sugar, the form
-# of Swift's manglings.txt). swiftDemangleAnswersTheSame compares the port
-# with both. Run it again when the port moves to another Swift tag.
+# Xcode and atos show) and swift-demangle/no-sugar.txt (--no-sugar, which
+# writes Swift.Array<Swift.Int> for [Swift.Int]).
+# swiftDemangleAnswersTheSame compares the port with both. Run it again when the port moves to another Swift tag.
 set -eu
 cd "$(dirname "$0")"
 tool=$(xcrun -f swift-demangle)

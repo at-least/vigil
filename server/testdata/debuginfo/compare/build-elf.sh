@@ -1,6 +1,6 @@
 #!/bin/sh
 # Builds the ELF corpus DebugInfo is compared with llvm-symbolizer on: three real libraries, each with every
-# installed NDK of a list, for arm64-v8a and x86_64, at -O0 and -O2 (with -ffunction-sections and --gc-sections, as
+# NDK of a list, all installed, for arm64-v8a and x86_64, at -O0 and -O2 (with -ffunction-sections and --gc-sections, as
 # the NDK's build systems link), with DWARF 4 and 5, linked three times: debug sections uncompressed, zlib and zstd
 # (NDK 25's lld writes no zstd, so its files have none). Run on Linux, then record-elf.sh:
 #   server/testdata/debuginfo/compare/build-elf.sh <corpus dir>
@@ -12,14 +12,36 @@
 #   linked in statically, so it holds functions only the symbol table names
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
-mkdir -p "$1"
-out=$(cd "$1" && pwd)
+corpus=${1:?usage: build-elf.sh <corpus dir>}
 ndks="25.2.9519653 27.3.13750724 29.0.14206865"
-latest=${ANDROID_HOME:?the Android SDK}/ndk/29.0.14206865
+latest=${ANDROID_HOME:?the Android SDK}/ndk/${ndks##* }
+zstd=$here/../../../.build/checkouts/zstd/lib
+# all that is missing is said before anything is built
+missing=
+for ndk in $ndks; do
+  [ -x "$ANDROID_HOME/ndk/$ndk/toolchains/llvm/prebuilt/linux-x86_64/bin/clang" ] ||
+    { echo "no NDK $ndk: sdkmanager --install \"ndk;$ndk\"" >&2; missing=yes; }
+done
+[ -d "$zstd" ] || { echo "no zstd at $zstd: swift build --package-path server fetches it" >&2; missing=yes; }
+[ -z "$missing" ] || exit 1
+mkdir -p "$corpus"
+out=$(cd "$corpus" && pwd)
+case $out in
+  *[!A-Za-z0-9/._+-]*) echo "the compilers' flags hold $out unquoted: give a folder of letters, digits and /._+- alone" >&2; exit 1 ;;
+esac
 src=$out/src
-if [ ! -d "$src" ]; then
+if [ -d "$src" ]; then
+  echo "the sources are in $src already; to copy and build them again: rm -r $src $out/ndk[0-9]*"
+else
+  # objects and libraries of sources that are gone would be kept beside the new ones
+  for built in "$out"/ndk[0-9]*; do
+    [ ! -e "$built" ] ||
+      { echo "$built was built from sources no longer in $src: rm -r $out/ndk[0-9]*, then run this again" >&2; exit 1; }
+  done
+  # what a run cut midway left: cp -r would copy into it
+  rm -rf "$src.tmp"
   mkdir -p "$src.tmp/zstd"
-  cp -r "$here/../../../.build/checkouts/zstd/lib" "$src.tmp/zstd/lib"
+  cp -r "$zstd" "$src.tmp/zstd/lib"
   cp -r "$latest/sources/third_party/shaderc/third_party/glslang" "$src.tmp/glslang"
   cp -r "$latest/sources/third_party/googletest" "$src.tmp/googletest"
   mkdir -p "$src.tmp/glslang/gen/glslang"
@@ -44,6 +66,7 @@ compile() {
   bin=$1 target=$2 flags=$3 objects=$4 language=$5
   shift 5
   mkdir -p "$objects"
+  echo "$objects: $# sources, $(find "$objects" -name '*.o' | wc -l) compiled before and kept"
   # shellcheck disable=SC2016 # the inner shell expands them
   for s in "$@"; do echo "$s"; done |
     xargs -P "$(nproc)" -I{} sh -c '
@@ -52,7 +75,6 @@ compile() {
 }
 for ndk in $ndks; do
   bin=$ANDROID_HOME/ndk/$ndk/toolchains/llvm/prebuilt/linux-x86_64/bin
-  [ -x "$bin/clang" ] || { echo "no NDK $ndk: sdkmanager --install \"ndk;$ndk\"" >&2; exit 1; }
   case $ndk in 25.*) compressions="none zlib" ;; *) compressions="none zlib zstd" ;; esac
   for abi in arm64-v8a:aarch64-linux-android24 x86_64:x86_64-linux-android24; do
     target=${abi#*:}
@@ -79,12 +101,16 @@ for ndk in $ndks; do
           [ "$gz" = none ] || z="-Wl,--compress-debug-sections=$gz"
           for lib in zstd glslang gtest; do
             so=$dir/lib$lib-$gz.so
-            [ -f "$so" ] && continue
+            if [ -f "$so" ]; then
+              echo "kept $so, built before; to build its folder again: rm -r $dir"
+              continue
+            fi
             static=""
             [ "$lib" = gtest ] && static=-static-libstdc++
             # shellcheck disable=SC2086 # one flag or none
             "$bin/clang++" --target="$target" -fuse-ld=lld -shared $static $link $z -Wl,--build-id=sha1 \
               "$dir"/obj/$lib/*.o -o "$so"
+            echo "built $so"
           done
         done
       done
