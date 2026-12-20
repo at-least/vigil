@@ -467,7 +467,8 @@ refused in turn, at every tick), and a URL that is none or not http's or https's
 `start`: every send waits; any other runtime exception on the SDK's thread (Android's, across IPC) stops recording for
 the launch with one line, as a disk failure does. A sealed batch file the SDK cannot decode is deleted unsent, said in
 a `vigil.send status=refused` line, and a settings call refused with 400 in a `vigil.settings status=refused` line
-(asked again at the next launch); a launch or line file it cannot decode is read as nothing, counted in the next
+(asked again at the next launch); the Android SDK says on `System.err` when the settings a launch asked for are on the
+disk, as the server's `settings: answered` comes before the install has them; a launch or line file it cannot decode is read as nothing, counted in the next
 launch's line. OneRPC decodes a file as it does a body, so one that lacks a field not written `T?` (an older SDK's) is
 such a file.
 

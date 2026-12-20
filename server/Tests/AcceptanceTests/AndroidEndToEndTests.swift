@@ -33,6 +33,21 @@
         "30 s after the launch Android records no \(crashes) crashes of \(package):\n\(records)")
   }
 
+  /// Waits until the app's SDK says in logcat that it kept the settings it asked for, at most 30 s: the server's
+  /// `settings: answered` comes before the app has them, and the next launch's `am start -S` would end it without.
+  private func waitForTheKeptSettings(adb: String, serial: String) async throws {
+    var said = ""
+    for _ in 0..<60 {
+      said = try command([adb, "-s", serial, "logcat", "-d", "-s", "System.err:W"])
+      if said.contains("vigil kept the settings it asked for") { return }
+      try await Task.sleep(for: .milliseconds(500))
+    }
+    throw HarnessError(
+      description:
+        "30 s after the first launch \(package) has not said it kept its settings; its System.err:\n\(said)"
+    )
+  }
+
   /// Waits until the project has `count` groups, every report read, for 180 rounds of a second: the SDK sends on its 30 s
   /// tick.
   private func waitForGroups(_ server: Server, token: String, _ count: Int) async throws {
@@ -142,7 +157,7 @@
           // the install's first launch has no settings: it asks for them, counts no session, and its logged error
           // goes alone; the launches after it are sampled at the rate 1 vigil answers
           try launch()
-          try await waitForJournal(server, #""msg":"settings: answered""#)
+          try await waitForTheKeptSettings(adb: adb, serial: serial)
           for (crashes, crash) in zip(1..., ["jvm", "native"]) {
             try launch(["--es", "crash", crash])
             try await waitForTheCrash(adb: adb, serial: serial, crashes)

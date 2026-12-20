@@ -2,7 +2,9 @@
 
 package vigil.sdk
 
+import java.io.ByteArrayOutputStream
 import java.io.File
+import java.io.PrintStream
 import java.nio.file.Files
 import java.util.concurrent.Executors
 import java.util.concurrent.ScheduledExecutorService
@@ -226,6 +228,33 @@ class SamplingTest {
         )
         assertEquals(50, exits.last().logs.size)
         assertEquals(listOf(false, false, false), exits.map { it.launchStart })
+    }
+
+    /**
+     * A launch that asked for its settings says on System.err when they are kept, after the file is
+     * written: the next launch samples by them from then on, not from vigil's answer.
+     */
+    @Test
+    fun aLaunchThatAskedForItsSettingsSaysWhenTheyAreKept() {
+        val systemErr = System.err
+        val said = mutableListOf<Pair<String, Boolean>>()
+        System.setErr(
+            object : PrintStream(ByteArrayOutputStream()) {
+                override fun println(x: String?) {
+                    said.add(x.orEmpty() to (KeptSettings.read(dir) != null))
+                }
+            },
+        )
+        try {
+            askAnswer = Sent.Stored(settingsOf(0.5, LogSeverity.warn))
+            launch(pid = 1).tickNow()
+        } finally {
+            System.setErr(systemErr)
+        }
+        assertEquals(
+            listOf("vigil kept the settings it asked for: rate=0.5 threshold=warn" to true),
+            said,
+        )
     }
 
     /**

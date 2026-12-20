@@ -84,7 +84,13 @@ class RecorderTest {
         executors.forEach { it.shutdownNow() }
     }
 
-    private fun errLines() = err.toString().lines().filter { it.isNotEmpty() }
+    /**
+     * What went wrong: a first launch's line that its settings are kept, SamplingTest's, left out.
+     */
+    private fun errLines() =
+        err.toString().lines().filter {
+            it.isNotEmpty() && !it.startsWith("vigil kept the settings it asked for: ")
+        }
 
     @Test
     fun aTicksLinesAreOneBatchWithTheLaunchAndAStoredBatchIsDeleted() {

@@ -474,6 +474,12 @@ internal class Recorder(
                 is Sent.Stored -> {
                     keep(asked.settings)
                     settingsDue = false
+                    // said once they are on the disk: vigil's own line comes before this launch
+                    // has them, and a launch ended in between leaves the next one none
+                    System.err.println(
+                        "vigil kept the settings it asked for: rate=${asked.settings.rate} " +
+                            "threshold=${asked.settings.threshold.rawValue}",
+                    )
                 }
 
                 is Sent.Refused -> {
