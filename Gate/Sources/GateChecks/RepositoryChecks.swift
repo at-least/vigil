@@ -403,13 +403,14 @@ private func missingManifest(_ path: String, _ whose: String) -> Finding {
 }
 
 /// The Android SDK's dependencies, in every top-level `dependencies {` block (Gradle takes them all), each a line of
-/// the block's own, and the plugins it applies, by `id` in any spelling or by `apply`.
+/// the block's own, and the plugins it applies, by `id`, `alias`, `kotlin(…)` or `apply` in any spelling.
 func gradleDependencies(_ gradle: String, path: String) -> [Finding] {
   var findings: [Finding] = []
   let lines = numberedLines(gradle)
-  // anywhere in a line but after `//`: a block inside `subprojects {` or on one line is refused below, as its
-  // dependencies are the SDK's too. A simple boundary, as Unicode's has none at the point of `project.dependencies`
-  let opening = #/(?:(?!\/\/).)*\bdependencies\s*[{(]/#.wordBoundaryKind(.simple)
+  // the word anywhere in a line but in a comment after `//` (an address's `://` begins none): a block inside
+  // `subprojects {`, on one line, after a block comment or given as a variable is refused below, as its dependencies
+  // are the SDK's too. A simple boundary, as Unicode's has none at the point of `project.dependencies`
+  let opening = #/(?::\/\/|(?!\/\/).)*\bdependencies\b/#.wordBoundaryKind(.simple)
   let opens = lines.indices.filter { lines[$0].text.prefixMatch(of: opening) != nil }
   guard !opens.isEmpty else {
     return [
@@ -465,12 +466,14 @@ func gradleDependencies(_ gradle: String, path: String) -> [Finding] {
           "takes kotlinx-serialization-json \(taken) times, want once: the SDK encodes its batches with "
           + "it"))
   }
-  let plugins = lines.map(\.text).filter {
-    $0.wholeMatch(of: #/\s*(?:id|apply|alias|kotlin)\b\s*[^\s{].*/#) != nil
-  }
+  // the words anywhere in a line, as `dependencies` above; `kotlin {` is the language's settings and no plugin
+  let applying = #/(?::\/\/|(?!\/\/).)*\b(?:id|apply|alias|kotlin(?=\s*\())\b/#
+    .wordBoundaryKind(.simple)
+  let plugins = lines.map(\.text).filter { $0.prefixMatch(of: applying) != nil }
   let pluginID = #/['"]([^'"]+)['"]/#
   let wanted = ["com.android.library", "org.jetbrains.kotlin.plugin.serialization"]
-  if plugins.map({ $0.firstMatch(of: pluginID).map { String($0.output.1) } }) != wanted {
+  // every id of a line, as one line may apply two
+  if plugins.map({ $0.matches(of: pluginID).map { String($0.output.1) } }) != wanted.map({ [$0] }) {
     findings.append(
       Finding(
         place: path,

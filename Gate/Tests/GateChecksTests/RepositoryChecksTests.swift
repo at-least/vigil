@@ -248,6 +248,9 @@ private let gradle = """
     "subprojects {\n    dependencies {\n        \(okHttp)\n    }\n}",
     "allprojects { dependencies { \(okHttp) } }",
     "project.dependencies {\n    \(okHttp)\n}",
+    "dependencies /* more */ {\n    \(okHttp)\n}",
+    "def more = { \(okHttp) }\ndependencies more",
+    "ext.home = 'https://example.org'; dependencies { \(okHttp) }",
   ] {
     let findings = gradleDependencies(gradle + "\n" + inside + "\n", path: "build.gradle")
     #expect(findings.count == 1, "\(inside): \(findings)")
@@ -275,6 +278,19 @@ private let gradle = """
     "    id 'org.jetbrains", with: "    id('com.google.gms.google-services')\n    id 'org.jetbrains"
   )
   #expect(gradleDependencies(parenthesized, path: "build.gradle").count == 1)
+  for spelling in [
+    "apply {\n    plugin 'com.google.gms.google-services'\n}",
+    "apply { plugin 'com.google.gms.google-services' }",
+    "pluginManager.apply('com.google.gms.google-services')",
+    "subprojects { apply plugin: 'com.google.gms.google-services' }",
+  ] {
+    let findings = gradleDependencies(gradle + "\n" + spelling + "\n", path: "build.gradle")
+    #expect(findings.map(\.place) == ["build.gradle"], "\(spelling)")
+  }
+  let twoOnALine = gradle.replacing(
+    "id 'com.android.library'",
+    with: "id 'com.android.library'; id 'com.google.gms.google-services'")
+  #expect(gradleDependencies(twoOnALine, path: "build.gradle").map(\.place) == ["build.gradle"])
   for spelling in ["alias(libs.plugins.googleServices)", "kotlin('kapt')"] {
     let other = gradle.replacing(
       "    id 'org.jetbrains", with: "    \(spelling)\n    id 'org.jetbrains")
