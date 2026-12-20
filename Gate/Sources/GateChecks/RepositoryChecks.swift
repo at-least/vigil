@@ -407,7 +407,10 @@ private func missingManifest(_ path: String, _ whose: String) -> Finding {
 func gradleDependencies(_ gradle: String, path: String) -> [Finding] {
   var findings: [Finding] = []
   let lines = numberedLines(gradle)
-  let opens = lines.indices.filter { lines[$0].text.wholeMatch(of: #/dependencies\b.*/#) != nil }
+  // anywhere in a line but after `//`: a block inside `subprojects {` or on one line is refused below, as its
+  // dependencies are the SDK's too. A simple boundary, as Unicode's has none at the point of `project.dependencies`
+  let opening = #/(?:(?!\/\/).)*\bdependencies\s*[{(]/#.wordBoundaryKind(.simple)
+  let opens = lines.indices.filter { lines[$0].text.prefixMatch(of: opening) != nil }
   guard !opens.isEmpty else {
     return [
       Finding(
@@ -426,7 +429,8 @@ func gradleDependencies(_ gradle: String, path: String) -> [Finding] {
         finding(
           path, lines[open].number,
           "opens a dependencies block as `\(lines[open].text)`, which the check of the Android SDK's dependencies "
-            + "does not read: write `dependencies {` alone on its line and each dependency on a line of its own"
+            + "does not read: write `dependencies {` alone, at the start of its line, and each dependency on a "
+            + "line of its own"
         ))
       continue
     }
@@ -461,7 +465,9 @@ func gradleDependencies(_ gradle: String, path: String) -> [Finding] {
           "takes kotlinx-serialization-json \(taken) times, want once: the SDK encodes its batches with "
           + "it"))
   }
-  let plugins = lines.map(\.text).filter { $0.wholeMatch(of: #/\s*(?:id|apply)\b.*/#) != nil }
+  let plugins = lines.map(\.text).filter {
+    $0.wholeMatch(of: #/\s*(?:id|apply|alias|kotlin)\b\s*[^\s{].*/#) != nil
+  }
   let pluginID = #/['"]([^'"]+)['"]/#
   let wanted = ["com.android.library", "org.jetbrains.kotlin.plugin.serialization"]
   if plugins.map({ $0.firstMatch(of: pluginID).map { String($0.output.1) } }) != wanted {

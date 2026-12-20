@@ -170,11 +170,9 @@ public func plan(_ batch: API.SendRecords.Input) throws(IngestRefusal) -> Ingest
   if batch.launchStart, !launch.sampled {
     throw .sessionOutsideTheSample(parameter: "launchStart")
   }
-  guard let threshold = Severity(rawValue: launch.threshold.rawValue) else {
-    throw .unknownWord(
-      parameter: "launch.threshold", value: launch.threshold.rawValue,
-      known: API.LogSeverity.known.map(\.rawValue))
-  }
+  let threshold: Severity = try word(
+    launch.threshold.rawValue, of: API.LogSeverity.known.map(\.rawValue),
+    parameter: "launch.threshold")
   let counts = launch.environment == .production
   let (service, debugIDs, appBinaries) = try program(launch.platform, parameter: "launch.platform")
   // a record's place in the batch, as `contextOf` names it, to its place among the plan's reports or operations
@@ -324,11 +322,9 @@ private func planned(_ operation: API.Operation, place: Int) throws(IngestRefusa
   guard operation.count >= 1 else {
     throw .under(parameter: "\(parameter).count", value: Int64(operation.count), least: 1)
   }
-  guard let outcome = OperationOutcome(rawValue: operation.outcome.rawValue) else {
-    throw .unknownWord(
-      parameter: "\(parameter).outcome", value: operation.outcome.rawValue,
-      known: API.OperationOutcome.known.map(\.rawValue))
-  }
+  let outcome: OperationOutcome = try word(
+    operation.outcome.rawValue, of: API.OperationOutcome.known.map(\.rawValue),
+    parameter: "\(parameter).outcome")
   return PlannedOperation(
     name: operation.name,
     span: SpanRef(
@@ -367,6 +363,16 @@ private func lowercaseUUID(_ text: String, parameter: String) throws(IngestRefus
     throw .notAUUID(parameter: parameter, value: text)
   }
   return uuid.uuidString.lowercased()
+}
+
+/// The server's own value of a word of the wire's closed set, refused where the server does not know it.
+private func word<Known: RawRepresentable<String>>(
+  _ value: String, of known: [String], parameter: String
+) throws(IngestRefusal) -> Known {
+  guard let word = Known(rawValue: value) else {
+    throw .unknownWord(parameter: parameter, value: value, known: known)
+  }
+  return word
 }
 
 /// A time the wire said, at the millisecond it said, refused past what a `Timestamp` holds.
@@ -414,11 +420,9 @@ private func stored(_ exit: API.AndroidExit, parameter: String) throws(IngestRef
 private func stored(_ logged: API.LoggedError, threshold: Severity, parameter: String)
   throws(IngestRefusal) -> LoggedError
 {
-  guard let severity = Severity(rawValue: logged.severity.rawValue) else {
-    throw .unknownWord(
-      parameter: "\(parameter).severity", value: logged.severity.rawValue,
-      known: API.LogSeverity.known.map(\.rawValue))
-  }
+  let severity: Severity = try word(
+    logged.severity.rawValue, of: API.LogSeverity.known.map(\.rawValue),
+    parameter: "\(parameter).severity")
   guard severity >= threshold else {
     throw .underTheThreshold(
       parameter: "\(parameter).severity", severity: logged.severity.rawValue,

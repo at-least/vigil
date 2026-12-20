@@ -135,14 +135,14 @@ private struct Scope {
 /// unless it or a declaration around it says otherwise.
 func kotlinSurface(_ source: String) -> [String] {
   // a line that declares: its annotations and modifiers, then `object`, which may take no name, or a keyword and the
-  // name it declares, with a class's type parameters (one level of brackets inside them), past which its constructor
-  // opens
+  // name it declares, with the type parameters before a function's name or after a class's (two levels of brackets
+  // inside them), past which its constructor opens
   let declaration =
     #/
     ^[\ \t]*
     ((?:@[\w.:]+(?:\([^)]*\))?[\ \t]+|\w+(?:\(set\))?[\ \t]+)*)
-    (?:(object)\b(?:[\ \t]+(\w+))?|(class|interface|fun|val|var|typealias)[\ \t]+(?:<[^>]*>[\ \t]*)?([\w.]+))
-    (?:[\ \t]*<(?:[^<>]|<[^<>]*>)*>)?
+    (?:(object)\b(?:[\ \t]+(\w+))?|(class|interface|fun|val|var|typealias)[\ \t]+(?:<(?:[^<>]|<(?:[^<>]|<[^<>]*>)*>)*>[\ \t]*)?([\w.]+))
+    (?:[\ \t]*<(?:[^<>]|<(?:[^<>]|<[^<>]*>)*>)*>)?
     /#
   let hidden = #/\b(?:private|internal|protected)\b/#
   let setterAccess = #/\w+\(set\)/#

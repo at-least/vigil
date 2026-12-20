@@ -128,6 +128,16 @@ private let kotlin = """
     ])
 }
 
+/// A declaration whose type parameters hold brackets inside brackets has its name and its constructor after them.
+@Test func aNameAfterNestedTypeParametersIsRead() {
+  let source = """
+    public fun <T : Comparable<T>> largest(of: List<T>): T = of.max()
+    public fun <T : Map<String, List<T>>> nested(of: T) {}
+    public class Table<K : Comparable<List<K>>>(public val first: K)
+    """
+  #expect(kotlinSurface(source) == ["largest", "nested", "table", "table.first"])
+}
+
 private let swift = """
   import VigilWire
 

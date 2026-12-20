@@ -242,6 +242,23 @@ private let gradle = """
   #expect(gradleDependencies(oneLine, path: "build.gradle").map(\.place) == ["build.gradle:14"])
 }
 
+@Test func aDependenciesBlockInsideAnotherIsRefused() {
+  let okHttp = "implementation 'com.squareup.okhttp3:okhttp:4.12.0'"
+  for inside in [
+    "subprojects {\n    dependencies {\n        \(okHttp)\n    }\n}",
+    "allprojects { dependencies { \(okHttp) } }",
+    "project.dependencies {\n    \(okHttp)\n}",
+  ] {
+    let findings = gradleDependencies(gradle + "\n" + inside + "\n", path: "build.gradle")
+    #expect(findings.count == 1, "\(inside): \(findings)")
+    #expect(
+      findings.first?.message.contains("at the start of its line") == true, "\(inside): \(findings)"
+    )
+  }
+  let said = gradle + "\n// the dependencies { block above\next.note = 1 // dependencies { none }\n"
+  #expect(gradleDependencies(said, path: "build.gradle") == [])
+}
+
 @Test func aPluginAppliedInAnotherSpellingIsRead() {
   #expect(
     gradleDependencies(
@@ -258,6 +275,13 @@ private let gradle = """
     "    id 'org.jetbrains", with: "    id('com.google.gms.google-services')\n    id 'org.jetbrains"
   )
   #expect(gradleDependencies(parenthesized, path: "build.gradle").count == 1)
+  for spelling in ["alias(libs.plugins.googleServices)", "kotlin('kapt')"] {
+    let other = gradle.replacing(
+      "    id 'org.jetbrains", with: "    \(spelling)\n    id 'org.jetbrains")
+    let findings = gradleDependencies(other, path: "build.gradle")
+    #expect(findings.map(\.place) == ["build.gradle"], "\(spelling)")
+    #expect(findings.first?.message.contains(spelling) == true, "\(findings)")
+  }
 }
 
 @Test func theAndroidSDKAppliesItsTwoPluginsAlone() {
