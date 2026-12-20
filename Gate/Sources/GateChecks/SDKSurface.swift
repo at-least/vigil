@@ -56,52 +56,14 @@ func sdkSurfaces(_ files: [RepositoryFile]) -> [Finding] {
   return findings
 }
 
-/// The files that say how many bytes a batch may have, each with the pattern that reads its number: the Android SDK's
-/// cap, and VigilWire's, which the Swift SDK caps at and ingest refuses a batch past.
-let batchCaps: [(path: String, pattern: String)] = [
-  (kotlinSDKFolder + "java/vigil/sdk/LogQueue.kt", #"BATCH_LIMIT_BYTES = (\d+)L shl (\d+)"#),
-  ("sdk/swift/Sources/VigilWire/JSON.swift", #"let batchLimitBytes = (\d+) << (\d+)"#),
-]
-
 /// The Swift SDK's files whose cap's default is the one an app runs with: its tests give a cap of their own, so none
 /// fails when the default is another number.
 let swiftCapDefaults = [swiftSDKFolder + "LogQueue.swift", swiftSDKFolder + "Recorder.swift"]
 
-/// An SDK seals no batch past ingest's limit, or every such batch is refused and its lines are lost: that holds only
-/// while the two numbers are one. Kotlin cannot import Swift's constant, so no compiler compares them.
-func sdkBatchCaps(_ files: [RepositoryFile]) -> [Finding] {
+/// An SDK seals no batch past ingest's limit, or every such batch is refused and its lines are lost: the Swift SDK caps
+/// at VigilWire's own constant, and the Android SDK's number is compared with it (`sharedValues`).
+func swiftCaps(_ files: [RepositoryFile]) -> [Finding] {
   var findings: [Finding] = []
-  var caps: [Int] = []
-  for (path, pattern) in batchCaps {
-    let text = files.first { $0.path == path }?.text ?? ""
-    let number: Regex<(Substring, Substring, Substring)>
-    do {
-      number = try Regex(pattern)
-    } catch {
-      preconditionFailure("the pattern of a batch's cap is no regex: \(error)")
-    }
-    guard let match = text.firstMatch(of: number),
-      let factor = Int(match.output.1), let shift = Int(match.output.2)
-    else {
-      findings.append(
-        Finding(
-          place: path,
-          message:
-            "holds no batch cap written as \(pattern), so the SDKs' caps are not compared: correct batchCaps in "
-            + "Gate/Sources/GateChecks/SDKSurface.swift if it moved"))
-      continue
-    }
-    caps.append(factor << shift)
-  }
-  if Set(caps).count > 1 {
-    findings.append(
-      Finding(
-        place: "sdk",
-        message:
-          "Android's SDK caps a batch at \(caps[0]) bytes (BATCH_LIMIT_BYTES) and the Swift SDK and ingest at "
-          + "\(caps[1]) (batchLimitBytes), want one number: a batch between the two is refused and its lines lost"
-      ))
-  }
   let capDefault = "cap: Int = batchLimitBytes"
   for path in swiftCapDefaults
   where files.first(where: { $0.path == path })?.text.contains(capDefault) != true {

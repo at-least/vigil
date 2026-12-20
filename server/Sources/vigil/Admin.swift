@@ -174,7 +174,8 @@ extension Settings {
       let port = Int(listenAddress[listenAddress.index(after: colon)...]),
       colon > listenAddress.startIndex
     else {
-      throw Mistake(words: "LISTEN_ADDR is \(listenAddress), not <host>:<port> (127.0.0.1:9003)")
+      throw Mistake(
+        words: "LISTEN_ADDR is \(listenAddress), not <host>:<port> (\(defaultListenAddress))")
     }
     guard (0...65_535).contains(port) else {
       throw Mistake(
@@ -486,12 +487,12 @@ func journalDeclarations(_ service: Service, since known: [DeclaredBinary]?) asy
   for binary in known where !now.contains(binary) {
     journal(
       BinaryDeclaration(
-        msg: "binary: undeclared", project: binary.project, binary: binary.name, reason: nil))
+        msg: .undeclared, project: binary.project, binary: binary.name, reason: nil))
   }
   for binary in now where !known.contains(binary) {
     journal(
       BinaryDeclaration(
-        msg: "binary: declared", project: binary.project, binary: binary.name,
+        msg: .declared, project: binary.project, binary: binary.name,
         reason: binary.reason))
   }
   return now
@@ -532,15 +533,17 @@ struct SettingsSet: JournalEvent {
 
 /// A project's binary was declared symbol-less, or the declaration taken back.
 struct BinaryDeclaration: JournalEvent {
+  enum Message: String, Encodable {
+    case declared = "binary: declared"
+    case undeclared = "binary: undeclared"
+  }
+
   var level: JournalLevel { .info }
-  var msg: String
+  var msg: Message
   var project: String
   var binary: String
+  /// Why it has no symbol file; nil for a declaration taken back.
   var reason: String?
-
-  enum CodingKeys: String, CodingKey {
-    case msg, project, binary, reason
-  }
 }
 
 /// How long a pass of the tick runs before the journal names it: the sweep of a month at once took 19 s.

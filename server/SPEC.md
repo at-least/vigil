@@ -173,9 +173,9 @@ window's rows, never the table's.
 - `services(id, project_id, name, kind, settings JSON, UNIQUE(project_id, name))`: made by the first record or
   registration that names it, sampled at 1; `settings` is what `service set` wrote (6.3): the sampling rate, the log
   threshold, each operation's time budget, and what an app's SDK is answered with; beside the rate, each rate it
-  replaced with when (`replacedRates`), which ingest still takes for two days after (`rateHeldFor`: an install asks for
-  its settings once a day, and a batch sealed before may wait a day on its device), so two changes within two days
-  refuse no install that asked before both; a change drops the replaced rates past their two days.
+  replaced with when (`replacedRates`), which ingest still takes for `rateHeldFor` after (an install asks for
+  its settings once a day, and a batch sealed before may wait a day on its device), so two changes within that time
+  refuse no install that asked before both; a change drops the replaced rates past it.
 - `releases(id, service_id, version, build NULL, registered_at NULL, commits JSON NULL, debug_ids JSON, app_binaries JSON NULL)`,
   `UNIQUE(service_id, version, build)`; a server's release has no build. `debug_ids` holds every debug id of the
   app's own the release named, with its kind and, when a report's frame said it, its binary's file name (`binaryName`,
@@ -186,7 +186,7 @@ window's rows, never the table's.
   listed (`platform.ios.appBinaries`), recorded once: a diagnostic of the release is grouped by them whichever build's
   launch sends it.
 - `release_installs(release_id, install)`: an app release's first `liveInstalls` production installs, the rule's whole
-  need, so it holds at most three rows a release and is never swept (it has no time to sweep by, and a third install
+  need, so it holds no more rows a release and is never swept (it has no time to sweep by, and the last of those installs
   added again after a sweep would deploy a release twice). `install` is the first 8 bytes of the SHA-256 of the
   release's id and the install's, as an integer (`installDigest`): it tells a new install from one seen before, names
   no install and links none across releases, so it may be kept past `keptDays`, as it must be.
@@ -211,7 +211,7 @@ window's rows, never the table's.
   parses no JSON); the table is the symbolication queue.
 - `groups(id, service_id, fingerprint, title, outcome, first_release_id, UNIQUE(service_id, fingerprint))`,
   `first_release_id` the release of its first production report, which new_error reads: the fingerprint is the
-  SHA-256 of the outcome and each exception's type with its innermost 5 deciding frames (function names, or the
+  SHA-256 of the outcome and each exception's type with its innermost `framesPerFingerprint` deciding frames (function names, or the
   binary's file name and offset where none names one; no lines); the title the first exception (a logged error's
   site) and its message's first line; `outcome` its errors' (crash, hang, loggedError), which crash_rate's brief and
   the daily pass's order read.
@@ -254,7 +254,7 @@ window's rows, never the table's.
 Bodies are files under `BLOB_DIR` (default `blobs/` beside `DATABASE_PATH`): a report's body and a symbol file; lines
 and operations are rows. A row names its body by `blob_key`. A body is written to a temporary file and renamed over its
 key, so a crash never leaves a short body that reads as whole; a write that fails deletes its temporary file (a full
-disk would stay full of a 500 MiB upload that never got its name), and `serve` deletes at its start those a kill left
+disk would stay full of a large upload that never got its name), and `serve` deletes at its start those a kill left
 under `symbols/` (`serve: interrupted uploads deleted`), where nothing else deletes; it holds a lock of `BLOB_DIR` until it ends,
 and a second `serve` there is refused, as it would delete the first's uploads in flight; a dated body's goes with its
 day. What vigil creates is its user's and group's to read and no one else's: every command sets its umask to 027
@@ -276,12 +276,12 @@ operation runs carries its trace and span: the operation begun last and not yet 
 it, as neither a thread nor a task is the same thing on both platforms. An operation the launch never ended is
 recorded at the launch's next start as `failed("not ended")`, under the launch that began it where that one was
 outside the sample or the running launch is sampled at the same rate, else under the running launch, as an exit
-record of the process before is on Android (vigil refuses a sampled batch at a rate replaced two days before, and the
+record of the process before is on Android (vigil refuses a sampled batch at a rate replaced longer ago than `rateHeldFor`, and the
 record with it, and the running launch cannot know which rates vigil still holds), as a process that died inside it is a failure its user met; its duration runs to the last line its launch wrote, or is 0 if it wrote none
 after the start. An operation named "" is not recorded, said in a `warn` line,
-`vigil.operation status=refused reason=empty_name`, as vigil refuses one; nor one begun while 100 others run (a guess,
+`vigil.operation status=refused reason=empty_name`, as vigil refuses one; nor one begun while `maxRunningOperations` others run (a guess,
 measured on no app), `reason=too_many_running`, as an app that never ends one would grow what the SDK keeps of them
-past any bound. A line or an operation keeps its first 32 attributes ordered by key (by its Unicode scalars as sent, unnormalized: Swift's `<` on a String compares them normalized), as a Swift dictionary keeps no order. Its `traceparent` is
+past any bound. A line or an operation keeps its first `maxAttributes` attributes ordered by key (by its Unicode scalars as sent, unnormalized: Swift's `<` on a String compares them normalized), as a Swift dictionary keeps no order. Its `traceparent` is
 `00-<trace id>-<span id>-<flags>`, the ids random, the flags `01` for a sampled launch and `00` for any other; its
 `tracestate` is `vigil=s:<service>;r:<rate>` (an app's service is its platform, `ios` or `android`), the rate written as the shortest decimal that reads back as it, in
 plain digits with no trailing zero (`1`, `0.5`, `0.0001`), as `sdk/testdata/sampling.json` holds both SDKs to, and it
@@ -289,7 +289,7 @@ is none for a launch with no settings, whose rate is no rate vigil set. It bring
 no dependency that pulls further libraries into an app, since it serves other apps too (a Connect client once brought
 okhttp, moshi, coroutines, ktor-http and kotlin-reflect into one); the one allowed is Kotlin's own serialization
 (kotlinx-serialization-json, which depends only on the Kotlin standard library, and its compiler plugin at the app's
-Kotlin version, 2.2 or later, which kotlinx-serialization-json 1.9.0 and the plugin need; the
+Kotlin version, 2.2 or later, which that library and the plugin need; the
 generated file and each of the SDK's files that names `kotlin.time.Instant` opt into `kotlin.time.ExperimentalTime`
 themselves, so an app's build sets nothing). An app takes it at a tag of this repository (`v<major>.<minor>.<patch>`,
 one tag for both platforms). `start` never fails the app: a disk failure stops recording for the launch with one line
@@ -315,20 +315,20 @@ problem; a context that would carry its problem's batch past the cap is left out
 SDK's own lines (a trim, a refusal) of a launch outside the sample go the same way, as a later problem's context.
 Android sends the exit record of the process before under that process's own launch, so its crash weighs as the
 launch it ended (counted beside its session, or in no rate with its lines); a sampled one only at the rate the
-running launch samples by, as vigil refuses a rate it replaced two days before, and the record with it: else under
+running launch samples by, as vigil refuses a rate it replaced longer ago than `rateHeldFor`, and the record with it: else under
 the running launch. A site's logged error is sent once a launch, by every install, and an
 operation's problem (a failure, or a run past its name's budget) once a launch for each name by an install not
-sampled (a sampled one sends every operation), the first with how many times it came in the launch until it was sent, at the SDK's next tick (30 s; as the process crashes it is made a batch, which the next launch sends; a
+sampled (a sampled one sends every operation), the first with how many times it came in the launch until it was sent, at the SDK's next tick (`tickInterval`; as the process crashes it is made a batch, which the next launch sends; a
 launch killed before it sends it at the next launch with the count it had when written): an app's event is the launch that met it, and the `count` is shown in the brief and
 feeds no count, as an app that fails in a loop would send thousands and one device's loop would outweigh every other
 install's launches. A server counts occurrences instead (5.4), as its process lives for days. The settings come from vigil in every answer (`settings`: the rate, the threshold, each operation's
 time budget), kept when the batch answered is the running launch's release (one an older release's launch left would
-stamp them with that release, and the next launch would ask again), and `start` asks for them (`GetSettings`) when the last answer is older than a day (a guess, measured on no app), is
+stamp them with that release, and the next launch would ask again), and `start` asks for them (`GetSettings`) when the last answer is older than the SDK's `maxAge` (a guess, measured on no app), is
 in the clock's future, or was given to another release, naming the launch's release, environment and install, which the deploy rule reads (6.1),
 so every install, sampled or not, tells vigil once of each release it runs. A launch's sampling is fixed at its
 start by the settings kept then: an install that has none yet (a new install id, made for one that could not be
 read, takes none of the id before it), or whose last answer is older than vigil holds a rate
-(two days, `rateHeldFor`) or in the clock's future, or kept in a file it cannot read, samples by none and sends its
+(`rateHeldFor`) or in the clock's future, or kept in a file it cannot read, samples by none and sends its
 problems alone, at the rate 1 and the threshold `error`, so a large app taking the SDK cannot flood vigil before it
 has answered once.
 
@@ -340,7 +340,7 @@ SDK deletes its oldest batches past the cap, so no batch is too large for ever: 
 Android SDK while vigil cannot take them (a send failed, or waits out its backoff), so a launch's large exit
 records all go when it can. The SDKs' cap and
 ingest's body limit are one number (`batchLimitBytes` in VigilWire), on the body as sent and as inflated; a
-body past it is answered 400, since it will never fit, and the SDK drops it. The Swift SDK seals lines at 500 a batch, or sooner
+body past it is answered 400, since it will never fit, and the SDK drops it. The Swift SDK seals lines at `maxLinesPerBatch`, or sooner
 before they pass half the limit, so long lines make more batches instead of one past it; a batch that would still pass
 it (one line or one MetricKit payload past the limit) is never written, and a `warn` line of its own says what went.
 A trim on either platform deletes log batches before starts and crash reports, oldest first within each, and says
@@ -373,7 +373,7 @@ same refusal.
   batch's records, each a `line`, an `operation` or a report (an `androidExit`, a `metricKitDiagnostic` or a
   `loggedError`), and a line sent as a problem's context names that problem's place in `records` (`contextOf`). An install with no settings yet sends `sampled` false at the rate 1 and the threshold `error`.
   Ingest (`Ingest.plan`) refuses with 400 a batch whose ids are no UUIDs, an empty `version` or `build` (no release is
-  named ""), a rate outside (0, 1], or a sampled launch's rate its service has not held in the last two days (its
+  named ""), a rate outside (0, 1], or a sampled launch's rate its service has not held in the last `rateHeldFor` (its
   settings' `replacedRates`: the app key is in every app binary, and a forged rate would be a forged weight; a launch
   outside the sample sends nothing its rate weighs), an exit record's `traceBase64` that is no base64 or a number of its past Android's
   32 bits, a logged error under the batch's own `threshold` or whose JVM site holds no frame, a trace
@@ -402,7 +402,7 @@ same refusal.
   … for top-activity` a few milliseconds after `has died`, with no `Force finishing activity` between), so an app
   that crashes there is at times counted two sessions and two crashes for one tap, which is what its user saw.
 - **A logged error** is `at`, `severity`, `message`, `count` (its site's times in the launch) and `site`: `swift`
-  (`fileID`, `function`, `line`) or `jvm` (`frames`, innermost first, at most 8, each `className`, `method`, `file?`,
+  (`fileID`, `function`, `line`) or `jvm` (`frames`, innermost first, at most `maxSiteFrames`, each `className`, `method`, `file?`,
   `line?`). Each SDK sends one a launch for each site, the first at or above the threshold logged there, in a batch of
   its own; the line itself is a line as any other. Swift's `log` takes `#fileID`, `#function` and `#line` as default
   arguments, which a logger of the app's own forwards (DESIGN.md); Kotlin's takes `Throwable().stackTrace` at the
@@ -412,7 +412,7 @@ same refusal.
   no exit record, the handler's `fatal` is a logged error at the throwable's frames (none for a throwable with none).
 - **An operation** is `name`, `traceID`, `spanID`, `parentSpanID?`, `start`, `durationMs`, `outcome`, `reason?`,
   `attributes` and `count`; an app's operation is a root, as no request reaches an app. Its name is the app's own
-  words, at most 128 bytes, as is an attribute's key; a value at most 1,024 (both a guess, measured on no app). A
+  words, at most the SDK's `maxNameBytes`, as is an attribute's key; a value at most `maxValueBytes` (both a guess, measured on no app). A
   service has at most `maxOperationNames` (200, a guess, measured on no app) names, an app's and a server's alike: an
   operation of a name past them is stored and counted as `(other)`, its own name kept as an attribute, and `status`
   says so (`tooManyOperationNames`), as a name that holds an id or a raw path would grow the counts with traffic.
@@ -438,7 +438,7 @@ same refusal.
 
 The SDKs differ where the platforms do. Android reads `getHistoricalProcessExitReasons` at `start` on its own thread
 and sends each record it has not sent, at once, with the launch's `start` where the install is sampled (and trims past the cap), since an app
-crashing at start never reaches the 30 s tick that seals and sends its lines; it plants `vigil\n<version>\n<build>` as the process state summary; it
+crashing at start never reaches the tick that seals and sends its lines; it plants `vigil\n<version>\n<build>` as the process state summary; it
 reads the R8 map id from a frame of its own code; its uncaught-exception handler keeps the `printStackTrace` text,
 and the launch that reads the record of that pid puts it in, waiting a day for the record, since Android writes it a
 moment after the process dies. Only an Android app's main process records: another of its processes
@@ -453,11 +453,12 @@ it sends its executable's LC_UUID and the bundle's binaries (`platform.ios.appBi
 frame's binary but not whose it is. Android's debuggable build is `debug`, any other `production`.
 
 What the Android SDK reads from the device or the app is read up to a bound, so no batch it seals passes the cap and
-no read holds the app: a line's message, its stack included, is cut at 65,536 characters, and the launch's lines are
-sealed once they pass 1 MiB as well as at 500 lines; a record's trace is read up to 2 MiB and left out past it (a cut
-tombstone reads as nothing); a kept Java stack is cut at 131,072 characters, a record's description and process name
-at 1,024, the launch's version, device model and OS version at 256; a summary past Android's 128 bytes is not planted,
-and its records name no release; vigil's error answer is read up to 64 KiB; a record's trace is read only for
+no read holds the app: a line's message, its stack included, is cut at `MAX_MESSAGE_CHARS`, and the launch's lines are
+sealed once they pass `SEAL_BYTES` as well as at `MAX_LINES_PER_BATCH`; a record's trace is read up to
+`MAX_TRACE_BYTES` and left out past it (a cut tombstone reads as nothing); a kept Java stack is cut at
+`MAX_STACK_CHARS`, a record's description and process name at `MAX_DESCRIPTION_CHARS`, the launch's version, device
+model and OS version at `MAX_FIELD_CHARS`; a summary past Android's 128 bytes is not planted,
+and its records name no release; vigil's error answer is read up to `MAX_ANSWER_BYTES`; a record's trace is read only for
 a record not already queued, as Android returns its whole history at every launch; a record is known by its pid and
 time, not by the newest time queued, which a clock once wrong ahead would leave hiding every later record. A batch past
 the cap is never sealed, and a `warn` line counts those that went; one on the disk past it (an older SDK's) is deleted
@@ -476,7 +477,7 @@ such a file.
 
 ### 5.2 CI and deploy steps
 
-- `POST /api/v1/symbols?project=` with the symbol file as the body (at most 500 MiB: a length
+- `POST /api/v1/symbols?project=` with the symbol file as the body (at most `symbolFileLimitBytes`: a length
   declared past it is refused before a byte is read, and a body is cut where it passes it) and a `ci` token. The server
   reads the id from the file (the R8 mapping's `# pg_map_id`, each Mach-O slice's LC_UUID in lower case, an ELF's
   whole GNU build id in lower-case hex, as a tombstone's frame names it), so a release step needs bash and curl and no
@@ -522,9 +523,9 @@ the fields marks which of them are a client's (`untrusted`).
   (the verdict, the exposure, the crash rate of an app, the error and failure rates, the three operations whose rate
   or p95 moved most, three being a guess, measured on no app), the open findings by rule, and the server's own status: what no finding holds, so no agent has
   it as work, decided from values by `standingStatus` (the `Findings` target) and each worded once: `reportsWaiting`
-  (reports waiting over 10 minutes, `backlogStaleAfter`), `reportsFailed` (reports whose read failed), `unsymbolicated`
-  (a service's unsymbolicated errors of the last week, with the files they lacked, 6.5), `noSignal` (nothing ever
-  arrived for a service), `staleSignal` (nothing for 24 hours, `signalStaleAfter`), `noDeploy` (a service sends, and no
+  (reports waiting longer than `backlogStaleAfter`), `reportsFailed` (reports whose read failed), `unsymbolicated`
+  (a service's unsymbolicated errors of the last `untrackedWeek`, with the files they lacked, 6.5), `noSignal` (nothing ever
+  arrived for a service), `staleSignal` (nothing for `signalStaleAfter`), `noDeploy` (a service sends, and no
   release of it became a deploy), `unsettledFix` (a fix no deploy settled, 6.5), `setupGap` (a release step's gaps, by
   the setup item's id),
   `tooManyOperationNames` (a service past `maxOperationNames`, with its newest names counted as `(other)`) and
@@ -535,13 +536,13 @@ the fields marks which of them are a client's (`untrusted`).
 - **Work**: `findings [--all] [--cursor <id>]` begins with one line saying how many status lines stand, read with
   `status` and never repeated here, as a session calls both, and lists what an agent can start
   now: open findings, and each project's setup item while it has a gap; one line a finding (id, project, service,
-  rule, subject's title, opened, the rate it was opened at). A page holds 50 findings (`maxWorkRows`) by id; its last
+  rule, subject's title, opened, the rate it was opened at). A page holds `maxWorkRows` findings by id; its last
   line names the cursor of the next (the findings after that id), and the setup items come on the page that ends the
   findings. `brief --id`, `fix --id --commit` (refused for a commit a deployed
   release registered; the commit is required, a whole SHA, as MCP runs no git and a short one matches no registered
   commit), `note --id --text`, `dismiss --id --reason`, `reopen --id --reason`. An id is a finding's number or
   `setup-<slug>`. A note's text and a verb's reason
-  hold at most 16 KiB (`maxVerbTextBytes`, the tool table's, so the CLI and MCP refuse a longer one in the same words):
+  hold at most `maxVerbTextBytes` (the tool table's, so the CLI and MCP refuse a longer one in the same words):
   a finding's brief shows its log. A verb is a POST whose arguments are its body,
   one JSON object as MCP's tools/call takes (the CLI sends it so; a query's arguments are the URL's query), since the
   HTTP parser answers a URL past its length with no words; it is
@@ -566,9 +567,9 @@ the fields marks which of them are a client's (`untrusted`).
   and p50 and p95 by release, and its most frequent failure reasons), Earlier findings (of its subject), Crashes by
   group (for crash_rate: the deployed release's crash and hang groups, as an app that logs many errors would push its
   crashes out of the list), What its events ran on, Samples (the subject's first read report or operation and its
-  newest, each with its trace's operations and its instance's last 15 lines in the 10 minutes before it, by the
+  newest, each with its trace's operations and its instance's last `sampleLines` lines in the `sampleLinesWindow` before it, by the
   instance's clock, which wrote its lines too, as an error logged offline arrives long after; a platform's report,
-  which a later launch sends and only an exit record of which has a time of the client's, by the 10 minutes before it
+  which a later launch sends and only an exit record of which has a time of the client's, by the same time before it
   arrived), Missing (the release step's gaps of the releases it names, and what was cut), Notes (the log), Next (the
   queries that read further: `trace`, `logs`, `event`, each with the arguments that name this finding's). The brief
   tool answers it as the body (`text/markdown`), which MCP hands the model and the CLI prints; its refusals keep the
@@ -579,8 +580,8 @@ the fields marks which of them are a client's (`untrusted`).
   write no heading or instruction of the brief's; a list shows `maxBriefListRows` at most (a guess, measured on no app), of releases the newest, and says what it left out. To fit, the rendering keeps fewer samples,
   frames, lines, notes and gaps in steps down to a floor every list and text of which is cut by count and bytes, and Missing
   says what was cut. `brief --id setup-<slug>` lists the setup item's gaps with their steps (the words `Setup`'s
-  `Gap.step` holds for `status` too) and, under a missing symbol file, the ids of the newest 3 reports
-  (`maxLackingReports`) with a kept body one of whose frames lacked it, each read with `event --id`: an unsymbolicated
+  `Gap.step` holds for `status` too) and, under a missing symbol file, the ids of the newest `maxLackingReports`
+  reports with a kept body one of whose frames lacked it, each read with `event --id`: an unsymbolicated
   error is in no group, so no query lists it, and the brief is where whoever fills the gap finds the bodies 6.3 keeps.
   Each rule's golden file is server/testdata/brief/<rule>.md, rewritten by `RECORD_BRIEFS=1` on BriefTests.
 - **Five queries** with typed, closed parameters, each needing what it reads (a service, a window, a name), so none
@@ -595,21 +596,21 @@ the fields marks which of them are a client's (`untrusted`).
   to fit, saying it was cut). A query exists only where the brief cannot know the window. Counts are by whole minutes
   (installs by whole hours), each an estimate with those sampled beside it. Every answer's head line says `no data` for
   empty (zeros read as a quiet hour), where a partial window starts, and what cut it; a window past retention is a
-  refusal. A window is `from`/`to`, the last 24 hours when left out, echoed in the head line.
+  refusal. A window is `from`/`to`, the last `defaultWindowHours` when left out, echoed in the head line.
 - **One error shape** everywhere, App Store Connect's: `errors[]` of status, `code`, title, detail, `source.parameter`,
   and `meta.retry_after_seconds` in the body (and in `Retry-After`), since MCP hands a model the body alone. `code`
   is an enum, `ErrorCode` in server/Sources/HTTP/Errors.swift, which lists them: `QUERY_TIMEOUT` is never retried
   unchanged, `BUSY` is retried after its time. Its privacy thresholds and noise are not
   taken: they would hide what debugging needs.
-- Agent reads run on the pool's read-only connections, each interrupted past `queryTimeLimit` (10 s) and answered
+- Agent reads run on the pool's read-only connections, each interrupted past `queryTimeLimit` and answered
   `QUERY_TIMEOUT` (504; the CLI exits 1, as the call was no mistake); a reader in WAL mode never waits on the writer,
-  so a read answers `BUSY` (503, retry after 10 s) only when other reads held every reader for that whole time and it
+  so a read answers `BUSY` (503, with when to ask again) only when other reads held every reader for that whole time and it
   never ran (the lever's `crowded`). The interrupt is held on a Store of the test's own, and the answer through the entry
-  points by `DATABASE_FAILS_WHILE`'s `late` (5.5), since a read that really runs 10 s is no test.
+  points by `DATABASE_FAILS_WHILE`'s `late` (5.5), since a read that really runs that long is no test.
 - **Every tool call is counted**, refused ones too: a journal line (tool, token, duration, outcome, the answer's
   bytes) and a `tool_days` count, in the call's own transaction for a verb that writes, and in one of its own after a
   query, whose read runs on the read-only pool. `vigil-admin tool-calls` prints each tool's calls and bytes over
-  the last 30 days, so a query nobody calls is found and removed, its answer moved into the brief if a brief needs it.
+  the days it keeps, so a query nobody calls is found and removed, its answer moved into the brief if a brief needs it.
 - **No page.** The server serves no HTML, signs no one in and keeps no session (`GET /` is a 404 of the one error
   shape); configuration is the CLI and the environment. A `HEAD` of any path is answered as its `GET` without the
   body, so an uptime probe that sends one reads the status a GET would and writes no `api: refused` line.
@@ -626,7 +627,7 @@ swift-distributed-tracing, AsyncHTTPClient and VigilWire alone (the gate's depen
 AsyncHTTPClient sends, as URLSession on Linux is FoundationNetworking, a separate implementation over libcurl.
 
 It speaks the apps' wire: `GetSettings` at its start and daily, naming its release, environment, instance and host,
-which also answers it the project's app services' rates, each with those it replaced in the last two days (the
+which also answers it the project's app services' rates, each with those it replaced in the last `rateHeldFor` (the
 carried rates it follows), and
 `SendRecords` batches of `platform` `server`, each with a `batchID`, so a batch sent again is stored once. Its settings
 (the rate, the threshold, each operation's time budget) are vigil's, set by `service set` as an app's are, so a
@@ -658,7 +659,7 @@ any app binary holds an app key and one forged record would make a service or de
   sampled flag and vigil's own `tracestate` entry, `vigil=s:<service>;r:<rate>` (the app's service and its
   rate as a decimal fraction, which an app's SDK writes), so a sampled install's request is sampled on every server it
   reaches, at the app's rate and with the app's service as its origin, and a flag of 0 sends its problems alone
-  there too. The entry is followed only when its rate is one that app service held in the last two days, as
+  there too. The entry is followed only when its rate is one that app service held in the last `rateHeldFor`, as
   `GetSettings` answered: any caller can send headers, and a forged rate would be a forged weight. A trace with no
   such entry, or one not followed (a flag set by another vendor's tracer, a rate no app service has), is decided by
   the server itself, its trace id kept: by its trace id's first 8 bytes, as a fraction, under the server's rate, the
@@ -687,7 +688,7 @@ any app binary holds an app key and one forged record would make a service or de
 the blob directory, once, at install, and refuses a `DATABASE_PATH` that holds a file; no other command makes either,
 so a path written wrong is refused and never served as an empty database), `serve`, `project create|delete
 <slug>` (delete takes its rows, files and keys; a project's and a token's name is a lower-case letter, then lower-case
-letters, digits and hyphens, 64 at most, `isName`, since it stands bare in a URL's query, in `setup-<slug>` and in the
+letters, digits and hyphens, at most `maxNameLength`, `isName`, since it stands bare in a URL's query, in `setup-<slug>` and in the
 commands the brief and `project create` print), `key create [--kind app|server]|list|revoke` (`app` unless named; `list` prints how to send with the
 newest key of each kind), `token create <name> [--scope ci|agent]|list|revoke` (a token is shown once), `binary declare <project> <name> --reason
 <text>|list <project>|undeclare <project> <name>` (a symbol-less binary, 6.2: the name is the binary's file name as
@@ -718,7 +719,7 @@ read too unless the file's text is `writes`; with the text `late` nothing fails,
 answered as one that ran past it; with `crowded` the same, as one no reader was free for; with `held <n>` nothing fails, and each write after the process's first n waits
 until its pass is stopped; so a test sees a running server's database fail, time out, wait and answer again; never
 set on the box),
-`LISTEN_ADDR` (default 127.0.0.1:9003; port 0 takes a free one, which the
+`LISTEN_ADDR` (its default is `defaultListenAddress`; port 0 takes a free one, which the
 journal's `serve: listening` line names), `PUBLIC_URL` (which `project create` prints the SDK's and CI's calls with, and `key list` the apps' start
 calls) and `NOTIFY_SOCKET` (systemd's: `READY=1` once serve listens,
 `WATCHDOG=1` after each tick's passes, which `WatchdogSec` waits for). `/health` answers `ok` with the backlog (reports waiting, and failed reads), and 503 with the reason in the journal when the
@@ -746,14 +747,14 @@ AsyncHTTPClient logs nothing unless handed a Logger, and is handed none).
 - An app's batch is one write transaction: its `batches` row, its session, its release and installs, its lines and
   operations, its reports with their bodies. What was answered 2xx survives a crash. A batch already stored is
   answered 200 and changes nothing. A server's batch is the same, its records of one process.
-- 429 (`BUSY`, retry after 1 s) past 200 requests a second per project, from an actor `serve` owns; the first refusal
+- 429 (`BUSY`) past `callsPerProjectPerSecond` requests a second per project, from an actor `serve` owns; the first refusal
   of a second is logged.
 - A report's release is the one it names (an exit record's planted release, a diagnostic's own version and build),
   and the launch's when it names none (a version or a build left out or empty).
-- A production batch or settings call adds its install to `release_installs`; the third distinct install (`liveInstalls` = 3) makes the
+- A production batch or settings call adds its install to `release_installs`; the `liveInstalls`th distinct install makes the
   app's release a deploy at that moment, registered or not, whether those installs are sampled or not: every install
-  names each release it runs once, in `GetSettings` (5.1), which writes nothing past a release's third install. Three, because the developer's own device and the first testers
-  run a build before it is out; the number is a guess, measured on no app. A server's release is a deploy at its first
+  names each release it runs once, in `GetSettings` (5.1), which writes nothing past that install. More than one, because the developer's own device and the first testers
+  run a build before it is out; how many is a guess, measured on no app. A server's release is a deploy at its first
   production record or its first production `GetSettings` naming it, whichever comes first, sent with the `server` key
   no app holds: a deploy step replaces the release on every instance within minutes, and no tester runs it first.
 - Only `production` counts toward deploys, sessions and rules. A record of any other environment, `debug` or a word
@@ -796,7 +797,7 @@ AsyncHTTPClient logs nothing unless handed a Logger, and is handed none).
   abort message, the threads, the mappings' build ids and load biases) and steps over the others unread, as a field of
   another wire type than `tombstone.proto` gives it; a string it reads that is no UTF-8 and a group (proto3 has none,
   and debuggerd writes none) are no tombstone. `keptTombstone` copies what it keeps as it came. Innermost frame first everywhere. A Java stack or an ANR
-  dump is read up to 1,024 frames an exception (the JVM's MaxJavaStackTraceDepth) and 64 causes, and only a cause's
+  dump is read up to `maxFramesPerException` frames an exception (the JVM's MaxJavaStackTraceDepth) and `maxCauses` causes, and only a cause's
   first `... N more` copies frames, so what a report allocates grows with its bytes and no faster.
 - The worker reads the symbol files of the app's own binaries alone (a Java frame's mapping; a native frame's
   binary the app ships, as grouping tells it): a file uploaded under the id of a platform's binary names no frame, so
@@ -828,7 +829,7 @@ AsyncHTTPClient logs nothing unless handed a Logger, and is handed none).
   shared budget); for a Java stack a mapping any of its frames names, since that mapping names the exception's class
   too. It is counted for its release with the files it lacked (`unsymbolicated_minutes`), still ends its session
   crashed, so crash_rate holds, keeps its body by the keep rule (6.3), and the setup gap names the missing file. What
-  the fingerprint does not read holds nothing back: a frame past the five that decide, a platform's frame, and a frame
+  the fingerprint does not read holds nothing back: a frame past those that decide, a platform's frame, and a frame
   its file names nothing at (`unnamed`, its binary and offset in every report while that file stands). A hang follows
   the same rule, having the same fingerprint.
 - The report keeps the platform's body, frames symbolicated in place; there is no crash shape shared by both
@@ -860,7 +861,7 @@ AsyncHTTPClient logs nothing unless handed a Logger, and is handed none).
 
 What is written grows with a service's rate, and what is kept with problems, releases and days, never with users or
 requests: a judgement needs enough records, not all of them. What counts a session, a crash or an operation, or
-deploys a release, is a count row, never capped, swept with the rest at 30 days; a release keeps its first three
+deploys a release, is a count row, never capped, swept with the rest after `keptDays`; a release keeps its first `liveInstalls`
 installs.
 
 - **The rate** is a service's, set by `service set` (5.5): 1 for a new service, every install or trace sampled, until
@@ -890,21 +891,22 @@ installs.
   change that leaves no problem (an operation slower but within its budget, a feature used less) shows only in
   sampled records, so at a low rate it is seen later or not at all.
 - **A problem is kept with its context.** A problem's report or operation is kept by the rule below, and with it the
-  lines that led to it (an app's ring of `contextLines`, 50 lines, a guess, measured on no app; on a server its whole trace); past the
+  lines that led to it (an app's ring of `contextLines` lines, a guess, measured on no app; on a server its whole trace); past the
   rule it is counted, and its body, its context and its rows are not stored.
-- Every report has a row and is counted. Its body is kept for a group's first 3 reports in each release
-  (`keepFirstPerRelease`: new_error and the brief's first sample read them) and 2 an hour, the first ones counted
+- Every report has a row and is counted. Its body is kept for a group's first `keepFirstPerRelease` reports in each release
+  (new_error and the brief's first sample read them) and `keepPerHour` an hour, the first ones counted
   among them (the brief's newest samples); past those it is deleted after its transaction. A failed operation, or one
   past its budget, is kept by the same rule counted over its name's problems. A report that is no error keeps no body;
   an unsymbolicated error, which has no group, keeps its by the same rule counted over its release's unsymbolicated
-  errors (the first 3 of the days its counts are kept, which are swept with the other minutes, and 2 an hour), for
+  errors (the first `keepFirstPerRelease` of the days its counts are kept, which are swept with the other minutes, and
+  `keepPerHour` an hour), for
   whoever fills the gap to read. The keep rule is a pure function of the counts.
 - Rules and counts read only the aggregates, never report, line or operation rows, so a sweep cannot make a group look
   resolved: `group_releases` is never swept, or a swept count would read as new and open a false new_error.
-- Distinct installs are an exact set of up to `installsPerHour` (10) per group and hour, said as "at least" past it:
+- Distinct installs are an exact set of up to `installsPerHour` per group and hour, said as "at least" past it:
   no rule needs more than a small exact count, so no HyperLogLog.
 - Reports, bodies, lines, operations, batches and their counts (the count minutes, the installs' hours, `tool_days`)
-  are kept 30 days (`keptDays`, which the apps' privacy labels declare); rows from the start of that day, by their
+  are kept `keptDays`, which the apps' privacy labels declare; rows from the start of that day, by their
   arrival, so the sweep deletes their rows, then each older day's directory of bodies
   (`<kind>/<project>/YYYY/MM/DD`, walked as the directories that exist), and a month's or a year's directory it
   emptied. The sweep never deletes a minute an
@@ -925,7 +927,7 @@ installs.
   are found by the daily pass instead (`untracked`, 6.5), which its watching holds back from no subject. A fix it
   brings is judged at its verdict as at any other deploy's (6.5): judging one reads only the window after the deploy,
   which a baseline has.
-- An app's verification first looks an hour after its deploy (at the deploy its release has three installs), then
+- An app's verification first looks an hour after its deploy (at the deploy its release has `liveInstalls` installs), then
   hourly, and decides
   when the release has `sessionsToDecide` sampled sessions and every production report of its window after is read (a
   waiting or failed report's crash is not yet counted, and a verdict without it would pass a release that crashed; a
@@ -974,7 +976,8 @@ installs.
   the next. A failure of the database ends the pass (`verify: stopped`), and the next second's looks again.
 - A deploy's range is computed when it is made, and again when its release or the previous deploy's release is
   registered; a release never deployed has no range.
-- `rose(count, expected)`: count ≥ 5, count ≥ 2 × expected, and the Poisson tail P(X ≥ count | expected) < 0.001.
+- `rose(count, expected)`: count ≥ `roseMinCount`, count ≥ `roseRatio` × expected, and the Poisson tail
+  P(X ≥ count | expected) < `roseP`.
   `fell(count, expected)`: expected ≥ 20, count ≤ expected / 2, and P(X ≤ count | expected) < 0.001 (20 and a half are
   guesses, measured on no app). `count` and `expected` are of one population, the rule's (6.3).
 - The rules, each opening a finding at a look, never at ingest: new_error and error_returned at the first look that
@@ -1058,21 +1061,21 @@ installs.
   on (its evidence and subject both), which a later dismissal holds and a fix is judged by; its brief shows the
   reopening deploy with that deploy's look. The log's `opened` entry still names the deploy that opened it, whose
   later looks so log no recurrence of it.
-- `untracked`: once a day, a group that no finding ever named, with an event in the last week (`untrackedWeek`), and
+- `untracked`: once a day, a group that no finding ever named, with an event in the last `untrackedWeek`, and
   an operation that no finding ever named with a failure in it, each with no event in a release whose deploy, no
   baseline, still watches (that verdict judges it, with the deploy's commits as suspects, and would open a second
   finding of the subject; a baseline's verdict opens nothing, so its watching holds nothing back). No age, install or
   event count is waited for: an existing crash is an agent's work as much as a new one, and an agent that finds one
-  install's bad day dismisses it. A project has at most 3 open (`untrackedPerProject`), crash and hang groups first,
+  install's bad day dismisses it. A project has at most `untrackedPerProject` open, crash and hang groups first,
   then logged errors', then operations' (an app that logs many errors would otherwise hold its crashes back), then the
   most events of the week first: a backlog opens a few, and the next wait until those are fixed or dismissed. Deploy
   rules compare a release with the one before, so a problem older than both, a baseline's, or one a release's users
   first meet after its verdict is invisible to them; this rule is why.
 - An unsymbolicated error has no group, so `untracked` never sees it, and no agent can produce a file the release step
-  lacks: a service's unsymbolicated errors of the last week are a status line from the first (`unsymbolicated`),
+  lacks: a service's unsymbolicated errors of the last `untrackedWeek` are a status line from the first (`unsymbolicated`),
   naming the files they lacked and the setup item's brief. It is computed when read, as the setup gaps are, and leaves
-  once the week holds none; it opens no finding.
-- `fixStaleAfter` is 7 days: a fix no deploy has settled by then was likely merged under another commit or never
+  once that time holds none; it opens no finding.
+- A fix no deploy has settled by `fixStaleAfter` was likely merged under another commit or never
   merged, or its deploy could not judge it.
 
 ### 6.6 Periodic work
@@ -1082,10 +1085,10 @@ second that runs, in order, the daily pass (untracked, then the sweep; at start 
 stopped, `daily: stopped`), the verifications whose
 `nextLookAt` passed, wakes the
 worker for a failed read come due, and feeds the systemd watchdog, so a stuck pass stops the feeding; a pass still
-running after 30 s (`passRunsLongAfter`) is journaled by a task of its own (`serve: pass running long`, its name and
+running after `passRunsLongAfter` is journaled by a task of its own (`serve: pass running long`, its name and
 start), so the line before systemd's `Watchdog timeout` names the pass that did not return. The order is
 fixed, so every run does the same work in the same order; no pass relies on another having run first in its tick
-(the sweep's bound keeps what a look reads either way). What is due is read from the domain rows;
+(the sweep's bound keeps the count minutes a look reads either way). What is due is read from the domain rows;
 there is no schedule table, so no lost or stale schedule row exists to rebuild, and a tick that finds nothing due
 writes nothing. Each pass is idempotent, so running one again at a restart harms nothing.
 
@@ -1149,7 +1152,7 @@ Each was met in the Go server this one replaces or in the Swift ports, but 16, w
 9. **State shared between tasks** (the rate limiter, the old format's refusal count). Each is an `actor`
    owned by `serve`. Held by Swift 6's strict concurrency.
 10. **Deep recursion on input from outside.** A Swift stack overflow kills the process. Every recursive reader has a
-    length and a depth bound that throws: the demanglers, DebugInfo (`maxResolveFunctionDepth` 32, its trees walked
+    length and a depth bound that throws: the demanglers, DebugInfo (`maxResolveFunctionDepth`, its trees walked
     without recursion), a tombstone's reader, which descends only into the messages it reads, so its depth is tombstone.proto's. A tree's release is not one `deinit` frame
     per level: CxxDemangle stores its tree in an arena (one array addressed by index), and SwiftDemangle's value nodes
     hand their children to a loop as they go. The readers run on the cooperative pool (8 MiB a thread on Linux, the
@@ -1168,8 +1171,8 @@ Each was met in the Go server this one replaces or in the Swift ports, but 16, w
     a table's `locations`, `SymbolFile.slices`, `Mapping(parsing:)`, `MapID(mapping:)`, `readTombstone`, `keptTombstone`, `Reports.read`, `Reports.kept`,
     `symbolicate`, `identify`, and `Remapper`, a mapping's lookups) takes a `WorkBudget` (the `Budget` target) of the
     bytes it allocates for what it reads (a section's copy, an inflated section, a decoded name) and the steps of its
-    loops: `WorkBudget(reading:)` gives `baseBytes` (64 MiB) and `baseSteps` (16 Mi), and `bytesPerByteRead` (16) and
-    `stepsPerByteRead` (8) for each byte read, and never more bytes than `maxBytes` (1.5 GiB, where a 500 MiB upload
+    loops: `WorkBudget(reading:)` gives `baseBytes` and `baseSteps`, and `bytesPerByteRead` and
+    `stepsPerByteRead` for each byte read, and never more bytes than `maxBytes` (an upload at `symbolFileLimitBytes`
     needs about 900 MiB), where the fixtures spend at most 1.8 bytes and 0.4 steps a byte and a 75 MB mapping 1.03
     steps. A spent budget throws `TooMuchWork`: the upload answers 400 (`UploadRefusal.tooMuchWork`); a symbol file the
     worker parses, within a budget of its own size, names no frame (`unreadable`); a report whose body, or whose frames'
@@ -1184,10 +1187,10 @@ Each was met in the Go server this one replaces or in the Swift ports, but 16, w
     function's sequence is found by a binary search; an ELF's relocation symbols are read once, and of debug sections of
     one name only the last is read; a tombstone's mappings are indexed once; a mapping is parsed once a report, and its
     frames are remapped one at a time until an exception's frames are kept. A number from outside is checked before
-    arithmetic or a subscript uses it: a universal Mach-O's slices are at most 64 and apart, an ELF's compressed
-    sections inflate to 1 GiB together, units read `.debug_abbrev` once, a LEB128 is at most 32 bytes, CxxDemangle
-    prints at most 64 KiB and parses a name into at most `maxNodes` nodes, one obfuscated frame retraces to at most 1,024 and an exception keeps at most
-    `maxFramesPerException` (1,024) frames. Held by a test of each bound, and of each input once crafted to abort or
+    arithmetic or a subscript uses it: a universal Mach-O's slices are at most `maxUniversalSlices` and apart, an ELF's compressed
+    sections inflate to `maxInflatedSectionBytes` together, units read `.debug_abbrev` once, a LEB128 is at most `maxLEB128Bytes`, CxxDemangle
+    prints at most `maxOutputBytes` and parses a name into at most `maxNodes` nodes, one obfuscated frame retraces to at most `maxFramesPerFrame` and an exception keeps at most
+    `maxFramesPerException` frames. Held by a test of each bound, and of each input once crafted to abort or
     hang a reader (`CraftedInputs`, which the readers' tests build), and by the gate: a swift-syntax check refuses a
     `for`, `while` or `repeat` loop in DebugInfo, Retrace, Reports, Symbolicate or the Tombstone reader whose body does
     not open with a plain `try budget.step(…)` (DebugInfo's and the Tombstone reader's `try budget.draw(…)`, of steps),
@@ -1300,7 +1303,7 @@ Each was met in the Go server this one replaces or in the Swift ports, but 16, w
   with `--static-swift-stdlib`, since the plain release build needs 13 libraries of the toolchain that no Debian
   package holds; stripped; stamped with the commit, 5.5's `version`) and the gate's ReleaseSmoke.swift runs that file: it
   runs on Debian 13 alone and refuses one that loads a library of a package (`dpkg -S`) outside the run section of
-  debian/packages.txt, needs a glibc symbol newer than Debian 13's 2.41, looks for a library in a home directory, or
+  debian/packages.txt, needs a glibc symbol newer than Debian 13's, looks for a library in a home directory, or
   says another version than the checkout's; then `init` makes its database in an empty directory, and there, under
   the unit's umask, serve listens, the database is 0640, a project is created, RUNBOOK.md's
   deploy-check batch is answered 200 and an old format's 400, `/health` and the status tool (asked with a token made there) answer, SIGTERM ends it
@@ -1341,7 +1344,13 @@ Each was met in the Go server this one replaces or in the Swift ports, but 16, w
     held by the manifest check against the list of section 10, by URL (its direct ones: what they bring is theirs).
   - The two SDKs offer one surface: every declaration an app can name (Swift read with swift-syntax, Kotlin by its
     declarations' keywords) has the same name on both, letter case apart, and both have the severities info, warn,
-    error and fatal; and the Android SDK's cap on a batch is VigilWire's, which the Swift SDK and ingest read.
+    error and fatal; and the Swift SDK's queues take VigilWire's cap on a batch unless a test gives another.
+  - A value two languages or two programs must each write is one in all of them, read in its own unit: the table
+    `sharedValues` of Gate/Sources/GateChecks/SharedValues.swift names each with what breaks when one differs. The
+    lines an SDK writes of its own (`vigil.queue status=full`) have the same words in both.
+  - No document gives the value of a constant of the server or the SDKs beside its name: the code alone says it.
+  - RUNBOOK.md lists each journal line with its level and fields as the `JournalEvent` types have them, and the
+    settings, the port and the unit's values as the binary and deploy/vigil.service do.
   - Texts point at what exists: in the root's documents, this file, scripts/, deploy/
     and the whole-line comments of the Swift under server/ and sdk/swift, a path under one of the repository's folders is a
     file or folder git lists and a document named in capitals is one of the root's; a test named in a `Tests:` list

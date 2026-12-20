@@ -1,0 +1,158 @@
+import Testing
+
+@testable import GateChecks
+
+private let held = SharedValue(
+  what: "how long a rate is held", why: "a batch is refused",
+  places: [
+    .init(path: "a.kt", written: .constant("RATE_HELD_MS", unit: 1_000)),
+    .init(path: "b.swift", written: .constant("rateHeldFor", unit: 1)),
+    .init(path: "c.gradle", written: .text(#"held (\d+)"#)),
+  ])
+
+private func files(kotlin: String, swift: String, gradle: String) -> [RepositoryFile] {
+  [
+    RepositoryFile(path: "a.kt", text: kotlin), RepositoryFile(path: "b.swift", text: swift),
+    RepositoryFile(path: "c.gradle", text: gradle),
+  ]
+}
+
+private let kotlinFile = """
+  internal const val MAX_AGE_MS = 24 * 60 * 60 * 1000L
+  internal const val RATE_HELD_MS = 2 * MAX_AGE_MS
+  """
+private let swiftFile = """
+  struct Kept {
+    static let rateHeldFor: Int64 = 2 * 24 * 3_600 * 1_000_000
+    func kept() { let rateHeldFor = read() }
+  }
+  """
+
+/// Two languages write one value in their own units and through constants of their own, and it is compared as one.
+@Test func aValueTwoFilesWriteIsComparedAsOne() {
+  func said(
+    kotlin: String = kotlinFile, swift: String = swiftFile, gradle: String = "held 172800000000"
+  ) -> [Finding] {
+    sharedValueChecks(files(kotlin: kotlin, swift: swift, gradle: gradle), values: [held])
+  }
+  #expect(said() == [])
+  let changed = said(kotlin: kotlinFile.replacing("2 * MAX", with: "3 * MAX"))
+  #expect(changed.map(\.place) == ["a.kt:2"])
+  #expect(
+    changed.first?.message
+      == "how long a rate is held is not one value: 259200000000 in a.kt:2, 172800000000 in b.swift:2, "
+      + "172800000000 in c.gradle:1. Write one in each, as a batch is refused")
+  // the same file may write it twice
+  #expect(said(gradle: "held 172800000000\nheld 1").map(\.place) == ["a.kt:2"])
+  #expect(said(swift: "let rateHeldFor = days(2)").map(\.place) == ["b.swift"])
+  #expect(said(swift: "let rateHeldFor = 1\nlet rateHeldFor = 2").map(\.place) == ["b.swift"])
+  #expect(said(gradle: "").map(\.place) == ["c.gradle"])
+}
+
+@Test func aShiftAndAStringAreReadAsEachLanguageWritesThem() {
+  func said(_ kotlin: String, _ swift: String) -> Int {
+    sharedValueChecks(
+      [RepositoryFile(path: "a.kt", text: kotlin), RepositoryFile(path: "b.swift", text: swift)],
+      values: [
+        SharedValue(
+          what: "it", why: "it is one",
+          places: [
+            .init(path: "a.kt", written: .constant("CAP", unit: 1)),
+            .init(path: "b.swift", written: .constant("cap", unit: 1)),
+          ])
+      ]
+    ).count
+  }
+  #expect(said("const val CAP = 5L shl 20", "public let cap = 5 << 20") == 0)
+  #expect(said("const val CAP = 5L shl 20", "public let cap = 4 << 20") == 1)
+  // a constant that names itself through another has no value to read, which each file's place says
+  #expect(said("const val CAP = LIMIT\nconst val LIMIT = CAP", "public let cap = 5") == 1)
+  #expect(said("const val CAP = \"not ended\"", "static let cap = \"not ended\"") == 0)
+  #expect(said("const val CAP = \"not ended\"", "static let cap = \"ended\"") == 1)
+}
+
+/// One query reads both platforms' lines of the SDK's own, so their words are one.
+@Test func aLineOneSDKWordsOtherwiseIsRefused() {
+  func said(_ kotlin: String, _ swift: String) -> [String] {
+    sdkLines([
+      RepositoryFile(path: "sdk/android/src/main/java/vigil/sdk/Recorder.kt", text: kotlin),
+      RepositoryFile(path: "sdk/swift/Sources/VigilSDK/Recorder.swift", text: swift),
+    ]).map(\.place)
+  }
+  let kotlin = #"""
+    "vigil.queue status=full dropped_lines=${dropped.lines} " +
+        "dropped_starts=$starts",
+    "vigil.queue status=too_large dropped_batches=$dropped",
+    """#
+  let swift = #"""
+    "vigil.queue status=full dropped_lines=\(dropped.lines) "
+      + "dropped_starts=\(dropped.starts)",
+    "vigil.queue status=too_large dropped_lines=\(records)"
+    """#
+  #expect(said(kotlin, swift) == [])
+  #expect(said(kotlin.replacing("dropped_starts", with: "starts"), swift) == ["sdk"])
+  #expect(said(kotlin, swift + "\n\"vigil.send status=refused reason=\\(reason)\"") == ["sdk"])
+  #expect(said(kotlin, "") == ["sdk"])
+  // a third literal, and an interpolation with a call in it
+  let long = #"""
+    "vigil.send status=refused " + "reason=${reason.take(10)} " + "retry=no"
+    """#
+  let called = #"""
+    "vigil.send status=refused " + "reason=\(cut(reason, to: 10)) " + "retry=no"
+    """#
+  #expect(said(kotlin + long, swift + called) == [])
+  #expect(said(kotlin + long, swift + called.replacing("retry", with: "again")) == ["sdk"])
+}
+
+/// A number beside a constant's name is a second place for its value.
+@Test func aConstantsValueInADocumentIsRefused() {
+  let declared = """
+    public let keptDays = Sampled(records: 30)
+    let waits: [Int] = [1, 5]
+    enum Page {
+      static let maxRows: Int = 50
+      func version() {
+        let version = 5
+        let pending = rows.filter { $0.isPending }
+      }
+    }
+    """
+  func said(
+    _ spec: String, code: String = declared,
+    brief: String = "\n8 KiB (`maxBriefBytes`) at stage 26",
+    without: String? = nil
+  ) -> [String] {
+    constantsInDocuments(
+      [
+        RepositoryFile(path: "server/Sources/Domain/Keeping.swift", text: code),
+        RepositoryFile(
+          path: "server/Sources/Domain/BriefBound.swift", text: "let maxBriefBytes = 64 << 10"),
+        RepositoryFile(path: "server/SPEC.md", text: spec + brief + "\n## 8. Tests\n### 6.1 Ids"),
+      ]
+        + ["RUNBOOK.md", "DESIGN.md", "README.md"].filter { $0 != without }.map {
+          RepositoryFile(path: $0, text: "")
+        }
+    ).map(\.place)
+  }
+  for right in [
+    "kept `keptDays` (a guess), 6.3's rule; 30 days of `other` (5), `maxRows` rows",
+    "read whole, `keptDays` (6.1), and `maxRows`, 3 of them",
+    "answered 400 past the limit (`maxRows`)",
+    "Below Android 11 the list is bounded (`maxRows`)", "a DWARF 64 unit whose `version` is 5",
+    "its 503, `pending` copies",
+  ] {
+    #expect(said(right) == [], "\(right)")
+  }
+  for written in [
+    "kept `keptDays` (30 days)", "`keptDays` = 30", "`keptDays` is 30 days",
+    "kept 30 days (`keptDays`)", "longer than 30 days, `keptDays`",
+    "a page of 50 findings\n(`maxRows`)",
+    "`keptDays` (about 30 days)", "kept `keptDays`, 30 days, and", "its 30 days `keptDays`",
+    "at most three open (`maxRows`)", "`waits` = 1",
+  ] {
+    #expect(said(written) == ["server/SPEC.md:1"], "\(written)")
+  }
+  #expect(said("", brief: "") == ["server/SPEC.md"])
+  #expect(said("", without: "DESIGN.md") == ["DESIGN.md"])
+  #expect(constantsInDocuments([]).map(\.place) == ["git ls-files"])
+}

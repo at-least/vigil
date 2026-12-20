@@ -312,43 +312,19 @@ private func twoSDKs(
     ])
 }
 
-private func caps(
-  android: String, wire: String, recorder: String = "cap: Int = batchLimitBytes"
-) -> [RepositoryFile] {
-  [
-    RepositoryFile(
-      path: "sdk/swift/Sources/VigilSDK/LogQueue.swift",
-      text: "init(dir: URL, cap: Int = batchLimitBytes) {"),
-    RepositoryFile(
-      path: "sdk/swift/Sources/VigilSDK/Recorder.swift", text: "init(\(recorder)) {"),
-    RepositoryFile(
-      path: "sdk/android/src/main/java/vigil/sdk/LogQueue.kt",
-      text: "internal const val \(android)\n"),
-    RepositoryFile(
-      path: "sdk/swift/Sources/VigilWire/JSON.swift", text: "public let \(wire)\n"),
-  ]
-}
-
-@Test func aBatchCapOneSDKAloneHasIsRefused() {
-  let android = "BATCH_LIMIT_BYTES = 5L shl 20"
-  #expect(sdkBatchCaps(caps(android: android, wire: "batchLimitBytes = 5 << 20")) == [])
-  #expect(
-    sdkBatchCaps(caps(android: android, wire: "batchLimitBytes = 4 << 20")) == [
-      Finding(
-        place: "sdk",
-        message:
-          "Android's SDK caps a batch at 5242880 bytes (BATCH_LIMIT_BYTES) and the Swift SDK and ingest at "
-          + "4194304 (batchLimitBytes), want one number: a batch between the two is refused and its lines lost"
-      )
-    ])
-  #expect(
-    sdkBatchCaps(caps(android: android, wire: "batchLimitBytes = limit")).map(\.place) == [
-      "sdk/swift/Sources/VigilWire/JSON.swift"
-    ])
-  #expect(
-    sdkBatchCaps(
-      caps(android: android, wire: "batchLimitBytes = 5 << 20", recorder: "cap: Int = 1 << 20")
-    ).map(\.place) == ["sdk/swift/Sources/VigilSDK/Recorder.swift"])
+/// The Swift SDK's tests give a cap of their own, so none fails when the default an app runs with is another number.
+@Test func aSwiftQueueCappedAtAnotherNumberThanTheWiresIsRefused() {
+  func caps(recorder: String) -> [String] {
+    swiftCaps([
+      RepositoryFile(
+        path: "sdk/swift/Sources/VigilSDK/LogQueue.swift",
+        text: "init(dir: URL, cap: Int = batchLimitBytes) {"),
+      RepositoryFile(
+        path: "sdk/swift/Sources/VigilSDK/Recorder.swift", text: "init(\(recorder)) {"),
+    ]).map(\.place)
+  }
+  #expect(caps(recorder: "cap: Int = batchLimitBytes") == [])
+  #expect(caps(recorder: "cap: Int = 1 << 20") == ["sdk/swift/Sources/VigilSDK/Recorder.swift"])
 }
 
 @Test func theCheckOfTheSurfaceSaysItReadsTooLittle() {

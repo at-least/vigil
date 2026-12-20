@@ -81,6 +81,9 @@ struct Main {
   }
 }
 
+/// Where serve listens when LISTEN_ADDR is left out: the machine itself alone, behind its proxy.
+let defaultListenAddress = "127.0.0.1:9003"
+
 /// What the environment sets: the service's settings for serve and the admin commands, the agent's for the tools.
 struct Settings: Sendable {
   var databasePath: String?
@@ -116,7 +119,7 @@ struct Settings: Sendable {
     }
     databasePath = value("DATABASE_PATH")
     blobDirectory = value("BLOB_DIR")
-    listenAddress = value("LISTEN_ADDR") ?? "127.0.0.1:9003"
+    listenAddress = value("LISTEN_ADDR") ?? defaultListenAddress
     publicURL = value("PUBLIC_URL")
     vigilURL = value("VIGIL_URL")
     vigilToken = value("VIGIL_TOKEN")
@@ -143,7 +146,7 @@ struct Vigil: AsyncParsableCommand {
       `vigil <tool> --help` lists a tool's parameters.
 
       The admin commands read DATABASE_PATH, BLOB_DIR (default: blobs beside the database), LISTEN_ADDR (serve; \
-      default 127.0.0.1:9003), PUBLIC_URL (what apps and CI reach vigil at) and LOG_LEVEL (the libraries' records).
+      default \(defaultListenAddress)), PUBLIC_URL (what apps and CI reach vigil at) and LOG_LEVEL (the libraries' records).
       """,
     subcommands: [
       Init.self, Serve.self, ProjectCommand.self, KeyCommand.self, TokenCommand.self,

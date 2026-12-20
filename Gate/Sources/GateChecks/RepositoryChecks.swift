@@ -35,11 +35,13 @@ public struct RepositoryFile: Sendable {
 /// The checks of the repository's texts and build files (server/SPEC.md section 8): no text marks whose decision a
 /// sentence is, a symbol file has one name, every ported Swift file is in the notices, no fixture names an account,
 /// no build file takes anything of Sentry's, the SDKs and the gate take only their allowed dependencies, the two SDKs
-/// offer one surface and cap a batch at one number, and texts point at what exists.
+/// offer one surface, a value written in two files is one in both, no document gives a constant's value, texts point at
+/// what exists, and RUNBOOK.md lists the journal's lines and the settings as the server has them.
 public func check(_ files: [RepositoryFile]) async -> [Finding] {
   let checks: [@Sendable ([RepositoryFile]) -> [Finding]] = [
     ownerMarks, otherSymbolFileNames, unnoticedPorts, accountsInFixtures, sentryInBuildFiles,
-    sdkDependencies, gateDependencies, sdkSurfaces, sdkBatchCaps, danglingPointers,
+    sdkDependencies, gateDependencies, sdkSurfaces, swiftCaps, sharedValueChecks,
+    constantsInDocuments, danglingPointers, runbook,
   ]
   // side by side: one after another they took 1.6 s of the gate
   return await withTaskGroup(of: (Int, [Finding]).self) { group in

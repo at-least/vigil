@@ -134,7 +134,7 @@ never starts an empty database. The journal of a first start, each line one JSON
 
 `vigil-admin <command>` (as root) runs the CLI with the service's settings and user; `vigil-admin help`
 lists the commands. A project's and a token's name is a lower-case letter, then lower-case letters, digits and
-hyphens, 64 at most.
+hyphens, at most `maxNameLength`.
 
 ```
 vigil-admin project create shop                   # prints its app key, the SDK's start call and CI's two curl calls
@@ -274,66 +274,90 @@ then the line's own fields. Start with what went wrong:
 journalctl -u vigil -o cat | grep -E '"level":"(error|warning)"'
 ```
 
-The few lines that are not JSON are a start's refusal (`vigil: …`, stderr) and systemd's own.
+The few lines that are not JSON are a start's refusal (`vigil: …`, stderr) and systemd's own. A line with a `label` is
+a library's, at `LOG_LEVEL` or above, its fields in `metadata`.
 
-**error**: the server or what it depends on failed.
-- `api: unexpected` (`method`, `path`, `error`, `token` once read, `project` when the key or the request named one):
-  a request answered 500, with no `api: refused` line beside it. With `error` beginning `not counted`, a tool call
-  whose count could not be written, whatever it was answered: while the database's writer fails and its readers
-  answer, a tool call answered 200 or refused (a read tool's, or a verb's refused before its write) writes this line
-  alone, and a call answered 500 writes it second.
-  With path `/health` it is the 503: the database's writer does not answer.
+Each line of vigil's own is below, under its level, as `msg` (its keys; `?` after one a line may leave out). The gate
+compares them with the server's events.
+
+**error**: the server or what it depends on failed. An `api: refused` or `ingest: refused` (**notice**, below) with a
+`status` of 500 or more is of this level too.
+
+- `api: unexpected` (`method`, `path`, `error`, `project`?, `token`?): a request answered 500, with no `api: refused`
+  line beside it; `token` once it was read, `project` when the key or the request named one. With `error` beginning
+  `not counted`, a tool call whose count could not be written, whatever it was answered: while the database's writer
+  fails and its readers answer, a tool call answered 200 or refused (a read tool's, or a verb's refused before its
+  write) writes this line alone, and a call answered 500 writes it second. With path `/health` it is the 503: the
+  database's writer does not answer.
 - `worker: failed` (`report`, `file`, `attempts`, `next_try_at_ms`, `error`): a report's body or symbol file could
-  not be read; it is tried again by itself. `worker: stopped`: the database failed under the worker; the report stays
-  due.
-- `verify: failed` (`deploy`, `error`): one deploy's look failed and is made again an hour later. `verify: stopped`,
-  `daily: stopped` (`error`): the database or the disk failed under that pass; the next tick runs
-  it again (the daily pass an hour later).
-- `systemd: notify failed` (`state`, `socket`, `error`): serve could not reach systemd's socket; the watchdog will restart it.
-- `api: refused` or `ingest: refused` with a `status` of 500 or more.
+  not be read; it is tried again by itself.
+- `worker: stopped` (`error`): the database failed under the worker; the report stays due.
+- `verify: failed` (`deploy`, `error`): one deploy's look failed and is made again an hour later.
+- `verify: stopped` (`error`): the database failed under that pass; the next tick runs it again.
+- `daily: stopped` (`error`): the database or the disk failed under the daily pass; it runs again an hour later.
+- `systemd: notify failed` (`state`, `socket`, `error`): serve could not reach systemd's socket; the watchdog will
+  restart it.
 
-**warning**
-- `serve: pass running long` (`pass`: daily or verify; `started_at_ms`): a pass of the tick has run 30 s.
-  When systemd then writes `Watchdog timeout` (after 180 s without a tick) and kills serve, this line names the pass
-  that did not return.
+**warning**: what a person should look at.
+
+- `serve: pass running long` (`pass`, `started_at_ms`): a pass of the tick (daily or verify) has run past
+  `passRunsLongAfter`. When systemd then writes `Watchdog timeout` (after 180 s without a tick) and kills serve, this
+  line names the pass that did not return.
 - `serve: test levers set` (`levers`): vigil.env holds a setting only tests give; remove it.
 
 **notice**: a client or a person was refused.
-- `ingest: refused` (`method`, `path`, `status`, `code`, `detail`, and `project` once the key named one): a batch or a
-  settings call refused. A 400 is a batch the SDK then drops for good. A 429 is a line of its own (`project`, `limit`,
-  `detail`): a second's first is written, the rest of that second are not.
-- `ingest: old format refused` (`answered`, at most one line a second): installed builds of an SDK from
-  before `SendRecords` are sending to `/v1/batches`; each is answered 400 so the build drops the batch and stops.
-  Expected for months after an app moved to `SendRecords`, and nothing to fix on the box.
-- `api: refused` (`method`, `path`, `status`, `code`, `detail`, `token` once read, `project` when the request named
-  one): an agent's or CI's call refused. A release step's missing part that was sent and refused is one of these
-  lines, or an `api: unexpected` one where the server failed; with neither, it was never sent.
+
+- `ingest: refused` (`method`, `path`, `status`, `code`, `detail`, `project`?, `token`?): a batch or a settings call
+  refused; `project` once the key named one. A 400 is a batch the SDK then drops for good.
+- `ingest: refused` (`project`, `limit`, `detail`): a 429, past the requests a second. A second's first is written, the
+  rest of that second are not.
+- `ingest: old format refused` (`path`, `status`, `answered`): installed builds of an SDK from before `SendRecords`
+  are sending to `/v1/batches`; each is answered 400 so the build drops the batch and stops. At most one line a
+  second, `answered` the calls since the line before. Expected for months after an app moved to `SendRecords`, and
+  nothing to fix on the box.
+- `api: refused` (`method`, `path`, `status`, `code`, `detail`, `project`?, `token`?): an agent's or CI's call
+  refused; `token` once it was read, `project` when the request named one. A release step's missing part that was sent
+  and refused is one of these lines, or an `api: unexpected` one where the server failed; with neither, it was never
+  sent.
 
 **info**: what was stored and decided.
+
 - `ingest: stored` (`project`, `batch`, `lines`, `operations`, `reports`, `duplicate_reports`, `unreadable`,
-  `session`, `deploy` when the batch made one), `ingest: already stored`, `settings: answered` (`project`, `service`, `version`, `build`,
-  `counts`, whether a production call counted its install, and `deploy` when that install made one), `symbols: stored`, `releases: registered`.
-- `worker: symbolicated` (`report`, `outcome`, `named`, `unnamed`, `unreadable`, `no_symbol_file`, `unread_trace`
-  when a native crash's exit record gave no frames (why, a case of `UnreadTrace` in server/Sources/Domain/Report.swift), and
-  `unreadable_files`, each a kind and debug id of an uploaded file that could not be parsed), `worker: not read`
-  (`reason`), `worker: deleted meanwhile`.
-- `verify: found` (a look opened findings before its verdict), `verdict` (`deploy`, `verdict`, `before_sessions_sampled`,
-  `after_sessions_sampled`, the sessions sampled, which decide; `regressions`, `unsymbolicated`,
-  `pending_reports`, the window's production reports still to be read, whose crashes are in none of its counts;
-  `findings`), `verify: pass` (`looked`), `untracked` (`project`,
-  `finding`, `group`: one per finding the daily pass opened), `sweep` (`reports`, `operations`, `lines`, `batches`, `minutes`,
-  `days` deleted; once a day).
-- `tool` (`tool`, `token`, `duration_ms`, `outcome`: ok or the error code): every tool call of an agent.
-- `binary: declared` (`project`, `binary`, `reason`), `binary: undeclared`, `service: set` (`project`, `service`,
-  `old`, `new`): serve saw `vigil-admin binary` or `vigil-admin service set` change the declarations or a service's
-  settings (within a second; one made while serve is stopped has systemd-run's line alone).
-- `serve: listening`, `serve: caught up`, `serve: interrupted uploads deleted`.
+  `session`, `deploy`?): a batch; `deploy` when it made one.
+- `ingest: already stored` (`project`, `batch`): a batch sent again.
+- `settings: answered` (`project`, `service`, `version`, `build`, `counts`, `deploy`?): an install's settings;
+  `counts` whether a production call counted its install, `deploy` when that install made one.
+- `symbols: stored` (`project`, `symbol_files`): an upload, with the id of each symbol file it held.
+- `releases: registered` (`project`, `service`, `version`, `build`, `commits`): CI's registration, with how many
+  commits.
+- `worker: symbolicated` (`report`, `outcome`, `named`, `unnamed`, `unreadable`, `no_symbol_file`, `unread_trace`?,
+  `unreadable_files`?): a report read. `unread_trace` when a native crash's exit record gave no frames (why, a case of
+  `UnreadTrace` in server/Sources/Domain/Report.swift); `unreadable_files` each a kind and debug id of an uploaded file
+  that could not be parsed.
+- `worker: not read` (`report`, `reason`): a report that will not be read, and why.
+- `worker: deleted meanwhile` (`report`): its project was deleted, or the sweep took it, before its read.
+- `verify: found` (`deploy`, `findings`): a look opened findings before its verdict.
+- `verdict` (`deploy`, `verdict`, `before_sessions_sampled`, `after_sessions_sampled`, `regressions`,
+  `unsymbolicated`, `pending_reports`, `findings`): a deploy decided. The sessions sampled are those that decide;
+  `pending_reports` the window's production reports still to be read at the verdict (waiting, or a failed read due
+  again; none the worker gave up on, `worker: not read`), whose crashes are in none of its counts.
+- `verify: pass` (`looked`): the looks a tick made.
+- `untracked` (`project`, `finding`, `group`): one for each finding the daily pass opened.
+- `sweep` (`reports`, `operations`, `lines`, `batches`, `minutes`, `days`): what the daily pass deleted, once a day.
+- `tool` (`tool`, `token`, `duration_ms`, `outcome`): a tool call of an agent; `outcome` is ok or the error code.
+- `binary: declared` (`project`, `binary`, `reason`?): serve saw `vigil-admin binary declare`.
+- `binary: undeclared` (`project`, `binary`, `reason`?): serve saw a declaration taken back, which has no `reason`.
+- `service: set` (`project`, `service`, `old`, `new`): serve saw `vigil-admin service set` change a service's settings.
+  These three are written within a second; a change made while serve is stopped has systemd-run's line alone.
+- `serve: listening` (`host`, `port`?, `version`): serve takes calls from here on, with the commit the binary was built from.
+- `serve: caught up`: the start's passes ran.
+- `serve: interrupted uploads deleted` (`files`): temporary files of uploads a kill cut midway, deleted at the start.
 
 An admin command leaves no line of vigil's: `journalctl -g 'Started \[systemd-run\] /opt/vigil/bin/vigil '`
 names each run, outside `-u vigil`, for as long as the journal is kept.
 
 `/health` answers `ok, N reports waiting` (and `, M failed` when reads failed): near 0 is healthy.
-`vigil status` says so (`reportsWaiting`) once reports wait over 10 minutes.
+`vigil status` says so (`reportsWaiting`) once reports wait longer than `backlogStaleAfter`.
 
 ## Diagnosis: the database
 
@@ -369,7 +393,7 @@ SELECT r.version, r.build, sum(s.sessions_estimated), sum(s.sessions_sampled), s
 FROM session_minutes s JOIN releases r ON r.id = s.release_id WHERE s.service_id = ? GROUP BY r.id;
 ```
 
-4. Why a release is no deploy yet (it needs three production installs; `?` the service's id):
+4. Why a release is no deploy yet (it needs `liveInstalls` production installs; `?` the service's id):
 
 ```sql
 SELECT r.version, r.build, count(*) FROM release_installs i JOIN releases r ON r.id = i.release_id
@@ -460,7 +484,7 @@ SELECT (SELECT count(*) FROM batches), (SELECT count(*) FROM reports), (SELECT c
 
 Not answerable from the box: why a group opened no untracked finding (the `untracked` line is written only for one
 that opened; server/SPEC.md section 6.5 says which groups wait: a deploy still watching judges them, or the project
-holds three open).
+holds `untrackedPerProject` open).
 
 ## Agents
 

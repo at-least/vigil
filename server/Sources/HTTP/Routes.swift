@@ -163,7 +163,7 @@ struct Routes: Sendable {
     journal(
       Refused(
         msg: path == sendRecordsPath || path == getSettingsPath
-          ? "ingest: refused" : "api: refused",
+          ? .ingest : .api,
         method: request.method.rawValue,
         path: path, status: Int(error.status.code), code: error.code, detail: error.detail,
         project: project, token: error.token))
@@ -179,8 +179,14 @@ func bearer(_ request: Request) -> String? {
 }
 
 struct Refused: JournalEvent {
+  /// Whose call it was: an app's, or an agent's or CI's.
+  enum Message: String, Encodable {
+    case ingest = "ingest: refused"
+    case api = "api: refused"
+  }
+
   var level: JournalLevel { status >= 500 ? .error : .notice }
-  var msg: String
+  var msg: Message
   var method: String
   var path: String
   var status: Int
