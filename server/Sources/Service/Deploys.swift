@@ -183,10 +183,7 @@ private func judgeFixes(
       groupEvents = WholeCount(problems: groups.first { $0.group == group }?.after ?? 0)
     }
     let event: FindingEvent
-    switch judgeFix(
-      finding.evidence, after: evidence.after, groupEvents: groupEvents,
-      unsymbolicated: evidence.unsymbolicated.errors)
-    {
+    switch judgeFix(finding.evidence, seen: evidence, groupEvents: groupEvents) {
     case .waiting: continue
     case .verified: event = .verify(byDeploy: deploy.id)
     case .recurred:

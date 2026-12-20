@@ -142,6 +142,45 @@ func findingOneOfTwo(
   #expect(states == ["fixed", "decided"])
 }
 
+/// The crash 3.0 decided without may be the one its commit was to fix, so a later deploy judges it.
+@Test func aFixIsNotVerifiedByAVerdictWithReportsStillToBeRead() async throws {
+  let credentials = Credentials()
+  var seen: [String?] = []
+  var unsettled: String?
+  try await timeline(
+    findingOneOfTwo(credentials) { server in
+      try await must(server, token: await credentials.agent, ["fix", "--id", "1", "--commit", c9])
+      try await registerRelease(server, ci: await credentials.ci, "3.0", [c9, c2])
+      guard
+        try await uploadSymbolFile(
+          server, ci: await credentials.ci, project: "shop", fixture("symbolicate/libcrasher.so")
+        ).status == 200
+      else { throw HarnessError(description: "the symbol file was refused") }
+      // each read of the crash fails
+      try FileManager.default.setAttributes(
+        [.posixPermissions: 0o000],
+        ofItemAtPath: server.folder.appending(path: "blobs/symbols/1/elf/\(libcrasher)").path)
+      try await launches(
+        server, key: await credentials.key, version: "3.0", count: 100,
+        exits: [try nativeCrash(pid: 7)])
+    } + [
+      (
+        16 * 24 * hourSeconds,
+        { server in
+          let agent = await credentials.agent
+          let rows = try await deploys(server, token: agent)
+          let third = rows.first { $0.version == "3.0" }?.verification
+          seen.append(third?.state)
+          seen.append(third?.pendingReports.map(String.init))
+          seen.append(try await state(server, token: agent, "1"))
+          unsettled = try await unsettledFixes(server, token: agent).first?.detail
+        }
+      )
+    ])
+  #expect(seen == ["decided", "1", "fixed"])
+  #expect(unsettled?.contains("decided with reports still to be read (1)") == true)
+}
+
 @Test func aVerdictWaitsForTheReportsOfItsWindow() async throws {
   let credentials = Credentials()
   let folder = Folder()

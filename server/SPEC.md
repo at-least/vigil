@@ -1032,13 +1032,14 @@ installs.
     count above that bound over that exposure is a recurrence, as the rate did not fall. `duration` is verified when
     the p95 is no longer past 1.5 times the p95 before the regression, `volume` when the count no longer `fell` from
     it, each on the rule's own minimum.
-  - Any of these in a window with unsymbolicated errors verifies no fix: any of those may be the error the fix was
+  - Any of these in a window with unsymbolicated errors, or with reports still to be read at the verdict
+    (`pendingReports`, 6.4), verifies no fix: any of those may be the error the fix was
     for, though a recurrence the window shows still reopens one. Too little exposure, or such a window, leaves it fixed
     for the next deploy, and `status` says one no deploy settles as an `unsettledFix`: past `fixStaleAfter` with no
     deploy holding its commit still watching, whether none holds it, one decided on too little exposure or on a
-    window with unsymbolicated errors, or one was registered after its verdict, which judged no fix. Its words say
+    window with unsymbolicated errors or reports still to be read, or one was registered after its verdict, which judged no fix. Its words say
     which: each decided deploy whose release registered the commit is an `UnsettledFix` (the deploy, and
-    `unsymbolicated`, `tooFewSessions` or `decidedBefore`), computed by `unsettledFix` from what `judgeFix` read and
+    `unsymbolicated`, `pendingReports`, `tooFewSessions` or `decidedBefore`), computed by `unsettledFix` from what `judgeFix` read and
     worded once by `unsettledFixWords`, which `status` and the brief's Next both show, naming the setup item's brief
     where a missing symbol file is the cause; whether the commit was merged and released is asked only where no
     deploy's release holds it.
@@ -1653,7 +1654,8 @@ What the server or an SDK needs is taken in this order:
     `platform` `server` and a record's own `sampled`, `rate` and `origin`. Ingest of
     server batches: services of kind `server`, their instances' hosts, a release a deploy at its first production
     record or settings call, the registration's
-    `service=`, root operations as exposure, `serverWindow` and `serverDeadline`, a server's logged errors. An end-to-end test on Linux: a
+    `service=`, root operations as exposure, `serverWindow` and `serverDeadline` (which an inconclusive verdict's `deadline` then names
+    beside `adoptionDeadline`), a server's logged errors, whose reports have no launch (`reports.launch` takes null). An end-to-end test on Linux: a
     harness server, a Hummingbird server with the SDK, and a request made inside an app SDK's operation (the Kotlin
     SDK's, on the JVM), read back as one trace. Depends on 24. Tests:
     `aServersLogAtTheThresholdIsALoggedErrorAtItsSite`, `aSpanIsAnOperationAndARootIsExposure`,

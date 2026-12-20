@@ -111,17 +111,18 @@ public func settlement(
 public enum FixJudgment: Equatable, Sendable {
   case verified
   case recurred
-  /// Too few sessions to tell it gone, or errors in the window that made no group: a later deploy judges it.
+  /// The window shows neither (`whyItVerifiesNoFix`): a later deploy judges it.
   case waiting
 }
 
 /// A group's error is back when it happens at all, or for error_rate when it rose over the rate before the
 /// regression; a crash rate is back when it rose over the rate before the regression; either is gone after
-/// `minSessions` sessions without, in a window all of whose errors were grouped: `unsymbolicated` of them were not,
-/// and any may be the error the fix was for, so a window with one verifies nothing.
-public func judgeFix(
-  _ found: FindingEvidence, after: Exposure, groupEvents: WholeCount, unsymbolicated: Int
-) -> FixJudgment {
+/// `minSessions` sessions without, in a window that can show it gone (`whyItVerifiesNoFix`). `seen` is what the deploy's
+/// decided look saw.
+public func judgeFix(_ found: FindingEvidence, seen: Evidence, groupEvents: WholeCount)
+  -> FixJudgment
+{
+  let after = seen.after
   let isBack: Bool
   switch found {
   case .regression(let regression, _, let sessions):
@@ -144,7 +145,22 @@ public func judgeFix(
   if isBack {
     return .recurred
   }
-  return after.sessions.sampled >= minSessions && unsymbolicated == 0 ? .verified : .waiting
+  return whyItVerifiesNoFix(seen) == nil ? .verified : .waiting
+}
+
+/// Why a window that shows no recurrence still verifies no fix, nil where it does: the one list of the reasons, which
+/// `judgeFix` judges by and `unsettledFix` says.
+func whyItVerifiesNoFix(_ seen: Evidence) -> UnsettledFix.Why? {
+  if seen.unsymbolicated.errors > 0 {
+    return .unsymbolicated(errors: seen.unsymbolicated.errors)
+  }
+  if seen.pendingReports > 0 {
+    return .pendingReports(seen.pendingReports)
+  }
+  if seen.after.sessions.sampled < minSessions {
+    return .tooFewSessions(seen.after.sessions.sampled)
+  }
+  return nil
 }
 
 /// Of the symbol files earlier errors lacked, those that may have kept this group's errors from being read: a file

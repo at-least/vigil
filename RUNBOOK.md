@@ -340,7 +340,8 @@ compares them with the server's events.
 - `verdict` (`deploy`, `verdict`, `before_sessions_sampled`, `after_sessions_sampled`, `regressions`,
   `unsymbolicated`, `pending_reports`, `findings`): a deploy decided. The sessions sampled are those that decide;
   `pending_reports` the window's production reports still to be read at the verdict (waiting, or a failed read due
-  again; none the worker gave up on, `worker: not read`), whose crashes are in none of its counts.
+  again; none the worker gave up on, `worker: not read`), whose crashes are in none of its counts,
+  so it verifies no fix.
 - `verify: pass` (`looked`): the looks a tick made.
 - `untracked` (`project`, `finding`, `group`): one for each finding the daily pass opened.
 - `sweep` (`reports`, `operations`, `lines`, `batches`, `minutes`, `days`): what the daily pass deleted, once a day.

@@ -127,23 +127,36 @@ func counted(sampled: Int, estimated: Double) -> Counted {
 }
 
 /// A fix judged on a window all of whose errors were grouped.
-func judgeFix(_ found: FindingEvidence, after: Exposure, groupEvents: Int) -> FixJudgment {
-  judgeFix(found, after: after, groupEvents: WholeCount(problems: groupEvents), unsymbolicated: 0)
+func judgeFix(
+  _ found: FindingEvidence, after: Exposure, groupEvents: Int, unsymbolicated: Int = 0,
+  pendingReports: Int = 0
+) -> FixJudgment {
+  judgeFix(
+    found,
+    seen: Evidence(
+      lookedAt: now, before: Exposure(sessions: .whole(0), crashed: .whole(0)), after: after,
+      sessionsToDecide: Sampled(records: 100), regressions: [],
+      unsymbolicated: Unsymbolicated(errors: unsymbolicated, missing: []),
+      pendingReports: pendingReports),
+    groupEvents: WholeCount(problems: groupEvents))
 }
 
-@Test func aWindowWithAnUnsymbolicatedErrorVerifiesNoFixAndStillShowsARecurrence() {
-  let new = evidence(.group(id: group, rule: .newError), after: 3, expected: 0)
+/// Either may be the error the fix was for.
+@Test(arguments: [(unsymbolicated: 1, pendingReports: 0), (unsymbolicated: 0, pendingReports: 1)])
+func aWindowWithAnErrorNotKnownVerifiesNoFixAndStillShowsARecurrence(
+  unsymbolicated: Int, pendingReports: Int
+) {
   let clean = Exposure(sessions: .whole(100), crashed: .whole(1))
-  #expect(
-    judgeFix(new, after: clean, groupEvents: WholeCount(problems: 0), unsymbolicated: 1) == .waiting
-  )
-  #expect(
-    judgeFix(new, after: clean, groupEvents: WholeCount(problems: 1), unsymbolicated: 1)
-      == .recurred)
+  func judged(_ found: FindingEvidence, groupEvents: Int) -> FixJudgment {
+    judgeFix(
+      found, after: clean, groupEvents: groupEvents, unsymbolicated: unsymbolicated,
+      pendingReports: pendingReports)
+  }
+  let new = evidence(.group(id: group, rule: .newError), after: 3, expected: 0)
+  #expect(judged(new, groupEvents: 0) == .waiting)
+  #expect(judged(new, groupEvents: 1) == .recurred)
   let crashes = evidence(.crashRate(service: ServiceID(rawValue: 1)), after: 20, expected: 5)
-  #expect(
-    judgeFix(crashes, after: clean, groupEvents: WholeCount(problems: 0), unsymbolicated: 1)
-      == .waiting)
+  #expect(judged(crashes, groupEvents: 0) == .waiting)
 }
 
 @Test func aFixIsJudgedOnTheDeployThatBroughtIt() {
@@ -179,9 +192,11 @@ func hours(_ count: Int64) -> Timestamp {
   Timestamp(rawValue: now.rawValue + count * hourMicros)
 }
 
-/// A deploy registered at `registered` hours whose verdict at `looked` hours saw `sessions` and `unsymbolicated`.
+/// A deploy registered at `registered` hours whose verdict at `looked` hours saw `sessions`, `unsymbolicated` and
+/// `pendingReports`.
 func decidedDeploy(
-  _ id: Int64, registered: Int64?, looked: Int64, sessions: Counted, unsymbolicated: Int = 0
+  _ id: Int64, registered: Int64?, looked: Int64, sessions: Counted, unsymbolicated: Int = 0,
+  pendingReports: Int = 0
 ) -> FixDeploy {
   FixDeploy(
     deploy: DeployID(rawValue: id), registeredAt: registered.map(hours),
@@ -191,7 +206,8 @@ func decidedDeploy(
         lookedAt: hours(looked), before: Exposure(sessions: .whole(0), crashed: .whole(0)),
         after: Exposure(sessions: sessions, crashed: .whole(0)),
         sessionsToDecide: Sampled(records: 100), regressions: [],
-        unsymbolicated: Unsymbolicated(errors: unsymbolicated, missing: []), pendingReports: 0)))
+        unsymbolicated: Unsymbolicated(errors: unsymbolicated, missing: []),
+        pendingReports: pendingReports)))
 }
 
 @Test func eachDeployThatHeldAFixSaysWhyItSettledNothing() {
@@ -203,6 +219,11 @@ func decidedDeploy(
       decidedDeploy(5, registered: 9, looked: 8, sessions: .whole(280), unsymbolicated: 1),
       // its verdict came before the fix was declared
       decidedDeploy(6, registered: 0, looked: 0, sessions: .whole(280)),
+      // it also had too few sessions: the reports are the reason given
+      decidedDeploy(8, registered: 2, looked: 4, sessions: .whole(60), pendingReports: 3),
+      // it also had reports to read: the files an agent can upload are the reason given
+      decidedDeploy(
+        9, registered: 2, looked: 4, sessions: .whole(280), unsymbolicated: 4, pendingReports: 3),
       FixDeploy(
         deploy: DeployID(rawValue: 7), registeredAt: hours(9),
         verification: .watching(nextLookAt: hours(10))),
@@ -213,11 +234,16 @@ func decidedDeploy(
       UnsettledFix(deploy: DeployID(rawValue: 4), why: .tooFewSessions(Sampled(records: 60))),
       UnsettledFix(deploy: DeployID(rawValue: 5), why: .decidedBefore),
       UnsettledFix(deploy: DeployID(rawValue: 6), why: .decidedBefore),
+      UnsettledFix(deploy: DeployID(rawValue: 8), why: .pendingReports(3)),
+      UnsettledFix(deploy: DeployID(rawValue: 9), why: .unsymbolicated(errors: 4)),
     ])
   #expect(
     unsettledFixWords(unsettled, project: "shop")
-      == "Deploy 3 held the commit, but its window held unsymbolicated errors, any of which may be the error it "
-      + "fixed: vigil brief --id setup-shop names the missing symbol files. Deploy 4 held the commit, but "
+      == "Deploys 3 and 9 held the commit, but their windows held unsymbolicated errors, any of which may be the error it "
+      + "fixed: vigil brief --id setup-shop names the missing symbol files. Deploy 8 held the commit, but decided "
+      + "with reports still to be read (3), any of which may be of the error it fixed: one read since is an event of "
+      + "its group, which vigil events lists, and while reads fail vigil status has a reportsFailed line. Deploy 4 "
+      + "held the commit, but "
       + "decided on too few sessions sampled (60 of the 100 that verify a fix). Deploys 5 and 6 were "
       + "registered with the "
       + "commit after their verdicts, which judged no fix. A later deploy that holds the commit can settle it."

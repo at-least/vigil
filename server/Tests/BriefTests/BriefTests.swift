@@ -318,8 +318,10 @@ let briefs: [(name: String, markdown: String)] = {
   huge.unsettledFix = (0..<30_000).map { index in
     UnsettledFix(
       deploy: DeployID(rawValue: Int64.max - Int64(index)),
-      why: [.unsymbolicated(errors: 1), .tooFewSessions(Sampled(records: 1)), .decidedBefore][
-        index % 3])
+      why: [
+        .unsymbolicated(errors: 1), .pendingReports(1), .tooFewSessions(Sampled(records: 1)),
+        .decidedBefore,
+      ][index % 4])
   }
   let fixed = render(huge)
   #expect(fixed.utf8.count <= maxBriefBytes)

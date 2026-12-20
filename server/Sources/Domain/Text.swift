@@ -68,6 +68,16 @@ public func unsettledFixWords(_ unsettled: [UnsettledFix], project: String) -> S
         + "held unsymbolicated errors, any of which may be the error it fixed: vigil brief --id "
         + "\(setupPrefix)\(project) names the missing symbol files.")
   }
+  let pending = unsettled.compactMap { one -> (DeployID, Int)? in
+    if case .pendingReports(let reports) = one.why { (one.deploy, reports) } else { nil }
+  }
+  if !pending.isEmpty {
+    sentences.append(
+      "\(deploys(pending.map(\.0))) held the commit, but decided with reports still to be read "
+        + "(\(listed(pending.map { String($0.1) }))), any of which may be of the error it fixed: one read since is an event "
+        + "of its group, which vigil events lists, and while reads fail vigil status has a reportsFailed line."
+    )
+  }
   let few = unsettled.compactMap { one -> (DeployID, Sampled)? in
     if case .tooFewSessions(let sessions) = one.why { (one.deploy, sessions) } else { nil }
   }

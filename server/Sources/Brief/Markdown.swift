@@ -74,7 +74,8 @@ func pendingReportsText(_ pending: Int) -> String {
   guard pending > 0 else { return "" }
   return
     "\(pending) of the release's production reports in that window were still to be read at the look (waiting, or "
-    + "their read had failed and was due again), so a crash in them is in none of the look's counts.\n\n"
+    + "their read had failed and was due again), so a crash in them is in none of the look's counts, and the look "
+    + "verifies no fix.\n\n"
 }
 
 let untrustedNotice =
