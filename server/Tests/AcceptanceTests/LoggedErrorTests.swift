@@ -106,7 +106,7 @@ func loggedError(_ message: String, line: Int) -> API.LoggedError {
       ]
       let payment = briefs.first { $0.contains("newError of group 1\n") }
       let text = try #require(payment, "\(briefs)")
-      #expect(text.contains("before the app logged it"), "\(text)")
+      #expect(text.contains("before it was logged"), "\(text)")
       #expect(text.contains("info checkout opened"), "\(text)")
       #expect(text.contains("info step 7\n"), "\(text)")
       #expect(text.contains("info step 19\n"), "\(text)")

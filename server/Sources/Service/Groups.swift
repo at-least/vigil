@@ -83,12 +83,12 @@ extension Service {
     }
   }
 
-  /// A project's sessions and crashed sessions by hour.
-  public func sessionHours(slug: String, window: Window) async throws(QueryRefusal)
-    -> [SessionHour]
+  /// The exposure of a project's apps, and of its servers, by hour.
+  public func exposureHours(slug: String, window: Window) async throws(QueryRefusal)
+    -> [ExposureHour]
   {
     try await query { tx in
-      try tx.sessionHours(
+      try tx.exposureHours(
         project: try existing(slug, tx), fromMinute: window.keptFrom.minute,
         toMinute: window.to.minute)
     }

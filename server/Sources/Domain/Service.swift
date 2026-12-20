@@ -12,6 +12,22 @@ public enum ServiceKind: String, Hashable, Sendable, Codable, CaseIterable {
   public init(named name: String) {
     self = AppPlatform(rawValue: name) == nil ? .server : .app
   }
+
+  /// What its exposure counts, as every text an agent reads says it.
+  public var units: String {
+    switch self {
+    case .app: "sessions"
+    case .server: "root operations"
+    }
+  }
+
+  /// What one of its instances is, as every text an agent reads says it.
+  public var instance: String {
+    switch self {
+    case .app: "install"
+    case .server: "process"
+    }
+  }
 }
 
 /// Which ingest key a client sent: every app binary holds an `app` key, and only a project's servers' environments a

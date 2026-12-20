@@ -18,9 +18,9 @@ private func process(service: String = "shop-api", version: String = c1) -> API.
     instance: UUID().uuidString.lowercased(), host: "web-1")
 }
 
-private func line(_ message: String) -> API.ServerLine {
+private func line(_ message: String, severity: API.ServerSeverity = .info) -> API.ServerLine {
   API.ServerLine(
-    at: at(runStartMilliseconds), severity: .info, message: message, attributes: [])
+    at: at(runStartMilliseconds), severity: severity, message: message, attributes: [])
 }
 
 private func send(
@@ -170,4 +170,78 @@ private func settings(_ server: Server, key: String, process: API.ServerProcess)
     #expect(statuses.last == 429)
     #expect(try await settings(server, key: key, process: process()).status == 200)
   }
+}
+
+/// A server has no session and sends no crash: each text that shows its verdict says the root operations it was judged
+/// on, and what of its operations was judged: this finding's look came before the window's end.
+@Test func aServersVerdictIsSaidInRootOperations() async throws {
+  let credentials = Credentials()
+  func roots(_ server: Server, _ version: String, _ count: Int, error: String? = nil) async throws {
+    let sent = try await send(
+      server, key: await credentials.key,
+      (0..<count).map { n in
+        .trace(
+          API.TracePart(
+            traceID: UUID().uuidString.lowercased().replacing("-", with: ""), origin: "shop-api",
+            sampledAt: 1,
+            spans: [
+              API.Span(
+                spanID: "00f067aa0ba902b7", parent: nil, name: "GET /orders",
+                start: at(runStartMilliseconds), durationMicroseconds: 1_500, outcome: .ok,
+                reason: nil, isPastBudget: false, attributes: [])
+            ], lines: []))
+      }
+        + (error.map { message in
+          [
+            .line(
+              API.LooseLine(
+                line: line(message, severity: .error),
+                errorSite: API.ServerSite(
+                  fileID: "Shop/Orders.swift", function: "place(_:)", line: 41), sampledAt: nil,
+                before: []))
+          ]
+        } ?? []), process: process(version: version))
+    #expect(sent.status == 200, "\(String(decoding: sent.body, as: UTF8.self))")
+  }
+  try await hourly([
+    { server in
+      _ = try await createProject(server, "shop")
+      let key = try await createServerKey(server, "shop")
+      let agent = try await createToken(server, "daily-agent")
+      await credentials.set(key: key, ci: "", agent: agent)
+      try await roots(server, c1, 3)
+    },
+    { server in try await roots(server, c2, 2, error: "no stock") },
+    { server in
+      let environment = ["VIGIL_TOKEN=\(await credentials.agent)"]
+      try await roots(server, c3, 1)
+      try await waitForJournal(server, #""after_root_operations_sampled":2"#)
+      let judged = try server.journal().first {
+        $0.contains(#""after_root_operations_sampled":2"#)
+      }
+      let verdict = try #require(judged)
+      #expect(verdict.contains(#""before_root_operations_sampled":3"#), "\(verdict)")
+      #expect(verdict.contains(#""holds_a_whole_day":false"#), "\(verdict)")
+      let deploys = try await server.run(
+        ["deploys", "--project", "shop"], environment: environment)
+      let timeline = try await server.run(
+        ["timeline", "--project", "shop"], environment: environment)
+      let brief = try await brief(server, token: await credentials.agent, "1")
+      #expect(deploys.stdout.contains(#""root_operations_sampled":2"#), "\(deploys.stdout)")
+      #expect(
+        deploys.stdout.contains(#""root_operations_sampled_to_pass":1000"#), "\(deploys.stdout)")
+      #expect(deploys.stdout.contains(#""holds_a_whole_day":false"#), "\(deploys.stdout)")
+      #expect(timeline.stdout.contains(#""root_operations_sampled":3"#), "\(timeline.stdout)")
+      #expect(
+        brief.contains(
+          "2.0 root operations (2 sampled) after it, against 3.0 root operations (3 sampled) of the"
+        ),
+        "\(brief)")
+      #expect(brief.contains("judged no rate, duration or volume of an operation"), "\(brief)")
+      for text in [verdict, deploys.stdout, timeline.stdout, brief] {
+        #expect(!text.contains("session"), "\(text)")
+        #expect(!text.contains("crashed"), "\(text)")
+      }
+    },
+  ])
 }

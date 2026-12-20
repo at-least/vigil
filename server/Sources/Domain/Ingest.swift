@@ -136,8 +136,32 @@ public struct WatchedDeploy: Equatable, Sendable {
   }
 }
 
+/// How much of a day the window of a look at a server's deploy held, which says what of its operations was judged.
+public enum DayServed: String, Equatable, Sendable, Codable {
+  /// The look came before the window's end, and judged no operation.
+  case windowStillOpen
+  /// The window ended within the day, or others answered a part of it: no operation's volume was judged.
+  case underADay
+  /// A whole day that the deployed release served.
+  case wholeDay
+}
+
+/// What a look judged the deploy of, which says what its exposure counts.
+public enum JudgedService: Equatable, Sendable, Codable {
+  case app
+  case server(DayServed)
+
+  public var kind: ServiceKind {
+    switch self {
+    case .app: .app
+    case .server: .server
+    }
+  }
+}
+
 /// What a verdict compared: the counts of both windows and what rose. Its sentences are rendered when read.
 public struct Evidence: Equatable, Sendable, Codable {
+  public var service: JudgedService
   /// The look that decided: the window after runs from the deploy to it, the window before is as long.
   public var lookedAt: Timestamp
   /// The project's other releases in the window before the deploy.
@@ -145,8 +169,8 @@ public struct Evidence: Equatable, Sendable, Codable {
   /// The deployed release in the window after it.
   public var after: Exposure
   /// The units sampled that decide it: of an app the sessions in which a doubled crash rate would show, of a server
-  /// `minRoots`.
-  public var sessionsToDecide: Sampled
+  /// `minRoots`, the least a pass needs at its window's end.
+  public var unitsToDecide: Sampled
   public var regressions: [Regression]
   /// The deployed release's errors in the window after that made no group.
   public var unsymbolicated: Unsymbolicated
@@ -156,13 +180,15 @@ public struct Evidence: Equatable, Sendable, Codable {
   public var pendingReports: Int
 
   public init(
-    lookedAt: Timestamp, before: Exposure, after: Exposure, sessionsToDecide: Sampled,
+    service: JudgedService, lookedAt: Timestamp, before: Exposure, after: Exposure,
+    unitsToDecide: Sampled,
     regressions: [Regression], unsymbolicated: Unsymbolicated, pendingReports: Int
   ) {
+    self.service = service
     self.lookedAt = lookedAt
     self.before = before
     self.after = after
-    self.sessionsToDecide = sessionsToDecide
+    self.unitsToDecide = unitsToDecide
     self.regressions = regressions
     self.unsymbolicated = unsymbolicated
     self.pendingReports = pendingReports
@@ -225,7 +251,7 @@ public struct Regression: Equatable, Sendable, Codable {
   public var before: Int
   /// The same in the window after.
   public var after: Int
-  /// What the window before predicts for the window after, scaled by the rule's exposure: the sessions estimated for a
+  /// What the window before predicts for the window after, scaled by the rule's exposure: the units estimated for a
   /// group, sampled for the crash rate and an app's volume, the runs sampled for a failure rate; of a server's volume the
   /// day before's, at the lower of each origin's two rates, as `after` is; the p95 before of a duration; 0 for a new or
   /// returned error.
@@ -233,7 +259,7 @@ public struct Regression: Equatable, Sendable, Codable {
   /// `expected` without the 1 a rule adds to a count before (`smoothedExpectation`), once for each origin of an
   /// operation: the rate before itself, which a fix may bring back. A rule that adds none has `expected` here too.
   public var unsmoothed: Double
-  /// What `after` was counted over in the window after: the deployed release's sessions, or of failureRate and duration
+  /// What `after` was counted over in the window after: the deployed release's units, or of failureRate and duration
   /// the operation's runs. It is the rate a finding is opened
   /// at, which scales to another window's.
   public var exposure: Counted

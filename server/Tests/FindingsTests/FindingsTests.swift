@@ -257,9 +257,9 @@ let loggedErrorsGroup = FindingSubject.group(id: group, rule: .newError)
     judgeFix(
       of: checkout(.failureRate), evidence: evidence, outcome: nil, by: deploy,
       seen: Evidence(
-        lookedAt: now, before: Exposure(units: .whole(0), crashed: .whole(0)),
+        service: .app, lookedAt: now, before: Exposure(units: .whole(0), crashed: .whole(0)),
         after: Exposure(units: .whole(100), crashed: .whole(0)),
-        sessionsToDecide: Sampled(records: 100),
+        unitsToDecide: Sampled(records: 100),
         regressions: rule.map {
           [
             Regression(
@@ -293,8 +293,9 @@ let loggedErrorsGroup = FindingSubject.group(id: group, rule: .newError)
       rule,
       after: Exposure(
         units: counted(sampled: 100, estimated: 1e20), crashed: counted(sampled: 0, estimated: 0)
-      ),
-      subject: SubjectSeen()) == .tooFewSessions(have: Int(Int32.max), need: Int(Int32.max)))
+      ), of: .server,
+      subject: SubjectSeen())
+      == .tooFewUnits(of: .server, have: Int(Int32.max), need: Int(Int32.max)))
 }
 
 @Test func aRateThatDidNotFallIsARecurrence() {
@@ -337,9 +338,9 @@ func judgeFix(_ found: FindingEvidence, _ operation: OperationCounts, sessions: 
   judgeFix(
     fixRule(of: found, outcome: nil),
     seen: Evidence(
-      lookedAt: now, before: Exposure(units: .whole(0), crashed: .whole(0)),
+      service: .app, lookedAt: now, before: Exposure(units: .whole(0), crashed: .whole(0)),
       after: Exposure(units: .whole(sessions), crashed: .whole(0)),
-      sessionsToDecide: Sampled(records: 100), regressions: [], unsymbolicated: .none,
+      unitsToDecide: Sampled(records: 100), regressions: [], unsymbolicated: .none,
       pendingReports: 0), subject: seen(operation))
 }
 
@@ -422,7 +423,7 @@ func judgeFix(_ found: FindingEvidence, _ operation: OperationCounts, sessions: 
 @Test func theTermsOfARateAskForASampledMinimum() {
   let rule = fixRule(
     of: evidence(loggedErrorsGroup, before: 0, after: 10, expected: 0), outcome: .loggedError)
-  #expect(terms(of: rule) == .rate(.eventsOverSessions, perThousand: 20, over: 100))
+  #expect(terms(of: rule) == .rate(.eventsOverExposure, perThousand: 20, over: 100))
 }
 
 /// An operation's terms are its own rule's limits: the p95s that settle its fix, and the runs a thousand sessions held.
@@ -503,9 +504,9 @@ func judgeFix(_ found: FindingEvidence, _ operation: OperationCounts, sessions: 
       subject: .group(group, installs: GroupInstalls(installs: 3, isAtLeast: false)), events: 10,
       exposure: .whole(0), from: now, to: now))
   let few = Evidence(
-    lookedAt: now, before: Exposure(units: .whole(0), crashed: .whole(0)),
+    service: .app, lookedAt: now, before: Exposure(units: .whole(0), crashed: .whole(0)),
     after: Exposure(units: .whole(50), crashed: .whole(0)),
-    sessionsToDecide: minSessions, regressions: [], unsymbolicated: .none, pendingReports: 0)
+    unitsToDecide: minSessions, regressions: [], unsymbolicated: .none, pendingReports: 0)
   func judged(_ events: Int) -> FixJudgment {
     judgeFix(
       fixRule(of: logged, outcome: .loggedError), seen: few,
@@ -623,8 +624,9 @@ func judgeFix(
   judgeFix(
     fixRule(of: found, outcome: outcome),
     seen: Evidence(
-      lookedAt: now, before: Exposure(units: .whole(0), crashed: .whole(0)), after: after,
-      sessionsToDecide: Sampled(records: 100), regressions: [],
+      service: .app, lookedAt: now, before: Exposure(units: .whole(0), crashed: .whole(0)),
+      after: after,
+      unitsToDecide: Sampled(records: 100), regressions: [],
       unsymbolicated: Unsymbolicated(errors: unsymbolicated, missing: []),
       pendingReports: pendingReports),
     subject: SubjectSeen(groupEvents: WholeCount(problems: groupEvents)))
@@ -678,9 +680,10 @@ func decidedDeploy(
     verification: .decided(
       verdict: .inconclusive(reason: .deadline),
       evidence: Evidence(
-        lookedAt: hours(looked), before: Exposure(units: .whole(0), crashed: .whole(0)),
+        service: .app, lookedAt: hours(looked),
+        before: Exposure(units: .whole(0), crashed: .whole(0)),
         after: Exposure(units: sessions, crashed: .whole(0)),
-        sessionsToDecide: Sampled(records: 100), regressions: [],
+        unitsToDecide: Sampled(records: 100), regressions: [],
         unsymbolicated: Unsymbolicated(errors: unsymbolicated, missing: []),
         pendingReports: pendingReports)))
 }
@@ -706,7 +709,7 @@ func decidedDeploy(
   #expect(
     unsettled == [
       UnsettledFix(deploy: DeployID(rawValue: 3), why: .unsymbolicated(errors: 2)),
-      UnsettledFix(deploy: DeployID(rawValue: 4), why: .tooFewSessions(have: 60, need: 100)),
+      UnsettledFix(deploy: DeployID(rawValue: 4), why: .tooFewUnits(of: .app, have: 60, need: 100)),
       UnsettledFix(deploy: DeployID(rawValue: 5), why: .decidedBefore),
       UnsettledFix(deploy: DeployID(rawValue: 6), why: .decidedBefore),
       UnsettledFix(deploy: DeployID(rawValue: 8), why: .pendingReports(3)),
@@ -831,7 +834,8 @@ func groupOf(_ week: Untracked) -> Int64? {
 
 @Test func theWordsOfAnUnsettledFixNameTenDeploysOfEachKindAndCountTheRest() {
   let unsettled = (1...12).map {
-    UnsettledFix(deploy: DeployID(rawValue: Int64($0)), why: .tooFewSessions(have: $0, need: 100))
+    UnsettledFix(
+      deploy: DeployID(rawValue: Int64($0)), why: .tooFewUnits(of: .app, have: $0, need: 100))
   }
   #expect(
     unsettledFixWords(unsettled, project: "shop")
@@ -897,8 +901,8 @@ func judged(_ found: Regression, _ window: [OriginSeen], holdsAWholeDay: Bool = 
   return judgeFix(
     fixRule(of: .regression(found, deploy: DeployID(rawValue: 2)), outcome: nil),
     seen: Evidence(
-      lookedAt: now, before: Exposure(units: .whole(0), crashed: .whole(0)),
-      after: Exposure(units: .whole(2_000), crashed: .whole(0)), sessionsToDecide: minSessions,
+      service: .app, lookedAt: now, before: Exposure(units: .whole(0), crashed: .whole(0)),
+      after: Exposure(units: .whole(2_000), crashed: .whole(0)), unitsToDecide: minSessions,
       regressions: [], unsymbolicated: .none, pendingReports: 0),
     subject: SubjectSeen(
       operation: runs(ran, failed: failed), origins: window, holdsAWholeDay: holdsAWholeDay))
@@ -1020,8 +1024,29 @@ func day(_ sampled: Int, weight: Double, origin: Int64 = 1, leastRate: Double? =
   let rule = fixRule(of: .regression(fell, deploy: DeployID(rawValue: 2)), outcome: nil)
   #expect(
     exposureLacking(
-      rule, after: Exposure(units: .whole(2_000), crashed: .whole(0)), subject: SubjectSeen())
-      == .noWholeDayOfEnoughRuns)
+      rule, after: Exposure(units: .whole(2_000), crashed: .whole(0)), of: .server,
+      subject: SubjectSeen())
+      == .noWholeDay)
+  #expect(
+    exposureLacking(
+      rule, after: Exposure(units: .whole(2_000), crashed: .whole(0)), of: .server,
+      subject: SubjectSeen(holdsAWholeDay: true))
+      == .tooFewRunsInItsDay)
+  // the verdict's evidence says which
+  for (day, why) in [
+    (DayServed.underADay, UnsettledFix.Why.noWholeDay), (.wholeDay, .tooFewRunsInItsDay),
+  ] {
+    let evidence = Evidence(
+      service: .server(day), lookedAt: hours(4),
+      before: Exposure(units: .whole(2_000), crashed: .whole(0)),
+      after: Exposure(units: .whole(2_000), crashed: .whole(0)),
+      unitsToDecide: Sampled(records: 1_000), regressions: [], unsymbolicated: .none,
+      pendingReports: 0)
+    let held = FixDeploy(
+      deploy: DeployID(rawValue: 3), registeredAt: hours(2),
+      verification: .decided(verdict: .pass, evidence: evidence))
+    #expect(unsettledFix([held], rule: rule, declaredAt: hours(1)).map(\.why) == [why])
+  }
 }
 
 /// A rate changed within the window, or in the days before it, makes no fix of a volume that stayed down: the window's

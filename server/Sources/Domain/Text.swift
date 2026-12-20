@@ -78,16 +78,17 @@ public func unsettledFixWords(_ unsettled: [UnsettledFix], project: String) -> S
         + "of its group, which vigil events lists, and while reads fail vigil status has a reportsFailed line."
     )
   }
-  let few = unsettled.compactMap { one -> (DeployID, words: String)? in
-    if case .tooFewSessions(let have, let need) = one.why {
-      (one.deploy, "\(have) of \(need)")
+  let few = unsettled.compactMap { one -> (DeployID, units: String, words: String)? in
+    if case .tooFewUnits(let kind, let have, let need) = one.why {
+      (one.deploy, kind.units, "\(have) of \(need)")
     } else {
       nil
     }
   }
-  if !few.isEmpty {
+  // every deploy here is of the finding's one service
+  if let units = few.first?.units {
     sentences.append(
-      "\(deploys(few.map(\.0))) held the commit, but decided on too few sessions to judge this "
+      "\(deploys(few.map(\.0))) held the commit, but decided on too few \(units) to judge this "
         + "fix on (\(listed(few.map(\.words))))."
     )
   }
@@ -97,10 +98,17 @@ public func unsettledFixWords(_ unsettled: [UnsettledFix], project: String) -> S
       "\(deploys(fewRuns.map(\.deploy))) held the commit, but decided on too few runs of its operation to judge this "
         + "fix on, or on a window between what a fix leaves and what reopens it.")
   }
-  let underADay = unsettled.filter { $0.why == .noWholeDayOfEnoughRuns }
+  let underADay = unsettled.filter { $0.why == .noWholeDay }
   if !underADay.isEmpty {
     sentences.append(
-      "\(deploys(underADay.map(\.deploy))) held the commit, but served under a whole day, or a day with too few runs "
+      "\(deploys(underADay.map(\.deploy))) held the commit, but served no whole day, which a fix of a fall in runs is "
+        + "judged on alone: the next deploy, or a share of the runs answered by another release, came within it."
+    )
+  }
+  let quietDay = unsettled.filter { $0.why == .tooFewRunsInItsDay }
+  if !quietDay.isEmpty {
+    sentences.append(
+      "\(deploys(quietDay.map(\.deploy))) held the commit, but served a day with too few runs "
         + "of its operation to judge this fix on, or with a count between what a fix leaves and what reopens it. To "
         + "dismiss the finding accepts the level its runs had fallen to: a later fall reopens it only at half of that "
         + "level or less, and no fall does where that level was under \(Int(fellMinExpected)) runs."

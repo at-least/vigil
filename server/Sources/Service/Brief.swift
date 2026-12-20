@@ -137,11 +137,16 @@ private func briefFacts(_ id: FindingID, _ tx: ReadTx) throws -> BriefFacts? {
         })
   }
   if case .operation(let service, let name, let rule) = finding.subject {
-    guard let serviceName = try tx.serviceName(service) else {
-      throw QueryRefusal.storage("finding \(id.rawValue) is of no service \(service.rawValue)")
+    func nameOf(_ service: ServiceID) throws -> String {
+      guard let name = try tx.serviceName(service) else {
+        throw QueryRefusal.storage("finding \(id.rawValue) names no service \(service.rawValue)")
+      }
+      return name
     }
+    let origins: [OriginWindow] =
+      if case .look(_, _, let seen) = opening { seen.basis.origins } else { [] }
     operation = OperationFacts(
-      service: serviceName, name: name,
+      service: try nameOf(service), name: name,
       byRelease: try tx.operationByRelease(service: service, name: name, limit: briefListLimit)
         .map {
           OperationFacts.OfRelease(
@@ -149,6 +154,10 @@ private func briefFacts(_ id: FindingID, _ tx: ReadTx) throws -> BriefFacts? {
         },
       reasons: try tx.failureReasons(service: service, name: name, limit: briefListLimit).map {
         OperationFacts.Reason(words: $0.reason, count: $0.count)
+      },
+      origins: try origins.map {
+        OriginFacts(
+          service: try nameOf($0.after.origin), before: $0.before, after: $0.after.runs)
       })
     for run in try tx.sampleOperations(
       service: service, name: name, problemsAlone: rule == .failureRate || rule == .untracked,
@@ -179,7 +188,10 @@ private func briefFacts(_ id: FindingID, _ tx: ReadTx) throws -> BriefFacts? {
   let earlier = try tx.earlierFindings(
     project: finding.projectID, subject: finding.subject, before: id, limit: briefListLimit
   ).map { EarlierFinding(id: $0.id, subject: $0.subject, state: $0.state) }
-  let service = try tx.serviceName(finding.serviceID)
+  guard let service = try tx.serviceName(finding.serviceID) else {
+    throw QueryRefusal.storage(
+      "finding \(id.rawValue) names no service \(finding.serviceID.rawValue)")
+  }
   let gaps = try setupGaps(of: finding.projectID, tx).filter { gap in
     switch gap {
     case .notRegistered(let gapService, let version, let build),
@@ -196,7 +208,8 @@ private func briefFacts(_ id: FindingID, _ tx: ReadTx) throws -> BriefFacts? {
   }
   return BriefFacts(
     brief: Brief(
-      id: id, project: project, subject: finding.subject, state: finding.state,
+      id: id, project: project, kind: ServiceKind(named: service), subject: finding.subject,
+      state: finding.state,
       openedAt: finding.openedAt, opening: opening, group: group,
       operation: operation,
       related: related, earlier: earlier, crashesByGroup: crashesByGroup, ranOn: ranOn,

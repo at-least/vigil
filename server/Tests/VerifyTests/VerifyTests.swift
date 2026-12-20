@@ -187,6 +187,25 @@ func regressions(_ look: Look) -> [Regression] {
   #expect(decided(after: 0, hours: 24) == .inconclusive(reason: .noData))
 }
 
+/// A verdict says what of a day it was judged on, as its operations' volume is judged on a whole one alone.
+@Test func aServersEvidenceSaysTheDayItHeld() {
+  func day(hours: Int64, replacedAt: Int64? = nil, holdsAWholeDay: Bool = false) -> JudgedService {
+    var windows = windows(before: (1_000, 0), after: (1_000, 0))
+    windows.holdsAWholeDay = holdsAWholeDay
+    switch look(
+      WatchedDeploy(
+        at: deployedAt, kind: .server, isBaseline: false, replacedAt: replacedAt.map(at(hours:))),
+      now: at(hours: hours), windows: windows)
+    {
+    case .wait(_, let evidence), .decide(_, let evidence): return evidence.service
+    }
+  }
+  #expect(day(hours: 23) == .server(.windowStillOpen))
+  #expect(day(hours: 3, replacedAt: 3) == .server(.underADay))
+  #expect(day(hours: 24) == .server(.underADay))
+  #expect(day(hours: 24, holdsAWholeDay: true) == .server(.wholeDay))
+}
+
 /// A server's looks while its window is open find its new errors, and the last of them is at the window's end.
 @Test func aServersLooksBeforeItsWindowsEndOpenItsNewErrors() {
   func waiting(_ kind: ServiceKind, minutes: Int64) -> (next: Timestamp, found: [FindingSubject])? {

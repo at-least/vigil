@@ -68,12 +68,15 @@ public struct GroupHour: Equatable, Sendable {
   }
 }
 
-public struct SessionHour: Equatable, Sendable {
+/// An hour's exposure of a project's services of one kind.
+public struct ExposureHour: Equatable, Sendable {
   public var hour: Int64
+  public var kind: ServiceKind
   public var exposure: Exposure
 
-  public init(hour: Int64, exposure: Exposure) {
+  public init(hour: Int64, kind: ServiceKind, exposure: Exposure) {
     self.hour = hour
+    self.kind = kind
     self.exposure = exposure
   }
 }

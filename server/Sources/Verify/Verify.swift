@@ -186,9 +186,16 @@ public func mayDecide(_ deploy: WatchedDeploy, now: Timestamp, windows: Windows)
 /// errors are is still unknown.
 public func look(_ deploy: WatchedDeploy, now: Timestamp, windows: Windows) -> Look {
   let need = deploy.unitsToDecide(before: windows.before)
+  let service: JudgedService =
+    switch deploy.kind {
+    case .app: .app
+    case .server where now < deploy.windowEnd: .server(.windowStillOpen)
+    case .server: .server(windows.holdsAWholeDay ? .wholeDay : .underADay)
+    }
   func evidence(_ regressions: [Regression]) -> Evidence {
     Evidence(
-      lookedAt: now, before: windows.before, after: windows.after, sessionsToDecide: need,
+      service: service,
+      lookedAt: now, before: windows.before, after: windows.after, unitsToDecide: need,
       regressions: regressions, unsymbolicated: windows.unsymbolicated,
       pendingReports: windows.pendingReports)
   }
@@ -241,7 +248,7 @@ func firstEventRegression(_ group: GroupCount, sessions: Counted) -> Regression?
   return nil
 }
 
-/// A group's count rose over what its count before predicts over the estimated sessions: its count is whole, as every
+/// A group's count rose over what its count before predicts over the estimated units: its count is whole, as every
 /// problem is sent, so its exposure is the whole's estimate (6.3).
 func errorRates(_ windows: Windows) -> [Regression] {
   guard windows.before.units.sampled > .zero, windows.after.units.sampled > .zero else {

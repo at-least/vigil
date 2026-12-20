@@ -15,7 +15,7 @@ public func rose(_ count: Sampled, expected: Expected<Sampled>) -> Bool {
   rose(count.records, expected.count)
 }
 
-/// A group's events rose over what the estimated sessions predict.
+/// A group's events rose over what the estimated units predict.
 public func rose(_ count: WholeCount, expected: Expected<Estimated>) -> Bool {
   rose(count.problems, expected.count)
 }

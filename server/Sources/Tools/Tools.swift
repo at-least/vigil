@@ -109,10 +109,12 @@ public let tools: [Tool] = [
   Tool(
     name: .timeline,
     summary:
-      "A group's events by hour, or without a group a project's sessions and crashed sessions, estimated "
-      + "with those sampled beside them (sessions_sampled, crashed_sampled)",
+      "A group's events by hour, or without a group a project's sessions and crashed sessions and its servers' "
+      + "root operations, estimated with those sampled beside them (sessions_sampled, crashed_sampled, "
+      + "root_operations_sampled)",
     details:
-      "Rows are the hours that hold any, counted by whole minutes; about.no_data true means none did. "
+      "Rows are the hours that hold any, counted by whole minutes; about.no_data true means none did. An hour in "
+      + "which the project's apps and its servers both sent has a row of each. "
       + "Without from_ms and to_ms the window is the last \(defaultWindowHours) hours.",
     parameters: [
       project,
@@ -151,8 +153,11 @@ public let tools: [Tool] = [
       + "production record or settings call. Each has its commit range "
       + "(the registered commits since the previous deploy's, or why they are unknown), its verification "
       + "(watching until its next look, or decided: pass, regressed or inconclusive, with the sessions "
-      + "and crashed sessions compared, estimated with those sampled beside them, the sessions sampled "
-      + "that are enough to decide it, and what rose, a duration's before and after being p95s in microseconds; one that watches past them names the fixes it "
+      + "and crashed sessions compared, or of a server the root operations, estimated with those sampled beside them, "
+      + "the sessions sampled that are enough to decide it, or the root operations sampled in each window that a "
+      + "server's pass needs, as it is decided at its window's end (but a first deploy at its first look, which never "
+      + "passes), and whether that window was a whole day its "
+      + "release served (holds_a_whole_day), as an operation's volume is judged on such a day alone; and what rose, a duration's before and after being p95s in microseconds; an app's that watches on past its sessions to decide names the fixes it "
       + "waits to judge) and the findings its looks and its verdict opened "
       + "(a new or returned error opens at the first look that sees it; the verdict's journal line names "
       + "those the verdict's own look opened). A release whose "

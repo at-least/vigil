@@ -34,8 +34,8 @@ extension Routes {
           .init(atMs: $0.hour * 3_600_000, events: $0.events)
         }
       } else {
-        rows = try await service.sessionHours(slug: slug, window: asked).map {
-          .init(atMs: $0.hour * 3_600_000, exposure: $0.exposure)
+        rows = try await service.exposureHours(slug: slug, window: asked).map {
+          .init(atMs: $0.hour * 3_600_000, exposure: ExposureJSON($0.exposure, of: $0.kind))
         }
       }
     } catch {
@@ -151,7 +151,7 @@ struct GroupsJSON: Encodable {
 }
 
 struct TimelineJSON: Encodable {
-  /// A group's hour has events; a project's has sessions and crashed, estimated, with those sampled beside them.
+  /// A group's hour has events; a project's has its apps' exposure or its servers', an hour with both a row of each.
   struct Row: Encodable {
     var atMs: Int64
     var events: Int?
@@ -162,9 +162,9 @@ struct TimelineJSON: Encodable {
       self.events = events
     }
 
-    init(atMs: Int64, exposure: Exposure) {
+    init(atMs: Int64, exposure: ExposureJSON) {
       self.atMs = atMs
-      self.exposure = ExposureJSON(exposure)
+      self.exposure = exposure
     }
 
     enum CodingKeys: String, CodingKey {

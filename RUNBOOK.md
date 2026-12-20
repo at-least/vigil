@@ -347,8 +347,11 @@ compares them with the server's events.
 - `worker: not read` (`report`, `reason`): a report that will not be read, and why.
 - `worker: deleted meanwhile` (`report`): its project was deleted, or the sweep took it, before its read.
 - `verify: found` (`deploy`, `findings`): a look opened findings before its verdict.
-- `verdict` (`deploy`, `verdict`, `before_sessions_sampled`, `after_sessions_sampled`, `regressions`,
-  `unsymbolicated`, `pending_reports`, `findings`): a deploy decided. The sessions sampled are those it was decided on;
+- `verdict` (`deploy`, `verdict`, `before_sessions_sampled`?, `after_sessions_sampled`?,
+  `before_root_operations_sampled`?, `after_root_operations_sampled`?, `holds_a_whole_day`?, `regressions`,
+  `unsymbolicated`, `pending_reports`, `findings`): a deploy decided, on the sessions sampled of an app or the root
+  operations sampled of a server. A server's says whether its window was a whole day its release served, as an
+  operation's volume is judged on such a day alone;
   `pending_reports` the window's production reports still to be read at the verdict (waiting, or a failed read due
   again; none the worker gave up on, `worker: not read`), whose crashes are in none of its counts,
   so it verifies no fix.
@@ -414,7 +417,7 @@ WHERE r.service_id = ? GROUP BY r.id;
 ```
 
 5. Why a deploy got its verdict, or when its next look is, and its commit range (`verification` holds
-   `decided.verdict` and `decided.evidence`: before, after, regressions, sessionsToDecide, unsymbolicated, pendingReports); the
+   `decided.verdict` and `decided.evidence`: service, before, after, regressions, unitsToDecide, unsymbolicated, pendingReports); the
    journal's `verdict` line says the same:
 
 ```sql

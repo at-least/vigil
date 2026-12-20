@@ -4,7 +4,7 @@ public import Domain
 public enum FixRule: Equatable, Sendable {
   /// A crash or hang group: one event is a recurrence, and `minSessions` without one verify its fix.
   case anyEvent
-  /// A logged error's group, and any group's error_rate: its events, whole, over the estimated sessions.
+  /// A logged error's group, and any group's error_rate: its events, whole, over the estimated units.
   case eventRate(OpenedRate<Estimated>)
   /// The crash rate: the crashes sampled over the sessions sampled.
   case crashRate(OpenedRate<Sampled>)
@@ -371,14 +371,18 @@ private func isBack(
 /// What a window holds of one thing a fix is judged on, and what it must hold.
 private struct Held {
   enum Unit {
-    case sessions, runs
-    /// A day the release served whole, with enough of the operation's runs in it.
+    /// The deploy's service's: an app's sessions, or a server's root operations.
+    case exposure
+    case runs
+    /// A day the release served whole.
     case day
+    /// The operation's runs in such a day.
+    case runsOfTheDay
   }
 
   var have: Double
   var need: Double
-  var unit = Unit.sessions
+  var unit = Unit.exposure
 }
 
 /// What a window must hold for the rule to judge its fix: `minSessions` sampled of what a rate is over, with what shows
@@ -395,7 +399,7 @@ private func held(_ rule: FixRule, after: Exposure, subject: SubjectSeen) -> [He
     let unit: Held.Unit =
       switch rule {
       case .failureRate, .problemRate: .runs
-      case .anyEvent, .eventRate, .crashRate, .duration, .volume: .sessions
+      case .anyEvent, .eventRate, .crashRate, .duration, .volume: .exposure
       }
     return [
       Held(have: rate.sampled.amount, need: minSessions.amount, unit: unit),
@@ -421,20 +425,23 @@ private func held(_ rule: FixRule, after: Exposure, subject: SubjectSeen) -> [He
     case .wholeDay:
       return [
         Held(have: subject.holdsAWholeDay ? 1 : 0, need: 1, unit: .day),
-        Held(have: volume.over.amount, need: need, unit: .day),
+        Held(have: volume.over.amount, need: need, unit: .runsOfTheDay),
       ]
     }
   }
 }
 
 /// What the window after lacks of what the rule judges a fix on, nil when it holds it.
-func exposureLacking(_ rule: FixRule, after: Exposure, subject: SubjectSeen) -> UnsettledFix.Why? {
+func exposureLacking(
+  _ rule: FixRule, after: Exposure, of kind: ServiceKind, subject: SubjectSeen
+) -> UnsettledFix.Why? {
   guard let lacking = held(rule, after: after, subject: subject).first(where: { $0.have < $0.need })
   else { return nil }
   return switch lacking.unit {
-  case .sessions: .tooFewSessions(have: said(lacking.have), need: said(lacking.need))
+  case .exposure: .tooFewUnits(of: kind, have: said(lacking.have), need: said(lacking.need))
   case .runs: .tooFewOperations
-  case .day: .noWholeDayOfEnoughRuns
+  case .day: .noWholeDay
+  case .runsOfTheDay: .tooFewRunsInItsDay
   }
 }
 
@@ -484,7 +491,7 @@ public func terms(of rule: FixRule) -> FixTerms {
   let estimated = Estimated(weight: 1_000)
   return switch rule {
   case .anyEvent: .gone
-  case .eventRate(let opened): rate(opened, .eventsOverSessions, estimated)
+  case .eventRate(let opened): rate(opened, .eventsOverExposure, estimated)
   case .crashRate(let opened): rate(opened, .crashesOverSessionsSampled, sampled)
   case .failureRate(let opened, let origins):
     .rate(
@@ -521,7 +528,7 @@ func whyItVerifiesNoFix(_ rule: FixRule, _ seen: Evidence, subject: SubjectSeen)
   if seen.pendingReports > 0 {
     return .pendingReports(seen.pendingReports)
   }
-  return exposureLacking(rule, after: seen.after, subject: subject)
+  return exposureLacking(rule, after: seen.after, of: seen.service.kind, subject: subject)
 }
 
 /// A fix no deploy has settled by then was likely merged under another commit, never merged, or brought by a deploy
@@ -547,7 +554,10 @@ public func unsettledFix(_ deploys: [FixDeploy], rule: FixRule, declaredAt: Time
       evidence.lookedAt >= declaredAt && held.registeredAt.map { $0 <= evidence.lookedAt } ?? false
     let why =
       judgedIt
-      ? whyItVerifiesNoFix(rule, evidence, subject: SubjectSeen()) ?? .tooCloseToTell
+      ? whyItVerifiesNoFix(
+        rule, evidence,
+        subject: SubjectSeen(holdsAWholeDay: evidence.service == .server(.wholeDay)))
+        ?? .tooCloseToTell
       : .decidedBefore
     return UnsettledFix(deploy: held.deploy, why: why)
   }

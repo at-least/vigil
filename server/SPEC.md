@@ -987,7 +987,7 @@ installs.
   root operations, with `minRoots` of them on each side for a pass. No report of a server's waits to be read: a logged
   error's site needs no symbol file, so ingest groups it in the transaction that stores it, and no verdict waits
   past its window's end. `volume` is judged on a whole window alone (below), so not of a release the next deploy
-  replaced sooner.
+  replaced sooner, which the look's evidence says (`JudgedService`).
 - A fix is judged at its deploy's verdict alone, and the sessions that show a doubled rate may be far fewer than those
   that show a fall to a fifth (6.5). So a look that could decide and finds no regression waits on for a fix it holds,
   while the window lacks what the fix is judged on, shows no recurrence and at its pace so far holds enough by the
@@ -1144,10 +1144,11 @@ installs.
     holding its commit still watching, whether none holds it, one decided on too little exposure or on a window with
     unsymbolicated errors or reports still to be read, or one was registered after its verdict, which judged no fix. Its
     words say which: each decided deploy whose release registered the commit is an `UnsettledFix` (the deploy, and
-    `unsymbolicated`, `pendingReports`, `tooFewSessions`, `tooFewOperations`, `noWholeDayOfEnoughRuns`, `tooCloseToTell`
-    or `decidedBefore`), computed by `unsettledFix` from what `judgeFix` read and worded once by `unsettledFixWords`,
-    which `status` and the brief's Next both show, naming the setup item's brief where a missing symbol file is the
-    cause; whether the commit was merged and released is asked only where no deploy's release holds it.
+    `unsymbolicated`, `pendingReports`, `tooFewUnits`, `tooFewOperations`, `noWholeDay`, `tooFewRunsInItsDay`,
+    `tooCloseToTell` or `decidedBefore`), computed by `unsettledFix` from what `judgeFix` read and worded once by
+    `unsettledFixWords`, which `status` and the brief's Next both show, naming the setup item's brief where a missing
+    symbol file is the cause; whether the commit was merged and released is asked only where no deploy's release holds
+    it.
 - A verdict judges its fixes before it settles its regressions, so one of a fault whose fix it verifies (gone to a fifth
   of the rate it was opened at, and still over the other releases') is a finding of its own, not a line in the log of
   one that is done.

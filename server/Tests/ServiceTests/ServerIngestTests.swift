@@ -708,3 +708,21 @@ private func ingest(_ plan: IngestPlan, by service: Service) async throws -> Ing
   let (outcome, _) = try await service.ingest(plan, project: shop, now: now)
   return outcome
 }
+
+/// A session and a root operation are no one sum: an hour with both has a row of each.
+@Test func anHoursSessionsAndRootOperationsAreApart() async throws {
+  let (service, app, _) = try await makeService()
+  try await service.store.write { tx in
+    let release = try tx.release(service: app, version: "1", build: "1", debugIDs: [])
+    for _ in 1...3 {
+      try tx.countUnit(service: app, release: release, at: now, weight: Estimated(weight: 1))
+    }
+  }
+  _ = try await service.send(
+    batch(parts: [part("t-1", sampledAt: quarter, spans: [span("t-1", "1")])]))
+  let hours = try await service.store.read { tx in
+    try tx.exposureHours(project: shop, fromMinute: now.minute, toMinute: now.minute)
+  }
+  #expect(hours.map(\.kind) == [.app, .server])
+  #expect(hours.map(\.exposure.units.sampled.records) == [3, 1])
+}

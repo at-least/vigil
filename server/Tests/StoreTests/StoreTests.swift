@@ -798,9 +798,9 @@ final class QueryEnd: Sendable {
 @Test func aGroupIsReturnedOnlyWhileItsNewestFindingIsAVerifiedError() async throws {
   let (store, _) = try await makeStore()
   let evidence = Evidence(
-    lookedAt: now, before: Exposure(units: .whole(0), crashed: .whole(0)),
+    service: .app, lookedAt: now, before: Exposure(units: .whole(0), crashed: .whole(0)),
     after: Exposure(units: .whole(0), crashed: .whole(0)),
-    sessionsToDecide: Sampled(records: 100), regressions: [], unsymbolicated: .none,
+    unitsToDecide: Sampled(records: 100), regressions: [], unsymbolicated: .none,
     pendingReports: 0)
   let fix = CommitSHA(rawValue: "c9c9c9c9c9c9c9c9c9c9c9c9c9c9c9c9c9c9c9c9")
   func returned(_ rules: [(GroupRule, FindingState)], registered: [CommitSHA] = [fix])
@@ -888,9 +888,9 @@ final class QueryEnd: Sendable {
   let agent = TokenName(rawValue: "a")
   let commit = try #require(CommitSHA(sha: String(repeating: "c9", count: 20)))
   let evidence = Evidence(
-    lookedAt: now, before: Exposure(units: .whole(0), crashed: .whole(0)),
+    service: .app, lookedAt: now, before: Exposure(units: .whole(0), crashed: .whole(0)),
     after: Exposure(units: .whole(0), crashed: .whole(0)),
-    sessionsToDecide: Sampled(records: 100), regressions: [], unsymbolicated: .none,
+    unitsToDecide: Sampled(records: 100), regressions: [], unsymbolicated: .none,
     pendingReports: 0)
   let read = try await store.write { tx in
     _ = try tx.insertProject(slug: "a")
@@ -974,9 +974,9 @@ final class QueryEnd: Sendable {
 @Test func aDeployThatOpenedAFindingStillSettledItAfterAnotherReopenedIt() async throws {
   let (store, _) = try await makeStore()
   let evidence = Evidence(
-    lookedAt: now, before: Exposure(units: .whole(0), crashed: .whole(0)),
+    service: .app, lookedAt: now, before: Exposure(units: .whole(0), crashed: .whole(0)),
     after: Exposure(units: .whole(0), crashed: .whole(0)),
-    sessionsToDecide: Sampled(records: 100), regressions: [], unsymbolicated: .none,
+    unitsToDecide: Sampled(records: 100), regressions: [], unsymbolicated: .none,
     pendingReports: 0)
   let settled = try await store.write { tx in
     _ = try tx.insertProject(slug: "a")
@@ -1220,9 +1220,9 @@ final class QueryEnd: Sendable {
 @Test func aProblemIsHeldBackOnlyByADeployYetToJudgeIt() async throws {
   let (store, _) = try await makeStore()
   let evidence = Evidence(
-    lookedAt: now, before: Exposure(units: .whole(0), crashed: .whole(0)),
+    service: .app, lookedAt: now, before: Exposure(units: .whole(0), crashed: .whole(0)),
     after: Exposure(units: .whole(0), crashed: .whole(0)),
-    sessionsToDecide: Sampled(records: 100), regressions: [], unsymbolicated: .none,
+    unitsToDecide: Sampled(records: 100), regressions: [], unsymbolicated: .none,
     pendingReports: 0)
   try await store.write { tx in
     _ = try tx.insertProject(slug: "a")

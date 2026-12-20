@@ -92,15 +92,24 @@ func markdown(_ brief: Brief, _ trim: Trim) -> String {
   case .look(let deploy, let evidence, let regression):
     out +=
       "Deploy \(deploy.id.rawValue) at \(iso(deploy.at)), looked at \(iso(evidence.lookedAt)): "
-      + "\(exposureText(evidence.after)) after it, against \(exposureText(evidence.before)) of the other "
-      + "releases in as many minutes before; \(evidence.sessionsToDecide.records) sessions sampled are "
-      + "enough to decide it.\n\n"
+      + "\(exposureText(evidence.after, of: evidence.service.kind)) after it, against "
+      + "\(exposureText(evidence.before, of: evidence.service.kind)) of the other "
+      + "releases in as many minutes before; \(toDecideText(evidence)).\n\n"
     out += unsymbolicatedText(evidence.unsymbolicated)
     out += pendingReportsText(evidence.pendingReports)
-    out += "\(foundText(regression))\n\nThe deployed release:\n\n"
+    out += "\(foundText(regression))\n\n"
+    if let operation = brief.operation {
+      out += originsText(operation, by: regression)
+      if operation.origins.count > maxBriefListRows {
+        cuts.append(
+          "origins of the operation: the \(maxBriefListRows) that moved most of \(operation.origins.count) shown"
+        )
+      }
+    }
+    out += "The deployed release:\n\n"
     out += fenced(releaseText(deploy.release))
   case .untracked(let week):
-    out += untrackedText(week)
+    out += untrackedText(week, of: brief.kind)
   }
 
   out += "\n## Suspect commits\n\n"
@@ -235,16 +244,16 @@ func markdown(_ brief: Brief, _ trim: Trim) -> String {
     switch sample.of {
     case .report(let id, let loggedAt, _):
       name = "report \(id.rawValue)"
-      time = loggedAt.map { "logged \(iso($0)) by its install's clock, " } ?? ""
-      end = loggedAt == nil ? "it arrived" : "the app logged it"
+      time = loggedAt.map { "logged \(iso($0)) by its \(brief.kind.instance)'s clock, " } ?? ""
+      end = loggedAt == nil ? "it arrived" : "it was logged"
     case .operation(let run):
       name = "operation \(run.id.rawValue)"
-      time = "started \(iso(run.startedAt)) by its install's clock, "
+      time = "started \(iso(run.startedAt)) by its \(brief.kind.instance)'s clock, "
       end = "it ended"
     }
     out +=
-      "### \(name.prefix(1).uppercased() + name.dropFirst()), \(time)arrived \(iso(sample.receivedAt)), install "
-      + "\(sample.instance.prefix(36))\n\n"
+      "### \(name.prefix(1).uppercased() + name.dropFirst()), \(time)arrived \(iso(sample.receivedAt)), "
+      + "\(brief.kind.instance) \(sample.instance.prefix(36))\n\n"
     switch sample.of {
     case .report(_, _, let resolved):
       out += "Its release, then each exception, innermost frame first:\n\n"
@@ -262,7 +271,7 @@ func markdown(_ brief: Brief, _ trim: Trim) -> String {
     }
     let lines = sample.lines.suffix(trim.lines)
     out +=
-      "\nIts install's last lines in the \(sampleLinesWindow / 60_000_000) minutes before \(end):\n\n"
+      "\nIts \(brief.kind.instance)'s last lines in the \(sampleLinesWindow / 60_000_000) minutes before \(end):\n\n"
     out +=
       lines.isEmpty
       ? "None.\n"
@@ -343,14 +352,15 @@ func foundText(_ found: Regression) -> String {
 }
 
 /// What the daily pass counted of a subject's week.
-func untrackedText(_ week: Untracked) -> String {
+func untrackedText(_ week: Untracked, of kind: ServiceKind) -> String {
   let time = "\(iso(week.from)) to \(iso(week.to))"
   switch week.subject {
   case .group(let group, let installs):
     return
       "The daily pass found group \(group.rawValue), which no finding had named, with events from "
       + "\(time): \(week.events) events from "
-      + "\(installs.isAtLeast ? "at least " : "")\(installs.installs) installs.\n"
+      + "\(installs.isAtLeast ? "at least " : "")\(installs.installs) "
+      + (kind == .app ? "installs" : "processes") + ".\n"
   case .operation:
     return
       "The daily pass found an operation, named below, which no finding had named, with problems (failed, or past "
@@ -554,7 +564,7 @@ func nextText(_ brief: Brief) -> String {
   case .fixed(let commit, _, _):
     return
       "Wait: a deploy whose release registered \(commit.rawValue) verifies it or reopens it at its verdict: "
-      + "\(termsText(brief.fixTerms))."
+      + "\(termsText(brief.fixTerms, of: brief.kind))."
       + (brief.unsettledFix.isEmpty
         ? "" : " " + unsettledFixWords(brief.unsettledFix, project: brief.project)) + "\n"
   case .verified:
@@ -566,16 +576,16 @@ func nextText(_ brief: Brief) -> String {
 }
 
 /// What a window of a release that holds the fix shows when it worked, and when it did not.
-func termsText(_ terms: FixTerms) -> String {
-  let sessions = "at least \(minSessions.records) sessions sampled"
+func termsText(_ terms: FixTerms, of kind: ServiceKind) -> String {
   switch terms {
   case .gone:
-    return "one event of it reopens it, and \(sessions) without one verify it"
+    return
+      "one event of it reopens it, and at least \(minSessions.records) \(kind.units) sampled without one verify it"
   case .rate(let counted, let perThousand, let over):
     let fewest = "at least \(minSessions.records) of them sampled"
     let (count, exposure) =
       switch counted {
-      case .eventsOverSessions: ("events", "sessions, estimated, \(fewest)")
+      case .eventsOverExposure: ("events", "\(kind.units), estimated, \(fewest)")
       case .crashesOverSessionsSampled: ("crashed sessions", "sessions sampled")
       case .problemsOverRuns: ("problems", "runs of the operation, estimated, \(fewest)")
       case .problemsOverRunsSampled: ("problems", "runs of the operation sampled")
@@ -633,10 +643,61 @@ func isoMilliseconds(_ milliseconds: Int64) -> String {
   Date(timeIntervalSince1970: Double(milliseconds) / 1_000).formatted(.iso8601)
 }
 
-/// Sessions and crashed sessions estimated, with those sampled beside them.
-func exposureText(_ exposure: Exposure) -> String {
-  "\(tenths(exposure.units.estimated.weight)) sessions (\(exposure.units.sampled.records) sampled), "
-    + "\(tenths(exposure.crashed.estimated.weight)) crashed (\(exposure.crashed.sampled.records) sampled)"
+/// The units estimated, with those sampled beside them, and of an app the crashed sessions: a server sends no crash.
+func exposureText(_ exposure: Exposure, of kind: ServiceKind) -> String {
+  let units =
+    "\(tenths(exposure.units.estimated.weight)) \(kind.units) (\(exposure.units.sampled.records) sampled)"
+  return switch kind {
+  case .app:
+    "\(units), \(tenths(exposure.crashed.estimated.weight)) crashed (\(exposure.crashed.sampled.records) sampled)"
+  case .server: units
+  }
+}
+
+/// How many units sampled decide the deploy, and of a server whether an operation's fall could be found.
+func toDecideText(_ evidence: Evidence) -> String {
+  let units = "\(evidence.unitsToDecide.records) \(evidence.service.kind.units) sampled"
+  switch evidence.service {
+  case .app:
+    return "\(units) are enough to decide it"
+  case .server(let day):
+    let pass = "a server's deploy is decided at its window's end, and a pass needs \(units) in each"
+    return switch day {
+    case .windowStillOpen:
+      "\(pass). This look came before that end and judged no rate, duration or volume of an operation: the deploys "
+        + "tool has the verdict once it is given"
+    case .underADay:
+      "\(pass). The window held no whole day that the release served, so no operation's volume was judged"
+    case .wholeDay: pass
+    }
+  }
+}
+
+/// The origins a rule judged the operation by, each held to its own runs before, or nothing where its own service is the
+/// one origin.
+func originsText(_ operation: OperationFacts, by found: Regression) -> String {
+  guard operation.origins.contains(where: { $0.service != operation.service }) else { return "" }
+  func runs(_ runs: OriginRuns) -> String {
+    "\(tenths(runs.count.estimated.weight)) runs (\(runs.count.sampled.records) sampled, "
+      + "\(runs.failed.records) of them problems)"
+  }
+  let byDay = if case .days = found.basis { true } else { false }
+  // what moved of each: the runs a volume lost, or the problems a failure rate has
+  func moved(_ origin: OriginFacts) -> Double {
+    byDay
+      ? origin.before.count.estimated.weight - origin.after.count.estimated.weight
+      : origin.after.failed.amount
+  }
+  return
+    "Judged by each service whose instances started its traces, against that service's own runs before"
+    + (byDay
+      ? ", those that lost most first. One counts for no more than it ran before, one with no run before is left out, "
+        + "and both days are taken at the lower of its two rates, so what the rule counted is under these sums:\n\n"
+      : ", those with most problems first:\n\n")
+    + fenced(
+      operation.origins.sorted { moved($0) > moved($1) }.prefix(maxBriefListRows).map {
+        "\(cut($0.service, to: maxNameBytes)): \(runs($0.after)) after, \(runs($0.before)) before"
+      }.joined(separator: "\n")) + "\n"
 }
 
 /// One decimal, the same in every locale.

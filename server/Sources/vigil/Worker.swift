@@ -131,8 +131,8 @@ func verify(_ service: Service) async {
       journal(
         VerdictLine(
           deploy: one.deploy.rawValue, verdict: verdict,
-          beforeSessionsSampled: evidence.before.units.sampled.records,
-          afterSessionsSampled: evidence.after.units.sampled.records,
+          before: evidence.before.units.sampled, after: evidence.after.units.sampled,
+          of: evidence.service,
           regressions: evidence.regressions.count,
           unsymbolicated: evidence.unsymbolicated.errors, pendingReports: evidence.pendingReports,
           findings: one.opened.map(\.rawValue)))
@@ -220,9 +220,13 @@ struct VerdictLine: JournalEvent {
   var msg = "verdict"
   var deploy: Int64
   var verdict: Verdict
-  /// The sessions sampled, which decide (6.4).
-  var beforeSessionsSampled: Int
-  var afterSessionsSampled: Int
+  /// The units sampled, which decide (6.4): an app's sessions, or a server's root operations.
+  var beforeSessionsSampled: Int?
+  var afterSessionsSampled: Int?
+  var beforeRootOperationsSampled: Int?
+  var afterRootOperationsSampled: Int?
+  /// Of a server: whether its window was a whole day its release served, on which alone volume is judged.
+  var holdsAWholeDay: Bool?
   var regressions: Int
   /// The release's errors in the window that made no group.
   var unsymbolicated: Int
@@ -234,7 +238,31 @@ struct VerdictLine: JournalEvent {
     case msg, deploy, verdict, regressions, unsymbolicated, findings
     case beforeSessionsSampled = "before_sessions_sampled"
     case afterSessionsSampled = "after_sessions_sampled"
+    case beforeRootOperationsSampled = "before_root_operations_sampled"
+    case afterRootOperationsSampled = "after_root_operations_sampled"
+    case holdsAWholeDay = "holds_a_whole_day"
     case pendingReports = "pending_reports"
+  }
+
+  init(
+    deploy: Int64, verdict: Verdict, before: Sampled, after: Sampled, of service: JudgedService,
+    regressions: Int, unsymbolicated: Int, pendingReports: Int, findings: [Int64]
+  ) {
+    self.deploy = deploy
+    self.verdict = verdict
+    self.regressions = regressions
+    self.unsymbolicated = unsymbolicated
+    self.pendingReports = pendingReports
+    self.findings = findings
+    switch service {
+    case .app:
+      beforeSessionsSampled = before.records
+      afterSessionsSampled = after.records
+    case .server(let day):
+      beforeRootOperationsSampled = before.records
+      afterRootOperationsSampled = after.records
+      holdsAWholeDay = day == .wholeDay
+    }
   }
 }
 

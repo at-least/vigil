@@ -27,9 +27,9 @@ extension GroupHour {
   }
 }
 
-extension SessionHour {
+extension ExposureHour {
   init(row: SQLiteRow) throws {
-    self.init(hour: try row["hour"], exposure: try Exposure(sums: row))
+    self.init(hour: try row["hour"], kind: try row.raw("kind"), exposure: try Exposure(sums: row))
   }
 }
 
@@ -116,17 +116,18 @@ extension ReadTx {
     ).map(GroupHour.init(row:))
   }
 
-  /// A project's sessions and crashed sessions by hour in the minutes [from, to], oldest first.
-  public func sessionHours(project: ProjectID, fromMinute: Int64, toMinute: Int64) throws
-    -> [SessionHour]
+  /// The exposure of a project's apps, and of its servers, by hour in the minutes [from, to], oldest first.
+  public func exposureHours(project: ProjectID, fromMinute: Int64, toMinute: Int64) throws
+    -> [ExposureHour]
   {
     try db.rows(
       """
-      SELECT minute / 60 AS hour, \(sql: exposureSums) FROM exposure_minutes
-      WHERE service_id IN (\(sql: servicesOf(project))) AND minute BETWEEN \(fromMinute) AND \(toMinute)
-      GROUP BY hour ORDER BY hour
+      SELECT minute / 60 AS hour, services.kind, \(sql: exposureSums) FROM services
+      JOIN exposure_minutes ON exposure_minutes.service_id = services.id
+      WHERE services.project_id = \(project.rawValue) AND minute BETWEEN \(fromMinute) AND \(toMinute)
+      GROUP BY hour, services.kind ORDER BY hour, services.kind
       """
-    ).map(SessionHour.init(row:))
+    ).map(ExposureHour.init(row:))
   }
 
   /// A group's reports received in [from, to] with an id below `beforeID`, newest first, at most `limit`.
