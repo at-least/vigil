@@ -1,4 +1,4 @@
-# What vigil's Linux gate runs in (OneGate's `onegate test --all`): Debian 13, as lab and the box are, with Swift.
+# What vigil's Linux gate runs in (OneGate's `onegate test --all`): Debian 13, as chit and the box are, with Swift.
 FROM swift:6.4.3-trixie
 
 # in this order: what OneGate fetches its pinned tools with; what the server's build links and its tests run (zlib's
