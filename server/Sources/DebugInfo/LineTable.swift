@@ -224,12 +224,13 @@ private struct LineTableHeader {
       // the segment selector's size
       try r.skip(1)
     }
-    let headerLength = Int(UInt32(truncatingIfNeeded: try r.readOffset(width)))
-    let programStart = Int(UInt32(truncatingIfNeeded: r.offset + headerLength))
-    guard programStart <= end else {
+    let headerLength = try r.readOffset(width)
+    guard r.offset <= end, headerLength <= UInt64(end - r.offset) else {
       throw ParseError(
-        "\(at): malformed line table: program offset \(programStart) exceeds end offset \(end)")
+        "\(at): malformed line table: a header of \(headerLength) bytes at \(r.offset) exceeds end offset \(end)"
+      )
     }
+    let programStart = r.offset + Int(headerLength)
     let minimumInstructionLength = Int(try r.readUInt8())
     let maximumOperationsPerInstruction = version >= 4 ? Int(try r.readUInt8()) : 1
     // default_is_stmt
@@ -419,7 +420,7 @@ private struct LineTableHeader {
         break
       }
     }
-    if !directory.isEmpty && !path.isEmpty {
+    if !directory.isEmpty && !path.isEmpty && !isAbsolute(path) {
       path = try joinDWARFPath(directory, path, budget: &budget)
     }
     return path

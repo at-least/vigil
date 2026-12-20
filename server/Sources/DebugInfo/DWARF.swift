@@ -260,13 +260,17 @@ struct DWARF {
       section ?? [], order: order, name: "decoding dwarf section \(name)", from: start, to: end)
   }
 
-  /// A 64-bit length is cut to 32 bits, the width of an offset into .debug_info here.
+  /// A 64-bit length past the section is refused here, as it may be past Int too; a 32-bit one by what reads to it.
   static func readUnitLength(_ r: inout ByteCursor) throws(ParseError) -> (
     length: Int, width: OffsetWidth
   ) {
     let length = try r.readUInt32()
     if length == 0xffff_ffff {
-      return (Int(UInt32(truncatingIfNeeded: try r.readUInt64())), .bits64)
+      let long = try r.readUInt64()
+      guard long <= UInt64(r.remaining) else {
+        throw r.error("a unit of \(long) bytes exceeds the section's \(r.remaining) left")
+      }
+      return (Int(long), .bits64)
     }
     if length >= 0xffff_fff0 {
       throw r.error("unit length has reserved value")
@@ -329,7 +333,7 @@ struct DWARF {
         break
       }
       let start = r.offset
-      try r.skip(Int(UInt32(truncatingIfNeeded: length &- (start - dataStart))))
+      try r.skip(length - (start - dataStart))
       var unit = Unit(
         base: base, entries: start..<r.offset, abbreviations: abbreviations, version: version,
         offsetWidth: width, addressSize: addressSize, bases: UnitBases())

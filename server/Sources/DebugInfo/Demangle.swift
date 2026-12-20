@@ -33,7 +33,7 @@ private func detectLanguage(_ name: String) -> Language {
   if isMaybeObjC(name) {
     return .objC
   }
-  if isMaybeCpp(name) || isMaybeMSVC(name) {
+  if isMaybeCpp(name) {
     return .cpp
   }
   if isSwiftSymbol(name) {
@@ -49,10 +49,6 @@ private func isMaybeObjC(_ s: String) -> Bool {
 
 private func isMaybeCpp(_ s: String) -> Bool {
   ["_Z", "__Z", "___Z", "____Z"].contains { s.utf8.starts(with: $0.utf8) }
-}
-
-private func isMaybeMSVC(_ s: String) -> Bool {
-  s.utf8.starts(with: "?".utf8) || s.utf8.starts(with: "@?".utf8)
 }
 
 private func isMaybeMD5(_ s: String) -> Bool {
@@ -75,7 +71,7 @@ private func isHexDigit(_ c: UInt8) -> Bool {
 private let maxCppDemangled = 4096
 
 private func demangleCpp(_ name: String) -> String? {
-  guard !isMaybeMSVC(name), isMaybeCpp(name),
+  guard isMaybeCpp(name),
     let demangled = try? CxxDemangle.demangle(
       strippingHashSuffix(name), includingReturnType: false),
     demangled.utf8.count <= maxCppDemangled

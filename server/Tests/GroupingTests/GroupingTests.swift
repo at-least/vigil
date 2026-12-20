@@ -60,6 +60,10 @@ func crash(_ type: String, _ message: String?, _ frames: [Frame], outcome: Outco
   #expect(groupKey(of: b, appBinaries: [])?.fingerprint == key.fingerprint)
   #expect(groupKey(of: c, appBinaries: [])?.fingerprint != key.fingerprint)
   #expect(groupKey(of: c, appBinaries: [])?.title == "java.lang.IllegalStateException")
+  // "\r\n" is one Character, which is no "\n"
+  let d = crash("java.lang.IllegalStateException", "cart 3 is empty\r\nsecond line", frames)
+  #expect(
+    groupKey(of: d, appBinaries: [])?.title == "java.lang.IllegalStateException: cart 3 is empty")
 }
 
 @Test func aTombstoneIsGroupedByItsFramesInTheAppsLibraries() {

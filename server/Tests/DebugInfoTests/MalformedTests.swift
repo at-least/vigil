@@ -1,4 +1,5 @@
 import Budget
+import CraftedInputs
 import Testing
 
 @testable import DebugInfo
@@ -96,6 +97,121 @@ func functions(abbrev: [UInt8], entries: [UInt8], addressSize: UInt8 = 8) throws
   bytes += [UInt8](repeating: 0, count: 32) + littleEndian(UInt64(0xff00))
   bytes += [UInt8](repeating: 0, count: 24 + 64 * (0xff00 - 1))
   #expect(throws: SymbolFileError.self) { try open(bytes, debugID: "") }
+}
+
+/// A 64-bit unit length is read whole: cut to 32 bits, 2^32 + 12 is the 12 bytes that are there.
+@Test func a64BitUnitLengthPastTheSectionIsRefused() throws {
+  var sections = DWARFSections()
+  sections.abbrev = [1, 0x11, 0, 0, 0, 0]
+  // version 4, the abbreviations' offset, the address size and the root's abbreviation
+  let unit: [UInt8] = [4, 0] + [UInt8](repeating: 0, count: 8) + [8, 1]
+  for (length, isRead) in [(UInt64(12), true), (1 << 32 + 12, false), (.max, false)] {
+    sections.info = littleEndian(UInt32.max) + littleEndian(length) + unit
+    var budget = WorkBudget(reading: 100)
+    do {
+      let read = try DWARF(sections, budget: &budget)
+      #expect(isRead, "\(length) was read")
+      #expect(read.units.count == 1, "\(length)")
+    } catch {
+      #expect(!isRead, "\(length): \(error)")
+      #expect("\(error)".contains("a unit of \(length) bytes"), "\(error)")
+    }
+  }
+}
+
+/// A line table of `version` whose header, after its length, is `header`, then `program`; `headerLength` where the file
+/// says another length than the header's own.
+private func lineTable(
+  version: UInt16, header: [UInt8], program: [UInt8] = [], headerLength: UInt32? = nil
+) throws -> LineTable? {
+  // version 5 has the address and segment selector sizes before the header's length
+  let body =
+    littleEndian(version) + (version >= 5 ? [8, 0] : [])
+    + littleEndian(headerLength ?? UInt32(header.count)) + header + program
+  var sections = DWARFSections()
+  sections.line = littleEndian(UInt32(body.count)) + body
+  // one empty compile unit, as a file with no unit is refused
+  sections.abbrev = [1, 0x11, 0, 0, 0, 0]
+  sections.info = littleEndian(UInt32(8)) + [4, 0, 0, 0, 0, 0, 8, 1]
+  var budget = WorkBudget(reading: body.count)
+  return try LineTable(
+    DWARF(sections, budget: &budget),
+    key: LineTable.Key(offset: 0, compDir: "/src/app", addressSize: 8), isRelocatable: true,
+    budget: &budget)
+}
+
+/// Minimum instruction length 1, one operation, default_is_stmt, line base -5, line range 14, and opcode base 13 with
+/// its 12 lengths.
+private let lineHeader: [UInt8] =
+  [1, 1, 1, 0xfb, 14, 13] + [0, 1, 1, 1, 1, 0, 0, 0, 1, 0, 0, 1]
+
+/// The header starts at byte 10, so a length of 2^32 - 10 ends it at 2^32: cut to 32 bits that is 0, and the bytes from
+/// the table's own start would be run as its program.
+@Test func aLineTablesHeaderPastItsEndIsRefused() throws {
+  // no include directory, no file
+  let header = lineHeader + [0, 0]
+  #expect(try lineTable(version: 4, header: header) != nil)
+  let refusal = #expect(throws: ParseError.self) {
+    try lineTable(version: 4, header: header, headerLength: 0xffff_fff6)
+  }
+  // the bytes run as a program are refused too, for what they happen to hold
+  guard case .malformed(let reason)? = refusal else {
+    Issue.record("refused for its work: \(String(describing: refusal))")
+    return
+  }
+  #expect(reason.contains("a header of 4294967286 bytes"), "\(reason)")
+}
+
+/// DWARF 5 names a file by its path and its directory's index, and an absolute path is whole without the directory.
+@Test func anAbsolutePathOfALineTablesFileIsNotPutUnderItsDirectory() throws {
+  let path: [UInt8] = [1, 0x08]
+  let directoryIndex: [UInt8] = [2, 0x0b]
+  let header =
+    lineHeader + [1] + path + [1] + Array("/src/app".utf8) + [0]
+    + [2] + path + directoryIndex + [2]
+    + Array("/usr/include/stdio.h".utf8) + [0, 0] + Array("main.c".utf8) + [0, 0]
+  let table = try #require(try lineTable(version: 5, header: header))
+  #expect(table.file(0) == "/usr/include/stdio.h")
+  #expect(table.file(1) == "/src/app/main.c")
+}
+
+/// Addresses past 4 GiB are not looked up, and a function that ends there has no end in the map: cut to 32 bits its end
+/// would fall inside a function at the file's start and cut that one short.
+@Test func aFunctionThatEndsPast4GiBCutsNoOther() throws {
+  var budget = WorkBudget(reading: 1_000)
+  var first = FunctionBuilder(name: "first", language: .c, address: 0, size: 0x100)
+  first.addLine(LineInfo(address: 0, size: 0x100, file: "a.c", line: 1))
+  // ends at 0x1_0000_0010
+  let long = FunctionBuilder(name: "long", language: .c, address: 0x1000, size: 0xffff_f010)
+  let map = try LocationMap(
+    functions: [try first.build(budget: &budget), try long.build(budget: &budget)], symbols: [],
+    budget: &budget)
+  #expect(try map.locations(at: 0x20, budget: &budget).map(\.function.name) == ["first"])
+  #expect(try map.locations(at: 0x2000, budget: &budget).map(\.function.name) == ["long"])
+}
+
+/// An object file's relocations lie past its segment's sections, so the file's end bounds them and the segment's size
+/// does not: neither a segment smaller than them nor one that claims to be vast changes the answer.
+@Test func relocationsAreBoundByTheFileAndNotByTheirSegment() throws {
+  let bytes = Crafted.machODuplicateDebugSections(count: 1, size: 64)
+  // the header and the UUID command, then in the segment command its file size, and in its first section the
+  // relocations' offset and count
+  let segment = 32 + 24
+  let (fileSize, relocations) = (segment + 48, segment + 72 + 56)
+  func opens(segmentFileSize: UInt64, relocationsAt offset: Int) throws {
+    var crafted = bytes
+    crafted.replaceSubrange(fileSize..<(fileSize + 8), with: littleEndian(segmentFileSize))
+    crafted.replaceSubrange(
+      relocations..<(relocations + 8),
+      with: littleEndian(UInt32(offset)) + littleEndian(UInt32(1)))
+    _ = try open(crafted, debugID: "")
+  }
+  try opens(segmentFileSize: 0, relocationsAt: bytes.count - 8)
+  for segmentFileSize in [0, UInt64(Int64.max)] {
+    #expect(throws: SymbolFileError.self) {
+      try opens(segmentFileSize: segmentFileSize, relocationsAt: bytes.count - 7)
+    }
+  }
 }
 
 @Test func deeplyInlinedCallsAreBuiltAndLookedUpWithoutRecursing() throws {

@@ -1032,7 +1032,7 @@ installs.
     deploy holding its commit still watching, whether none holds it, one decided on too little exposure or on a
     window with unsymbolicated errors, or one was registered after its verdict, which judged no fix. Its words say
     which: each decided deploy whose release registered the commit is an `UnsettledFix` (the deploy, and
-    `unsymbolicated`, `tooLittleExposure` or `decidedBefore`), computed by `unsettledFix` from what `judgeFix` read and
+    `unsymbolicated`, `tooFewSessions` or `decidedBefore`), computed by `unsettledFix` from what `judgeFix` read and
     worded once by `unsettledFixWords`, which `status` and the brief's Next both show, naming the setup item's brief
     where a missing symbol file is the cause; whether the commit was merged and released is asked only where no
     deploy's release holds it.

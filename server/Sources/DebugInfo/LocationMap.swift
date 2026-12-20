@@ -50,9 +50,6 @@ struct LocationMap {
       try budget.draw()
       writer.add(symbol)
     }
-    if let lastAddress = writer.lastAddress, writer.slots[lastAddress] == nil {
-      writer.slots[lastAddress] = .end
-    }
     let sorted = writer.slots.sorted { $0.key < $1.key }
     starts = sorted.map(\.key)
     slots = sorted.map(\.value)
@@ -90,7 +87,6 @@ struct LocationMap {
     var callLocationIndex: [SourceLocation: Int] = [:]
     // lookup: read by address, and sorted by address before it is kept
     var slots: [UInt32: Slot] = [:]
-    var lastAddress: UInt32?
 
     /// The end of a range counts as vacant.
     mutating func insertIfVacant(_ location: SourceLocation, at address: UInt32) {
@@ -185,10 +181,8 @@ struct LocationMap {
             pending.append((inlinee, callees))
           }
         }
-        let functionEnd = UInt32(truncatingIfNeeded: f.end)
-        lastAddress = max(lastAddress ?? 0, functionEnd)
-        if slots[functionEnd] == nil {
-          slots[functionEnd] = .end
+        if f.end <= UInt32.max, slots[UInt32(f.end)] == nil {
+          slots[UInt32(f.end)] = .end
         }
       }
     }
@@ -204,9 +198,6 @@ struct LocationMap {
           function: FunctionRecord(name: symbol.name, entryAddress: address, language: .unknown),
           inlinedInto: nil),
         at: address)
-      if address >= lastAddress ?? 0 {
-        lastAddress = nil
-      }
       guard let size = symbol.size, size > 0 else {
         return
       }

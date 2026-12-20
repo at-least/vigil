@@ -90,7 +90,7 @@ extension Service {
   {
     try await verb(id, tool: "reopen", by: token, now: now) { finding, tx in
       try tx.log(.note(reason), on: finding.id, by: token.rawValue, at: now)
-      return try move(finding, .reopen(by: token), by: token, now: now, tx: tx)
+      return try move(finding, .reopen, by: token, now: now, tx: tx)
     }
   }
 

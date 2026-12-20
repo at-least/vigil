@@ -75,8 +75,10 @@ func compare(_ answersPath: String, tool: String) -> Counts {
     for answer in answers {
       counts.addresses += 1
       let offset = answer.address - file.loadAddress
-      let raw = try table.mangledLocations(at: offset, budget: &budget)
-      let demangled = try table.locations(at: offset, budget: &budget)
+      // the least a report's lookups have, for each address: drawn from the file's, a small file's would end part way
+      var lookups = WorkBudget(reading: 0)
+      let raw = try table.mangledLocations(at: offset, budget: &lookups)
+      let demangled = try table.locations(at: offset, budget: &lookups)
       let judgement =
         tool == ".llvm-symbolizer.txt"
         ? judgeAgainstLLVMSymbolizer(raw, want: answer.functions, at: offset, in: file)
@@ -119,6 +121,12 @@ for case let relative as String in FileManager.default.enumerator(atPath: corpus
   if let tool = tools.first(where: { relative.hasSuffix($0) }) {
     recordings.append((corpus + "/" + relative, tool))
   }
+}
+guard !recordings.isEmpty else {
+  print(
+    "DebugInfoCompare: \(corpus) holds no tool's answers to compare with (a file ending in "
+      + "\(tools.joined(separator: " or "))): it is absent, not a directory, or not the corpus")
+  exit(2)
 }
 recordings.sort { $0.path < $1.path }
 let total = await withTaskGroup(of: (String, Counts).self, returning: Counts.self) { group in

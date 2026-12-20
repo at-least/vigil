@@ -39,7 +39,6 @@ struct MachOFile {
   struct Section {
     let name: String
     let segment: String
-    let address: UInt64
     let size: UInt64
     let offset: UInt32
   }
@@ -190,7 +189,7 @@ struct MachOFile {
     // the size in memory
     _ = try readWord()
     let fileOffset = try readWord()
-    let fileSize = try readWord()
+    let segmentFileSize = try readWord()
     // the protections
     try r.skip(8)
     let sectionCount = try r.readUInt32()
@@ -199,15 +198,19 @@ struct MachOFile {
     var sections: [Section] = []
     for _ in 0..<sectionCount {
       try budget.draw()
+      let name = fixedString(try r.readBytes(16))
+      let segmentName = fixedString(try r.readBytes(16))
+      // the address in memory
+      _ = try readWord()
       let section = Section(
-        name: fixedString(try r.readBytes(16)), segment: fixedString(try r.readBytes(16)),
-        address: try readWord(), size: try readWord(), offset: try r.readUInt32())
+        name: name, segment: segmentName, size: try readWord(), offset: try r.readUInt32())
       // the alignment
       try r.skip(4)
       let relocationsOffset = try r.readUInt32()
       let relocationCount = try r.readUInt32()
       try r.skip(is64 ? 16 : 12)
       sections.append(section)
+      // an object file's relocations lie past its segment's sections, so it is the file that bounds them
       guard
         relocationCount == 0
           || UInt64(relocationsOffset) + UInt64(relocationCount) * 8 <= fileSize
@@ -218,7 +221,7 @@ struct MachOFile {
     guard Int64(bitPattern: fileOffset) >= 0 else {
       throw ParseError("invalid section offset")
     }
-    guard Int64(bitPattern: fileSize) >= 0 else {
+    guard Int64(bitPattern: segmentFileSize) >= 0 else {
       throw ParseError("invalid section file size")
     }
     return (segment, sections)
@@ -279,11 +282,7 @@ struct MachOFile {
       guard section.name.utf8.starts(with: "__".utf8) else {
         continue
       }
-      var sectionName = String(decoding: section.name.utf8.dropFirst(2), as: UTF8.self)
-      if sectionName == "debug_str_offs" {
-        sectionName = "debug_str_offsets"
-      }
-      if sectionName == name {
+      if section.name.utf8.dropFirst(2).elementsEqual(name.utf8) {
         return section.offset != 0
       }
     }

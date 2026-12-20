@@ -18,13 +18,13 @@ let group = GroupID(rawValue: 1)
   #expect(try next(.open, .verify(byDeploy: DeployID(rawValue: 4)), now: now) == .open)
   #expect(
     try next(verified, .dismiss(reason: "a tester's device", by: agent), now: now) == dismissed)
-  #expect(try next(dismissed, .reopen(by: agent), now: now) == .open)
+  #expect(try next(dismissed, .reopen, now: now) == .open)
   #expect(try next(dismissed, .fix(commit: commit, by: agent), now: now) == fixed)
   #expect(throws: Refusal.fixOfAVerifiedFinding) {
     try next(verified, .fix(commit: commit, by: agent), now: now)
   }
   #expect(throws: Refusal.reopenOfAFindingNotDismissed) {
-    try next(.open, .reopen(by: agent), now: now)
+    try next(.open, .reopen, now: now)
   }
   #expect(throws: Refusal.dismissalOfADismissedFinding) {
     try next(dismissed, .dismiss(reason: "again", by: agent), now: now)

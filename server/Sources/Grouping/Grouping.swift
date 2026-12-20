@@ -55,7 +55,9 @@ public func grouped(_ resolved: Resolved, appBinaries: [String], symbolless: [St
   }
   let text = ([resolved.outcome.rawValue] + parts).joined(separator: "\n\n")
   let digest = SHA256.hash(data: Array(text.utf8))
-  let message = first.message?.split(separator: "\n", maxSplits: 1).first.map(String.init)
+  // "\r\n" is one Character. Other line breaks stay: a U+2028 is the message's own text
+  let message = first.message?.split(maxSplits: 1) { $0 == "\n" || $0 == "\r\n" }
+    .first.map(String.init)
   let named =
     resolved.outcome == .loggedError
     ? sitesFrames(first.frames).first.map(signature) ?? first.type : first.type

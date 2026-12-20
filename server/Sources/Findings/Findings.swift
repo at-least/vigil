@@ -4,7 +4,7 @@ public import Domain
 public enum FindingEvent: Equatable, Sendable {
   case fix(commit: CommitSHA, by: TokenName)
   case dismiss(reason: String, by: TokenName)
-  case reopen(by: TokenName)
+  case reopen
   /// A deploy that brought the fix decided with no recurrence.
   case verify(byDeploy: DeployID)
   /// Its subject came back.
