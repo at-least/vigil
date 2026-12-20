@@ -187,19 +187,48 @@ extension Settings {
     return (String(host), port)
   }
 
-  func requirePublicURL() throws -> String {
-    guard let publicURL else {
-      throw Mistake(words: "PUBLIC_URL is required: the address apps and CI reach vigil at")
+  func requirePublicURL() throws(Mistake) -> String {
+    try address(publicURL, setting: "PUBLIC_URL", of: "the address apps and CI reach vigil at")
+  }
+
+  func requireVigilURL() throws(Mistake) -> String {
+    try address(vigilURL, setting: "VIGIL_URL", of: "the address of vigil's server")
+  }
+
+  /// The address a path is put after: an http or https URL with a host, its last "/" left off.
+  private func address(_ value: String?, setting: String, of what: String) throws(Mistake) -> String
+  {
+    guard let value else {
+      throw Mistake(words: "\(setting) is required: \(what)")
     }
-    guard let url = URL(string: publicURL), url.scheme == "https" || url.scheme == "http",
+    guard let url = URL(string: value), url.scheme == "https" || url.scheme == "http",
       url.host?.isEmpty == false
     else {
       throw Mistake(
         words:
-          "PUBLIC_URL is \(publicURL), not an http or https URL with a host: the address apps and CI reach "
-          + "vigil at (https://vigil.example.com)")
+          "\(setting) is \(value), not an http or https URL with a host: \(what) (https://vigil.example.com)"
+      )
     }
-    return publicURL.hasSuffix("/") ? String(publicURL.dropLast()) : publicURL
+    return value.hasSuffix("/") ? String(value.dropLast()) : value
+  }
+
+  /// Refuses a second serve on one blob directory, whose start would delete the first's uploads in flight.
+  func holdBlobs(of service: Service) throws {
+    let place = blobPlace(beside: try requireDatabasePath())
+    let isHeld: Bool
+    do {
+      isHeld = try service.holdBlobs()
+    } catch let error as HoldFailed {
+      throw Mistake(
+        words:
+          "\(place.setting), which vigil cannot lock (\(errorWords(error.errno))): give a directory the user vigil runs as "
+          + "can read as well as write (chmod u+rwx), on a filesystem that takes flock")
+    }
+    guard !isHeld else { return }
+    throw Mistake(
+      words:
+        "\(place.setting), which another `vigil serve` runs on: `pgrep -af 'vigil serve'` names it; stop it, or give "
+        + "this one a DATABASE_PATH and a BLOB_DIR of its own")
   }
 }
 
@@ -338,11 +367,12 @@ struct Serve: AsyncParsableCommand {
   }
 
   private func serve(_ service: Service, settings: Settings) async throws {
+    let (host, port) = try settings.listenHostAndPort()
+    try settings.holdBlobs(of: service)
     let interrupted = try service.deleteInterruptedUploads()
     if interrupted > 0 {
       journal(InterruptedUploadsDeleted(files: interrupted))
     }
-    let (host, port) = try settings.listenHostAndPort()
     if !settings.testLevers.isEmpty {
       journal(TestLeversSet(levers: settings.testLevers))
     }
@@ -354,12 +384,10 @@ struct Serve: AsyncParsableCommand {
           service, host: host, port: port, version: version, clock: now,
           reportsStored: { wake.yield() },
           listening: {
-            if notifier?.send("READY=1") == false {
-              journal(NotifyFailed(state: "READY=1"))
-            }
+            notify("READY=1", by: notifier)
           })
       }
-      if settings.workerOff != true {
+      if settings.workerOff == nil {
         group.addTask {
           for await _ in wakes {
             await drain(service)
@@ -412,18 +440,31 @@ func runPasses(
       let isDone = await watched(.daily, { await daily(service) })
       nextDaily = now().adding(isDone ? 86_400_000_000 : 3_600_000_000)
     }
+    // a stop ends the round at the step it came in: the passes and the two journals swallow it, so it is asked for
+    // after them, and no line says the start's passes ran
+    try Task.checkCancellation()
     await watched(.verify, { await verify(service) })
+    try Task.checkCancellation()
     declared = await journalDeclarations(service, since: declared)
     settings = await journalSettings(service, since: settings)
+    try Task.checkCancellation()
     wake.yield()
-    if notifier?.send("WATCHDOG=1") == false {
-      journal(NotifyFailed(state: "WATCHDOG=1"))
-    }
+    notify("WATCHDOG=1", by: notifier)
     if !isCaughtUp {
       journal(CaughtUp())
       isCaughtUp = true
     }
     try await Task.sleep(for: .seconds(1))
+  }
+}
+
+/// Tells systemd `state`, journaling why where its socket did not take it.
+private func notify(_ state: String, by notifier: SystemdNotifier?) {
+  guard let notifier else { return }
+  do throws(SystemdNotifier.NotTaken) {
+    try notifier.send(state)
+  } catch {
+    journal(NotifyFailed(state: state, socket: notifier.socketName, error: error.reason))
   }
 }
 
@@ -441,16 +482,17 @@ func journalDeclarations(_ service: Service, since known: [DeclaredBinary]?) asy
     return known
   }
   guard let known else { return now }
+  // one declared again with another reason since is both: undeclared, then declared
+  for binary in known where !now.contains(binary) {
+    journal(
+      BinaryDeclaration(
+        msg: "binary: undeclared", project: binary.project, binary: binary.name, reason: nil))
+  }
   for binary in now where !known.contains(binary) {
     journal(
       BinaryDeclaration(
         msg: "binary: declared", project: binary.project, binary: binary.name,
         reason: binary.reason))
-  }
-  for binary in known where !now.contains(binary) {
-    journal(
-      BinaryDeclaration(
-        msg: "binary: undeclared", project: binary.project, binary: binary.name, reason: nil))
   }
   return now
 }
@@ -553,6 +595,16 @@ struct NotifyFailed: JournalEvent {
   var level: JournalLevel { .error }
   var msg = "systemd: notify failed"
   var state: String
+  var socket: String
+  var error: String
+}
+
+/// How an app of each platform starts the SDK, as a line of its code.
+private func startCalls(url: String, key: String) -> String {
+  """
+    iOS:     Vigil.start(url: URL(string: "\(url)")!, key: "\(key)")
+    Android: Vigil.start(context, "\(url)", "\(key)")
+  """
 }
 
 struct ProjectCommand: AsyncParsableCommand {
@@ -579,8 +631,7 @@ struct ProjectCommand: AsyncParsableCommand {
         created \(project.slug), ingest key \(key)
 
         The app starts the SDK first thing at launch:
-          iOS:     Vigil.start(url: URL(string: "\(url)")!, key: "\(key)")
-          Android: Vigil.start(context, "\(url)", "\(key)")
+        \(startCalls(url: url, key: key))
 
         CI's release step, with a ci token (vigil token create <name> --scope ci) as VIGIL_TOKEN:
           curl --fail-with-body -H "Authorization: Bearer $VIGIL_TOKEN" --data-binary @<symbol file> \\
@@ -646,11 +697,15 @@ struct KeyCommand: AsyncParsableCommand {
       let keys = try await admin { service throws(AdminRefusal) in
         try await service.keys(slug: project)
       }
+      let newestAppKey = keys.last { $0.kind == .app }?.key
+      let start = try newestAppKey.map {
+        startCalls(url: try entrySettings.requirePublicURL(), key: $0)
+      }
       for key in keys {
         print("\(key.key)  \(key.kind.rawValue)  created \(iso8601(key.createdAt))")
       }
-      if let newest = keys.last(where: { $0.kind == .app }) {
-        print("\nAn app sends with the newest app key: Vigil.start(url, key: \"\(newest.key)\")")
+      if let start {
+        print("\nAn app sends with the newest app key:\n\(start)")
       } else {
         print("\(project) has no app key: vigil key create \(project) adds one")
       }

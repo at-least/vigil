@@ -34,6 +34,24 @@ import VigilHarness
   }
 }
 
+@Test func aToolsAddressIsTakenWithItsLastSlashAndRefusedWhereItIsNone() async throws {
+  try await withServer { server in
+    let token = "VIGIL_TOKEN=\(try await createToken(server, "daily-agent"))"
+    let slashed = try await server.run(
+      ["status"], environment: [token, "VIGIL_URL=\(server.url)/"])
+    #expect(slashed.end == .exited(0), "\(slashed.stdout) \(slashed.stderr)")
+    for (address, words) in [
+      ("", "VIGIL_URL is required: the address of vigil's server"),
+      ("http://[::1", "VIGIL_URL is http://[::1, not an http or https URL with a host"),
+      ("vigil.example.com", "VIGIL_URL is vigil.example.com, not an http or https URL"),
+    ] {
+      let run = try await server.run(["status"], environment: [token, "VIGIL_URL=\(address)"])
+      #expect(run.end == .exited(2), "\(address): \(run.stderr)")
+      #expect(run.stderr.contains(words), "\(address): \(run.stderr)")
+    }
+  }
+}
+
 @Test func tokensAreShownOnce() async throws {
   try await withServer { server in
     let secret = try await createToken(server, "daily-agent")

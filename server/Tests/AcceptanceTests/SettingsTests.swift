@@ -26,6 +26,17 @@ import VigilHarness
     let readOnly = folder.appending(path: "read-only.db")
     try files.copyItem(at: folder.appending(path: "vigil.db"), to: readOnly)
     try files.setAttributes([.posixPermissions: 0o444], ofItemAtPath: readOnly.path)
+    // takes the probe file every command writes, and cannot be opened to lock
+    let unreadable = folder.appending(path: "unreadable")
+    try files.createDirectory(at: unreadable, withIntermediateDirectories: false)
+    try files.setAttributes([.posixPermissions: 0o300], ofItemAtPath: unreadable.path)
+    defer { try? files.setAttributes([.posixPermissions: 0o755], ofItemAtPath: unreadable.path) }
+    // a database and blobs no serve runs on: what is refused is the address alone
+    let own = folder.appending(path: "own")
+    try files.createDirectory(
+      at: own.appending(path: "blobs"), withIntermediateDirectories: true)
+    try files.copyItem(at: folder.appending(path: "vigil.db"), to: own.appending(path: "vigil.db"))
+    let alone = ["DATABASE_PATH=\(own.path)/vigil.db", "BLOB_DIR=\(own.path)/blobs"]
     let port = try #require(server.url.port)
     let cases: [(settings: [String], words: [String])] = [
       (["DATABASE_PATH="], ["DATABASE_PATH is required"]),
@@ -72,24 +83,28 @@ import VigilHarness
         ["BLOB_DIR=\(noDatabase.path)"],
         ["BLOB_DIR is \(noDatabase.path)", "cannot write", "ReadWritePaths="]
       ),
+      (
+        ["BLOB_DIR=\(unreadable.path)"],
+        ["BLOB_DIR is \(unreadable.path)", "cannot lock", "chmod u+rwx"]
+      ),
       (["LISTEN_ADDR=127.0.0.1"], ["LISTEN_ADDR is 127.0.0.1, not <host>:<port>"]),
       (["LISTEN_ADDR=:9003"], ["LISTEN_ADDR is :9003, not <host>:<port>"]),
       (["LISTEN_ADDR=127.0.0.1:99999"], ["LISTEN_ADDR is 127.0.0.1:99999", "0 to 65535"]),
       (
-        ["LISTEN_ADDR=127.0.0.1:\(port)"],
+        ["LISTEN_ADDR=127.0.0.1:\(port)"] + alone,
         ["LISTEN_ADDR is 127.0.0.1:\(port)", "already listens", "ss -ltnp"]
       ),
       (
-        ["LISTEN_ADDR=no-such-host.invalid:0"],
+        ["LISTEN_ADDR=no-such-host.invalid:0"] + alone,
         ["LISTEN_ADDR is no-such-host.invalid:0", "names no address of this machine"]
       ),
       (
         ["CLOCK_FILE=/nowhere"],
         ["CLOCK_FILE is /nowhere, which cannot be read", "leave CLOCK_FILE"]
       ),
-      (["WORKER_OFF=true"], ["WORKER_OFF is 1 or left out"]),
+      (["WORKER_OFF=true"], ["WORKER_OFF is true, not 1: leave it out"]),
       (["DATABASE_FAILS_WHILE=relative"], ["DATABASE_FAILS_WHILE is relative, not an absolute"]),
-      (["LOG_LEVEL=verbose"], ["LOG_LEVEL is one of trace, debug"]),
+      (["LOG_LEVEL=verbose"], ["LOG_LEVEL is verbose, not one of trace, debug"]),
     ]
     for (settings, words) in cases {
       let run = try await server.run(["serve"], environment: settings)

@@ -290,6 +290,22 @@ private func waitForWatchdog(_ notify: FakeNotifySocket, _ count: Int) async thr
   }
 }
 
+@Test func aNotifySocketThatTakesNothingIsJournaledWithItsNameAndWhy() async throws {
+  try await withFolder { folder in
+    let absent = folder.appending(path: "absent").path
+    try await withServer(in: folder, environment: ["NOTIFY_SOCKET=\(absent)"]) { server in
+      try await waitForJournal(server, #""state":"WATCHDOG=1""#)
+      let said = try server.journal().filter { $0.contains(#""msg":"systemd: notify failed""#) }
+      let first = said.first { $0.contains(#""state":"READY=1""#) }
+      let ready = try #require(first, "\(said)")
+      #expect(ready.contains("No such file or directory"), "\(ready)")
+      // JSON may write "/" as "\/"
+      #expect(
+        ready.replacingOccurrences(of: "\\/", with: "/").contains(absent), "\(ready)")
+    }
+  }
+}
+
 /// The status tool's lines of the fixes no deploy settled.
 func unsettledFixes(_ server: Server, token: String) async throws -> [StatusAnswer.Line] {
   try await status(server, token: token).lines.filter { $0.line == "unsettledFix" }

@@ -88,8 +88,14 @@ import VigilWire
     // the server key, the newest of all, is not the one an app is told to send with
     #expect(
       listed.stdout.contains(
-        "An app sends with the newest app key: Vigil.start(url, key: \"\(newestAppKey)\")"),
-      "\(listed.stdout)")
+        """
+        An app sends with the newest app key:
+          iOS:     Vigil.start(url: URL(string: "\(server.url)")!, key: "\(newestAppKey)")
+          Android: Vigil.start(context, "\(server.url)", "\(newestAppKey)")
+        """), "\(listed.stdout)")
+    let unaddressed = try await server.run(["key", "list", "shop"], environment: ["PUBLIC_URL="])
+    #expect(unaddressed.end == .exited(2), "\(unaddressed.stdout)")
+    #expect(unaddressed.stderr.contains("PUBLIC_URL is required"), "\(unaddressed.stderr)")
     #expect(listed.stdout.contains("A server's SDK sends with the newest server key: \(serverKey)"))
   }
 }

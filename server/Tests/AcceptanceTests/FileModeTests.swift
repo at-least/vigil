@@ -46,6 +46,26 @@ private func mode(_ path: String) throws -> Int {
   }
 }
 
+/// A serve that cannot run, for its address or for another on the same blobs, deletes nothing: what lies there may be
+/// the running one's upload in flight.
+@Test func aSecondServeIsRefusedAndDeletesNoUploadInFlight() async throws {
+  try await withServer { server in
+    let kinds = server.folder.appending(path: "blobs/symbols/1/elf")
+    try FileManager.default.createDirectory(at: kinds, withIntermediateDirectories: true)
+    let inFlight = kinds.appending(path: ".abc.6F1C")
+    try Data("half a symbol file".utf8).write(to: inFlight)
+    for (address, words) in [
+      ("junk", "LISTEN_ADDR is junk, not <host>:<port>"),
+      ("127.0.0.1:0", "which another `vigil serve` runs on"),
+    ] {
+      let run = try await server.run(["serve"], environment: ["LISTEN_ADDR=\(address)"])
+      #expect(run.end == .exited(2), "\(run.stderr)")
+      #expect(run.stderr.contains(words), "\(run.stderr)")
+      #expect(FileManager.default.fileExists(atPath: inFlight.path), "\(address)")
+    }
+  }
+}
+
 @Test func serveDeletesWhatAKilledUploadLeftAtItsStart() async throws {
   try await withFolder { folder in
     let kinds = folder.appending(path: "blobs/symbols/1/elf")

@@ -289,7 +289,7 @@ The few lines that are not JSON are a start's refusal (`vigil: …`, stderr) and
 - `verify: failed` (`deploy`, `error`): one deploy's look failed and is made again an hour later. `verify: stopped`,
   `daily: stopped` (`error`): the database or the disk failed under that pass; the next tick runs
   it again (the daily pass an hour later).
-- `systemd: notify failed`: serve could not reach systemd's socket; the watchdog will restart it.
+- `systemd: notify failed` (`state`, `socket`, `error`): serve could not reach systemd's socket; the watchdog will restart it.
 - `api: refused` or `ingest: refused` with a `status` of 500 or more.
 
 **warning**

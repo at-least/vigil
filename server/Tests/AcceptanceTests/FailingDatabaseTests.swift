@@ -219,6 +219,8 @@ func aStopIsNoFailureInTheJournal(freeWrites: Int, inWorker: Bool) async throws 
     #expect(inWorker ? (1..<40).contains(read.count) : read.isEmpty, "\(read.count) reports read")
     let hasSwept = journal.contains { $0.contains(#""msg":"sweep""#) }
     #expect(hasSwept == inWorker)
+    let hasCaughtUp = journal.contains { $0.contains(#""msg":"serve: caught up""#) }
+    #expect(hasCaughtUp == inWorker, "the start's passes ran only where the stop came after them")
     let levels = journal.filter {
       !$0.contains(#""level":"info""#) && !$0.contains(#""msg":"api: refused""#)
         && !$0.contains(#""msg":"serve: test levers set""#)
@@ -245,6 +247,34 @@ func aStopIsNoFailureInTheJournal(freeWrites: Int, inWorker: Bool) async throws 
   }
 }
 
+/// A tick that could not read the table compares with what it last read, so both commands are in one round: a binary
+/// declared again with another reason was undeclared first, and the journal's last line says how it stands.
+@Test func aBinaryDeclaredAgainWithinARoundIsJournaledUndeclaredFirst() async throws {
+  try await withFolder { folder in
+    let lever = lever(in: folder)
+    try await withServer(in: folder, environment: [lever.setting]) { server in
+      _ = try await createProject(server, "shop")
+      func admin(_ arguments: String...) async throws {
+        let run = try await server.run(["binary"] + arguments)
+        #expect(run.end == .exited(0), "\(arguments): \(run.stderr)")
+      }
+      try await waitForTheStartPasses(server)
+      try await admin("declare", "shop", "libvendor.so", "--reason", "first")
+      try await waitForJournal(server, #""msg":"binary: declared""#)
+      try Data().write(to: lever.file)
+      try await admin("undeclare", "shop", "libvendor.so")
+      try await admin("declare", "shop", "libvendor.so", "--reason", "second")
+      try FileManager.default.removeItem(at: lever.file)
+      try await waitForJournal(server, #""msg":"binary: declared""#, count: 2)
+      try await waitForJournal(server, #""msg":"binary: undeclared""#)
+      let said = try server.journal().compactMap { line in
+        ["declared", "undeclared"].first { line.contains(#""msg":"binary: \#($0)""#) }
+      }
+      #expect(said == ["declared", "undeclared", "declared"])
+    }
+  }
+}
+
 @Test func aLogLevelThatIsNoLevelIsRefused() async throws {
   try await withServer { server in
     for level in ["verbose", "DEBUG"] {
@@ -252,7 +282,7 @@ func aStopIsNoFailureInTheJournal(freeWrites: Int, inWorker: Bool) async throws 
       #expect(run.end == .exited(2))
       #expect(
         run.stderr.contains(
-          "LOG_LEVEL is one of trace, debug, info, notice, warning, error, critical"),
+          "LOG_LEVEL is \(level), not one of trace, debug, info, notice, warning, error, critical"),
         "\(run.stderr)")
     }
     #expect(try await server.run(["version"], environment: ["LOG_LEVEL=debug"]).end == .exited(0))

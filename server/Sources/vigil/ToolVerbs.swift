@@ -18,9 +18,11 @@ func runTool(_ tool: Tool, _ arguments: [String], settings: Settings) async -> I
       Data("vigil \(tool.name.rawValue): \(mistake.words)\n\n\(usage(of: tool))\n".utf8))
     return 2
   }
-  guard let base = settings.vigilURL, var url = URLComponents(string: base + tool.path) else {
-    FileHandle.standardError.write(
-      Data("vigil: VIGIL_URL is required: the address of vigil's server\n".utf8))
+  let base: String
+  do throws(Mistake) {
+    base = try settings.requireVigilURL()
+  } catch {
+    FileHandle.standardError.write(Data("vigil: \(error.words)\n".utf8))
     return 2
   }
   guard let token = settings.vigilToken else {
@@ -30,6 +32,7 @@ func runTool(_ tool: Tool, _ arguments: [String], settings: Settings) async -> I
           .utf8))
     return 2
   }
+  var url = URLComponents(string: base + tool.path)
   // a verb's arguments are its body, so a long text is refused in the tool table's words and not by a URL's length
   var body: Data?
   if tool.method == .post {
@@ -39,10 +42,11 @@ func runTool(_ tool: Tool, _ arguments: [String], settings: Settings) async -> I
       preconditionFailure("an object of strings always encodes: \(error)")
     }
   } else {
-    url.queryItems = given.all.isEmpty ? nil : given.queryItems
+    url?.queryItems = given.all.isEmpty ? nil : given.queryItems
   }
-  guard let target = url.url else {
-    FileHandle.standardError.write(Data("vigil: VIGIL_URL \(base) is not a URL\n".utf8))
+  guard let target = url?.url else {
+    FileHandle.standardError.write(
+      Data("vigil: VIGIL_URL is \(base), and \(base)\(tool.path) is not a URL\n".utf8))
     return 2
   }
   let response: OutboundResponse

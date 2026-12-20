@@ -255,7 +255,8 @@ Bodies are files under `BLOB_DIR` (default `blobs/` beside `DATABASE_PATH`): a r
 and operations are rows. A row names its body by `blob_key`. A body is written to a temporary file and renamed over its
 key, so a crash never leaves a short body that reads as whole; a write that fails deletes its temporary file (a full
 disk would stay full of a 500 MiB upload that never got its name), and `serve` deletes at its start those a kill left
-under `symbols/` (`serve: interrupted uploads deleted`), where nothing else deletes; a dated body's goes with its
+under `symbols/` (`serve: interrupted uploads deleted`), where nothing else deletes; it holds a lock of `BLOB_DIR` until it ends,
+and a second `serve` there is refused, as it would delete the first's uploads in flight; a dated body's goes with its
 day. What vigil creates is its user's and group's to read and no one else's: every command sets its umask to 027
 at the entry (the admin commands run outside the unit and its `UMask=`) and sets the database, its `-wal` and `-shm`
 to 0640 when it opens them, so a file made readable by all is private from the next command on. The database holds
@@ -704,10 +705,10 @@ is named. A setting a command cannot work with is refused before it does anythin
 setting, its value and the fix, never a library's error alone: a `DATABASE_PATH` whose directory does not exist or
 cannot be written, that is a directory, a file the user cannot write, no database or no file at all (but for
 `init`); a `BLOB_DIR` that does not exist (but for `init`, which makes it) or takes no file (every command writes and
-deletes one file there, so a batch never meets it first as a 500); a
-`LISTEN_ADDR` that is not `<host>:<port>` split at its last colon (an IPv6 host stands in brackets), whose port is
+deletes one file there, so a batch never meets it first as a 500), or that `serve` cannot lock or another `serve`
+holds; a `LISTEN_ADDR` that is not `<host>:<port>` split at its last colon (an IPv6 host stands in brackets), whose port is
 past 65535, where another process listens or whose host is none of the machine's (HTTP hands the entry a
-`ListenFailure`, so NIO's errors stay in HTTP); a `PUBLIC_URL` that is no http or https URL with a host. It reads `DATABASE_PATH`, `BLOB_DIR`, `CLOCK_FILE` (the acceptance tests' lever on time, a
+`ListenFailure`, so NIO's errors stay in HTTP); a `PUBLIC_URL` or a `VIGIL_URL` that is no http or https URL with a host. It reads `DATABASE_PATH`, `BLOB_DIR`, `CLOCK_FILE` (the acceptance tests' lever on time, a
 path: every vigil process's clock stands at the instant the file holds, in microseconds since the epoch,
 until the test writes another, so a restart is a later hour or day and nothing a test counts on in one second, minute
 or hour depends on the machine's speed; a file that holds none is refused; never set on the box), `WORKER_OFF` (`1` runs serve without its symbolication worker, so
@@ -718,8 +719,8 @@ answered as one that ran past it; with `crowded` the same, as one no reader was 
 until its pass is stopped; so a test sees a running server's database fail, time out, wait and answer again; never
 set on the box),
 `LISTEN_ADDR` (default 127.0.0.1:9003; port 0 takes a free one, which the
-journal's `serve: listening` line names), `PUBLIC_URL` (which `project create` prints the SDK's and CI's calls
-with) and `NOTIFY_SOCKET` (systemd's: `READY=1` once serve listens,
+journal's `serve: listening` line names), `PUBLIC_URL` (which `project create` prints the SDK's and CI's calls with, and `key list` the apps' start
+calls) and `NOTIFY_SOCKET` (systemd's: `READY=1` once serve listens,
 `WATCHDOG=1` after each tick's passes, which `WatchdogSec` waits for). `/health` answers `ok` with the backlog (reports waiting, and failed reads), and 503 with the reason in the journal when the
 database does not answer: it reads the backlog in a write transaction that writes nothing, since a reader's snapshot
 answers beside a writer that fails, and ingest needs the writer; so it waits while a long write holds the writer. Each refusal and decision is one JSON journal line (`ingest: refused` with the `project` once its key named one, `ingest: old format refused`, `api: refused` with the `token`'s name once it was read and the `project` the request named,

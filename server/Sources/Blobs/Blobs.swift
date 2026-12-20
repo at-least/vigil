@@ -68,6 +68,12 @@ public struct RenameFailed: Error {
   public var errno: Int32
 }
 
+/// The root could not be opened or locked: no answer to whether another process holds it.
+public struct HoldFailed: Error {
+  public var path: String
+  public var errno: Int32
+}
+
 /// The files under `BLOB_DIR`.
 public struct Blobs: Sendable {
   public let root: URL
@@ -111,6 +117,18 @@ public struct Blobs: Sendable {
     let probe = root.appending(path: ".writable.\(UUID().uuidString)")
     try Data().write(to: probe)
     try FileManager.default.removeItem(at: probe)
+  }
+
+  /// Locks the root for this process, answering false when another process has. The descriptor is never closed: the
+  /// kernel lets the lock go when the process ends, however it ends, so no file is left that says a dead one runs.
+  public func hold() throws -> Bool {
+    let descriptor = unsafe open(root.path, O_RDONLY | O_CLOEXEC)
+    guard descriptor >= 0 else { throw HoldFailed(path: root.path, errno: errno) }
+    guard flock(descriptor, LOCK_EX | LOCK_NB) != 0 else { return true }
+    let failure = errno
+    close(descriptor)
+    guard failure == EWOULDBLOCK else { throw HoldFailed(path: root.path, errno: failure) }
+    return false
   }
 
   /// Deletes the temporary files a write killed midway left under `symbols/`, answering how many: nothing else

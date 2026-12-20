@@ -6,7 +6,7 @@ import Symbolicate
 import Verify
 
 /// Symbolicates the reports due in id order until none is, or the database fails; then the report stays due for the
-/// next pass: at a batch with a report, each minute, and at a start.
+/// next pass: each batch with a report wakes one, and `runPasses` at each of its rounds.
 func drain(_ service: Service) async {
   while !Task.isCancelled {
     let step: WorkerStep?

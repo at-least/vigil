@@ -30,12 +30,11 @@ struct Main {
         exit(2)
       }
     }
-    guard settings.workerOff != nil else {
+    if let given = settings.workerOff, given != "1" {
       FileHandle.standardError.write(
         Data(
-          "vigil: WORKER_OFF is 1 or left out, the tests' lever that leaves reports waiting\n"
-            .utf8
-        ))
+          "vigil: WORKER_OFF is \(given), not 1: leave it out, as it is the tests' lever that leaves reports waiting\n"
+            .utf8))
       exit(2)
     }
     if let path = settings.databaseFailsWhile, !path.hasPrefix("/") {
@@ -45,10 +44,12 @@ struct Main {
             .utf8))
       exit(2)
     }
-    guard let level = settings.libraryLogLevel else {
+    // notice keeps a library's request-by-request records out
+    let givenLevel = settings.logLevel ?? Logger.Level.notice.rawValue
+    guard let level = Logger.Level(rawValue: givenLevel) else {
       FileHandle.standardError.write(
         Data(
-          "vigil: LOG_LEVEL is one of \(Logger.Level.allCases.map(\.rawValue).joined(separator: ", ")), or left out for notice: the least level a library's record is journaled at\n"
+          "vigil: LOG_LEVEL is \(givenLevel), not one of \(Logger.Level.allCases.map(\.rawValue).joined(separator: ", ")): the least level a library's record is journaled at, notice when left out\n"
             .utf8))
       exit(2)
     }
@@ -90,21 +91,20 @@ struct Settings: Sendable {
   var vigilToken: String?
   /// systemd's notify socket, when systemd started serve.
   var notifySocket: String?
-  /// The least level a library's record is journaled at: notice keeps request-by-request records out.
-  /// Nil when LOG_LEVEL names no level.
-  var libraryLogLevel: Logger.Level?
+  /// The least level a library's record is journaled at, as it was given: `main` refuses one that names no level.
+  var logLevel: String?
   /// A path: the clock stands at the instant its file holds, microseconds since the epoch, until a test writes another.
   var clockFile: String?
   /// Whether serve runs without its symbolication worker, so every report it stores waits for the next start.
-  /// Nil when WORKER_OFF is neither 1 nor left out.
-  var workerOff: Bool?
+  /// As it was given: `main` refuses one that is not 1.
+  var workerOff: String?
   /// A path: while a file is there, every read and write of the database fails, as a test asks of a running server.
   var databaseFailsWhile: String?
 
   /// The tests' levers that are set, by their names: none on the box.
   var testLevers: [String] {
     [
-      clockFile != nil ? "CLOCK_FILE" : nil, workerOff == true ? "WORKER_OFF" : nil,
+      clockFile != nil ? "CLOCK_FILE" : nil, workerOff != nil ? "WORKER_OFF" : nil,
       databaseFailsWhile != nil ? "DATABASE_FAILS_WHILE" : nil,
     ].compactMap { $0 }
   }
@@ -121,15 +121,10 @@ struct Settings: Sendable {
     vigilURL = value("VIGIL_URL")
     vigilToken = value("VIGIL_TOKEN")
     notifySocket = value("NOTIFY_SOCKET")
-    libraryLogLevel = value("LOG_LEVEL").map(Logger.Level.init(rawValue:)) ?? .notice
+    logLevel = value("LOG_LEVEL")
     clockFile = value("CLOCK_FILE")
     databaseFailsWhile = value("DATABASE_FAILS_WHILE")
-    workerOff =
-      switch value("WORKER_OFF") {
-      case nil: false
-      case "1": true
-      default: nil
-      }
+    workerOff = value("WORKER_OFF")
   }
 }
 
@@ -148,7 +143,7 @@ struct Vigil: AsyncParsableCommand {
       `vigil <tool> --help` lists a tool's parameters.
 
       The admin commands read DATABASE_PATH, BLOB_DIR (default: blobs beside the database), LISTEN_ADDR (serve; \
-      default 127.0.0.1:9003) and PUBLIC_URL (what apps and CI reach vigil at).
+      default 127.0.0.1:9003), PUBLIC_URL (what apps and CI reach vigil at) and LOG_LEVEL (the libraries' records).
       """,
     subcommands: [
       Init.self, Serve.self, ProjectCommand.self, KeyCommand.self, TokenCommand.self,

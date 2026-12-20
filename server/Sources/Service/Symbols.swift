@@ -8,8 +8,14 @@ extension Service {
     try await store.read { tx in try tx.project(slug: slug) }
   }
 
+  /// Holds the blob directory for the one `serve` that may run on it, until this process ends; false when another
+  /// process holds it. An admin command runs beside a serve, so it holds nothing.
+  public func holdBlobs() throws -> Bool {
+    try blobs.hold()
+  }
+
   /// Deletes what an upload killed midway left on the disk, answering how many files; only `serve` calls it, at its
-  /// start, as an admin command runs beside a serve whose upload may be in flight.
+  /// start, once it holds the blobs, as an upload in flight to another has such a file.
   public func deleteInterruptedUploads() throws -> Int {
     try blobs.deleteInterruptedSymbolFileWrites()
   }
