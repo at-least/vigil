@@ -28,7 +28,7 @@ extension Service {
           UntrackedCandidate(
             week: Untracked(
               subject: .group($0.group, installs: $0.installs), events: $0.events,
-              exposure: $0.sessions, from: weekFrom, to: now),
+              exposure: $0.units, from: weekFrom, to: now),
             kind: $0.outcome == .loggedError ? .loggedError : .crashOrHang,
             isJudgedByAWatchingDeploy: $0.isJudgedByAWatchingDeploy)
         }
@@ -63,13 +63,13 @@ extension Service {
 
 /// Reports, lines and batches are kept from the start of the day `keptDays` ago, so a day's bodies go as one
 /// directory; the counts as long, and back to the first minute a deploy still watching reads.
-func sweepBounds(now: Timestamp, watching: [Timestamp]) -> (
+func sweepBounds(now: Timestamp, watching: [WatchedDeploy]) -> (
   eventsBefore: Timestamp, aggregatesBefore: Timestamp
 ) {
   let day: Int64 = 86_400_000_000
   let events = Timestamp(rawValue: (now.day - Int64(keptDays)) * day)
   let aggregates =
-    ([now.minute - Int64(keptDays) * 1_440] + watching.map(earliestMinuteRead))
+    ([now.minute - Int64(keptDays) * 1_440] + watching.map(\.earliestMinuteRead))
     .min() ?? now.minute
   return (events, Timestamp(rawValue: aggregates * 60_000_000))
 }

@@ -4,6 +4,10 @@ public import Domain
 public let maxSessionsToDecide = Sampled(records: 5_000)
 /// An app reaches its users over days of review and staged rollout.
 public let adoptionDeadline: Int64 = 14 * 86_400_000_000
+/// A server's window after a deploy: one day's cycle of its traffic. A guess, measured on no server.
+public let serverWindow: Int64 = 24 * 3_600_000_000
+/// The root operations sampled a server's verdict needs on each side. A guess, measured on no server.
+public let minRoots = Sampled(records: 1_000)
 /// A verification looks this often until it decides.
 public let lookEvery: Int64 = 3_600_000_000
 
@@ -71,26 +75,61 @@ public enum Look: Equatable, Sendable {
   case decide(Verdict, Evidence)
 }
 
-/// When a verification decides at the latest: an app reaches its users over days of review and staged rollout.
-public func deadline(deployedAt: Timestamp) -> Timestamp {
-  deployedAt.adding(adoptionDeadline)
-}
+extension WatchedDeploy {
+  /// When its window after ends, and it decides at the latest: an app reaches its users over days of review and staged
+  /// rollout; a deploy step replaces a server's release on every instance within minutes, so a day's cycle of its
+  /// traffic is enough, and the next deploy ends the window there, as the release then serves no more.
+  public var windowEnd: Timestamp {
+    switch kind {
+    case .app: at.adding(adoptionDeadline)
+    case .server: min(at.adding(serverWindow), replacedAt ?? at.adding(serverWindow))
+    }
+  }
 
-/// The minutes a look's windows cover: after from the deploy's minute to the look's, ending at the deadline, so a
-/// look a stopped server made late reads no further back than one made on time; before as many minutes just before
-/// the deploy's.
-public func windowMinutes(deployedAt: Timestamp, now: Timestamp) -> (
-  before: ClosedRange<Int64>, after: ClosedRange<Int64>
-) {
-  let first = deployedAt.minute
-  let last = max(first, min(now, deadline(deployedAt: deployedAt)).minute)
-  let length = last - first + 1
-  return (first - length...first - 1, first...last)
-}
+  /// Whether the window at `now` holds each hour of a day once, which a server's volume is judged on alone: its night
+  /// and its day differ by more than half.
+  func isWholeDay(at now: Timestamp) -> Bool {
+    min(now, windowEnd) >= at.adding(serverWindow)
+  }
 
-/// The first minute any look of a deploy still watching reads: the window before of a look at its deadline.
-public func earliestMinuteRead(deployedAt: Timestamp) -> Int64 {
-  windowMinutes(deployedAt: deployedAt, now: deadline(deployedAt: deployedAt)).before.lowerBound
+  /// The minutes a look's windows cover: after from the deploy's minute to the look's, ending at the window's end, so a
+  /// look a stopped server made late reads no further back than one made on time; before as many minutes just before
+  /// the deploy's.
+  public func windowMinutes(at now: Timestamp) -> (
+    before: ClosedRange<Int64>, after: ClosedRange<Int64>
+  ) {
+    let first = at.minute
+    let last = max(first, min(now, windowEnd).minute)
+    let length = last - first + 1
+    return (first - length...first - 1, first...last)
+  }
+
+  /// The first minute any look of it reads: the window before of a look at its window's end.
+  public var earliestMinuteRead: Int64 {
+    windowMinutes(at: windowEnd).before.lowerBound
+  }
+
+  /// The share of the time to its window's end gone by at `now`.
+  public func elapsed(at now: Timestamp) -> Double {
+    Double(now.rawValue - at.rawValue) / Double(max(1, windowEnd.rawValue - at.rawValue))
+  }
+
+  /// The units sampled a verdict needs on each side.
+  var leastToCompare: Sampled {
+    switch kind {
+    case .app: minSessions
+    case .server: minRoots
+    }
+  }
+
+  /// The units sampled in its window that decide it: of an app's, the sessions in which a doubled crash rate would show;
+  /// a server sends no crash of its own.
+  func unitsToDecide(before: Exposure) -> Sampled {
+    switch kind {
+    case .app: sessionsToDecide(before: before)
+    case .server: minRoots
+    }
+  }
 }
 
 /// When a deploy's verification first looks: an hour after it, as at the deploy its release has three sessions.
@@ -98,13 +137,19 @@ public func firstLook(deployedAt: Timestamp) -> Timestamp {
   deployedAt.adding(lookEvery)
 }
 
-/// Whether a look may decide a deploy that is no baseline: its release has `sessionsToDecide` sessions and every report
-/// of its window is read, as a verdict before that would pass a release that crashed; or it is at its deadline. Asked
-/// before `Windows.operations` is read, which only such a look judges.
-public func mayDecide(deployedAt: Timestamp, now: Timestamp, windows: Windows) -> Bool {
-  (windows.after.sessions.sampled >= sessionsToDecide(before: windows.before)
-    && windows.pendingReports == 0)
-    || now >= deadline(deployedAt: deployedAt)
+/// Whether a look may decide a deploy that is no baseline: an app's release has `sessionsToDecide` sessions and every
+/// report of its window is read, as a verdict before that would pass a release that crashed; or it is at its window's
+/// end, as a server's is judged on a whole day. Asked before `Windows.operations` is read, which only such a look
+/// judges.
+public func mayDecide(_ deploy: WatchedDeploy, now: Timestamp, windows: Windows) -> Bool {
+  if now >= deploy.windowEnd { return true }
+  switch deploy.kind {
+  case .app:
+    return windows.after.units.sampled >= deploy.unitsToDecide(before: windows.before)
+      && windows.pendingReports == 0
+  case .server:
+    return false
+  }
 }
 
 /// One look at a deploy's verification: a service's first deploy is a baseline; otherwise the release waits for
@@ -113,22 +158,21 @@ public func mayDecide(deployedAt: Timestamp, now: Timestamp, windows: Windows) -
 /// first event, so a look while waiting answers those it sees, for their findings to open before the verdict. A window
 /// with unsymbolicated errors never passes: what the rules found in it stands, and where they found nothing, what
 /// those errors are is still unknown.
-public func look(isBaseline: Bool, deployedAt: Timestamp, now: Timestamp, windows: Windows) -> Look
-{
-  let need = sessionsToDecide(before: windows.before)
+public func look(_ deploy: WatchedDeploy, now: Timestamp, windows: Windows) -> Look {
+  let need = deploy.unitsToDecide(before: windows.before)
   func evidence(_ regressions: [Regression]) -> Evidence {
     Evidence(
       lookedAt: now, before: windows.before, after: windows.after, sessionsToDecide: need,
       regressions: regressions, unsymbolicated: windows.unsymbolicated,
       pendingReports: windows.pendingReports)
   }
-  if isBaseline {
+  if deploy.isBaseline {
     return .decide(.inconclusive(reason: .baseline), evidence([]))
   }
   let firstEvents = windows.groups.compactMap {
-    firstEventRegression($0, sessions: windows.after.sessions)
+    firstEventRegression($0, sessions: windows.after.units)
   }
-  guard mayDecide(deployedAt: deployedAt, now: now, windows: windows) else {
+  guard mayDecide(deploy, now: now, windows: windows) else {
     return .wait(nextLookAt: now.adding(lookEvery), evidence(firstEvents))
   }
   let regressions =
@@ -137,14 +181,14 @@ public func look(isBaseline: Bool, deployedAt: Timestamp, now: Timestamp, window
     return .decide(.regressed, evidence(regressions))
   }
   // a fix is judged at its deploy's verdict alone
-  if windows.aFixNeedsMore, now < deadline(deployedAt: deployedAt) {
+  if windows.aFixNeedsMore, now < deploy.windowEnd {
     return .wait(nextLookAt: now.adding(lookEvery), evidence([]))
   }
-  if windows.after.sessions.sampled == .zero {
+  if windows.after.units.sampled == .zero {
     return .decide(.inconclusive(reason: .noData), evidence([]))
   }
-  if windows.after.sessions.sampled >= need {
-    guard windows.before.sessions.sampled >= minSessions else {
+  if windows.after.units.sampled >= need {
+    guard windows.before.units.sampled >= deploy.leastToCompare else {
       return .decide(.inconclusive(reason: .tooFewBefore), evidence([]))
     }
     let verdict: Verdict =
@@ -173,21 +217,21 @@ func firstEventRegression(_ group: GroupCount, sessions: Counted) -> Regression?
 /// A group's count rose over what its count before predicts over the estimated sessions: its count is whole, as every
 /// problem is sent, so its exposure is the whole's estimate (6.3).
 func errorRates(_ windows: Windows) -> [Regression] {
-  guard windows.before.sessions.sampled > .zero, windows.after.sessions.sampled > .zero else {
+  guard windows.before.units.sampled > .zero, windows.after.units.sampled > .zero else {
     return []
   }
   return windows.groups.compactMap { group in
     guard !group.isNew, !group.wasVerified else { return nil }
     let expected = smoothedExpectation(
-      events: group.before, before: windows.before.sessions.estimated,
-      after: windows.after.sessions.estimated)
+      events: group.before, before: windows.before.units.estimated,
+      after: windows.after.units.estimated)
     guard rose(group.after, expected: expected) else { return nil }
     return Regression(
       subject: .group(id: group.group, rule: .errorRate), before: group.before.problems,
       after: group.after.problems, expected: expected.count,
       unsmoothed: Expected<Estimated>(count: Double(group.before.problems)).rescaled(
-        from: windows.before.sessions.estimated, to: windows.after.sessions.estimated
-      ).count, exposure: windows.after.sessions)
+        from: windows.before.units.estimated, to: windows.after.units.estimated
+      ).count, exposure: windows.after.units)
   }
 }
 
@@ -196,27 +240,27 @@ func errorRates(_ windows: Windows) -> [Regression] {
 func crashRate(_ windows: Windows) -> [Regression] {
   let before = windows.before
   let after = windows.after
-  guard before.sessions.sampled >= minSessions, after.sessions.sampled >= minSessions else {
+  guard before.units.sampled >= minSessions, after.units.sampled >= minSessions else {
     return []
   }
   let expected = smoothedExpectation(
-    crashed: before.crashed.sampled, before: before.sessions.sampled, after: after.sessions.sampled)
+    crashed: before.crashed.sampled, before: before.units.sampled, after: after.units.sampled)
   guard rose(after.crashed.sampled, expected: expected) else { return [] }
   return [
     Regression(
       subject: .crashRate(service: windows.service), before: before.crashed.sampled.records,
       after: after.crashed.sampled.records, expected: expected.count,
       unsmoothed: Expected<Sampled>(count: before.crashed.sampled.amount).rescaled(
-        from: before.sessions.sampled, to: after.sessions.sampled
-      ).count, exposure: after.sessions)
+        from: before.units.sampled, to: after.units.sampled
+      ).count, exposure: after.units)
   ]
 }
 
 /// The sessions in which a doubled crash rate would show `roseMinCount` crashes, held between `minSessions` and
 /// `maxSessionsToDecide`; `minSessions` when the window before has too few to give a rate.
 public func sessionsToDecide(before: Exposure) -> Sampled {
-  guard before.sessions.sampled >= minSessions else { return minSessions }
-  let rate = smoothedRate(crashed: before.crashed.sampled, of: before.sessions.sampled)
+  guard before.units.sampled >= minSessions else { return minSessions }
+  let rate = smoothedRate(crashed: before.crashed.sampled, of: before.units.sampled)
   let sessions = (Double(roseMinCount) / (roseRatio * rate)).rounded(.up)
   let held = Int(min(sessions, Double(maxSessionsToDecide.records)))
   return min(max(minSessions, Sampled(records: held)), maxSessionsToDecide)

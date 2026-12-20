@@ -229,21 +229,21 @@ window's rows, never the table's.
   reader (stage 26); `counts` is whether its launch was production's and `problem` whether it was one, which a brief's
   samples and reasons read: a sampled operation, and every failed one or one past its budget; on a server, with
   weight 0, one sent only as a held trace's context (stage 25: no app's operation is sent as context).
-- Counts, written in the transaction that stores what they count: `session_minutes(service, release, minute,
-  sessions_sampled, sessions_estimated, crashed_sampled, crashed_estimated)`, what was sampled (`Sampled`) beside its
-  weights' sum (`Estimated`); the problem counts, whole (`WholeCount`), as every problem is sent and weighs 1 and a
-  logged error's `count` feeds none (5.1): `error_minutes(group, release, minute, count)`, `group_releases(group,
-  release, events)`, `unsymbolicated_minutes(release, minute, missing JSON, count)` (the unsymbolicated errors, by the
-  sorted symbol files each lacked), `group_installs(group, hour, instance)` capped at `installsPerHour`,
-  `group_shares(group, dimension, value, count)` over `os_version` and `device_model`, `operation_minutes(service, name,
-  minute, release, origin, count, failed, over_budget, durations JSON, problems)` (`count`, `failed`, `over_budget` (of
-  those that ended ok, so one that did both counts once) and `durations`, a histogram of fixed buckets,
-  `durationBuckets`, from which a percentile is read, over the sampled operations alone, the rate rules' population, one
-  row an origin (6.3); in the histogram every sampled one weighs 1/rate, a problem too, as it is one of the sample
-  there; `problems` every failed or over-budget one however it came, a server's counted problems included (5.4), which
-  `untracked` and the brief read; a name past the service's `maxOperationNames` is counted as `(other)`, 5.1),
-  `operation_names(service, name)`, the names that hold those places, one left without a count by the sweep giving up
-  its own, and `root_minutes(service, release, minute, count)`, a server's exposure.
+- Counts, written in the transaction that stores what they count: `exposure_minutes(service, release, minute,
+  units_sampled, units_estimated, crashed_sampled, crashed_estimated)`, a unit being an app's session or a server's root
+  operation, what was sampled (`Sampled`) beside its weights' sum (`Estimated`); the problem counts, whole
+  (`WholeCount`), as every problem is sent and weighs 1 and a logged error's `count` feeds none (5.1):
+  `error_minutes(group, release, minute, count)`, `group_releases(group, release, events)`,
+  `unsymbolicated_minutes(release, minute, missing JSON, count)` (the unsymbolicated errors, by the sorted symbol files
+  each lacked), `group_installs(group, hour, instance)` capped at `installsPerHour`, `group_shares(group, dimension,
+  value, count)` over `os_version` and `device_model`, `operation_minutes(service, name, minute, release, origin, count,
+  failed, over_budget, durations JSON, problems)` (`count`, `failed`, `over_budget` (of those that ended ok, so one that
+  did both counts once) and `durations`, a histogram of fixed buckets, `durationBuckets`, from which a percentile is
+  read, over the sampled operations alone, the rate rules' population, one row an origin (6.3); in the histogram every
+  sampled one weighs 1/rate, a problem too, as it is one of the sample there; `problems` every failed or over-budget one
+  however it came, a server's counted problems included (5.4), which `untracked` and the brief read; a name past the
+  service's `maxOperationNames` is counted as `(other)`, 5.1), and `operation_names(service, name)`, the names that hold
+  those places, one left without a count by the sweep giving up its own.
 - `findings(id, project_id, subject JSON, state JSON, opened_at, evidence JSON)`, `evidence` a `FindingEvidence`
   (the deploy whose look opened it with the regression it found and the rate it found, or the untracked subject's
   week), and `finding_log(id, finding_id, at, author, entry JSON)`: one log, so who moved a finding with which words
@@ -945,14 +945,14 @@ installs.
   decide later; waiting dilutes the early bias, since a crash ends a session at once and a healthy one ends when the
   user leaves. The window before is as long as the window after, over the service's other releases. A halted rollout
   ends inconclusive at the deadline unless a rule found a regression. No data is `inconclusive`, never `pass`.
-- A server's verification looks hourly too, and its window after ends at `serverWindow` (24 hours, a guess, measured
-  on no app: one day's cycle of its traffic) after its deploy. From that end on it decides once every production report
-  received in that window is read, or at `serverDeadline` (48 hours after its deploy: a report whose read fails is read
-  again at least once a day, so each has been read again by then, and one that never reads holds no verdict for ever)
-  on what was read. Its exposure is its sampled root operations, with `minRoots` (1,000, a guess, measured on no app)
-  of them on each side for a pass. A server's next deploy decides a verification still watching at once, on what was
-  read: before its window's end it ends the window there, and `volume` is not judged (below); after that end the
-  window is whole, and `volume` is judged with the rest.
+- A server's window after ends at `serverWindow`, one day's cycle of its traffic, or at the service's next deploy,
+  whichever comes first, and it decides there and not before, however many root operations it has: its night and its day
+  differ, and the next release replaces it on every instance within minutes. Its looks before that open the findings of
+  the new errors they see, as an app's do, and the next deploy has it looked at at once. Its exposure is its sampled
+  root operations, with `minRoots` of them on each side for a pass. No report of a server's waits to be read: a logged
+  error's site needs no symbol file, so ingest groups it in the transaction that stores it, and no verdict waits
+  past its window's end. `volume` is judged on a whole window alone (below), so not of a release the next deploy
+  replaced sooner.
 - A fix is judged at its deploy's verdict alone, and the sessions that show a doubled rate may be far fewer than those
   that show a fall to a fifth (6.5). So a look that could decide and finds no regression waits on for a fix it holds,
   while the window lacks what the fix is judged on, shows no recurrence and at its pace so far holds enough by the
@@ -962,12 +962,12 @@ installs.
   stated: the rates are then tested once a look, not once, so a wait finds by chance a little more often than `roseP`
   says, and verifies a fix that changed nothing a little more often than `fallenP` does.
 - A look counts whole minutes: the window after runs from the deploy's minute to the look's and never past the window's
-  end (an app's `adoptionDeadline`, a server's `serverWindow`), so a look a stopped vigil made late reads no further
-  back than one at that end; the window before is as
-  many minutes just before the deploy's. At the decision, regressions make it `regressed`; else no exposure of the
-  release is `inconclusive(noData)`, enough exposure a `pass` when the window before had its minimum
-  (else `inconclusive(tooFewBefore)`: its rates were compared with nothing, and no data is never a pass), and less
-  `inconclusive(deadline)` (a server's: its window ended with fewer than `minRoots`).
+  end (an app's `adoptionDeadline`, a server's `serverWindow` or its next deploy), so a look a stopped vigil made late
+  reads no further back than one at that end; the window before is as many minutes just before the deploy's. At the
+  decision, regressions make it `regressed`; else no exposure of the release is `inconclusive(noData)`, enough exposure
+  a `pass` when the window before had its minimum (else `inconclusive(tooFewBefore)`: its rates were compared with
+  nothing, and no data is never a pass), and less `inconclusive(deadline)` (a server's: its window ended with fewer than
+  `minRoots`).
 - A window with unsymbolicated errors never passes (an error in a declared symbol-less binary is none from its
   declaration on, 6.2): what they are is unknown, so where every other rule would say
   pass the verdict is `inconclusive(unsymbolicated)`. Every verdict's evidence holds their count and the files they
@@ -1703,29 +1703,27 @@ What the server or an SDK needs is taken in this order:
     the windows), `aProblemFromOutsideTheSampleCountsInNoRate`, `operationNamesPastTheCapAreCountedAsOther`,
     `aPercentileIsReadFromTheHistogram`.
 25. **The servers' SDK.** `VigilServer` in sdk/server, its own package, which takes swift-log,
-    swift-distributed-tracing, AsyncHTTPClient and VigilWire alone (the gate's dependency check holding that
-    list, and its gate part on Linux): its `LogHandler`, `Tracer` and `Instrument`, the held trace, sampling at the
-    local root by a followed `vigil=` entry or the trace id, the per-minute cap on problem traces and its count
-    records, the bounded in-memory queue and ring, and sends that make no record of their own. The schema's
-    `platform` `server` and a record's own `sampled`, `rate` and `origin`. Ingest of
-    server batches: services of kind `server`, their instances' hosts, a release a deploy at its first production
-    record or settings call, the registration's
-    `service=`, root operations as exposure, `serverWindow` and `serverDeadline` (which an inconclusive verdict's `deadline` then names
-    beside `adoptionDeadline`), the keep rule for a problem operation's body, counted over its name's problems (6.3),
-    a server's logged errors, whose reports have no launch (`reports.launch` takes null). An end-to-end test on Linux: a
-    harness server, a Hummingbird server with the SDK, and a request made inside an app SDK's operation (the Kotlin
-    SDK's, on the JVM), read back as one trace. Depends on 24. Tests:
+    swift-distributed-tracing, AsyncHTTPClient and VigilWire alone (the gate's dependency check holding that list, and
+    its gate part on Linux): its `LogHandler`, `Tracer` and `Instrument`, the held trace, sampling at the local root by
+    a followed `vigil=` entry or the trace id, the per-minute cap on problem traces and its count records, the bounded
+    in-memory queue and ring, and sends that make no record of their own. The schema's `platform` `server` and a
+    record's own `sampled`, `rate` and `origin`. Ingest of server batches: services of kind `server`, their instances'
+    hosts, a release a deploy at its first production record or settings call, the registration's `service=`, root
+    operations as exposure, `serverWindow`, the keep rule for a problem operation's body, counted over its name's
+    problems (6.3), a server's logged errors, whose reports have no launch (`reports.launch` takes null). An end-to-end
+    test on Linux: a harness server, a Hummingbird server with the SDK, and a request made inside an app SDK's operation
+    (the Kotlin SDK's, on the JVM), read back as one trace. Depends on 24. Tests:
     `aServersLogAtTheThresholdIsALoggedErrorAtItsSite`, `aSpanIsAnOperationAndARootIsExposure`,
     `aServersReleaseIsADeployAtItsFirstRecord`, `aServerBatchWithoutAVersionIsRefused`,
     `aServerBatchWithAnAppsKeyIsRefused`, `aSpanAnAppsOperationMadeIsStillAServersRoot`,
-    `aServersVolumeIsJudgedOnAWholeWindowAlone`,
-    `aTraceSampledOnOneServerIsSampledOnEvery`, `aProblemsTraceIsSentWholeWhateverTheRate`,
-    `aTraceIsSampledAlikeOnEveryServer`, `anAppsFailedRequestAndTheServersLinesAreOneTrace`,
-    `aServerDeployDecidesAtTheEndOfItsWindow`,
-    `aServersReportThatNeverReadsHoldsItsVerdictToItsDeadlineAlone`, `aServerSendsAFewProblemTracesAMinuteAndCountsTheRest`,
-    `aSampledTraceIsSentWholePastTheProblemCap`, `aCarriedRateNoAppHasIsDecidedByTheServer`,
-    `aFlagWithoutVigilsEntryIsDecidedByTheServer`, `aServersOperationsAreJudgedByOriginAndSummed`,
-    `theServerQueueDropsItsOldestPastItsBound`, `theSDKsOwnSendsMakeNoSpanOrLine`.
+    `aServersVolumeIsJudgedOnAWholeWindowAlone`, `aTraceSampledOnOneServerIsSampledOnEvery`,
+    `aProblemsTraceIsSentWholeWhateverTheRate`, `aTraceIsSampledAlikeOnEveryServer`,
+    `anAppsFailedRequestAndTheServersLinesAreOneTrace`, `aServerDeployDecidesAtTheEndOfItsWindow`,
+    
+    `aServerSendsAFewProblemTracesAMinuteAndCountsTheRest`, `aSampledTraceIsSentWholePastTheProblemCap`,
+    `aCarriedRateNoAppHasIsDecidedByTheServer`, `aFlagWithoutVigilsEntryIsDecidedByTheServer`,
+    `aServersOperationsAreJudgedByOriginAndSummed`, `theServerQueueDropsItsOldestPastItsBound`,
+    `theSDKsOwnSendsMakeNoSpanOrLine`.
 26. **The agents' surface compacted.** Every answer as lines under a fields line; `status` whole (each service's
     newest deploy against the one before); `findings` as lines; the brief at 8 KiB with its Subject and Next; the five
     queries, `logs` with its filters, `operations` and `trace` new; `projects`, `timeline`, `events` and `deploys` go,

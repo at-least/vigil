@@ -70,9 +70,9 @@ let deploy = DeployFacts(
 func evidence(_ regression: Regression, pendingReports: Int = 0) -> Evidence {
   Evidence(
     // sampled at a quarter after, so the estimate and those sampled differ where the brief shows them
-    lookedAt: time(60), before: Exposure(sessions: .whole(1_034), crashed: .whole(5)),
+    lookedAt: time(60), before: Exposure(units: .whole(1_034), crashed: .whole(5)),
     after: Exposure(
-      sessions: lookedOver,
+      units: lookedOver,
       crashed: Counted(sampled: Sampled(records: 3), estimated: Estimated(weight: 12))),
     sessionsToDecide: Sampled(records: 100),
     regressions: [regression], unsymbolicated: .none, pendingReports: pendingReports)

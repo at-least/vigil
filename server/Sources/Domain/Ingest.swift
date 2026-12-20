@@ -119,6 +119,23 @@ public enum Verification: Equatable, Sendable, Codable {
   case decided(verdict: Verdict, evidence: Evidence)
 }
 
+/// A deploy whose verification still looks, as the rules read it: what its window after ends at.
+public struct WatchedDeploy: Equatable, Sendable {
+  public var at: Timestamp
+  public var kind: ServiceKind
+  /// The service's first deploy.
+  public var isBaseline: Bool
+  /// When the service's next deploy was made, nil while there is none.
+  public var replacedAt: Timestamp?
+
+  public init(at: Timestamp, kind: ServiceKind, isBaseline: Bool, replacedAt: Timestamp?) {
+    self.at = at
+    self.kind = kind
+    self.isBaseline = isBaseline
+    self.replacedAt = replacedAt
+  }
+}
+
 /// What a verdict compared: the counts of both windows and what rose. Its sentences are rendered when read.
 public struct Evidence: Equatable, Sendable, Codable {
   /// The look that decided: the window after runs from the deploy to it, the window before is as long.
@@ -167,14 +184,16 @@ public struct Unsymbolicated: Equatable, Sendable, Codable {
   public static let none = Unsymbolicated(errors: 0, missing: [])
 }
 
-/// Sessions and the crashed among them, each sampled and estimated.
+/// What a service's problems are counted over: an app's sessions, or a server's root operations, each sampled and
+/// estimated.
 public struct Exposure: Equatable, Sendable, Codable {
-  public var sessions: Counted
-  /// A crashed session counts the session's weight, so crashed over sessions is a rate either way.
+  public var units: Counted
+  /// An app's crashed sessions, each of its session's weight, so crashed over units is a rate either way; none of a
+  /// server's, whose own crash its SDK cannot send.
   public var crashed: Counted
 
-  public init(sessions: Counted, crashed: Counted) {
-    self.sessions = sessions
+  public init(units: Counted, crashed: Counted) {
+    self.units = units
     self.crashed = crashed
   }
 }

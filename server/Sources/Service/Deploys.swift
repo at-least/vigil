@@ -92,7 +92,7 @@ extension Service {
 }
 
 private func lookAt(_ deploy: DueDeploy, now: Timestamp, tx: WriteTx) throws -> LookedAt {
-  let minutes = windowMinutes(deployedAt: deploy.at, now: now)
+  let minutes = deploy.watched.windowMinutes(at: now)
   let exposures = try tx.read.exposures(
     service: deploy.serviceID, release: deploy.releaseID, before: minutes.before,
     after: minutes.after)
@@ -110,25 +110,21 @@ private func lookAt(_ deploy: DueDeploy, now: Timestamp, tx: WriteTx) throws -> 
     pendingReports: try tx.read.pendingReports(release: deploy.releaseID, minutes: minutes.after),
     unsymbolicated: try tx.read.unsymbolicated(release: deploy.releaseID, minutes: minutes.after),
     aFixNeedsMore: false)
-  let elapsed =
-    Double(now.rawValue - deploy.at.rawValue)
-    / Double(deadline(deployedAt: deploy.at).rawValue - deploy.at.rawValue)
   let waitsFor = fixes.filter {
     isWorthWaitingFor(
       fixOf: $0.finding.evidence, outcome: $0.finding.groupOutcome, by: deploy.id,
       after: exposures.after, held: $0.seen, unsymbolicated: windows.unsymbolicated,
-      elapsed: elapsed)
+      elapsed: deploy.watched.elapsed(at: now))
   }.map(\.finding.id)
   windows.aFixNeedsMore = !waitsFor.isEmpty
-  let mayDecide = mayDecide(deployedAt: deploy.at, now: now, windows: windows)
+  let mayDecide = mayDecide(deploy.watched, now: now, windows: windows)
   // the one read of a look that grows with the minutes of every operation, for the looks that may judge them
-  if !deploy.isBaseline, mayDecide {
+  if !deploy.watched.isBaseline, mayDecide {
     windows.operations = try tx.read.operationWindows(
       service: deploy.serviceID, release: deploy.releaseID, before: minutes.before,
       after: minutes.after)
   }
-  let look = look(
-    isBaseline: deploy.isBaseline, deployedAt: deploy.at, now: now, windows: windows)
+  let look = look(deploy.watched, now: now, windows: windows)
   let evidence: Evidence
   switch look {
   case .wait(let next, let found):

@@ -83,7 +83,8 @@ extension WriteTx {
       ?? 0
   }
 
-  /// Makes the release a deploy at `now`, after its service's latest deploy.
+  /// Makes the release a deploy at `now`, after its service's latest deploy. A server's, still watching, is looked at
+  /// now: the next deploy ends its window.
   public func insertDeploy(
     of release: ReleaseID, at now: Timestamp, range: CommitRange, verification: Verification
   ) throws -> DeployID {
@@ -99,6 +100,13 @@ extension WriteTx {
       VALUES (\(release.rawValue), \(now.rawValue), \(previous?.rawValue), \(try storedJSON(range)),
       \(try storedJSON(verification)))
       """)
+    try db.execute(
+      """
+      UPDATE deploys SET verification = json_set(verification, '$.watching.nextLookAt', \(now.rawValue))
+      WHERE id = \(previous?.rawValue) AND json_extract(verification, '$.watching') IS NOT NULL
+      AND (SELECT kind FROM services JOIN releases ON releases.service_id = services.id
+      WHERE releases.id = \(release.rawValue)) = \(ServiceKind.server.rawValue)
+      """)
     return DeployID(rawValue: id)
   }
 
@@ -108,11 +116,11 @@ extension WriteTx {
   ) throws {
     try db.execute(
       """
-      INSERT INTO session_minutes (service_id, release_id, minute, sessions_sampled, sessions_estimated,
+      INSERT INTO exposure_minutes (service_id, release_id, minute, units_sampled, units_estimated,
       crashed_sampled, crashed_estimated)
       VALUES (\(service.rawValue), \(release.rawValue), \(now.minute), 1, \(weight.weight), 0, 0) ON CONFLICT
-      DO UPDATE SET sessions_sampled = sessions_sampled + 1,
-      sessions_estimated = sessions_estimated + excluded.sessions_estimated
+      DO UPDATE SET units_sampled = units_sampled + 1,
+      units_estimated = units_estimated + excluded.units_estimated
       """)
   }
 

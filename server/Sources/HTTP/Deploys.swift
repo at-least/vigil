@@ -266,8 +266,8 @@ struct ExposureJSON: Encodable {
   }
 
   init(_ exposure: Exposure) {
-    sessions = exposure.sessions.estimated.weight
-    sessionsSampled = exposure.sessions.sampled.records
+    sessions = exposure.units.estimated.weight
+    sessionsSampled = exposure.units.sampled.records
     crashed = exposure.crashed.estimated.weight
     crashedSampled = exposure.crashed.sampled.records
   }

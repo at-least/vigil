@@ -8,9 +8,7 @@ public struct DueDeploy: Equatable, Sendable {
   public var projectID: ProjectID
   public var serviceID: ServiceID
   public var releaseID: ReleaseID
-  public var at: Timestamp
-  /// The service's first deploy.
-  public var isBaseline: Bool
+  public var watched: WatchedDeploy
 }
 
 /// One group's events in a look's windows.
@@ -34,13 +32,27 @@ public struct RangeInputs: Equatable, Sendable {
   public var previousCommits: [CommitSHA]?
 }
 
+/// What `WatchedDeploy(row:)` reads, of `deploys` joined with its release's `services` row.
+let watchedColumns: SQL = """
+  deploys.at, services.kind, deploys.previous_id IS NULL AS is_baseline,
+  (SELECT MIN(next.at) FROM deploys AS next WHERE next.previous_id = deploys.id) AS replaced_at
+  """
+
+extension WatchedDeploy {
+  init(row: SQLiteRow) throws {
+    self.init(
+      at: try row.raw("at"), kind: try row.raw("kind"), isBaseline: try row["is_baseline"],
+      replacedAt: (try row["replaced_at"] as Int64?).map(Timestamp.init(rawValue:)))
+  }
+}
+
 extension ReadTx {
   /// The deploys still watching whose next look is due at `now`, by id.
   public func dueDeploys(now: Timestamp) throws -> [DueDeploy] {
     try db.rows(
       """
-      SELECT deploys.id, services.project_id, releases.service_id, deploys.release_id, deploys.at,
-      deploys.previous_id IS NULL AS is_baseline FROM deploys
+      SELECT deploys.id, services.project_id, releases.service_id, deploys.release_id,
+      \(sql: watchedColumns) FROM deploys
       JOIN releases ON releases.id = deploys.release_id JOIN services ON services.id = releases.service_id
       WHERE json_extract(deploys.verification, '$.watching.nextLookAt') <= \(now.rawValue) ORDER BY deploys.id
       """
@@ -48,8 +60,7 @@ extension ReadTx {
       DueDeploy(
         id: try $0.raw("id"), projectID: try $0.raw("project_id"),
         serviceID: try $0.raw("service_id"), releaseID: try $0.raw("release_id"),
-        at: try $0.raw("at"),
-        isBaseline: try $0["is_baseline"])
+        watched: try WatchedDeploy(row: $0))
     }
   }
 
@@ -61,7 +72,7 @@ extension ReadTx {
     func exposure(where condition: SQL) throws -> Exposure {
       let row = try db.row(
         """
-        SELECT \(sql: sessionSums) FROM session_minutes WHERE \(sql: condition)
+        SELECT \(sql: exposureSums) FROM exposure_minutes WHERE \(sql: condition)
         """)
       guard let row else {
         preconditionFailure(
@@ -82,16 +93,16 @@ extension ReadTx {
     )
   }
 
-  /// The service's sessions in the minutes, over all its releases.
-  public func sessions(service: ServiceID, minutes: ClosedRange<Int64>) throws -> Counted {
+  /// The service's exposure in the minutes, over all its releases.
+  public func units(service: ServiceID, minutes: ClosedRange<Int64>) throws -> Counted {
     guard
       let row = try db.row(
         """
-        SELECT \(sql: sessionSums) FROM session_minutes WHERE service_id = \(service.rawValue)
+        SELECT \(sql: exposureSums) FROM exposure_minutes WHERE service_id = \(service.rawValue)
         AND minute BETWEEN \(minutes.lowerBound) AND \(minutes.upperBound)
         """)
     else { preconditionFailure("an aggregate without GROUP BY answers one row") }
-    return try Exposure(sums: row).sessions
+    return try Exposure(sums: row).units
   }
 
   /// Each group with events of `deploy`'s release in the minutes `after`, with its events in the service's other

@@ -208,7 +208,7 @@ private func isShownFixed(_ rule: FixRule, after: Exposure, subject: SubjectSeen
     return p95 <= fixedP95(before: before, opened: opened)
   case .volume(_, let opened, let over):
     return showsAFall(
-      to: opened, over: over, from: operation.count.sampled.records, over: after.sessions.sampled)
+      to: opened, over: over, from: operation.count.sampled.records, over: after.units.sampled)
   }
 }
 
@@ -235,8 +235,8 @@ private func fixedP95(before: Int, opened: Int) -> Int64 {
 private func rateSeen(_ rule: FixRule, after: Exposure, subject: SubjectSeen) -> RateSeen? {
   let runs = subject.operation
   return switch rule {
-  case .eventRate(let rate): rate.seen(subject.groupEvents, over: after.sessions)
-  case .crashRate(let rate): rate.seen(after.crashed.sampled, over: after.sessions.sampled)
+  case .eventRate(let rate): rate.seen(subject.groupEvents, over: after.units)
+  case .crashRate(let rate): rate.seen(after.crashed.sampled, over: after.units.sampled)
   case .failureRate(let rate): rate.seen(runs.failed, over: runs.count.sampled)
   case .problemRate(let rate): rate.seen(runs.problems, over: runs.count)
   case .anyEvent, .duration, .volume: nil
@@ -259,7 +259,7 @@ private func isBack(
     else { return false }
     return isSlower(p95, than: Int64(p95Before))
   case .volume(let before, _, let over):
-    let sessions = after.sessions.sampled
+    let sessions = after.units.sampled
     return sessions >= minSessions
       && fell(operation.count.sampled, expected: before.rescaled(from: over, to: sessions))
   }
@@ -276,7 +276,7 @@ private struct Held {
 /// What a window must hold for the rule to judge its fix: `minSessions` sampled of what a rate is over, with what shows
 /// its fall; of a duration what tells its p95 from the one opened at, and of a volume the sessions that show its return.
 private func held(_ rule: FixRule, after: Exposure, subject: SubjectSeen) -> [Held] {
-  let sessions = after.sessions.sampled
+  let sessions = after.units.sampled
   let enoughSessions = Held(have: sessions.amount, need: minSessions.amount)
   switch rule {
   case .anyEvent:

@@ -131,8 +131,8 @@ func verify(_ service: Service) async {
       journal(
         VerdictLine(
           deploy: one.deploy.rawValue, verdict: verdict,
-          beforeSessionsSampled: evidence.before.sessions.sampled.records,
-          afterSessionsSampled: evidence.after.sessions.sampled.records,
+          beforeSessionsSampled: evidence.before.units.sampled.records,
+          afterSessionsSampled: evidence.after.units.sampled.records,
           regressions: evidence.regressions.count,
           unsymbolicated: evidence.unsymbolicated.errors, pendingReports: evidence.pendingReports,
           findings: one.opened.map(\.rawValue)))

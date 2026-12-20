@@ -615,7 +615,7 @@ func isoMilliseconds(_ milliseconds: Int64) -> String {
 
 /// Sessions and crashed sessions estimated, with those sampled beside them.
 func exposureText(_ exposure: Exposure) -> String {
-  "\(tenths(exposure.sessions.estimated.weight)) sessions (\(exposure.sessions.sampled.records) sampled), "
+  "\(tenths(exposure.units.estimated.weight)) sessions (\(exposure.units.sampled.records) sampled), "
     + "\(tenths(exposure.crashed.estimated.weight)) crashed (\(exposure.crashed.sampled.records) sampled)"
 }
 

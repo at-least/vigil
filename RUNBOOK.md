@@ -390,10 +390,10 @@ SELECT name, scope, datetime(created_at/1000000,'unixepoch') FROM api_tokens;
 3. What was counted, by release of one service (`?` the service's id):
 
 ```sql
-SELECT r.version, r.build, sum(s.sessions_estimated), sum(s.sessions_sampled), sum(s.crashed_estimated),
+SELECT r.version, r.build, sum(s.units_estimated), sum(s.units_sampled), sum(s.crashed_estimated),
   sum(s.crashed_sampled), datetime(min(s.minute)*60,'unixepoch'),
   datetime(max(s.minute)*60,'unixepoch')
-FROM session_minutes s JOIN releases r ON r.id = s.release_id WHERE s.service_id = ? GROUP BY r.id;
+FROM exposure_minutes s JOIN releases r ON r.id = s.release_id WHERE s.service_id = ? GROUP BY r.id;
 ```
 
 4. Why a release is no deploy yet (it needs `liveInstalls` production installs; `?` the service's id):

@@ -45,8 +45,8 @@ func duration(_ operation: OperationWindow, service: ServiceID) -> Regression? {
 /// The runs sampled fell from what those before predict over the sessions sampled, with `minSessions` on each side: an
 /// app's operation that stopped being reached leaves no problem to send.
 func volume(_ operation: OperationWindow, _ windows: Windows) -> Regression? {
-  let before = windows.before.sessions.sampled
-  let after = windows.after.sessions
+  let before = windows.before.units.sampled
+  let after = windows.after.units
   guard before >= minSessions, after.sampled >= minSessions else { return nil }
   let count = operation.before.count.sampled
   let expected = Expected<Sampled>(count: count.amount).rescaled(from: before, to: after.sampled)

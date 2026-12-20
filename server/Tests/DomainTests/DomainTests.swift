@@ -16,11 +16,11 @@ let at = Timestamp(rawValue: 1_765_400_000_000_000)
 /// estimate.
 @Test func anExposureIsStoredAsThisJSON() throws {
   let exposure = Exposure(
-    sessions: Counted(sampled: Sampled(records: 2), estimated: Estimated(weight: 5.5)),
+    units: Counted(sampled: Sampled(records: 2), estimated: Estimated(weight: 5.5)),
     crashed: Counted(sampled: Sampled(records: 1), estimated: Estimated(weight: 4)))
   #expect(
     try json(exposure)
-      == #"{"crashed":{"estimated":4,"sampled":1},"sessions":{"estimated":5.5,"sampled":2}}"#)
+      == #"{"crashed":{"estimated":4,"sampled":1},"units":{"estimated":5.5,"sampled":2}}"#)
 }
 
 /// A finding's subject and state are columns of Codable JSON (server/SPEC.md section 4): their words are the stored format.

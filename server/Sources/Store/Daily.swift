@@ -7,8 +7,8 @@ public struct GroupWeek: Equatable, Sendable {
   public var group: GroupID
   public var events: Int
   public var installs: GroupInstalls
-  /// Its service's sessions over the week.
-  public var sessions: Counted
+  /// Its service's exposure over the week: an app's sessions, a server's root operations.
+  public var units: Counted
   /// A crash, a hang or a logged error.
   public var outcome: Outcome
   /// It has events in a release whose deploy, no baseline, may yet open a finding of it (`isYetToJudge`).
@@ -40,8 +40,8 @@ extension ReadTx {
   public func unnamedGroupWeeks(project: ProjectID, fromMinute: Int64, toMinute: Int64) throws
     -> [GroupWeek]
   {
-    // lookup: a service's sessions of the week, one read for all its groups
-    var sessionsOf: [ServiceID: Counted] = [:]
+    // lookup: a service's exposure of the week, one read for all its groups
+    var unitsOf: [ServiceID: Counted] = [:]
     return try db.rows(
       """
       SELECT groups.id, groups.service_id, groups.outcome, (SELECT SUM(count) FROM error_minutes WHERE group_id = groups.id
@@ -60,14 +60,14 @@ extension ReadTx {
     ).map { row in
       let service: ServiceID = try row.raw("service_id")
       let read =
-        try sessionsOf[service] ?? sessions(service: service, minutes: fromMinute...toMinute)
-      sessionsOf[service] = read
+        try unitsOf[service] ?? units(service: service, minutes: fromMinute...toMinute)
+      unitsOf[service] = read
       return GroupWeek(
         group: try row.raw("id"), events: try row["events"],
         installs: try groupInstalls(
           try row.raw("id"), fromHour: fromMinute.floorDivided(by: 60),
           toHour: toMinute.floorDivided(by: 60)),
-        sessions: read,
+        units: read,
         outcome: try row.raw("outcome"), isJudgedByAWatchingDeploy: try row["judged"])
     }
   }
@@ -82,14 +82,15 @@ extension ReadTx {
       """) ?? 0
   }
 
-  /// When each deploy still watching was made, oldest first.
-  public func watchingDeploys() throws -> [Timestamp] {
+  /// The deploys still watching, oldest first.
+  public func watchingDeploys() throws -> [WatchedDeploy] {
     try db.rows(
       """
-      SELECT at FROM deploys WHERE json_extract(verification, '$.watching') IS NOT NULL
-      ORDER BY at
+      SELECT \(sql: watchedColumns) FROM deploys JOIN releases ON releases.id = deploys.release_id
+      JOIN services ON services.id = releases.service_id
+      WHERE json_extract(deploys.verification, '$.watching') IS NOT NULL ORDER BY deploys.at
       """
-    ).map { try $0.raw("at") }
+    ).map(WatchedDeploy.init(row:))
   }
 }
 
@@ -106,7 +107,7 @@ extension WriteTx {
     let batches = try db.execute("DELETE FROM batches WHERE received_at < \(eventsBefore.rawValue)")
     let minute = aggregatesBefore.minute
     let minutes =
-      try db.execute("DELETE FROM session_minutes WHERE minute < \(minute)")
+      try db.execute("DELETE FROM exposure_minutes WHERE minute < \(minute)")
       + db.execute("DELETE FROM error_minutes WHERE minute < \(minute)")
       + db.execute("DELETE FROM unsymbolicated_minutes WHERE minute < \(minute)")
       + db.execute("DELETE FROM operation_minutes WHERE minute < \(minute)")

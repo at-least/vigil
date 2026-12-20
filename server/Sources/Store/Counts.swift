@@ -112,7 +112,7 @@ extension WriteTx {
   public func countCrashedSession(_ report: WaitingReport, weight: Estimated) throws {
     try db.execute(
       """
-      INSERT INTO session_minutes (service_id, release_id, minute, sessions_sampled, sessions_estimated,
+      INSERT INTO exposure_minutes (service_id, release_id, minute, units_sampled, units_estimated,
       crashed_sampled, crashed_estimated)
       VALUES (\(report.serviceID.rawValue), \(report.releaseID.rawValue), \(report.receivedAt.minute), 0, 0, 1,
       \(weight.weight))

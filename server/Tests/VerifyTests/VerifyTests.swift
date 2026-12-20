@@ -11,6 +11,16 @@ func at(hours: Int64) -> Timestamp {
   Timestamp(rawValue: deployedAt.rawValue + hours * hour)
 }
 
+/// An app's deploy at `deployedAt`.
+let deployed = WatchedDeploy(at: deployedAt, kind: .app, isBaseline: false, replacedAt: nil)
+
+/// A look at an app's deploy.
+func look(isBaseline: Bool, deployedAt: Timestamp, now: Timestamp, windows: Windows) -> Look {
+  look(
+    WatchedDeploy(at: deployedAt, kind: .app, isBaseline: isBaseline, replacedAt: nil), now: now,
+    windows: windows)
+}
+
 /// The deployed release's service.
 let service = ServiceID(rawValue: 1)
 
@@ -18,8 +28,8 @@ func windows(
   before: (Int, Int), after: (Int, Int), groups: [GroupCount] = []
 ) -> Windows {
   Windows(
-    service: service, before: Exposure(sessions: .whole(before.0), crashed: .whole(before.1)),
-    after: Exposure(sessions: .whole(after.0), crashed: .whole(after.1)), groups: groups)
+    service: service, before: Exposure(units: .whole(before.0), crashed: .whole(before.1)),
+    after: Exposure(units: .whole(after.0), crashed: .whole(after.1)), groups: groups)
 }
 
 func group(_ id: Int64, isNew: Bool = false, wasVerified: Bool = false, before: Int, after: Int)
@@ -106,7 +116,7 @@ func regressions(_ look: Look) -> [Regression] {
     (1_000, 999, least),
   ]
   for c in cases {
-    let before = Exposure(sessions: .whole(c.sessions), crashed: .whole(c.crashed))
+    let before = Exposure(units: .whole(c.sessions), crashed: .whole(c.crashed))
     #expect(
       sessionsToDecide(before: before).records == c.want, "\(c.crashed) of \(c.sessions) crashed")
   }
@@ -150,6 +160,43 @@ func regressions(_ look: Look) -> [Regression] {
   #expect(decided(aFixNeedsMore: true) == nil)
   #expect(decided(aFixNeedsMore: true, hours: 24 * 14) == .pass)
   #expect(decided(crashed: 50, aFixNeedsMore: true) == .regressed)
+}
+
+/// A server's release is judged on a whole day of its traffic, however soon it has roots enough, as its night and its
+/// day differ; the next deploy ends the window where it stands.
+@Test func aServerDeployDecidesAtTheEndOfItsWindow() {
+  func decided(
+    before: Int = 1_000, after: Int = 1_000, errors: Int = 0, hours: Int64, replacedAt: Int64? = nil
+  ) -> Verdict? {
+    let deploy = WatchedDeploy(
+      at: deployedAt, kind: .server, isBaseline: false, replacedAt: replacedAt.map(at(hours:)))
+    return verdict(
+      look(
+        deploy, now: at(hours: hours),
+        windows: windows(
+          before: (before, 0), after: (after, 0), groups: [group(1, before: 1, after: errors)])))
+  }
+  #expect(decided(after: 100_000, hours: 23) == nil)
+  #expect(decided(errors: 100, hours: 23) == nil)
+  #expect(decided(hours: 24) == .pass)
+  #expect(decided(errors: 100, hours: 24) == .regressed)
+  #expect(decided(hours: 3, replacedAt: 3) == .pass)
+  // the roots are a server's sessions: fewer than `minRoots` on either side pass nothing
+  #expect(decided(after: 999, hours: 24) == .inconclusive(reason: .deadline))
+  #expect(decided(before: 999, hours: 24) == .inconclusive(reason: .tooFewBefore))
+  #expect(decided(after: 0, hours: 24) == .inconclusive(reason: .noData))
+}
+
+@Test func aServersWindowEndsAtADayOrItsNextDeploy() {
+  func minutes(replacedAt: Int64?, hours: Int64) -> Int {
+    WatchedDeploy(
+      at: deployedAt, kind: .server, isBaseline: false, replacedAt: replacedAt.map(at(hours:))
+    ).windowMinutes(at: at(hours: hours)).after.count
+  }
+  #expect(minutes(replacedAt: nil, hours: 2) == 121)
+  #expect(minutes(replacedAt: nil, hours: 40) == 1_441)
+  #expect(minutes(replacedAt: 3, hours: 40) == 181)
+  #expect(minutes(replacedAt: 30, hours: 40) == 1_441)
 }
 
 @Test func noDataIsNeverAPass() {
@@ -199,18 +246,18 @@ func regressions(_ look: Look) -> [Regression] {
 }
 
 @Test func theWindowBeforeIsAsLongAsTheWindowAfter() {
-  let (before, after) = windowMinutes(deployedAt: deployedAt, now: at(hours: 1))
+  let (before, after) = deployed.windowMinutes(at: at(hours: 1))
   #expect(after.count == 61)
   #expect(before.count == 61)
   #expect(before.upperBound + 1 == after.lowerBound)
 }
 
 @Test func aLateLookReadsNoFurtherBackThanOneAtTheDeadline() {
-  let late = windowMinutes(deployedAt: deployedAt, now: at(hours: 24 * 40))
-  let onTime = windowMinutes(deployedAt: deployedAt, now: at(hours: 24 * 14))
+  let late = deployed.windowMinutes(at: at(hours: 24 * 40))
+  let onTime = deployed.windowMinutes(at: at(hours: 24 * 14))
   #expect(late.before == onTime.before)
   #expect(late.after == onTime.after)
-  #expect(earliestMinuteRead(deployedAt: deployedAt) == onTime.before.lowerBound)
+  #expect(deployed.earliestMinuteRead == onTime.before.lowerBound)
   #expect(onTime.before.count == 14 * 1_440 + 1)
 }
 
@@ -236,8 +283,8 @@ func regressions(_ look: Look) -> [Regression] {
 /// A verdict at the deadline, and a baseline's, waits for no report: each look says how many were still to be read.
 @Test func aVerdictWaitsWhileItsWindowHasReportsToRead() {
   let pending = Windows(
-    service: service, before: Exposure(sessions: .whole(1_000), crashed: .whole(10)),
-    after: Exposure(sessions: .whole(1_000), crashed: .whole(0)),
+    service: service, before: Exposure(units: .whole(1_000), crashed: .whole(10)),
+    after: Exposure(units: .whole(1_000), crashed: .whole(0)),
     groups: [], pendingReports: 1)
   func looked(isBaseline: Bool = false, hours: Int64) -> (verdict: Verdict?, pendingReports: Int) {
     switch look(
@@ -295,10 +342,10 @@ func counted(sampled: Int, estimated: Double) -> Counted {
   let quarterAfter = Windows(
     service: service,
     before: Exposure(
-      sessions: counted(sampled: 1_000, estimated: 1_000),
+      units: counted(sampled: 1_000, estimated: 1_000),
       crashed: counted(sampled: 10, estimated: 10)),
     after: Exposure(
-      sessions: counted(sampled: 1_000, estimated: 4_000),
+      units: counted(sampled: 1_000, estimated: 4_000),
       crashed: counted(sampled: 10, estimated: 40)), groups: [])
   let quarterLook = look(
     isBaseline: false, deployedAt: deployedAt, now: at(hours: 24 * 15), windows: quarterAfter)
@@ -308,7 +355,7 @@ func counted(sampled: Int, estimated: Double) -> Counted {
   let risen = Windows(
     service: service, before: quarterAfter.before,
     after: Exposure(
-      sessions: counted(sampled: 1_000, estimated: 4_000),
+      units: counted(sampled: 1_000, estimated: 4_000),
       crashed: counted(sampled: 30, estimated: 120)), groups: [])
   let risenLook = look(
     isBaseline: false, deployedAt: deployedAt, now: at(hours: 24 * 15), windows: risen)
@@ -317,7 +364,7 @@ func counted(sampled: Int, estimated: Double) -> Counted {
   let fewAfter = Windows(
     service: service, before: quarterAfter.before,
     after: Exposure(
-      sessions: counted(sampled: 99, estimated: 396), crashed: counted(sampled: 30, estimated: 120)),
+      units: counted(sampled: 99, estimated: 396), crashed: counted(sampled: 30, estimated: 120)),
     groups: [])
   let fewAfterLook = look(
     isBaseline: false, deployedAt: deployedAt, now: at(hours: 24 * 15), windows: fewAfter)
@@ -327,9 +374,9 @@ func counted(sampled: Int, estimated: Double) -> Counted {
   let fewSampled = Windows(
     service: service,
     before: Exposure(
-      sessions: counted(sampled: 99, estimated: 396), crashed: counted(sampled: 0, estimated: 0)),
+      units: counted(sampled: 99, estimated: 396), crashed: counted(sampled: 0, estimated: 0)),
     after: Exposure(
-      sessions: counted(sampled: 1_000, estimated: 1_000),
+      units: counted(sampled: 1_000, estimated: 1_000),
       crashed: counted(sampled: 30, estimated: 30)), groups: [])
   let fewLook = look(
     isBaseline: false, deployedAt: deployedAt, now: at(hours: 24 * 15), windows: fewSampled)
@@ -343,10 +390,10 @@ func counted(sampled: Int, estimated: Double) -> Counted {
   let quarterAfter = Windows(
     service: service,
     before: Exposure(
-      sessions: counted(sampled: 1_000, estimated: 1_000),
+      units: counted(sampled: 1_000, estimated: 1_000),
       crashed: counted(sampled: 0, estimated: 0)),
     after: Exposure(
-      sessions: counted(sampled: 250, estimated: 1_000), crashed: counted(sampled: 0, estimated: 0)),
+      units: counted(sampled: 250, estimated: 1_000), crashed: counted(sampled: 0, estimated: 0)),
     groups: [group(1, before: 10, after: 10)])
   let quarterLook = look(
     isBaseline: false, deployedAt: deployedAt, now: at(hours: 24 * 15), windows: quarterAfter)
@@ -363,21 +410,21 @@ func counted(sampled: Int, estimated: Double) -> Counted {
 /// The sessions a release waits for are counted as sampled, from the crash rate of what was sampled before.
 @Test func aReleaseWaitsForSessionsSampled() {
   let before = Exposure(
-    sessions: counted(sampled: 1_000, estimated: 4_000), crashed: counted(sampled: 9, estimated: 36)
+    units: counted(sampled: 1_000, estimated: 4_000), crashed: counted(sampled: 9, estimated: 36)
   )
   #expect(sessionsToDecide(before: before) == Sampled(records: 250))
   // too few were sampled before to give a rate, however many they stand for
   let fewBefore = Exposure(
-    sessions: counted(sampled: 99, estimated: 396), crashed: counted(sampled: 0, estimated: 0))
+    units: counted(sampled: 99, estimated: 396), crashed: counted(sampled: 0, estimated: 0))
   #expect(sessionsToDecide(before: fewBefore) == minSessions)
   // at the deadline, 100 sessions sampled of the 250 that decide are no pass, though they stand for 400
   let short = Windows(
     service: service,
     before: Exposure(
-      sessions: counted(sampled: 1_000, estimated: 1_000),
+      units: counted(sampled: 1_000, estimated: 1_000),
       crashed: counted(sampled: 10, estimated: 10)),
     after: Exposure(
-      sessions: counted(sampled: 100, estimated: 400), crashed: counted(sampled: 0, estimated: 0)),
+      units: counted(sampled: 100, estimated: 400), crashed: counted(sampled: 0, estimated: 0)),
     groups: [])
   let shortLook = look(
     isBaseline: false, deployedAt: deployedAt, now: at(hours: 24 * 15), windows: short)
@@ -385,7 +432,7 @@ func counted(sampled: Int, estimated: Double) -> Counted {
   let windows = Windows(
     service: service, before: before,
     after: Exposure(
-      sessions: counted(sampled: 249, estimated: 996), crashed: counted(sampled: 0, estimated: 0)),
+      units: counted(sampled: 249, estimated: 996), crashed: counted(sampled: 0, estimated: 0)),
     groups: [])
   let waiting = look(isBaseline: false, deployedAt: deployedAt, now: at(hours: 2), windows: windows)
   #expect(verdict(waiting) == nil)
@@ -535,7 +582,7 @@ func operationRules(_ window: OperationWindow, sessions: Int = 1_000) -> [Operat
     // every failure is sent, from installs outside the sample too
     seen.problems = WholeCount(problems: failed)
     let exposure = Exposure(
-      sessions: Counted(
+      units: Counted(
         sampled: Sampled(records: sampled(sessions)),
         estimated: Estimated(weight: Double(sessions))), crashed: .whole(0))
     return (exposure, seen)
@@ -564,7 +611,7 @@ func operationRules(_ window: OperationWindow, sessions: Int = 1_000) -> [Operat
     let (before, _) = window(sessions: 10_000, failedOf1000: 20, rate: rate)
     let (after, _) = window(sessions: sessions, failedOf1000: 20, rate: rate)
     return mayDecide(
-      deployedAt: deployedAt, now: at(hours: 2),
+      deployed, now: at(hours: 2),
       windows: Windows(service: service, before: before, after: after, groups: []))
   }
   #expect(isDecided(sessions: 5_000, rate: 1))

@@ -69,8 +69,8 @@ private func sending(
     verification: .decided(
       verdict: .inconclusive(reason: .deadline),
       evidence: Evidence(
-        lookedAt: declared.adding(-1), before: Exposure(sessions: .whole(0), crashed: .whole(0)),
-        after: Exposure(sessions: .whole(0), crashed: .whole(0)),
+        lookedAt: declared.adding(-1), before: Exposure(units: .whole(0), crashed: .whole(0)),
+        after: Exposure(units: .whole(0), crashed: .whole(0)),
         sessionsToDecide: Sampled(records: 100), regressions: [],
         unsymbolicated: .none, pendingReports: 0)))
   let watching = FixDeploy(

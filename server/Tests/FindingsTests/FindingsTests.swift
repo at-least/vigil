@@ -55,14 +55,14 @@ func counted(sampled: Int, estimated: Double) -> Counted {
   // found at 10 events in 100 sessions, from 2; the window after was sampled at a tenth
   let rate = evidence(.group(id: group, rule: .errorRate), after: 10, expected: 2)
   let tenth = Exposure(
-    sessions: counted(sampled: 100, estimated: 1_000), crashed: counted(sampled: 0, estimated: 0))
+    units: counted(sampled: 100, estimated: 1_000), crashed: counted(sampled: 0, estimated: 0))
   // over the sessions sampled 10 events would be expected, too few to judge it on
   #expect(judgeFix(rate, after: tenth, groupEvents: 9) == .verified)
   #expect(judgeFix(rate, after: tenth, groupEvents: 90) == .recurred)
   let crashes = evidence(.crashRate(service: ServiceID(rawValue: 1)), after: 20, expected: 5)
   func crashed(_ sampled: Int) -> Exposure {
     Exposure(
-      sessions: counted(sampled: 200, estimated: 2_000),
+      units: counted(sampled: 200, estimated: 2_000),
       crashed: counted(sampled: sampled, estimated: Double(sampled * 10)))
   }
   // 8 crashes sampled are a fifth; they stand for 80, which the sessions sampled would read as a return
@@ -74,7 +74,7 @@ func counted(sampled: Int, estimated: Double) -> Counted {
     judgeFix(
       rate,
       after: Exposure(
-        sessions: counted(sampled: 99, estimated: 990), crashed: counted(sampled: 0, estimated: 0)),
+        units: counted(sampled: 99, estimated: 990), crashed: counted(sampled: 0, estimated: 0)),
       groupEvents: 0)
       == .waiting)
   // a dismissed error rate reopens only above its rate, scaled by the estimated sessions
@@ -93,7 +93,7 @@ let loggedErrorsGroup = FindingSubject.group(id: group, rule: .newError)
   let opened = evidence(loggedErrorsGroup, after: 10, expected: 0)
   func judged(_ events: Int, sessions: Int = 500) -> FixJudgment {
     judgeFix(
-      opened, after: Exposure(sessions: .whole(sessions), crashed: .whole(0)), groupEvents: events,
+      opened, after: Exposure(units: .whole(sessions), crashed: .whole(0)), groupEvents: events,
       outcome: .loggedError)
   }
   #expect(judged(10) == .verified)
@@ -113,7 +113,7 @@ let loggedErrorsGroup = FindingSubject.group(id: group, rule: .newError)
     Untracked(
       subject: .group(group, installs: GroupInstalls(installs: 1, isAtLeast: false)), events: 10,
       exposure: .whole(100), from: now, to: now))
-  let quiet = Exposure(sessions: .whole(500), crashed: .whole(0))
+  let quiet = Exposure(units: .whole(500), crashed: .whole(0))
   #expect(judgeFix(week, after: quiet, groupEvents: 10, outcome: .loggedError) == .verified)
   #expect(judgeFix(week, after: quiet, groupEvents: 16, outcome: .loggedError) == .recurred)
 }
@@ -122,21 +122,21 @@ let loggedErrorsGroup = FindingSubject.group(id: group, rule: .newError)
 /// rate it was opened at.
 @Test func aRiseIsVerifiedBackAtItsRateBefore() {
   let rise = evidence(.group(id: group, rule: .errorRate), before: 20, after: 40, expected: 21)
-  let window = Exposure(sessions: .whole(100), crashed: .whole(0))
+  let window = Exposure(units: .whole(100), crashed: .whole(0))
   #expect(judgeFix(rise, after: window, groupEvents: 20) == .verified)
   // a little above it may be chance
   #expect(judgeFix(rise, after: window, groupEvents: 25) == .waiting)
   #expect(judgeFix(rise, after: window, groupEvents: 40) == .recurred)
   // 4 before in as many sessions, 5 expected with the one added to smooth them: 40 in 1,000 are the rate before
   let small = evidence(.group(id: group, rule: .errorRate), before: 4, after: 15, expected: 5)
-  let ten = Exposure(sessions: .whole(1_000), crashed: .whole(0))
+  let ten = Exposure(units: .whole(1_000), crashed: .whole(0))
   #expect(judgeFix(small, after: ten, groupEvents: 40) == .verified)
   #expect(judgeFix(small, after: ten, groupEvents: 45) == .waiting)
   // none before, over few sessions: the one added to smooth it is no rate a fix may keep, a fifth of 110 is
   let fromNone = evidence(
     .group(id: group, rule: .errorRate), before: 0, after: 110, expected: 50,
     exposure: .whole(5_000))
-  let long = Exposure(sessions: .whole(5_000), crashed: .whole(0))
+  let long = Exposure(units: .whole(5_000), crashed: .whole(0))
   #expect(judgeFix(fromNone, after: long, groupEvents: 22) == .verified)
   #expect(judgeFix(fromNone, after: long, groupEvents: 50) == .recurred)
 }
@@ -148,7 +148,7 @@ let loggedErrorsGroup = FindingSubject.group(id: group, rule: .newError)
   func judged(opened: Int, over: Int, _ events: Int, sessions: Int) -> FixJudgment {
     judgeFix(
       evidence(loggedErrorsGroup, before: 0, after: opened, expected: 0, exposure: .whole(over)),
-      after: Exposure(sessions: .whole(sessions), crashed: .whole(0)), groupEvents: events,
+      after: Exposure(units: .whole(sessions), crashed: .whole(0)), groupEvents: events,
       outcome: .loggedError)
   }
   // one event: one rate puts it in the first 300 of 30,000 sessions one time in a hundred
@@ -189,7 +189,7 @@ let loggedErrorsGroup = FindingSubject.group(id: group, rule: .newError)
     of: evidence(loggedErrorsGroup, before: 0, after: 2, expected: 0), outcome: .loggedError)
   func waits(_ sessions: Int, events: Int = 0, elapsed: Double, rule: FixRule? = nil) -> Bool {
     isWorthWaitingFor(
-      rule ?? logged, after: Exposure(sessions: .whole(sessions), crashed: .whole(0)),
+      rule ?? logged, after: Exposure(units: .whole(sessions), crashed: .whole(0)),
       subject: SubjectSeen(groupEvents: WholeCount(problems: events)), elapsed: elapsed)
   }
   #expect(waits(451, elapsed: 0.5))
@@ -213,7 +213,7 @@ let loggedErrorsGroup = FindingSubject.group(id: group, rule: .newError)
     isWorthWaitingFor(
       rule,
       after: Exposure(
-        sessions: counted(sampled: sampled, estimated: 5_000), crashed: .whole(0)),
+        units: counted(sampled: sampled, estimated: 5_000), crashed: .whole(0)),
       subject: SubjectSeen(), elapsed: 0.5)
   }
   #expect(waits(sampled: 50))
@@ -229,8 +229,8 @@ let loggedErrorsGroup = FindingSubject.group(id: group, rule: .newError)
     judgeFix(
       of: checkout(.failureRate), evidence: evidence, outcome: nil, by: deploy,
       seen: Evidence(
-        lookedAt: now, before: Exposure(sessions: .whole(0), crashed: .whole(0)),
-        after: Exposure(sessions: .whole(100), crashed: .whole(0)),
+        lookedAt: now, before: Exposure(units: .whole(0), crashed: .whole(0)),
+        after: Exposure(units: .whole(100), crashed: .whole(0)),
         sessionsToDecide: Sampled(records: 100),
         regressions: rule.map {
           [
@@ -263,13 +263,13 @@ let loggedErrorsGroup = FindingSubject.group(id: group, rule: .newError)
     exposureLacking(
       rule,
       after: Exposure(
-        sessions: counted(sampled: 100, estimated: 1e20), crashed: counted(sampled: 0, estimated: 0)
+        units: counted(sampled: 100, estimated: 1e20), crashed: counted(sampled: 0, estimated: 0)
       ),
       subject: SubjectSeen()) == .tooFewSessions(have: Int(Int32.max), need: Int(Int32.max)))
 }
 
 @Test func aRateThatDidNotFallIsARecurrence() {
-  let window = Exposure(sessions: .whole(250), crashed: .whole(25))
+  let window = Exposure(units: .whole(250), crashed: .whole(25))
   let rate = evidence(.group(id: group, rule: .errorRate), after: 10, expected: 0.5)
   #expect(judgeFix(rate, after: window, groupEvents: 25) == .recurred)
   // a half of it is no fix either
@@ -307,8 +307,8 @@ func judgeFix(_ found: FindingEvidence, _ seen: OperationCounts, sessions: Int =
   judgeFix(
     fixRule(of: found, outcome: nil),
     seen: Evidence(
-      lookedAt: now, before: Exposure(sessions: .whole(0), crashed: .whole(0)),
-      after: Exposure(sessions: .whole(sessions), crashed: .whole(0)),
+      lookedAt: now, before: Exposure(units: .whole(0), crashed: .whole(0)),
+      after: Exposure(units: .whole(sessions), crashed: .whole(0)),
       sessionsToDecide: Sampled(records: 100), regressions: [], unsymbolicated: .none,
       pendingReports: 0), subject: SubjectSeen(operation: seen))
 }
@@ -376,7 +376,7 @@ func judgeFix(_ found: FindingEvidence, _ seen: OperationCounts, sessions: Int =
   func waits(_ count: Int, sessions: Int) -> Bool {
     isWorthWaitingFor(
       fixRule(of: few, outcome: nil),
-      after: Exposure(sessions: .whole(sessions), crashed: .whole(0)),
+      after: Exposure(units: .whole(sessions), crashed: .whole(0)),
       subject: SubjectSeen(operation: runs(count)), elapsed: 0.1)
   }
   #expect(waits(36, sessions: 120))
@@ -451,8 +451,8 @@ func judgeFix(_ found: FindingEvidence, _ seen: OperationCounts, sessions: Int =
       subject: .group(group, installs: GroupInstalls(installs: 3, isAtLeast: false)), events: 10,
       exposure: .whole(0), from: now, to: now))
   let few = Evidence(
-    lookedAt: now, before: Exposure(sessions: .whole(0), crashed: .whole(0)),
-    after: Exposure(sessions: .whole(50), crashed: .whole(0)),
+    lookedAt: now, before: Exposure(units: .whole(0), crashed: .whole(0)),
+    after: Exposure(units: .whole(50), crashed: .whole(0)),
     sessionsToDecide: minSessions, regressions: [], unsymbolicated: .none, pendingReports: 0)
   func judged(_ events: Int) -> FixJudgment {
     judgeFix(
@@ -465,7 +465,7 @@ func judgeFix(_ found: FindingEvidence, _ seen: OperationCounts, sessions: Int =
   func waits(_ seen: SubjectSeen) -> Bool {
     isWorthWaitingFor(
       fixRule(of: unseen, outcome: nil),
-      after: Exposure(sessions: .whole(0), crashed: .whole(0)), subject: seen, elapsed: 0.1)
+      after: Exposure(units: .whole(0), crashed: .whole(0)), subject: seen, elapsed: 0.1)
   }
   #expect(waits(SubjectSeen(operation: runs(50))))
   #expect(!waits(SubjectSeen(operation: runs(50, problems: 1))))
@@ -506,7 +506,7 @@ func judgeFix(_ found: FindingEvidence, _ seen: OperationCounts, sessions: Int =
 
 /// A crash is fixed when it is gone: one event in a thousand sessions is a recurrence, where a logged error's is none.
 @Test func aCrashGroupsAnyEventIsARecurrence() {
-  let window = Exposure(sessions: .whole(1_000), crashed: .whole(1))
+  let window = Exposure(units: .whole(1_000), crashed: .whole(1))
   for outcome in [Outcome.crash, .hang] {
     #expect(
       judgeFix(
@@ -570,7 +570,7 @@ func judgeFix(
   judgeFix(
     fixRule(of: found, outcome: outcome),
     seen: Evidence(
-      lookedAt: now, before: Exposure(sessions: .whole(0), crashed: .whole(0)), after: after,
+      lookedAt: now, before: Exposure(units: .whole(0), crashed: .whole(0)), after: after,
       sessionsToDecide: Sampled(records: 100), regressions: [],
       unsymbolicated: Unsymbolicated(errors: unsymbolicated, missing: []),
       pendingReports: pendingReports),
@@ -582,7 +582,7 @@ func judgeFix(
 func aWindowWithAnErrorNotKnownVerifiesNoFixAndStillShowsARecurrence(
   unsymbolicated: Int, pendingReports: Int
 ) {
-  let clean = Exposure(sessions: .whole(200), crashed: .whole(1))
+  let clean = Exposure(units: .whole(200), crashed: .whole(1))
   func judged(_ found: FindingEvidence, groupEvents: Int) -> FixJudgment {
     judgeFix(
       found, after: clean, groupEvents: groupEvents, unsymbolicated: unsymbolicated,
@@ -598,13 +598,13 @@ func aWindowWithAnErrorNotKnownVerifiesNoFixAndStillShowsARecurrence(
 @Test func aFixIsJudgedOnTheDeployThatBroughtIt() {
   let new = evidence(.group(id: group, rule: .newError), after: 3, expected: 0)
   #expect(
-    judgeFix(new, after: Exposure(sessions: .whole(100), crashed: .whole(0)), groupEvents: 0)
+    judgeFix(new, after: Exposure(units: .whole(100), crashed: .whole(0)), groupEvents: 0)
       == .verified)
   #expect(
-    judgeFix(new, after: Exposure(sessions: .whole(100), crashed: .whole(1)), groupEvents: 1)
+    judgeFix(new, after: Exposure(units: .whole(100), crashed: .whole(1)), groupEvents: 1)
       == .recurred)
   #expect(
-    judgeFix(new, after: Exposure(sessions: .whole(99), crashed: .whole(0)), groupEvents: 0)
+    judgeFix(new, after: Exposure(units: .whole(99), crashed: .whole(0)), groupEvents: 0)
       == .waiting)
 }
 
@@ -625,8 +625,8 @@ func decidedDeploy(
     verification: .decided(
       verdict: .inconclusive(reason: .deadline),
       evidence: Evidence(
-        lookedAt: hours(looked), before: Exposure(sessions: .whole(0), crashed: .whole(0)),
-        after: Exposure(sessions: sessions, crashed: .whole(0)),
+        lookedAt: hours(looked), before: Exposure(units: .whole(0), crashed: .whole(0)),
+        after: Exposure(units: sessions, crashed: .whole(0)),
         sessionsToDecide: Sampled(records: 100), regressions: [],
         unsymbolicated: Unsymbolicated(errors: unsymbolicated, missing: []),
         pendingReports: pendingReports)))
@@ -795,7 +795,7 @@ func groupOf(_ week: Untracked) -> Int64? {
   func waits(by deploy: Int64, unsymbolicated: Int) -> Bool {
     isWorthWaitingFor(
       fixOf: found, outcome: .loggedError, by: DeployID(rawValue: deploy),
-      after: Exposure(sessions: .whole(500), crashed: .whole(0)), held: SubjectSeen(),
+      after: Exposure(units: .whole(500), crashed: .whole(0)), held: SubjectSeen(),
       unsymbolicated: Unsymbolicated(errors: unsymbolicated, missing: []), elapsed: 0.1)
   }
   #expect(waits(by: 3, unsymbolicated: 0))

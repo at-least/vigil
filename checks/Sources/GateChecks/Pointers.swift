@@ -14,8 +14,6 @@ let notYetBuilt: [Unbuilt] = [
   ("sdk/server/Package.swift", "stage 25, the servers' SDK"),
   ("aProblemsTraceIsSentWholeWhateverTheRate", "stage 25, the servers' SDK"),
   ("aServerBatchWithoutAVersionIsRefused", "stage 25, the servers' SDK"),
-  ("aServerDeployDecidesAtTheEndOfItsWindow", "stage 25, the servers' SDK"),
-  ("aServersReportThatNeverReadsHoldsItsVerdictToItsDeadlineAlone", "stage 25, the servers' SDK"),
   ("aServersReleaseIsADeployAtItsFirstRecord", "stage 25, the servers' SDK"),
   ("aSpanIsAnOperationAndARootIsExposure", "stage 25, the servers' SDK"),
   ("aTraceSampledOnOneServerIsSampledOnEvery", "stage 25, the servers' SDK"),
