@@ -245,8 +245,8 @@ func findingOneOfTwo(
         try setSymbolFileMode(server, 0o644)
       }
     ),
-    // read by this start, and looked at by every pass of the next
-    (18 * 24 * hourSeconds, { _ in }),
+    // read by this start's worker, after its passes, and looked at by every pass of the next
+    (18 * 24 * hourSeconds, { server in try await waitForTheFailedReads(server) }),
     (19 * 24 * hourSeconds, { server in try await look(server) }),
   ])
   #expect(

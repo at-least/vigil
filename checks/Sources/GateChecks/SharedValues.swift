@@ -516,7 +516,7 @@ func constantsInDocuments(_ files: [RepositoryFile]) -> [Finding] {
     let text = document.text
     for (start, name, value) in valuesBesideNames(text)
     where names.contains(name) && !sections.contains(value) {
-      if changedByAStage.contains(where: { $0.name == name }) {
+      if path == specPath, changedByAStage.contains(where: { $0.name == name }) {
         met.insert(name)
         continue
       }

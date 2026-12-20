@@ -160,12 +160,12 @@ func firstEventRegression(_ group: GroupCount, sessions: Counted) -> Regression?
   if group.wasVerified {
     return Regression(
       subject: .group(id: group.group, rule: .errorReturned), before: group.before.problems,
-      after: group.after.problems, expected: 0, exposure: sessions)
+      after: group.after.problems, expected: 0, unsmoothed: 0, exposure: sessions)
   }
   if group.isNew {
     return Regression(
       subject: .group(id: group.group, rule: .newError), before: 0, after: group.after.problems,
-      expected: 0, exposure: sessions)
+      expected: 0, unsmoothed: 0, exposure: sessions)
   }
   return nil
 }
@@ -184,7 +184,10 @@ func errorRates(_ windows: Windows) -> [Regression] {
     guard rose(group.after, expected: expected) else { return nil }
     return Regression(
       subject: .group(id: group.group, rule: .errorRate), before: group.before.problems,
-      after: group.after.problems, expected: expected.count, exposure: windows.after.sessions)
+      after: group.after.problems, expected: expected.count,
+      unsmoothed: Expected<Estimated>(count: Double(group.before.problems)).rescaled(
+        from: windows.before.sessions.estimated, to: windows.after.sessions.estimated
+      ).count, exposure: windows.after.sessions)
   }
 }
 
@@ -202,7 +205,10 @@ func crashRate(_ windows: Windows) -> [Regression] {
   return [
     Regression(
       subject: .crashRate(service: windows.service), before: before.crashed.sampled.records,
-      after: after.crashed.sampled.records, expected: expected.count, exposure: after.sessions)
+      after: after.crashed.sampled.records, expected: expected.count,
+      unsmoothed: Expected<Sampled>(count: before.crashed.sampled.amount).rescaled(
+        from: before.sessions.sampled, to: after.sessions.sampled
+      ).count, exposure: after.sessions)
   ]
 }
 

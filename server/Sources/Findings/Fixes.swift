@@ -32,12 +32,10 @@ public struct OpenedRate<Population: Exposed>: Equatable, Sendable {
     self.exposure = exposure
   }
 
-  /// A regression's, its rate before without the one `smoothedExpectation` added: that one stands for a window too
-  /// small to show an event, and over a longer window after would allow a fixed rate many.
+  /// A regression's, its rate before without the 1 its rule added: that one stands for a window too small to show an
+  /// event, and over a longer window after would allow a fixed rate many.
   init(_ found: Regression, over exposure: Population) {
-    self.init(
-      opened: found.after,
-      before: found.expected * Double(found.before) / Double(found.before + 1), exposure: exposure)
+    self.init(opened: found.after, before: found.unsmoothed, exposure: exposure)
   }
 
   /// The exposure in which `count` events show that the rate fell; none of a rate opened over nothing sampled, whose
@@ -65,7 +63,8 @@ public struct OpenedRate<Population: Exposed>: Equatable, Sendable {
     let bound = bound(over: window).count
     return RateSeen(
       chanceAtItsBound: poissonTail(count, bound), isAtMostItsBound: Double(count) <= bound,
-      over: window.amount, needed: needed(toTell: count), sampled: sampled, isEstimate: isEstimate)
+      over: window.amount, needed: needed(toTell: count), sampled: sampled,
+      isEstimate: isEstimate && exposure.amount > 0)
   }
 }
 
@@ -90,8 +89,9 @@ private struct RateSeen {
   /// What `over` must be for its count to show a fall.
   var needed: Double
   var sampled: Sampled
-  /// Whether `over` is an estimate. Read off a few sampled it may be many times off, or nothing, so it shows no
-  /// recurrence under `minSessions` sampled; a count over what was sampled itself does, however few.
+  /// Whether the bound was read off an estimate. Off a few sampled it may be many times off, or nothing, so it shows no
+  /// recurrence under `minSessions` sampled; a count over what was sampled itself does, however few, and so does any
+  /// event of a finding opened at no known rate, whose bound is zero over any window.
   var isEstimate: Bool
 
   func isRecurrence(unlikelierThan chance: Double) -> Bool {

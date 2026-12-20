@@ -125,6 +125,31 @@ private func changed(_ text: String, _ old: String, _ new: String) -> String {
   #expect(said("\"looked_at_ms\":1", "\"looked\":1").map(\.place) == ["RUNBOOK.md:5"])
 }
 
+/// A line is shown as it is printed: with what every line has, and with the keys of the event alone, whose value may be
+/// an object with keys of its own.
+@Test func aJournalLineShownOtherwiseThanPrintedIsRefused() {
+  func said(_ old: String, _ new: String) -> [String] {
+    runbook(files(runbook: changed(catalog, old, new))).map(\.message)
+  }
+  #expect(said("\"looked_at_ms\":1", "\"looked_at_ms\":{\"pass\":{\"reason\":\"none\"}}") == [])
+  for (old, missing) in [
+    ("{\"level\":\"info\",", "level"), (",\"time\":\"2026-12-11T10:18:29.172Z\"", "time"),
+  ] {
+    let messages = said(old, old.hasPrefix("{") ? "{" : "")
+    #expect(messages.count == 1, "\(messages)")
+    #expect(messages.first?.contains("without its \(missing)") == true, "\(messages)")
+  }
+  let cut = said("\"looked_at_ms\":1,", "\"looked_at_ms\":,")
+  #expect(cut.count == 1, "\(cut)")
+  #expect(cut.first?.contains("is no JSON (") == true, "\(cut)")
+  let unnamed = said(",\"msg\":\"verify: pass\"", "")
+  #expect(unnamed.count == 1, "\(unnamed)")
+  #expect(unnamed.first?.contains("without a msg") == true, "\(unnamed)")
+  let level = said("{\"level\":\"info\",", "{\"level\":\"error\",")
+  #expect(level.count == 1, "\(level)")
+  #expect(level.first?.contains("at the level error") == true, "\(level)")
+}
+
 /// An event the check cannot read would be left out of the comparison with nothing said.
 @Test func aJournalEventTheCheckCannotReadIsRefused() {
   func places(_ old: String, _ new: String) -> [String] {
@@ -164,6 +189,10 @@ private func changed(_ text: String, _ old: String, _ new: String) -> String {
   #expect(
     runbook(files(runbook: changed(catalog, "(default 127.0.0.1:9003)", "(default 0.0.0.0:9003)")))
       .map(\.place) == ["RUNBOOK.md:4"])
+  // one that the right address begins is another
+  #expect(
+    runbook(files(runbook: changed(catalog, "127.0.0.1:9003", "127.0.0.1:90030"))).map(\.place)
+      == ["RUNBOOK.md:1", "RUNBOOK.md:4"])
   #expect(
     runbook(files(settings: "nothing")).map(\.place) == ["server/Sources/vigil/Main.swift"])
 }

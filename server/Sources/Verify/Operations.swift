@@ -18,10 +18,13 @@ func failureRate(_ operation: OperationWindow, service: ServiceID) -> Regression
     smoothedExpectation(crashed: $0.failedBefore, before: $0.before, after: $0.after)
   }.reduce(Expected(count: 0), +)
   guard rose(operation.after.failed, expected: expected) else { return nil }
+  let unsmoothed = operation.origins.map {
+    Expected<Sampled>(count: $0.failedBefore.amount).rescaled(from: $0.before, to: $0.after)
+  }.reduce(Expected(count: 0), +)
   return Regression(
     subject: .operation(service: service, name: operation.name, rule: .failureRate),
     before: operation.before.failed.records, after: operation.after.failed.records,
-    expected: expected.count, exposure: operation.after.count)
+    expected: expected.count, unsmoothed: unsmoothed.count, exposure: operation.after.count)
 }
 
 /// The p95 of the runs sampled, by weight, is past `slowerRatio` times the p95 before.
@@ -36,7 +39,7 @@ func duration(_ operation: OperationWindow, service: ServiceID) -> Regression? {
   return Regression(
     subject: .operation(service: service, name: operation.name, rule: .duration),
     before: Int(p95Before), after: Int(p95After), expected: Double(p95Before),
-    exposure: after.count)
+    unsmoothed: Double(p95Before), exposure: after.count)
 }
 
 /// The runs sampled fell from what those before predict over the sessions sampled, with `minSessions` on each side: an
@@ -51,5 +54,5 @@ func volume(_ operation: OperationWindow, _ windows: Windows) -> Regression? {
   return Regression(
     subject: .operation(service: windows.service, name: operation.name, rule: .volume),
     before: count.records, after: operation.after.count.sampled.records, expected: expected.count,
-    exposure: after)
+    unsmoothed: expected.count, exposure: after)
 }

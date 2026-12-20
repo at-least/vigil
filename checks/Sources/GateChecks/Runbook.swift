@@ -1,3 +1,4 @@
+import Foundation
 import SwiftParser
 import SwiftSyntax
 
@@ -318,21 +319,54 @@ func journalExamples(_ runbook: RepositoryFile, _ files: [RepositoryFile]) -> [F
   let events = serverEvents(files).lines
   var findings: [Finding] = []
   for line in numberedLines(runbook.text) where line.text.hasPrefix("{\"") {
-    guard let message = line.text.firstMatch(of: #/"msg":"([^"]*)"/#)?.output.1 else { continue }
-    let keys = Set(line.text.matches(of: #/[{,]"(\w+)":/#).map { String($0.output.1) })
-      .subtracting(["time", "level", "msg"])
-    let written = events.filter { $0.messages.contains(String(message)) }
-    let isOneOf = written.contains { event in
+    // a value may be an object with keys of its own, so the line is read as JSON and not by its text
+    let object: Any
+    do {
+      object = try JSONSerialization.jsonObject(with: Data(line.text.utf8))
+    } catch {
+      findings.append(
+        finding(
+          runbookPath, line.number,
+          "shows a journal line that is no JSON (\(error)): write it as the server prints it"))
+      continue
+    }
+    guard let shown = object as? [String: Any], let message = shown["msg"] as? String else {
+      findings.append(
+        finding(
+          runbookPath, line.number,
+          "shows a journal line without a msg that is a text, which the server writes on every line: add it"
+        ))
+      continue
+    }
+    let everyLines = ["time", "level"]
+    for missing in everyLines where shown[missing] == nil {
+      findings.append(
+        finding(
+          runbookPath, line.number,
+          "shows the line `\(message)` without its \(missing), which the server writes on every line: add it"
+        ))
+    }
+    let keys = Set(shown.keys).subtracting(everyLines + ["msg"])
+    let written = events.filter { $0.messages.contains(message) }
+    let fitting = written.filter { event in
       let needed = event.keys.filter { !$0.hasSuffix("?") }
       return keys.isSuperset(of: needed)
         && keys.isSubset(of: event.keys.map { $0.replacing("?", with: "") })
     }
-    if !isOneOf {
+    if fitting.isEmpty {
       findings.append(
         finding(
           runbookPath, line.number,
           "shows the line `\(message)` with the keys \(keys.sorted()), and the server writes it with "
             + "\(written.map(\.keys)): correct the example"))
+    } else if let level = shown["level"],
+      !fitting.contains(where: { $0.levels.contains("\(level)") })
+    {
+      findings.append(
+        finding(
+          runbookPath, line.number,
+          "shows the line `\(message)` at the level \(level), and the server writes it at "
+            + "\(fitting.flatMap(\.levels)): correct the example"))
     }
   }
   return findings
@@ -406,8 +440,9 @@ func environmentNames(_ runbook: RepositoryFile, _ files: [RepositoryFile]) -> [
           ))
       }
     }
-    for match in line.text.matches(of: #/127\.0\.0\.1:(\d+)|`LISTEN_ADDR` \(default [^)]*\)/#)
-    where !match.output.0.contains("\(address.output.1):\(address.output.2)") {
+    // the whole address, as one that only begins with another is another
+    for match in line.text.matches(of: #/127\.0\.0\.1:\d+|`LISTEN_ADDR` \(default ([^)]*)\)/#)
+    where (match.output.1 ?? match.output.0) != "\(address.output.1):\(address.output.2)" {
       findings.append(
         finding(
           runbookPath, line.number,

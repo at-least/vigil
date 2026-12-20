@@ -176,10 +176,11 @@ func regressions(_ look: Look) -> [Regression] {
   let found = [
     Regression(
       subject: .group(id: GroupID(rawValue: 5), rule: .newError), before: 0, after: 1, expected: 0,
+      unsmoothed: 0,
       exposure: .whole(10)),
     Regression(
       subject: .group(id: GroupID(rawValue: 7), rule: .errorReturned), before: 2, after: 3,
-      expected: 0, exposure: .whole(10)),
+      expected: 0, unsmoothed: 0, exposure: .whole(10)),
   ]
   let waiting = look(
     isBaseline: false, deployedAt: deployedAt, now: at(hours: 1),
@@ -455,6 +456,32 @@ func operationRules(_ window: OperationWindow, sessions: Int = 1_000) -> [Operat
         after: Sampled(records: 1_000)),
     ])
   #expect(operationRules(window) == [])
+}
+
+/// The 1 added to each origin's count before is in what a rise is found against and not in the rate before itself: from
+/// an origin with ten runs before and a thousand after, it alone is a hundred failures.
+@Test func aRegressionHoldsTheRateBeforeWithoutWhatItsRuleAdded() throws {
+  let window = OperationWindow(
+    name: "GET /cart", before: counts(1_010, failed: 10), after: counts(2_000, failed: 250),
+    origins: [
+      OriginWindow(
+        origin: service, before: Sampled(records: 1_000), failedBefore: Sampled(records: 10),
+        after: Sampled(records: 1_000)),
+      OriginWindow(
+        origin: ServiceID(rawValue: 2), before: Sampled(records: 10),
+        failedBefore: Sampled(records: 0), after: Sampled(records: 1_000)),
+    ])
+  let found = try #require(failureRate(window, service: service))
+  #expect(found.expected == 111)
+  #expect(found.unsmoothed == 10)
+  let crashes = try #require(crashRate(windows(before: (1_000, 10), after: (2_000, 100))).first)
+  #expect(crashes.expected == 22)
+  #expect(crashes.unsmoothed == 20)
+  let events = windows(
+    before: (1_000, 0), after: (2_000, 0), groups: [group(1, before: 10, after: 100)])
+  let rate = try #require(errorRates(events).first)
+  #expect(rate.expected == 22)
+  #expect(rate.unsmoothed == 20)
 }
 
 @Test func aSlowerP95OpensDuration() {

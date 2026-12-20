@@ -185,8 +185,11 @@ func markdown(_ brief: Brief, _ trim: Trim) -> String {
       )
     }
   }
+  // the store answers one more than is shown, so how many there are is not known here
+  if (brief.operation?.byRelease.count ?? 0) > maxBriefListRows {
+    cuts.append("releases of the operation: the newest \(maxBriefListRows) shown")
+  }
   for (name, count) in [
-    ("releases of the operation", brief.operation?.byRelease.count ?? 0),
     ("reasons of its failures", brief.operation?.reasons.count ?? 0),
     ("related groups", brief.related.count),
     ("earlier findings", brief.earlier.count), ("crashes by group", brief.crashesByGroup.count),

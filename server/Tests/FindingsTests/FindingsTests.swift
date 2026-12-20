@@ -38,7 +38,9 @@ func evidence(
 ) -> FindingEvidence {
   .regression(
     Regression(
-      subject: subject, before: before, after: after, expected: expected, exposure: exposure),
+      subject: subject, before: before, after: after, expected: expected,
+      // the 1 a rule adds to the count before, taken out of it
+      unsmoothed: expected * Double(before) / Double(before + 1), exposure: exposure),
     deploy: DeployID(rawValue: 2))
 }
 
@@ -77,7 +79,7 @@ func counted(sampled: Int, estimated: Double) -> Counted {
       == .waiting)
   // a dismissed error rate reopens only above its rate, scaled by the estimated sessions
   let again = Regression(
-    subject: .group(id: group, rule: .errorRate), before: 1, after: 40, expected: 1,
+    subject: .group(id: group, rule: .errorRate), before: 1, after: 40, expected: 1, unsmoothed: 1,
     exposure: counted(sampled: 100, estimated: 1_000))
   #expect(afterDismissal(of: rate, regression: again) == .note)
 }
@@ -233,7 +235,8 @@ let loggedErrorsGroup = FindingSubject.group(id: group, rule: .newError)
         regressions: rule.map {
           [
             Regression(
-              subject: checkout($0), before: 1, after: 2, expected: 1, exposure: .whole(100))
+              subject: checkout($0), before: 1, after: 2, expected: 1, unsmoothed: 1,
+              exposure: .whole(100))
           ]
         } ?? [], unsymbolicated: .none, pendingReports: 0),
       held: SubjectSeen(operation: runs(100)))
@@ -244,7 +247,8 @@ let loggedErrorsGroup = FindingSubject.group(id: group, rule: .newError)
   #expect(judged(found, found: .duration) == .waiting)
   let own = FindingEvidence.regression(
     Regression(
-      subject: checkout(.failureRate), before: 0, after: 90, expected: 1, exposure: .whole(100)),
+      subject: checkout(.failureRate), before: 0, after: 90, expected: 1, unsmoothed: 1,
+      exposure: .whole(100)),
     deploy: deploy)
   #expect(judged(own, found: nil) == .recurred)
 }
@@ -325,6 +329,7 @@ func judgeFix(_ found: FindingEvidence, _ seen: OperationCounts, sessions: Int =
   let slower = FindingEvidence.regression(
     Regression(
       subject: checkout(.duration), before: 100_000, after: 400_000, expected: 100_000,
+      unsmoothed: 100_000,
       exposure: .whole(500)), deploy: DeployID(rawValue: 2))
   #expect(judgeFix(slower, runs(200, milliseconds: 110)) == .verified)
   #expect(judgeFix(slower, runs(200, milliseconds: 400)) == .recurred)
@@ -333,6 +338,7 @@ func judgeFix(_ found: FindingEvidence, _ seen: OperationCounts, sessions: Int =
   let barely = FindingEvidence.regression(
     Regression(
       subject: checkout(.duration), before: 100_000, after: 155_000, expected: 100_000,
+      unsmoothed: 100_000,
       exposure: .whole(500)), deploy: DeployID(rawValue: 2))
   #expect(judgeFix(barely, runs(1_000, milliseconds: 140)) == .waiting)
   // the middle of the two as a ratio is 124.5 ms, and of their sum 127.5
@@ -404,6 +410,20 @@ func judgeFix(_ found: FindingEvidence, _ seen: OperationCounts, sessions: Int =
   #expect(terms(of: fixRule(of: volume, outcome: nil)) == .volume(perThousand: 200, over: 200))
 }
 
+/// Back at the rate before is back at what the window before held, not at what the rule added to it: 250 failures in
+/// 2,000 runs were found against 111 of which 10 were seen, and 100 are no fix.
+@Test func aFixIsHeldToTheRateBeforeAndNotToWhatItsRuleAdded() {
+  let found = FindingEvidence.regression(
+    Regression(
+      subject: checkout(.failureRate), before: 10, after: 250, expected: 111, unsmoothed: 10,
+      exposure: .whole(2_000)), deploy: DeployID(rawValue: 2))
+  #expect(judgeFix(found, runs(2_000, failed: 100)) == .recurred)
+  #expect(judgeFix(found, runs(2_000, failed: 50)) == .verified)
+  #expect(
+    terms(of: fixRule(of: found, outcome: nil))
+      == .rate(.problemsOverRunsSampled, perThousand: 25, over: 100))
+}
+
 /// An untracked operation's problems are whole, so their rate is over the estimated runs. One found by installs outside
 /// the sample alone was seen at no rate, so any problem is its return.
 @Test func anUntrackedOperationsFixIsJudgedByItsWeeksRate() {
@@ -421,6 +441,34 @@ func judgeFix(_ found: FindingEvidence, _ seen: OperationCounts, sessions: Int =
   #expect(judgeFix(unseen, runs(1_000, problems: 1)) == .recurred)
   #expect(judgeFix(unseen, runs(100)) == .verified)
   #expect(judgeFix(unseen, runs(99)) == .waiting)
+  // no estimate is read for it, so few runs sampled, or none, show the return too
+  #expect(judgeFix(unseen, runs(50, problems: 1)) == .recurred)
+  #expect(judgeFix(unseen, runs(0, problems: 1)) == .recurred)
+  #expect(judgeFix(known, runs(50, problems: 50, weight: 10)) == .waiting)
+  // nor for a logged error's, found in a week that sampled no session
+  let logged = FindingEvidence.untracked(
+    Untracked(
+      subject: .group(group, installs: GroupInstalls(installs: 3, isAtLeast: false)), events: 10,
+      exposure: .whole(0), from: now, to: now))
+  let few = Evidence(
+    lookedAt: now, before: Exposure(sessions: .whole(0), crashed: .whole(0)),
+    after: Exposure(sessions: .whole(50), crashed: .whole(0)),
+    sessionsToDecide: minSessions, regressions: [], unsymbolicated: .none, pendingReports: 0)
+  func judged(_ events: Int) -> FixJudgment {
+    judgeFix(
+      fixRule(of: logged, outcome: .loggedError), seen: few,
+      subject: SubjectSeen(groupEvents: WholeCount(problems: events)))
+  }
+  #expect(judged(1) == .recurred)
+  #expect(judged(0) == .waiting)
+  // a verdict waits for one while it may yet be verified, and no longer once a problem shows it did not hold
+  func waits(_ seen: SubjectSeen) -> Bool {
+    isWorthWaitingFor(
+      fixRule(of: unseen, outcome: nil),
+      after: Exposure(sessions: .whole(0), crashed: .whole(0)), subject: seen, elapsed: 0.1)
+  }
+  #expect(waits(SubjectSeen(operation: runs(50))))
+  #expect(!waits(SubjectSeen(operation: runs(50, problems: 1))))
   // an estimate under the problems counted is no rate past one: a fifth of every run is 200 of 1,000
   let under = week(
     50, runs: Counted(sampled: Sampled(records: 1), estimated: Estimated(weight: 2)))
@@ -432,6 +480,7 @@ func judgeFix(_ found: FindingEvidence, _ seen: OperationCounts, sessions: Int =
   func regression(_ rule: OperationRule, before: Int, after: Int, expected: Double) -> Regression {
     Regression(
       subject: checkout(rule), before: before, after: after, expected: expected,
+      unsmoothed: expected,
       exposure: .whole(100))
   }
   let failing = evidence(checkout(.failureRate), after: 10, expected: 1)
@@ -476,10 +525,10 @@ func judgeFix(_ found: FindingEvidence, _ seen: OperationCounts, sessions: Int =
 
 @Test func aDismissedGroupReopensWhenItsRateRises() {
   let rise = Regression(
-    subject: .group(id: group, rule: .errorRate), before: 1, after: 40, expected: 1,
+    subject: .group(id: group, rule: .errorRate), before: 1, after: 40, expected: 1, unsmoothed: 1,
     exposure: .whole(100))
   let again = Regression(
-    subject: .group(id: group, rule: .newError), before: 0, after: 1, expected: 0,
+    subject: .group(id: group, rule: .newError), before: 0, after: 1, expected: 0, unsmoothed: 0,
     exposure: .whole(100))
   let untracked = FindingEvidence.untracked(
     Untracked(
@@ -497,6 +546,7 @@ func judgeFix(_ found: FindingEvidence, _ seen: OperationCounts, sessions: Int =
   func regression(_ after: Int, sessions: Int = 100) -> Regression {
     Regression(
       subject: .group(id: group, rule: .errorRate), before: 0, after: after, expected: 1,
+      unsmoothed: 1,
       exposure: .whole(sessions))
   }
   #expect(afterDismissal(of: rate, regression: regression(6)) == .note)
@@ -504,7 +554,7 @@ func judgeFix(_ found: FindingEvidence, _ seen: OperationCounts, sessions: Int =
   #expect(afterDismissal(of: rate, regression: regression(40, sessions: 400)) == .note)
   let new = evidence(.group(id: group, rule: .newError), after: 3, expected: 0)
   let again = Regression(
-    subject: .group(id: group, rule: .newError), before: 0, after: 1, expected: 0,
+    subject: .group(id: group, rule: .newError), before: 0, after: 1, expected: 0, unsmoothed: 0,
     exposure: .whole(100))
   #expect(afterDismissal(of: new, regression: again) == .note)
   let crashes = evidence(.crashRate(service: ServiceID(rawValue: 1)), after: 20, expected: 5)
@@ -696,7 +746,7 @@ func groupOf(_ week: Untracked) -> Int64? {
 @Test func aRegressionMeetsTheNewestFindingOfItsSubject() {
   let rate = evidence(.group(id: group, rule: .errorRate), after: 10, expected: 2)
   let regression = Regression(
-    subject: .group(id: group, rule: .errorRate), before: 0, after: 40, expected: 1,
+    subject: .group(id: group, rule: .errorRate), before: 0, after: 40, expected: 1, unsmoothed: 1,
     exposure: .whole(100))
   let verified = FindingState.verified(byDeploy: DeployID(rawValue: 3), at: now)
   let dismissed = FindingState.dismissed(reason: "x", by: agent, at: now)

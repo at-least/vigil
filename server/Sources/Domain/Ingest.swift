@@ -192,18 +192,23 @@ public struct Regression: Equatable, Sendable, Codable {
   /// group, sampled for the crash rate and a volume, the runs sampled for a failure rate; the p95 before of a duration; 0
   /// for a new or returned error.
   public var expected: Double
+  /// `expected` without the 1 a rule adds to a count before (`smoothedExpectation`), once for each origin of an
+  /// operation: the rate before itself, which a fix may bring back. A rule that adds none has `expected` here too.
+  public var unsmoothed: Double
   /// What `after` was counted over in the window after: the deployed release's sessions, or of failureRate and duration
   /// the operation's runs. It is the rate a finding is opened
   /// at, which scales to another window's.
   public var exposure: Counted
 
   public init(
-    subject: FindingSubject, before: Int, after: Int, expected: Double, exposure: Counted
+    subject: FindingSubject, before: Int, after: Int, expected: Double, unsmoothed: Double,
+    exposure: Counted
   ) {
     self.subject = subject
     self.before = before
     self.after = after
     self.expected = expected
+    self.unsmoothed = unsmoothed
     self.exposure = exposure
   }
 }

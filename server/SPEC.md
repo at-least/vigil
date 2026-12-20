@@ -1067,18 +1067,19 @@ installs.
     half the time) is a recurrence, as the rate did not fall; one above it by no more than chance tells neither, and the
     next deploy judges it. A count over what was sampled itself is a recurrence however short the window; over an
     estimate only with `minSessions` sampled, as one read off a few may be many times off. The rate an `untracked`
-    logged error was opened at is its week's events over its service's sessions of that week. An operation's rate is
-    over its runs, not the sessions: a `failure_rate`'s over those sampled, an untracked one's problems, whole, over the
-    estimated runs of its week; where that week's runs were all from outside the sample its rate is not known, and any
-    problem is a recurrence. `duration` and `volume` are recurrences when their own rule finds them against the window
-    before the regression, on that rule's own minimum. Being under the rule's edge alone is no fix, as a regression just
-    past it is under it half the time, changed or not. So `duration` is verified when its p95 is also nearer, as a
-    ratio, the one before than the one opened at, over `minOperationsToTellAP95` runs sampled where the one opened at is
-    under `clearlySlowerRatio` times the one before (a p95 brought half the way back settles nothing, at any size), and
-    `volume` when its count shows a rise from the one opened at, by `fallenP`'s test, over sessions of which half would
-    still be `fellMinExpected`; a verdict waits for it until a return would show though it ran a little under
-    (`predictedRunsThatShowAReturn`). The cost, stated: one that fell by less than the half the rule looks for is
-    verified unchanged up to 6 times in a hundred (simulated).
+    logged error was opened at is its week's events over its service's sessions of that week. A logged error opened over
+    no sampled session, by a deploy's look or by the daily pass, has no known rate, and any event is a recurrence. An
+    operation's rate is over its runs, not the sessions: a `failure_rate`'s over those sampled, an untracked one's
+    problems, whole, over the estimated runs of its week; where that week's runs were all from outside the sample its
+    rate is not known, and any problem is a recurrence. `duration` and `volume` are recurrences when their own rule
+    finds them against the window before the regression, on that rule's own minimum. Being under the rule's edge alone
+    is no fix, as a regression just past it is under it half the time, changed or not. So `duration` is verified when
+    its p95 is also nearer, as a ratio, the one before than the one opened at, over `minOperationsToTellAP95` runs
+    sampled where the one opened at is under `clearlySlowerRatio` times the one before (a p95 brought half the way back
+    settles nothing, at any size), and `volume` when its count shows a rise from the one opened at, by `fallenP`'s test,
+    over sessions of which half would still be `fellMinExpected`; a verdict waits for it until a return would show
+    though it ran a little under (`predictedRunsThatShowAReturn`). The cost, stated: one that fell by less than the half
+    the rule looks for is verified unchanged up to 6 times in a hundred (simulated).
   - A deploy that held the fix and whose verdict finds the fault again, in a window that cannot judge the fix by its
     own rule, reopens it; so does one whose own look found what the fix was for, its release registered only later.
   - Any of these in a window with unsymbolicated errors, or with reports still to be read at the verdict

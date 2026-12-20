@@ -772,7 +772,7 @@ final class QueryEnd: Sendable {
           project: project,
           regression: Regression(
             subject: .group(id: GroupID(rawValue: 1), rule: rule), before: 0, after: 1,
-            expected: 0, exposure: .whole(4)),
+            expected: 0, unsmoothed: 0, exposure: .whole(4)),
           deploy: DeployID(rawValue: 1),
           verdict: evidence, by: "vigil", at: now)
         try tx.move(
@@ -875,7 +875,7 @@ final class QueryEnd: Sendable {
         project: project,
         regression:
           Regression(
-            subject: .crashRate(service: service), before: 0, after: 1, expected: 0,
+            subject: .crashRate(service: service), before: 0, after: 1, expected: 0, unsmoothed: 0,
             exposure: .whole(4)),
         deploy: DeployID(rawValue: 1),
         verdict: evidence, by: "vigil", at: now)
@@ -943,12 +943,14 @@ final class QueryEnd: Sendable {
       project: project,
       regression: Regression(
         subject: .group(id: group, rule: .newError), before: 0, after: 1, expected: 0,
+        unsmoothed: 0,
         exposure: .whole(4)),
       deploy: DeployID(rawValue: 1), verdict: evidence, by: "vigil", at: now)
     try tx.standFor(
       .regression(
         Regression(
           subject: .group(id: group, rule: .errorRate), before: 0, after: 30, expected: 1,
+          unsmoothed: 1,
           exposure: .whole(100)),
         deploy: DeployID(rawValue: 2)),
       finding: finding)
@@ -1164,7 +1166,7 @@ final class QueryEnd: Sendable {
         project: project,
         regression: Regression(
           subject: .operation(service: service, name: "pay", rule: rule), before: 0, after: 1,
-          expected: 0, exposure: .whole(4)),
+          expected: 0, unsmoothed: 0, exposure: .whole(4)),
         deploy: DeployID(rawValue: 1), verdict: evidence, by: "vigil", at: now)
     }
     try open(.duration)

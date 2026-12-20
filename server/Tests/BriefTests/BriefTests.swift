@@ -117,6 +117,7 @@ func groupBrief(
           evidence(
             .init(
               subject: .group(id: group, rule: rule), before: 0, after: 12, expected: 0,
+              unsmoothed: 0,
               exposure: lookedOver)),
           deploy: deploy.id))
     ] + log,
@@ -163,7 +164,7 @@ func operationBrief(
   let subject = FindingSubject.operation(
     service: ServiceID(rawValue: 1), name: "checkout", rule: rule)
   let found = Regression(
-    subject: subject, before: before, after: after, expected: expected,
+    subject: subject, before: before, after: after, expected: expected, unsmoothed: expected,
     exposure: Counted(
       sampled: Sampled(records: runs), estimated: Estimated(weight: Double(runs * 4))))
   return Brief(
@@ -197,16 +198,19 @@ func operationBrief(
 let briefs: [(name: String, markdown: String)] = {
   let group = GroupID(rawValue: 3)
   let newError = Regression(
-    subject: .group(id: group, rule: .newError), before: 0, after: 12, expected: 0,
+    subject: .group(id: group, rule: .newError), before: 0, after: 12, expected: 0, unsmoothed: 0,
     exposure: lookedOver)
   let returned = Regression(
     subject: .group(id: group, rule: .errorReturned), before: 1, after: 12, expected: 0,
+    unsmoothed: 0,
     exposure: lookedOver)
   let rate = Regression(
     subject: .group(id: group, rule: .errorRate), before: 20, after: 40, expected: 8.36,
+    unsmoothed: 8.36,
     exposure: lookedOver)
   let crashes = Regression(
     subject: .crashRate(service: ServiceID(rawValue: 1)), before: 5, after: 30, expected: 2.39,
+    unsmoothed: 2.39,
     exposure: lookedOver)
   let week = untrackedWeek
   var crashRate = groupBrief(.newError, opening: .look(deploy, evidence(crashes), crashes))
@@ -372,7 +376,7 @@ let briefs: [(name: String, markdown: String)] = {
     id: DeployID(rawValue: 4), release: name, at: at,
     range: .known(commits: Array(repeating: sha, count: 1_000)))
   let regression = Regression(
-    subject: .group(id: group, rule: .newError), before: 0, after: 1, expected: 0,
+    subject: .group(id: group, rule: .newError), before: 0, after: 1, expected: 0, unsmoothed: 0,
     exposure: lookedOver)
   let frame = Frame.native(
     NativeFrame(
@@ -486,6 +490,20 @@ let briefs: [(name: String, markdown: String)] = {
   #expect(markdown.contains("```untrusted\nandroid: \(hostile)\n"), "\(markdown)")
 }
 
+@Test func aBriefSaysTheOperationsReleasesItCutAreTheOldest() {
+  var brief = operationBrief(
+    .failureRate, before: 4, after: 30, expected: 3.1, runs: 480, samples: [])
+  brief.operation?.byRelease = (1...11).map {
+    .init(
+      release: ReleaseName(version: "1.\($0)", build: "\($0)"),
+      counts: operationCounts(100, failed: 1, problems: 1, milliseconds: 100))
+  }
+  let markdown = render(brief)
+  #expect(markdown.contains("- releases of the operation: the newest 10 shown\n"), "\(markdown)")
+  #expect(!markdown.contains("1.1 (1)"), "\(markdown)")
+  #expect(markdown.contains("1.11 (11)"), "\(markdown)")
+}
+
 @Test func aBriefSaysTheGroupsReleasesItCutAreTheOldest() {
   var brief = groupBrief(.newError, opening: .untracked(untrackedWeek))
   brief.group?.byRelease = (1...11).map { (ReleaseName(version: "1.\($0)", build: "\($0)"), $0) }
@@ -532,6 +550,7 @@ let untrackedWeek = Untracked(
 @Test func aBriefSaysTheReportsItsLookHadYetToRead() {
   let newError = Regression(
     subject: .group(id: GroupID(rawValue: 3), rule: .newError), before: 0, after: 12, expected: 0,
+    unsmoothed: 0,
     exposure: lookedOver)
   func brief(pending: Int) -> String {
     render(
