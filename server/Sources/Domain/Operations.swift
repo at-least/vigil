@@ -1,0 +1,140 @@
+/// What a deploy's look or the daily pass finds of an operation.
+public enum OperationRule: String, Hashable, Sendable, Codable, CaseIterable {
+  case failureRate, duration, volume, untracked
+
+  /// The rules that find what this one does: an operation fails, slows or is reached less, each a fault with a cause
+  /// and a fix of its own, so one has a finding beside another's. The daily pass finds its failures too.
+  public var ofTheSameFault: [OperationRule] {
+    switch self {
+    case .failureRate, .untracked: [.failureRate, .untracked]
+    case .duration: [.duration]
+    case .volume: [.volume]
+    }
+  }
+}
+
+/// The most operation names a service has: past them an operation is counted as `otherOperations`, as a name that holds
+/// an id or a path would grow the counts with traffic. A guess, measured on no app.
+public let maxOperationNames = 200
+/// The name the operations past `maxOperationNames` are stored and counted under.
+public let otherOperations = "(other)"
+/// The attribute an operation stored as `otherOperations` keeps its own name in.
+public let ownNameAttribute = "vigil.operation"
+
+/// The upper bounds of the buckets durations are counted in, in microseconds: twenty a decade from 1 ms to 1,000 s. A
+/// p95 is read somewhere in its bucket, and two neighbours span less than `slowerRatio`, so one that moved over a bound
+/// is no slower operation. A longer duration is in a last bucket past them.
+public let durationBuckets: [Int64] = {
+  // the twentieth root of 10, its powers rounded: the same bounds on every machine
+  let steps = [
+    1_000, 1_122, 1_259, 1_413, 1_585, 1_778, 1_995, 2_239, 2_512, 2_818, 3_162, 3_548, 3_981,
+    4_467, 5_012, 5_623, 6_310, 7_079, 7_943, 8_913,
+  ].map(Int64.init)
+  var bounds: [Int64] = []
+  var decade: Int64 = 1
+  for _ in 0..<6 {
+    bounds += steps.map { $0 * decade }
+    decade *= 10
+  }
+  return bounds + [1_000 * decade]
+}()
+
+/// The bucket a duration is counted in: the first whose bound it does not pass, or the one past them all.
+public func durationBucket(of microseconds: Int64) -> Int {
+  durationBuckets.firstIndex { microseconds <= $0 } ?? durationBuckets.count
+}
+
+/// The weights of the durations in each of `durationBuckets` and the bucket past them.
+public struct DurationHistogram: Equatable, Sendable {
+  public private(set) var weights: [Double]
+
+  public init() {
+    weights = Array(repeating: 0, count: durationBuckets.count + 1)
+  }
+
+  /// Adds `weight` to a bucket by its index; an index no bucket has is refused, as the table holds none.
+  public mutating func add(_ weight: Estimated, toBucket bucket: Int) {
+    precondition(weights.indices.contains(bucket), "no bucket \(bucket) of \(weights.count)")
+    weights[bucket] += weight.weight
+  }
+
+  /// What the durations counted stand for together.
+  public var total: Estimated { Estimated(weight: weights.reduce(0, +)) }
+
+  /// The duration `share` of the weight is at or under, in microseconds, read along its bucket; nil of none. One in the
+  /// last bucket reads as the last bound.
+  public func percentile(_ share: Double) -> Int64? {
+    let total = total.weight
+    guard total > 0 else { return nil }
+    let wanted = share * total
+    var below = 0.0
+    for (bucket, weight) in weights.enumerated() where weight > 0 {
+      if below + weight >= wanted {
+        guard bucket < durationBuckets.count else { break }
+        let lower = bucket == 0 ? 0 : durationBuckets[bucket - 1]
+        let width = Double(durationBuckets[bucket] - lower)
+        return lower + Int64((width * (wanted - below) / weight).rounded())
+      }
+      below += weight
+    }
+    return durationBuckets.last
+  }
+}
+
+/// One name's operations in a window.
+public struct OperationCounts: Equatable, Sendable {
+  /// Those sampled, and what they stand for.
+  public var count: Counted
+  /// Of those sampled, the failed and those past their budget, each once.
+  public var failed: Sampled
+  /// Every failed one and every one past its budget, however it came, from installs outside the sample too.
+  public var problems: WholeCount
+  /// Those sampled, by duration.
+  public var durations: DurationHistogram
+
+  public init(
+    count: Counted, failed: Sampled, problems: WholeCount, durations: DurationHistogram
+  ) {
+    self.count = count
+    self.failed = failed
+    self.problems = problems
+    self.durations = durations
+  }
+
+  public static let none = OperationCounts(
+    count: .whole(0), failed: .zero, problems: WholeCount(problems: 0),
+    durations: DurationHistogram())
+}
+
+/// What one origin's rate sampled of an operation in a look's windows: a population of its own (6.3).
+public struct OriginWindow: Equatable, Sendable {
+  public var origin: ServiceID
+  public var before: Sampled
+  public var failedBefore: Sampled
+  public var after: Sampled
+
+  public init(origin: ServiceID, before: Sampled, failedBefore: Sampled, after: Sampled) {
+    self.origin = origin
+    self.before = before
+    self.failedBefore = failedBefore
+    self.after = after
+  }
+}
+
+/// One name's operations in a look's windows: in the service's other releases before, in the deployed release after.
+public struct OperationWindow: Equatable, Sendable {
+  public var name: String
+  public var before: OperationCounts
+  public var after: OperationCounts
+  /// By origin's id.
+  public var origins: [OriginWindow]
+
+  public init(
+    name: String, before: OperationCounts, after: OperationCounts, origins: [OriginWindow]
+  ) {
+    self.name = name
+    self.before = before
+    self.after = after
+    self.origins = origins
+  }
+}

@@ -82,6 +82,18 @@ extension ReadTx {
     )
   }
 
+  /// The service's sessions in the minutes, over all its releases.
+  public func sessions(service: ServiceID, minutes: ClosedRange<Int64>) throws -> Counted {
+    guard
+      let row = try db.row(
+        """
+        SELECT \(sql: sessionSums) FROM session_minutes WHERE service_id = \(service.rawValue)
+        AND minute BETWEEN \(minutes.lowerBound) AND \(minutes.upperBound)
+        """)
+    else { preconditionFailure("an aggregate without GROUP BY answers one row") }
+    return try Exposure(sums: row).sessions
+  }
+
   /// Each group with events of `deploy`'s release in the minutes `after`, with its events in the service's other
   /// releases in the minutes `before`, by group id.
   public func groupWindowCounts(
@@ -92,6 +104,8 @@ extension ReadTx {
       SELECT groups.id, groups.first_release_id = \(release.rawValue) AS is_new,
       COALESCE((SELECT json_extract(findings.state, '$.verified.byDeploy') < \(deploy.rawValue)
       AND json_extract(findings.subject, '$.group.rule') <> 'errorRate'
+      -- nor a logged error's, whose fix leaves a rate as error_rate's does
+      AND groups.outcome <> \(Outcome.loggedError.rawValue)
       -- the build holds the fix that was verified: an old build that never did brings no return
       AND EXISTS (SELECT 1 FROM releases, json_each(releases.commits) AS registered
       WHERE releases.id = \(release.rawValue)
@@ -210,12 +224,11 @@ extension WriteTx {
 
   /// Opens a finding of `deploy`'s `regression` at `now`, with its first log entry: the look's `verdict`, and the deploy.
   public func openFinding(
-    project: ProjectID, regression: Regression, deploy: DeployID, sessions: Counted,
-    verdict: Evidence, by author: String, at now: Timestamp
+    project: ProjectID, regression: Regression, deploy: DeployID, verdict: Evidence,
+    by author: String, at now: Timestamp
   ) throws -> FindingID {
     let finding = try insertFinding(
-      project: project, evidence: .regression(regression, deploy: deploy, sessions: sessions),
-      at: now)
+      project: project, evidence: .regression(regression, deploy: deploy), at: now)
     try log(.opened(verdict, deploy: deploy), on: finding, by: author, at: now)
     return finding
   }

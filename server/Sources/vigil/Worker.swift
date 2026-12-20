@@ -156,9 +156,12 @@ func daily(_ service: Service) async -> Bool {
     return false
   }
   for opened in outcome.opened {
-    journal(
-      UntrackedLine(
-        project: opened.project, finding: opened.finding.rawValue, group: opened.group.rawValue))
+    var line = UntrackedLine(project: opened.project, finding: opened.finding.rawValue)
+    switch opened.subject {
+    case .group(let group, _): line.group = group.rawValue
+    case .operation(_, let name): line.operation = name
+    }
+    journal(line)
   }
   journal(
     SweepLine(
@@ -173,7 +176,9 @@ struct UntrackedLine: JournalEvent {
   var msg = "untracked"
   var project: String
   var finding: Int64
-  var group: Int64
+  /// The finding's group, or else its operation's name.
+  var group: Int64?
+  var operation: String?
 }
 
 /// What the sweep deleted: rows, count minutes, and days' directories of bodies.

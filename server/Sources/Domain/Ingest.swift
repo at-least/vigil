@@ -114,7 +114,8 @@ public enum UnknownRange: String, Sendable, Codable, CaseIterable {
 
 /// The window after a deploy: watched until it decides, then its verdict on what the window held.
 public enum Verification: Equatable, Sendable, Codable {
-  case watching(nextLookAt: Timestamp)
+  /// `waitsFor` are the fixes its verdict is held back for, its sessions otherwise enough (`isWorthWaitingFor`).
+  case watching(nextLookAt: Timestamp, waitsFor: [FindingID] = [])
   case decided(verdict: Verdict, evidence: Evidence)
 }
 
@@ -181,19 +182,29 @@ public struct Exposure: Equatable, Sendable, Codable {
 /// What a rule found: the subject a finding opens on, and the counts it compared.
 public struct Regression: Equatable, Sendable, Codable {
   public var subject: FindingSubject
-  /// The group's events, whole as every problem is sent, or the crashed sessions sampled, in the window before.
+  /// The group's events, whole as every problem is sent; the crashed sessions sampled; or of the operation's runs
+  /// sampled, the problems (failureRate), the p95 in microseconds (duration) or their number (volume): in the window
+  /// before.
   public var before: Int
   /// The same in the window after.
   public var after: Int
-  /// What the window before predicts for the window after, scaled by sessions (estimated for a group, sampled for
-  /// the crash rate); 0 for a new or returned error.
+  /// What the window before predicts for the window after, scaled by the rule's exposure: the sessions estimated for a
+  /// group, sampled for the crash rate and a volume, the runs sampled for a failure rate; the p95 before of a duration; 0
+  /// for a new or returned error.
   public var expected: Double
+  /// What `after` was counted over in the window after: the deployed release's sessions, or of failureRate and duration
+  /// the operation's runs. It is the rate a finding is opened
+  /// at, which scales to another window's.
+  public var exposure: Counted
 
-  public init(subject: FindingSubject, before: Int, after: Int, expected: Double) {
+  public init(
+    subject: FindingSubject, before: Int, after: Int, expected: Double, exposure: Counted
+  ) {
     self.subject = subject
     self.before = before
     self.after = after
     self.expected = expected
+    self.exposure = exposure
   }
 }
 

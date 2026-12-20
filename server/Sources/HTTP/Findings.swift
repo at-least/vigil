@@ -122,11 +122,14 @@ struct WorkRow: Encodable {
   var kind: String
   var rule: String?
   var group: Int64?
+  /// The app's own name of the operation the finding is of.
+  var untrustedOperation: String?
   var state: StateJSON?
   var gaps: [GapJSON]?
 
   enum CodingKeys: String, CodingKey {
     case id, project, kind, rule, group, state, gaps
+    case untrustedOperation = "untrusted_operation"
   }
 
   init(id: String, project: String, kind: String, gaps: [GapJSON]) {
@@ -140,16 +143,18 @@ struct WorkRow: Encodable {
     id = String(finding.id.rawValue)
     project = finding.project
     kind = "finding"
-    (rule, group) = ruleAndGroup(of: finding.subject)
+    (rule, group, untrustedOperation) = named(finding.subject)
     state = StateJSON(finding.state)
   }
 }
 
-/// A finding's subject as every answer names it: its rule, and its group unless it is a service's crash rate.
-func ruleAndGroup(of subject: FindingSubject) -> (rule: String, group: Int64?) {
+/// A finding's subject as every answer names it: its rule, and its group or its operation's name unless it is a
+/// service's crash rate.
+func named(_ subject: FindingSubject) -> (rule: String, group: Int64?, operation: String?) {
   switch subject {
-  case .group(let group, let rule): (rule.rawValue, group.rawValue)
-  case .crashRate: ("crashRate", nil)
+  case .group(let group, let rule): (rule.rawValue, group.rawValue, nil)
+  case .operation(_, let name, let rule): (rule.rawValue, nil, name)
+  case .crashRate: ("crashRate", nil, nil)
   }
 }
 

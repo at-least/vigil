@@ -16,6 +16,11 @@ extension SQLiteRow {
     try (self[column] as Int64?) == nil ? nil : raw(column)
   }
 
+  /// Nil for NULL.
+  func rawIfAny<T: RawRepresentable>(_ column: String) throws -> T? where T.RawValue == String {
+    try (self[column] as String?) == nil ? nil : raw(column)
+  }
+
   func json<T: Decodable>(_ column: String) throws -> T {
     try decoded(T.self, try self[column])
   }

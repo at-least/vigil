@@ -27,13 +27,12 @@ An agent configuring an app follows this; `vigil-admin project create` prints th
   SDK sends under its platform's name.
 - The release step registers the release with the commits the build holds, its own first: the commit is what reported
   data cannot carry, and fixes are matched by it. A shallow checkout leaves the range unknown.
-- An error the app caught and cannot recover from is logged at `error` (or `fatal`): a request that failed for good,
-  a purchase or a save that did not go through, a response it could not decode. vigil groups it by where it was
-  logged and judges it as a crash, so an agent gets a finding of it; a condition the app handles as designed (the
-  user offline, a cancel) is under the service's threshold (`error` unless `vigil service set` sets another), a line
-  alone, or it opens findings no fix can close. The message names
-  what failed and why, never an id or the user's data: the title quotes its first line, and the group is the site's
-  whatever the message.
+- An error the app caught and cannot recover from is logged at `error` (or `fatal`): a request that failed for good, a
+  purchase or a save that did not go through, a response it could not decode. vigil groups it by where it was logged and
+  gives an agent a finding of it, as of a crash, which its fix closes by bringing its rate down; a condition the app
+  handles as designed (the user offline, a cancel) is under the service's threshold (`error` unless `vigil service set`
+  sets another), a line alone, or it opens findings no fix can close. The message names what failed and why, never an id
+  or the user's data: the title quotes its first line, and the group is the site's whatever the message.
 - A logger of the app's own that calls `Vigil.log` makes every error its own site unless it passes the caller's
   site on. In Swift it takes `fileID: String = #fileID, function: String = #function, line: Int = #line` and forwards
   the three to `Vigil.log`. In Kotlin the site is the caller's stack, the logger's frame first, so nothing is

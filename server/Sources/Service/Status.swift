@@ -23,8 +23,13 @@ func readStatus(_ tx: ReadTx, now: Timestamp) throws -> [StatusLine] {
       ).isEmpty,
       unsymbolicatedWeek: try tx.unsymbolicated(
         project: project.id, minutes: now.adding(-untrackedWeek).minute...now.minute),
+      pastTheOperationNames: try tx.pastTheOperationNames(
+        project: project.id, fromMinute: now.adding(-untrackedWeek).minute, toMinute: now.minute,
+        limit: maxNewestNames),
       fixes: fixed.filter { $0.projectID == project.id }.map {
-        FixFacts(finding: $0.id, commit: $0.commit, declaredAt: $0.declaredAt, deploys: $0.deploys)
+        FixFacts(
+          finding: $0.id, rule: fixRule(of: $0.evidence, outcome: $0.groupOutcome),
+          commit: $0.commit, declaredAt: $0.declaredAt, deploys: $0.deploys)
       },
       setupGaps: try setupGaps(of: project.id, tx).count)
   }

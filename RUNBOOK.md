@@ -339,12 +339,13 @@ compares them with the server's events.
 - `worker: deleted meanwhile` (`report`): its project was deleted, or the sweep took it, before its read.
 - `verify: found` (`deploy`, `findings`): a look opened findings before its verdict.
 - `verdict` (`deploy`, `verdict`, `before_sessions_sampled`, `after_sessions_sampled`, `regressions`,
-  `unsymbolicated`, `pending_reports`, `findings`): a deploy decided. The sessions sampled are those that decide;
+  `unsymbolicated`, `pending_reports`, `findings`): a deploy decided. The sessions sampled are those it was decided on;
   `pending_reports` the window's production reports still to be read at the verdict (waiting, or a failed read due
   again; none the worker gave up on, `worker: not read`), whose crashes are in none of its counts,
   so it verifies no fix.
 - `verify: pass` (`looked`): the looks a tick made.
-- `untracked` (`project`, `finding`, `group`): one for each finding the daily pass opened.
+- `untracked` (`project`, `finding`, `group`?, `operation`?): one for each finding the daily pass opened, of a group or
+  of an operation's name.
 - `sweep` (`reports`, `operations`, `lines`, `batches`, `minutes`, `days`): what the daily pass deleted, once a day.
 - `tool` (`tool`, `token`, `duration_ms`, `outcome`): a tool call of an agent; `outcome` is ok or the error code.
 - `binary: declared` (`project`, `binary`, `reason`?): serve saw `vigil-admin binary declare`.
@@ -485,7 +486,7 @@ SELECT (SELECT count(*) FROM batches), (SELECT count(*) FROM reports), (SELECT c
 ```
 
 Not answerable from the box: why a group opened no untracked finding (the `untracked` line is written only for one
-that opened; server/SPEC.md section 6.5 says which groups wait: a deploy still watching judges them, or the project
+that opened; server/SPEC.md section 6.5 says which groups wait: a deploy still watching is yet to judge them, or the project
 holds `untrackedPerProject` open).
 
 ## Agents

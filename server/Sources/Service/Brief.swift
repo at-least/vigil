@@ -25,17 +25,13 @@ extension Service {
     guard let facts = try await query({ tx in try briefFacts(FindingID(rawValue: number), tx) })
     else { throw .noFinding(id) }
     var brief = facts.brief
-    for (report, lines) in facts.samples {
-      brief.samples.append(
-        Sample(
-          report: report.id, receivedAt: report.receivedAt, loggedAt: report.loggedAt,
-          release: ReleaseName(version: report.version, build: report.build),
-          instance: report.instance, resolved: report.resolved,
-          lines: lines.map {
-            SampleLine(
-              atMilliseconds: $0.at.milliseconds, severity: $0.severity.rawValue,
-              message: $0.message)
-          }))
+    for (sample, lines) in facts.samples {
+      var sample = sample
+      sample.lines = lines.map {
+        SampleLine(
+          atMilliseconds: $0.at.milliseconds, severity: $0.severity.rawValue, message: $0.message)
+      }
+      brief.samples.append(sample)
     }
     return render(brief)
   }
@@ -44,7 +40,7 @@ extension Service {
 /// A brief's facts read on one snapshot, each sample with its instance's last lines before it.
 struct BriefFacts: Sendable {
   var brief: Brief
-  var samples: [(BriefReport, [StoredLine])]
+  var samples: [(Sample, [StoredLine])]
 }
 
 private func briefFacts(_ id: FindingID, _ tx: ReadTx) throws -> BriefFacts? {
@@ -53,7 +49,7 @@ private func briefFacts(_ id: FindingID, _ tx: ReadTx) throws -> BriefFacts? {
   var opening: Opening
   var deploy: BriefDeploy?
   switch finding.evidence {
-  case .regression(let regression, let deployID, _):
+  case .regression(let stands, let deployID):
     // the look of the deploy the evidence names: the one that opened the finding, or the last that reopened it
     guard let found = try tx.briefDeploy(deployID),
       let look = log.reversed().lazy.compactMap({ entry -> Evidence? in
@@ -68,18 +64,30 @@ private func briefFacts(_ id: FindingID, _ tx: ReadTx) throws -> BriefFacts? {
         "finding \(id.rawValue) has no deploy \(deployID.rawValue) or no look of it in its log")
     }
     deploy = found
+    // as that look counted it: the finding's own counts are of its deploy's whole window so far
+    guard let seen = look.regressions.first(where: { $0.subject == stands.subject }) else {
+      throw QueryRefusal.storage(
+        "finding \(id.rawValue) stands for a regression deploy \(deployID.rawValue)'s logged look has not"
+      )
+    }
     opening = .look(
       DeployFacts(
         id: found.id, release: ReleaseName(version: found.version, build: found.build),
         at: found.at,
-        range: found.range), look, regression)
+        range: found.range), look, seen)
   case .untracked(let week):
     opening = .untracked(week)
   }
   var group: GroupFacts?
   var related: [GroupLine] = []
   var ranOn: [Share] = []
-  var samples: [(BriefReport, [StoredLine])] = []
+  var operation: OperationFacts?
+  var samples: [(Sample, [StoredLine])] = []
+  func lastLines(of instance: String, until end: Timestamp) throws -> [StoredLine] {
+    try tx.lastLines(
+      project: finding.projectID, instance: instance, from: end.adding(-sampleLinesWindow), to: end,
+      limit: sampleLines)
+  }
   var named: [ReleaseName] =
     deploy.map { [ReleaseName(version: $0.version, build: $0.build)] } ?? []
   if case .group(let groupID, _) = finding.subject, let facts = try tx.briefGroup(groupID) {
@@ -92,18 +100,19 @@ private func briefFacts(_ id: FindingID, _ tx: ReadTx) throws -> BriefFacts? {
     ranOn = try tx.shares(of: groupID, limit: briefListLimit).map {
       Share(dimension: $0.dimension, value: $0.value, count: $0.count)
     }
-    for report in try tx.sampleReports(of: groupID, newest: maxSamples - 1) {
-      named.append(ReleaseName(version: report.version, build: report.build))
+    let reports = try tx.sampleReports(of: groupID, newest: maxSamples - 1)
+    for report in reports {
+      let release = ReleaseName(version: report.version, build: report.build)
+      named.append(release)
       samples.append(
         (
-          report,
-          try tx.lastLines(
-            project: finding.projectID, instance: report.instance,
-            from: report.linesUntil.adding(-sampleLinesWindow), to: report.linesUntil,
-            limit: sampleLines)
+          Sample(
+            of: .report(report.id, loggedAt: report.loggedAt, report.resolved),
+            receivedAt: report.receivedAt, release: release, instance: report.instance, lines: []),
+          try lastLines(of: report.instance, until: report.linesUntil)
         ))
     }
-    let namedBy = samples.flatMap { $0.0.resolved.exceptions }.flatMap(\.frames).compactMap {
+    let namedBy = reports.flatMap { $0.resolved.exceptions }.flatMap(\.frames).compactMap {
       frame -> DebugID? in
       // a frame read without its file in a grouped report is a declared symbol-less binary's, or past the deciding
       // five: errors that lacked that file before may be this group as well
@@ -127,6 +136,40 @@ private func briefFacts(_ id: FindingID, _ tx: ReadTx) throws -> BriefFacts? {
               errors: unread.errors, lacked: hid)
         })
   }
+  if case .operation(let service, let name, let rule) = finding.subject {
+    guard let serviceName = try tx.serviceName(service) else {
+      throw QueryRefusal.storage("finding \(id.rawValue) is of no service \(service.rawValue)")
+    }
+    operation = OperationFacts(
+      service: serviceName, name: name,
+      byRelease: try tx.operationByRelease(service: service, name: name, limit: briefListLimit)
+        .map {
+          OperationFacts.OfRelease(
+            release: ReleaseName(version: $0.version, build: $0.build), counts: $0.counts)
+        },
+      reasons: try tx.failureReasons(service: service, name: name, limit: briefListLimit).map {
+        OperationFacts.Reason(words: $0.reason, count: $0.count)
+      })
+    for run in try tx.sampleOperations(
+      service: service, name: name, problemsAlone: rule == .failureRate || rule == .untracked,
+      newest: maxSamples - 1)
+    {
+      let release = ReleaseName(version: run.version, build: run.build)
+      named.append(release)
+      samples.append(
+        (
+          Sample(
+            of: .operation(
+              OperationRun(
+                id: run.id, traceID: run.traceID, startedAt: run.startedAt,
+                durationMicroseconds: run.durationMicroseconds, outcome: run.outcome,
+                reason: run.reason, attributes: run.attributes)),
+            receivedAt: run.receivedAt, release: release, instance: run.instance, lines: []),
+          try lastLines(
+            of: run.instance, until: run.startedAt.adding(run.durationMicroseconds))
+        ))
+    }
+  }
   let crashesByGroup =
     try deploy.map {
       try tx.crashGroupsOfRelease($0.release, limit: briefListLimit).map {
@@ -144,19 +187,22 @@ private func briefFacts(_ id: FindingID, _ tx: ReadTx) throws -> BriefFacts? {
       gapService == service && named.contains(ReleaseName(version: version, build: build))
     }
   }
+  let rule = fixRule(of: finding.evidence, outcome: finding.groupOutcome)
   var unsettled: [UnsettledFix] = []
   if case .fixed(let commit, let declaredAt, _) = finding.state {
     unsettled = unsettledFix(
-      try tx.deploys(holding: commit, service: finding.serviceID), declaredAt: declaredAt)
+      try tx.deploys(holding: commit, service: finding.serviceID),
+      rule: rule, declaredAt: declaredAt)
   }
   return BriefFacts(
     brief: Brief(
       id: id, project: project, subject: finding.subject, state: finding.state,
       openedAt: finding.openedAt, opening: opening, group: group,
+      operation: operation,
       related: related, earlier: earlier, crashesByGroup: crashesByGroup, ranOn: ranOn,
       samples: [], gaps: gaps,
       log: log.map { LoggedEntry(at: $0.at, author: $0.author, entry: $0.entry) },
-      unsettledFix: unsettled),
+      fixTerms: terms(of: rule), unsettledFix: unsettled),
     samples: samples)
 }
 

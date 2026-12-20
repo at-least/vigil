@@ -32,7 +32,8 @@ struct StatusJSON: Encodable {
 }
 
 struct StatusLineJSON: Encodable {
-  /// reportsWaiting, reportsFailed, unsymbolicated, noSignal, staleSignal, noDeploy, unsettledFix or setupGap.
+  /// reportsWaiting, reportsFailed, unsymbolicated, noSignal, staleSignal, noDeploy, unsettledFix,
+  /// tooManyOperationNames or setupGap.
   var line: String
   var project: String?
   var reports: Int?
@@ -45,11 +46,16 @@ struct StatusLineJSON: Encodable {
   var declaredAtMs: Int64?
   /// Of a setup gap: how many the setup item lists.
   var gaps: Int?
+  /// Of operation names past the most counted: the service, and the newest of them.
+  var untrustedService: String?
+  var untrustedNames: [String]?
   /// What it means and what mends it.
   var detail: String
 
   enum CodingKeys: String, CodingKey {
     case line, project, reports, unsymbolicated, finding, commit, gaps, detail
+    case untrustedService = "untrusted_service"
+    case untrustedNames = "untrusted_names"
     case oldestAtMs = "oldest_at_ms"
     case lastBatchAtMs = "last_batch_at_ms"
     case declaredAtMs = "declared_at_ms"
@@ -106,6 +112,15 @@ struct StatusLineJSON: Encodable {
       detail =
         "Declared fixed \(fixStaleAfter / 86_400_000_000) days ago or more, and no deploy verified or reopened "
         + "it. " + unsettledFixWords(unsettled, project: project)
+    case .tooManyOperationNames(let project, let service, let newest):
+      self.line = "tooManyOperationNames"
+      self.project = project
+      untrustedService = service
+      untrustedNames = newest
+      detail =
+        "The service sent operations under more than \(maxOperationNames) names in \(keptDays) days, so those "
+        + "past them are counted together as \(otherOperations), which no deploy judges. A name that holds an id "
+        + "or a path makes one for each: take it out of the name and send it as an attribute."
     case .setupGap(let project, let gaps):
       self.line = "setupGap"
       self.project = project

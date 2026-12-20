@@ -8,7 +8,7 @@ import Verify
 /// What one daily pass did.
 public struct DailyOutcome: Sendable {
   /// The untracked findings it opened, by project.
-  public var opened: [(project: String, finding: FindingID, group: GroupID)]
+  public var opened: [(project: String, finding: FindingID, subject: Untracked.Subject)]
   public var swept: Swept
   /// The days' directories of bodies it deleted.
   public var days: Int
@@ -20,22 +20,33 @@ extension Service {
   public func dailyPass(now: Timestamp) async throws -> DailyOutcome {
     let weekFrom = now.adding(-untrackedWeek)
     let opened = try await store.write { tx in
-      var opened: [(project: String, finding: FindingID, group: GroupID)] = []
+      var opened: [(project: String, finding: FindingID, subject: Untracked.Subject)] = []
       for project in try tx.read.projects() {
-        let candidates = try tx.read.unnamedGroupWeeks(
+        let groups = try tx.read.unnamedGroupWeeks(
           project: project.id, fromMinute: weekFrom.minute, toMinute: now.minute
         ).map {
           UntrackedCandidate(
             week: Untracked(
-              group: $0.group, events: $0.events, installs: $0.installs, from: weekFrom, to: now),
-            isLoggedError: $0.outcome == .loggedError,
+              subject: .group($0.group, installs: $0.installs), events: $0.events,
+              exposure: $0.sessions, from: weekFrom, to: now),
+            kind: $0.outcome == .loggedError ? .loggedError : .crashOrHang,
             isJudgedByAWatchingDeploy: $0.isJudgedByAWatchingDeploy)
         }
+        let operations = try tx.read.unnamedOperationWeeks(
+          project: project.id, fromMinute: weekFrom.minute, toMinute: now.minute
+        ).map {
+          UntrackedCandidate(
+            week: Untracked(
+              subject: .operation(service: $0.service, name: $0.name),
+              events: $0.counts.problems.problems, exposure: $0.counts.count, from: weekFrom,
+              to: now),
+            kind: .operation, isJudgedByAWatchingDeploy: $0.isJudgedByAWatchingDeploy)
+        }
         let toOpen = untrackedToOpen(
-          candidates, openUntracked: try tx.read.openUntrackedCount(project: project.id))
+          groups + operations, openUntracked: try tx.read.openUntrackedCount(project: project.id))
         for week in toOpen {
           let finding = try tx.openUntracked(project: project.id, week, by: vigil, at: now)
-          opened.append((project.slug, finding, week.group))
+          opened.append((project.slug, finding, week.subject))
         }
       }
       return opened

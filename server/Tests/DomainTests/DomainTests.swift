@@ -1,7 +1,8 @@
-import Domain
 import Foundation
 import Testing
 import VigilWire
+
+@testable import Domain
 
 func json(_ value: some Encodable) throws -> String {
   String(decoding: try OneRPCWire.encoder.encode(value), as: UTF8.self)
@@ -139,4 +140,89 @@ let at = Timestamp(rawValue: 1_765_400_000_000_000)
     crashed: Sampled(records: 6), before: Sampled(records: 100), after: Sampled(records: 300))
   #expect(expected.count == 21)
   #expect(rose(Sampled(records: 42), expected: expected))
+}
+
+/// A percentile is where its share of the weight falls in its bucket, read along it.
+@Test func aPercentileIsReadFromTheHistogram() {
+  #expect(DurationHistogram().percentile(0.95) == nil)
+  var durations = DurationHistogram()
+  // 90 at 100 ms, and ten that each stand for one at 1 s
+  durations.add(Estimated(weight: 90), toBucket: durationBucket(of: 100_000))
+  durations.add(Estimated(weight: 10), toBucket: durationBucket(of: 1_000_000))
+  // 50 of the 90 in (89.13, 100] ms
+  #expect(durations.percentile(0.5) == 89_130 + Int64((10_870.0 * 50 / 90).rounded()))
+  // 5 of the 10 in (891.3, 1,000] ms
+  #expect(durations.percentile(0.95) == 945_650)
+  #expect(durations.percentile(1) == 1_000_000)
+  // one past every bound reads as the last
+  var long = DurationHistogram()
+  long.add(Estimated(weight: 1), toBucket: durationBucket(of: .max))
+  #expect(long.percentile(0.5) == 1_000_000_000)
+}
+
+/// The stored histograms are keyed by a bucket's index, so a bound that moved would read every stored one wrong.
+@Test func theDurationBucketsAreTwentyADecadeFromAMillisecond() {
+  #expect(durationBuckets.count == 121)
+  #expect(durationBuckets.first == 1_000)
+  #expect(durationBuckets.last == 1_000_000_000)
+  #expect(durationBuckets[20] == 10_000)
+  #expect(durationBuckets[66] == 1_995_000)
+  // a p95 that moved into the next bucket, from the start of one to the end of the other, is no slower operation
+  let neighbours = zip(durationBuckets, durationBuckets.dropFirst(2))
+  #expect(neighbours.allSatisfy { !isSlower($1, than: $0) })
+  #expect(durationBucket(of: 0) == 0)
+  #expect(durationBucket(of: 1_000) == 0)
+  #expect(durationBucket(of: 1_001) == 1)
+  #expect(durationBucket(of: 1_000_000_001) == 121)
+}
+
+/// Of one rate, each event falls in either exposure by its size: the chance that so few fall in the second is under a
+/// hundredth from this exposure on.
+@Test func anExposureShowsAFallWhenOneRateWouldSeldomDivideTheEventsSo() {
+  func shows(_ count: Int, from opened: Int) -> Double {
+    exposureThatShowsAFall(to: count, from: opened)
+  }
+  // none of n in the second: (1 / (1 + ratio))^n
+  #expect(abs(shows(0, from: 1) - 99) < 0.001)
+  #expect(abs(shows(0, from: 2) - 9) < 0.001)
+  #expect(abs(shows(0, from: 4) - (pow(100, 0.25) - 1)) < 0.001)
+  // one of two: 1 - (ratio / (1 + ratio))^2
+  #expect(abs(shows(1, from: 1) - 1 / (1 / 0.99.squareRoot() - 1)) < 0.01)
+  #expect(shows(3, from: 10) > shows(2, from: 10))
+  #expect(abs(shows(1_000_000, from: 1_000_000) - 1.0033) < 0.0001)
+}
+
+/// Either tail is summed to the same chances: those of five tosses, and of a count far past the mean.
+@Test func aBinomialChanceIsTheSameFromEitherSide() {
+  let tosses = [1.0, 6, 16, 26, 31, 32].map { $0 / 32 }
+  for (k, chance) in tosses.enumerated() {
+    #expect(abs(binomialAtMost(k, of: 5, odds: 1) - chance) < 1e-12)
+  }
+  #expect(abs(binomialAtMost(0, of: 3, odds: 1.0 / 3) - 27.0 / 64) < 1e-12)
+  #expect(binomialAtMost(1_000_000, of: 1_000_010, odds: 1e-9) == 1)
+  #expect(binomialAtMost(10, of: 1_000_000, odds: 1) == 0)
+}
+
+/// The runs a verdict waits for: those whose half would show the fall, or as many as tell the return though it runs a
+/// standard deviation under what is predicted. On one edge and on the next larger, the latter holds and it did not.
+@Test func aReturnIsWaitedForUntilItShowsThoughItRunsALittleUnder() {
+  #expect(predictedRunsThatShowAReturn(from: 0, of: 1_000) == 40)
+  let runs = predictedRunsThatShowAReturn(from: 17, of: 35)
+  func shows(_ runs: Double) -> Bool {
+    binomialAtMost(17, of: 17 + Int(runs - runs.squareRoot()), odds: 35 / runs) < 0.01
+  }
+  #expect(runs > 40)
+  #expect(shows(runs))
+  #expect(!shows(runs / 1.1))
+}
+
+/// A fall is under half and more than chance: 10 of 20 expected are half, and fall so one time in a hundred.
+@Test func aFallIsHalfAndMoreThanChance() {
+  func fell(_ count: Int, _ expected: Double) -> Bool {
+    Domain.fell(Sampled(records: count), expected: Expected(count: expected))
+  }
+  #expect(!fell(10, 20))
+  #expect(fell(5, 20))
+  #expect(fell(50, 100))
+  #expect(!fell(51, 100))
 }

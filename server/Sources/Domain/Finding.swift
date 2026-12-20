@@ -1,6 +1,7 @@
 /// What a recurrence must match.
 public enum FindingSubject: Hashable, Sendable, Codable {
   case group(id: GroupID, rule: GroupRule)
+  case operation(service: ServiceID, name: String, rule: OperationRule)
   /// An app service's sessions.
   case crashRate(service: ServiceID)
 }
@@ -18,35 +19,46 @@ public enum FindingState: Equatable, Sendable, Codable {
 
 /// What opened a finding.
 public enum FindingEvidence: Equatable, Sendable, Codable {
-  /// A deploy's look found it: the regression, and the deployed release's sessions in that window, which scale its
-  /// counts to another.
-  case regression(Regression, deploy: DeployID, sessions: Counted)
-  /// The daily pass found a group with events in the last week that no finding named.
+  /// A deploy's look found it.
+  case regression(Regression, deploy: DeployID)
+  /// The daily pass found a group with events, or an operation with problems, in the last week that no finding named.
   case untracked(Untracked)
 
   public var subject: FindingSubject {
     switch self {
-    case .regression(let regression, _, _): regression.subject
-    case .untracked(let week): .group(id: week.group, rule: .untracked)
+    case .regression(let regression, _): regression.subject
+    case .untracked(let week):
+      switch week.subject {
+      case .group(let group, _): .group(id: group, rule: .untracked)
+      case .operation(let service, let name):
+        .operation(service: service, name: name, rule: .untracked)
+      }
     }
   }
 }
 
-/// A group's week as the daily pass saw it.
+/// A group's or an operation's week as the daily pass saw it.
 public struct Untracked: Equatable, Sendable, Codable {
-  public var group: GroupID
-  /// Its reports in [from, to].
+  public var subject: Subject
+  /// The group's reports, or the operation's problems, in [from, to].
   public var events: Int
-  /// Its distinct installs in the hours of [from, to], exact up to `installsPerHour` an hour.
-  public var installs: GroupInstalls
+  /// What `events` is a rate over in [from, to]: the group's service's sessions, or the operation's runs.
+  public var exposure: Counted
   public var from: Timestamp
   public var to: Timestamp
 
-  public init(group: GroupID, events: Int, installs: GroupInstalls, from: Timestamp, to: Timestamp)
-  {
-    self.group = group
+  public enum Subject: Equatable, Sendable, Codable {
+    /// With its distinct installs in the hours of [from, to], exact up to `installsPerHour` an hour.
+    case group(GroupID, installs: GroupInstalls)
+    case operation(service: ServiceID, name: String)
+  }
+
+  public init(
+    subject: Subject, events: Int, exposure: Counted, from: Timestamp, to: Timestamp
+  ) {
+    self.subject = subject
     self.events = events
-    self.installs = installs
+    self.exposure = exposure
     self.from = from
     self.to = to
   }
@@ -89,8 +101,14 @@ public struct UnsettledFix: Equatable, Sendable, Codable {
     case unsymbolicated(errors: Int)
     /// Its window held reports still to be read when it was decided, any of which may be of the error the fix was for.
     case pendingReports(Int)
-    /// Its window held fewer than `minSessions` sessions sampled.
-    case tooFewSessions(Sampled)
+    /// Its window held `have` sessions, of the `need` this fix's rule judges it on: sampled or estimated, as the rule's
+    /// rate is (6.3).
+    case tooFewSessions(have: Int, need: Int)
+    /// Its window held too few runs of the fix's operation to judge it on, or a count that told neither: a verdict's
+    /// evidence keeps no count of an operation, so which is not known.
+    case tooFewOperations
+    /// Its window held enough, and a count or a p95 between what a fix leaves and what reopens it.
+    case tooCloseToTell
     /// Its verdict came before the fix was declared or its release registered the commit, so it judged no fix.
     case decidedBefore
   }
@@ -127,4 +145,37 @@ public enum Refusal: Error, Equatable, Sendable {
   case reopenOfAFindingNotDismissed
   case fixOfAVerifiedFinding
   case dismissalOfADismissedFinding
+}
+
+/// What settles a fix, as the brief says it: what its subject's count is, and the most a fixed one shows.
+public enum FixTerms: Equatable, Sendable {
+  /// What a rate counts over what.
+  public enum Counted: Equatable, Sendable {
+    case eventsOverSessions, crashesOverSessionsSampled, problemsOverRuns, problemsOverRunsSampled
+  }
+
+  /// A crash or a hang: no event at all.
+  case gone
+  /// None over `over`, or at most `perThousand` over more.
+  case rate(Counted, perThousand: Double, over: Int)
+  /// A p95 of at most `atMost` over at least `over` runs sampled, and none past `past`, in microseconds.
+  case duration(atMost: Int64, past: Int64, over: Int)
+  /// About the runs sampled a thousand sessions sampled held before, over at least `over`.
+  case volume(perThousand: Double, over: Int)
+}
+
+extension FindingSubject {
+  /// Whether both are one thing to fix: a group or a service's crash rate, whatever the rule, or one fault of an
+  /// operation.
+  public func isOfTheSameFault(as other: FindingSubject) -> Bool {
+    switch (self, other) {
+    case (.group(let one, _), .group(let another, _)): one == another
+    case (
+      .operation(let service, let name, let rule), .operation(let service2, let name2, let rule2)
+    ):
+      service == service2 && name == name2 && rule.ofTheSameFault.contains(rule2)
+    case (.crashRate(let one), .crashRate(let another)): one == another
+    case (.group, _), (.operation, _), (.crashRate, _): false
+    }
+  }
 }

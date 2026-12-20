@@ -32,8 +32,14 @@ struct WorkAnswer: Decodable {
     var kind: String
     var rule: String?
     var group: Int64?
+    var operation: String?
     var state: State?
     var gaps: [Gap]?
+
+    enum CodingKeys: String, CodingKey {
+      case id, kind, rule, group, state, gaps
+      case operation = "untrusted_operation"
+    }
   }
   /// How many status lines stand: never the lines themselves.
   var status: String
@@ -360,13 +366,14 @@ func fillTheUntrackedCap(_ server: Server, _ credentials: Credentials) async thr
     server, key: await credentials.key, version: "1.0", count: others.count, exits: others)
 }
 
-/// A release's 100 launches, `g` of them crashing in G and `kills` killed while seen.
+/// A release's launches, 100 unless said, `g` of them crashing in G and `kills` killed while seen.
 func rateRelease(
-  _ server: Server, _ credentials: Credentials, _ version: String, _ g: Int, kills: Int = 0
+  _ server: Server, _ credentials: Credentials, _ version: String, _ g: Int, kills: Int = 0,
+  count: Int = 100
 ) async throws {
   let items = (0..<g).map { crashG(Int32($0 + 1)) } + (0..<kills).map { kill(pid: Int32(100 + $0)) }
   try await launches(
-    server, key: await credentials.key, version: version, count: 100, exits: items)
+    server, key: await credentials.key, version: version, count: count, exits: items)
 }
 
 /// The same, after noting finding 4's state in `seen`.

@@ -83,18 +83,37 @@ extension Service {
         stored.duplicateReports = reportIDs.count - stored.reports
         var operationIDs: [OperationID?] = []
         for operation in plan.operations {
+          let budget = settings.budget(of: operation.name)
+          // a debug build's names take no place of the service's
+          let name =
+            plan.counts
+            ? try tx.operationName(operation.name, service: service) : operation.name
+          let own =
+            name == operation.name
+            ? [] : [Attribute(key: ownNameAttribute, value: operation.name)]
           let id = try tx.insertOperation(
             StoredOperationInput(
-              name: operation.name, span: operation.span, parentSpanID: operation.parentSpanID,
+              name: name, span: operation.span, parentSpanID: operation.parentSpanID,
               startedAt: operation.startedAt,
               durationMicroseconds: operation.durationMicroseconds, outcome: operation.outcome,
-              reason: operation.reason, attributes: operation.attributes, count: operation.count,
+              reason: operation.reason, attributes: own + operation.attributes,
+              count: operation.count,
               weight: weight(
                 of: operation, sampled: plan.sampled, rate: plan.rate,
-                budget: settings.budget(of: operation.name)),
-              sampled: plan.sampled, origin: service, isRoot: true),
+                budget: budget),
+              sampled: plan.sampled, origin: service, isRoot: true, counts: plan.counts,
+              isProblem: isProblem(operation, sampled: plan.sampled, budget: budget)),
             service: service, release: release, instance: plan.instance, receivedAt: now)
           operationIDs.append(id)
+          // one stored before was counted then
+          if plan.counts, id != nil {
+            try tx.countOperation(
+              CountedOperation(
+                name: name, durationMicroseconds: operation.durationMicroseconds,
+                failed: operation.outcome == .failed, overBudget: isPastBudget(operation, budget),
+                weight: plan.sampled ? Estimated(sampledAt: plan.rate) : nil, origin: service),
+              service: service, release: release, at: now)
+          }
         }
         stored.operations = operationIDs.count { $0 != nil }
         for planned in plan.lines {

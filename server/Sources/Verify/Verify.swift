@@ -38,23 +38,29 @@ public struct Windows: Equatable, Sendable {
   public var after: Exposure
   /// The groups with events in the deployed release in the window after.
   public var groups: [GroupCount]
+  /// The service's operations with a run in either window, read for a verdict alone.
+  public var operations: [OperationWindow]
   /// The deployed release's production reports in the window after that are still to be read (waiting, or their read
   /// failed and is due again): their crashes are not yet in the counts.
   public var pendingReports: Int
   /// The deployed release's errors in the window after that made no group.
   public var unsymbolicated: Unsymbolicated
+  /// A fix the release holds cannot be judged on the window so far, and can be on what it will hold.
+  public var aFixNeedsMore: Bool
 
   public init(
     service: ServiceID, before: Exposure, after: Exposure, groups: [GroupCount],
-    pendingReports: Int = 0,
-    unsymbolicated: Unsymbolicated = .none
+    operations: [OperationWindow] = [], pendingReports: Int = 0,
+    unsymbolicated: Unsymbolicated = .none, aFixNeedsMore: Bool = false
   ) {
     self.service = service
     self.before = before
     self.after = after
     self.groups = groups
+    self.operations = operations
     self.pendingReports = pendingReports
     self.unsymbolicated = unsymbolicated
+    self.aFixNeedsMore = aFixNeedsMore
   }
 }
 
@@ -92,8 +98,18 @@ public func firstLook(deployedAt: Timestamp) -> Timestamp {
   deployedAt.adding(lookEvery)
 }
 
+/// Whether a look may decide a deploy that is no baseline: its release has `sessionsToDecide` sessions and every report
+/// of its window is read, as a verdict before that would pass a release that crashed; or it is at its deadline. Asked
+/// before `Windows.operations` is read, which only such a look judges.
+public func mayDecide(deployedAt: Timestamp, now: Timestamp, windows: Windows) -> Bool {
+  (windows.after.sessions.sampled >= sessionsToDecide(before: windows.before)
+    && windows.pendingReports == 0)
+    || now >= deadline(deployedAt: deployedAt)
+}
+
 /// One look at a deploy's verification: a service's first deploy is a baseline; otherwise the release waits for
-/// `sessionsToDecide` sessions or its deadline, and then the rules judge it. A new or returned error holds at its
+/// `sessionsToDecide` sessions or its deadline, and then the rules judge it: what they find decides it at once, and with
+/// nothing found it may wait on, to its deadline at most, for what a fix it holds is judged on. A new or returned error holds at its
 /// first event, so a look while waiting answers those it sees, for their findings to open before the verdict. A window
 /// with unsymbolicated errors never passes: what the rules found in it stands, and where they found nothing, what
 /// those errors are is still unknown.
@@ -109,17 +125,20 @@ public func look(isBaseline: Bool, deployedAt: Timestamp, now: Timestamp, window
   if isBaseline {
     return .decide(.inconclusive(reason: .baseline), evidence([]))
   }
-  // a verdict before its window's crashes are read would pass a release that crashed
-  let isDue =
-    (windows.after.sessions.sampled >= need && windows.pendingReports == 0)
-    || now >= deadline(deployedAt: deployedAt)
-  let firstEvents = windows.groups.compactMap(firstEventRegression)
-  guard isDue else {
+  let firstEvents = windows.groups.compactMap {
+    firstEventRegression($0, sessions: windows.after.sessions)
+  }
+  guard mayDecide(deployedAt: deployedAt, now: now, windows: windows) else {
     return .wait(nextLookAt: now.adding(lookEvery), evidence(firstEvents))
   }
-  let regressions = firstEvents + errorRates(windows) + crashRate(windows)
+  let regressions =
+    firstEvents + errorRates(windows) + crashRate(windows) + operationRegressions(windows)
   if !regressions.isEmpty {
     return .decide(.regressed, evidence(regressions))
+  }
+  // a fix is judged at its deploy's verdict alone
+  if windows.aFixNeedsMore, now < deadline(deployedAt: deployedAt) {
+    return .wait(nextLookAt: now.adding(lookEvery), evidence([]))
   }
   if windows.after.sessions.sampled == .zero {
     return .decide(.inconclusive(reason: .noData), evidence([]))
@@ -136,17 +155,17 @@ public func look(isBaseline: Bool, deployedAt: Timestamp, now: Timestamp, window
 }
 
 /// new_error and error_returned hold at a group's first event, so each look may decide on them.
-func firstEventRegression(_ group: GroupCount) -> Regression? {
+func firstEventRegression(_ group: GroupCount, sessions: Counted) -> Regression? {
   guard group.after.problems > 0 else { return nil }
   if group.wasVerified {
     return Regression(
       subject: .group(id: group.group, rule: .errorReturned), before: group.before.problems,
-      after: group.after.problems, expected: 0)
+      after: group.after.problems, expected: 0, exposure: sessions)
   }
   if group.isNew {
     return Regression(
       subject: .group(id: group.group, rule: .newError), before: 0, after: group.after.problems,
-      expected: 0)
+      expected: 0, exposure: sessions)
   }
   return nil
 }
@@ -165,7 +184,7 @@ func errorRates(_ windows: Windows) -> [Regression] {
     guard rose(group.after, expected: expected) else { return nil }
     return Regression(
       subject: .group(id: group.group, rule: .errorRate), before: group.before.problems,
-      after: group.after.problems, expected: expected.count)
+      after: group.after.problems, expected: expected.count, exposure: windows.after.sessions)
   }
 }
 
@@ -183,7 +202,7 @@ func crashRate(_ windows: Windows) -> [Regression] {
   return [
     Regression(
       subject: .crashRate(service: windows.service), before: before.crashed.sampled.records,
-      after: after.crashed.sampled.records, expected: expected.count)
+      after: after.crashed.sampled.records, expected: expected.count, exposure: after.sessions)
   ]
 }
 

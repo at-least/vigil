@@ -72,20 +72,28 @@ public struct PlannedLine: Equatable, Sendable {
   }
 }
 
-/// An operation's weight, set once at ingest (6.1): 1 for a problem (a failed one, one past its budget, or any an
-/// install outside the sample sent, which sends problems alone: one this server's budget does not find past it was
-/// past the budget the install held, which `service set` may have changed since), and 1/rate for a sampled one that
-/// is no problem. An app's operation is never sent as a problem's context.
+/// Whether an operation ran past the budget its service sets its name.
+public func isPastBudget(_ operation: PlannedOperation, _ budget: OperationBudget?) -> Bool {
+  budget.map { operation.durationMicroseconds > microseconds(milliseconds: $0.milliseconds) }
+    ?? false
+}
+
+/// Whether an operation is a problem (6.1): a failed one, one past its budget, or any an install outside the sample
+/// sent, which sends problems alone: one this server's budget does not find past it was past the budget the install
+/// held, which `service set` may have changed since.
+public func isProblem(_ operation: PlannedOperation, sampled: Bool, budget: OperationBudget?)
+  -> Bool
+{
+  !sampled || operation.outcome == .failed || isPastBudget(operation, budget)
+}
+
+/// An operation's weight, set once at ingest (6.1): 1 for a problem, and 1/rate for a sampled one that is none. An
+/// app's operation is never sent as a problem's context.
 public func weight(
   of operation: PlannedOperation, sampled: Bool, rate: SamplingRate, budget: OperationBudget?
 ) -> Estimated {
-  let pastBudget =
-    budget.map { operation.durationMicroseconds > microseconds(milliseconds: $0.milliseconds) }
-    ?? false
-  if !sampled || operation.outcome == .failed || pastBudget {
-    return Estimated(weight: 1)
-  }
-  return Estimated(sampledAt: rate)
+  isProblem(operation, sampled: sampled, budget: budget)
+    ? Estimated(weight: 1) : Estimated(sampledAt: rate)
 }
 
 public struct PlannedOperation: Equatable, Sendable {

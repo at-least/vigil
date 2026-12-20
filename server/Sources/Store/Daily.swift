@@ -7,9 +7,11 @@ public struct GroupWeek: Equatable, Sendable {
   public var group: GroupID
   public var events: Int
   public var installs: GroupInstalls
+  /// Its service's sessions over the week.
+  public var sessions: Counted
   /// A crash, a hang or a logged error.
   public var outcome: Outcome
-  /// It has events in a release whose deploy, no baseline, is still watching.
+  /// It has events in a release whose deploy, no baseline, may yet open a finding of it (`isYetToJudge`).
   public var isJudgedByAWatchingDeploy: Bool
 }
 
@@ -22,18 +24,33 @@ public struct Swept: Equatable, Sendable {
   public var minutes: Int
 }
 
+/// Whether a row of `deploys` has a verdict to come that may find something: one that holds its verdict back for a fix
+/// alone (`waitsFor`) has had sessions enough and found nothing, and may wait past the week the daily pass reads. A
+/// group new in its release is its own all the same: its next look opens it, with the commits that may have brought it.
+let isYetToJudge: SQL = """
+  json_array_length(deploys.verification, '$.watching.waitsFor') = 0
+  """
+
+/// The minute a deploy's window after begins at. A release is a deploy at its third install, so what the first two met
+/// before it is in no window, and no verdict judges it.
+let firstMinuteJudged: SQL = "deploys.at / 60000000"
+
 extension ReadTx {
   /// The project's groups no finding named with events in the minutes from `fromMinute` to `toMinute`, by id.
   public func unnamedGroupWeeks(project: ProjectID, fromMinute: Int64, toMinute: Int64) throws
     -> [GroupWeek]
   {
-    try db.rows(
+    // lookup: a service's sessions of the week, one read for all its groups
+    var sessionsOf: [ServiceID: Counted] = [:]
+    return try db.rows(
       """
-      SELECT groups.id, groups.outcome, (SELECT SUM(count) FROM error_minutes WHERE group_id = groups.id
+      SELECT groups.id, groups.service_id, groups.outcome, (SELECT SUM(count) FROM error_minutes WHERE group_id = groups.id
       AND minute BETWEEN \(fromMinute) AND \(toMinute)) AS events,
       EXISTS (SELECT 1 FROM error_minutes JOIN deploys ON deploys.release_id = error_minutes.release_id
       WHERE error_minutes.group_id = groups.id AND deploys.previous_id IS NOT NULL
-      AND json_extract(deploys.verification, '$.watching') IS NOT NULL) AS judged
+      AND error_minutes.minute >= \(sql: firstMinuteJudged)
+      AND (\(sql: isYetToJudge) OR (groups.first_release_id = deploys.release_id
+      AND json_extract(deploys.verification, '$.watching') IS NOT NULL))) AS judged
       FROM groups WHERE groups.service_id IN (\(sql: servicesOf(project))) AND NOT EXISTS (SELECT 1 FROM findings
       WHERE json_extract(findings.subject, '$.group.id') = groups.id)
       AND EXISTS (SELECT 1 FROM error_minutes WHERE group_id = groups.id
@@ -41,11 +58,16 @@ extension ReadTx {
       ORDER BY groups.id
       """
     ).map { row in
-      GroupWeek(
+      let service: ServiceID = try row.raw("service_id")
+      let read =
+        try sessionsOf[service] ?? sessions(service: service, minutes: fromMinute...toMinute)
+      sessionsOf[service] = read
+      return GroupWeek(
         group: try row.raw("id"), events: try row["events"],
         installs: try groupInstalls(
           try row.raw("id"), fromHour: fromMinute.floorDivided(by: 60),
           toHour: toMinute.floorDivided(by: 60)),
+        sessions: read,
         outcome: try row.raw("outcome"), isJudgedByAWatchingDeploy: try row["judged"])
     }
   }
@@ -55,7 +77,7 @@ extension ReadTx {
     try db.value(
       """
       SELECT COUNT(*) FROM findings WHERE project_id = \(project.rawValue)
-      AND json_extract(subject, '$.group.rule') = 'untracked'
+      AND 'untracked' IN (json_extract(subject, '$.group.rule'), json_extract(subject, '$.operation.rule'))
       AND json_extract(state, '$.open') IS NOT NULL
       """) ?? 0
   }
@@ -87,6 +109,13 @@ extension WriteTx {
       try db.execute("DELETE FROM session_minutes WHERE minute < \(minute)")
       + db.execute("DELETE FROM error_minutes WHERE minute < \(minute)")
       + db.execute("DELETE FROM unsymbolicated_minutes WHERE minute < \(minute)")
+      + db.execute("DELETE FROM operation_minutes WHERE minute < \(minute)")
+    // a name no operation came under for the kept days gives its place to another
+    try db.execute(
+      """
+      DELETE FROM operation_names WHERE NOT EXISTS (SELECT 1 FROM operation_minutes
+      WHERE service_id = operation_names.service_id AND name = operation_names.name)
+      """)
     try db.execute("DELETE FROM group_installs WHERE hour < \(aggregatesBefore.hour)")
     try db.execute("DELETE FROM tool_days WHERE day < \(aggregatesBefore.day)")
     return Swept(

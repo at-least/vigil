@@ -76,7 +76,7 @@ public struct Counted: Equatable, Sendable, Codable {
 }
 
 /// An exposure a count's rate is over: the sessions sampled, or their estimate.
-public protocol Exposed: Sendable {
+public protocol Exposed: Equatable, Sendable {
   /// The exposure as a number, read by the rate's arithmetic alone.
   var amount: Double { get }
 }
@@ -103,6 +103,12 @@ public struct Expected<Population: Exposed>: Equatable, Sendable {
   /// nothing. Multiplied before divided, so a whole ratio stays whole at `rose`'s edge.
   public func rescaled(from: Population, to: Population) -> Expected<Population> {
     Expected(count: count * to.amount / max(from.amount, 1))
+  }
+}
+
+extension Expected {
+  public static func + (a: Expected, b: Expected) -> Expected {
+    Expected(count: a.count + b.count)
   }
 }
 

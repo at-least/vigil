@@ -51,30 +51,49 @@ public enum AfterDismissal: Equatable, Sendable {
 /// A group's dismissal holds for its group's errors, new or returned; a group dismissed for its errors (new_error,
 /// error_returned, untracked) reopens when its rate rises, as the dismissal accepted the level it had then and a rise
 /// is news; a dismissed error_rate reopens only above the rate it was dismissed at, scaled by sessions; a crash rate's
-/// opens anew.
-public func afterDismissal(of dismissed: FindingEvidence, regression: Regression, sessions: Counted)
-  -> AfterDismissal
+/// opens anew. An operation's holds for its fault, up to the rule's test against the level it was dismissed at; one
+/// dismissed for its failures of a week reopens when their rate rises.
+public func afterDismissal(of dismissed: FindingEvidence, regression: Regression) -> AfterDismissal
 {
   switch dismissed {
-  case .regression(let found, _, let foundSessions):
+  case .regression(let found, _):
     switch found.subject {
     case .crashRate:
       return .openAnew
     case .group(_, .errorRate):
       // the rate it was dismissed at, over this window's estimated sessions
       let expected = Expected<Estimated>(count: Double(found.after))
-        .rescaled(from: foundSessions.estimated, to: sessions.estimated)
+        .rescaled(from: found.exposure.estimated, to: regression.exposure.estimated)
       return rose(WholeCount(problems: regression.after), expected: expected) ? .reopen : .note
     case .group:
       return isRateRise(regression) ? .reopen : .note
+    case .operation(_, _, let rule):
+      return isPast(found, regression, rule: rule) ? .reopen : .note
     }
   case .untracked:
     return isRateRise(regression) ? .reopen : .note
   }
 }
 
+/// Whether `regression` moved past the level `found` was dismissed at, by the test of the rule both are of.
+private func isPast(_ found: Regression, _ regression: Regression, rule: OperationRule) -> Bool {
+  let after = Sampled(records: regression.after)
+  let level = Expected<Sampled>(count: Double(found.after))
+    .rescaled(from: found.exposure.sampled, to: regression.exposure.sampled)
+  switch rule {
+  case .failureRate, .untracked: return rose(after, expected: level)
+  case .duration: return isSlower(Int64(regression.after), than: Int64(found.after))
+  case .volume: return fell(after, expected: level)
+  }
+}
+
+/// Whether a deploy's verdict found a rate risen, or an operation changed: no look finds an untracked one.
 private func isRateRise(_ regression: Regression) -> Bool {
-  if case .group(_, .errorRate) = regression.subject { true } else { false }
+  switch regression.subject {
+  case .group(_, let rule): rule == .errorRate
+  case .operation: true
+  case .crashRate: false
+  }
 }
 
 /// What a verdict's regression does with the newest finding of its subject.
@@ -90,8 +109,7 @@ public enum Settlement: Equatable, Sendable {
 /// An open or fixed finding logs the recurrence; a verified one is followed by a finding of its own; a dismissed one
 /// as `afterDismissal` says. A subject with no finding opens one.
 public func settlement(
-  of regression: Regression, sessions: Counted,
-  newest: (state: FindingState, evidence: FindingEvidence)
+  of regression: Regression, newest: (state: FindingState, evidence: FindingEvidence)
 ) -> Settlement {
   switch newest.state {
   case .open, .fixed:
@@ -99,68 +117,12 @@ public func settlement(
   case .verified:
     return .openFinding
   case .dismissed:
-    switch afterDismissal(of: newest.evidence, regression: regression, sessions: sessions) {
+    switch afterDismissal(of: newest.evidence, regression: regression) {
     case .note: return .logRecurrence
     case .reopen: return .reopen
     case .openAnew: return .openFinding
     }
   }
-}
-
-/// A fixed finding as a deploy that brought its commit judges it.
-public enum FixJudgment: Equatable, Sendable {
-  case verified
-  case recurred
-  /// The window shows neither (`whyItVerifiesNoFix`): a later deploy judges it.
-  case waiting
-}
-
-/// A group's error is back when it happens at all, or for error_rate when it rose over the rate before the
-/// regression; a crash rate is back when it rose over the rate before the regression; either is gone after
-/// `minSessions` sessions without, in a window that can show it gone (`whyItVerifiesNoFix`). `seen` is what the deploy's
-/// decided look saw.
-public func judgeFix(_ found: FindingEvidence, seen: Evidence, groupEvents: WholeCount)
-  -> FixJudgment
-{
-  let after = seen.after
-  let isBack: Bool
-  switch found {
-  case .regression(let regression, _, let sessions):
-    // each rule's expectation is scaled by its own population's sessions (6.3)
-    switch regression.subject {
-    case .group(_, .errorRate):
-      let expected = Expected<Estimated>(count: regression.expected)
-        .rescaled(from: sessions.estimated, to: after.sessions.estimated)
-      isBack = rose(groupEvents, expected: expected)
-    case .group:
-      isBack = groupEvents.problems > 0
-    case .crashRate:
-      let expected = Expected<Sampled>(count: regression.expected)
-        .rescaled(from: sessions.sampled, to: after.sessions.sampled)
-      isBack = rose(after.crashed.sampled, expected: expected)
-    }
-  case .untracked:
-    isBack = groupEvents.problems > 0
-  }
-  if isBack {
-    return .recurred
-  }
-  return whyItVerifiesNoFix(seen) == nil ? .verified : .waiting
-}
-
-/// Why a window that shows no recurrence still verifies no fix, nil where it does: the one list of the reasons, which
-/// `judgeFix` judges by and `unsettledFix` says.
-func whyItVerifiesNoFix(_ seen: Evidence) -> UnsettledFix.Why? {
-  if seen.unsymbolicated.errors > 0 {
-    return .unsymbolicated(errors: seen.unsymbolicated.errors)
-  }
-  if seen.pendingReports > 0 {
-    return .pendingReports(seen.pendingReports)
-  }
-  if seen.after.sessions.sampled < minSessions {
-    return .tooFewSessions(seen.after.sessions.sampled)
-  }
-  return nil
 }
 
 /// Of the symbol files earlier errors lacked, those that may have kept this group's errors from being read: a file

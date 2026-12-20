@@ -13,6 +13,15 @@ private func sending(
     unsymbolicatedWeek: .none, fixes: fixes, setupGaps: setupGaps)
 }
 
+@Test func aServicePastTheOperationNamesIsAStatusLine() {
+  var shop = sending("shop")
+  shop.pastTheOperationNames = [(service: "ios", newest: ["GET /orders/17"])]
+  #expect(
+    standingStatus(backlog: quiet, projects: [shop], now: now) == [
+      .tooManyOperationNames(project: "shop", service: "ios", newest: ["GET /orders/17"])
+    ])
+}
+
 @Test func aProjectThatSendsAndWasDeployedHasNoStatusLine() {
   #expect(standingStatus(backlog: quiet, projects: [sending("shop")], now: now) == [])
 }
@@ -74,7 +83,8 @@ private func sending(
           "shop",
           fixes: [
             FixFacts(
-              finding: FindingID(rawValue: 1), commit: commit, declaredAt: declaredAt,
+              finding: FindingID(rawValue: 1), rule: .anyEvent, commit: commit,
+              declaredAt: declaredAt,
               deploys: deploys)
           ])
       ], now: now)
@@ -94,7 +104,7 @@ private func sending(
     slug: "new", lastBatchAt: nil, hasDeploy: false, unsymbolicatedWeek: .none, fixes: [],
     setupGaps: 0)
   let stale = FixFacts(
-    finding: FindingID(rawValue: 2), commit: commit,
+    finding: FindingID(rawValue: 2), rule: .anyEvent, commit: commit,
     declaredAt: Timestamp(rawValue: now.rawValue - 8 * 86_400_000_000), deploys: [])
   #expect(
     standingStatus(

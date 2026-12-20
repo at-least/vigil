@@ -180,7 +180,9 @@ let schema: [SQL] = [
     PRIMARY KEY ("group_id", "dimension", "value")
   )
   """,
-  // `origin_service_id` is the service whose rate sampled it: an app's own, until a server follows an app's trace
+  // `origin_service_id` is the service whose rate sampled it: an app's own, until a server follows an app's trace;
+  // `counts` is whether its launch was production's, and `problem` whether it failed, passed its budget or came from
+  // outside the sample, which sends problems alone
   """
   CREATE TABLE "operations" (
     "id" INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -202,7 +204,38 @@ let schema: [SQL] = [
     "sampled" INTEGER NOT NULL,
     "origin_service_id" INTEGER NOT NULL REFERENCES "services"("id") ON DELETE CASCADE,
     "is_root" INTEGER NOT NULL,
+    "counts" INTEGER NOT NULL,
+    "problem" INTEGER NOT NULL,
     UNIQUE ("trace_id", "span_id")
+  )
+  """,
+  // a brief reads a name's samples and its failures' reasons
+  """
+  CREATE INDEX "operations_by_name" ON "operations"("service_id", "name")
+  """,
+  // the names a service's operations are counted under, at most `maxOperationNames`
+  """
+  CREATE TABLE "operation_names" (
+    "service_id" INTEGER NOT NULL REFERENCES "services"("id") ON DELETE CASCADE,
+    "name" TEXT NOT NULL,
+    PRIMARY KEY ("service_id", "name")
+  )
+  """,
+  // `count`, `failed`, `over_budget` (of those that ended ok) and `durations` (weight by `durationBuckets`' index) are
+  // the sampled operations' alone; `problems` is every problem, from outside the sample too
+  """
+  CREATE TABLE "operation_minutes" (
+    "service_id" INTEGER NOT NULL REFERENCES "services"("id") ON DELETE CASCADE,
+    "name" TEXT NOT NULL,
+    "minute" INTEGER NOT NULL,
+    "release_id" INTEGER NOT NULL REFERENCES "releases"("id") ON DELETE CASCADE,
+    "origin_service_id" INTEGER NOT NULL REFERENCES "services"("id") ON DELETE CASCADE,
+    "count" INTEGER NOT NULL,
+    "failed" INTEGER NOT NULL,
+    "over_budget" INTEGER NOT NULL,
+    "durations" JSONTEXT NOT NULL,
+    "problems" INTEGER NOT NULL,
+    PRIMARY KEY ("service_id", "name", "minute", "release_id", "origin_service_id")
   )
   """,
   """

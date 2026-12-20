@@ -8,7 +8,7 @@ public let minSessions = Sampled(records: 100)
 /// chance.
 public let roseMinCount = 5
 public let roseRatio = 2.0
-let roseP = 0.001
+public let roseP = 0.001
 
 /// Crashes sampled rose over what the sessions sampled predict.
 public func rose(_ count: Sampled, expected: Expected<Sampled>) -> Bool {
@@ -20,6 +20,110 @@ public func rose(_ count: WholeCount, expected: Expected<Estimated>) -> Bool {
   rose(count.problems, expected.count)
 }
 
+/// A p95 past this many times the one before is a slower operation, on at least `minOperationsForAP95` sampled on each
+/// side: fewer read a percentile from a handful. Both are guesses, measured on no app.
+public let slowerRatio = 1.5
+public let minOperationsForAP95 = Sampled(records: 200)
+/// A p95 found this many times the one before is told from a fixed one on `minOperationsForAP95`; one nearer it, on
+/// `minOperationsToTellAP95`. Of latencies that spread widely, an unchanged p95 1.5 times the one before reads as a
+/// fixed one 13 times in a hundred on 200 runs and under once on 1,000 (simulated).
+public let clearlySlowerRatio = 2.0
+public let minOperationsToTellAP95 = Sampled(records: 1_000)
+
+/// Whether a p95 is past `slowerRatio` times `before`, both in microseconds.
+public func isSlower(_ p95: Int64, than before: Int64) -> Bool {
+  Double(p95) > slowerRatio * Double(before)
+}
+
+/// `fell`'s thresholds: an expectation of at least this many, at most this share of it left, and less likely than
+/// `roseP` by chance. The first two are guesses, measured on no app.
+public let fellMinExpected = 20.0
+public let fellShare = 0.5
+
+/// Operations sampled fell under what the sessions sampled predict.
+public func fell(_ count: Sampled, expected: Expected<Sampled>) -> Bool {
+  expected.count >= fellMinExpected && count.amount <= fellShare * expected.count
+    && poissonAtMost(count.records, expected.count) < roseP
+}
+
+/// The share of the opened rate a fixed rate is under.
+public let fixedShareOfOpenedRate = 0.2
+/// A count above the bound of a fixed rate is a recurrence when it is this unlikely at the bound: a rate back at its
+/// level is above that level half the time. Of a verdict alone, which judges once.
+public let aboveP = 0.05
+/// Events after a fix show a lower rate than those before it when a rate that never changed divides them so less often
+/// than this. A rate read off one or two events may be many times the true one, so a share of it alone shows nothing.
+let fallenP = 0.01
+
+/// How many times the exposure `opened` events were seen in another must hold, for `count` events in it to show that
+/// the rate fell: of one rate, each event is in either exposure by its size, so the share of `count` is binomial.
+public func exposureThatShowsAFall(to count: Int, from opened: Int) -> Double {
+  // the chance falls as the exposure grows: the edge, by halves of its logarithm
+  var (low, high) = (log(1e-9), log(1e9))
+  for _ in 0..<60 {
+    let middle = (low + high) / 2
+    if binomialAtMost(count, of: opened + count, odds: exp(middle)) < fallenP {
+      high = middle
+    } else {
+      low = middle
+    }
+  }
+  return exp(high)
+}
+
+/// Whether `count` events over `exposure` show a lower rate than `opened` over `openedOver`, by the same test.
+public func showsAFall<Population: Exposed>(
+  to count: Int, over exposure: Population, from opened: Int, over openedOver: Population
+) -> Bool {
+  guard openedOver.amount > 0 else { return false }
+  return binomialAtMost(count, of: opened + count, odds: exposure.amount / openedOver.amount)
+    < fallenP
+}
+
+/// How many runs the level before a fall must predict of a window for an operation back at it to be told from the
+/// `opened` of `predicted` it had fallen to, though it runs a standard deviation under what is predicted: a fall found
+/// on few runs needs more of them. At least the count whose half is still `fellMinExpected`, so that a window which
+/// shows no return can show the fall.
+public func predictedRunsThatShowAReturn(from opened: Int, of predicted: Double) -> Double {
+  var runs = fellMinExpected / fellShare
+  while runs < 1e9 {
+    let seen = Int(runs - runs.squareRoot())
+    if binomialAtMost(opened, of: opened + seen, odds: predicted / runs) < fallenP { return runs }
+    runs *= 1.1
+  }
+  return runs
+}
+
+/// P(X ≤ k) of n events that are each counted with `odds` to 1. The tail on k's side of the mean is summed, from k
+/// outwards, where each term is smaller than the last, so its cost is the spread of X and never k: a fix of a group
+/// with a million events asks this at each hourly look, inside a write.
+func binomialAtMost(_ k: Int, of n: Int, odds: Double) -> Double {
+  guard k < n, odds > 0 else { return 1 }
+  func term(_ i: Int) -> Double {
+    func logFactorial(_ n: Int) -> Double { lgamma(Double(n) + 1) }
+    return exp(
+      logFactorial(n) - logFactorial(i) - logFactorial(n - i) + Double(i) * log(odds)
+        - Double(n) * log1p(odds))
+  }
+  let isUnderTheMean = Double(k) < Double(n) * odds / (1 + odds)
+  var i = isUnderTheMean ? k : k + 1
+  var next = term(i)
+  var tail = 0.0
+  while next > tail * 1e-17 {
+    tail += next
+    if isUnderTheMean {
+      guard i > 0 else { break }
+      next *= Double(i) / (Double(n - i + 1) * odds)
+      i -= 1
+    } else {
+      guard i < n else { break }
+      next *= Double(n - i) * odds / Double(i + 1)
+      i += 1
+    }
+  }
+  return isUnderTheMean ? tail : 1 - tail
+}
+
 /// `count` is at least `roseMinCount`, at least `roseRatio` times `expected`, and its Poisson tail is below `roseP`;
 /// called by the typed `rose`s alone, which hold a count to its own population's expectation.
 private func rose(_ count: Int, _ expected: Double) -> Bool {
@@ -29,15 +133,20 @@ private func rose(_ count: Int, _ expected: Double) -> Bool {
 
 /// P(X ≥ k) for X ~ Poisson(lambda), summed in log space, as lambda^i and i! overflow a Double.
 public func poissonTail(_ k: Int, _ lambda: Double) -> Double {
-  guard k > 0 else { return 1 }
-  guard lambda > 0 else { return 0 }
+  max(0, 1 - poissonAtMost(k - 1, lambda))
+}
+
+/// P(X ≤ k) for X ~ Poisson(lambda), summed as `poissonTail` is.
+func poissonAtMost(_ k: Int, _ lambda: Double) -> Double {
+  guard k >= 0 else { return 0 }
+  guard lambda > 0 else { return 1 }
   var below = 0.0
   var logTerm = -lambda
-  for i in 0..<k {
+  for i in 0...k {
     if i > 0 {
       logTerm += log(lambda) - log(Double(i))
     }
     below += exp(logTerm)
   }
-  return max(0, 1 - below)
+  return min(1, below)
 }

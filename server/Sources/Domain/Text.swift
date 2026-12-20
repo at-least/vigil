@@ -78,14 +78,30 @@ public func unsettledFixWords(_ unsettled: [UnsettledFix], project: String) -> S
         + "of its group, which vigil events lists, and while reads fail vigil status has a reportsFailed line."
     )
   }
-  let few = unsettled.compactMap { one -> (DeployID, Sampled)? in
-    if case .tooFewSessions(let sessions) = one.why { (one.deploy, sessions) } else { nil }
+  let few = unsettled.compactMap { one -> (DeployID, words: String)? in
+    if case .tooFewSessions(let have, let need) = one.why {
+      (one.deploy, "\(have) of \(need)")
+    } else {
+      nil
+    }
   }
   if !few.isEmpty {
     sentences.append(
-      "\(deploys(few.map(\.0))) held the commit, but decided on too few sessions sampled "
-        + "(\(listed(few.map { String($0.1.records) })) of the \(minSessions.records) that verify a fix)."
+      "\(deploys(few.map(\.0))) held the commit, but decided on too few sessions to judge this "
+        + "fix on (\(listed(few.map(\.words))))."
     )
+  }
+  let fewRuns = unsettled.filter { $0.why == .tooFewOperations }
+  if !fewRuns.isEmpty {
+    sentences.append(
+      "\(deploys(fewRuns.map(\.deploy))) held the commit, but decided on too few runs of its operation to judge this "
+        + "fix on, or on a window between what a fix leaves and what reopens it.")
+  }
+  let close = unsettled.filter { $0.why == .tooCloseToTell }
+  if !close.isEmpty {
+    sentences.append(
+      "\(deploys(close.map(\.deploy))) held the commit, but decided on a window between what a fix leaves and "
+        + "what reopens it.")
   }
   let before = unsettled.filter { $0.why == .decidedBefore }
   if !before.isEmpty {
@@ -93,5 +109,6 @@ public func unsettledFixWords(_ unsettled: [UnsettledFix], project: String) -> S
       "\(deploys(before.map(\.deploy))) \(before.count == 1 ? "was" : "were") registered with the commit after "
         + "\(before.count == 1 ? "its verdict" : "their verdicts"), which judged no fix.")
   }
-  return sentences.joined(separator: " ") + " A later deploy that holds the commit can settle it."
+  return sentences.joined(separator: " ") + " A later deploy that holds the commit can settle it; "
+    + "where none will, vigil dismiss closes the finding."
 }

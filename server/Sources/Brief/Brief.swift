@@ -10,7 +10,10 @@ public struct Brief: Equatable, Sendable {
   public var state: FindingState
   public var openedAt: Timestamp
   public var opening: Opening
+  /// The subject's group, nil when its subject is none.
   public var group: GroupFacts?
+  /// The subject's operation, nil when its subject is none.
+  public var operation: OperationFacts?
   /// Other groups first seen in the group's first release, most events first.
   public var related: [GroupLine]
   /// The subject's findings before this one, newest first.
@@ -19,20 +22,23 @@ public struct Brief: Equatable, Sendable {
   public var crashesByGroup: [GroupLine]
   /// The group's events by OS version and by device model, most first.
   public var ranOn: [Share]
-  /// The group's first kept report and its newest, oldest first.
+  /// The group's first kept report and its newest, or the operation's, oldest first.
   public var samples: [Sample]
   /// The release step's gaps of the releases the brief names.
   public var gaps: [Gap]
   /// The finding's log, oldest first.
   public var log: [LoggedEntry]
+  /// What a window that holds its fix must show.
+  public var fixTerms: FixTerms
   /// Of a fixed finding: the decided deploys that held its commit and settled nothing.
   public var unsettledFix: [UnsettledFix]
 
   public init(
     id: FindingID, project: String, subject: FindingSubject, state: FindingState,
-    openedAt: Timestamp, opening: Opening, group: GroupFacts?,
+    openedAt: Timestamp, opening: Opening, group: GroupFacts?, operation: OperationFacts?,
     related: [GroupLine], earlier: [EarlierFinding], crashesByGroup: [GroupLine], ranOn: [Share],
-    samples: [Sample], gaps: [Gap], log: [LoggedEntry], unsettledFix: [UnsettledFix]
+    samples: [Sample], gaps: [Gap], log: [LoggedEntry], fixTerms: FixTerms,
+    unsettledFix: [UnsettledFix]
   ) {
     self.id = id
     self.project = project
@@ -41,6 +47,7 @@ public struct Brief: Equatable, Sendable {
     self.openedAt = openedAt
     self.opening = opening
     self.group = group
+    self.operation = operation
     self.related = related
     self.earlier = earlier
     self.crashesByGroup = crashesByGroup
@@ -48,6 +55,7 @@ public struct Brief: Equatable, Sendable {
     self.samples = samples
     self.gaps = gaps
     self.log = log
+    self.fixTerms = fixTerms
     self.unsettledFix = unsettledFix
   }
 }
@@ -127,6 +135,43 @@ public struct GroupFacts: Equatable, Sendable {
   }
 }
 
+/// An operation's counts in each release and why it fails.
+public struct OperationFacts: Equatable, Sendable {
+  public struct OfRelease: Equatable, Sendable {
+    public var release: ReleaseName
+    public var counts: OperationCounts
+
+    public init(release: ReleaseName, counts: OperationCounts) {
+      self.release = release
+      self.counts = counts
+    }
+  }
+
+  public struct Reason: Equatable, Sendable {
+    public var words: String
+    public var count: Int
+
+    public init(words: String, count: Int) {
+      self.words = words
+      self.count = count
+    }
+  }
+
+  public var service: String
+  public var name: String
+  /// By release, the newest last.
+  public var byRelease: [OfRelease]
+  /// Of its kept failures, the most frequent first.
+  public var reasons: [Reason]
+
+  public init(service: String, name: String, byRelease: [OfRelease], reasons: [Reason]) {
+    self.service = service
+    self.name = name
+    self.byRelease = byRelease
+    self.reasons = reasons
+  }
+}
+
 public struct GroupLine: Equatable, Sendable {
   public var id: GroupID
   public var title: String
@@ -164,29 +209,55 @@ public struct Share: Equatable, Sendable {
   }
 }
 
-/// One report of the group, with its install's last lines before it arrived.
+/// One operation as a brief shows it.
+public struct OperationRun: Equatable, Sendable {
+  public var id: OperationID
+  public var traceID: String
+  /// By its install's clock.
+  public var startedAt: Timestamp
+  public var durationMicroseconds: Int64
+  public var outcome: OperationOutcome
+  public var reason: String?
+  public var attributes: [Attribute]
+
+  public init(
+    id: OperationID, traceID: String, startedAt: Timestamp, durationMicroseconds: Int64,
+    outcome: OperationOutcome, reason: String?, attributes: [Attribute]
+  ) {
+    self.id = id
+    self.traceID = traceID
+    self.startedAt = startedAt
+    self.durationMicroseconds = durationMicroseconds
+    self.outcome = outcome
+    self.reason = reason
+    self.attributes = attributes
+  }
+}
+
+/// One report of the group or one run of the operation, with its install's last lines before it.
 public struct Sample: Equatable, Sendable {
-  public var report: ReportID
+  public enum Of: Equatable, Sendable {
+    /// `loggedAt` is a logged error's own time, by its install's clock, which its lines end at; nil for a platform's
+    /// report, whose lines end at its arrival.
+    case report(ReportID, loggedAt: Timestamp?, Resolved)
+    /// Its lines end when it ended, by its install's clock.
+    case operation(OperationRun)
+  }
+
+  public var of: Of
   public var receivedAt: Timestamp
-  /// A logged error's own time, by its install's clock, which its lines end at; nil for a platform's report, whose
-  /// lines end at its arrival.
-  public var loggedAt: Timestamp?
   public var release: ReleaseName
   public var instance: String
-  public var resolved: Resolved
   /// Oldest first.
   public var lines: [SampleLine]
 
   public init(
-    report: ReportID, receivedAt: Timestamp, loggedAt: Timestamp?, release: ReleaseName,
-    instance: String, resolved: Resolved, lines: [SampleLine]
+    of: Of, receivedAt: Timestamp, release: ReleaseName, instance: String, lines: [SampleLine]
   ) {
-    self.report = report
+    self.of = of
     self.receivedAt = receivedAt
-    self.loggedAt = loggedAt
     self.release = release
     self.instance = instance
-    self.resolved = resolved
     self.lines = lines
   }
 }

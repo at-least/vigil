@@ -23,6 +23,7 @@ let c5 = "c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5"
 let c8 = "c8c8c8c8c8c8c8c8c8c8c8c8c8c8c8c8c8c8c8c8"
 let c9 = "c9c9c9c9c9c9c9c9c9c9c9c9c9c9c9c9c9c9c9c9"
 let ca = "cacacacacacacacacacacacacacacacacacacaca"
+let cb = "cbcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbcb"
 
 /// Runs a verb, throwing when it is refused.
 func must(_ server: Server, token: String, _ arguments: [String]) async throws {
@@ -301,12 +302,12 @@ actor Folder {
 @Test func aRateThatRisesAgainAfterItsFixIsAFindingOfItsOwn() async throws {
   let credentials = Credentials()
   let listed = WorkRows()
-  func release(_ version: String, _ commits: [String], g: Int, kills: Int) -> (Server) async throws
-    -> Void
-  {
+  func release(
+    _ version: String, _ commits: [String], g: Int, kills: Int, count: Int = 100
+  ) -> (Server) async throws -> Void {
     { server in
       try await registerRelease(server, ci: await credentials.ci, version, commits)
-      try await rateRelease(server, credentials, version, g, kills: kills)
+      try await rateRelease(server, credentials, version, g, kills: kills, count: count)
     }
   }
   try await timeline([
@@ -345,6 +346,185 @@ actor Folder {
   #expect(rows.map(\.state?.name) == ["verified", "open"])
   // a rate's fix leaves the group's usual rate, so its rise again is error_rate's, not error_returned's
   #expect(rows.map(\.rule) == ["errorRate", "errorRate"])
+}
+
+/// A new_error opens at its group's first events, over the few sessions there are: the rate its fix is judged by is the
+/// whole window's since, or a fix that changed nothing would read as one.
+@Test func aFixIsJudgedByTheRateOfItsDeploysWholeWindow() async throws {
+  let credentials = Credentials()
+  var states: [String?] = []
+  let logged = (1...2).map { loggedError("save failed", line: $0) }
+  try await timeline([
+    (
+      0,
+      { server in
+        let key = try await createProject(server, "shop")
+        let ci = try await createToken(server, "release-step", scope: "ci")
+        let agent = try await createToken(server, "daily-agent")
+        await credentials.set(key: key, ci: ci, agent: agent)
+        try await registerRelease(server, ci: ci, "1.0", [c1])
+        try await launches(server, key: key, version: "1.0", count: 4)
+      }
+    ),
+    (
+      hourSeconds,
+      { server in
+        try await registerRelease(server, ci: await credentials.ci, "2.0", [c2, c1])
+        try await launches(
+          server, key: await credentials.key, version: "2.0", count: 8, logged: logged)
+      }
+    ),
+    (
+      2 * hourSeconds,
+      { server in
+        // opened at 2 events in 8 sessions; 200 more with one make it 3 in 208
+        states.append(try await state(server, token: await credentials.agent, "1"))
+        try await launches(
+          server, key: await credentials.key, version: "2.0", count: 200, logged: [logged[0]])
+      }
+    ),
+    (
+      3 * hourSeconds,
+      { server in
+        let agent = await credentials.agent
+        try await must(server, token: agent, ["fix", "--id", "1", "--commit", c9])
+        let text = try await brief(server, token: agent, "1")
+        // the look's own counts, and the fix by the whole window's: a fifth of 3 in 208
+        #expect(text.contains("newError, group 1's events: 2 after, 0 before"), "\(text)")
+        #expect(text.contains("or at most 2.9 in 1,000 over"), "\(text)")
+        try await registerRelease(server, ci: await credentials.ci, "3.0", [c9, c2])
+        // the same rate again, which a fix of 2 in the first 8 sessions would be far under
+        try await launches(
+          server, key: await credentials.key, version: "3.0", count: 208,
+          logged: logged + [logged[0]])
+      }
+    ),
+    (
+      18 * daySeconds,
+      { server in
+        let rows = try await deploys(server, token: await credentials.agent)
+        states.append(rows.first { $0.version == "3.0" }?.verification.state)
+        states.append(try await state(server, token: await credentials.agent, "1"))
+      }
+    ),
+  ])
+  #expect(states == ["open", "decided", "open"])
+}
+
+/// One project whose releases log one error at one site: each step an hour after the one before, 2.0 bringing the
+/// error `logged` times in 100 sessions, finding 1, whose fix is c9. Answers the findings of the error at the end.
+func loggedErrorTimeline(
+  logged: Int = 3, _ later: [(Server, Credentials) async throws -> Void]
+) async throws -> [WorkAnswer.Row] {
+  let credentials = Credentials()
+  let listed = WorkRows()
+  let first: [(Server) async throws -> Void] = [
+    { server in
+      let key = try await createProject(server, "shop")
+      let ci = try await createToken(server, "release-step", scope: "ci")
+      let agent = try await createToken(server, "daily-agent")
+      await credentials.set(key: key, ci: ci, agent: agent)
+      try await logRelease(server, credentials, "1.0", [c1], logged: 0)
+    },
+    { server in try await logRelease(server, credentials, "2.0", [c2, c1], logged: logged) },
+  ]
+  try await hourly(
+    first + later.map { step in { server in try await step(server, credentials) } } + [
+      { server in
+        await listed.set(
+          try await work(server, token: await credentials.agent, all: true).filter {
+            $0.group == 1
+          })
+      }
+    ])
+  return await listed.rows
+}
+
+/// A release of 100 sessions unless said, four of them killed so that 100 decide the next, that logs the timeline's
+/// error `logged` times.
+func logRelease(
+  _ server: Server, _ credentials: Credentials, _ version: String, _ commits: [String],
+  logged: Int, count: Int = 100
+) async throws {
+  if !commits.isEmpty {
+    try await registerRelease(server, ci: await credentials.ci, version, commits)
+  }
+  try await launches(
+    server, key: await credentials.key, version: version, count: count,
+    exits: (0..<4).map { kill(pid: Int32(100 + $0)) },
+    logged: (0..<logged).map { _ in loggedError("save failed", line: 1) })
+}
+
+/// A logged error's fix leaves a rate, as error_rate's does, so its next event is no return: only a rise is news.
+@Test func aLoggedErrorVerifiedByItsRateReturnsByItsRateAlone() async throws {
+  let rows = try await loggedErrorTimeline([
+    { server, credentials in
+      try await must(
+        server, token: await credentials.agent, ["fix", "--id", "1", "--commit", c9])
+      try await logRelease(server, credentials, "3.0", [c9, c2], logged: 0, count: 50)
+    },
+    { server, credentials in
+      // too few to decide 3.0 are no fix's to wait for
+      let agent = await credentials.agent
+      let third = try await deploys(server, token: agent).first { $0.version == "3.0" }
+      #expect(third?.verification.state == "watching")
+      #expect(third?.verification.waitsForFixes == nil)
+      try await logRelease(server, credentials, "3.0", [], logged: 0, count: 50)
+    },
+    { server, credentials in
+      // 100 sessions would decide 3.0, and 365 show that the error is gone: its verdict waits, and says for which fix
+      let agent = await credentials.agent
+      let third = try await deploys(server, token: agent).first { $0.version == "3.0" }
+      #expect(third?.verification.state == "watching")
+      #expect(third?.verification.waitsForFixes == [1])
+      try await logRelease(server, credentials, "3.0", [], logged: 1, count: 700)
+    },
+    { server, credentials in
+      #expect(try await state(server, token: await credentials.agent, "1") == "verified")
+      try await logRelease(server, credentials, "4.0", [ca, c9], logged: 1)
+    },
+    { server, credentials in
+      let ofTheGroup = try await work(server, token: await credentials.agent).filter {
+        $0.group == 1
+      }
+      #expect(ofTheGroup.isEmpty)
+      try await logRelease(server, credentials, "5.0", [cb, ca, c9], logged: 30)
+    },
+  ])
+  #expect(rows.map(\.id) == ["1", "2"])
+  #expect(rows.map(\.rule) == ["newError", "errorRate"])
+  #expect(rows.map(\.state?.name) == ["verified", "open"])
+}
+
+/// A release can be registered after its look opened a finding, and the commit it then names be the fix's: it held the
+/// fix and had the error, so it can only reopen it, though its whole window's rate is a fraction of the first events'.
+@Test func aDeployVerifiesNoFixOfWhatItsOwnLookFound() async throws {
+  let credentials = Credentials()
+  let states = WorkRows()
+  try await hourly([
+    { server in
+      let key = try await createProject(server, "shop")
+      let ci = try await createToken(server, "release-step", scope: "ci")
+      let agent = try await createToken(server, "daily-agent")
+      await credentials.set(key: key, ci: ci, agent: agent)
+      try await logRelease(server, credentials, "1.0", [c1], logged: 0)
+    },
+    { server in
+      try await launches(
+        server, key: await credentials.key, version: "2.0", count: 4,
+        logged: (0..<4).map { _ in loggedError("save failed", line: 1) })
+    },
+    { server in
+      let agent = await credentials.agent
+      try await must(server, token: agent, ["fix", "--id", "1", "--commit", c9])
+      // by the first 4 sessions' rate, 4 in 704 would be a fix that worked
+      try await logRelease(server, credentials, "2.0", [c9, c1], logged: 0, count: 700)
+    },
+    { server in
+      await states.set(try await work(server, token: await credentials.agent, all: true))
+    },
+  ])
+  #expect(await states.rows.first { $0.id == "1" }?.state?.name == "open")
 }
 
 @Test func aFixIsNotVerifiedOnFewerThanMinSessions() async throws {
@@ -583,4 +763,61 @@ func findingStates(_ server: Server, token: String) async throws -> [String] {
   ])
   #expect(states == ["1:errorRate:open"])
   #expect(recurrences == [1, 1, 1])
+}
+
+/// `status` says what this finding's own fix lacked: a rate's is judged on more sessions than a crash's.
+@Test func anUnsettledRatesFixNamesTheSessionsItNeeds() async throws {
+  let credentials = Credentials()
+  var unsettled: String?
+  try await timeline([
+    (
+      0,
+      { server in
+        let key = try await createProject(server, "shop")
+        let ci = try await createToken(server, "release-step", scope: "ci")
+        let agent = try await createToken(server, "daily-agent")
+        await credentials.set(key: key, ci: ci, agent: agent)
+        try await logRelease(server, credentials, "1.0", [c1], logged: 0)
+      }
+    ),
+    (
+      hourSeconds,
+      { server in try await logRelease(server, credentials, "2.0", [c2, c1], logged: 3) }
+    ),
+    (
+      2 * hourSeconds,
+      { server in
+        try await must(
+          server, token: await credentials.agent, ["fix", "--id", "1", "--commit", c9])
+        try await logRelease(server, credentials, "3.0", [c9, c2], logged: 0, count: 110)
+      }
+    ),
+    (
+      18 * daySeconds,
+      { server in
+        unsettled = try await unsettledFixes(server, token: await credentials.agent).first?.detail
+      }
+    ),
+  ])
+  #expect(unsettled?.contains("(110 of 365)") == true, "\(String(describing: unsettled))")
+}
+
+/// 3.0 brings the error down to a fifth of the rate its finding was opened at, which is its fix, and still has it far
+/// more often than the release its users had the hour before: the fix is judged first, so the rise is a finding to
+/// work on, not a line in the log of one that is done.
+@Test func aFixVerifiedByADeployWhoseRateStillRoseLeavesAFindingOfTheRise() async throws {
+  let rows = try await loggedErrorTimeline(
+    logged: 40,
+    [
+      { server, credentials in
+        try await must(
+          server, token: await credentials.agent, ["fix", "--id", "1", "--commit", c9])
+        try await logRelease(server, credentials, "1.0", [], logged: 0)
+      },
+      { server, credentials in
+        try await logRelease(server, credentials, "3.0", [c9, c2], logged: 7)
+      },
+    ])
+  #expect(rows.map(\.rule) == ["newError", "errorRate"])
+  #expect(rows.map(\.state?.name) == ["verified", "open"])
 }

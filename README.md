@@ -37,7 +37,8 @@ crash, error or failure rate, an operation that got slower or is used less.
 Once a day it also opens a few for problems no finding names yet, so a project
 just connected gives an agent work from its first day. An agent reads the
 finding, fixes the code and names the fix commit; vigil closes the finding
-only after a release brings that commit and the problem stays away.
+only after a release brings that commit and the problem is gone, or its rate is
+back down.
 
 The code is at github.com/at-least/vigil, under the MIT License. No SDK,
 service or wire format of Sentry's is used; the open-source code vigil's

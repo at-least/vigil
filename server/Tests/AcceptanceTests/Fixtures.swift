@@ -57,7 +57,7 @@ func log(
 /// An operation the app ended, its span told from another's by `span`.
 func operation(
   _ name: String = "checkout", span: Int, outcome: API.OperationOutcome = .ok,
-  reason: String? = nil
+  reason: String? = nil, milliseconds: Int64 = 120
 ) -> API.Operation {
   // 16 lowercase hex digits; String(format:) takes a CVarArg, which macOS's strict memory safety refuses unmarked
   let hex = String(span, radix: 16)
@@ -65,7 +65,7 @@ func operation(
     name: name, traceID: "4bf92f3577b34da6a3ce929d0e0e4736",
     spanID: String(repeating: "0", count: 16 - hex.count) + hex, parentSpanID: nil,
     start: at(runStartMilliseconds - 5_000),
-    durationMs: 120, outcome: outcome, reason: reason, attributes: [], count: 1)
+    durationMs: milliseconds, outcome: outcome, reason: reason, attributes: [], count: 1)
 }
 
 /// A batch as an SDK sends it: the launch's first when `start`. Its records are the lines, then the operations, the

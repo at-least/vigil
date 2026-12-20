@@ -23,27 +23,37 @@ public struct Backlog: Equatable, Sendable {
 /// A fixed finding, as its stale fix is read from.
 public struct FixFacts: Equatable, Sendable {
   public var finding: FindingID
+  public var rule: FixRule
   public var commit: CommitSHA
   public var declaredAt: Timestamp
   /// The deploys whose releases registered the commit, by id.
   public var deploys: [FixDeploy]
 
-  public init(finding: FindingID, commit: CommitSHA, declaredAt: Timestamp, deploys: [FixDeploy]) {
+  public init(
+    finding: FindingID, rule: FixRule, commit: CommitSHA, declaredAt: Timestamp,
+    deploys: [FixDeploy]
+  ) {
     self.finding = finding
+    self.rule = rule
     self.commit = commit
     self.declaredAt = declaredAt
     self.deploys = deploys
   }
 }
 
+/// The names past `maxOperationNames` a status line holds of a service.
+public let maxNewestNames = 3
+
 /// What a project's status lines are read from.
-public struct ProjectFacts: Equatable, Sendable {
+public struct ProjectFacts: Sendable {
   public var slug: String
   /// When its newest batch arrived, if one has.
   public var lastBatchAt: Timestamp?
   public var hasDeploy: Bool
   /// Its unsymbolicated errors of the last `untrackedWeek`, with the symbol files they lacked.
   public var unsymbolicatedWeek: Unsymbolicated
+  /// Its services past `maxOperationNames` in that time, by name, each with the newest names counted together.
+  public var pastTheOperationNames: [(service: String, newest: [String])]
   /// Its fixed findings, by id.
   public var fixes: [FixFacts]
   /// How many gaps its release steps left, which its setup item lists.
@@ -51,12 +61,14 @@ public struct ProjectFacts: Equatable, Sendable {
 
   public init(
     slug: String, lastBatchAt: Timestamp?, hasDeploy: Bool, unsymbolicatedWeek: Unsymbolicated,
-    fixes: [FixFacts], setupGaps: Int
+    pastTheOperationNames: [(service: String, newest: [String])] = [], fixes: [FixFacts],
+    setupGaps: Int
   ) {
     self.slug = slug
     self.lastBatchAt = lastBatchAt
     self.hasDeploy = hasDeploy
     self.unsymbolicatedWeek = unsymbolicatedWeek
+    self.pastTheOperationNames = pastTheOperationNames
     self.fixes = fixes
     self.setupGaps = setupGaps
   }
@@ -81,6 +93,9 @@ public enum StatusLine: Equatable, Sendable {
   /// the decided deploys that held its commit, each with why it settled nothing.
   case unsettledFix(
     project: String, finding: FindingID, commit: CommitSHA, declaredAt: Timestamp, [UnsettledFix])
+  /// A service of the project has more operation names than `maxOperationNames`: those past them, `newest` the last to
+  /// arrive, are counted together as `otherOperations`.
+  case tooManyOperationNames(project: String, service: String, newest: [String])
   /// The project's release steps left `gaps`, which its setup item lists with their steps.
   case setupGap(project: String, gaps: Int)
 }
@@ -115,7 +130,13 @@ public func standingStatus(backlog: Backlog, projects: [ProjectFacts], now: Time
       lines.append(
         .unsettledFix(
           project: project.slug, finding: fix.finding, commit: fix.commit,
-          declaredAt: fix.declaredAt, unsettledFix(fix.deploys, declaredAt: fix.declaredAt)))
+          declaredAt: fix.declaredAt,
+          unsettledFix(
+            fix.deploys, rule: fix.rule, declaredAt: fix.declaredAt)))
+    }
+    for (service, newest) in project.pastTheOperationNames {
+      lines.append(
+        .tooManyOperationNames(project: project.slug, service: service, newest: newest))
     }
     if project.setupGaps > 0 {
       lines.append(.setupGap(project: project.slug, gaps: project.setupGaps))

@@ -137,6 +137,21 @@ func regressions(_ look: Look) -> [Regression] {
   #expect(verdict(regressed) == .regressed)
 }
 
+/// A fix is judged at its deploy's verdict alone, so a verdict that finds nothing waits for what the fix is judged on,
+/// to the deadline at most; one that finds a regression is given at once, as no fix is worth its users' crashes.
+@Test func aVerdictWaitsForItsFixUnlessItFindsARegression() {
+  func decided(crashed: Int = 0, aFixNeedsMore: Bool, hours: Int64 = 2) -> Verdict? {
+    var windows = windows(before: (1_000, 100), after: (100, crashed))
+    windows.aFixNeedsMore = aFixNeedsMore
+    return verdict(
+      look(isBaseline: false, deployedAt: deployedAt, now: at(hours: hours), windows: windows))
+  }
+  #expect(decided(aFixNeedsMore: false) == .pass)
+  #expect(decided(aFixNeedsMore: true) == nil)
+  #expect(decided(aFixNeedsMore: true, hours: 24 * 14) == .pass)
+  #expect(decided(crashed: 50, aFixNeedsMore: true) == .regressed)
+}
+
 @Test func noDataIsNeverAPass() {
   let look = look(
     isBaseline: false, deployedAt: deployedAt, now: at(hours: 24 * 14),
@@ -160,10 +175,11 @@ func regressions(_ look: Look) -> [Regression] {
   ]
   let found = [
     Regression(
-      subject: .group(id: GroupID(rawValue: 5), rule: .newError), before: 0, after: 1, expected: 0),
+      subject: .group(id: GroupID(rawValue: 5), rule: .newError), before: 0, after: 1, expected: 0,
+      exposure: .whole(10)),
     Regression(
       subject: .group(id: GroupID(rawValue: 7), rule: .errorReturned), before: 2, after: 3,
-      expected: 0),
+      expected: 0, exposure: .whole(10)),
   ]
   let waiting = look(
     isBaseline: false, deployedAt: deployedAt, now: at(hours: 1),
@@ -372,4 +388,158 @@ func counted(sampled: Int, estimated: Double) -> Counted {
     groups: [])
   let waiting = look(isBaseline: false, deployedAt: deployedAt, now: at(hours: 2), windows: windows)
   #expect(verdict(waiting) == nil)
+}
+
+/// `runs` runs of an operation sampled, `failed` of them failed or past the budget, each weighing `weight` and taking
+/// `milliseconds`.
+func counts(_ runs: Int, failed: Int = 0, milliseconds: Int64 = 100, weight: Double = 1)
+  -> OperationCounts
+{
+  var durations = DurationHistogram()
+  durations.add(
+    Estimated(weight: Double(runs) * weight), toBucket: durationBucket(of: milliseconds * 1_000))
+  return OperationCounts(
+    count: Counted(
+      sampled: Sampled(records: runs), estimated: Estimated(weight: Double(runs) * weight)),
+    failed: Sampled(records: failed), problems: WholeCount(problems: failed), durations: durations)
+}
+
+/// An app's operation, whose one origin is its own service.
+func operation(_ name: String = "checkout", before: OperationCounts, after: OperationCounts)
+  -> OperationWindow
+{
+  OperationWindow(
+    name: name, before: before, after: after,
+    origins: [
+      OriginWindow(
+        origin: service, before: before.count.sampled, failedBefore: before.failed,
+        after: after.count.sampled)
+    ])
+}
+
+/// The rules a verdict finds of one operation, over 1,000 sessions before and `sessions` after.
+func operationRules(_ window: OperationWindow, sessions: Int = 1_000) -> [OperationRule] {
+  var windows = windows(before: (1_000, 10), after: (sessions, 0))
+  windows.operations = [window]
+  let look = look(
+    isBaseline: false, deployedAt: deployedAt, now: at(hours: 24 * 14), windows: windows)
+  return regressions(look).compactMap {
+    if case .operation(_, window.name, let rule) = $0.subject { rule } else { nil }
+  }
+}
+
+@Test func aRisenFailureRateOpensFailureRate() {
+  let before = counts(1_000, failed: 9)
+  // 9 of 1,000 predict, +1 smoothed, 10
+  #expect(
+    operationRules(operation(before: before, after: counts(1_000, failed: 25))) == [.failureRate])
+  #expect(operationRules(operation(before: before, after: counts(1_000, failed: 19))) == [])
+  // more runs that fail as often are no rise
+  #expect(operationRules(operation(before: before, after: counts(5_000, failed: 60))) == [])
+  // one not there before predicts by no share of its own: its failures are the daily pass's
+  #expect(operationRules(operation(before: .none, after: counts(1_000, failed: 25))) == [])
+}
+
+/// Each origin's share of failures is its own (6.3): ten times the runs from the origin that always failed more is no
+/// rise, though the operation's failures over its runs went from a fiftieth to a tenth.
+@Test func eachOriginPredictsItsOwnFailures() {
+  let app = ServiceID(rawValue: 2)
+  let window = OperationWindow(
+    name: "GET /cart", before: counts(1_100, failed: 22), after: counts(2_000, failed: 200),
+    origins: [
+      OriginWindow(
+        origin: service, before: Sampled(records: 1_000), failedBefore: Sampled(records: 2),
+        after: Sampled(records: 1_000)),
+      OriginWindow(
+        origin: app, before: Sampled(records: 100), failedBefore: Sampled(records: 20),
+        after: Sampled(records: 1_000)),
+    ])
+  #expect(operationRules(window) == [])
+}
+
+@Test func aSlowerP95OpensDuration() {
+  func rules(_ before: OperationCounts, _ after: OperationCounts) -> [OperationRule] {
+    operationRules(operation(before: before, after: after)).filter { $0 != .volume }
+  }
+  #expect(rules(counts(500, milliseconds: 100), counts(500, milliseconds: 400)) == [.duration])
+  #expect(rules(counts(500, milliseconds: 100), counts(500, milliseconds: 120)) == [])
+  #expect(rules(counts(500, milliseconds: 400), counts(500, milliseconds: 100)) == [])
+  // fewer than 200 on a side are no percentile
+  #expect(rules(counts(199, milliseconds: 100), counts(500, milliseconds: 400)) == [])
+  #expect(rules(counts(500, milliseconds: 100), counts(199, milliseconds: 400)) == [])
+}
+
+@Test func anOperationReachedLessOpensVolume() {
+  func rules(_ before: Int, _ after: Int, sessions: Int = 1_000) -> [OperationRule] {
+    operationRules(operation(before: counts(before), after: counts(after)), sessions: sessions)
+  }
+  #expect(rules(100, 10) == [.volume])
+  // gone altogether, it has no row after
+  #expect(rules(100, 0) == [.volume])
+  #expect(rules(100, 51) == [])
+  #expect(rules(19, 0) == [])
+  // half the sessions reach it half as often
+  #expect(rules(100, 50, sessions: 500) == [])
+  // under minSessions neither side says how often it is reached
+  #expect(rules(1_000, 0, sessions: 99) == [])
+  var windows = windows(before: (99, 0), after: (1_000, 0))
+  windows.operations = [operation(before: counts(1_000), after: counts(0))]
+  #expect(operationRegressions(windows) == [])
+}
+
+/// Which names are past the cap changes with what arrives, so what moved in their one count is no operation's change.
+@Test func theNamesPastTheCapAreJudgedByNoDeploy() {
+  let after = counts(1_000, failed: 500, milliseconds: 4_000)
+  #expect(
+    operationRules(operation(otherOperations, before: counts(1_000), after: after)) == [])
+  #expect(
+    operationRules(operation(before: counts(1_000), after: after)) == [.failureRate, .duration])
+}
+
+/// What an app does in 10,000 sessions before and after, seen at rates of 1, a tenth, and a tenth after 1 before:
+/// 2 % of 10,000 runs fail. Unchanged it opens nothing at any rate, and a tripled failure rate is found at each; only
+/// the sessions a verdict waits for take ten times as many launches at a tenth.
+@Test func aLowerRateDecidesLaterAndOpensNothingFalse() {
+  func window(sessions: Int, failedOf1000: Int, rate: Double) -> (Exposure, OperationCounts) {
+    func sampled(_ whole: Int) -> Int { Int((Double(whole) * rate).rounded()) }
+    let runs = sessions
+    let failed = runs * failedOf1000 / 1_000
+    var seen = counts(sampled(runs), failed: sampled(failed), weight: 1 / rate)
+    // every failure is sent, from installs outside the sample too
+    seen.problems = WholeCount(problems: failed)
+    let exposure = Exposure(
+      sessions: Counted(
+        sampled: Sampled(records: sampled(sessions)),
+        estimated: Estimated(weight: Double(sessions))), crashed: .whole(0))
+    return (exposure, seen)
+  }
+  func rules(rateBefore: Double, rateAfter: Double, failedOf1000: Int) -> [OperationRule] {
+    let (sessionsBefore, before) = window(sessions: 10_000, failedOf1000: 20, rate: rateBefore)
+    let (sessionsAfter, after) = window(
+      sessions: 10_000, failedOf1000: failedOf1000, rate: rateAfter)
+    let look = look(
+      isBaseline: false, deployedAt: deployedAt, now: at(hours: 24 * 14),
+      windows: Windows(
+        service: service, before: sessionsBefore, after: sessionsAfter, groups: [],
+        operations: [operation(before: before, after: after)]))
+    return regressions(look).compactMap {
+      if case .operation(_, _, let rule) = $0.subject { rule } else { nil }
+    }
+  }
+  for (before, after) in [(1, 1), (0.1, 0.1), (1, 0.1), (0.1, 1)] {
+    #expect(
+      rules(rateBefore: before, rateAfter: after, failedOf1000: 20) == [], "\(before) \(after)")
+    #expect(
+      rules(rateBefore: before, rateAfter: after, failedOf1000: 60) == [.failureRate],
+      "\(before) \(after)")
+  }
+  func isDecided(sessions: Int, rate: Double) -> Bool {
+    let (before, _) = window(sessions: 10_000, failedOf1000: 20, rate: rate)
+    let (after, _) = window(sessions: sessions, failedOf1000: 20, rate: rate)
+    return mayDecide(
+      deployedAt: deployedAt, now: at(hours: 2),
+      windows: Windows(service: service, before: before, after: after, groups: []))
+  }
+  #expect(isDecided(sessions: 5_000, rate: 1))
+  #expect(!isDecided(sessions: 5_000, rate: 0.1))
 }

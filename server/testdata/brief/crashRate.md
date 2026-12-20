@@ -6,7 +6,7 @@ Opened at 2025-12-10T21:53:20Z; now open.
 
 ## Verdict
 
-Deploy 4 at 2025-12-10T20:53:20Z, looked at 2025-12-10T21:53:20Z: 1648.0 sessions (412 sampled), 12.0 crashed (3 sampled) after it, against 1034.0 sessions (1034 sampled), 5.0 crashed (5 sampled) of the other releases in as many minutes before; 100 sessions sampled decide it.
+Deploy 4 at 2025-12-10T20:53:20Z, looked at 2025-12-10T21:53:20Z: 1648.0 sessions (412 sampled), 12.0 crashed (3 sampled) after it, against 1034.0 sessions (1034 sampled), 5.0 crashed (5 sampled) of the other releases in as many minutes before; 100 sessions sampled are enough to decide it.
 
 crashRate, crashed sessions sampled: 30 after, 5 before, 2.4 expected.
 

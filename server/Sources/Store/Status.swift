@@ -6,6 +6,9 @@ import OneSQLite
 public struct FixedFinding: Sendable {
   public var id: FindingID
   public var projectID: ProjectID
+  public var evidence: FindingEvidence
+  /// Its group's outcome, nil when its subject is no group.
+  public var groupOutcome: Outcome?
   public var commit: CommitSHA
   public var declaredAt: Timestamp
   /// By id.
@@ -34,7 +37,8 @@ extension ReadTx {
         preconditionFailure("the query reads only findings whose state is fixed")
       }
       return FixedFinding(
-        id: finding.id, projectID: finding.projectID, commit: commit, declaredAt: declaredAt,
+        id: finding.id, projectID: finding.projectID, evidence: finding.evidence,
+        groupOutcome: finding.groupOutcome, commit: commit, declaredAt: declaredAt,
         deploys: try deploys(holding: commit, service: finding.serviceID))
     }
   }

@@ -124,12 +124,20 @@ struct DeployJSON: Encodable {
     var unknown: String?
   }
   struct Rose: Encodable {
-    /// newError, errorReturned, errorRate or crashRate.
+    /// newError, errorReturned, errorRate, crashRate, failureRate, duration or volume.
     var rule: String
     var group: Int64?
+    /// The app's own name of the operation that failed more, slowed or ran less.
+    var untrustedOperation: String?
+    /// Counts, but of a duration its p95s in microseconds.
     var before: Int
     var after: Int
     var expected: Double
+
+    enum CodingKeys: String, CodingKey {
+      case rule, group, before, after, expected
+      case untrustedOperation = "untrusted_operation"
+    }
   }
   struct Unsymbolicated: Encodable {
     struct Missing: Encodable {
@@ -149,6 +157,9 @@ struct DeployJSON: Encodable {
     /// watching or decided.
     var state: String
     var nextLookAtMs: Int64?
+    /// The fixed findings its verdict is held back for: its sessions are enough to decide it, and too few yet to
+    /// judge these fixes on.
+    var waitsForFixes: [Int64]?
     /// pass, regressed or inconclusive.
     var verdict: String?
     /// Why it is inconclusive: baseline, noData, deadline, tooFewBefore or unsymbolicated.
@@ -166,6 +177,7 @@ struct DeployJSON: Encodable {
     enum CodingKeys: String, CodingKey {
       case state, verdict, reason, before, after, regressions, unsymbolicated
       case nextLookAtMs = "next_look_at_ms"
+      case waitsForFixes = "waits_for_fixes"
       case lookedAtMs = "looked_at_ms"
       case sessionsToDecide = "sessions_sampled_to_decide"
       case pendingReports = "pending_reports"
@@ -202,8 +214,10 @@ struct DeployJSON: Encodable {
     case .unknown(let reason): range = Range(unknown: reason.rawValue)
     }
     switch row.verification {
-    case .watching(let next):
-      verification = Verification(state: "watching", nextLookAtMs: next.milliseconds)
+    case .watching(let next, let waitsFor):
+      verification = Verification(
+        state: "watching", nextLookAtMs: next.milliseconds,
+        waitsForFixes: waitsFor.isEmpty ? nil : waitsFor.map(\.rawValue))
     case .decided(let verdict, let evidence):
       var decided = Verification(state: "decided")
       switch verdict {
@@ -218,16 +232,10 @@ struct DeployJSON: Encodable {
       decided.after = ExposureJSON(evidence.after)
       decided.sessionsToDecide = evidence.sessionsToDecide.records
       decided.regressions = evidence.regressions.map { regression in
-        switch regression.subject {
-        case .group(let group, let rule):
-          Rose(
-            rule: rule.rawValue, group: group.rawValue, before: regression.before,
-            after: regression.after, expected: regression.expected)
-        case .crashRate:
-          Rose(
-            rule: "crashRate", before: regression.before, after: regression.after,
-            expected: regression.expected)
-        }
+        let (rule, group, operation) = named(regression.subject)
+        return Rose(
+          rule: rule, group: group, untrustedOperation: operation, before: regression.before,
+          after: regression.after, expected: regression.expected)
       }
       if evidence.unsymbolicated.errors > 0 {
         decided.unsymbolicated = Unsymbolicated(

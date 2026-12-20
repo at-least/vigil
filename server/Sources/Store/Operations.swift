@@ -1,0 +1,344 @@
+public import Domain
+import Foundation
+import OneSQLite
+
+/// One operation as ingest counts it.
+public struct CountedOperation: Equatable, Sendable {
+  /// The name it is stored under (`WriteTx.operationName`).
+  public var name: String
+  public var durationMicroseconds: Int64
+  public var failed: Bool
+  public var overBudget: Bool
+  /// What it stands for; nil of one from an install or a trace outside the sample, which is a problem alone.
+  public var weight: Estimated?
+  /// The service whose rate sampled it.
+  public var origin: ServiceID
+
+  public init(
+    name: String, durationMicroseconds: Int64, failed: Bool, overBudget: Bool, weight: Estimated?,
+    origin: ServiceID
+  ) {
+    self.name = name
+    self.durationMicroseconds = durationMicroseconds
+    self.failed = failed
+    self.overBudget = overBudget
+    self.weight = weight
+    self.origin = origin
+  }
+}
+
+/// An operation no finding named, with its counts over a week.
+public struct OperationWeek: Equatable, Sendable {
+  public var service: ServiceID
+  public var name: String
+  public var counts: OperationCounts
+  /// It has problems in a release whose deploy, no baseline, may yet open a finding of it (`isYetToJudge`).
+  public var isJudgedByAWatchingDeploy: Bool
+}
+
+/// One release's operations of a name, as a brief lists them.
+public struct OperationOfRelease: Equatable, Sendable {
+  public var version: String
+  public var build: String
+  public var counts: OperationCounts
+}
+
+/// A problem operation, as a brief's sample shows it.
+public struct SampledOperation: Equatable, Sendable {
+  public var id: OperationID
+  public var version: String
+  public var build: String
+  public var instance: String
+  public var traceID: String
+  public var startedAt: Timestamp
+  public var receivedAt: Timestamp
+  public var durationMicroseconds: Int64
+  public var outcome: OperationOutcome
+  public var reason: String?
+  public var attributes: [Attribute]
+}
+
+extension WriteTx {
+  /// The name an operation of the service is stored and counted under: its own while the service has fewer than
+  /// `maxOperationNames` others, else `otherOperations`.
+  public func operationName(_ name: String, service: ServiceID) throws -> String {
+    try db.execute(
+      """
+      INSERT INTO operation_names (service_id, name) SELECT \(service.rawValue), \(name)
+      WHERE \(name) <> \(otherOperations)
+      AND (SELECT COUNT(*) FROM operation_names WHERE service_id = \(service.rawValue)) < \(maxOperationNames)
+      ON CONFLICT DO NOTHING
+      """)
+    let held: Bool =
+      try db.value(
+        """
+        SELECT EXISTS (SELECT 1 FROM operation_names WHERE service_id = \(service.rawValue)
+        AND name = \(name))
+        """) ?? false
+    return held ? name : otherOperations
+  }
+
+  /// Counts a production operation in the minute `now` falls in: as one run with its duration when it was sampled, and
+  /// as a problem when it failed, passed its budget or came from outside the sample.
+  public func countOperation(
+    _ operation: CountedOperation, service: ServiceID, release: ReleaseID, at now: Timestamp
+  ) throws {
+    let isSampled = operation.weight != nil
+    let isProblem = operation.failed || operation.overBudget || !isSampled
+    let bucket = "$.\"\(durationBucket(of: operation.durationMicroseconds))\""
+    let weight = operation.weight?.weight ?? 0
+    let durations: SQL = isSampled ? "json_set('{}', \(bucket), \(weight))" : "'{}'"
+    let added: SQL =
+      isSampled
+      ? """
+      json_set(durations, \(bucket), COALESCE(json_extract(durations, \(bucket)), 0) + \(weight))
+      """ : "durations"
+    try db.execute(
+      """
+      INSERT INTO operation_minutes (service_id, name, minute, release_id, origin_service_id, count, failed,
+      over_budget, durations, problems)
+      VALUES (\(service.rawValue), \(operation.name), \(now.minute), \(release.rawValue),
+      \(operation.origin.rawValue), \(isSampled ? 1 : 0), \(isSampled && operation.failed ? 1 : 0),
+      \(isSampled && operation.overBudget && !operation.failed ? 1 : 0), \(sql: durations), \(isProblem ? 1 : 0))
+      ON CONFLICT DO UPDATE SET count = count + excluded.count, failed = failed + excluded.failed,
+      over_budget = over_budget + excluded.over_budget, durations = \(sql: added),
+      problems = problems + excluded.problems
+      """)
+  }
+}
+
+/// The sums of `operation_minutes` rows an `OperationCounts` is read from, its durations apart.
+private let operationSums: SQL = """
+  SUM(operation_minutes.count) AS runs, SUM(operation_minutes.failed + operation_minutes.over_budget) AS failed,
+  SUM(operation_minutes.problems) AS problems
+  """
+
+extension ReadTx {
+  /// The service's operations with a run in either window, by name: the other releases' in the minutes `before`,
+  /// `release`'s in the minutes `after`. Those past the cap are left out, as no deploy rule judges them.
+  public func operationWindows(
+    service: ServiceID, release: ReleaseID, before: ClosedRange<Int64>, after: ClosedRange<Int64>
+  ) throws -> [OperationWindow] {
+    let names = try db.rows(
+      """
+      SELECT name FROM operation_names WHERE service_id = \(service.rawValue) ORDER BY name
+      """
+    ).map { try $0["name"] as String }
+    return try names.compactMap { name in
+      let of: SQL = """
+        operation_minutes.service_id = \(service.rawValue) AND operation_minutes.name = \(name)
+        """
+      let sides: [(isAfter: Bool, rows: SQL)] = [
+        (
+          false,
+          """
+          \(sql: of) AND release_id <> \(release.rawValue)
+          AND minute BETWEEN \(before.lowerBound) AND \(before.upperBound)
+          """
+        ),
+        (
+          true,
+          """
+          \(sql: of) AND release_id = \(release.rawValue)
+          AND minute BETWEEN \(after.lowerBound) AND \(after.upperBound)
+          """
+        ),
+      ]
+      var counts: [OperationCounts] = []
+      // lookup: an origin's window, as the two sides each give a half of it; answered sorted by origin
+      var origins: [ServiceID: OriginWindow] = [:]
+      for side in sides {
+        for row in try db.rows(
+          """
+          SELECT origin_service_id, \(sql: operationSums) FROM operation_minutes WHERE \(sql: side.rows)
+          GROUP BY origin_service_id
+          """)
+        {
+          let origin: ServiceID = try row.raw("origin_service_id")
+          let runs = Sampled(records: try row["runs"])
+          var window =
+            origins[origin]
+            ?? OriginWindow(origin: origin, before: .zero, failedBefore: .zero, after: .zero)
+          if side.isAfter {
+            window.after = runs
+          } else {
+            window.before = runs
+            window.failedBefore = Sampled(records: try row["failed"])
+          }
+          origins[origin] = window
+        }
+        counts.append(try operationCounts(where: side.rows))
+      }
+      guard counts != [.none, .none] else { return nil }
+      return OperationWindow(
+        name: name, before: counts[0], after: counts[1],
+        origins: origins.values.sorted { $0.origin.rawValue < $1.origin.rawValue })
+    }
+  }
+
+  /// The release's operations of the name in the minutes.
+  public func operationCounts(
+    service: ServiceID, name: String, release: ReleaseID, minutes: ClosedRange<Int64>
+  ) throws -> OperationCounts {
+    try operationCounts(
+      where: """
+        service_id = \(service.rawValue) AND name = \(name) AND release_id = \(release.rawValue)
+        AND minute BETWEEN \(minutes.lowerBound) AND \(minutes.upperBound)
+        """)
+  }
+
+  private func operationCounts(where rows: SQL) throws -> OperationCounts {
+    guard
+      let sums = try db.row(
+        "SELECT \(sql: operationSums) FROM operation_minutes WHERE \(sql: rows)"),
+      let runs = try sums["runs"] as Int?
+    else { return .none }
+    var durations = DurationHistogram()
+    if runs > 0 {
+      for row in try db.rows(
+        """
+        SELECT CAST(bucket.key AS INTEGER) AS bucket, SUM(bucket.value) AS weight
+        FROM operation_minutes, json_each(operation_minutes.durations) AS bucket WHERE \(sql: rows)
+        GROUP BY bucket.key ORDER BY 1
+        """)
+      {
+        durations.add(Estimated(weight: try row["weight"]), toBucket: try row["bucket"])
+      }
+    }
+    return OperationCounts(
+      count: Counted(sampled: Sampled(records: runs), estimated: durations.total),
+      failed: Sampled(records: try sums["failed"]),
+      problems: WholeCount(problems: try sums["problems"]), durations: durations)
+  }
+
+  /// The project's operations no finding of their failures named with a problem in the minutes from `fromMinute` to `toMinute`, by
+  /// service and name. Those past the cap are one operation, which no deploy's verdict judges.
+  public func unnamedOperationWeeks(project: ProjectID, fromMinute: Int64, toMinute: Int64) throws
+    -> [OperationWeek]
+  {
+    try db.rows(
+      """
+      SELECT service_id, name,
+      name <> \(otherOperations) AND EXISTS (SELECT 1 FROM deploys JOIN operation_minutes AS judged
+      ON judged.release_id = deploys.release_id WHERE judged.service_id = operation_minutes.service_id
+      AND judged.name = operation_minutes.name AND judged.problems > 0 AND deploys.previous_id IS NOT NULL
+      AND judged.minute >= \(sql: firstMinuteJudged)
+      AND \(sql: isYetToJudge)) AS judged
+      FROM operation_minutes WHERE service_id IN (\(sql: servicesOf(project)))
+      AND minute BETWEEN \(fromMinute) AND \(toMinute)
+      AND NOT EXISTS (SELECT 1 FROM findings
+      WHERE json_extract(findings.subject, '$.operation.service') = operation_minutes.service_id
+      AND json_extract(findings.subject, '$.operation.name') = operation_minutes.name
+      AND json_extract(findings.subject, '$.operation.rule')
+        IN (SELECT value FROM json_each(\(try storedJSON(OperationRule.untracked.ofTheSameFault)))))
+      GROUP BY service_id, name HAVING SUM(problems) > 0 ORDER BY service_id, name
+      """
+    ).map { row in
+      let service: ServiceID = try row.raw("service_id")
+      let name: String = try row["name"]
+      return OperationWeek(
+        service: service, name: name,
+        counts: try operationCounts(
+          where: """
+            service_id = \(service.rawValue) AND name = \(name)
+            AND minute BETWEEN \(fromMinute) AND \(toMinute)
+            """), isJudgedByAWatchingDeploy: try row["judged"])
+    }
+  }
+
+  /// The project's services with operations past `maxOperationNames` in the minutes, by name, each with at most `limit`
+  /// of the names that came last, newest first.
+  public func pastTheOperationNames(
+    project: ProjectID, fromMinute: Int64, toMinute: Int64, limit: Int
+  ) throws -> [(service: String, newest: [String])] {
+    try db.rows(
+      """
+      SELECT id, name FROM services WHERE project_id = \(project.rawValue)
+      AND EXISTS (SELECT 1 FROM operation_minutes WHERE service_id = services.id
+      AND operation_minutes.name = \(otherOperations) AND minute BETWEEN \(fromMinute) AND \(toMinute))
+      ORDER BY name
+      """
+    ).map { row in
+      let service: ServiceID = try row.raw("id")
+      // one name may fill the newest rows, so they are read past the limit; the names are for a person to know them by
+      let recent = try db.rows(
+        """
+        SELECT attributes FROM operations WHERE service_id = \(service.rawValue)
+        AND name = \(otherOperations) AND counts ORDER BY id DESC LIMIT 200
+        """
+      ).compactMap { row in
+        try (row.json("attributes") as [Attribute]).first { $0.key == ownNameAttribute }?.value
+      }
+      var newest: [String] = []
+      for name in recent where newest.count < limit && !newest.contains(name) {
+        newest.append(name)
+      }
+      return (try row["name"], newest)
+    }
+  }
+
+  /// The operation's counts by release, the newest release last, at most the `limit` newest.
+  public func operationByRelease(service: ServiceID, name: String, limit: Int) throws
+    -> [OperationOfRelease]
+  {
+    try db.rows(
+      """
+      SELECT id, version, build FROM releases WHERE service_id = \(service.rawValue)
+      AND EXISTS (SELECT 1 FROM operation_minutes WHERE service_id = releases.service_id
+      AND operation_minutes.name = \(name) AND release_id = releases.id) ORDER BY id DESC LIMIT \(limit)
+      """
+    ).map { row in
+      OperationOfRelease(
+        version: try row["version"], build: try row["build"],
+        counts: try operationCounts(
+          where: """
+            service_id = \(service.rawValue) AND name = \(name)
+            AND release_id = \(try row["id"] as Int64)
+            """))
+    }.reversed()
+  }
+
+  /// The reasons the kept failed operations of the name gave, most first, at most `limit`.
+  public func failureReasons(service: ServiceID, name: String, limit: Int) throws -> [(
+    reason: String, count: Int
+  )] {
+    try db.rows(
+      """
+      SELECT reason, COUNT(*) AS count FROM operations WHERE service_id = \(service.rawValue)
+      AND name = \(name) AND outcome = \(OperationOutcome.failed.rawValue) AND reason IS NOT NULL AND counts
+      GROUP BY reason ORDER BY count DESC, reason LIMIT \(limit)
+      """
+    ).map { (reason: try $0["reason"], count: try $0["count"]) }
+  }
+
+  /// The kept problem operations of the name, or any of it when `problemsAlone` is false: the first and the newest
+  /// `newest`, oldest first.
+  public func sampleOperations(
+    service: ServiceID, name: String, problemsAlone: Bool, newest: Int
+  ) throws -> [SampledOperation] {
+    let read: SQL = """
+      SELECT operations.id, releases.version, releases.build, operations.instance, operations.trace_id,
+      operations.started_at, operations.received_at, operations.duration_us, operations.outcome,
+      operations.reason, operations.attributes FROM operations
+      JOIN releases ON releases.id = operations.release_id
+      WHERE operations.service_id = \(service.rawValue) AND operations.name = \(name) AND operations.counts
+      AND (operations.problem OR \(!problemsAlone))
+      """
+    let rows =
+      try db.rows("\(sql: read) ORDER BY operations.id LIMIT 1")
+      + db.rows("\(sql: read) ORDER BY operations.id DESC LIMIT \(newest)").reversed()
+    var samples: [SampledOperation] = []
+    for row in rows {
+      let id: OperationID = try row.raw("id")
+      guard !samples.contains(where: { $0.id == id }) else { continue }
+      samples.append(
+        SampledOperation(
+          id: id, version: try row["version"], build: try row["build"],
+          instance: try row["instance"], traceID: try row["trace_id"],
+          startedAt: try row.raw("started_at"), receivedAt: try row.raw("received_at"),
+          durationMicroseconds: try row["duration_us"], outcome: try row.raw("outcome"),
+          reason: try row["reason"], attributes: try row.json("attributes")))
+    }
+    return samples
+  }
+}

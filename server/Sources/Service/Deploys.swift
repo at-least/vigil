@@ -99,26 +99,52 @@ private func lookAt(_ deploy: DueDeploy, now: Timestamp, tx: WriteTx) throws -> 
   let groups = try tx.read.groupWindowCounts(
     deploy: deploy.id, release: deploy.releaseID, before: minutes.before,
     after: minutes.after)
+  let fixes = try broughtFixes(by: deploy, groups: groups, after: minutes.after, tx: tx)
+  var windows = Windows(
+    service: deploy.serviceID, before: exposures.before, after: exposures.after,
+    groups: groups.map {
+      GroupCount(
+        group: $0.group, isNew: $0.isNew, wasVerified: $0.wasVerified,
+        before: WholeCount(problems: $0.before), after: WholeCount(problems: $0.after))
+    },
+    pendingReports: try tx.read.pendingReports(release: deploy.releaseID, minutes: minutes.after),
+    unsymbolicated: try tx.read.unsymbolicated(release: deploy.releaseID, minutes: minutes.after),
+    aFixNeedsMore: false)
+  let elapsed =
+    Double(now.rawValue - deploy.at.rawValue)
+    / Double(deadline(deployedAt: deploy.at).rawValue - deploy.at.rawValue)
+  let waitsFor = fixes.filter {
+    isWorthWaitingFor(
+      fixOf: $0.finding.evidence, outcome: $0.finding.groupOutcome, by: deploy.id,
+      after: exposures.after, held: $0.seen, unsymbolicated: windows.unsymbolicated,
+      elapsed: elapsed)
+  }.map(\.finding.id)
+  windows.aFixNeedsMore = !waitsFor.isEmpty
+  let mayDecide = mayDecide(deployedAt: deploy.at, now: now, windows: windows)
+  // the one read of a look that grows with the minutes of every operation, for the looks that may judge them
+  if !deploy.isBaseline, mayDecide {
+    windows.operations = try tx.read.operationWindows(
+      service: deploy.serviceID, release: deploy.releaseID, before: minutes.before,
+      after: minutes.after)
+  }
   let look = look(
-    isBaseline: deploy.isBaseline, deployedAt: deploy.at, now: now,
-    windows: Windows(
-      service: deploy.serviceID, before: exposures.before, after: exposures.after,
-      groups: groups.map {
-        GroupCount(
-          group: $0.group, isNew: $0.isNew, wasVerified: $0.wasVerified,
-          before: WholeCount(problems: $0.before), after: WholeCount(problems: $0.after))
-      },
-      pendingReports: try tx.read.pendingReports(release: deploy.releaseID, minutes: minutes.after),
-      unsymbolicated: try tx.read.unsymbolicated(release: deploy.releaseID, minutes: minutes.after)
-    ))
+    isBaseline: deploy.isBaseline, deployedAt: deploy.at, now: now, windows: windows)
   let evidence: Evidence
   switch look {
   case .wait(let next, let found):
-    try tx.setVerification(.watching(nextLookAt: next), of: deploy.id)
+    try tx.setVerification(
+      .watching(nextLookAt: next, waitsFor: mayDecide ? waitsFor : []), of: deploy.id)
     evidence = found
   case .decide(let verdict, let decided):
     try tx.setVerification(.decided(verdict: verdict, evidence: decided), of: deploy.id)
     evidence = decided
+  }
+  // before the regressions: one of a fault whose fix this verdict verifies is a finding of its own, where logged on the
+  // fixed one it would go with it
+  if case .decide = look {
+    for fix in fixes {
+      try judge(fix, of: deploy, evidence: evidence, now: now, tx: tx)
+    }
   }
   var opened: [FindingID] = []
   for regression in evidence.regressions {
@@ -126,36 +152,37 @@ private func lookAt(_ deploy: DueDeploy, now: Timestamp, tx: WriteTx) throws -> 
       opened.append(finding)
     }
   }
-  guard case .decide = look else {
-    return LookedAt(deploy: deploy.id, look: look, opened: opened)
-  }
-  try judgeFixes(of: deploy, evidence: evidence, groups: groups, now: now, tx: tx)
   return LookedAt(deploy: deploy.id, look: look, opened: opened)
 }
 
-/// What a verdict's regression does to the findings of its subject: an open or fixed one notes it, a verified one is
+/// What a look's regression does to the findings of its subject: an open or fixed one notes it, a verified one is
 /// followed by a finding of its own, a dismissed one holds, reopens or is followed by one as `afterDismissal` says.
 /// Answers the finding it opened, if it opened one.
 private func settle(
   _ regression: Regression, of deploy: DueDeploy, evidence: Evidence, now: Timestamp, tx: WriteTx
 ) throws -> FindingID? {
-  let found = FindingEvidence.regression(
-    regression, deploy: deploy.id, sessions: evidence.after.sessions)
+  let found = FindingEvidence.regression(regression, deploy: deploy.id)
   func open() throws -> FindingID {
     try tx.openFinding(
-      project: deploy.projectID, regression: regression, deploy: deploy.id,
-      sessions: evidence.after.sessions, verdict: evidence, by: vigil, at: now)
+      project: deploy.projectID, regression: regression, deploy: deploy.id, verdict: evidence,
+      by: vigil, at: now)
   }
   guard
     let newest = try tx.read.latestFinding(project: deploy.projectID, subject: regression.subject)
   else { return try open() }
   // each look of a watching deploy sees its new and returned errors again, and its verdict sees them once more
   if try tx.read.hasSettled(newest.id, by: deploy.id) {
+    // its own finding takes the window's counts so far: a rate read off the first event of a few sessions would be
+    // many times the true one, and verify a fix that changed nothing
+    // one of another rule, as of a release registered since without the fix's commit, is not what it was opened for
+    if case .regression(let stands, deploy.id) = newest.evidence,
+      stands.subject == regression.subject, stands != regression
+    {
+      try tx.standFor(found, finding: newest.id)
+    }
     return nil
   }
-  switch settlement(
-    of: regression, sessions: evidence.after.sessions, newest: (newest.state, newest.evidence))
-  {
+  switch settlement(of: regression, newest: (newest.state, newest.evidence)) {
   case .openFinding:
     return try open()
   case .logRecurrence:
@@ -169,33 +196,55 @@ private func settle(
   return nil
 }
 
-/// Judges each fixed finding whose commit this deploy's release holds, on this deploy's window after.
-private func judgeFixes(
-  of deploy: DueDeploy, evidence: Evidence, groups: [GroupWindowCount], now: Timestamp, tx: WriteTx
-) throws {
+/// A fixed finding whose commit a deploy's release holds, with what the window after held of its subject.
+private struct BroughtFix {
+  var finding: StoredFinding
+  var seen: SubjectSeen
+}
+
+/// The fixed findings whose commit this deploy's release holds, with their counts in its window `after`.
+private func broughtFixes(
+  by deploy: DueDeploy, groups: [GroupWindowCount], after: ClosedRange<Int64>, tx: WriteTx
+) throws -> [BroughtFix] {
   // the build holds the fix only when its own registered commits do: a range says what changed since the previous
   // deploy, and an old build deployed after a newer one holds none of the newer one's commits
   let held = try tx.read.registeredCommits(of: deploy.releaseID) ?? []
-  for finding in try tx.read.fixedFindings(service: deploy.serviceID) {
-    guard case .fixed(let commit, _, _) = finding.state, held.contains(commit) else { continue }
-    var groupEvents = WholeCount(problems: 0)
-    if case .group(let group, _) = finding.subject {
-      groupEvents = WholeCount(problems: groups.first { $0.group == group }?.after ?? 0)
+  return try tx.read.fixedFindings(service: deploy.serviceID).compactMap { finding in
+    guard case .fixed(let commit, _, _) = finding.state, held.contains(commit) else { return nil }
+    var seen = SubjectSeen()
+    switch finding.subject {
+    case .group(let group, _):
+      seen.groupEvents = WholeCount(problems: groups.first { $0.group == group }?.after ?? 0)
+    case .operation(let service, let name, _):
+      seen.operation = try tx.read.operationCounts(
+        service: service, name: name, release: deploy.releaseID, minutes: after)
+    case .crashRate: break
     }
-    let event: FindingEvent
-    switch judgeFix(finding.evidence, seen: evidence, groupEvents: groupEvents) {
-    case .waiting: continue
-    case .verified: event = .verify(byDeploy: deploy.id)
-    case .recurred:
-      event = .recur
-      // a regression of its subject logged it already, at this look or an earlier one
-      if try !tx.read.hasSettled(finding.id, by: deploy.id) {
-        try tx.log(.recurred(evidence, deploy: deploy.id), on: finding.id, by: vigil, at: now)
-      }
-    }
-    let state = try next(finding.state, event, now: now)
-    try tx.move(finding.id, to: state, by: vigil, at: now)
+    return BroughtFix(finding: finding, seen: seen)
   }
+}
+
+/// Judges a fix this deploy brought on its decided window after.
+private func judge(
+  _ fix: BroughtFix, of deploy: DueDeploy, evidence: Evidence, now: Timestamp, tx: WriteTx
+) throws {
+  let finding = fix.finding
+  let event: FindingEvent
+  let judgment = judgeFix(
+    of: finding.subject, evidence: finding.evidence, outcome: finding.groupOutcome, by: deploy.id,
+    seen: evidence, held: fix.seen)
+  switch judgment {
+  case .waiting: return
+  case .verified: event = .verify(byDeploy: deploy.id)
+  case .recurred:
+    event = .recur
+    // an earlier look may have logged it with a new or returned error
+    if try !tx.read.hasSettled(finding.id, by: deploy.id) {
+      try tx.log(.recurred(evidence, deploy: deploy.id), on: finding.id, by: vigil, at: now)
+    }
+  }
+  let state = try next(finding.state, event, now: now)
+  try tx.move(finding.id, to: state, by: vigil, at: now)
 }
 
 /// The author of what vigil itself writes in a finding's log.

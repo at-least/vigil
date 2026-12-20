@@ -6,12 +6,14 @@ import OneSQLite
 public struct StoredFinding: Equatable, Sendable {
   public var id: FindingID
   public var projectID: ProjectID
-  /// Its subject's service: a group's, or the crash rate's.
+  /// Its subject's service: a group's, or the one an operation or a crash rate is of.
   public var serviceID: ServiceID
   public var subject: FindingSubject
   public var state: FindingState
   public var evidence: FindingEvidence
   public var openedAt: Timestamp
+  /// Its group's outcome, nil when its subject is no group.
+  public var groupOutcome: Outcome?
 }
 
 extension StoredFinding {
@@ -20,21 +22,42 @@ extension StoredFinding {
       id: try row.raw("id"), projectID: try row.raw("project_id"),
       serviceID: try row.raw("service_id"), subject: try row.json("subject"),
       state: try row.json("state"),
-      evidence: try row.json("evidence"), openedAt: try row.raw("opened_at"))
+      evidence: try row.json("evidence"), openedAt: try row.raw("opened_at"),
+      groupOutcome: try row.rawIfAny("group_outcome"))
   }
 }
 
-/// A finding's columns, its subject's service among them, for a query that reads `findings` (joined or not).
+/// A finding's columns, its subject's service and group's outcome among them, for a query that reads `findings` (joined or not).
 let findingColumns: SQL = """
   findings.id, findings.project_id, \(sql: subjectService) AS service_id, findings.subject, findings.state,
-  findings.evidence, findings.opened_at
+  findings.evidence, findings.opened_at,
+  (SELECT outcome FROM groups WHERE groups.id = json_extract(findings.subject, '$.group.id')) AS group_outcome
   """
 
-/// The service of a finding's subject: the crash rate's own, or its group's.
+/// The service of a finding's subject: the crash rate's or the operation's own, or its group's.
 let subjectService: SQL = """
   COALESCE(json_extract(findings.subject, '$.crashRate.service'),
+  json_extract(findings.subject, '$.operation.service'),
   (SELECT service_id FROM groups WHERE groups.id = json_extract(findings.subject, '$.group.id')))
   """
+
+/// Whether a row of `findings` is of the subject's fault: of a group whatever its rule, of an operation the rules that
+/// find the same of it, so each has one finding to work on (`FindingSubject.isOfTheSameFault`).
+func isOf(_ subject: FindingSubject) throws -> SQL {
+  switch subject {
+  case .group(let group, _):
+    "json_extract(findings.subject, '$.group.id') = \(group.rawValue)"
+  case .operation(let service, let name, let rule):
+    """
+    json_extract(findings.subject, '$.operation.service') = \(service.rawValue)
+    AND json_extract(findings.subject, '$.operation.name') = \(name)
+    AND json_extract(findings.subject, '$.operation.rule')
+      IN (SELECT value FROM json_each(\(try storedJSON(rule.ofTheSameFault))))
+    """
+  case .crashRate:
+    "findings.subject = \(try storedJSON(subject))"
+  }
+}
 
 extension ReadTx {
   public func finding(_ id: FindingID) throws -> StoredFinding? {
@@ -42,26 +65,14 @@ extension ReadTx {
       StoredFinding.init(row:))
   }
 
-  /// The project's newest finding of the subject: of a group, whatever its rule, so one group has one finding to
-  /// work on.
+  /// The project's newest finding of the subject.
   public func latestFinding(project: ProjectID, subject: FindingSubject) throws -> StoredFinding? {
-    switch subject {
-    case .group(let group, _):
-      try db.row(
-        """
-        SELECT \(sql: findingColumns) FROM findings WHERE project_id = \(project.rawValue)
-        AND json_extract(subject, '$.group.id') = \(group.rawValue) ORDER BY id DESC LIMIT 1
-        """
-      ).map(StoredFinding.init(row:))
-    case .crashRate:
-      try db.row(
-        """
-        SELECT \(sql: findingColumns) FROM findings WHERE project_id = \(project.rawValue)
-        AND subject = \(try storedJSON(subject))
-        ORDER BY id DESC LIMIT 1
-        """
-      ).map(StoredFinding.init(row:))
-    }
+    try db.row(
+      """
+      SELECT \(sql: findingColumns) FROM findings WHERE project_id = \(project.rawValue)
+      AND \(sql: try isOf(subject)) ORDER BY id DESC LIMIT 1
+      """
+    ).map(StoredFinding.init(row:))
   }
 
   /// Whether `deploy`'s looks opened `finding` or logged its recurrence.
@@ -150,7 +161,8 @@ extension WriteTx {
   }
 
   /// The regression a finding now stands for, with its subject: a dismissed finding reopened by a rate, which a later
-  /// dismissal holds at, and which a fix's judgment and error_returned read as error_rate's.
+  /// dismissal holds at, and which a fix's judgment and error_returned read as error_rate's; or the deploy's that
+  /// opened it, as its window has grown since.
   public func standFor(_ evidence: FindingEvidence, finding: FindingID) throws {
     try db.execute(
       """

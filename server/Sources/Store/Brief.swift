@@ -163,19 +163,14 @@ extension ReadTx {
     }
   }
 
-  /// The project's findings of the subject before `finding` (for a group, of any rule), newest first.
+  /// The project's findings of the subject before `finding`, newest first.
   public func earlierFindings(
     project: ProjectID, subject: FindingSubject, before finding: FindingID, limit: Int
   ) throws -> [StoredFinding] {
-    let match: SQL =
-      switch subject {
-      case .group(let group, _): "json_extract(subject, '$.group.id') = \(group.rawValue)"
-      case .crashRate: "subject = \(try storedJSON(subject))"
-      }
-    return try db.rows(
+    try db.rows(
       """
       SELECT \(sql: findingColumns) FROM findings
-      WHERE project_id = \(project.rawValue) AND id < \(finding.rawValue) AND \(sql: match)
+      WHERE project_id = \(project.rawValue) AND id < \(finding.rawValue) AND \(sql: try isOf(subject))
       ORDER BY id DESC LIMIT \(limit)
       """
     ).map(StoredFinding.init(row:))

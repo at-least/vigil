@@ -33,11 +33,13 @@ struct StatusAnswer: Decodable {
     var finding: String?
     var commit: String?
     var gaps: Int?
+    var names: [String]?
     var detail: String
 
     enum CodingKeys: String, CodingKey {
       case line, project, reports, unsymbolicated, finding, commit, gaps, detail
       case oldestAtMs = "oldest_at_ms"
+      case names = "untrusted_names"
     }
   }
   var about: About

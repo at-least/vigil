@@ -6,7 +6,7 @@ Opened at 2025-12-10T21:53:20Z; now fixed by c9c9c9c9c9c9c9c9c9c9c9c9c9c9c9c9c9c
 
 ## Verdict
 
-Deploy 4 at 2025-12-10T20:53:20Z, looked at 2025-12-10T21:53:20Z: 1648.0 sessions (412 sampled), 12.0 crashed (3 sampled) after it, against 1034.0 sessions (1034 sampled), 5.0 crashed (5 sampled) of the other releases in as many minutes before; 100 sessions sampled decide it.
+Deploy 4 at 2025-12-10T20:53:20Z, looked at 2025-12-10T21:53:20Z: 1648.0 sessions (412 sampled), 12.0 crashed (3 sampled) after it, against 1034.0 sessions (1034 sampled), 5.0 crashed (5 sampled) of the other releases in as many minutes before; 100 sessions sampled are enough to decide it.
 
 errorReturned, group 3's events: 12 after, 1 before, 0.0 expected.
 
@@ -124,4 +124,4 @@ the cart is saved twice
 
 ## Next
 
-Wait: the first deploy whose release registered c9c9c9c9c9c9c9c9c9c9c9c9c9c9c9c9c9c9c9c9 verifies it after 100 sessions sampled without the problem, or reopens it. Deploy 9 held the commit, but its window held unsymbolicated errors, any of which may be the error it fixed: vigil brief --id setup-shop names the missing symbol files. Deploy 8 held the commit, but decided on too few sessions sampled (60 of the 100 that verify a fix). A later deploy that holds the commit can settle it.
+Wait: a deploy whose release registered c9c9c9c9c9c9c9c9c9c9c9c9c9c9c9c9c9c9c9c9 verifies it or reopens it at its verdict: one event of it reopens it, and at least 100 sessions sampled without one verify it. Deploy 9 held the commit, but its window held unsymbolicated errors, any of which may be the error it fixed: vigil brief --id setup-shop names the missing symbol files. Deploy 8 held the commit, but decided on too few sessions to judge this fix on (60 of 100). A later deploy that holds the commit can settle it; where none will, vigil dismiss closes the finding.

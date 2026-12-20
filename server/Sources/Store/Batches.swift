@@ -148,12 +148,13 @@ extension WriteTx {
       """
       INSERT INTO operations (service_id, release_id, instance, trace_id, span_id, parent_span_id, name,
       started_at, received_at, duration_us, outcome, reason, attributes, count, weight, sampled,
-      origin_service_id, is_root)
+      origin_service_id, is_root, counts, problem)
       VALUES (\(service.rawValue), \(release.rawValue), \(instance), \(operation.span.traceID),
       \(operation.span.spanID), \(operation.parentSpanID), \(operation.name), \(operation.startedAt.rawValue),
       \(receivedAt.rawValue), \(operation.durationMicroseconds), \(operation.outcome.rawValue),
       \(operation.reason), \(try storedJSON(operation.attributes)), \(operation.count), \(operation.weight.weight),
-      \(operation.sampled), \(operation.origin.rawValue), \(operation.isRoot))
+      \(operation.sampled), \(operation.origin.rawValue), \(operation.isRoot), \(operation.counts),
+      \(operation.isProblem))
       ON CONFLICT (trace_id, span_id) DO NOTHING RETURNING id
       """)
     return id.map(OperationID.init(rawValue:))
@@ -200,12 +201,16 @@ public struct StoredOperationInput: Equatable, Sendable {
   public var sampled: Bool
   public var origin: ServiceID
   public var isRoot: Bool
+  /// Only a production launch's operation counts toward rules and is shown as a sample.
+  public var counts: Bool
+  /// It failed, passed its budget or came from outside the sample, which sends problems alone.
+  public var isProblem: Bool
 
   public init(
     name: String, span: SpanRef, parentSpanID: String?, startedAt: Timestamp,
     durationMicroseconds: Int64, outcome: OperationOutcome, reason: String?,
     attributes: [Attribute], count: Int, weight: Estimated, sampled: Bool, origin: ServiceID,
-    isRoot: Bool
+    isRoot: Bool, counts: Bool, isProblem: Bool
   ) {
     self.name = name
     self.span = span
@@ -220,6 +225,8 @@ public struct StoredOperationInput: Equatable, Sendable {
     self.sampled = sampled
     self.origin = origin
     self.isRoot = isRoot
+    self.counts = counts
+    self.isProblem = isProblem
   }
 }
 
