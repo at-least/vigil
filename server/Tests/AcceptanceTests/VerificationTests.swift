@@ -182,6 +182,79 @@ func findingOneOfTwo(
   #expect(unsettled?.contains("decided with reports still to be read (1)") == true)
 }
 
+/// The next deploy that holds the fix judges it: the finding stays fixed, never verified, though the report read after
+/// the verdict is the very error the fix was for.
+@Test func aReportReadAfterTheVerdictReopensNoFix() async throws {
+  let credentials = Credentials()
+  let seen = Seen()
+  func setSymbolFileMode(_ server: Server, _ mode: Int) throws {
+    try FileManager.default.setAttributes(
+      [.posixPermissions: mode],
+      ofItemAtPath: server.folder.appending(path: "blobs/symbols/1/elf/\(libcrasher)").path)
+  }
+  func look(_ server: Server) async throws {
+    let agent = await credentials.agent
+    let third = try await deploys(server, token: agent).first { $0.version == "3.0" }
+    await seen.add(
+      "\(third?.verification.state ?? "none") \(try await groupEvents(server, token: agent)) "
+        + "\(try await findingStates(server, token: agent))")
+  }
+  try await timeline([
+    (
+      0,
+      { server in
+        let key = try await createProject(server, "shop")
+        let ci = try await createToken(server, "release-step", scope: "ci")
+        await credentials.set(
+          key: key, ci: ci, agent: try await createToken(server, "daily-agent"))
+        guard
+          try await uploadSymbolFile(
+            server, ci: ci, project: "shop", fixture("symbolicate/libcrasher.so")
+          ).status == 200
+        else { throw HarnessError(description: "the symbol file was refused") }
+        try await registerRelease(server, ci: ci, "1.0", [c1])
+        try await launches(server, key: key, version: "1.0", count: 4)
+      }
+    ),
+    (
+      hourSeconds,
+      { server in
+        try await registerRelease(server, ci: await credentials.ci, "2.0", [c2, c1])
+        try await launches(
+          server, key: await credentials.key, version: "2.0", count: 4,
+          exits: [try nativeCrash(pid: 7)])
+      }
+    ),
+    (
+      2 * hourSeconds,
+      { server in
+        try await must(
+          server, token: await credentials.agent, ["fix", "--id", "1", "--commit", c9])
+        try await registerRelease(server, ci: await credentials.ci, "3.0", [c9, c2])
+        // each read of the crash fails until after the verdict
+        try setSymbolFileMode(server, 0o000)
+        try await launches(
+          server, key: await credentials.key, version: "3.0", count: 100,
+          exits: [try nativeCrash(pid: 8)])
+      }
+    ),
+    (
+      16 * 24 * hourSeconds,
+      { server in
+        try await look(server)
+        try setSymbolFileMode(server, 0o644)
+      }
+    ),
+    // read by this start, and looked at by every pass of the next
+    (18 * 24 * hourSeconds, { _ in }),
+    (19 * 24 * hourSeconds, { server in try await look(server) }),
+  ])
+  #expect(
+    await seen.lines == [
+      "decided [\"1:1\"] [\"1:newError:fixed\"]", "decided [\"1:2\"] [\"1:newError:fixed\"]",
+    ])
+}
+
 @Test func aVerdictWaitsForTheReportsOfItsWindow() async throws {
   let credentials = Credentials()
   let folder = Folder()
