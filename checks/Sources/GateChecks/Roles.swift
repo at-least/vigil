@@ -3,7 +3,8 @@
 public enum Role {
   /// The targets that decide on values: no storage, no network, no clock.
   public static let decisionTargets: Set<String> = [
-    "VigilWire", "Domain", "Ingest", "Verify", "Findings", "Keep", "Setup", "Grouping", "Brief",
+    "VigilWire", "VigilServerWire", "Domain", "Ingest", "Verify", "Findings", "Keep", "Setup",
+    "Grouping", "Brief",
     "Budget", "Retrace", "DebugInfo", "SwiftDemangle", "CxxDemangle", "Tombstone", "Reports",
     "Symbolicate",
   ]
@@ -27,7 +28,8 @@ public enum Role {
     "https://github.com/apple/swift-crypto.git",
     "https://github.com/apple/swift-log.git",
   ]
-  /// The one package server/Package.swift takes by path: the Swift SDK's, for VigilWire and VigilWireServer.
+  /// The one package server/Package.swift takes by path: the Swift SDK's, for the two APIs' types
+  /// (VigilWire, VigilServerWire) and their server's sides.
   public static let serverPackageFolder = "/sdk/swift"
   /// The targets written in C, which no Swift setting holds.
   static let cTargets: Set<String> = ["CVersion"]
@@ -59,7 +61,7 @@ public enum Library: Sendable {
       self = .nio
     } else if module == "AsyncHTTPClient" {
       self = .httpClient
-    } else if module == "VigilWireServer" {
+    } else if ["VigilWireServer", "VigilServerWireServer"].contains(module) {
       self = .apiServer
     } else {
       return nil
@@ -88,7 +90,8 @@ public enum Library: Sendable {
     case .httpServer: "Hummingbird and HTTPTypes"
     case .httpClient: "AsyncHTTPClient"
     case .nio: "NIO"
-    case .apiServer: "VigilWireServer, the API's oneRPCAnswer and handler protocols"
+    case .apiServer:
+      "VigilWireServer and VigilServerWireServer, the APIs' oneRPCAnswer and handler protocols"
     }
   }
 

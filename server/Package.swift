@@ -23,7 +23,7 @@ let package = Package(
     // zstd's own package, built from its C source on every platform, so no system libzstd is needed
     .package(url: "https://github.com/facebook/zstd.git", exact: "1.5.7"),
     // VigilWire, the batch's types, compiled by the Swift SDK and the server alike, and VigilWireServer, the
-    // API's handler side, which HTTP alone takes
+    // API's handler side, which HTTP alone takes; the same of the servers' API, VigilServerWire and VigilServerWireServer
     .package(path: "../sdk/swift"),
     // the owner's SQLite package, which carries SQLite itself; only Store and its tests import it
     .package(url: "https://github.com/at-least/OneSQLite.git", exact: "0.15.0"),
@@ -83,6 +83,7 @@ let package = Package(
       name: "Ingest",
       dependencies: [
         "Budget", "Domain", "Reports", .product(name: "VigilWire", package: "swift"),
+        .product(name: "VigilServerWire", package: "swift"),
         .product(name: "Crypto", package: "swift-crypto"),
       ],
       swiftSettings: strict),
@@ -91,6 +92,7 @@ let package = Package(
       dependencies: [
         "Ingest", "Domain", "Reports", "CraftedInputs",
         .product(name: "VigilWire", package: "swift"),
+        .product(name: "VigilServerWire", package: "swift"),
       ],
       swiftSettings: strict),
     .target(

@@ -2,7 +2,7 @@
 // vigil's own programs that its gate (onegate.json) and its release run: RunGateChecks, the checks no compiler or
 // formatter holds: those of server/SPEC.md section 7 over the server's sources and its manifest, and the
 // repository's (section 8) over the files git lists; ShellCheckTestdata; GenerateAPI, which writes the SDKs' API from
-// sdk/swift/Schema/v1 with OneRPC; and ReleaseSmoke, which builds the release binary and runs it. Its own package, so
+// sdk/swift/Schema with OneRPC; and ReleaseSmoke, which builds the release binary and runs it. Its own package, so
 // neither the server's build nor its test binary links swift-syntax or OneRPC.
 import PackageDescription
 

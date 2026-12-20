@@ -27,7 +27,9 @@
             "native",
             "RunGateChecks",
             "VigilWire=sdk/swift",
-            "VigilWireServer=sdk/swift"
+            "VigilWireServer=sdk/swift",
+            "VigilServerWire=sdk/swift",
+            "VigilServerWireServer=sdk/swift"
           ],
           "tested-by": ["checks-tests"],
           "fix": "mend each finding above, as server/SPEC.md sections 7 and 8 say"

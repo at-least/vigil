@@ -158,6 +158,13 @@ public enum IngestRefusal: Error, Equatable, Sendable {
   /// A word of a closed set (a threshold, an outcome, a logged error's severity) this server does not know: what it
   /// would mean is not known.
   case unknownWord(parameter: String, value: String, known: [String])
+  /// A server's line in no span that is neither sampled nor a logged error, which counts in no estimate.
+  case looseLineOutsideTheSample(parameter: String)
+  /// Lines sent as the context of a server's line that is no logged error.
+  case contextOfNoError(parameter: String)
+  /// A server's service that is no name (`isName`), as it stands in the commands the brief prints, or an app's: a
+  /// server's batch would write into that app's service.
+  case notAServersName(parameter: String, value: String)
 }
 
 /// How many hex digits a trace id and a span id are.
@@ -356,7 +363,7 @@ private func microseconds(milliseconds: Int64) -> Int64 {
 }
 
 /// A trace or span id: exactly `digits` lowercase hex digits, as the W3C's `traceparent` writes them.
-private func hexID(_ text: String, digits: Int, parameter: String) throws(IngestRefusal) -> String {
+func hexID(_ text: String, digits: Int, parameter: String) throws(IngestRefusal) -> String {
   guard text.utf8.count == digits,
     text.utf8.allSatisfy({ (48...57).contains($0) || (97...102).contains($0) })
   else {
@@ -366,7 +373,7 @@ private func hexID(_ text: String, digits: Int, parameter: String) throws(Ingest
 }
 
 /// A UUID the SDK wrote, in the lowercase the server keeps every id in.
-private func lowercaseUUID(_ text: String, parameter: String) throws(IngestRefusal) -> String {
+func lowercaseUUID(_ text: String, parameter: String) throws(IngestRefusal) -> String {
   guard let uuid = UUID(uuidString: text) else {
     throw .notAUUID(parameter: parameter, value: text)
   }
@@ -374,7 +381,7 @@ private func lowercaseUUID(_ text: String, parameter: String) throws(IngestRefus
 }
 
 /// The server's own value of a word of the wire's closed set, refused where the server does not know it.
-private func word<Known: RawRepresentable<String>>(
+func word<Known: RawRepresentable<String>>(
   _ value: String, of known: [String], parameter: String
 ) throws(IngestRefusal) -> Known {
   guard let word = Known(rawValue: value) else {
@@ -384,7 +391,7 @@ private func word<Known: RawRepresentable<String>>(
 }
 
 /// A time the wire said, at the millisecond it said, refused past what a `Timestamp` holds.
-private func timestamp(_ date: Date, parameter: String) throws(IngestRefusal) -> Timestamp {
+func timestamp(_ date: Date, parameter: String) throws(IngestRefusal) -> Timestamp {
   Timestamp(rawValue: try milliseconds(date, parameter: parameter) * 1_000)
 }
 

@@ -299,6 +299,23 @@ extension APIError {
         .invalid, parameter,
         "\(parameter) is sent by a launch not sampled, which sends its problems alone and a line only as one's "
           + "context (contextOf)")
+    case .looseLineOutsideTheSample(let parameter):
+      self = .parameter(
+        .invalid, parameter,
+        "\(parameter) is a line in no span with neither sampledAt nor errorSite: outside the sample a process sends "
+          + "its logged errors alone")
+    case .contextOfNoError(let parameter):
+      self = .parameter(
+        .invalid, parameter,
+        "\(parameter) holds lines before a line that is no logged error: send them with one that has an errorSite"
+      )
+    case .notAServersName(let parameter, let value):
+      self = .parameter(
+        .invalid, parameter,
+        "\(parameter) is \(value): a server is named with a lower-case letter, then lower-case letters, digits and "
+          + "hyphens, at most \(maxNameLength), and never "
+          + AppPlatform.allCases.map(\.rawValue).joined(separator: " or ") + ", which name the apps"
+      )
     case .unknownWord(let parameter, let value, let known):
       self = .parameter(
         .invalid, parameter,

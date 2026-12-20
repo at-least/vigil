@@ -63,7 +63,8 @@ func messages(_ targets: [Target]) -> [String] {
       "remove \"AsyncHTTPClient\" from AcceptanceTests's dependencies in Package.swift: AcceptanceTests takes only "
         + "VigilHarness and VigilSDK and VigilWire, and goes in through HTTP and the CLI",
       "remove \"VigilWireServer\" from Worker's dependencies in Package.swift: only HTTP may import "
-        + "VigilWireServer, the API's oneRPCAnswer and handler protocols, so call HTTP's functions",
+        + "VigilWireServer and VigilServerWireServer, the APIs' oneRPCAnswer and handler protocols, so call HTTP's "
+        + "functions",
     ])
 }
 

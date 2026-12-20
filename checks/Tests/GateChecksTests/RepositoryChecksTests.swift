@@ -375,11 +375,13 @@ private let sdkManifest = """
   #expect(swiftSDKManifest(wireDepends, .root).map(\.place) == ["Package.swift"])
 }
 
-/// sdk/swift/Package.swift's manifest: the root's targets and the server's side of the API.
+/// sdk/swift/Package.swift's manifest: the root's targets, the server's side of the API and the servers' API.
 private let withServer = sdkManifest.replacing(
   "    .testTarget(",
   with:
-    "    .target(name: \"VigilWireServer\", dependencies: [\"VigilWire\"]),\n    .testTarget("
+    "    .target(name: \"VigilWireServer\", dependencies: [\"VigilWire\"]),\n"
+    + "    .target(name: \"VigilServerWire\"),\n"
+    + "    .target(name: \"VigilServerWireServer\", dependencies: [\"VigilServerWire\"]),\n    .testTarget("
 )
 
 @Test func theServersSideOfTheAPIIsInTheSDKsOwnPackageAlone() {
@@ -387,14 +389,32 @@ private let withServer = sdkManifest.replacing(
   #expect(swiftSDKManifest(withServer, .sdk) == [])
   #expect(
     swiftSDKManifest(sdkManifest, .sdk).map(\.message) == [
-      "has the library targets [\"VigilWire\", \"VigilSDK\"], want VigilWire, VigilSDK "
-        + "then VigilWireServer alone: the batch's types, which the server takes too, the SDK, and the "
-        + "server's side of the API, which OneRPC writes beside the types"
+      "has the library targets [\"VigilWire\", \"VigilSDK\"], want VigilWire, VigilSDK, VigilWireServer, "
+        + "VigilServerWire then VigilServerWireServer alone: the batch's types, which the server takes too, the SDK, "
+        + "the server's side of the API, which OneRPC writes beside the types, and the servers' API, its types and "
+        + "its server's side"
+    ])
+  // the servers' API is of its own types, never the apps'
+  let mixed = withServer.replacing(
+    "dependencies: [\"VigilServerWire\"]", with: "dependencies: [\"VigilWire\"]")
+  #expect(mixed != withServer)
+  #expect(
+    swiftSDKManifest(mixed, .sdk).map(\.message) == [
+      "VigilServerWireServer depends on [\"VigilWire\"], want nothing but "
+        + "\"VigilServerWire\": an app gets the SDK with no dependency"
+    ])
+  let crossed = withServer.replacing(
+    ".target(name: \"VigilServerWire\"),",
+    with: ".target(name: \"VigilServerWire\", dependencies: [\"VigilWire\"]),")
+  #expect(crossed != withServer)
+  #expect(
+    swiftSDKManifest(crossed, .sdk).map(\.message) == [
+      "VigilServerWire depends on [\"VigilWire\"], want none: an app gets the SDK with no dependency"
     ])
   #expect(
     swiftSDKManifest(withServer, .root).map(\.message) == [
-      "has the library targets [\"VigilWire\", \"VigilSDK\", \"VigilWireServer\"], want "
-        + "VigilWire then VigilSDK alone: the batch's types, which the server takes too, and the SDK"
+      "has the library targets [\"VigilWire\", \"VigilSDK\", \"VigilWireServer\", \"VigilServerWire\", "
+        + "\"VigilServerWireServer\"], want VigilWire then VigilSDK alone: the batch's types, which the server takes too, and the SDK"
     ])
 }
 
