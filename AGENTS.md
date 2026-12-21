@@ -1,7 +1,7 @@
 # vigil
 
 server/SPEC.md is the server's design and DESIGN.md an app's setup, both for agents; README.md is for people. This file
-holds only what the maintainer's global ~/.claude/CLAUDE.md asks of every repo. chit (Debian 13) and the mini (a Mac) are
+holds only what the maintainer's global ~/.claude/CLAUDE.md asks of every repo. boss (Debian 13) and the mini (a Mac) are
 the maintainer's two machines: on others, read Linux and macOS.
 
 ## The gate's runs
@@ -14,7 +14,7 @@ repository's session. A change that needs the Mac's word before it is on main ha
 
 ## On macOS
 
-What an agent runs by hand is done on chit, but for this, which is the mini's alone:
+What an agent runs by hand is done on boss, but for this, which is the mini's alone:
 
 - The Swift SDK's acceptance and end-to-end tests: `onegate test` on the mini builds AcceptanceTests with
   VigilSDK (macOS alone), and `theIOSAppsReleaseStepAndLaunchReachTheServer` needs xcodegen (Homebrew) and runs in a
@@ -23,11 +23,11 @@ What an agent runs by hand is done on chit, but for this, which is the mini's al
   `sdk/swift`'s tests.
 - The reference answers of Apple's tools, which the server's `swift test` reads on any machine:
   `server/testdata/debuginfo/record-atos.sh` (atos; after a fixture is rebuilt or `record-llvm-symbolizer.sh` ran on
-  chit) and `server/testdata/swiftdemangle/record-swift-demangle.sh` (swift-demangle; when the port moves to another
+  boss) and `server/testdata/swiftdemangle/record-swift-demangle.sh` (swift-demangle; when the port moves to another
   Swift tag).
 - The Mach-O fixtures of `server/testdata/debuginfo`: `src/names/build-macho.sh <out dir>` (names.dSYM),
   `src/swift/build.sh <out dir>` (SwiftApp.dSYM's DWARF file and SwiftAppNoDebug) and `src/swift-shapes/build.sh <out
   dir>` (SwiftShapes.dSYM's DWARF file), run from a path that names no account; the scripts print the debug ids the
   tests name.
 
-From chit: `ask-mini vigil "<message>"`; the mini answers with `ask-chit` (the global ~/.claude/CLAUDE.md, Tools).
+From boss: `ask-mini vigil "<message>"`; the mini answers with `ask-boss` (the global ~/.claude/CLAUDE.md, Tools).
