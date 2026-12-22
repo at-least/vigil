@@ -1,15 +1,15 @@
 import Foundation
 import Synchronization
-public import Tracing
+import Tracing
 import VigilServerWire
 
 /// Records each span the server's framework and libraries make: `Vigil.tracer`, given to
 /// `InstrumentationSystem.bootstrap`. As an `Instrument` it reads a request's `traceparent` and `tracestate` and writes
 /// them on the requests the server makes.
-public struct VigilTracer: Tracer {
+struct VigilTracer: Tracer {
   let recorder: Recorder
 
-  public func startSpan<Instant: TracerInstant>(
+  func startSpan<Instant: TracerInstant>(
     _ operationName: String, context: @autoclosure () -> ServiceContext, ofKind kind: SpanKind,
     at instant: @autoclosure () -> Instant, function: String, file fileID: String, line: UInt
   ) -> VigilSpan {
@@ -49,9 +49,9 @@ public struct VigilTracer: Tracer {
   }
 
   /// Nothing to do: the spans that ended are in the queue, which `Vigil.run` sends.
-  public func forceFlush() {}
+  func forceFlush() {}
 
-  public func extract<Carrier, Extract: Extractor>(
+  func extract<Carrier, Extract: Extractor>(
     _ carrier: Carrier, into context: inout ServiceContext, using extractor: Extract
   ) where Extract.Carrier == Carrier {
     guard
@@ -63,7 +63,7 @@ public struct VigilTracer: Tracer {
         traceparent: traceparent, tracestate: extractor.extract(key: "tracestate", from: carrier)))
   }
 
-  public func inject<Carrier, Inject: Injector>(
+  func inject<Carrier, Inject: Injector>(
     _ context: ServiceContext, into carrier: inout Carrier, using injector: Inject
   ) where Inject.Carrier == Carrier {
     let traceparent: String
@@ -86,7 +86,7 @@ public struct VigilTracer: Tracer {
 
 /// A span, an operation to vigil once it ends. One that is never ended is not recorded, and what a span is given after its
 /// end is not read, nor are its events and links, which no answer of vigil's shows.
-public final class VigilSpan: Tracing.Span {
+final class VigilSpan: Tracing.Span {
   private struct State {
     var name: String
     var attributes = SpanAttributes()
@@ -95,7 +95,7 @@ public final class VigilSpan: Tracing.Span {
     var isEnded = false
   }
 
-  public let context: ServiceContext
+  let context: ServiceContext
   private let place: LocalSpan
   private let parent: API.SpanParent?
   private let recorder: Recorder
@@ -120,38 +120,38 @@ public final class VigilSpan: Tracing.Span {
     state = Mutex(State(name: name))
   }
 
-  public var operationName: String {
+  var operationName: String {
     get { state.withLock { $0.name } }
     set { state.withLock { $0.name = newValue } }
   }
 
-  public var attributes: SpanAttributes {
+  var attributes: SpanAttributes {
     get { state.withLock { $0.attributes } }
     set { state.withLock { $0.attributes = newValue } }
   }
 
-  public var isRecording: Bool { state.withLock { !$0.isEnded } }
+  var isRecording: Bool { state.withLock { !$0.isEnded } }
 
-  public func setStatus(_ status: SpanStatus) {
+  func setStatus(_ status: SpanStatus) {
     state.withLock { $0.status = status }
   }
 
   /// Kept as the reason of a span that ends as failed with no words of its status: `withSpan` sets an error status
   /// without any, after the error its body threw.
-  public func recordError<Instant: TracerInstant>(
+  func recordError<Instant: TracerInstant>(
     _ error: any Error, attributes: SpanAttributes, at instant: @autoclosure () -> Instant
   ) {
     let words = String(describing: error)
     state.withLock { $0.error = words }
   }
 
-  public func addEvent(_ event: SpanEvent) {}
+  func addEvent(_ event: SpanEvent) {}
 
-  public func addLink(_ link: SpanLink) {}
+  func addLink(_ link: SpanLink) {}
 
   /// The duration is read off a clock that never steps back; the instants given move its ends by what they are before the
   /// machine's time at each call, which is next to nothing but for a span made of work that ran before.
-  public func end<Instant: TracerInstant>(at instant: @autoclosure () -> Instant) {
+  func end<Instant: TracerInstant>(at instant: @autoclosure () -> Instant) {
     let endedAt = instant().nanosecondsSinceEpoch
     let lag = nanoseconds(from: endedAt, to: DefaultTracerClock.now.nanosecondsSinceEpoch)
     let ran = recorder.now() - begun

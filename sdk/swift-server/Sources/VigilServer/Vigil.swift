@@ -1,5 +1,7 @@
 import AsyncHTTPClient
 public import Foundation
+public import Logging
+public import Tracing
 import VigilServerWire
 
 /// vigil in a server's process: what it logs through swift-log and the spans swift-distributed-tracing's libraries make
@@ -42,10 +44,10 @@ public struct Vigil: Sendable {
   private let recorder: Recorder
 
   /// For `InstrumentationSystem.bootstrap`.
-  public var tracer: VigilTracer { VigilTracer(recorder: recorder) }
+  public var tracer: some Tracer { VigilTracer(recorder: recorder) }
 
   /// For `LoggingSystem.bootstrap`, beside the handler the server logs to.
-  public var logHandler: VigilLogHandler { VigilLogHandler(recorder: recorder) }
+  public var logHandler: some LogHandler { VigilLogHandler(recorder: recorder) }
 
   /// Runs `body`, the whole of the server's life: it bootstraps logging and tracing with what it is given, and serves.
   /// What is recorded is sent every few seconds, and once more when `body` has returned or thrown, which may take

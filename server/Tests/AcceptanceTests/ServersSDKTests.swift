@@ -100,14 +100,14 @@ private struct Headers: Extractor, Injector {
 }
 
 /// What a request made in `span` leaves with.
-private func headers(of span: VigilSpan, by vigil: Vigil) -> [String: String] {
+private func headers(of span: some Span, by vigil: Vigil) -> [String: String] {
   var headers: [String: String] = [:]
   vigil.tracer.inject(span.context, into: &headers, using: Headers())
   return headers
 }
 
 /// The span of a request that came with `headers`.
-private func answered(_ name: String, _ headers: [String: String], by vigil: Vigil) -> VigilSpan {
+private func answered(_ name: String, _ headers: [String: String], by vigil: Vigil) -> some Span {
   var context = ServiceContext.topLevel
   vigil.tracer.extract(headers, into: &context, using: Headers())
   return vigil.tracer.startSpan(name, context: context, ofKind: .server)

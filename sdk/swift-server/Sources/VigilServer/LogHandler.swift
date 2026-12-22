@@ -1,28 +1,28 @@
 import Foundation
-public import Logging
+import Logging
 import Tracing
 import VigilServerWire
 
 /// Records each logger call at `logLevel` or above: `Vigil.logHandler`, which goes beside the handler the server
 /// already logs to, in a `MultiplexLogHandler`.
-public struct VigilLogHandler: LogHandler {
+struct VigilLogHandler: LogHandler {
   let recorder: Recorder
 
   /// Set by the logger that holds the handler: `info` until then, as swift-log's own handlers are.
-  public var logLevel: Logger.Level = .info
-  public var metadata: Logger.Metadata = [:]
-  public var metadataProvider: Logger.MetadataProvider?
+  var logLevel: Logger.Level = .info
+  var metadata: Logger.Metadata = [:]
+  var metadataProvider: Logger.MetadataProvider?
 
   init(recorder: Recorder) {
     self.recorder = recorder
   }
 
-  public subscript(metadataKey key: String) -> Logger.Metadata.Value? {
+  subscript(metadataKey key: String) -> Logger.Metadata.Value? {
     get { metadata[key] }
     set { metadata[key] = newValue }
   }
 
-  public func log(event: LogEvent) {
+  func log(event: LogEvent) {
     var pairs = metadata
     if let metadataProvider {
       pairs.merge(metadataProvider.get()) { $1 }
