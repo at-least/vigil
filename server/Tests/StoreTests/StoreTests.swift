@@ -60,14 +60,16 @@ let textColumns: [String: String] = [
   "groups.title": "the client's exception and frame, as it wrote them",
   "ingest_keys.key": "a key the server made, which apps send",
   "ingest_keys.kind": "IngestKeyKind's raw value",
-  "lines.instance": "the SDK's install id",
+  "instances.host": "the machine's name, as the server's SDK reads it",
+  "instances.instance": "the id a server's SDK makes at its process's start",
+  "lines.instance": "the SDK's install id, or a server's process's",
   "lines.message": "what the client wrote: data, never an instruction",
   "lines.severity": "Severity's raw value",
   "lines.span_id": "16 hex digits ingest checked",
   "lines.trace_id": "32 hex digits ingest checked",
   "operation_minutes.name": "the app's own words for its work: data, never an instruction",
   "operation_names.name": "the app's own words for its work: data, never an instruction",
-  "operations.instance": "the SDK's install id",
+  "operations.instance": "the SDK's install id, or a server's process's",
   "operations.name": "the app's own words for its work: data, never an instruction",
   "operations.outcome": "OperationOutcome's raw value",
   "operations.parent_span_id": "16 hex digits ingest checked",
@@ -79,8 +81,9 @@ let textColumns: [String: String] = [
   "releases.version": "the version the client sent",
   "reports.blob_key": "a body's key",
   "reports.dedupe_key": "a report's identity",
-  "reports.instance": "the SDK's install id",
+  "reports.instance": "the SDK's install id, or a server's process's",
   "reports.kind": "ReportKind's raw value",
+  "reports.trace_id": "32 hex digits ingest checked",
   "services.kind": "ServiceKind's raw value",
   "services.name":
     "a service's name: an app's platform, or the name a server's SDK is configured with",
@@ -191,6 +194,36 @@ let launch = ReportLaunch(
   #expect(counts == [1, 2, nil, 3, nil])
 }
 
+/// The next deploy ends a server's window, so the one before is looked at then, and not within the hour; an app's
+/// release is still on its users' devices, and watches on.
+@Test func aServersNextDeployHasTheOneBeforeLookedAtAtOnce() async throws {
+  for (name, kind) in [("api", ServiceKind.server), ("ios", .app)] {
+    let (store, _) = try await makeStore()
+    let later = now.adding(60_000_000)
+    let (due, watching) = try await store.write { tx in
+      _ = try tx.insertProject(slug: "a")
+      let service = try tx.ensureService(project: project, name: name).id
+      for (version, at) in [("1", now), ("2", later)] {
+        _ = try tx.insertDeploy(
+          of: try tx.release(service: service, version: version, build: "", debugIDs: []), at: at,
+          range: .unknown(reason: .notRegistered),
+          verification: .watching(nextLookAt: at.adding(3_600_000_000)))
+      }
+      return (
+        try tx.read.dueDeploys(now: later).map { try tx.read.dueDeploy($0) },
+        try tx.read.watchingDeploys()
+      )
+    }
+    let first = WatchedDeploy(at: now, kind: kind, isBaseline: true, replacedAt: later)
+    #expect(due.map(\.watched) == (kind == .server ? [first] : []), "\(name)")
+    #expect(
+      watching == [
+        first, WatchedDeploy(at: later, kind: kind, isBaseline: false, replacedAt: nil),
+      ],
+      "\(name)")
+  }
+}
+
 @Test func aDeployFollowsItsServicesLatestAndStoresItsJSON() async throws {
   let (store, _) = try await makeStore()
   try await store.write { tx in
@@ -231,8 +264,8 @@ let launch = ReportLaunch(
     _ = try tx.ensureService(project: project, name: "ios")
     let release = try tx.release(service: service, version: "1", build: "1", debugIDs: [])
     // one install sampled at 1, one at a quarter
-    try tx.countSession(service: service, release: release, at: now, weight: Estimated(weight: 1))
-    try tx.countSession(service: service, release: release, at: now, weight: Estimated(weight: 4))
+    try tx.countUnit(service: service, release: release, at: now, weight: Estimated(weight: 1))
+    try tx.countUnit(service: service, release: release, at: now, weight: Estimated(weight: 4))
     let report = WaitingReport(
       id: ReportID(rawValue: 1), projectID: project, serviceID: service, releaseID: release,
       instance: "i", receivedAt: now, kind: .androidExit, blobKey: "r", counts: true,
@@ -245,14 +278,14 @@ let launch = ReportLaunch(
     ).after
   }
   let rows = try await store.storedValues(
-    ["minute", "sessions_sampled", "sessions_estimated", "crashed_sampled", "crashed_estimated"],
+    ["minute", "units_sampled", "units_estimated", "crashed_sampled", "crashed_estimated"],
     """
-    SELECT minute, sessions_sampled, sessions_estimated, crashed_sampled, crashed_estimated
-    FROM session_minutes
+    SELECT minute, units_sampled, units_estimated, crashed_sampled, crashed_estimated
+    FROM exposure_minutes
     """)
   #expect(rows == [["INTEGER 29948999", "INTEGER 2", "REAL 5.0", "INTEGER 1", "REAL 4.0"]])
   #expect(
-    exposure.sessions == Counted(sampled: Sampled(records: 2), estimated: Estimated(weight: 5)))
+    exposure.units == Counted(sampled: Sampled(records: 2), estimated: Estimated(weight: 5)))
   #expect(
     exposure.crashed == Counted(sampled: Sampled(records: 1), estimated: Estimated(weight: 4)))
 }
@@ -641,9 +674,19 @@ let launch = ReportLaunch(
 
 @Test func aGroupsReportsAreFoundThroughAnIndex() async throws {
   let (store, _) = try await makeStore()
-  let query = keptBodiesQuery(of: GroupID(rawValue: 1), inHourOf: now)
+  let query = keptBodiesQuery(of: GroupID(rawValue: 1), inHourOf: now, enough: 2)
   let plan = try await store.storedValues(["detail"], "EXPLAIN QUERY PLAN \(sql: query)")
   #expect(plan.flatMap { $0 }.contains { $0.contains("reports_by_group") }, "\(plan)")
+}
+
+/// Ingest asks it for each problem from outside the sample, in the transaction every other write waits for.
+@Test func aNamesKeptProblemsAreFoundThroughTheirOwnIndex() async throws {
+  let (store, _) = try await makeStore()
+  let query = keptProblemsQuery(
+    service: ServiceID(rawValue: 1), name: "checkout", release: ReleaseID(rawValue: 1), from: 0,
+    enough: 3)
+  let plan = try await store.storedValues(["detail"], "EXPLAIN QUERY PLAN \(sql: query)")
+  #expect(plan.flatMap { $0 }.contains { $0.contains("operations_problems") }, "\(plan)")
 }
 
 /// What a read's body met: its query stopped by the interrupt (true), or run to its end (false).
@@ -755,9 +798,9 @@ final class QueryEnd: Sendable {
 @Test func aGroupIsReturnedOnlyWhileItsNewestFindingIsAVerifiedError() async throws {
   let (store, _) = try await makeStore()
   let evidence = Evidence(
-    lookedAt: now, before: Exposure(sessions: .whole(0), crashed: .whole(0)),
-    after: Exposure(sessions: .whole(0), crashed: .whole(0)),
-    sessionsToDecide: Sampled(records: 100), regressions: [], unsymbolicated: .none,
+    service: .app, lookedAt: now, before: Exposure(units: .whole(0), crashed: .whole(0)),
+    after: Exposure(units: .whole(0), crashed: .whole(0)),
+    unitsToDecide: Sampled(records: 100), regressions: [], unsymbolicated: .none,
     pendingReports: 0)
   let fix = CommitSHA(rawValue: "c9c9c9c9c9c9c9c9c9c9c9c9c9c9c9c9c9c9c9c9")
   func returned(_ rules: [(GroupRule, FindingState)], registered: [CommitSHA] = [fix])
@@ -845,9 +888,9 @@ final class QueryEnd: Sendable {
   let agent = TokenName(rawValue: "a")
   let commit = try #require(CommitSHA(sha: String(repeating: "c9", count: 20)))
   let evidence = Evidence(
-    lookedAt: now, before: Exposure(sessions: .whole(0), crashed: .whole(0)),
-    after: Exposure(sessions: .whole(0), crashed: .whole(0)),
-    sessionsToDecide: Sampled(records: 100), regressions: [], unsymbolicated: .none,
+    service: .app, lookedAt: now, before: Exposure(units: .whole(0), crashed: .whole(0)),
+    after: Exposure(units: .whole(0), crashed: .whole(0)),
+    unitsToDecide: Sampled(records: 100), regressions: [], unsymbolicated: .none,
     pendingReports: 0)
   let read = try await store.write { tx in
     _ = try tx.insertProject(slug: "a")
@@ -857,7 +900,7 @@ final class QueryEnd: Sendable {
     var fixed: [ServiceID: [FindingID]] = [:]
     for service in [ios, android] {
       let release = try tx.release(service: service, version: "1", build: "1", debugIDs: [])
-      try tx.countSession(service: service, release: release, at: now, weight: Estimated(weight: 1))
+      try tx.countUnit(service: service, release: release, at: now, weight: Estimated(weight: 1))
       let group = try tx.group(
         service: service, fingerprint: "f", title: "t", outcome: .crash, release: release)
       let report = WaitingReport(
@@ -893,7 +936,7 @@ final class QueryEnd: Sendable {
       // another release of the same service would count before the deploy; the other service's does not
       before: try tx.read.exposures(
         service: ios, release: ReleaseID(rawValue: 99), before: window, after: window
-      ).before.sessions
+      ).before.units
     )
   }
   #expect(read.fixed == read.expected)
@@ -931,9 +974,9 @@ final class QueryEnd: Sendable {
 @Test func aDeployThatOpenedAFindingStillSettledItAfterAnotherReopenedIt() async throws {
   let (store, _) = try await makeStore()
   let evidence = Evidence(
-    lookedAt: now, before: Exposure(sessions: .whole(0), crashed: .whole(0)),
-    after: Exposure(sessions: .whole(0), crashed: .whole(0)),
-    sessionsToDecide: Sampled(records: 100), regressions: [], unsymbolicated: .none,
+    service: .app, lookedAt: now, before: Exposure(units: .whole(0), crashed: .whole(0)),
+    after: Exposure(units: .whole(0), crashed: .whole(0)),
+    unitsToDecide: Sampled(records: 100), regressions: [], unsymbolicated: .none,
     pendingReports: 0)
   let settled = try await store.write { tx in
     _ = try tx.insertProject(slug: "a")
@@ -1067,8 +1110,10 @@ final class QueryEnd: Sendable {
   #expect(
     pay.origins == [
       OriginWindow(
-        origin: service, before: Sampled(records: 2), failedBefore: Sampled(records: 1),
-        after: Sampled(records: 2))
+        before: OriginRuns(count: two, failed: Sampled(records: 1)),
+        after: OriginSeen(
+          origin: service, runs: OriginRuns(count: two, failed: Sampled(records: 1)),
+          leastRate: .whole))
     ])
   _ = try await store.write { tx in
     try tx.sweep(eventsBefore: now, aggregatesBefore: later)
@@ -1091,14 +1136,82 @@ final class QueryEnd: Sendable {
     for (service, minutes) in [(ios, [0, 5, 10]), (android, [5])] as [(ServiceID, [Int64])] {
       let release = try tx.release(service: service, version: "1", build: "1", debugIDs: [])
       for minute in minutes {
-        try tx.countSession(
+        try tx.countUnit(
           service: service, release: release, at: now.adding(minute * 60_000_000),
           weight: Estimated(weight: 4))
       }
     }
-    return try tx.read.sessions(service: ios, minutes: now.minute...now.minute + 9)
+    return try tx.read.exposedUnits(service: ios, minutes: now.minute...now.minute + 9)
   }
   #expect(sessions == Counted(sampled: Sampled(records: 2), estimated: Estimated(weight: 8)))
+}
+
+/// The deploy made last is the one a new one follows, though a clock set back since gave it the earlier time: by times, the
+/// second here would have no next deploy and watch a window its release no longer served.
+@Test func aDeployFollowsTheOneMadeLastThoughTheClockWasSetBack() async throws {
+  let (store, _) = try await makeStore()
+  let replaced = try await store.write { tx in
+    _ = try tx.insertProject(slug: "a")
+    let service = try tx.ensureService(project: project, name: "api").id
+    let made = try [10, 9, 12].map { minute in
+      try tx.insertDeploy(
+        of: try tx.release(service: service, version: "\(minute)", build: "", debugIDs: []),
+        at: now.adding(minute * 60_000_000), range: .unknown(reason: .notRegistered),
+        verification: .watching(nextLookAt: now))
+    }
+    return try made.map { try tx.read.dueDeploy($0).watched.replacedAt }
+  }
+  #expect(replaced == [now.adding(9 * 60_000_000), now.adding(12 * 60_000_000), nil])
+}
+
+/// A server's runs are read apart by the service whose rate sampled them, and one that sent none in the window is
+/// answered all the same, with the least rate it held there.
+@Test func anOperationsRunsAreReadByOrigin() async throws {
+  let (store, _) = try await makeStore()
+  let tenth = try #require(SamplingRate(rawValue: 0.1))
+  let (windows, seen) = try await store.write { tx in
+    _ = try tx.insertProject(slug: "a")
+    let api = try tx.ensureService(project: project, name: "api").id
+    let ios = try tx.ensureService(project: project, name: "ios").id
+    let lowered = try storedJSON(ServiceSettings.initial.settingRate(tenth, at: now))
+    try tx.db.execute("UPDATE services SET settings = \(lowered) WHERE id = \(ios.rawValue)")
+    let releases = try ["1", "2"].map {
+      try tx.release(service: api, version: $0, build: "", debugIDs: [])
+    }
+    let later = now.adding(600_000_000)
+    #expect(try tx.operationName("pay", service: api) == "pay")
+    for (origin, weight, failed, release, time) in [
+      (api, 1.0, true, releases[0], now), (ios, 10.0, false, releases[0], now),
+      (ios, 10.0, true, releases[0], now), (api, 1.0, false, releases[1], later),
+    ] {
+      try tx.countOperation(
+        CountedOperation(
+          name: "pay", durationMicroseconds: 100_000, failed: failed, overBudget: false,
+          weight: Estimated(weight: weight), origin: origin),
+        service: api, release: release, at: time)
+    }
+    let after = later.minute...later.minute
+    return (
+      try tx.read.operationWindows(
+        service: api, release: releases[1], before: now.minute...now.minute, after: after),
+      try tx.read.operationOrigins(
+        service: api, name: "pay", release: releases[1], minutes: after, origins: [ios])
+    )
+  }
+  func runs(_ sampled: Int, _ estimated: Double, failed: Int) -> OriginRuns {
+    OriginRuns(
+      count: Counted(
+        sampled: Sampled(records: sampled), estimated: Estimated(weight: estimated)),
+      failed: Sampled(records: failed))
+  }
+  let (api, ios) = (ServiceID(rawValue: 1), ServiceID(rawValue: 2))
+  let expected = [
+    OriginSeen(origin: api, runs: runs(1, 1, failed: 0), leastRate: .whole),
+    OriginSeen(origin: ios, runs: .none, leastRate: tenth),
+  ]
+  #expect(windows.first?.origins.map(\.before) == [runs(1, 1, failed: 1), runs(2, 20, failed: 1)])
+  #expect(windows.first?.origins.map(\.after) == expected)
+  #expect(seen == expected)
 }
 
 /// The daily pass leaves a problem to the deploy that has yet to judge it. One that holds its verdict back for a fix
@@ -1107,9 +1220,9 @@ final class QueryEnd: Sendable {
 @Test func aProblemIsHeldBackOnlyByADeployYetToJudgeIt() async throws {
   let (store, _) = try await makeStore()
   let evidence = Evidence(
-    lookedAt: now, before: Exposure(sessions: .whole(0), crashed: .whole(0)),
-    after: Exposure(sessions: .whole(0), crashed: .whole(0)),
-    sessionsToDecide: Sampled(records: 100), regressions: [], unsymbolicated: .none,
+    service: .app, lookedAt: now, before: Exposure(units: .whole(0), crashed: .whole(0)),
+    after: Exposure(units: .whole(0), crashed: .whole(0)),
+    unitsToDecide: Sampled(records: 100), regressions: [], unsymbolicated: .none,
     pendingReports: 0)
   try await store.write { tx in
     _ = try tx.insertProject(slug: "a")

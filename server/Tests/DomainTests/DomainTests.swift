@@ -16,11 +16,11 @@ let at = Timestamp(rawValue: 1_765_400_000_000_000)
 /// estimate.
 @Test func anExposureIsStoredAsThisJSON() throws {
   let exposure = Exposure(
-    sessions: Counted(sampled: Sampled(records: 2), estimated: Estimated(weight: 5.5)),
+    units: Counted(sampled: Sampled(records: 2), estimated: Estimated(weight: 5.5)),
     crashed: Counted(sampled: Sampled(records: 1), estimated: Estimated(weight: 4)))
   #expect(
     try json(exposure)
-      == #"{"crashed":{"estimated":4,"sampled":1},"sessions":{"estimated":5.5,"sampled":2}}"#)
+      == #"{"crashed":{"estimated":4,"sampled":1},"units":{"estimated":5.5,"sampled":2}}"#)
 }
 
 /// A finding's subject and state are columns of Codable JSON (server/SPEC.md section 4): their words are the stored format.
@@ -107,6 +107,11 @@ let at = Timestamp(rawValue: 1_765_400_000_000_000)
   #expect(settings.holds(.whole, at: first.adding(rateHeldFor)))
   #expect(!settings.holds(.whole, at: first.adding(rateHeldFor + 1)))
   #expect(settings.holds(third, at: first.adding(rateHeldFor + 1)))
+  // the rates a server is told to follow are those it holds, the current one first
+  #expect(settings.heldRates(at: second) == [tenth, third, .whole])
+  #expect(settings.heldRates(at: first.adding(rateHeldFor + 1)) == [tenth, third])
+  #expect(
+    settings.settingRate(third, at: second).heldRates(at: second) == [third, tenth, .whole])
   #expect(!settings.holds(third, at: second.adding(rateHeldFor + 1)))
   #expect(settings.holds(tenth, at: second.adding(rateHeldFor * 100)))
   // a change past two days drops what it replaced past them
@@ -225,4 +230,41 @@ let at = Timestamp(rawValue: 1_765_400_000_000_000)
   #expect(fell(5, 20))
   #expect(fell(50, 100))
   #expect(!fell(51, 100))
+}
+
+/// The rate an origin's missing runs are counted at: the lowest any of its processes or installs may still have sent by
+/// since the window began, as they take a new rate over a day.
+@Test func theLeastRateIsOfThoseHeldSinceThen() throws {
+  let (tenth, half) = (
+    try #require(SamplingRate(rawValue: 0.1)), try #require(SamplingRate(rawValue: 0.5))
+  )
+  let hour: Int64 = 3_600_000_000
+  let settings = ServiceSettings.initial.settingRate(tenth, at: at).settingRate(
+    half, at: at.adding(hour))
+  #expect(settings.leastRate(since: at) == tenth)
+  // raised an hour before the window, and still held by some
+  #expect(settings.leastRate(since: at.adding(2 * hour)) == tenth)
+  #expect(settings.leastRate(since: at.adding(hour + rateHeldFor)) == tenth)
+  #expect(settings.leastRate(since: at.adding(hour + rateHeldFor + 1)) == half)
+}
+
+/// A count at one rate on both days is itself: 40 records' weights at 0.03 come back as 39.99999999999999 runs.
+@Test func aDaysRunsAtOneRateAreTheirCount() throws {
+  for hundredths in 1...99 {
+    let rate = try #require(SamplingRate(rawValue: Double(hundredths) / 100))
+    func runs(_ sampled: Int) -> OriginRuns {
+      var weight = 0.0
+      for _ in 0..<sampled { weight += 1 / rate.rawValue }
+      return OriginRuns(
+        count: Counted(sampled: Sampled(records: sampled), estimated: Estimated(weight: weight)),
+        failed: .zero)
+    }
+    let origin = OriginWindow(
+      before: runs(40),
+      after: OriginSeen(origin: ServiceID(rawValue: 1), runs: runs(20), leastRate: rate))
+    let day = dayCompared([origin], { $0.before }, in: [origin.after])
+    #expect(day.expected.count == 40, "at \(rate.rawValue)")
+    #expect(day.seen.records == 20, "at \(rate.rawValue)")
+    #expect(day.unchanged.count == 20, "at \(rate.rawValue)")
+  }
 }

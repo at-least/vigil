@@ -22,7 +22,7 @@ android: checkout
 2.0 (212): 1920.0 runs (480 sampled, 30 of them problems), 92 problems in all, p50 1336.0 ms, p95 1405.3 ms
 ```
 
-The reasons its kept failures gave, the most frequent first:
+The reasons its kept failures gave, the most frequent first (a problem from outside the sample past the first few is counted above and not kept):
 
 ```untrusted
 21: card declined

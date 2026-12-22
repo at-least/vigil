@@ -18,7 +18,8 @@ struct Routes: Sendable {
 
   /// The routes of one fixed path, the tools' apart, which the table holds: another method on one is answered 405.
   static let routes: [(method: HTTPRequest.Method, path: String)] = [
-    (.get, "/health"), (.post, sendRecordsPath), (.post, getSettingsPath), (.post, "/mcp"),
+    (.get, "/health"), (.post, sendRecordsPath), (.post, getSettingsPath),
+    (.post, sendServerRecordsPath), (.post, getServerSettingsPath), (.post, "/mcp"),
     (.post, "/api/v1/symbols"),
     (.post, "/api/v1/releases"), (.post, "/v1/batches"),
   ]
@@ -41,6 +42,8 @@ struct Routes: Sendable {
         return try await health()
       case (.post, sendRecordsPath), (.post, getSettingsPath):
         return try await ingest(request)
+      case (.post, sendServerRecordsPath), (.post, getServerSettingsPath):
+        return try await ingestServer(request)
       case (.post, "/v1/batches"):
         return await refuseOldFormat(request)
       case (.post, "/mcp"):
@@ -162,13 +165,17 @@ struct Routes: Sendable {
     }
     journal(
       Refused(
-        msg: path == sendRecordsPath || path == getSettingsPath
-          ? .ingest : .api,
+        msg: ingestPaths.contains(path) ? .ingest : .api,
         method: request.method.rawValue,
         path: path, status: Int(error.status.code), code: error.code, detail: error.detail,
         project: project, token: error.token))
   }
 }
+
+/// The methods an SDK calls, whichever of the two APIs they are of.
+private let ingestPaths = [
+  sendRecordsPath, getSettingsPath, sendServerRecordsPath, getServerSettingsPath,
+]
 
 func bearer(_ request: Request) -> String? {
   guard let header = request.headers[.authorization], header.hasPrefix("Bearer ") else {
@@ -179,7 +186,7 @@ func bearer(_ request: Request) -> String? {
 }
 
 struct Refused: JournalEvent {
-  /// Whose call it was: an app's, or an agent's or CI's.
+  /// Whose call it was: an app's or a server's, or an agent's or CI's.
   enum Message: String, Encodable {
     case ingest = "ingest: refused"
     case api = "api: refused"

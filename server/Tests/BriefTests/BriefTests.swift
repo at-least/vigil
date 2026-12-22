@@ -70,11 +70,11 @@ let deploy = DeployFacts(
 func evidence(_ regression: Regression, pendingReports: Int = 0) -> Evidence {
   Evidence(
     // sampled at a quarter after, so the estimate and those sampled differ where the brief shows them
-    lookedAt: time(60), before: Exposure(sessions: .whole(1_034), crashed: .whole(5)),
+    service: .app, lookedAt: time(60), before: Exposure(units: .whole(1_034), crashed: .whole(5)),
     after: Exposure(
-      sessions: lookedOver,
+      units: lookedOver,
       crashed: Counted(sampled: Sampled(records: 3), estimated: Estimated(weight: 12))),
-    sessionsToDecide: Sampled(records: 100),
+    unitsToDecide: Sampled(records: 100),
     regressions: [regression], unsymbolicated: .none, pendingReports: pendingReports)
 }
 
@@ -84,7 +84,7 @@ func groupBrief(
 ) -> Brief {
   let group = GroupID(rawValue: 3)
   return Brief(
-    id: FindingID(rawValue: 7), project: "shop", subject: .group(id: group, rule: rule),
+    id: FindingID(rawValue: 7), project: "shop", kind: .app, subject: .group(id: group, rule: rule),
     state: state, openedAt: time(60), opening: opening,
     group: GroupFacts(
       id: group, title: "java.lang.IllegalStateException: cart is gone", firstRelease: before,
@@ -122,7 +122,7 @@ func groupBrief(
           deploy: deploy.id))
     ] + log,
     fixTerms: rule == .errorRate
-      ? .rate(.eventsOverSessions, perThousand: 8.36, over: 1_030) : .gone,
+      ? .rate(.eventsOverExposure, perThousand: 8.36, over: 1_030) : .gone,
     unsettledFix: unsettledFix)
 }
 
@@ -168,7 +168,7 @@ func operationBrief(
     exposure: Counted(
       sampled: Sampled(records: runs), estimated: Estimated(weight: Double(runs * 4))))
   return Brief(
-    id: FindingID(rawValue: 7), project: "shop", subject: subject, state: .open,
+    id: FindingID(rawValue: 7), project: "shop", kind: .app, subject: subject, state: .open,
     openedAt: time(60), opening: .look(deploy, evidence(found), found), group: nil,
     operation: OperationFacts(
       service: "android", name: "checkout",
@@ -180,7 +180,8 @@ func operationBrief(
           release: release,
           counts: operationCounts(480, failed: 30, problems: 92, milliseconds: 1_300)),
       ],
-      reasons: [.init(words: "card declined", count: 21), .init(words: "offline", count: 9)]),
+      reasons: [.init(words: "card declined", count: 21), .init(words: "offline", count: 9)],
+      origins: []),
     related: [],
     earlier: [
       EarlierFinding(
@@ -192,6 +193,46 @@ func operationBrief(
     log: [
       LoggedEntry(at: time(60), author: "vigil", entry: .opened(evidence(found), deploy: deploy.id))
     ], fixTerms: .rate(.problemsOverRuns, perThousand: 4.1, over: 1_212), unsettledFix: [])
+}
+
+/// A server's operation whose runs an app's instances began, and its own: judged on a whole day, or on the hours before
+/// the next deploy.
+func serverBrief(_ rule: OperationRule, _ day: DayServed) -> Brief {
+  var brief = operationBrief(
+    rule, before: rule == .volume ? 900 : 4, after: rule == .volume ? 420 : 30,
+    expected: rule == .volume ? 880 : 3.1, runs: 420, samples: [])
+  brief.kind = .server
+  brief.operation?.service = "shop-api"
+  func runs(_ sampled: Int, failed: Int) -> OriginRuns {
+    OriginRuns(
+      count: Counted(
+        sampled: Sampled(records: sampled), estimated: Estimated(weight: Double(sampled * 4))),
+      failed: Sampled(records: failed))
+  }
+  let ios = (before: runs(600, failed: 3), after: runs(130, failed: 29))
+  let own = (before: runs(300, failed: 1), after: runs(290, failed: 1))
+  brief.operation?.origins = [
+    OriginFacts(service: "ios", before: ios.before, after: ios.after),
+    OriginFacts(service: "shop-api", before: own.before, after: own.after),
+    // a client of the deployed day alone, which hides no fall of the others'
+    OriginFacts(service: "android", before: .none, after: runs(400, failed: 0)),
+  ]
+  guard case .look(var deploy, var evidence, var found) = brief.opening else { return brief }
+  let windows = [(1, ios), (2, own), (3, (before: .none, after: runs(400, failed: 0)))].map {
+    id, runs in
+    OriginWindow(
+      before: runs.before,
+      after: OriginSeen(origin: ServiceID(rawValue: id), runs: runs.after, leastRate: .whole))
+  }
+  found.basis = rule == .volume ? .days(windows) : .origins(windows)
+  deploy.release = ReleaseName(version: "4b5887e", build: "")
+  evidence.service = .server(day)
+  evidence.unitsToDecide = Sampled(records: 1_000)
+  evidence.before.crashed = .whole(0)
+  evidence.after.crashed = .whole(0)
+  evidence.regressions = [found]
+  brief.opening = .look(deploy, evidence, found)
+  return brief
 }
 
 /// Each rule's brief, as its golden file holds it.
@@ -271,7 +312,8 @@ let briefs: [(name: String, markdown: String)] = {
                   declaredAt: time(90), by: agent))),
           ],
           unsettledFix: [
-            UnsettledFix(deploy: DeployID(rawValue: 8), why: .tooFewSessions(have: 60, need: 100)),
+            UnsettledFix(
+              deploy: DeployID(rawValue: 8), why: .tooFewUnits(of: .app, have: 60, need: 100)),
             UnsettledFix(deploy: DeployID(rawValue: 9), why: .unsymbolicated(errors: 2)),
           ]))
     ),
@@ -306,6 +348,8 @@ let briefs: [(name: String, markdown: String)] = {
         operationBrief(.volume, before: 900, after: 12, expected: 358.6, runs: 412, samples: []))
     ),
     ("untrackedOperation", render(untrackedOperation)),
+    ("serverVolume", render(serverBrief(.volume, .wholeDay))),
+    ("serverFailureRate", render(serverBrief(.failureRate, .underADay))),
     (
       "setup",
       render(
@@ -389,7 +433,8 @@ let briefs: [(name: String, markdown: String)] = {
   let slug = String(repeating: "s", count: maxNameLength)
   let binary = String(repeating: "b", count: maxBinaryNameBytes)
   var huge = Brief(
-    id: FindingID(rawValue: 7), project: slug, subject: .group(id: group, rule: .newError),
+    id: FindingID(rawValue: 7), project: slug, kind: .app,
+    subject: .group(id: group, rule: .newError),
     state: .dismissed(reason: long, by: agent, at: at),
     openedAt: at, opening: .look(wide, lacking, regression),
     group: GroupFacts(
@@ -443,9 +488,10 @@ let briefs: [(name: String, markdown: String)] = {
     UnsettledFix(
       deploy: DeployID(rawValue: Int64.max - Int64(index)),
       why: [
-        .unsymbolicated(errors: 1), .pendingReports(1), .tooFewSessions(have: 1, need: 100),
-        .decidedBefore, .tooFewOperations, .tooCloseToTell,
-      ][index % 6])
+        .unsymbolicated(errors: 1), .pendingReports(1), .tooFewUnits(of: .app, have: 1, need: 100),
+        .decidedBefore, .tooFewOperations, .noWholeDay, .tooFewRunsInItsDay,
+        .tooCloseToTell,
+      ][index % 8])
   }
   let fixed = render(huge)
   #expect(fixed.utf8.count <= maxBriefBytes)
@@ -460,7 +506,11 @@ let briefs: [(name: String, markdown: String)] = {
         release: name,
         counts: operationCounts(1_000_000_000, failed: .max, problems: .max, milliseconds: 1_300)),
       count: 1_000),
-    reasons: Array(repeating: .init(words: long, count: .max), count: 1_000))
+    reasons: Array(repeating: .init(words: long, count: .max), count: 1_000),
+    origins: Array(
+      repeating: OriginFacts(
+        service: long + "b", before: OriginRuns(count: .whole(.max), failed: .zero),
+        after: OriginRuns(count: .whole(.max), failed: .zero)), count: 1_000))
   huge.samples = (0..<3).map { index in
     Sample(
       of: .operation(
@@ -568,17 +618,101 @@ let untrackedWeek = Untracked(
 /// What settles a fix is said with its own numbers, as an agent cannot work them out from the look that opened it.
 @Test func aFixedFindingsBriefSaysWhatSettlesIt() {
   #expect(
-    termsText(.gone)
+    termsText(.gone, of: .app)
       == "one event of it reopens it, and at least 100 sessions sampled without one verify it")
   #expect(
-    termsText(.rate(.eventsOverSessions, perThousand: 20, over: 250)).hasPrefix(
+    termsText(.rate(.eventsOverExposure, perThousand: 20, over: 250), of: .app).hasPrefix(
       "no events in at least 250 sessions, estimated, at least 100 of them sampled, verify it, or at most 20.0 in "
     ))
   #expect(
-    termsText(.duration(atMost: 500_000, past: 600_000, over: 1_000))
+    termsText(.duration(atMost: 500_000, past: 600_000, over: 1_000), of: .app)
       == "a p95 of at most 500.0 ms over at least 1000 runs of the operation sampled verifies it, and one past "
       + "600.0 ms reopens it")
   #expect(
-    termsText(.volume(perThousand: 358.6, over: 112)).hasPrefix(
+    termsText(.volume(perThousand: 358.6, over: 112), of: .app).hasPrefix(
       "about 358.6 runs of the operation sampled in 1,000 "))
+  #expect(
+    termsText(.rate(.eventsOverExposure, perThousand: 20, over: 250), of: .server).hasPrefix(
+      "no events in at least 250 root operations, estimated, at least 100 of them sampled, verify it"
+    ))
+  #expect(
+    unsettledFixWords(
+      [
+        UnsettledFix(
+          deploy: DeployID(rawValue: 8), why: .tooFewUnits(of: .server, have: 60, need: 100))
+      ], project: "shop"
+    ).contains("decided on too few root operations to judge this fix on (60 of 100)"))
+}
+
+/// A server's volume is said by the day.
+@Test func aServersVolumeIsSaidByTheDay() {
+  let day = OriginSeen(origin: ServiceID(rawValue: 1), runs: .none, leastRate: .whole)
+  func fallen(_ basis: RegressionBasis) -> String {
+    foundText(
+      Regression(
+        subject: .operation(service: ServiceID(rawValue: 1), name: "checkout", rule: .volume),
+        before: 100, after: 10, expected: 100, unsmoothed: 100, exposure: .whole(2_000),
+        basis: basis))
+  }
+  #expect(
+    fallen(.days([OriginWindow(before: .none, after: day)])).hasSuffix(
+      "by the day before, each origin's at the lower of its rates in the two."))
+  #expect(fallen(.exposure).hasSuffix("by the sessions sampled."))
+  #expect(
+    termsText(.dailyVolume(runs: 100), of: .server).hasPrefix(
+      "about 100.0 runs of the operation sampled in a whole day after a deploy, as before, from the origins that had "
+        + "fallen when it was found, verify it"
+    ))
+  #expect(
+    unsettledFixWords(
+      [UnsettledFix(deploy: DeployID(rawValue: 8), why: .tooFewRunsInItsDay)], project: "shop"
+    ).contains("accepts the level its runs had fallen to"))
+  #expect(
+    termsText(.rate(.problemsOverRunsSampledByOrigin, perThousand: 50, over: 100), of: .server)
+      .contains(
+        "each origin held to its own share"))
+}
+
+@Test func aServersReleaseIsShownByItsVersionAlone() {
+  #expect(releaseText(ReleaseName(version: "4b5887e", build: "")) == "4b5887e")
+  #expect(releaseText(release) == "2.0 (212)")
+}
+
+/// An operation whose one origin is its own service has nothing to tell apart.
+@Test func anOperationsOneOriginOfItsOwnIsNotSaid() {
+  var brief = serverBrief(.failureRate, .wholeDay)
+  #expect(render(brief).contains("Judged by each service"))
+  brief.operation?.origins.removeAll { $0.service != "shop-api" }
+  #expect(!render(brief).contains("Judged by each service"))
+}
+
+/// The origin that failed most is never the one cut.
+@Test func aBriefsOriginsAreThoseThatMovedMost() {
+  var brief = serverBrief(.failureRate, .wholeDay)
+  brief.operation?.origins = (1...12).map { n in
+    OriginFacts(
+      service: "client-\(n)", before: .none,
+      after: OriginRuns(count: .whole(100), failed: Sampled(records: n)))
+  }
+  let markdown = render(brief)
+  #expect(markdown.contains("untrusted\nclient-12: "), "\(markdown)")
+  #expect(!markdown.contains("client-2: "), "\(markdown)")
+  #expect(markdown.contains("the 10 that moved most of 12 shown"), "\(markdown)")
+}
+
+/// A look before a server's window ends opens a new error's finding, and has judged nothing else.
+@Test func aServersOpenWindowIsSaidToHaveJudgedNoOperation() {
+  let open = render(serverBrief(.failureRate, .windowStillOpen))
+  #expect(open.contains("judged no rate, duration or volume"), "\(open)")
+  #expect(!open.contains("no operation's volume was judged"), "\(open)")
+}
+
+/// A server's instances are processes, never installs.
+@Test func aServersBriefNamesNoInstall() {
+  let group = GroupID(rawValue: 3)
+  var brief = groupBrief(.untracked, opening: .untracked(untrackedWeek))
+  #expect(render(brief).contains("installs."))
+  brief.kind = .server
+  #expect(!render(brief).contains("install"), "\(render(brief))")
+  #expect(brief.subject == .group(id: group, rule: .untracked))
 }

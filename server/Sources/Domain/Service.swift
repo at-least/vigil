@@ -12,6 +12,22 @@ public enum ServiceKind: String, Hashable, Sendable, Codable, CaseIterable {
   public init(named name: String) {
     self = AppPlatform(rawValue: name) == nil ? .server : .app
   }
+
+  /// What its exposure counts, as every text an agent reads says it.
+  public var units: String {
+    switch self {
+    case .app: "sessions"
+    case .server: "root operations"
+    }
+  }
+
+  /// What one of its instances is, as every text an agent reads says it.
+  public var instance: String {
+    switch self {
+    case .app: "install"
+    case .server: "process"
+    }
+  }
 }
 
 /// Which ingest key a client sent: every app binary holds an `app` key, and only a project's servers' environments a
@@ -135,6 +151,21 @@ public struct ServiceSettings: Equatable, Sendable, Codable {
   /// replaced rates are read by their time here, as nothing prunes them while the rate is not set again.
   public func holds(_ rate: SamplingRate, at now: Timestamp) -> Bool {
     rate == self.rate || replacedRates.contains { $0.rate == rate && $0.isHeld(at: now) }
+  }
+
+  /// Every rate `holds` takes at `now`, the current one first.
+  public func heldRates(at now: Timestamp) -> [SamplingRate] {
+    replacedRates.reversed().filter { $0.isHeld(at: now) }.reduce(into: [rate]) { held, replaced in
+      if !held.contains(replaced.rate) {
+        held.append(replaced.rate)
+      }
+    }
+  }
+
+  /// The least rate a record of the service made from `since` on may have been sampled at: its own, or one it replaced
+  /// that was still held then, as installs and processes take a new rate over a day.
+  public func leastRate(since: Timestamp) -> SamplingRate {
+    replacedRates.filter { $0.isHeld(at: since) }.map(\.rate).reduce(rate, min)
   }
 
   /// The settings with the operation's budget set, the budgets kept in name order.

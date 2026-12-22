@@ -23,7 +23,7 @@ let package = Package(
     // zstd's own package, built from its C source on every platform, so no system libzstd is needed
     .package(url: "https://github.com/facebook/zstd.git", exact: "1.5.7"),
     // VigilWire, the batch's types, compiled by the Swift SDK and the server alike, and VigilWireServer, the
-    // API's handler side, which HTTP alone takes
+    // API's handler side, which HTTP alone takes; the same of the servers' API, VigilServerWire and VigilServerWireServer
     .package(path: "../sdk/swift"),
     // the owner's SQLite package, which carries SQLite itself; only Store and its tests import it
     .package(url: "https://github.com/at-least/OneSQLite.git", exact: "0.15.0"),
@@ -83,6 +83,7 @@ let package = Package(
       name: "Ingest",
       dependencies: [
         "Budget", "Domain", "Reports", .product(name: "VigilWire", package: "swift"),
+        .product(name: "VigilServerWire", package: "swift"),
         .product(name: "Crypto", package: "swift-crypto"),
       ],
       swiftSettings: strict),
@@ -91,6 +92,7 @@ let package = Package(
       dependencies: [
         "Ingest", "Domain", "Reports", "CraftedInputs",
         .product(name: "VigilWire", package: "swift"),
+        .product(name: "VigilServerWire", package: "swift"),
       ],
       swiftSettings: strict),
     .target(
@@ -103,6 +105,11 @@ let package = Package(
         .product(name: "VigilWire", package: "swift"),
         .product(name: "Crypto", package: "swift-crypto"),
       ],
+      swiftSettings: strict),
+    // the writes of a call over a database of the test's own, which no target under Service makes and no answer shows
+    .testTarget(
+      name: "ServiceTests",
+      dependencies: ["Service", "Store", "Blobs", "Ingest", "Reports", "Domain"],
       swiftSettings: strict),
     .target(name: "Tools", dependencies: ["Domain", "Findings"], swiftSettings: strict),
     .target(
@@ -121,6 +128,8 @@ let package = Package(
         .product(name: "Logging", package: "swift-log"),
         .product(name: "VigilWire", package: "swift"),
         .product(name: "VigilWireServer", package: "swift"),
+        .product(name: "VigilServerWire", package: "swift"),
+        .product(name: "VigilServerWireServer", package: "swift"),
         .product(name: "HTTPTypes", package: "swift-http-types"),
         .product(name: "Hummingbird", package: "hummingbird"),
         .product(name: "NIOCore", package: "swift-nio"),
@@ -143,6 +152,7 @@ let package = Package(
       name: "AcceptanceTests",
       dependencies: [
         "VigilHarness", .product(name: "VigilWire", package: "swift"),
+        .product(name: "VigilServerWire", package: "swift"),
         // the Swift SDK's own queue and sender against a server; it is Apple's alone (MetricKit, os)
         .product(name: "VigilSDK", package: "swift", condition: .when(platforms: [.macOS])),
       ],

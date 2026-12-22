@@ -29,7 +29,7 @@ public func check(_ file: SourceFile, in manifest: Manifest, at manifestPath: St
   return checker.findings
 }
 
-/// OneRPC's output from sdk/swift/Schema/v1, held by OneRPC's own tests and by GenerateAPITests, which fails while a
+/// OneRPC's output from sdk/swift/Schema, held by OneRPC's own tests and by GenerateAPITests, which fails while a
 /// file differs from what the schema generates: no check of the server's own code reads it.
 func isOneRPCGenerated(_ file: SourceFile) -> Bool {
   file.path.hasSuffix(".generated.swift")

@@ -75,15 +75,26 @@ public func afterDismissal(of dismissed: FindingEvidence, regression: Regression
   }
 }
 
-/// Whether `regression` moved past the level `found` was dismissed at, by the test of the rule both are of.
+/// Whether `regression` moved past the level `found` was dismissed at, by the test of the rule both are of; of a rule by
+/// origin, each origin past its own, as their shares of the runs, and their rates, move between windows.
 private func isPast(_ found: Regression, _ regression: Regression, rule: OperationRule) -> Bool {
-  let after = Sampled(records: regression.after)
-  let level = Expected<Sampled>(count: Double(found.after))
-    .rescaled(from: found.exposure.sampled, to: regression.exposure.sampled)
+  let now = regression.basis.origins.map(\.after)
   switch rule {
-  case .failureRate, .untracked: return rose(after, expected: level)
-  case .duration: return isSlower(Int64(regression.after), than: Int64(found.after))
-  case .volume: return fell(after, expected: level)
+  case .failureRate, .untracked:
+    let level = now.map { expectedFailures(of: found.basis.origins, { $0.after.runs }, in: $0) }
+    return rose(
+      Sampled(records: regression.after), expected: level.reduce(Expected(count: 0), +))
+  case .duration:
+    return isSlower(Int64(regression.after), than: Int64(found.after))
+  case .volume:
+    if case .days(let origins) = found.basis {
+      let day = dayCompared(origins, { $0.after.runs }, in: now)
+      return fell(day.seen, expected: day.expected)
+    }
+    return fell(
+      Sampled(records: regression.after),
+      expected: Expected<Sampled>(count: Double(found.after))
+        .rescaled(from: found.exposure.sampled, to: regression.exposure.sampled))
   }
 }
 

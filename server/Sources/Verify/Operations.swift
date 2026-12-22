@@ -2,11 +2,12 @@ import Domain
 
 /// The operations' rules, by operation: a name's failures, its durations and how often it ran, each a finding of its own.
 /// What past-the-cap names were counted together as is judged by none: what moved in it may be which names it holds.
-func operationRegressions(_ windows: Windows) -> [Regression] {
+func operationRegressions(_ windows: Windows, of kind: ServiceKind) -> [Regression] {
   windows.operations.filter { $0.name != otherOperations }.flatMap { operation in
     [
       failureRate(operation, service: windows.service),
-      duration(operation, service: windows.service), volume(operation, windows),
+      duration(operation, service: windows.service),
+      kind == .app ? volume(operation, windows) : dailyVolume(operation, windows),
     ].compactMap { $0 }
   }
 }
@@ -15,16 +16,20 @@ func operationRegressions(_ windows: Windows) -> [Regression] {
 /// after, +1 smoothed: an origin with no run before predicts nothing but failures, so a new operation opens none.
 func failureRate(_ operation: OperationWindow, service: ServiceID) -> Regression? {
   let expected = operation.origins.map {
-    smoothedExpectation(crashed: $0.failedBefore, before: $0.before, after: $0.after)
+    smoothedExpectation(
+      crashed: $0.before.failed, before: $0.before.count.sampled, after: $0.after.runs.count.sampled
+    )
   }.reduce(Expected(count: 0), +)
   guard rose(operation.after.failed, expected: expected) else { return nil }
   let unsmoothed = operation.origins.map {
-    Expected<Sampled>(count: $0.failedBefore.amount).rescaled(from: $0.before, to: $0.after)
+    Expected<Sampled>(count: $0.before.failed.amount).rescaled(
+      from: $0.before.count.sampled, to: $0.after.runs.count.sampled)
   }.reduce(Expected(count: 0), +)
   return Regression(
     subject: .operation(service: service, name: operation.name, rule: .failureRate),
     before: operation.before.failed.records, after: operation.after.failed.records,
-    expected: expected.count, unsmoothed: unsmoothed.count, exposure: operation.after.count)
+    expected: expected.count, unsmoothed: unsmoothed.count, exposure: operation.after.count,
+    basis: .origins(operation.origins))
 }
 
 /// The p95 of the runs sampled, by weight, is past `slowerRatio` times the p95 before.
@@ -45,8 +50,8 @@ func duration(_ operation: OperationWindow, service: ServiceID) -> Regression? {
 /// The runs sampled fell from what those before predict over the sessions sampled, with `minSessions` on each side: an
 /// app's operation that stopped being reached leaves no problem to send.
 func volume(_ operation: OperationWindow, _ windows: Windows) -> Regression? {
-  let before = windows.before.sessions.sampled
-  let after = windows.after.sessions
+  let before = windows.before.units.sampled
+  let after = windows.after.units
   guard before >= minSessions, after.sampled >= minSessions else { return nil }
   let count = operation.before.count.sampled
   let expected = Expected<Sampled>(count: count.amount).rescaled(from: before, to: after.sampled)
@@ -55,4 +60,21 @@ func volume(_ operation: OperationWindow, _ windows: Windows) -> Regression? {
     subject: .operation(service: windows.service, name: operation.name, rule: .volume),
     before: count.records, after: operation.after.count.sampled.records, expected: expected.count,
     unsmoothed: expected.count, exposure: after)
+}
+
+/// A server's runs sampled over a whole day fell from what the day before predicts (`dayCompared`): its requests come by
+/// the hour and not by its other requests, so a whole day alone is compared with one.
+func dailyVolume(_ operation: OperationWindow, _ windows: Windows) -> Regression? {
+  guard windows.holdsAWholeDay else { return nil }
+  let day = dayCompared(operation.origins, { $0.before }, in: operation.origins.map(\.after))
+  let fallen = dayCompared(
+    fallenOrigins(operation.origins), { $0.before }, in: operation.origins.map(\.after))
+  guard fell(day.seen, expected: day.expected),
+    isToldBack(from: fallen.seen.records, to: fallen.expected)
+  else { return nil }
+  return Regression(
+    subject: .operation(service: windows.service, name: operation.name, rule: .volume),
+    before: operation.before.count.sampled.records, after: day.seen.records,
+    expected: day.expected.count, unsmoothed: day.expected.count, exposure: windows.after.units,
+    basis: .days(operation.origins))
 }

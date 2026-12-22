@@ -21,6 +21,10 @@ public enum StoreError: Error, Equatable, Sendable {
   case notADatabase
   /// The database is of another schema than this code's: 0 of a file vigil did not make.
   case otherSchema(version: Int)
+  /// A report of a batch that is stored once has a dedupe key that is stored already: the batch is not stored.
+  case storedTwice(dedupeKey: String)
+  /// An error that always makes a group made none.
+  case noGroup(of: String)
   /// A column holds no value of the type it stores.
   case unknownValue(column: String, type: String)
 }
@@ -49,50 +53,57 @@ extension WriteTx {
     return id
   }
 
-  /// Adds the error to its group's counts, in the worker's transaction; answers the group's reports in the report's
-  /// release, this one counted.
+  /// Puts the report in its group and counts it there, in the worker's transaction; answers the group's reports in the
+  /// report's release, this one counted.
   public func countError(_ report: WaitingReport, in group: GroupID) throws -> Int {
     try db.execute(
       """
       UPDATE reports SET group_id = \(group.rawValue) WHERE id = \(report.id.rawValue)
       """)
+    return try countErrors(
+      1, in: group, release: report.releaseID, instance: report.instance, launch: report.launch,
+      at: report.receivedAt)
+  }
+
+  /// Adds `count` errors of the instance to their group's counts; answers the group's in the release, these counted. A
+  /// server's have no launch, and so no share of an OS version or a device model.
+  public func countErrors(
+    _ count: Int, in group: GroupID, release: ReleaseID, instance: String, launch: ReportLaunch?,
+    at now: Timestamp
+  ) throws -> Int {
     try db.execute(
       """
       INSERT INTO error_minutes (group_id, release_id, minute, count)
-      VALUES (\(group.rawValue), \(report.releaseID.rawValue), \(report.receivedAt.minute), 1)
-      ON CONFLICT DO UPDATE SET count = count + 1
+      VALUES (\(group.rawValue), \(release.rawValue), \(now.minute), \(count))
+      ON CONFLICT DO UPDATE SET count = count + excluded.count
       """)
     try db.execute(
       """
       INSERT INTO group_releases (group_id, release_id, events)
-      VALUES (\(group.rawValue), \(report.releaseID.rawValue), 1)
-      ON CONFLICT DO UPDATE SET events = events + 1
+      VALUES (\(group.rawValue), \(release.rawValue), \(count))
+      ON CONFLICT DO UPDATE SET events = events + excluded.events
       """)
-    let hour = report.receivedAt.hour
     try db.execute(
       """
-      INSERT INTO group_installs (group_id, hour, instance) SELECT \(group.rawValue), \(hour), \(report.instance)
+      INSERT INTO group_installs (group_id, hour, instance) SELECT \(group.rawValue), \(now.hour), \(instance)
       WHERE (SELECT COUNT(*) FROM group_installs WHERE group_id = \(group.rawValue)
-      AND hour = \(hour)) < \(installsPerHour)
+      AND hour = \(now.hour)) < \(installsPerHour)
       ON CONFLICT DO NOTHING
       """)
-    for (dimension, value) in [
-      ("os_version", report.launch.osVersion), ("device_model", report.launch.deviceModel),
-    ] {
+    let shares = launch.map { [("os_version", $0.osVersion), ("device_model", $0.deviceModel)] }
+    for (dimension, value) in shares ?? [] {
       try db.execute(
         """
         INSERT INTO group_shares (group_id, dimension, value, count)
-        VALUES (\(group.rawValue), \(dimension), \(value), 1)
-        ON CONFLICT DO UPDATE SET count = count + 1
+        VALUES (\(group.rawValue), \(dimension), \(value), \(count))
+        ON CONFLICT DO UPDATE SET count = count + excluded.count
         """)
     }
-    let inRelease =
-      try db.value(
-        """
-        SELECT events FROM group_releases WHERE group_id = \(group.rawValue)
-        AND release_id = \(report.releaseID.rawValue)
-        """) ?? 0
-    return inRelease
+    return try db.value(
+      """
+      SELECT events FROM group_releases WHERE group_id = \(group.rawValue)
+      AND release_id = \(release.rawValue)
+      """) ?? 0
   }
 
   /// Counts an error that made no group for its release, with the symbol files it lacked, sorted; answers the
@@ -116,7 +127,7 @@ extension WriteTx {
   public func countCrashedSession(_ report: WaitingReport, weight: Estimated) throws {
     try db.execute(
       """
-      INSERT INTO session_minutes (service_id, release_id, minute, sessions_sampled, sessions_estimated,
+      INSERT INTO exposure_minutes (service_id, release_id, minute, units_sampled, units_estimated,
       crashed_sampled, crashed_estimated)
       VALUES (\(report.serviceID.rawValue), \(report.releaseID.rawValue), \(report.receivedAt.minute), 0, 0, 1,
       \(weight.weight))
@@ -214,17 +225,18 @@ extension ReadTx {
       """) ?? 0
   }
 
-  /// The group's reports that arrived in `time`'s hour and keep their bodies.
-  public func keptBodies(of group: GroupID, inHourOf time: Timestamp) throws -> Int {
-    try db.value(keptBodiesQuery(of: group, inHourOf: time)) ?? 0
+  /// The group's reports that arrived in `time`'s hour and keep their bodies, those past `enough` left uncounted.
+  public func keptBodies(of group: GroupID, inHourOf time: Timestamp, enough: Int) throws -> Int {
+    try db.value(keptBodiesQuery(of: group, inHourOf: time, enough: enough)) ?? 0
   }
 }
 
-/// The read of `ReadTx.keptBodies`.
-func keptBodiesQuery(of group: GroupID, inHourOf time: Timestamp) -> SQL {
+/// The read of `ReadTx.keptBodies`. It ends at `enough`, as a server's ingest asks it for each error of a loop while it
+/// holds the writer: the hour's first bodies are the kept ones, so it reads few rows past them.
+func keptBodiesQuery(of group: GroupID, inHourOf time: Timestamp, enough: Int) -> SQL {
   let start = time.hour * 3_600_000_000
   return """
-    SELECT COUNT(*) FROM reports WHERE group_id = \(group.rawValue) AND blob_key IS NOT NULL
-    AND received_at >= \(start) AND received_at < \(start + 3_600_000_000)
+    SELECT COUNT(*) FROM (SELECT 1 FROM reports WHERE group_id = \(group.rawValue) AND blob_key IS NOT NULL
+    AND received_at >= \(start) AND received_at < \(start + 3_600_000_000) LIMIT \(enough))
     """
 }

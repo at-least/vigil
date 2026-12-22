@@ -376,7 +376,8 @@ func sentryInBuildFiles(_ files: [RepositoryFile]) -> [Finding] {
 /// An app that takes the SDK takes nothing with it but Kotlin's own serialization, which depends on the Kotlin
 /// standard library alone (server/SPEC.md 5.1): the SDK serves other apps too, and one library brings its own (a
 /// Connect client brought five into an app). The Swift SDK takes nothing beyond VigilWire, its own module, and so
-/// does VigilWireServer, the server's side of the API, which the SDK's own package holds and an app's leaves out.
+/// does VigilWireServer, the server's side of the API, which the SDK's own package holds and an app's leaves out, as it
+/// does the servers' API: VigilServerWire and its server's side.
 func sdkDependencies(_ files: [RepositoryFile]) -> [Finding] {
   var findings: [Finding] = []
   let gradlePath = "sdk/android/build.gradle"
@@ -554,15 +555,25 @@ struct SwiftSDKManifest {
     said:
       "VigilWire then VigilSDK alone: the batch's types, which the server takes too, and the SDK"
   )
-  /// The SDK's own package, which also holds the server's side of the API, as OneRPC writes it beside the types; an
-  /// app's leaves it out.
+  /// The SDK's own package, which also holds the server's side of the API and the servers' API, as OneRPC writes them
+  /// beside the types; an app's leaves them out.
   static let sdk = SwiftSDKManifest(
     path: "sdk/swift/Package.swift",
-    targets: ["VigilWire", "VigilSDK", "VigilWireServer"],
+    targets: [
+      "VigilWire", "VigilSDK", "VigilWireServer", "VigilServerWire", "VigilServerWireServer",
+    ],
     said:
-      "VigilWire, VigilSDK then VigilWireServer alone: the batch's types, which the server takes too, "
-      + "the SDK, and the server's side of the API, which OneRPC writes beside the types")
+      "VigilWire, VigilSDK, VigilWireServer, VigilServerWire then VigilServerWireServer alone: the batch's types, "
+      + "which the server takes too, the SDK, the server's side of the API, which OneRPC writes beside the types, and "
+      + "the servers' API, its types and its server's side")
 }
+
+/// What each target of the SDK's packages may depend on, its API's own types: the types themselves take nothing, and
+/// neither API's the other's.
+private let swiftSDKDependencies = [
+  "VigilSDK": "VigilWire", "VigilWireServer": "VigilWire",
+  "VigilServerWireServer": "VigilServerWire",
+]
 
 func swiftSDKManifest(_ manifest: String, _ wanted: SwiftSDKManifest) -> [Finding] {
   let path = wanted.path
@@ -578,8 +589,9 @@ func swiftSDKManifest(_ manifest: String, _ wanted: SwiftSDKManifest) -> [Findin
       Finding(place: path, message: "has the library targets \(names), want \(wanted.said)"))
   }
   for target in calls.targets {
+    let own = swiftSDKDependencies[target.name]
     guard let dependencies = target.dependencies, !dependencies.isEmpty,
-      dependencies != ["VigilWire"]
+      own == nil || dependencies != [own]
     else {
       continue
     }
@@ -588,7 +600,8 @@ func swiftSDKManifest(_ manifest: String, _ wanted: SwiftSDKManifest) -> [Findin
         place: path,
         message:
           "\(target.name) depends on \(dependencies.map { $0 ?? "<not a string literal>" }), want "
-          + "nothing but \"VigilWire\": an app gets the SDK with no dependency"))
+          + (own.map { "nothing but \"\($0)\"" } ?? "none")
+          + ": an app gets the SDK with no dependency"))
   }
   return findings
 }

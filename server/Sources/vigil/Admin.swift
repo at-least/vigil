@@ -642,6 +642,11 @@ struct ProjectCommand: AsyncParsableCommand {
           git log --format=%H -n 1000 | curl --fail-with-body \\
             -H "Authorization: Bearer $VIGIL_TOKEN" --data-binary @- \\
             "\(url)/api/v1/releases?project=\(project.slug)&service=<ios|android>&version=<version>&build=<build>"
+
+        A server's deploy step registers its release before it starts, its version the commit, with no build:
+          git log --format=%H -n 1000 | curl --fail-with-body \\
+            -H "Authorization: Bearer $VIGIL_TOKEN" --data-binary @- \\
+            "\(url)/api/v1/releases?project=\(project.slug)&service=<server's name>&version=<version>"
         """)
     }
   }

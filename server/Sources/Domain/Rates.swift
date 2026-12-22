@@ -15,7 +15,7 @@ public func rose(_ count: Sampled, expected: Expected<Sampled>) -> Bool {
   rose(count.records, expected.count)
 }
 
-/// A group's events rose over what the estimated sessions predict.
+/// A group's events rose over what the estimated units predict.
 public func rose(_ count: WholeCount, expected: Expected<Estimated>) -> Bool {
   rose(count.problems, expected.count)
 }
@@ -40,7 +40,7 @@ public func isSlower(_ p95: Int64, than before: Int64) -> Bool {
 public let fellMinExpected = 20.0
 public let fellShare = 0.5
 
-/// Operations sampled fell under what the sessions sampled predict.
+/// Operations sampled fell under what the window before predicts: by an app's sessions sampled, by a server's day before.
 public func fell(_ count: Sampled, expected: Expected<Sampled>) -> Bool {
   expected.count >= fellMinExpected && count.amount <= fellShare * expected.count
     && poissonAtMost(count.records, expected.count) < roseP
@@ -69,6 +69,13 @@ public func exposureThatShowsAFall(to count: Int, from opened: Int) -> Double {
     }
   }
   return exp(high)
+}
+
+/// Whether an operation whose runs of a day fell to `opened` from `predicted` would be told back by a day at the level
+/// before, though that day ran a standard deviation under it. A server's volume is found of no other: no later day holds
+/// more, so no verdict could be counted on to settle its fix.
+public func isToldBack(from opened: Int, to predicted: Expected<Sampled>) -> Bool {
+  predictedRunsThatShowAReturn(from: opened, of: predicted.count) <= predicted.count
 }
 
 /// Whether `count` events over `exposure` show a lower rate than `opened` over `openedOver`, by the same test.

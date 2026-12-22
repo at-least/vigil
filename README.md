@@ -103,7 +103,7 @@ says whether a commit passed on both systems, from the notes those runs push on 
 The programs of checks/ run from the repository's root:
 
 - `swift run --package-path checks --build-system native GenerateAPI` writes the
-  API's generated code anew, from sdk/swift/Schema/v1.
+  APIs' generated code anew, from sdk/swift/Schema.
 - `swift run --package-path checks --build-system native ReleaseSmoke` builds the
   server's binary, for a Debian 13 server, and starts it once; with `--in-debian`
   after it, it also runs it alone in a bare Debian 13 container.

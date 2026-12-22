@@ -107,6 +107,61 @@ extension WriteTx {
   }
 }
 
+extension WriteTx {
+  /// Adds `count` problems of the name in the minute `now` falls in: those from outside the sample a server counted and
+  /// sent no record of.
+  public func countProblems(
+    _ count: Int, of name: String, origin: ServiceID, service: ServiceID, release: ReleaseID,
+    at now: Timestamp
+  ) throws {
+    try db.execute(
+      """
+      INSERT INTO operation_minutes (service_id, name, minute, release_id, origin_service_id, count, failed,
+      over_budget, durations, problems)
+      VALUES (\(service.rawValue), \(name), \(now.minute), \(release.rawValue), \(origin.rawValue), 0, 0, 0,
+      '{}', \(count))
+      ON CONFLICT DO UPDATE SET problems = problems + excluded.problems
+      """)
+  }
+}
+
+extension ReadTx {
+  /// The name's problem operations of the release whose rows are kept, those past `enough` left uncounted, and of them
+  /// those that arrived from the start of `now`'s hour on.
+  public func keptProblems(
+    service: ServiceID, name: String, release: ReleaseID, at now: Timestamp, enough: Int
+  ) throws -> (inRelease: Int, thisHour: Int) {
+    let start = now.hour * 3_600_000_000
+    func kept(from: Int64) throws -> Int {
+      try db.value(
+        keptProblemsQuery(
+          service: service, name: name, release: release, from: from, enough: enough)) ?? 0
+    }
+    return (
+      try kept(from: 0), try kept(from: start)
+    )
+  }
+
+  /// Whether the trace's span is stored.
+  public func isStored(_ span: SpanRef) throws -> Bool {
+    try db.value(
+      """
+      SELECT EXISTS (SELECT 1 FROM operations WHERE trace_id = \(span.traceID) AND span_id = \(span.spanID))
+      """) ?? false
+  }
+}
+
+/// The read of `ReadTx.keptProblems`: those that arrived at `from` or later.
+func keptProblemsQuery(
+  service: ServiceID, name: String, release: ReleaseID, from: Int64, enough: Int
+) -> SQL {
+  """
+  SELECT COUNT(*) FROM (SELECT 1 FROM operations WHERE service_id = \(service.rawValue) AND name = \(name)
+  AND release_id = \(release.rawValue) AND problem AND counts AND received_at >= \(from)
+  LIMIT \(enough))
+  """
+}
+
 /// The sums of `operation_minutes` rows an `OperationCounts` is read from, its durations apart.
 private let operationSums: SQL = """
   SUM(operation_minutes.count) AS runs, SUM(operation_minutes.failed + operation_minutes.over_budget) AS failed,
@@ -124,55 +179,84 @@ extension ReadTx {
       SELECT name FROM operation_names WHERE service_id = \(service.rawValue) ORDER BY name
       """
     ).map { try $0["name"] as String }
-    return try names.compactMap { name in
+    return try names.compactMap { name -> OperationWindow? in
       let of: SQL = """
         operation_minutes.service_id = \(service.rawValue) AND operation_minutes.name = \(name)
         """
-      let sides: [(isAfter: Bool, rows: SQL)] = [
-        (
-          false,
-          """
-          \(sql: of) AND release_id <> \(release.rawValue)
-          AND minute BETWEEN \(before.lowerBound) AND \(before.upperBound)
-          """
-        ),
-        (
-          true,
-          """
-          \(sql: of) AND release_id = \(release.rawValue)
-          AND minute BETWEEN \(after.lowerBound) AND \(after.upperBound)
-          """
-        ),
+      let sides: [SQL] = [
+        """
+        \(sql: of) AND release_id <> \(release.rawValue)
+        AND minute BETWEEN \(before.lowerBound) AND \(before.upperBound)
+        """,
+        """
+        \(sql: of) AND release_id = \(release.rawValue)
+        AND minute BETWEEN \(after.lowerBound) AND \(after.upperBound)
+        """,
       ]
-      var counts: [OperationCounts] = []
-      // lookup: an origin's window, as the two sides each give a half of it; answered sorted by origin
-      var origins: [ServiceID: OriginWindow] = [:]
-      for side in sides {
-        for row in try db.rows(
-          """
-          SELECT origin_service_id, \(sql: operationSums) FROM operation_minutes WHERE \(sql: side.rows)
-          GROUP BY origin_service_id
-          """)
-        {
-          let origin: ServiceID = try row.raw("origin_service_id")
-          let runs = Sampled(records: try row["runs"])
-          var window =
-            origins[origin]
-            ?? OriginWindow(origin: origin, before: .zero, failedBefore: .zero, after: .zero)
-          if side.isAfter {
-            window.after = runs
-          } else {
-            window.before = runs
-            window.failedBefore = Sampled(records: try row["failed"])
-          }
-          origins[origin] = window
-        }
-        counts.append(try operationCounts(where: side.rows))
-      }
+      let counts = try sides.map { try operationCounts(where: $0) }
       guard counts != [.none, .none] else { return nil }
+      let byOrigin = try sides.map { try originRuns(where: $0) }
+      let origins = Set(byOrigin.joined().map(\.origin)).sorted { $0.rawValue < $1.rawValue }
+      func runs(_ side: Int, _ origin: ServiceID) -> OriginRuns {
+        byOrigin[side].first { $0.origin == origin }?.runs ?? .none
+      }
       return OperationWindow(
         name: name, before: counts[0], after: counts[1],
-        origins: origins.values.sorted { $0.origin.rawValue < $1.origin.rawValue })
+        origins: try origins.map {
+          OriginWindow(
+            before: runs(0, $0), after: try seen($0, runs(1, $0), since: after.lowerBound))
+        })
+    }
+  }
+
+  /// The release's operations of the name in the minutes by origin: those with a run there, and each of `origins`.
+  public func operationOrigins(
+    service: ServiceID, name: String, release: ReleaseID, minutes: ClosedRange<Int64>,
+    origins: [ServiceID]
+  ) throws -> [OriginSeen] {
+    let runs = try originRuns(
+      where: """
+        service_id = \(service.rawValue) AND name = \(name) AND release_id = \(release.rawValue)
+        AND minute BETWEEN \(minutes.lowerBound) AND \(minutes.upperBound)
+        """)
+    return try Set(runs.map(\.origin) + origins).sorted { $0.rawValue < $1.rawValue }.map {
+      origin in
+      try seen(
+        origin, runs.first { $0.origin == origin }?.runs ?? .none, since: minutes.lowerBound)
+    }
+  }
+
+  private func seen(_ origin: ServiceID, _ runs: OriginRuns, since minute: Int64) throws
+    -> OriginSeen
+  {
+    let settings: ServiceSettings? = try db.row(
+      "SELECT settings FROM services WHERE id = \(origin.rawValue)")?.json("settings")
+    guard let settings else {
+      fatalError(
+        "origin \(origin.rawValue) of an operation's runs has no row in services, which operation_minutes' foreign key names"
+      )
+    }
+    return OriginSeen(
+      origin: origin, runs: runs,
+      leastRate: settings.leastRate(since: Timestamp(rawValue: minute * 60_000_000)))
+  }
+
+  private func originRuns(where rows: SQL) throws -> [(origin: ServiceID, runs: OriginRuns)] {
+    try db.rows(
+      """
+      SELECT origin_service_id, \(sql: operationSums),
+      SUM((SELECT COALESCE(SUM(value), 0.0) FROM json_each(operation_minutes.durations))) AS estimated
+      FROM operation_minutes WHERE \(sql: rows) GROUP BY origin_service_id ORDER BY origin_service_id
+      """
+    ).map { row in
+      (
+        try row.raw("origin_service_id"),
+        OriginRuns(
+          count: Counted(
+            sampled: Sampled(records: try row["runs"]),
+            estimated: Estimated(weight: try row["estimated"])),
+          failed: Sampled(records: try row["failed"]))
+      )
     }
   }
 
@@ -311,7 +395,8 @@ extension ReadTx {
     ).map { (reason: try $0["reason"], count: try $0["count"]) }
   }
 
-  /// The kept problem operations of the name, or any of it when `problemsAlone` is false: the first and the newest
+  /// The kept problem operations of the name, or with them the sampled ones when `problemsAlone` is false (never one sent as
+  /// a problem's context, which no rule read): the first and the newest
   /// `newest`, oldest first.
   public func sampleOperations(
     service: ServiceID, name: String, problemsAlone: Bool, newest: Int
@@ -322,7 +407,7 @@ extension ReadTx {
       operations.reason, operations.attributes FROM operations
       JOIN releases ON releases.id = operations.release_id
       WHERE operations.service_id = \(service.rawValue) AND operations.name = \(name) AND operations.counts
-      AND (operations.problem OR \(!problemsAlone))
+      AND (operations.problem OR (\(!problemsAlone) AND operations.sampled))
       """
     let rows =
       try db.rows("\(sql: read) ORDER BY operations.id LIMIT 1")

@@ -65,6 +65,17 @@ let schema: [SQL] = [
     PRIMARY KEY ("release_id", "install")
   )
   """,
+  // a server's processes alone, each once: the host its SDK named. Never swept, as a process may outlive the kept days,
+  // and its row is one a start
+  """
+  CREATE TABLE "instances" (
+    "service_id" INTEGER NOT NULL REFERENCES "services"("id") ON DELETE CASCADE,
+    "instance" TEXT NOT NULL,
+    "host" TEXT NOT NULL,
+    "first_seen" INTEGER NOT NULL,
+    PRIMARY KEY ("service_id", "instance")
+  )
+  """,
   """
   CREATE TABLE "deploys" (
     "id" INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -104,11 +115,12 @@ let schema: [SQL] = [
     "kind" TEXT NOT NULL,
     "dedupe_key" TEXT NOT NULL UNIQUE,
     "logged_at" INTEGER,
+    "trace_id" TEXT,
     "blob_key" TEXT,
     "symbolication" JSONTEXT NOT NULL,
     "next_try_at" INTEGER,
     "counts" INTEGER NOT NULL,
-    "launch" JSONTEXT NOT NULL,
+    "launch" JSONTEXT,
     "group_id" INTEGER REFERENCES "groups"("id") ON DELETE SET NULL
   )
   """,
@@ -126,12 +138,12 @@ let schema: [SQL] = [
   CREATE INDEX "reports_by_group" ON "reports"("group_id", "received_at")
   """,
   """
-  CREATE TABLE "session_minutes" (
+  CREATE TABLE "exposure_minutes" (
     "service_id" INTEGER NOT NULL REFERENCES "services"("id") ON DELETE CASCADE,
     "release_id" INTEGER NOT NULL REFERENCES "releases"("id") ON DELETE CASCADE,
     "minute" INTEGER NOT NULL,
-    "sessions_sampled" INTEGER NOT NULL,
-    "sessions_estimated" REAL NOT NULL,
+    "units_sampled" INTEGER NOT NULL,
+    "units_estimated" REAL NOT NULL,
     "crashed_sampled" INTEGER NOT NULL,
     "crashed_estimated" REAL NOT NULL,
     PRIMARY KEY ("service_id", "release_id", "minute")
@@ -180,9 +192,9 @@ let schema: [SQL] = [
     PRIMARY KEY ("group_id", "dimension", "value")
   )
   """,
-  // `origin_service_id` is the service whose rate sampled it: an app's own, until a server follows an app's trace;
-  // `counts` is whether its launch was production's, and `problem` whether it failed, passed its budget or came from
-  // outside the sample, which sends problems alone
+  // `origin_service_id` is the service whose rate sampled it: an app's own, and of a server's
+  // the one its trace began at; `counts` is whether its sender was in production, and `problem` whether it failed, passed
+  // its budget or is an app's from outside the sample, which sends problems alone
   """
   CREATE TABLE "operations" (
     "id" INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -212,6 +224,11 @@ let schema: [SQL] = [
   // a brief reads a name's samples and its failures' reasons
   """
   CREATE INDEX "operations_by_name" ON "operations"("service_id", "name")
+  """,
+  // the keep rule counts a name's problems of a release and an hour, for each from outside the sample
+  """
+  CREATE INDEX "operations_problems" ON "operations"("service_id", "name", "release_id", "received_at")
+  WHERE "problem" AND "counts"
   """,
   // the names a service's operations are counted under, at most `maxOperationNames`
   """

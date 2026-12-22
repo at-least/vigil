@@ -18,23 +18,38 @@ extension Routes {
         throw .parameter(
           .required, name,
           "\(name) is required: POST "
-            + "/api/v1/releases?project=<slug>&service=<service>&version=<version>&build=<build> "
-            + "with the release's commits, newest first, one a line")
+            + "/api/v1/releases?project=<slug>&service=<service>&version=<version>&build=<build> (a server's "
+            + "without build) with the release's commits, newest first, one a line")
       }
       return value
     }
     let slug = try required("project")
     let serviceName = try required("service")
-    // a server's release is registered with its SDK, which is not built yet: any other name is a mistake
-    guard AppPlatform(rawValue: serviceName) != nil else {
-      throw APIError.parameter(
-        .invalid, "service",
-        "service is \(serviceName), and an app's release is registered as "
-          + AppPlatform.allCases.map(\.rawValue).joined(separator: " or ")
-          + ", the platform its SDK sends as")
+    let version: String
+    let build: String
+    switch ServiceKind(named: serviceName) {
+    case .app:
+      version = try required("version")
+      build = try required("build")
+    case .server:
+      guard isName(serviceName) else {
+        throw APIError.parameter(
+          .invalid, "service",
+          "service is \(serviceName): an app's release is registered as "
+            + AppPlatform.allCases.map(\.rawValue).joined(separator: " or ")
+            + ", and a server's by the name its SDK is configured with: a lower-case letter, then lower-case letters, "
+            + "digits and hyphens, at most \(maxNameLength)")
+      }
+      version = try required("version")
+      if let build = request.uri.queryParameters["build"] {
+        throw APIError.parameter(
+          .invalid, "build",
+          "build is \(build.isEmpty ? "empty" : String(build)), and \(serviceName) is a server's service, whose release is its version alone: leave "
+            + "build out, or register an app's release as "
+            + AppPlatform.allCases.map(\.rawValue).joined(separator: " or "))
+      }
+      build = ""
     }
-    let version = try required("version")
-    let build = try required("build")
     let body: String
     do {
       body = String(
@@ -167,7 +182,12 @@ struct DeployJSON: Encodable {
     var lookedAtMs: Int64?
     var before: ExposureJSON?
     var after: ExposureJSON?
+    /// Of an app.
     var sessionsToDecide: Int?
+    /// Of a server.
+    var rootOperationsToPass: Int?
+    /// Of a server: whether its window was a whole day its release served, on which alone volume is judged.
+    var holdsAWholeDay: Bool?
     var regressions: [Rose]?
     /// The release's errors in the window that made no group, when it had any, and the symbol files they lacked.
     var unsymbolicated: Unsymbolicated?
@@ -180,6 +200,8 @@ struct DeployJSON: Encodable {
       case waitsForFixes = "waits_for_fixes"
       case lookedAtMs = "looked_at_ms"
       case sessionsToDecide = "sessions_sampled_to_decide"
+      case rootOperationsToPass = "root_operations_sampled_to_pass"
+      case holdsAWholeDay = "holds_a_whole_day"
       case pendingReports = "pending_reports"
     }
   }
@@ -228,9 +250,15 @@ struct DeployJSON: Encodable {
         decided.reason = reason.rawValue
       }
       decided.lookedAtMs = evidence.lookedAt.milliseconds
-      decided.before = ExposureJSON(evidence.before)
-      decided.after = ExposureJSON(evidence.after)
-      decided.sessionsToDecide = evidence.sessionsToDecide.records
+      decided.before = ExposureJSON(evidence.before, of: evidence.service.kind)
+      decided.after = ExposureJSON(evidence.after, of: evidence.service.kind)
+      switch evidence.service {
+      case .app:
+        decided.sessionsToDecide = evidence.unitsToDecide.records
+      case .server(let day):
+        decided.rootOperationsToPass = evidence.unitsToDecide.records
+        decided.holdsAWholeDay = day == .wholeDay
+      }
       decided.regressions = evidence.regressions.map { regression in
         let (rule, group, operation) = named(regression.subject)
         return Rose(
@@ -252,23 +280,39 @@ struct DeployJSON: Encodable {
   }
 }
 
-/// Sessions and crashed sessions, estimated, with those sampled beside them.
-struct ExposureJSON: Encodable {
-  var sessions: Double
-  var sessionsSampled: Int
-  var crashed: Double
-  var crashedSampled: Int
+/// An app's sessions and crashed sessions, or a server's root operations, estimated, with those sampled beside them: a
+/// server sends no crash.
+enum ExposureJSON: Encodable {
+  case app(Exposure)
+  case server(Exposure)
 
   enum CodingKeys: String, CodingKey {
     case sessions, crashed
     case sessionsSampled = "sessions_sampled"
     case crashedSampled = "crashed_sampled"
+    case rootOperations = "root_operations"
+    case rootOperationsSampled = "root_operations_sampled"
   }
 
-  init(_ exposure: Exposure) {
-    sessions = exposure.sessions.estimated.weight
-    sessionsSampled = exposure.sessions.sampled.records
-    crashed = exposure.crashed.estimated.weight
-    crashedSampled = exposure.crashed.sampled.records
+  init(_ exposure: Exposure, of kind: ServiceKind) {
+    self =
+      switch kind {
+      case .app: .app(exposure)
+      case .server: .server(exposure)
+      }
+  }
+
+  func encode(to encoder: any Encoder) throws {
+    var container = encoder.container(keyedBy: CodingKeys.self)
+    switch self {
+    case .app(let exposure):
+      try container.encode(exposure.units.estimated.weight, forKey: .sessions)
+      try container.encode(exposure.units.sampled.records, forKey: .sessionsSampled)
+      try container.encode(exposure.crashed.estimated.weight, forKey: .crashed)
+      try container.encode(exposure.crashed.sampled.records, forKey: .crashedSampled)
+    case .server(let exposure):
+      try container.encode(exposure.units.estimated.weight, forKey: .rootOperations)
+      try container.encode(exposure.units.sampled.records, forKey: .rootOperationsSampled)
+    }
   }
 }

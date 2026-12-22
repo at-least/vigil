@@ -66,6 +66,17 @@ extension WriteTx {
       """)
   }
 
+  /// Keeps the host a server's process named, once.
+  public func addInstance(
+    _ instance: String, host: String, of service: ServiceID, at now: Timestamp
+  ) throws {
+    try db.execute(
+      """
+      INSERT INTO instances (service_id, instance, host, first_seen)
+      VALUES (\(service.rawValue), \(instance), \(host), \(now.rawValue)) ON CONFLICT DO NOTHING
+      """)
+  }
+
   /// Adds a production install of the release, by its digest (`installDigest`), while it has fewer than
   /// `liveInstalls`, the rule's whole need, answering how many distinct ones it then has; nil when the install was
   /// not added.
@@ -84,7 +95,9 @@ extension WriteTx {
       ?? 0
   }
 
-  /// Makes the release a deploy at `now`, after its service's latest deploy.
+  /// Makes the release a deploy at `now`, after the one of its service made last, whatever a clock set back since says
+  /// of their times. A server's, still watching, is looked at
+  /// now: the next deploy ends its window.
   public func insertDeploy(
     of release: ReleaseID, at now: Timestamp, range: CommitRange, verification: Verification
   ) throws -> DeployID {
@@ -92,7 +105,7 @@ extension WriteTx {
       """
       SELECT deploys.id FROM deploys JOIN releases ON releases.id = deploys.release_id
       WHERE releases.service_id = (SELECT service_id FROM releases WHERE id = \(release.rawValue))
-      ORDER BY deploys.at DESC, deploys.id DESC LIMIT 1
+      ORDER BY deploys.id DESC LIMIT 1
       """)?.raw("id")
     let id = try db.insert(
       """
@@ -100,25 +113,33 @@ extension WriteTx {
       VALUES (\(release.rawValue), \(now.rawValue), \(previous?.rawValue), \(try storedJSON(range)),
       \(try storedJSON(verification)))
       """)
+    try db.execute(
+      """
+      UPDATE deploys SET verification = json_set(verification, '$.watching.nextLookAt', \(now.rawValue))
+      WHERE id = \(previous?.rawValue) AND json_extract(verification, '$.watching') IS NOT NULL
+      AND (SELECT kind FROM services JOIN releases ON releases.service_id = services.id
+      WHERE releases.id = \(release.rawValue)) = \(ServiceKind.server.rawValue)
+      """)
     return DeployID(rawValue: id)
   }
 
-  /// Counts a session of the release in the minute `now` falls in: one sampled, and its weight.
-  public func countSession(
+  /// Counts a unit of the release's exposure, an app's session or a server's root operation, in the minute `now` falls in:
+  /// one sampled, and what it stands for.
+  public func countUnit(
     service: ServiceID, release: ReleaseID, at now: Timestamp, weight: Estimated
   ) throws {
     try db.execute(
       """
-      INSERT INTO session_minutes (service_id, release_id, minute, sessions_sampled, sessions_estimated,
+      INSERT INTO exposure_minutes (service_id, release_id, minute, units_sampled, units_estimated,
       crashed_sampled, crashed_estimated)
       VALUES (\(service.rawValue), \(release.rawValue), \(now.minute), 1, \(weight.weight), 0, 0) ON CONFLICT
-      DO UPDATE SET sessions_sampled = sessions_sampled + 1,
-      sessions_estimated = sessions_estimated + excluded.sessions_estimated
+      DO UPDATE SET units_sampled = units_sampled + 1,
+      units_estimated = units_estimated + excluded.units_estimated
       """)
   }
 
-  /// Stores a line as a row at its own time by the instance's clock, with its weight: 1/rate for a sampled install's,
-  /// 0 for one sent as a problem's context (`contextOf`), which counts nothing.
+  /// Stores a line as a row at its own time by the instance's clock, with its weight: 0 for one sent as a
+  /// problem's context, which counts nothing. `contextOf` names an app's problem; a server's trace finds its own.
   public func insertLine(
     _ line: Line, weight: Estimated, contextOf: StoredContext?, service: ServiceID,
     release: ReleaseID, instance: String, receivedAt: Timestamp
@@ -140,7 +161,7 @@ extension WriteTx {
   }
 
   /// Stores an operation with its weight and whether its install was sampled, or answers nil when its trace's span
-  /// is stored already. An app's operation is a root, and its origin the app's own service.
+  /// is stored already.
   public func insertOperation(
     _ operation: StoredOperationInput, service: ServiceID, release: ReleaseID, instance: String,
     receivedAt: Timestamp
@@ -181,6 +202,28 @@ extension WriteTx {
   }
 }
 
+extension WriteTx {
+  /// Stores a server's logged error, read and grouped by ingest itself, as it lacks no symbol file: the worker never sees
+  /// it. `traceID` is nil of one logged in no span, `blobKey` of one whose body the keep rule does not keep, `group` of one that counts toward nothing.
+  public func insertReadError(
+    _ symbolication: Symbolication, group: GroupID?, service: ServiceID, release: ReleaseID,
+    instance: String, at now: Timestamp, dedupeKey: String, loggedAt: Timestamp, traceID: String?,
+    blobKey: String?, counts: Bool
+  ) throws -> ReportID {
+    let id: Int64? = try db.value(
+      """
+      INSERT INTO reports (service_id, release_id, instance, received_at, kind, dedupe_key,
+      logged_at, trace_id, blob_key, symbolication, counts, group_id)
+      VALUES (\(service.rawValue), \(release.rawValue), \(instance), \(now.rawValue),
+      \(ReportKind.loggedError.rawValue), \(dedupeKey), \(loggedAt.rawValue), \(traceID), \(blobKey),
+      \(try storedJSON(symbolication)), \(counts), \(group?.rawValue))
+      ON CONFLICT (dedupe_key) DO NOTHING RETURNING id
+      """)
+    guard let id else { throw StoreError.storedTwice(dedupeKey: dedupeKey) }
+    return ReportID(rawValue: id)
+  }
+}
+
 /// The stored problem a line was sent as the context of.
 public enum StoredContext: Equatable, Sendable {
   case report(ReportID)
@@ -204,7 +247,7 @@ public struct StoredOperationInput: Equatable, Sendable {
   public var isRoot: Bool
   /// Only a production launch's operation counts toward rules and is shown as a sample.
   public var counts: Bool
-  /// It failed, passed its budget or came from outside the sample, which sends problems alone.
+  /// It failed or passed its budget, or an app's install outside the sample sent it, which sends problems alone.
   public var isProblem: Bool
 
   public init(
@@ -237,6 +280,12 @@ extension ReadTx {
     try db.value("SELECT app_binaries FROM releases WHERE id = \(release.rawValue)").map {
       try decoded([String].self, $0)
     }
+  }
+
+  /// Whether the release was deployed.
+  public func isDeployed(_ release: ReleaseID) throws -> Bool {
+    try db.value("SELECT EXISTS (SELECT 1 FROM deploys WHERE release_id = \(release.rawValue))")
+      ?? false
   }
 
   /// The reports the worker has not read.

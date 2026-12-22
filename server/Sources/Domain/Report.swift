@@ -1,7 +1,7 @@
 /// Where a report is in the symbolication queue.
 public enum Symbolication: Equatable, Sendable, Codable {
   case waiting
-  /// The worker read the report; each frame says what its symbol file named.
+  /// The worker read the report, or ingest a server's logged error; each frame says what its symbol file named.
   case done(Resolved)
   /// The worker could not read the report at all.
   case raw(Unresolved)

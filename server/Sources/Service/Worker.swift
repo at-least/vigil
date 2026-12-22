@@ -148,7 +148,8 @@ extension Service {
       let reportsInRelease = try tx.countError(report, in: group)
       keeps = keepsBody(
         reportsInRelease: reportsInRelease,
-        keptThisHour: try tx.read.keptBodies(of: group, inHourOf: report.receivedAt) - 1)
+        keptThisHour: try tx.read.keptBodies(
+          of: group, inHourOf: report.receivedAt, enough: keepPerHour + 1) - 1)
     }
     if !keeps {
       try tx.dropBodyAndContext(of: report.id)

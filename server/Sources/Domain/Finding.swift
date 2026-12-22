@@ -42,7 +42,7 @@ public struct Untracked: Equatable, Sendable, Codable {
   public var subject: Subject
   /// The group's reports, or the operation's problems, in [from, to].
   public var events: Int
-  /// What `events` is a rate over in [from, to]: the group's service's sessions, or the operation's runs.
+  /// What `events` is a rate over in [from, to]: the group's service's units, or the operation's runs.
   public var exposure: Counted
   public var from: Timestamp
   public var to: Timestamp
@@ -101,12 +101,17 @@ public struct UnsettledFix: Equatable, Sendable, Codable {
     case unsymbolicated(errors: Int)
     /// Its window held reports still to be read when it was decided, any of which may be of the error the fix was for.
     case pendingReports(Int)
-    /// Its window held `have` sessions, of the `need` this fix's rule judges it on: sampled or estimated, as the rule's
-    /// rate is (6.3).
-    case tooFewSessions(have: Int, need: Int)
+    /// Its window held `have` of its service's units, an app's sessions or a server's root operations, of the `need` this
+    /// fix's rule judges it on: sampled or estimated, as the rule's rate is (6.3).
+    case tooFewUnits(of: ServiceKind, have: Int, need: Int)
     /// Its window held too few runs of the fix's operation to judge it on, or a count that told neither: a verdict's
     /// evidence keeps no count of an operation, so which is not known.
     case tooFewOperations
+    /// Of a server's volume: its release served no whole day, which a volume's fix is judged on alone.
+    case noWholeDay
+    /// Of a server's volume: the day held too few of the operation's runs to tell its return, or a count that told
+    /// neither: a verdict's evidence keeps no count of an operation, so which is not known.
+    case tooFewRunsInItsDay
     /// Its window held enough, and a count or a p95 between what a fix leaves and what reopens it.
     case tooCloseToTell
     /// Its verdict came before the fix was declared or its release registered the commit, so it judged no fix.
@@ -128,12 +133,13 @@ public enum Verdict: Equatable, Sendable, Codable {
 public enum InconclusiveReason: String, Sendable, Codable, CaseIterable {
   /// A service's first deploy: on an empty database every error would read as new.
   case baseline
-  /// The window held no session.
+  /// The window held no session sampled, or of a server no root operation.
   case noData
-  /// `adoptionDeadline` passed before the release had the sessions to decide.
+  /// Its window ended (an app's at `adoptionDeadline`, a server's at `serverWindow` or its next deploy) before the
+  /// release had the sessions, or the root operations, to decide.
   case deadline
-  /// The release had the sessions, but the window before had fewer than `minSessions`: its crash rate was compared
-  /// with nothing, so no pass can be claimed.
+  /// The release had enough, but the window before had fewer than `minSessions`, or of a server `minRoots`: its rates
+  /// were compared with nothing, so no pass can be claimed.
   case tooFewBefore
   /// Every other rule would pass it, but its window holds unsymbolicated errors: what they are is unknown.
   case unsymbolicated
@@ -151,7 +157,9 @@ public enum Refusal: Error, Equatable, Sendable {
 public enum FixTerms: Equatable, Sendable {
   /// What a rate counts over what.
   public enum Counted: Equatable, Sendable {
-    case eventsOverSessions, crashesOverSessionsSampled, problemsOverRuns, problemsOverRunsSampled
+    case eventsOverExposure, crashesOverSessionsSampled, problemsOverRuns, problemsOverRunsSampled
+    /// Of runs of several origins, each held to its own share: the bound is their sum over the mix it was opened at.
+    case problemsOverRunsSampledByOrigin
   }
 
   /// A crash or a hang: no event at all.
@@ -162,6 +170,8 @@ public enum FixTerms: Equatable, Sendable {
   case duration(atMost: Int64, past: Int64, over: Int)
   /// About the runs sampled a thousand sessions sampled held before, over at least `over`.
   case volume(perThousand: Double, over: Int)
+  /// A server's: about the runs sampled a whole day held before, of the origins that had fallen (`fallenOrigins`).
+  case dailyVolume(runs: Double)
 }
 
 extension FindingSubject {

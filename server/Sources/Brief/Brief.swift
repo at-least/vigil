@@ -6,6 +6,8 @@ public import Setup
 public struct Brief: Equatable, Sendable {
   public var id: FindingID
   public var project: String
+  /// The kind of the subject's service, which says what its exposure counts.
+  public var kind: ServiceKind
   public var subject: FindingSubject
   public var state: FindingState
   public var openedAt: Timestamp
@@ -34,7 +36,7 @@ public struct Brief: Equatable, Sendable {
   public var unsettledFix: [UnsettledFix]
 
   public init(
-    id: FindingID, project: String, subject: FindingSubject, state: FindingState,
+    id: FindingID, project: String, kind: ServiceKind, subject: FindingSubject, state: FindingState,
     openedAt: Timestamp, opening: Opening, group: GroupFacts?, operation: OperationFacts?,
     related: [GroupLine], earlier: [EarlierFinding], crashesByGroup: [GroupLine], ranOn: [Share],
     samples: [Sample], gaps: [Gap], log: [LoggedEntry], fixTerms: FixTerms,
@@ -42,6 +44,7 @@ public struct Brief: Equatable, Sendable {
   ) {
     self.id = id
     self.project = project
+    self.kind = kind
     self.subject = subject
     self.state = state
     self.openedAt = openedAt
@@ -135,6 +138,19 @@ public struct GroupFacts: Equatable, Sendable {
   }
 }
 
+/// What a look held of an operation's runs that one service's instances started the traces of.
+public struct OriginFacts: Equatable, Sendable {
+  public var service: String
+  public var before: OriginRuns
+  public var after: OriginRuns
+
+  public init(service: String, before: OriginRuns, after: OriginRuns) {
+    self.service = service
+    self.before = before
+    self.after = after
+  }
+}
+
 /// An operation's counts in each release and why it fails.
 public struct OperationFacts: Equatable, Sendable {
   public struct OfRelease: Equatable, Sendable {
@@ -163,12 +179,18 @@ public struct OperationFacts: Equatable, Sendable {
   public var byRelease: [OfRelease]
   /// Of its kept failures, the most frequent first.
   public var reasons: [Reason]
+  /// The origins the look's rule judged it by, empty where the rule takes its runs as one.
+  public var origins: [OriginFacts]
 
-  public init(service: String, name: String, byRelease: [OfRelease], reasons: [Reason]) {
+  public init(
+    service: String, name: String, byRelease: [OfRelease], reasons: [Reason],
+    origins: [OriginFacts]
+  ) {
     self.service = service
     self.name = name
     self.byRelease = byRelease
     self.reasons = reasons
+    self.origins = origins
   }
 }
 

@@ -125,6 +125,6 @@ import VigilWire
       headers: [(name: "Authorization", value: "Bearer \(ci)")], body: Data(c1.utf8))
     #expect(refused.status == 400)
     let body = String(decoding: refused.body, as: UTF8.self)
-    #expect(body.contains("service is iOS, and an app's release is registered as ios or android"))
+    #expect(body.contains("service is iOS: an app's release is registered as ios or android, and"))
   }
 }

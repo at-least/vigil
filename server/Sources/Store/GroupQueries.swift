@@ -27,16 +27,16 @@ extension GroupHour {
   }
 }
 
-extension SessionHour {
+extension ExposureHour {
   init(row: SQLiteRow) throws {
-    self.init(hour: try row["hour"], exposure: try Exposure(sums: row))
+    self.init(hour: try row["hour"], kind: try row.raw("kind"), exposure: try Exposure(sums: row))
   }
 }
 
-/// The sums `Exposure(sums:)` reads, of `session_minutes` rows.
-let sessionSums: SQL = """
-  COALESCE(SUM(sessions_sampled), 0) AS sessions_sampled,
-  COALESCE(SUM(sessions_estimated), 0.0) AS sessions_estimated,
+/// The sums `Exposure(sums:)` reads, of `exposure_minutes` rows.
+let exposureSums: SQL = """
+  COALESCE(SUM(units_sampled), 0) AS units_sampled,
+  COALESCE(SUM(units_estimated), 0.0) AS units_estimated,
   COALESCE(SUM(crashed_sampled), 0) AS crashed_sampled,
   COALESCE(SUM(crashed_estimated), 0.0) AS crashed_estimated
   """
@@ -44,9 +44,9 @@ let sessionSums: SQL = """
 extension Exposure {
   init(sums row: SQLiteRow) throws {
     self.init(
-      sessions: Counted(
-        sampled: Sampled(records: try row["sessions_sampled"]),
-        estimated: Estimated(weight: try row["sessions_estimated"])),
+      units: Counted(
+        sampled: Sampled(records: try row["units_sampled"]),
+        estimated: Estimated(weight: try row["units_estimated"])),
       crashed: Counted(
         sampled: Sampled(records: try row["crashed_sampled"]),
         estimated: Estimated(weight: try row["crashed_estimated"])))
@@ -116,17 +116,18 @@ extension ReadTx {
     ).map(GroupHour.init(row:))
   }
 
-  /// A project's sessions and crashed sessions by hour in the minutes [from, to], oldest first.
-  public func sessionHours(project: ProjectID, fromMinute: Int64, toMinute: Int64) throws
-    -> [SessionHour]
+  /// The exposure of a project's apps, and of its servers, by hour in the minutes [from, to], oldest first.
+  public func exposureHours(project: ProjectID, fromMinute: Int64, toMinute: Int64) throws
+    -> [ExposureHour]
   {
     try db.rows(
       """
-      SELECT minute / 60 AS hour, \(sql: sessionSums) FROM session_minutes
-      WHERE service_id IN (\(sql: servicesOf(project))) AND minute BETWEEN \(fromMinute) AND \(toMinute)
-      GROUP BY hour ORDER BY hour
+      SELECT minute / 60 AS hour, services.kind, \(sql: exposureSums) FROM services
+      JOIN exposure_minutes ON exposure_minutes.service_id = services.id
+      WHERE services.project_id = \(project.rawValue) AND minute BETWEEN \(fromMinute) AND \(toMinute)
+      GROUP BY hour, services.kind ORDER BY hour, services.kind
       """
-    ).map(SessionHour.init(row:))
+    ).map(ExposureHour.init(row:))
   }
 
   /// A group's reports received in [from, to] with an id below `beforeID`, newest first, at most `limit`.
@@ -167,7 +168,7 @@ extension ReadTx {
     ).map { row in
       (
         try GroupEvent(row: row), try row.json("symbolication"),
-        (try row.json("launch") as ReportLaunch).appBinaries
+        (try row.jsonIfAny("launch") as ReportLaunch?)?.appBinaries ?? []
       )
     }
   }

@@ -99,7 +99,7 @@ One name per concept, in code, SQL, CLI and JSON alike.
 | instance | one running copy of a service: an app's **install** (one copy on one device, a random UUID the SDK keeps; never an account) or a server's process (a random UUID its SDK makes at the process's start) |
 | session | one start of an instance: an app's launch with the SDK started in it, a server's process start |
 | line | one log line an instance wrote: time, severity, message, attributes, and the trace and span it was written in |
-| operation | one named piece of work with its outcome (`ok` or `failed`, with a reason), its duration and attributes, in a trace: an app's `Vigil.operation` and a server's span are both one; a **root** operation is one that began in its own process: every operation of an app, and a server's span with no parent or a remote one (its parent in another process, as its context says), which the server SDK marks `root` on the wire; a server's span is a root whether or not an app's operation is its parent |
+| operation | one named piece of work with its outcome (`ok` or `failed`, with a reason), its duration and attributes, in a trace: an app's `Vigil.operation` and a server's span are both one; a **root** operation is one that began in its own process: every operation of an app, and a server's span with no parent or a remote one (its parent in another process, as the wire says of it); a server's span is a root whether or not an app's operation is its parent |
 | trace | the operations and lines of one trace id, across an app and the servers its requests reached |
 | report | one platform report (an Android exit record or a MetricKit diagnostic, stored as the platform wrote it), or a logged error |
 | logged error | a line at or above its service's threshold (`error` unless set), sent as a report of its own with its **site**, where it was logged: Swift's `#fileID`, `#function` and `#line`, the JVM's stack past the SDK, or a server's logger call's `file`, `function` and `line`; its **event** is an app's launch that logged it (sent once a launch with its count) or a server's one occurrence (5.4) |
@@ -116,7 +116,7 @@ One name per concept, in code, SQL, CLI and JSON alike.
 | setup gap | a release step's missing part (a registration, a symbol file); computed when read, never stored |
 | brief | a finding rendered for an agent: Markdown, bounded, deterministic |
 | symbol file | what a release step uploads so frames resolve: an R8 mapping, a dSYM's DWARF file, an unstripped ELF library; found by the debug id inside it |
-| credential | an ingest key (a project's: of kind `app`, which every app binary holds, or `server`, which only its servers' environments hold; `SendRecords` and `GetSettings` take both, each for its own platforms) or an API token (scope `ci` or `agent`) |
+| credential | an ingest key (a project's: of kind `app`, which every app binary holds, or `server`, which only its servers' environments hold; `SendRecords` and `GetSettings` take the first, `SendServerRecords` and `GetServerSettings` the second) or an API token (scope `ci` or `agent`) |
 
 A finding's subject and state are enums, so a state that cannot occur cannot be written:
 
@@ -176,15 +176,15 @@ window's rows, never the table's.
   replaced with when (`replacedRates`), which ingest still takes for `rateHeldFor` after (an install asks for
   its settings once a day, and a batch sealed before may wait a day on its device), so two changes within that time
   refuse no install that asked before both; a change drops the replaced rates past it.
-- `releases(id, service_id, version, build NULL, registered_at NULL, commits JSON NULL, debug_ids JSON, app_binaries JSON NULL)`,
-  `UNIQUE(service_id, version, build)`; a server's release has no build. `debug_ids` holds every debug id of the
-  app's own the release named, with its kind and, when a report's frame said it, its binary's file name (`binaryName`,
-  which a declaration of a symbol-less binary takes): the launch's (the iOS executable's UUID, the R8 map id) and those
-  its reports' frames named in the app's own binaries (an embedded framework listed in `platform.ios.appBinaries`, an
-  NDK library inside the APK, under `/data/app/`). System libraries are never the app's: a report names a dozen beside
-  its own, and no upload can answer them. `app_binaries JSON NULL` is the binaries a production launch of the release
-  listed (`platform.ios.appBinaries`), recorded once: a diagnostic of the release is grouped by them whichever build's
-  launch sends it.
+- `releases(id, service_id, version, build, registered_at NULL, commits JSON NULL, debug_ids JSON, app_binaries JSON
+  NULL)`, `UNIQUE(service_id, version, build)`; a server's release has no build, kept as `''`. `debug_ids` holds every
+  debug id of the app's own the release named, with its kind and, when a report's frame said it, its binary's file name
+  (`binaryName`, which a declaration of a symbol-less binary takes): the launch's (the iOS executable's UUID, the R8 map
+  id) and those its reports' frames named in the app's own binaries (an embedded framework listed in
+  `platform.ios.appBinaries`, an NDK library inside the APK, under `/data/app/`). System libraries are never the app's:
+  a report names a dozen beside its own, and no upload can answer them. `app_binaries JSON NULL` is the binaries a
+  production launch of the release listed (`platform.ios.appBinaries`), recorded once: a diagnostic of the release is
+  grouped by them whichever build's launch sends it.
 - `release_installs(release_id, install)`: an app release's first `liveInstalls` production installs, the rule's whole
   need, so it holds no more rows a release and is never swept (it has no time to sweep by, and the last of those installs
   added again after a sweep would deploy a release twice). `install` is the first 8 bytes of the SHA-256 of the
@@ -193,57 +193,61 @@ window's rows, never the table's.
 - `deploys(id, release_id, at, previous_id NULL, range JSON, verification JSON)`, where `range` is
   `known([CommitSHA])` or `unknown(reason)` and `verification` is `watching(nextLookAt)` or `decided(Verdict,
   Evidence)`.
-- `batches(project_id, batch_id, received_at)`, primary key (project_id, batch_id): an app's batch is stored once.
+- `batches(project_id, batch_id, received_at)`, primary key (project_id, batch_id): a batch, an app's or a server's, is
+  stored once.
 - `reports(id, service_id, release_id, instance, received_at, kind, dedupe_key UNIQUE, logged_at NULL, trace_id NULL,
-  blob_key NULL, symbolication JSON, next_try_at NULL, group_id NULL, counts, launch JSON NULL)`. `logged_at` is a logged
-  error's own time, the instance's, which a brief's sample reads its instance's lines back from (5.3); a platform's
-  report has none. `counts` is whether its sender was in production, an app's launch or a server's process: no other
-  report counts toward sessions, groups and rules (6.1). `launch` is what the app's launch that sent it said of where it ran (its OS
-  version and device model, the app's binaries on iOS: those the report's own release recorded, else the sending
-  launch's `platform.ios.appBinaries`, and the rate its install was sampled at, none outside the sample, which a
-  crash's session count reads), which grouping and the counts read beside the body; a server's report has none. `kind` is `androidExit`, `metricKitDiagnostic` or `loggedError`. `dedupe_key` is (install, pid, timestamp)
-  for an exit record, the payload's hash for a diagnostic, (instance, batch, its place in the batch) for a
-  logged error, an app's or a server's.
-  `symbolication` is `waiting`, `done(Resolved)` (the worker read the report: its outcome, and its error's exceptions
-  with their frames, each frame saying what its symbol file named), `raw(Unresolved)` (the body is no report the
-  server reads, or its file is gone) or `failed(FailedRead)` (a file it needs could not be read: which, the attempts,
-  and when it is read again, which `next_try_at` repeats, written with it, so the queue's query reads a plain index and
-  parses no JSON); the table is the symbolication queue.
+  blob_key NULL, symbolication JSON, next_try_at NULL, group_id NULL, counts, launch JSON NULL)`. `logged_at` is a
+  logged error's own time, the instance's, which a brief's sample reads its instance's lines back from (5.3); a
+  platform's report has none. `counts` is whether its sender was in production, an app's launch or a server's process:
+  no other report counts toward sessions, groups and rules (6.1). `launch` is what the app's launch that sent it said of
+  where it ran (its OS version and device model, the app's binaries on iOS: those the report's own release recorded,
+  else the sending launch's `platform.ios.appBinaries`, and the rate its install was sampled at, none outside the
+  sample, which a crash's session count reads), which grouping and the counts read beside the body; a server's report
+  has none. `kind` is `androidExit`, `metricKitDiagnostic` or `loggedError`. `dedupe_key` is (install, pid, timestamp)
+  for an exit record, the payload's hash for a diagnostic, (instance, batch, its place in the batch) for a logged error,
+  an app's or a server's. `symbolication` is `waiting`, `done(Resolved)` (the worker read the report: its outcome, and
+  its error's exceptions with their frames, each frame saying what its symbol file named), `raw(Unresolved)` (the body
+  is no report the server reads, or its file is gone) or `failed(FailedRead)` (a file it needs could not be read: which,
+  the attempts, and when it is read again, which `next_try_at` repeats, written with it, so the queue's query reads a
+  plain index and parses no JSON); the table is the symbolication queue. A server's logged error never waits in it: its
+  site needs no symbol file, so ingest reads, groups and counts it in the transaction that stores it.
 - `groups(id, service_id, fingerprint, title, outcome, first_release_id, UNIQUE(service_id, fingerprint))`,
   `first_release_id` the release of its first production report, which new_error reads: the fingerprint is the
   SHA-256 of the outcome and each exception's type with its innermost `framesPerFingerprint` deciding frames (function names, or the
   binary's file name and offset where none names one; no lines); the title the first exception (a logged error's
   site) and its message's first line; `outcome` its errors' (crash, hang, loggedError), which crash_rate's brief and
   the daily pass's order read.
-- `instances(service_id, instance, host, first_seen)`, a server's processes alone, written once an instance: the host
-  name its SDK sent, which `logs` and `trace` answer beside the instance, so an agent tells a cluster's machines apart.
+- `instances(service_id, instance, host, first_seen)`, a server's processes alone, written once an instance and never
+  swept (a process may outlive `keptDays`, and its row is one a start): the host name its SDK sent, which `logs` and
+  `trace` answer beside the instance, so an agent tells a cluster's machines apart.
 - `lines(id, service_id, release_id, instance, at, received_at, severity, message, attributes JSON, trace_id NULL,
   span_id NULL, weight, context_of_report NULL, context_of_operation NULL)`, indexed by (service_id, at), (service_id,
   severity, at) and (trace_id), and by each `context_of_` where it is set: `at` is the instance's time, which a window
   reads; `received_at` its arrival, which the sweep reads; `weight` 0 for a line sent only as a problem's context (the
   report or operation it came with, whose row takes it when deleted, and the worker with the report's body), which
-  counts nothing. The indexes over severity and trace come with their readers (stages 24 and 26).
+  counts nothing; a line sent with a server's trace as its problem's context names none, as its trace finds it. The
+  indexes over severity and trace come with their readers (stages 24 and 26).
 - `operations(id, service_id, release_id, instance, trace_id, span_id, parent_span_id NULL, name, started_at,
   received_at, duration_us, outcome, reason NULL, attributes JSON, count, weight, sampled, origin_service_id, is_root,
-  counts, problem, UNIQUE(trace_id, span_id))`, indexed by (service_id, name), and by (trace_id) with its
-  reader (stage 26); `counts` is whether its launch was production's and `problem` whether it was one, which a brief's
-  samples and reasons read: a sampled operation, and every failed one or one past its budget; on a server, with
-  weight 0, one sent only as a held trace's context (stage 25: no app's operation is sent as context).
-- Counts, written in the transaction that stores what they count: `session_minutes(service, release, minute,
-  sessions_sampled, sessions_estimated, crashed_sampled, crashed_estimated)`, what was sampled (`Sampled`) beside its
-  weights' sum (`Estimated`); the problem counts, whole (`WholeCount`), as every problem is sent and weighs 1 and a
-  logged error's `count` feeds none (5.1): `error_minutes(group, release, minute, count)`, `group_releases(group,
-  release, events)`, `unsymbolicated_minutes(release, minute, missing JSON, count)` (the unsymbolicated errors, by the
-  sorted symbol files each lacked), `group_installs(group, hour, instance)` capped at `installsPerHour`,
-  `group_shares(group, dimension, value, count)` over `os_version` and `device_model`, `operation_minutes(service, name,
-  minute, release, origin, count, failed, over_budget, durations JSON, problems)` (`count`, `failed`, `over_budget` (of
-  those that ended ok, so one that did both counts once) and `durations`, a histogram of fixed buckets,
-  `durationBuckets`, from which a percentile is read, over the sampled operations alone, the rate rules' population, one
-  row an origin (6.3); in the histogram every sampled one weighs 1/rate, a problem too, as it is one of the sample
-  there; `problems` every failed or over-budget one however it came, a server's counted problems included (5.4), which
-  `untracked` and the brief read; a name past the service's `maxOperationNames` is counted as `(other)`, 5.1),
-  `operation_names(service, name)`, the names that hold those places, one left without a count by the sweep giving up
-  its own, and `root_minutes(service, release, minute, count)`, a server's exposure.
+  counts, problem, UNIQUE(trace_id, span_id))`, indexed by (service_id, name), and by (trace_id) with its reader (stage
+  26); `counts` is whether its launch was production's and `problem` whether it was one, which a brief's samples and
+  reasons read: a sampled operation, and each problem from outside the sample the keep rule keeps (6.3); on a server,
+  with weight 0, one sent only as a held trace's context (stage 25: no app's operation is sent as context).
+- Counts, written in the transaction that stores what they count: `exposure_minutes(service, release, minute,
+  units_sampled, units_estimated, crashed_sampled, crashed_estimated)`, a unit being an app's session or a server's root
+  operation, what was sampled (`Sampled`) beside its weights' sum (`Estimated`); the problem counts, whole
+  (`WholeCount`), as every problem is sent and weighs 1 and a logged error's `count` feeds none (5.1):
+  `error_minutes(group, release, minute, count)`, `group_releases(group, release, events)`,
+  `unsymbolicated_minutes(release, minute, missing JSON, count)` (the unsymbolicated errors, by the sorted symbol files
+  each lacked), `group_installs(group, hour, instance)` capped at `installsPerHour`, `group_shares(group, dimension,
+  value, count)` over `os_version` and `device_model`, `operation_minutes(service, name, minute, release, origin, count,
+  failed, over_budget, durations JSON, problems)` (`count`, `failed`, `over_budget` (of those that ended ok, so one that
+  did both counts once) and `durations`, a histogram of fixed buckets, `durationBuckets`, from which a percentile is
+  read, over the sampled operations alone, the rate rules' population, one row an origin (6.3); in the histogram every
+  sampled one weighs 1/rate, a problem too, as it is one of the sample there; `problems` every failed or over-budget one
+  however it came, a server's counted problems included (5.4), which `untracked` and the brief read; a name past the
+  service's `maxOperationNames` is counted as `(other)`, 5.1), and `operation_names(service, name)`, the names that hold
+  those places, one left without a count by the sweep giving up its own.
 - `findings(id, project_id, subject JSON, state JSON, opened_at, evidence JSON)`, `evidence` a `FindingEvidence`
   (the deploy whose look opened it with the regression it found and the rate it found, or the untracked subject's
   week), and `finding_log(id, finding_id, at, author, entry JSON)`: one log, so who moved a finding with which words
@@ -354,37 +358,38 @@ a version or a build, or with an empty one, does: no dSYM could be found for its
 that names an empty release with 400. An Android app with no `versionName`, or an empty one, throws at `start` for the
 same refusal.
 
-- **One source.** The API is a OneRPC schema under sdk/swift/Schema/v1, plain Swift no target compiles:
-  `SendRecords`' and `GetSettings`' inputs and outputs, the types their fields hold, and the error shape
-  (`ErrorBody`). checks/'s GenerateAPI writes from it, with OneRPC at an exact tag and sdk/swift the root its paths
-  follow from, `API.generated.swift` in VigilWire (the types and the client the Swift SDK calls; a target of
-  sdk/swift/Package.swift and of the root Package.swift, so the SDK still takes nothing from outside, and the server
-  takes sdk/swift by path for it), the server's `API.server.generated.swift` in VigilWireServer (`oneRPCAnswer` and
-  the handler protocols, so a method the server does not handle does not compile; a target of sdk/swift/Package.swift
-  alone, which HTTP alone takes, as no app needs it), and the Android SDK's `Api.generated.kt` (kotlinx.serialization
-  types and the client, each `internal`, so an app that takes the SDK can name none of them). GenerateAPITests, in the
-  gate's tests, fails while a generated file differs from what the schema generates. The wire format (JSON names, a
-  missing or null key refused unless its field is `T?`, numbers, times) is OneRPC's and is tested in OneRPC on every
-  shape it writes: no test here holds it, and no coder of it is written here.
+- **One source.** The API is a OneRPC schema under sdk/swift/Schema/v1, plain Swift no target compiles: `SendRecords`'
+  and `GetSettings`' inputs and outputs, the types their fields hold, and the error shape (`ErrorBody`). checks/'s
+  GenerateAPI writes from it, with OneRPC at an exact tag and sdk/swift the root its paths follow from,
+  `API.generated.swift` in VigilWire (the types and the client the Swift SDK calls; a target of sdk/swift/Package.swift
+  and of the root Package.swift, so the SDK still takes nothing from outside, and the server takes sdk/swift by path for
+  it), the server's `API.server.generated.swift` in VigilWireServer (`oneRPCAnswer` and the handler protocols, so a
+  method the server does not handle does not compile; a target of sdk/swift/Package.swift alone, which HTTP alone takes,
+  as no app needs it), and the Android SDK's `Api.generated.kt` (kotlinx.serialization types and the client, each
+  `internal`, so an app that takes the SDK can name none of them). GenerateAPITests, in the gate's tests, fails while a
+  generated file differs from what the schema generates. The wire format (JSON names, a missing or null key refused
+  unless its field is `T?`, numbers, times) is OneRPC's and is tested in OneRPC on every shape it writes: no test here
+  holds it, and no coder of it is written here. The servers' API is a second schema, sdk/swift/Schema/server-v1 (5.4),
+  written the same way as VigilServerWire and VigilServerWireServer, which no app's package holds; each module has an
+  `API` of its own, so a file imports one of them alone.
 - **The batch.** `batchID` and the launch's `installID` are lowercase UUIDs; `launch` holds `version` and `build`,
   `environment`, `osVersion`, `deviceModel`, `sampled` with the `rate` it was decided at, the `threshold` its logged
-  errors were sent at, and `platform`, which is
-  `ios`, `android` or `server` (its service's name and its process's `host`) with what that platform alone has, and
-  which names the service; a record may carry its own `sampled`, `rate` and `origin`, a server's always do (its
-  records differ within one batch, each trace decided on its own), an app's take the launch's; `records` is the
-  batch's records, each a `line`, an `operation` or a report (an `androidExit`, a `metricKitDiagnostic` or a
-  `loggedError`), and a line sent as a problem's context names that problem's place in `records` (`contextOf`). An install with no settings yet sends `sampled` false at the rate 1 and the threshold `error`.
-  Ingest (`Ingest.plan`) refuses with 400 a batch whose ids are no UUIDs, an empty `version` or `build` (no release is
-  named ""), a rate outside (0, 1], or a sampled launch's rate its service has not held in the last `rateHeldFor` (its
-  settings' `replacedRates`: the app key is in every app binary, and a forged rate would be a forged weight; a launch
-  outside the sample sends nothing its rate weighs), an exit record's `traceBase64` that is no base64 or a number of its past Android's
-  32 bits, a logged error under the batch's own `threshold` or whose JVM site holds no frame, a trace
-  or span id that is not the lowercase hex digits of its length, or a line's trace id without its span id or the
-  reverse, a line's `contextOf` that names no report or operation of the batch, or one a sampled launch sends (it sends every record of itself), a line or a `launchStart` of a launch outside the sample that is no
-  problem's context (it would count where it was never sampled), a count under 1 or a negative duration, a threshold
-  or an outcome or a logged error's severity it does not know, each naming its field's path; it skips a line of a
-  severity it does not know, counted in the batch's journal line (`unreadable`); an `environment` other than `production` counts nothing; a key
-  it does not know is ignored, so a later SDK's new field or list reaches an older server as nothing, never as a
+  errors were sent at, and `platform`, which is `ios` or `android` with what that platform alone has, and which names
+  the service; `records` is the batch's records, each a `line`, an `operation` or a report (an `androidExit`, a
+  `metricKitDiagnostic` or a `loggedError`), and a line sent as a problem's context names that problem's place in
+  `records` (`contextOf`). An install with no settings yet sends `sampled` false at the rate 1 and the threshold
+  `error`. Ingest (`Ingest.plan`) refuses with 400 a batch whose ids are no UUIDs, an empty `version` or `build` (no
+  release is named ""), a rate outside (0, 1], or a sampled launch's rate its service has not held in the last
+  `rateHeldFor` (its settings' `replacedRates`: the app key is in every app binary, and a forged rate would be a forged
+  weight; a launch outside the sample sends nothing its rate weighs), an exit record's `traceBase64` that is no base64
+  or a number of its past Android's 32 bits, a logged error under the batch's own `threshold` or whose JVM site holds no
+  frame, a trace or span id that is not the lowercase hex digits of its length, or a line's trace id without its span id
+  or the reverse, a line's `contextOf` that names no report or operation of the batch, or one a sampled launch sends (it
+  sends every record of itself), a line or a `launchStart` of a launch outside the sample that is no problem's context
+  (it would count where it was never sampled), a count under 1 or a negative duration, a threshold or an outcome or a
+  logged error's severity it does not know, each naming its field's path; it skips a line of a severity it does not
+  know, counted in the batch's journal line (`unreadable`); an `environment` other than `production` counts nothing; a
+  key it does not know is ignored, so a later SDK's new field or list reaches an older server as nothing, never as a
   refusal. A batch without a field the schema does not write `T?`, or of a platform or a record of no known kind, is a
   400 too, OneRPC's, which names the field; a body that is wrong as a whole, or that holds a fraction or a number past
   Int64 in an integer field, whose place Foundation's decoder does not give, has no field to name, and its answer no
@@ -487,14 +492,14 @@ such a file.
   vigil command, and answers the ids it read. A mapping without `pg_map_id` is refused: nothing in the app would
   name it; so is a stripped binary, which names no line. The body is stored once per id, under
   `symbols/<project>/<kind>/<debug id>`, an upload of the same kind and id replacing it.
-- `POST /api/v1/releases?project=&service=&version=&build=` (a server's without `build`) with the commits, newest first, as the body, one whole SHA (40 or
-  64 hex digits) a line as `git log --format=%H -n 1000` prints them (LF or CRLF), a line of anything else refused: a
-  registration. The step needs no previous release's name: a range starts after the previous deploy's newest commit,
-  of the same service, which must be among them. An app's
-  release step sends it last, so a release whose symbol files were refused is not registered; a server's deploy step
-  sends it before the new release starts, so the deploy its first record makes has its range. It never makes a
-  deploy, and CI never waits for a verdict. `service=` is `ios` or `android` until stage 25 takes a server's
-  registration: any other name is refused, as a typo would register nothing the apps send.
+- `POST /api/v1/releases?project=&service=&version=&build=` (a server's without `build`) with the commits, newest first,
+  as the body, one whole SHA (40 or 64 hex digits) a line as `git log --format=%H -n 1000` prints them (LF or CRLF), a
+  line of anything else refused: a registration. The step needs no previous release's name: a range starts after the
+  previous deploy's newest commit, of the same service, which must be among them. An app's release step sends it last,
+  so a release whose symbol files were refused is not registered; a server's deploy step sends it before the new release
+  starts, so the deploy its first record makes has its range. It never makes a deploy, and CI never waits for a verdict.
+  `service=` is `ios` or `android`, or a server's own name (`isName`), which takes no `build=`: one sent with it is
+  refused, as it is an app's registration under a mistyped name.
 - `project create` prints the curl calls, the apps' SDKs' start call and the server SDK's configuration.
 
 ### 5.3 The agents
@@ -620,69 +625,90 @@ the fields marks which of them are a client's (`untrusted`).
 
 ### 5.4 The servers' SDK
 
-A server takes `VigilServer`, a Swift package of this repository's (sdk/server), at the same tag as the apps' SDKs.
-It is a swift-log `LogHandler` and a swift-distributed-tracing `Tracer` and `Instrument`, bootstrapped at the
-server's entry beside whatever handler the server already logs to (`MultiplexLogHandler`), so every logger call and
-every span Hummingbird's `TracingMiddleware` and other libraries on that API make reach it with no other change to the
-server's code. It is configured with the vigil URL, the project's `server` ingest key, its service's name, its
-version (the commit) and its environment, and makes an instance id at each start. It takes swift-log,
-swift-distributed-tracing, AsyncHTTPClient and VigilWire alone (the gate's dependency check holds the list):
-AsyncHTTPClient sends, as URLSession on Linux is FoundationNetworking, a separate implementation over libcurl.
+A server takes `VigilServer`, a Swift package of this repository's (sdk/server), at the same tag as the apps' SDKs. It
+is a swift-log `LogHandler` and a swift-distributed-tracing `Tracer` and `Instrument`, bootstrapped at the server's
+entry beside whatever handler the server already logs to (`MultiplexLogHandler`), so every logger call and every span
+Hummingbird's `TracingMiddleware` and other libraries on that API make reach it with no other change to the server's
+code. It is configured with the vigil URL, the project's `server` ingest key, its service's name, its version (the
+commit) and its environment, and makes an instance id at each start. It takes swift-log, swift-distributed-tracing,
+AsyncHTTPClient and VigilServerWire alone (the gate's dependency check holds the list): AsyncHTTPClient sends, as
+URLSession on Linux is FoundationNetworking, a separate implementation over libcurl.
 
-It speaks the apps' wire: `GetSettings` at its start and daily, naming its release, environment, instance and host,
-which also answers it the project's app services' rates, each with those it replaced in the last `rateHeldFor` (the
-carried rates it follows), and
-`SendRecords` batches of `platform` `server`, each with a `batchID`, so a batch sent again is stored once. Its settings
-(the rate, the threshold, each operation's time budget) are vigil's, set by `service set` as an app's are, so a
-server's are changed without a deploy; until it has them it sends its problems alone. Its queue is in memory, sent
-every few seconds and at a graceful stop: a process that dies loses the records of its last seconds, as a server's own
-crash is not vigil's to see (9). The queue holds at most `serverQueueBytes` (64 MiB, a guess, measured on no
-server): past it the oldest records go, and a `warn` line of its own in the queue says what went in the apps' words,
-`vigil.queue status=full dropped_lines=N dropped_payloads=M dropped_starts=0`, so one query reads every SDK's
-trims. A logger call and a span's end hand their record over and return: neither waits on the queue, the network or a
-lock held across a send, and neither throws, as both run on the server's request path. The SDK's own sends make no
-record: its AsyncHTTPClient is handed no Logger, and each send runs in a `ServiceContext` the SDK's own `Tracer`
-knows as its own, for which it makes no span, so a send can never be traced, sent and traced again. An `app` key is refused for a server batch, and a `server` key for an app's, as
-any app binary holds an app key and one forged record would make a service or deploy a release.
+It speaks an API of its own, sdk/swift/Schema/server-v1, apart from the apps', as a released method freezes every type
+it holds and no app needs a server's: `GetServerSettings` at its start and daily, naming its release (its version, no
+build), environment, instance and host, and `SendServerRecords` batches of one process, each with a `batchID`, so a
+batch sent again is stored once. Both answer its settings and, of every service of the project, the rates it holds with
+those it replaced in the last `rateHeldFor` (the carried rates it follows), so a rate set an hour ago is followed from
+its next batch. A batch holds four kinds of record: a part of a trace, its spans and lines of this process under the one
+sampling decided for them; a line written in no span, sampled by itself at the service's own rate, with the lines before
+it when it is a logged error; a count of problems past the cap; and a line of the SDK's own, sent whatever the sampling
+and weighing 1. What is outside the sample names no rate, so a process with no settings yet claims none. A logged error
+is a line with its site, and a span says itself whether it ran past the budget its process held, since `service set` may
+have changed vigil's. `Ingest.plan` refuses a batch with 400 (`IngestRefusal` lists why), a service that is no name
+(`isName`) or is an app's among the reasons, as a server's batch would write into that app's service; a line of a
+severity it does not know is skipped and counted, but a logged error of one refuses the batch, as a problem is never
+left out in silence. The 400 drops every request the batch holds, so the SDK sends nothing that earns it: its set-up
+refuses a service, a version or a host the plan would, a span a library named "" goes as `unnamed`, and a duration is
+read off a clock that never steps back. A rate or an origin vigil does not hold is no such reason, as a process cut off
+from vigil cannot know its rate was changed: what was sampled by it is stored as outside the sample, its problems
+counted whole and the rest as their context, its origin the server itself where the project has no service of the name.
+What is outside the sample with no problem is not stored, whoever said it was; the batch's journal line counts both
+(`rate_not_held`, `left_out`). The SDK takes settings older than `rateHeldFor` as none, as the apps' do. Its settings
+(the rate, the threshold, each operation's time budget) are vigil's, set by `service set` as an app's are, so a server's
+are changed without a deploy; until it has them it sends its problems alone. Its queue is in memory, sent every few
+seconds and at a graceful stop: a process that dies loses the records of its last seconds, as a server's own crash is
+not vigil's to see (9). The queue holds at most `serverQueueBytes` (64 MiB, a guess, measured on no server): past it the
+oldest records go, and a `warn` line of its own in the queue says what went in the apps' words, `vigil.queue status=full
+dropped_lines=N dropped_payloads=M dropped_starts=0`, so one query reads every SDK's trims. A logger call and a span's
+end hand their record over and return: neither waits on the queue, the network or a lock held across a send, and neither
+throws, as both run on the server's request path. The SDK's own sends make no record: its AsyncHTTPClient is handed no
+Logger, and each send runs in a `ServiceContext` the SDK's own `Tracer` knows as its own, for which it makes no span, so
+a send can never be traced, sent and traced again. An `app` key is refused for a server batch, and a `server` key for an
+app's, as any app binary holds an app key and one forged record would make a service or deploy a release.
 
 - **A line** is each logger call at its handler's level or above: its time, its level read into the four severities
   (`trace`, `debug`, `info` and `notice` info, `warning` warn, `error` error, `critical` fatal; swift-log's `notice`
   is a normal event worth noting, not a warning), its message, its metadata as attributes, and the trace and span the
   call was made in. One at or above the threshold is also a logged error, its site the call's `file`, `function` and
   `line`; a server's event is one occurrence, so `error_rate` reads occurrences over roots.
-- **A span** is an operation: its name, its outcome (failed when its status is an error, with its message as the
-  reason, or when its `http.response.status_code` is 500 or more, as a handler that returns a 5xx answer sets no
-  error status; else ok), its duration, attributes, trace, span and parent. A span with no parent, or whose parent
-  came from another process in a request's `traceparent`, is a root, marked so on the wire, and the roots are the
-  server's exposure: a request an app's operation made is a root of the server it reached, so exposure does not
-  shrink as an app wraps more of its requests, and it is decided where the span is made, as the app's side of the
-  trace may come later or never.
-- **Sampling** is decided once, where a trace begins, and followed at the rate it was made at by every service the
-  trace reaches: nothing samples twice. A trace an app began comes with the app's decision, the `traceparent`'s
-  sampled flag and vigil's own `tracestate` entry, `vigil=s:<service>;r:<rate>` (the app's service and its
-  rate as a decimal fraction, which an app's SDK writes), so a sampled install's request is sampled on every server it
-  reaches, at the app's rate and with the app's service as its origin, and a flag of 0 sends its problems alone
-  there too. The entry is followed only when its rate is one that app service held in the last `rateHeldFor`, as
-  `GetSettings` answered: any caller can send headers, and a forged rate would be a forged weight. A trace with no
-  such entry, or one not followed (a flag set by another vendor's tracer, a rate no app service has), is decided by
-  the server itself, its trace id kept: by its trace id's first 8 bytes, as a fraction, under the server's rate, the
-  same test on every server, so a trace is sampled on all of them or none, with the server as its origin, and its
-  outgoing `tracestate` carries the server's entry on. A server's own rate so bounds only the traces that begin there:
-  its rows from an app's requests are lowered by the app's rate (`rowsPastBudget` names it). Each record goes with its
-  `sampled`, its `rate` and its `origin`, from which ingest sets its weight (6.1).
-- **A held trace.** The SDK holds a local root's spans and the lines written in them until that root ends, then
-  sends all of them when they hold a problem (a failed span, one past its budget, a line at or above the threshold)
-  and else by the sampling, so a problem's request comes whole and a sampled one too; the lines and spans sent only as
-  a problem's context have weight 0. A trace outside the sample is sent whole for a problem only while its site's
-  logged errors and its operation's failures are under `problemTracesPerMinute` (5 a minute each, a guess, measured on
-  no server) whole traces in the minute; past it the SDK sends, at the minute's end, one count record of the site or
-  the operation name with how many more came, which ingest adds to the minute's counts (`error_minutes`,
-  `group_releases`, `operation_minutes`' `problems`) and stores no row for: a server's loop would otherwise send every
-  request whole, and its counts stay whole. A sampled trace is sent whole whatever the cap, as `failure_rate`'s
-  population is the sampled traces and a cap on them would bias it. A trace held past `maxHeldTrace` (60 s, or 1,000 records; a guess, measured on no
-  app) is decided on what it holds and the rest follows that decision. A line written in no span is sent when it is a
-  problem, with the last `contextLines` lines of the process before it (a ring in memory), and else by the rate on its
-  own hash.
+- **A span** is an operation: its name, its outcome (failed when its status is an error, with its message as the reason,
+  or when its `http.response.status_code` is 500 or more, as a handler that returns a 5xx answer sets no error status;
+  else ok), its duration, attributes, trace, span and parent. A span with no parent, or whose parent came from another
+  process in a request's `traceparent`, is a root, its parent marked on the wire as of this process or of another, and
+  the roots are the server's exposure: a request an app's operation made is a root of the server it reached, so exposure
+  does not shrink as an app wraps more of its requests, and it is decided where the span is made, as the app's side of
+  the trace may come later or never.
+- **Sampling** is decided once, where a trace begins, and followed at the rate it was made at by every service the trace
+  reaches: nothing samples twice. A trace an app began comes with the app's decision, the `traceparent`'s sampled flag
+  and vigil's own `tracestate` entry, `vigil=s:<service>;r:<rate>` (the app's service and its rate as a decimal
+  fraction, which an app's SDK writes), so a sampled install's request is sampled on every server it reaches, at the
+  app's rate and with the app's service as its origin, and a flag of 0 sends its problems alone there too. The entry is
+  followed only when its rate is one that service of the project held in the last `rateHeldFor`, as vigil's last answer
+  said: any caller can send headers, and a forged rate would be a forged weight. A trace with no such entry, or one not
+  followed (a flag set by another vendor's tracer, a rate no service has), is decided by the server itself, its trace id
+  kept: by its trace id's first 8 bytes, as a fraction, under the server's rate, the same test on every server, so a
+  trace is sampled on all of them or none, with the server as its origin, and its outgoing `tracestate` carries the
+  server's entry on. A server's own rate so bounds only the traces that begin there: its rows from an app's requests are
+  lowered by the app's rate (`rowsPastBudget` names it). Each part of a trace goes with the rate it was sampled at, or
+  none, and its origin, from which ingest sets its records' weights (6.1).
+- **A held trace.** The SDK holds a local root's spans and the lines written in them until that root ends, then sends
+  all of them when they hold a problem (a failed span, one past its budget, a line at or above the threshold) and else
+  by the sampling, so a problem's request comes whole and a sampled one too; the lines and spans sent only as a
+  problem's context have weight 0. A trace outside the sample is sent whole for a problem only while its site's logged
+  errors and its operation's failures are under `problemTracesPerMinute` (5 a minute each, a guess, measured on no
+  server) whole traces in the minute; past it the SDK sends, at the minute's end, one count record of the site, or of
+  the operation name and its origin, with how many more came, which ingest adds to the counts of the minute it takes the
+  batch in, as it counts every record (`error_minutes`, `group_releases`, `operation_minutes`' `problems`) and stores no
+  row for (a site's first message goes with its count, which titles a group that no error sent whole has made): a
+  server's loop would otherwise send every request whole, and its counts stay whole. An error logged in no span is under
+  the same cap of its site, and past it counted the same. A sampled trace is sent whole whatever the cap, as
+  `failure_rate`'s population is the sampled traces and a cap on them would bias it. A trace held past `maxHeldTrace`
+  (60 s, or 1,000 records; a guess, measured on no app) is sent or left on what it holds; what follows keeps its
+  sampling, and a later part that holds a problem is sent all the same. A line written in no span is sent when it is a
+  problem, with the last `contextLines` lines of the process before it (a ring in memory; each keeps the span it was
+  written in; one sent as sampled is left out, as it is stored of itself, and one sent as another problem's context is
+  sent again, as it may be deleted with that one, so a line of a trace sent later may be stored twice, once of weight
+  0), and else by the rate on its own hash.
 - A server's deploy step registers its release (5.2) with `service=` and `version=` its commit; no build.
 
 ### 5.5 Server admin
@@ -748,28 +774,31 @@ AsyncHTTPClient logs nothing unless handed a Logger, and is handed none).
 ### 6.1 Ingest
 
 - An app's batch is one write transaction: its `batches` row, its session, its release and installs, its lines and
-  operations, its reports with their bodies. What was answered 2xx survives a crash. A batch already stored is
-  answered 200 and changes nothing. A server's batch is the same, its records of one process.
-- 429 (`BUSY`) past `callsPerProjectPerSecond` requests a second per project, from an actor `serve` owns; the first refusal
-  of a second is logged.
+  operations, its reports with their bodies. What was answered 2xx survives a crash. A batch already stored is answered
+  200 and changes nothing. A server's batch is the same, its records of one process; its origins are looked up by name
+  and never made, as a server's batch would else make an app's service.
+- 429 (`BUSY`) past `callsPerProjectPerSecond` requests a second per project and kind of key (a flood with the key any
+  app binary holds shuts out no server), from an actor `serve` owns; the first refusal of a second is logged.
 - A report's release is the one it names (an exit record's planted release, a diagnostic's own version and build),
   and the launch's when it names none (a version or a build left out or empty).
-- A production batch or settings call adds its install to `release_installs`; the `liveInstalls`th distinct install makes the
-  app's release a deploy at that moment, registered or not, whether those installs are sampled or not: every install
-  names each release it runs once, in `GetSettings` (5.1), which writes nothing past that install. More than one, because the developer's own device and the first testers
-  run a build before it is out; how many is a guess, measured on no app. A server's release is a deploy at its first
-  production record or its first production `GetSettings` naming it, whichever comes first, sent with the `server` key
-  no app holds: a deploy step replaces the release on every instance within minutes, and no tester runs it first.
+- A production batch or settings call adds its install to `release_installs`; the `liveInstalls`th distinct install
+  makes the app's release a deploy at that moment, registered or not, whether those installs are sampled or not: every
+  install names each release it runs once, in `GetSettings` (5.1), which writes nothing past that install. More than
+  one, because the developer's own device and the first testers run a build before it is out; how many is a guess,
+  measured on no app. A server's release is a deploy at its first production record or its first production
+  `GetServerSettings` naming it, whichever comes first, sent with the `server` key no app holds: a deploy step replaces
+  the release on every instance within minutes, and no tester runs it first.
 - Only `production` counts toward deploys, sessions and rules. A record of any other environment, `debug` or a word
   this server does not know, is stored and judged by nothing.
 - A record's weight is set once, at ingest, from what the record says of itself, so no weight is sent that could
-  disagree with its rate: `1/rate` for a sampled record that is no problem, at the rate it was sampled at (its
-  origin's, 5.4); 1 for a problem, which on an app is every operation an install outside the sample sends, as it
-  sends problems alone, judged by the budget it held; 0 for a line, or a server's operation, sent only as a problem's
-  context. Each count adds the weight to its `Estimated` and 1 to its `Sampled`, so a later change of rate
-  changes no stored count. Beside its weight a record keeps whether its install or trace was sampled (`sampled`), a
-  problem's too: an operation's rate rules count the sampled records alone, so the problems that an install or a
-  trace outside the sample sent, which have no sampled peers beside them, never raise a failure rate or a p95.
+  disagree with its rate: `1/rate` for a sampled record that is no problem, at the rate it was sampled at (its origin's,
+  5.4); 1 for a problem, which on an app is every operation an install outside the sample sends, as it sends problems
+  alone, judged by the budget it held, and on a server a failed span or one its process says passed the budget it held;
+  1 for a line of a server SDK's own (5.4); 0 for a line, or a server's operation, sent only as a problem's context.
+  Each count adds the weight to its `Estimated` and 1 to its `Sampled`, so a later change of rate changes no stored
+  count. Beside its weight a record keeps whether its install or trace was sampled (`sampled`), a problem's too: an
+  operation's rate rules count the sampled records alone, so the problems that an install or a trace outside the sample
+  sent, which have no sampled peers beside them, never raise a failure rate or a p95.
 - A tester's launch is `production`: TestFlight and the App Store run the same binary, as Play's testing tracks and
   production do, and no launch says which of them its install came from (a MetricKit crash does, in its payload's
   `isTestFlightApp`, which the server does not read). So more than two testers make a release a deploy before it is in
@@ -781,13 +810,14 @@ AsyncHTTPClient logs nothing unless handed a Logger, and is handed none).
 
 ### 6.2 Symbolication and grouping
 
-- One worker task drains `reports` whose symbolication is `waiting`, in id order, and is woken by ingest. A restart's
-  first pass is its ordinary pass, so nothing is recovered separately and ingest never answers 503 for a full queue.
-  A report whose body or symbol file cannot be read is `failed` (`worker: failed`), its body kept, and the pass goes
-  on, so one such report holds no other; it is due again a minute later, the wait doubling with each attempt up to a
-  day, and the tick wakes the worker each second, so a due one is read without a batch. A body whose file is gone is
-  `raw`, and so is one whose reading costs more than its budget (`tooMuchWork`, hazard 10). A failure
-  of the database ends the pass (`worker: stopped`), and the report stays due.
+- A server's logged error is grouped as it is stored, by the worker's own function, as its site needs no symbol file.
+  Every other report waits: one worker task drains `reports` whose symbolication is `waiting`, in id order, and is woken
+  by ingest. A restart's first pass is its ordinary pass, so nothing is recovered separately and ingest never answers
+  503 for a full queue. A report whose body or symbol file cannot be read is `failed` (`worker: failed`), its body kept,
+  and the pass goes on, so one such report holds no other; it is due again a minute later, the wait doubling with each
+  attempt up to a day, and the tick wakes the worker each second, so a due one is read without a batch. A body whose
+  file is gone is `raw`, and so is one whose reading costs more than its budget (`tooMuchWork`, hazard 10). A failure of
+  the database ends the pass (`worker: stopped`), and the report stays due.
 - A MetricKit payload's first crash diagnostic is read: no payload holding two, or a hang diagnostic, has been seen.
 - A logged error is read as one exception: its type is its severity, its message the instance's, its frames its site,
   a Swift site (an app's or a server's) one frame that needs no symbol file and a JVM site's frames retraced as a
@@ -873,50 +903,55 @@ installs.
   that moves on its own would make the window before and the window after differ in what was sampled, and a test's power with
   it. An app's settings reach an install within a day (5.1), a server's process within a day too (5.4); vigil
   never samples again at ingest, so a record's weight is the one it was sent with.
-- **A judgement reads estimates and is tested on what was sampled.** Each rule names the population of its count and of its
-  exposure. A group's events are problems, sent by every install and trace, so its count is whole and its exposure
+- **A judgement reads estimates and is tested on what was sampled.** Each rule names the population of its count and of
+  its exposure. A group's events are problems, sent by every install and trace, so its count is whole and its exposure
   the estimated sessions or roots (`error_rate`, a logged error's fix): sampling adds the noise of an estimate to the
   exposure alone, and a rate changed between the windows biases neither. `crash_rate` reads the sampled installs'
-  sessions and their crashes (an Android crash weighed by the sampling of the launch it ended, but across a change
-  of rate; an iOS crash by the launch that sends it, the next one, as a MetricKit payload names no launch it came
-  from: so an iOS install's first launch, which has no settings yet and counts no session, and around a change of
-  rate an install whose sample changed between the two, counts one crash where its session was not counted, or not
-  where it was, a cost stated), and `failure_rate`, `duration` and `volume` the sampled operations (a failure an install or a trace outside
-  the sample sent is in its name's `problems`, never in theirs, 6.1), each origin's a population
-  of its own: whether an install or a trace is sampled is a hash of its id, which nothing about its outcome moves, so
-  within one origin the sampled operations' failure share and durations are the whole's, at any rate and across a
-  rate changed between the windows. A server's operations mix origins (its own traces and each app's), whose shares
-  of the sample move with their rates, so a rule reads each origin apart and sums: `rose` and `fell` (6.4) take the
-  counts sampled against the sum of each origin's expectation, scaled to that origin's sampled count in the window
-  after, and `duration` reads its p95 from the histograms by weight. A lower rate makes a test slower to see a
-  change, never a false one, and a rate changed between the windows changes the power of the test, never its
-  expectation; an app has one origin, itself. The cost, stated: a
-  change that leaves no problem (an operation slower but within its budget, a feature used less) shows only in
-  sampled records, so at a low rate it is seen later or not at all.
+  sessions and their crashes (an Android crash weighed by the sampling of the launch it ended, but across a change of
+  rate; an iOS crash by the launch that sends it, the next one, as a MetricKit payload names no launch it came from: so
+  an iOS install's first launch, which has no settings yet and counts no session, and around a change of rate an install
+  whose sample changed between the two, counts one crash where its session was not counted, or not where it was, a cost
+  stated), and `failure_rate`, `duration` and `volume` the sampled operations (a failure an install or a trace outside
+  the sample sent is in its name's `problems`, never in theirs, 6.1), each origin's a population of its own: whether an
+  install or a trace is sampled is a hash of its id, which nothing about its outcome moves, so within one origin the
+  sampled operations' failure share and durations are the whole's, at any rate and across a rate changed between the
+  windows. A server's operations mix origins (its own traces and each app's), whose shares of the sample move with their
+  rates, so a rule reads each origin apart and sums: `rose` (6.4) takes the failures sampled against the sum of each
+  origin's expectation, scaled to that origin's sampled count in the window after, `fell` a server's runs of a day
+  against those of the day before, each origin's at the lower of its rates in the two on both sides (`dayCompared`: a
+  record sampled at a hundredth shows one run, not a hundred), and `duration` reads its p95 from the histograms by
+  weight. A lower rate makes a test slower to see a change, never a false one, and a rate changed between the windows
+  changes the power of the test, never its expectation; an app has one origin, itself. The cost, stated: a change that
+  leaves no problem (an operation slower but within its budget, a feature used less) shows only in sampled records, so
+  at a low rate it is seen later or not at all.
 - **A problem is kept with its context.** A problem's report or operation is kept by the rule below, and with it the
   lines that led to it (an app's ring of `contextLines` lines, a guess, measured on no app; on a server its whole trace); past the
   rule it is counted, and its body, its context and its rows are not stored.
-- Every report has a row and is counted. Its body is kept for a group's first `keepFirstPerRelease` reports in each
-  release (new_error and the brief's first sample read them) and `keepPerHour` an hour, the first ones counted among
-  them (the brief's newest samples); past those it is deleted after its transaction. A failed operation, or one past its
-  budget, is kept by the same rule counted over its name's problems from stage 25 on, as a server's loop makes them: an
-  app outside the sample sends one a launch a name, and one in it sends every operation, whose rows are kept whatever
-  their outcome. A report that is no error keeps no body; an unsymbolicated error, which has no group, keeps its by the
-  same rule counted over its release's unsymbolicated errors (the first `keepFirstPerRelease` of the days its counts are
-  kept, which are swept with the other minutes, and `keepPerHour` an hour), for whoever fills the gap to read. The keep
-  rule is a pure function of the counts.
+- Every report has a row and is counted. Its body is kept for a group's first `keepFirstPerRelease` events in each
+  release (new_error and the brief's first sample read them; those a server only counted are among them) and
+  `keepPerHour` an hour, the first ones counted among them (the brief's newest samples); past those it is deleted after
+  its transaction. A problem operation from outside the sample, an app's or a server's, keeps its row by the same rule,
+  counted over its name's problem rows kept of its release (swept with the other rows, so a release keeps three more
+  after each sweep), and past it neither it nor its context is stored; one in the sample keeps its row whatever its
+  outcome, as a rate rule counts it. Names past the cap are one name here too, `(other)`. Each part of a server's trace
+  from outside the sample, as its batch held it, is stored whole while the rule keeps one of its problems, and else its
+  problems are counted, and its logged errors' rows stored, alone. A debug sender's errors join no group and keep no
+  body, and its other records are stored whatever the sample, as no count could keep them by a rule. A report that is no
+  error keeps no body; an unsymbolicated error, which has no group, keeps its by the same rule counted over its
+  release's unsymbolicated errors (the first `keepFirstPerRelease` of the days its counts are kept, which are swept with
+  the other minutes, and `keepPerHour` an hour), for whoever fills the gap to read. The keep rule is a pure function of
+  the counts.
 - Rules and counts read only the aggregates, never report, line or operation rows, so a sweep cannot make a group look
   resolved: `group_releases` is never swept, or a swept count would read as new and open a false new_error.
 - Distinct installs are an exact set of up to `installsPerHour` per group and hour, said as "at least" past it:
   no rule needs more than a small exact count, so no HyperLogLog.
-- Reports, bodies, lines, operations, batches and their counts (the count minutes, the installs' hours, `tool_days`)
-  are kept `keptDays`, which the apps' privacy labels declare; rows from the start of that day, by their
-  arrival, so the sweep deletes their rows, then each older day's directory of bodies
-  (`<kind>/<project>/YYYY/MM/DD`, walked as the directories that exist), and a month's or a year's directory it
-  emptied. The sweep never deletes a minute an
-  undecided verification still reads (`earliestMinuteRead`, the window before of a look at its deadline): that bound holds it,
-  whether the sweep runs before a look or after it. Symbol files are never swept: an old build stays on phones
-  for months.
+- Reports, bodies, lines, operations, batches and their counts (the count minutes, the installs' hours, `tool_days`) are
+  kept `keptDays`, which the apps' privacy labels declare; rows from the start of that day, by their arrival, so the
+  sweep deletes their rows, then each older day's directory of bodies (`<kind>/<project>/YYYY/MM/DD`, walked as the
+  directories that exist), and a month's or a year's directory it emptied. The sweep never deletes a minute an undecided
+  verification still reads (`earliestMinuteRead`, the window before of a look at its window's end): that bound holds it,
+  whether the sweep runs before a look or after it. Symbol files are never swept: an old build stays on phones for
+  months.
 
 ### 6.4 Deploys and verification
 
@@ -945,14 +980,14 @@ installs.
   decide later; waiting dilutes the early bias, since a crash ends a session at once and a healthy one ends when the
   user leaves. The window before is as long as the window after, over the service's other releases. A halted rollout
   ends inconclusive at the deadline unless a rule found a regression. No data is `inconclusive`, never `pass`.
-- A server's verification looks hourly too, and its window after ends at `serverWindow` (24 hours, a guess, measured
-  on no app: one day's cycle of its traffic) after its deploy. From that end on it decides once every production report
-  received in that window is read, or at `serverDeadline` (48 hours after its deploy: a report whose read fails is read
-  again at least once a day, so each has been read again by then, and one that never reads holds no verdict for ever)
-  on what was read. Its exposure is its sampled root operations, with `minRoots` (1,000, a guess, measured on no app)
-  of them on each side for a pass. A server's next deploy decides a verification still watching at once, on what was
-  read: before its window's end it ends the window there, and `volume` is not judged (below); after that end the
-  window is whole, and `volume` is judged with the rest.
+- A server's window after ends at `serverWindow`, one day's cycle of its traffic, or at the service's next deploy,
+  whichever comes first, and it decides there and not before, however many root operations it has: its night and its day
+  differ, and the next release replaces it on every instance within minutes. Its looks before that open the findings of
+  the new errors they see, as an app's do, and the next deploy has it looked at at once. Its exposure is its sampled
+  root operations, with `minRoots` of them on each side for a pass. No report of a server's waits to be read: a logged
+  error's site needs no symbol file, so ingest groups it in the transaction that stores it, and no verdict waits
+  past its window's end. `volume` is judged on a whole window alone (below), so not of a release the next deploy
+  replaced sooner, which the look's evidence says (`JudgedService`).
 - A fix is judged at its deploy's verdict alone, and the sessions that show a doubled rate may be far fewer than those
   that show a fall to a fifth (6.5). So a look that could decide and finds no regression waits on for a fix it holds,
   while the window lacks what the fix is judged on, shows no recurrence and at its pace so far holds enough by the
@@ -962,12 +997,12 @@ installs.
   stated: the rates are then tested once a look, not once, so a wait finds by chance a little more often than `roseP`
   says, and verifies a fix that changed nothing a little more often than `fallenP` does.
 - A look counts whole minutes: the window after runs from the deploy's minute to the look's and never past the window's
-  end (an app's `adoptionDeadline`, a server's `serverWindow`), so a look a stopped vigil made late reads no further
-  back than one at that end; the window before is as
-  many minutes just before the deploy's. At the decision, regressions make it `regressed`; else no exposure of the
-  release is `inconclusive(noData)`, enough exposure a `pass` when the window before had its minimum
-  (else `inconclusive(tooFewBefore)`: its rates were compared with nothing, and no data is never a pass), and less
-  `inconclusive(deadline)` (a server's: its window ended with fewer than `minRoots`).
+  end (an app's `adoptionDeadline`, a server's `serverWindow` or its next deploy), so a look a stopped vigil made late
+  reads no further back than one at that end; the window before is as many minutes just before the deploy's. At the
+  decision, regressions make it `regressed`; else no exposure of the release is `inconclusive(noData)`, enough exposure
+  a `pass` when the window before had its minimum (else `inconclusive(tooFewBefore)`: its rates were compared with
+  nothing, and no data is never a pass), and less `inconclusive(deadline)` (a server's: its window ended with fewer than
+  `minRoots`).
 - A window with unsymbolicated errors never passes (an error in a declared symbol-less binary is none from its
   declaration on, 6.2): what they are is unknown, so where every other rule would say
   pass the verdict is `inconclusive(unsymbolicated)`. Every verdict's evidence holds their count and the files they
@@ -1021,11 +1056,22 @@ installs.
     with at least `minOperationsForAP95` sampled operations on each side (both a guess, measured on no app): fewer
     read a percentile from a handful.
   - `volume`: an operation's sampled count `fell` from what the window before predicts: per sampled session for an app,
-    with at least `minSessions` on each side; for a server, per hour, each origin scaled by its rate in each window (its
-    records' rate; where none was sampled, the rate its settings held) and summed, and only over a whole `serverWindow`,
-    so each window holds each hour of a day once: a window the next deploy ended judges no volume, as a server's night
-    and its day differ by more than half. A feature that stopped being reached is as broken as one that fails, and
-    leaves no problem to send.
+    with at least `minSessions` on each side; for a server, over a whole `serverWindow` against the day before alone
+    (`dayCompared`), so each window holds each hour of a day once. Each origin's runs of both days are taken at the
+    lower of its two rates, that of the day after being the least its settings held for it (`leastRate`, one replaced up
+    to `rateHeldFor` before among them, as processes take a new rate over a day), so a rate changed alone is no fall; an
+    origin counts for no more than it ran the day before, as one that grew, or a new app's requests, would hide those
+    another lost. It is found only where a day back at the level before, or a little under it, would show the return
+    (`isToldBack`): 40 runs a day of the origins that fell where they stopped, and some 66 where they halved; as no
+    later day holds more, no verdict could be counted on to settle the fix of a smaller one, and its fall is told by
+    nothing (a cost stated). A window the next deploy ended judges no volume, as a server's night and its day differ by
+    more than half, nor does one of which the service's other releases answered more than `mostServedByOthers` of the
+    roots (`servedTheDay`): a release rolled back, or standing beside an older one, ran a part of each operation, and an
+    old release coming back makes no deploy. The costs, stated: a day is held against the day before and not the week
+    before, so a service used on weekdays alone reads a Saturday as a fall; runs that move from one origin to another (a
+    deploy that begins to follow the apps' `vigil=` entries moves them all) read as a fall of the first; and so does an
+    operation of a process the deploy step left on the old release, which the new one never ran. A feature that stopped
+    being reached is as broken as one that fails, and leaves no problem to send.
   - Each of an operation's rules counts its runs as independent, as the crash rate does its sessions: one install that
     retries a failing operation thirty times can open `failure_rate`, and a heavy user who leaves, `volume` (a cost
     stated: the counts by minute hold no install).
@@ -1069,17 +1115,25 @@ installs.
     estimate only with `minSessions` sampled, as one read off a few may be many times off. The rate an `untracked`
     logged error was opened at is its week's events over its service's sessions of that week. A logged error opened over
     no sampled session, by a deploy's look or by the daily pass, has no known rate, and any event is a recurrence. An
-    operation's rate is over its runs, not the sessions: a `failure_rate`'s over those sampled, an untracked one's
-    problems, whole, over the estimated runs of its week; where that week's runs were all from outside the sample its
-    rate is not known, and any problem is a recurrence. `duration` and `volume` are recurrences when their own rule
-    finds them against the window before the regression, on that rule's own minimum. Being under the rule's edge alone
-    is no fix, as a regression just past it is under it half the time, changed or not. So `duration` is verified when
-    its p95 is also nearer, as a ratio, the one before than the one opened at, over `minOperationsToTellAP95` runs
-    sampled where the one opened at is under `clearlySlowerRatio` times the one before (a p95 brought half the way back
-    settles nothing, at any size), and `volume` when its count shows a rise from the one opened at, by `fallenP`'s test,
-    over sessions of which half would still be `fellMinExpected`; a verdict waits for it until a return would show
-    though it ran a little under (`predictedRunsThatShowAReturn`). The cost, stated: one that fell by less than the half
-    the rule looks for is verified unchanged up to 6 times in a hundred (simulated).
+    operation's rate is over its runs, not the sessions: a `failure_rate`'s over those sampled, each origin's runs held
+    to the rate that origin was opened at and had before, as the origins' shares of the runs move between windows and a
+    window that holds few of the one that fails would read as a fix (a share is drawn toward the operation's by
+    `runsDrawnFromTheWhole`, as none of five failed says little of an origin, and one the finding was not opened on is
+    held to the operation's), an untracked one's problems, whole, over the estimated runs of its week; where that week's
+    runs were all from outside the sample its rate is not known, and any problem is a recurrence. `duration` and
+    `volume` are recurrences when their own rule finds them against the window before the regression, on that rule's own
+    minimum. Being under the rule's edge alone is no fix, as a regression just past it is under it half the time,
+    changed or not. So `duration` is verified when its p95 is also nearer, as a ratio, the one before than the one
+    opened at, over `minOperationsToTellAP95` runs sampled where the one opened at is under `clearlySlowerRatio` times
+    the one before (a p95 brought half the way back settles nothing, at any size), and `volume` when its count shows a
+    rise from the one opened at, by `fallenP`'s test, over sessions of which half would still be `fellMinExpected`; a
+    verdict waits for it until a return would show though it ran a little under (`predictedRunsThatShowAReturn`). A
+    server's `volume` is judged on a whole day its release served, by `dayCompared` against the day before the
+    regression, over the origins alone that had fallen to half or less (`fallenOrigins`), as the runs of one that never
+    fell are no return of another's, and its rise against what the level it was opened at leaves there. A server's
+    `failure_rate` opened at five or six failures of a whole day's runs is verified by no day of the same traffic, as a
+    fall from so few shows only over more of it: it stays fixed, and `status` says why. The cost, stated: one that fell
+    by less than the half the rule looks for is verified unchanged up to 6 times in a hundred (simulated).
   - A deploy that held the fix and whose verdict finds the fault again, in a window that cannot judge the fix by its
     own rule, reopens it; so does one whose own look found what the fix was for, its release registered only later.
   - Any of these in a window with unsymbolicated errors, or with reports still to be read at the verdict
@@ -1090,10 +1144,11 @@ installs.
     holding its commit still watching, whether none holds it, one decided on too little exposure or on a window with
     unsymbolicated errors or reports still to be read, or one was registered after its verdict, which judged no fix. Its
     words say which: each decided deploy whose release registered the commit is an `UnsettledFix` (the deploy, and
-    `unsymbolicated`, `pendingReports`, `tooFewSessions`, `tooFewOperations`, `tooCloseToTell` or `decidedBefore`),
-    computed by `unsettledFix` from what `judgeFix` read and worded once by `unsettledFixWords`, which `status` and the
-    brief's Next both show, naming the setup item's brief where a missing symbol file is the cause; whether the commit
-    was merged and released is asked only where no deploy's release holds it.
+    `unsymbolicated`, `pendingReports`, `tooFewUnits`, `tooFewOperations`, `noWholeDay`, `tooFewRunsInItsDay`,
+    `tooCloseToTell` or `decidedBefore`), computed by `unsettledFix` from what `judgeFix` read and worded once by
+    `unsettledFixWords`, which `status` and the brief's Next both show, naming the setup item's brief where a missing
+    symbol file is the cause; whether the commit was merged and released is asked only where no deploy's release holds
+    it.
 - A verdict judges its fixes before it settles its regressions, so one of a fault whose fix it verifies (gone to a fifth
   of the rate it was opened at, and still over the other releases') is a finding of its own, not a line in the log of
   one that is done.
@@ -1107,14 +1162,14 @@ installs.
   errors again, and its verdict once more, so a finding the deploy opened or whose recurrence it logged logs nothing
   more at its later looks (a finding it opened takes the window's counts so far, 6.4), and its fix judged at the verdict
   logs no second `recurred`.
-- A dismissal holds for the same subject: a group's recurrence logs `recurred` on it (a typed entry, not words); a
-  group dismissed for its errors (`new_error`, `error_returned`, `untracked`) reopens when a verdict finds its rate
-  risen (`error_rate`'s test), as the dismissal accepted the level the group had then and a rise is news, and nearly
-  every group has such a finding once the daily pass has run; a dismissed rate (`error_rate`, `failure_rate`) reopens
-  only when its count `rose` over the dismissed rate scaled by exposure (the same test as every rate: at least twice
-  it and unlikely by chance, not merely above it), a dismissed `duration` or `volume` when it moves past the dismissed
-  level by its own rule; a crash rate's opens anew. One pure function, `settlement`, decides what a regression does
-  with the newest finding of its subject.
+- A dismissal holds for the same subject: a group's recurrence logs `recurred` on it (a typed entry, not words); a group
+  dismissed for its errors (`new_error`, `error_returned`, `untracked`) reopens when a verdict finds its rate risen
+  (`error_rate`'s test), as the dismissal accepted the level the group had then and a rise is news, and nearly every
+  group has such a finding once the daily pass has run; a dismissed rate (`error_rate`, `failure_rate`) reopens only
+  when its count `rose` over the dismissed rate scaled by exposure, a `failure_rate`'s by each origin's runs at that
+  origin's share (the same test as every rate: at least twice it and unlikely by chance, not merely above it), a
+  dismissed `duration` or `volume` when it moves past the dismissed level by its own rule; a crash rate's opens anew.
+  One pure function, `settlement`, decides what a regression does with the newest finding of its subject.
 - A dismissed finding a rate reopens stands for the rate it reopened at, a rate finding of its subject from then
   on (its evidence and subject both), which a later dismissal holds and a fix is judged by; its brief shows the
   reopening deploy with that deploy's look. The log's `opened` entry still names the deploy that opened it, whose
@@ -1181,22 +1236,23 @@ Each was met in the Go server this one replaces or in the Swift ports, but 16, w
 4. **A nil read as a value, a zero meaning none.** Optional for what may be absent, enums with associated values for
    what depends on a case (`FindingSubject`, `CommitRange`, `Symbolication`, setup gaps). Held by the compiler, and by
    swift-format's NeverForceUnwrap in the gate.
-5. **A decision woven into I/O.** The decision targets (`Ingest`, `Verify`, `Findings`, `Keep`, `Setup`, `Grouping`, `Brief`,
-   `Domain`, `VigilWire`, and the readers: `Budget`, `Retrace`, `DebugInfo`, `SwiftDemangle`, `CxxDemangle`,
-   `Tombstone`, `Reports`, `Symbolicate`) depend on no OneSQLite, Hummingbird, AsyncHTTPClient, Store, Blobs, Outbound or networking; no target
-   but `HTTP` imports Hummingbird, none but `Outbound` AsyncHTTPClient, and none but those two NIO. Held by the gate: its import check (a
-   target imports one of the package's targets, or a product server/Package.swift names, only as its own direct
-   dependency; OneSQLite only in Store, Hummingbird and HTTPTypes only in HTTP, AsyncHTTPClient only in Outbound, NIO only
-   in those two, each also in its target's own tests; no
-   `@_exported` import, which would hand a module past the check; `import FoundationNetworking` nowhere), and its
-   manifest check, which reads server/Package.swift as `swift package dump-package` gives it and refuses such a
-   dependency, direct or not, and `Store` as HTTP's: HTTP reads and writes through `Service` alone, whose `store`
-   and `blobs` are internal, and the values it reads back are Domain's. A decision target's sources also run no
-   program and call no service by a way no import shows: a swift-syntax check refuses there `Process` and `NSTask`,
-   the C library's `posix_spawn`, `system`, `popen`, `fork` and `exec` calls, `URLSession` (Foundation's own on
-   macOS) and `socket` and `getaddrinfo`, so symbolication is vigil's own code in its process. SwiftPM's `--explicit-target-dependency-import-check error` cannot hold this: under Swift 6.4's
-   default build system it refused nothing (an import of a target no dependency named built with exit 0), and the
-   deprecated native one let a dependency's dependencies through.
+5. **A decision woven into I/O.** The decision targets (`Ingest`, `Verify`, `Findings`, `Keep`, `Setup`, `Grouping`,
+   `Brief`, `Domain`, `VigilWire`, `VigilServerWire`, and the readers: `Budget`, `Retrace`, `DebugInfo`,
+   `SwiftDemangle`, `CxxDemangle`, `Tombstone`, `Reports`, `Symbolicate`) depend on no OneSQLite, Hummingbird,
+   AsyncHTTPClient, Store, Blobs, Outbound or networking; no target but `HTTP` imports Hummingbird, none but `Outbound`
+   AsyncHTTPClient, and none but those two NIO. Held by the gate: its import check (a target imports one of the
+   package's targets, or a product server/Package.swift names, only as its own direct dependency; OneSQLite only in
+   Store, Hummingbird and HTTPTypes only in HTTP, AsyncHTTPClient only in Outbound, NIO only in those two, each also in
+   its target's own tests; no `@_exported` import, which would hand a module past the check; `import
+   FoundationNetworking` nowhere), and its manifest check, which reads server/Package.swift as `swift package
+   dump-package` gives it and refuses such a dependency, direct or not, and `Store` as HTTP's: HTTP reads and writes
+   through `Service` alone, whose `store` and `blobs` are internal, and the values it reads back are Domain's. A
+   decision target's sources also run no program and call no service by a way no import shows: a swift-syntax check
+   refuses there `Process` and `NSTask`, the C library's `posix_spawn`, `system`, `popen`, `fork` and `exec` calls,
+   `URLSession` (Foundation's own on macOS) and `socket` and `getaddrinfo`, so symbolication is vigil's own code in its
+   process. SwiftPM's `--explicit-target-dependency-import-check error` cannot hold this: under Swift 6.4's default
+   build system it refused nothing (an import of a target no dependency named built with exit 0), and the deprecated
+   native one let a dependency's dependencies through.
 6. **A clock read inside a decision.** Decisions take `now: Timestamp`; only entry points read the clock. Held by a
    swift-syntax check refusing in decision targets `Date()`, `Date(timeIntervalSinceNow:)`,
    `Date.timeIntervalSinceReferenceDate`, `systemUptime`, a clock type's `.now` and `ContinuousClock` and
@@ -1207,9 +1263,11 @@ Each was met in the Go server this one replaces or in the Swift ports, but 16, w
    other source file.
 7. **Text parsed back as data.** Rows hold Codable facts; words are rendered only at the edge (brief, a tool's answer, CLI). The only stored text is what a person, an agent or a client wrote. Held by a gate test listing every
    TEXT column against an allow-list of such text.
-8. **One report counted twice.** `batches`, `reports.dedupe_key` and an operation's trace and span are unique, and counts are written in the
-   transaction that inserts what they count, so a conflict means already counted. Held by the schema and acceptance
-   tests.
+8. **One report counted twice.** `batches`, `reports.dedupe_key` and an operation's trace and span are unique, and
+   counts are written in the transaction that inserts what they count, so a conflict means already counted. One
+   exception, a cost stated: an operation past the keep rule (6.3) has no row to conflict with, so one sent again under
+   another batch's id is counted again; an SDK sends a batch again under its own id. Held by the schema and acceptance
+   tests, and the exception by `aProblemPastTheKeepRuleSentAgainIsCountedAgain`.
 9. **State shared between tasks** (the rate limiter, the old format's refusal count). Each is an `actor`
    owned by `serve`. Held by Swift 6's strict concurrency.
 10. **Deep recursion on input from outside.** A Swift stack overflow kills the process. Every recursive reader has a
@@ -1313,21 +1371,27 @@ Each was met in the Go server this one replaces or in the Swift ports, but 16, w
 
 ## 8. How it is verified
 
-- **Acceptance tests** are the `AcceptanceTests` target, whose only dependencies are `VigilHarness` (starts the
-  built `vigil` binary, server/.build/debug/vigil, which `swift test` builds, by posix_spawn (hazard 15), on a free port with a SQLite file and a `BLOB_DIR` of the test's own, and runs systemd's
-  notify socket in process, on POSIX sockets, as only HTTP and Outbound take NIO), `VigilWire` (to build batches)
-  and, on macOS, `VigilSDK` (an app's client of the same HTTP surface: its queue and sender against the server). They go in through HTTP and the CLI and read back
-  through them. Every process of a test's folder reads the test's own clock (`ServerClock`), which stands still until the test moves it, so no test rests on
-  how long its steps take; a test that reads back lines a real device stamped, as the iOS app's does, runs its server on the machine's (`withServerOnTheMachinesClock`). At most `testsAtOnce` of them hold a folder, and so run servers, at once (`withFolder`); the rest wait. The gate's import and manifest checks keep them from Store, Blobs, OneSQLite or a decision target. They are written from this file.
+- **Acceptance tests** are the `AcceptanceTests` target, whose only dependencies are `VigilHarness` (starts the built
+  `vigil` binary, server/.build/debug/vigil, which `swift test` builds, by posix_spawn (hazard 15), on a free port with
+  a SQLite file and a `BLOB_DIR` of the test's own, and runs systemd's notify socket in process, on POSIX sockets, as
+  only HTTP and Outbound take NIO), `VigilWire` and `VigilServerWire` (to build an app's and a server's batches) and, on
+  macOS, `VigilSDK` (an app's client of the same HTTP surface: its queue and sender against the server). They go in
+  through HTTP and the CLI and read back through them. Every process of a test's folder reads the test's own clock
+  (`ServerClock`), which stands still until the test moves it, so no test rests on how long its steps take; a test that
+  reads back lines a real device stamped, as the iOS app's does, runs its server on the machine's
+  (`withServerOnTheMachinesClock`). At most `testsAtOnce` of them hold a folder, and so run servers, at once
+  (`withFolder`); the rest wait. The gate's import and manifest checks keep them from Store, Blobs, OneSQLite or a
+  decision target. They are written from this file.
 - **Each acceptance test is seen failing** on a planted mutation of the code that decides it, before its stage is
   committed.
-- **Unit tests** of the decision targets take values and no database. `Store` tests write a SQLite file of their own.
-  The readers' tests read the recorded answers of the platforms' tools under server/testdata.
-- **The API**: GenerateAPITests holds the generated files to sdk/swift/Schema/v1's schema, and OneRPC's own tests hold
-  its wire format on Linux's and Apple's Foundation and in Kotlin; `Ingest.plan`'s unit tests hold what ingest refuses,
-  skips and counts; AcceptanceTests on macOS (the SDK is Apple's alone) runs the Swift SDK's real queue and sender
-  against a harness server of its own: what it stores, what it refuses, and the recorded iPhone payload passed through
-  the subscriber's path, a new error whose brief names the frames of the fixture dSYM.
+- **Unit tests** of the decision targets take values and no database. `Store` tests and `Service`'s, which hold what a
+  call writes, write a SQLite file of their own. The readers' tests read the recorded answers of the platforms' tools
+  under server/testdata.
+- **The API**: GenerateAPITests holds the generated files to the schemas of sdk/swift/Schema, and OneRPC's own tests
+  hold its wire format on Linux's and Apple's Foundation and in Kotlin; `Ingest.plan`'s unit tests hold what ingest
+  refuses, skips and counts; AcceptanceTests on macOS (the SDK is Apple's alone) runs the Swift SDK's real queue and
+  sender against a harness server of its own: what it stores, what it refuses, and the recorded iPhone payload passed
+  through the subscriber's path, a new error whose brief names the frames of the fixture dSYM.
 - **The status**: the `status` tool and the head of `findings` through the CLI and MCP (AcceptanceTests), its lines
   decided from values (FindingsTests). No page is served, so no test opens a browser, and every test of the server is
   Swift.
@@ -1394,11 +1458,12 @@ Each was met in the Go server this one replaces or in the Swift ports, but 16, w
   - No file under a testdata folder holds a home directory's path with an account's name; `shared` stands for one.
   - No build file (a Package.swift, Package.resolved, .gradle file) names Sentry.
   - The Android SDK takes kotlinx-serialization-json and its two plugins alone; the root Package.swift and
-    sdk/swift/Package.swift name no package and the targets VigilWire and VigilSDK, the second depending on
-    the first alone, and sdk/swift/Package.swift also VigilWireServer, depending on VigilWire alone;
-    sdk/server/Package.swift takes swift-log, swift-distributed-tracing, AsyncHTTPClient and the
-    VigilWire target alone; checks/Package.swift takes swift-syntax, OneRPC and ProcessRunner alone. The packages server/Package.swift names are
-    held by the manifest check against the list of section 10, by URL (its direct ones: what they bring is theirs).
+    sdk/swift/Package.swift name no package and the targets VigilWire and VigilSDK, the second depending on the first
+    alone, and sdk/swift/Package.swift also VigilWireServer, depending on VigilWire alone, VigilServerWire, and
+    VigilServerWireServer, depending on VigilServerWire alone; sdk/server/Package.swift takes swift-log,
+    swift-distributed-tracing, AsyncHTTPClient and the VigilServerWire target alone; checks/Package.swift takes
+    swift-syntax, OneRPC and ProcessRunner alone. The packages server/Package.swift names are held by the manifest check
+    against the list of section 10, by URL (its direct ones: what they bring is theirs).
   - The two SDKs offer one surface: every declaration an app can name (Swift read with swift-syntax, Kotlin by its
     declarations' keywords) has the same name on both, letter case apart, and both have the severities info, warn,
     error and fatal; and the Swift SDK's queues take VigilWire's cap on a batch unless a test gives another.
@@ -1423,13 +1488,13 @@ Each was met in the Go server this one replaces or in the Swift ports, but 16, w
   decides at the source instead (5.4).
 - Metrics (OpenTelemetry's, swift-metrics', MetricKit's metric payload, none of which has been seen): an operation's
   count, failures and durations are read from its records.
-- OpenTelemetry and OTLP. In the apps it has no report a frame of which vigil can symbolicate (a binary's id and
-  an offset), keeps less across launches than the SDKs do, and would bring a dependency the SDKs refuse (5.1). In the
-  servers, what makes a problem always sent is a step that holds a trace until its root ends, and swift-otel 1.6.1
-  keeps its processors, sampler and exporters internal (`OTelSpanProcessor`, `OTelLogRecordProcessor`, its exporter
-  protocols), so no such step can stand before its export; its public `Tracer` reports the server's own sampling,
-  not the incoming flag. Without it the servers have one wire with the apps, and their settings from vigil. A
-  server in another language would need OTLP ingest or an SDK of its own, added when one exists.
+- OpenTelemetry and OTLP. In the apps it has no report a frame of which vigil can symbolicate (a binary's id and an
+  offset), keeps less across launches than the SDKs do, and would bring a dependency the SDKs refuse (5.1). In the
+  servers, what makes a problem always sent is a step that holds a trace until its root ends, and swift-otel 1.6.1 keeps
+  its processors, sampler and exporters internal (`OTelSpanProcessor`, `OTelLogRecordProcessor`, its exporter
+  protocols), so no such step can stand before its export; its public `Tracer` reports the server's own sampling, not
+  the incoming flag. Without it vigil holds the servers' API and settings as it does the apps'. A server in another
+  language would need OTLP ingest or an SDK of its own, added when one exists.
 - A server process's own crash: Swift's backtrace goes to its journal, and no record of it reaches vigil; its
   lines before it do, as any problem's.
 - Health checks, outages, jobs and check-ins.
@@ -1479,9 +1544,9 @@ What the server or an SDK needs is taken in this order:
    Tombstone target reads protobuf's wire format itself, for the dozen fields of `tombstone.proto` it reads and the
    messages `keptTombstone` walks, since a package and its generated code for them would be most of the target.
 5. The API between the SDKs and the server is the owner's OneRPC (github.com/at-least/OneRPC, at an exact tag, in
-   checks/ alone): both sides' types and calls are generated from one schema, sdk/swift/Schema/v1, so neither side's
-   code can drift from the other's, and what it generates is plain Codable and kotlinx.serialization, which rules 1 and
-   2 take.
+   checks/ alone): both sides' types and calls are generated from one schema, sdk/swift/Schema/v1 of the apps and
+   sdk/swift/Schema/server-v1 of the servers, so neither side's code can drift from the other's, and what it generates
+   is plain Codable and kotlinx.serialization, which rules 1 and 2 take.
 6. SQLite is the owner's OneSQLite (github.com/at-least/OneSQLite, at an exact tag): SQLite's own interface is C, and OneSQLite holds
    by the compiler what this server asks of storage (no statement outside a transaction, no `await` while the writer is
    held, no value joined into a SQL literal as text; its one way round, `SQL(trusted:)`, the gate refuses), stops a read at its time limit, and carries SQLite itself, so the binary
@@ -1703,26 +1768,27 @@ What the server or an SDK needs is taken in this order:
     the windows), `aProblemFromOutsideTheSampleCountsInNoRate`, `operationNamesPastTheCapAreCountedAsOther`,
     `aPercentileIsReadFromTheHistogram`.
 25. **The servers' SDK.** `VigilServer` in sdk/server, its own package, which takes swift-log,
-    swift-distributed-tracing, AsyncHTTPClient and VigilWire alone (the gate's dependency check holding that
-    list, and its gate part on Linux): its `LogHandler`, `Tracer` and `Instrument`, the held trace, sampling at the
-    local root by a followed `vigil=` entry or the trace id, the per-minute cap on problem traces and its count
-    records, the bounded in-memory queue and ring, and sends that make no record of their own. The schema's
-    `platform` `server` and a record's own `sampled`, `rate` and `origin`. Ingest of
-    server batches: services of kind `server`, their instances' hosts, a release a deploy at its first production
-    record or settings call, the registration's
-    `service=`, root operations as exposure, `serverWindow` and `serverDeadline` (which an inconclusive verdict's `deadline` then names
-    beside `adoptionDeadline`), the keep rule for a problem operation's body, counted over its name's problems (6.3),
-    a server's logged errors, whose reports have no launch (`reports.launch` takes null). An end-to-end test on Linux: a
-    harness server, a Hummingbird server with the SDK, and a request made inside an app SDK's operation (the Kotlin
-    SDK's, on the JVM), read back as one trace. Depends on 24. Tests:
-    `aServersLogAtTheThresholdIsALoggedErrorAtItsSite`, `aSpanIsAnOperationAndARootIsExposure`,
-    `aServersReleaseIsADeployAtItsFirstRecord`, `aServerBatchWithoutAVersionIsRefused`,
-    `aServerBatchWithAnAppsKeyIsRefused`, `aSpanAnAppsOperationMadeIsStillAServersRoot`,
-    `aServersVolumeIsJudgedOnAWholeWindowAlone`,
+    swift-distributed-tracing, AsyncHTTPClient and VigilServerWire alone (the gate's dependency check holding that list,
+    and its gate part on Linux): its `LogHandler`, `Tracer` and `Instrument`, the held trace, sampling at the local root
+    by a followed `vigil=` entry or the trace id, the per-minute cap on problem traces and its count records, the
+    bounded in-memory queue and ring, and sends that make no record of their own. The servers' API (5.4). Ingest of
+    server batches, whose key's kind the path tells before the body is read: services of kind `server`, their instances'
+    hosts, a release a deploy at its first production record or settings call, the registration's `service=`, root
+    operations as exposure, `serverWindow`, the keep rule for a problem operation's body, counted over its name's
+    problems (6.3), a server's logged errors, whose reports have no launch (`reports.launch` takes null) and which
+    ingest groups as it stores them; the words of a server's exposure, root operations and not sessions, wherever a
+    verdict is shown (the brief, the deploys and timeline tools, the `verdict` journal line), and, where its window held
+    no whole day its release served, that no volume was judged; in a brief the origins a rate or a volume was judged by,
+    each by its service's name with its runs before and after. An end-to-end test on Linux: a harness server, a
+    Hummingbird server with the SDK, and a request made inside an app SDK's operation (the Kotlin SDK's, on the JVM),
+    read back as one trace. Depends on 24. Tests: `aServersLogAtTheThresholdIsALoggedErrorAtItsSite`,
+    `aSpanIsAnOperationAndARootIsExposure`, `aServersReleaseIsADeployAtItsFirstRecord`,
+    `aServersLoggedErrorIsGroupedAsItIsStored`, `aServersVerdictIsSaidInRootOperations`,
+    `aServerBatchWithoutAVersionIsRefused`, `aServerBatchWithAnAppsKeyIsRefused`,
+    `aSpanAnAppsOperationMadeIsStillAServersRoot`, `aServersVolumeIsJudgedOnAWholeWindowAlone`,
     `aTraceSampledOnOneServerIsSampledOnEvery`, `aProblemsTraceIsSentWholeWhateverTheRate`,
     `aTraceIsSampledAlikeOnEveryServer`, `anAppsFailedRequestAndTheServersLinesAreOneTrace`,
-    `aServerDeployDecidesAtTheEndOfItsWindow`,
-    `aServersReportThatNeverReadsHoldsItsVerdictToItsDeadlineAlone`, `aServerSendsAFewProblemTracesAMinuteAndCountsTheRest`,
+    `aServerDeployDecidesAtTheEndOfItsWindow`, `aServerSendsAFewProblemTracesAMinuteAndCountsTheRest`,
     `aSampledTraceIsSentWholePastTheProblemCap`, `aCarriedRateNoAppHasIsDecidedByTheServer`,
     `aFlagWithoutVigilsEntryIsDecidedByTheServer`, `aServersOperationsAreJudgedByOriginAndSummed`,
     `theServerQueueDropsItsOldestPastItsBound`, `theSDKsOwnSendsMakeNoSpanOrLine`.
@@ -1745,13 +1811,12 @@ What the server or an SDK needs is taken in this order:
       their release steps send `service=`, `version=` and `build=`, and the project's servers take `VigilServer`
       and register each deploy.
     - Before the first app build that sends `SendRecords` goes to review, the API is frozen, since that build stays
-      installed for years: `GenerateAPI release` is a step that tagging the SDK runs, and the
-      API.released.txt it writes into sdk/swift/Schema/v1 is committed; and
-      `aBatchOfTheKeysInstalledAppsSendIsStillTaken` goes, as `generate` then refuses every field added to a released
-      method, a `T?` too. From then on a new kind of record is a case more of its enum, its server deployed before the
-      SDK that sends it (an older server answers the case 400, and the SDK deletes the batch), and any other change is a
-      method of another name or a `v2` beside `v1`. Until then the schema changes freely, as no installed app sends
-      it.
+      installed for years: `GenerateAPI release` is a step that tagging the SDK runs, and the API.released.txt it writes
+      into each folder of sdk/swift/Schema is committed; and `aBatchOfTheKeysInstalledAppsSendIsStillTaken` goes, as
+      `generate` then refuses every field added to a released method, a `T?` too. From then on a new kind of record is a
+      case more of its enum, its server deployed before the SDK that sends it (an older server answers the case 400, and
+      the SDK deletes the batch), and any other change is a method of another name or a `v2` beside `v1`. Until then the
+      schema changes freely, as no installed app sends it.
     - Tests: `theRunbooksQueriesRunOnADatabaseTheServerMade` (every `sql` block of RUNBOOK.md, run with the sqlite3
       CLI on a database made through the entry points; it fails where the CLI is not installed).
     - A week after it: Android's sampled sessions (launches) are compared per release against the exit records of its

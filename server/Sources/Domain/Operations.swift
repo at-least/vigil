@@ -109,19 +109,119 @@ public struct OperationCounts: Equatable, Sendable {
     durations: DurationHistogram())
 }
 
-/// What one origin's rate sampled of an operation in a look's windows: a population of its own (6.3).
-public struct OriginWindow: Equatable, Sendable {
-  public var origin: ServiceID
-  public var before: Sampled
-  public var failedBefore: Sampled
-  public var after: Sampled
+/// One origin's runs of an operation in a window: a population of its own, as each origin is sampled at its own rate
+/// (6.3).
+public struct OriginRuns: Equatable, Sendable, Codable {
+  public var count: Counted
+  /// Of those sampled, the failed and those past their budget, each once.
+  public var failed: Sampled
 
-  public init(origin: ServiceID, before: Sampled, failedBefore: Sampled, after: Sampled) {
+  public init(count: Counted, failed: Sampled) {
+    self.count = count
+    self.failed = failed
+  }
+
+  public static let none = OriginRuns(count: .whole(0), failed: .zero)
+}
+
+/// One origin's runs of an operation in the window after a deploy.
+public struct OriginSeen: Equatable, Sendable, Codable {
+  public var origin: ServiceID
+  public var runs: OriginRuns
+  /// The least rate its runs may have been sampled at in the window (`ServiceSettings.leastRate`), which those that did
+  /// not come are counted missing at: a higher one would find a fall where the rate alone changed.
+  public var leastRate: SamplingRate
+
+  public init(origin: ServiceID, runs: OriginRuns, leastRate: SamplingRate) {
     self.origin = origin
+    self.runs = runs
+    self.leastRate = leastRate
+  }
+}
+
+/// One origin's runs of an operation in a look's windows.
+public struct OriginWindow: Equatable, Sendable, Codable {
+  public var before: OriginRuns
+  public var after: OriginSeen
+
+  public init(before: OriginRuns, after: OriginSeen) {
     self.before = before
-    self.failedBefore = failedBefore
     self.after = after
   }
+}
+
+/// An operation's runs of a day against those of an earlier one, as if each origin had sampled both at one rate.
+public struct DayCompared: Equatable, Sendable {
+  /// What the earlier day's runs predict.
+  public var expected: Expected<Sampled>
+  /// What each origin ran of that, and no more than that: one that grew stands in for none another lost.
+  public var seen: Sampled
+  /// The same of the window the origins' finding was opened at: what a fix that changed nothing leaves.
+  public var unchanged: Expected<Sampled>
+}
+
+/// The runs of `window`, a whole day, against those of the earlier day `runs` answers. Each origin's are taken at the
+/// lower of two rates: that of the earlier day's own runs, and the least its processes may have sampled `window` at
+/// (`OriginSeen.leastRate`). A record sampled at a hundredth so shows one run and not a hundred, and a day whose rate
+/// changed within it or just before it is held to what is sure to have been sampled. An origin with no run in the earlier
+/// day predicts none, and its own are left out.
+public func dayCompared(
+  _ origins: [OriginWindow], _ runs: (OriginWindow) -> OriginRuns, in window: [OriginSeen]
+) -> DayCompared {
+  var expected = 0.0
+  var seen = 0.0
+  var unchanged = 0.0
+  for origin in origins {
+    let earlier = runs(origin).count
+    guard earlier.sampled > .zero, earlier.estimated.weight > 0,
+      let day = window.first(where: { $0.origin == origin.after.origin })
+    else { continue }
+    let rate = min(earlier.sampled.amount / earlier.estimated.weight, day.leastRate.rawValue)
+    func atTheRate(_ ran: Estimated) -> Double {
+      min(ran.weight, earlier.estimated.weight) * rate
+    }
+    expected += atTheRate(earlier.estimated)
+    seen += atTheRate(day.runs.count.estimated)
+    unchanged += atTheRate(origin.after.runs.count.estimated)
+  }
+  // 40 records of a rate of 0.03 are 40 runs at it, and not the 39.99999999999999 their weights come back as
+  func withoutNoise(_ count: Double) -> Expected<Sampled> {
+    Expected(count: (count * 1e6).rounded() / 1e6)
+  }
+  return DayCompared(
+    expected: withoutNoise(expected), seen: Sampled(records: Int(seen.rounded())),
+    unchanged: withoutNoise(unchanged))
+}
+
+/// The origins a volume's fix is judged on: those that ran at most `fellShare` of what the day before predicts, as the
+/// others ran on and would only hide whether these are back. Each by its share alone, however few its runs, as a small
+/// origin that stopped is a part of the fall too: that the fall is no chance is asked of their sum (`fell`).
+public func fallenOrigins(_ origins: [OriginWindow]) -> [OriginWindow] {
+  origins.filter { origin in
+    let day = dayCompared([origin], { $0.before }, in: [origin.after])
+    return day.expected.count > 0 && day.seen.amount <= fellShare * day.expected.count
+  }
+}
+
+/// How many runs of the whole operation stand beside an origin's own in its failed share: one read off fewer is more the
+/// operation's than its own, as none of five failed says little of an origin. A guess, measured on no server.
+let runsDrawnFromTheWhole = 10.0
+
+/// What the failed share of an origin's runs, as `runs` answers them, predicts of its runs `seen`: the origin's own, drawn
+/// toward that of all `origins` by `runsDrawnFromTheWhole`. One not among `origins` has the operation's.
+public func expectedFailures(
+  of origins: [OriginWindow], _ runs: (OriginWindow) -> OriginRuns, in seen: OriginSeen
+) -> Expected<Sampled> {
+  let all = origins.map(runs)
+  let whole = all.reduce(0) { $0 + $1.count.sampled.amount }
+  let failed = all.reduce(0) { $0 + $1.failed.amount }
+  guard whole > 0 else { return Expected(count: 0) }
+  let own = origins.first { $0.after.origin == seen.origin }.map(runs) ?? .none
+  // whole numbers up to the one division, so that an operation of one origin has that origin's share to the last digit
+  return Expected(
+    count: seen.runs.count.sampled.amount
+      * (own.failed.amount * whole + runsDrawnFromTheWhole * failed)
+      / (whole * (own.count.sampled.amount + runsDrawnFromTheWhole)))
 }
 
 /// One name's operations in a look's windows: in the service's other releases before, in the deployed release after.

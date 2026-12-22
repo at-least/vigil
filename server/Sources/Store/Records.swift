@@ -21,6 +21,11 @@ extension SQLiteRow {
     try (self[column] as String?) == nil ? nil : raw(column)
   }
 
+  /// Nil for NULL.
+  func jsonIfAny<T: Decodable>(_ column: String) throws -> T? {
+    try (self[column] as String?).map { try decoded(T.self, $0) }
+  }
+
   func json<T: Decodable>(_ column: String) throws -> T {
     try decoded(T.self, try self[column])
   }

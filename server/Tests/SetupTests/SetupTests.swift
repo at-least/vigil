@@ -65,3 +65,12 @@ func facts(deployed: Bool, registered: Bool, ids: [DebugID], uploaded: [DebugID]
       .noSymbolFile(service: "ios", version: "1.4.0", build: "212", dsym, binary: nil)
     ])
 }
+
+/// A server's release is its version alone: a registration of it with a build is refused.
+@Test func aServersRegistrationStepNamesNoBuild() {
+  func step(_ service: String) -> String {
+    Gap.notRegistered(service: service, version: "1", build: "").step(project: "shop")
+  }
+  #expect(step("shop-api").contains("&service=shop-api&version=<version> with a ci token"))
+  #expect(step("ios").contains("&service=ios&version=<version>&build=<build> with a ci token"))
+}

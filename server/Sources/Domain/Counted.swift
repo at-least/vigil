@@ -50,7 +50,7 @@ public struct Estimated: Equatable, Sendable, Codable {
 }
 
 /// A count of problems, every one of which is sent whatever the rate, each weighing 1 (6.1): a group's events. Its rate
-/// is over the estimated sessions, the whole's (6.3).
+/// is over the estimated units, the whole's (6.3).
 public struct WholeCount: Equatable, Sendable {
   public var problems: Int
 
@@ -75,7 +75,7 @@ public struct Counted: Equatable, Sendable, Codable {
   }
 }
 
-/// An exposure a count's rate is over: the sessions sampled, or their estimate.
+/// An exposure a count's rate is over: the units sampled, or their estimate.
 public protocol Exposed: Equatable, Sendable {
   /// The exposure as a number, read by the rate's arithmetic alone.
   var amount: Double { get }
@@ -124,7 +124,7 @@ public func smoothedExpectation(crashed: Sampled, before: Sampled, after: Sample
   Expected(count: Double(crashed.records + 1)).rescaled(from: before, to: after)
 }
 
-/// What a group's `events` over `before`'s estimated sessions predict over `after`'s, +1 smoothed so a group absent
+/// What a group's `events` over `before`'s estimated units predict over `after`'s, +1 smoothed so a group absent
 /// before is not infinitely surprising.
 public func smoothedExpectation(events: WholeCount, before: Estimated, after: Estimated)
   -> Expected<Estimated>

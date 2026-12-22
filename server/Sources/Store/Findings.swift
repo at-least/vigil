@@ -198,7 +198,7 @@ public struct ProductionRelease: Equatable, Sendable {
 }
 
 extension ReadTx {
-  /// The project's releases a production install sent, or a production report named (as an exit record does the
+  /// The project's releases a production install sent or that were deployed (a server's, which has no install), or a production report named (as an exit record does the
   /// release before an update, whose installs may never reach the server), by id.
   public func productionReleases(project: ProjectID) throws -> [ProductionRelease] {
     let uploaded = try db.rows(
@@ -213,7 +213,8 @@ extension ReadTx {
       EXISTS (SELECT 1 FROM deploys WHERE deploys.release_id = releases.id) AS is_deployed
       FROM releases JOIN services ON services.id = releases.service_id
       WHERE services.project_id = \(project.rawValue) AND (releases.debug_ids <> '[]' OR EXISTS
-      (SELECT 1 FROM release_installs WHERE release_installs.release_id = releases.id))
+      (SELECT 1 FROM release_installs WHERE release_installs.release_id = releases.id)
+      OR EXISTS (SELECT 1 FROM deploys WHERE deploys.release_id = releases.id))
       ORDER BY releases.id
       """
     ).map { row in
