@@ -18,15 +18,16 @@ public func withoutActingCharacters(_ text: String) -> String {
     String.UnicodeScalarView(text.unicodeScalars.map { isActingCharacter($0) ? "?" : $0 }))
 }
 
-/// The most characters of a project's or a token's name.
+/// The most characters of a project's, a token's or a server's service's name.
 public let maxNameLength = 64
 
 /// What a name begins with, and what follows.
 let nameFirst = "abcdefghijklmnopqrstuvwxyz"
 let nameRest = "abcdefghijklmnopqrstuvwxyz0123456789-"
 
-/// Whether `text` can name a project or a token: one of `nameFirst`, then those of `nameRest`, `maxNameLength` at most. A name stands bare in a URL's query, in `setup-<slug>`, in a shell command
-/// the brief prints and in the journal, so it holds nothing any of those reads as more than a name.
+/// Whether `text` can name a project, a token or a server's service: one of `nameFirst`, then those of `nameRest`,
+/// `maxNameLength` at most. A name stands bare in a URL's query, in `setup-<slug>`, in a shell command the brief prints
+/// and in the journal, so it holds nothing any of those reads as more than a name.
 public func isName(_ text: String) -> Bool {
   guard let first = text.utf8.first, nameFirst.utf8.contains(first),
     text.utf8.count <= maxNameLength

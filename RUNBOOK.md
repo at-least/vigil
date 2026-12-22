@@ -138,16 +138,16 @@ lists the commands. A project's and a token's name is a lower-case letter, then 
 hyphens, at most `maxNameLength`.
 
 ```
-vigil-admin project create shop                   # prints its app key, the SDKs' calls and CI's two curl calls
+vigil-admin project create shop                   # prints its app key, the SDKs' calls, CI's two curl calls and a server's deploy step's
 vigil-admin key create shop --kind server         # a server's key, for its environment; key list prints the configuration that reads it
 vigil-admin token create shop-ci --scope ci       # the release steps: an app's registers service=ios or android, a server's deploy step its server's name
 vigil-admin token create claude                   # agents: VIGIL_TOKEN, and MCP
 ```
 
 A project is one codebase: its iOS and Android apps are its services `ios` and `android`, and each of its servers is one
-by the name its SDK is configured with. A service is made by its first batch or registration, a server's by its first
-call for its settings too, and `vigil-admin service list shop` shows them with their settings. Each token is shown once: keep
-it where the CI and the agents read theirs. Revoking a shipped app's ingest key stops every installed
+by the name its SDK is configured with. A service is made by the first batch, settings call or registration that names
+it, and `vigil-admin service list shop` shows them with their settings. Each token is shown once: keep it where the CI
+and the agents read theirs. Revoking a shipped app's ingest key stops every installed
 build that carries it.
 
 A binary the app ships that has no symbol file and never will (a vendor's library shipped stripped) is declared

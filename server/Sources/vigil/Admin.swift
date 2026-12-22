@@ -877,7 +877,8 @@ struct ServiceCommand: AsyncParsableCommand {
     abstract: "List a project's services, or set what one is sampled and judged by.",
     discussion: """
       A service is one of the project's programs: an app's, named by its platform (ios, android), or a \
-      server's. Its first record or registration makes it, sampled at 1, every install or trace.
+      server's. The first batch, settings call or registration that names it makes it, sampled at 1, every \
+      install or trace.
       """,
     subcommands: [List.self, SetSettings.self])
 
@@ -893,7 +894,9 @@ struct ServiceCommand: AsyncParsableCommand {
         try await service.services(slug: project)
       }
       if services.isEmpty {
-        print("\(project) has no service yet: its first record or registration makes one")
+        print(
+          "\(project) has no service yet: the first batch, settings call or registration that names one makes it"
+        )
       }
       for service in services {
         print(

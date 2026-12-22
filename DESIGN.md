@@ -87,7 +87,8 @@ whole one, with Hummingbird, which vigil's own tests run.
   from. `environment` is `.production` for the deployed server alone; what a `.debug` one sends is judged by nothing.
 - The deploy step registers the release before the new processes start, as `vigil-admin project create` prints it: with
   `service` and `version` as the configuration has them, and no build. An unregistered release still makes its deploy at
-  its first record, but names no commits, so no finding of it has suspects and no fix is matched.
+  its first production record or settings call, but names no commits, so no finding of it has suspects and no fix is
+  matched.
 - What is logged at `error` or above, and a request answered with a status of 500 or more, are problems, sent whatever
   the rate, as an app's errors are: a caller's mistake (a 400, a 404) is logged below the service's threshold. An
   error's group is the site of its logger call, so a helper that logs for others takes `file: String = #fileID,

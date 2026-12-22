@@ -19,8 +19,8 @@ extension WriteTx {
       """) > 0
   }
 
-  /// The project's service of the name, with its settings, adding it with the initial ones: a service is made by the first record
-  /// or registration that names it, its kind told by its name (`ServiceKind(named:)`).
+  /// The project's service of the name, with its settings, adding it with the initial ones: a service is made by the
+  /// first batch, settings call or registration that names it, its kind told by its name (`ServiceKind(named:)`).
   public func ensureService(project: ProjectID, name: String) throws -> StoredService {
     try db.execute(
       """

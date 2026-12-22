@@ -109,7 +109,7 @@ One name per concept, in code, SQL, CLI and JSON alike.
 | exposure | what a rate is over: an app's sessions, a server's root operations, each estimated by weight |
 | group | the errors with one fingerprint in a service |
 | unsymbolicated error | an error read while a symbol file its deciding frames need was missing or unreadable: it joins no group and is counted for its release (6.2) |
-| deploy | an app's release whose `production` launches came from `liveInstalls` installs, its testers' included, or a server's release at its first production record; with its commit range |
+| deploy | an app's release whose `production` launches came from `liveInstalls` installs, its testers' included, or a server's release at its first production record or settings call; with its commit range |
 | verification | the window after a deploy, over its exposure, ending in a verdict: pass, regressed or inconclusive |
 | finding | one thing to do, with its subject, state, evidence and log |
 | symbol-less binary | a binary of the app's own that a person declared, by its file name in a project, to have no symbol file and never get one (a vendor's library); its frames are read as a platform's are (6.2) |
@@ -170,8 +170,8 @@ window's rows, never the table's.
 
 - `projects(id, slug UNIQUE)`, `ingest_keys(key, project_id, kind, created_at)` (`kind` `app` or `server`; `key list` names the newest of each),
   `api_tokens(name, hash, scope, created_at)`
-- `services(id, project_id, name, kind, settings JSON, UNIQUE(project_id, name))`: made by the first record or
-  registration that names it, sampled at 1; `settings` is what `service set` wrote (6.3): the sampling rate, the log
+- `services(id, project_id, name, kind, settings JSON, UNIQUE(project_id, name))`: made by the first batch, settings
+  call or registration that names it, sampled at 1; `settings` is what `service set` wrote (6.3): the sampling rate, the log
   threshold, each operation's time budget, and what an app's SDK is answered with; beside the rate, each rate it
   replaced with when (`replacedRates`), which ingest still takes for `rateHeldFor` after (an install asks for
   its settings once a day, and a batch sealed before may wait a day on its device), so two changes within that time
@@ -506,7 +506,8 @@ such a file.
   line of anything else refused: a registration. The step needs no previous release's name: a range starts after the
   previous deploy's newest commit, of the same service, which must be among them. An app's release step sends it last,
   so a release whose symbol files were refused is not registered; a server's deploy step sends it before the new release
-  starts, so the deploy its first record makes has its range. It never makes a deploy, and CI never waits for a verdict.
+  starts, so the deploy its first production record or settings call makes has its range. It never makes a deploy, and
+  CI never waits for a verdict.
   `service=` is `ios` or `android`, or a server's own name (`isName`), which takes no `build=`: one sent with it is
   refused, as it is an app's registration under a mistyped name.
 - `project create` prints the curl calls, the apps' SDKs' start call and the servers' SDK's configuration, which reads its
@@ -1387,8 +1388,9 @@ Each was met in the Go server this one replaces or in the Swift ports, but 16, w
     `throws(Refusal)`, `throws(QueryRefusal)`, `throws(AdminRefusal)`, a storage failure a case of the last two), and one switch per surface maps each case to its status and words. Held by the compiler's
     exhaustiveness.
 12. **Untyped text in the journal.** A line whose keys no compiler checks cannot be queried by the runbook. Held by a
-    swift-syntax check refusing `import Logging` and `Logger(` outside Journal, HTTP and the executable's entry, but in
-    TracedServer, which logs as a user's server does, and by an acceptance test that every line serve writes parses as JSON with the common keys.
+    swift-syntax check refusing `import Logging` and `Logger(` outside Journal, HTTP, the executable's entry and
+    TracedServer, which logs as a user's server does, and by an acceptance test that every line serve writes parses as
+    JSON with the common keys.
 13. **Code only Linux's Foundation accepts.** The gate runs on Linux and on macOS, and the two Foundations differ: a
     for-in over a FileManager directory enumerator builds on Linux and is refused by macOS's in async code. Held by a
     swift-syntax check refusing a for-in over `enumerator(…)`, or a name bound to one, unless it iterates `.allObjects`.
@@ -1523,8 +1525,8 @@ Each was met in the Go server this one replaces or in the Swift ports, but 16, w
     alone, and sdk/swift/Package.swift also VigilWireServer, depending on VigilWire alone, VigilServerWire, and
     VigilServerWireServer, depending on VigilServerWire alone; sdk/swift-server/Package.swift takes the
     packages of `serverSDKPackages` and the products listed with each alone, of sdk/swift's the VigilServerWire
-    target, and its Package.resolved pins what server/Package.resolved does; checks/Package.swift takes
-    swift-syntax, OneRPC and ProcessRunner alone. The packages server/Package.swift names are held by the manifest check
+    target, and its Package.resolved pins what server/Package.resolved does of the packages both name;
+    checks/Package.swift takes swift-syntax, OneRPC and ProcessRunner alone. The packages server/Package.swift names are held by the manifest check
     against the list of section 10, by URL (its direct ones: what they bring is theirs).
   - The two SDKs offer one surface: every declaration an app can name (Swift read with swift-syntax, Kotlin by its
     declarations' keywords) has the same name on both, letter case apart, and both have the severities info, warn,
@@ -1586,8 +1588,9 @@ first written), Hummingbird 2, swift-http-types and swift-nio (named for the typ
 AsyncHTTPClient's answers that HTTP and Outbound read), swift-argument-parser and swift-crypto (SHA-256 of a token and a
 diagnostic; Apple's, already built for AsyncHTTPClient) (9), AsyncHTTPClient (9, in Outbound); zlib is the system's (3);
 swift-log, the language's own logging API, through which Hummingbird and NIO log, in Journal, HTTP, the executable's
-entry and `TracedServer`, which logs as a user's server does, alone; and swift-distributed-tracing (25), in the end-to-end tests of the servers' SDK alone: `AcceptanceTests`
-and `TracedServer`, the one target beside HTTP that takes Hummingbird, as it stands for a user's server.
+entry and `TracedServer`, which logs as a user's server does, alone; and swift-distributed-tracing (25), in the
+end-to-end tests of the servers' SDK alone: `AcceptanceTests` and `TracedServer`, the one target beside HTTP that takes
+Hummingbird, as it stands for a user's server.
 
 What the server or an SDK needs is taken in this order:
 
