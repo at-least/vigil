@@ -30,4 +30,5 @@ What an agent runs by hand is done on boss, but for this, which is the mini's al
   dir>` (SwiftShapes.dSYM's DWARF file), run from a path that names no account; the scripts print the debug ids the
   tests name.
 
-From boss: `ask-mini vigil "<message>"`; the mini answers with `ask-boss` (the global ~/.claude/CLAUDE.md, Tools).
+Each is run from the checkout on boss as `on-mini <command>` (dotfiles bin/on-mini), on what that checkout holds. What a
+script writes lies in the mini's worktree, `~/.cache/on-mini/vigil`, until the next run: fetch it with scp before then.
