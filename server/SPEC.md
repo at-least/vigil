@@ -675,7 +675,9 @@ within `requestTimeout`, is sent again as it was, under its own id, after a wait
 the bytes it is sent as: past it the
 oldest records go, and a `warn` line of its own at the head of the next batch says what went in the apps' words,
 `vigil.queue status=full dropped_lines=N dropped_payloads=M dropped_starts=0`, so one query reads every SDK's trims; a
-refused batch, and a refused call for the settings, is such a line too, in the apps' words. What vigil cannot be told, as
+refused batch, and a refused call for the settings, is such a line too, in the apps' words; a batch's with how many were
+refused since the start, and only at each doubling of that count, as its reason names a record's place and value and may
+be a new one each time. What vigil cannot be told, as
 it does not answer (a send that fails, once a streak, and what a stop lost), is a line on the process's standard error. A round of sends ends with the batch that took all that
 waited, and what is recorded meanwhile waits for the next, so a server that records without a pause sends each
 `sendInterval` all the same. A logger call and a span's
@@ -708,7 +710,8 @@ app's, as any app binary holds an app key and one forged record would make a ser
   followed (a flag set by another vendor's tracer, a rate no service has), is decided by the server itself, its trace id
   kept: by its trace id's first 8 bytes, as a fraction, under the server's rate, the same test on every server, so a
   trace is sampled on all of them or none, with the server as its origin, and its outgoing `tracestate` carries the
-  server's entry on. A server's own rate so bounds only the traces that begin there: its rows from an app's requests are
+  server's entry on, first, and of the other vendors' entries as many whole ones as the recommendation's least bounds hold
+  (`maxTracestateBytes`), as a caller's header may be of any length. A server's own rate so bounds only the traces that begin there: its rows from an app's requests are
   lowered by the app's rate (`rowsPastBudget` names it). Each part of a trace goes with the rate it was sampled at, or
   none, and its origin, from which ingest sets its records' weights (6.1).
 - **A held trace.** The SDK holds a local root's spans and the lines written in them until that root ends, then sends

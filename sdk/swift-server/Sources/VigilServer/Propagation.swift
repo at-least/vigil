@@ -83,7 +83,11 @@ private func hexDigits(_ text: Substring, count: Int) -> String? {
 private let vigilKey = "vigil"
 
 /// The most entries a `tracestate` holds, by the recommendation.
-private let maxEntries = 32
+let maxEntries = 32
+
+/// The most bytes of a `tracestate` sent on: what the recommendation has every participant pass on at least. A caller's
+/// may be of any length, and each request made for it would carry it.
+let maxTracestateBytes = 512
 
 /// vigil's entry in a `tracestate`, `vigil=s:<service>;r:<rate>`: the service whose rate decided the trace's sampling, and
 /// that rate, as an app's SDK writes them.
@@ -137,12 +141,31 @@ extension LocalSpan {
     TraceParent(traceID: traceID, spanID: spanID, isSampled: sampling.isSampled).header
   }
 
-  /// vigil's entry first, as the last to write one stands first; none of a trace no rate decided.
+  /// None of a trace no rate decided and that came with none.
   var tracestate: String? {
-    let own = sampling.rate.map { [VigilEntry(service: sampling.origin, rate: $0).text] } ?? []
-    let entries = (own + otherEntries).prefix(maxEntries)
-    return entries.isEmpty ? nil : entries.joined(separator: ",")
+    VigilServer.tracestate(
+      sampling.rate.map { VigilEntry(service: sampling.origin, rate: $0) }, otherEntries)
   }
+}
+
+extension RemoteSpan {
+  /// What goes on of the caller's, where no span of this process was begun in between.
+  var onward: String? {
+    let (vigil, others) = VigilEntry.split(tracestate)
+    return VigilServer.tracestate(vigil, others)
+  }
+}
+
+/// vigil's entry first, as the last to write one stands first, and then whole entries of the others' while there are at
+/// most `maxEntries` in `maxTracestateBytes`: the rest, those written longest ago, are left out.
+private func tracestate(_ vigil: VigilEntry?, _ others: [String]) -> String? {
+  var header = ""
+  for entry in ((vigil.map { [$0.text] } ?? []) + others).prefix(maxEntries) {
+    let longer = header.isEmpty ? entry : "\(header),\(entry)"
+    if longer.utf8.count > maxTracestateBytes { break }
+    header = longer
+  }
+  return header.isEmpty ? nil : header
 }
 
 /// A random id of `bytes` bytes in lowercase hex digits, never all zero.

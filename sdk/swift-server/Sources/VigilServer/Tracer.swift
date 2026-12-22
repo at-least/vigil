@@ -72,8 +72,8 @@ public struct VigilTracer: Tracer {
     case .local(let span):
       (traceparent, tracestate) = (span.traceparent, span.tracestate)
     case .remote(let caller):
-      // a server that began no span of its own passes the trace on as it came
-      (traceparent, tracestate) = (caller.traceparent.header, caller.tracestate)
+      // a server that began no span of its own passes the trace on under the caller's own
+      (traceparent, tracestate) = (caller.traceparent.header, caller.onward)
     case nil:
       return
     }

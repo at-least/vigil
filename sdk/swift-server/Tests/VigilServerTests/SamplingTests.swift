@@ -105,6 +105,31 @@ import VigilServerWire
   span.end()
 }
 
+/// A caller may send as much as its own server takes, and every request made for it would carry it all.
+@Test func aCallersEntriesGoOnWithinTheRecommendationsBounds() throws {
+  let tracer = VigilTracer(recorder: makeRecorder(settings(rate: 1)))
+  func onward(_ tracestate: String) throws -> [String] {
+    let headers = ["traceparent": "00-\(halfTrace)-00f067aa0ba902b7-00", "tracestate": tracestate]
+    let request = extracted(headers, by: tracer)
+    let span = tracer.startSpan("GET /cart", context: request)
+    defer { span.end() }
+    // one passed on in no span of this server's is held to the same
+    let passed = injected(request, by: tracer)["tracestate"] ?? ""
+    #expect(passed.utf8.count <= maxTracestateBytes)
+    #expect(passed.split(separator: ",").count <= maxEntries)
+    let header = try #require(injected(span.context, by: tracer)["tracestate"])
+    #expect(header.utf8.count <= maxTracestateBytes)
+    return header.split(separator: ",").map(String.init)
+  }
+  let own = "vigil=s:shop-api;r:1"
+  let short = (0..<40).map { "k\($0)=1" }
+  #expect(try onward(short.joined(separator: ",")) == [own] + short.prefix(maxEntries - 1))
+  let long = (0..<40).map { "k\($0)=" + String(repeating: "x", count: 100) }
+  let kept = try onward(long.joined(separator: ","))
+  #expect(kept == [own] + long.prefix(4), "whole entries, the last written first")
+  #expect(try onward("big=" + String(repeating: "x", count: 60_000) + ",k=1") == [own])
+}
+
 /// With no settings no rate was set: nothing is claimed as sampled, and the headers name none.
 @Test func aProcessWithNoSettingsSendsItsProblemsAlone() throws {
   let clock = Clock()

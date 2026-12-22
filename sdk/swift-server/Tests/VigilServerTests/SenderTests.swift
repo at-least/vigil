@@ -238,23 +238,53 @@ private func refusal(_ detail: String) -> String {
 }
 
 /// A 400 says vigil never stores it, so sending it again would keep every later one back.
-@Test func aRefusedBatchIsDroppedAndSaidOnce() async {
+@Test func aRefusedBatchIsDroppedAndSaid() async {
   let recorder = makeRecorder(settings(rate: 1))
   let vigil = ScriptedVigil(
-    toBatches: Array(repeating: .status(400, body: refusal("no such field")), count: 2),
-    settings: settings(rate: 1))
+    toBatches: [.status(400, body: refusal("no such field"))], settings: settings(rate: 1))
   let said = Said()
   let sender = makeSender(recorder, vigil, said)
   recorder.request("first")
   await sender.round()
   await sender.round()
+  #expect(vigil.batches.count == 2, "the batch, and the line that says so")
   #expect(
-    vigil.batches.count == 2, "the batch, and the line that says so, which refused says no more")
-  #expect(vigil.records.own == ["vigil.send status=refused reason=no such field"])
-  #expect(said.all == ["vigil refused a batch, which is dropped: no such field"])
+    vigil.records.own == [
+      "vigil.send status=refused reason=no such field (1 refused since the start)"
+    ])
+  #expect(
+    said.all == [
+      "vigil refused a batch, which is dropped: no such field (1 refused since the start)"
+    ])
   recorder.request("second")
   await sender.round()
   #expect(vigil.batches.last?.records.parts.flatMap(\.spans).map(\.name) == ["second"])
+}
+
+/// vigil's reason names the record's place, so each may be a new one: a vigil that refuses every batch, that of the line
+/// that says so among them, is told and said to have refused them a few times, however many they are.
+@Test func refusalsAreSaidAtEachDoubling() async {
+  let recorder = makeRecorder(settings(rate: 1))
+  let vigil = ScriptedVigil(
+    toBatches: (0..<100).map { .status(400, body: refusal("records[\($0)] is x")) },
+    settings: settings(rate: 1))
+  let said = Said()
+  let sender = makeSender(recorder, vigil, said)
+  while vigil.batches.count < 100 {
+    recorder.request()
+    await sender.round()
+  }
+  let counts = [1, 2, 4, 8, 16, 32, 64]
+  #expect(
+    said.all
+      == counts.map {
+        "vigil refused a batch, which is dropped: records[\($0 - 1)] is x (\($0) refused since the start)"
+      })
+  #expect(
+    vigil.records.own
+      == counts.map {
+        "vigil.send status=refused reason=records[\($0 - 1)] is x (\($0) refused since the start)"
+      })
 }
 
 /// Its problems go meanwhile, by no settings.

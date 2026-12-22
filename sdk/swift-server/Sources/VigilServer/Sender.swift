@@ -26,9 +26,10 @@ actor Sender<Transport: OneRPCSignedInTransport> where Transport.Failure: Custom
   private var nextSendAt: ContinuousClock.Instant
   /// When vigil refused a call for the settings: asked again a day later, as the batches go meanwhile.
   private var settingsRefusedAt: ContinuousClock.Instant?
-  /// The reasons vigil refused a batch for, each said once: the line that says one is in a batch, which may be refused too.
-  // lookup: only asked whether it holds a reason
-  private var refusalsSaid: Set<String> = []
+  /// The batches vigil refused. Its reason names a record's place and value, so each may be another, and is said at the
+  /// first, the second, the fourth and so on, with their count: the line that says one is in a batch, which may be
+  /// refused too.
+  private var refusals = 0
 
   init(
     recorder: Recorder, process: API.ServerProcess, transport: Transport,
@@ -128,15 +129,17 @@ actor Sender<Transport: OneRPCSignedInTransport> where Transport.Failure: Custom
         $0.finishBatch()
         $0.take(settings, at: $1)
       }
-    case .refused(let reason):
-      let isNews = refusalsSaid.insert(reason).inserted
+    case .refused(let why):
+      refusals += 1
+      let reason = "\(why) (\(refusals) refused since the start)"
+      let isSaid = refusals.nonzeroBitCount == 1
       recorder.with { recording, _ in
         recording.finishBatch()
-        if isNews {
+        if isSaid {
           recording.say("vigil.send status=refused reason=\(reason)")
         }
       }
-      if isNews {
+      if isSaid {
         say("vigil refused a batch, which is dropped: \(reason)")
       }
     case .later(let reason):
