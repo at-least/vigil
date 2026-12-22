@@ -177,6 +177,8 @@ window's rows, never the table's.
   its settings once a day, and a batch sealed before may wait a day on its device), so two changes within that time
   refuse no install that asked before both. A replaced rate stays in the row past that time, as a deploy's volume is
   judged by those held when its window began (`leastRate`), however late its look; every reader goes by the time.
+  Nothing drops one, so the list grows by one entry at each change of the rate, and the journal's `service: set` line
+  prints it whole.
 - `releases(id, service_id, version, build, registered_at NULL, commits JSON NULL, debug_ids JSON, app_binaries JSON
   NULL)`, `UNIQUE(service_id, version, build)`; a server's release has no build, kept as `''`. `debug_ids` holds every
   debug id of the app's own the release named, with its kind and, when a report's frame said it, its binary's file name

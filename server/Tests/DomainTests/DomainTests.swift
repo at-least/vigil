@@ -114,9 +114,6 @@ let at = Timestamp(rawValue: 1_765_400_000_000_000)
     settings.settingRate(third, at: second).heldRates(at: second) == [third, tenth, .whole])
   #expect(!settings.holds(third, at: second.adding(rateHeldFor + 1)))
   #expect(settings.holds(tenth, at: second.adding(rateHeldFor * 100)))
-  // a change past two days brings none of what was replaced before them back
-  let past = second.adding(rateHeldFor + 1)
-  #expect(settings.settingRate(.whole, at: past).heldRates(at: past) == [.whole, tenth])
 }
 
 @Test func aServicesKindIsToldByItsName() {

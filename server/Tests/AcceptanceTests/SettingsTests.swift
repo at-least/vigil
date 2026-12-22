@@ -139,8 +139,16 @@ import VigilServer
       ["project", "create", "shop"], environment: ["PUBLIC_URL=https://vigil.example/"])
     #expect(made.end == .exited(0), "\(made.stderr)")
     #expect(made.stdout.contains(#""https://vigil.example/api/v1/symbols?project=shop""#))
-    // it is the code compiled here, but that a URL a test cannot make ends the test alone: a label or a type of the SDK's
-    // that changes fails this build
+  }
+}
+
+/// The code `project create` prints for a server is the code compiled here, but that a URL a test cannot make ends the
+/// test alone: a label or a type of the SDK's that changes fails this build.
+@Test func theConfigurationProjectCreatePrintsCompiles() async throws {
+  try await withServer { server in
+    let made = try await server.run(
+      ["project", "create", "shop"], environment: ["PUBLIC_URL=https://vigil.example/"])
+    #expect(made.end == .exited(0), "\(made.stderr)")
     let compiled = Vigil.Configuration(
       url: try #require(URL(string: "https://vigil.example")),
       key: ProcessInfo.processInfo.environment["VIGIL_KEY"] ?? "",
