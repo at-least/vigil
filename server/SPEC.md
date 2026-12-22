@@ -291,7 +291,7 @@ measured on no app), `reason=too_many_running`, as an app that never ends one wo
 past any bound. A line or an operation keeps its first `maxAttributes` attributes ordered by key (by its Unicode scalars as sent, unnormalized: Swift's `<` on a String compares them normalized), as a Swift dictionary keeps no order. Its `traceparent` is
 `00-<trace id>-<span id>-<flags>`, the ids random, the flags `01` for a sampled launch and `00` for any other; its
 `tracestate` is `vigil=s:<service>;r:<rate>` (an app's service is its platform, `ios` or `android`), the rate written as the shortest decimal that reads back as it, in
-plain digits with no trailing zero (`1`, `0.5`, `0.0001`), as `sdk/testdata/sampling.json` holds both SDKs to, and it
+plain digits with no trailing zero (`1`, `0.5`, `0.0001`), as `sdk/testdata/sampling.json` holds each SDK to, and it
 is none for a launch with no settings, whose rate is no rate vigil set. It brings
 no dependency that pulls further libraries into an app, since it serves other apps too (a Connect client once brought
 okhttp, moshi, coroutines, ktor-http and kotlin-reflect into one); the one allowed is Kotlin's own serialization
@@ -626,17 +626,26 @@ the fields marks which of them are a client's (`untrusted`).
 
 ### 5.4 The servers' SDK
 
-A server takes `VigilServer`, a Swift package of this repository's (sdk/server), at the same tag as the apps' SDKs. It
+A server takes `VigilServer`, a Swift package of this repository's (sdk/swift-server), at the same tag as the apps' SDKs, by
+its path in a checkout of that tag: SwiftPM reads the root's `Package.swift` alone of a package taken by its git URL,
+and the root's is the apps' SDK, which takes no package. Its folder is not named `server`, as SwiftPM knows a package
+taken by its path by its folder's name, and refuses one of the name of the folder of the package that takes it. It
 is a swift-log `LogHandler` and a swift-distributed-tracing `Tracer` and `Instrument`, bootstrapped at the server's
-entry beside whatever handler the server already logs to (`MultiplexLogHandler`), so every logger call and every span
+entry beside whatever handler the server already logs to (`MultiplexLogHandler`), inside `Vigil.run`, which is given the
+whole of the server's life, sends while it runs and once more when it has ended, a stop by a cancelled task included,
+and throws what it threw (DESIGN.md shows the call); so every logger call and every span
 Hummingbird's `TracingMiddleware` and other libraries on that API make reach it with no other change to the server's
 code. It is configured with the vigil URL, the project's `server` ingest key, its service's name, its version (the
-commit) and its environment, and makes an instance id at each start. It takes swift-log, swift-distributed-tracing,
-AsyncHTTPClient and VigilServerWire alone (the gate's dependency check holds the list): AsyncHTTPClient sends, as
-URLSession on Linux is FoundationNetworking, a separate implementation over libcurl.
+commit) and its environment, and makes an instance id at each start; its host is the system's name for the machine unless
+the server gives another. It takes swift-log, swift-distributed-tracing, AsyncHTTPClient, swift-nio and VigilServerWire
+alone (the gate's dependency check, `serverSDKPackages`, holds the list): AsyncHTTPClient sends, as URLSession on Linux
+is FoundationNetworking, a separate implementation over libcurl; and swift-nio is what AsyncHTTPClient is built on, so in
+every build that has it, and is named because a request's method and body are its types, whose members a file may read
+only of a module its target names (`MemberImportVisibility`).
 
 It speaks an API of its own, sdk/swift/Schema/server-v1, apart from the apps', as a released method freezes every type
-it holds and no app needs a server's: `GetServerSettings` at its start and daily, naming its release (its version, no
+it holds and no app needs a server's: `GetServerSettings` at its start and whenever vigil's last answer, a batch's too, is
+a day old (`settingsMaxAge`), naming its release (its version, no
 build), environment, instance and host, and `SendServerRecords` batches of one process, each with a `batchID`, so a
 batch sent again is stored once. Both answer its settings and, of every service of the project, the rates it holds with
 those it replaced in the last `rateHeldFor` (the carried rates it follows), so a rate set an hour ago is followed from
@@ -649,32 +658,38 @@ have changed vigil's. `Ingest.plan` refuses a batch with 400 (`IngestRefusal` li
 (`isName`) or is an app's among the reasons, as a server's batch would write into that app's service; a line of a
 severity it does not know is skipped and counted, but a logged error of one refuses the batch, as a problem is never
 left out in silence. The 400 drops every request the batch holds, so the SDK sends nothing that earns it: its set-up
-refuses a service, a version or a host the plan would, a span a library named "" goes as `unnamed`, and a duration is
-read off a clock that never steps back. A rate or an origin vigil does not hold is no such reason, as a process cut off
+refuses a service, a version or a host the plan would, before the server serves, a span a library named "" goes as
+`unnamed`, and a duration is read off a clock that never steps back. A rate or an origin vigil does not hold is no such reason, as a process cut off
 from vigil cannot know its rate was changed: what was sampled by it is stored as outside the sample, its problems
 counted whole and the rest as their context, its origin the server itself where the project has no service of the name.
 What is outside the sample with no problem is not stored, whoever said it was; the batch's journal line counts both
 (`rate_not_held`, `left_out`). The SDK takes settings older than `rateHeldFor` as none, as the apps' do. Its settings
 (the rate, the threshold, each operation's time budget) are vigil's, set by `service set` as an app's are, so a server's
-are changed without a deploy; until it has them it sends its problems alone. Its queue is in memory, sent every few
-seconds and at a graceful stop: a process that dies loses the records of its last seconds, as a server's own crash is
-not vigil's to see (9). The queue holds at most `serverQueueBytes` (64 MiB, a guess, measured on no server): past it the
-oldest records go, and a `warn` line of its own in the queue says what went in the apps' words, `vigil.queue status=full
-dropped_lines=N dropped_payloads=M dropped_starts=0`, so one query reads every SDK's trims. A logger call and a span's
+are changed without a deploy; until it has them it sends its problems alone. Its queue is in memory, sent each
+`sendInterval` and at a graceful stop, for `stopTimeout` at most: a process that dies loses the records of its last
+seconds, as a server's own crash is not vigil's to see (9). A batch vigil did not answer as stored is sent again as it
+was, under its own id, after a wait that doubles to `maxBackoff`; one it refused is dropped. The queue holds at most
+`serverQueueBytes` (a guess, measured on no server), the batch on its way among them, each record counted at no less than
+the bytes it is sent as: past it the
+oldest records go, and a `warn` line of its own at the head of the next batch says what went in the apps' words,
+`vigil.queue status=full dropped_lines=N dropped_payloads=M dropped_starts=0`, so one query reads every SDK's trims; a
+refused batch, and a refused call for the settings, is such a line too, in the apps' words. What vigil cannot be told, as
+it does not answer (a send that fails, once a streak, and what a stop lost), is a line on the process's standard error. A logger call and a span's
 end hand their record over and return: neither waits on the queue, the network or a lock held across a send, and neither
-throws, as both run on the server's request path. The SDK's own sends make no record: its AsyncHTTPClient is handed no
-Logger, and each send runs in a `ServiceContext` the SDK's own `Tracer` knows as its own, for which it makes no span, so
-a send can never be traced, sent and traced again. An `app` key is refused for a server batch, and a `server` key for an
+throws, as both run on the server's request path. The SDK's own sends make no record: its AsyncHTTPClient is one of its
+own, handed no Logger and no Tracer (left alone it takes the process's, this SDK's own), so a send can never be traced,
+sent and traced again. An `app` key is refused for a server batch, and a `server` key for an
 app's, as any app binary holds an app key and one forged record would make a service or deploy a release.
 
 - **A line** is each logger call at its handler's level or above: its time, its level read into the four severities
   (`trace`, `debug`, `info` and `notice` info, `warning` warn, `error` error, `critical` fatal; swift-log's `notice`
-  is a normal event worth noting, not a warning), its message, its metadata as attributes, and the trace and span the
-  call was made in. One at or above the threshold is also a logged error, its site the call's `file`, `function` and
+  is a normal event worth noting, not a warning), its message, its metadata as attributes (the logger's label is none), and
+  the trace and span the call was made in. One at or above the threshold is also a logged error, its site the call's `file`, `function` and
   `line`; a server's event is one occurrence, so `error_rate` reads occurrences over roots.
-- **A span** is an operation: its name, its outcome (failed when its status is an error, with its message as the reason,
-  or when its `http.response.status_code` is 500 or more, as a handler that returns a 5xx answer sets no error status;
-  else ok), its duration, attributes, trace, span and parent. A span with no parent, or whose parent came from another
+- **A span** is an operation: its name, its outcome (failed when its status is an error or its
+  `http.response.status_code` is 500 or more, as a handler that returns a 5xx answer sets no error status; else ok), the
+  reason of a failed one (its status's message; else the words of the error recorded in it, as `withSpan` records what
+  its body threw and sets a status of no message; else that status code), its duration, attributes, trace, span and parent. A span with no parent, or whose parent came from another
   process in a request's `traceparent`, is a root, its parent marked on the wire as of this process or of another, and
   the roots are the server's exposure: a request an app's operation made is a root of the server it reached, so exposure
   does not shrink as an app wraps more of its requests, and it is decided where the span is made, as the app's side of
@@ -694,22 +709,23 @@ app's, as any app binary holds an app key and one forged record would make a ser
   none, and its origin, from which ingest sets its records' weights (6.1).
 - **A held trace.** The SDK holds a local root's spans and the lines written in them until that root ends, then sends
   all of them when they hold a problem (a failed span, one past its budget, a line at or above the threshold) and else
-  by the sampling, so a problem's request comes whole and a sampled one too; the lines and spans sent only as a
-  problem's context have weight 0. A trace outside the sample is sent whole for a problem only while its site's logged
-  errors and its operation's failures are under `problemTracesPerMinute` (5 a minute each, a guess, measured on no
-  server) whole traces in the minute; past it the SDK sends, at the minute's end, one count record of the site, or of
+  by the sampling; two requests of one trace are two local roots, each held and sent by itself. So a problem's request comes whole and a sampled one too; the lines and spans sent only as a
+  problem's context have weight 0. A trace outside the sample is sent whole while any one of its problems, a site's logged
+  error or an operation's failure, is of a site or an operation under `problemTracesPerMinute` (a guess, measured on no
+  server) whole traces in the minute, and is one more of each it holds a problem of; where each is past it, the SDK sends, at the minute's end, one count record of the site, or of
   the operation name and its origin, with how many more came, which ingest adds to the counts of the minute it takes the
   batch in, as it counts every record (`error_minutes`, `group_releases`, `operation_minutes`' `problems`) and stores no
   row for (a site's first message goes with its count, which titles a group that no error sent whole has made): a
   server's loop would otherwise send every request whole, and its counts stay whole. An error logged in no span is under
   the same cap of its site, and past it counted the same. A sampled trace is sent whole whatever the cap, as
-  `failure_rate`'s population is the sampled traces and a cap on them would bias it. A trace held past `maxHeldTrace`
-  (60 s, or 1,000 records; a guess, measured on no app) is sent or left on what it holds; what follows keeps its
-  sampling, and a later part that holds a problem is sent all the same. A line written in no span is sent when it is a
-  problem, with the last `contextLines` lines of the process before it (a ring in memory; each keeps the span it was
+  `failure_rate`'s population is the sampled traces and a cap on them would bias it. A trace held past `maxHeldTrace`,
+  or of `maxHeldRecords` records or `maxHeldBytes` bytes (guesses, measured on no server), is sent or left on what it
+  holds; what follows keeps its sampling, and a later part that holds a problem is sent all the same. A line written in no span is sent when it is a
+  problem, with the last `contextLines` lines of the process before it (a ring in memory, of which the oldest past
+  `maxContextBytes` are left out; each keeps the span it was
   written in; one sent as sampled is left out, as it is stored of itself, and one sent as another problem's context is
   sent again, as it may be deleted with that one, so a line of a trace sent later may be stored twice, once of weight
-  0), and else by the rate on its own hash.
+  0), and else by the rate on a number drawn for it: it has no id every server would hash alike, and it stands for itself.
 - A server's deploy step registers its release (5.2) with `service=` and `version=` its commit; no build.
 
 ### 5.5 Server admin
@@ -1462,8 +1478,9 @@ Each was met in the Go server this one replaces or in the Swift ports, but 16, w
   - The Android SDK takes kotlinx-serialization-json and its two plugins alone; the root Package.swift and
     sdk/swift/Package.swift name no package and the targets VigilWire and VigilSDK, the second depending on the first
     alone, and sdk/swift/Package.swift also VigilWireServer, depending on VigilWire alone, VigilServerWire, and
-    VigilServerWireServer, depending on VigilServerWire alone; sdk/server/Package.swift takes swift-log,
-    swift-distributed-tracing, AsyncHTTPClient and the VigilServerWire target alone; checks/Package.swift takes
+    VigilServerWireServer, depending on VigilServerWire alone; sdk/swift-server/Package.swift takes the
+    packages of `serverSDKPackages` and the products listed with each alone, of sdk/swift's the VigilServerWire
+    target; checks/Package.swift takes
     swift-syntax, OneRPC and ProcessRunner alone. The packages server/Package.swift names are held by the manifest check
     against the list of section 10, by URL (its direct ones: what they bring is theirs).
   - The two SDKs offer one surface: every declaration an app can name (Swift read with swift-syntax, Kotlin by its
@@ -1471,7 +1488,8 @@ Each was met in the Go server this one replaces or in the Swift ports, but 16, w
     error and fatal; and the Swift SDK's queues take VigilWire's cap on a batch unless a test gives another.
   - A value two languages or two programs must each write is one in all of them, read in its own unit: the table
     `sharedValues` of checks/Sources/GateChecks/SharedValues.swift names each with what breaks when one differs. The
-    lines an SDK writes of its own (`vigil.queue status=full`) have the same words in both.
+    lines an SDK writes of its own (`vigil.queue status=full`) have the same words in both of the apps', and each of the
+    servers' SDK's is one of theirs.
   - No document gives the value of a constant of the server or the SDKs beside its name: the code alone says it.
   - RUNBOOK.md lists each journal line with its level and fields as the `JournalEvent` types have them, and the
     settings, the port and the unit's values as the binary and deploy/vigil.service do.
@@ -1769,9 +1787,9 @@ What the server or an SDK needs is taken in this order:
     `anOperationThatFailsAndNoFindingNamesIsUntracked`, `aLowerRateDecidesLaterAndOpensNothingFalse` (with failures from installs not sampled, and a rate changed between
     the windows), `aProblemFromOutsideTheSampleCountsInNoRate`, `operationNamesPastTheCapAreCountedAsOther`,
     `aPercentileIsReadFromTheHistogram`.
-25. **The servers' SDK.** `VigilServer` in sdk/server, its own package, which takes swift-log,
-    swift-distributed-tracing, AsyncHTTPClient and VigilServerWire alone (the gate's dependency check holding that list,
-    and its gate part on Linux): its `LogHandler`, `Tracer` and `Instrument`, the held trace, sampling at the local root
+25. **The servers' SDK.** `VigilServer` in sdk/swift-server, its own package, which takes swift-log,
+    swift-distributed-tracing, AsyncHTTPClient with swift-nio, its base, and VigilServerWire alone (the gate's dependency
+    check holding that list, and its gate part on Linux): its `LogHandler`, `Tracer` and `Instrument`, the held trace, sampling at the local root
     by a followed `vigil=` entry or the trace id, the per-minute cap on problem traces and its count records, the
     bounded in-memory queue and ring, and sends that make no record of their own. The servers' API (5.4). Ingest of
     server batches, whose key's kind the path tells before the body is read: services of kind `server`, their instances'

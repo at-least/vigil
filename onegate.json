@@ -203,6 +203,25 @@
       ]
     },
     {
+      "part": "server-sdk",
+      "only-on": "linux",
+      "why": "a server in Swift runs on Linux",
+      "checks": [
+        {
+          "check": "build",
+          "run": ["swift", "build", "--build-tests", "--package-path", "sdk/swift-server", "--build-system", "native"],
+          "fix": "mend what the compiler says above"
+        }
+      ],
+      "steps": [
+        {
+          "step": "unit",
+          "swift-test": { "package": "sdk/swift-server", "build-system": "native" },
+          "reads": ["sdk/swift-server", "sdk/swift", "sdk/testdata"]
+        }
+      ]
+    },
+    {
       "part": "swift-sdk",
       "only-on": "macOS",
       "why": "MetricKit is macOS's and iOS's alone",

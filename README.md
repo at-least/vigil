@@ -21,7 +21,7 @@ own SDK (`sdk/android`, `sdk/swift`), which sends the platform's own reports
 of a crash, a hang or a kill (Android's exit records, iOS's MetricKit), the
 app's log lines, each error it logs with where it was logged, and operations: a
 named piece of work (a purchase, a sign-in) with its outcome and duration.
-Servers carry vigil's server SDK (`sdk/server`), which takes their log lines
+Servers carry vigil's server SDK (`sdk/swift-server`), which takes their log lines
 and the spans of each request on the same wire, and a request an app makes
 carries its trace, so the app's failure and the server's lines of that request
 read as one.

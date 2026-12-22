@@ -1,0 +1,168 @@
+import Foundation
+import VigilServerWire
+
+/// The most bytes a batch holds as it is sent, ingest's limit on a body: one past it is refused and its records lost.
+let batchLimitBytes = 5 << 20
+
+/// The most attributes a line or a span keeps, as an app's SDK does.
+let maxAttributes = 32
+
+/// The most bytes of a span's name or an attribute's key, as an app's SDK does.
+let maxNameBytes = 128
+
+/// The most bytes of an attribute's value or a failure's reason, as an app's SDK does.
+let maxValueBytes = 1_024
+
+/// The most bytes of a line's message: a guess, measured on no server.
+let maxMessageBytes = 64 << 10
+
+/// The lines of the process before a logged error written in no span that go with it, as an app's SDK sends them.
+let contextLines = 50
+
+/// The most bytes of those lines as they are sent: past it the oldest are left out. A guess, measured on no server.
+let maxContextBytes = 1 << 20
+
+/// How long a trace is held while its local root runs: a guess, measured on no server.
+let maxHeldTrace: Duration = .seconds(60)
+
+/// The most spans and lines of a trace held: a guess, measured on no server.
+let maxHeldRecords = 1_000
+
+/// The most bytes of a trace held, as they are sent, which with one record more stays far under a batch's limit: a guess,
+/// measured on no server.
+let maxHeldBytes = 1 << 20
+
+/// The traces a minute sent whole, from outside the sample, for one site's logged errors, and for one operation's
+/// problems: a guess, measured on no server.
+let problemTracesPerMinute = 5
+
+/// The most bytes of the records waiting to be sent, as they are sent: a guess, measured on no server.
+let serverQueueBytes = 64 << 20
+
+/// How often the queue is sent: a guess, measured on no server.
+let sendInterval: Duration = .seconds(5)
+
+/// The longest wait after a failed send, which doubles from `sendInterval` with each: a guess, measured on no server.
+let maxBackoff: Duration = .seconds(60)
+
+/// How long one request to vigil may take.
+let requestTimeout: Duration = .seconds(10)
+
+/// How long the sends of a stop may take together: a deploy step waits for the process to end.
+let stopTimeout: Duration = .seconds(10)
+
+/// The age of vigil's last answer past which the settings are asked for again, where no batch's answer brought them.
+let settingsMaxAge: Duration = .seconds(24 * 60 * 60)
+
+/// How long vigil takes a rate after it replaced it: settings answered longer ago are none.
+let rateHeldFor: Duration = .seconds(2 * 24 * 60 * 60)
+
+/// The most characters of a refusal's reason a line of the SDK's own holds: a proxy's page is said as it is, cut short.
+let maxReasonCharacters = 200
+
+/// The most characters of a service's name, vigil's own limit.
+let maxNameLength = 64
+
+/// `text` cut to at most `limit` bytes of UTF-8, at a code point's start, as an app's SDK cuts.
+func cutBytes(_ text: String, to limit: Int) -> String {
+  guard text.utf8.count > limit else { return text }
+  var kept = String.UnicodeScalarView()
+  var bytes = 0
+  for scalar in text.unicodeScalars {
+    bytes += UTF8.width(scalar)
+    if bytes > limit { break }
+    kept.append(scalar)
+  }
+  return String(kept)
+}
+
+/// The first `maxAttributes` of `pairs` ordered by their keys' scalars, unnormalized, as an app's SDK orders them (a
+/// dictionary gives its pairs in another order in each process), each key and value cut to its bytes.
+func attributes(of pairs: some Sequence<(key: String, value: String)>) -> [API.ServerAttribute] {
+  pairs.sorted { $0.key.unicodeScalars.lexicographicallyPrecedes($1.key.unicodeScalars) }
+    .prefix(maxAttributes).map {
+      API.ServerAttribute(
+        key: cutBytes($0.key, to: maxNameBytes), value: cutBytes($0.value, to: maxValueBytes))
+    }
+}
+
+/// `date` from an instant of the tracing API's, nanoseconds since the epoch.
+func date(nanoseconds: UInt64) -> Date {
+  Date(timeIntervalSince1970: Double(nanoseconds) / 1_000_000_000)
+}
+
+// MARK: - A record's size
+
+/// The most bytes a value takes in a batch's JSON: what the queue, a held trace and a batch are measured by. It is read
+/// off the strings and never encoded, as it is taken on a request's path.
+protocol Sized {
+  var wireBytes: Int { get }
+}
+
+/// The bytes of a record's keys, brackets, ids, numbers and times, more than any record's take.
+private let frameBytes = 512
+
+extension String: Sized {
+  var wireBytes: Int {
+    var bytes = 2
+    for byte in utf8 {
+      switch byte {
+      case UInt8(ascii: "\""), UInt8(ascii: "\\"): bytes += 2
+      case 0..<0x20: bytes += 6
+      default: bytes += 1
+      }
+    }
+    return bytes
+  }
+}
+
+extension Sequence where Element: Sized {
+  var wireBytes: Int { reduce(0) { $0 + $1.wireBytes } }
+}
+
+extension API.ServerAttribute: Sized {
+  // {"key":,"value":},
+  var wireBytes: Int { 18 + key.wireBytes + value.wireBytes }
+}
+
+extension API.ServerSite: Sized {
+  var wireBytes: Int { fileID.wireBytes + function.wireBytes }
+}
+
+extension API.ServerLine: Sized {
+  var wireBytes: Int { frameBytes + message.wireBytes + attributes.wireBytes }
+}
+
+extension API.SpanLine: Sized {
+  var wireBytes: Int { line.wireBytes + (errorSite?.wireBytes ?? 0) }
+}
+
+extension API.ContextLine: Sized {
+  var wireBytes: Int { line.wireBytes }
+}
+
+extension API.Span: Sized {
+  var wireBytes: Int {
+    frameBytes + name.wireBytes + (reason?.wireBytes ?? 0) + attributes.wireBytes
+  }
+}
+
+extension API.ServerRecord: Sized {
+  var wireBytes: Int {
+    switch self {
+    case .trace(let part):
+      frameBytes + part.origin.wireBytes + part.spans.wireBytes + part.lines.wireBytes
+    case .line(let loose):
+      frameBytes + loose.line.wireBytes + (loose.errorSite?.wireBytes ?? 0)
+        + loose.before.wireBytes
+    case .counted(let problems):
+      switch problems.of {
+      case .loggedError(let error): frameBytes + error.site.wireBytes + error.message.wireBytes
+      case .operation(let operation):
+        frameBytes + operation.name.wireBytes + operation.origin.wireBytes
+      }
+    case .own(let line):
+      line.wireBytes
+    }
+  }
+}

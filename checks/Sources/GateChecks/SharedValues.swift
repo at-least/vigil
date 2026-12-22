@@ -31,17 +31,27 @@ private func text(_ path: String, _ pattern: String) -> SharedValue.Place {
 
 private let kotlin = kotlinSDKFolder + "java/vigil/sdk/"
 private let swift = swiftSDKFolder
+/// The servers' SDK, which keeps to the apps' bounds: its own are in this file.
+private let serverSDK = serverSDKFolder + "Limits.swift"
 private let domain = "server/Sources/Domain/"
 private let exits = "server/Sources/Reports/AndroidExit.swift"
 
 private let oneSDK =
-  "the two SDKs do one thing on both platforms, and what is written of one (server/SPEC.md 5.1) is read as true of "
-  + "the other"
+  "the SDKs do one thing on every platform, and what is written of one (server/SPEC.md 5.1) is read as true of "
+  + "the others"
 
 private func bothSDKs(
   _ what: String, _ kotlinPlace: SharedValue.Place, _ swiftPlace: SharedValue.Place
 ) -> SharedValue {
   SharedValue(what: what, why: oneSDK, places: [kotlinPlace, swiftPlace])
+}
+
+/// Of the apps' SDKs and the servers'.
+private func everySDK(
+  _ what: String, _ kotlinPlace: SharedValue.Place, _ swiftPlace: SharedValue.Place,
+  _ serverPlace: SharedValue.Place
+) -> SharedValue {
+  SharedValue(what: what, why: oneSDK, places: [kotlinPlace, swiftPlace, serverPlace])
 }
 
 /// A reason of Android's, or a level it compares with, by its name in each language.
@@ -65,6 +75,7 @@ let sharedValues: [SharedValue] = [
     places: [
       constant(kotlin + "LogQueue.kt", "BATCH_LIMIT_BYTES"),
       constant("sdk/swift/Sources/VigilWire/JSON.swift", "batchLimitBytes"),
+      constant(serverSDK, "batchLimitBytes"),
     ]),
   SharedValue(
     what: "how long a replaced rate is taken",
@@ -72,6 +83,7 @@ let sharedValues: [SharedValue] = [
     places: [
       constant(kotlin + "Sampling.kt", "RATE_HELD_MS", unit: 1_000),
       constant(swift + "Sampling.swift", "rateHeldFor", unit: 1_000_000),
+      constant(serverSDK, "rateHeldFor", unit: 1_000_000),
       constant(domain + "Service.swift", "rateHeldFor"),
     ]),
   SharedValue(
@@ -88,6 +100,13 @@ let sharedValues: [SharedValue] = [
       text("sdk/android/build.gradle", #"namespace '([\w.]+)'"#),
       text("server/Sources/Grouping/Grouping.swift", #"let kotlinSDKPackage = "([\w.]+)\.""#),
     ]),
+  SharedValue(
+    what: "the most characters of a service's name",
+    why:
+      "the servers' SDK would start with a name vigil refuses every batch of, or refuse one vigil takes",
+    places: [
+      constant(domain + "Text.swift", "maxNameLength"), constant(serverSDK, "maxNameLength"),
+    ]),
   exitNumber("REASON_SIGNALED", "signaled"),
   exitNumber("REASON_LOW_MEMORY", "lowMemory"),
   exitNumber("REASON_CRASH", "crash"),
@@ -97,30 +116,35 @@ let sharedValues: [SharedValue] = [
   exitNumber("REASON_MEMORY_LIMITER", "memoryLimiter"),
   exitNumber("IMPORTANCE_VISIBLE", "importanceVisible"),
   exitNumber("SIGKILL", "sigkill"),
-  bothSDKs(
-    "the age of settings past which a launch asks again",
+  everySDK(
+    "the age of settings past which an SDK asks again",
     constant(kotlin + "Sampling.kt", "SETTINGS_MAX_AGE_MS"),
-    constant(swift + "Sampling.swift", "maxAge", unit: 1_000)),
-  bothSDKs(
+    constant(swift + "Sampling.swift", "maxAge", unit: 1_000),
+    constant(serverSDK, "settingsMaxAge", unit: 1_000)),
+  everySDK(
     "the attributes a line or an operation keeps",
     constant(kotlin + "Operations.kt", "MAX_ATTRIBUTES"),
-    constant(swift + "Operations.swift", "maxAttributes")),
-  bothSDKs(
+    constant(swift + "Operations.swift", "maxAttributes"),
+    constant(serverSDK, "maxAttributes")),
+  everySDK(
     "the bytes of an operation's name or an attribute's key",
     constant(kotlin + "Operations.kt", "MAX_NAME_BYTES"),
-    constant(swift + "Operations.swift", "maxNameBytes")),
-  bothSDKs(
+    constant(swift + "Operations.swift", "maxNameBytes"),
+    constant(serverSDK, "maxNameBytes")),
+  everySDK(
     "the bytes of an attribute's value",
     constant(kotlin + "Operations.kt", "MAX_VALUE_BYTES"),
-    constant(swift + "Operations.swift", "maxValueBytes")),
+    constant(swift + "Operations.swift", "maxValueBytes"),
+    constant(serverSDK, "maxValueBytes")),
   bothSDKs(
     "the lines of a batch",
     constant(kotlin + "Recorder.kt", "MAX_LINES_PER_BATCH"),
     constant(swift + "LogQueue.swift", "maxLinesPerBatch")),
-  bothSDKs(
+  everySDK(
     "the lines a problem outside the sample is sent with",
     constant(kotlin + "LogQueue.kt", "CONTEXT_LINES"),
-    constant(swift + "LogQueue.swift", "contextLines")),
+    constant(swift + "LogQueue.swift", "contextLines"),
+    constant(serverSDK, "contextLines")),
   bothSDKs(
     "the reason of an operation a killed launch never ended",
     constant(kotlin + "LogQueue.kt", "NOT_ENDED"), constant(swift + "LogQueue.swift", "notEnded")),
@@ -140,10 +164,11 @@ let sharedValues: [SharedValue] = [
     "the doublings of the wait after a failed send",
     constant(kotlin + "Recorder.kt", "BACKOFF_STEPS"),
     constant(swift + "Recorder.swift", "backoffSteps")),
-  bothSDKs(
+  everySDK(
     "the characters of a refusal's reason in a line",
     constant(kotlin + "Sender.kt", "MAX_REASON_CHARS"),
-    constant(swift + "Sender.swift", "maxReasonCharacters")),
+    constant(swift + "Sender.swift", "maxReasonCharacters"),
+    constant(serverSDK, "maxReasonCharacters")),
   SharedValue(
     what: "the platforms of the Swift SDK",
     why:
@@ -236,15 +261,16 @@ let sharedValues: [SharedValue] = [
       text("server/testdata/swiftdemangle/NOTICE", #"^([0-9a-f]{40}) \(MIT\)"#),
     ]),
   SharedValue(
-    what: "the threshold of a launch whose service's settings are not known",
+    what: "the threshold of a launch or a process whose service's settings are not known",
     why:
-      "such a launch would send as logged errors other lines than a service vigil just made asks for",
+      "such a one would send as logged errors other lines than a service vigil just made asks for",
     places: [
       text("server/Sources/Domain/Service.swift", #"replacedRates: \[\], threshold: \.(\w+)"#),
       text("sdk/android/src/main/java/vigil/sdk/Sampling.kt", #"threshold = LogSeverity\.(\w+)"#),
       text(
         "sdk/swift/Sources/VigilSDK/Sampling.swift", #"sampled: false, rate: 1, threshold: \.(\w+)"#
       ),
+      text(serverSDKFolder + "Recording.swift", #"settings\?\.threshold \?\? \.(\w+)"#),
     ]),
   SharedValue(
     what: "the version of rust-proguard its ported files and test cases are taken from",
@@ -347,10 +373,15 @@ private func declarations(of name: String, in text: String) -> [(line: Int, valu
   }
 }
 
-/// A product, or a shift, of whole numbers and of constants of the same file, as Kotlin and Swift write them.
+/// A product, or a shift, of whole numbers and of constants of the same file, as Kotlin and Swift write them, or a
+/// `Duration` of so many seconds.
 private func number(_ expression: String, in text: String, depth: Int) -> Int? {
   // a constant that names itself through others
   guard depth < 8 else { return nil }
+  // a Duration of whole seconds
+  if let seconds = expression.wholeMatch(of: #/\.seconds\((.+)\)/#) {
+    return number(String(seconds.output.1), in: text, depth: depth + 1)
+  }
   let shifted = expression.split(separator: #/ (?:shl|<<) /#)
   if shifted.count == 2 {
     guard let factor = number(String(shifted[0]), in: text, depth: depth + 1),
@@ -381,7 +412,8 @@ private func number(_ expression: String, in text: String, depth: Int) -> Int? {
 private let platformsOwnLines = ["vigil.queue status=too_large"]
 
 /// Each `vigil.<what> status=…` line an SDK logs of itself is in the same words on both platforms, so one query reads
-/// both: `*` stands for what either puts into it.
+/// both: `*` stands for what either puts into it. A line of the servers' SDK is one of theirs, or one query would read
+/// an app's trims and not a server's.
 func sdkLines(_ files: [RepositoryFile]) -> [Finding] {
   func lines(_ folder: String, _ end: String) -> Set<String> {
     Set(
@@ -400,8 +432,19 @@ func sdkLines(_ files: [RepositoryFile]) -> [Finding] {
       )
     ]
   }
-  guard android != ios else { return [] }
-  return [
+  let servers = lines(serverSDKFolder, ".swift")
+  var findings: [Finding] = []
+  if servers.isEmpty || !servers.isSubset(of: android) {
+    findings.append(
+      Finding(
+        place: "sdk/swift-server",
+        message:
+          "logs \(servers.count) `vigil.<what> status=` lines of its own, of them \(servers.subtracting(android).sorted()) "
+          + "in no words of the apps' SDKs: write theirs, \(android.sorted()), as one query reads every SDK's lines, or "
+          + "correct ownLines in \(thisFile) if they are written another way"))
+  }
+  guard android != ios else { return findings }
+  return findings + [
     Finding(
       place: "sdk",
       message:
@@ -480,7 +523,7 @@ func constantsInDocuments(_ files: [RepositoryFile]) -> [Finding] {
     #/(?m)^(?:(?:(?:public|private|internal|fileprivate) )*let|\s*(?:(?:public|private|internal|fileprivate) )*(?:static let|const val)) (\w+)(?:: [\w\[\]]+)? = (?:(?:[A-Z][\w.]*|\.\w+)\((?:\w+: )?|\[|listOf\()?[\w .,*<>+\-]*\d[\w .,*<>+\-]*[)\]]?\s*(?:\/\/.*)?$/#
   for file in files
   where !file.isUnderTestdata && [".swift", ".kt"].contains(file.fileExtension)
-    && ["server/Sources/", "sdk/swift/Sources/", kotlinSDKFolder].contains(where: {
+    && ["server/Sources/", "sdk/swift/Sources/", serverSDKFolder, kotlinSDKFolder].contains(where: {
       file.path.hasPrefix($0)
     })
   {

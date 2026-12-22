@@ -1,0 +1,70 @@
+import Foundation
+import Synchronization
+import Testing
+import Tracing
+import VigilServerWire
+
+@testable import VigilServer
+
+private func configuration(
+  url: String = "http://127.0.0.1:1", key: String = "k", service: String = shop,
+  version: String = "0c9e01", host: String = "web-1"
+) throws -> Vigil.Configuration {
+  Vigil.Configuration(
+    url: try #require(URL(string: url)), key: key, service: service, version: version,
+    environment: .production, host: host)
+}
+
+/// What vigil would refuse of every batch is refused at the start, before the server serves.
+@Test func aSetUpVigilWouldRefuseIsRefusedAtTheStart() async throws {
+  let cases: [(Vigil.Configuration, SetUpRefusal)] = [
+    (try configuration(url: "vigil.example.com"), .notAURL("vigil.example.com")),
+    (try configuration(url: "ftp://vigil.example.com"), .notAURL("ftp://vigil.example.com")),
+    (try configuration(service: "Shop"), .notAServersName("Shop")),
+    (try configuration(service: ""), .notAServersName("")),
+    (try configuration(service: "1shop"), .notAServersName("1shop")),
+    (try configuration(service: "ios"), .notAServersName("ios")),
+    (
+      try configuration(service: String(repeating: "a", count: maxNameLength + 1)),
+      .notAServersName(String(repeating: "a", count: maxNameLength + 1))
+    ),
+    (try configuration(key: ""), .empty("key")),
+    (try configuration(version: ""), .empty("version")),
+    (try configuration(host: ""), .empty("host")),
+  ]
+  for (configuration, refusal) in cases {
+    let served = Mutex(false)
+    await #expect(throws: refusal) {
+      try await Vigil.run(configuration) { _ in served.withLock { $0 = true } }
+    }
+    #expect(!served.withLock { $0 })
+    #expect(refusal.description.contains(": give "))
+  }
+}
+
+@Test func aProcessIsAnInstanceOfItsOwn() throws {
+  let configuration = try configuration()
+  let first = try configuration.process()
+  let second = try configuration.process()
+  #expect(first.instance != second.instance)
+  #expect(first.instance == first.instance.lowercased())
+  #expect(UUID(uuidString: first.instance) != nil)
+  #expect([first.service, first.version, first.host] == [shop, "0c9e01", "web-1"])
+  #expect(first.environment == .production)
+}
+
+/// A vigil that does not answer costs the server nothing it does: `run` gives what the server gave, or threw.
+@Test func aServerRunsWithNoVigilToSendTo() async throws {
+  struct Stopped: Error {}
+  let answer = try await Vigil.run(configuration()) { vigil in
+    let span = vigil.tracer.startSpan("GET /cart", context: .topLevel)
+    // a problem, as a process with no settings sends nothing else
+    span.setStatus(SpanStatus(code: .error, message: "no stock"))
+    span.end()
+    return 7
+  }
+  #expect(answer == 7)
+  await #expect(throws: Stopped.self) {
+    try await Vigil.run(configuration()) { _ in throw Stopped() }
+  }
+}

@@ -423,12 +423,59 @@ private let withServer = sdkManifest.replacing(
     RepositoryFile(path: "sdk/android/build.gradle", text: gradle),
     RepositoryFile(path: "Package.swift", text: sdkManifest),
     RepositoryFile(path: "sdk/swift/Package.swift", text: withServer),
+    RepositoryFile(path: "sdk/swift-server/Package.swift", text: serverSDK),
   ]
   #expect(sdkDependencies(files) == [])
   #expect(
     sdkDependencies([]).map(\.place) == [
       "sdk/android/build.gradle", "Package.swift", "sdk/swift/Package.swift",
+      "sdk/swift-server/Package.swift",
     ])
+}
+
+private let serverSDK = """
+  let package = Package(
+    name: "VigilServer",
+    products: [.library(name: "VigilServer", targets: ["VigilServer"])],
+    dependencies: [
+      .package(path: "../swift"),
+      .package(url: "https://github.com/apple/swift-log.git", from: "1.18.0"),
+      .package(url: "https://github.com/apple/swift-distributed-tracing.git", from: "1.8.0"),
+      .package(url: "https://github.com/swift-server/async-http-client.git", from: "1.37.1"),
+      .package(url: "https://github.com/apple/swift-nio.git", from: "2.106.0"),
+    ],
+    targets: [
+      .target(
+        name: "VigilServer",
+        dependencies: [
+          .product(name: "VigilServerWire", package: "swift"),
+          .product(name: "Logging", package: "swift-log"),
+        ])
+    ]
+  )
+  """
+
+/// A package more is one more in every server that takes the SDK.
+@Test func theServersSDKTakesItsListOfPackagesAlone() {
+  #expect(serverSDKManifest(serverSDK) == [])
+  let more = serverSDK.replacing(
+    "  ],\n  targets: [",
+    with:
+      "    .package(url: \"https://github.com/apple/swift-metrics.git\", from: \"2.0.0\"),\n  ],\n  targets: ["
+  )
+  #expect(more != serverSDK)
+  #expect(serverSDKManifest(more).map(\.place) == ["sdk/swift-server/Package.swift:10"])
+  let named = serverSDK.replacing("\"https://github.com/apple/swift-log.git\"", with: "log")
+  #expect(
+    serverSDKManifest(named).map(\.place) == [
+      "sdk/swift-server/Package.swift:6", "sdk/swift-server/Package.swift",
+    ])
+  // of the SDK's own package beside it, the servers' API alone, and never the apps' SDK
+  for product in ["VigilSDK", "VigilWire", "VigilServerWireServer"] {
+    let other = serverSDK.replacing("\"VigilServerWire\"", with: "\"\(product)\"")
+    #expect(
+      serverSDKManifest(other).map(\.place) == ["sdk/swift-server/Package.swift:15"], "\(product)")
+  }
 }
 
 @Test func theChecksPackageTakesSwiftSyntaxOneRPCAndProcessRunnerAlone() {

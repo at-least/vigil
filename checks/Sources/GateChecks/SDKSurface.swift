@@ -4,6 +4,8 @@ import SwiftSyntax
 /// The folders an app's build takes the SDKs' sources from.
 let kotlinSDKFolder = "sdk/android/src/main/"
 let swiftSDKFolder = "sdk/swift/Sources/VigilSDK/"
+/// The folder a server's build takes its SDK's sources from.
+let serverSDKFolder = "sdk/swift-server/Sources/VigilServer/"
 
 /// An app on either platform calls the same things by the same names (letter case apart, as each language writes
 /// them), so what is written about one SDK is true of the other: the surface is every declaration an app can name in

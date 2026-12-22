@@ -1,0 +1,260 @@
+import AsyncHTTPClient
+import Foundation
+import NIOCore
+import NIOHTTP1
+import VigilServerWire
+
+/// What vigil said to a batch, or to a call for the settings.
+enum Sent: Equatable, Sendable {
+  case stored(API.ServerSettings)
+  /// 400: vigil never stores this batch, which is dropped.
+  case refused(String)
+  /// Every other answer, one that is not vigil's among them, and the network: the same batch, later.
+  case later(String)
+}
+
+/// Sends what the recorder holds, one batch at a time, the oldest first.
+actor Sender<Transport: OneRPCSignedInTransport> where Transport.Failure: CustomStringConvertible {
+  private let recorder: Recorder
+  private let process: API.ServerProcess
+  private let transport: Transport
+  /// Writes a line where the server's operator reads it: what vigil cannot be told, as it does not answer.
+  private let say: @Sendable (String) -> Void
+  /// The batch taken from the queue and not yet answered, sent again under its own id, so it is stored once.
+  private var batch: API.SendServerRecords.Input?
+  private var failures = 0
+  private var nextSendAt: ContinuousClock.Instant
+  /// When vigil refused a call for the settings: asked again a day later, as the batches go meanwhile.
+  private var settingsRefusedAt: ContinuousClock.Instant?
+  /// The reasons vigil refused a batch for, each said once: the line that says one is in a batch, which may be refused too.
+  // lookup: only asked whether it holds a reason
+  private var refusalsSaid: Set<String> = []
+
+  init(
+    recorder: Recorder, process: API.ServerProcess, transport: Transport,
+    say: @escaping @Sendable (String) -> Void
+  ) {
+    self.recorder = recorder
+    self.process = process
+    self.transport = transport
+    self.say = say
+    nextSendAt = recorder.now()
+  }
+
+  /// Until its task is cancelled.
+  func run() async {
+    while !Task.isCancelled {
+      await round()
+      // a cancelled sleep throws, which the loop's condition reads
+      try? await Task.sleep(for: sendInterval)
+    }
+  }
+
+  /// Ends the minute and the traces whose time is over, asks for the settings where they are due, and sends until the
+  /// queue is empty or vigil cannot take more, which waits out a backoff.
+  func round() async {
+    recorder.with { $0.tick(at: $1) }
+    guard recorder.now() >= nextSendAt else { return }
+    guard await askWhereDue() else { return }
+    while let failure = await sendNext() {
+      if case .failed(let reason) = failure {
+        later(reason)
+        return
+      }
+    }
+  }
+
+  /// A stop's sends: everything recorded, tried once each, all of it within `limit`. What cannot go is lost, and said.
+  func finish(within limit: Duration = stopTimeout) async {
+    recorder.with { $0.finish(at: $1) }
+    let failure = await withTaskGroup(of: String?.self) { group in
+      group.addTask { await self.sendAll() }
+      group.addTask {
+        // a cancelled sleep throws: the sends were through first, and this answer is not read
+        try? await Task.sleep(for: limit)
+        return "the stop's time was over"
+      }
+      let first = await group.next()
+      // and with it the request in flight
+      group.cancelAll()
+      return first ?? nil
+    }
+    var lost = recorder.with { recording, _ in recording.queue.held }
+    for record in batch?.records ?? [] {
+      lost.count(record)
+    }
+    guard !lost.isEmpty else { return }
+    say(
+      "stopped with \(lost.lines) lines and spans and \(lost.payloads) problems not sent, which are lost: \(failure ?? "recorded after the last send")"
+    )
+  }
+
+  /// Why it stopped before the queue was empty, nil when it did not.
+  private func sendAll() async -> String? {
+    while let attempt = await sendNext() {
+      if case .failed(let reason) = attempt { return reason }
+    }
+    return nil
+  }
+
+  private enum Attempt {
+    case sent
+    case failed(String)
+  }
+
+  /// Sends the batch left from a failure, or the next one: nil when nothing waits.
+  private func sendNext() async -> Attempt? {
+    let batch: API.SendServerRecords.Input
+    if let left = self.batch {
+      batch = left
+    } else {
+      let records = recorder.with { recording, _ in recording.takeBatch(at: Date()) }
+      if records.isEmpty { return nil }
+      batch = API.SendServerRecords.Input(
+        batchID: UUID().uuidString.lowercased(), process: process, records: records)
+      self.batch = batch
+    }
+    switch await send(batch) {
+    case .stored(let settings):
+      recorder.with {
+        $0.finishBatch()
+        $0.take(settings, at: $1)
+      }
+      if failures > 0 {
+        say("vigil takes what is sent again")
+      }
+      failures = 0
+    case .refused(let reason):
+      let isNews = refusalsSaid.insert(reason).inserted
+      recorder.with { recording, _ in
+        recording.finishBatch()
+        if isNews {
+          recording.say("vigil.send status=refused reason=\(reason)")
+        }
+      }
+      if isNews {
+        say("vigil refused a batch, which is dropped: \(reason)")
+      }
+    case .later(let reason):
+      return .failed(reason)
+    }
+    self.batch = nil
+    return .sent
+  }
+
+  /// Whether the sends may go on: vigil answered, or was not to be asked.
+  private func askWhereDue() async -> Bool {
+    let now = recorder.now()
+    if let settingsRefusedAt, now - settingsRefusedAt <= settingsMaxAge { return true }
+    guard recorder.with({ $0.areSettingsDue(at: $1) }) else { return true }
+    switch await ask() {
+    case .stored(let settings):
+      settingsRefusedAt = nil
+      recorder.with { $0.take(settings, at: $1) }
+    case .refused(let reason):
+      settingsRefusedAt = now
+      recorder.with { recording, _ in
+        recording.say("vigil.settings status=refused reason=\(reason)")
+      }
+      say("vigil refused a call for the settings, asked again in a day: \(reason)")
+    case .later(let reason):
+      later(reason)
+      return false
+    }
+    return true
+  }
+
+  /// Said once a streak, and sent again after a wait that doubles.
+  private func later(_ reason: String) {
+    // the server's stop cancels the send in flight, which `finish` sends again
+    if Task.isCancelled { return }
+    if failures == 0 {
+      say("could not send, will try again: \(reason)")
+    }
+    failures += 1
+    nextSendAt = recorder.now() + min(maxBackoff, sendInterval * (1 << min(failures - 1, 10)))
+  }
+
+  private func send(_ batch: API.SendServerRecords.Input) async -> Sent {
+    do {
+      let answer = try await transport.sendServerRecords(batch)
+      // vigil names the batch it stored; anything else that answers 200 stored nothing
+      guard answer.batchID == batch.batchID else {
+        return .later("http 200: not vigil's answer: it names the batch \"\(answer.batchID)\"")
+      }
+      return .stored(answer.settings)
+    } catch {
+      return unstored(error)
+    }
+  }
+
+  private func ask() async -> Sent {
+    do {
+      return .stored(
+        try await transport.getServerSettings(API.GetServerSettings.Input(process: process))
+          .settings)
+    } catch {
+      return unstored(error)
+    }
+  }
+}
+
+private func unstored<Failure: Error & CustomStringConvertible>(_ error: OneRPCCallError<Failure>)
+  -> Sent
+{
+  switch error {
+  case .sendFailed(_, let failure):
+    return .later(failure.description)
+  case .unwritableInput(_, let why):
+    // a batch JSON cannot hold is one it never will
+    return .refused(why.description)
+  case .refused(_, let status, let error):
+    let detail = error.errors.first?.detail ?? ""
+    return answered(status, reason: detail.isEmpty ? "no detail" : detail)
+  case .unreadableAnswer(_, let response, _):
+    // a proxy's page is no error body, and its 200 no stored batch
+    return answered(response.status, reason: String(decoding: response.body, as: UTF8.self))
+  }
+}
+
+/// What an answer that stored nothing means, its reason cut short.
+private func answered(_ status: Int, reason: String) -> Sent {
+  let reason = reason.isEmpty ? "an empty body" : String(reason.prefix(maxReasonCharacters))
+  return switch status {
+  case 200: .later("http 200: not vigil's answer: \(reason)")
+  case 400: .refused(reason)
+  default: .later("http \(status): \(reason)")
+  }
+}
+
+/// The API's requests, over AsyncHTTPClient, which is handed no Logger and so logs nothing.
+struct HTTPTransport: OneRPCSignedInTransport {
+  let client: HTTPClient
+  let base: URL
+  let key: String
+
+  struct Failure: Error, CustomStringConvertible {
+    let description: String
+  }
+
+  /// The most of an answer that is read: the settings of a project's services are far under it.
+  private static let maxAnswerBytes = 1 << 20
+
+  func send(_ request: OneRPCRequest) async throws(Failure) -> OneRPCResponse {
+    var http = HTTPClientRequest(url: base.appending(path: request.path).absoluteString)
+    http.method = .init(rawValue: request.verb.rawValue)
+    http.headers.add(name: "Content-Type", value: "application/json")
+    http.headers.add(name: "Authorization", value: "Bearer \(key)")
+    if let body = request.body {
+      http.body = .bytes(ByteBuffer(bytes: body))
+    }
+    do {
+      let answer = try await client.execute(
+        http, timeout: .nanoseconds(Int64(requestTimeout / .nanoseconds(1))))
+      let body = try await answer.body.collect(upTo: Self.maxAnswerBytes)
+      return OneRPCResponse(status: Int(answer.status.code), body: Data(body.readableBytesView))
+    } catch {
+      throw Failure(description: String(describing: error))
+    }
+  }
+}

@@ -337,7 +337,8 @@ func accountsInFixtures(_ files: [RepositoryFile]) -> [Finding] {
 /// The build files the server, the gate, the SDKs and the end-to-end app are built from, which the check must read.
 let buildFilesRead = [
   "Package.swift", "sdk/swift/Package.swift", "server/Package.swift", "server/Package.resolved",
-  "checks/Package.swift", "checks/Package.resolved", "sdk/android/build.gradle",
+  "checks/Package.swift", "checks/Package.resolved", "sdk/swift-server/Package.swift",
+  "sdk/swift-server/Package.resolved", "sdk/android/build.gradle",
   "sdk/android/settings.gradle", "e2e/android/build.gradle", "e2e/android/settings.gradle",
   "e2e/android/app/build.gradle",
 ]
@@ -377,7 +378,7 @@ func sentryInBuildFiles(_ files: [RepositoryFile]) -> [Finding] {
 /// standard library alone (server/SPEC.md 5.1): the SDK serves other apps too, and one library brings its own (a
 /// Connect client brought five into an app). The Swift SDK takes nothing beyond VigilWire, its own module, and so
 /// does VigilWireServer, the server's side of the API, which the SDK's own package holds and an app's leaves out, as it
-/// does the servers' API: VigilServerWire and its server's side.
+/// does the servers' API: VigilServerWire and its server's side. The servers' SDK takes `serverSDKPackages` alone.
 func sdkDependencies(_ files: [RepositoryFile]) -> [Finding] {
   var findings: [Finding] = []
   let gradlePath = "sdk/android/build.gradle"
@@ -393,6 +394,11 @@ func sdkDependencies(_ files: [RepositoryFile]) -> [Finding] {
     } else {
       findings.append(missingManifest(path, "the Swift SDK's"))
     }
+  }
+  if let manifest = files.first(where: { $0.path == serverSDKPath }) {
+    findings += serverSDKManifest(manifest.text)
+  } else {
+    findings.append(missingManifest(serverSDKPath, "the servers' SDK's"))
   }
   return findings
 }
@@ -492,6 +498,8 @@ func gradleDependencies(_ gradle: String, path: String) -> [Finding] {
 private final class ManifestCalls: SyntaxVisitor {
   /// Each `.package(…)`: its line, and its `url:` or `path:` when that is one string literal.
   var packages: [(line: Int, source: String?)] = []
+  /// Each `.product(name:package:)`: its line, and its names when both are string literals.
+  var products: [(line: Int, name: String?, package: String?)] = []
   /// Each `.target(…)`, with its dependencies when it names any: nil for one that is not a string literal.
   var targets: [(name: String, dependencies: [String?]?)] = []
   let converter: SourceLocationConverter
@@ -513,6 +521,12 @@ private final class ManifestCalls: SyntaxVisitor {
     case "package":
       let source = (argument("url") ?? argument("path")).flatMap(stringLiteral)
       packages.append((node.startLocation(converter: converter).line, source))
+    case "product":
+      products.append(
+        (
+          node.startLocation(converter: converter).line, argument("name").flatMap(stringLiteral),
+          argument("package").flatMap(stringLiteral)
+        ))
     case "target":
       let dependencies = argument("dependencies").map { list in
         list.as(ArrayExprSyntax.self)?.elements.map { stringLiteral($0.expression) } ?? [nil]
@@ -602,6 +616,61 @@ func swiftSDKManifest(_ manifest: String, _ wanted: SwiftSDKManifest) -> [Findin
           "\(target.name) depends on \(dependencies.map { $0 ?? "<not a string literal>" }), want "
           + (own.map { "nothing but \"\($0)\"" } ?? "none")
           + ": an app gets the SDK with no dependency"))
+  }
+  return findings
+}
+
+private let serverSDKPath = "sdk/swift-server/Package.swift"
+
+/// The packages the servers' SDK takes, each with the products of it (server/SPEC.md 5.4): the two APIs every server's
+/// library logs and traces through, the client it sends with, that client's own base, whose types its requests and
+/// answers are, and the servers' API.
+let serverSDKPackages: [(source: String, name: String, products: Set<String>)] = [
+  ("../swift", "swift", ["VigilServerWire"]),
+  ("https://github.com/apple/swift-log.git", "swift-log", ["Logging"]),
+  (
+    "https://github.com/apple/swift-distributed-tracing.git", "swift-distributed-tracing",
+    ["Tracing"]
+  ),
+  (
+    "https://github.com/swift-server/async-http-client.git", "async-http-client",
+    ["AsyncHTTPClient"]
+  ),
+  ("https://github.com/apple/swift-nio.git", "swift-nio", ["NIOCore", "NIOHTTP1"]),
+]
+
+/// A server builds the SDK in its own process: a package the SDK takes is one more of that server's, resolved with its
+/// own.
+func serverSDKManifest(_ manifest: String) -> [Finding] {
+  let calls = calls(of: manifest, path: serverSDKPath)
+  var findings = calls.packages.filter { package in
+    !serverSDKPackages.contains { $0.source == package.source }
+  }.map {
+    finding(
+      serverSDKPath, $0.line,
+      "takes the package \($0.source ?? "<not a string literal>"): remove it, since a server gets the SDK with "
+        + "\(serverSDKPackages.map(\.source).joined(separator: ", ")) alone")
+  }
+  for wanted in serverSDKPackages
+  where !calls.packages.contains(where: { $0.source == wanted.source }) {
+    findings.append(
+      Finding(
+        place: serverSDKPath,
+        message:
+          "names no .package of \"\(wanted.source)\", so the check of the servers' SDK's dependencies reads less than "
+          + "there is: write it as one string literal, or remove it from serverSDKPackages in "
+          + "checks/Sources/GateChecks/RepositoryChecks.swift if the SDK takes it no more"))
+  }
+  for product in calls.products {
+    let own = serverSDKPackages.first { $0.name == product.package }
+    if let own, let name = product.name, own.products.contains(name) { continue }
+    // the library the package itself offers is a `.library`, so each `.product` is one it takes
+    findings.append(
+      finding(
+        serverSDKPath, product.line,
+        "takes the product \(product.name ?? "<not a string literal>") of \(product.package ?? "<not a string literal>"): "
+          + "remove it, since the SDK takes "
+          + serverSDKPackages.flatMap { $0.products.sorted() }.joined(separator: ", ") + " alone"))
   }
   return findings
 }

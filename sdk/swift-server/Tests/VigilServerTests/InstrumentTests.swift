@@ -1,0 +1,175 @@
+import Foundation
+import Logging
+import Testing
+import Tracing
+import VigilServerWire
+
+@testable import VigilServer
+
+private struct NoStock: Error, CustomStringConvertible {
+  var description: String { "3 of 7 left" }
+}
+
+private func makeLogger(_ recorder: Recorder, level: Logger.Level = .trace) -> Logger {
+  var logger = Logger(label: "shop") { _ in VigilLogHandler(recorder: recorder) }
+  logger.logLevel = level
+  return logger
+}
+
+/// swift-log's seven levels as vigil's four severities; its `notice` is a normal event worth noting.
+@Test func aLoggerCallIsALineOfItsSeverity() {
+  let recorder = makeRecorder(settings(rate: 1), draw: 0)
+  let logger = makeLogger(recorder)
+  for level in Logger.Level.allCases {
+    logger.log(level: level, "\(level)")
+  }
+  #expect(
+    recorder.sent().loose.map { "\($0.line.message) \($0.line.severity.rawValue)" } == [
+      "trace info", "debug info", "info info", "notice info", "warning warn", "error error",
+      "critical fatal",
+    ])
+  let quiet = makeLogger(recorder, level: .warning)
+  quiet.info("asked")
+  #expect(recorder.sent().isEmpty)
+}
+
+@Test func aLoggerCallsMetadataAndPlaceAreKept() throws {
+  let recorder = makeRecorder(settings(rate: 1), draw: 0)
+  var handler = VigilLogHandler(recorder: recorder)
+  handler.metadata = ["who": "handler", "kept": "handler"]
+  handler.metadataProvider = Logger.MetadataProvider { ["who": "provider", "request": "7"] }
+  var logger = Logger(label: "shop") { _ in handler }
+  logger[metadataKey: "shop"] = "east"
+  let line = #line + 1
+  logger.error("no stock", error: NoStock(), metadata: ["who": "call", "ids": ["1", "2"]])
+  let sent = try #require(recorder.sent().loose.first)
+  #expect(
+    sent.errorSite
+      == API.ServerSite(fileID: #fileID, function: #function, line: line))
+  let attributes = Dictionary(
+    uniqueKeysWithValues: sent.line.attributes.map { ($0.key, $0.value) })
+  #expect(attributes["who"] == "call")
+  #expect(attributes["request"] == "7")
+  #expect(attributes["kept"] == "handler")
+  #expect(attributes["shop"] == "east")
+  #expect(attributes["ids"] == #"["1", "2"]"#)
+  #expect(attributes["error.message"] == "3 of 7 left")
+  #expect(attributes["error.type"]?.hasSuffix("NoStock") == true)
+  #expect(sent.line.attributes.map(\.key) == attributes.keys.sorted())
+}
+
+/// What a caller sends may be of any length.
+@Test func aLineAndASpanAreCutToTheirBounds() throws {
+  let recorder = makeRecorder(settings(rate: 1), draw: 0)
+  let long = String(repeating: "é", count: maxMessageBytes)
+  let pairs = (0..<(maxAttributes + 5)).map { ("k\(100 + $0)", Logger.MetadataValue.string(long)) }
+  makeLogger(recorder).info(
+    "\(long)", metadata: Dictionary(uniqueKeysWithValues: pairs))
+  let line = try #require(recorder.sent().loose.first).line
+  #expect(line.message.utf8.count == maxMessageBytes)
+  #expect(line.attributes.map(\.key) == (0..<maxAttributes).map { "k\(100 + $0)" })
+  #expect(line.attributes.allSatisfy { $0.value.utf8.count == maxValueBytes })
+  #expect(cutBytes("aé", to: 2) == "a", "no half of a code point")
+
+  let span = VigilTracer(recorder: recorder).startSpan(long, context: .topLevel)
+  span.setStatus(SpanStatus(code: .error, message: long))
+  span.end()
+  let kept = try #require(recorder.sent().parts.first?.spans.first)
+  #expect(kept.name.utf8.count == maxNameBytes)
+  #expect(kept.reason?.utf8.count == maxValueBytes)
+}
+
+/// By `withSpan`, as a framework and a library make theirs.
+@Test func aSpanFailsByItsStatusOrA5xxAnswer() throws {
+  let recorder = makeRecorder(settings(rate: 1))
+  let tracer = VigilTracer(recorder: recorder)
+  func ended(_ body: (VigilSpan) throws -> Void) throws -> API.Span {
+    // what the body throws is the span's to keep
+    try? tracer.withSpan("GET /cart", context: .topLevel) { try body($0) }
+    return try #require(recorder.sent().parts.first?.spans.first)
+  }
+  func answered(_ status: Int64) throws -> API.Span {
+    try ended { $0.attributes["http.response.status_code"] = status }
+  }
+  let ok = try ended { _ in }
+  #expect(ok.outcome == .ok)
+  #expect(ok.reason == nil)
+  #expect(try ended { _ in throw NoStock() }.reason == "3 of 7 left")
+  #expect(
+    try ended {
+      $0.recordError(NoStock())
+      $0.setStatus(SpanStatus(code: .error, message: "no stock"))
+    }.reason == "no stock")
+  #expect(try ended { $0.setStatus(SpanStatus(code: .error)) }.reason == "no reason given")
+  #expect(try ended { $0.recordError(NoStock()) }.outcome == .ok, "an error the server handled")
+  #expect(try answered(499).outcome == .ok)
+  #expect(try answered(500).outcome == .failed)
+  let failed = try answered(503)
+  #expect(failed.outcome == .failed)
+  #expect(failed.reason == "http 503")
+  #expect(
+    failed.attributes == [API.ServerAttribute(key: "http.response.status_code", value: "503")])
+}
+
+/// A line in it names it, and a request made in it carries it.
+@Test func aSpanIsTheContextOfWhatRunsInIt() throws {
+  let recorder = makeRecorder(settings(rate: 1))
+  let tracer = VigilTracer(recorder: recorder)
+  let logger = makeLogger(recorder)
+  let headers = tracer.withSpan("GET /cart") { request in
+    logger.info("asked")
+    return tracer.withSpan("SELECT cart") { _ in
+      logger.info("read")
+      return injected(ServiceContext.current ?? .topLevel, by: tracer)
+    }
+  }
+  let part = try #require(recorder.sent().parts.first)
+  #expect(part.spans.map(\.name) == ["GET /cart", "SELECT cart"])
+  #expect(part.lines.map(\.spanID) == part.spans.map(\.spanID))
+  #expect(headers["traceparent"] == "00-\(part.traceID)-\(part.spans[1].spanID)-01")
+}
+
+@Test func aSpansDurationIsOfAClockThatNeverStepsBack() throws {
+  let clock = Clock()
+  let recorder = makeRecorder(settings(rate: 1), clock: clock)
+  recorder.request { _ in clock.advance(by: .milliseconds(1_500)) }
+  let span = try #require(recorder.sent().parts.first?.spans.first)
+  // the machine's own time between the calls is in it
+  #expect((1_499_000...1_600_000).contains(span.durationMicroseconds))
+
+  // a library may give the instants of work that ran before, and one before its start is no reason for a refused batch
+  let tracer = VigilTracer(recorder: recorder)
+  struct Given: TracerInstant {
+    var nanosecondsSinceEpoch: UInt64
+    static func < (a: Given, b: Given) -> Bool { a.nanosecondsSinceEpoch < b.nanosecondsSinceEpoch }
+  }
+  let start = Given(nanosecondsSinceEpoch: 1_765_400_000_000_000_000)
+  for (after, expected) in [(UInt64(2_000_000), Int64(2_000)), (0, 0)] {
+    let past = tracer.startSpan("past", context: .topLevel, at: start)
+    past.end(at: Given(nanosecondsSinceEpoch: start.nanosecondsSinceEpoch + after))
+    let sent = try #require(recorder.sent().parts.first?.spans.first)
+    #expect(abs(sent.durationMicroseconds - expected) <= 100_000)
+    #expect(sent.durationMicroseconds >= 0)
+    #expect(sent.start == Date(timeIntervalSince1970: 1_765_400_000))
+  }
+}
+
+@Test func aSpanIsRecordedOnceAsItWasAtItsEnd() throws {
+  let recorder = makeRecorder(settings(rate: 1))
+  let span = VigilTracer(recorder: recorder).startSpan("", context: .topLevel)
+  #expect(span.isRecording)
+  span.attributes["ids"] = [1, 2]
+  span.attributes["is.cold"] = true
+  span.end()
+  #expect(!span.isRecording)
+  span.setStatus(SpanStatus(code: .error))
+  span.end()
+  let sent = recorder.sent().parts.flatMap(\.spans)
+  #expect(sent.map(\.name) == ["unnamed"], "vigil refuses a span of no name")
+  #expect(sent.map(\.outcome) == [.ok])
+  #expect(
+    sent.first?.attributes == [
+      API.ServerAttribute(key: "ids", value: "[1, 2]"),
+      API.ServerAttribute(key: "is.cold", value: "true"),
+    ])
+}

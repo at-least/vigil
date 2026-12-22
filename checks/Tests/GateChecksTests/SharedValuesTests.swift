@@ -67,16 +67,22 @@ private let swiftFile = """
   #expect(said("const val CAP = 5L shl 20", "public let cap = 4 << 20") == 1)
   // a constant that names itself through another has no value to read, which each file's place says
   #expect(said("const val CAP = LIMIT\nconst val LIMIT = CAP", "public let cap = 5") == 1)
+  #expect(said("const val CAP = 60 * 60L", "let cap: Duration = .seconds(60 * 60)") == 0)
+  #expect(said("const val CAP = 60 * 60L", "let cap: Duration = .milliseconds(60 * 60)") == 1)
   #expect(said("const val CAP = \"not ended\"", "static let cap = \"not ended\"") == 0)
   #expect(said("const val CAP = \"not ended\"", "static let cap = \"ended\"") == 1)
 }
 
 /// One query reads both platforms' lines of the SDK's own, so their words are one.
 @Test func aLineOneSDKWordsOtherwiseIsRefused() {
-  func said(_ kotlin: String, _ swift: String) -> [String] {
+  func said(
+    _ kotlin: String, _ swift: String,
+    server: String = #""vigil.queue status=full dropped_lines=\(lines) dropped_starts=\(0)""#
+  ) -> [String] {
     sdkLines([
       RepositoryFile(path: "sdk/android/src/main/java/vigil/sdk/Recorder.kt", text: kotlin),
       RepositoryFile(path: "sdk/swift/Sources/VigilSDK/Recorder.swift", text: swift),
+      RepositoryFile(path: "sdk/swift-server/Sources/VigilServer/Queue.swift", text: server),
     ]).map(\.place)
   }
   let kotlin = #"""
@@ -90,9 +96,16 @@ private let swiftFile = """
     "vigil.queue status=too_large dropped_lines=\(records)"
     """#
   #expect(said(kotlin, swift) == [])
-  #expect(said(kotlin.replacing("dropped_starts", with: "starts"), swift) == ["sdk"])
+  #expect(
+    said(kotlin.replacing("dropped_starts", with: "starts"), swift) == ["sdk/swift-server", "sdk"])
   #expect(said(kotlin, swift + "\n\"vigil.send status=refused reason=\\(reason)\"") == ["sdk"])
   #expect(said(kotlin, "") == ["sdk"])
+  // a server's SDK logs a part of theirs, in their words
+  #expect(said(kotlin, swift, server: "") == ["sdk/swift-server"])
+  #expect(
+    said(kotlin, swift, server: #""vigil.queue status=full dropped=\(lines)""#) == [
+      "sdk/swift-server"
+    ])
   // a third literal, and an interpolation with a call in it
   let long = #"""
     "vigil.send status=refused " + "reason=${reason.take(10)} " + "retry=no"

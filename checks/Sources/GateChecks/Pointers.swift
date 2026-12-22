@@ -10,19 +10,11 @@ typealias Unbuilt = (pointer: String, stage: String)
 
 /// What server/SPEC.md names of a stage not built yet: each leaves the list in the stage that makes it.
 let notYetBuilt: [Unbuilt] = [
-  ("sdk/server", "stage 25, the servers' SDK"),
-  ("sdk/server/Package.swift", "stage 25, the servers' SDK"),
   ("aProblemsTraceIsSentWholeWhateverTheRate", "stage 25, the servers' SDK"),
   ("aTraceSampledOnOneServerIsSampledOnEvery", "stage 25, the servers' SDK"),
   ("anAppsFailedRequestAndTheServersLinesAreOneTrace", "stage 25, the servers' SDK"),
-  ("aTraceIsSampledAlikeOnEveryServer", "stage 25, the servers' SDK"),
-  ("aCarriedRateNoAppHasIsDecidedByTheServer", "stage 25, the servers' SDK"),
-  ("aFlagWithoutVigilsEntryIsDecidedByTheServer", "stage 25, the servers' SDK"),
-  ("aSampledTraceIsSentWholePastTheProblemCap", "stage 25, the servers' SDK"),
-  ("aServerSendsAFewProblemTracesAMinuteAndCountsTheRest", "stage 25, the servers' SDK"),
   ("aServersOperationsAreJudgedByOriginAndSummed", "stage 25, the servers' SDK"),
   ("theSDKsOwnSendsMakeNoSpanOrLine", "stage 25, the servers' SDK"),
-  ("theServerQueueDropsItsOldestPastItsBound", "stage 25, the servers' SDK"),
   ("aTraceIsItsOperationsAsATreeAcrossServices", "stage 26, the agents' surface compacted"),
   ("anAnswerIsOneLineARecordUnderItsFieldsLine", "stage 26, the agents' surface compacted"),
   ("clientTextInALineEndsNoFieldAndBeginsNoLine", "stage 26, the agents' surface compacted"),
@@ -36,13 +28,14 @@ let notYetBuilt: [Unbuilt] = [
 let pointerTextsRead = [
   "README.md", "DESIGN.md", "RUNBOOK.md", "server/SPEC.md", "deploy/vigil.service",
   "scripts/release-build.sh", "server/Package.swift", "sdk/swift/Package.swift",
+  "sdk/swift-server/Package.swift",
 ]
 
 let specPath = "server/SPEC.md"
 private let thisFile = "checks/Sources/GateChecks/Pointers.swift"
 
 /// The texts an agent reads point at what exists: in the root's documents, server/SPEC.md, the scripts, deploy/
-/// and the whole-line comments of the Swift under server/ and sdk/swift, a path under one of the
+/// and the whole-line comments of the Swift under server/, sdk/swift and sdk/swift-server, a path under one of the
 /// repository's folders is a file or folder git lists, and a document named in capitals (`DESIGN.md`) is one of the
 /// root's; a test named in a `Tests:` list of server/SPEC.md's section 10 is a test function. A glob, a path with a
 /// placeholder and a build product under `.build` name no one file and are not read. `unbuilt` is let dangle, each
@@ -92,8 +85,9 @@ func danglingPointers(_ files: [RepositoryFile], unbuilt: [Unbuilt]) -> [Finding
     for pointer in named where !tests.contains(pointer.text) {
       refuse(
         file, pointer.line, pointer.text, "the test",
-        "name a test function as it is written (a Swift `@Test func` under server/Tests, checks/Tests or "
-          + "sdk/swift/Tests, a Kotlin `fun` under sdk/android/src/test), or write the test")
+        "name a test function as it is written (a Swift `@Test func` under server/Tests, checks/Tests, "
+          + "sdk/swift/Tests or sdk/swift-server/Tests, a Kotlin `fun` under sdk/android/src/test), or write the test"
+      )
     }
     if named.isEmpty {
       findings.append(
@@ -135,7 +129,7 @@ private func pointerText(of file: RepositoryFile) -> [UInt8]? {
   if isDocument || isOperation || path == specPath {
     return file.bytes
   }
-  let isSwift = ["server/", "sdk/swift/"].contains { path.hasPrefix($0) }
+  let isSwift = ["server/", "sdk/swift/", "sdk/swift-server/"].contains { path.hasPrefix($0) }
   guard isSwift, file.fileExtension == ".swift", !file.isUnderTestdata else { return nil }
   var comments = file.bytes
   var lineStart = 0
@@ -255,7 +249,9 @@ private func isTestName(_ name: Substring) -> Bool {
 /// inside a string, a test's planted source, is none), and a Kotlin `fun` under the Android SDK's test sources.
 private func testFunctions(_ files: [RepositoryFile]) -> Set<String> {
   var names: Set<String> = []
-  let swiftTests = ["server/Tests/", "checks/Tests/", "sdk/swift/Tests/"]
+  let swiftTests = [
+    "server/Tests/", "checks/Tests/", "sdk/swift/Tests/", "sdk/swift-server/Tests/",
+  ]
   for file in files {
     let bytes = file.bytes
     let mark: String

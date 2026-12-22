@@ -138,7 +138,7 @@ private func repository() -> [RepositoryFile] {
         place: "server/SPEC.md:13",
         message:
           "names the test noSuchTestIsWritten, which does not exist: name a test function as it is "
-          + "written (a Swift `@Test func` under server/Tests, checks/Tests or sdk/swift/Tests, a Kotlin "
+          + "written (a Swift `@Test func` under server/Tests, checks/Tests, sdk/swift/Tests or sdk/swift-server/Tests, a Kotlin "
           + "`fun` under sdk/android/src/test), or write the test"),
       Finding(
         place: "RUNBOOK.md:2",

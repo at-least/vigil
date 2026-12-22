@@ -1,0 +1,154 @@
+import AsyncHTTPClient
+public import Foundation
+import VigilServerWire
+
+/// vigil in a server's process: what it logs through swift-log and the spans swift-distributed-tracing's libraries make
+/// are recorded and sent, by one call at the server's entry (DESIGN.md).
+public struct Vigil: Sendable {
+  /// What the server's process is, and where it sends.
+  public struct Configuration: Sendable {
+    public enum Environment: Sendable {
+      /// Its records count: toward deploys, exposure and rules.
+      case production
+      /// Its records are stored and judged by nothing.
+      case debug
+    }
+
+    /// vigil's address.
+    public var url: URL
+    /// The project's `server` ingest key (`vigil key create <project> --kind server`).
+    public var key: String
+    /// The service's name in the project: a lower-case letter, then lower-case letters, digits and hyphens.
+    public var service: String
+    /// The commit the server was built from, which its deploy step registers.
+    public var version: String
+    public var environment: Environment
+    /// The machine's name, by which an agent tells a cluster's processes apart: the system's host name unless given.
+    public var host: String
+
+    public init(
+      url: URL, key: String, service: String, version: String, environment: Environment,
+      host: String = ProcessInfo.processInfo.hostName
+    ) {
+      self.url = url
+      self.key = key
+      self.service = service
+      self.version = version
+      self.environment = environment
+      self.host = host
+    }
+  }
+
+  private let recorder: Recorder
+
+  /// For `InstrumentationSystem.bootstrap`.
+  public var tracer: VigilTracer { VigilTracer(recorder: recorder) }
+
+  /// For `LoggingSystem.bootstrap`, beside the handler the server logs to.
+  public var logHandler: VigilLogHandler { VigilLogHandler(recorder: recorder) }
+
+  /// Runs `body`, the whole of the server's life: it bootstraps logging and tracing with what it is given, and serves.
+  /// What is recorded is sent every few seconds, and once more when `body` has returned or thrown, which may take
+  /// `stopTimeout`. It throws what `body` throws, and `SetUpRefusal` before it calls `body` where vigil would take
+  /// nothing the process sends. What the SDK cannot do while it runs fails nothing of the server's: it is a line on
+  /// standard error, or a `warn` line of its own in vigil.
+  public static func run<Result: Sendable>(
+    _ configuration: Configuration, _ body: @Sendable (Vigil) async throws -> Result
+  ) async throws -> Result {
+    let process = try configuration.process()
+    var settings = HTTPClient.Configuration()
+    // else the global tracer, this SDK's own: a send would be traced, sent and traced again
+    settings.tracing.tracer = nil
+    settings.redirectConfiguration = .disallow
+    // a refused connection is the sender's to try again, after its own wait: else it is tried for all of `requestTimeout`
+    settings.connectionPool.retryConnectionEstablishment = false
+    let client = HTTPClient(
+      eventLoopGroup: HTTPClient.defaultEventLoopGroup, configuration: settings)
+    let recorder = Recorder(service: configuration.service)
+    let sender = Sender(
+      recorder: recorder, process: process,
+      transport: HTTPTransport(client: client, base: configuration.url, key: configuration.key),
+      say: { FileHandle.standardError.write(Data("vigil: \($0)\n".utf8)) })
+    let outcome = await withTaskGroup(of: Void.self) { group in
+      group.addTask { await sender.run() }
+      let outcome: Swift.Result<Result, any Error>
+      do {
+        outcome = .success(try await body(Vigil(recorder: recorder)))
+      } catch {
+        outcome = .failure(error)
+      }
+      group.cancelAll()
+      return outcome
+    }
+    // in a task of its own: a server is stopped by cancelling the task this runs in, and a cancelled one sends nothing
+    await Task {
+      await sender.finish()
+      do {
+        try await client.shutdown()
+      } catch {
+        FileHandle.standardError.write(
+          Data("vigil: its HTTP client did not shut down: \(error)\n".utf8))
+      }
+    }.value
+    return try outcome.get()
+  }
+
+  init(recorder: Recorder) {
+    self.recorder = recorder
+  }
+}
+
+/// Why `Vigil.run` does not start: vigil would refuse every batch of such a process.
+public enum SetUpRefusal: Error, Equatable, CustomStringConvertible {
+  case notAURL(String)
+  case notAServersName(String)
+  /// The setting of that name is "".
+  case empty(String)
+
+  public var description: String {
+    switch self {
+    case .notAURL(let url):
+      "vigil's url is \"\(url)\", which is no http or https URL with a host: give vigil's address, as https://vigil.example.com"
+    case .notAServersName(let name):
+      "vigil's service is \"\(name)\", which vigil refuses as a server's name: give a lower-case letter, then lower-case "
+        + "letters, digits and hyphens, at most \(maxNameLength) in all, and neither ios nor android, which name the apps"
+    case .empty(let setting):
+      "vigil's \(setting) is empty: give "
+        + (setting == "key"
+          ? "the project's server key, which vigil key create <project> --kind server prints"
+          : setting == "version"
+            ? "the commit the server was built from, as its deploy step registers it"
+            : "the machine's name")
+    }
+  }
+}
+
+extension Vigil.Configuration {
+  /// The process as each batch names it, an instance of its own at each start.
+  func process() throws(SetUpRefusal) -> API.ServerProcess {
+    guard ["http", "https"].contains(url.scheme?.lowercased()), url.host()?.isEmpty == false else {
+      throw .notAURL(url.absoluteString)
+    }
+    guard isServersName(service) else { throw .notAServersName(service) }
+    for (setting, value) in [("key", key), ("version", version), ("host", host)] where value.isEmpty
+    {
+      throw .empty(setting)
+    }
+    return API.ServerProcess(
+      service: service, version: version,
+      environment: environment == .production ? .production : .debug,
+      instance: UUID().uuidString.lowercased(), host: host)
+  }
+}
+
+/// vigil's `isName`, of no app's platform.
+private func isServersName(_ text: String) -> Bool {
+  let letters = UInt8(ascii: "a")...UInt8(ascii: "z")
+  let digits = UInt8(ascii: "0")...UInt8(ascii: "9")
+  guard let first = text.utf8.first, letters.contains(first), text.utf8.count <= maxNameLength,
+    !["ios", "android"].contains(text)
+  else { return false }
+  return text.utf8.allSatisfy {
+    letters.contains($0) || digits.contains($0) || $0 == UInt8(ascii: "-")
+  }
+}
