@@ -113,7 +113,7 @@ let schema: [SQL] = [
     "instance" TEXT NOT NULL,
     "received_at" INTEGER NOT NULL,
     "kind" TEXT NOT NULL,
-    "dedupe_key" TEXT NOT NULL UNIQUE,
+    "dedupe_key" TEXT NOT NULL,
     "logged_at" INTEGER,
     "trace_id" TEXT,
     "blob_key" TEXT,
@@ -121,7 +121,8 @@ let schema: [SQL] = [
     "next_try_at" INTEGER,
     "counts" INTEGER NOT NULL,
     "launch" JSONTEXT,
-    "group_id" INTEGER REFERENCES "groups"("id") ON DELETE SET NULL
+    "group_id" INTEGER REFERENCES "groups"("id") ON DELETE SET NULL,
+    UNIQUE ("service_id", "dedupe_key")
   )
   """,
   // the queue's partial index: SQLite uses it for a query that names the same literal

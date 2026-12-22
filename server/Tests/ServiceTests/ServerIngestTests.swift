@@ -682,6 +682,35 @@ extension Service {
     try await service.reports() == [["body", "INTEGER 1"], ["body", "INTEGER 2"]])
 }
 
+/// An install id is the app's own word, and a copied device or a caller repeats one: each project has its own report, and one
+/// sent again to the same is not counted again.
+@Test func theSameReportsOfTwoProjectsAppsAreStoredInEach() async throws {
+  let (service, _, _) = try await makeService()
+  try await service.store.write { tx in _ = try tx.insertProject(slug: "notes") }
+  let release = ReleaseName(version: "2.3.0", build: "119")
+  let kinds: [ReportKind] = [.loggedError, .androidExit, .metricKitDiagnostic]
+  func plan(_ batchID: String) -> IngestPlan {
+    IngestPlan(
+      batchID: batchID, instance: "install-1", service: .ios, release: release, counts: true,
+      startsSession: false, sampled: false, rate: half, debugIDs: [], lines: [], operations: [],
+      reports: kinds.map {
+        PlannedReport(
+          kind: $0, release: release, dedupeKey: $0.rawValue, body: Data("{}".utf8), loggedAt: nil)
+      }, unreadable: 0,
+      launch: ReportLaunch(osVersion: "26.1", deviceModel: "x", appBinaries: [], sampledAt: nil))
+  }
+  for (project, batchID, reports) in [
+    (shop, "b-1", 3), (ProjectID(rawValue: 2), "b-1", 3), (shop, "b-2", 0),
+  ] {
+    let (outcome, _) = try await service.ingest(plan(batchID), project: project, now: now)
+    guard case .stored(let stored) = outcome else {
+      throw TestFailure(description: "\(outcome), not stored")
+    }
+    #expect(stored.reports == reports, "\(batchID) of \(project)")
+    #expect(stored.duplicateReports == 3 - reports, "\(batchID) of \(project)")
+  }
+}
+
 @Test func aDebugServersErrorJoinsNoGroup() async throws {
   let (service, _, _) = try await makeService()
   let sent = try await service.send(

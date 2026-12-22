@@ -182,7 +182,7 @@ extension WriteTx {
     return id.map(OperationID.init(rawValue:))
   }
 
-  /// Stores a report waiting for the worker, answering its id, or nil when its dedupe key is stored already.
+  /// Stores a report waiting for the worker, answering its id, or nil when its dedupe key is stored already of its service.
   /// `loggedAt` is a logged error's own time, the client's. `counts` is `WaitingReport.counts`.
   public func insertReport(
     service: ServiceID, release: ReleaseID, instance: String, at now: Timestamp, kind: ReportKind,
@@ -196,7 +196,7 @@ extension WriteTx {
       VALUES (\(service.rawValue), \(release.rawValue), \(instance), \(now.rawValue), \(kind.rawValue),
       \(dedupeKey), \(loggedAt?.rawValue), \(blobKey), \(sql: waitingLiteral), \(counts),
       \(try storedJSON(launch)))
-      ON CONFLICT (dedupe_key) DO NOTHING RETURNING id
+      ON CONFLICT (service_id, dedupe_key) DO NOTHING RETURNING id
       """)
     return id.map(ReportID.init(rawValue:))
   }
@@ -217,7 +217,7 @@ extension WriteTx {
       VALUES (\(service.rawValue), \(release.rawValue), \(instance), \(now.rawValue),
       \(ReportKind.loggedError.rawValue), \(dedupeKey), \(loggedAt.rawValue), \(traceID), \(blobKey),
       \(try storedJSON(Symbolication.done(read))), \(counts), \(group?.rawValue))
-      ON CONFLICT (dedupe_key) DO NOTHING RETURNING id
+      ON CONFLICT (service_id, dedupe_key) DO NOTHING RETURNING id
       """)
     guard let id else { throw StoreError.storedTwice(dedupeKey: dedupeKey) }
     return ReportID(rawValue: id)

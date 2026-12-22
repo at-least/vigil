@@ -114,7 +114,7 @@ public struct PlannedReport: Equatable, Sendable {
   public var kind: ReportKind
   /// The release the report names: an exit record's planted one, a diagnostic's own; the launch's when it names none.
   public var release: ReleaseName
-  /// An exit record is (install, pid, time); a diagnostic is its payload's SHA-256.
+  /// Unique in its service: an exit record is (install, pid, time); a diagnostic is its payload's SHA-256.
   public var dedupeKey: String
   /// The body to store: the exit record as the server keeps it, the diagnostic's payload as Apple wrote it.
   public var body: Data

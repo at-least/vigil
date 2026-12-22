@@ -288,10 +288,9 @@ private struct ServerBatchWrite {
     }
     let key = BlobKey.dated(
       .reports, project: project, at: now, name: UUID().uuidString.lowercased())
-    // a batch is stored once a project, and a report's key is of the whole database
     let id = try tx.insertReadError(
       read, group: group, service: service.id, release: release, instance: process.instance,
-      at: now, dedupeKey: "\(project.rawValue):\(logged.dedupeKey)",
+      at: now, dedupeKey: logged.dedupeKey,
       loggedAt: Timestamp(clampingMilliseconds: logged.error.atMilliseconds),
       traceID: trace, blobKey: keeps ? key.rawValue : nil, counts: process.counts)
     if keeps {

@@ -196,8 +196,8 @@ window's rows, never the table's.
   Evidence)`.
 - `batches(project_id, batch_id, received_at)`, primary key (project_id, batch_id): a batch, an app's or a server's, is
   stored once.
-- `reports(id, service_id, release_id, instance, received_at, kind, dedupe_key UNIQUE, logged_at NULL, trace_id NULL,
-  blob_key NULL, symbolication JSON, next_try_at NULL, group_id NULL, counts, launch JSON NULL)`. `logged_at` is a
+- `reports(id, service_id, release_id, instance, received_at, kind, dedupe_key, logged_at NULL, trace_id NULL,
+  blob_key NULL, symbolication JSON, next_try_at NULL, group_id NULL, counts, launch JSON NULL, UNIQUE(service_id, dedupe_key))`. `logged_at` is a
   logged error's own time, the instance's, which a brief's sample reads its instance's lines back from (5.3); a
   platform's report has none. `counts` is whether its sender was in production, an app's launch or a server's process:
   no other report counts toward sessions, groups and rules (6.1). `launch` is what the app's launch that sent it said of
@@ -205,9 +205,9 @@ window's rows, never the table's.
   else the sending launch's `platform.ios.appBinaries`, and the rate its install was sampled at, none outside the
   sample, which a crash's session count reads), which grouping and the counts read beside the body; a server's report
   has none. `kind` is `androidExit`, `metricKitDiagnostic` or `loggedError`. `dedupe_key` is (install, pid, timestamp)
-  for an exit record, the payload's hash for a diagnostic, (instance, batch, its place in the batch) for an app's
-  logged error and the same with the project before them for a server's, whose instance is an id its SDK drew and not
-  an install's. `symbolication` is `waiting`, `done(Resolved)` (the worker read the report: its outcome, and
+  for an exit record, the payload's hash for a diagnostic, (instance, batch, its place in the batch) for a
+  logged error, an app's or a server's: unique in the report's service, as an install's id and a payload are the
+  sender's own words, which two projects' apps may repeat. `symbolication` is `waiting`, `done(Resolved)` (the worker read the report: its outcome, and
   its error's exceptions with their frames, each frame saying what its symbol file named), `raw(Unresolved)` (the body
   is no report the server reads, or its file is gone) or `failed(FailedRead)` (a file it needs could not be read: which,
   the attempts, and when it is read again, which `next_try_at` repeats, written with it, so the queue's query reads a
@@ -1296,7 +1296,7 @@ Each was met in the Go server this one replaces or in the Swift ports, but 16, w
    other source file.
 7. **Text parsed back as data.** Rows hold Codable facts; words are rendered only at the edge (brief, a tool's answer, CLI). The only stored text is what a person, an agent or a client wrote. Held by a gate test listing every
    TEXT column against an allow-list of such text.
-8. **One report counted twice.** `batches`, `reports.dedupe_key` and an operation's trace and span in its service are unique, and
+8. **One report counted twice.** `batches`, and in its service a report's `dedupe_key` and an operation's trace and span, are unique, and
    counts are written in the transaction that inserts what they count, so a conflict means already counted. One
    exception, a cost stated: an operation past the keep rule (6.3) has no row to conflict with, so one sent again under
    another batch's id is counted again; an SDK sends a batch again under its own id. Held by the schema and acceptance

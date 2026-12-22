@@ -177,7 +177,7 @@ private func refusal(_ records: API.ServerRecord..., process: API.ServerProcess 
     #expect(logged.message == "no stock")
     #expect(logged.atMilliseconds == 1_765_400_000_010)
   }
-  // unique in the whole database: of its instance, its batch and its place there
+  // unique in its service: of its instance, its batch and its place there
   let batch = "logged:\(instance):\(batchID):"
   #expect(errors.map(\.dedupeKey) == ["0:0", "0:1", "1", "2"].map { batch + $0 })
   #expect(plan.parts.first?.sampledAt == nil)
