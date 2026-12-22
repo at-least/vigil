@@ -700,6 +700,22 @@ let untrackedWeek = Untracked(
   #expect(markdown.contains("the 10 that moved most of 12 shown"), "\(markdown)")
 }
 
+/// Which of the origins that moved alike are cut rests on their names, never on the order they were stored in.
+@Test func originsThatMovedAlikeAreShownByName() {
+  var brief = serverBrief(.failureRate, .wholeDay)
+  let names = "abcdefghijkl".map { "client-\($0)" }
+  brief.operation?.origins = names.map { name in
+    OriginFacts(
+      service: name, before: .none,
+      after: OriginRuns(count: .whole(100), failed: Sampled(records: 5)))
+  }
+  let markdown = render(brief)
+  #expect(markdown.contains("client-j: "), "\(markdown)")
+  #expect(!markdown.contains("client-k: "), "\(markdown)")
+  brief.operation?.origins.reverse()
+  #expect(render(brief) == markdown)
+}
+
 /// A look before a server's window ends opens a new error's finding, and has judged nothing else.
 @Test func aServersOpenWindowIsSaidToHaveJudgedNoOperation() {
   let open = render(serverBrief(.failureRate, .windowStillOpen))

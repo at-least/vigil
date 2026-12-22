@@ -695,7 +695,9 @@ func originsText(_ operation: OperationFacts, by found: Regression) -> String {
         + "and both days are taken at the lower of its two rates, so what the rule counted is under these sums:\n\n"
       : ", those with most problems first:\n\n")
     + fenced(
-      operation.origins.sorted { moved($0) > moved($1) }.prefix(maxBriefListRows).map {
+      operation.origins.sorted { (-moved($0), $0.service) < (-moved($1), $1.service) }.prefix(
+        maxBriefListRows
+      ).map {
         "\(cut($0.service, to: maxNameBytes)): \(runs($0.after)) after, \(runs($0.before)) before"
       }.joined(separator: "\n")) + "\n"
 }
