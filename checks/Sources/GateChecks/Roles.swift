@@ -49,12 +49,22 @@ public enum Role {
   public static let tracedServerMayTake: Set<String> = [
     "Hummingbird", "Logging", "Tracing", "VigilServer",
   ]
+  /// Why TracedServer may not take anything else, and what to do.
+  static let tracedServerTakesNoOther =
+    "TracedServer takes only \(tracedServerMayTake.sorted().joined(separator: " and ")), as the user's server it stands "
+    + "for does, and is no part of vigil: remove the other"
   /// VigilSDK and VigilServer are an app's and a server's client of the same HTTP surface, Tracing what the second is
   /// called by, and the two wires are the bodies' types.
   public static let acceptanceTestsMayTake: Set<String> = [
     "Tracing", "VigilHarness", "VigilSDK", "VigilServer", "VigilServerWire", "VigilWire",
   ]
 }
+
+/// The modules of swift-distributed-tracing, and ServiceContextModule, which its `Instrumentation` takes and exports whole
+/// again under a module of its own.
+private let tracingModules: Set<String> = [
+  "Tracing", "Instrumentation", "InMemoryTracing", "ServiceContextModule",
+]
 
 /// A package that of vigil's targets only its own may import, and those targets' tests, or that none of them may.
 public enum Library: Sendable {
@@ -72,7 +82,7 @@ public enum Library: Sendable {
       self = .httpClient
     } else if ["VigilWireServer", "VigilServerWireServer"].contains(module) {
       self = .apiServer
-    } else if ["VigilServer", "Tracing", "Instrumentation", "InMemoryTracing"].contains(module) {
+    } else if module == "VigilServer" || tracingModules.contains(module) {
       self = .usersServer
     } else {
       return nil

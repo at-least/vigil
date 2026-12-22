@@ -150,11 +150,28 @@ func places(
   #expect(places("import HTTPTypes", target: "Outbound") == ["1:1"])
   #expect(places("import Hummingbird\nimport Tracing", target: "TracedServer") == [])
   #expect(places("import Tracing\nimport VigilServer", target: "Service") == ["1:1", "2:1"])
+  // each module that has swift-distributed-tracing's API, the one that exports `Instrumentation` whole among them
+  #expect(
+    places(
+      "import Instrumentation\nimport InMemoryTracing\nimport ServiceContextModule",
+      target: "Service") == ["1:1", "2:1", "3:1"])
   #expect(places("import OneSQLite", target: "ServiceTests", isTest: true) == ["1:1"])
   #expect(places("import OneSQLite") == ["1:1"])
   #expect(
     places("import Hummingbird\nimport NIOPosix\nimport AsyncHTTPClient", target: "Store") == [
       "1:1", "2:1", "3:1",
+    ])
+}
+
+/// Another target is told to call the owner's functions, which TracedServer may not take either.
+@Test func theTracedServersImportOfALibraryIsRefusedByItsOwnRule() {
+  let traced = SourceFile(
+    path: "server/Sources/TracedServer/Main.swift", target: "TracedServer", isTest: false,
+    text: "import NIOCore")
+  #expect(
+    check(traced, in: manifest, at: "server/Package.swift").map(\.message) == [
+      "TracedServer imports NIOCore: TracedServer takes only Hummingbird and Logging and Tracing and VigilServer, as the "
+        + "user's server it stands for does, and is no part of vigil: remove the other"
     ])
 }
 

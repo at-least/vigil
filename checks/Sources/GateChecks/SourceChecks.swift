@@ -146,6 +146,10 @@ private final class Checker: SyntaxVisitor {
         node,
         "FoundationNetworking is refused in every server target: send outbound HTTP with the Outbound "
           + "target's send(_:)")
+    } else if file.target == Role.tracedServer, Library(module: module) != nil,
+      !Role.tracedServerMayTake.contains(module)
+    {
+      refuse(node, "TracedServer imports \(module): \(Role.tracedServerTakesNoOther)")
     } else if let library = Library(module: module), !library.mayBeTaken(by: file.target) {
       refuse(
         node,

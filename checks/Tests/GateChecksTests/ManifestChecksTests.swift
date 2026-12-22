@@ -101,11 +101,9 @@ private let usersServers =
   ]
   let alone =
     "TracedServer takes only Hummingbird and Logging and Tracing and VigilServer, as the user's server it stands for "
-    + "does, and is no part of vigil"
+    + "does, and is no part of vigil: remove the other"
   #expect(
     messages(taken) == [
-      "remove \"NIOCore\" from TracedServer's dependencies in Package.swift: of vigil's targets only HTTP and Outbound may import NIO, "
-        + "so call HTTP's or Outbound's functions",
       "remove \"NIOCore\" from TracedServer's dependencies in Package.swift: " + alone,
       "remove \"Service\" from TracedServer's dependencies in Package.swift: " + alone,
       "remove \"HTTPTypes\" from TracedServer's dependencies in Package.swift: " + alone,

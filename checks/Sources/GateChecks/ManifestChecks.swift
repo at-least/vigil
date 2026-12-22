@@ -50,7 +50,8 @@ public func check(_ manifest: Manifest, path: String) -> [Finding] {
             + "its target in \(path), and leave `strict` whole, on every platform and for every warning"
         ))
     }
-    for dependency in target.dependencies {
+    // TracedServer's own rule, below, says all of it
+    for dependency in target.dependencies where target.name != Role.tracedServer {
       if let library = Library(module: dependency.name), !library.mayBeTaken(by: target.name) {
         refuse(target.name, dependency.name, library.refusal)
       }
@@ -72,10 +73,7 @@ public func check(_ manifest: Manifest, path: String) -> [Finding] {
     if target.name == Role.tracedServer {
       for dependency in target.dependencies
       where !Role.tracedServerMayTake.contains(dependency.name) {
-        refuse(
-          target.name, dependency.name,
-          "TracedServer takes only \(Role.tracedServerMayTake.sorted().joined(separator: " and ")), as the user's "
-            + "server it stands for does, and is no part of vigil")
+        refuse(target.name, dependency.name, Role.tracedServerTakesNoOther)
       }
     }
     if target.name == Role.acceptanceTests {

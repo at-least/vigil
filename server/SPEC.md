@@ -1289,16 +1289,18 @@ Each was met in the Go server this one replaces or in the Swift ports, but 16, w
 5. **A decision woven into I/O.** The decision targets (`Ingest`, `Verify`, `Findings`, `Keep`, `Setup`, `Grouping`,
    `Brief`, `Domain`, `VigilWire`, `VigilServerWire`, and the readers: `Budget`, `Retrace`, `DebugInfo`,
    `SwiftDemangle`, `CxxDemangle`, `Tombstone`, `Reports`, `Symbolicate`) depend on no OneSQLite, Hummingbird,
-   AsyncHTTPClient, Store, Blobs, Outbound or networking; no target but `HTTP`, and `TracedServer`, which stands for a user's server
-   (section 8), imports Hummingbird, none but `Outbound` AsyncHTTPClient, none but `HTTP` and `Outbound` NIO, and none but
-   `TracedServer` and `AcceptanceTests` VigilServer and swift-distributed-tracing, which are a user's server's. Held by the gate: its import check (a target imports one of the
-   package's targets, or a product server/Package.swift names, only as its own direct dependency; OneSQLite only in
-   Store, Hummingbird and HTTPTypes only in HTTP and TracedServer, AsyncHTTPClient only in Outbound, NIO only in HTTP and Outbound, each also in
-   its target's own tests; VigilServer and swift-distributed-tracing only in TracedServer and AcceptanceTests; no `@_exported` import, which would hand a module past the check; `import
+   AsyncHTTPClient, Store, Blobs, Outbound or networking; no target but `HTTP`, and `TracedServer`, which stands for a
+   user's server (section 8), imports Hummingbird, none but `Outbound` AsyncHTTPClient, none but `HTTP` and `Outbound`
+   NIO, and none but `TracedServer` and `AcceptanceTests` VigilServer and swift-distributed-tracing, which are a user's
+   server's. Held by the gate: its import check (a target imports one of the package's targets, or a product
+   server/Package.swift names, only as its own direct dependency; OneSQLite only in Store, Hummingbird and HTTPTypes only
+   in HTTP and TracedServer, AsyncHTTPClient only in Outbound, NIO only in HTTP and Outbound, each also in its target's
+   own tests; VigilServer and each module that has swift-distributed-tracing's API (`tracingModules`) only in
+   TracedServer and AcceptanceTests; no `@_exported` import, which would hand a module past the check; `import
    FoundationNetworking` nowhere), and its manifest check, which reads server/Package.swift as `swift package
-   dump-package` gives it and refuses such a dependency, direct or not, one of TracedServer's but what a user's server takes
-   (`tracedServerMayTake`), and `Store` as HTTP's: HTTP reads and writes
-   through `Service` alone, whose `store` and `blobs` are internal, and the values it reads back are Domain's. A
+   dump-package` gives it and refuses such a dependency, direct or not, and any of TracedServer's that is not in
+   `tracedServerMayTake`, what a user's server takes, and `Store` as HTTP's: HTTP reads and writes through `Service`
+   alone, whose `store` and `blobs` are internal, and the values it reads back are Domain's. A
    decision target's sources also run no program and call no service by a way no import shows: a swift-syntax check
    refuses there `Process` and `NSTask`, the C library's `posix_spawn`, `system`, `popen`, `fork` and `exec` calls,
    `URLSession` (Foundation's own on macOS) and `socket` and `getaddrinfo`, so symbolication is vigil's own code in its
