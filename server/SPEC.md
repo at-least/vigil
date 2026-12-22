@@ -1529,6 +1529,9 @@ Each was met in the Go server this one replaces or in the Swift ports, but 16, w
   - The two SDKs offer one surface: every declaration an app can name (Swift read with swift-syntax, Kotlin by its
     declarations' keywords) has the same name on both, letter case apart, and both have the severities info, warn,
     error and fatal; and the Swift SDK's queues take VigilWire's cap on a batch unless a test gives another.
+  - The servers' SDK shows a server the types of its set-up alone (`serverSDKTypes`): its spans and its handler are given
+    as swift-distributed-tracing's and swift-log's.
+  - An admin command is named `vigil-admin` in every document and printed line, as it is run on the box (5.5).
   - A value two languages or two programs must each write is one in all of them, read in its own unit: the table
     `sharedValues` of checks/Sources/GateChecks/SharedValues.swift names each with what breaks when one differs. The
     lines an SDK writes of its own (`vigil.queue status=full`) have the same words in both of the apps', and each of the

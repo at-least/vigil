@@ -58,6 +58,30 @@ func sdkSurfaces(_ files: [RepositoryFile]) -> [Finding] {
   return findings
 }
 
+/// The types of the servers' SDK a server names, all in its set-up (DESIGN.md, A server's setup).
+private let serverSDKTypes = [
+  "vigil", "vigil.configuration", "vigil.configuration.environment", "setuprefusal",
+  "setuprefusal.setting",
+]
+
+/// A server's code calls swift-log and swift-distributed-tracing, and names no span or handler of the SDK's: a type of its
+/// own that is public is one more a server may come to hold, which no later version could change.
+func serverSDKSurface(_ files: [RepositoryFile]) -> [Finding] {
+  let sources = files.filter {
+    $0.path.hasPrefix(serverSDKFolder) && $0.fileExtension == ".swift"
+  }
+  let types = Set(sources.flatMap { swiftTypes($0.text) })
+  guard types != Set(serverSDKTypes) else { return [] }
+  return [
+    Finding(
+      place: serverSDKFolder,
+      message:
+        "shows a server the types \(types.sorted()), want \(serverSDKTypes.sorted()), those of its set-up: take `public` "
+        + "from the others (a server is given a `some Tracer` and a `some LogHandler`), or correct serverSDKTypes in "
+        + "checks/Sources/GateChecks/SDKSurface.swift with the set-up in DESIGN.md")
+  ]
+}
+
 /// The Swift SDK's files whose cap's default is the one an app runs with: its tests give a cap of their own, so none
 /// fails when the default is another number.
 let swiftCapDefaults = [swiftSDKFolder + "LogQueue.swift", swiftSDKFolder + "Recorder.swift"]
@@ -318,8 +342,16 @@ func swiftSurface(_ source: String) -> [String] {
   return surface.names
 }
 
+/// Those of `swiftSurface` that are types, an alias among them.
+func swiftTypes(_ source: String) -> [String] {
+  let surface = SwiftSurface(viewMode: .sourceAccurate)
+  surface.walk(Parser.parse(source: source))
+  return surface.types
+}
+
 private final class SwiftSurface: SyntaxVisitor {
   var names: [String] = []
+  var types: [String] = []
   /// The enclosing types' names, whether a member that says no access is public there, and whether the type is a
   /// public enum, whose cases are.
   var scopes: [(name: String, membersArePublic: Bool, casesArePublic: Bool)] = []
@@ -341,7 +373,10 @@ private final class SwiftSurface: SyntaxVisitor {
     isEnum: Bool = false
   ) {
     let isPublic = isPublic(modifiers)
-    if isPublic { names.append(qualified(name)) }
+    if isPublic {
+      names.append(qualified(name))
+      types.append(qualified(name))
+    }
     scopes.append((name.lowercased(), membersArePublic && isPublic, isEnum && isPublic))
   }
 
@@ -423,7 +458,10 @@ private final class SwiftSurface: SyntaxVisitor {
   }
 
   override func visit(_ node: TypeAliasDeclSyntax) -> SyntaxVisitorContinueKind {
-    if isPublic(node.modifiers) { names.append(qualified(node.name.text)) }
+    if isPublic(node.modifiers) {
+      names.append(qualified(node.name.text))
+      types.append(qualified(node.name.text))
+    }
     return .skipChildren
   }
 }

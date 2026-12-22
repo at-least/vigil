@@ -1,3 +1,6 @@
+import SwiftParser
+import SwiftSyntax
+
 private let thisFile = "checks/Sources/GateChecks/SharedValues.swift"
 
 /// One value two files must both write, as neither can read the other's: two languages, two build files, a script.
@@ -10,6 +13,9 @@ struct SharedValue: Sendable {
   struct Place: Sendable {
     var path: String
     var written: Written
+    /// What to write where the file holds none, given the value another place holds: nil where only a value that moved
+    /// leaves it without.
+    var whenAbsent: (@Sendable (String) -> String)?
   }
 
   enum Written: Sendable {
@@ -18,6 +24,8 @@ struct SharedValue: Sendable {
     case constant(String, unit: Int)
     /// The one group of a regex, at every place it matches in the file.
     case text(String)
+    /// The names of the cases of the Swift enum of the name, sorted.
+    case enumCases(String)
   }
 }
 
@@ -82,7 +90,13 @@ func sdkFloor(_ package: String) -> SharedValue {
       + "version nothing ran it on",
     places: [
       text("server/Package.swift", #"/\#(package)\.git", exact: "([\d.]+)""#),
-      text("sdk/swift-server/Package.swift", #"/\#(package)\.git", from: "([\d.]+)""#),
+      SharedValue.Place(
+        path: serverSDKPath, written: .text(#"/\#(package)\.git", from: "([\d.]+)""#),
+        whenAbsent: { version in
+          "asks for no \(package) by a floor: write `from: \"\(version)\"` there, the version server/Package.swift pins. An "
+            + "`exact:` refuses every server that has another version, and any other range is no floor the server's "
+            + "acceptance tests ran the SDK on"
+        }),
     ])
 }
 
@@ -90,241 +104,245 @@ private let ndk = #"ndk(?:Version = '|=|/|;)([\d.]+)"#
 private let dockerfile = "onegate.Dockerfile"
 
 /// Every value written in more than one place that no compiler compares.
-let sharedValues: [SharedValue] = [
-  SharedValue(
-    what: "the most bytes of a batch",
-    why: "a batch between the two is refused and its lines are lost",
-    places: [
-      constant(kotlin + "LogQueue.kt", "BATCH_LIMIT_BYTES"),
-      constant("sdk/swift/Sources/VigilWire/JSON.swift", "batchLimitBytes"),
-      constant(serverSDK, "batchLimitBytes"),
-    ]),
-  SharedValue(
-    what: "how long a replaced rate is taken",
-    why: "an SDK that samples by older settings sends batches ingest refuses",
-    places: [
-      constant(kotlin + "Sampling.kt", "RATE_HELD_MS", unit: 1_000),
-      constant(swift + "Sampling.swift", "rateHeldFor", unit: 1_000_000),
-      constant(serverSDK, "rateHeldFor", unit: 1_000_000),
-      constant(domain + "Service.swift", "rateHeldFor"),
-    ]),
-  SharedValue(
-    what: "the frames of a logged error's JVM site",
-    why: "ingest cuts or refuses the frames an SDK sends past its own number",
-    places: [
-      constant(kotlin + "Vigil.kt", "MAX_SITE_FRAMES"),
-      constant("server/Sources/Reports/LoggedError.swift", "maxSiteFrames"),
-    ]),
-  SharedValue(
-    what: "the Kotlin SDK's package",
-    why: "grouping drops the SDK's own frames by it, so a logged error's group would be the SDK's",
-    places: [
-      text("sdk/android/build.gradle", #"namespace '([\w.]+)'"#),
-      text("server/Sources/Grouping/Grouping.swift", #"let kotlinSDKPackage = "([\w.]+)\.""#),
-    ]),
-  SharedValue(
-    what: "the most characters of a service's name",
-    why:
-      "the servers' SDK would start with a name vigil refuses every batch of, or refuse one vigil takes",
-    places: [
-      constant(domain + "Text.swift", "maxNameLength"), constant(serverSDK, "maxNameLength"),
-    ]),
-  serversName("what a service's name begins with", "nameFirst"),
-  serversName("what follows in a service's name", "nameRest"),
-  SharedValue(
-    what: "the apps' services",
-    why:
-      "the servers' SDK would start under an app's name, and vigil refuse every batch of it, or refuse a name that is "
-      + "no app's",
-    places: [
-      text(domain + "Service.swift", #"^  case (ios\b.*)$"#),
-      text(serverSDKFolder + "Vigil.swift", #"^  case (ios\b.*)$"#),
-    ]),
-  sdkFloor("swift-log"), sdkFloor("swift-distributed-tracing"), sdkFloor("async-http-client"),
-  sdkFloor("swift-nio"),
-  exitNumber("REASON_SIGNALED", "signaled"),
-  exitNumber("REASON_LOW_MEMORY", "lowMemory"),
-  exitNumber("REASON_CRASH", "crash"),
-  exitNumber("REASON_CRASH_NATIVE", "crashNative"),
-  exitNumber("REASON_ANR", "anr"),
-  exitNumber("REASON_EXCESSIVE_RESOURCE_USAGE", "excessiveResourceUsage"),
-  exitNumber("REASON_MEMORY_LIMITER", "memoryLimiter"),
-  exitNumber("IMPORTANCE_VISIBLE", "importanceVisible"),
-  exitNumber("SIGKILL", "sigkill"),
-  everySDK(
-    "the age of settings past which an SDK asks again",
-    constant(kotlin + "Sampling.kt", "SETTINGS_MAX_AGE_MS"),
-    constant(swift + "Sampling.swift", "maxAge", unit: 1_000),
-    constant(serverSDK, "settingsMaxAge", unit: 1_000)),
-  everySDK(
-    "the attributes a line or an operation keeps",
-    constant(kotlin + "Operations.kt", "MAX_ATTRIBUTES"),
-    constant(swift + "Operations.swift", "maxAttributes"),
-    constant(serverSDK, "maxAttributes")),
-  everySDK(
-    "the bytes of an operation's name or an attribute's key",
-    constant(kotlin + "Operations.kt", "MAX_NAME_BYTES"),
-    constant(swift + "Operations.swift", "maxNameBytes"),
-    constant(serverSDK, "maxNameBytes")),
-  everySDK(
-    "the bytes of an attribute's value",
-    constant(kotlin + "Operations.kt", "MAX_VALUE_BYTES"),
-    constant(swift + "Operations.swift", "maxValueBytes"),
-    constant(serverSDK, "maxValueBytes")),
-  bothSDKs(
-    "the lines of a batch",
-    constant(kotlin + "Recorder.kt", "MAX_LINES_PER_BATCH"),
-    constant(swift + "LogQueue.swift", "maxLinesPerBatch")),
-  everySDK(
-    "the lines a problem outside the sample is sent with",
-    constant(kotlin + "LogQueue.kt", "CONTEXT_LINES"),
-    constant(swift + "LogQueue.swift", "contextLines"),
-    constant(serverSDK, "contextLines")),
-  bothSDKs(
-    "the reason of an operation a killed launch never ended",
-    constant(kotlin + "LogQueue.kt", "NOT_ENDED"), constant(swift + "LogQueue.swift", "notEnded")),
-  bothSDKs(
-    "the tick",
-    constant(kotlin + "Recorder.kt", "TICK_SECONDS"),
-    constant(swift + "Recorder.swift", "tickInterval")),
-  bothSDKs(
-    "the operations running at once",
-    constant(kotlin + "Recorder.kt", "MAX_RUNNING_OPERATIONS"),
-    constant(swift + "Recorder.swift", "maxRunningOperations")),
-  bothSDKs(
-    "the longest wait after a failed send",
-    constant(kotlin + "Recorder.kt", "MAX_BACKOFF_MS"),
-    constant(swift + "Recorder.swift", "maxBackoff", unit: 1_000)),
-  bothSDKs(
-    "the doublings of the wait after a failed send",
-    constant(kotlin + "Recorder.kt", "BACKOFF_STEPS"),
-    constant(swift + "Recorder.swift", "backoffSteps")),
-  everySDK(
-    "the characters of a refusal's reason in a line",
-    constant(kotlin + "Sender.kt", "MAX_REASON_CHARS"),
-    constant(swift + "Sender.swift", "maxReasonCharacters"),
-    constant(serverSDK, "maxReasonCharacters")),
-  SharedValue(
-    what: "the platforms of the Swift SDK",
-    why:
-      "an app takes the root package and the gate builds the SDK's own, so one could need a system the other does "
-      + "not say",
-    places: [
-      text("Package.swift", #"platforms: \[(.+)\],"#),
-      text("sdk/swift/Package.swift", #"platforms: \[(.+)\],"#),
-    ]),
-  SharedValue(
-    what: "the Android Gradle plugin's version",
-    why:
-      "the end-to-end app builds the SDK as a module of its own build, so the gate would test the SDK on another "
-      + "plugin than an app's source dependency takes",
-    places: [
-      text("sdk/android/settings.gradle", #"id 'com\.android\.library' version '([\d.]+)'"#),
-      text("sdk/android/settings.gradle", #"the Kotlin AGP ([\d.]+) compiles with"#),
-      text("sdk/android/build.gradle", #"with AGP ([\d.]+),"#),
-      text("e2e/android/build.gradle", #"id 'com\.android\.application' version '([\d.]+)'"#),
-      text("e2e/android/build.gradle", #"the Kotlin AGP ([\d.]+) compiles with"#),
-    ]),
-  SharedValue(
-    what: "the Kotlin serialization plugin's version",
-    why: "it must be the Kotlin the Android Gradle plugin compiles with, in both builds",
-    places: [
-      text("sdk/android/settings.gradle", #"kotlin\.plugin\.serialization' version '([\d.]+)'"#),
-      text("e2e/android/build.gradle", #"kotlin\.plugin\.serialization' version '([\d.]+)'"#),
-    ]),
-  SharedValue(
-    what: "Gradle's version",
-    why: "the end-to-end app would build the SDK with another Gradle than the SDK's own tests",
-    places: [
-      text("sdk/android/gradle/wrapper/gradle-wrapper.properties", #"/gradle-([\d.]+)-"#),
-      text("sdk/android/build.gradle", #", Gradle ([\d.]+) "#),
-      text("e2e/android/gradle/wrapper/gradle-wrapper.properties", #"/gradle-([\d.]+)-"#),
-    ]),
-  SharedValue(
-    what: "the Android API level compiled against",
-    why:
-      "the end-to-end app would not show what the SDK's own level warns of, and the gate's container would fetch the "
-      + "level it has not at each run",
-    places: [
-      text("sdk/android/build.gradle", #"compileSdk = (\d+)"#),
-      text("e2e/android/app/build.gradle", #"compileSdk = (\d+)"#),
-      text(dockerfile, #"platforms;android-(\d+)\."#),
-      text(dockerfile, #"compileSdk (\d+)"#),
-    ]),
-  SharedValue(
-    what: "the oldest Android the SDK runs on",
-    why: "the end-to-end app's build would not refuse what the SDK's oldest Android lacks",
-    places: [
-      text("sdk/android/build.gradle", #"minSdk (\d+)"#),
-      text("e2e/android/app/build.gradle", #"minSdk (\d+)"#),
-    ]),
-  SharedValue(
-    what: "the Android NDK's version",
-    why:
-      "the fixtures and the answers recorded of them are one NDK's, and a second one has to be installed for one "
-      + "script",
-    places: [
-      text("e2e/android/app/build.gradle", ndk),
-      text(dockerfile, ndk),
-      text("server/testdata/debuginfo/record-llvm-symbolizer.sh", ndk),
-      text("server/testdata/debuginfo/src/names/build-ndk.sh", ndk),
-      text("server/testdata/debuginfo/src/shapes/build-ndk.sh", ndk),
-    ]),
-  SharedValue(
-    what: "the umask of what vigil creates",
-    why:
-      "the admin commands run outside the unit, so a file the one makes could be read by more accounts than the "
-      + "other's",
-    places: [
-      text("deploy/vigil.service", #"^UMask=0*(\d+)"#),
-      text("server/Sources/vigil/Main.swift", #"umask\(0o0*(\d+)\)"#),
-    ]),
-  SharedValue(
-    what: "the tag of swiftlang/swift the demangler's test names are taken from",
-    why:
-      "the notice beside the recorded names says where they come from as THIRD_PARTY_NOTICES.md does",
-    places: [
-      text("THIRD_PARTY_NOTICES.md", #"\| (swift-[\d.]+-RELEASE) \("#),
-      text("server/testdata/swiftdemangle/NOTICE", #"at tag (swift-[\d.]+-RELEASE)"#),
-    ]),
-  SharedValue(
-    what: "the commit of getsentry/symbolic the guards and the names are taken from",
-    why:
-      "the notice beside the recorded names says where they come from as THIRD_PARTY_NOTICES.md does",
-    places: [
-      text("THIRD_PARTY_NOTICES.md", #"symbolic-demangle.* \| ([0-9a-f]{40}) \|"#),
-      text("server/testdata/swiftdemangle/NOTICE", #"^([0-9a-f]{40}) \(MIT\)"#),
-    ]),
-  SharedValue(
-    what: "the threshold of a launch or a process whose service's settings are not known",
-    why:
-      "such a one would send as logged errors other lines than a service vigil just made asks for",
-    places: [
-      text("server/Sources/Domain/Service.swift", #"replacedRates: \[\], threshold: \.(\w+)"#),
-      text("sdk/android/src/main/java/vigil/sdk/Sampling.kt", #"threshold = LogSeverity\.(\w+)"#),
-      text(
-        "sdk/swift/Sources/VigilSDK/Sampling.swift", #"sampled: false, rate: 1, threshold: \.(\w+)"#
-      ),
-      text(serverSDKFolder + "Recording.swift", #"settings\?\.threshold \?\? \.(\w+)"#),
-    ]),
-  SharedValue(
-    what: "the version of rust-proguard its ported files and test cases are taken from",
-    why: "the notice beside the cases says where they come from as THIRD_PARTY_NOTICES.md does",
-    places: [
-      text("THIRD_PARTY_NOTICES.md", #"rust-proguard (\d[\d.]+\d) holds"#),
-      text("THIRD_PARTY_NOTICES.md", #"`tests/` \| (\d[\d.]+\d) \|"#),
-      text("server/testdata/retrace/README.md", #"rust-proguard (\d[\d.]+\d)'s tests"#),
-    ]),
-  SharedValue(
-    what: "the simulator the iOS end-to-end test runs in",
-    why: "the command the test prints would run it on another device than the gate does",
-    places: [
-      text("onegate.json", #""simulator": "([^"]+)""#),
-      text(
-        "server/Tests/AcceptanceTests/IOSEndToEndTests.swift",
-        #"onegate simulator "([^"]+)" newest"#),
-    ]),
-]
+let sharedValues: [SharedValue] =
+  [
+    SharedValue(
+      what: "the most bytes of a batch",
+      why: "a batch between the two is refused and its lines are lost",
+      places: [
+        constant(kotlin + "LogQueue.kt", "BATCH_LIMIT_BYTES"),
+        constant("sdk/swift/Sources/VigilWire/JSON.swift", "batchLimitBytes"),
+        constant(serverSDK, "batchLimitBytes"),
+      ]),
+    SharedValue(
+      what: "how long a replaced rate is taken",
+      why: "an SDK that samples by older settings sends batches ingest refuses",
+      places: [
+        constant(kotlin + "Sampling.kt", "RATE_HELD_MS", unit: 1_000),
+        constant(swift + "Sampling.swift", "rateHeldFor", unit: 1_000_000),
+        constant(serverSDK, "rateHeldFor", unit: 1_000_000),
+        constant(domain + "Service.swift", "rateHeldFor"),
+      ]),
+    SharedValue(
+      what: "the frames of a logged error's JVM site",
+      why: "ingest cuts or refuses the frames an SDK sends past its own number",
+      places: [
+        constant(kotlin + "Vigil.kt", "MAX_SITE_FRAMES"),
+        constant("server/Sources/Reports/LoggedError.swift", "maxSiteFrames"),
+      ]),
+    SharedValue(
+      what: "the Kotlin SDK's package",
+      why:
+        "grouping drops the SDK's own frames by it, so a logged error's group would be the SDK's",
+      places: [
+        text("sdk/android/build.gradle", #"namespace '([\w.]+)'"#),
+        text("server/Sources/Grouping/Grouping.swift", #"let kotlinSDKPackage = "([\w.]+)\.""#),
+      ]),
+    SharedValue(
+      what: "the most characters of a service's name",
+      why:
+        "the servers' SDK would start with a name vigil refuses every batch of, or refuse one vigil takes",
+      places: [
+        constant(domain + "Text.swift", "maxNameLength"), constant(serverSDK, "maxNameLength"),
+      ]),
+    serversName("what a service's name begins with", "nameFirst"),
+    serversName("what follows in a service's name", "nameRest"),
+    SharedValue(
+      what: "the apps' services",
+      why:
+        "the servers' SDK would start under an app's name, and vigil refuse every batch of it, or refuse a name that is "
+        + "no app's",
+      places: [
+        SharedValue.Place(path: domain + "Service.swift", written: .enumCases("AppPlatform")),
+        SharedValue.Place(
+          path: serverSDKFolder + "Vigil.swift", written: .enumCases("AppPlatform")),
+      ]),
+    exitNumber("REASON_SIGNALED", "signaled"),
+    exitNumber("REASON_LOW_MEMORY", "lowMemory"),
+    exitNumber("REASON_CRASH", "crash"),
+    exitNumber("REASON_CRASH_NATIVE", "crashNative"),
+    exitNumber("REASON_ANR", "anr"),
+    exitNumber("REASON_EXCESSIVE_RESOURCE_USAGE", "excessiveResourceUsage"),
+    exitNumber("REASON_MEMORY_LIMITER", "memoryLimiter"),
+    exitNumber("IMPORTANCE_VISIBLE", "importanceVisible"),
+    exitNumber("SIGKILL", "sigkill"),
+    everySDK(
+      "the age of settings past which an SDK asks again",
+      constant(kotlin + "Sampling.kt", "SETTINGS_MAX_AGE_MS"),
+      constant(swift + "Sampling.swift", "maxAge", unit: 1_000),
+      constant(serverSDK, "settingsMaxAge", unit: 1_000)),
+    everySDK(
+      "the attributes a line or an operation keeps",
+      constant(kotlin + "Operations.kt", "MAX_ATTRIBUTES"),
+      constant(swift + "Operations.swift", "maxAttributes"),
+      constant(serverSDK, "maxAttributes")),
+    everySDK(
+      "the bytes of an operation's name or an attribute's key",
+      constant(kotlin + "Operations.kt", "MAX_NAME_BYTES"),
+      constant(swift + "Operations.swift", "maxNameBytes"),
+      constant(serverSDK, "maxNameBytes")),
+    everySDK(
+      "the bytes of an attribute's value",
+      constant(kotlin + "Operations.kt", "MAX_VALUE_BYTES"),
+      constant(swift + "Operations.swift", "maxValueBytes"),
+      constant(serverSDK, "maxValueBytes")),
+    bothSDKs(
+      "the lines of a batch",
+      constant(kotlin + "Recorder.kt", "MAX_LINES_PER_BATCH"),
+      constant(swift + "LogQueue.swift", "maxLinesPerBatch")),
+    everySDK(
+      "the lines a problem outside the sample is sent with",
+      constant(kotlin + "LogQueue.kt", "CONTEXT_LINES"),
+      constant(swift + "LogQueue.swift", "contextLines"),
+      constant(serverSDK, "contextLines")),
+    bothSDKs(
+      "the reason of an operation a killed launch never ended",
+      constant(kotlin + "LogQueue.kt", "NOT_ENDED"), constant(swift + "LogQueue.swift", "notEnded")),
+    bothSDKs(
+      "the tick",
+      constant(kotlin + "Recorder.kt", "TICK_SECONDS"),
+      constant(swift + "Recorder.swift", "tickInterval")),
+    bothSDKs(
+      "the operations running at once",
+      constant(kotlin + "Recorder.kt", "MAX_RUNNING_OPERATIONS"),
+      constant(swift + "Recorder.swift", "maxRunningOperations")),
+    bothSDKs(
+      "the longest wait after a failed send",
+      constant(kotlin + "Recorder.kt", "MAX_BACKOFF_MS"),
+      constant(swift + "Recorder.swift", "maxBackoff", unit: 1_000)),
+    bothSDKs(
+      "the doublings of the wait after a failed send",
+      constant(kotlin + "Recorder.kt", "BACKOFF_STEPS"),
+      constant(swift + "Recorder.swift", "backoffSteps")),
+    everySDK(
+      "the characters of a refusal's reason in a line",
+      constant(kotlin + "Sender.kt", "MAX_REASON_CHARS"),
+      constant(swift + "Sender.swift", "maxReasonCharacters"),
+      constant(serverSDK, "maxReasonCharacters")),
+    SharedValue(
+      what: "the platforms of the Swift SDK",
+      why:
+        "an app takes the root package and the gate builds the SDK's own, so one could need a system the other does "
+        + "not say",
+      places: [
+        text("Package.swift", #"platforms: \[(.+)\],"#),
+        text("sdk/swift/Package.swift", #"platforms: \[(.+)\],"#),
+      ]),
+    SharedValue(
+      what: "the Android Gradle plugin's version",
+      why:
+        "the end-to-end app builds the SDK as a module of its own build, so the gate would test the SDK on another "
+        + "plugin than an app's source dependency takes",
+      places: [
+        text("sdk/android/settings.gradle", #"id 'com\.android\.library' version '([\d.]+)'"#),
+        text("sdk/android/settings.gradle", #"the Kotlin AGP ([\d.]+) compiles with"#),
+        text("sdk/android/build.gradle", #"with AGP ([\d.]+),"#),
+        text("e2e/android/build.gradle", #"id 'com\.android\.application' version '([\d.]+)'"#),
+        text("e2e/android/build.gradle", #"the Kotlin AGP ([\d.]+) compiles with"#),
+      ]),
+    SharedValue(
+      what: "the Kotlin serialization plugin's version",
+      why: "it must be the Kotlin the Android Gradle plugin compiles with, in both builds",
+      places: [
+        text("sdk/android/settings.gradle", #"kotlin\.plugin\.serialization' version '([\d.]+)'"#),
+        text("e2e/android/build.gradle", #"kotlin\.plugin\.serialization' version '([\d.]+)'"#),
+      ]),
+    SharedValue(
+      what: "Gradle's version",
+      why: "the end-to-end app would build the SDK with another Gradle than the SDK's own tests",
+      places: [
+        text("sdk/android/gradle/wrapper/gradle-wrapper.properties", #"/gradle-([\d.]+)-"#),
+        text("sdk/android/build.gradle", #", Gradle ([\d.]+) "#),
+        text("e2e/android/gradle/wrapper/gradle-wrapper.properties", #"/gradle-([\d.]+)-"#),
+      ]),
+    SharedValue(
+      what: "the Android API level compiled against",
+      why:
+        "the end-to-end app would not show what the SDK's own level warns of, and the gate's container would fetch the "
+        + "level it has not at each run",
+      places: [
+        text("sdk/android/build.gradle", #"compileSdk = (\d+)"#),
+        text("e2e/android/app/build.gradle", #"compileSdk = (\d+)"#),
+        text(dockerfile, #"platforms;android-(\d+)\."#),
+        text(dockerfile, #"compileSdk (\d+)"#),
+      ]),
+    SharedValue(
+      what: "the oldest Android the SDK runs on",
+      why: "the end-to-end app's build would not refuse what the SDK's oldest Android lacks",
+      places: [
+        text("sdk/android/build.gradle", #"minSdk (\d+)"#),
+        text("e2e/android/app/build.gradle", #"minSdk (\d+)"#),
+      ]),
+    SharedValue(
+      what: "the Android NDK's version",
+      why:
+        "the fixtures and the answers recorded of them are one NDK's, and a second one has to be installed for one "
+        + "script",
+      places: [
+        text("e2e/android/app/build.gradle", ndk),
+        text(dockerfile, ndk),
+        text("server/testdata/debuginfo/record-llvm-symbolizer.sh", ndk),
+        text("server/testdata/debuginfo/src/names/build-ndk.sh", ndk),
+        text("server/testdata/debuginfo/src/shapes/build-ndk.sh", ndk),
+      ]),
+    SharedValue(
+      what: "the umask of what vigil creates",
+      why:
+        "the admin commands run outside the unit, so a file the one makes could be read by more accounts than the "
+        + "other's",
+      places: [
+        text("deploy/vigil.service", #"^UMask=0*(\d+)"#),
+        text("server/Sources/vigil/Main.swift", #"umask\(0o0*(\d+)\)"#),
+      ]),
+    SharedValue(
+      what: "the tag of swiftlang/swift the demangler's test names are taken from",
+      why:
+        "the notice beside the recorded names says where they come from as THIRD_PARTY_NOTICES.md does",
+      places: [
+        text("THIRD_PARTY_NOTICES.md", #"\| (swift-[\d.]+-RELEASE) \("#),
+        text("server/testdata/swiftdemangle/NOTICE", #"at tag (swift-[\d.]+-RELEASE)"#),
+      ]),
+    SharedValue(
+      what: "the commit of getsentry/symbolic the guards and the names are taken from",
+      why:
+        "the notice beside the recorded names says where they come from as THIRD_PARTY_NOTICES.md does",
+      places: [
+        text("THIRD_PARTY_NOTICES.md", #"symbolic-demangle.* \| ([0-9a-f]{40}) \|"#),
+        text("server/testdata/swiftdemangle/NOTICE", #"^([0-9a-f]{40}) \(MIT\)"#),
+      ]),
+    SharedValue(
+      what: "the threshold of a launch or a process whose service's settings are not known",
+      why:
+        "such a one would send as logged errors other lines than a service vigil just made asks for",
+      places: [
+        text("server/Sources/Domain/Service.swift", #"replacedRates: \[\], threshold: \.(\w+)"#),
+        text("sdk/android/src/main/java/vigil/sdk/Sampling.kt", #"threshold = LogSeverity\.(\w+)"#),
+        text(
+          "sdk/swift/Sources/VigilSDK/Sampling.swift",
+          #"sampled: false, rate: 1, threshold: \.(\w+)"#
+        ),
+        text(serverSDKFolder + "Recording.swift", #"settings\?\.threshold \?\? \.(\w+)"#),
+      ]),
+    SharedValue(
+      what: "the version of rust-proguard its ported files and test cases are taken from",
+      why: "the notice beside the cases says where they come from as THIRD_PARTY_NOTICES.md does",
+      places: [
+        text("THIRD_PARTY_NOTICES.md", #"rust-proguard (\d[\d.]+\d) holds"#),
+        text("THIRD_PARTY_NOTICES.md", #"`tests/` \| (\d[\d.]+\d) \|"#),
+        text("server/testdata/retrace/README.md", #"rust-proguard (\d[\d.]+\d)'s tests"#),
+      ]),
+    SharedValue(
+      what: "the simulator the iOS end-to-end test runs in",
+      why: "the command the test prints would run it on another device than the gate does",
+      places: [
+        text("onegate.json", #""simulator": "([^"]+)""#),
+        text(
+          "server/Tests/AcceptanceTests/IOSEndToEndTests.swift",
+          #"onegate simulator "([^"]+)" newest"#),
+      ]),
+  ]
+  // each package the servers' SDK takes by its URL
+  + serverSDKPackages.filter { $0.source.hasPrefix("https:") }.map { sdkFloor($0.name) }
 
 /// A value written in two files is one value in both: nothing else compares them, and one changed alone fails no test.
 func sharedValueChecks(_ files: [RepositoryFile]) -> [Finding] {
@@ -335,15 +353,20 @@ func sharedValueChecks(_ files: [RepositoryFile], values: [SharedValue]) -> [Fin
   var findings: [Finding] = []
   for value in values {
     var all: [(place: String, value: String)] = []
-    for place in value.places {
-      let found =
-        files.first { $0.path == place.path }.map { read(place.written, in: $0.text) } ?? []
+    let perPlace = value.places.map { place in
+      files.first { $0.path == place.path }.map { read(place.written, in: $0.text) } ?? []
+    }
+    let known = perPlace.joined().first?.value
+    for (place, found) in zip(value.places, perPlace) {
       let written =
         switch place.written {
         case .constant(let name, _): "constant \(name) of one value"
         case .text(let pattern): "text that matches \(pattern)"
+        case .enumCases(let name): "enum \(name) with cases"
         }
-      if found.isEmpty {
+      if found.isEmpty, let known, let whenAbsent = place.whenAbsent {
+        findings.append(Finding(place: place.path, message: whenAbsent(known)))
+      } else if found.isEmpty {
         findings.append(
           Finding(
             place: place.path,
@@ -385,6 +408,11 @@ private func read(_ written: SharedValue.Written, in text: String) -> [(
     return numberedLines(text).flatMap { line in
       matches(of: pattern, in: line.text).map { (line.number, $0) }
     }
+  case .enumCases(let name):
+    let tree = Parser.parse(source: text)
+    let cases = EnumCases(of: name, SourceLocationConverter(fileName: "", tree: tree))
+    cases.walk(tree)
+    return cases.found
   case .constant(let name, let unit):
     // a local of the same name whose value is no number or string is another thing
     let declared = declarations(of: name, in: text).compactMap {
@@ -394,6 +422,29 @@ private func read(_ written: SharedValue.Written, in text: String) -> [(
     }
     // two that are: which is meant cannot be told
     return declared.count == 1 ? declared : []
+  }
+}
+
+/// The cases of each enum of the name, wherever in the enum each stands, as one value.
+private final class EnumCases: SyntaxVisitor {
+  private let name: String
+  private let converter: SourceLocationConverter
+  var found: [(line: Int, value: String)] = []
+
+  init(of name: String, _ converter: SourceLocationConverter) {
+    self.name = name
+    self.converter = converter
+    super.init(viewMode: .sourceAccurate)
+  }
+
+  override func visit(_ node: EnumDeclSyntax) -> SyntaxVisitorContinueKind {
+    let cases = node.memberBlock.members.compactMap { $0.decl.as(EnumCaseDeclSyntax.self) }
+      .flatMap(\.elements).map(\.name.text)
+    if node.name.text == name, !cases.isEmpty {
+      found.append(
+        (node.startLocation(converter: converter).line, cases.sorted().joined(separator: ", ")))
+    }
+    return .visitChildren
   }
 }
 

@@ -38,12 +38,13 @@ public struct RepositoryFile: Sendable {
 /// no build file takes anything of Sentry's, the SDKs and the gate take only their allowed dependencies, the servers' SDK
 /// is tested with the packages the server is built with, the two SDKs
 /// offer one surface, a value written in two files is one in both, no document gives a constant's value, texts point at
-/// what exists, and RUNBOOK.md lists the journal's lines and the settings as the server has them.
+/// what exists, RUNBOOK.md lists the journal's lines and the settings as the server has them, the servers' SDK shows a
+/// server its set-up alone, and an admin command is named as it is run.
 public func check(_ files: [RepositoryFile]) async -> [Finding] {
   let checks: [@Sendable ([RepositoryFile]) -> [Finding]] = [
     ownerMarks, otherSymbolFileNames, unnoticedPorts, accountsInFixtures, sentryInBuildFiles,
     sdkDependencies, serverSDKPins, gateDependencies, sdkSurfaces, swiftCaps, sharedValueChecks,
-    constantsInDocuments, danglingPointers, runbook,
+    constantsInDocuments, danglingPointers, runbook, serverSDKSurface, adminCommands,
   ]
   // side by side: one after another they took 1.6 s of the gate
   return await withTaskGroup(of: (Int, [Finding]).self) { group in
@@ -625,7 +626,7 @@ func swiftSDKManifest(_ manifest: String, _ wanted: SwiftSDKManifest) -> [Findin
   return findings
 }
 
-private let serverSDKPath = "sdk/swift-server/Package.swift"
+let serverSDKPath = "sdk/swift-server/Package.swift"
 
 /// The packages the servers' SDK takes, each with the products of it (server/SPEC.md 5.4): the two APIs every server's
 /// library logs and traces through, the client it sends with, that client's own base, whose types its requests and
@@ -683,9 +684,10 @@ func serverSDKManifest(_ manifest: String) -> [Finding] {
 /// A Package.resolved, what this reads of it.
 private struct ResolvedPackages: Decodable {
   struct Pin: Decodable {
-    struct State: Decodable {
+    struct State: Decodable, Equatable {
       var version: String?
-      var revision: String
+      /// None of a package a registry gave.
+      var revision: String?
     }
     var identity: String
     var state: State
@@ -719,8 +721,12 @@ func serverSDKPins(_ files: [RepositoryFile]) -> [Finding] {
   for pin in resolved[0] {
     guard let own = resolved[1].first(where: { $0.identity == pin.identity }) else { continue }
     compared += 1
-    guard own.state.revision != pin.state.revision else { continue }
-    func said(_ state: ResolvedPackages.Pin.State) -> String { state.version ?? state.revision }
+    guard own.state != pin.state else { continue }
+    // a tag made again is one version of two revisions
+    func said(_ state: ResolvedPackages.Pin.State) -> String {
+      [state.version, state.revision.map { "revision \($0)" }].compactMap { $0 }
+        .joined(separator: ", ")
+    }
     findings.append(
       Finding(
         place: sdk,
@@ -771,4 +777,25 @@ func gateDependencies(_ files: [RepositoryFile]) -> [Finding] {
           + "none: write the package's URL as one string literal"))
   }
   return findings
+}
+
+/// On the box an admin command is run as `vigil-admin`, with the service's settings and user (server/SPEC.md 5.5); the
+/// binary's own name alone is the agents' CLI on every machine. The harness runs the binary itself.
+func adminCommands(_ files: [RepositoryFile]) -> [Finding] {
+  // words a line's end parts, in a comment or between two literals, are one command still
+  let bare =
+    #/\bvigil[\s"+*/]+(?:(key|project|token|binary|service)[\s"+*/]+(create|list|revoke|delete|declare|undeclare|set)|(init|tool-calls))\b/#
+  return files.filter { file in
+    !file.isRecordedOrOthers && [".swift", ".kt", ".md", ".sh"].contains(file.fileExtension)
+      && !["checks/", "server/Sources/VigilHarness/"].contains { file.path.hasPrefix($0) }
+  }.flatMap { file in
+    file.text.matches(of: bare).map { match in
+      let command = [match.output.1, match.output.2, match.output.3].compactMap { $0 }
+        .joined(separator: " ")
+      return finding(
+        file.path, file.text[..<match.range.lowerBound].count { $0.isNewline } + 1,
+        "names `vigil \(command)`: write `vigil-admin \(command)`, by which an admin command is run on the box with the "
+          + "service's settings and user")
+    }
+  }
 }

@@ -502,14 +502,58 @@ private let serverSDK = """
       Finding(
         place: "sdk/swift-server/Package.resolved",
         message:
-          "pins swift-nio at 2.106.1, and server/Package.resolved at 2.106.0: write the \"state\" of "
-          + "server/Package.resolved there, as the SDK is tested on the versions the server's acceptance tests run it "
-          + "with")
+          "pins swift-nio at 2.106.1, revision r2.106.1, and server/Package.resolved at 2.106.0, revision r2.106.0: "
+          + "write the \"state\" of server/Package.resolved there, as the SDK is tested on the versions the server's "
+          + "acceptance tests run it with")
     ])
   // what reads too little says so
   #expect(said(sdk: resolved([])).map(\.place) == ["sdk/swift-server/Package.resolved"])
   #expect(said(sdk: "pins").map(\.place) == ["sdk/swift-server/Package.resolved"])
   #expect(serverSDKPins([]).map(\.place) == ["sdk/swift-server/Package.resolved"])
+}
+
+/// A registry's package has no revision, and a tag made again is one version of two.
+@Test func aPinIsComparedByAllItSays() {
+  func findings(sdk: String, server: String) -> [String] {
+    func resolved(_ state: String) -> String {
+      #"{"pins": [{"identity": "swift-nio", "state": \#(state)}]}"#
+    }
+    return serverSDKPins([
+      RepositoryFile(path: "server/Package.resolved", text: resolved(server)),
+      RepositoryFile(path: "sdk/swift-server/Package.resolved", text: resolved(sdk)),
+    ]).map(\.message)
+  }
+  #expect(findings(sdk: #"{"version": "2.1.0"}"#, server: #"{"version": "2.1.0"}"#) == [])
+  #expect(
+    findings(sdk: #"{"version": "2.1.0"}"#, server: #"{"version": "2.2.0"}"#).first?
+      .hasPrefix("pins swift-nio at 2.1.0, and server/Package.resolved at 2.2.0: ") == true)
+  #expect(
+    findings(
+      sdk: #"{"version": "2.1.0", "revision": "a1"}"#,
+      server: #"{"version": "2.1.0", "revision": "b2"}"#
+    ).first?.hasPrefix(
+      "pins swift-nio at 2.1.0, revision a1, and server/Package.resolved at 2.1.0, revision b2: ")
+      == true)
+}
+
+@Test func anAdminCommandIsNamedAsItIsRunOnTheBox() {
+  func places(_ path: String, _ text: String) -> [String] {
+    adminCommands([RepositoryFile(path: path, text: text)]).map(\.place)
+  }
+  #expect(places("RUNBOOK.md", "run vigil-admin key list shop, then `vigil fix --id 7`") == [])
+  #expect(places("DESIGN.md", "a vigil service lists its projects") == [])
+  #expect(
+    places("server/Sources/HTTP/Routes.swift", "\n\"vigil key list shop\"") == [
+      "server/Sources/HTTP/Routes.swift:2"
+    ])
+  // a command broken over two lines, between two literals and in a comment
+  #expect(
+    places("server/Sources/HTTP/Ingest.swift", "\"or vigil \"\n  + \"key create shop\"").count == 1)
+  #expect(places("sdk/android/src/main/java/A.kt", " * as `vigil\n * service set` says").count == 1)
+  #expect(places("server/Sources/VigilHarness/Harness.swift", "/// Runs `vigil init`") == [])
+  #expect(
+    adminCommands([RepositoryFile(path: "README.md", text: "vigil token create ci")]).first?
+      .message.contains("write `vigil-admin token create`") == true)
 }
 
 @Test func theChecksPackageTakesSwiftSyntaxOneRPCAndProcessRunnerAlone() {

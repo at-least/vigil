@@ -77,7 +77,7 @@ private let swiftFile = """
 /// A library that pins an exact version refuses every server that has another, so the SDK gives a floor, and the floor is
 /// what the server runs it on.
 @Test func theServersSDKsFloorIsTheServersOwnVersion() {
-  func said(sdk: String) -> [String] {
+  func findings(sdk: String) -> [Finding] {
     let url = "https://github.com/apple/swift-nio.git"
     return sharedValueChecks(
       [
@@ -85,12 +85,79 @@ private let swiftFile = """
           path: "server/Package.swift", text: ".package(url: \"\(url)\", exact: \"2.106.0\"),"),
         RepositoryFile(
           path: "sdk/swift-server/Package.swift", text: ".package(url: \"\(url)\", \(sdk)),"),
-      ], values: [sdkFloor("swift-nio")]
-    ).map(\.place)
+      ], values: [sdkFloor("swift-nio")])
   }
+  func said(sdk: String) -> [String] { findings(sdk: sdk).map(\.place) }
   #expect(said(sdk: "from: \"2.106.0\"") == [])
   #expect(said(sdk: "from: \"2.107.0\"") == ["server/Package.swift:1"])
-  #expect(said(sdk: "exact: \"2.106.0\"") == ["sdk/swift-server/Package.swift"])
+  let exact = findings(sdk: "exact: \"2.106.0\"")
+  #expect(exact.map(\.place) == ["sdk/swift-server/Package.swift"])
+  #expect(
+    exact.first?.message
+      == "asks for no swift-nio by a floor: write `from: \"2.106.0\"` there, the version server/Package.swift pins. An "
+      + "`exact:` refuses every server that has another version, and any other range is no floor the server's acceptance "
+      + "tests ran the SDK on")
+}
+
+/// One added to the packages the SDK may take is compared with no word more.
+@Test func eachPackageTheServersSDKTakesHasItsFloorCompared() {
+  let compared = sharedValues.map(\.what)
+  let taken = serverSDKPackages.filter { $0.source.hasPrefix("https:") }.map(\.name)
+  #expect(taken.contains("swift-nio"))
+  for package in taken {
+    #expect(compared.contains("the oldest \(package) the servers' SDK takes"))
+  }
+}
+
+/// The values `sharedValues` compares under `what`, over the texts that hold them.
+private func shared(_ what: String, _ files: [String: String]) throws -> [Finding] {
+  let value = try #require(
+    sharedValues.first { $0.what == what }, "sharedValues holds no \(what)")
+  return sharedValueChecks(
+    files.map { RepositoryFile(path: $0.key, text: $0.value) }, values: [value])
+}
+
+/// The servers' SDK refuses at its start the names vigil refuses, by values of its own.
+@Test func aServersNameIsOfOneAlphabetInVigilAndItsSDK() throws {
+  for (what, name) in [
+    ("what a service's name begins with", "nameFirst"),
+    ("what follows in a service's name", "nameRest"),
+  ] {
+    func said(_ sdks: String) throws -> Int {
+      try shared(
+        what,
+        [
+          "server/Sources/Domain/Text.swift": "public let \(name) = \"abc\"",
+          "sdk/swift-server/Sources/VigilServer/Limits.swift": "let \(name) = \"\(sdks)\"",
+        ]
+      ).count
+    }
+    #expect(try said("abc") == 0)
+    #expect(try said("abcd") == 1)
+  }
+}
+
+/// A platform added to one alone is a name the other takes for a server's, on whatever line its case stands.
+@Test func theAppsPlatformsAreOneSetInVigilAndItsServersSDK() throws {
+  func said(_ domains: String, _ sdks: String) throws -> [String] {
+    try shared(
+      "the apps' services",
+      [
+        "server/Sources/Domain/Service.swift":
+          "enum ServiceKind { case app }\npublic enum AppPlatform: String {\n\(domains)\n}",
+        "sdk/swift-server/Sources/VigilServer/Vigil.swift":
+          "private enum AppPlatform: String {\n\(sdks)\n}",
+      ]
+    ).map(\.message)
+  }
+  #expect(try said("  case ios, android", "  case ios, android") == [])
+  #expect(try said("  case ios, android", "  case android\n  /// Apple's\n  case ios") == [])
+  #expect(try said("  case ios, android\n  case web", "  case ios, android").count == 1)
+  let added = try said("  case ios, android", "  case ios, android\n  case web")
+  #expect(
+    added.first?.hasPrefix("the apps' services is not one value: android, ios in ") == true,
+    "\(added)")
+  #expect(try said("  case ios, android", "").count == 1)
 }
 
 /// One query reads both platforms' lines of the SDK's own, so their words are one.

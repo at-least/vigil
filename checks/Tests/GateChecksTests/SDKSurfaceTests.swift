@@ -331,3 +331,26 @@ private func twoSDKs(
   let files = twoSDKs().filter { $0.fileExtension != ".kt" || $0.path.hasSuffix("/Vigil.kt") }
   #expect(sdkSurfaces(files).map(\.place) == ["git ls-files"])
 }
+
+/// A span or a handler of the SDK's own that a server could name is refused: it is given each as the API's.
+@Test func theServersSDKShowsAServerItsSetUpAlone() {
+  func said(_ more: String) -> [String] {
+    let setUp = """
+      public struct Vigil {
+        public struct Configuration { public enum Environment { case production } }
+        public var tracer: some Tracer { VigilTracer() }
+      }
+      public enum SetUpRefusal { public enum Setting { case key } }
+      extension Vigil.Configuration: CustomStringConvertible { public var description: String { "" } }
+      """
+    let folder = "sdk/swift-server/Sources/VigilServer/"
+    return serverSDKSurface([
+      RepositoryFile(path: folder + "Vigil.swift", text: setUp),
+      RepositoryFile(path: folder + "Tracer.swift", text: more),
+    ]).map(\.message)
+  }
+  #expect(said("struct VigilTracer: Tracer {}") == [])
+  #expect(said("public struct VigilTracer: Tracer {}").first?.contains("vigiltracer") == true)
+  #expect(said("public typealias Span = VigilSpan").count == 1)
+  #expect(serverSDKSurface([]).count == 1, "a check that reads no source is told")
+}
