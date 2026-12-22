@@ -338,11 +338,16 @@ private func refusal(_ records: API.ServerRecord..., process: API.ServerProcess 
   #expect(
     refusal(counted(failures, 0))
       == .under(parameter: "records[0].counted.count", value: 0, least: 1))
-  // a stored sum past an Int64 is read by nothing again
+  // a stored sum past an Int64 is read by nothing again: the bound is of a batch, however many records say it
   #expect(
     refusal(counted(failures, 1_000_000_001))
       == .over(
         parameter: "records[0].counted.count", value: 1_000_000_001, most: 1_000_000_000))
+  #expect(refusal(counted(errors, 999_999_999), counted(failures, 1)) == nil)
+  #expect(
+    refusal(counted(errors, 999_999_999), counted(failures, 2))
+      == .over(
+        parameter: "records.counted.count", value: 1_000_000_001, most: 1_000_000_000))
   for (operation, field) in [
     (API.CountedOperation(name: "", origin: "ios"), "name"),
     (API.CountedOperation(name: "GET /orders", origin: ""), "origin"),
