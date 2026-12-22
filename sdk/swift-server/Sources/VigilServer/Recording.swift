@@ -44,7 +44,7 @@ struct Recording: Sendable {
   private(set) var queue: Queue
   private var settings: HeldSettings?
   // lookup: by the local root's span id; `tick` sorts what it takes by time
-  private var held: [String: HeldTrace] = [:]
+  private var heldTraces: [String: HeldTrace] = [:]
   /// The last `contextLines` lines of the process, oldest first, and whether each was sent as sampled.
   private var ring: [(line: API.ContextLine, isSampled: Bool)] = []
   private var minuteBegan: ContinuousClock.Instant
@@ -52,6 +52,9 @@ struct Recording: Sendable {
   private var sentWhole: [Subject: Int] = [:]
   /// In the order each was first met.
   private var counted: [Counted] = []
+  /// The last send is over, as `Vigil.run` is about to return: a record of a server that runs on is dropped, which else
+  /// would wait for a send that never comes.
+  private var isClosed = false
 
   init(
     service: String, queueBytes: Int, now: ContinuousClock.Instant,
@@ -86,6 +89,7 @@ struct Recording: Sendable {
 
   /// A span's end: it is held with its trace, which goes when the span is the trace's root here.
   mutating func end(_ span: API.Span, _ place: LocalSpan, at now: ContinuousClock.Instant) {
+    if isClosed { return }
     var span = span
     span.isPastBudget =
       settings(at: now)?.isPastBudget(span.name, microseconds: span.durationMicroseconds) ?? false
@@ -99,6 +103,7 @@ struct Recording: Sendable {
   }
 
   mutating func log(_ logged: LoggedLine, at now: ContinuousClock.Instant) {
+    if isClosed { return }
     let settings = settings(at: now)
     let threshold = settings?.threshold ?? .error
     let errorSite = logged.line.severity.rank >= threshold.rank ? logged.site : nil
@@ -164,12 +169,12 @@ struct Recording: Sendable {
     _ place: LocalSpan, at now: ContinuousClock.Instant, _ add: (inout HeldTrace) -> Void
   ) {
     var trace =
-      held.removeValue(forKey: place.root)
+      heldTraces.removeValue(forKey: place.root)
       ?? HeldTrace(traceID: place.traceID, sampling: place.sampling, since: now)
     add(&trace)
     let isFull =
       trace.spans.count + trace.lines.count >= maxHeldRecords || trace.bytes >= maxHeldBytes
-    held[place.root] = trace
+    heldTraces[place.root] = trace
     if isFull {
       release(place.root, at: now)
     }
@@ -178,7 +183,7 @@ struct Recording: Sendable {
   /// Sends what is held of the local root's trace: whole when it is sampled, or when it holds a problem of a site or an
   /// operation the minute has sent few of; and else counts its problems. What comes of it later is held anew.
   private mutating func release(_ root: String, at now: ContinuousClock.Instant) {
-    guard let trace = held.removeValue(forKey: root) else { return }
+    guard let trace = heldTraces.removeValue(forKey: root) else { return }
     if !trace.sampling.isSampled {
       let problems = problems(of: trace)
       guard !problems.isEmpty else { return }
@@ -267,10 +272,20 @@ struct Recording: Sendable {
     sendCounts()
   }
 
+  /// Lets go of all it holds, and answers what of it would have been sent.
+  mutating func close(at now: ContinuousClock.Instant) -> Dropped {
+    finish(at: now)
+    let unsent = queue.unsent
+    queue = Queue(limit: queue.limit)
+    ring = []
+    isClosed = true
+    return unsent
+  }
+
   private mutating func releaseHeld(
     at now: ContinuousClock.Instant, where isDue: (ContinuousClock.Instant) -> Bool
   ) {
-    let due = held.filter { isDue($0.value.since) }.sorted {
+    let due = heldTraces.filter { isDue($0.value.since) }.sorted {
       ($0.value.since, $0.key) < ($1.value.since, $1.key)
     }
     for (root, _) in due {
@@ -284,7 +299,8 @@ struct Recording: Sendable {
   }
 
   mutating func takeBatch(at now: Date) -> [API.ServerRecord] {
-    // room for the batch's own fields: its process, whose names the set-up holds short
+    // room for the batch's own fields, its process's among them: only a version or a host of thousands of characters,
+    // which nothing refuses, would take more
     queue.takeBatch(bytesAtMost: batchLimitBytes - (16 << 10), at: now)
   }
 

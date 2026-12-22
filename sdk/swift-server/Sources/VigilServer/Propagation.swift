@@ -168,14 +168,14 @@ private func tracestate(_ vigil: VigilEntry?, _ others: [String]) -> String? {
   return header.isEmpty ? nil : header
 }
 
-/// A random id of `bytes` bytes in lowercase hex digits, never all zero.
-func randomID(bytes count: Int) -> String {
-  var digits = ""
+/// A random id of 16 lowercase hex digits for each of `words`, never all zero.
+func randomID(words: Int) -> String {
+  var id = ""
   repeat {
-    digits = (0..<count).map { _ in
-      let byte = UInt8.random(in: .min ... .max)
-      return (byte < 16 ? "0" : "") + String(byte, radix: 16)
+    id = (0..<words).map { _ in
+      let digits = String(UInt64.random(in: .min ... .max), radix: 16)
+      return String(repeating: "0", count: 16 - digits.count) + digits
     }.joined()
-  } while digits.allSatisfy { $0 == "0" }
-  return digits
+  } while id.allSatisfy { $0 == "0" }
+  return id
 }

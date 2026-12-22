@@ -14,7 +14,7 @@ public struct VigilTracer: Tracer {
     at instant: @autoclosure () -> Instant, function: String, file fileID: String, line: UInt
   ) -> VigilSpan {
     var context = context()
-    let spanID = randomID(bytes: 8)
+    let spanID = randomID(words: 1)
     let place: LocalSpan
     let parent: API.SpanParent?
     switch context.trace {
@@ -34,7 +34,7 @@ public struct VigilTracer: Tracer {
         }, otherEntries: others)
       parent = .remote(API.ParentSpan(spanID: trace.spanID))
     case nil:
-      let traceID = randomID(bytes: 16)
+      let traceID = randomID(words: 2)
       place = LocalSpan(
         traceID: traceID, spanID: spanID, root: spanID,
         sampling: recorder.with {

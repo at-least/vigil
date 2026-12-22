@@ -29,12 +29,12 @@ private func configuration(
       try configuration(service: String(repeating: "a", count: maxNameLength + 1)),
       .notAServersName(String(repeating: "a", count: maxNameLength + 1))
     ),
-    (try configuration(key: ""), .empty("key")),
+    (try configuration(key: ""), .empty(.key)),
     (try configuration(key: "k3y\n"), .notAKey),
     (try configuration(key: "k3y k3y"), .notAKey),
     (try configuration(key: "k3yé"), .notAKey),
-    (try configuration(version: ""), .empty("version")),
-    (try configuration(host: ""), .empty("host")),
+    (try configuration(version: ""), .empty(.version)),
+    (try configuration(host: ""), .empty(.host)),
   ]
   for (configuration, refusal) in cases {
     let served = Mutex(false)

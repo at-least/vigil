@@ -75,7 +75,8 @@ private let unsampled = settings(rate: 0.000_001)
   }
   let sent = recorder.sent()
   #expect(sent.parts.count == problemTracesPerMinute * 3)
-  #expect(sent.parts.allSatisfy { $0.sampledAt == 1 && $0.lines.count == 1 })
+  #expect(Set(sent.parts.map(\.sampledAt)) == [1])
+  #expect(Set(sent.parts.map(\.lines.count)) == [1])
   #expect(sent.counted.isEmpty)
 }
 

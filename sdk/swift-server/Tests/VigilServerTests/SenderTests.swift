@@ -85,7 +85,9 @@ private let process = API.ServerProcess(
 private func makeSender(
   _ recorder: Recorder, _ vigil: ScriptedVigil, _ said: Said = Said()
 ) -> Sender<ScriptedVigil> {
-  Sender(recorder: recorder, process: process, transport: vigil, say: { said.say($0) })
+  Sender(
+    recorder: recorder, process: process, address: "http://vigil.test", transport: vigil,
+    say: { said.say($0) })
 }
 
 /// The error body every route of vigil's answers.
@@ -158,7 +160,8 @@ private func refusal(_ detail: String) -> String {
   #expect(vigil.batches[6].records.parts.count == 5)
   #expect(
     said.all == [
-      "could not send, will try again: connection refused", "vigil answers again",
+      "could not send to http://vigil.test, will try again: connection refused",
+      "vigil answers again",
     ])
 }
 
@@ -176,12 +179,16 @@ private func refusal(_ detail: String) -> String {
   // the settings are answered now, and nothing is sent
   await sender.round()
   #expect(
-    said.all == ["could not send, will try again: connection refused", "vigil answers again"])
+    said.all == [
+      "could not send to http://vigil.test, will try again: connection refused",
+      "vigil answers again",
+    ])
   recorder.request("refused")
   await sender.round()
   recorder.request("unreachable")
   await sender.round()
-  #expect(said.all.last == "could not send, will try again: connection refused")
+  #expect(
+    said.all.last == "could not send to http://vigil.test, will try again: connection refused")
   clock.advance(by: sendInterval)
   await sender.round()
   #expect(vigil.batches.count == 3, "after a first failure's wait")
@@ -204,7 +211,8 @@ private func refusal(_ detail: String) -> String {
   let recorder = makeRecorder(settings(rate: 1))
   let vigil = ScriptedVigil(settings: settings(rate: 1))
   let sender = Sender(
-    recorder: recorder, process: process, transport: BusyVigil(recorder: recorder, vigil: vigil),
+    recorder: recorder, process: process, address: "http://vigil.test",
+    transport: BusyVigil(recorder: recorder, vigil: vigil),
     say: { _ in })
   recorder.request("before")
   await sender.round()
@@ -339,6 +347,21 @@ private func refusal(_ detail: String) -> String {
   running.end()
 }
 
+/// `Vigil.run` has returned, and a server that goes on, or a task it left, records on: nobody sends it, so it is let go.
+@Test func whatIsRecordedAfterTheLastSendIsNothing() async {
+  let recorder = makeRecorder(settings(rate: 1), draw: 0)
+  let vigil = ScriptedVigil(settings: settings(rate: 1))
+  let sender = makeSender(recorder, vigil)
+  let running = VigilTracer(recorder: recorder).startSpan("GET /cart", context: .topLevel)
+  await sender.finish()
+  recorder.log("late", .error)
+  recorder.log("late", in: running.context)
+  running.end()
+  recorder.request("late", failed: true)
+  recorder.with { $0.finish(at: $1) }
+  #expect(recorder.sent().isEmpty)
+}
+
 /// A stop is waited for by a deploy: it tries once, for its time at most, and says what is lost.
 @Test func aStopThatCannotSendSaysWhatIsLost() async {
   let recorder = makeRecorder(settings(rate: 1))
@@ -357,7 +380,7 @@ private func refusal(_ detail: String) -> String {
 }
 
 /// A vigil that takes a connection and never answers.
-@Test func aStopSendsForItsTimeAtMost() async {
+@Test(.timeLimit(.minutes(1))) func aStopSendsForItsTimeAtMost() async {
   struct SilentVigil: OneRPCSignedInTransport {
     struct Cancelled: Error, CustomStringConvertible {
       var description: String { "cancelled" }
@@ -371,7 +394,8 @@ private func refusal(_ detail: String) -> String {
   let recorder = makeRecorder(settings(rate: 1))
   let said = Said()
   let sender = Sender(
-    recorder: recorder, process: process, transport: SilentVigil(), say: { said.say($0) })
+    recorder: recorder, process: process, address: "http://vigil.test", transport: SilentVigil(),
+    say: { said.say($0) })
   recorder.request()
   await sender.finish(within: .milliseconds(10))
   #expect(
@@ -406,7 +430,7 @@ private func failure(sendingTo base: URL) async throws -> String {
   let client = makeClient()
   let said = Said()
   let sender = Sender(
-    recorder: makeRecorder(nil), process: process,
+    recorder: makeRecorder(nil), process: process, address: "http://vigil.test",
     transport: HTTPTransport(client: client, base: base, key: "k", limit: .seconds(5)),
     say: { said.say($0) })
   await sender.round()
@@ -455,12 +479,15 @@ func anAnswerThatDoesNotEndFailsItsSendAlone(after head: Listener.Answer.After) 
   let client = makeClient()
   let said = Said()
   let sender = Sender(
-    recorder: recorder, process: process,
+    recorder: recorder, process: process, address: "http://vigil.test",
     transport: HTTPTransport(
       client: client, base: try listener.url, key: "k", limit: .milliseconds(200)),
     say: { said.say($0) })
   await sender.round()
-  #expect(said.all == ["could not send, will try again: no whole answer in 0.2 seconds"])
+  #expect(
+    said.all == [
+      "could not send to http://vigil.test, will try again: no whole answer in 0.2 seconds"
+    ])
   clock.advance(by: sendInterval)
   await sender.round()
   try await client.shutdown()

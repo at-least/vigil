@@ -61,7 +61,7 @@ struct Queue: Sendable {
   }
 
   /// What waits, which a stop that cannot send it loses.
-  var held: Dropped {
+  var unsent: Dropped {
     waiting[first...].reduce(into: dropped) { dropped, held in
       if let held { dropped.count(held.record) }
     }

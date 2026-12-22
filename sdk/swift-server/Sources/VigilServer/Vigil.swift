@@ -16,7 +16,7 @@ public struct Vigil: Sendable {
 
     /// vigil's address.
     public var url: URL
-    /// The project's `server` ingest key (`vigil key create <project> --kind server`).
+    /// The project's `server` ingest key (`vigil-admin key create <project> --kind server`).
     public var key: String
     /// The service's name in the project: a lower-case letter, then lower-case letters, digits and hyphens.
     public var service: String
@@ -60,7 +60,7 @@ public struct Vigil: Sendable {
       eventLoopGroup: HTTPClient.defaultEventLoopGroup, configuration: clientConfiguration())
     let recorder = Recorder(service: configuration.service)
     let sender = Sender(
-      recorder: recorder, process: process,
+      recorder: recorder, process: process, address: configuration.url.absoluteString,
       transport: HTTPTransport(client: client, base: configuration.url, key: configuration.key),
       say: { sayOnStandardError($0) })
     let outcome = await withTaskGroup(of: Void.self) { group in
@@ -137,10 +137,24 @@ private func sayOnStandardError(_ line: String) {
 
 /// Why `Vigil.run` does not start: vigil would refuse every batch of such a process.
 public enum SetUpRefusal: Error, Equatable, CustomStringConvertible {
+  /// A setting any text may be, but none.
+  public enum Setting: Sendable {
+    case key, version, host
+
+    fileprivate var wanted: String {
+      switch self {
+      case .key:
+        "the project's server key, which vigil-admin key create <project> --kind server prints"
+      case .version: "the commit the server was built from, as its deploy step registers it"
+      case .host: "the machine's name"
+      }
+    }
+  }
+
   case notAURL(String)
   case notAServersName(String)
-  /// The setting of that name is "".
-  case empty(String)
+  /// The setting is "".
+  case empty(Setting)
   /// The key holds a byte that is no printable ASCII, a space among them: it holds nothing of the key, as this is printed.
   case notAKey
 
@@ -152,12 +166,7 @@ public enum SetUpRefusal: Error, Equatable, CustomStringConvertible {
       "vigil's service is \"\(name)\", which vigil refuses as a server's name: give a lower-case letter, then lower-case "
         + "letters, digits and hyphens, at most \(maxNameLength) in all, and neither ios nor android, which name the apps"
     case .empty(let setting):
-      "vigil's \(setting) is empty: give "
-        + (setting == "key"
-          ? "the project's server key, which vigil key create <project> --kind server prints"
-          : setting == "version"
-            ? "the commit the server was built from, as its deploy step registers it"
-            : "the machine's name")
+      "vigil's \(setting) is empty: give \(setting.wanted)"
     case .notAKey:
       "vigil's key holds a space, a line's end or another character no key has: give the key alone, as one read from a "
         + "file, or made with echo, ends in a line's end"
@@ -172,8 +181,10 @@ extension Vigil.Configuration {
       throw .notAURL(url.absoluteString)
     }
     guard isServersName(service) else { throw .notAServersName(service) }
-    for (setting, value) in [("key", key), ("version", version), ("host", host)] where value.isEmpty
-    {
+    let texts: [(SetUpRefusal.Setting, String)] = [
+      (.key, key), (.version, version), (.host, host),
+    ]
+    for (setting, text) in texts where text.isEmpty {
       throw .empty(setting)
     }
     guard key.utf8.allSatisfy((0x21...0x7E).contains) else { throw .notAKey }

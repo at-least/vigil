@@ -204,7 +204,11 @@ import VigilServerWire
 }
 
 @Test func anIdIsRandomHexOfItsLength() {
-  let ids = (0..<100).map { _ in randomID(bytes: 8) }
-  #expect(Set(ids).count == ids.count)
-  #expect(ids.allSatisfy { TraceParent("00-\(halfTrace)-\($0)-00") != nil })
+  // of 200 words one in 16 begins with a zero, which is no digit less
+  let traceIDs = (0..<100).map { _ in randomID(words: 2) }
+  let spanIDs = (0..<100).map { _ in randomID(words: 1) }
+  #expect(Set(traceIDs + spanIDs).count == 200)
+  for (traceID, spanID) in zip(traceIDs, spanIDs) {
+    #expect(TraceParent("00-\(traceID)-\(spanID)-00") != nil, "\(traceID) \(spanID)")
+  }
 }

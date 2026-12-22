@@ -18,6 +18,8 @@ actor Sender<Transport: OneRPCSignedInTransport> where Transport.Failure: Custom
   private let recorder: Recorder
   private let process: API.ServerProcess
   private let transport: Transport
+  /// Where it sends, for what it says of a send that failed.
+  private let address: String
   /// Writes a line where the server's operator reads it: what vigil cannot be told, as it does not answer.
   private let say: @Sendable (String) -> Void
   /// The batch taken from the queue and not yet answered, sent again under its own id, so it is stored once.
@@ -32,11 +34,12 @@ actor Sender<Transport: OneRPCSignedInTransport> where Transport.Failure: Custom
   private var refusals = 0
 
   init(
-    recorder: Recorder, process: API.ServerProcess, transport: Transport,
+    recorder: Recorder, process: API.ServerProcess, address: String, transport: Transport,
     say: @escaping @Sendable (String) -> Void
   ) {
     self.recorder = recorder
     self.process = process
+    self.address = address
     self.transport = transport
     self.say = say
     nextSendAt = recorder.now()
@@ -71,7 +74,8 @@ actor Sender<Transport: OneRPCSignedInTransport> where Transport.Failure: Custom
     }
   }
 
-  /// A stop's sends: everything recorded, tried once each, all of it within `limit`. What cannot go is lost, and said.
+  /// A stop's sends: everything recorded, tried once each, all of it within `limit`. What cannot go is lost, and said, and
+  /// what is recorded from then on is nothing, as nobody sends it.
   func finish(within limit: Duration = stopTimeout) async {
     recorder.with { $0.finish(at: $1) }
     let failure = await withTaskGroup(of: String?.self) { group in
@@ -86,7 +90,7 @@ actor Sender<Transport: OneRPCSignedInTransport> where Transport.Failure: Custom
       group.cancelAll()
       return first ?? nil
     }
-    var lost = recorder.with { recording, _ in recording.queue.held }
+    var lost = recorder.with { $0.close(at: $1) }
     for record in batch?.records ?? [] {
       lost.count(record)
     }
@@ -186,7 +190,7 @@ actor Sender<Transport: OneRPCSignedInTransport> where Transport.Failure: Custom
     // the server's stop cancels the send in flight, which `finish` sends again
     if Task.isCancelled { return }
     if failures == 0 {
-      say("could not send, will try again: \(reason)")
+      say("could not send to \(address), will try again: \(reason)")
     }
     failures += 1
     nextSendAt = recorder.now() + min(maxBackoff, sendInterval * (1 << min(failures - 1, 10)))

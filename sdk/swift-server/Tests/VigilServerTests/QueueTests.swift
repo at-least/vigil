@@ -29,7 +29,7 @@ private let now = Date(timeIntervalSince1970: 1_765_400_000)
   if case .own(let line) = sent.first {
     #expect(line.severity == .warn)
   } else {
-    Issue.record("the line of what went stands first")
+    Issue.record("first stands \(String(describing: sent.first)), and not the line of what went")
   }
   #expect(recorder.sent().isEmpty, "said once")
 }
