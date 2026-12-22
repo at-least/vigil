@@ -166,7 +166,8 @@ public enum SetUpRefusal: Error, Equatable, CustomStringConvertible {
       "vigil's url is \"\(url)\", which is no http or https URL with a host: give vigil's address, as https://vigil.example.com"
     case .notAServersName(let name):
       "vigil's service is \"\(name)\", which vigil refuses as a server's name: give a lower-case letter, then lower-case "
-        + "letters, digits and hyphens, at most \(maxNameLength) in all, and neither ios nor android, which name the apps"
+        + "letters, digits and hyphens, at most \(maxNameLength) in all, and no app's: "
+        + AppPlatform.allCases.map(\.rawValue).joined(separator: " and ") + " name the apps"
     case .empty(let setting):
       "vigil's \(setting) is empty: give \(setting.wanted)"
     case .notAKey:
@@ -197,14 +198,15 @@ extension Vigil.Configuration {
   }
 }
 
+/// The apps' services, by which vigil tells an app's name from a server's: its own `AppPlatform`.
+private enum AppPlatform: String, CaseIterable {
+  case ios, android
+}
+
 /// vigil's `isName`, of no app's platform.
 private func isServersName(_ text: String) -> Bool {
-  let letters = UInt8(ascii: "a")...UInt8(ascii: "z")
-  let digits = UInt8(ascii: "0")...UInt8(ascii: "9")
-  guard let first = text.utf8.first, letters.contains(first), text.utf8.count <= maxNameLength,
-    !["ios", "android"].contains(text)
+  guard let first = text.utf8.first, nameFirst.utf8.contains(first),
+    text.utf8.count <= maxNameLength, AppPlatform(rawValue: text) == nil
   else { return false }
-  return text.utf8.allSatisfy {
-    letters.contains($0) || digits.contains($0) || $0 == UInt8(ascii: "-")
-  }
+  return text.utf8.allSatisfy(nameRest.utf8.contains)
 }

@@ -64,6 +64,15 @@ private func exitNumber(_ kotlinName: String, _ swiftName: String) -> SharedValu
     places: [constant(kotlin + "Exits.kt", kotlinName), constant(exits, swiftName)])
 }
 
+/// A constant of vigil's `isName`, which the servers' SDK has too, as it takes none of vigil's code.
+private func serversName(_ what: String, _ name: String) -> SharedValue {
+  SharedValue(
+    what: what,
+    why:
+      "the servers' SDK would start with a name vigil refuses every batch of, or refuse one vigil takes",
+    places: [constant(domain + "Text.swift", name), constant(serverSDK, name)])
+}
+
 /// A package the servers' SDK and the server both take, by the last part of its URL.
 func sdkFloor(_ package: String) -> SharedValue {
   SharedValue(
@@ -119,6 +128,17 @@ let sharedValues: [SharedValue] = [
       "the servers' SDK would start with a name vigil refuses every batch of, or refuse one vigil takes",
     places: [
       constant(domain + "Text.swift", "maxNameLength"), constant(serverSDK, "maxNameLength"),
+    ]),
+  serversName("what a service's name begins with", "nameFirst"),
+  serversName("what follows in a service's name", "nameRest"),
+  SharedValue(
+    what: "the apps' services",
+    why:
+      "the servers' SDK would start under an app's name, and vigil refuse every batch of it, or refuse a name that is "
+      + "no app's",
+    places: [
+      text(domain + "Service.swift", #"^  case (ios\b.*)$"#),
+      text(serverSDKFolder + "Vigil.swift", #"^  case (ios\b.*)$"#),
     ]),
   sdkFloor("swift-log"), sdkFloor("swift-distributed-tracing"), sdkFloor("async-http-client"),
   sdkFloor("swift-nio"),

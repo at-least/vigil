@@ -86,12 +86,14 @@ struct Queue: Sendable {
 struct Dropped: Equatable, Sendable {
   var lines = 0
   var payloads = 0
+  /// A server has no start to lose, and its line says so, as a query of every SDK's trims reads the number.
+  let starts = 0
 
   var isEmpty: Bool { lines == 0 && payloads == 0 }
 
-  /// The apps' SDKs' words, so one query reads every SDK's trims; a server has no start to lose.
+  /// The apps' SDKs' words, so one query reads every SDK's trims.
   var line: String {
-    "vigil.queue status=full dropped_lines=\(lines) dropped_payloads=\(payloads) dropped_starts=\(0)"
+    "vigil.queue status=full dropped_lines=\(lines) dropped_payloads=\(payloads) dropped_starts=\(starts)"
   }
 
   mutating func count(_ record: API.ServerRecord) {

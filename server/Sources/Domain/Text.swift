@@ -21,18 +21,17 @@ public func withoutActingCharacters(_ text: String) -> String {
 /// The most characters of a project's or a token's name.
 public let maxNameLength = 64
 
-/// Whether `text` can name a project or a token: a lower-case ASCII letter, then lower-case ASCII letters, digits
-/// and hyphens, `maxNameLength` at most. A name stands bare in a URL's query, in `setup-<slug>`, in a shell command
+/// What a name begins with, and what follows.
+let nameFirst = "abcdefghijklmnopqrstuvwxyz"
+let nameRest = "abcdefghijklmnopqrstuvwxyz0123456789-"
+
+/// Whether `text` can name a project or a token: one of `nameFirst`, then those of `nameRest`, `maxNameLength` at most. A name stands bare in a URL's query, in `setup-<slug>`, in a shell command
 /// the brief prints and in the journal, so it holds nothing any of those reads as more than a name.
 public func isName(_ text: String) -> Bool {
-  let bytes = Array(text.utf8)
-  guard let first = bytes.first, (UInt8(ascii: "a")...UInt8(ascii: "z")).contains(first),
-    bytes.count <= maxNameLength
+  guard let first = text.utf8.first, nameFirst.utf8.contains(first),
+    text.utf8.count <= maxNameLength
   else { return false }
-  return bytes.allSatisfy {
-    (UInt8(ascii: "a")...UInt8(ascii: "z")).contains($0)
-      || (UInt8(ascii: "0")...UInt8(ascii: "9")).contains($0) || $0 == UInt8(ascii: "-")
-  }
+  return text.utf8.allSatisfy(nameRest.utf8.contains)
 }
 
 /// The most numbers `listed` names; the rest it counts.

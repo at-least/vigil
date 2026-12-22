@@ -63,6 +63,10 @@ let maxReasonCharacters = 200
 /// The most characters of a service's name, vigil's own limit.
 let maxNameLength = 64
 
+/// What a service's name begins with, and what follows: vigil's own.
+let nameFirst = "abcdefghijklmnopqrstuvwxyz"
+let nameRest = "abcdefghijklmnopqrstuvwxyz0123456789-"
+
 /// `text` cut to at most `limit` bytes of UTF-8, at a code point's start, as an app's SDK cuts.
 func cutBytes(_ text: String, to limit: Int) -> String {
   guard text.utf8.count > limit else { return text }

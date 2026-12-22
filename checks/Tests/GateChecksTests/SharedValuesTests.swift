@@ -97,7 +97,7 @@ private let swiftFile = """
 @Test func aLineOneSDKWordsOtherwiseIsRefused() {
   func said(
     _ kotlin: String, _ swift: String,
-    server: String = #""vigil.queue status=full dropped_lines=\(lines) dropped_starts=\(0)""#
+    server: String = #""vigil.queue status=full dropped_lines=\(lines) dropped_starts=\(starts)""#
   ) -> [String] {
     sdkLines([
       RepositoryFile(path: "sdk/android/src/main/java/vigil/sdk/Recorder.kt", text: kotlin),
