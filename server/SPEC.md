@@ -1485,7 +1485,7 @@ Each was met in the Go server this one replaces or in the Swift ports, but 16, w
   configuration of its own. What a check needs a program for is Swift, which a compiler checks, where a shell script
   would run on past a mistake: the package checks/, its own so the server never links swift-syntax, its tests run
   before it judges anything, with a planted case of each rule. checks/ and the server are built with SwiftPM's native
-  build system (the Swift SDK with the default one, as an app builds it), deprecated but rebuilding an edit in seconds
+  build system (the Swift SDK and the servers' SDK with the default one, as an app and a user's server build them), deprecated but rebuilding an edit in seconds
   where the default one's planning alone takes about 10. The server's tests are a step for each system, as each builds
   and runs some that the other does not, so a pass names the tests it left. One run holds the machine at a time, a
   second waiting and saying so, as two checkouts' runs would share its cores and its one Android emulator.

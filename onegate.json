@@ -139,7 +139,7 @@
           "environment": { "SWIFT_DETERMINISTIC_HASHING": "1" },
           "stops-after": 120,
           "says": "ReaderFuzz: ",
-          "reads": ["server", "sdk/swift"],
+          "reads": ["server", "sdk/swift", "sdk/swift-server/Package.swift"],
           "fix": "ReaderFuzz's first line, which the file of all it printed holds, names the seed and the input it failed on: mend the reader; the seed given as ReaderFuzz's third word repeats the run"
         }
       ]
@@ -215,14 +215,14 @@
       "checks": [
         {
           "check": "build",
-          "run": ["swift", "build", "--build-tests", "--package-path", "sdk/swift-server", "--build-system", "native"],
+          "run": ["swift", "build", "--build-tests", "--package-path", "sdk/swift-server"],
           "fix": "mend what the compiler says above"
         }
       ],
       "steps": [
         {
           "step": "unit",
-          "swift-test": { "package": "sdk/swift-server", "build-system": "native" },
+          "swift-test": { "package": "sdk/swift-server" },
           "reads": ["sdk/swift-server", "sdk/swift", "sdk/testdata"]
         }
       ]
