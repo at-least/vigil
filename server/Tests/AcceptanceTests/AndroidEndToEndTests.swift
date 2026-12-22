@@ -47,6 +47,31 @@
     )
   }
 
+  /// Has Android make the app's activity anew in its running process, as a configuration change does, by turning the
+  /// night mode on, and waits until it has, at most 30 s. A freshly booted Android changes its configuration by itself
+  /// for some seconds, so without this an app that cannot be made anew would fail only in the runs that meet one.
+  private func recreateTheActivity(adb: [String]) async throws {
+    // wm_relaunch_activity, or wm_relaunch_resume_activity of one in front
+    func relaunches() throws -> [Substring] {
+      try command(adb + ["logcat", "-d", "-b", "events"]).split(separator: "\n")
+        .filter { $0.contains(package) && $0.contains("wm_relaunch") }
+    }
+    let before = try relaunches().count
+    try command(adb + ["shell", "cmd", "uimode", "night", "yes"])
+    for _ in 0..<60 {
+      if try relaunches().count > before {
+        return
+      }
+      try await Task.sleep(for: .milliseconds(500))
+    }
+    throw HarnessError(
+      description: """
+        30 s after the night mode was turned on Android has not made the activity of \(package) anew: its events hold \
+        \(before) lines wm_relaunch of it, as before; wanted one more; fix: not known, look at what \
+        `adb logcat -d -b events` holds of the package
+        """)
+  }
+
   /// Waits until the project has `count` groups, every report read, for 180 rounds of a second: the SDK sends on its 30 s
   /// tick.
   private func waitForGroups(_ server: Server, token: String, _ count: Int) async throws {
@@ -174,6 +199,7 @@
           // goes alone; the launches after it are sampled at the rate 1 vigil answers
           try launch()
           try await waitForTheKeptSettings(adb: adb)
+          try await recreateTheActivity(adb: adb)
           for (crashes, crash) in zip(1..., ["jvm", "native"]) {
             try launch(["--es", "crash", crash])
             try await waitForTheCrash(adb: adb, crashes)
@@ -214,11 +240,12 @@
           let findings = rows.filter { $0.kind == "finding" }
           let rules = findings.map { $0.rule ?? "" }
           #expect(gaps.isEmpty, "a setup gap is left: \(rows)")
-          #expect(rules == ["newError", "newError", "newError"], "\(rows)")
           var briefs = ""
           for finding in findings {
             briefs += try await brief(server, token: agent, finding.id)
           }
+          // the briefs name what a finding beside the three is of, which its row does not
+          #expect(rules == ["newError", "newError", "newError"], "\(rows)\n\(briefs)")
           // CartLoader.load, which R8 renamed and inlined, retraced by the uploaded mapping
           #expect(
             briefs.contains("app.vigil.e2e.CartLoader.load (CartLoader.java:8)"), "\(briefs)")
