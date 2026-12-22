@@ -102,6 +102,28 @@ public struct Vigil: Sendable {
   }
 }
 
+/// Every text of it leaves the key out, as a server may log what it was set up with, and a line goes to vigil too.
+extension Vigil.Configuration: CustomStringConvertible, CustomDebugStringConvertible,
+  CustomReflectable
+{
+  public var description: String {
+    "Vigil.Configuration(url: \(url), key: not shown, service: \(service), version: \(version), "
+      + "environment: \(environment), host: \(host))"
+  }
+
+  public var debugDescription: String { description }
+
+  /// What `dump` prints.
+  public var customMirror: Mirror {
+    Mirror(
+      self,
+      children: [
+        "url": url, "key": "not shown", "service": service, "version": version,
+        "environment": environment, "host": host,
+      ], displayStyle: .struct)
+  }
+}
+
 /// Writes a line where the server's operator reads it, or drops it where standard error takes none (a full disk, a reader
 /// gone): it is the last place the SDK can say anything, so nothing is left to say that in, and the server goes on.
 /// FileHandle's `write(_:)` stops the process on the same failure.

@@ -47,6 +47,18 @@ private func configuration(
   }
 }
 
+/// Whoever holds the key can write the project's server records, and a server may log what it was set up with.
+@Test func aConfigurationsTextsHoldNoKey() throws {
+  let configuration = try configuration(key: "k3y")
+  var dumped = ""
+  dump(configuration, to: &dumped)
+  for text in [String(describing: configuration), String(reflecting: configuration), dumped] {
+    #expect(!text.contains("k3y"), "\(text)")
+    // the rest is what its reader looks for
+    #expect(text.contains(shop), "\(text)")
+  }
+}
+
 @Test func aProcessIsAnInstanceOfItsOwn() throws {
   let configuration = try configuration()
   let first = try configuration.process()
