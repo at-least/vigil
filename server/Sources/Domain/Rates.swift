@@ -138,22 +138,31 @@ private func rose(_ count: Int, _ expected: Double) -> Bool {
     && poissonTail(count, expected) < roseP
 }
 
-/// P(X ≥ k) for X ~ Poisson(lambda), summed in log space, as lambda^i and i! overflow a Double.
+/// P(X ≥ k) for X ~ Poisson(lambda).
 public func poissonTail(_ k: Int, _ lambda: Double) -> Double {
   max(0, 1 - poissonAtMost(k - 1, lambda))
 }
 
-/// P(X ≤ k) for X ~ Poisson(lambda), summed as `poissonTail` is.
+/// P(X ≤ k) for X ~ Poisson(lambda), summed as `binomialAtMost` is, so its cost is the spread of X and never k: a
+/// server's count record may say a billion, and each look asks this inside a write.
 func poissonAtMost(_ k: Int, _ lambda: Double) -> Double {
   guard k >= 0 else { return 0 }
   guard lambda > 0 else { return 1 }
-  var below = 0.0
-  var logTerm = -lambda
-  for i in 0...k {
-    if i > 0 {
-      logTerm += log(lambda) - log(Double(i))
+  let isUnderTheMean = Double(k) < lambda
+  var i = isUnderTheMean ? k : k + 1
+  // in log space, as lambda^i and i! overflow a Double
+  var next = exp(Double(i) * log(lambda) - lambda - lgamma(Double(i) + 1))
+  var tail = 0.0
+  while next > tail * 1e-17 {
+    tail += next
+    if isUnderTheMean {
+      guard i > 0 else { break }
+      next *= Double(i) / lambda
+      i -= 1
+    } else {
+      i += 1
+      next *= lambda / Double(i)
     }
-    below += exp(logTerm)
   }
-  return min(1, below)
+  return min(1, isUnderTheMean ? tail : 1 - tail)
 }

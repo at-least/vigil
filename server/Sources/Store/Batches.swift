@@ -177,7 +177,7 @@ extension WriteTx {
       \(operation.reason), \(try storedJSON(operation.attributes)), \(operation.count), \(operation.weight.weight),
       \(operation.sampled), \(operation.origin.rawValue), \(operation.isRoot), \(operation.counts),
       \(operation.isProblem))
-      ON CONFLICT (trace_id, span_id) DO NOTHING RETURNING id
+      ON CONFLICT (service_id, trace_id, span_id) DO NOTHING RETURNING id
       """)
     return id.map(OperationID.init(rawValue:))
   }

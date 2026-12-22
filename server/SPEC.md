@@ -204,8 +204,9 @@ window's rows, never the table's.
   else the sending launch's `platform.ios.appBinaries`, and the rate its install was sampled at, none outside the
   sample, which a crash's session count reads), which grouping and the counts read beside the body; a server's report
   has none. `kind` is `androidExit`, `metricKitDiagnostic` or `loggedError`. `dedupe_key` is (install, pid, timestamp)
-  for an exit record, the payload's hash for a diagnostic, (instance, batch, its place in the batch) for a logged error,
-  an app's or a server's. `symbolication` is `waiting`, `done(Resolved)` (the worker read the report: its outcome, and
+  for an exit record, the payload's hash for a diagnostic, (instance, batch, its place in the batch) for an app's
+  logged error and the same with the project before them for a server's, whose instance is an id its SDK drew and not
+  an install's. `symbolication` is `waiting`, `done(Resolved)` (the worker read the report: its outcome, and
   its error's exceptions with their frames, each frame saying what its symbol file named), `raw(Unresolved)` (the body
   is no report the server reads, or its file is gone) or `failed(FailedRead)` (a file it needs could not be read: which,
   the attempts, and when it is read again, which `next_try_at` repeats, written with it, so the queue's query reads a
@@ -229,7 +230,7 @@ window's rows, never the table's.
   indexes over severity and trace come with their readers (stages 24 and 26).
 - `operations(id, service_id, release_id, instance, trace_id, span_id, parent_span_id NULL, name, started_at,
   received_at, duration_us, outcome, reason NULL, attributes JSON, count, weight, sampled, origin_service_id, is_root,
-  counts, problem, UNIQUE(trace_id, span_id))`, indexed by (service_id, name), and by (trace_id) with its reader (stage
+  counts, problem, UNIQUE(service_id, trace_id, span_id))`, indexed by (service_id, name), and by (trace_id) with its reader (stage
   26); `counts` is whether its launch was production's and `problem` whether it was one, which a brief's samples and
   reasons read: a sampled operation, and each problem from outside the sample the keep rule keeps (6.3); on a server,
   with weight 0, one sent only as a held trace's context (stage 25: no app's operation is sent as context).
@@ -1168,7 +1169,8 @@ installs.
   group has such a finding once the daily pass has run; a dismissed rate (`error_rate`, `failure_rate`) reopens only
   when its count `rose` over the dismissed rate scaled by exposure, a `failure_rate`'s by each origin's runs at that
   origin's share (the same test as every rate: at least twice it and unlikely by chance, not merely above it), a
-  dismissed `duration` or `volume` when it moves past the dismissed level by its own rule; a crash rate's opens anew.
+  dismissed `duration` or `volume` when it moves past the dismissed level by its own rule, an origin of a server's
+  volume with no run in either day of the look having run none of its level; a crash rate's opens anew.
   One pure function, `settlement`, decides what a regression does with the newest finding of its subject.
 - A dismissed finding a rate reopens stands for the rate it reopened at, a rate finding of its subject from then
   on (its evidence and subject both), which a later dismissal holds and a fix is judged by; its brief shows the
@@ -1263,7 +1265,7 @@ Each was met in the Go server this one replaces or in the Swift ports, but 16, w
    other source file.
 7. **Text parsed back as data.** Rows hold Codable facts; words are rendered only at the edge (brief, a tool's answer, CLI). The only stored text is what a person, an agent or a client wrote. Held by a gate test listing every
    TEXT column against an allow-list of such text.
-8. **One report counted twice.** `batches`, `reports.dedupe_key` and an operation's trace and span are unique, and
+8. **One report counted twice.** `batches`, `reports.dedupe_key` and an operation's trace and span in its service are unique, and
    counts are written in the transaction that inserts what they count, so a conflict means already counted. One
    exception, a cost stated: an operation past the keep rule (6.3) has no row to conflict with, so one sent again under
    another batch's id is counted again; an SDK sends a batch again under its own id. Held by the schema and acceptance

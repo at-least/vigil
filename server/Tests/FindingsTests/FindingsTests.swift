@@ -933,6 +933,30 @@ func judged(_ found: Regression, _ window: [OriginSeen], holdsAWholeDay: Bool = 
   #expect(try afterDismissal(of: shallow, regression: fallen(to: 390, weight: 1)) == .note)
 }
 
+/// An origin that has stopped sending has no row in either day of a later look, and ran none of the level its fall was
+/// dismissed at.
+@Test func anOriginThatStoppedIsUnderTheVolumeItWasDismissedAt() {
+  func fallen(_ before: [OriginSeen], _ after: [OriginSeen]) -> Regression {
+    Regression(
+      subject: checkout(.volume), before: 0, after: 0, expected: 0, unsmoothed: 0,
+      exposure: .whole(5_000), basis: .days(windows(before, after)))
+  }
+  /// Two origins fell to 100 and `other` runs, and the second has stopped since, the first running `ran`.
+  func laterLook(_ ran: Int, after other: Int) -> AfterDismissal {
+    let found = fallen(
+      origins((400, failed: 0), (other * 4, failed: 0)),
+      origins((100, failed: 0), (other, failed: 0)))
+    let first = { (runs: Int) in Array(origins((runs, failed: 0), (0, failed: 0)).prefix(1)) }
+    return afterDismissal(
+      of: .regression(found, deploy: DeployID(rawValue: 2)),
+      regression: fallen(first(ran * 2), first(ran)))
+  }
+  #expect(laterLook(60, after: 100) == .reopen)
+  #expect(
+    laterLook(100, after: 20) == .note,
+    "one that ran a sixth of the level is not the half a fall is")
+}
+
 /// An app's requests fail more than the server's own, and their share of the runs moves between windows: a window that
 /// holds few of them is no fix, and one that holds many is no recurrence.
 @Test func aFixOfAFailureRateIsJudgedByOrigin() {

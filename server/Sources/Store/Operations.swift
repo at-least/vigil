@@ -142,11 +142,12 @@ extension ReadTx {
     )
   }
 
-  /// Whether the trace's span is stored.
-  public func isStored(_ span: SpanRef) throws -> Bool {
+  /// Whether the service's span is stored.
+  public func isStored(_ span: SpanRef, of service: ServiceID) throws -> Bool {
     try db.value(
       """
-      SELECT EXISTS (SELECT 1 FROM operations WHERE trace_id = \(span.traceID) AND span_id = \(span.spanID))
+      SELECT EXISTS (SELECT 1 FROM operations WHERE service_id = \(service.rawValue)
+      AND trace_id = \(span.traceID) AND span_id = \(span.spanID))
       """) ?? false
   }
 }

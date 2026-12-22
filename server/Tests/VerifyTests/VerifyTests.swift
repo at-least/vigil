@@ -53,6 +53,15 @@ func regressions(_ look: Look) -> [Regression] {
   #expect(poissonTail(0, 5) == 1)
   #expect(poissonTail(30, 3) <= 1e-15)
   #expect(poissonTail(5, 0) == 0)
+  // by the direct sum, on either side of the mean
+  func summed(_ k: Int, _ lambda: Double) -> Double {
+    1 - (0..<k).reduce(0) { $0 + exp(Double($1) * log(lambda) - lambda - lgamma(Double($1) + 1)) }
+  }
+  for (k, lambda) in [(3, 7.5), (8, 7.5), (20, 7.5), (90, 100), (101, 100), (130, 100)] {
+    #expect(abs(poissonTail(k, lambda) - summed(k, lambda)) <= 1e-12, "\(k) of \(lambda)")
+  }
+  // a billion events, as a count record may say, summed over their spread and not one by one
+  #expect(abs(poissonTail(1_000_000_000, 1e9) - 0.5) <= 1e-4)
 }
 
 @Test func aGroupsRateRisesWhenItDoublesAndIsUnlikely() {

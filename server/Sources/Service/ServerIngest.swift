@@ -172,7 +172,8 @@ private struct ServerBatchWrite {
         loose.sampledAt, by: service.settings, holdsAProblem: loose.line.error != nil)
     else { return }
     let error = try loose.line.error.map { try store($0, trace: nil) }
-    if let error, error.keepsBody {
+    // a debug process's error keeps no body, and its lines are stored whatever the rule, as no count could keep them by one
+    if let error, error.keepsBody || !process.counts {
       for line in loose.before {
         try insert(line, weight: Estimated(weight: 0), contextOf: .report(error.id))
       }
@@ -310,7 +311,7 @@ private struct ServerBatchWrite {
         service: service.id, release: release, instance: process.instance, receivedAt: now)
       guard id != nil else { return }
       stored.operations += 1
-    } else if try tx.read.isStored(operation.span) {
+    } else if try tx.read.isStored(operation.span, of: service.id) {
       return
     }
     guard isCounted else { return }

@@ -630,11 +630,31 @@ extension Service {
 @Test func theSameBatchOfTwoProjectsIsStoredInEach() async throws {
   let (service, _, _) = try await makeService()
   try await service.store.write { tx in _ = try tx.insertProject(slug: "notes") }
+  let notes = ProjectID(rawValue: 2)
+  // whole in each: a span of one project's, stored or only counted past the keep rule, is none of the other's
   let plan = batch(
+    parts: (1...4).map { n in
+      part("t-\(n)", sampledAt: nil, spans: [span("t-\(n)", "\(n)", failed: true)])
+    } + [part("t-5", sampledAt: .whole, spans: [span("t-5", "5")])],
     loose: [PlannedLooseLine(line: line("no stock", isError: true), sampledAt: nil, before: [])])
-  _ = try await service.send(plan)
-  let (outcome, _) = try await service.ingest(plan, project: ProjectID(rawValue: 2), now: now)
-  #expect(try stored(outcome).reports == 1)
+  try await service.store.write { tx in
+    let server = try tx.ensureService(project: shop, name: "shop-api")
+    try tx.setSettings(server.settings.settingRate(.whole, at: now), of: server.id)
+  }
+  for project in [shop, notes] {
+    let (outcome, _) = try await service.ingest(plan, project: project, now: now)
+    let sent = try stored(outcome)
+    #expect(sent.reports == 1)
+    #expect(sent.operations == 4)
+    #expect(sent.pastKeep == 1)
+    #expect(sent.roots == 1)
+  }
+  #expect(
+    try await service.exposure()
+      == [["INTEGER 1", "REAL 1.0"], ["INTEGER 1", "REAL 1.0"]])
+  #expect(
+    try await service.store.storedRows("operation_minutes", ["problems"])
+      == [["INTEGER 4"], ["INTEGER 4"]])
   #expect(
     try await service.reports() == [["body", "INTEGER 1"], ["body", "INTEGER 2"]])
 }
@@ -662,9 +682,12 @@ extension Service {
           "t-6", sampledAt: nil, spans: [span("t-6", "6")],
           lines: [line("no stock", isError: true)])
       ],
-      loose: [PlannedLooseLine(line: line("no stock", isError: true), sampledAt: nil, before: [])]))
+      loose: [
+        PlannedLooseLine(
+          line: line("no stock", isError: true), sampledAt: nil, before: [line("asked").line])
+      ]))
   #expect(outside.operations == 1)
-  #expect(outside.lines == 2)
+  #expect(outside.lines == 3, "the trace's, the error's and the one before it")
   #expect(outside.pastKeep == 0)
   #expect(try await service.store.storedRows("groups", ["title"]).isEmpty)
 }

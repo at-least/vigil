@@ -88,7 +88,11 @@ private func isPast(_ found: Regression, _ regression: Regression, rule: Operati
     return isSlower(Int64(regression.after), than: Int64(found.after))
   case .volume:
     if case .days(let origins) = found.basis {
-      let day = dayCompared(origins, { $0.after.runs }, in: now)
+      // an origin that ran in neither of this look's days has no row in them: it ran none of its level
+      let stopped = origins.map(\.after).filter { level in
+        !now.contains { $0.origin == level.origin }
+      }.map { OriginSeen(origin: $0.origin, runs: .none, leastRate: $0.leastRate) }
+      let day = dayCompared(origins, { $0.after.runs }, in: now + stopped)
       return fell(day.seen, expected: day.expected)
     }
     return fell(

@@ -218,7 +218,7 @@ let schema: [SQL] = [
     "is_root" INTEGER NOT NULL,
     "counts" INTEGER NOT NULL,
     "problem" INTEGER NOT NULL,
-    UNIQUE ("trace_id", "span_id")
+    UNIQUE ("service_id", "trace_id", "span_id")
   )
   """,
   // a brief reads a name's samples and its failures' reasons

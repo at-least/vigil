@@ -99,7 +99,7 @@ extension Service {
           let keeps =
             try plan.sampled || !plan.counts
             || tx.read.keepsProblem(name, service: service, release: release, at: now)
-          let isStored = try !keeps && tx.read.isStored(operation.span)
+          let isStored = try !keeps && tx.read.isStored(operation.span, of: held.id)
           let id =
             !keeps
             ? nil
