@@ -124,6 +124,47 @@ extension WriteTx {
   }
 }
 
+/// A server's logged error that vigil could not read or group, which every one is, as its site is in the source: a fault of
+/// vigil's own. It fails its batch, which its process holds and sends again to the vigil that is mended, where a row
+/// stored with a reason alone would be counted by nothing and told to nobody.
+struct ServerErrorNotGrouped: Error, Equatable, CustomStringConvertible {
+  /// Its site, and never its message, which is the user's text.
+  var site: LoggedError.Site
+  /// Nil of one that was read and made no group.
+  var unread: Unresolved?
+
+  var description: String {
+    let place =
+      switch site {
+      case .swift(let frame): "\(frame.fileID):\(frame.line)"
+      case .jvm(let stack): stack.first.map { "\($0.className).\($0.method)" } ?? "no frame"
+      }
+    let why = unread.map { "was not read (\($0.rawValue))" } ?? "was read and made no group"
+    return
+      "a fault of vigil's: a server's logged error at \(place) \(why), so its batch is not stored"
+  }
+}
+
+/// Reads a server's logged error as the worker reads an app's, with no symbol file, and gives the key of its group.
+/// `budget` is what an error of its size may take, but in a test.
+func readServerError(_ logged: LoggedError, budget: WorkBudget? = nil) throws(ServerErrorNotGrouped)
+  -> (read: Resolved, key: GroupKey)
+{
+  let body = logged.body
+  var budget = budget ?? WorkBudget(reading: body.count)
+  let read: Resolved
+  do throws(Unresolved) {
+    let sent = try Reports.read(.loggedError, body: body, budget: &budget)
+    read = try symbolicate(sent, files: [:], budget: &budget, sharing: 0)
+  } catch {
+    throw ServerErrorNotGrouped(site: logged.site, unread: error)
+  }
+  guard case .group(let key) = grouped(read, appBinaries: [], symbolless: []) else {
+    throw ServerErrorNotGrouped(site: logged.site, unread: nil)
+  }
+  return (read, key)
+}
+
 /// One server's batch being written, in its transaction.
 private struct ServerBatchWrite {
   let tx: WriteTx
@@ -193,13 +234,9 @@ private struct ServerBatchWrite {
     stored.counted += problems.count
     switch problems.subject {
     case .loggedError(let error):
-      guard let group = try group(of: read(error.body)) else {
-        // a site in the source has always a frame that decides
-        throw StoreError.noGroup(of: error.message)
-      }
       _ = try tx.countErrors(
-        problems.count, in: group, release: release, instance: process.instance, launch: nil,
-        at: now)
+        problems.count, in: try group(readServerError(error).key), release: release,
+        instance: process.instance, launch: nil, at: now)
     case .operation(let name, let origin):
       try tx.countProblems(
         problems.count, of: try tx.operationName(name, service: service.id),
@@ -235,11 +272,11 @@ private struct ServerBatchWrite {
   private mutating func store(_ logged: PlannedLoggedError, trace: String?) throws -> (
     id: ReportID, keepsBody: Bool
   ) {
-    let body = logged.error.body
-    let read = read(body)
+    let (read, groupKey) = try readServerError(logged.error)
     var keeps = false
     var group: GroupID?
-    if process.counts, let found = try self.group(of: read) {
+    if process.counts {
+      let found = try self.group(groupKey)
       group = found
       let inRelease = try tx.countErrors(
         1, in: found, release: release, instance: process.instance, launch: nil, at: now)
@@ -256,28 +293,14 @@ private struct ServerBatchWrite {
       loggedAt: Timestamp(clampingMilliseconds: logged.error.atMilliseconds),
       traceID: trace, blobKey: keeps ? key.rawValue : nil, counts: process.counts)
     if keeps {
-      try blobs.write(body, to: key)
+      try blobs.write(logged.error.body, to: key)
     }
     stored.reports += 1
     return (id, keeps)
   }
 
-  /// Reads a logged error as the worker reads an app's, with no symbol file: its site is in the source.
-  private func read(_ body: Data) -> Symbolication {
-    var budget = WorkBudget(reading: body.count)
-    do throws(Unresolved) {
-      let sent = try Reports.read(.loggedError, body: body, budget: &budget)
-      return .done(try symbolicate(sent, files: [:], budget: &budget, sharing: 0))
-    } catch {
-      return .raw(error)
-    }
-  }
-
-  private func group(of read: Symbolication) throws -> GroupID? {
-    guard case .done(let resolved) = read,
-      case .group(let key) = grouped(resolved, appBinaries: [], symbolless: [])
-    else { return nil }
-    return try tx.group(
+  private func group(_ key: GroupKey) throws -> GroupID {
+    try tx.group(
       service: service.id, fingerprint: key.fingerprint, title: key.title, outcome: key.outcome,
       release: release)
   }

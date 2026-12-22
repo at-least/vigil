@@ -23,8 +23,6 @@ public enum StoreError: Error, Equatable, Sendable {
   case otherSchema(version: Int)
   /// A report of a batch that is stored once has a dedupe key that is stored already: the batch is not stored.
   case storedTwice(dedupeKey: String)
-  /// An error that always makes a group made none.
-  case noGroup(of: String)
   /// A column holds no value of the type it stores.
   case unknownValue(column: String, type: String)
 }

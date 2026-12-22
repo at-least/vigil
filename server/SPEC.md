@@ -212,7 +212,9 @@ window's rows, never the table's.
   is no report the server reads, or its file is gone) or `failed(FailedRead)` (a file it needs could not be read: which,
   the attempts, and when it is read again, which `next_try_at` repeats, written with it, so the queue's query reads a
   plain index and parses no JSON); the table is the symbolication queue. A server's logged error never waits in it: its
-  site needs no symbol file, so ingest reads, groups and counts it in the transaction that stores it.
+  site needs no symbol file, so ingest reads, groups and counts it in the transaction that stores it. One it could not
+  read or group is a fault of vigil's (`ServerErrorNotGrouped`): the batch is answered 500 and stored whole once vigil is
+  mended, and the journal names the site.
 - `groups(id, service_id, fingerprint, title, outcome, first_release_id, UNIQUE(service_id, fingerprint))`,
   `first_release_id` the release of its first production report, which new_error reads: the fingerprint is the
   SHA-256 of the outcome and each exception's type with its innermost `framesPerFingerprint` deciding frames (function names, or the

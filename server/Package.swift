@@ -114,7 +114,7 @@ let package = Package(
     // the writes of a call over a database of the test's own, which no target under Service makes and no answer shows
     .testTarget(
       name: "ServiceTests",
-      dependencies: ["Service", "Store", "Blobs", "Ingest", "Reports", "Domain"],
+      dependencies: ["Service", "Store", "Blobs", "Ingest", "Reports", "Budget", "Domain"],
       swiftSettings: strict),
     .target(name: "Tools", dependencies: ["Domain", "Findings"], swiftSettings: strict),
     .target(

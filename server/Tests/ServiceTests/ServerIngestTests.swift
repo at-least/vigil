@@ -1,4 +1,5 @@
 import Blobs
+import Budget
 import Domain
 import Foundation
 import Reports
@@ -290,6 +291,21 @@ extension Service {
   #expect(
     try await service.store.storedRows("deploys", ["id", "previous_id"])
       == [["INTEGER 1", "NULL"], ["INTEGER 2", "INTEGER 1"]])
+}
+
+/// Its read made to fail, as no error a server sends does: it is stored nowhere without a word, and what is said names its
+/// site and not its message.
+@Test func aServersErrorThatIsNotReadFailsItsBatch() throws {
+  let error = try #require(line("card 4242 declined", isError: true).error).error
+  #expect(try readServerError(error).read.exceptions.map(\.message) == ["card 4242 declined"])
+  let refused = #expect(throws: ServerErrorNotGrouped.self) {
+    _ = try readServerError(error, budget: WorkBudget(bytes: 0, steps: 0))
+  }
+  #expect(refused == ServerErrorNotGrouped(site: .swift(site), unread: .tooMuchWork))
+  #expect(
+    refused?.description
+      == "a fault of vigil's: a server's logged error at Shop/Orders.swift:41 was not read (tooMuchWork), so its "
+      + "batch is not stored")
 }
 
 @Test func aServersProcessKeepsItsHostOnce() async throws {
