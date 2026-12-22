@@ -65,7 +65,7 @@ An agent configuring an app follows this; `vigil-admin project create` prints th
 ## A server's setup
 
 An agent configuring a server in Swift follows this; `vigil-admin key create <project> --kind server` makes its key, and
-`vigil-admin key list <project>` prints its `Vigil.Configuration` with it. server/Sources/TracedServer/Main.swift is a
+`vigil-admin key list <project>` prints it beside the `Vigil.Configuration` that reads it from the environment. server/Sources/TracedServer/Main.swift is a
 whole one, with Hummingbird, which vigil's own tests run.
 
 - The server takes `VigilServer`, the package `sdk/swift-server`, by its path in a checkout of this repository at the

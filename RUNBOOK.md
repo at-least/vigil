@@ -139,7 +139,7 @@ hyphens, at most `maxNameLength`.
 
 ```
 vigil-admin project create shop                   # prints its app key, the SDKs' calls and CI's two curl calls
-vigil-admin key create shop --kind server         # a server's key; key list prints its configuration with it
+vigil-admin key create shop --kind server         # a server's key, for its environment; key list prints the configuration that reads it
 vigil-admin token create shop-ci --scope ci       # the apps' release steps, each registering with service=ios or android
 vigil-admin token create claude                   # agents: VIGIL_TOKEN, and MCP
 ```

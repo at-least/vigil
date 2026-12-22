@@ -610,12 +610,17 @@ private func startCalls(url: String, key: String) -> String {
   """
 }
 
-/// How a server of a user's configures the servers' SDK, as Swift.
-private func serverConfiguration(url: String, key: String) -> String {
+/// The variable of a server's environment its SDK's key is in: any holder of the key writes the project's server records,
+/// so no code holds it.
+private let serverKeyVariable = "VIGIL_KEY"
+
+/// How a server of a user's configures the servers' SDK, as Swift. A server started without the key is refused by the SDK,
+/// which says that it is empty.
+private func serverConfiguration(url: String) -> String {
   """
     Vigil.Configuration(
-      url: URL(string: "\(url)")!, key: "\(key)", service: "<server's name>", version: "<version>",
-      environment: .production)
+      url: URL(string: "\(url)")!, key: ProcessInfo.processInfo.environment["\(serverKeyVariable)"] ?? "",
+      service: "<server's name>", version: "<version>", environment: .production)
   """
 }
 
@@ -653,8 +658,9 @@ struct ProjectCommand: AsyncParsableCommand {
             -H "Authorization: Bearer $VIGIL_TOKEN" --data-binary @- \\
             "\(url)/api/v1/releases?project=\(project.slug)&service=<ios|android>&version=<version>&build=<build>"
 
-        A server runs in Vigil.run with this, its key one that vigil key create \(project.slug) --kind server makes:
-        \(serverConfiguration(url: url, key: "<server key>"))
+        A server runs in Vigil.run with this, \(serverKeyVariable) in its environment, not in its code, a key that
+        vigil key create \(project.slug) --kind server makes:
+        \(serverConfiguration(url: url))
 
         A server's deploy step registers its release before it starts, its version the commit, with no build:
           git log --format=%H -n 1000 | curl --fail-with-body \\
@@ -721,8 +727,8 @@ struct KeyCommand: AsyncParsableCommand {
       let start = try keys.last { $0.kind == .app }.map {
         startCalls(url: try entrySettings.requirePublicURL(), key: $0.key)
       }
-      let configuration = try keys.last { $0.kind == .server }.map {
-        serverConfiguration(url: try entrySettings.requirePublicURL(), key: $0.key)
+      let server = try keys.last { $0.kind == .server }.map {
+        (key: $0.key, configuration: serverConfiguration(url: try entrySettings.requirePublicURL()))
       }
       for key in keys {
         print("\(key.key)  \(key.kind.rawValue)  created \(iso8601(key.createdAt))")
@@ -732,8 +738,14 @@ struct KeyCommand: AsyncParsableCommand {
       } else {
         print("\(project) has no app key: vigil key create \(project) adds one")
       }
-      if let configuration {
-        print("\nA server runs in Vigil.run with the newest server key:\n\(configuration)")
+      if let server {
+        print(
+          """
+
+          The newest server key is \(server.key): a server has it as \(serverKeyVariable) in its environment, not in its
+          code, and runs in Vigil.run with this:
+          \(server.configuration)
+          """)
       } else {
         print("\(project) has no server key: vigil key create \(project) --kind server adds one")
       }

@@ -502,7 +502,8 @@ such a file.
   starts, so the deploy its first record makes has its range. It never makes a deploy, and CI never waits for a verdict.
   `service=` is `ios` or `android`, or a server's own name (`isName`), which takes no `build=`: one sent with it is
   refused, as it is an app's registration under a mistyped name.
-- `project create` prints the curl calls, the apps' SDKs' start call and the servers' SDK's configuration.
+- `project create` prints the curl calls, the apps' SDKs' start call and the servers' SDK's configuration, which reads its
+  key from the server's environment: a server key is in no code.
 
 ### 5.3 The agents
 
@@ -743,7 +744,7 @@ so a path written wrong is refused and never served as an empty database), `serv
 <slug>` (delete takes its rows, files and keys; a project's and a token's name is a lower-case letter, then lower-case
 letters, digits and hyphens, at most `maxNameLength`, `isName`, since it stands bare in a URL's query, in `setup-<slug>` and in the
 commands the brief and `project create` print), `key create [--kind app|server]|list|revoke` (`app` unless named; `list` prints how to send with the
-newest key of each kind: an app's start calls, a server's `Vigil.Configuration`), `token create <name> [--scope ci|agent]|list|revoke` (a token is shown once), `binary declare <project> <name> --reason
+newest key of each kind: an app's start calls with theirs, and a server's beside the `Vigil.Configuration` that reads it from the environment), `token create <name> [--scope ci|agent]|list|revoke` (a token is shown once), `binary declare <project> <name> --reason
 <text>|list <project>|undeclare <project> <name>` (a symbol-less binary, 6.2: the name is the binary's file name as
 the setup gap shows it, `isBinaryName`: ASCII letters, digits and `._+-`; the reason holds `maxVerbTextBytes`; no
 tool and no token declares, as it changes what every later crash of the project is grouped by; the table's row holds

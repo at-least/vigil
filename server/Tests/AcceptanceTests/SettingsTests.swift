@@ -1,6 +1,7 @@
 import Foundation
 import Testing
 import VigilHarness
+import VigilServer
 
 @Test func aSettingServeCannotStartOnIsRefusedNamingItAndItsFix() async throws {
   try await withServer { server in
@@ -138,9 +139,26 @@ import VigilHarness
       ["project", "create", "shop"], environment: ["PUBLIC_URL=https://vigil.example/"])
     #expect(made.end == .exited(0), "\(made.stderr)")
     #expect(made.stdout.contains(#""https://vigil.example/api/v1/symbols?project=shop""#))
-    #expect(
-      made.stdout.contains(#"url: URL(string: "https://vigil.example")!, key: "<server key>""#),
+    // it is the code compiled here, but that a URL a test cannot make ends the test alone: a label or a type of the SDK's
+    // that changes fails this build
+    let compiled = Vigil.Configuration(
+      url: try #require(URL(string: "https://vigil.example")),
+      key: ProcessInfo.processInfo.environment["VIGIL_KEY"] ?? "",
+      service: "<server's name>", version: "<version>", environment: .production)
+    #expect(compiled.url.absoluteString == "https://vigil.example")
+    let printed = try #require(
+      made.stdout.firstRange(of: /Vigil\.Configuration\([\s\S]*?environment: \.production\)/),
       "\(made.stdout)")
+    func onOneLine(_ code: some StringProtocol) -> String {
+      code.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+    }
+    let source = onOneLine(try String(contentsOf: URL(filePath: #filePath), encoding: .utf8))
+      .replacing(
+        #"try #require(URL(string: "https://vigil.example"))"#,
+        with: #"URL(string: "https://vigil.example")!"#)
+    #expect(
+      source.contains("let compiled = " + onOneLine(made.stdout[printed])),
+      "\(made.stdout[printed]) is not the code this test compiles")
   }
 }
 

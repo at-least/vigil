@@ -93,10 +93,11 @@ import VigilWire
           iOS:     Vigil.start(url: URL(string: "\(server.url)")!, key: "\(newestAppKey)")
           Android: Vigil.start(context, "\(server.url)", "\(newestAppKey)")
 
-        A server runs in Vigil.run with the newest server key:
+        The newest server key is \(serverKey): a server has it as VIGIL_KEY in its environment, not in its
+        code, and runs in Vigil.run with this:
           Vigil.Configuration(
-            url: URL(string: "\(server.url)")!, key: "\(serverKey)", service: "<server's name>", version: "<version>",
-            environment: .production)
+            url: URL(string: "\(server.url)")!, key: ProcessInfo.processInfo.environment["VIGIL_KEY"] ?? "",
+            service: "<server's name>", version: "<version>", environment: .production)
         """), "\(listed.stdout)")
     let unaddressed = try await server.run(["key", "list", "shop"], environment: ["PUBLIC_URL="])
     #expect(unaddressed.end == .exited(2), "\(unaddressed.stdout)")
