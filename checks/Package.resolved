@@ -1,5 +1,5 @@
 {
-  "originHash" : "f0d9b8cb86a5f443985020c58665e5d60acf1a075c4ae50872de87a6e0221d66",
+  "originHash" : "51098055ea695983ff5dab2147b2e612367c368fab6dee43cb3d82ace3e5db4b",
   "pins" : [
     {
       "identity" : "onerpc",
@@ -15,8 +15,8 @@
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/at-least/ProcessRunner.git",
       "state" : {
-        "revision" : "109028811c43dc6741b9710622996536c4162b8f",
-        "version" : "0.1.0"
+        "revision" : "8f30d5e78157fb8396aaf5570c7515d06880ecdf",
+        "version" : "0.4.0"
       }
     },
     {

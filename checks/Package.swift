@@ -26,7 +26,7 @@ let package = Package(
     // writes both sides of the SDKs' API from one schema
     .package(url: "https://github.com/at-least/OneRPC.git", exact: "0.23.0"),
     // starts the programs they run, and ends each with all it started
-    .package(url: "https://github.com/at-least/ProcessRunner.git", exact: "0.1.0"),
+    .package(url: "https://github.com/at-least/ProcessRunner.git", exact: "0.4.0"),
   ],
   targets: [
     // what is read of the release binary and its journal, from what the tools and the server print
@@ -54,6 +54,9 @@ let package = Package(
     .executableTarget(
       name: "GenerateAPI", dependencies: [.product(name: "OneRPC", package: "OneRPC")],
       swiftSettings: strict),
-    .testTarget(name: "GenerateAPITests", dependencies: ["GenerateAPI"], swiftSettings: strict),
+    .testTarget(
+      name: "GenerateAPITests",
+      dependencies: ["GenerateAPI", .product(name: "OneRPC", package: "OneRPC")],
+      swiftSettings: strict),
   ]
 )
