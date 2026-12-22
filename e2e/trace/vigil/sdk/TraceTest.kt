@@ -103,6 +103,6 @@ class TraceTest {
 
     private companion object {
         /** From sdk/android, where Gradle runs its tests. */
-        const val GIVEN = "build/end-to-end/given.properties"
+        const val GIVEN = "../../e2e/android/build/trace/given.properties"
     }
 }

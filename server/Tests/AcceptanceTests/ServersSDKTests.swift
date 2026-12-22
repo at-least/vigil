@@ -337,8 +337,8 @@ private func makeService(_ server: Server, key: String, _ service: String, rate:
 
       let ids = server.folder.appending(path: "traces")
       try await server.withTracedServer(service: "shop-api", key: key) { address in
-        let android = checkout.appending(path: "sdk/android")
-        let build = android.appending(path: "build/end-to-end")
+        let android = checkout.appending(path: "e2e/android")
+        let build = android.appending(path: "build/trace")
         try FileManager.default.createDirectory(at: build, withIntermediateDirectories: true)
         try Data(
           """
@@ -350,9 +350,9 @@ private func makeService(_ server: Server, key: String, _ service: String, rate:
         ).write(to: build.appending(path: "given.properties"))
         try command(
           [
-            "./gradlew", "-q", "--init-script", "../../e2e/trace/init.gradle",
-            "--project-cache-dir", "build/end-to-end/project-cache", "testDebugUnitTest", "--rerun",
-            "--tests", "vigil.sdk.TraceTest",
+            // a cache of its own, as the e2e app's test builds in this folder at the same time; abi is that app's
+            "./gradlew", "-q", "-Pabi=x86_64", "--project-cache-dir", "build/trace/project-cache",
+            ":vigil-sdk:testDebugUnitTest", "--rerun", "--tests", "vigil.sdk.TraceTest",
           ], in: android)
       }
       let traces = try String(contentsOf: ids, encoding: .utf8).split(separator: "\n")

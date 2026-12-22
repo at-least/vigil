@@ -1,9 +1,0 @@
-// The end-to-end trace's test beside the Kotlin SDK's own, whose internals it takes, for the run of the server's acceptance
-// test `anAppsFailedRequestAndTheServersLinesAreOneTrace`. Built and reported in a folder of its own, as `onegate test`
-// reads the results of the same task from sdk/android/build at the same time.
-allprojects {
-    layout.buildDirectory = file("$projectDir/build/end-to-end")
-    plugins.withId('com.android.library') {
-        android.sourceSets.test.kotlin.srcDir "$projectDir/../../e2e/trace"
-    }
-}

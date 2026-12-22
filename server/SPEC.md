@@ -1436,8 +1436,8 @@ Each was met in the Go server this one replaces or in the Swift ports, but 16, w
   the SDK, a target of server/Package.swift that is no part of vigil. A trace is read back by RUNBOOK.md's query
   of one trace, as no tool answers one before stage 26.
 - **A trace end to end** on Linux, AcceptanceTests' `anAppsFailedRequestAndTheServersLinesAreOneTrace`, run when
-  `ANDROID_HOME` is set: the Kotlin SDK runs on the JVM, its sources and those of e2e/trace built and run by the SDK's own
-  Gradle build with e2e/trace/init.gradle, and opens a launch as `Vigil.start` does, but for Android's `Context`, which no JVM
+  `ANDROID_HOME` is set: the Kotlin SDK runs on the JVM, its sources and those of e2e/trace built and run as a module
+  of e2e/android's Gradle build, and opens a launch as `Vigil.start` does, but for Android's `Context`, which no JVM
   has. Two operations each make a request to a `TracedServer`, which answers one and fails the other: the app's
   operation, the server's spans under it and the server's lines are read back as one trace, of each.
 - **Android end to end** on Linux, on an emulator (API 34, e2e/android, started by its emulator.sh), AcceptanceTests'
