@@ -275,7 +275,19 @@ then the line's own fields. Start with what went wrong:
 journalctl -u vigil -o cat | grep -E '"level":"(error|warning)"'
 ```
 
-The few lines that are not JSON are a start's refusal (`vigil: …`, stderr) and systemd's own. A line with a `label` is
+Then whether the server stopped itself. Where it finds broken what its code takes for certain, it ends there, and writes
+one line that is not JSON and has no `level`, so the command above does not find it: `<module>/<file>.swift:<line>: Fatal
+error: <what was broken>`, on stderr, with no backtrace after it (deploy/vigil.service turns it off). systemd then starts
+the server again.
+
+```
+journalctl -u vigil -o cat | grep 'Fatal error: '
+```
+
+A fault that Swift itself stops at (an index past an array's end, an integer's overflow) writes no such line in the
+release build: the journal then has systemd's line of the end alone, `status=4/ILL`, which follows a `Fatal error` too.
+
+The other lines that are not JSON are a start's refusal (`vigil: …`, stderr) and systemd's own. A line with a `label` is
 a library's, at `LOG_LEVEL` or above, its fields in `metadata`.
 
 Each line of vigil's own is below, under its level, as `msg` (its keys; `?` after one a line may leave out). The gate

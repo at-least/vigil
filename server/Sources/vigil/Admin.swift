@@ -241,7 +241,7 @@ func now() -> Timestamp {
   do {
     return try instant(inClockFile: path)
   } catch {
-    fatalError("the clock file was read at the start, and cannot be now: \(error)")
+    fatalError("the clock file gave an instant at the start, and gives none now: \(error)")
   }
 }
 
