@@ -77,7 +77,7 @@ extension Routes {
       throw APIError(
         status: .unauthorized, code: .notAuthorized,
         detail:
-          "the ingest key is no project's: vigil key list <project> names a project's keys")
+          "the ingest key is no project's: vigil-admin key list <project> names a project's keys")
     }
     // only a project's servers' environments hold a server key, and every app binary holds an app key
     guard kind == wanted else {
@@ -85,11 +85,11 @@ extension Routes {
         switch wanted {
         case .app:
           "the ingest key is \(project.slug)'s server key, which an app's call is refused with: start the app's "
-            + "SDK with the app key vigil key list \(project.slug) names"
+            + "SDK with the app key vigil-admin key list \(project.slug) names"
         case .server:
           "the ingest key is \(project.slug)'s app key, which a server's call is refused with, as every app binary "
-            + "holds it: start the server's SDK with the server key vigil key list \(project.slug) names, or vigil "
-            + "key create \(project.slug) --kind server makes"
+            + "holds it: start the server's SDK with the server key vigil-admin key list \(project.slug) names, or "
+            + "vigil-admin key create \(project.slug) --kind server makes"
         }
       var refusal = APIError(status: .forbidden, code: .forbidden, detail: detail)
       refusal.project = project.slug

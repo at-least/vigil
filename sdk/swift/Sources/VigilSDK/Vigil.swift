@@ -208,7 +208,7 @@ public enum Vigil: Sendable {
 
   /// Records a line, with `attributes` (each key cut at 128 bytes, each value at 1,024, sent ordered by key), in the
   /// operation begun last and not yet ended. A line at or above the service's threshold (`error` until vigil has
-  /// answered, and as `vigil service set` changes it, from the first launch after vigil's next answer reaches the
+  /// answered, and as `vigil-admin service set` changes it, from the first launch after vigil's next answer reaches the
   /// install, within a day) is also an error vigil groups by where it was logged, `fileID` and `function`, and judges
   /// as it does a crash: the first one a launch logs at a site is sent as a report of its own, at the next tick
   /// (30 s), with the times the site logged meanwhile. A logger of the app's own that calls this forwards its caller's

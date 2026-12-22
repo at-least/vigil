@@ -28,7 +28,7 @@ func runTool(_ tool: Tool, _ arguments: [String], settings: Settings) async -> I
   guard let token = settings.vigilToken else {
     FileHandle.standardError.write(
       Data(
-        "vigil: VIGIL_TOKEN is required: an agent token (vigil token create <name>)\n"
+        "vigil: VIGIL_TOKEN is required: an agent token (vigil-admin token create <name>)\n"
           .utf8))
     return 2
   }

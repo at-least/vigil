@@ -114,7 +114,8 @@ struct Routes: Sendable {
   /// The token a request's `Authorization: Bearer` names, if it has `scope`.
   func token(_ request: Request, scope: TokenScope) async throws -> APIToken {
     let create =
-      scope == .agent ? "vigil token create <name>" : "vigil token create <name> --scope ci"
+      scope == .agent
+      ? "vigil-admin token create <name>" : "vigil-admin token create <name> --scope ci"
     guard let secret = bearer(request) else {
       throw APIError(
         status: .unauthorized, code: .notAuthorized,
@@ -123,7 +124,7 @@ struct Routes: Sendable {
     guard let token = try await service.token(secret: secret) else {
       throw APIError(
         status: .unauthorized, code: .notAuthorized,
-        detail: "the token is not one vigil knows: vigil token list names the tokens")
+        detail: "the token is not one vigil knows: vigil-admin token list names the tokens")
     }
     guard token.scope == scope else {
       throw APIError(

@@ -20,7 +20,7 @@ extension Settings {
     guard unsafe files.fileExists(atPath: path, isDirectory: &isFolder) else {
       throw Mistake(
         words:
-          "DATABASE_PATH is \(path), where no database is: `vigil init` makes one, at install or to start a "
+          "DATABASE_PATH is \(path), where no database is: `vigil-admin init` makes one, at install or to start a "
           + "new database; no other command makes one, so a path written wrong is not taken for an empty database"
       )
     }
@@ -36,7 +36,7 @@ extension Settings {
     guard files.fileExists(atPath: place.root.path) else {
       throw Mistake(
         words:
-          "\(place.setting), which does not exist: `vigil init` makes it with the database; no other command "
+          "\(place.setting), which does not exist: `vigil-admin init` makes it with the database; no other command "
           + "makes one, so a path written wrong is not taken for an empty blob directory")
     }
     let blobs = try writableBlobs(place)
@@ -268,18 +268,18 @@ func words(_ refusal: AdminRefusal) -> Mistake {
   switch refusal {
   case .projectExists(let slug):
     Mistake(
-      words: "a project is named \(slug) already: vigil key create \(slug) adds a key to it")
+      words: "a project is named \(slug) already: vigil-admin key create \(slug) adds a key to it")
   case .noProject(let slug):
-    Mistake(words: "no project is named \(slug): vigil project create \(slug) creates it")
+    Mistake(words: "no project is named \(slug): vigil-admin project create \(slug) creates it")
   case .noKey(let key):
     Mistake(
-      words: "no project has the key \(key): vigil key list <project> names a project's keys")
+      words: "no project has the key \(key): vigil-admin key list <project> names a project's keys")
   case .tokenExists(let name):
     Mistake(
       words:
-        "a token is named \(name) already: vigil token revoke \(name), then create it again")
+        "a token is named \(name) already: vigil-admin token revoke \(name), then create it again")
   case .noToken(let name):
-    Mistake(words: "no token is named \(name): vigil token list names them")
+    Mistake(words: "no token is named \(name): vigil-admin token list names them")
   case .notAName(let given):
     Mistake(
       words:
@@ -295,23 +295,23 @@ func words(_ refusal: AdminRefusal) -> Mistake {
   case .binaryDeclared(let project, let name):
     Mistake(
       words:
-        "\(name) is declared symbol-less in \(project) already: vigil binary list \(project) "
+        "\(name) is declared symbol-less in \(project) already: vigil-admin binary list \(project) "
         + "shows it with its reason")
   case .binaryNotDeclared(let project, let name):
     Mistake(
       words:
-        "\(name) is not declared symbol-less in \(project): vigil binary list \(project) names "
+        "\(name) is not declared symbol-less in \(project): vigil-admin binary list \(project) names "
         + "those that are")
   case .noService(let project, let name):
     Mistake(
       words:
-        "\(project) has no service named \(name): a service is made by its first record or registration, "
-        + "and vigil service list \(project) names those it has")
+        "\(project) has no service named \(name): a service is made by the first batch, settings call or "
+        + "registration that names it, and vigil-admin service list \(project) names those it has")
   case .nothingToSet(let project, let service):
     Mistake(
       words:
         "nothing to set: give --rate <fraction>, --threshold <severity> or --budget <operation>=<ms>, as in "
-        + "vigil service set \(project) \(service) --rate 0.1")
+        + "vigil-admin service set \(project) \(service) --rate 0.1")
   case .storage(let error):
     Mistake(words: "the database or the blob directory failed: \(error)")
   }
@@ -651,7 +651,7 @@ struct ProjectCommand: AsyncParsableCommand {
         The app starts the SDK first thing at launch:
         \(startCalls(url: url, key: key))
 
-        CI's release step, with a ci token (vigil token create <name> --scope ci) as VIGIL_TOKEN:
+        CI's release step, with a ci token (vigil-admin token create <name> --scope ci) as VIGIL_TOKEN:
           curl --fail-with-body -H "Authorization: Bearer $VIGIL_TOKEN" --data-binary @<symbol file> \\
             "\(url)/api/v1/symbols?project=\(project.slug)"
           git log --format=%H -n 1000 | curl --fail-with-body \\
@@ -659,7 +659,7 @@ struct ProjectCommand: AsyncParsableCommand {
             "\(url)/api/v1/releases?project=\(project.slug)&service=<ios|android>&version=<version>&build=<build>"
 
         A server runs in Vigil.run with this, \(serverKeyVariable) in its environment, not in its code, a key that
-        vigil key create \(project.slug) --kind server makes:
+        vigil-admin key create \(project.slug) --kind server makes:
         \(serverConfiguration(url: url))
 
         A server's deploy step registers its release before it starts, its version the commit, with no build:
@@ -736,7 +736,7 @@ struct KeyCommand: AsyncParsableCommand {
       if let start {
         print("\nAn app sends with the newest app key:\n\(start)")
       } else {
-        print("\(project) has no app key: vigil key create \(project) adds one")
+        print("\(project) has no app key: vigil-admin key create \(project) adds one")
       }
       if let server {
         print(
@@ -747,7 +747,8 @@ struct KeyCommand: AsyncParsableCommand {
           \(server.configuration)
           """)
       } else {
-        print("\(project) has no server key: vigil key create \(project) --kind server adds one")
+        print(
+          "\(project) has no server key: vigil-admin key create \(project) --kind server adds one")
       }
     }
   }
@@ -911,7 +912,7 @@ struct ServiceCommand: AsyncParsableCommand {
     @Argument(help: "The project's name.")
     var project: String
 
-    @Argument(help: "The service's name, as vigil service list names it.")
+    @Argument(help: "The service's name, as vigil-admin service list names it.")
     var service: String
 
     @Option(help: "The share of installs or traces that send what is no problem, in (0, 1].")

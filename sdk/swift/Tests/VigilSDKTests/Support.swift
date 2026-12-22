@@ -85,7 +85,7 @@ func cutLineAtTheEnd(of dir: URL, _ bytes: [UInt8]) throws {
   try handle.close()
 }
 
-/// Settings as `vigil service set` writes them, no budget unless named.
+/// Settings as `vigil-admin service set` writes them, no budget unless named.
 func settings(
   rate: Double, threshold: API.LogSeverity = .error, budgets: [API.OperationBudget] = []
 ) -> API.Settings {

@@ -45,7 +45,7 @@ import VigilServer
         ["DATABASE_PATH=\(folder.path)/absent/vigil.db"],
         [
           "DATABASE_PATH is \(folder.path)/absent/vigil.db", "where no database is",
-          "vigil init",
+          "vigil-admin init",
         ]
       ),
       (
@@ -78,7 +78,7 @@ import VigilServer
       ),
       (
         ["BLOB_DIR=\(folder.path)/absent-blobs"],
-        ["BLOB_DIR is \(folder.path)/absent-blobs", "does not exist", "vigil init"]
+        ["BLOB_DIR is \(folder.path)/absent-blobs", "does not exist", "vigil-admin init"]
       ),
       (
         ["BLOB_DIR=\(noDatabase.path)"],
@@ -213,7 +213,7 @@ import VigilServer
       #expect(
         run.stderr.contains("DATABASE_PATH is \(wrong), where no database is"),
         "\(command): \(run.stderr)")
-      #expect(run.stderr.contains("vigil init"), "\(command): \(run.stderr)")
+      #expect(run.stderr.contains("vigil-admin init"), "\(command): \(run.stderr)")
       #expect(!files.fileExists(atPath: wrong), "\(command) made \(wrong)")
     }
     let wrongBlobs = folder.appending(path: "blbos").path

@@ -116,7 +116,7 @@ private func settings(_ server: Server, key: String, process: API.ServerProcess)
       #expect(refused.status == 403)
       let body = String(decoding: refused.body, as: UTF8.self)
       #expect(body.contains("a server's call is refused with"), "\(body)")
-      #expect(body.contains("vigil key create shop --kind server makes"), "\(body)")
+      #expect(body.contains("vigil-admin key create shop --kind server makes"), "\(body)")
     }
     let listed = try await server.run(["service", "list", "shop"])
     #expect(listed.stdout.contains("shop has no service yet"), "\(listed.stdout)")

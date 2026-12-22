@@ -204,11 +204,11 @@ public object Vigil {
      * and the first such line is said once on System.err: a line logged too early does not fail the
      * app.
      *
-     * A line at or above the service's threshold (`ERROR` until vigil has answered, and as `vigil
-     * service set` changes it, from the first launch after vigil's next answer reaches the install,
-     * within a day) is also an error vigil groups by where it was logged, the caller's stack, and
-     * judges as it does a crash: the first one a launch logs at a site is sent as a report of its
-     * own. Only these take the stack, which costs a Throwable.
+     * A line at or above the service's threshold (`ERROR` until vigil has answered, and as
+     * `vigil-admin service set` changes it, from the first launch after vigil's next answer reaches
+     * the install, within a day) is also an error vigil groups by where it was logged, the caller's
+     * stack, and judges as it does a crash: the first one a launch logs at a site is sent as a
+     * report of its own. Only these take the stack, which costs a Throwable.
      */
     // a Java app calls it without attributes too
     @JvmOverloads

@@ -65,7 +65,7 @@ internal fun launchOf(
         threshold = LogSeverity.error,
     )
 
-/** Settings as `vigil service set` writes them, no budget unless named. */
+/** Settings as `vigil-admin service set` writes them, no budget unless named. */
 internal fun settingsOf(
     rate: Double,
     threshold: LogSeverity = LogSeverity.error,
