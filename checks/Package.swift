@@ -26,7 +26,7 @@ let package = Package(
     // writes both sides of the SDKs' API from one schema
     .package(url: "https://github.com/at-least/OneRPC.git", exact: "0.23.2"),
     // starts the programs they run, and ends each with all it started
-    .package(url: "https://github.com/at-least/ProcessRunner.git", exact: "0.4.0"),
+    .package(url: "https://github.com/at-least/ProcessRunner.git", exact: "0.5.1"),
   ],
   targets: [
     // what is read of the release binary and its journal, from what the tools and the server print
