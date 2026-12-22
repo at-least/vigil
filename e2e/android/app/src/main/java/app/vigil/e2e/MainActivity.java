@@ -14,14 +14,18 @@ public final class MainActivity extends Activity {
 
     private static native void crashNative();
 
+    // Whether an activity of this process has done the launch's work.
+    private static boolean launched;
+
     @Override
     protected void onCreate(Bundle state) {
         super.onCreate(state);
         // Android makes the activity anew in the same process when its configuration changes: the
         // SDK runs already, and what the launch was for is done
-        if (state != null) {
+        if (launched) {
             return;
         }
+        launched = true;
         Vigil.INSTANCE.start(getApplicationContext(), getIntent().getStringExtra("vigil"), getIntent().getStringExtra("key"));
         String crash = getIntent().getStringExtra("crash");
         if ("jvm".equals(crash)) {

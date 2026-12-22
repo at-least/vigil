@@ -48,27 +48,45 @@
   }
 
   /// Has Android make the app's activity anew in its running process, as a configuration change does, by turning the
-  /// night mode on, and waits until it has, at most 30 s. A freshly booted Android changes its configuration by itself
-  /// for some seconds, so without this an app that cannot be made anew would fail only in the runs that meet one.
+  /// night mode on, and waits until the app's onCreate has returned once more in that process, at most 30 s. A freshly
+  /// booted Android changes its configuration by itself for some seconds, so without this an app that cannot be made
+  /// anew would fail only in the runs that meet one.
   private func recreateTheActivity(adb: [String]) async throws {
-    // wm_relaunch_activity, or wm_relaunch_resume_activity of one in front
-    func relaunches() throws -> [Substring] {
-      try command(adb + ["logcat", "-d", "-b", "events"]).split(separator: "\n")
-        .filter { $0.contains(package) && $0.contains("wm_relaunch") }
+    // the pid of the process that wrote each: the app's own writes it once onCreate has returned, and Android's
+    // wm_relaunch_activity comes before the app is asked to
+    func creations() throws -> [Substring] {
+      try command(
+        adb + ["logcat", "-d", "-v", "threadtime", "-b", "events", "-s", "wm_on_create_called"]
+      ).split(separator: "\n").filter { $0.contains("\(package).MainActivity") }
+        .map { $0.split(separator: " ")[2] }
     }
-    let before = try relaunches().count
+    let before = try creations()
+    // `am start -W` returned once the launch's activity was drawn, so its line is there
+    let process = try #require(
+      before.last,
+      """
+      found no line wm_on_create_called of \(package).MainActivity in Android's events after its first launch; wanted \
+      one, which its process writes once onCreate has returned; fix: have onCreate return
+      """)
+    let made = before.count { $0 == process }
     try command(adb + ["shell", "cmd", "uimode", "night", "yes"])
     for _ in 0..<60 {
-      if try relaunches().count > before {
-        return
-      }
+      if try creations().count(where: { $0 == process }) > made { return }
       try await Task.sleep(for: .milliseconds(500))
     }
+    let relaunches = try command(adb + ["logcat", "-d", "-b", "events"]).split(separator: "\n")
+      .filter { $0.contains(package) && $0.contains("wm_relaunch") }
     throw HarnessError(
       description: """
-        30 s after the night mode was turned on Android has not made the activity of \(package) anew: its events hold \
-        \(before) lines wm_relaunch of it, as before; wanted one more; fix: not known, look at what \
-        `adb logcat -d -b events` holds of the package
+        30 s after the night mode was turned on, onCreate of \(package).MainActivity has not returned once more in the \
+        process \(process): found \(made) lines wm_on_create_called of it in Android's events, as before; wanted one \
+        more; fix: where Android asked the app to, by a line wm_relaunch below, have onCreate return when it runs again \
+        in one process: the crash log below holds what it threw. Where there is no such line the fix is not known: look \
+        at whether `cmd uimode night yes` changed the mode.
+        Android's lines wm_relaunch of the app:
+        \(relaunches.joined(separator: "\n"))
+        Android's crash log:
+        \(try command(adb + ["logcat", "-d", "-b", "crash"]))
         """)
   }
 
@@ -166,10 +184,11 @@
         #expect(emulator.serial != "emulator-5554", "this test holds 5554 and 5555")
       }
       let adb = emulator.adb
-      // `-s` before devices changes nothing: every device of the server is listed
-      let devices = try command(adb + ["devices"]).split(separator: "\n").dropFirst()
+      // `-s` before devices changes nothing: every device of the server is listed, a phone on USB too
+      let emulators = try command(adb + ["devices"]).split(separator: "\n")
+        .filter { $0.hasPrefix("emulator-") }
       #expect(
-        devices == ["\(emulator.serial)\tdevice"],
+        emulators == ["\(emulator.serial)\tdevice"],
         "the run's adb server lists its own emulator alone")
       let app = checkout.appending(path: "e2e/android")
       let abi = try command(adb + ["shell", "getprop", "ro.product.cpu.abi"])
