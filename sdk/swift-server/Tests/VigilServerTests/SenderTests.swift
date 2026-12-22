@@ -304,6 +304,28 @@ private func refusal(_ detail: String) -> String {
     said.all == ["vigil refused a call for the settings, asked again in a day: no such field"])
 }
 
+/// vigil refused it for what the process is, which no later call changes, so one a round would be a line of vigil's journal
+/// every few seconds for nothing; and vigil itself may be another version by the next day.
+@Test func aRefusedCallForTheSettingsIsMadeAgainADayLater() async {
+  let clock = Clock()
+  let recorder = makeRecorder(nil, clock: clock)
+  // and the batches too, any of whose answers would bring them
+  let refused = ScriptedVigil.Answer.status(400, body: refusal("no such field"))
+  let vigil = ScriptedVigil(
+    toBatches: Array(repeating: refused, count: 10), toSettings: [refused],
+    settings: settings(rate: 1))
+  let sender = makeSender(recorder, vigil)
+  await sender.round()
+  await sender.round()
+  clock.advance(by: settingsMaxAge)
+  await sender.round()
+  #expect(vigil.settingsCalls == 1, "no more within the day")
+  clock.advance(by: .seconds(1))
+  await sender.round()
+  #expect(vigil.settingsCalls == 2, "and once it is over")
+  #expect(!recorder.with { $0.areSettingsDue(at: $1) }, "whose answer is taken")
+}
+
 @Test func aStopSendsWhatIsHeld() async {
   let recorder = makeRecorder(settings(rate: 1))
   let vigil = ScriptedVigil(settings: settings(rate: 1))
@@ -374,6 +396,50 @@ private func refusal(_ detail: String) -> String {
   #expect(vigil.records.parts.count == 200)
 }
 
+private func makeClient() -> HTTPClient {
+  HTTPClient(
+    eventLoopGroup: HTTPClient.defaultEventLoopGroup, configuration: Vigil.clientConfiguration())
+}
+
+/// What `run` says of its one try to send to `base`, which fails.
+private func failure(sendingTo base: URL) async throws -> String {
+  let client = makeClient()
+  let said = Said()
+  let sender = Sender(
+    recorder: makeRecorder(nil), process: process,
+    transport: HTTPTransport(client: client, base: base, key: "k", limit: .seconds(5)),
+    say: { said.say($0) })
+  await sender.round()
+  try await client.shutdown()
+  return said.all.joined(separator: "\n")
+}
+
+/// What answers at vigil's address may name any other, which would be sent the server's lines, and its key.
+@Test func aRedirectIsNotFollowed() async throws {
+  let elsewhere = try Listener([.whole("200 OK")])
+  defer { elsewhere.stop() }
+  let moved = try Listener([
+    .whole("307 Temporary Redirect", headers: ["Location: \(try elsewhere.url.absoluteString)/"])
+  ])
+  defer { moved.stop() }
+  let said = try await failure(sendingTo: moved.url)
+  #expect(said.contains("http 307"), "\(said)")
+  #expect(moved.requests.count == 1)
+  #expect(
+    elsewhere.requests.isEmpty,
+    "a redirect followed carries the server's records to an address its configuration does not name"
+  )
+}
+
+/// The sender waits before it tries again, a wait that doubles: the client's own tries, one after another until the
+/// request's time is over, would hide from the operator what refused them, and hold the sender that long.
+@Test func aRefusedConnectionFailsItsSendAtOnce() async throws {
+  let said = try await failure(sendingTo: try #require(URL(string: "http://127.0.0.1:1")))
+  #expect(
+    said.contains("Connection refused"),
+    "a client that tries again itself says that the time was over, and not why: \(said)")
+}
+
 /// Else the sender would wait on it for good: no batch, no settings, and every held trace held on.
 @Test(.timeLimit(.minutes(1)), arguments: [Listener.Answer.After.isSilent, .trickles])
 func anAnswerThatDoesNotEndFailsItsSendAlone(after head: Listener.Answer.After) async throws {
@@ -386,8 +452,7 @@ func anAnswerThatDoesNotEndFailsItsSendAlone(after head: Listener.Answer.After) 
   defer { listener.stop() }
   let clock = Clock()
   let recorder = makeRecorder(nil, clock: clock)
-  let client = HTTPClient(
-    eventLoopGroup: HTTPClient.defaultEventLoopGroup, configuration: Vigil.clientConfiguration())
+  let client = makeClient()
   let said = Said()
   let sender = Sender(
     recorder: recorder, process: process,
