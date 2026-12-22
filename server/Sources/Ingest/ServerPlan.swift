@@ -115,8 +115,9 @@ extension LoggedError {
 /// The most problems the count records of one batch say together: far past what a process can meet in the minutes they
 /// count, and so few that at the most calls a project may send, every one of them such a batch, no sum over the minutes
 /// kept passes an Int64. SQLite's SUM fails where one does ("integer overflow"), and with it the daily pass of every
-/// project; a group's events in one release, which are kept as long as it is, would take over a year of such calls, and
-/// then fail that group's batches alone.
+/// project. A group's events in one release (`group_releases`) are kept as long as the release is, so over a year of such
+/// calls would pass one: then fails each batch that counts one more of that group, and holds back all its process sends;
+/// and sooner each brief that sums the group's events over its releases.
 let maxCountedProblems = 1_000_000_000
 
 /// A line written in no span.
@@ -257,7 +258,7 @@ public func plan(_ batch: API.SendServerRecords.Input) throws(IngestRefusal) -> 
   // each is held to the same, so their sum is far under an Int64's most
   let counted = plan.counted.reduce(0) { $0 + $1.count }
   guard counted <= maxCountedProblems else {
-    throw .over(parameter: "records.counted.count", value: counted, most: maxCountedProblems)
+    throw .tooManyCounted(together: counted, most: maxCountedProblems)
   }
   return plan
 }

@@ -304,6 +304,11 @@ extension APIError {
       self = .parameter(.invalid, parameter, "\(parameter) is \(value), under its least, \(least)")
     case .over(let parameter, let value, let most):
       self = .parameter(.invalid, parameter, "\(parameter) is \(value), past its most, \(most)")
+    case .tooManyCounted(let together, let most):
+      self = .parameter(
+        .invalid, "records",
+        "the counted records of this batch say \(together) problems together, past the most of one batch, \(most)"
+      )
     case .contextOfNoProblem(let parameter, let place):
       self = .parameter(
         .invalid, parameter,

@@ -149,6 +149,9 @@ public enum IngestRefusal: Error, Equatable, Sendable {
   case under(parameter: String, value: Int64, least: Int64)
   /// A count past the most it can be (`maxCountedProblems`).
   case over(parameter: String, value: Int, most: Int)
+  /// A server's batch whose count records together say more problems than one batch may (`maxCountedProblems`), each of
+  /// them within it.
+  case tooManyCounted(together: Int, most: Int)
   /// A line's `contextOf` that names no report or operation of the batch.
   case contextOfNoProblem(parameter: String, place: Int)
   /// A record sent as a problem's context by a sampled install, which sends every record of itself.

@@ -1,9 +1,10 @@
 import Domain
 import Foundation
-import Ingest
 import Reports
 import Testing
 import VigilServerWire
+
+@testable import Ingest
 
 private let trace = "0af7651916cd43dd8448eb211c80319c"
 private let root = "b7ad6b7169203331"
@@ -347,8 +348,7 @@ private func refusal(_ records: API.ServerRecord..., process: API.ServerProcess 
   #expect(refusal(counted(errors, 999_999_999), counted(failures, 1)) == nil)
   #expect(
     refusal(counted(errors, 999_999_999), counted(failures, 2))
-      == .over(
-        parameter: "records.counted.count", value: 1_000_000_001, most: 1_000_000_000))
+      == .tooManyCounted(together: 1_000_000_001, most: 1_000_000_000))
   for (operation, field) in [
     (API.CountedOperation(name: "", origin: "ios"), "name"),
     (API.CountedOperation(name: "GET /orders", origin: ""), "origin"),
@@ -356,5 +356,16 @@ private func refusal(_ records: API.ServerRecord..., process: API.ServerProcess 
     #expect(
       refusal(counted(.operation(operation)))
         == .empty(parameter: "records[0].counted.of.operation.\(field)"))
+  }
+}
+
+/// Every call a project may make, each with a batch's most counted problems, for all the days kept and the one being
+/// swept: SQLite's SUM of the minutes' counts fails past an Int64, and with it the daily pass of every project.
+@Test func theMostProblemsCountedOverTheDaysKeptFitAnInt64() {
+  var sum = Int64(maxCountedProblems)
+  for factor in [callsPerProjectPerSecond, 86_400, keptDays + 1] {
+    let (product, passes) = sum.multipliedReportingOverflow(by: Int64(factor))
+    #expect(!passes, "lower maxCountedProblems, or what was raised beside it")
+    sum = product
   }
 }

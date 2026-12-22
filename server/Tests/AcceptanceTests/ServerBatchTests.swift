@@ -123,7 +123,7 @@ private func settings(_ server: Server, key: String, process: API.ServerProcess)
   }
 }
 
-@Test func aServerBatchWithoutAVersionIsRefused() async throws {
+@Test func aServersBatchThatCannotBeTakenIsRefusedInItsFieldsWords() async throws {
   try await withServer { server in
     _ = try await createProject(server, "shop")
     let key = try await createServerKey(server, "shop")
@@ -131,11 +131,21 @@ private func settings(_ server: Server, key: String, process: API.ServerProcess)
     let before = API.LooseLine(
       line: line("a"), errorSite: nil, sampledAt: 1,
       before: [API.ContextLine(line: line("b"), span: nil)])
+    func counted(_ problems: Int) -> API.ServerRecord {
+      .counted(
+        API.CountedProblems(
+          of: .operation(API.CountedOperation(name: "GET /orders", origin: "shop-api")),
+          count: problems))
+    }
     for (records, process, parameter, words) in [
       ([], process(version: ""), "process.version", "is empty"),
       ([], process(service: "android"), "process.service", "which name the apps"),
       ([.line(loose)], process(), "records[0].line", "neither sampledAt nor errorSite"),
       ([.line(before)], process(), "records[0].line.before", "send them with one that has an"),
+      (
+        [counted(999_999_999), counted(2)], process(), "records",
+        "say 1000000001 problems together, past the most of one batch, 1000000000"
+      ),
     ] as [([API.ServerRecord], API.ServerProcess, String, String)] {
       let refused = try await send(server, key: key, records, process: process)
       #expect(refused.status == 400)
