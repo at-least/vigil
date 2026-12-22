@@ -230,7 +230,7 @@ import VigilServerWire
 }
 
 @Test func anIdIsRandomHexOfItsLength() {
-  // of 200 words one in 16 begins with a zero, which is no digit less
+  // of 300 words one in 16 begins with a zero, which is no digit less
   let traceIDs = (0..<100).map { _ in randomID(words: 2) }
   let spanIDs = (0..<100).map { _ in randomID(words: 1) }
   #expect(Set(traceIDs + spanIDs).count == 200)

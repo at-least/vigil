@@ -377,6 +377,37 @@ private func refusal(_ detail: String) -> String {
     said.all.last
       == "stopped with 2 lines and spans and 1 problems not sent, which are lost: connection refused"
   )
+  #expect(recorder.sent().isEmpty, "what is lost is held on for nobody")
+}
+
+/// Every record was sent, and the request that still ran logged on meanwhile.
+@Test func aStopSaysWhatWasRecordedDuringItsLastSend() async {
+  /// A vigil that stores each batch, during whose sending the server runs `meanwhile`.
+  struct SlowVigil: OneRPCSignedInTransport {
+    let vigil: ScriptedVigil
+    let meanwhile: @Sendable () -> Void
+    func send(_ request: OneRPCRequest) async throws(ScriptedVigil.Unreachable) -> OneRPCResponse {
+      meanwhile()
+      return try await vigil.send(request)
+    }
+  }
+  let recorder = makeRecorder(settings(rate: 1))
+  let running = VigilTracer(recorder: recorder).startSpan("GET /cart", context: .topLevel)
+  let context = running.context
+  let vigil = ScriptedVigil(settings: settings(rate: 1))
+  let said = Said()
+  let sender = Sender(
+    recorder: recorder, process: process, address: "http://vigil.test",
+    transport: SlowVigil(vigil: vigil) { recorder.log("late", in: context) },
+    say: { said.say($0) })
+  recorder.request("done")
+  await sender.finish()
+  #expect(vigil.batches.count == 1)
+  #expect(
+    said.all == [
+      "stopped with 1 lines and spans and 0 problems not sent, which are lost: recorded after the last send"
+    ])
+  running.end()
 }
 
 /// A vigil that takes a connection and never answers.
@@ -497,6 +528,28 @@ private func failure(sendingTo base: URL) async throws -> String {
     "a client that tries again itself says that the time was over, and not why: \(said)")
 }
 
+/// A vigil over HTTP whose first request may take a second, and each later one as long as any does.
+private final class HurriedAtFirst: OneRPCSignedInTransport {
+  let client: HTTPClient
+  let base: URL
+  private let isFirst = Mutex(true)
+
+  init(client: HTTPClient, base: URL) {
+    self.client = client
+    self.base = base
+  }
+
+  func send(_ request: OneRPCRequest) async throws(HTTPTransport.Failure) -> OneRPCResponse {
+    let isFirst = isFirst.withLock { first in
+      defer { first = false }
+      return first
+    }
+    var transport = HTTPTransport(client: client, base: base, key: "k")
+    if isFirst { transport.limit = .seconds(1) }
+    return try await transport.send(request)
+  }
+}
+
 /// Else the sender would wait on it for good: no batch, no settings, and every held trace held on.
 @Test(.timeLimit(.minutes(1)), arguments: [Listener.Answer.After.isSilent, .trickles])
 func anAnswerThatDoesNotEndFailsItsSendAlone(after head: Listener.Answer.After) async throws {
@@ -513,13 +566,13 @@ func anAnswerThatDoesNotEndFailsItsSendAlone(after head: Listener.Answer.After) 
   let said = Said()
   let sender = Sender(
     recorder: recorder, process: process, address: "http://vigil.test",
-    transport: HTTPTransport(
-      client: client, base: try listener.url, key: "k", limit: .milliseconds(200)),
+    transport: HurriedAtFirst(client: client, base: try listener.url),
     say: { said.say($0) })
   await sender.round()
+  #expect(listener.headsWritten == 1, "its answer's end was waited for, and not its head")
   #expect(
     said.all == [
-      "could not send to http://vigil.test, will try again: no whole answer in 0.2 seconds"
+      "could not send to http://vigil.test, will try again: no whole answer in 1.0 seconds"
     ])
   clock.advance(by: sendInterval)
   await sender.round()

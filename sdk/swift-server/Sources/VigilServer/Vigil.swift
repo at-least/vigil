@@ -127,9 +127,15 @@ extension Vigil.Configuration: CustomStringConvertible, CustomDebugStringConvert
   }
 }
 
-/// Writes a line where the server's operator reads it, or drops it where standard error takes none (a full disk, a reader
-/// gone): it is the last place the SDK can say anything, so nothing is left to say that in, and the server goes on.
-/// FileHandle's `write(_:)` stops the process on the same failure.
+/// Writes a line where the server's operator reads it, or drops it where the write fails (a full disk): it is the last
+/// place the SDK can say anything, so nothing is left to say that in, and the server goes on. FileHandle's `write(_:)`
+/// stops the process on the same failure.
+///
+/// Where standard error is a pipe whose reader has gone, the write raises SIGPIPE before it fails. On Linux the line is
+/// dropped all the same, as swift-nio has the whole process ignore the signal from its first socket on: the one the server
+/// listens on, or the first the SDK's client made. On macOS swift-nio turns the signal off for each of its sockets alone,
+/// so there it ends the process, as any write of the server's own to that pipe does, unless the server ignores it
+/// (`signal(SIGPIPE, SIG_IGN)`). The SDK does not: how a process takes its signals is the server's to set.
 private func sayOnStandardError(_ line: String) {
   do {
     try FileHandle.standardError.write(contentsOf: Data("vigil: \(line)\n".utf8))
@@ -140,7 +146,7 @@ private func sayOnStandardError(_ line: String) {
 
 /// Why `Vigil.run` does not start: vigil would refuse every batch of such a process.
 public enum SetUpRefusal: Error, Equatable, CustomStringConvertible {
-  /// A setting any text may be, but none.
+  /// The settings refused when they are "".
   public enum Setting: Sendable {
     case key, version, host
 
