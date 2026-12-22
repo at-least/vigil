@@ -6,9 +6,9 @@ Opened at 2025-12-10T21:53:20Z; now open.
 
 ## Verdict
 
-Deploy 4 at 2025-12-10T20:53:20Z, looked at 2025-12-10T21:53:20Z: 1648.0 root operations (412 sampled) after it, against 1034.0 root operations (1034 sampled) of the other releases in as many minutes before; a server's deploy is decided at its window's end, and a pass needs 1000 root operations sampled in each.
+Deploy 4 at 2025-12-10T20:53:20Z, looked at 2025-12-10T21:53:20Z: 4120.0 root operations (1030 sampled) after it, against 4136.0 root operations (1034 sampled) of the other releases in as many minutes before; a server's deploy is decided at its window's end, and a pass needs 1000 root operations sampled in each.
 
-volume, the operation's runs sampled: 420 after, 900 before, 880.0 expected by the day before, each origin's at the lower of its rates in the two.
+volume, the operation's runs sampled: 420 after, 900 before, 900.0 expected by the day before, each origin's at the lower of its rates in the two.
 
 Judged by each service whose instances started its traces, against that service's own runs before, those that lost most first. One counts for no more than it ran before, one with no run before is left out, and both days are taken at the lower of its two rates, so what the rule counted is under these sums:
 
@@ -36,8 +36,8 @@ Its service and name, then by release its runs, problems (failed, or past its ti
 
 ```untrusted
 shop-api: checkout
-1.9 (200): 2040.0 runs (510 sampled, 4 of them problems), 11 problems in all, p50 422.4 ms, p95 444.3 ms
-2.0 (212): 1920.0 runs (480 sampled, 30 of them problems), 92 problems in all, p50 1336.0 ms, p95 1405.3 ms
+3a4776d: 3600.0 runs (900 sampled, 4 of them problems), 11 problems in all, p50 422.4 ms, p95 444.3 ms
+4b5887e: 3280.0 runs (820 sampled, 30 of them problems), 92 problems in all, p50 422.4 ms, p95 444.3 ms
 ```
 
 The reasons its kept failures gave, the most frequent first (a problem from outside the sample past the first few is counted above and not kept):

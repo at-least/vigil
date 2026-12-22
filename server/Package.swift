@@ -255,7 +255,9 @@ let package = Package(
     .target(name: "Setup", dependencies: ["Domain"], swiftSettings: strict),
     .target(name: "Brief", dependencies: ["Domain", "Setup"], swiftSettings: strict),
     .testTarget(
-      name: "BriefTests", dependencies: ["Brief", "Domain", "Setup"], swiftSettings: strict),
+      // Verify, whose rules find what the briefs of a server's operation show
+      name: "BriefTests", dependencies: ["Brief", "Domain", "Setup", "Verify"],
+      swiftSettings: strict),
     .testTarget(name: "SetupTests", dependencies: ["Setup", "Domain"], swiftSettings: strict),
     .testTarget(name: "VerifyTests", dependencies: ["Verify", "Domain"], swiftSettings: strict),
     .target(name: "Keep", swiftSettings: strict),

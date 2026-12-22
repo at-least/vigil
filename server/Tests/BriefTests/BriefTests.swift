@@ -4,6 +4,7 @@ import Setup
 import Testing
 
 @testable import Brief
+@testable import Verify
 
 let at = Timestamp(rawValue: 1_765_400_000_000_000)
 let minute: Int64 = 60_000_000
@@ -196,41 +197,61 @@ func operationBrief(
     ], fixTerms: .rate(.problemsOverRuns, perThousand: 4.1, over: 1_212), unsettledFix: [])
 }
 
-/// A server's operation whose runs an app's instances began, and its own: judged on a whole day, or on the hours before
-/// the next deploy.
-func serverBrief(_ rule: OperationRule, _ day: DayServed) -> Brief {
-  var brief = operationBrief(
-    rule, before: rule == .volume ? 900 : 4, after: rule == .volume ? 420 : 30,
-    expected: rule == .volume ? 880 : 3.1, runs: 420, samples: [])
-  brief.kind = .server
-  brief.operation?.service = "shop-api"
+/// A server's operation whose runs two apps' instances began, and its own, with what the rule finds of them: judged on a
+/// whole day, or on the hours before the next deploy.
+func serverBrief(_ rule: OperationRule, _ day: DayServed) throws -> Brief {
+  func sampledAtAQuarter(_ records: Int) -> Counted {
+    Counted(sampled: Sampled(records: records), estimated: Estimated(weight: Double(records * 4)))
+  }
   func runs(_ sampled: Int, failed: Int) -> OriginRuns {
-    OriginRuns(
-      count: Counted(
-        sampled: Sampled(records: sampled), estimated: Estimated(weight: Double(sampled * 4))),
-      failed: Sampled(records: failed))
+    OriginRuns(count: sampledAtAQuarter(sampled), failed: Sampled(records: failed))
   }
-  let ios = (before: runs(600, failed: 3), after: runs(130, failed: 29))
-  let own = (before: runs(300, failed: 1), after: runs(290, failed: 1))
-  brief.operation?.origins = [
-    OriginFacts(service: "ios", before: ios.before, after: ios.after),
-    OriginFacts(service: "shop-api", before: own.before, after: own.after),
-    // a client of the deployed day alone, which hides no fall of the others'
-    OriginFacts(service: "android", before: .none, after: runs(400, failed: 0)),
+  let quarter = try #require(SamplingRate(rawValue: 0.25))
+  let origins: [(service: String, before: OriginRuns, after: OriginRuns)] = [
+    ("ios", runs(600, failed: 3), runs(130, failed: 29)),
+    ("shop-api", runs(300, failed: 1), runs(290, failed: 1)),
+    // a client of the deployed day alone, which hides neither a rise nor a fall of the others'
+    ("android", .none, runs(400, failed: 0)),
   ]
-  guard case .look(var deploy, var evidence, var found) = brief.opening else { return brief }
-  let windows = [(1, ios), (2, own), (3, (before: .none, after: runs(400, failed: 0)))].map {
-    id, runs in
-    OriginWindow(
-      before: runs.before,
-      after: OriginSeen(origin: ServiceID(rawValue: id), runs: runs.after, leastRate: .whole))
-  }
-  found.basis = rule == .volume ? .days(windows) : .origins(windows)
-  deploy.release = ReleaseName(version: "4b5887e", build: "")
+  let operation = OperationWindow(
+    name: "checkout", before: operationCounts(900, failed: 4, problems: 11, milliseconds: 400),
+    after: operationCounts(820, failed: 30, problems: 92, milliseconds: 420),
+    origins: origins.enumerated().map { id, origin in
+      OriginWindow(
+        before: origin.before,
+        after: OriginSeen(
+          origin: ServiceID(rawValue: Int64(id + 1)), runs: origin.after, leastRate: quarter))
+    })
+  let windows = Windows(
+    service: ServiceID(rawValue: 1),
+    before: Exposure(units: sampledAtAQuarter(1_034), crashed: .whole(0)),
+    after: Exposure(units: sampledAtAQuarter(1_030), crashed: .whole(0)), groups: [],
+    operations: [operation], holdsAWholeDay: day == .wholeDay)
+  let found = try #require(
+    operationRegressions(windows, of: .server).first {
+      $0.subject == .operation(service: windows.service, name: operation.name, rule: rule)
+    }, "no \(rule) is found of the runs of the brief: give it runs its rule finds one of")
+  var brief = operationBrief(rule, before: 0, after: 0, expected: 0, runs: 0, samples: [])
+  brief.kind = .server
+  let (before, after) = (
+    ReleaseName(version: "3a4776d", build: ""), ReleaseName(version: "4b5887e", build: "")
+  )
+  brief.operation = OperationFacts(
+    service: "shop-api", name: operation.name,
+    byRelease: [
+      .init(release: before, counts: operation.before),
+      .init(release: after, counts: operation.after),
+    ],
+    reasons: [.init(words: "card declined", count: 21), .init(words: "offline", count: 9)],
+    origins: origins.map {
+      OriginFacts(service: $0.service, before: $0.before, after: $0.after)
+    })
+  guard case .look(var deploy, var evidence, _) = brief.opening else { return brief }
+  deploy.release = after
   evidence.service = .server(day)
   evidence.unitsToDecide = Sampled(records: 1_000)
-  evidence.before.crashed = .whole(0)
-  evidence.after.crashed = .whole(0)
+  evidence.before = windows.before
+  evidence.after = windows.after
   evidence.regressions = [found]
   brief.opening = .look(deploy, evidence, found)
   return brief
@@ -349,8 +370,6 @@ let briefs: [(name: String, markdown: String)] = {
         operationBrief(.volume, before: 900, after: 12, expected: 358.6, runs: 412, samples: []))
     ),
     ("untrackedOperation", render(untrackedOperation)),
-    ("serverVolume", render(serverBrief(.volume, .wholeDay))),
-    ("serverFailureRate", render(serverBrief(.failureRate, .underADay))),
     (
       "setup",
       render(
@@ -373,11 +392,25 @@ let briefs: [(name: String, markdown: String)] = {
 
 @Test(arguments: briefs.map(\.name)) func eachRulesBriefIsItsGoldenFile(_ name: String) throws {
   let markdown = try #require(briefs.first { $0.name == name }?.markdown)
+  #expect(try markdown == golden(name, recording: markdown), "\(name).md")
+}
+
+@Test func aServersOperationsBriefsAreTheirGoldenFiles() throws {
+  for (name, rule, day) in [
+    ("serverVolume", .volume, .wholeDay), ("serverFailureRate", .failureRate, .underADay),
+  ] as [(String, OperationRule, DayServed)] {
+    let markdown = render(try serverBrief(rule, day))
+    #expect(try markdown == golden(name, recording: markdown), "\(name).md")
+  }
+}
+
+/// The golden file of the name, which `RECORD_BRIEFS=1` first writes `markdown` to.
+private func golden(_ name: String, recording markdown: String) throws -> String {
   let file = goldens.appending(path: "\(name).md")
   if ProcessInfo.processInfo.environment["RECORD_BRIEFS"] == "1" {
     try Data(markdown.utf8).write(to: file)
   }
-  #expect(markdown == (try String(contentsOf: file, encoding: .utf8)), "\(name).md")
+  return try String(contentsOf: file, encoding: .utf8)
 }
 
 @Test func aWindowsUnsymbolicatedErrorsAreSaidWithTheFilesTheyLackedInAFence() {
@@ -680,16 +713,16 @@ let untrackedWeek = Untracked(
 }
 
 /// An operation whose one origin is its own service has nothing to tell apart.
-@Test func anOperationsOneOriginOfItsOwnIsNotSaid() {
-  var brief = serverBrief(.failureRate, .wholeDay)
+@Test func anOperationsOneOriginOfItsOwnIsNotSaid() throws {
+  var brief = try serverBrief(.failureRate, .wholeDay)
   #expect(render(brief).contains("Judged by each service"))
   brief.operation?.origins.removeAll { $0.service != "shop-api" }
   #expect(!render(brief).contains("Judged by each service"))
 }
 
 /// The origin that failed most is never the one cut.
-@Test func aBriefsOriginsAreThoseThatMovedMost() {
-  var brief = serverBrief(.failureRate, .wholeDay)
+@Test func aBriefsOriginsAreThoseThatMovedMost() throws {
+  var brief = try serverBrief(.failureRate, .wholeDay)
   brief.operation?.origins = (1...12).map { n in
     OriginFacts(
       service: "client-\(n)", before: .none,
@@ -702,8 +735,8 @@ let untrackedWeek = Untracked(
 }
 
 /// Which of the origins that moved alike are cut rests on their names, never on the order they were stored in.
-@Test func originsThatMovedAlikeAreShownByName() {
-  var brief = serverBrief(.failureRate, .wholeDay)
+@Test func originsThatMovedAlikeAreShownByName() throws {
+  var brief = try serverBrief(.failureRate, .wholeDay)
   let names = "abcdefghijkl".map { "client-\($0)" }
   brief.operation?.origins = names.map { name in
     OriginFacts(
@@ -718,8 +751,8 @@ let untrackedWeek = Untracked(
 }
 
 /// A look before a server's window ends opens a new error's finding, and has judged nothing else.
-@Test func aServersOpenWindowIsSaidToHaveJudgedNoOperation() {
-  let open = render(serverBrief(.failureRate, .windowStillOpen))
+@Test func aServersOpenWindowIsSaidToHaveJudgedNoOperation() throws {
+  let open = render(try serverBrief(.failureRate, .windowStillOpen))
   #expect(open.contains("judged no rate, duration or volume"), "\(open)")
   #expect(!open.contains("no operation's volume was judged"), "\(open)")
 }
