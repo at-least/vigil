@@ -114,8 +114,9 @@ public let rateHeldFor: Int64 = 2 * 24 * 3_600 * 1_000_000
 /// What `service set` wrote: what an SDK is answered with, and what ingest samples by.
 public struct ServiceSettings: Equatable, Sendable, Codable {
   public var rate: SamplingRate
-  /// The rates `rate` replaced within `rateHeldFor` of the last change, oldest first: installs and processes take a
-  /// new rate over a day, so a batch sent at any of them is still taken.
+  /// The rates `rate` replaced, oldest first, each with when. Every reader takes those still held at the time it asks
+  /// about: ingest now, as installs and processes take a new rate over a day; `leastRate` when a deploy's window began,
+  /// which may be days ago, so none is dropped here for being no longer held now.
   public var replacedRates: [ReplacedRate]
   /// A line at or above it is a logged error, sent as a report of its own.
   public var threshold: Severity
@@ -136,19 +137,16 @@ public struct ServiceSettings: Equatable, Sendable, Codable {
   public static let initial = ServiceSettings(
     rate: .whole, replacedRates: [], threshold: .error, budgets: [])
 
-  /// The settings with `rate` set at `now`: the current one joins the replaced rates when it changes, and those
-  /// replaced more than `rateHeldFor` before `now` go.
+  /// The settings with `rate` set at `now`: the current one joins the replaced rates when it changes.
   public func settingRate(_ rate: SamplingRate, at now: Timestamp) -> ServiceSettings {
     guard rate != self.rate else { return self }
     var settings = self
-    settings.replacedRates.removeAll { !$0.isHeld(at: now) }
     settings.replacedRates.append(ReplacedRate(rate: self.rate, replacedAt: now))
     settings.rate = rate
     return settings
   }
 
-  /// Whether a record sent at `rate` is taken at `now`: the current rate, or one replaced within `rateHeldFor`. The
-  /// replaced rates are read by their time here, as nothing prunes them while the rate is not set again.
+  /// Whether a record sent at `rate` is taken at `now`: the current rate, or one replaced within `rateHeldFor`.
   public func holds(_ rate: SamplingRate, at now: Timestamp) -> Bool {
     rate == self.rate || replacedRates.contains { $0.rate == rate && $0.isHeld(at: now) }
   }

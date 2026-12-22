@@ -175,7 +175,8 @@ window's rows, never the table's.
   threshold, each operation's time budget, and what an app's SDK is answered with; beside the rate, each rate it
   replaced with when (`replacedRates`), which ingest still takes for `rateHeldFor` after (an install asks for
   its settings once a day, and a batch sealed before may wait a day on its device), so two changes within that time
-  refuse no install that asked before both; a change drops the replaced rates past it.
+  refuse no install that asked before both. A replaced rate stays in the row past that time, as a deploy's volume is
+  judged by those held when its window began (`leastRate`), however late its look; every reader goes by the time.
 - `releases(id, service_id, version, build, registered_at NULL, commits JSON NULL, debug_ids JSON, app_binaries JSON
   NULL)`, `UNIQUE(service_id, version, build)`; a server's release has no build, kept as `''`. `debug_ids` holds every
   debug id of the app's own the release named, with its kind and, when a report's frame said it, its binary's file name

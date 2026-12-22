@@ -114,10 +114,9 @@ let at = Timestamp(rawValue: 1_765_400_000_000_000)
     settings.settingRate(third, at: second).heldRates(at: second) == [third, tenth, .whole])
   #expect(!settings.holds(third, at: second.adding(rateHeldFor + 1)))
   #expect(settings.holds(tenth, at: second.adding(rateHeldFor * 100)))
-  // a change past two days drops what it replaced past them
-  let later = settings.settingRate(.whole, at: second.adding(rateHeldFor + 1))
-  #expect(
-    later.replacedRates == [ReplacedRate(rate: tenth, replacedAt: second.adding(rateHeldFor + 1))])
+  // a change past two days brings none of what was replaced before them back
+  let past = second.adding(rateHeldFor + 1)
+  #expect(settings.settingRate(.whole, at: past).heldRates(at: past) == [.whole, tenth])
 }
 
 @Test func aServicesKindIsToldByItsName() {
@@ -246,6 +245,10 @@ let at = Timestamp(rawValue: 1_765_400_000_000_000)
   #expect(settings.leastRate(since: at.adding(2 * hour)) == tenth)
   #expect(settings.leastRate(since: at.adding(hour + rateHeldFor)) == tenth)
   #expect(settings.leastRate(since: at.adding(hour + rateHeldFor + 1)) == half)
+  // set once more inside the window, when what it replaced first is no longer taken, but was when the window began
+  let again = settings.settingRate(.whole, at: at.adding(3 * hour + rateHeldFor))
+  #expect(!again.holds(tenth, at: at.adding(3 * hour + rateHeldFor)))
+  #expect(again.leastRate(since: at.adding(hour + rateHeldFor)) == tenth)
 }
 
 /// A count at one rate on both days is itself: 40 records' weights at 0.03 come back as 39.99999999999999 runs.
