@@ -1,3 +1,4 @@
+import Foundation
 import SwiftParser
 import SwiftSyntax
 
@@ -34,13 +35,14 @@ public struct RepositoryFile: Sendable {
 
 /// The checks of the repository's texts and build files (server/SPEC.md section 8): no text marks whose decision a
 /// sentence is, a symbol file has one name, every ported Swift file is in the notices, no fixture names an account,
-/// no build file takes anything of Sentry's, the SDKs and the gate take only their allowed dependencies, the two SDKs
+/// no build file takes anything of Sentry's, the SDKs and the gate take only their allowed dependencies, the servers' SDK
+/// is tested with the packages the server is built with, the two SDKs
 /// offer one surface, a value written in two files is one in both, no document gives a constant's value, texts point at
 /// what exists, and RUNBOOK.md lists the journal's lines and the settings as the server has them.
 public func check(_ files: [RepositoryFile]) async -> [Finding] {
   let checks: [@Sendable ([RepositoryFile]) -> [Finding]] = [
     ownerMarks, otherSymbolFileNames, unnoticedPorts, accountsInFixtures, sentryInBuildFiles,
-    sdkDependencies, gateDependencies, sdkSurfaces, swiftCaps, sharedValueChecks,
+    sdkDependencies, serverSDKPins, gateDependencies, sdkSurfaces, swiftCaps, sharedValueChecks,
     constantsInDocuments, danglingPointers, runbook,
   ]
   // side by side: one after another they took 1.6 s of the gate
@@ -674,6 +676,66 @@ func serverSDKManifest(_ manifest: String) -> [Finding] {
         "takes the product \(product.name ?? "<not a string literal>") of \(product.package ?? "<not a string literal>"): "
           + "remove it, since the SDK takes "
           + serverSDKPackages.flatMap { $0.products.sorted() }.joined(separator: ", ") + " alone"))
+  }
+  return findings
+}
+
+/// A Package.resolved, what this reads of it.
+private struct ResolvedPackages: Decodable {
+  struct Pin: Decodable {
+    struct State: Decodable {
+      var version: String?
+      var revision: String
+    }
+    var identity: String
+    var state: State
+  }
+  var pins: [Pin]
+}
+
+/// The servers' SDK asks for its packages by their floors, so SwiftPM resolves its own tests to whatever is newest on the
+/// day: each package the server's build has too is pinned as there, or one run of the gate would test the SDK on two sets
+/// of versions, its unit tests on one and the acceptance tests on the other.
+func serverSDKPins(_ files: [RepositoryFile]) -> [Finding] {
+  let (sdk, server) = ("sdk/swift-server/Package.resolved", "server/Package.resolved")
+  var resolved: [[ResolvedPackages.Pin]] = []
+  for path in [sdk, server] {
+    guard let file = files.first(where: { $0.path == path }),
+      let read = try? JSONDecoder().decode(ResolvedPackages.self, from: Data(file.bytes))
+    else {
+      return [
+        Finding(
+          place: path,
+          message:
+            "is no Package.resolved this reads, so the servers' SDK's packages are not compared with the server's: run "
+            + "swift package --package-path \(path.split(separator: "/").dropLast().joined(separator: "/")) resolve"
+        )
+      ]
+    }
+    resolved.append(read.pins)
+  }
+  var findings: [Finding] = []
+  var compared = 0
+  for pin in resolved[0] {
+    guard let own = resolved[1].first(where: { $0.identity == pin.identity }) else { continue }
+    compared += 1
+    guard own.state.revision != pin.state.revision else { continue }
+    func said(_ state: ResolvedPackages.Pin.State) -> String { state.version ?? state.revision }
+    findings.append(
+      Finding(
+        place: sdk,
+        message:
+          "pins \(pin.identity) at \(said(pin.state)), and \(server) at \(said(own.state)): write the \"state\" of "
+          + "\(server) there, as the SDK is tested on the versions the server's acceptance tests run it with"
+      ))
+  }
+  if compared == 0 {
+    findings.append(
+      Finding(
+        place: sdk,
+        message:
+          "names no package \(server) does, so none is compared: correct serverSDKPins in checks/Sources/GateChecks/RepositoryChecks.swift if either moved"
+      ))
   }
   return findings
 }

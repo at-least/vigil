@@ -642,10 +642,13 @@ Hummingbird's `TracingMiddleware` and other libraries on that API make reach it 
 code. It is configured with the vigil URL, the project's `server` ingest key, its service's name, its version (the
 commit) and its environment, and makes an instance id at each start; its host is the system's name for the machine unless
 the server gives another. It takes the packages and products of `serverSDKPackages`
-(checks/Sources/GateChecks/RepositoryChecks.swift) alone, which the gate's dependency check holds: AsyncHTTPClient sends, as URLSession on Linux
-is FoundationNetworking, a separate implementation over libcurl; and swift-nio is what AsyncHTTPClient is built on, so in
-every build that has it, and is named because a request's method and body are its types, whose members a file may read
-only of a module its target names (`MemberImportVisibility`).
+(checks/Sources/GateChecks/RepositoryChecks.swift) alone, which the gate's dependency check holds: AsyncHTTPClient
+sends, as URLSession on Linux is FoundationNetworking, a separate implementation over libcurl. Each is asked for by a
+floor (`from:`), as a library that pins one version refuses every server that has another; the floor is the version
+server/Package.swift pins, on which the acceptance tests run the SDK, and its own tests run on the server's versions
+too (the gate holds both). swift-nio is what AsyncHTTPClient is built on, so in every build that has it, and is named
+because a request's method and body are its types, whose members a file may read only of a module its target names
+(`MemberImportVisibility`).
 
 It speaks an API of its own, sdk/swift/Schema/server-v1, apart from the apps', as a released method freezes every type
 it holds and no app needs a server's: `GetServerSettings` at its start and whenever vigil's last answer, a batch's too, is
@@ -1504,7 +1507,7 @@ Each was met in the Go server this one replaces or in the Swift ports, but 16, w
     alone, and sdk/swift/Package.swift also VigilWireServer, depending on VigilWire alone, VigilServerWire, and
     VigilServerWireServer, depending on VigilServerWire alone; sdk/swift-server/Package.swift takes the
     packages of `serverSDKPackages` and the products listed with each alone, of sdk/swift's the VigilServerWire
-    target; checks/Package.swift takes
+    target, and its Package.resolved pins what server/Package.resolved does; checks/Package.swift takes
     swift-syntax, OneRPC and ProcessRunner alone. The packages server/Package.swift names are held by the manifest check
     against the list of section 10, by URL (its direct ones: what they bring is theirs).
   - The two SDKs offer one surface: every declaration an app can name (Swift read with swift-syntax, Kotlin by its

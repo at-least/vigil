@@ -480,6 +480,38 @@ private let serverSDK = """
   }
 }
 
+@Test func theServersSDKIsTestedOnTheServersVersions() {
+  func resolved(_ pins: [(identity: String, version: String)]) -> String {
+    let listed = pins.map {
+      #"{"identity": "\#($0.identity)", "state": {"revision": "r\#($0.version)", "version": "\#($0.version)"}}"#
+    }
+    return #"{"pins": [\#(listed.joined(separator: ", "))], "version": 3}"#
+  }
+  func said(sdk: String) -> [Finding] {
+    serverSDKPins([
+      RepositoryFile(
+        path: "server/Package.resolved",
+        text: resolved([("hummingbird", "2.29.0"), ("swift-nio", "2.106.0")])),
+      RepositoryFile(path: "sdk/swift-server/Package.resolved", text: sdk),
+    ])
+  }
+  // one the server does not take is the SDK's own
+  #expect(said(sdk: resolved([("swift-nio", "2.106.0"), ("other", "1.0.0")])) == [])
+  #expect(
+    said(sdk: resolved([("swift-nio", "2.106.1")])) == [
+      Finding(
+        place: "sdk/swift-server/Package.resolved",
+        message:
+          "pins swift-nio at 2.106.1, and server/Package.resolved at 2.106.0: write the \"state\" of "
+          + "server/Package.resolved there, as the SDK is tested on the versions the server's acceptance tests run it "
+          + "with")
+    ])
+  // what reads too little says so
+  #expect(said(sdk: resolved([])).map(\.place) == ["sdk/swift-server/Package.resolved"])
+  #expect(said(sdk: "pins").map(\.place) == ["sdk/swift-server/Package.resolved"])
+  #expect(serverSDKPins([]).map(\.place) == ["sdk/swift-server/Package.resolved"])
+}
+
 @Test func theChecksPackageTakesSwiftSyntaxOneRPCAndProcessRunnerAlone() {
   let path = "checks/Package.swift"
   let manifest = """

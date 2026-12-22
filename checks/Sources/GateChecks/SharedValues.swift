@@ -64,6 +64,19 @@ private func exitNumber(_ kotlinName: String, _ swiftName: String) -> SharedValu
     places: [constant(kotlin + "Exits.kt", kotlinName), constant(exits, swiftName)])
 }
 
+/// A package the servers' SDK and the server both take, by the last part of its URL.
+func sdkFloor(_ package: String) -> SharedValue {
+  SharedValue(
+    what: "the oldest \(package) the servers' SDK takes",
+    why:
+      "the server's acceptance tests run the SDK on the version server/Package.swift pins, so another floor is a "
+      + "version nothing ran it on",
+    places: [
+      text("server/Package.swift", #"/\#(package)\.git", exact: "([\d.]+)""#),
+      text("sdk/swift-server/Package.swift", #"/\#(package)\.git", from: "([\d.]+)""#),
+    ])
+}
+
 private let ndk = #"ndk(?:Version = '|=|/|;)([\d.]+)"#
 private let dockerfile = "onegate.Dockerfile"
 
@@ -107,6 +120,8 @@ let sharedValues: [SharedValue] = [
     places: [
       constant(domain + "Text.swift", "maxNameLength"), constant(serverSDK, "maxNameLength"),
     ]),
+  sdkFloor("swift-log"), sdkFloor("swift-distributed-tracing"), sdkFloor("async-http-client"),
+  sdkFloor("swift-nio"),
   exitNumber("REASON_SIGNALED", "signaled"),
   exitNumber("REASON_LOW_MEMORY", "lowMemory"),
   exitNumber("REASON_CRASH", "crash"),

@@ -74,6 +74,25 @@ private let swiftFile = """
   #expect(said("const val CAP = \"not ended\"", "static let cap = \"ended\"") == 1)
 }
 
+/// A library that pins an exact version refuses every server that has another, so the SDK gives a floor, and the floor is
+/// what the server runs it on.
+@Test func theServersSDKsFloorIsTheServersOwnVersion() {
+  func said(sdk: String) -> [String] {
+    let url = "https://github.com/apple/swift-nio.git"
+    return sharedValueChecks(
+      [
+        RepositoryFile(
+          path: "server/Package.swift", text: ".package(url: \"\(url)\", exact: \"2.106.0\"),"),
+        RepositoryFile(
+          path: "sdk/swift-server/Package.swift", text: ".package(url: \"\(url)\", \(sdk)),"),
+      ], values: [sdkFloor("swift-nio")]
+    ).map(\.place)
+  }
+  #expect(said(sdk: "from: \"2.106.0\"") == [])
+  #expect(said(sdk: "from: \"2.107.0\"") == ["server/Package.swift:1"])
+  #expect(said(sdk: "exact: \"2.106.0\"") == ["sdk/swift-server/Package.swift"])
+}
+
 /// One query reads both platforms' lines of the SDK's own, so their words are one.
 @Test func aLineOneSDKWordsOtherwiseIsRefused() {
   func said(

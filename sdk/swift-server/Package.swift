@@ -19,6 +19,8 @@ let package = Package(
   dependencies: [
     // VigilServerWire, the servers' API
     .package(path: "../swift"),
+    // each by a floor, as a library that pins one version refuses every server that has another: the floor is the version
+    // server/Package.swift pins, which the acceptance tests run the SDK on
     .package(url: "https://github.com/apple/swift-log.git", from: "1.18.0"),
     .package(url: "https://github.com/apple/swift-distributed-tracing.git", from: "1.8.0"),
     // the Swift Server Workgroup's client: URLSession on Linux is a separate implementation over libcurl
