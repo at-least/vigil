@@ -125,8 +125,9 @@ extension WriteTx {
 }
 
 /// A server's logged error that vigil could not read or group, which every one is, as its site is in the source: a fault of
-/// vigil's own. It fails its batch, which its process holds and sends again to the vigil that is mended, where a row
-/// stored with a reason alone would be counted by nothing and told to nobody.
+/// vigil's own. It fails its batch, which its process holds and sends again until a mended vigil stores it, where a row
+/// stored with a reason alone would be counted by nothing and told to nobody. What that costs the process, which sends
+/// nothing else meanwhile, server/SPEC.md 4 says at `reports`.
 struct ServerErrorNotGrouped: Error, Equatable, CustomStringConvertible {
   /// Its site, and never its message, which is the user's text.
   var site: LoggedError.Site

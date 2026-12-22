@@ -300,9 +300,8 @@ extension Service {
       == [["INTEGER 1", "NULL"], ["INTEGER 2", "INTEGER 1"]])
 }
 
-/// Its read made to fail, as no error a server sends does: it is stored nowhere without a word, and what is said names its
-/// site and not its message.
-@Test func aServersErrorThatIsNotReadFailsItsBatch() throws {
+/// Its read made to fail, as no error a server sends does: what is said names its site and not its message.
+@Test func aServersErrorThatIsNotReadIsNamedByItsSite() throws {
   let error = try #require(line("card 4242 declined", isError: true).error).error
   #expect(try readServerError(error).read.exceptions.map(\.message) == ["card 4242 declined"])
   let refused = #expect(throws: ServerErrorNotGrouped.self) {
@@ -313,6 +312,37 @@ extension Service {
     refused?.description
       == "a fault of vigil's: a server's logged error at Shop/Orders.swift:41 was not read (tooMuchWork), so its "
       + "batch is not stored")
+}
+
+/// No server's record holds such an error, as its site is a source's place: the frame of a class R8 renamed, read without
+/// its mapping, makes no group. Its batch fails whole, and is stored under the same id once each of its errors is grouped.
+@Test func aServersErrorThatMakesNoGroupFailsItsBatch() async throws {
+  let (service, _, _) = try await makeService()
+  let stack = LoggedError.Site.jvm([
+    LoggedError.JVMFrame(className: "a.b", method: "c", file: "r8-map-id-0a1b", line: 1)
+  ])
+  var ungrouped = line("no stock", isError: true)
+  ungrouped.error?.error.site = stack
+  func errors(_ second: PlannedServerLine) -> ServerPlan {
+    batch(
+      loose: [line("card declined", isError: true), second].map {
+        PlannedLooseLine(line: $0, sampledAt: nil, before: [])
+      })
+  }
+  let failed = await #expect(throws: ServerErrorNotGrouped.self) {
+    _ = try await service.send(errors(ungrouped))
+  }
+  #expect(failed == ServerErrorNotGrouped(site: stack, unread: nil))
+  #expect(
+    failed?.description
+      == "a fault of vigil's: a server's logged error at a.b.c was read and made no group, so its batch is not stored"
+  )
+  for table in ["batches", "releases", "deploys", "instances", "groups", "reports", "lines"] {
+    #expect(try await service.store.storedRows(table, []).isEmpty, "\(table)")
+  }
+  let sent = try await service.send(errors(line("no stock", isError: true)))
+  #expect(sent.reports == 2)
+  #expect(sent.lines == 2)
 }
 
 @Test func aServersProcessKeepsItsHostOnce() async throws {
