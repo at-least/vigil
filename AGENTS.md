@@ -10,16 +10,16 @@ README.md (Running it) says what runs the gate, when and where. What failed on G
 address, is a note on the commit: `git fetch origin '+refs/notes/*:refs/notes/*' && git notes --ref=gate-failed show <commit>`;
 `gh run view <id> --log-failed` has the rest. What failed on macOS the mini's `onegate test-main` tells this
 repository's session. A change that needs the Mac's word before it is on main has it from
-`onegate test` on the mini.
+`on-mini onegate test`, run from the checkout on boss.
 
 ## On macOS
 
 What an agent runs by hand is done on boss, but for this, which is the mini's alone:
 
-- The Swift SDK's acceptance and end-to-end tests: `onegate test` on the mini builds AcceptanceTests with
+- The Swift SDK's acceptance and end-to-end tests: `on-mini onegate test` builds AcceptanceTests with
   VigilSDK (macOS alone), and `theIOSAppsReleaseStepAndLaunchReachTheServer` needs xcodegen (Homebrew) and runs in a
   simulator the gate makes for the run and deletes after it.
-- The Swift SDK: `onegate test` on the mini builds the root `Package.swift`, which an app takes the SDK by, and runs
+- The Swift SDK: `on-mini onegate test` builds the root `Package.swift`, which an app takes the SDK by, and runs
   `sdk/swift`'s tests.
 - The reference answers of Apple's tools, which the server's `swift test` reads on any machine:
   `server/testdata/debuginfo/record-atos.sh` (atos; after a fixture is rebuilt or `record-llvm-symbolizer.sh` ran on
