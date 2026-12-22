@@ -104,12 +104,13 @@ public struct Vigil: Sendable {
   }
 }
 
-/// Every text of it leaves the key out, as a server may log what it was set up with, and a line goes to vigil too.
+/// Every text of it leaves the key out, and a url that holds a user or a password, as a server may log what it was set up
+/// with, and a line goes to vigil too.
 extension Vigil.Configuration: CustomStringConvertible, CustomDebugStringConvertible,
   CustomReflectable
 {
   public var description: String {
-    "Vigil.Configuration(url: \(url), key: not shown, service: \(service), version: \(version), "
+    "Vigil.Configuration(url: \(shownURL), key: not shown, service: \(service), version: \(version), "
       + "environment: \(environment), host: \(host))"
   }
 
@@ -120,7 +121,7 @@ extension Vigil.Configuration: CustomStringConvertible, CustomDebugStringConvert
     Mirror(
       self,
       children: [
-        "url": url, "key": "not shown", "service": service, "version": version,
+        "url": shownURL, "key": "not shown", "service": service, "version": version,
         "environment": environment, "host": host,
       ], displayStyle: .struct)
   }
@@ -154,6 +155,8 @@ public enum SetUpRefusal: Error, Equatable, CustomStringConvertible {
   }
 
   case notAURL(String)
+  /// The url holds a user or a password: the refusal holds nothing of it, as this is printed.
+  case namesAUser
   case notAServersName(String)
   /// The setting is "".
   case empty(Setting)
@@ -164,6 +167,9 @@ public enum SetUpRefusal: Error, Equatable, CustomStringConvertible {
     switch self {
     case .notAURL(let url):
       "vigil's url is \"\(url)\", which is no http or https URL with a host: give vigil's address, as https://vigil.example.com"
+    case .namesAUser:
+      "vigil's url holds a user or a password, before an @, and is not shown here for that: give vigil's address without "
+        + "them, as https://vigil.example.com, as vigil knows a server by its key alone"
     case .notAServersName(let name):
       "vigil's service is \"\(name)\", which vigil refuses as a server's name: give a lower-case letter, then lower-case "
         + "letters, digits and hyphens, at most \(maxNameLength) in all, and no app's: "
@@ -178,11 +184,25 @@ public enum SetUpRefusal: Error, Equatable, CustomStringConvertible {
 }
 
 extension Vigil.Configuration {
+  fileprivate var isHTTPWithAHost: Bool {
+    ["http", "https"].contains(url.scheme?.lowercased()) && url.host()?.isEmpty == false
+  }
+
+  /// Whether the url holds a user or a password; of one that is no http URL with a host, as `user:password@vigil` reads,
+  /// whether it holds the @ they stand before.
+  fileprivate var holdsAUser: Bool {
+    url.user() != nil || url.password() != nil
+      || (!isHTTPWithAHost && url.absoluteString.contains("@"))
+  }
+
+  fileprivate var shownURL: String {
+    holdsAUser ? "not shown, as it holds a user or a password" : url.absoluteString
+  }
+
   /// The process as each batch names it, an instance of its own at each start.
   func process() throws(SetUpRefusal) -> API.ServerProcess {
-    guard ["http", "https"].contains(url.scheme?.lowercased()), url.host()?.isEmpty == false else {
-      throw .notAURL(url.absoluteString)
-    }
+    guard !holdsAUser else { throw .namesAUser }
+    guard isHTTPWithAHost else { throw .notAURL(url.absoluteString) }
     guard isServersName(service) else { throw .notAServersName(service) }
     let texts: [(SetUpRefusal.Setting, String)] = [
       (.key, key), (.version, version), (.host, host),

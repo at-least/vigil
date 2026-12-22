@@ -21,6 +21,9 @@ private func configuration(
   let cases: [(Vigil.Configuration, SetUpRefusal)] = [
     (try configuration(url: "vigil.example.com"), .notAURL("vigil.example.com")),
     (try configuration(url: "ftp://vigil.example.com"), .notAURL("ftp://vigil.example.com")),
+    (try configuration(url: "https://ann:k3yword@vigil.example.com"), .namesAUser),
+    (try configuration(url: "https://k3yword@vigil.example.com"), .namesAUser),
+    (try configuration(url: "ann:k3yword@vigil.example.com"), .namesAUser),
     (try configuration(service: "Shop"), .notAServersName("Shop")),
     (try configuration(service: ""), .notAServersName("")),
     (try configuration(service: "1shop"), .notAServersName("1shop")),
@@ -56,6 +59,18 @@ private func configuration(
     #expect(!text.contains("k3y"), "\(text)")
     // the rest is what its reader looks for
     #expect(text.contains(shop), "\(text)")
+  }
+}
+
+/// The password in an address is no key of vigil's, and `run` refuses it: a server may log what it was set up with before.
+@Test func aConfigurationsTextsHoldNoPassword() throws {
+  let configuration = try configuration(url: "https://ann:s3cret@vigil.example.com")
+  var dumped = ""
+  dump(configuration, to: &dumped)
+  for text in [String(describing: configuration), String(reflecting: configuration), dumped] {
+    #expect(!text.contains("s3cret"), "\(text)")
+    #expect(!text.contains("ann"), "\(text)")
+    #expect(text.contains("not shown, as it holds a user or a password"), "\(text)")
   }
 }
 
