@@ -1336,14 +1336,13 @@ Each was met in the Go server this one replaces or in the Swift ports, but 16, w
   request through a Hummingbird server with the SDK to the harness.
 - **Android end to end** on Linux, on an emulator of the run's own (API 34, e2e/android/emulator.sh), AcceptanceTests'
   `anAndroidAppsCrashesAreBriefedWithTheirFrames`, run when `ANDROID_HOME` is set. VigilHarness's `withEmulator` starts
-  the emulator, on an AVD made for the run, and ends it when the test passed or failed, and fails the test where a
-  process of it is left alive, so runs on one machine share no device. The emulator binds the first free pair of ports
-  itself, which two that start at once cannot both have, and the test holds the pair it would take first where that is
-  free, which shows that it finds another. The adb server is the run's own too, at a port of its own, and looks for no
-  other run's emulator: one shared by the machine's runs ends with the run that started it, and takes along the
-  `adb reverse` the app reaches the harness server by. The test builds the e2e app's release
-  with the SDK, runs `release.sh` (mapping, native libraries, registration with the APK's version and build) against a
-  harness server, deploys that release by the emulator's install beside two of the test's after a baseline, crashes
+  the emulator and an adb server for the run alone, ends both when the test passed or failed, and fails the test where a
+  process of them is left alive or the emulator holds a file open for writing outside the run's folder; its comment says
+  why the adb server is not shared. So runs on one machine share no device. The emulator takes the first pair of ports it
+  finds free: the test holds the pair it would take first, or says that another process does, and expects another. It
+  expects its adb server to list its own emulator alone. The test builds the e2e app's release with the SDK, runs
+  `release.sh` (mapping, native libraries, registration with the APK's version and build) against a harness server,
+  deploys that release by the emulator's install beside two of the test's after a baseline, crashes
   Java and native code, relaunches, which logs an error from a class R8 renamed, and asserts through the CLI, an hour
   later by the clock lever, that each crash's and the logged error's new_error brief names the retraced and
   symbolicated frames, the logged error's past the SDK's own, and that the project has no setup gap. Its three launches

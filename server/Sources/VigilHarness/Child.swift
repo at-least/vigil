@@ -190,12 +190,14 @@ final class Child: Sendable {
   func stop(killingAfter limit: Duration) async {
     let killing = Task {
       try await Task.sleep(for: limit)
-      state.withLock { state in
-        if state.ended == nil {
-          FileHandle.standardError.write(
-            Data("pid \(pid) had not ended \(limit) after SIGTERM: killing it\n".utf8))
-          kill(pid, SIGKILL)
-        }
+      let isKilled = state.withLock { state in
+        guard state.ended == nil else { return false }
+        kill(pid, SIGKILL)
+        return true
+      }
+      if isKilled {
+        FileHandle.standardError.write(
+          Data("pid \(pid) had not ended \(limit) after SIGTERM: sent it SIGKILL\n".utf8))
       }
     }
     await stop()

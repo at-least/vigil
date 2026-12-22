@@ -86,11 +86,12 @@ import Testing
   }
 }
 
+/// The child ends by itself after 20 s, far past the limit, so where nothing kills it the test fails at its end.
 @Test func aChildThatDoesNotEndWhenAskedIsKilledPastItsLimit() async throws {
   try await withFolder { folder in
     let output = folder.appending(path: "deaf").path
     let child = try Child(
-      "/bin/sh", ["-c", "trap '' TERM; echo ready; while :; do sleep 0.1; done"],
+      "/bin/sh", ["-c", "trap '' TERM; echo ready; exec sleep 20"],
       environment: [], output: output + ".out", errorOutput: output + ".err")
     let isReady = try await becomesTrue {
       try String(contentsOfFile: output + ".out", encoding: .utf8).contains("ready")

@@ -114,6 +114,10 @@
   private func holdPorts(_ ports: [UInt16]) -> [Int32] {
     ports.compactMap { port in
       let listener = socket(AF_INET, Int32(SOCK_STREAM.rawValue), 0)
+      // a port no process holds any more, whose last connection the kernel still keeps, can be listened on
+      var isReused: Int32 = 1
+      unsafe setsockopt(
+        listener, SOL_SOCKET, SO_REUSEADDR, &isReused, socklen_t(MemoryLayout<Int32>.size))
       var address = sockaddr_in()
       address.sin_family = sa_family_t(AF_INET)
       address.sin_addr.s_addr = unsafe inet_addr("127.0.0.1")
@@ -139,18 +143,34 @@
   @Test(.enabled(if: androidHome != nil, "ANDROID_HOME names no Android SDK"))
   func anAndroidAppsCrashesAreBriefedWithTheirFrames() async throws {
     guard let androidHome else { return }
-    // the pair of ports an emulator takes first is held, so this run's has to find another
+    // the pair of ports an emulator takes first is held, so this run's has to find another. What listens on 5555 is also
+    // what an adb server that looks for emulators lists as one, emulator-5554
     let taken = holdPorts([5554, 5555])
     defer { for descriptor in taken { close(descriptor) } }
+    if taken.count != 2 {
+      FileHandle.standardError.write(
+        Data(
+          """
+          anAndroidAppsCrashesAreBriefedWithTheirFrames: this test could not listen on both 5554 and 5555, as another \
+          process holds one (`ss -ltnp`), so it does not check that its emulator takes another pair: where it does, that is \
+          because of that process
+
+          """.utf8))
+    }
     try await withEmulator(
       checkout.appending(path: "e2e/android/emulator.sh"), sdk: androidHome,
       environment: ProcessInfo.processInfo.environment.map { "\($0.key)=\($0.value)" }
     ) { emulator in
-      // a pair another process held may have become free since
+      // where another process held the pair, it may have ended since, and this run's emulator taken it
       if taken.count == 2 {
         #expect(emulator.serial != "emulator-5554", "this test holds 5554 and 5555")
       }
       let adb = emulator.adb
+      // `-s` before devices changes nothing: every device of the server is listed
+      let devices = try command(adb + ["devices"]).split(separator: "\n").dropFirst()
+      #expect(
+        devices == ["\(emulator.serial)\tdevice"],
+        "the run's adb server lists its own emulator alone")
       let app = checkout.appending(path: "e2e/android")
       let abi = try command(adb + ["shell", "getprop", "ro.product.cpu.abi"])
         .trimmingCharacters(in: .whitespacesAndNewlines)

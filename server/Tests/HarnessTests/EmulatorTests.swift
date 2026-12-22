@@ -13,7 +13,8 @@
         environment: ["TMPDIR=\(folder.path)"],
         in: folder)
       let pid = try #require(Int32(started.text.split(separator: "\n").first ?? ""), "\(started)")
-      defer { kill(pid, SIGKILL) }
+      var isEnded = false
+      defer { if !isEnded { kill(pid, SIGKILL) } }
       var found: [String] = []
       let isFound = try await becomesTrue {
         found = try processes(startedIn: folder)
@@ -21,11 +22,165 @@
       }
       #expect(isFound, "the folder's processes: \(found)")
       kill(pid, SIGKILL)
+      isEnded = true
       let isGone = try await becomesTrue {
         found = try processes(startedIn: folder)
         return found.isEmpty
       }
       #expect(isGone, "the folder's processes: \(found)")
+    }
+  }
+
+  @Test func ofAProcessThatEndedOrIsAnothersNothingIsRead() throws {
+    let ended = CocoaError(
+      .fileReadUnknown, userInfo: [NSUnderlyingErrorKey: POSIXError(.ESRCH)])
+    for error in [CocoaError(.fileReadNoSuchFile), CocoaError(.fileReadNoPermission), ended] {
+      #expect(try ofAProcess { throw error } == Int?.none)
+    }
+    #expect(throws: CocoaError.self) { try ofAProcess { throw CocoaError(.fileReadCorruptFile) } }
+  }
+
+  @Test func theConsolePortIsReadOnceItsLineIsWholeAndFromThatLine() async throws {
+    try await withFolder { folder in
+      #expect(try consolePort(in: folder) == nil)
+      let running = folder.appending(path: "avd/running")
+      try FileManager.default.createDirectory(at: running, withIntermediateDirectories: true)
+      #expect(try consolePort(in: folder) == nil)
+      let file = running.appending(path: "pid_4711.ini")
+      for (written, port) in [
+        ("", nil), ("avd.name=vigil\nport.serial=55", nil),
+        ("avd.name=vigil\nport.serial=5556\nport.adb=55", 5556),
+      ] {
+        try Data(written.utf8).write(to: file)
+        #expect(try consolePort(in: folder) == port, "written: \(written)")
+      }
+    }
+  }
+
+  /// Runs `body` with a stand-in for the emulator's script, whose Android has booted at once, and one for adb. The
+  /// script holds `outside` open for writing, and is killed once `ending` is there.
+  private func withStandIn(
+    _ body: (_ outside: URL, _ ending: URL) async throws -> Void
+  ) async throws {
+    try await withFolder { folder in
+      let sdk = folder.appending(path: "sdk")
+      let script = folder.appending(path: "emulator.sh")
+      let adb = sdk.appending(path: "platform-tools/adb")
+      let (outside, ending) = (folder.appending(path: "outside"), folder.appending(path: "ending"))
+      for (file, text) in [
+        (
+          script,
+          """
+          #!/bin/sh
+          exec 3>"$OUTSIDE" 4>"$1/inside"
+          mkdir -p "$1/avd/running"
+          echo port.serial=5554 >"$1/avd/running/pid_$$.ini"
+          echo the last words
+          while [ ! -e "$ENDING" ]; do sleep 0.05; done
+          kill -KILL $$
+          """
+        ),
+        (
+          adb,
+          """
+          #!/bin/sh
+          case "$*" in
+            *start-server) echo daemon started successfully ;;
+            *getprop*) echo 1 ;;
+          esac
+          """
+        ),
+      ] {
+        try writeProgram(text, to: file)
+      }
+      try await withEmulator(
+        script, sdk: sdk.path,
+        environment: ["PATH=/usr/bin:/bin", "OUTSIDE=\(outside.path)", "ENDING=\(ending.path)"]
+      ) { _ in try await body(outside, ending) }
+    }
+  }
+
+  @Test func anEmulatorThatEndsWhileTheTestRunsIsNamedBeforeTheTestsOwnError() async throws {
+    let refusal = await #expect(throws: HarnessError.self) {
+      try await withStandIn { _, ending in
+        try Data().write(to: ending)
+        throw HarnessError(description: "adb: device 'emulator-5554' not found")
+      }
+    }
+    let said = refusal?.description ?? ""
+    for words in [
+      "the emulator ended while the test ran: found signaled(9)", "memory limit", "the last words",
+      "What the test then failed with: adb: device 'emulator-5554' not found",
+    ] {
+      #expect(said.contains(words), "\(said)")
+    }
+  }
+
+  @Test func aFileTheEmulatorWritesOutsideItsRunsFolderIsRefused() async throws {
+    let refusal = await #expect(throws: HarnessError.self) { try await withStandIn { _, _ in } }
+    let said = refusal?.description ?? ""
+    #expect(said.contains("outside the run's folder"), "\(said)")
+    #expect(
+      said.contains("/outside\nwanted: none"),
+      "the one file outside, and not the one inside: \(said)")
+  }
+
+  /// Ended while avdmanager runs, before the script has become the emulator, the script ends avdmanager too. The SDK is
+  /// a stand-in whose avdmanager sleeps.
+  @Test(
+    .enabled(
+      if: FileManager.default.isWritableFile(atPath: "/dev/kvm"),
+      "this account may not write /dev/kvm, without which e2e/android/emulator.sh stops first"))
+  func theEmulatorsScriptEndsTheToolItRunsWhenItIsEnded() async throws {
+    let checkout = URL(filePath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+      .deletingLastPathComponent().deletingLastPathComponent()
+    try await withFolder { folder in
+      let sdk = folder.appending(path: "sdk")
+      for (path, text) in [
+        ("cmdline-tools/latest/bin/avdmanager", "#!/bin/sh\nexec sleep 60\n"),
+        ("emulator/emulator", "#!/bin/sh\n"),
+      ] {
+        try writeProgram(text, to: sdk.appending(path: path))
+      }
+      for abi in ["x86_64", "arm64-v8a"] {
+        try FileManager.default.createDirectory(
+          at: sdk.appending(path: "system-images/android-34/google_apis/\(abi)"),
+          withIntermediateDirectories: true)
+      }
+      let errorOutput = folder.appending(path: "script.err")
+      let child = try Child(
+        checkout.appending(path: "e2e/android/emulator.sh").path, [folder.path],
+        environment: ["PATH=/usr/bin:/bin", "HOME=\(folder.path)", "ANDROID_HOME=\(sdk.path)"],
+        output: folder.appending(path: "script.out").path, errorOutput: errorOutput.path)
+      var found: [String] = []
+      let isRunning = try await becomesTrue {
+        found = try processes(startedIn: folder)
+        return found.contains { $0.hasSuffix(" sleep 60 ") }
+      }
+      let written = try String(contentsOf: errorOutput, encoding: .utf8)
+      #expect(isRunning, "the folder's processes: \(found); the script wrote: \(written)")
+      await child.stop()
+      #expect(await child.end == .exited(128 + SIGTERM))
+      found = try processes(startedIn: folder)
+      #expect(found.isEmpty, "alive once the script has ended: \(found)")
+      for pid in found.compactMap({ $0.split(separator: " ").first.flatMap { Int32($0) } }) {
+        kill(pid, SIGKILL)
+      }
+    }
+  }
+
+  /// Writes the program `text` to `file`, its folder made with it. A child writes it: a file this process has open for
+  /// writing is open in each child another test starts at that moment too, until that child's exec, and the kernel runs
+  /// no program that is open for writing ("Text file busy").
+  private func writeProgram(_ text: String, to file: URL) throws {
+    let folder = file.deletingLastPathComponent()
+    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    let written = try run(
+      "/bin/sh", ["-c", #"printf '%s' "$1" >"$2" && chmod 755 "$2""#, "sh", text, file.path],
+      environment: ["PATH=/usr/bin:/bin"], in: folder)
+    guard written.end == .exited(0) else {
+      throw HarnessError(
+        description: "writing the program \(file.path): \(written.end)\n\(written.text)")
     }
   }
 #endif
