@@ -192,7 +192,9 @@ private struct ServerBatchWrite {
       !process.counts || taken.sampledAt != nil || errors.contains(where: \.keepsBody)
     // read of every problem before any is written, as each written is one more the rule counts
     for span in part.spans where !keeps && span.isProblem {
-      keeps = try keepsProblem(span)
+      // the name takes its place of the service's here, as each problem is counted below under it, kept or not
+      let name = try tx.operationName(span.operation.name, service: service.id)
+      keeps = try tx.read.keepsProblem(name, service: service.id, release: release, at: now)
     }
     if !keeps {
       stored.pastKeep += 1
@@ -303,12 +305,6 @@ private struct ServerBatchWrite {
     try tx.group(
       service: service.id, fingerprint: key.fingerprint, title: key.title, outcome: key.outcome,
       release: release)
-  }
-
-  private func keepsProblem(_ span: PlannedSpan) throws -> Bool {
-    try tx.read.keepsProblem(
-      try tx.operationName(span.operation.name, service: service.id), service: service.id,
-      release: release, at: now)
   }
 
   /// Stores a span when its part is kept, and counts it unless it was stored before. One that is a problem's context

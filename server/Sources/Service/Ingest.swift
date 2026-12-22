@@ -210,8 +210,10 @@ extension ReadTx {
     throws
     -> Bool
   {
+    // one read counts the release's and the hour's, so it goes on to the larger of the two the rule asks about
     let kept = try keptProblems(
-      service: service, name: name, release: release, at: now, enough: keepFirstPerRelease)
+      service: service, name: name, release: release, at: now,
+      enough: max(keepFirstPerRelease, keepPerHour))
     return keepsBody(reportsInRelease: kept.inRelease + 1, keptThisHour: kept.thisHour)
   }
 }
