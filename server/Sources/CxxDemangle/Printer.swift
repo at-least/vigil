@@ -120,7 +120,7 @@ private struct Printer {
 
   private mutating func printOneInner() throws(DemangleError) {
     guard let a = inner.popLast() else {
-      preconditionFailure("printOneInner called with no inner types")
+      fatalError("printOneInner called with no inner types")
     }
     try printInner(a)
   }
@@ -384,11 +384,11 @@ private struct Printer {
 
     case .templateParam(let index, let template):
       guard let template else {
-        preconditionFailure("a template parameter is printed with no template")
+        fatalError("a template parameter is printed with no template")
       }
       let args = tree.templateArgs(of: template)
       guard index < args.count else {
-        preconditionFailure("a template parameter's index is past its template's arguments")
+        fatalError("a template parameter's index is past its template's arguments")
       }
       try print(args[index])
 
@@ -586,7 +586,7 @@ private struct Printer {
 
     case .sizeofPack(let pack):
       guard case .argumentPack(let args) = tree[pack] else {
-        preconditionFailure("sizeof... of a node that is no argument pack")
+        fatalError("sizeof... of a node that is no argument pack")
       }
       write("\(args.count)")
 

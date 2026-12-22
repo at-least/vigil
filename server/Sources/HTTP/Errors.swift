@@ -67,7 +67,7 @@ func encoded(_ value: some Encodable) -> Data {
   do {
     return shownJSON(try OneRPCWire.encoder.encode(value))
   } catch {
-    preconditionFailure("an answer of plain values always encodes: \(error)")
+    fatalError("an answer, a \(type(of: value)), cannot be written as JSON: \(error)")
   }
 }
 

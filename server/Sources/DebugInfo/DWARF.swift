@@ -625,7 +625,9 @@ private struct EntryDecoder {
         at: bases.rangeLists &+ index &* UInt64(unit.offsetWidth.byteCount), r)
       return .rangeListOffset(bases.rangeLists &+ offset)
     case .indirect, .implicitConst:
-      preconditionFailure("an indirect or implicit form is resolved where the abbreviation is read")
+      fatalError(
+        "a DWARF value is read by the form \(form), which its entry was to resolve to the value's own"
+      )
     }
   }
 

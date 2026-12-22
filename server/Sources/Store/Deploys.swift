@@ -64,8 +64,9 @@ extension ReadTx {
         SELECT \(sql: sessionSums) FROM session_minutes WHERE \(sql: condition)
         """)
       guard let row else {
-        preconditionFailure(
-          "an aggregate without GROUP BY answers one row, of zeros where none matched")
+        fatalError(
+          "the sums of a release's sessions answered no row, where a query with no GROUP BY answers one"
+        )
       }
       return try Exposure(sums: row)
     }
@@ -90,7 +91,11 @@ extension ReadTx {
         SELECT \(sql: sessionSums) FROM session_minutes WHERE service_id = \(service.rawValue)
         AND minute BETWEEN \(minutes.lowerBound) AND \(minutes.upperBound)
         """)
-    else { preconditionFailure("an aggregate without GROUP BY answers one row") }
+    else {
+      fatalError(
+        "the sums of a service's sessions answered no row, where a query with no GROUP BY answers one"
+      )
+    }
     return try Exposure(sums: row).sessions
   }
 

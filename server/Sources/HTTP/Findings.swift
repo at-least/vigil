@@ -68,7 +68,7 @@ extension Routes {
       }
     case .projects, .logs, .event, .groups, .timeline, .events, .deploys, .findings, .brief,
       .status:
-      preconditionFailure("run sends only the verbs here")
+      fatalError("the tool \(name.rawValue) was run as a verb on a finding, which it is not")
     }
   }
 

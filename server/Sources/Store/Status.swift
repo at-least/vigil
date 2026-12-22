@@ -34,7 +34,9 @@ extension ReadTx {
     ).map { row in
       let finding = try StoredFinding(row: row)
       guard case .fixed(let commit, let declaredAt, _) = finding.state else {
-        preconditionFailure("the query reads only findings whose state is fixed")
+        fatalError(
+          "the finding \(finding.id.rawValue) is not fixed, and was read as one whose state is fixed"
+        )
       }
       return FixedFinding(
         id: finding.id, projectID: finding.projectID, evidence: finding.evidence,

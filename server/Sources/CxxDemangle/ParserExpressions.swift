@@ -204,7 +204,9 @@ extension Parser {
       return try parseBinaryOperands(op, code: code)
     case 3:
       if c == "n" {
-        precondition(c1 == "w" || c1 == "a", "a three-operand n operator is neither nw nor na")
+        guard c1 == "w" || c1 == "a" else {
+          fatalError("a three-operand n operator is neither nw nor na")
+        }
         // nw and na print alike, "new", as libiberty prints them
         return try parseNew()
       }

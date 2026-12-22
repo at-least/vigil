@@ -146,7 +146,7 @@ private struct FunctionReader {
         builders.removeLast(range.count)
       case .inlined(let inlined, let owner, let language):
         guard case .function(let range, _) = open[owner].kind else {
-          preconditionFailure("an inlined call's owner is a function")
+          fatalError("the open DWARF entry that owns an inlined call is no function")
         }
         for callRange in inlined.ranges {
           try budget.draw()

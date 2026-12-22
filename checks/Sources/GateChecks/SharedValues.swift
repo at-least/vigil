@@ -311,7 +311,7 @@ func matches(of pattern: String, in line: some StringProtocol) -> [String] {
   do {
     regex = try Regex(pattern)
   } catch {
-    preconditionFailure("a table's pattern is no regex of one group: \(pattern): \(error)")
+    fatalError("a table's pattern is no regex of one group: \(pattern): \(error)")
   }
   return String(line).matches(of: regex).map { String($0.output.1) }
 }

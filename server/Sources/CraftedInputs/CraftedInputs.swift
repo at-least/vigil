@@ -324,7 +324,7 @@ private func compressedZeros(_ count: Int) -> [UInt8] {
     unsafe deflateInit_(
       &stream, Z_BEST_COMPRESSION, ZLIB_VERSION, Int32(MemoryLayout<z_stream>.size))
       == Z_OK
-  else { preconditionFailure("zlib's deflate did not start") }
+  else { fatalError("zlib's deflate did not start") }
   defer { unsafe deflateEnd(&stream) }
   var zeros = [UInt8](repeating: 0, count: 1 << 20)
   var chunk = [UInt8](repeating: 0, count: 1 << 16)
@@ -347,7 +347,7 @@ private func compressedZeros(_ count: Int) -> [UInt8] {
       } while unsafe stream.avail_out == 0
     }
     guard status == Z_OK || status == Z_STREAM_END || status == Z_BUF_ERROR else {
-      preconditionFailure("zlib's deflate ended with \(status)")
+      fatalError("zlib's deflate ended with \(status)")
     }
   }
   return out

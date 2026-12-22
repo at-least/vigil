@@ -465,7 +465,7 @@ private func encoded(_ value: some Encodable) -> Data {
   do {
     return try OneRPCWire.encoder.encode(value)
   } catch {
-    preconditionFailure("a kept body always encodes, its fields plain values: \(error)")
+    fatalError("a body to keep, a \(type(of: value)), cannot be written as JSON: \(error)")
   }
 }
 
@@ -484,7 +484,7 @@ private func planExit(_ exit: AndroidExit, instance: String, launchRelease: Rele
   do {
     body = try OneRPCWire.encoder.encode(exit)
   } catch {
-    preconditionFailure("an exit record always encodes, its fields plain values: \(error)")
+    fatalError("an Android exit record cannot be written as JSON: \(error)")
   }
   return PlannedReport(
     kind: .androidExit, release: release,

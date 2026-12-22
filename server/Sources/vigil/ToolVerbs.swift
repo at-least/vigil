@@ -39,7 +39,7 @@ func runTool(_ tool: Tool, _ arguments: [String], settings: Settings) async -> I
     do {
       body = try OneRPCWire.encoder.encode(given)
     } catch {
-      preconditionFailure("an object of strings always encodes: \(error)")
+      fatalError("the arguments of \(tool.name.rawValue) cannot be written as JSON: \(error)")
     }
   } else {
     url?.queryItems = given.all.isEmpty ? nil : given.queryItems

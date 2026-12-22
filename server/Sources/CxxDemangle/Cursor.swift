@@ -7,7 +7,9 @@ struct Cursor {
   private(set) var position: Int
 
   init(_ bytes: [UInt8], from start: Int, to end: Int) {
-    precondition(0 <= start && start <= end && end <= bytes.count, "a cursor outside its bytes")
+    guard 0 <= start && start <= end && end <= bytes.count else {
+      fatalError("a cursor outside its bytes")
+    }
     self.bytes = bytes
     self.end = end
     position = start
@@ -39,7 +41,7 @@ struct Cursor {
   }
 
   mutating func advance(_ n: Int = 1) {
-    precondition(remaining >= n, "advance past the end of the name")
+    guard remaining >= n else { fatalError("advance past the end of the name") }
     position += n
   }
 
@@ -54,7 +56,7 @@ struct Cursor {
 
   /// Advances past `c`, which the caller has seen is next.
   mutating func expect(_ c: Unicode.Scalar) {
-    precondition(peek() == c, "expect(\(c)) on another byte")
+    guard peek() == c else { fatalError("expect(\(c)) on another byte") }
     position += 1
   }
 

@@ -709,8 +709,9 @@ extension Parser {
   }
 
   mutating func parseTemplateArgs() throws(DemangleError) -> (args: [NodeID], constraint: NodeID?) {
-    precondition(
-      cursor.peek() == "I" || cursor.peek() == "J", "parseTemplateArgs not at I or J")
+    guard cursor.peek() == "I" || cursor.peek() == "J" else {
+      fatalError("parseTemplateArgs not at I or J")
+    }
     cursor.advance()
 
     var args: [NodeID] = []

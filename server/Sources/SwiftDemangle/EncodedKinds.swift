@@ -66,7 +66,7 @@ struct FunctionSignatureParameterChanges: OptionSet {
     case .guaranteedToOwned: "O"
     case .exploded: "X"
     default:
-      preconditionFailure("only a single change after the first has a letter, not \(rawValue)")
+      fatalError("the parameter changes \(rawValue) are no one change with a letter of its own")
     }
   }
 }
@@ -159,7 +159,7 @@ enum ValueWitnessKind: String, CaseIterable {
 
   var storedIndex: UInt64 {
     guard let index = Self.allCases.firstIndex(of: self) else {
-      preconditionFailure("\(self) is one of allCases")
+      fatalError("the value witness \(self) is not in ValueWitnessKind.allCases")
     }
     return UInt64(index)
   }

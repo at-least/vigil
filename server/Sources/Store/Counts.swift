@@ -41,7 +41,11 @@ extension WriteTx {
         """
         SELECT id FROM groups WHERE service_id = \(service.rawValue) AND fingerprint = \(fingerprint)
         """)?.raw("id")
-    else { preconditionFailure("the group was inserted or held in this transaction") }
+    else {
+      fatalError(
+        "the service \(service.rawValue) has no group of the fingerprint \(fingerprint), just inserted in "
+          + "this transaction")
+    }
     return id
   }
 

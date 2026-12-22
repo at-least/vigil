@@ -106,7 +106,7 @@ final class LogQueue {
     let bytes = try encoder.encode(line) + Data("\n".utf8)
     var tooLarge = try sealBeforePassing(bytes.count)
     // the seal opened the file anew
-    guard let out else { preconditionFailure("LogQueue.append before open") }
+    guard let out else { fatalError("LogQueue.append before open") }
     try out.write(contentsOf: bytes)
     tooLarge += try counted(bytes.count)
     return tooLarge
@@ -134,7 +134,7 @@ final class LogQueue {
 
   /// Seals the pending records, and answers how many it dropped as a batch past the cap.
   func seal() throws -> Int {
-    guard let launch else { preconditionFailure("LogQueue.seal before open") }
+    guard let launch else { fatalError("LogQueue.seal before open") }
     try out?.close()
     out = nil
     let tooLarge = try seal(
@@ -179,7 +179,7 @@ final class LogQueue {
   /// Seals the launch's first batch, `launchStart` true and nothing else, which vigil counts a session by: a sampled
   /// launch's alone.
   func sealStart() throws {
-    guard let launch else { preconditionFailure("LogQueue.sealStart before open") }
+    guard let launch else { fatalError("LogQueue.sealStart before open") }
     // a launch and no item is far from the cap
     _ = try write(start: true, under: launch)
   }
@@ -306,7 +306,7 @@ final class LogQueue {
   private func writeProblem(
     _ problem: API.BatchRecord, context: [API.LogLine], under: API.Launch?, held: Bool
   ) throws -> URL? {
-    guard let under else { preconditionFailure("LogQueue wrote a problem before open") }
+    guard let under else { fatalError("LogQueue wrote a problem before open") }
     if !context.isEmpty {
       // the problem's place in the batch is after its context's lines
       let lines = context.map {

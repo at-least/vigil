@@ -9,7 +9,7 @@ import VigilSDK
     guard let url = environment["VIGIL_URL"].flatMap(URL.init(string:)),
       let key = environment["VIGIL_KEY"]
     else {
-      preconditionFailure("launch the e2e app with VIGIL_URL and VIGIL_KEY")
+      fatalError("launch the e2e app with VIGIL_URL and VIGIL_KEY")
     }
     Vigil.start(url: url, key: key)
     let launched = Vigil.operation("e2e.launch", attributes: ["step": "init"])

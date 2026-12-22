@@ -83,7 +83,7 @@ public enum Vigil: Sendable {
     }
     let osVersion = ProcessInfo.processInfo.operatingSystemVersion
     guard let executableUUID = executable()?.uuid else {
-      preconditionFailure(
+      fatalError(
         "the app's executable has no LC_UUID, which its dSYM is found by: link it without -no_uuid")
     }
     let binaries = appBinaries(
@@ -202,7 +202,7 @@ public enum Vigil: Sendable {
     switch started.withLock({ $0 }) {
     case .recording(let recorder): recorder.installID
     case .appExtension(let installID): installID
-    case nil: preconditionFailure("Vigil is used before Vigil.start")
+    case nil: fatalError("Vigil.installID is read before Vigil.start was called")
     }
   }
 
@@ -313,14 +313,14 @@ public enum Vigil: Sendable {
   /// opens the queue or starts a second recorder on it.
   static func begin(in slot: borrowing Mutex<Started?>, _ make: () -> Started) {
     slot.withLock {
-      precondition($0 == nil, "Vigil.start was called twice")
+      guard $0 == nil else { fatalError("Vigil.start was called twice") }
       $0 = make()
     }
   }
 
   private static func info(_ key: String) -> String {
     guard let value = release(key, in: Bundle.main.infoDictionary) else {
-      preconditionFailure("Info.plist has no \(key), or an empty one, which vigil refuses")
+      fatalError("Info.plist has no \(key), or an empty one, which vigil refuses")
     }
     return value
   }

@@ -920,7 +920,7 @@ extension Tree {
       name = inner
     }
     guard case .cast = self[name] else {
-      preconditionFailure("parseUnqualifiedName answered a cast that is no cast")
+      fatalError("parseUnqualifiedName answered a cast that is no cast")
     }
     return name
   }

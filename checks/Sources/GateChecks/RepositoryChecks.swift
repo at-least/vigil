@@ -149,7 +149,7 @@ func ownerMarks(_ files: [RepositoryFile]) -> [Finding] {
       #"(?i)\*"# + who + #"\*|\("# + who + #"(?:\)|,? 20\d\d|'s)|"# + who + "'s" + " decision|"
         + #"\("# + "user" + #" 20\d\d"#)
   } catch {
-    preconditionFailure("the pattern of a decision's mark is no regex: \(error)")
+    fatalError("the pattern of a decision's mark is no regex: \(error)")
   }
   var findings: [Finding] = []
   for file in read

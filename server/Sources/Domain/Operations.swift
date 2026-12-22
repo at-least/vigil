@@ -54,7 +54,10 @@ public struct DurationHistogram: Equatable, Sendable {
 
   /// Adds `weight` to a bucket by its index; an index no bucket has is refused, as the table holds none.
   public mutating func add(_ weight: Estimated, toBucket bucket: Int) {
-    precondition(weights.indices.contains(bucket), "no bucket \(bucket) of \(weights.count)")
+    guard weights.indices.contains(bucket) else {
+      fatalError(
+        "a duration histogram has \(weights.count) buckets, and none of the index \(bucket)")
+    }
     weights[bucket] += weight.weight
   }
 

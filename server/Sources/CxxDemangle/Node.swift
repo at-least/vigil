@@ -135,21 +135,21 @@ struct Tree {
 
   func text(of name: NodeID) -> String {
     guard case .name(let text) = self[name] else {
-      preconditionFailure("text(of:) of a node that is no name")
+      fatalError("text(of:) of a node that is no name")
     }
     return text
   }
 
   func templateArgs(of template: NodeID) -> [NodeID] {
     guard case .template(_, let args) = self[template] else {
-      preconditionFailure("templateArgs(of:) of a node that is no template")
+      fatalError("templateArgs(of:) of a node that is no template")
     }
     return args
   }
 
   mutating func appendTemplateArg(_ arg: NodeID, to template: NodeID) {
     guard case .template(let name, var args) = self[template] else {
-      preconditionFailure("appendTemplateArg(_:to:) to a node that is no template")
+      fatalError("appendTemplateArg(_:to:) to a node that is no template")
     }
     args.append(arg)
     self[template] = .template(name: name, args: args)

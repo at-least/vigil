@@ -145,7 +145,7 @@ struct Node {
     }
     makeUnique()
     guard case .children(var children) = storage.contents else {
-      preconditionFailure("a node's contents changed while it was made unique")
+      fatalError("a node's contents changed while it was made unique")
     }
     storage.contents = .children([])
     children.append(child)
@@ -205,7 +205,7 @@ struct Node {
     }
     makeUnique()
     guard case .children(var children) = storage.contents else {
-      preconditionFailure("a node's contents changed while it was made unique")
+      fatalError("a node's contents changed while it was made unique")
     }
     storage.contents = .children([])
     defer {

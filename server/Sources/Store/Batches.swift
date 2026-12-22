@@ -30,7 +30,8 @@ extension WriteTx {
       ON CONFLICT DO NOTHING
       """)
     guard let held = try read.service(project: project, name: name) else {
-      preconditionFailure("the service was inserted or held in this transaction")
+      fatalError(
+        "the project \(project.rawValue) has no service \(name), just inserted in this transaction")
     }
     return held
   }

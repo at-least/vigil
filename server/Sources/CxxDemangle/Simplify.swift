@@ -93,7 +93,7 @@ extension Tree {
     throws(DemangleError) -> NodeID
   {
     guard case .argumentPack(let args) = self[pack] else {
-      preconditionFailure("a pack expansion's pack is no argument pack")
+      fatalError("a pack expansion's pack is no argument pack")
     }
     var exprs: [NodeID] = []
     for arg in args {
@@ -131,7 +131,7 @@ extension Tree {
       return q1
     }
     guard case .qualifiers(let existing) = self[q1], case .qualifiers(let added) = self[q2] else {
-      preconditionFailure("mergeQualifiers of a node that is no qualifier list")
+      fatalError("mergeQualifiers of a node that is no qualifier list")
     }
     var merged = existing
     // lookup: membership of names already merged
@@ -143,7 +143,7 @@ extension Tree {
     }
     for qualifier in added {
       guard case .qualifier(let name, let exprs) = self[qualifier] else {
-        preconditionFailure("a qualifier list holds a node that is no qualifier")
+        fatalError("a qualifier list holds a node that is no qualifier")
       }
       if !exprs.isEmpty || names.insert(name).inserted {
         merged.append(qualifier)

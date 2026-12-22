@@ -155,7 +155,7 @@ private func sortedSymbols(_ symbols: [Symbol], budget: inout WorkBudget) throws
   for symbol in symbols {
     try budget.draw()
     guard let rank = rankOf[symbol.nameKey] else {
-      preconditionFailure("every symbol's name was ranked above")
+      fatalError("a symbol's name has no rank, though the names of all symbols were ranked")
     }
     ranked.append((symbol, rank))
   }
