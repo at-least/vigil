@@ -92,11 +92,15 @@ import VigilWire
         An app sends with the newest app key:
           iOS:     Vigil.start(url: URL(string: "\(server.url)")!, key: "\(newestAppKey)")
           Android: Vigil.start(context, "\(server.url)", "\(newestAppKey)")
+
+        A server runs in Vigil.run with the newest server key:
+          Vigil.Configuration(
+            url: URL(string: "\(server.url)")!, key: "\(serverKey)", service: "<server's name>", version: "<version>",
+            environment: .production)
         """), "\(listed.stdout)")
     let unaddressed = try await server.run(["key", "list", "shop"], environment: ["PUBLIC_URL="])
     #expect(unaddressed.end == .exited(2), "\(unaddressed.stdout)")
     #expect(unaddressed.stderr.contains("PUBLIC_URL is required"), "\(unaddressed.stderr)")
-    #expect(listed.stdout.contains("A server's SDK sends with the newest server key: \(serverKey)"))
   }
 }
 

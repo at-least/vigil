@@ -610,6 +610,15 @@ private func startCalls(url: String, key: String) -> String {
   """
 }
 
+/// How a server of a user's configures the servers' SDK, as Swift.
+private func serverConfiguration(url: String, key: String) -> String {
+  """
+    Vigil.Configuration(
+      url: URL(string: "\(url)")!, key: "\(key)", service: "<server's name>", version: "<version>",
+      environment: .production)
+  """
+}
+
 struct ProjectCommand: AsyncParsableCommand {
   static let configuration = CommandConfiguration(
     commandName: "project", abstract: "Create or delete a project.",
@@ -618,7 +627,8 @@ struct ProjectCommand: AsyncParsableCommand {
   struct Create: AsyncParsableCommand {
     static let configuration = CommandConfiguration(
       abstract:
-        "Create a project with its first ingest key, and print how an app and CI send to it.")
+        "Create a project with its first ingest key, and print how an app, a server and CI send to it."
+    )
 
     @Argument(help: "The project's name, as agents and URLs say it (shop-ios).")
     var slug: String
@@ -642,6 +652,9 @@ struct ProjectCommand: AsyncParsableCommand {
           git log --format=%H -n 1000 | curl --fail-with-body \\
             -H "Authorization: Bearer $VIGIL_TOKEN" --data-binary @- \\
             "\(url)/api/v1/releases?project=\(project.slug)&service=<ios|android>&version=<version>&build=<build>"
+
+        A server runs in Vigil.run with this, its key one that vigil key create \(project.slug) --kind server makes:
+        \(serverConfiguration(url: url, key: "<server key>"))
 
         A server's deploy step registers its release before it starts, its version the commit, with no build:
           git log --format=%H -n 1000 | curl --fail-with-body \\
@@ -695,7 +708,7 @@ struct KeyCommand: AsyncParsableCommand {
   struct List: AsyncParsableCommand {
     static let configuration = CommandConfiguration(
       abstract:
-        "List a project's ingest keys, oldest first, and how an app sends with the newest of each kind."
+        "List a project's ingest keys, oldest first, and how an app and a server send with the newest of theirs."
     )
 
     @Argument(help: "The project's name.")
@@ -705,9 +718,11 @@ struct KeyCommand: AsyncParsableCommand {
       let keys = try await admin { service throws(AdminRefusal) in
         try await service.keys(slug: project)
       }
-      let newestAppKey = keys.last { $0.kind == .app }?.key
-      let start = try newestAppKey.map {
-        startCalls(url: try entrySettings.requirePublicURL(), key: $0)
+      let start = try keys.last { $0.kind == .app }.map {
+        startCalls(url: try entrySettings.requirePublicURL(), key: $0.key)
+      }
+      let configuration = try keys.last { $0.kind == .server }.map {
+        serverConfiguration(url: try entrySettings.requirePublicURL(), key: $0.key)
       }
       for key in keys {
         print("\(key.key)  \(key.kind.rawValue)  created \(iso8601(key.createdAt))")
@@ -717,8 +732,10 @@ struct KeyCommand: AsyncParsableCommand {
       } else {
         print("\(project) has no app key: vigil key create \(project) adds one")
       }
-      if let newest = keys.last(where: { $0.kind == .server }) {
-        print("A server's SDK sends with the newest server key: \(newest.key)")
+      if let configuration {
+        print("\nA server runs in Vigil.run with the newest server key:\n\(configuration)")
+      } else {
+        print("\(project) has no server key: vigil key create \(project) --kind server adds one")
       }
     }
   }

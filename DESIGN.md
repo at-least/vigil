@@ -1,14 +1,14 @@
 # vigil
 
-For agents. vigil is a post-deploy verifier for iOS and Android apps: after every deploy it answers "did this
-release break anything", and hands each answer to a coding agent as a unit of work. Its one reader is an agent
-in a Claude Code session the developer opens, which pulls through the tools, `vigil status` first; vigil tells
-no person anything by itself.
+For agents. vigil is a post-deploy verifier for iOS and Android apps and Swift servers: after every deploy it answers
+"did this release break anything", and hands each answer to a coding agent as a unit of work. Its one reader is an agent
+in a Claude Code session the developer opens, which pulls through the tools, `vigil status` first; vigil tells no person
+anything by itself.
 
 server/SPEC.md is the server's design: the concepts and their names, the API, the data, the rules and why each is what
-it is. This file holds what is beside the server: how an app is set up to send what the rules read, and what the
-platforms were seen to do. A constant's value, a route or a flag is read in code, never here; when this file and the
-code disagree, the code is right and this file is the bug.
+it is. This file holds what is beside vigil's own server: how an app and a server of a project's are set up to send what
+the rules read, and what the platforms were seen to do. A constant's value, a route or a flag is read in code, never
+here; when this file and the code disagree, the code is right and this file is the bug.
 
 No SDK, service or wire format of Sentry's is used, in an app, in CI or here (the open-source code symbolication is
 ported from is in THIRD_PARTY_NOTICES.md).
@@ -61,3 +61,35 @@ An agent configuring an app follows this; `vigil-admin project create` prints th
 - The name of the app's build configuration decides whether its launches count: the doc comment of `Vigil`
   (sdk/swift) says which names do.
 - MetricKit needs a device: a simulator delivers no payload (what was measured is in server/SPEC.md section 2).
+
+## A server's setup
+
+An agent configuring a server in Swift follows this; `vigil-admin key create <project> --kind server` makes its key, and
+`vigil-admin key list <project>` prints its `Vigil.Configuration` with it. server/Sources/TracedServer/Main.swift is a
+whole one, with Hummingbird, which vigil's own tests run.
+
+- The server takes `VigilServer`, the package `sdk/swift-server`, by its path in a checkout of this repository at the
+  apps' SDK tag (a git submodule of the server's repository, say): `.package(path: "<checkout>/sdk/swift-server")`, and
+  the product `VigilServer` of package `swift-server`. Its git URL alone gives the apps' SDK, as SwiftPM reads only the
+  root's Package.swift of one.
+- `Vigil.run` is given the whole of the server's life, at its entry. Inside it, before anything logs or makes a span:
+  `LoggingSystem.bootstrap` with a `MultiplexLogHandler` of the handler the server logs to already and
+  `vigil.logHandler`, and `InstrumentationSystem.bootstrap(vigil.tracer)`. Each is set up once in a process, so a server
+  that has another tracer gives it up. What makes the spans is the framework's own middleware, `TracingMiddleware` of
+  Hummingbird, added first; a piece of work inside a request that is worth its own count and time is a `withSpan`.
+- The process ends by a graceful stop: `runService()` returns at a SIGTERM, and `Vigil.run` then sends what is left. One
+  that calls `exit` loses the last seconds.
+- A request to another server of the project carries its trace where its client is handed one: AsyncHTTPClient takes the
+  process's tracer when its configuration is made, so its clients are made after the bootstrap.
+- `key` comes from the server's environment, never from its code: any holder can write the project's server records.
+  `service` is the server's name in the project, one for all its processes. `version` is the commit the binary was built
+  from. `environment` is `.production` for the deployed server alone; what a `.debug` one sends is judged by nothing.
+- The deploy step registers the release before the new processes start, as `vigil-admin project create` prints it: with
+  `service` and `version` as the configuration has them, and no build. An unregistered release still makes its deploy at
+  its first record, but names no commits, so no finding of it has suspects and no fix is matched.
+- What is logged at `error` or above, and a request answered with a status of 500 or more, are problems, sent whatever
+  the rate, as an app's errors are: a caller's mistake (a 400, a 404) is logged below the service's threshold. An
+  error's group is the site of its logger call, so a helper that logs for others takes `file: String = #fileID,
+  function: String = #function, line: UInt = #line` and passes them on.
+- A message's changing values stand in its metadata, not in its text, and no user's data in either; a span's name is a
+  fixed word or a route's pattern (`/items/{id}`, as Hummingbird's middleware names one), as each name is counted apart.

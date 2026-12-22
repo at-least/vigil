@@ -118,7 +118,7 @@
           "step": "fuzz-tests",
           "why": "what the step fuzz runs is tested before it is trusted, in a step of its own so that another failing test keeps no fuzz run back",
           "swift-test": { "package": "server", "targets": ["ReaderFuzzTests"], "build-system": "native" },
-          "reads": ["server", "sdk/swift"]
+          "reads": ["server", "sdk/swift", "sdk/swift-server"]
         },
         {
           "step": "fuzz",

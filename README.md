@@ -108,5 +108,5 @@ The programs of checks/ run from the repository's root:
   server's binary, for a Debian 13 server, and starts it once; with `--in-debian`
   after it, it also runs it alone in a bare Debian 13 container.
 
-Deployment and operations are RUNBOOK.md, an app's setup DESIGN.md, and the
+Deployment and operations are RUNBOOK.md, an app's and a server's setup DESIGN.md, and the
 server's design server/SPEC.md. All three are for agents.

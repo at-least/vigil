@@ -138,6 +138,9 @@ import VigilHarness
       ["project", "create", "shop"], environment: ["PUBLIC_URL=https://vigil.example/"])
     #expect(made.end == .exited(0), "\(made.stderr)")
     #expect(made.stdout.contains(#""https://vigil.example/api/v1/symbols?project=shop""#))
+    #expect(
+      made.stdout.contains(#"url: URL(string: "https://vigil.example")!, key: "<server key>""#),
+      "\(made.stdout)")
   }
 }
 

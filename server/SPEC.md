@@ -501,7 +501,7 @@ such a file.
   starts, so the deploy its first record makes has its range. It never makes a deploy, and CI never waits for a verdict.
   `service=` is `ios` or `android`, or a server's own name (`isName`), which takes no `build=`: one sent with it is
   refused, as it is an app's registration under a mistyped name.
-- `project create` prints the curl calls, the apps' SDKs' start call and the server SDK's configuration.
+- `project create` prints the curl calls, the apps' SDKs' start call and the servers' SDK's configuration.
 
 ### 5.3 The agents
 
@@ -633,7 +633,7 @@ taken by its path by its folder's name, and refuses one of the name of the folde
 is a swift-log `LogHandler` and a swift-distributed-tracing `Tracer` and `Instrument`, bootstrapped at the server's
 entry beside whatever handler the server already logs to (`MultiplexLogHandler`), inside `Vigil.run`, which is given the
 whole of the server's life, sends while it runs and once more when it has ended, a stop by a cancelled task included,
-and throws what it threw (DESIGN.md shows the call); so every logger call and every span
+and throws what it threw (DESIGN.md, A server's setup); so every logger call and every span
 Hummingbird's `TracingMiddleware` and other libraries on that API make reach it with no other change to the server's
 code. It is configured with the vigil URL, the project's `server` ingest key, its service's name, its version (the
 commit) and its environment, and makes an instance id at each start; its host is the system's name for the machine unless
@@ -736,7 +736,7 @@ so a path written wrong is refused and never served as an empty database), `serv
 <slug>` (delete takes its rows, files and keys; a project's and a token's name is a lower-case letter, then lower-case
 letters, digits and hyphens, at most `maxNameLength`, `isName`, since it stands bare in a URL's query, in `setup-<slug>` and in the
 commands the brief and `project create` print), `key create [--kind app|server]|list|revoke` (`app` unless named; `list` prints how to send with the
-newest key of each kind), `token create <name> [--scope ci|agent]|list|revoke` (a token is shown once), `binary declare <project> <name> --reason
+newest key of each kind: an app's start calls, a server's `Vigil.Configuration`), `token create <name> [--scope ci|agent]|list|revoke` (a token is shown once), `binary declare <project> <name> --reason
 <text>|list <project>|undeclare <project> <name>` (a symbol-less binary, 6.2: the name is the binary's file name as
 the setup gap shows it, `isBinaryName`: ASCII letters, digits and `._+-`; the reason holds `maxVerbTextBytes`; no
 tool and no token declares, as it changes what every later crash of the project is grouped by; the table's row holds
@@ -766,8 +766,7 @@ answered as one that ran past it; with `crowded` the same, as one no reader was 
 until its pass is stopped; so a test sees a running server's database fail, time out, wait and answer again; never
 set on the box),
 `LISTEN_ADDR` (its default is `defaultListenAddress`; port 0 takes a free one, which the
-journal's `serve: listening` line names), `PUBLIC_URL` (which `project create` prints the SDK's and CI's calls with, and `key list` the apps' start
-calls) and `NOTIFY_SOCKET` (systemd's: `READY=1` once serve listens,
+journal's `serve: listening` line names), `PUBLIC_URL` (which `project create` prints the SDKs' and CI's calls with, and `key list` the SDKs') and `NOTIFY_SOCKET` (systemd's: `READY=1` once serve listens,
 `WATCHDOG=1` after each tick's passes, which `WatchdogSec` waits for). `/health` answers `ok` with the backlog (reports waiting, and failed reads), and 503 with the reason in the journal when the
 database does not answer: it reads the backlog in a write transaction that writes nothing, since a reader's snapshot
 answers beside a writer that fails, and ingest needs the writer; so it waits while a long write holds the writer. Each refusal and decision is one JSON journal line (`ingest: refused` with the `project` once its key named one, `ingest: old format refused`, `api: refused` with the `token`'s name once it was read and the `project` the request named,
@@ -1537,7 +1536,7 @@ Each was met in the Go server this one replaces or in the Swift ports, but 16, w
 
 ## 10. Build order
 
-Stages 1 to 24 are built; 25 to 28 are not. Each stage is gated (`onegate test`) and committed alone. A stage names the
+Stages 1 to 25 are built; 26 to 28 are not. Each stage is gated (`onegate test`) and committed alone. A stage names the
 tests that hold it; an acceptance test is seen failing on a planted mutation before its commit. The server's
 dependencies are these and no other (held by the gate's manifest check, whose list a stage adds a package's URL to),
 each added by the stage that first needs it: zstd's own SwiftPM package (3), swift-syntax (6, in checks/ alone), OneRPC
