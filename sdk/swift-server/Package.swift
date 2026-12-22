@@ -44,6 +44,7 @@ let package = Package(
         "VigilServer", .product(name: "VigilServerWire", package: "swift"),
         .product(name: "Logging", package: "swift-log"),
         .product(name: "Tracing", package: "swift-distributed-tracing"),
+        .product(name: "AsyncHTTPClient", package: "async-http-client"),
       ],
       swiftSettings: strict),
   ]

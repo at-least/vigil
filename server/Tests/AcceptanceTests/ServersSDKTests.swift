@@ -192,6 +192,31 @@ private func makeService(_ server: Server, key: String, _ service: String, rate:
   }
 }
 
+/// What stops many a server cancels the task it runs in, in which no send would leave: what is queued goes all the same.
+@Test func aServerStoppedByACancelledTaskSendsWhatItHolds() async throws {
+  try await withServerOnTheMachinesClock { server in
+    _ = try await createProject(server, "shop")
+    let key = try await createServerKey(server, "shop")
+    let (served, serves) = AsyncStream<Void>.makeStream()
+    let running = Task {
+      // where it fails before it serves, too
+      defer { serves.finish() }
+      try await withSDK(server, key: key, service: "shop-api") { vigil in
+        let request = answered("GET /cart", beginning(halfTrace(1)), by: vigil)
+        request.setStatus(SpanStatus(code: .error, message: "no stock"))
+        request.end()
+        serves.finish()
+        // until the cancel
+        try await Task.sleep(for: .seconds(3_600))
+      }
+    }
+    for await _ in served {}
+    running.cancel()
+    await #expect(throws: CancellationError.self) { try await running.value }
+    #expect(try storedTrace(server, halfTrace(1)).operations.map(\.name) == ["GET /cart"])
+  }
+}
+
 /// The process's tracer is this SDK's own, by which any client in it traces its requests: a send that was traced would be
 /// sent, and traced again.
 @Test func theSDKsOwnSendsMakeNoSpanOrLine() async throws {

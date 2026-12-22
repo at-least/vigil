@@ -1,3 +1,4 @@
+import AsyncHTTPClient
 import Foundation
 import Synchronization
 import Testing
@@ -51,6 +52,11 @@ private func configuration(
   #expect(UUID(uuidString: first.instance) != nil)
   #expect([first.service, first.version, first.host] == [shop, "0c9e01", "web-1"])
   #expect(first.environment == .production)
+}
+
+/// AsyncHTTPClient takes the tracer the process has set up where it is not told none.
+@Test func theSDKsClientTracesNoSend() {
+  #expect(Vigil.clientConfiguration().tracing.tracer == nil)
 }
 
 /// A vigil that does not answer costs the server nothing it does: `run` gives what the server gave, or threw.

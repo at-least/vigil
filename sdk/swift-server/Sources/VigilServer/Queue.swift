@@ -4,14 +4,15 @@ import VigilServerWire
 /// The records waiting to be sent, in memory, at most `limit` bytes of them as they are sent, those of the batch being
 /// sent among them: past it the oldest go, and the next batch says what went.
 struct Queue: Sendable {
-  private struct Waiting {
+  struct Waiting {
     var record: API.ServerRecord
     var bytes: Int
   }
 
   let limit: Int
-  private var waiting: [Waiting] = []
-  /// Where the oldest is in `waiting`: taking it from the front moves this, and what is behind is let go in one step.
+  /// Nil where one was taken: its record is let go at once, and its place later, with others.
+  private(set) var waiting: [Waiting?] = []
+  /// Where the oldest is in `waiting`: taking it from the front moves this, and the places behind go in one step.
   private var first = 0
   private var waitingBytes = 0
   /// Of the batch taken and not yet answered.
@@ -44,7 +45,7 @@ struct Queue: Sendable {
       dropped = Dropped()
     }
     takenBytes = records.wireBytes
-    while let next = waiting[first...].first,
+    while let next = waiting[first...].first ?? nil,
       records.isEmpty || takenBytes + next.bytes <= bytesAtMost
     {
       _ = popFirst()
@@ -61,12 +62,14 @@ struct Queue: Sendable {
 
   /// What waits, which a stop that cannot send it loses.
   var held: Dropped {
-    waiting[first...].reduce(into: dropped) { $0.count($1.record) }
+    waiting[first...].reduce(into: dropped) { dropped, held in
+      if let held { dropped.count(held.record) }
+    }
   }
 
   private mutating func popFirst() -> Waiting? {
-    guard first < waiting.count else { return nil }
-    let oldest = waiting[first]
+    guard first < waiting.count, let oldest = waiting[first] else { return nil }
+    waiting[first] = nil
     first += 1
     waitingBytes -= oldest.bytes
     // half of it gone: each record is moved once at most for each that left

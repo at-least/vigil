@@ -674,7 +674,9 @@ the bytes it is sent as: past it the
 oldest records go, and a `warn` line of its own at the head of the next batch says what went in the apps' words,
 `vigil.queue status=full dropped_lines=N dropped_payloads=M dropped_starts=0`, so one query reads every SDK's trims; a
 refused batch, and a refused call for the settings, is such a line too, in the apps' words. What vigil cannot be told, as
-it does not answer (a send that fails, once a streak, and what a stop lost), is a line on the process's standard error. A logger call and a span's
+it does not answer (a send that fails, once a streak, and what a stop lost), is a line on the process's standard error. A round of sends ends with the batch that took all that
+waited, and what is recorded meanwhile waits for the next, so a server that records without a pause sends each
+`sendInterval` all the same. A logger call and a span's
 end hand their record over and return: neither waits on the queue, the network or a lock held across a send, and neither
 throws, as both run on the server's request path. The SDK's own sends make no record: its AsyncHTTPClient is one of its
 own, handed no Logger and no Tracer (left alone it takes the one the process has set up when it is made), so a send can
@@ -1419,8 +1421,9 @@ Each was met in the Go server this one replaces or in the Swift ports, but 16, w
   of one trace, as no tool answers one before stage 26.
 - **A trace end to end** on Linux, AcceptanceTests' `anAppsFailedRequestAndTheServersLinesAreOneTrace`, run when
   `ANDROID_HOME` is set: the Kotlin SDK runs on the JVM, its sources and those of e2e/trace built and run by the SDK's own
-  Gradle build with e2e/trace/init.gradle, and makes a request to a `TracedServer` inside `Vigil.operation`, which
-  fails; the app's operation, the server's spans under it and the server's lines are read back as one trace.
+  Gradle build with e2e/trace/init.gradle, and opens a launch as `Vigil.start` does, but for Android's `Context`, which no JVM
+  has. Two operations each make a request to a `TracedServer`, which answers one and fails the other: the app's
+  operation, the server's spans under it and the server's lines are read back as one trace, of each.
 - **Android end to end** on Linux, on an emulator (API 34, e2e/android, started by its emulator.sh), AcceptanceTests'
   `anAndroidAppsCrashesAreBriefedWithTheirFrames`, run when `ANDROID_HOME` is set, one run at a time on a machine
   (VigilHarness's `withMachineLock`, an flock whose file names its holder: checkouts are tested in

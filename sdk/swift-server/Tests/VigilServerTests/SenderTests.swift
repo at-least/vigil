@@ -157,8 +157,60 @@ private func refusal(_ detail: String) -> String {
   #expect(vigil.batches[6].records.parts.count == 5)
   #expect(
     said.all == [
-      "could not send, will try again: connection refused", "vigil takes what is sent again",
+      "could not send, will try again: connection refused", "vigil answers again",
     ])
+}
+
+/// vigil answered in between, if only to refuse, so the second failure is news, and waits as a first one does.
+@Test func aFailureAfterAnAnswerIsAStreakOfItsOwn() async {
+  let clock = Clock()
+  let recorder = makeRecorder(nil, clock: clock)
+  let vigil = ScriptedVigil(
+    toBatches: [.status(400, body: refusal("no such field")), .unreachable],
+    toSettings: [.unreachable], settings: settings(rate: 1))
+  let said = Said()
+  let sender = makeSender(recorder, vigil, said)
+  await sender.round()
+  clock.advance(by: sendInterval)
+  // the settings are answered now, and nothing is sent
+  await sender.round()
+  #expect(
+    said.all == ["could not send, will try again: connection refused", "vigil answers again"])
+  recorder.request("refused")
+  await sender.round()
+  recorder.request("unreachable")
+  await sender.round()
+  #expect(said.all.last == "could not send, will try again: connection refused")
+  clock.advance(by: sendInterval)
+  await sender.round()
+  #expect(vigil.batches.count == 3, "after a first failure's wait")
+  #expect(said.all.last == "vigil answers again")
+}
+
+/// Else a server that records without a pause sends without one: a batch, and a write of vigil's, for each few records.
+@Test func aRoundLeavesWhatIsRecordedWhileItSendsToTheNext() async {
+  /// A vigil that stores each batch, during whose sending the server ends a request.
+  struct BusyVigil: OneRPCSignedInTransport {
+    let recorder: Recorder
+    let vigil: ScriptedVigil
+    func send(_ request: OneRPCRequest) async throws(ScriptedVigil.Unreachable) -> OneRPCResponse {
+      if vigil.batches.count < 10 {
+        recorder.request("meanwhile")
+      }
+      return try await vigil.send(request)
+    }
+  }
+  let recorder = makeRecorder(settings(rate: 1))
+  let vigil = ScriptedVigil(settings: settings(rate: 1))
+  let sender = Sender(
+    recorder: recorder, process: process, transport: BusyVigil(recorder: recorder, vigil: vigil),
+    say: { _ in })
+  recorder.request("before")
+  await sender.round()
+  #expect(vigil.batches.map { $0.records.parts.flatMap(\.spans).map(\.name) } == [["before"]])
+  await sender.round()
+  #expect(vigil.batches.last?.records.parts.flatMap(\.spans).map(\.name) == ["meanwhile"])
+  #expect(vigil.batches.count == 2)
 }
 
 @Test func theWaitAfterAFailureDoublesToItsMost() async {
@@ -193,6 +245,7 @@ private func refusal(_ detail: String) -> String {
   let said = Said()
   let sender = makeSender(recorder, vigil, said)
   recorder.request("first")
+  await sender.round()
   await sender.round()
   #expect(
     vigil.batches.count == 2, "the batch, and the line that says so, which refused says no more")

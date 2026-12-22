@@ -34,6 +34,15 @@ private let now = Date(timeIntervalSince1970: 1_765_400_000)
   #expect(recorder.sent().isEmpty, "said once")
 }
 
+/// The bound is of memory: what was dropped is let go then, and not when its place is.
+@Test func aDroppedRecordIsLetGoAtOnce() {
+  var queue = Queue(limit: loose("0").wireBytes * 4)
+  for n in 0..<7 {
+    queue.append(loose("\(n)"))
+    #expect(queue.waiting.count { $0 != nil } == min(n + 1, 4))
+  }
+}
+
 /// The batch on its way is held too: with it the queue is no larger than its bound.
 @Test func aBatchBeingSentIsInTheBound() {
   let one = loose("0").wireBytes

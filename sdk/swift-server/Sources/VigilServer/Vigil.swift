@@ -56,15 +56,8 @@ public struct Vigil: Sendable {
     _ configuration: Configuration, _ body: @Sendable (Vigil) async throws -> Result
   ) async throws -> Result {
     let process = try configuration.process()
-    var settings = HTTPClient.Configuration()
-    // else the tracer the process has by now, where a server set its own up before this: with this SDK's, a send would be
-    // traced, sent and traced again
-    settings.tracing.tracer = nil
-    settings.redirectConfiguration = .disallow
-    // a refused connection is the sender's to try again, after its own wait: else it is tried for all of `requestTimeout`
-    settings.connectionPool.retryConnectionEstablishment = false
     let client = HTTPClient(
-      eventLoopGroup: HTTPClient.defaultEventLoopGroup, configuration: settings)
+      eventLoopGroup: HTTPClient.defaultEventLoopGroup, configuration: clientConfiguration())
     let recorder = Recorder(service: configuration.service)
     let sender = Sender(
       recorder: recorder, process: process,
@@ -96,6 +89,17 @@ public struct Vigil: Sendable {
 
   init(recorder: Recorder) {
     self.recorder = recorder
+  }
+
+  static func clientConfiguration() -> HTTPClient.Configuration {
+    var configuration = HTTPClient.Configuration()
+    // else the tracer the process has by now, where a server set its own up before this: with this SDK's, a send would be
+    // traced, sent and traced again
+    configuration.tracing.tracer = nil
+    configuration.redirectConfiguration = .disallow
+    // a refused connection is the sender's to try again, after its own wait: else it is tried for all of `requestTimeout`
+    configuration.connectionPool.retryConnectionEstablishment = false
+    return configuration
   }
 }
 

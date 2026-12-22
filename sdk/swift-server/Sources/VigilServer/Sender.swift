@@ -50,16 +50,22 @@ actor Sender<Transport: OneRPCSignedInTransport> where Transport.Failure: Custom
     }
   }
 
-  /// Ends the minute and the traces whose time is over, asks for the settings where they are due, and sends until the
-  /// queue is empty or vigil cannot take more, which waits out a backoff.
+  /// Ends the minute and the traces whose time is over, asks for the settings where they are due, and sends batches until
+  /// one took all that waited, or vigil cannot take more, which waits out a backoff. What is recorded while the last is on
+  /// its way waits for the next round: a server that records without a pause would else send without one, a few records a
+  /// batch.
   func round() async {
     recorder.with { $0.tick(at: $1) }
     guard recorder.now() >= nextSendAt else { return }
     guard await askWhereDue() else { return }
-    while let failure = await sendNext() {
-      if case .failed(let reason) = failure {
+    while let attempt = await sendNext() {
+      switch attempt {
+      case .failed(let reason):
         later(reason)
         return
+      case .answered(let tookAll):
+        if tookAll { return }
+        recorder.with { $0.tick(at: $1) }
       }
     }
   }
@@ -98,7 +104,8 @@ actor Sender<Transport: OneRPCSignedInTransport> where Transport.Failure: Custom
   }
 
   private enum Attempt {
-    case sent
+    /// vigil stored the batch, or refused it for good.
+    case answered(tookAll: Bool)
     case failed(String)
   }
 
@@ -114,16 +121,13 @@ actor Sender<Transport: OneRPCSignedInTransport> where Transport.Failure: Custom
         batchID: UUID().uuidString.lowercased(), process: process, records: records)
       self.batch = batch
     }
+    let tookAll = recorder.with { recording, _ in recording.queue.count == 0 }
     switch await send(batch) {
     case .stored(let settings):
       recorder.with {
         $0.finishBatch()
         $0.take(settings, at: $1)
       }
-      if failures > 0 {
-        say("vigil takes what is sent again")
-      }
-      failures = 0
     case .refused(let reason):
       let isNews = refusalsSaid.insert(reason).inserted
       recorder.with { recording, _ in
@@ -139,7 +143,16 @@ actor Sender<Transport: OneRPCSignedInTransport> where Transport.Failure: Custom
       return .failed(reason)
     }
     self.batch = nil
-    return .sent
+    endFailures()
+    return .answered(tookAll: tookAll)
+  }
+
+  /// vigil answered, if only to refuse: the next failure is a streak of its own.
+  private func endFailures() {
+    if failures > 0 {
+      say("vigil answers again")
+    }
+    failures = 0
   }
 
   /// Whether the sends may go on: vigil answered, or was not to be asked.
@@ -161,6 +174,7 @@ actor Sender<Transport: OneRPCSignedInTransport> where Transport.Failure: Custom
       later(reason)
       return false
     }
+    endFailures()
     return true
   }
 
