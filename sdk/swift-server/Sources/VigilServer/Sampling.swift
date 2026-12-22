@@ -34,7 +34,9 @@ struct HeldSettings: Sendable {
 
   func isPastBudget(_ operation: String, microseconds: Int64) -> Bool {
     guard let budget = budgets[operation] else { return false }
-    return microseconds > budget.multipliedReportingOverflow(by: 1_000).partialValue
+    // a budget no duration can pass, held to the most an Int64 says, as vigil holds it
+    let (limit, overflow) = budget.multipliedReportingOverflow(by: 1_000)
+    return microseconds > (overflow ? .max : limit)
   }
 
   /// Whether vigil holds `rate` as one of the service's of that name, by its last answer.
@@ -61,7 +63,8 @@ func sampling(
 func fraction(ofTrace traceID: String) -> Double {
   // an id is 32 hex digits wherever one is made or read
   let prefix = UInt64(traceID.prefix(16), radix: 16) ?? 0
-  return Double(prefix) / 18_446_744_073_709_551_616.0
+  // a Double holds 53 of the 64 bits, and the last ids would round up to 1, outside a sample of all
+  return min(Double(prefix) / 18_446_744_073_709_551_616.0, 1.0.nextDown)
 }
 
 extension API.ServerSeverity {

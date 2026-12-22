@@ -14,6 +14,8 @@ import VigilServerWire
     (halfTrace, 0.5),
     ("c0000000000000000000000000000001", 0.75),
     ("ff000000000000000000000000000000", 0.99609375),
+    // of the 64 bits a Double holds 53, and a rate of 1 samples this one too
+    ("ffffffffffffffffffffffffffffffff", 1.0.nextDown),
   ]
   for (traceID, expected) in cases {
     #expect(fraction(ofTrace: traceID) == expected)

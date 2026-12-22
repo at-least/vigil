@@ -51,6 +51,22 @@ private let unsampled = settings(rate: 0.000_001)
   #expect(recorder.sent().parts.flatMap(\.lines).map(\.errorSite?.line) == [1])
 }
 
+/// In microseconds the longest budgets are past an Int64: none is passed by a span that took a moment.
+@Test func aBudgetPastWhatMicrosecondsHoldIsPassedByNone() {
+  let most = Int64.max / 1_000
+  for (budget, microseconds, isPast) in [
+    (most, most * 1_000, false), (most, most * 1_000 + 1, true), (most + 1, .max, false),
+    (.max, 1, false), (.max, .max, false),
+  ] as [(Int64, Int64, Bool)] {
+    let held = HeldSettings(
+      settings(budgets: [API.ServerBudget(operation: "GET /cart", milliseconds: budget)]),
+      answeredAt: .now)
+    #expect(
+      held.isPastBudget("GET /cart", microseconds: microseconds) == isPast,
+      "\(microseconds) µs of \(budget) ms")
+  }
+}
+
 /// A cap on the sampled would bias `failure_rate`, whose population they are.
 @Test func aSampledTraceIsSentWholePastTheProblemCap() {
   let recorder = makeRecorder(settings(rate: 1))
