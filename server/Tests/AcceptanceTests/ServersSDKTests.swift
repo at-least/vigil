@@ -3,6 +3,7 @@ import Testing
 import Tracing
 import VigilHarness
 import VigilServer
+import VigilServerWire
 
 /// A trace as vigil holds it, by RUNBOOK.md's query of one.
 struct StoredTrace {
@@ -128,6 +129,41 @@ private func makeService(_ server: Server, key: String, _ service: String, rate:
   let set = try await server.run(["service", "set", "shop", service, "--rate", rate])
   guard set.end == .exited(0) else {
     throw HarnessError(description: "service set \(service): \(set.stdout) \(set.stderr)")
+  }
+}
+
+/// The SDK's own reading of a name is vigil's: one it let through and vigil refuses would lose every batch of the server's,
+/// and one it refuses alone would keep a server from starting.
+@Test func aServersNameIsRefusedAtItsStartWhereVigilRefusesIt() async throws {
+  try await withServer { server in
+    _ = try await createProject(server, "shop")
+    let key = try await createServerKey(server, "shop")
+    let longest = String(repeating: "a", count: 64)
+    for (name, isTaken) in [
+      ("shop-api", true), ("a", true), ("s3-", true), (longest, true), (longest + "a", false),
+      ("", false), ("Shop", false), ("shop_api", false), ("shop api", false), ("-shop", false),
+      ("3shop", false), ("shopé", false), ("shop\n", false), ("ios", false), ("android", false),
+    ] {
+      let process = API.ServerProcess(
+        service: name, version: c1, environment: .debug, instance: UUID().uuidString.lowercased(),
+        host: "web-1")
+      let answer = try await server.send(
+        .post, "/" + API.GetServerSettings.path,
+        headers: [(name: "Authorization", value: "Bearer \(key)")],
+        body: try OneRPCWire.encoder.encode(API.GetServerSettings.Input(process: process)))
+      #expect(answer.status == (isTaken ? 200 : 400), "vigil of \"\(name)\"")
+      var starts = true
+      do {
+        try await Vigil.run(
+          Vigil.Configuration(
+            url: server.url, key: key, service: name, version: c1, environment: .debug,
+            host: "web-1")
+        ) { _ in }
+      } catch SetUpRefusal.notAServersName(name) {
+        starts = false
+      }
+      #expect(starts == isTaken, "the SDK of \"\(name)\"")
+    }
   }
 }
 
