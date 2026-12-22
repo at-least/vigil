@@ -129,7 +129,33 @@ import VigilServerWire
   let long = (0..<40).map { "k\($0)=" + String(repeating: "x", count: 100) }
   let kept = try onward(long.joined(separator: ","))
   #expect(kept == [own] + long.prefix(4), "whole entries, the last written first")
-  #expect(try onward("big=" + String(repeating: "x", count: 60_000) + ",k=1") == [own])
+  // one over 128 characters goes before any other, wherever it stands, and only where some must go
+  let big = "big=" + String(repeating: "x", count: 60_000)
+  #expect(try onward("a=1,\(big),k=1") == [own, "a=1", "k=1"])
+  let large = (0..<3).map { "l\($0)=" + String(repeating: "x", count: 126) }
+  #expect(
+    try onward("a=1," + large.joined(separator: ",") + ",k=1") == [own, "a=1"] + large + ["k=1"])
+  #expect(
+    try onward((large + [long[0], "k=1"]).joined(separator: ",")) == [own] + large.prefix(2)
+      + [long[0], "k=1"])
+}
+
+/// A server that began no span of its own leaves `traceparent` as it came, and with it all of `tracestate`, by the W3C
+/// recommendation: vigil's entry keeps its place, and one it cannot read goes on.
+@Test func aRequestPassedOnInNoSpanKeepsItsTracestateAsItCame() {
+  let tracer = VigilTracer(recorder: makeRecorder(settings(rate: 1)))
+  func passedOn(_ tracestate: String) -> String? {
+    let headers = ["traceparent": "00-\(halfTrace)-00f067aa0ba902b7-01", "tracestate": tracestate]
+    let passed = injected(extracted(headers, by: tracer), by: tracer)
+    #expect(passed["traceparent"] == headers["traceparent"])
+    return passed["tracestate"]
+  }
+  for whole in ["rojo=1, vigil=s:android;r:0.25,congo=2", "congo=2,vigil=later"] {
+    #expect(passedOn(whole) == whole)
+  }
+  #expect(passedOn("") == nil)
+  let big = "vigil=" + String(repeating: "x", count: 600)
+  #expect(passedOn("rojo=1, \(big),congo=2") == "rojo=1,congo=2")
 }
 
 /// With no settings no rate was set: nothing is claimed as sampled, and the headers name none.

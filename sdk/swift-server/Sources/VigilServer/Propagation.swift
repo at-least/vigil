@@ -89,6 +89,15 @@ let maxEntries = 32
 /// may be of any length, and each request made for it would carry it.
 let maxTracestateBytes = 512
 
+/// An entry longer than this is among the first to go where a `tracestate` is cut, by the recommendation.
+let largeEntryBytes = 128
+
+/// A `tracestate`'s entries in their order, without the spaces around them: one may be empty, which is none.
+private func entries(of tracestate: String) -> [String] {
+  tracestate.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }
+    .filter { !$0.isEmpty }
+}
+
 /// vigil's entry in a `tracestate`, `vigil=s:<service>;r:<rate>`: the service whose rate decided the trace's sampling, and
 /// that rate, as an app's SDK writes them.
 struct VigilEntry: Equatable, Sendable {
@@ -100,9 +109,7 @@ struct VigilEntry: Equatable, Sendable {
   static func split(_ tracestate: String?) -> (vigil: VigilEntry?, others: [String]) {
     var vigil: VigilEntry?
     var others: [String] = []
-    for piece in (tracestate ?? "").split(separator: ",") {
-      let entry = piece.trimmingCharacters(in: .whitespaces)
-      if entry.isEmpty { continue }
+    for entry in entries(of: tracestate ?? "") {
       if entry.hasPrefix("\(vigilKey)=") {
         vigil = vigil ?? VigilEntry(value: entry.dropFirst(vigilKey.count + 1))
       } else {
@@ -149,23 +156,36 @@ extension LocalSpan {
 }
 
 extension RemoteSpan {
-  /// What goes on of the caller's, where no span of this process was begun in between.
+  /// What goes on of the caller's, where no span of this process was begun in between: as it came, vigil's entry in its
+  /// place, as the recommendation has a `tracestate` go on unmodified beside a `traceparent` that does. One past the bounds
+  /// is cut as any is.
   var onward: String? {
-    let (vigil, others) = VigilEntry.split(tracestate)
-    return VigilServer.tracestate(vigil, others)
+    guard let tracestate else { return nil }
+    let entries = entries(of: tracestate)
+    guard !entries.isEmpty else { return nil }
+    let fits = tracestate.utf8.count <= maxTracestateBytes && entries.count <= maxEntries
+    return fits ? tracestate : VigilServer.tracestate(nil, entries)
   }
 }
 
-/// vigil's entry first, as the last to write one stands first, and then whole entries of the others' while there are at
-/// most `maxEntries` in `maxTracestateBytes`: the rest, those written longest ago, are left out.
+/// vigil's entry first, as the last to write one stands first, and then the others' in their order, at most `maxEntries` in
+/// `maxTracestateBytes`. Where some must go, whole ones do, in the recommendation's order: those over `largeEntryBytes`, the
+/// last first, only as long as it is still past a bound, and then the last of the rest. vigil's own always stays.
 private func tracestate(_ vigil: VigilEntry?, _ others: [String]) -> String? {
-  var header = ""
-  for entry in ((vigil.map { [$0.text] } ?? []) + others).prefix(maxEntries) {
-    let longer = header.isEmpty ? entry : "\(header),\(entry)"
-    if longer.utf8.count > maxTracestateBytes { break }
-    header = longer
+  let own = vigil.map { [$0.text] } ?? []
+  var count = own.count + others.count
+  // each with the comma before it, which the first has none of
+  var bytes = (own + others).reduce(-1) { $0 + $1.utf8.count + 1 }
+  func goes(_ entry: String) -> Bool {
+    guard count > maxEntries || bytes > maxTracestateBytes else { return false }
+    count -= 1
+    bytes -= entry.utf8.count + 1
+    return true
   }
-  return header.isEmpty ? nil : header
+  let withoutLarge = others.reversed().filter { $0.utf8.count <= largeEntryBytes || !goes($0) }
+  let kept = withoutLarge.filter { !goes($0) }.reversed()
+  let entries = own + kept
+  return entries.isEmpty ? nil : entries.joined(separator: ",")
 }
 
 /// A random id of 16 lowercase hex digits for each of `words`, never all zero.

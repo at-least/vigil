@@ -722,10 +722,12 @@ app's, as any app binary holds an app key and one forged record would make a ser
   followed (a flag set by another vendor's tracer, a rate no service has), is decided by the server itself, its trace id
   kept: by its trace id's first 8 bytes, as a fraction, under the server's rate, the same test on every server, so a
   trace is sampled on all of them or none, with the server as its origin, and its outgoing `tracestate` carries the
-  server's entry on, first, and of the other vendors' entries as many whole ones as the recommendation's least bounds hold
-  (`maxTracestateBytes`), as a caller's header may be of any length. A server's own rate so bounds only the traces that begin there: its rows from an app's requests are
-  lowered by the app's rate (`rowsPastBudget` names it). Each part of a trace goes with the rate it was sampled at, or
-  none, and its origin, from which ingest sets its records' weights (6.1).
+  server's entry on, first, and the other vendors' entries in their order, within the recommendation's least bounds
+  (`maxTracestateBytes`), as a caller's header may be of any length: where some must go, whole ones do, those over
+  `largeEntryBytes` first and then the last ones. A request passed on in no span of this server's has its `tracestate` go
+  on as it came, within the same bounds, as its `traceparent` does. A server's own rate so bounds only the traces that
+  begin there: its rows from an app's requests are lowered by the app's rate (`rowsPastBudget` names it). Each part of a
+  trace goes with the rate it was sampled at, or none, and its origin, from which ingest sets its records' weights (6.1).
 - **A held trace.** The SDK holds a local root's spans and the lines written in them until that root ends, then sends
   all of them when they hold a problem (a failed span, one past its budget, a line at or above the threshold) and else
   by the sampling; two requests of one trace are two local roots, each held and sent by itself. So a problem's request comes whole and a sampled one too; the lines and spans sent only as a
