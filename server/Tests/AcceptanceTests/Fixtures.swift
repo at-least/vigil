@@ -14,6 +14,15 @@ func createProject(_ server: Server, _ slug: String) async throws -> String {
   return String(words[index + 1].prefix { !$0.isWhitespace })
 }
 
+/// A server key of the project, made by the CLI.
+func createServerKey(_ server: Server, _ slug: String) async throws -> String {
+  let run = try await server.run(["key", "create", slug, "--kind", "server"])
+  guard run.end == .exited(0), let key = run.stdout.split(separator: " ").dropFirst(3).first else {
+    throw HarnessError(description: "key create \(slug): \(run.end) \(run.stdout) \(run.stderr)")
+  }
+  return String(key)
+}
+
 /// Creates a token through the CLI and answers its secret.
 func createToken(_ server: Server, _ name: String, scope: String = "agent") async throws -> String {
   let run = try await server.run(["token", "create", name, "--scope", scope])

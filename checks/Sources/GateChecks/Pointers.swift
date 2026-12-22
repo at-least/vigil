@@ -10,11 +10,7 @@ typealias Unbuilt = (pointer: String, stage: String)
 
 /// What server/SPEC.md names of a stage not built yet: each leaves the list in the stage that makes it.
 let notYetBuilt: [Unbuilt] = [
-  ("aProblemsTraceIsSentWholeWhateverTheRate", "stage 25, the servers' SDK"),
-  ("aTraceSampledOnOneServerIsSampledOnEvery", "stage 25, the servers' SDK"),
-  ("anAppsFailedRequestAndTheServersLinesAreOneTrace", "stage 25, the servers' SDK"),
   ("aServersOperationsAreJudgedByOriginAndSummed", "stage 25, the servers' SDK"),
-  ("theSDKsOwnSendsMakeNoSpanOrLine", "stage 25, the servers' SDK"),
   ("aTraceIsItsOperationsAsATreeAcrossServices", "stage 26, the agents' surface compacted"),
   ("anAnswerIsOneLineARecordUnderItsFieldsLine", "stage 26, the agents' surface compacted"),
   ("clientTextInALineEndsNoFieldAndBeginsNoLine", "stage 26, the agents' surface compacted"),

@@ -69,7 +69,7 @@ import Testing
       environment: [], output: output.path, errorOutput: errors.path)
     #expect(await ending.end == .exited(2))
     let refusal = await #expect(throws: HarnessError.self) {
-      try await listeningPort(output, errors: errors, serving: ending)
+      try await listeningPort(of: "vigil serve", output, errors: errors, serving: ending)
     }
     #expect(
       refusal?.description.contains("exited before it listened") == true,

@@ -98,14 +98,7 @@ public struct Server: Sendable {
     _ method: RequestMethod, _ path: String, headers: [(name: String, value: String)] = [],
     body: Data? = nil
   ) async throws -> Response {
-    guard let target = URL(string: url.absoluteString + path),
-      let outbound = OutboundRequest.Method(rawValue: method.rawValue)
-    else {
-      throw HarnessError(description: "\(method.rawValue) \(path) does not make a request")
-    }
-    let answer = try await Outbound.send(
-      OutboundRequest(method: outbound, url: target, headers: headers, body: body))
-    return Response(status: answer.status, headers: answer.headers, body: answer.body)
+    try await request(method, path, of: url, headers: headers, body: body)
   }
 
   /// The JSON lines `serve` has written so far.
@@ -113,6 +106,21 @@ public struct Server: Sendable {
     try String(contentsOf: folder.appending(path: "serve.out"), encoding: .utf8)
       .split(separator: "\n").map(String.init).filter { $0.hasPrefix("{") }
   }
+}
+
+/// Sends a request to the `path` (with its query) of the server at `url`.
+public func request(
+  _ method: RequestMethod, _ path: String, of url: URL,
+  headers: [(name: String, value: String)] = [], body: Data? = nil
+) async throws -> Response {
+  guard let target = URL(string: url.absoluteString + path),
+    let outbound = OutboundRequest.Method(rawValue: method.rawValue)
+  else {
+    throw HarnessError(description: "\(method.rawValue) \(path) does not make a request")
+  }
+  let answer = try await Outbound.send(
+    OutboundRequest(method: outbound, url: target, headers: headers, body: body))
+  return Response(status: answer.status, headers: answer.headers, body: answer.body)
 }
 
 /// How long one command the harness runs may take, and serve may take to listen: there to end what hangs, which never
@@ -198,8 +206,8 @@ private func withServer<T>(
     output: folder.appending(path: "serve"))
   do {
     let port = try await listeningPort(
-      folder.appending(path: "serve.out"), errors: folder.appending(path: "serve.err"),
-      serving: serving)
+      of: "vigil serve", folder.appending(path: "serve.out"),
+      errors: folder.appending(path: "serve.err"), serving: serving)
     guard let url = URL(string: "http://127.0.0.1:\(port)") else {
       throw HarnessError(description: "port \(port) makes no URL")
     }
@@ -213,9 +221,12 @@ private func withServer<T>(
   }
 }
 
-/// Waits for serve's `serve: listening` line in `output`, at most `hangLimit` by the clock; a refusal holds what serve
-/// wrote to `output` and `errors`, not the files' paths, as the test's folder is deleted before the refusal is read.
-func listeningPort(_ output: URL, errors: URL, serving: Child) async throws -> Int {
+/// Waits for the `serve: listening` line of `program`, vigil's serve or a TracedServer, in `output`, at most `hangLimit` by
+/// the clock; a refusal holds what it wrote to `output` and `errors`, not the files' paths, as the test's folder is
+/// deleted before the refusal is read.
+func listeningPort(of program: String, _ output: URL, errors: URL, serving: Child) async throws
+  -> Int
+{
   struct Listening: Decodable {
     var msg: String
     var port: Int?
@@ -238,13 +249,13 @@ func listeningPort(_ output: URL, errors: URL, serving: Child) async throws -> I
     if hasEnded {
       throw HarnessError(
         description:
-          "vigil serve exited before it listened; \(whatWasWritten(to: [output, errors]))")
+          "\(program) exited before it listened; \(whatWasWritten(to: [output, errors]))")
     }
     try await Task.sleep(for: pollEvery)
   }
   throw HarnessError(
     description:
-      "vigil serve did not listen within \(hangLimit); \(whatWasWritten(to: [output, errors]))")
+      "\(program) did not listen within \(hangLimit); \(whatWasWritten(to: [output, errors]))")
 }
 
 /// What a child wrote to each of `files`, by the file's name, for a refusal to hold; a file that cannot be read says why.

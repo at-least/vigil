@@ -3,7 +3,7 @@ import Testing
 import VigilHarness
 
 /// The `sql` blocks of RUNBOOK.md, in its order.
-private func runbookQueries() throws -> [String] {
+func runbookQueries() throws -> [String] {
   let runbook = try String(contentsOf: checkout.appending(path: "RUNBOOK.md"), encoding: .utf8)
   return runbook.components(separatedBy: "```sql\n").dropFirst().compactMap {
     $0.components(separatedBy: "```").first
@@ -40,11 +40,13 @@ private func runbookQueries() throws -> [String] {
     }
 
     let queries = try runbookQueries()
-    // the key's INSERT, the deploy check's read and the fourteen of Diagnosis
-    #expect(queries.count == 16)
-    // those that answer no row here: no deploy check was sent, no report waits or failed, and an INSERT prints none
+    // the key's INSERT, the deploy check's read and the fifteen of Diagnosis
+    #expect(queries.count == 17)
+    // those that answer no row here: no deploy check was sent, no report waits or failed, an INSERT prints none, and a
+    // trace has rows in anAppsFailedRequestAndTheServersLinesAreOneTrace
     let emptyHere = [
       "dec0de00-0000-4000-8000-000000000001", "next_try_at IS NOT NULL", "INSERT INTO",
+      "o.trace_id = ",
     ]
     for query in queries {
       // the project's id, which query 1 answers

@@ -25,6 +25,8 @@ let package = Package(
     // VigilWire, the batch's types, compiled by the Swift SDK and the server alike, and VigilWireServer, the
     // API's handler side, which HTTP alone takes; the same of the servers' API, VigilServerWire and VigilServerWireServer
     .package(path: "../sdk/swift"),
+    // VigilServer, the servers' SDK, which TracedServer runs and the acceptance tests send by
+    .package(path: "../sdk/swift-server"),
     // the owner's SQLite package, which carries SQLite itself; only Store and its tests import it
     .package(url: "https://github.com/at-least/OneSQLite.git", exact: "0.15.0"),
     // Swift has no official HTTP server library; Hummingbird 2 on SwiftNIO, and only the HTTP target imports it
@@ -41,6 +43,9 @@ let package = Package(
     .package(url: "https://github.com/apple/swift-crypto.git", exact: "5.2.0"),
     // the language's own logging API, through which Hummingbird and NIO log; Journal writes its records as JSON lines
     .package(url: "https://github.com/apple/swift-log.git", exact: "1.18.0"),
+    // the language's own tracing API, which Hummingbird's TracingMiddleware makes its spans through: TracedServer gives it
+    // the servers' SDK
+    .package(url: "https://github.com/apple/swift-distributed-tracing.git", exact: "1.8.0"),
   ],
   targets: [
     .systemLibrary(
@@ -146,6 +151,16 @@ let package = Package(
         .product(name: "ArgumentParser", package: "swift-argument-parser"),
       ],
       swiftSettings: strict),
+    // a server as a user's is, by Hummingbird and the servers' SDK, which the harness runs beside vigil
+    .executableTarget(
+      name: "TracedServer",
+      dependencies: [
+        .product(name: "VigilServer", package: "swift-server"),
+        .product(name: "Hummingbird", package: "hummingbird"),
+        .product(name: "Logging", package: "swift-log"),
+        .product(name: "Tracing", package: "swift-distributed-tracing"),
+      ],
+      swiftSettings: strict),
     .target(name: "VigilHarness", dependencies: ["Outbound", "CZlib"], swiftSettings: strict),
     .testTarget(name: "HarnessTests", dependencies: ["VigilHarness"], swiftSettings: strict),
     .testTarget(
@@ -153,6 +168,8 @@ let package = Package(
       dependencies: [
         "VigilHarness", .product(name: "VigilWire", package: "swift"),
         .product(name: "VigilServerWire", package: "swift"),
+        .product(name: "VigilServer", package: "swift-server"),
+        .product(name: "Tracing", package: "swift-distributed-tracing"),
         // the Swift SDK's own queue and sender against a server; it is Apple's alone (MetricKit, os)
         .product(name: "VigilSDK", package: "swift", condition: .when(platforms: [.macOS])),
       ],

@@ -35,6 +35,10 @@ func messages(_ targets: [Target]) -> [String] {
     Target(
       name: "HTTP", type: .regular,
       dependencies: [.product("Hummingbird"), .byName("NIOCore"), .product("VigilWireServer")]),
+    // a server as a user's is, which the harness runs beside vigil
+    Target(
+      name: "TracedServer", type: .executable,
+      dependencies: [.product("Hummingbird"), .product("Logging"), .product("VigilServer")]),
     Target(
       name: "Outbound", type: .regular,
       dependencies: [.product("AsyncHTTPClient"), .product("NIOHTTP1")]),
@@ -61,7 +65,8 @@ func messages(_ targets: [Target]) -> [String] {
       "remove \"AsyncHTTPClient\" from AcceptanceTests's dependencies in Package.swift: only Outbound "
         + "may import AsyncHTTPClient, so call Outbound's functions",
       "remove \"AsyncHTTPClient\" from AcceptanceTests's dependencies in Package.swift: AcceptanceTests takes only "
-        + "VigilHarness and VigilSDK and VigilServerWire and VigilWire, and goes in through HTTP and the CLI",
+        + "Tracing and VigilHarness and VigilSDK and VigilServer and VigilServerWire and VigilWire, and goes in "
+        + "through HTTP and the CLI",
       "remove \"VigilWireServer\" from Worker's dependencies in Package.swift: only HTTP may import "
         + "VigilWireServer and VigilServerWireServer, the APIs' oneRPCAnswer and handler protocols, so call HTTP's "
         + "functions",
@@ -194,7 +199,7 @@ func messages(_ targets: [Target]) -> [String] {
       name: "AcceptanceTests", type: .test,
       dependencies: [
         .byName("VigilHarness"), .product("VigilWire"), .product("VigilServerWire"),
-        .product("VigilSDK"),
+        .product("VigilSDK"), .product("VigilServer"), .product("Tracing"),
       ]),
   ]
   #expect(messages(allowed) == [])
@@ -208,7 +213,8 @@ func messages(_ targets: [Target]) -> [String] {
   #expect(
     messages(reaching) == [
       "remove \"Store\" from AcceptanceTests's dependencies in Package.swift: AcceptanceTests takes only "
-        + "VigilHarness and VigilSDK and VigilServerWire and VigilWire, and goes in through HTTP and the CLI",
+        + "Tracing and VigilHarness and VigilSDK and VigilServer and VigilServerWire and VigilWire, and goes in "
+        + "through HTTP and the CLI",
       "remove \"Store\" from AcceptanceTests's dependencies in Package.swift: AcceptanceTests reaches Store "
         + "through AcceptanceTests → Store, and it reads back only through HTTP and the CLI",
       "remove \"VigilHarness\" from AcceptanceTests's dependencies in Package.swift: AcceptanceTests reaches "
@@ -250,7 +256,9 @@ func messages(_ targets: [Target]) -> [String] {
     + "lists and no other; for one of that list a stage first needs, add its URL to Role.serverPackages in "
     + "checks/Sources/GateChecks/Roles.swift"
   #expect(
-    messages(Role.serverPackages.sorted().map { .url($0) } + [.path("/checkout/sdk/swift")]) == [])
+    messages(
+      Role.serverPackages.sorted().map { .url($0) }
+        + [.path("/checkout/sdk/swift"), .path("/checkout/sdk/swift-server")]) == [])
   #expect(
     messages([
       .url("https://github.com/vapor/vapor.git"), .url("git@github.com:someone/OneSQLite.git"),

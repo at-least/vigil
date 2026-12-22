@@ -677,8 +677,8 @@ refused batch, and a refused call for the settings, is such a line too, in the a
 it does not answer (a send that fails, once a streak, and what a stop lost), is a line on the process's standard error. A logger call and a span's
 end hand their record over and return: neither waits on the queue, the network or a lock held across a send, and neither
 throws, as both run on the server's request path. The SDK's own sends make no record: its AsyncHTTPClient is one of its
-own, handed no Logger and no Tracer (left alone it takes the process's, this SDK's own), so a send can never be traced,
-sent and traced again. An `app` key is refused for a server batch, and a `server` key for an
+own, handed no Logger and no Tracer (left alone it takes the one the process has set up when it is made), so a send can
+never be traced, sent and traced again. An `app` key is refused for a server batch, and a `server` key for an
 app's, as any app binary holds an app key and one forged record would make a service or deploy a release.
 
 - **A line** is each logger call at its handler's level or above: its time, its level read into the four severities
@@ -1257,10 +1257,10 @@ Each was met in the Go server this one replaces or in the Swift ports, but 16, w
 5. **A decision woven into I/O.** The decision targets (`Ingest`, `Verify`, `Findings`, `Keep`, `Setup`, `Grouping`,
    `Brief`, `Domain`, `VigilWire`, `VigilServerWire`, and the readers: `Budget`, `Retrace`, `DebugInfo`,
    `SwiftDemangle`, `CxxDemangle`, `Tombstone`, `Reports`, `Symbolicate`) depend on no OneSQLite, Hummingbird,
-   AsyncHTTPClient, Store, Blobs, Outbound or networking; no target but `HTTP` imports Hummingbird, none but `Outbound`
-   AsyncHTTPClient, and none but those two NIO. Held by the gate: its import check (a target imports one of the
+   AsyncHTTPClient, Store, Blobs, Outbound or networking; no target but `HTTP`, and `TracedServer`, which stands for a user's server
+   (section 8), imports Hummingbird, none but `Outbound` AsyncHTTPClient, and none but those two NIO. Held by the gate: its import check (a target imports one of the
    package's targets, or a product server/Package.swift names, only as its own direct dependency; OneSQLite only in
-   Store, Hummingbird and HTTPTypes only in HTTP, AsyncHTTPClient only in Outbound, NIO only in those two, each also in
+   Store, Hummingbird and HTTPTypes only in HTTP and TracedServer, AsyncHTTPClient only in Outbound, NIO only in those two, each also in
    its target's own tests; no `@_exported` import, which would hand a module past the check; `import
    FoundationNetworking` nowhere), and its manifest check, which reads server/Package.swift as `swift package
    dump-package` gives it and refuses such a dependency, direct or not, and `Store` as HTTP's: HTTP reads and writes
@@ -1392,8 +1392,9 @@ Each was met in the Go server this one replaces or in the Swift ports, but 16, w
 - **Acceptance tests** are the `AcceptanceTests` target, whose only dependencies are `VigilHarness` (starts the built
   `vigil` binary, server/.build/debug/vigil, which `swift test` builds, by posix_spawn (hazard 15), on a free port with
   a SQLite file and a `BLOB_DIR` of the test's own, and runs systemd's notify socket in process, on POSIX sockets, as
-  only HTTP and Outbound take NIO), `VigilWire` and `VigilServerWire` (to build an app's and a server's batches) and, on
-  macOS, `VigilSDK` (an app's client of the same HTTP surface: its queue and sender against the server). They go in
+  only HTTP and Outbound take NIO), `VigilWire` and `VigilServerWire` (to build an app's and a server's batches),
+  `VigilServer` and the `Tracing` it is called by (a server's client of the same HTTP surface) and, on macOS,
+  `VigilSDK` (an app's: its queue and sender against the server). They go in
   through HTTP and the CLI and read back through them. Every process of a test's folder reads the test's own clock
   (`ServerClock`), which stands still until the test moves it, so no test rests on how long its steps take; a test that
   reads back lines a real device stamped, as the iOS app's does, runs its server on the machine's
@@ -1413,9 +1414,14 @@ Each was met in the Go server this one replaces or in the Swift ports, but 16, w
 - **The status**: the `status` tool and the head of `findings` through the CLI and MCP (AcceptanceTests), its lines
   decided from values (FindingsTests). No page is served, so no test opens a browser, and every test of the server is
   Swift.
-- **The servers' SDK**: its holding and sampling as unit tests of its package, its batches through ingest's plan
-  (unit tests) and the harness server (acceptance tests), and the end-to-end trace of stage 25 on Linux, an app SDK's
-  request through a Hummingbird server with the SDK to the harness.
+- **The servers' SDK**: its holding, sampling, queue and sending as unit tests of its package, and its batches against
+  the harness server as acceptance tests, which run `TracedServer`: a server as a user's is, with Hummingbird and
+  the SDK, a target of server/Package.swift that is no part of vigil. A trace is read back by RUNBOOK.md's query
+  of one trace, as no tool answers one before stage 26.
+- **A trace end to end** on Linux, AcceptanceTests' `anAppsFailedRequestAndTheServersLinesAreOneTrace`, run when
+  `ANDROID_HOME` is set: the Kotlin SDK runs on the JVM, its sources and those of e2e/trace built and run by the SDK's own
+  Gradle build with e2e/trace/init.gradle, and makes a request to a `TracedServer` inside `Vigil.operation`, which
+  fails; the app's operation, the server's spans under it and the server's lines are read back as one trace.
 - **Android end to end** on Linux, on an emulator (API 34, e2e/android, started by its emulator.sh), AcceptanceTests'
   `anAndroidAppsCrashesAreBriefedWithTheirFrames`, run when `ANDROID_HOME` is set, one run at a time on a machine
   (VigilHarness's `withMachineLock`, an flock whose file names its holder: checkouts are tested in
@@ -1540,7 +1546,8 @@ first written), Hummingbird 2, swift-http-types and swift-nio (named for the typ
 AsyncHTTPClient's answers that HTTP and Outbound read), swift-argument-parser and swift-crypto (SHA-256 of a token and a
 diagnostic; Apple's, already built for AsyncHTTPClient) (9), AsyncHTTPClient (9, in Outbound); zlib is the system's (3);
 swift-log, the language's own logging API, through which Hummingbird and NIO log, in Journal, HTTP and the executable's
-entry alone.
+entry alone; and swift-distributed-tracing (25), in the end-to-end tests of the servers' SDK alone: `AcceptanceTests`
+and `TracedServer`, the one target beside HTTP that takes Hummingbird, as it stands for a user's server.
 
 What the server or an SDK needs is taken in this order:
 
@@ -1556,7 +1563,7 @@ What the server or an SDK needs is taken in this order:
    SwiftNIO, since Swift has no official HTTP server library (SwiftNIO
    is the low-level base; apple/swift-http-api-proposal with swift-server/swift-http-server is an experimental
    proposal, seen 2026-12-10). The framework is so the dependency most likely to be replaced, and replacing it must
-   touch one module: Hummingbird and its types are imported only by the outermost HTTP target, which owns the
+   touch one module: Hummingbird and its types are imported in vigil only by the outermost HTTP target, which owns the
    routes and turns a request into a call with the server's own values and a result into a response, as only Store
    imports OneSQLite. NIO's types stay in HTTP and Outbound: an import is internal unless it says `public`, so the compiler
    refuses one in a declaration Outbound exports.

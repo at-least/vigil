@@ -3,15 +3,6 @@ import Testing
 import VigilHarness
 import VigilServerWire
 
-/// A server key of the project, made by the CLI.
-private func createServerKey(_ server: Server, _ slug: String) async throws -> String {
-  let run = try await server.run(["key", "create", slug, "--kind", "server"])
-  guard run.end == .exited(0), let key = run.stdout.split(separator: " ").dropFirst(3).first else {
-    throw HarnessError(description: "key create \(slug): \(run.end) \(run.stdout) \(run.stderr)")
-  }
-  return String(key)
-}
-
 private func process(service: String = "shop-api", version: String = c1) -> API.ServerProcess {
   API.ServerProcess(
     service: service, version: version, environment: .production,

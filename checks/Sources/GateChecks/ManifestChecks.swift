@@ -16,7 +16,8 @@ public func check(_ manifest: Manifest, path: String) -> [Finding] {
     let source: String
     switch dependency {
     case .url(let url) where Role.serverPackages.contains(url): continue
-    case .path(let folder) where folder.hasSuffix(Role.serverPackageFolder): continue
+    case .path(let folder) where Role.serverPackageFolders.contains(where: folder.hasSuffix):
+      continue
     case .url(let url): source = "the package \(url)"
     case .path(let folder): source = "the package at \(folder)"
     case .registry(let identity): source = "the registry's package \(identity)"

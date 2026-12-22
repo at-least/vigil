@@ -498,6 +498,18 @@ SELECT (SELECT count(*) FROM batches), (SELECT count(*) FROM reports), (SELECT c
   (SELECT page_count*page_size FROM pragma_page_count, pragma_page_size);
 ```
 
+15. A trace, across the services it reached (`?` its id, which a brief's sample names): its operations, each with the
+    service whose rate sampled it, then its lines. One of weight 0 came only as a problem's context:
+
+```sql
+SELECT s.name AS service, o.span_id, o.parent_span_id, o.name, o.outcome, o.reason, o.duration_us, o.sampled, o.weight,
+  origin.name AS origin
+FROM operations o JOIN services s ON s.id = o.service_id JOIN services origin ON origin.id = o.origin_service_id
+WHERE o.trace_id = '?' ORDER BY o.started_at, o.id;
+SELECT s.name AS service, l.span_id, l.severity, l.message, l.weight
+FROM lines l JOIN services s ON s.id = l.service_id WHERE l.trace_id = '?' ORDER BY l.at, l.id;
+```
+
 Not answerable from the box: why a group opened no untracked finding (the `untracked` line is written only for one
 that opened; server/SPEC.md section 6.5 says which groups wait: a deploy still watching is yet to judge them, or the project
 holds `untrackedPerProject` open).

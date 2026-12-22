@@ -1,0 +1,297 @@
+import Foundation
+import Testing
+import Tracing
+import VigilHarness
+import VigilServer
+
+/// A trace as vigil holds it, by RUNBOOK.md's query of one.
+struct StoredTrace {
+  struct Operation: Decodable, Equatable {
+    var service: String
+    var spanID: String
+    var parentSpanID: String?
+    var name: String
+    var outcome: String
+    var reason: String?
+    var sampled: Int
+    var weight: Double
+    var origin: String
+
+    enum CodingKeys: String, CodingKey {
+      case service, name, outcome, reason, sampled, weight, origin
+      case spanID = "span_id"
+      case parentSpanID = "parent_span_id"
+    }
+  }
+
+  struct Line: Decodable, Equatable {
+    var service: String
+    var spanID: String
+    var message: String
+    var weight: Double
+
+    enum CodingKeys: String, CodingKey {
+      case service, message, weight
+      case spanID = "span_id"
+    }
+  }
+
+  var operations: [Operation]
+  var lines: [Line]
+
+  /// The operation the trace begins at, the one begun in it, and so on: all of them, where each made one. Two may have
+  /// begun in one millisecond, which no order by time tells apart.
+  var chain: [Operation] {
+    var chain = operations.filter { $0.parentSpanID == nil }
+    while let next = operations.first(where: { $0.parentSpanID == chain.last?.spanID }) {
+      chain.append(next)
+    }
+    return chain
+  }
+}
+
+func storedTrace(_ server: Server, _ traceID: String) throws -> StoredTrace {
+  let query = try runbookQueries().first { $0.contains("o.trace_id = ") }
+  let statements = try #require(query).replacing("?", with: traceID).split(separator: ";\n")
+    .map(String.init)
+  // the operations, then the lines
+  guard statements.count == 2 else {
+    throw HarnessError(
+      description: "RUNBOOK.md's query of a trace is no two statements: \(statements)")
+  }
+  func rows<Row: Decodable>(_ statement: String) throws -> [Row] {
+    let answer = try command([
+      "sqlite3", "-bail", "-json", server.folder.appending(path: "vigil.db").path, statement,
+    ])
+    // no row is no text, and no array of none
+    return answer.isEmpty ? [] : try JSONDecoder().decode([Row].self, from: Data(answer.utf8))
+  }
+  return StoredTrace(operations: try rows(statements[0]), lines: try rows(statements[1]))
+}
+
+/// Runs `body` as a process of `service` with the servers' SDK, once it holds its settings: until then it samples nothing,
+/// and its requests name no rate.
+private func withSDK(
+  _ server: Server, key: String, service: String,
+  _ body: @escaping @Sendable (Vigil) async throws -> Void
+) async throws {
+  try await Vigil.run(
+    Vigil.Configuration(
+      url: server.url, key: key, service: service, version: c1, environment: .production,
+      host: "web-1")
+  ) { vigil in
+    let holdsSettings = try await becomesTrue {
+      headers(of: vigil.tracer.startSpan("ready", context: .topLevel), by: vigil)["tracestate"]
+        != nil
+    }
+    guard holdsSettings else {
+      throw HarnessError(description: "\(service) has no settings after \(waitedBeforeGivingUp)")
+    }
+    try await body(vigil)
+  }
+}
+
+private struct Headers: Extractor, Injector {
+  func extract(key: String, from carrier: [String: String]) -> String? { carrier[key] }
+  func inject(_ value: String, forKey key: String, into carrier: inout [String: String]) {
+    carrier[key] = value
+  }
+}
+
+/// What a request made in `span` leaves with.
+private func headers(of span: VigilSpan, by vigil: Vigil) -> [String: String] {
+  var headers: [String: String] = [:]
+  vigil.tracer.inject(span.context, into: &headers, using: Headers())
+  return headers
+}
+
+/// The span of a request that came with `headers`.
+private func answered(_ name: String, _ headers: [String: String], by vigil: Vigil) -> VigilSpan {
+  var context = ServiceContext.topLevel
+  vigil.tracer.extract(headers, into: &context, using: Headers())
+  return vigil.tracer.startSpan(name, context: context, ofKind: .server)
+}
+
+/// A request that begins the trace `id`, from a caller no service of the project is.
+private func beginning(_ id: String) -> [String: String] {
+  ["traceparent": "00-\(id)-00f067aa0ba902b7-00"]
+}
+
+/// A trace whose first 8 bytes are a half of 2^64: sampled at a rate above 0.5 alone.
+private func halfTrace(_ last: Int) -> String { "800000000000000000000000000000a\(last)" }
+
+/// Makes the project's service, as its first process's call for the settings does, and sets its rate.
+private func makeService(_ server: Server, key: String, _ service: String, rate: String)
+  async throws
+{
+  try await withSDK(server, key: key, service: service) { _ in }
+  let set = try await server.run(["service", "set", "shop", service, "--rate", rate])
+  guard set.end == .exited(0) else {
+    throw HarnessError(description: "service set \(service): \(set.stdout) \(set.stderr)")
+  }
+}
+
+/// A request's trace is sent whole when anything in it fails, at a rate that samples none; and one with no problem is not.
+@Test func aProblemsTraceIsSentWholeWhateverTheRate() async throws {
+  try await withServerOnTheMachinesClock { server in
+    _ = try await createProject(server, "shop")
+    let key = try await createServerKey(server, "shop")
+    try await makeService(server, key: key, "shop-api", rate: "0.000001")
+    try await withSDK(server, key: key, service: "shop-api") { vigil in
+      for (trace, fails) in [(halfTrace(1), false), (halfTrace(2), true)] {
+        let request = answered("GET /cart", beginning(trace), by: vigil)
+        let query = vigil.tracer.startSpan("SELECT cart", context: request.context)
+        if fails {
+          query.setStatus(SpanStatus(code: .error, message: "no such table"))
+        }
+        query.end()
+        request.end()
+      }
+    }
+    #expect(try storedTrace(server, halfTrace(1)).operations.isEmpty)
+    let whole = try storedTrace(server, halfTrace(2)).operations
+    #expect(whole.map(\.name) == ["GET /cart", "SELECT cart"])
+    #expect(whole.map(\.outcome) == ["ok", "failed"])
+    #expect(whole.map(\.reason) == [nil, "no such table"])
+    // the failure counts for itself, and the request it was in for nothing
+    #expect(whole.map(\.weight) == [0, 1])
+    #expect(whole.map(\.sampled) == [0, 0])
+    #expect(whole.last?.parentSpanID == whole.first?.spanID)
+  }
+}
+
+/// The service a trace begins at decides, and those it reaches follow, at its rate and with it as the origin, sampled or
+/// not: each by its own rate would leave a trace with a part missing.
+@Test func aTraceSampledOnOneServerIsSampledOnEvery() async throws {
+  try await withServerOnTheMachinesClock { server in
+    _ = try await createProject(server, "shop")
+    let key = try await createServerKey(server, "shop")
+    try await makeService(server, key: key, "shop-api", rate: "0.8")
+    try await makeService(server, key: key, "billing", rate: "0.25")
+    try await withSDK(server, key: key, service: "shop-api") { shop in
+      try await withSDK(server, key: key, service: "billing") { billing in
+        for (trace, first, second) in [
+          (halfTrace(1), shop, billing), (halfTrace(2), billing, shop),
+        ] {
+          let begun = answered("begun", beginning(trace), by: first)
+          answered("reached", headers(of: begun, by: first), by: second).end()
+          begun.end()
+        }
+      }
+    }
+    // the first's own parent is the caller's, which is none of the project's
+    let sampled = try storedTrace(server, halfTrace(1)).operations.sorted { $0.name < $1.name }
+    #expect(sampled.map(\.name) == ["begun", "reached"])
+    #expect(sampled.map(\.service) == ["shop-api", "billing"])
+    #expect(sampled.map(\.origin) == ["shop-api", "shop-api"])
+    #expect(sampled.map(\.weight) == [1.25, 1.25])
+    #expect(sampled.last?.parentSpanID == sampled.first?.spanID)
+    #expect(
+      try storedTrace(server, halfTrace(2)).operations.isEmpty,
+      "outside billing's sample, and so outside shop-api's")
+  }
+}
+
+/// The process's tracer is this SDK's own, by which any client in it traces its requests: a send that was traced would be
+/// sent, and traced again.
+@Test func theSDKsOwnSendsMakeNoSpanOrLine() async throws {
+  try await withServerOnTheMachinesClock { server in
+    _ = try await createProject(server, "shop")
+    let key = try await createServerKey(server, "shop")
+    try await server.withTracedServer(service: "shop-api", key: key) { address in
+      // the request the harness read its settings by is sent, and then this one: two sends after the first
+      try await waitForJournal(server, #""msg":"ingest: stored""#)
+      #expect(try await request(.get, "/cart", of: address).status == 200)
+    }
+    struct Stored: Decodable {
+      var msg: String
+      var operations: Int?
+    }
+    let stored = try server.journal().map {
+      try JSONDecoder().decode(Stored.self, from: Data($0.utf8))
+    }.filter { $0.msg == "ingest: stored" }
+    #expect(stored.count >= 2)
+    let operations = stored.reduce(0) { $0 + ($1.operations ?? 0) }
+    #expect(operations == 2)
+    let token = try await createToken(server, "daily-agent")
+    let logs = try await server.run(
+      ["logs", "--project", "shop"], environment: ["VIGIL_TOKEN=\(token)"])
+    #expect(logs.stdout.contains("cart.read items=3"), "\(logs.stdout) \(logs.stderr)")
+    #expect(!logs.stdout.contains("SendServerRecords"), "\(logs.stdout)")
+  }
+}
+
+#if os(Linux)
+  /// The Android SDK, by which the Kotlin SDK is built: the test runs where the environment names it.
+  private let androidHome = ProcessInfo.processInfo.environment["ANDROID_HOME"]
+
+  /// An operation of the Kotlin SDK's, on the JVM, makes a request of a Hummingbird server with the servers' SDK: the
+  /// operation, the server's spans and the lines it logged are one trace, sampled as the app's launch was, whatever the
+  /// server's own rate. One request is answered, and one fails in a span of the server's.
+  @Test(.enabled(if: androidHome != nil, "ANDROID_HOME names no Android SDK"))
+  func anAppsFailedRequestAndTheServersLinesAreOneTrace() async throws {
+    try await withServerOnTheMachinesClock { server in
+      let appKey = try await createProject(server, "shop")
+      let key = try await createServerKey(server, "shop")
+      let agent = try await createToken(server, "daily-agent")
+      // the app's service is made by a batch of its own, so its rate is set before the first launch asks for it
+      try await launches(server, key: appKey, version: "219", count: 1)
+      let set = try await server.run(["service", "set", "shop", "android", "--rate", "0.8"])
+      #expect(set.end == .exited(0), "\(set.stderr)")
+      try await makeService(server, key: key, "shop-api", rate: "0.000001")
+
+      let ids = server.folder.appending(path: "traces")
+      try await server.withTracedServer(service: "shop-api", key: key) { address in
+        let android = checkout.appending(path: "sdk/android")
+        let build = android.appending(path: "build/end-to-end")
+        try FileManager.default.createDirectory(at: build, withIntermediateDirectories: true)
+        try Data(
+          """
+          vigil=\(server.url.absoluteString)
+          key=\(appKey)
+          server=\(address.absoluteString)
+          traces=\(ids.path)
+          """.utf8
+        ).write(to: build.appending(path: "given.properties"))
+        try command(
+          [
+            "./gradlew", "-q", "--init-script", "../../e2e/trace/init.gradle",
+            "--project-cache-dir", "build/end-to-end/project-cache", "testDebugUnitTest", "--rerun",
+            "--tests", "vigil.sdk.TraceTest",
+          ], in: android)
+      }
+      let traces = try String(contentsOf: ids, encoding: .utf8).split(separator: "\n")
+        .map(String.init)
+      #expect(traces.count == 2)
+
+      let read = try storedTrace(server, try #require(traces.first))
+      #expect(read.chain.map(\.name) == ["GET /cart in the app", "/cart"])
+      #expect(read.chain.map(\.service) == ["android", "shop-api"])
+      #expect(read.chain.map(\.outcome) == ["ok", "ok"])
+      #expect(read.chain.map(\.weight) == [1.25, 1.25])
+      #expect(read.lines.map(\.message) == ["cart.read items=3"])
+      #expect(read.lines.map(\.weight) == [1.25])
+
+      let failed = try storedTrace(server, try #require(traces.last))
+      #expect(
+        failed.chain.map(\.name) == ["POST /orders in the app", "/orders", "stock.reserve"])
+      #expect(failed.chain.map(\.service) == ["android", "shop-api", "shop-api"])
+      #expect(failed.chain.map(\.outcome) == ["failed", "failed", "failed"])
+      #expect(failed.chain.map(\.weight) == [1, 1, 1], "a problem stands for itself")
+      #expect(failed.chain.first?.reason == "http 500")
+      #expect(failed.lines.map(\.message) == ["orders.place_fail reason=no_stock"])
+      #expect(failed.lines.map(\.service) == ["shop-api"])
+      #expect(failed.lines.first?.spanID == failed.chain.last?.spanID)
+
+      for trace in [read, failed] {
+        #expect(Set(trace.operations.map(\.origin)) == ["android"])
+        #expect(Set(trace.operations.map(\.sampled)) == [1])
+        #expect(trace.chain.count == trace.operations.count)
+      }
+      // the error it logged is a group's, by its site
+      let groups = try await server.run(
+        ["groups", "--project", "shop"], environment: ["VIGIL_TOKEN=\(agent)"])
+      #expect(groups.stdout.contains("orders.place_fail reason=no_stock"), "\(groups.stdout)")
+    }
+  }
+#endif

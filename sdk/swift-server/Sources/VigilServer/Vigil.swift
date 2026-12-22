@@ -57,7 +57,8 @@ public struct Vigil: Sendable {
   ) async throws -> Result {
     let process = try configuration.process()
     var settings = HTTPClient.Configuration()
-    // else the global tracer, this SDK's own: a send would be traced, sent and traced again
+    // else the tracer the process has by now, where a server set its own up before this: with this SDK's, a send would be
+    // traced, sent and traced again
     settings.tracing.tracer = nil
     settings.redirectConfiguration = .disallow
     // a refused connection is the sender's to try again, after its own wait: else it is tried for all of `requestTimeout`

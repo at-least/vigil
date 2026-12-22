@@ -313,6 +313,7 @@ func places(
       "1:1", "2:14",
     ])
   #expect(places("import Logging\nlet logger = Logger(label: \"x\")", target: "HTTP") == [])
+  #expect(places("import Logging\nlet logger = Logger(label: \"x\")", target: "TracedServer") == [])
   let entry = SourceFile(
     path: "Sources/vigil/Main.swift", target: "vigil", isTest: false, text: "import Logging"
   )

@@ -27,10 +27,11 @@ public enum Role {
     "https://github.com/swift-server/async-http-client.git",
     "https://github.com/apple/swift-crypto.git",
     "https://github.com/apple/swift-log.git",
+    "https://github.com/apple/swift-distributed-tracing.git",
   ]
-  /// The one package server/Package.swift takes by path: the Swift SDK's, for the two APIs' types
-  /// (VigilWire, VigilServerWire) and their server's sides.
-  public static let serverPackageFolder = "/sdk/swift"
+  /// The packages server/Package.swift takes by path: the Swift SDK's, for the two APIs' types
+  /// (VigilWire, VigilServerWire) and their server's sides, and the servers' SDK, for its end-to-end tests.
+  public static let serverPackageFolders = ["/sdk/swift", "/sdk/swift-server"]
   /// The targets written in C, which no Swift setting holds.
   static let cTargets: Set<String> = ["CVersion"]
   public static let store = "Store"
@@ -41,9 +42,13 @@ public enum Role {
   public static let acceptanceTests = "AcceptanceTests"
   /// The one target that runs a program: the built vigil binary and a test's commands, by posix_spawn.
   public static let harness = "VigilHarness"
-  /// VigilSDK is an app's client of the same HTTP surface, and the two wires are its bodies' types.
+  /// A server as a user's is, with Hummingbird and the servers' SDK, which the harness runs beside vigil: it is no part of
+  /// vigil, and what vigil's own targets take through one alone it takes itself.
+  public static let tracedServer = "TracedServer"
+  /// VigilSDK and VigilServer are an app's and a server's client of the same HTTP surface, Tracing what the second is
+  /// called by, and the two wires are the bodies' types.
   public static let acceptanceTestsMayTake: Set<String> = [
-    "VigilHarness", "VigilSDK", "VigilServerWire", "VigilWire",
+    "Tracing", "VigilHarness", "VigilSDK", "VigilServer", "VigilServerWire", "VigilWire",
   ]
 }
 
@@ -71,6 +76,7 @@ public enum Library: Sendable {
   /// An owner's tests read the library's values that the owner's internals answer with.
   func mayBeTaken(by target: String) -> Bool {
     owners.contains { target == $0 || target == "\($0)Tests" }
+      || (self == .httpServer && target == Role.tracedServer)
   }
 
   var owners: [String] {

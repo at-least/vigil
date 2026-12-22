@@ -152,7 +152,7 @@
           "check": "detekt",
           "why": "an app takes the SDK as source, so detekt is not in its build and runs by its jar",
           "detekt": {
-            "source-sets": [["sdk/android/src"]],
+            "source-sets": [["sdk/android/src", "e2e/trace"]],
             "jars": [
               {
                 "url": "https://repo1.maven.org/maven2/org/jetbrains/kotlin/kotlin-stdlib/2.2.10/kotlin-stdlib-2.2.10.jar",

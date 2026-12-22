@@ -1,0 +1,70 @@
+import Foundation
+import Hummingbird
+import Logging
+import Tracing
+import VigilServer
+
+/// A server as a user's is, set up as DESIGN.md says: Hummingbird, its spans and log lines vigil's by the servers' SDK. The
+/// acceptance tests run it beside vigil.
+@main
+struct TracedServer {
+  static func main() async throws {
+    let environment = ProcessInfo.processInfo.environment
+    guard let address = environment["VIGIL_URL"], let url = URL(string: address),
+      let key = environment["VIGIL_KEY"], let service = environment["SERVICE"]
+    else {
+      FileHandle.standardError.write(
+        Data("TracedServer reads VIGIL_URL, VIGIL_KEY and SERVICE: set the three\n".utf8))
+      exit(2)
+    }
+    let configuration = Vigil.Configuration(
+      url: url, key: key, service: service, version: "1f0e", environment: .production)
+    try await Vigil.run(configuration) { vigil in
+      LoggingSystem.bootstrap { label in
+        MultiplexLogHandler([
+          StreamLogHandler.standardError(label: label), vigil.logHandler,
+        ])
+      }
+      InstrumentationSystem.bootstrap(vigil.tracer)
+      let router = Router()
+      router.add(middleware: TracingMiddleware())
+      // what a request of this server's would carry on: none until it holds its settings
+      router.get("/tracestate") { _, _ in
+        var tracestate = ""
+        InstrumentationSystem.instrument.inject(
+          ServiceContext.current ?? .topLevel, into: &tracestate, using: Tracestate())
+        return tracestate
+      }
+      router.get("/cart") { _, context in
+        context.logger.info("cart.read items=3")
+        return "3"
+      }
+      router.post("/orders") { _, context in
+        try withSpan("stock.reserve") { _ in
+          context.logger.error("orders.place_fail reason=no_stock")
+          throw HTTPError(.internalServerError, message: "no stock")
+        }
+        return ""
+      }
+      let app = Application(
+        router: router, configuration: .init(address: .hostname("127.0.0.1", port: 0)),
+        onServerRunning: { channel in
+          // the line the harness reads of vigil's own journal
+          print(
+            #"{"msg":"serve: listening","port":\#(channel.localAddress?.port ?? 0)}"#)
+          fflush(nil)
+        }, logger: Logger(label: "traced-server"))
+      // a SIGTERM ends it, and the run around it sends what is left
+      try await app.runService()
+    }
+  }
+}
+
+/// The one header of a request.
+private struct Tracestate: Injector {
+  func inject(_ value: String, forKey key: String, into carrier: inout String) {
+    if key == "tracestate" {
+      carrier = value
+    }
+  }
+}
