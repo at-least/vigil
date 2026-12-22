@@ -59,6 +59,13 @@
           "fix": "mend what the compiler says above"
         },
         {
+          "check": "compile-end-to-end",
+          "why": "the end-to-end trace's Kotlin, e2e/trace, takes the SDK's internals, and only an acceptance test of the server runs it, so it is compiled before that test's step; abi is the e2e app's, which this builds nothing of",
+          "run": ["onegate", "gradle", "e2e/android", "-q", "-Pabi=x86_64", ":vigil-sdk:compileDebugUnitTestSources"],
+          "only-on": "linux",
+          "fix": "mend what the compiler says above"
+        },
+        {
           "check": "store-write-builds",
           "why": "hazard 3: the plant of the check after this one is refused for its await alone",
           "run": [
@@ -191,12 +198,6 @@
         {
           "check": "compile",
           "run": ["onegate", "gradle", "sdk/android", "-q", "compileDebugUnitTestSources"],
-          "fix": "mend what the compiler says above"
-        },
-        {
-          "check": "compile-end-to-end",
-          "why": "the end-to-end trace's Kotlin, e2e/trace, takes the SDK's internals, and only an acceptance test of the server runs it; abi is the e2e app's, which this builds nothing of",
-          "run": ["onegate", "gradle", "e2e/android", "-q", "-Pabi=x86_64", ":vigil-sdk:compileDebugUnitTestSources"],
           "fix": "mend what the compiler says above"
         }
       ],
