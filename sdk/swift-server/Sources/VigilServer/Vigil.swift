@@ -62,7 +62,7 @@ public struct Vigil: Sendable {
     let sender = Sender(
       recorder: recorder, process: process,
       transport: HTTPTransport(client: client, base: configuration.url, key: configuration.key),
-      say: { FileHandle.standardError.write(Data("vigil: \($0)\n".utf8)) })
+      say: { sayOnStandardError($0) })
     let outcome = await withTaskGroup(of: Void.self) { group in
       group.addTask { await sender.run() }
       let outcome: Swift.Result<Result, any Error>
@@ -80,8 +80,7 @@ public struct Vigil: Sendable {
       do {
         try await client.shutdown()
       } catch {
-        FileHandle.standardError.write(
-          Data("vigil: its HTTP client did not shut down: \(error)\n".utf8))
+        sayOnStandardError("its HTTP client did not shut down: \(error)")
       }
     }.value
     return try outcome.get()
@@ -100,6 +99,17 @@ public struct Vigil: Sendable {
     // a refused connection is the sender's to try again, after its own wait: else it is tried for all of `requestTimeout`
     configuration.connectionPool.retryConnectionEstablishment = false
     return configuration
+  }
+}
+
+/// Writes a line where the server's operator reads it, or drops it where standard error takes none (a full disk, a reader
+/// gone): it is the last place the SDK can say anything, so nothing is left to say that in, and the server goes on.
+/// FileHandle's `write(_:)` stops the process on the same failure.
+private func sayOnStandardError(_ line: String) {
+  do {
+    try FileHandle.standardError.write(contentsOf: Data("vigil: \(line)\n".utf8))
+  } catch {
+    // dropped, as the doc comment says
   }
 }
 
