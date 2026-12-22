@@ -86,6 +86,21 @@ import Testing
   }
 }
 
+@Test func aChildThatDoesNotEndWhenAskedIsKilledPastItsLimit() async throws {
+  try await withFolder { folder in
+    let output = folder.appending(path: "deaf").path
+    let child = try Child(
+      "/bin/sh", ["-c", "trap '' TERM; echo ready; while :; do sleep 0.1; done"],
+      environment: [], output: output + ".out", errorOutput: output + ".err")
+    let isReady = try await becomesTrue {
+      try String(contentsOfFile: output + ".out", encoding: .utf8).contains("ready")
+    }
+    try #require(isReady, "the child did not start within \(waitedBeforeGivingUp)")
+    await child.stop(killingAfter: .milliseconds(300))
+    #expect(await child.end == .signaled(SIGKILL))
+  }
+}
+
 @Test func aChildASignalEndedIsNotOneThatExitedWithItsNumber() throws {
   let folder = FileManager.default.temporaryDirectory
   let interrupted = try run("/bin/sh", ["-c", "kill -INT $$"], environment: [], in: folder)
@@ -118,27 +133,4 @@ import Testing
     let refusal = await #expect(throws: HarnessError.self) { try await withFolder { _ in } }
     #expect(refusal?.description.contains("inside another's body") == true)
   }
-}
-
-@Test func aMachineLockIsHeldByOneTakerAtATime() async throws {
-  let name = "harness-test-\(UUID().uuidString)"
-  let path = machineLockPath(name)
-  defer { unsafe unlink(path) }
-  let order = Mutex<[String]>([])
-  try await withThrowingTaskGroup(of: Void.self) { group in
-    try await withMachineLock(name, holder: "the first") {
-      order.withLock { $0.append("first took it") }
-      group.addTask {
-        try await withMachineLock(name, holder: "the second") {
-          order.withLock { $0.append("second took it") }
-        }
-      }
-      // long enough for the second to take a lock that held nothing
-      try await Task.sleep(for: .seconds(1))
-      #expect(try String(contentsOfFile: path, encoding: .utf8) == "pid \(getpid()), the first")
-      order.withLock { $0.append("first let go") }
-    }
-    try await group.waitForAll()
-  }
-  #expect(order.withLock { $0 } == ["first took it", "first let go", "second took it"])
 }

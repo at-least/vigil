@@ -1334,10 +1334,14 @@ Each was met in the Go server this one replaces or in the Swift ports, but 16, w
 - **The servers' SDK**: its holding and sampling as unit tests of its package, its batches through ingest's plan
   (unit tests) and the harness server (acceptance tests), and the end-to-end trace of stage 25 on Linux, an app SDK's
   request through a Hummingbird server with the SDK to the harness.
-- **Android end to end** on Linux, on an emulator (API 34, e2e/android, started by its emulator.sh), AcceptanceTests'
-  `anAndroidAppsCrashesAreBriefedWithTheirFrames`, run when `ANDROID_HOME` is set, one run at a time on a machine
-  (VigilHarness's `withMachineLock`, an flock whose file names its holder: checkouts are tested in
-  parallel on one machine, and two runs on the one emulator read each other's crashes): it builds the e2e app's release
+- **Android end to end** on Linux, on an emulator of the run's own (API 34, e2e/android/emulator.sh), AcceptanceTests'
+  `anAndroidAppsCrashesAreBriefedWithTheirFrames`, run when `ANDROID_HOME` is set. VigilHarness's `withEmulator` starts
+  the emulator, on an AVD made for the run, and ends it when the test passed or failed, and fails the test where a
+  process of it is left alive, so runs on one machine share no device. The emulator binds the first free pair of ports
+  itself, which two that start at once cannot both have, and the test holds the pair it would take first where that is
+  free, which shows that it finds another. The adb server is the run's own too, at a port of its own, and looks for no
+  other run's emulator: one shared by the machine's runs ends with the run that started it, and takes along the
+  `adb reverse` the app reaches the harness server by. The test builds the e2e app's release
   with the SDK, runs `release.sh` (mapping, native libraries, registration with the APK's version and build) against a
   harness server, deploys that release by the emulator's install beside two of the test's after a baseline, crashes
   Java and native code, relaunches, which logs an error from a class R8 renamed, and asserts through the CLI, an hour
@@ -1382,7 +1386,7 @@ Each was met in the Go server this one replaces or in the Swift ports, but 16, w
   build system (the Swift SDK with the default one, as an app builds it), deprecated but rebuilding an edit in seconds
   where the default one's planning alone takes about 10. The server's tests are a step for each system, as each builds
   and runs some that the other does not, so a pass names the tests it left. One run holds the machine at a time, a
-  second waiting and saying so, as two checkouts' runs would share its cores and its one Android emulator.
+  second waiting and saying so, as two checkouts' runs would share its cores.
 - **The repository's checks** are checks/'s too, run with those of section 7 over the files git lists (those it has
   and, but for the first check, those not yet added and not ignored), each with a planted case in its tests and a
   refusal when it reads too little:

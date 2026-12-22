@@ -108,7 +108,7 @@ func waitForHealth(
 /// of them took a port found free here before serve bound it.
 private let belowAssignedPorts: ClosedRange<UInt16> = 20000...29999
 
-private func freePort() throws -> UInt16 {
+func freePort() throws -> UInt16 {
   #if canImport(Glibc)
     let stream = Int32(SOCK_STREAM.rawValue)
   #else

@@ -1,35 +1,44 @@
 #!/usr/bin/env bash
-# Starts (or reuses) vigil's emulator and prints its adb serial on stdout.
-# Progress goes to stderr. Android is built and tested on Linux: a headless
-# google_apis image of the host's own architecture, under KVM.
+# emulator.sh <folder>: runs an emulator of vigil's in the foreground, under the pid this script was started as, until
+# it is ended: what starts it ends it, and nothing here looks for one that runs already. Android is built and tested
+# on Linux: a headless google_apis image of the host's own architecture, under KVM.
 #
-# The port is vigil's own, so another project's emulator on the machine is
-# not taken for it; adb lists it as
-# emulator-5580. Not `adb connect host:port`: AGP's connectedAndroidTest
-# mishandles a network serial. -read-only: an unclean stop otherwise leaves
-# *.avd/*.lock behind, and every later start dies with "Running multiple
-# emulators with the same AVD".
+# <folder> is an empty one of the run's own, which its caller deletes after. The run's AVD is made in it: of emulators
+# that start at once on one newly made AVD, even -read-only, one ends or all do, as each writes the AVD's first disk
+# images. The emulator writes the console port it took, whose adb serial is emulator-<port>, into
+# <folder>/avd/running/pid_<pid>.ini, and tells the adb server at ANDROID_ADB_SERVER_PORT (5037 where that is unset)
+# of itself. No -port is given: it then binds the first free pair of ports itself, and two that start at once cannot
+# take one pair, as the kernel gives it to one of them.
+#
+# The Android end-to-end test starts it by VigilHarness's withEmulator, which gives it the folder and an adb server of
+# the run's own and ends both. By hand, `e2e/android/emulator.sh "$(mktemp -d)"`, and Ctrl-C ends it.
 set -euo pipefail
 
+# refuse <found> <wanted> <fix>
+refuse() {
+  printf 'e2e/android/emulator.sh: found %s; wanted %s; fix: %s\n' "$1" "$2" "$3" >&2
+  exit 1
+}
+
+[[ $# == 1 && -d "$1" ]] ||
+  refuse "the words \"$*\"" "one, an empty folder of the run's own" "e2e/android/emulator.sh \"\$(mktemp -d)\""
+folder=$(realpath "$1")
 sdk="${ANDROID_HOME:-$HOME/Android/sdk}"
-adb="$sdk/platform-tools/adb"
-port=5580
-serial="emulator-$port"
 avd=vigil-api34
 machine=$(uname -m)
 case "$machine" in
   x86_64) abi=x86_64 ;;
   aarch64 | arm64) abi=arm64-v8a ;;
   *)
-    echo "no Android system image for $machine" >&2; exit 1
+    refuse "a machine of the architecture $machine" "x86_64, aarch64 or arm64, which Android has a system image for" \
+      "run this on a machine of one of those"
     ;;
 esac
 image="system-images;android-34;google_apis;$abi"
 
-if [[ ! -e /dev/kvm ]]; then
-  echo "this machine has no /dev/kvm, which the emulator runs under: run this where KVM is, its processor's virtualization turned on in the firmware" >&2
-  exit 1
-fi
+[[ -e /dev/kvm ]] ||
+  refuse "no /dev/kvm" "the KVM device, which the emulator runs under" \
+    "run this where KVM is, its processor's virtualization turned on in the firmware"
 # GitHub's machine keeps KVM from the account the gate runs as
 if [[ "${GITHUB_ACTIONS:-}" == true && ! -w /dev/kvm ]]; then
   echo "opening /dev/kvm to every account of this GitHub machine" >&2
@@ -37,54 +46,31 @@ if [[ "${GITHUB_ACTIONS:-}" == true && ! -w /dev/kvm ]]; then
 fi
 if [[ ! -w /dev/kvm ]]; then
   account=$(id -un)
-  echo "$account may not write /dev/kvm, which the emulator runs under: sudo usermod -aG kvm $account, then log in anew" >&2
-  exit 1
+  refuse "a /dev/kvm that $account may not write" "one it may, as the emulator runs under KVM" \
+    "sudo usermod -aG kvm $account, then log in anew"
 fi
+# sdk_tool <sdkmanager or avdmanager> <its words>...
+sdk_tool() {
+  local tool="$sdk/cmdline-tools/latest/bin/$1"
+  shift
+  [[ -x "$tool" ]] ||
+    refuse "no program $tool" "Android's command-line tools there, for $*" \
+      "unzip them (developer.android.com/studio#command-line-tools-only) as $sdk/cmdline-tools/latest"
+  echo "$tool $*" >&2
+  "$tool" "$@" >&2 ||
+    refuse "exit status $? of $tool $*" "0" "what it wrote above says why"
+}
 # an Android SDK may come without the emulator, as that of GitHub's machine does
-[[ -x "$sdk/emulator/emulator" ]] || "$sdk/cmdline-tools/latest/bin/sdkmanager" emulator >&2
-[[ -d "$sdk/system-images/android-34/google_apis/$abi" ]] ||
-  "$sdk/cmdline-tools/latest/bin/sdkmanager" "$image" >&2
-# one folder for both tools: without it avdmanager writes an AVD under XDG_CONFIG_HOME where that is set, as on GitHub's
-# machine, and the emulator looks under HOME alone
-export ANDROID_AVD_HOME="${ANDROID_AVD_HOME:-$HOME/.android/avd}"
-mkdir -p "$ANDROID_AVD_HOME"
-"$sdk/emulator/emulator" -list-avds | grep -x "$avd" >/dev/null ||
-  echo no | "$sdk/cmdline-tools/latest/bin/avdmanager" create avd -n "$avd" -k "$image" -d pixel_6 >&2
+[[ -x "$sdk/emulator/emulator" ]] || sdk_tool sdkmanager emulator
+[[ -d "$sdk/system-images/android-34/google_apis/$abi" ]] || sdk_tool sdkmanager "$image"
+# both tools read the first; the emulator writes its port under the second
+export ANDROID_AVD_HOME="$folder/avds" XDG_RUNTIME_DIR="$folder"
+[[ ! -e "$ANDROID_AVD_HOME" ]] ||
+  refuse "$ANDROID_AVD_HOME, made by an earlier run" "an empty folder of this run's own" \
+    "e2e/android/emulator.sh \"\$(mktemp -d)\""
+mkdir "$ANDROID_AVD_HOME"
+sdk_tool avdmanager create avd -n "$avd" -k "$image" -d pixel_6 <<<no
 
-booted() {
-  local completed
-  # adb fails while no such device is there
-  completed=$("$adb" -s "$serial" shell getprop sys.boot_completed 2>/dev/null | tr -d '\r') || true
-  [[ "$completed" == 1 ]]
-}
-if ! booted; then
-  # a file of this run's: another run's emulator would write over a fixed path
-  log=$(mktemp "${TMPDIR:-/tmp}/vigil-emulator.XXXXXX")
-  echo "starting $avd as $serial (log: $log)" >&2
-  nohup "$sdk/emulator/emulator" -avd "$avd" -read-only -port "$port" -no-window -no-audio \
-    -no-boot-anim -no-snapshot -memory 3072 -cores 4 >"$log" 2>&1 &
-  emu=$!
-  for _ in $(seq 150); do
-    kill -0 "$emu" 2>/dev/null || {
-      tail -20 "$log" >&2
-      echo "$avd exited during boot" >&2; exit 1
-    }
-    booted && break
-    sleep 2
-  done
-  booted || {
-    echo "$avd did not boot in 300 s (log: $log)" >&2; exit 1
-  }
-fi
-# a booted emulator-5580 proves nothing: whatever else listens on the adb
-# port (an SSH tunnel left on it) answers as one
-running_avd="$("$adb" -s "$serial" emu avd name 2>/dev/null | head -1 | tr -d '\r')"
-[[ "$running_avd" == "$avd" ]] || {
-  echo "$serial is not $avd (it reports \"$running_avd\")" >&2; exit 1
-}
-# an AVD made for another architecture keeps its name: it is the wrong one
-running_abi="$("$adb" -s "$serial" shell getprop ro.product.cpu.abi | tr -d '\r')"
-[[ "$running_abi" == "$abi" ]] || {
-  echo "$avd runs $running_abi, not this host's $abi: avdmanager delete avd -n $avd" >&2; exit 1
-}
-echo "$serial"
+echo "starting $avd at the first free pair of ports" >&2
+exec "$sdk/emulator/emulator" -avd "$avd" -read-only -no-window -no-audio -no-boot-anim -no-snapshot \
+  -memory 3072 -cores 4

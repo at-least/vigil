@@ -185,4 +185,20 @@ final class Child: Sendable {
     }
     _ = await Task { await self.end }.value
   }
+
+  /// `stop`, with SIGKILL for a child that has not ended `limit` after SIGTERM, which is said on standard error.
+  func stop(killingAfter limit: Duration) async {
+    let killing = Task {
+      try await Task.sleep(for: limit)
+      state.withLock { state in
+        if state.ended == nil {
+          FileHandle.standardError.write(
+            Data("pid \(pid) had not ended \(limit) after SIGTERM: killing it\n".utf8))
+          kill(pid, SIGKILL)
+        }
+      }
+    }
+    await stop()
+    killing.cancel()
+  }
 }
