@@ -264,6 +264,15 @@ private struct OriginDay {
   }
 }
 
+/// Sends the days' records as one process of `shop-api`'s release.
+private func ran(_ server: Server, key: String, _ version: String, _ days: [OriginDay]) async throws
+{
+  for day in days {
+    let sent = try await send(server, key: key, day.records, process: process(version: version))
+    try #require(sent.status == 200, "\(String(decoding: sent.body, as: UTF8.self))")
+  }
+}
+
 /// A server's operation is run by its own traces and by an app's. `GET /cart` fails as often as before in each, and more
 /// often in all only because the app, whose runs fail more, runs it ten times as much: no finding. `POST /orders` fails
 /// more in both, in neither by enough to tell it from chance, and in the two together by enough: one finding, whose brief
@@ -274,16 +283,9 @@ private struct OriginDay {
     let appKey = try await createProject(server, "shop")
     let key = try await createServerKey(server, "shop")
     let agent = try await createToken(server, "daily-agent")
-    func ran(_ version: String, _ days: [OriginDay]) async throws {
-      for day in days {
-        let sent = try await send(
-          server, key: key, day.records, process: process(version: version))
-        #expect(sent.status == 200, "\(String(decoding: sent.body, as: UTF8.self))")
-      }
-    }
     try await launches(server, key: appKey, version: "219", count: 1)
     try await ran(
-      c1,
+      server, key: key, c1,
       [
         OriginDay(origin: "shop-api", name: "GET /cart", runs: 1_000, failed: 2),
         OriginDay(origin: "android", name: "GET /cart", runs: 100, failed: 20),
@@ -292,7 +294,7 @@ private struct OriginDay {
       ])
     try server.clock.advance(seconds: 23 * hourSeconds)
     try await ran(
-      c2,
+      server, key: key, c2,
       [
         OriginDay(origin: "shop-api", name: "GET /cart", runs: 1_000, failed: 2),
         OriginDay(origin: "android", name: "GET /cart", runs: 1_000, failed: 200),
@@ -312,6 +314,88 @@ private struct OriginDay {
         brief.contains(
           "\(origin): \(runs).0 runs (\(runs) sampled, 12 of them problems) after, "
             + "\(runs).0 runs (\(runs) sampled, 4 of them problems) before"), "\(brief)")
+    }
+  }
+}
+
+/// An operation no run of which came in the second release's day has fallen, and is found where that day was the
+/// release's own: with the first release still answering more than a tenth of its root operations, no volume is judged.
+@Test(arguments: [(byTheFirst: 0, isWhole: true), (byTheFirst: 200, isWhole: false)])
+func aServersVolumeIsJudgedOnADayItsReleaseServed(byTheFirst: Int, isWhole: Bool) async throws {
+  try await withServer { server in
+    _ = try await createProject(server, "shop")
+    let key = try await createServerKey(server, "shop")
+    let agent = try await createToken(server, "daily-agent")
+    try await ran(
+      server, key: key, c1,
+      [
+        OriginDay(origin: "shop-api", name: "GET /cart", runs: 1_000, failed: 0),
+        OriginDay(origin: "shop-api", name: "POST /orders", runs: 500, failed: 0),
+      ])
+    try server.clock.advance(seconds: 23 * hourSeconds)
+    let carts = OriginDay(origin: "shop-api", name: "GET /cart", runs: 1_000, failed: 0)
+    try await ran(server, key: key, c2, [carts])
+    if byTheFirst > 0 {
+      var rest = carts
+      rest.runs = byTheFirst
+      try await ran(server, key: key, c1, [rest])
+    }
+    #expect(try await deploys(server, token: agent).count == 2)
+    // the second release's window, a day from its first record, has ended
+    try server.clock.advance(seconds: 25 * hourSeconds)
+    let judged = #""after_root_operations_sampled":1000"#
+    try await waitForJournal(server, judged)
+
+    let line = try server.journal().first { $0.contains(judged) }
+    let verdict = try #require(line)
+    #expect(verdict.contains(#""holds_a_whole_day":\#(isWhole)"#), "\(verdict)")
+    let found = try await work(server, token: agent, all: true).filter { $0.rule != nil }
+    #expect(found.map(\.rule) == (isWhole ? ["volume"] : []))
+  }
+}
+
+/// The third release holds the fix of what the second broke, and its whole day verifies both: `GET /cart` fails no more
+/// than before in each origin, though more in all as the app, whose runs fail more, runs it three times as much,
+/// and `POST /orders` runs again.
+@Test func aServersFixesAreVerifiedByTheNextWholeDay() async throws {
+  try await withServer { server in
+    let appKey = try await createProject(server, "shop")
+    let key = try await createServerKey(server, "shop")
+    let agent = try await createToken(server, "daily-agent")
+    let ci = try await createToken(server, "deploy-step", scope: "ci")
+    try await launches(server, key: appKey, version: "219", count: 1)
+    func day(cartsFailed: Int, app: (runs: Int, failed: Int), orders: Int) -> [OriginDay] {
+      [
+        OriginDay(origin: "shop-api", name: "GET /cart", runs: 1_000, failed: cartsFailed),
+        OriginDay(origin: "android", name: "GET /cart", runs: app.runs, failed: app.failed),
+      ]
+        + (orders > 0
+          ? [OriginDay(origin: "shop-api", name: "POST /orders", runs: orders, failed: 0)] : [])
+    }
+    try await ran(server, key: key, c1, day(cartsFailed: 4, app: (100, 10), orders: 500))
+    try server.clock.advance(seconds: 23 * hourSeconds)
+    try await ran(server, key: key, c2, day(cartsFailed: 60, app: (100, 10), orders: 0))
+    try server.clock.advance(seconds: 25 * hourSeconds)
+    try await waitForJournal(server, #""after_root_operations_sampled":1100"#)
+    let found = try await work(server, token: agent, all: true).filter { $0.rule != nil }
+    #expect(found.compactMap(\.rule).sorted() == ["failureRate", "volume"])
+    for finding in found {
+      try await must(server, token: agent, ["fix", "--id", finding.id, "--commit", c9])
+    }
+
+    let registered = try await server.send(
+      .post, "/api/v1/releases?project=shop&service=shop-api&version=\(c9)",
+      headers: [(name: "Authorization", value: "Bearer \(ci)")], body: Data(c9.utf8))
+    #expect(registered.status == 200, "\(String(decoding: registered.body, as: UTF8.self))")
+    try await ran(server, key: key, c9, day(cartsFailed: 2, app: (300, 24), orders: 500))
+    for finding in found {
+      #expect(try await state(server, token: agent, finding.id) == "fixed")
+    }
+    try server.clock.advance(seconds: 25 * hourSeconds)
+    try await waitForJournal(server, #""after_root_operations_sampled":1800"#)
+    for finding in found {
+      #expect(
+        try await state(server, token: agent, finding.id) == "verified", "\(finding.rule ?? "")")
     }
   }
 }
