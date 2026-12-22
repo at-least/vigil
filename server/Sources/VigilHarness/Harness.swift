@@ -259,9 +259,14 @@ func listeningPort(of program: String, _ output: URL, errors: URL, serving: Chil
 }
 
 /// What a child wrote to each of `files`, by the file's name, for a refusal to hold; a file that cannot be read says why.
+/// One that is no regular file is named and not read: /dev/full answers a read with zeros without end, and a pipe waits.
 func whatWasWritten(to files: [URL]) -> String {
   files.map { file in
     do {
+      let kind = try FileManager.default.attributesOfItem(atPath: file.path)[.type]
+      guard kind as? FileAttributeType == .typeRegular else {
+        return "what was written to \(file.path), which is no regular file, cannot be read back"
+      }
       return "\(file.lastPathComponent) holds:\n\(try String(contentsOf: file, encoding: .utf8))"
     } catch {
       return "\(file.lastPathComponent) could not be read: \(error)"

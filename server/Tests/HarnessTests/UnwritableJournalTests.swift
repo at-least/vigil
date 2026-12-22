@@ -89,3 +89,10 @@ private func waitUntil(_ file: URL, holds text: String) async throws {
     try await Task.sleep(for: .milliseconds(10))
   }
 }
+
+/// A refusal holds what a child wrote, and a device that answers a read without end would keep it from ever being thrown.
+@Test func whatWasWrittenToNoFileIsNotReadBack() {
+  let said = whatWasWritten(to: [URL(filePath: "/dev/zero")])
+  #expect(
+    said == "what was written to /dev/zero, which is no regular file, cannot be read back")
+}

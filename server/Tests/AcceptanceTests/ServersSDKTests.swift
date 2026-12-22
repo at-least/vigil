@@ -306,9 +306,10 @@ private func makeService(_ server: Server, key: String, _ service: String, rate:
 #if os(Linux)
   /// Standard error is where the SDK says what vigil cannot be told, at a failed send and at a stop that loses a problem:
   /// one that takes no line stops neither the server nor its stop.
-  @Test func aServerGoesOnWhenItsStandardErrorTakesNoLine() async throws {
+  @Test(arguments: UnwritableErrors.allCases)
+  func aServerGoesOnWhenItsStandardErrorTakesNoLine(_ errors: UnwritableErrors) async throws {
     try await withFolder { folder in
-      let end = try await withTracedServerUnheard(in: folder) { address in
+      let end = try await withTracedServerUnheard(in: folder, errors: errors) { address in
         let answer = try await request(.post, "/orders", of: address)
         #expect(answer.status == 500)
       }

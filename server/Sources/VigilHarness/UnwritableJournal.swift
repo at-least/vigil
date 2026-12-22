@@ -17,6 +17,25 @@ public enum UnwritableJournal: Sendable {
   #endif
 }
 
+/// Runs `spawn` with the path of a pipe made in `folder`, for the child it starts to write to: once `spawn` has returned the
+/// pipe has no reader, so each write from then on is EPIPE.
+func withClosedPipe<T>(in folder: URL, named name: String, _ spawn: (String) throws -> T) throws
+  -> T
+{
+  let pipe = folder.appending(path: name).path
+  guard unsafe mkfifo(pipe, 0o600) == 0 else {
+    throw HarnessError(description: unsafe "mkfifo \(pipe): \(String(cString: strerror(errno)))")
+  }
+  // a reader until the child has opened its end, which would wait for one: without it the spawn would never return
+  let reader = unsafe open(pipe, O_RDONLY | O_NONBLOCK)
+  guard reader >= 0 else {
+    throw HarnessError(
+      description: unsafe "open \(pipe) to read: \(String(cString: strerror(errno)))")
+  }
+  defer { close(reader) }
+  return try spawn(pipe)
+}
+
 /// Starts `vigil serve` in `folder` with its standard output `journal`, runs `body`, and answers how serve ended:
 /// stopped by the harness after `body`, or by itself during it; a serve that ends before it answers /health, or never
 /// answers it, throws what it said. The port is one the harness found free, as no
@@ -32,40 +51,20 @@ public func withServer(
   try clock.set(offsetSeconds: 0)
   let server = Server(url: url, folder: folder, standingClock: clock)
   try await server.installIfNew()
-  let output: String
-  var reader: Int32?
-  switch journal {
-  case .closedPipe:
-    output = folder.appending(path: "serve.pipe").path
-    guard unsafe mkfifo(output, 0o600) == 0 else {
-      throw HarnessError(
-        description: unsafe "mkfifo \(output): \(String(cString: strerror(errno)))")
-    }
-    // a reader until serve has opened its end, which would wait for one: without it the spawn would never return
-    let opened = unsafe open(output, O_RDONLY | O_NONBLOCK)
-    guard opened >= 0 else {
-      throw HarnessError(
-        description: unsafe "open \(output) to read: \(String(cString: strerror(errno)))")
-    }
-    reader = opened
-  #if os(Linux)
-    case .fullDisk:
-      output = "/dev/full"
-  #endif
-  }
-  // closed once serve has its end, or failed to start: from then on a write is EPIPE
-  let serving: Child
-  do {
-    defer {
-      if let reader {
-        close(reader)
-      }
-    }
-    serving = try Child(
+  func start(output: String) throws -> Child {
+    try Child(
       binary.path, ["serve"],
       environment: server.environment + ["LISTEN_ADDR=127.0.0.1:\(port)"], output: output,
       errorOutput: folder.appending(path: "serve.err").path)
   }
+  let serving =
+    switch journal {
+    case .closedPipe:
+      try withClosedPipe(in: folder, named: "serve.pipe") { try start(output: $0) }
+    #if os(Linux)
+      case .fullDisk: try start(output: "/dev/full")
+    #endif
+    }
   do {
     try await waitForHealth(server, serving: serving, errors: folder.appending(path: "serve.err"))
     try await body(server)
