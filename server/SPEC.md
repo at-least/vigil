@@ -1384,8 +1384,9 @@ Each was met in the Go server this one replaces or in the Swift ports, but 16, w
   before it judges anything, with a planted case of each rule. checks/ and the server are built with SwiftPM's native
   build system (the Swift SDK with the default one, as an app builds it), deprecated but rebuilding an edit in seconds
   where the default one's planning alone takes about 10. The server's tests are a step for each system, as each builds
-  and runs some that the other does not, so a pass names the tests it left. One run holds the machine at a time, a
-  second waiting and saying so, as two checkouts' runs would share its cores.
+  and runs some that the other does not, so a pass names the tests it left. Of the runs that share a home's
+  `~/.cache/onegate/locks`, one holds the machine at a time, a second waiting and saying so, as two checkouts' runs
+  would share its cores. Runs with a home each, that folder not shared, do not wait for each other.
 - **The repository's checks** are checks/'s too, run with those of section 7 over the files git lists (those it has
   and, but for the first check, those not yet added and not ignored), each with a planted case in its tests and a
   refusal when it reads too little:
