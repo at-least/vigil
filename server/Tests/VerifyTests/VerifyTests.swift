@@ -304,10 +304,10 @@ func regressions(_ look: Look) -> [Regression] {
     Regression(
       subject: .group(id: GroupID(rawValue: 5), rule: .newError), before: 0, after: 1, expected: 0,
       unsmoothed: 0,
-      exposure: .whole(10)),
+      exposure: .whole(10), basis: .exposure),
     Regression(
       subject: .group(id: GroupID(rawValue: 7), rule: .errorReturned), before: 2, after: 3,
-      expected: 0, unsmoothed: 0, exposure: .whole(10)),
+      expected: 0, unsmoothed: 0, exposure: .whole(10), basis: .exposure),
   ]
   let waiting = look(
     isBaseline: false, deployedAt: deployedAt, now: at(hours: 1),

@@ -267,7 +267,7 @@ public struct Regression: Equatable, Sendable, Codable {
 
   public init(
     subject: FindingSubject, before: Int, after: Int, expected: Double, unsmoothed: Double,
-    exposure: Counted, basis: RegressionBasis = .exposure
+    exposure: Counted, basis: RegressionBasis
   ) {
     self.subject = subject
     self.before = before

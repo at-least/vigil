@@ -44,7 +44,7 @@ func duration(_ operation: OperationWindow, service: ServiceID) -> Regression? {
   return Regression(
     subject: .operation(service: service, name: operation.name, rule: .duration),
     before: Int(p95Before), after: Int(p95After), expected: Double(p95Before),
-    unsmoothed: Double(p95Before), exposure: after.count)
+    unsmoothed: Double(p95Before), exposure: after.count, basis: .exposure)
 }
 
 /// The runs sampled fell from what those before predict over the sessions sampled, with `minSessions` on each side: an
@@ -59,7 +59,7 @@ func volume(_ operation: OperationWindow, _ windows: Windows) -> Regression? {
   return Regression(
     subject: .operation(service: windows.service, name: operation.name, rule: .volume),
     before: count.records, after: operation.after.count.sampled.records, expected: expected.count,
-    unsmoothed: expected.count, exposure: after)
+    unsmoothed: expected.count, exposure: after, basis: .exposure)
 }
 
 /// A server's runs sampled over a whole day fell from what the day before predicts (`dayCompared`): its requests come by

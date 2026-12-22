@@ -108,7 +108,7 @@ func counted(sampled: Int, estimated: Double) -> Counted {
   // a dismissed error rate reopens only above its rate, scaled by the estimated sessions
   let again = Regression(
     subject: .group(id: group, rule: .errorRate), before: 1, after: 40, expected: 1, unsmoothed: 1,
-    exposure: counted(sampled: 100, estimated: 1_000))
+    exposure: counted(sampled: 100, estimated: 1_000), basis: .exposure)
   #expect(afterDismissal(of: rate, regression: again) == .note)
 }
 
@@ -264,7 +264,7 @@ let loggedErrorsGroup = FindingSubject.group(id: group, rule: .newError)
           [
             Regression(
               subject: checkout($0), before: 1, after: 2, expected: 1, unsmoothed: 1,
-              exposure: .whole(100))
+              exposure: .whole(100), basis: .exposure)
           ]
         } ?? [], unsymbolicated: .none, pendingReports: 0),
       held: seen(runs(100)))
@@ -361,7 +361,7 @@ func judgeFix(_ found: FindingEvidence, _ operation: OperationCounts, sessions: 
     Regression(
       subject: checkout(.duration), before: 100_000, after: 400_000, expected: 100_000,
       unsmoothed: 100_000,
-      exposure: .whole(500)), deploy: DeployID(rawValue: 2))
+      exposure: .whole(500), basis: .exposure), deploy: DeployID(rawValue: 2))
   #expect(judgeFix(slower, runs(200, milliseconds: 110)) == .verified)
   #expect(judgeFix(slower, runs(200, milliseconds: 400)) == .recurred)
   #expect(judgeFix(slower, runs(199, milliseconds: 400)) == .waiting)
@@ -370,7 +370,7 @@ func judgeFix(_ found: FindingEvidence, _ operation: OperationCounts, sessions: 
     Regression(
       subject: checkout(.duration), before: 100_000, after: 155_000, expected: 100_000,
       unsmoothed: 100_000,
-      exposure: .whole(500)), deploy: DeployID(rawValue: 2))
+      exposure: .whole(500), basis: .exposure), deploy: DeployID(rawValue: 2))
   #expect(judgeFix(barely, runs(1_000, milliseconds: 140)) == .waiting)
   // the middle of the two as a ratio is 124.5 ms, and of their sum 127.5
   #expect(judgeFix(barely, runs(1_000, milliseconds: 125)) == .waiting)
@@ -580,10 +580,10 @@ func judgeFix(_ found: FindingEvidence, _ operation: OperationCounts, sessions: 
 @Test func aDismissedGroupReopensWhenItsRateRises() {
   let rise = Regression(
     subject: .group(id: group, rule: .errorRate), before: 1, after: 40, expected: 1, unsmoothed: 1,
-    exposure: .whole(100))
+    exposure: .whole(100), basis: .exposure)
   let again = Regression(
     subject: .group(id: group, rule: .newError), before: 0, after: 1, expected: 0, unsmoothed: 0,
-    exposure: .whole(100))
+    exposure: .whole(100), basis: .exposure)
   let untracked = FindingEvidence.untracked(
     Untracked(
       subject: .group(group, installs: GroupInstalls(installs: 1, isAtLeast: false)), events: 1,
@@ -601,7 +601,7 @@ func judgeFix(_ found: FindingEvidence, _ operation: OperationCounts, sessions: 
     Regression(
       subject: .group(id: group, rule: .errorRate), before: 0, after: after, expected: 1,
       unsmoothed: 1,
-      exposure: .whole(sessions))
+      exposure: .whole(sessions), basis: .exposure)
   }
   #expect(afterDismissal(of: rate, regression: regression(6)) == .note)
   #expect(afterDismissal(of: rate, regression: regression(40)) == .reopen)
@@ -609,7 +609,7 @@ func judgeFix(_ found: FindingEvidence, _ operation: OperationCounts, sessions: 
   let new = evidence(.group(id: group, rule: .newError), after: 3, expected: 0)
   let again = Regression(
     subject: .group(id: group, rule: .newError), before: 0, after: 1, expected: 0, unsmoothed: 0,
-    exposure: .whole(100))
+    exposure: .whole(100), basis: .exposure)
   #expect(afterDismissal(of: new, regression: again) == .note)
   let crashes = evidence(.crashRate(service: ServiceID(rawValue: 1)), after: 20, expected: 5)
   #expect(
@@ -803,7 +803,7 @@ func groupOf(_ week: Untracked) -> Int64? {
   let rate = evidence(.group(id: group, rule: .errorRate), after: 10, expected: 2)
   let regression = Regression(
     subject: .group(id: group, rule: .errorRate), before: 0, after: 40, expected: 1, unsmoothed: 1,
-    exposure: .whole(100))
+    exposure: .whole(100), basis: .exposure)
   let verified = FindingState.verified(byDeploy: DeployID(rawValue: 3), at: now)
   let dismissed = FindingState.dismissed(reason: "x", by: agent, at: now)
   func settled(_ state: FindingState, sessions: Int = 100) -> Settlement {
