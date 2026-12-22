@@ -246,6 +246,8 @@ struct HTTPTransport: OneRPCSignedInTransport {
   let client: HTTPClient
   let base: URL
   let key: String
+  /// How long a request may take, its answer's last byte among it.
+  var limit = requestTimeout
 
   struct Failure: Error, CustomStringConvertible {
     let description: String
@@ -263,15 +265,35 @@ struct HTTPTransport: OneRPCSignedInTransport {
       http.body = .bytes(ByteBuffer(bytes: body))
     }
     do {
-      let answer = try await client.execute(
-        http, timeout: .nanoseconds(Int64(requestTimeout / .nanoseconds(1))))
-      let body = try await answer.body.collect(upTo: Self.maxAnswerBytes)
-      return OneRPCResponse(status: Int(answer.status.code), body: Data(body.readableBytesView))
+      return try await answer(to: http)
+    } catch let failure as Failure {
+      throw failure
     } catch let error as HTTPClientError {
       // its description may hold a header's value, the key's among them: this one holds nothing of the request
       throw Failure(description: error.shortDescription)
     } catch {
       throw Failure(description: String(describing: error))
+    }
+  }
+
+  /// The whole answer, within `limit`. The client's own deadline ends with the answer's head, and its read timeout begins
+  /// anew at each byte: neither ends an answer that comes a byte at a time.
+  private func answer(to request: HTTPClientRequest) async throws -> OneRPCResponse {
+    try await withThrowingTaskGroup(of: OneRPCResponse.self) { group in
+      // and with it the connection, where the time is over first
+      defer { group.cancelAll() }
+      group.addTask { [client] in
+        let answer = try await client.execute(request, deadline: .distantFuture)
+        let body = try await answer.body.collect(upTo: Self.maxAnswerBytes)
+        return OneRPCResponse(status: Int(answer.status.code), body: Data(body.readableBytesView))
+      }
+      group.addTask { [limit] in
+        try await Task.sleep(for: limit)
+        throw Failure(description: "no whole answer in \(limit)")
+      }
+      // two tasks, so there is a first
+      guard let first = try await group.next() else { throw CancellationError() }
+      return first
     }
   }
 }

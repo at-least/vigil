@@ -1,0 +1,148 @@
+import Foundation
+import Synchronization
+
+#if canImport(Glibc)
+  import Glibc
+#elseif canImport(Darwin)
+  import Darwin
+#endif
+
+struct ListenerError: Error {
+  var call: String
+  var code = errno
+}
+
+/// A port of this machine's that answers each connection's one request by what a test scripts, byte for byte: what a
+/// server that hangs, or a proxy, may send and no HTTP library would.
+final class Listener: Sendable {
+  /// What a connection is sent once its request was read, and what comes of it then.
+  struct Answer: Sendable {
+    enum After: Sendable {
+      case closes
+      /// It stays open, and nothing more comes.
+      case isSilent
+      /// It stays open, and a byte more comes every few milliseconds.
+      case trickles
+    }
+    var text: String
+    var after = After.closes
+
+    /// A whole answer.
+    static func whole(_ status: String, headers: [String] = [], body: String = "") -> Answer {
+      let head = ["HTTP/1.1 \(status)", "Content-Length: \(body.utf8.count)", "Connection: close"]
+      return Answer(text: (head + headers + ["", body]).joined(separator: "\r\n"))
+    }
+  }
+
+  private struct State {
+    var answers: [Answer]
+    var requests: [String] = []
+    var isStopped = false
+  }
+
+  let port: UInt16
+  private let socket: Int32
+  private let state: Mutex<State>
+
+  var url: URL {
+    get throws {
+      guard let url = URL(string: "http://127.0.0.1:\(port)") else {
+        throw ListenerError(call: "URL")
+      }
+      return url
+    }
+  }
+  /// Each request's head, in the order they came.
+  var requests: [String] { state.withLock { $0.requests } }
+
+  /// The first connection gets the first of `answers`, and one past the last is closed with none.
+  init(_ answers: [Answer]) throws {
+    // a client that hung up is a write that fails, and no end of the process
+    signal(SIGPIPE, SIG_IGN)
+    #if canImport(Glibc)
+      let stream = Int32(SOCK_STREAM.rawValue)
+    #else
+      let stream = SOCK_STREAM
+    #endif
+    let socket = openSocket(stream)
+    guard socket >= 0 else { throw ListenerError(call: "socket") }
+    var address = sockaddr_in()
+    address.sin_family = sa_family_t(AF_INET)
+    address.sin_addr.s_addr = unsafe inet_addr("127.0.0.1")
+    var length = socklen_t(MemoryLayout<sockaddr_in>.size)
+    let isBound = withUnsafeMutablePointer(to: &address) { pointer in
+      unsafe pointer.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+        unsafe bind(socket, $0, length) == 0 && listen(socket, 16) == 0
+          && getsockname(socket, $0, &length) == 0
+      }
+    }
+    guard isBound else {
+      let error = ListenerError(call: "bind, listen or getsockname")
+      close(socket)
+      throw error
+    }
+    self.socket = socket
+    port = UInt16(bigEndian: address.sin_port)
+    state = Mutex(State(answers: answers))
+    Thread.detachNewThread { [self] in serve() }
+  }
+
+  /// Takes no connection more, and lets those that stay open go.
+  func stop() {
+    state.withLock { $0.isStopped = true }
+    // wakes the `accept` that waits
+    shutdown(socket, Int32(SHUT_RDWR))
+  }
+
+  private func serve() {
+    defer { close(socket) }
+    while true {
+      let connection = accept(socket, nil, nil)
+      guard connection >= 0 else { return }
+      Thread.detachNewThread { [self] in
+        answer(connection)
+        close(connection)
+      }
+    }
+  }
+
+  private func answer(_ connection: Int32) {
+    let head = readRequest(connection)
+    let answer = state.withLock {
+      $0.requests.append(head)
+      return $0.answers.isEmpty ? nil : $0.answers.removeFirst()
+    }
+    guard let answer, write(answer.text, to: connection) else { return }
+    while answer.after != .closes, !state.withLock({ $0.isStopped }) {
+      Thread.sleep(forTimeInterval: 0.005)
+      if answer.after == .trickles, !write("x", to: connection) { return }
+    }
+  }
+
+  /// Reads a request whole, and answers its head.
+  private func readRequest(_ connection: Int32) -> String {
+    var received = Data()
+    var buffer = [UInt8](repeating: 0, count: 65_536)
+    while true {
+      if let end = received.firstRange(of: Data("\r\n\r\n".utf8)) {
+        let head = String(decoding: received[..<end.lowerBound], as: UTF8.self)
+        let length = head.lowercased().split(separator: "\r\n")
+          .first { $0.hasPrefix("content-length:") }
+          .flatMap { Int($0.dropFirst(15).trimmingCharacters(in: .whitespaces)) }
+        if received.count - end.upperBound >= length ?? 0 { return head }
+      }
+      let count = unsafe recv(connection, &buffer, buffer.count, 0)
+      guard count > 0 else { return String(decoding: received, as: UTF8.self) }
+      received += buffer[..<count]
+    }
+  }
+
+  private func write(_ text: String, to connection: Int32) -> Bool {
+    let bytes = Array(text.utf8)
+    return bytes.withUnsafeBytes { unsafe send(connection, $0.baseAddress, $0.count, 0) }
+      == bytes.count
+  }
+}
+
+// free: inside Listener, `socket` is its own property and not the C library's function
+private func openSocket(_ stream: Int32) -> Int32 { socket(AF_INET, stream, 0) }

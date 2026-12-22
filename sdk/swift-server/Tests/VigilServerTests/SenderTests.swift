@@ -1,3 +1,4 @@
+import AsyncHTTPClient
 import Foundation
 import Synchronization
 import Testing
@@ -341,4 +342,33 @@ private func refusal(_ detail: String) -> String {
   #expect(sizes.allSatisfy { $0 <= batchLimitBytes })
   #expect(sizes[0] > batchLimitBytes * 9 / 10)
   #expect(vigil.records.parts.count == 200)
+}
+
+/// Else the sender would wait on it for good: no batch, no settings, and every held trace held on.
+@Test(.timeLimit(.minutes(1)), arguments: [Listener.Answer.After.isSilent, .trickles])
+func anAnswerThatDoesNotEndFailsItsSendAlone(after head: Listener.Answer.After) async throws {
+  let settings = settings(rate: 1)
+  let answer = API.GetServerSettings.Output(settings: settings)
+  let listener = try Listener([
+    Listener.Answer(text: "HTTP/1.1 200 OK\r\nContent-Length: 1000000\r\n\r\n", after: head),
+    .whole("200 OK", body: String(decoding: try JSONEncoder().encode(answer), as: UTF8.self)),
+  ])
+  defer { listener.stop() }
+  let clock = Clock()
+  let recorder = makeRecorder(nil, clock: clock)
+  let client = HTTPClient(
+    eventLoopGroup: HTTPClient.defaultEventLoopGroup, configuration: Vigil.clientConfiguration())
+  let said = Said()
+  let sender = Sender(
+    recorder: recorder, process: process,
+    transport: HTTPTransport(
+      client: client, base: try listener.url, key: "k", limit: .milliseconds(200)),
+    say: { said.say($0) })
+  await sender.round()
+  #expect(said.all == ["could not send, will try again: no whole answer in 0.2 seconds"])
+  clock.advance(by: sendInterval)
+  await sender.round()
+  try await client.shutdown()
+  #expect(said.all.last == "vigil answers again")
+  #expect(!recorder.with { $0.areSettingsDue(at: $1) })
 }

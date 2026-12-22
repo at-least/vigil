@@ -45,7 +45,7 @@ let sendInterval: Duration = .seconds(5)
 /// The longest wait after a failed send, which doubles from `sendInterval` with each: a guess, measured on no server.
 let maxBackoff: Duration = .seconds(60)
 
-/// How long one request to vigil may take.
+/// How long one request to vigil may take, from its connection to its answer's last byte.
 let requestTimeout: Duration = .seconds(10)
 
 /// How long the sends of a stop may take together: a deploy step waits for the process to end.

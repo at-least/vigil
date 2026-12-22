@@ -669,8 +669,8 @@ What is outside the sample with no problem is not stored, whoever said it was; t
 (the rate, the threshold, each operation's time budget) are vigil's, set by `service set` as an app's are, so a server's
 are changed without a deploy; until it has them it sends its problems alone. Its queue is in memory, sent each
 `sendInterval` and at a graceful stop, for `stopTimeout` at most: a process that dies loses the records of its last
-seconds, as a server's own crash is not vigil's to see (9). A batch vigil did not answer as stored is sent again as it
-was, under its own id, after a wait that doubles to `maxBackoff`; one it refused is dropped. The queue holds at most
+seconds, as a server's own crash is not vigil's to see (9). A batch vigil did not answer as stored, its whole answer
+within `requestTimeout`, is sent again as it was, under its own id, after a wait that doubles to `maxBackoff`; one it refused is dropped. The queue holds at most
 `serverQueueBytes` (a guess, measured on no server), the batch on its way among them, each record counted at no less than
 the bytes it is sent as: past it the
 oldest records go, and a `warn` line of its own at the head of the next batch says what went in the apps' words,
