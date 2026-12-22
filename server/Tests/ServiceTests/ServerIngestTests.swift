@@ -62,12 +62,13 @@ private func part(
 }
 
 private func span(
-  _ trace: String, _ id: String, name: String = "GET /orders", isRoot: Bool = true,
-  failed: Bool = false, isPastBudget: Bool = false
+  _ trace: String, _ id: String, parent: String? = nil, name: String = "GET /orders",
+  isRoot: Bool = true, failed: Bool = false, isPastBudget: Bool = false
 ) -> PlannedSpan {
   PlannedSpan(
     operation: PlannedOperation(
-      name: name, span: SpanRef(traceID: trace, spanID: id), parentSpanID: isRoot ? nil : "p",
+      name: name, span: SpanRef(traceID: trace, spanID: id),
+      parentSpanID: parent ?? (isRoot ? nil : "p"),
       startedAt: now, durationMicroseconds: 1_500, outcome: failed ? .failed : .ok,
       reason: failed ? "no stock" : nil, attributes: [], count: 1),
     isRoot: isRoot, isPastBudget: isPastBudget)
@@ -167,11 +168,17 @@ extension Service {
       == [["INTEGER 3", "INTEGER 1", "INTEGER 0", "INTEGER 2"]])
 }
 
-/// The app's rate weighs it, and its name is the app's as its origin: a request is exposure of the server it reached.
+/// Its parent is the app's operation, and it is a root of the server it reached all the same, so a request is that server's
+/// exposure. The app's rate weighs it, and its origin is the app.
 @Test func aSpanAnAppsOperationMadeIsStillAServersRoot() async throws {
   let (service, app, server) = try await makeService()
   _ = try await service.send(
-    batch(parts: [part("t-1", origin: "ios", sampledAt: half, spans: [span("t-1", "1")])]))
+    batch(parts: [
+      part("t-1", origin: "ios", sampledAt: half, spans: [span("t-1", "1", parent: "app")])
+    ]))
+  #expect(
+    try await service.store.storedRows("operations", ["parent_span_id", "is_root"])
+      == [["TEXT app", "INTEGER 1"]])
   #expect(
     try await service.spans()
       == [["TEXT 1", "REAL 2.0", "INTEGER 1", "INTEGER 0", "INTEGER \(app.rawValue)"]])

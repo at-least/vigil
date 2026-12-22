@@ -152,7 +152,8 @@ private func refusal(_ records: API.ServerRecord..., process: API.ServerProcess 
   #expect(spans.map(\.operation.parentSpanID) == [nil, remote, remote])
 }
 
-@Test func aServersLogAtTheThresholdIsALoggedErrorAtItsSite() throws {
+/// Its process holds the threshold, and sends the site of each line at or above it.
+@Test func aServersLineSentWithItsSiteIsALoggedErrorThere() throws {
   let line = written(at: 1_765_400_000_010, .error, "no stock")
   let earlier = API.ContextLine(
     line: written(at: 1_765_400_000_000, .info, "before it"),

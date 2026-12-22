@@ -1824,7 +1824,7 @@ What the server or an SDK needs is taken in this order:
     no whole day its release served, that no volume was judged; in a brief the origins a rate or a volume was judged by,
     each by its service's name with its runs before and after. An end-to-end test on Linux: a harness server, a
     Hummingbird server with the SDK, and a request made inside an app SDK's operation (the Kotlin SDK's, on the JVM),
-    read back as one trace. Depends on 24. Tests: `aServersLogAtTheThresholdIsALoggedErrorAtItsSite`,
+    read back as one trace. Depends on 24. Tests: `aBudgetAndAThresholdMakeAProblem`, `aServersLineSentWithItsSiteIsALoggedErrorThere`,
     `aSpanIsAnOperationAndARootIsExposure`, `aServersReleaseIsADeployAtItsFirstRecord`,
     `aServersLoggedErrorIsGroupedAsItIsStored`, `aServersVerdictIsSaidInRootOperations`,
     `aServerBatchWithoutAVersionIsRefused`, `aServerBatchWithAnAppsKeyIsRefused`,

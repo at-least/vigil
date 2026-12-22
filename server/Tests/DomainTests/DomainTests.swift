@@ -271,3 +271,14 @@ let at = Timestamp(rawValue: 1_765_400_000_000_000)
     #expect(day.unchanged.count == 20, "at \(rate.rawValue)")
   }
 }
+
+/// A server's count record may say a billion, and the tail is asked inside a write: past ten spreads no term is left that
+/// adds to it, on either side of the mean.
+@Test func aPoissonTailCostsItsSpreadAndNotItsCount() {
+  let mean = 1e9
+  for count in [999_900_000, 1_000_000_000] {
+    let terms = poissonAtMost(count, mean).terms
+    #expect(terms > 0, "\(count)")
+    #expect(Double(terms) < 10 * mean.squareRoot(), "\(count)")
+  }
+}

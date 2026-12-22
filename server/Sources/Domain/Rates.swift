@@ -43,7 +43,7 @@ public let fellShare = 0.5
 /// Operations sampled fell under what the window before predicts: by an app's sessions sampled, by a server's day before.
 public func fell(_ count: Sampled, expected: Expected<Sampled>) -> Bool {
   expected.count >= fellMinExpected && count.amount <= fellShare * expected.count
-    && poissonAtMost(count.records, expected.count) < roseP
+    && poissonAtMost(count.records, expected.count).chance < roseP
 }
 
 /// The share of the opened rate a fixed rate is under.
@@ -140,21 +140,23 @@ private func rose(_ count: Int, _ expected: Double) -> Bool {
 
 /// P(X ≥ k) for X ~ Poisson(lambda).
 public func poissonTail(_ k: Int, _ lambda: Double) -> Double {
-  max(0, 1 - poissonAtMost(k - 1, lambda))
+  max(0, 1 - poissonAtMost(k - 1, lambda).chance)
 }
 
 /// P(X ≤ k) for X ~ Poisson(lambda), summed as `binomialAtMost` is, so its cost is the spread of X and never k: a
-/// server's count record may say a billion, and each look asks this inside a write.
-func poissonAtMost(_ k: Int, _ lambda: Double) -> Double {
-  guard k >= 0 else { return 0 }
-  guard lambda > 0 else { return 1 }
+/// server's count record may say a billion, and each look asks this inside a write. `terms` is how many it summed.
+func poissonAtMost(_ k: Int, _ lambda: Double) -> (chance: Double, terms: Int) {
+  guard k >= 0 else { return (0, 0) }
+  guard lambda > 0 else { return (1, 0) }
   let isUnderTheMean = Double(k) < lambda
   var i = isUnderTheMean ? k : k + 1
   // in log space, as lambda^i and i! overflow a Double
   var next = exp(Double(i) * log(lambda) - lambda - lgamma(Double(i) + 1))
   var tail = 0.0
+  var terms = 0
   while next > tail * 1e-17 {
     tail += next
+    terms += 1
     if isUnderTheMean {
       guard i > 0 else { break }
       next *= Double(i) / lambda
@@ -164,5 +166,5 @@ func poissonAtMost(_ k: Int, _ lambda: Double) -> Double {
       next *= lambda / Double(i)
     }
   }
-  return min(1, isUnderTheMean ? tail : 1 - tail)
+  return (min(1, isUnderTheMean ? tail : 1 - tail), terms)
 }
