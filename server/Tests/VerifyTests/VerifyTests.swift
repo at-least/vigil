@@ -592,8 +592,34 @@ func operationRules(_ window: OperationWindow, sessions: Int = 1_000) -> [Operat
   #expect(operationRules(window) == [])
 }
 
-/// The 1 added to each origin's count before is in what a rise is found against and not in the rate before itself: from
-/// an origin with ten runs before and a thousand after, it alone is a hundred failures.
+/// A client's first day, or the deploy that begins to follow the apps' `vigil=` entries: runs of an origin with none before
+/// are predicted by the operation's share, so they hide no rise of the others'.
+@Test func aNewOriginIsPredictedByTheOperationsShare() throws {
+  let app = ServiceID(rawValue: 2)
+  func found(own: Int, ownFailed: Int, app appRuns: Int, appFailed: Int) -> Regression? {
+    failureRate(
+      byOrigin(
+        "GET /cart",
+        [
+          (service, counts(1_000, failed: 4), counts(own, failed: ownFailed)),
+          (app, .none, counts(appRuns, failed: appFailed)),
+        ], before: counts(1_000, failed: 4),
+        after: counts(own + appRuns, failed: ownFailed + appFailed)), service: service)
+  }
+  let risen = try #require(found(own: 1_000, ownFailed: 40, app: 100, appFailed: 0))
+  // 4 of 1,000 over 1,100 runs, and with one failure more among those before
+  #expect(abs(risen.unsmoothed - 4.4) < 1e-9)
+  #expect(abs(risen.expected - 5.5) < 1e-9)
+  // the client's own runs are held to that share too
+  #expect(found(own: 1_000, ownFailed: 4, app: 100, appFailed: 20) != nil)
+  #expect(found(own: 1_000, ownFailed: 4, app: 100, appFailed: 3) == nil)
+  // every run moved to the app's origin
+  #expect(found(own: 0, ownFailed: 0, app: 1_000, appFailed: 40) != nil)
+  #expect(found(own: 0, ownFailed: 0, app: 1_000, appFailed: 4) == nil)
+}
+
+/// The 1 added to the operation's count before is in what a rise is found against and not in the rate before itself; and
+/// an origin with ten runs before, of which none failed, predicts half the operation's share and not none.
 @Test func aRegressionHoldsTheRateBeforeWithoutWhatItsRuleAdded() throws {
   let window = byOrigin(
     "GET /cart",
@@ -602,8 +628,10 @@ func operationRules(_ window: OperationWindow, sessions: Int = 1_000) -> [Operat
       (ServiceID(rawValue: 2), counts(10), counts(1_000, failed: 240)),
     ], before: counts(1_010, failed: 10), after: counts(2_000, failed: 250))
   let found = try #require(failureRate(window, service: service))
-  #expect(found.expected == 111)
-  #expect(found.unsmoothed == 10)
+  // 10.0 of the first, its 10 of 1,000 drawn toward 10 of 1,010, and 4.95 of the second, half of 10 of 1,010
+  #expect(abs(found.unsmoothed - 14.9495) < 1e-4)
+  // and 1 of 1,010 over the 2,000
+  #expect(abs(found.expected - 16.9297) < 1e-4)
   // by which its fix is judged
   #expect(found.basis == .origins(window.origins))
   let crashes = try #require(crashRate(windows(before: (1_000, 10), after: (2_000, 100))).first)

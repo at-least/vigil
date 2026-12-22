@@ -1065,11 +1065,17 @@ installs.
   - `crash_rate`, an app's alone: crashed sessions `rose` over `(crashed_before + 1) / sessions_before ×
     sessions_after` (+1 smoothed, so a window with no crash still shows a doubling), with at least `minSessions` on
     each side.
-  - `failure_rate`: an operation's failures `rose` over the sum, over its origins, of `(failed_before + 1) /
-    count_before × count_after`, its sampled operations on each side, so each term is one population (6.3); an
-    operation past its budget is a failure of this rule too, so a budget lowered between the windows reads as a rise
-    (a cost stated: the dismissal that says so holds at the new level). One with no run before opens nothing here: its
-    failures are the daily pass's.
+  - `failure_rate`: an operation's failures `rose` over the sum, over its origins, of what the origin's failed share
+    before predicts of its runs after, its sampled operations on each side, so each term is one population (6.3), with
+    one failure more among the operation's runs before (+1 smoothed, once for the operation and not once an origin). An
+    origin's share is drawn toward the operation's by `runsDrawnFromTheWhole` (`smoothedExpectedFailures`), as in the
+    judging of the finding's fix and dismissal (`expectedFailures`), so one with few runs before says little of its own
+    and one with none has the operation's: a client's first day, or the deploy that begins to follow the apps' `vigil=`
+    entries and so moves their runs to other origins, hides no rise. The cost, stated: a new client that fails more than
+    the others did opens a finding at the deploy it came with, though the server did not change. An operation past its
+    budget is a failure of this rule too, so a budget lowered between the windows reads as a rise (a cost stated: the
+    dismissal that says so holds at the new level). An operation with no run before opens nothing here: its failures are
+    the daily pass's.
   - `duration`: an operation's p95, from its `durations` histogram, is past `slowerRatio` times its p95 before,
     with at least `minOperationsForAP95` sampled operations on each side (both a guess, measured on no app): fewer
     read a percentile from a handful.

@@ -212,6 +212,21 @@ let runsDrawnFromTheWhole = 10.0
 public func expectedFailures(
   of origins: [OriginWindow], _ runs: (OriginWindow) -> OriginRuns, in seen: OriginSeen
 ) -> Expected<Sampled> {
+  expectedFailures(of: origins, runs, in: seen, andOfTheWhole: 0)
+}
+
+/// `expectedFailures` with one failure more among all the runs of `origins`, so an operation that had none still shows a
+/// doubling: over a window's origins it adds one, scaled as the operation's runs are, and not one an origin.
+public func smoothedExpectedFailures(
+  of origins: [OriginWindow], _ runs: (OriginWindow) -> OriginRuns, in seen: OriginSeen
+) -> Expected<Sampled> {
+  expectedFailures(of: origins, runs, in: seen, andOfTheWhole: 1)
+}
+
+private func expectedFailures(
+  of origins: [OriginWindow], _ runs: (OriginWindow) -> OriginRuns, in seen: OriginSeen,
+  andOfTheWhole added: Double
+) -> Expected<Sampled> {
   let all = origins.map(runs)
   let whole = all.reduce(0) { $0 + $1.count.sampled.amount }
   let failed = all.reduce(0) { $0 + $1.failed.amount }
@@ -220,7 +235,8 @@ public func expectedFailures(
   // whole numbers up to the one division, so that an operation of one origin has that origin's share to the last digit
   return Expected(
     count: seen.runs.count.sampled.amount
-      * (own.failed.amount * whole + runsDrawnFromTheWhole * failed)
+      * (own.failed.amount * whole + runsDrawnFromTheWhole * failed
+        + added * (own.count.sampled.amount + runsDrawnFromTheWhole))
       / (whole * (own.count.sampled.amount + runsDrawnFromTheWhole)))
 }
 

@@ -13,17 +13,17 @@ func operationRegressions(_ windows: Windows, of kind: ServiceKind) -> [Regressi
 }
 
 /// The failed and over-budget runs sampled rose over the sum of what each origin's share before predicts of its runs
-/// after, +1 smoothed: an origin with no run before predicts nothing but failures, so a new operation opens none.
+/// after (`smoothedExpectedFailures`), as a fix is judged by those shares too: an origin with no run before has the
+/// operation's, so a client's first day hides no rise.
 func failureRate(_ operation: OperationWindow, service: ServiceID) -> Regression? {
+  // no share of a new operation's is known: its failures are the daily pass's
+  guard operation.before.count.sampled > .zero else { return nil }
   let expected = operation.origins.map {
-    smoothedExpectation(
-      crashed: $0.before.failed, before: $0.before.count.sampled, after: $0.after.runs.count.sampled
-    )
+    smoothedExpectedFailures(of: operation.origins, { $0.before }, in: $0.after)
   }.reduce(Expected(count: 0), +)
   guard rose(operation.after.failed, expected: expected) else { return nil }
   let unsmoothed = operation.origins.map {
-    Expected<Sampled>(count: $0.before.failed.amount).rescaled(
-      from: $0.before.count.sampled, to: $0.after.runs.count.sampled)
+    expectedFailures(of: operation.origins, { $0.before }, in: $0.after)
   }.reduce(Expected(count: 0), +)
   return Regression(
     subject: .operation(service: service, name: operation.name, rule: .failureRate),

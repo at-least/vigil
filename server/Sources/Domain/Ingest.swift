@@ -256,8 +256,8 @@ public struct Regression: Equatable, Sendable, Codable {
   /// day before's, at the lower of each origin's two rates, as `after` is; the p95 before of a duration; 0 for a new or
   /// returned error.
   public var expected: Double
-  /// `expected` without the 1 a rule adds to a count before (`smoothedExpectation`), once for each origin of an
-  /// operation: the rate before itself, which a fix may bring back. A rule that adds none has `expected` here too.
+  /// `expected` without the 1 a rule adds to a count before (`smoothedExpectation`, `smoothedExpectedFailures`): the
+  /// rate before itself, which a fix may bring back. A rule that adds none has `expected` here too.
   public var unsmoothed: Double
   /// What `after` was counted over in the window after: the deployed release's units, or of failureRate and duration
   /// the operation's runs. It is the rate a finding is opened
