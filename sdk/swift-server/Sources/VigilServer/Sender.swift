@@ -248,6 +248,10 @@ private func answered(_ status: Int, reason: String) -> Sent {
   }
 }
 
+/// What stands in an answer for the key. It has no character a JSON string escapes, so an error body that repeats the key is
+/// one still.
+let keyNotShown = "[the key, not shown]"
+
 /// The API's requests, over AsyncHTTPClient, which is handed no Logger and so logs nothing.
 struct HTTPTransport: OneRPCSignedInTransport {
   let client: HTTPClient
@@ -283,16 +287,20 @@ struct HTTPTransport: OneRPCSignedInTransport {
     }
   }
 
-  /// The whole answer, within `limit`. The client's own deadline ends with the answer's head, and its read timeout begins
+  /// The whole answer, within `limit`, with `keyNotShown` wherever it repeats the key: what answers at the address may send
+  /// a request's headers back (a debug endpoint, a proxy's page), and the sender says and records what an answer holds that
+  /// stored nothing. The client's own deadline ends with the answer's head, and its read timeout begins
   /// anew at each byte: neither ends an answer that comes a byte at a time.
   private func answer(to request: HTTPClientRequest) async throws -> OneRPCResponse {
     try await withThrowingTaskGroup(of: OneRPCResponse.self) { group in
       // and with it the connection, where the time is over first
       defer { group.cancelAll() }
-      group.addTask { [client] in
+      group.addTask { [client, key] in
         let answer = try await client.execute(request, deadline: .distantFuture)
         let body = try await answer.body.collect(upTo: Self.maxAnswerBytes)
-        return OneRPCResponse(status: Int(answer.status.code), body: Data(body.readableBytesView))
+        return OneRPCResponse(
+          status: Int(answer.status.code),
+          body: Data(body.readableBytesView).replacing(key.utf8, with: keyNotShown.utf8))
       }
       group.addTask { [limit] in
         try await Task.sleep(for: limit)

@@ -438,7 +438,7 @@ private func failure(sendingTo base: URL) async throws -> String {
   return said.all.joined(separator: "\n")
 }
 
-/// What answers at vigil's address may name any other, which would be sent the server's lines, and its key.
+/// What answers at vigil's address may name any other, which would be sent the server's lines.
 @Test func aRedirectIsNotFollowed() async throws {
   let elsewhere = try Listener([.whole("200 OK")])
   defer { elsewhere.stop() }
@@ -453,6 +453,39 @@ private func failure(sendingTo base: URL) async throws -> String {
     elsewhere.requests.isEmpty,
     "a redirect followed carries the server's records to an address its configuration does not name"
   )
+}
+
+/// What answers at vigil's address may send a request's headers back, the key among them, and the sender says what an answer
+/// holds that is none of vigil's: on standard error, and of a refusal in a line that goes to vigil.
+@Test(arguments: [
+  "GET /echo\nAuthorization: Bearer k3y-0f1e2d", refusal("no route takes Bearer k3y-0f1e2d"),
+]) func anAnswerThatRepeatsTheKeyIsSaidWithoutIt(_ body: String) async throws {
+  let listener = try Listener([
+    .whole("502 Bad Gateway", body: body), .whole("400 Bad Request", body: body),
+    .whole("502 Bad Gateway", body: body),
+  ])
+  defer { listener.stop() }
+  let clock = Clock()
+  let recorder = makeRecorder(nil, clock: clock)
+  let client = makeClient()
+  let said = Said()
+  let sender = Sender(
+    recorder: recorder, process: process, address: "http://vigil.test",
+    transport: HTTPTransport(client: client, base: try listener.url, key: "k3y-0f1e2d"),
+    say: { said.say($0) })
+  await sender.round()
+  clock.advance(by: sendInterval)
+  await sender.round()
+  try await client.shutdown()
+  #expect(listener.requests.allSatisfy { $0.contains("Bearer k3y-0f1e2d") })
+  let sent = try #require(listener.bodies.last)
+  #expect(sent.contains("vigil.settings status=refused"), "\(sent)")
+  let failures = said.all.filter { $0 != "vigil answers again" }
+  #expect(failures.count == 3, "a 502, a refusal, and the batch's 502: \(failures)")
+  for text in failures + [sent] {
+    #expect(!text.contains("k3y"), "\(text)")
+    #expect(text.contains("Bearer \(keyNotShown)"), "\(text)")
+  }
 }
 
 /// The sender waits before it tries again, a wait that doubles: the client's own tries, one after another until the

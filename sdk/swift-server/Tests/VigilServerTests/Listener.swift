@@ -37,6 +37,8 @@ final class Listener: Sendable {
   private struct State {
     var answers: [Answer]
     var requests: [String] = []
+    var bodies: [String] = []
+    var headsWritten = 0
     var isStopped = false
   }
 
@@ -54,6 +56,11 @@ final class Listener: Sendable {
   }
   /// Each request's head, in the order they came.
   var requests: [String] { state.withLock { $0.requests } }
+  /// Each request's body, in the same order.
+  var bodies: [String] { state.withLock { $0.bodies } }
+
+  /// How many answers were written, of one that stays open what comes before it does.
+  var headsWritten: Int { state.withLock { $0.headsWritten } }
 
   /// The first connection gets the first of `answers`, and one past the last is closed with none.
   init(_ answers: [Answer]) throws {
@@ -107,20 +114,21 @@ final class Listener: Sendable {
   }
 
   private func answer(_ connection: Int32) {
-    let head = readRequest(connection)
+    let (head, body) = readRequest(connection)
     let answer = state.withLock {
       $0.requests.append(head)
+      $0.bodies.append(body)
       return $0.answers.isEmpty ? nil : $0.answers.removeFirst()
     }
     guard let answer, write(answer.text, to: connection) else { return }
+    state.withLock { $0.headsWritten += 1 }
     while answer.after != .closes, !state.withLock({ $0.isStopped }) {
       Thread.sleep(forTimeInterval: 0.005)
       if answer.after == .trickles, !write("x", to: connection) { return }
     }
   }
 
-  /// Reads a request whole, and answers its head.
-  private func readRequest(_ connection: Int32) -> String {
+  private func readRequest(_ connection: Int32) -> (head: String, body: String) {
     var received = Data()
     var buffer = [UInt8](repeating: 0, count: 65_536)
     while true {
@@ -129,10 +137,12 @@ final class Listener: Sendable {
         let length = head.lowercased().split(separator: "\r\n")
           .first { $0.hasPrefix("content-length:") }
           .flatMap { Int($0.dropFirst(15).trimmingCharacters(in: .whitespaces)) }
-        if received.count - end.upperBound >= length ?? 0 { return head }
+        if received.count - end.upperBound >= length ?? 0 {
+          return (head, String(decoding: received[end.upperBound...], as: UTF8.self))
+        }
       }
       let count = unsafe recv(connection, &buffer, buffer.count, 0)
-      guard count > 0 else { return String(decoding: received, as: UTF8.self) }
+      guard count > 0 else { return (String(decoding: received, as: UTF8.self), "") }
       received += buffer[..<count]
     }
   }
