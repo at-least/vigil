@@ -45,6 +45,10 @@ public enum Role {
   /// A server as a user's is, with Hummingbird and the servers' SDK, which the harness runs beside vigil: it is no part of
   /// vigil, and what vigil's own targets take through one alone it takes itself.
   public static let tracedServer = "TracedServer"
+  /// What a user's server takes to send to vigil: its framework, the two APIs it logs and traces through, and the SDK.
+  public static let tracedServerMayTake: Set<String> = [
+    "Hummingbird", "Logging", "Tracing", "VigilServer",
+  ]
   /// VigilSDK and VigilServer are an app's and a server's client of the same HTTP surface, Tracing what the second is
   /// called by, and the two wires are the bodies' types.
   public static let acceptanceTestsMayTake: Set<String> = [
@@ -52,9 +56,9 @@ public enum Role {
   ]
 }
 
-/// A package only its own targets may import, and those targets' tests.
+/// A package that of vigil's targets only its own may import, and those targets' tests, or that none of them may.
 public enum Library: Sendable {
-  case database, httpServer, httpClient, nio, apiServer
+  case database, httpServer, httpClient, nio, apiServer, usersServer
 
   /// The library a module or product of that name belongs to, if any.
   public init?(module: String) {
@@ -68,6 +72,8 @@ public enum Library: Sendable {
       self = .httpClient
     } else if ["VigilWireServer", "VigilServerWireServer"].contains(module) {
       self = .apiServer
+    } else if ["VigilServer", "Tracing", "Instrumentation", "InMemoryTracing"].contains(module) {
+      self = .usersServer
     } else {
       return nil
     }
@@ -87,6 +93,7 @@ public enum Library: Sendable {
     // what Hummingbird and AsyncHTTPClient answer with: a file that reads a member of NIO's types imports NIO
     case .nio: [Role.http, Role.outbound]
     case .apiServer: [Role.http]
+    case .usersServer: [Role.tracedServer, Role.acceptanceTests]
     }
   }
 
@@ -98,12 +105,20 @@ public enum Library: Sendable {
     case .nio: "NIO"
     case .apiServer:
       "VigilWireServer and VigilServerWireServer, the APIs' oneRPCAnswer and handler protocols"
+    case .usersServer: "VigilServer and swift-distributed-tracing"
     }
   }
 
   /// Why another target may not take it, and what to do instead.
   var refusal: String {
-    "only \(owners.joined(separator: " and ")) may import \(words), so call "
+    if self == .usersServer {
+      // no function of another target's does it for them
+      return
+        "\(words) are a user's server's, which TracedServer stands for and AcceptanceTests sends as, and never "
+        + "vigil's own targets': write a line with journal(_:), and make no span"
+    }
+    return
+      "of vigil's targets only \(owners.joined(separator: " and ")) may import \(words), so call "
       + "\(owners.map { "\($0)'s" }.joined(separator: " or ")) functions"
   }
 }

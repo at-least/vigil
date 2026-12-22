@@ -69,6 +69,15 @@ public func check(_ manifest: Manifest, path: String) -> [Finding] {
         )
       }
     }
+    if target.name == Role.tracedServer {
+      for dependency in target.dependencies
+      where !Role.tracedServerMayTake.contains(dependency.name) {
+        refuse(
+          target.name, dependency.name,
+          "TracedServer takes only \(Role.tracedServerMayTake.sorted().joined(separator: " and ")), as the user's "
+            + "server it stands for does, and is no part of vigil")
+      }
+    }
     if target.name == Role.acceptanceTests {
       for dependency in target.dependencies
       where !Role.acceptanceTestsMayTake.contains(dependency.name) {

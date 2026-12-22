@@ -38,7 +38,9 @@ func messages(_ targets: [Target]) -> [String] {
     // a server as a user's is, which the harness runs beside vigil
     Target(
       name: "TracedServer", type: .executable,
-      dependencies: [.product("Hummingbird"), .product("Logging"), .product("VigilServer")]),
+      dependencies: [
+        .product("Hummingbird"), .product("Logging"), .product("Tracing"), .product("VigilServer"),
+      ]),
     Target(
       name: "Outbound", type: .regular,
       dependencies: [.product("AsyncHTTPClient"), .product("NIOHTTP1")]),
@@ -51,25 +53,62 @@ func messages(_ targets: [Target]) -> [String] {
     Target(name: "Service", type: .regular, dependencies: [.product("NIOCore")]),
     Target(name: "AcceptanceTests", type: .test, dependencies: [.product("AsyncHTTPClient")]),
     Target(name: "Worker", type: .regular, dependencies: [.product("VigilWireServer")]),
+    Target(name: "Worker", type: .regular, dependencies: [.product("VigilServerWireServer")]),
+    Target(name: "Service", type: .regular, dependencies: [.product("Tracing")]),
+    Target(name: "Outbound", type: .regular, dependencies: [.product("Instrumentation")]),
+    Target(name: "Ingest", type: .regular, dependencies: [.product("VigilServer")]),
   ]
   #expect(
     messages(others) == [
-      "remove \"OneSQLite\" from ServiceTests's dependencies in Package.swift: only Store may import OneSQLite, so "
+      "remove \"OneSQLite\" from ServiceTests's dependencies in Package.swift: of vigil's targets only Store may import OneSQLite, so "
         + "call Store's functions",
-      "remove \"HummingbirdCore\" from vigil's dependencies in Package.swift: only HTTP may import "
+      "remove \"HummingbirdCore\" from vigil's dependencies in Package.swift: of vigil's targets only HTTP may import "
         + "Hummingbird and HTTPTypes, so call HTTP's functions",
-      "remove \"AsyncHTTPClient\" from Worker's dependencies in Package.swift: only Outbound may import "
+      "remove \"AsyncHTTPClient\" from Worker's dependencies in Package.swift: of vigil's targets only Outbound may import "
         + "AsyncHTTPClient, so call Outbound's functions",
-      "remove \"NIOCore\" from Service's dependencies in Package.swift: only HTTP and Outbound may import NIO, so "
+      "remove \"NIOCore\" from Service's dependencies in Package.swift: of vigil's targets only HTTP and Outbound may import NIO, so "
         + "call HTTP's or Outbound's functions",
-      "remove \"AsyncHTTPClient\" from AcceptanceTests's dependencies in Package.swift: only Outbound "
+      "remove \"AsyncHTTPClient\" from AcceptanceTests's dependencies in Package.swift: of vigil's targets only Outbound "
         + "may import AsyncHTTPClient, so call Outbound's functions",
       "remove \"AsyncHTTPClient\" from AcceptanceTests's dependencies in Package.swift: AcceptanceTests takes only "
         + "Tracing and VigilHarness and VigilSDK and VigilServer and VigilServerWire and VigilWire, and goes in "
         + "through HTTP and the CLI",
-      "remove \"VigilWireServer\" from Worker's dependencies in Package.swift: only HTTP may import "
+      "remove \"VigilWireServer\" from Worker's dependencies in Package.swift: of vigil's targets only HTTP may import "
         + "VigilWireServer and VigilServerWireServer, the APIs' oneRPCAnswer and handler protocols, so call HTTP's "
         + "functions",
+      "remove \"VigilServerWireServer\" from Worker's dependencies in Package.swift: of vigil's targets only HTTP may import "
+        + "VigilWireServer and VigilServerWireServer, the APIs' oneRPCAnswer and handler protocols, so call HTTP's "
+        + "functions",
+      "remove \"Tracing\" from Service's dependencies in Package.swift: " + usersServers,
+      "remove \"Instrumentation\" from Outbound's dependencies in Package.swift: " + usersServers,
+      "remove \"VigilServer\" from Ingest's dependencies in Package.swift: " + usersServers,
+      "remove \"VigilServer\" from Ingest's dependencies in Package.swift: Ingest is a decision target and reaches "
+        + "VigilServer through Ingest → VigilServer, and a decision takes values, with no storage or network",
+    ])
+}
+
+/// What refuses the servers' SDK and what calls it to vigil's own targets.
+private let usersServers =
+  "VigilServer and swift-distributed-tracing are a user's server's, which TracedServer stands for and AcceptanceTests "
+  + "sends as, and never vigil's own targets': write a line with journal(_:), and make no span"
+
+/// It stands for a user's server, so it is no part of vigil, and what such a server takes of a library is its product.
+@Test func theTracedServerTakesWhatAUsersServerDoesAlone() {
+  let taken = [
+    Target(name: "TracedServer", type: .executable, dependencies: [.product("NIOCore")]),
+    Target(name: "TracedServer", type: .executable, dependencies: [.byName("Service")]),
+    Target(name: "TracedServer", type: .executable, dependencies: [.product("HTTPTypes")]),
+  ]
+  let alone =
+    "TracedServer takes only Hummingbird and Logging and Tracing and VigilServer, as the user's server it stands for "
+    + "does, and is no part of vigil"
+  #expect(
+    messages(taken) == [
+      "remove \"NIOCore\" from TracedServer's dependencies in Package.swift: of vigil's targets only HTTP and Outbound may import NIO, "
+        + "so call HTTP's or Outbound's functions",
+      "remove \"NIOCore\" from TracedServer's dependencies in Package.swift: " + alone,
+      "remove \"Service\" from TracedServer's dependencies in Package.swift: " + alone,
+      "remove \"HTTPTypes\" from TracedServer's dependencies in Package.swift: " + alone,
     ])
 }
 
@@ -227,7 +266,7 @@ func messages(_ targets: [Target]) -> [String] {
   ]
   #expect(
     messages(storing) == [
-      "remove \"OneSQLite\" from VigilHarness's dependencies in Package.swift: only Store may import OneSQLite, "
+      "remove \"OneSQLite\" from VigilHarness's dependencies in Package.swift: of vigil's targets only Store may import OneSQLite, "
         + "so call Store's functions",
       "remove \"VigilHarness\" from AcceptanceTests's dependencies in Package.swift: AcceptanceTests reaches "
         + "OneSQLite through AcceptanceTests → VigilHarness → OneSQLite, and it reads back only through HTTP and the CLI",

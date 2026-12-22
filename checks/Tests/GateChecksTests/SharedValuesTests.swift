@@ -65,6 +65,7 @@ private let swiftFile = """
   }
   #expect(said("const val CAP = 5L shl 20", "public let cap = 5 << 20") == 0)
   #expect(said("const val CAP = 5L shl 20", "public let cap = 4 << 20") == 1)
+  #expect(said("const val CAP = 5L shl 20", "public let cap = 5 * 1_048_576") == 0)
   // a constant that names itself through another has no value to read, which each file's place says
   #expect(said("const val CAP = LIMIT\nconst val LIMIT = CAP", "public let cap = 5") == 1)
   #expect(said("const val CAP = 60 * 60L", "let cap: Duration = .seconds(60 * 60)") == 0)

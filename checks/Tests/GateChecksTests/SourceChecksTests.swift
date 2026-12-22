@@ -9,6 +9,9 @@ let manifest = Manifest(targets: [
   Target(
     name: "HTTP", type: .regular, dependencies: [.product("Hummingbird"), .product("NIOCore")]),
   Target(
+    name: "TracedServer", type: .executable,
+    dependencies: [.product("Hummingbird"), .product("Tracing")]),
+  Target(
     name: "Outbound", type: .regular,
     dependencies: [.product("AsyncHTTPClient"), .product("NIOCore")]),
   Target(name: "VerifyTests", type: .test, dependencies: [.byName("Verify")]),
@@ -145,6 +148,8 @@ func places(
   #expect(places("import Hummingbird\nimport NIOCore", target: "HTTP") == [])
   #expect(places("import AsyncHTTPClient\nimport NIOCore", target: "Outbound") == [])
   #expect(places("import HTTPTypes", target: "Outbound") == ["1:1"])
+  #expect(places("import Hummingbird\nimport Tracing", target: "TracedServer") == [])
+  #expect(places("import Tracing\nimport VigilServer", target: "Service") == ["1:1", "2:1"])
   #expect(places("import OneSQLite", target: "ServiceTests", isTest: true) == ["1:1"])
   #expect(places("import OneSQLite") == ["1:1"])
   #expect(
