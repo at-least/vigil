@@ -78,8 +78,9 @@ sdk_tool() {
 [[ -d "$sdk/system-images/android-34/google_apis/$abi" ]] || sdk_tool sdkmanager "$image"
 # avdmanager makes the AVD under the first, where the emulator finds it; the emulator writes its port under the second.
 # The others keep in the folder what would go to /tmp (crash records) and to the account's home (keys, the modem's
-# memory, which is a file named for the port, and the shader cache), wherever the account has moved those to
-unset ANDROID_SDK_HOME ANDROID_PREFS_ROOT
+# memory, which is a file named for the port, and the shader cache). Every XDG_ and MESA_ variable of the account is
+# unset, as some name a place for such files (caches, settings, logs): without them each lies under HOME
+unset ANDROID_SDK_HOME ANDROID_PREFS_ROOT "${!XDG_@}" "${!MESA_@}"
 export ANDROID_AVD_HOME="$folder/avd-home" XDG_RUNTIME_DIR="$folder" ANDROID_TMP="$folder" TMPDIR="$folder"
 export HOME="$folder" ANDROID_USER_HOME="$folder/.android" ANDROID_EMULATOR_HOME="$folder/.android"
 [[ ! -e "$ANDROID_AVD_HOME" ]] ||

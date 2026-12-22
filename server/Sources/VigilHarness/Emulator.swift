@@ -22,11 +22,15 @@
 
   /// Starts an emulator by `script` (e2e/android/emulator.sh) with the Android SDK at `sdk` and `environment`
   /// (`NAME=value` each), runs `body` once it has booted, and ends it, whether `body` returned or threw. A process of it
-  /// left alive is a refusal, and so is a file it holds open for writing outside the run's folder, which is deleted. A
-  /// test process that is killed ends nothing: its emulator keeps its memory and its pair of ports from 5554 up, which
-  /// `ss -ltnp` lists, and another run takes another pair.
+  /// or of the run's adb server left alive is a refusal, and so is a file one of them holds open for writing outside the
+  /// run's folder, which is deleted.
   ///
-  /// It has an adb server of its own too, at a port of its own. One shared by the machine's runs ends with the run that
+  /// A test process that is killed ends and deletes nothing. What it leaves is the emulator and the adb server with their
+  /// memory, the emulator's pair of ports from 5554 up and the adb server's port (`ss -ltnp` lists them with their pids),
+  /// and the run's folder, vigil-emulator-<UUID> in the temporary folder, whose disk images take about 1.4 GB. Another
+  /// run takes another pair and another folder.
+  ///
+  /// Each run has an adb server of its own too, at a port of its own. One shared by the machine's runs ends with the run that
   /// started it, and a device's `adb reverse`, by which the app reaches the test's server, ends with the adb server.
   public func withEmulator<T>(
     _ script: URL, sdk: String, environment: [String],
@@ -86,7 +90,12 @@
           """)
       }
     } catch {
-      faults.append("adb kill-server did not run: \(error)")
+      faults.append(
+        """
+        \(adb.joined(separator: " ")) kill-server, run by /usr/bin/timeout: found \(error); wanted it run and its output \
+        read; fix: of the error not known, look at what it names; `ss -ltnp` names the pid that listens on \(adbPort), \
+        the run's adb server, where it is left: kill <pid>
+        """)
     }
     do {
       let left = try await stillAlive(startedIn: folder)
@@ -100,23 +109,33 @@
           """)
       }
     } catch {
-      faults.append("what the run left alive could not be looked for: \(error)")
+      faults.append(
+        """
+        /proc, looked through for what the emulator \(script.path) started and its adb server left alive: found \(error); \
+        wanted the environ and cmdline of each process of this account; fix: of the error not known, look at what it \
+        names; `grep -ls \(folder.path) /proc/[0-9]*/environ` lists what is left, by its pid: kill <pid> for each
+        """)
     }
     do {
       let held = try outside.get()
       if !held.isEmpty {
         faults.append(
           """
-          the emulator \(script.path) started, or the run's adb server, held files open for writing outside the run's \
-          folder \(folder.path), which stay when that folder is deleted, each after its process:
+          processes of the run held files open for writing outside its folder \(folder.path), which stay when that \
+          folder is deleted. Found, each file with the pid and the command that held it:
           \(held.joined(separator: "\n"))
-          wanted: none; fix: have the script name that folder to the program that writes them, as it does by ANDROID_TMP, \
-          and delete the files
+          wanted: none; fix: name that folder to the program that writes the file, and delete the file. The emulator and \
+          its helpers take it from \(script.path), as by ANDROID_TMP; adb takes it from the variables withEmulator gives \
+          (\(#filePath)), as by HOME
           """)
       }
     } catch {
       faults.append(
-        "the files held open outside the run's folder could not be looked for: \(error)")
+        """
+        /proc, looked through for files the run held open for writing outside its folder \(folder.path): found \(error); \
+        wanted the fd and fdinfo of each process of the run; fix: not known, look at what the error names. Whether such a \
+        file is left is not known either: look in /tmp and the account's home for one written during this run
+        """)
     }
     guard faults.isEmpty else {
       throw HarnessError(
@@ -126,16 +145,28 @@
   }
 
   /// Runs `body`, and where it threw and `child`, the emulator, has ended, answers a failure that says so, with the
-  /// body's own error after it: that one names only a device adb did not find.
+  /// body's own error after it: that one names only a device adb did not find. Where `body` returned all the same, the
+  /// emulator's end is said on standard error alone.
   private func whileItRuns<T>(
     _ child: Child, written: [URL], _ body: () async throws -> T
   ) async -> Result<T, any Error> {
     do {
-      return .success(try await body())
+      let answer = try await body()
+      if !child.isRunning, let end = await child.end {
+        FileHandle.standardError.write(
+          Data(
+            """
+            withEmulator: the emulator had ended when the test's body returned: found \(end); wanted it running until \
+            then. The body threw nothing, so this fails no test.
+
+            """.utf8))
+      }
+      return .success(answer)
     } catch {
       let failure = error
-      // adb misses the device a moment before the emulator's end is known here
-      let hasEnded = (try? await becomesTrue(within: 20) { !child.isRunning }) ?? !child.isRunning
+      // adb misses the device before the emulator's end is known here, by a second or two where it was asked to end: so
+      // a body that throws while its emulator runs on is answered only after `waitedBeforeGivingUp`
+      let hasEnded = (try? await becomesTrue { !child.isRunning }) ?? !child.isRunning
       guard hasEnded, let end = await child.end else { return .failure(failure) }
       return .failure(
         HarnessError(
@@ -184,8 +215,9 @@
           description: """
             the emulator ended before Android had booted: found \(end); wanted it running; fix: \(whyItEnded) Where it is \
             that no port is free, `ss -ltnp` lists what listens on 5554 to 5585, with the pid of each process this account \
-            can see, and `ps -o ppid=,args= -p <pid>` its parent and command: an emulator whose parent is neither a test \
-            nor a shell was left by a run that was killed, so kill <pid> ends one that no run needs.
+            can see. `ps -o args= -p <pid>` prints its command and `ps -o args= -p $(ps -o ppid= -p <pid>)` its parent's: \
+            an emulator whose parent is neither a test nor a shell was left by a run that was killed, so kill <pid> ends \
+            one that no run needs.
             \(whatWasWritten(to: written))
             """)
       }
@@ -243,39 +275,46 @@
   /// Each process of this account with `folder` in its environment, as its pid and its command line: a helper that left
   /// the emulator's process group and has another parent is found too.
   func processes(startedIn folder: URL) throws -> [String] {
-    try pids(startedIn: folder).compactMap { pid in
-      // empty for a process that ended since its environment was read
-      guard
-        let words = try ofAProcess({ try Data(contentsOf: URL(filePath: "/proc/\(pid)/cmdline")) }),
-        !words.isEmpty
-      else { return nil }
-      return "\(pid) " + String(decoding: words, as: UTF8.self).replacing("\0", with: " ")
+    try pids(startedIn: folder).compactMap { pid in try commandLine(of: pid).map { "\(pid) \($0)" }
     }
+  }
+
+  /// The words of the process `pid`, a space after each; nil for one that has ended.
+  private func commandLine(of pid: Int) throws -> String? {
+    let words = try unlessEndedOrAnothers {
+      try Data(contentsOf: URL(filePath: "/proc/\(pid)/cmdline"))
+    }
+    // empty for one that has ended and was not reaped yet
+    guard let words, !words.isEmpty else { return nil }
+    return String(decoding: words, as: UTF8.self).replacing("\0", with: " ")
   }
 
   private func pids(startedIn folder: URL) throws -> [Int] {
     try FileManager.default.contentsOfDirectory(atPath: "/proc").compactMap { Int($0) }.filter {
       pid in
-      let environment = try ofAProcess {
+      let environment = try unlessEndedOrAnothers {
         try Data(contentsOf: URL(filePath: "/proc/\(pid)/environ"))
       }
       return environment?.range(of: Data(folder.path.utf8)) != nil
     }
   }
 
-  /// Each file that a process started in `folder` holds open for writing and that lies outside it, as the pid and the
-  /// path. A file written and closed again is not seen; the emulator holds its disk images, the large ones, all along.
+  /// Each file that a process started in `folder` holds open for writing and that lies outside it, as the path, the pid
+  /// and the process's command line. A file written and closed again is not seen; the emulator holds its disk images, the
+  /// large ones, all along.
   func filesHeldForWriting(outside folder: URL) throws -> [String] {
     // a process holds one file by several descriptors
     var held: [String] = []
     for pid in try pids(startedIn: folder) {
-      let descriptors = try ofAProcess {
+      let descriptors = try unlessEndedOrAnothers {
         try FileManager.default.contentsOfDirectory(atPath: "/proc/\(pid)/fd")
       }
       for descriptor in descriptors ?? [] {
-        let path = try ofAProcess { try fileHeldForWriting(pid: pid, descriptor: descriptor) }
+        let path = try unlessEndedOrAnothers {
+          try fileHeldForWriting(pid: pid, descriptor: descriptor)
+        }
         guard let path = path ?? nil, !path.hasPrefix(folder.path + "/") else { continue }
-        let line = "\(pid) \(path)"
+        let line = "\(path) held by \(pid) \(try commandLine(of: pid) ?? "(ended since)")"
         if !held.contains(line) { held.append(line) }
       }
     }
@@ -306,7 +345,7 @@
 
   /// What `read` answers of a process under /proc; nil where there is no such file or process, as it has ended, and where
   /// this account may not read it, as it is another's. Any other error is thrown.
-  func ofAProcess<T>(_ read: () throws -> T) throws -> T? {
+  func unlessEndedOrAnothers<T>(_ read: () throws -> T) throws -> T? {
     do {
       return try read()
     } catch let error as CocoaError

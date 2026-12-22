@@ -1337,10 +1337,11 @@ Each was met in the Go server this one replaces or in the Swift ports, but 16, w
 - **Android end to end** on Linux, on an emulator of the run's own (API 34, e2e/android/emulator.sh), AcceptanceTests'
   `anAndroidAppsCrashesAreBriefedWithTheirFrames`, run when `ANDROID_HOME` is set. VigilHarness's `withEmulator` starts
   the emulator and an adb server for the run alone, ends both when the test passed or failed, and fails the test where a
-  process of them is left alive or the emulator holds a file open for writing outside the run's folder; its comment says
+  process of them is left alive or holds a file open for writing outside the run's folder; its comment says
   why the adb server is not shared. So runs on one machine share no device. The emulator takes the first pair of ports it
-  finds free: the test holds the pair it would take first, or says that another process does, and expects another. It
-  expects its adb server to list its own emulator alone. The test builds the e2e app's release with the SDK, runs
+  finds free: the test holds the pair it would take first and expects another; where another process holds that pair,
+  the test says so on standard error and does not check which pair the emulator took. Of the emulators its adb server
+  lists it expects its own alone. The test builds the e2e app's release with the SDK, runs
   `release.sh` (mapping, native libraries, registration with the APK's version and build) against a harness server,
   deploys that release by the emulator's install beside two of the test's after a baseline, crashes
   Java and native code, relaunches, which logs an error from a class R8 renamed, and asserts through the CLI, an hour
