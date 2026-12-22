@@ -52,7 +52,7 @@ internal object OneRPCTimeSerializer : KSerializer<kotlin.time.Instant> {
 
     override fun deserialize(decoder: Decoder): kotlin.time.Instant =
         kotlin.time.Instant.fromEpochMilliseconds(
-            decoder.literal(ONERPC_NOT_A_TIME) { text ->
+            decoder.literal(ONERPC_WANTED_TIME) { text ->
                 whole(text)?.takeIf { it in ONERPC_TIMES }
             },
         )
@@ -66,7 +66,8 @@ private object OneRPCLongSerializer : KSerializer<Long> {
         encoder.encodeLong(value)
     }
 
-    override fun deserialize(decoder: Decoder): Long = decoder.literal { whole(it) }
+    override fun deserialize(decoder: Decoder): Long =
+        decoder.literal("a whole number from -2^63 to 2^63 - 1") { whole(it) }
 }
 
 private object OneRPCDoubleSerializer : KSerializer<Double> {
@@ -77,11 +78,12 @@ private object OneRPCDoubleSerializer : KSerializer<Double> {
         encoder.encodeDouble(value)
     }
 
-    override fun deserialize(decoder: Decoder): Double = decoder.literal {
-        it.takeIf(ONERPC_NUMBER::matches)?.toDouble()?.takeIf { read ->
-            read.isFinite() && (read != 0.0 || isZero(it))
+    override fun deserialize(decoder: Decoder): Double =
+        decoder.literal("a number a Double holds") {
+            it.takeIf(ONERPC_NUMBER::matches)?.toDouble()?.takeIf { read ->
+                read.isFinite() && (read != 0.0 || isZero(it))
+            }
         }
-    }
 
     /** False for 1e-400, which is no zero and too small for a Double: Swift refuses it. */
     private fun isZero(number: String) = number.takeWhile { it !in "eE" }.none { it in '1'..'9' }
@@ -95,49 +97,82 @@ private object OneRPCBooleanSerializer : KSerializer<Boolean> {
         encoder.encodeBoolean(value)
     }
 
-    override fun deserialize(decoder: Decoder): Boolean = decoder.literal {
-        it.toBooleanStrictOrNull()
-    }
+    override fun deserialize(decoder: Decoder): Boolean =
+        decoder.literal(ONERPC_TRUE_OR_FALSE) { it.toBooleanStrictOrNull() }
 }
 
 /**
- * What [value] makes of a JSON number, true or false, refused in the words of [refusal] where it
- * has some. A number in quotes is a string and refused, as Swift refuses it, though
- * kotlinx.serialization's own decodeLong, decodeDouble and decodeBoolean take it.
+ * What a value is refused with here, in place of the library's own refusal, whose message quotes
+ * the body: [problem] says what goes there and the kind of what was found, so a [OneRPCMisfit]
+ * takes it.
  */
-private fun <T : Any> Decoder.literal(
-    refusal: String? = null,
-    value: (text: String) -> T?,
-): T {
-    val element = (this as JsonDecoder).decodeJsonElement() as? JsonPrimitive
-    val read = element?.takeUnless { it.isString }?.content?.let(value)
-    if (read != null) return read
-    val found = if (element is kotlinx.serialization.json.JsonNull) ONERPC_FOUND_NULL else ""
-    require(refusal == null) { refusal + found + pathOfTheValueRead() }
-    // refuses what follows the value, in a message with the value's path, which a message from here
-    // has not
-    decodeLong()
-    throw IllegalArgumentException("not the number, true or false that goes here")
+private class OneRPCValueNotRead(val problem: String, path: String) :
+    kotlinx.serialization.SerializationException(problem + path)
+
+/**
+ * What [value] makes of a JSON number, true or false; [wanted] says what goes there. A number in
+ * quotes is a string and refused, as Swift refuses it, though kotlinx.serialization's own
+ * decodeLong, decodeDouble and decodeBoolean take it.
+ */
+private fun <T : Any> Decoder.literal(wanted: String, value: (text: String) -> T?): T {
+    val element = (this as JsonDecoder).decodeJsonElement()
+    val text = (element as? JsonPrimitive)?.takeUnless { it.isString }?.content
+    text?.let(value)?.let {
+        return it
+    }
+    val kind = kindFound(element)
+    // where a number or a time goes, it is one of another size, or a fraction
+    val isAnother = kind == "a number" && wanted != ONERPC_TRUE_OR_FALSE
+    val found = if (isAnother) "another number" else kind
+    throw OneRPCValueNotRead("expected $wanted, found $found", pathOfTheValueRead())
+}
+
+/** The kind of a value, as a refusal names what it found: the value itself may be a token. */
+private fun kindFound(element: JsonElement): String =
+    when {
+        element is kotlinx.serialization.json.JsonNull -> "null"
+        element is kotlinx.serialization.json.JsonArray -> "an array"
+        element !is JsonPrimitive -> "an object"
+        element.isString -> "a string"
+        element.content.toBooleanStrictOrNull() != null -> ONERPC_TRUE_OR_FALSE
+        ONERPC_NUMBER.matches(element.content) -> "a number"
+        else -> "something that is no JSON"
+    }
+
+/** The refusal of an enum of structs whose object has the key of no case, or those of two. */
+private fun Decoder.notOneCase(cases: SerialDescriptor, hasSeveral: Boolean): OneRPCValueNotRead {
+    val keys = (0 until cases.elementsCount).joinToString { cases.getElementName(it) }
+    val found = if (hasSeveral) "more than one" else "none"
+    return OneRPCValueNotRead(
+        "expected an object with one of the keys ($keys), found $found of them",
+        pathOfTheValueRead(),
+    )
 }
 
 /**
- * " at path: $.updated", in the library's words, which [place] reads; nothing where it has none.
+ * " at path: $.updated", which [place] reads; nothing where the library tells none. It tells a path
+ * only where a read fails, so two are asked for: a JsonElement, which is read again, is not both an
+ * object and a list, and in a text neither follows a value, but in one that is no JSON. The path of
+ * a JsonElement begins at the innermost object or list of it.
  */
 private fun Decoder.pathOfTheValueRead(): String =
     try {
-        decodeLong()
+        beginStructure(serializer<OneRPCNothing>().descriptor)
+        beginStructure(serializer<List<Long>>().descriptor)
         ""
     } catch (expected: IllegalArgumentException) {
         val message = expected.message.orEmpty().substringBefore("\nJSON input:")
-        message.lastIndexOf(" at path: $").takeIf { it >= 0 }?.let(message::substring).orEmpty()
+        // kotlinx.serialization says element for a JsonElement before its 1.11
+        val path = ".* at (?:path|element): ([$].*)".toRegex().find(message)?.groupValues?.get(1)
+        path?.let { " at path: $it" }.orEmpty()
     }
 
-/** What a value that is no time is told. */
-private const val ONERPC_NOT_A_TIME =
-    "expected a time as the milliseconds since 1970, in the years -9999 to 9999"
+/** What a refusal says goes where a time does. */
+private const val ONERPC_WANTED_TIME =
+    "a time as the milliseconds since 1970, in the years -9999 to 9999"
 
-/** What follows it where the value is null. */
-private const val ONERPC_FOUND_NULL = ", found null"
+/** What a refusal calls a boolean, wanted and found. */
+private const val ONERPC_TRUE_OR_FALSE = "true or false"
 
 /** A number as JSON spells it: toDouble takes 1f and toBigDecimal +1. */
 private val ONERPC_NUMBER = "-?(0|[1-9][0-9]*)([.][0-9]+)?([eE][+-]?[0-9]+)?".toRegex()
@@ -218,11 +253,11 @@ internal fun interface OneRPCSignedInTransport {
  */
 internal data class OneRPCMisfit(
     /**
-     * The field, by the body's JSON keys: note.tags[1]. Null when it is the body itself, and when
-     * no field is known, as of a body that is not JSON.
+     * The field, by the body's JSON keys: note.tags[1]. Null when it is the body itself, or none is
+     * known. In a body that is not JSON it is the field reached, where there is one.
      */
     public val place: String?,
-    /** What is wrong there, with no place in it: missing. */
+    /** What is wrong there, with no place in it: expected a string, found a number. */
     public val problem: String,
 ) {
     /** note.origin.app: missing, or with no place, the body: not JSON of what goes there. */
@@ -281,49 +316,91 @@ private fun <T> read(response: OneRPCResponse, method: String, serializer: KSeri
         OneRPCJson.decodeFromString(serializer, response.body)
     } catch (e: IllegalArgumentException) {
         val empty = OneRPCMisfit(null, "empty, where a JSON object goes")
-        val why = if (response.body.isEmpty()) empty else misfit(e, serializer)
+        val why = if (response.body.isEmpty()) empty else misfit(e, response.body, serializer)
         throw OneRPCUnreadableAnswer(method, response, why)
     }
 
+/**
+ * The library's message quotes the body, so it is no cause, and of the path in it only the schema's
+ * own names and the indices are taken: a value can hold a text that looks like a path. What was
+ * found there is read from the body again.
+ */
 @OptIn(kotlinx.serialization.ExperimentalSerializationApi::class)
-private fun misfit(e: IllegalArgumentException, serializer: KSerializer<*>): OneRPCMisfit {
+private fun misfit(
+    e: IllegalArgumentException,
+    body: String,
+    serializer: KSerializer<*>,
+): OneRPCMisfit {
+    val path =
+        e.message.orEmpty().substringBefore("\nJSON input:").substringAfterLast("at path: $", "")
+    val json =
+        try {
+            OneRPCJson.parseToJsonElement(body)
+        } catch (expected: IllegalArgumentException) {
+            null
+        }
+    val reached = serializer.descriptor.reached(path, json)
+    // the path of a missing key is its holder's
+    val missing = (e as? kotlinx.serialization.MissingFieldException)?.missingFields?.firstOrNull()
+    val place = reached.path + missing?.let { ".$it" }.orEmpty()
     val problem =
         when {
-            e is kotlinx.serialization.MissingFieldException -> "missing"
-            e.message.orEmpty().startsWith(ONERPC_NOT_A_TIME + ONERPC_FOUND_NULL) ->
-                ONERPC_NOT_A_TIME + ONERPC_FOUND_NULL
-            e.message.orEmpty().startsWith(ONERPC_NOT_A_TIME) -> ONERPC_NOT_A_TIME
-            // the decoder tells the rest apart in its message alone, which quotes the body
-            else -> "not JSON of what goes there"
+            missing != null -> "missing"
+            e is OneRPCValueNotRead -> e.problem
+            else -> reached.otherKind() ?: "not JSON of what goes there"
         }
-    return OneRPCMisfit(place(e, serializer), problem)
+    return OneRPCMisfit(place.removePrefix(".").ifEmpty { null }, problem)
+}
+
+/** Where in a body reading stopped: the [type] that goes there, and what the body has there. */
+private class OneRPCReached(
+    val path: String,
+    val type: SerialDescriptor,
+    val value: JsonElement?,
+) {
+    /**
+     * What goes here and the kind of what was found, for a string, a list or a struct, whose
+     * refusal is the library's; null where the kind is the wanted one or the body is not JSON.
+     */
+    @OptIn(kotlinx.serialization.ExperimentalSerializationApi::class)
+    fun otherKind(): String? {
+        // a known value is a class of its own around its string
+        val kind = if (type.isInline) type.getElementDescriptor(0).kind else type.kind
+        val wanted =
+            when (kind) {
+                PrimitiveKind.STRING -> "a string"
+                kotlinx.serialization.descriptors.StructureKind.LIST -> "an array"
+                else -> "an object"
+            }
+        val found = value?.let(::kindFound)
+        return if (found == null || found == wanted) null else "expected $wanted, found $found"
+    }
 }
 
 /**
- * The decoder's message quotes the body, so it is no cause, and of the path in it only the schema's
- * own names and the indices are taken: a value can hold a text that looks like a path.
+ * The longest start of [path] that is a path in this type, and what [json] has there. Each field
+ * whose name [path] starts with is followed, as a JSON name may hold a dot: shelf.notes[0].id is in
+ * the field shelf though a field shelf.notes stands beside it.
  */
 @OptIn(kotlinx.serialization.ExperimentalSerializationApi::class)
-private fun place(e: IllegalArgumentException, serializer: KSerializer<*>): String? {
-    var rest =
-        e.message.orEmpty().substringBefore("\nJSON input:").substringAfterLast("at path: $", "")
-    var type = serializer.descriptor
-    var place = ""
-    while (rest.isNotEmpty()) {
-        val index = "^\\[[0-9]+]".toRegex().find(rest)?.value
-        val isList = type.kind == kotlinx.serialization.descriptors.StructureKind.LIST
-        val names = (0 until type.elementsCount).map { type.getElementName(it) }
-        val name = names.filter { rest.startsWith(".$it") }.maxByOrNull { it.length }
-        val key = if (isList) index else name?.let { ".$it" }
-        if (key == null) break
-        place += key
-        rest = rest.removePrefix(key)
-        type = type.getElementDescriptor(if (isList) 0 else names.indexOf(name))
+private fun SerialDescriptor.reached(path: String, json: JsonElement?): OneRPCReached {
+    fun inside(step: String, element: Int, value: JsonElement?): OneRPCReached? {
+        if (!path.startsWith(step)) return null
+        val rest = getElementDescriptor(element).reached(path.removePrefix(step), value)
+        return OneRPCReached(step + rest.path, rest.type, rest.value)
     }
-    // the path of a missing key is its holder's
-    val missing = (e as? kotlinx.serialization.MissingFieldException)?.missingFields?.firstOrNull()
-    if (missing != null) place += ".$missing"
-    return place.removePrefix(".").ifEmpty { null }
+    val further =
+        if (kind == kotlinx.serialization.descriptors.StructureKind.LIST) {
+            val items = json as? kotlinx.serialization.json.JsonArray
+            val index = "^\\[([0-9]+)]".toRegex().find(path)?.groupValues?.get(1)?.toIntOrNull()
+            listOf(index?.let { inside("[$it]", 0, items?.getOrNull(it)) })
+        } else {
+            val fields = json as? kotlinx.serialization.json.JsonObject
+            (0 until elementsCount).map {
+                inside(".${getElementName(it)}", it, fields?.get(getElementName(it)))
+            }
+        }
+    return further.filterNotNull().maxByOrNull { it.path.length } ?: OneRPCReached("", this, json)
 }
 
 private fun <I> body(input: I, method: String, serializer: KSerializer<I>): String =
@@ -622,7 +699,8 @@ internal sealed interface Platform {
                         hasAnother = hasAnother || index != first
                     }
                 }
-                read?.takeUnless { hasAnother } ?: decoder.literal { null }
+                read?.takeUnless { hasAnother }
+                    ?: throw decoder.notOneCase(descriptor, hasSeveral = read != null)
             }
 
         private fun CompositeDecoder.decodeCase(index: Int): Platform =
@@ -674,7 +752,8 @@ internal sealed interface LogSite {
                         hasAnother = hasAnother || index != first
                     }
                 }
-                read?.takeUnless { hasAnother } ?: decoder.literal { null }
+                read?.takeUnless { hasAnother }
+                    ?: throw decoder.notOneCase(descriptor, hasSeveral = read != null)
             }
 
         private fun CompositeDecoder.decodeCase(index: Int): LogSite =
@@ -741,7 +820,8 @@ internal sealed interface BatchRecord {
                         hasAnother = hasAnother || index != first
                     }
                 }
-                read?.takeUnless { hasAnother } ?: decoder.literal { null }
+                read?.takeUnless { hasAnother }
+                    ?: throw decoder.notOneCase(descriptor, hasSeveral = read != null)
             }
 
         private fun CompositeDecoder.decodeCase(index: Int): BatchRecord =
