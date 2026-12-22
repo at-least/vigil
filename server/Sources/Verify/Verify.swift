@@ -208,9 +208,14 @@ public func look(_ deploy: WatchedDeploy, now: Timestamp, windows: Windows) -> L
   guard mayDecide(deploy, now: now, windows: windows) else {
     return .wait(nextLookAt: deploy.nextLook(after: now), evidence(firstEvents))
   }
+  let crashes: [Regression] =
+    switch deploy.kind {
+    case .app: crashRate(windows)
+    // it sends no crash, and its units are root operations and no sessions
+    case .server: []
+    }
   let regressions =
-    firstEvents + errorRates(windows) + crashRate(windows)
-    + operationRegressions(windows, of: deploy.kind)
+    firstEvents + errorRates(windows) + crashes + operationRegressions(windows, of: deploy.kind)
   if !regressions.isEmpty {
     return .decide(.regressed, evidence(regressions))
   }

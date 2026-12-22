@@ -466,6 +466,18 @@ func counted(sampled: Int, estimated: Double) -> Counted {
 
 /// error_rate's count is whole, as every problem is sent, so its exposure is the estimated sessions: a quarter of the
 /// window after's sessions were sampled, and its 10 events are the rate before, not four times it.
+/// A server sends no crash and has no session: its exposure is root operations, and no rule reads a crash in them.
+@Test func aServersVerdictReadsNoCrashRate() {
+  func subjects(_ kind: ServiceKind) -> [FindingSubject] {
+    let look = look(
+      WatchedDeploy(at: deployedAt, kind: kind, isBaseline: false, replacedAt: nil),
+      now: at(hours: 24 * 14), windows: windows(before: (1_000, 0), after: (1_000, 50)))
+    return regressions(look).map(\.subject)
+  }
+  #expect(subjects(.app) == [.crashRate(service: service)])
+  #expect(subjects(.server) == [])
+}
+
 @Test func anErrorRateReadsTheEstimatedSessions() {
   let quarterAfter = Windows(
     service: service,
