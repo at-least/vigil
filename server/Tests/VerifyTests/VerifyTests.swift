@@ -464,8 +464,6 @@ func counted(sampled: Int, estimated: Double) -> Counted {
   #expect(verdict(fewLook) == .inconclusive(reason: .tooFewBefore))
 }
 
-/// error_rate's count is whole, as every problem is sent, so its exposure is the estimated sessions: a quarter of the
-/// window after's sessions were sampled, and its 10 events are the rate before, not four times it.
 /// A server sends no crash and has no session: its exposure is root operations, and no rule reads a crash in them.
 @Test func aServersVerdictReadsNoCrashRate() {
   func subjects(_ kind: ServiceKind) -> [FindingSubject] {
@@ -478,6 +476,8 @@ func counted(sampled: Int, estimated: Double) -> Counted {
   #expect(subjects(.server) == [])
 }
 
+/// error_rate's count is whole, as every problem is sent, so its exposure is the estimated sessions: a quarter of the
+/// window after's sessions were sampled, and its 10 events are the rate before, not four times it.
 @Test func anErrorRateReadsTheEstimatedSessions() {
   let quarterAfter = Windows(
     service: service,
@@ -628,6 +628,34 @@ func operationRules(_ window: OperationWindow, sessions: Int = 1_000) -> [Operat
   // every run moved to the app's origin
   #expect(found(own: 0, ownFailed: 0, app: 1_000, appFailed: 40) != nil)
   #expect(found(own: 0, ownFailed: 0, app: 1_000, appFailed: 4) == nil)
+}
+
+/// A cost of the share drawn toward the operation's (server/SPEC.md 6.4): an origin that always failed more, of which
+/// fewer runs than `runsDrawnFromTheWhole` were sampled before, is found risen though each of its runs fails as often as
+/// it did. One with more is not.
+@Test func anOriginOfAFewRunsBeforeThatAlwaysFailedMoreReadsAsARise() throws {
+  func found(before: (Int, failed: Int), after: (Int, failed: Int)) -> Regression? {
+    failureRate(
+      byOrigin(
+        "GET /cart",
+        [
+          (service, counts(1_000, failed: 4), counts(1_000, failed: 4)),
+          (
+            ServiceID(rawValue: 2), counts(before.0, failed: before.failed),
+            counts(after.0, failed: after.failed)
+          ),
+        ], before: counts(1_000 + before.0, failed: 4 + before.failed),
+        after: counts(1_000 + after.0, failed: 4 + after.failed)), service: service)
+  }
+  // 1 run in 5 fails on both sides, and its rate went from 0.01 to 1
+  let rateRaised = try #require(found(before: (5, failed: 1), after: (500, failed: 100)))
+  #expect(abs(rateRaised.expected - 40.5) < 0.05)
+  #expect(rateRaised.after == 104)
+  // no rate changed, and it ran more: 5 in 9 fail on both sides
+  let ranMore = try #require(found(before: (9, failed: 5), after: (1_000, failed: 556)))
+  #expect(abs(ranMore.expected - 273.9) < 0.05)
+  #expect(ranMore.after == 560)
+  #expect(found(before: (20, failed: 4), after: (500, failed: 100)) == nil)
 }
 
 /// The 1 added to the operation's count before is in what a rise is found against and not in the rate before itself; and

@@ -874,17 +874,16 @@ func windows(_ before: [OriginSeen], _ after: [OriginSeen]) -> [OriginWindow] {
   zip(before, after).map { OriginWindow(before: $0.runs, after: $1) }
 }
 
-/// A failure rate found over the two origins, what the window before predicts summed over them as its rule does.
+/// A failure rate found over the two origins, with what its rule predicts of them (`failureRate`).
 func failing(_ before: [OriginSeen], _ after: [OriginSeen]) -> Regression {
-  let expected = zip(before, after).reduce(0.0) { sum, origin in
-    let ran = origin.0.runs.count.sampled.amount
-    return ran > 0
-      ? sum + origin.0.runs.failed.amount * origin.1.runs.count.sampled.amount / ran : sum
-  }
+  let origins = windows(before, after)
+  let expected = after.map { smoothedExpectedFailures(of: origins, { $0.before }, in: $0) }
+  let unsmoothed = after.map { expectedFailures(of: origins, { $0.before }, in: $0) }
   return Regression(
     subject: checkout(.failureRate), before: summed(before).failed, after: summed(after).failed,
-    expected: expected + 1, unsmoothed: expected, exposure: .whole(summed(after).ran),
-    basis: .origins(windows(before, after)))
+    expected: expected.reduce(Expected(count: 0), +).count,
+    unsmoothed: unsmoothed.reduce(Expected(count: 0), +).count, exposure: .whole(summed(after).ran),
+    basis: .origins(origins))
 }
 
 func summed(_ origins: [OriginSeen]) -> (ran: Int, failed: Int) {

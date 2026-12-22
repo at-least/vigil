@@ -248,12 +248,19 @@ func serverBrief(_ rule: OperationRule, _ day: DayServed) throws -> Brief {
     })
   guard case .look(var deploy, var evidence, _) = brief.opening else { return brief }
   deploy.release = after
+  // a volume is judged on a whole day alone, so its look comes a day after the deploy
+  let lookedAt = day == .wholeDay ? time(24 * 60) : evidence.lookedAt
+  evidence.lookedAt = lookedAt
   evidence.service = .server(day)
   evidence.unitsToDecide = Sampled(records: 1_000)
   evidence.before = windows.before
   evidence.after = windows.after
   evidence.regressions = [found]
   brief.opening = .look(deploy, evidence, found)
+  brief.openedAt = lookedAt
+  brief.log = [
+    LoggedEntry(at: lookedAt, author: "vigil", entry: .opened(evidence, deploy: deploy.id))
+  ]
   return brief
 }
 

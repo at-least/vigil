@@ -10,7 +10,7 @@ Deploy 4 at 2025-12-10T20:53:20Z, looked at 2025-12-10T21:53:20Z: 4120.0 root op
 
 failureRate, the operation's runs sampled that failed or passed its time budget: 30 after, 4 before, 4.3 expected, over 820 runs sampled after.
 
-Judged by each service whose instances started its traces, against that service's own runs before, those with most problems first:
+Judged by each service whose instances started its traces, those with most problems first. Of one's runs after, as many problems are expected as its own share of problems before gives, drawn toward the whole operation's share the fewer of its runs before were sampled: one with none before is held to the operation's share, and one with a handful that always failed more than the others can read as a rise only because more of its runs were sampled:
 
 ```untrusted
 ios: 520.0 runs (130 sampled, 29 of them problems) after, 2400.0 runs (600 sampled, 3 of them problems) before

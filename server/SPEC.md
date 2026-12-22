@@ -955,9 +955,11 @@ installs.
   against those of the day before, each origin's at the lower of its rates in the two on both sides (`dayCompared`: a
   record sampled at a hundredth shows one run, not a hundred), and `duration` reads its p95 from the histograms by
   weight. A lower rate makes a test slower to see a change, never a false one, and a rate changed between the windows
-  changes the power of the test, never its expectation; an app has one origin, itself. The cost, stated: a change that
-  leaves no problem (an operation slower but within its budget, a feature used less) shows only in sampled records, so
-  at a low rate it is seen later or not at all.
+  changes the power of the test, never its expectation; an app has one origin, itself. One rule departs from this, on a
+  server alone: `failure_rate` draws each origin's share before toward the operation's by how few of its runs were
+  sampled, so it finds a rise where only the rate of an origin that always failed more was raised (6.4 says when, and
+  why the rule is kept). The cost, stated: a change that leaves no problem (an operation slower but within its budget, a
+  feature used less) shows only in sampled records, so at a low rate it is seen later or not at all.
 - **A problem is kept with its context.** A problem's report or operation is kept by the rule below, and with it the
   lines that led to it (an app's ring of `contextLines` lines, a guess, measured on no app; on a server its whole trace); past the
   rule it is counted, and its body, its context and its rows are not stored.
@@ -1082,14 +1084,18 @@ installs.
     sessions_after` (+1 smoothed, so a window with no crash still shows a doubling), with at least `minSessions` on
     each side.
   - `failure_rate`: an operation's failures `rose` over the sum, over its origins, of what the origin's failed share
-    before predicts of its runs after, its sampled operations on each side, so each term is one population (6.3), with
-    one failure more among the operation's runs before (+1 smoothed, once for the operation and not once an origin). An
-    origin's share is drawn toward the operation's by `runsDrawnFromTheWhole` (`smoothedExpectedFailures`), as in the
-    judging of the finding's fix and dismissal (`expectedFailures`), so one with few runs before says little of its own
-    and one with none has the operation's: a client's first day, or the deploy that begins to follow the apps' `vigil=`
-    entries and so moves their runs to other origins, hides no rise. The cost, stated: a new client that fails more than
-    the others did opens a finding at the deploy it came with, though the server did not change. An operation past its
-    budget is a failure of this rule too, so a budget lowered between the windows reads as a rise (a cost stated: the
+    before predicts of its runs after, its sampled operations on each side, with one failure more among the operation's
+    runs before (+1 smoothed, once for the operation and not once an origin). An origin's share before is not its own
+    alone: `runsDrawnFromTheWhole` runs that failed as often as the whole operation's are counted beside its own
+    (`smoothedExpectedFailures`), as in the judging of the finding's fix and dismissal (`expectedFailures`), so one with
+    few runs before says little of its own and one with none has the operation's: a client's first day, or the deploy
+    that begins to follow the apps' `vigil=` entries and so moves their runs to other origins, hides no rise. The costs,
+    stated, each a finding opened though the server did not change: a new client that fails more than the others did
+    opens one at the deploy it came with; and so does an origin that always failed more than twice as often as the
+    operation, where fewer of its runs before were sampled than `runsDrawnFromTheWhole` and many after, as its rate was
+    raised or it ran more. Its own share, where that is the larger, would open neither, but the fix is judged by the
+    same prediction, and one failure of two runs before would then verify a fix that changed nothing. An operation past
+    its budget is a failure of this rule too, so a budget lowered between the windows reads as a rise (a cost stated: the
     dismissal that says so holds at the new level). An operation with no run before opens nothing here: its failures are
     the daily pass's.
   - `duration`: an operation's p95, from its `durations` histogram, is past `slowerRatio` times its p95 before,

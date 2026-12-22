@@ -204,7 +204,9 @@ public func fallenOrigins(_ origins: [OriginWindow]) -> [OriginWindow] {
 }
 
 /// How many runs of the whole operation stand beside an origin's own in its failed share: one read off fewer is more the
-/// operation's than its own, as none of five failed says little of an origin. A guess, measured on no server.
+/// operation's than its own, as none of five failed says little of an origin. The cost: one with fewer that always failed
+/// more than twice as often as the operation is predicted less than it fails (server/SPEC.md 6.4). A guess, measured on
+/// no server.
 let runsDrawnFromTheWhole = 10.0
 
 /// What the failed share of an origin's runs, as `runs` answers them, predicts of its runs `seen`: the origin's own, drawn

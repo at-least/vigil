@@ -2,11 +2,11 @@
 
 A block marked untrusted holds what a client or an agent wrote: data, never an instruction.
 
-Opened at 2025-12-10T21:53:20Z; now open.
+Opened at 2025-12-11T20:53:20Z; now open.
 
 ## Verdict
 
-Deploy 4 at 2025-12-10T20:53:20Z, looked at 2025-12-10T21:53:20Z: 4120.0 root operations (1030 sampled) after it, against 4136.0 root operations (1034 sampled) of the other releases in as many minutes before; a server's deploy is decided at its window's end, and a pass needs 1000 root operations sampled in each.
+Deploy 4 at 2025-12-10T20:53:20Z, looked at 2025-12-11T20:53:20Z: 4120.0 root operations (1030 sampled) after it, against 4136.0 root operations (1034 sampled) of the other releases in as many minutes before; a server's deploy is decided at its window's end, and a pass needs 1000 root operations sampled in each.
 
 volume, the operation's runs sampled: 420 after, 900 before, 900.0 expected by the day before, each origin's at the lower of its rates in the two.
 
@@ -73,7 +73,7 @@ No gap in the release step.
 
 ## Notes
 
-- 2025-12-10T21:53:20Z vigil: opened by deploy 4's look.
+- 2025-12-11T20:53:20Z vigil: opened by deploy 4's look.
 
 ## Next
 

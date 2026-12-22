@@ -673,8 +673,8 @@ func toDecideText(_ evidence: Evidence) -> String {
   }
 }
 
-/// The origins a rule judged the operation by, each held to its own runs before, or nothing where its own service is the
-/// one origin.
+/// The origins a rule judged the operation by, and what it held each to, or nothing where its own service is the one
+/// origin.
 func originsText(_ operation: OperationFacts, by found: Regression) -> String {
   guard operation.origins.contains(where: { $0.service != operation.service }) else { return "" }
   func runs(_ runs: OriginRuns) -> String {
@@ -689,11 +689,14 @@ func originsText(_ operation: OperationFacts, by found: Regression) -> String {
       : origin.after.failed.amount
   }
   return
-    "Judged by each service whose instances started its traces, against that service's own runs before"
+    "Judged by each service whose instances started its traces, "
     + (byDay
-      ? ", those that lost most first. One counts for no more than it ran before, one with no run before is left out, "
+      ? "against that service's own runs before, those that lost most first. One counts for no more than it ran before, one with no run before is left out, "
         + "and both days are taken at the lower of its two rates, so what the rule counted is under these sums:\n\n"
-      : ", those with most problems first:\n\n")
+      : "those with most problems first. Of one's runs after, as many problems are expected as its own share of problems "
+        + "before gives, drawn toward the whole operation's share the fewer of its runs before were sampled: one with "
+        + "none before is held to the operation's share, and one with a handful that always failed more than the others "
+        + "can read as a rise only because more of its runs were sampled:\n\n")
     + fenced(
       operation.origins.sorted { (-moved($0), $0.service) < (-moved($1), $1.service) }.prefix(
         maxBriefListRows
