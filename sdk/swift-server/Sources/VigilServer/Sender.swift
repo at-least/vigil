@@ -267,6 +267,9 @@ struct HTTPTransport: OneRPCSignedInTransport {
         http, timeout: .nanoseconds(Int64(requestTimeout / .nanoseconds(1))))
       let body = try await answer.body.collect(upTo: Self.maxAnswerBytes)
       return OneRPCResponse(status: Int(answer.status.code), body: Data(body.readableBytesView))
+    } catch let error as HTTPClientError {
+      // its description may hold a header's value, the key's among them: this one holds nothing of the request
+      throw Failure(description: error.shortDescription)
     } catch {
       throw Failure(description: String(describing: error))
     }

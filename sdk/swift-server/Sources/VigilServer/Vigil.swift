@@ -109,6 +109,8 @@ public enum SetUpRefusal: Error, Equatable, CustomStringConvertible {
   case notAServersName(String)
   /// The setting of that name is "".
   case empty(String)
+  /// The key holds a byte that is no printable ASCII, a space among them: it holds nothing of the key, as this is printed.
+  case notAKey
 
   public var description: String {
     switch self {
@@ -124,6 +126,9 @@ public enum SetUpRefusal: Error, Equatable, CustomStringConvertible {
           : setting == "version"
             ? "the commit the server was built from, as its deploy step registers it"
             : "the machine's name")
+    case .notAKey:
+      "vigil's key holds a space, a line's end or another character no key has: give the key alone, as one read from a "
+        + "file, or made with echo, ends in a line's end"
     }
   }
 }
@@ -139,6 +144,7 @@ extension Vigil.Configuration {
     {
       throw .empty(setting)
     }
+    guard key.utf8.allSatisfy((0x21...0x7E).contains) else { throw .notAKey }
     return API.ServerProcess(
       service: service, version: version,
       environment: environment == .production ? .production : .debug,

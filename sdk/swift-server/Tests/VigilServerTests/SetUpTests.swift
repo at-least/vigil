@@ -30,6 +30,9 @@ private func configuration(
       .notAServersName(String(repeating: "a", count: maxNameLength + 1))
     ),
     (try configuration(key: ""), .empty("key")),
+    (try configuration(key: "k3y\n"), .notAKey),
+    (try configuration(key: "k3y k3y"), .notAKey),
+    (try configuration(key: "k3yé"), .notAKey),
     (try configuration(version: ""), .empty("version")),
     (try configuration(host: ""), .empty("host")),
   ]
@@ -40,6 +43,7 @@ private func configuration(
     }
     #expect(!served.withLock { $0 })
     #expect(refusal.description.contains(": give "))
+    #expect(!refusal.description.contains("k3y"))
   }
 }
 
@@ -73,4 +77,23 @@ private func configuration(
   await #expect(throws: Stopped.self) {
     try await Vigil.run(configuration()) { _ in throw Stopped() }
   }
+}
+
+/// What the sender says of a failed send is a line on standard error, so it holds nothing of the request's headers.
+@Test func aFailedSendIsSaidWithoutTheKey() async throws {
+  let client = HTTPClient(
+    eventLoopGroup: HTTPClient.defaultEventLoopGroup, configuration: Vigil.clientConfiguration())
+  // no header holds a line's end, which the client says with the value it refused
+  let transport = HTTPTransport(
+    client: client, base: try #require(URL(string: "http://127.0.0.1:1")), key: "k3y\n")
+  let process = try configuration().process()
+  do throws(OneRPCCallError<HTTPTransport.Failure>) {
+    _ = try await transport.getServerSettings(API.GetServerSettings.Input(process: process))
+    Issue.record("a key that ends in a line's end was sent")
+  } catch {
+    let said = "\(error)"
+    #expect(said.contains("Invalid header field values"), "\(said)")
+    #expect(!said.contains("k3y"), "\(said)")
+  }
+  try await client.shutdown()
 }
