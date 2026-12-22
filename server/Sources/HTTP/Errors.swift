@@ -161,9 +161,10 @@ extension APIError {
       self.init(
         status: .methodNotAllowed, code: .methodNotAllowed,
         detail: "/\(API.pathPrefix)\(method) takes \(allowed.rawValue)")
-    case .unreadableInput(_, let why):
+    case .unreadableInput(let method, let why):
+      let input = "/\(API.pathPrefix)\(method)" == getSettingsPath ? "a settings call" : "a batch"
       self.init(
-        status: .badRequest, code: .invalid, detail: "the body is not a batch: \(why)",
+        status: .badRequest, code: .invalid, detail: "the body is not \(input): \(why)",
         parameter: why.place)
     case .unwritableOutput(_, let why):
       self.init(

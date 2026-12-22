@@ -51,9 +51,11 @@ struct StoredTrace {
   }
 }
 
-func storedTrace(_ server: Server, _ traceID: String) throws -> StoredTrace {
+/// A trace of the server's first project, or of `project`, by its id there.
+func storedTrace(_ server: Server, _ traceID: String, project: Int = 1) throws -> StoredTrace {
   let query = try runbookQueries().first { $0.contains("o.trace_id = ") }
-  let statements = try #require(query).replacing("?", with: traceID).split(separator: ";\n")
+  let statements = try #require(query).replacing("?", with: "\(project)")
+    .replacing("<trace id>", with: traceID).split(separator: ";\n")
     .map(String.init)
   // the operations, then the lines
   guard statements.count == 2 else {
@@ -185,6 +187,8 @@ private func makeService(_ server: Server, key: String, _ service: String, rate:
       }
     }
     #expect(try storedTrace(server, halfTrace(1)).operations.isEmpty)
+    #expect(
+      try storedTrace(server, halfTrace(2), project: 2).operations.isEmpty, "another project's")
     let whole = try storedTrace(server, halfTrace(2)).operations
     #expect(whole.map(\.name) == ["GET /cart", "SELECT cart"])
     #expect(whole.map(\.outcome) == ["ok", "failed"])
@@ -225,6 +229,23 @@ private func makeService(_ server: Server, key: String, _ service: String, rate:
     #expect(
       try storedTrace(server, halfTrace(2)).operations.isEmpty,
       "outside billing's sample, and so outside shop-api's")
+  }
+}
+
+@Test func aBodyAServersMethodDoesNotTakeIsRefusedByWhatItIsNot() async throws {
+  try await withServer { server in
+    _ = try await createProject(server, "shop")
+    let key = try await createServerKey(server, "shop")
+    for (path, input) in [
+      (API.SendServerRecords.path, "a batch"), (API.GetServerSettings.path, "a settings call"),
+    ] {
+      let answer = try await server.send(
+        .post, "/" + path, headers: [(name: "Authorization", value: "Bearer \(key)")],
+        body: Data("{}".utf8))
+      #expect(answer.status == 400)
+      let detail = try errors(answer.body).first?.detail
+      #expect(detail?.hasPrefix("the body is not \(input): ") == true, "\(detail ?? "none")")
+    }
   }
 }
 

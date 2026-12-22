@@ -102,7 +102,7 @@ struct StatusLineJSON: Encodable {
       self.project = project
       detail =
         "The project sends, and no release is a deploy, so nothing of it is verified yet: an app's is one "
-        + "once \(liveInstalls) production installs sent it, a server's at its first production record."
+        + "once \(liveInstalls) production installs sent it, a server's at its first production record or settings call."
     case .unsettledFix(let project, let finding, let commit, let declaredAt, let unsettled):
       self.line = "unsettledFix"
       self.project = project

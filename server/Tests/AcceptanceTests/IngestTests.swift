@@ -171,6 +171,12 @@ import VigilWire
         refusal.first?.detail.hasPrefix("the body is not a batch: \(parameter ?? "the body"): ")
           == true, "\(refusal.map(\.detail))")
     }
+    let asked = try await server.send(
+      .post, "/" + API.GetSettings.path,
+      headers: [(name: "Authorization", value: "Bearer \(key)")], body: Data("{}".utf8))
+    let detail = try errors(asked.body).first?.detail
+    #expect(
+      detail?.hasPrefix("the body is not a settings call: ") == true, "\(detail ?? "none")")
   }
 }
 
