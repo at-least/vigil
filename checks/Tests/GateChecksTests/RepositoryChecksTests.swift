@@ -401,7 +401,8 @@ private let withServer = sdkManifest.replacing(
   #expect(
     swiftSDKManifest(mixed, .sdk).map(\.message) == [
       "VigilServerWireServer depends on [\"VigilWire\"], want nothing but "
-        + "\"VigilServerWire\": an app gets the SDK with no dependency"
+        + "\"VigilServerWire\": each API is of its own types, and neither side of one takes a "
+        + "package or the other API"
     ])
   let crossed = withServer.replacing(
     ".target(name: \"VigilServerWire\"),",
@@ -409,7 +410,8 @@ private let withServer = sdkManifest.replacing(
   #expect(crossed != withServer)
   #expect(
     swiftSDKManifest(crossed, .sdk).map(\.message) == [
-      "VigilServerWire depends on [\"VigilWire\"], want none: an app gets the SDK with no dependency"
+      "VigilServerWire depends on [\"VigilWire\"], want none: each API is of its own types, and neither side of one takes a "
+        + "package or the other API"
     ])
   #expect(
     swiftSDKManifest(withServer, .root).map(\.message) == [

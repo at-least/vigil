@@ -140,12 +140,13 @@ hyphens, at most `maxNameLength`.
 ```
 vigil-admin project create shop                   # prints its app key, the SDKs' calls and CI's two curl calls
 vigil-admin key create shop --kind server         # a server's key, for its environment; key list prints the configuration that reads it
-vigil-admin token create shop-ci --scope ci       # the apps' release steps, each registering with service=ios or android
+vigil-admin token create shop-ci --scope ci       # the release steps: an app's registers service=ios or android, a server's deploy step its server's name
 vigil-admin token create claude                   # agents: VIGIL_TOKEN, and MCP
 ```
 
-A project is one codebase: its iOS and Android apps are its services `ios` and `android`, made by the first batch or
-registration of each, and `vigil-admin service list shop` shows them with their settings. Each token is shown once: keep
+A project is one codebase: its iOS and Android apps are its services `ios` and `android`, and each of its servers is one
+by the name its SDK is configured with. A service is made by its first batch or registration, a server's by its first
+call for its settings too, and `vigil-admin service list shop` shows them with their settings. Each token is shown once: keep
 it where the CI and the agents read theirs. Revoking a shipped app's ingest key stops every installed
 build that carries it.
 
@@ -333,7 +334,7 @@ compares them with the server's events.
   (counted, and of them the logged errors' rows alone stored), and `roots` its sampled root operations, which are its exposure.
   `left_out` counts the trace parts and lines outside the sample that held no problem, which are not stored, and
   `rate_not_held` those sampled at a rate, or by a service, vigil does not hold, taken as outside it. That is above 0 for a
-  process cut off from vigil for two days while `service set` changed a rate, until its next batch is answered.
+  process cut off from vigil for longer than `rateHeldFor` while `service set` changed a rate, until its next batch is answered.
 - `ingest: already stored` (`project`, `batch`): a batch sent again.
 - `settings: answered` (`project`, `service`, `version`, `build`, `counts`, `deploy`?): an install's
   settings, or a server's process's (its `build` empty); `counts` whether it was a production call, `deploy` when it

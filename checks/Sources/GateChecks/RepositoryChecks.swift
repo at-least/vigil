@@ -615,7 +615,10 @@ func swiftSDKManifest(_ manifest: String, _ wanted: SwiftSDKManifest) -> [Findin
         message:
           "\(target.name) depends on \(dependencies.map { $0 ?? "<not a string literal>" }), want "
           + (own.map { "nothing but \"\($0)\"" } ?? "none")
-          + ": an app gets the SDK with no dependency"))
+          + (SwiftSDKManifest.root.targets.contains(target.name)
+            ? ": an app gets the SDK with no dependency"
+            : ": each API is of its own types, and neither side of one takes a package or the other API")
+      ))
   }
   return findings
 }

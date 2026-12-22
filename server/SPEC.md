@@ -19,7 +19,7 @@ A project is one codebase: its iOS and Android apps and its servers are its **se
 (an install of an app, a process of a server, however many machines a cluster runs) reports to the one vigil.
 Apps send through vigil's own SDKs: their platform's crash, hang and exit reports, their log lines, an error they
 log with where it was logged, and **operations**, a named piece of work (a purchase, a sign-in, a sync) with its
-outcome and duration. Servers send through vigil's server SDK, on the same wire: their log lines, and each
+outcome and duration. Servers send through the servers' SDK, by an API of their own (5.4): their log lines, and each
 span their framework or libraries make is an operation too. An app's request carries a W3C `traceparent`, so a failure the app saw and the server's lines of that
 request are one trace.
 
@@ -93,7 +93,7 @@ One name per concept, in code, SQL, CLI and JSON alike.
 | Name | Meaning |
 |---|---|
 | project | one codebase; it has ingest keys, and its apps and servers are its services |
-| service | one of a project's programs: an app's, named by its platform (`ios`, `android`), or a server's, by the name its server SDK is configured with, never `ios` or `android`; its kind is `app` or `server`, told by its name |
+| service | one of a project's programs: an app's, named by its platform (`ios`, `android`), or a server's, by the name the servers' SDK is configured with there, never `ios` or `android`; its kind is `app` or `server`, told by its name |
 | release | (service, version, build): what an app's SDK reads from the build and its release step registers; a server's version, the commit its SDK is configured with, with no build |
 | registration | CI's or a deploy step's record of a release's commits; never a deploy |
 | instance | one running copy of a service: an app's **install** (one copy on one device, a random UUID the SDK keeps; never an account) or a server's process (a random UUID its SDK makes at the process's start) |
@@ -641,8 +641,8 @@ and throws what it threw (DESIGN.md, A server's setup); so every logger call and
 Hummingbird's `TracingMiddleware` and other libraries on that API make reach it with no other change to the server's
 code. It is configured with the vigil URL, the project's `server` ingest key, its service's name, its version (the
 commit) and its environment, and makes an instance id at each start; its host is the system's name for the machine unless
-the server gives another. It takes swift-log, swift-distributed-tracing, AsyncHTTPClient, swift-nio and VigilServerWire
-alone (the gate's dependency check, `serverSDKPackages`, holds the list): AsyncHTTPClient sends, as URLSession on Linux
+the server gives another. It takes the packages and products of `serverSDKPackages`
+(checks/Sources/GateChecks/RepositoryChecks.swift) alone, which the gate's dependency check holds: AsyncHTTPClient sends, as URLSession on Linux
 is FoundationNetworking, a separate implementation over libcurl; and swift-nio is what AsyncHTTPClient is built on, so in
 every build that has it, and is named because a request's method and body are its types, whose members a file may read
 only of a module its target names (`MemberImportVisibility`).
@@ -820,7 +820,7 @@ AsyncHTTPClient logs nothing unless handed a Logger, and is handed none).
   disagree with its rate: `1/rate` for a sampled record that is no problem, at the rate it was sampled at (its origin's,
   5.4); 1 for a problem, which on an app is every operation an install outside the sample sends, as it sends problems
   alone, judged by the budget it held, and on a server a failed span or one its process says passed the budget it held;
-  1 for a line of a server SDK's own (5.4); 0 for a line, or a server's operation, sent only as a problem's context.
+  1 for a line of the servers' SDK's own (5.4); 0 for a line, or a server's operation, sent only as a problem's context.
   Each count adds the weight to its `Estimated` and 1 to its `Sampled`, so a later change of rate changes no stored
   count. Beside its weight a record keeps whether its install or trace was sampled (`sampled`), a problem's too: an
   operation's rate rules count the sampled records alone, so the problems that an install or a trace outside the sample
@@ -957,8 +957,8 @@ installs.
   release (new_error and the brief's first sample read them; those a server only counted are among them) and
   `keepPerHour` an hour, the first ones counted among them (the brief's newest samples); past those it is deleted after
   its transaction. A problem operation from outside the sample, an app's or a server's, keeps its row by the same rule,
-  counted over its name's problem rows kept of its release (swept with the other rows, so a release keeps three more
-  after each sweep), and past it neither it nor its context is stored; one in the sample keeps its row whatever its
+  counted over its name's problem rows kept of its release (swept with the other rows, so a release keeps
+  `keepFirstPerRelease` more after each sweep), and past it neither it nor its context is stored; one in the sample keeps its row whatever its
   outcome, as a rate rule counts it. Names past the cap are one name here too, `(other)`. Each part of a server's trace
   from outside the sample, as its batch held it, is stored whole while the rule keeps one of its problems, and else its
   problems are counted, and its logged errors' rows stored, alone. A debug sender's errors join no group and keep no
@@ -1368,8 +1368,8 @@ Each was met in the Go server this one replaces or in the Swift ports, but 16, w
     `throws(Refusal)`, `throws(QueryRefusal)`, `throws(AdminRefusal)`, a storage failure a case of the last two), and one switch per surface maps each case to its status and words. Held by the compiler's
     exhaustiveness.
 12. **Untyped text in the journal.** A line whose keys no compiler checks cannot be queried by the runbook. Held by a
-    swift-syntax check refusing `import Logging` and `Logger(` outside Journal, HTTP and the executable's entry, and
-    by an acceptance test that every line serve writes parses as JSON with the common keys.
+    swift-syntax check refusing `import Logging` and `Logger(` outside Journal, HTTP and the executable's entry, but in
+    TracedServer, which logs as a user's server does, and by an acceptance test that every line serve writes parses as JSON with the common keys.
 13. **Code only Linux's Foundation accepts.** The gate runs on Linux and on macOS, and the two Foundations differ: a
     for-in over a FileManager directory enumerator builds on Linux and is refused by macOS's in async code. Held by a
     swift-syntax check refusing a for-in over `enumerator(…)`, or a name bound to one, unless it iterates `.allObjects`.
@@ -1563,8 +1563,8 @@ each added by the stage that first needs it: zstd's own SwiftPM package (3), swi
 first written), Hummingbird 2, swift-http-types and swift-nio (named for the types of Hummingbird's and
 AsyncHTTPClient's answers that HTTP and Outbound read), swift-argument-parser and swift-crypto (SHA-256 of a token and a
 diagnostic; Apple's, already built for AsyncHTTPClient) (9), AsyncHTTPClient (9, in Outbound); zlib is the system's (3);
-swift-log, the language's own logging API, through which Hummingbird and NIO log, in Journal, HTTP and the executable's
-entry alone; and swift-distributed-tracing (25), in the end-to-end tests of the servers' SDK alone: `AcceptanceTests`
+swift-log, the language's own logging API, through which Hummingbird and NIO log, in Journal, HTTP, the executable's
+entry and `TracedServer`, which logs as a user's server does, alone; and swift-distributed-tracing (25), in the end-to-end tests of the servers' SDK alone: `AcceptanceTests`
 and `TracedServer`, the one target beside HTTP that takes Hummingbird, as it stands for a user's server.
 
 What the server or an SDK needs is taken in this order:
@@ -1786,7 +1786,7 @@ What the server or an SDK needs is taken in this order:
     ring of lines sent with a problem, `Vigil.operation` with its `traceparent`, its `tracestate`'s
     `vigil=s:<service>;r:<rate>` and `end`, a site's logged error
     and an operation's problem (a failure or a run past its budget) sent once a launch a name with its count; operations as rows; a problem's context lines
-    deleted with its body; and ingest's refusal of a rate its service has not held in two days. Depends on 22. Tests:
+    deleted with its body; and ingest's refusal of a rate its service has not held in the last `rateHeldFor`. Depends on 22. Tests:
     `aSampledInstallSendsItsLaunchLinesAndOperations`, `anInstallNotSampledSendsItsProblemsWithTheirContextAlone`,
     `anOperationsProblemOutsideTheSampleIsSentOnceALaunchWithItsCount`, `aRateIsWrittenInPlainDigitsInTheTracestate`,
     `anOperationWithNoSettingsCarriesNoRate`,
@@ -1812,9 +1812,8 @@ What the server or an SDK needs is taken in this order:
     `anOperationThatFailsAndNoFindingNamesIsUntracked`, `aLowerRateDecidesLaterAndOpensNothingFalse` (with failures from installs not sampled, and a rate changed between
     the windows), `aProblemFromOutsideTheSampleCountsInNoRate`, `operationNamesPastTheCapAreCountedAsOther`,
     `aPercentileIsReadFromTheHistogram`.
-25. **The servers' SDK.** `VigilServer` in sdk/swift-server, its own package, which takes swift-log,
-    swift-distributed-tracing, AsyncHTTPClient with swift-nio, its base, and VigilServerWire alone (the gate's dependency
-    check holding that list, and its gate part on Linux): its `LogHandler`, `Tracer` and `Instrument`, the held trace, sampling at the local root
+25. **The servers' SDK.** `VigilServer` in sdk/swift-server, its own package, which takes
+    `serverSDKPackages` alone (the gate's dependency check holding it to that list, and its gate part on Linux): its `LogHandler`, `Tracer` and `Instrument`, the held trace, sampling at the local root
     by a followed `vigil=` entry or the trace id, the per-minute cap on problem traces and its count records, the
     bounded in-memory queue and ring, and sends that make no record of their own. The servers' API (5.4). Ingest of
     server batches, whose key's kind the path tells before the body is read: services of kind `server`, their instances'
@@ -1841,7 +1840,8 @@ What the server or an SDK needs is taken in this order:
 26. **The agents' surface compacted.** Every answer as lines under a fields line; `status` whole (each service's
     newest deploy against the one before); `findings` as lines; the brief at 8 KiB with its Subject and Next; the five
     queries, `logs` with its filters, `operations` and `trace` new; `projects`, `timeline`, `events` and `deploys` go,
-    what they answered moved into `status`, `groups --group` and the brief; a call's answer bytes counted. Depends on
+    what they answered moved into `status`, `groups --group` and the brief; a call's answer bytes counted. The end-to-end
+    tests that read a trace back by RUNBOOK.md's query of one read it by the `trace` tool. Depends on
     25. Tests: `anAnswerIsOneLineARecordUnderItsFieldsLine`, `clientTextInALineEndsNoFieldAndBeginsNoLine`,
     `theStatusFitsItsBound`, `aBriefFitsItsBound`, `logsNeedsAServiceAndAWindowOfADayAtMost`,
     `logsFiltersByAnAttributesValue`, `aTraceIsItsOperationsAsATreeAcrossServices`,
