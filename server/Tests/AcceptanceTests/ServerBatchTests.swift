@@ -236,3 +236,82 @@ private func settings(_ server: Server, key: String, process: API.ServerProcess)
     },
   ])
 }
+
+/// The runs of an operation that came in with one origin's traces, a number of them failed.
+private struct OriginDay {
+  var origin: String
+  var name: String
+  var runs: Int
+  var failed: Int
+
+  var records: [API.ServerRecord] {
+    (0..<runs).map { n in
+      .trace(
+        API.TracePart(
+          traceID: UUID().uuidString.lowercased().replacing("-", with: ""), origin: origin,
+          sampledAt: 1,
+          spans: [
+            API.Span(
+              spanID: "00f067aa0ba902b7",
+              // an app's trace begins at its own operation, which the server's root was made by
+              parent: origin == "shop-api"
+                ? nil : .remote(API.ParentSpan(spanID: "a3ce929d0e0e4736")),
+              name: name, start: at(runStartMilliseconds), durationMicroseconds: 1_500,
+              outcome: n < failed ? .failed : .ok, reason: n < failed ? "http 500" : nil,
+              isPastBudget: false, attributes: [])
+          ], lines: []))
+    }
+  }
+}
+
+/// A server's operation is run by its own traces and by an app's. `GET /cart` fails as often as before in each, and more
+/// often in all only because the app, whose runs fail more, runs it ten times as much: no finding. `POST /orders` fails
+/// more in both, in neither by enough to tell it from chance, and in the two together by enough: one finding, whose brief
+/// has each origin's runs. One server runs throughout: its daily pass, which each start runs, would find the first
+/// release's failures before the second deploy.
+@Test func aServersOperationsAreJudgedByOriginAndSummed() async throws {
+  try await withServer { server in
+    let appKey = try await createProject(server, "shop")
+    let key = try await createServerKey(server, "shop")
+    let agent = try await createToken(server, "daily-agent")
+    func ran(_ version: String, _ days: [OriginDay]) async throws {
+      for day in days {
+        let sent = try await send(
+          server, key: key, day.records, process: process(version: version))
+        #expect(sent.status == 200, "\(String(decoding: sent.body, as: UTF8.self))")
+      }
+    }
+    try await launches(server, key: appKey, version: "219", count: 1)
+    try await ran(
+      c1,
+      [
+        OriginDay(origin: "shop-api", name: "GET /cart", runs: 1_000, failed: 2),
+        OriginDay(origin: "android", name: "GET /cart", runs: 100, failed: 20),
+        OriginDay(origin: "shop-api", name: "POST /orders", runs: 1_000, failed: 4),
+        OriginDay(origin: "android", name: "POST /orders", runs: 500, failed: 4),
+      ])
+    try server.clock.advance(seconds: 23 * hourSeconds)
+    try await ran(
+      c2,
+      [
+        OriginDay(origin: "shop-api", name: "GET /cart", runs: 1_000, failed: 2),
+        OriginDay(origin: "android", name: "GET /cart", runs: 1_000, failed: 200),
+        OriginDay(origin: "shop-api", name: "POST /orders", runs: 1_000, failed: 12),
+        OriginDay(origin: "android", name: "POST /orders", runs: 500, failed: 12),
+      ])
+    // the second release's window, a day from its first record, has ended
+    try server.clock.advance(seconds: 25 * hourSeconds)
+    try await waitForJournal(server, #""after_root_operations_sampled":3500"#)
+
+    let found = try await work(server, token: agent, all: true).filter { $0.rule != nil }
+    #expect(found.map(\.rule) == ["failureRate"])
+    let brief = try await brief(server, token: agent, try #require(found.first).id)
+    #expect(brief.contains("POST /orders"), "\(brief)")
+    for (origin, runs) in [("shop-api", 1_000), ("android", 500)] {
+      #expect(
+        brief.contains(
+          "\(origin): \(runs).0 runs (\(runs) sampled, 12 of them problems) after, "
+            + "\(runs).0 runs (\(runs) sampled, 4 of them problems) before"), "\(brief)")
+    }
+  }
+}
