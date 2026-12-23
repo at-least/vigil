@@ -725,21 +725,22 @@ app's, as any app binary holds an app key and one forged record would make a ser
   its body threw and sets a status of no message; else that status code), its duration, attributes, trace, span and
   parent. Its attributes leave without a request's query string and its caller's address and port, which are a user's
   data, whoever put them on the span and whatever the server's set-up says; a URL or a path goes up to its query; and
-  what is left out takes none of the places of `maxAttributes`. They are known by name, OpenTelemetry's present and
-  older names and the headers a proxy writes the caller in (sdk/swift-server/Sources/VigilServer/Request.swift):
-  Hummingbird writes the older ones, and a name it changes is met by
-  `noStoredSpanHoldsARequestsQueryOrItsCallersAddress`, which reads the values. The other end of a call the server makes
-  is no caller, and its address is sent. A span with no parent, or whose parent came from another process in a request's
-  `traceparent`, is a root, its parent marked on the wire as of this process or of another, and the roots are the
-  server's exposure: a request an app's operation made is a root of the server it reached, so exposure does not shrink
-  as an app wraps more of its requests, and it is decided where the span is made, as the app's side of the trace may
-  come later or never. Its name is the one it had at its end, and a request's (a span of kind `server` with a method)
-  says its method first, `GET /orders` and `POST /orders`, as a route's pattern alone would give the two one budget, one
-  failure rate and one count; a name that says its method already stays as it is. The SDK makes the name once, at the
-  span's end, before the budget is read, so the budgets of `service set`, the cap, the counts and what is stored go by
-  the one name, held to its limit with the method in it. What a caller makes up is in no name of a framework's that
-  names by the route: a path that no route takes is `GET NotFound`, whatever it is, and a method that IANA does not
-  register for HTTP, which HTTP/2 lets through, is `HTTP` there, as OpenTelemetry has it.
+  what is left out takes none of the places of `maxAttributes`. They are known by name, by one table
+  (sdk/swift-server/Sources/VigilServer/Request.swift): OpenTelemetry's names, present and older, and the headers in
+  which a standard, a proxy or a content network documents that it writes the caller. Hummingbird writes older names,
+  and one it changes is met by `noStoredSpanHoldsARequestsQueryOrItsCallersAddress`, which reads the values. The other
+  end of a call the server makes is no caller, nor is the broker a consumer's span has there, and its address is sent. A
+  span with no parent, or whose parent came from another process in a request's `traceparent`, is a root, its parent
+  marked on the wire as of this process or of another, and the roots are the server's exposure: a request an app's
+  operation made is a root of the server it reached, so exposure does not shrink as an app wraps more of its requests,
+  and it is decided where the span is made, as the app's side of the trace may come later or never. Its name is the one
+  it had at its end, and a request's (a span of kind `server` with a method) says its method first, `GET /orders` and
+  `POST /orders`, as a route's pattern alone would give the two one budget, one failure rate and one count; a name that
+  says its method already stays as it is. The SDK makes the name once, at the span's end, before the budget is read, so
+  the budgets of `service set`, the cap, the counts and what is stored go by the one name, held to its limit with the
+  method in it. What a caller makes up is in no name of a framework's that names by the route: a path that no route
+  takes is `GET NotFound`, whatever it is, and a method that IANA does not register for HTTP, which HTTP/2 lets through,
+  is `HTTP` there, as OpenTelemetry has it.
 - **Sampling** is decided once, where a trace begins, and followed at the rate it was made at by every service the trace
   reaches: nothing samples twice. A trace an app began comes with the app's decision, the `traceparent`'s sampled flag
   and vigil's own `tracestate` entry, `vigil=s:<service>;r:<rate>` (the app's service and its rate as a decimal
@@ -1910,7 +1911,8 @@ What the server or an SDK needs is taken in this order:
     `aFlagWithoutVigilsEntryIsDecidedByTheServer`, `aServersOperationsAreJudgedByOriginAndSummed`,
     `aServersVolumeIsJudgedOnADayItsReleaseServed`, `aServersFixesAreVerifiedByTheNextWholeDay`,
     `theServerQueueDropsItsOldestPastItsBound`, `theSDKsOwnSendsMakeNoSpanOrLine`,
-    `aRequestIsSentWithoutItsQueryAndItsCallersAddress`, `noStoredSpanHoldsARequestsQueryOrItsCallersAddress`,
+    `aRequestIsSentWithoutItsQueryAndItsCallersAddress`, `aCallIsSentWithoutItsQuery`,
+    `noStoredSpanHoldsARequestsQueryOrItsCallersAddress`,
     `aRequestIsNamedByItsMethodAndItsRoute`, `aRequestsOperationIsStoredUnderItsMethodAndItsRoute`,
     `anAppThatTakesThisRepositoryPinsItAlone`, `aServerThatForgotTheTraitIsToldTheLineToWrite`.
 26. **The agents' surface compacted.** Every answer as lines under a fields line; `status` whole (each service's
