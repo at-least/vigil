@@ -1,3 +1,4 @@
+import Budget
 import Testing
 
 @testable import SwiftDemangle
@@ -8,7 +9,9 @@ import Testing
     ("caf_dma", "café"),
   ]
   for (input, want) in cases {
-    let got = try? String(decoding: decodePunycodeUTF8(Array(input.utf8)), as: UTF8.self)
+    var budget = WorkBudget.ofAName
+    let got = try? String(
+      decoding: decodePunycodeUTF8(Array(input.utf8), budget: &budget), as: UTF8.self)
     #expect(got == want, "decodePunycodeUTF8(\(input))")
   }
 }
@@ -21,5 +24,15 @@ import Testing
   [UInt8]("a_jACDp".utf8),
 ])
 func decodePunycodeUTF8Fails(input: [UInt8]) {
-  #expect(throws: Failure.self) { try decodePunycodeUTF8(input) }
+  var budget = WorkBudget.ofAName
+  #expect(throws: Failure.self) { try decodePunycodeUTF8(input, budget: &budget) }
+}
+
+/// Each code point inserted moves those after it, which is drawn: 1,000 of them before 5,000 letters move 5 million.
+@Test func punycodeWhoseInsertionsPassTheBudgetIsRefused() {
+  let letters = [UInt8](repeating: UInt8(ascii: "a"), count: 5_000)
+  var budget = WorkBudget.ofAName
+  #expect(throws: Failure.tooLarge) {
+    try decodePunycodeUTF8(letters + Array("_".utf8) + letters.prefix(1_000), budget: &budget)
+  }
 }

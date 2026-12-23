@@ -40,6 +40,23 @@ public struct WorkBudget: Sendable {
   }
 }
 
+extension WorkBudget {
+  /// The budget of one mangled name of a symbol file, C++'s or Swift's.
+  public static var ofAName: WorkBudget { WorkBudget(bytes: bytesPerName, steps: stepsPerName) }
+
+  /// Reads one name within a budget of its own, so that a name past it is refused alone, and draws the steps it took
+  /// from this one, so that many costly names are refused together. The bytes are not drawn: they are let go with the
+  /// name.
+  public mutating func readingAName<Answer>(_ read: (inout WorkBudget) -> Answer)
+    throws(TooMuchWork) -> Answer
+  {
+    var own = WorkBudget.ofAName
+    let answer = read(&own)
+    try step(own.stepsSpent)
+    return answer
+  }
+}
+
 /// The input took more work than its budget allows.
 public struct TooMuchWork: Error, Equatable, Sendable, CustomStringConvertible {
   public enum Resource: String, Sendable {
@@ -70,6 +87,13 @@ public let stepsPerByteRead = 8
 /// The most any input may allocate, whatever its size: a 500 MiB upload at 1.8 bytes a byte needs 900 MiB, and the
 /// server's worker and upload must fit beside each other in a few GiB.
 public let maxBytes = 1_536 << 20
+
+/// What one mangled name may spend. The names recorded under server/testdata (29,766 of C++'s and 1,000 of Swift's) spend
+/// at most 2,873 steps and 13 KB where they are C++'s, 5 steps a byte of the largest, and at most 6,151 steps and
+/// 395 KB where they are Swift's, 2 steps and 128 bytes a byte of the largest: at those rates a name of the 8 KiB the
+/// demanglers take needs 36,000 steps and 1 MiB.
+let stepsPerName = 1 << 18
+let bytesPerName = 4 << 20
 
 private func saturating(_ base: Int, plus count: Int, times factor: Int) -> Int {
   let (product, overflow) = max(count, 0).multipliedReportingOverflow(by: factor)

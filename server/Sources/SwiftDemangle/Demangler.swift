@@ -1,10 +1,17 @@
 // Copyright (c) 2014 - 2017 Apple Inc. and the Swift project authors; Apache License 2.0 with Runtime Library Exception (THIRD_PARTY_NOTICES.md).
 // Guards from getsentry/symbolic: Copyright (c) 2017 Sentry (https://sentry.io) and individual contributors; MIT (THIRD_PARTY_NOTICES.md).
 
+import Budget
+
+/// What a node pushed is drawn as: the node, its place on the stack and in its parent's list, and what the operators
+/// that take it off the stack make of it, an element's node or a convention's among them.
+let bytesPerPushedNode = 128
+
 /// A mangling is postfix: each operator reads its operands from the stack the operators before it left, so the parser
 /// is the cursor over the name, that stack, and the nodes earlier operators made reusable by substitution.
 struct Demangler {
   var cursor: Cursor
+  var budget: WorkBudget
   /// A name written "_T0", which spells function labels in its tuple elements.
   let isOldMangling: Bool
   var genericNesting = 0
@@ -12,7 +19,8 @@ struct Demangler {
   var substitutions: [Node] = []
   var words: [[UInt8]] = []
 
-  init(_ mangledName: String) throws(Failure) {
+  init(_ mangledName: String, budget: WorkBudget) throws(Failure) {
+    self.budget = budget
     let prefixLength = manglingPrefixLength(mangledName)
     if prefixLength == 0 {
       throw .malformed("no Swift mangling prefix")
@@ -32,7 +40,7 @@ struct Demangler {
       if character == "\0" {
         break
       }
-      push(try parseOperator())
+      try push(parseOperator())
     }
     let suffix = popIfPresent(.suffix)
 
@@ -69,7 +77,10 @@ struct Demangler {
     return global
   }
 
-  mutating func push(_ node: Node) {
+  /// Every loop that takes nodes off the stack is bounded by what was pushed here.
+  mutating func push(_ node: Node) throws(Failure) {
+    try budget.draw()
+    try budget.draw(bytes: bytesPerPushedNode)
     stack.append(node)
   }
 
@@ -247,7 +258,7 @@ struct Demangler {
       if isLowerLetter(character) {
         let node = try repeated(
           substitutionAt: Int(character.value - UInt32(UInt8(ascii: "a"))), count: repeatCount)
-        push(node)
+        try push(node)
         repeatCount = nil
         continue
       }
@@ -279,7 +290,7 @@ struct Demangler {
     }
     let node = substitutions[index]
     for _ in 1..<max(count, 1) {
-      push(node)
+      try push(node)
     }
     return node
   }
@@ -312,7 +323,7 @@ struct Demangler {
       }
       let node = try standardType(standard.kind, standard.name)
       for _ in 1..<max(count, 1) {
-        push(node)
+        try push(node)
       }
       return node
     }
@@ -352,6 +363,8 @@ struct Demangler {
         guard wordIndex < words.count else {
           throw .malformed("word \(wordIndex) of \(words.count)")
         }
+        // a word of the name, which a letter each repeats
+        try budget.draw(bytes: words[wordIndex].count)
         identifier += words[wordIndex]
       }
       if cursor.skip("0") {
@@ -365,7 +378,7 @@ struct Demangler {
       }
       let bytes = try required(cursor.take(length), "an identifier's \(length) bytes")
       if isPunycoded {
-        identifier += try decodePunycodeUTF8(bytes)
+        identifier += try decodePunycodeUTF8(bytes, budget: &budget)
       } else {
         identifier += bytes
         recordWords(of: bytes)
@@ -403,7 +416,9 @@ struct Demangler {
     let identifier = try pop(.identifier)
     let operatorCharacters = Array("& @/= >    <*!|+?%-~   ^ .".utf8)
     var name: [UInt8] = []
-    for byte in try identifier.requiredText.utf8 {
+    let letters = try identifier.requiredText
+    try budget.draw(bytes: letters.utf8.count)
+    for byte in letters.utf8 {
       if byte >= 0x80 {
         name.append(byte)
         continue

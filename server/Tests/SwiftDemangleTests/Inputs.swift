@@ -1,7 +1,8 @@
 // Copyright (c) 2014 - 2025 Apple Inc. and the Swift project authors; Apache License 2.0 with Runtime Library Exception (THIRD_PARTY_NOTICES.md).
 
+import Budget
 import Foundation
-import Synchronization
+import VigilHarness
 
 @testable import SwiftDemangle
 
@@ -118,28 +119,16 @@ func readManglings(_ file: String) throws -> [Mangling] {
   return ms
 }
 
-/// On the cooperative pool, whose stack the server demangles on; a body that never returns keeps its thread until the
-/// test process exits.
-func onCooperativePool<T: Sendable>(within limit: Duration, _ body: @escaping @Sendable () -> T)
-  async
-  -> T?
-{
-  let answered = Mutex(false)
-  return await withCheckedContinuation { (continuation: CheckedContinuation<T?, Never>) in
-    let answer = { @Sendable (value: T?) in
-      if answered.withLock({ first in
-        defer { first = true }
-        return !first
-      }) {
-        continuation.resume(returning: value)
-      }
-    }
-    Task.detached { answer(body()) }
-    Task.detached {
-      try? await Task.sleep(for: limit)
-      answer(nil)
-    }
-  }
+/// Within a name's budget, as a symbol file's name is read.
+func demangle(_ name: String, options: DemangleOptions) throws(DemangleError) -> String {
+  var budget = WorkBudget.ofAName
+  return try demangle(name, options: options, budget: &budget)
+}
+
+/// Within a name's budget, as a symbol file's name is read.
+func demangleTree(_ name: String) throws(Failure) -> Node {
+  var budget = WorkBudget.ofAName
+  return try demangleTree(name, budget: &budget)
 }
 
 /// Bounded by a second, since swift-demangle has inputs it never returns on.

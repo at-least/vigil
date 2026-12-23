@@ -1,5 +1,7 @@
 // Copyright (c) 2015 The Go Authors. All rights reserved. BSD-3-Clause (THIRD_PARTY_NOTICES.md).
 
+public import Budget
+
 public enum DemangleError: Error, Equatable, CustomStringConvertible {
   case notMangledName
   /// `offset` is the byte of the name where parsing failed.
@@ -8,7 +10,7 @@ public enum DemangleError: Error, Equatable, CustomStringConvertible {
   /// Substitutions print the name past `maxOutputBytes`.
   case printsTooLong
   case tooDeep
-  /// The name parses into more than `maxNodes` nodes, whose comment says what makes so many.
+  /// Reading the name takes more than its budget: `Tree`'s comment says what makes a short name take so much.
   case tooLarge
 
   public var description: String {
@@ -27,7 +29,7 @@ public enum DemangleError: Error, Equatable, CustomStringConvertible {
     case .tooDeep:
       return "nested deeper than \(maxDepth) levels"
     case .tooLarge:
-      return "parses into more than \(maxNodes) nodes"
+      return "takes more work than a name's budget"
     }
   }
 }
@@ -35,14 +37,17 @@ public enum DemangleError: Error, Equatable, CustomStringConvertible {
 /// A bound on the work a name from outside can ask for; the longest test name is 653 bytes.
 let maxNameBytes = 8192
 
-public func demangle(_ mangled: String, includingReturnType: Bool = true) throws(DemangleError)
-  -> String
-{
+/// Draws each node it makes and each it visits from `budget`, the name's own (`WorkBudget.ofAName`).
+public func demangle(
+  _ mangled: String, includingReturnType: Bool = true, budget: inout WorkBudget
+) throws(DemangleError) -> String {
   if mangled.utf8.count > maxNameBytes {
     throw .tooLong
   }
-  var (tree, root) = try parse(mangled)
-  if !includingReturnType, let function = tree.encodedFunction(of: root),
+  var tree = Tree(budget: budget)
+  defer { budget = tree.budget }
+  let root = try parse(mangled, into: &tree)
+  if !includingReturnType, let function = try tree.encodedFunction(of: root),
     case .function(_, let parameters, let isLocalNameScope) = tree[function]
   {
     tree[function] = .function(
@@ -54,34 +59,38 @@ public func demangle(_ mangled: String, includingReturnType: Bool = true) throws
 extension Tree {
   /// The function type of the encoding `root` names, under what a clone suffix, `enable_if`, a requires clause and a
   /// method's qualifiers wrap around it; nil for a name that is no function's.
-  func encodedFunction(of root: NodeID) -> NodeID? {
-    switch self[root] {
-    case .clone(let base, _): return encodedFunction(of: base)
-    case .enableIf(let type, _): return encodedFunction(of: type)
-    case .constraint(let name, _): return encodedFunction(of: name)
-    case .typed(_, let type):
-      var function = type
-      if case .methodWithQualifiers(let method, _, _) = self[type] {
-        function = method
+  mutating func encodedFunction(of root: NodeID) throws(DemangleError) -> NodeID? {
+    var root = root
+    while true {
+      try step()
+      switch self[root] {
+      case .clone(let base, _): root = base
+      case .enableIf(let type, _): root = type
+      case .constraint(let name, _): root = name
+      case .typed(_, let type):
+        var function = type
+        if case .methodWithQualifiers(let method, _, _) = self[type] {
+          function = method
+        }
+        guard case .function = self[function] else { return nil }
+        return function
+      default: return nil
       }
-      guard case .function = self[function] else { return nil }
-      return function
-    default: return nil
     }
   }
 }
 
-private func parse(_ mangled: String) throws(DemangleError) -> (Tree, NodeID) {
+private func parse(_ mangled: String, into tree: inout Tree) throws(DemangleError) -> NodeID {
   let name = Array(mangled.utf8)
   if name.starts(with: "_Z".utf8) {
-    return try parseMangledName(name, from: 2, to: name.count)
+    return try parseMangledName(name, from: 2, to: name.count, into: &tree)
   }
 
   if name.starts(with: "___Z".utf8) {
     guard let block = lastIndex(of: Array("_block_invoke".utf8), in: name) else {
       throw .notMangledName
     }
-    var (tree, a) = try parseMangledName(name, from: 4, to: block)
+    let a = try parseMangledName(name, from: 4, to: block, into: &tree)
     var i = block + "_block_invoke".utf8.count
     if i < name.count, name[i] == UInt8(ascii: "_") {
       i += 1
@@ -92,25 +101,24 @@ private func parse(_ mangled: String) throws(DemangleError) -> (Tree, NodeID) {
     if i < name.count, name[i] != UInt8(ascii: ".") {
       throw .malformed(reason: "unparsed characters at end of mangled name", offset: nil)
     }
-    let root = try tree.add(.special(prefix: "invocation function for block in ", a))
-    return (tree, root)
+    return try tree.add(.special(prefix: "invocation function for block in ", a))
   }
 
   let ctorDtorPrefix = "_GLOBAL_".utf8
   if name.starts(with: ctorDtorPrefix) {
-    return try parseGlobalConstructors(name, from: ctorDtorPrefix.count)
+    return try parseGlobalConstructors(name, from: ctorDtorPrefix.count, into: &tree)
   }
 
   let allocTokenPrefix = "__alloc_token_".utf8
   if name.starts(with: allocTokenPrefix) {
-    return try parseAllocToken(name, from: allocTokenPrefix.count)
+    return try parseAllocToken(name, from: allocTokenPrefix.count, into: &tree)
   }
 
   throw .notMangledName
 }
 
-private func parseGlobalConstructors(_ name: [UInt8], from start: Int)
-  throws(DemangleError) -> (Tree, NodeID)
+private func parseGlobalConstructors(_ name: [UInt8], from start: Int, into tree: inout Tree)
+  throws(DemangleError) -> NodeID
 {
   guard name.count - start >= 4 else {
     throw .notMangledName
@@ -134,18 +142,15 @@ private func parseGlobalConstructors(_ name: [UInt8], from start: Int)
     throw .notMangledName
   }
   guard name[(start + 3)...].starts(with: "_Z".utf8) else {
-    var tree = Tree()
     let key = try tree.add(.name(String(decoding: name[(start + 3)...], as: UTF8.self)))
-    let root = try tree.add(.globalConstructors(isConstructor: ctor, key: key))
-    return (tree, root)
+    return try tree.add(.globalConstructors(isConstructor: ctor, key: key))
   }
-  var (tree, a) = try parseMangledName(name, from: start + 5, to: name.count)
-  let root = try tree.add(.globalConstructors(isConstructor: ctor, key: a))
-  return (tree, root)
+  let a = try parseMangledName(name, from: start + 5, to: name.count, into: &tree)
+  return try tree.add(.globalConstructors(isConstructor: ctor, key: a))
 }
 
-private func parseAllocToken(_ name: [UInt8], from start: Int)
-  throws(DemangleError) -> (Tree, NodeID)
+private func parseAllocToken(_ name: [UInt8], from start: Int, into tree: inout Tree)
+  throws(DemangleError) -> NodeID
 {
   var i = start
   if i < name.count, isDigit(Unicode.Scalar(name[i])) {
@@ -160,9 +165,8 @@ private func parseAllocToken(_ name: [UInt8], from start: Int)
   guard name[i...].starts(with: "_Z".utf8) else {
     throw .notMangledName
   }
-  var (tree, a) = try parseMangledName(name, from: i + 2, to: name.count)
-  let root = try tree.add(.clone(base: a, suffix: ".alloc_token"))
-  return (tree, root)
+  let a = try parseMangledName(name, from: i + 2, to: name.count, into: &tree)
+  return try tree.add(.clone(base: a, suffix: ".alloc_token"))
 }
 
 private func lastIndex(of needle: [UInt8], in haystack: [UInt8]) -> Int? {
@@ -176,10 +180,10 @@ private func lastIndex(of needle: [UInt8], in haystack: [UInt8]) -> Int? {
   return nil
 }
 
-private func parseMangledName(_ name: [UInt8], from start: Int, to end: Int)
-  throws(DemangleError) -> (Tree, NodeID)
-{
-  var parser = try Parser(name, from: start, to: end)
-  let root = try parser.parseMangledName()
-  return (parser.tree, root)
+private func parseMangledName(
+  _ name: [UInt8], from start: Int, to end: Int, into tree: inout Tree
+) throws(DemangleError) -> NodeID {
+  var parser = try Parser(name, from: start, to: end, budget: tree.budget)
+  defer { tree = parser.tree }
+  return try parser.parseMangledName()
 }

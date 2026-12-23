@@ -1,7 +1,9 @@
 // Copyright (c) 2014 - 2025 Apple Inc. and the Swift project authors; Apache License 2.0 with Runtime Library Exception (THIRD_PARTY_NOTICES.md).
 
+import Budget
 import Foundation
 import Testing
+import VigilHarness
 
 @testable import SwiftDemangle
 
@@ -103,10 +105,11 @@ private func hasSwiftCallingConvention(_ global: Node?) throws -> Bool {
 }
 
 func demangleForTest(_ name: String, _ options: DemangleOptions) -> (root: Node?, printed: String) {
-  guard let root = try? demangleTree(name) else {
+  var budget = WorkBudget.ofAName
+  guard let root = try? demangleTree(name, budget: &budget) else {
     return (nil, "")
   }
-  return (root, (try? printed(root, options: options, depth: 0)) ?? "")
+  return (root, (try? printed(root, options: options, depth: 0, budget: &budget)) ?? "")
 }
 
 private func swiftDemangleName(_ name: String, _ options: DemangleOptions, classify: Bool) throws

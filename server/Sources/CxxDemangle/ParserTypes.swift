@@ -59,12 +59,12 @@ extension Parser {
     try descend()
     defer { ascend() }
     if cursor.isAtEnd {
-      throw failure("expected type")
+      throw cursor.failure("expected type")
     }
 
     let qualifiers = try parseCVQualifiers()
     guard let c = cursor.peek() else {
-      throw failure("expected type")
+      throw cursor.failure("expected type")
     }
 
     if let builtin = builtinTypes[c] {
@@ -120,7 +120,7 @@ extension Parser {
     case "D":
       return try parseDType(inCast: inCast)
     default:
-      throw failure("unrecognized type code")
+      throw cursor.failure("unrecognized type code")
     }
   }
 
@@ -153,7 +153,7 @@ extension Parser {
     }
     let base = try parseType(inCast: false)
     try cursor.require("E", else: "expected E after transformed type")
-    return try tree.add(.transformed(name: tree.text(of: name), base: base))
+    return try tree.add(.transformed(name: tree.nodes.text(of: name), base: base))
   }
 
   @inline(never)
@@ -218,7 +218,7 @@ extension Parser {
     NodeID, isCandidate: Bool
   ) {
     if cursor.remaining < 2 {
-      throw failure("expected source name or unnamed type")
+      throw cursor.failure("expected source name or unnamed type")
     }
     switch cursor.peek(ahead: 1) {
     case "e":
@@ -244,7 +244,7 @@ extension Parser {
   ) {
     cursor.advance()
     guard let c = cursor.peek() else {
-      throw failure("expected D code for type")
+      throw cursor.failure("expected D code for type")
     }
     cursor.advance()
 
@@ -325,19 +325,19 @@ extension Parser {
       return try tree.add(.builtin("decltype(nullptr)"))
     case "A", "R":
       if cursor.isAtEnd {
-        throw failure("missing D{A,R} code in type")
+        throw cursor.failure("missing D{A,R} code in type")
       }
       guard let prefix = fixedPointPrefix(cursor.peek()) else {
-        throw failure("unrecognized D{A,R} code in type")
+        throw cursor.failure("unrecognized D{A,R} code in type")
       }
       cursor.advance()
       return try tree.add(.builtin(prefix + (c == "A" ? "_Accum" : "_Fract")))
     case "S":
       if cursor.remaining < 3 {
-        throw failure("missing DS code in type")
+        throw cursor.failure("missing DS code in type")
       }
       if cursor.peek() != "D" {
-        throw failure("unrecognized DS code in type")
+        throw cursor.failure("unrecognized DS code in type")
       }
       let suffix: String
       switch cursor.peek(ahead: 1) {
@@ -346,15 +346,15 @@ extension Parser {
       case "R":
         suffix = "_Fract"
       default:
-        throw failure("unrecognized DSD code in type")
+        throw cursor.failure("unrecognized DSD code in type")
       }
       guard let prefix = fixedPointPrefix(cursor.peek(ahead: 2)) else {
-        throw failure("unrecognized DSD{A,R} code in type")
+        throw cursor.failure("unrecognized DSD{A,R} code in type")
       }
       cursor.advance(3)
       return try tree.add(.builtin("_Sat " + prefix + suffix))
     default:
-      throw failure("unrecognized D code in type")
+      throw cursor.failure("unrecognized D code in type")
     }
   }
 
@@ -369,7 +369,7 @@ extension Parser {
     let isAccum = bits != nil
     if cursor.peek() == "_" || cursor.peek() == "x" {
       guard let bits, bits != 0 else {
-        throw failure("expected non-zero number of bits")
+        throw cursor.failure("expected non-zero number of bits")
       }
       let isExtended = cursor.peek() == "x"
       cursor.advance()
@@ -377,7 +377,7 @@ extension Parser {
     }
     if cursor.peek() == "b" {
       if bits != 16 {
-        throw failure("expected bits to be 16 for std::bfloat16_t")
+        throw cursor.failure("expected bits to be 16 for std::bfloat16_t")
       }
       cursor.advance()
       return try tree.add(.builtin("std::bfloat16_t"))
@@ -420,14 +420,15 @@ extension Parser {
   {
     // The tree is not rolled back: what the try added is unreachable, and what it changed in place stays changed.
     let checkpoint = (cursor, substitutions, scope)
-    let parsed: (args: [NodeID], constraint: NodeID?)
+    var parsed: (args: [NodeID], constraint: NodeID?)?
     do {
       parsed = try parseTemplateArgs()
     } catch .malformed {
-      (cursor, substitutions, scope) = checkpoint
-      return param
+      parsed = nil
     }
-    guard cursor.peek() == "I" else {
+    guard let parsed, cursor.peek() == "I" else {
+      // the bytes are read again, and the list of substitutions was copied by the first the try added
+      try tree.step(cursor.position - checkpoint.0.position + checkpoint.1.count)
       (cursor, substitutions, scope) = checkpoint
       return param
     }
@@ -442,12 +443,12 @@ extension Parser {
     var qualifiers: [NodeID] = []
     while let c = cursor.peek() {
       if let name = qualifierNames[c] {
-        qualifiers.insert(try tree.add(.qualifier(name: name, exprs: [])), at: 0)
+        qualifiers.append(try tree.add(.qualifier(name: name, exprs: [])))
         cursor.advance()
       } else if c == "D" && cursor.remaining > 1,
         let qualifier = try parseExceptionQualifier()
       {
-        qualifiers.insert(qualifier, at: 0)
+        qualifiers.append(qualifier)
       } else {
         break
       }
@@ -455,7 +456,7 @@ extension Parser {
     if qualifiers.isEmpty {
       return nil
     }
-    return try tree.add(.qualifiers(qualifiers))
+    return try tree.add(.qualifiers(qualifiers.reversed()))
   }
 
   /// `transaction_safe`, `noexcept` or `throw`, after `D`; nil, reading nothing, for another `D`.
@@ -512,10 +513,10 @@ extension Parser {
     }
 
     if types.isEmpty {
-      throw failure("expected at least one type in type list")
+      throw cursor.failure("expected at least one type in type list")
     }
 
-    if types.count == 1, tree.isBuiltin(types[0], named: "void") {
+    if types.count == 1, tree.nodes.isBuiltin(types[0], named: "void") {
       return []
     }
     return types
@@ -553,7 +554,7 @@ extension Parser {
     cursor.expect("A")
 
     guard let c = cursor.peek() else {
-      throw failure("missing array dimension")
+      throw cursor.failure("missing array dimension")
     }
 
     var dimension: NodeID?
@@ -583,7 +584,7 @@ extension Parser {
   @inline(never)
   private mutating func parseVectorType(inCast: Bool) throws(DemangleError) -> NodeID {
     guard cursor.peek() != nil else {
-      throw failure("expected vector dimension")
+      throw cursor.failure("expected vector dimension")
     }
 
     let dimension: NodeID
@@ -630,7 +631,7 @@ extension Parser {
         // Lambda auto params are mangled as template params: https://gcc.gnu.org/PR78252.
         return try tree.add(.lambdaAuto(index: index))
       }
-      throw failure(
+      throw cursor.failure(
         "template parameter is not in scope of template (level \(level) >= \(scope.templates.count))",
         at: start)
     }
@@ -638,13 +639,13 @@ extension Parser {
     guard let template = scope.templates[level] else {
       return try tree.add(.templateParam(index: index, template: nil))
     }
-    let args = tree.templateArgs(of: template)
+    let args = tree.nodes.templateArgs(of: template)
 
     if index >= args.count {
       if level == scope.lambdaLevel {
         return try tree.add(.lambdaAuto(index: index))
       }
-      throw failure("template index out of range (\(index) >= \(args.count))", at: start)
+      throw cursor.failure("template index out of range (\(index) >= \(args.count))", at: start)
     }
 
     return try tree.add(.templateParam(index: index, template: template))
@@ -722,7 +723,7 @@ extension Parser {
       if cursor.peek() == "Q" {
         constraint = try parseConstraintExpression()
         if cursor.peek() != "E" {
-          throw failure("expected end of template arguments after constraint")
+          throw cursor.failure("expected end of template arguments after constraint")
         }
       }
     }
@@ -734,7 +735,7 @@ extension Parser {
     try descend()
     defer { ascend() }
     guard let c = cursor.peek() else {
-      throw failure("missing template argument")
+      throw cursor.failure("missing template argument")
     }
     switch c {
     case "X":
@@ -772,7 +773,7 @@ extension Parser {
     scope.templates.removeLast()
 
     guard let param else {
-      throw failure("expected template parameter as template argument", at: start)
+      throw cursor.failure("expected template parameter as template argument", at: start)
     }
     let arg = try parseTemplateArg(previous: [])
     return try tree.add(.templateParamQualifiedArg(param: param, arg: arg))

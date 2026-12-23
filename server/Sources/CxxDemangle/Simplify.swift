@@ -19,7 +19,7 @@ extension Tree {
     switch self[a] {
     case .templateParam(let index, let template):
       if let template {
-        let args = templateArgs(of: template)
+        let args = nodes.templateArgs(of: template)
         if index < args.count {
           return args[index]
         }
@@ -133,6 +133,7 @@ extension Tree {
     guard case .qualifiers(let existing) = self[q1], case .qualifiers(let added) = self[q2] else {
       fatalError("mergeQualifiers of a node that is no qualifier list")
     }
+    try step(existing.count + added.count)
     var merged = existing
     // lookup: membership of names already merged
     var names = Set<String>()
@@ -170,7 +171,7 @@ extension Tree {
         guard let template else {
           return true
         }
-        let args = tree.templateArgs(of: template)
+        let args = tree.nodes.templateArgs(of: template)
         guard index < args.count else {
           return true
         }

@@ -79,7 +79,8 @@ public struct SymbolTable: Sendable {
     return try demangled(try map.locations(at: call, budget: &budget), budget: &budget)
   }
 
-  /// Draws a step for each byte of a name demangled and of a path cleaned.
+  /// Draws a step for each byte of a name and of a path cleaned, and what demangling the name takes. A name past its own
+  /// budget is given as the file holds it, as one that does not demangle.
   private func demangled(_ locations: [SourceLocation], budget: inout WorkBudget)
     throws(TooMuchWork) -> [Location]
   {
@@ -87,12 +88,14 @@ public struct SymbolTable: Sendable {
     for location in locations {
       try budget.step(
         1 + (location.function.name?.utf8.count ?? 0) + (location.file?.utf8.count ?? 0))
-      out.append(
-        Location(
-          function: location.function.name.map {
-            demangleFunction($0, language: location.function.language) ?? $0
-          },
-          path: location.cleanedPath, line: location.line))
+      var function = location.function.name
+      if let mangled = function {
+        let demangled = try budget.readingAName { own in
+          demangleFunction(mangled, language: location.function.language, budget: &own)
+        }
+        function = demangled ?? mangled
+      }
+      out.append(Location(function: function, path: location.cleanedPath, line: location.line))
     }
     return out
   }

@@ -176,6 +176,7 @@ extension Printer {
 
     let hasLabels = (labels?.children.count ?? 0) > 0
     output.write("(")
+    try budget.draw(steps: 1 + parameters.children.count)
     for (position, parameter) in parameters.children.enumerated() {
       if position > 0 && showingTypes {
         output.write(", ")

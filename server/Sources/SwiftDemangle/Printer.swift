@@ -1,6 +1,8 @@
 // Copyright (c) 2014 - 2019 Apple Inc. and the Swift project authors; Apache License 2.0 with Runtime Library Exception (THIRD_PARTY_NOTICES.md).
 // Guards from getsentry/symbolic: Copyright (c) 2017 Sentry (https://sentry.io) and individual contributors; MIT (THIRD_PARTY_NOTICES.md).
 
+import Budget
+
 /// Substitutions let a short mangling print exponentially long, so printing stops at this many bytes.
 let maxOutputBytes = 4096
 
@@ -71,29 +73,38 @@ struct Output {
 }
 
 /// A name printed inside another's counts on from `depth`, so maxPrintDepth bounds the printer whatever the
-/// nesting.
-func printed(_ root: Node?, options: DemangleOptions, depth: Int) throws(Failure) -> String {
+/// nesting, and draws from the same budget.
+@inline(never)
+func printed(_ root: Node?, options: DemangleOptions, depth: Int, budget: inout WorkBudget)
+  throws(Failure) -> String
+{
   guard let root else {
     return ""
   }
-  var printer = Printer(options: options)
+  var printer = Printer(options: options, budget: budget)
+  defer { budget = printer.budget }
   try printer.print(root, depth: depth)
+  try printer.budget.draw(bytes: printer.output.bytes.count)
   return printer.text
 }
 
 /// The name itself when it does not demangle, where the public `demangle` throws.
-func demangleNested(_ name: String, depth: Int) throws(Failure) -> String {
+@inline(never)
+func demangleNested(_ name: String, depth: Int, budget: inout WorkBudget) throws(Failure) -> String
+{
+  try budget.draw(bytes: name.utf8.count)
   let root: Node
   do throws(Failure) {
-    root = try demangleTree(name)
+    root = try demangleTree(name, budget: &budget)
   } catch .malformed {
     return name
   }
-  let text = try printed(root, options: DemangleOptions(), depth: depth)
+  let text = try printed(root, options: DemangleOptions(), depth: depth, budget: &budget)
   return text.isEmpty ? name : text
 }
 
 struct Printer {
+  var budget: WorkBudget
   var output = Output()
   var options: DemangleOptions
   /// Set once a specialization prints as "specialized ", so the specializations under it print nothing.
@@ -101,8 +112,9 @@ struct Printer {
   /// Cleared by a function type too malformed to print; the whole text is then empty.
   var isValid = true
 
-  init(options: DemangleOptions) {
+  init(options: DemangleOptions, budget: WorkBudget) {
     self.options = options
+    self.budget = budget
   }
 
   var text: String {
@@ -114,6 +126,7 @@ struct Printer {
       return
     }
     let children = node.children
+    try budget.draw(steps: 1 + children.count)
     for (position, child) in children.enumerated() {
       try print(child, depth: depth + 1)
       if !separator.isEmpty && position + 1 != children.count {
@@ -145,6 +158,8 @@ struct Printer {
       output.write("<null node pointer>")
       return nil
     }
+    // its children too, which a kind may look through before it prints any
+    try budget.draw(steps: 1 + node.children.count)
     let context = asPrefixContext
     switch node.kind {
     // Declarations, which may leave their context for the caller.
@@ -163,7 +178,7 @@ struct Printer {
     case .freestandingMacroExpansion:
       return try printDeclaration(
         node, depth: depth, asPrefixContext: context, style: .omitted,
-        suffix: "freestanding macro expansion #", number: oneBasedIndex(of: node, at: 2))
+        suffix: "freestanding macro expansion #", number: node.oneBasedIndex(at: 2))
     case .accessorAttachedMacroExpansion:
       return try printAttachedMacroExpansion(
         node, role: "accessor", depth: depth, asPrefixContext: context)
@@ -193,17 +208,17 @@ struct Printer {
     case .macroExpansionUniqueName:
       return try printDeclaration(
         node, depth: depth, asPrefixContext: context, style: .omitted, suffix: "unique name #",
-        number: oneBasedIndex(of: node, at: 2))
+        number: node.oneBasedIndex(at: 2))
     case .genericTypeParamDecl, .class, .structure, .enum, .protocol, .typeAlias, .otherNominalType:
       return try printDeclaration(node, depth: depth, asPrefixContext: context, style: .omitted)
     case .explicitClosure:
       return try printDeclaration(
-        node, depth: depth, asPrefixContext: context, style: closureType, hasName: false,
-        suffix: "closure #", number: oneBasedIndex(of: node, at: 1))
+        node, depth: depth, asPrefixContext: context, style: options.closureType, hasName: false,
+        suffix: "closure #", number: node.oneBasedIndex(at: 1))
     case .implicitClosure:
       return try printDeclaration(
-        node, depth: depth, asPrefixContext: context, style: closureType, hasName: false,
-        suffix: "implicit closure #", number: oneBasedIndex(of: node, at: 1))
+        node, depth: depth, asPrefixContext: context, style: options.closureType, hasName: false,
+        suffix: "implicit closure #", number: node.oneBasedIndex(at: 1))
     case .initializer:
       return try printDeclaration(
         node, depth: depth, asPrefixContext: context, style: .omitted, hasName: false,

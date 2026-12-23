@@ -1,7 +1,10 @@
 // Copyright (c) 2015 The Go Authors. All rights reserved. BSD-3-Clause (THIRD_PARTY_NOTICES.md).
 
+import Budget
+import CraftedInputs
 import Foundation
 import Testing
+import VigilHarness
 
 @testable import CxxDemangle
 
@@ -9,11 +12,20 @@ private let testdata = URL(filePath: #filePath).deletingLastPathComponent()
   .deletingLastPathComponent()
   .deletingLastPathComponent().appending(path: "testdata")
 
+/// Within a name's budget, as a symbol file's name is read.
 private func demangled(_ name: String, includingReturnType: Bool = true) -> Result<
   String, DemangleError
 > {
   Result { () throws(DemangleError) -> String in
-    try demangle(name, includingReturnType: includingReturnType)
+    var budget = WorkBudget.ofAName
+    return try demangle(name, includingReturnType: includingReturnType, budget: &budget)
+  }
+}
+
+extension Tree {
+  /// Within a name's budget.
+  fileprivate init() {
+    self.init(budget: .ofAName)
   }
 }
 
@@ -249,7 +261,7 @@ private func readLLVMCaseInputs() throws -> [String] {
   }
   try #require(seeds.count == 30_336, "\(seeds.count) seeds, want the Go package's 30336")
   var answered = 0
-  for seed in seeds where (try? demangle(seed)) != nil {
+  for seed in seeds where (try? demangled(seed).get()) != nil {
     answered += 1
   }
   #expect(answered == 30_280, "\(answered) of \(seeds.count) seeds demangled")
@@ -267,7 +279,7 @@ private func readLLVMCaseInputs() throws -> [String] {
     let name = String(line[..<arrow.lowerBound])
     let want = String(line[arrow.upperBound...])
     compared += 1
-    let got = (try? demangle(name, includingReturnType: false)) ?? name
+    let got = (try? demangled(name, includingReturnType: false).get()) ?? name
     // c++filt prints a template function's return type before it
     let differsByReturnType = got.contains("<") && want.hasSuffix(" " + got)
     if !differsByReturnType { #expect(got == want, "\(name)") }
@@ -356,11 +368,29 @@ private func copying(_ steps: Int) -> String {
     + (0..<steps).map { "S0_IS\(seqID(4 + $0))_S\(seqID(4 + $0))_E" }.joined()
 }
 
-@Test func aNameWhoseCopiesPassTheTreesBoundIsTooLarge() {
+@Test func aNameWhoseCopiesPassItsBudgetIsTooLarge() {
   #expect(demangled(copying(8)) != .failure(.tooLarge))
   #expect(demangled(copying(16)) == .failure(.tooLarge))
   // 2^30 nodes unbounded
   #expect(demangled(copying(28)) == .failure(.tooLarge))
+}
+
+/// Bounded by a second, where a name of these takes some milliseconds: without its bound a walk of one takes minutes.
+private func demangleWithin(_ name: String) async -> Result<String, DemangleError>? {
+  await onCooperativePool(within: .seconds(1)) { demangled(name) }
+}
+
+/// Each closure's two parameters are the closure before, so a walk that looks into each visits 2^28 and makes no node.
+@Test func aNameWhoseClosuresShareTheOneBeforeIsRefused() async {
+  #expect(
+    await demangleWithin(Crafted.cxxNameOfSharedClosures(levels: 28)) == .failure(.tooLarge))
+}
+
+/// Each argument pack's two arguments are the pack before, and all are empty: whether the last prints anything is asked
+/// of 2^30, and nothing is printed.
+@Test func aNameWhoseEmptyPacksShareTheOneBeforeIsRefused() async {
+  #expect(
+    await demangleWithin(Crafted.cxxNameOfSharedEmptyPacks(levels: 30)) == .failure(.tooLarge))
 }
 
 /// A cast's template arguments with no second set after them are read again by the prefix, the nodes of the first
@@ -370,7 +400,7 @@ private func castArgumentsReadTwice(_ levels: Int) -> String {
     + String(repeating: "EE", count: levels) + "E"
 }
 
-@Test func aNameWhoseCastArgumentsAreReadAgainPastTheTreesBoundIsTooLarge() {
+@Test func aNameWhoseCastArgumentsAreReadAgainPastItsBudgetIsTooLarge() {
   #expect(demangled(castArgumentsReadTwice(8)) == .success("vtable for A::A"))
   #expect(demangled(castArgumentsReadTwice(14)) == .failure(.tooLarge))
   // 1.6 * 10^9 nodes unbounded
@@ -450,27 +480,64 @@ private func pointers(_ levels: Int, in tree: inout Tree) throws -> NodeID {
   return id
 }
 
-/// A tree takes `maxNodes` nodes and no more.
-@Test func aTreeHoldsMaxNodesAndRefusesTheNext() throws {
-  var tree = Tree()
-  for _ in 0..<maxNodes {
-    _ = try tree.add(.name("filler"))
+/// Each node made draws a step, and the bytes the tree holds for it, its text's among them.
+@Test func aTreePastItsBudgetRefusesTheNextNode() throws {
+  var bySteps = Tree(budget: WorkBudget(bytes: 1 << 20, steps: 10))
+  for _ in 0..<10 {
+    _ = try bySteps.add(.name("filler"))
   }
-  #expect(throws: DemangleError.tooLarge) { try tree.add(.name("filler")) }
+  #expect(throws: DemangleError.tooLarge) { try bySteps.add(.name("filler")) }
+
+  let long = Node.name(String(repeating: "a", count: 1_000))
+  #expect(long.heldBytes > 1_000)
+  var byBytes = Tree(budget: WorkBudget(bytes: long.heldBytes, steps: 10))
+  _ = try byBytes.add(long)
+  #expect(throws: DemangleError.tooLarge) { try byBytes.add(.name("")) }
+}
+
+/// A chain of `levels` nodes, each holding the one before twice: 2^levels - 1 visits of a walk that looks into each.
+private func doubled(_ levels: Int, holding node: (NodeID) -> Node, in tree: inout Tree) throws
+  -> NodeID
+{
+  var id = try tree.add(.argumentPack([]))
+  for _ in 1..<levels {
+    id = try tree.add(node(id))
+  }
+  return id
+}
+
+/// A walk draws a step for each visit, however few the nodes it visits: shared ones are drawn each time.
+@Test func aWalkDrawsEachVisitOfANodeSharedByOthers() throws {
+  let visits = (1 << 6) - 1
+
+  var asked = Tree()
+  let packs = try doubled(6, holding: { .argumentPack([$0, $0]) }, in: &asked)
+  var budget = WorkBudget.ofAName
+  #expect(try asked.nodes.printsNothing(packs, budget: &budget))
+  #expect(budget.stepsSpent == visits)
+
+  var walked = Tree()
+  let shared = try doubled(6, holding: { .typed(name: $0, type: $0) }, in: &walked)
+  var before = walked.budget.stepsSpent
+  try walked.traverse(shared, depth: 0) { _, _, _ in true }
+  #expect(walked.budget.stepsSpent - before == visits)
+
+  before = walked.budget.stepsSpent
+  #expect(
+    try walked.rewrite(shared, depth: 0, skip: { _, _ in false }, replace: { _, _, _ in nil })
+      == nil)
+  #expect(walked.budget.stepsSpent - before == visits)
 }
 
 /// The bound holds at every node made: a rewrite entered below it whose copies, made on its way back out, would pass it
 /// is refused.
-@Test func aRewriteWhoseCopiesPassTheBoundIsRefused() throws {
-  var tree = Tree()
+@Test func aRewriteWhoseCopiesPassTheBudgetIsRefused() throws {
+  // 100 nodes made and 100 visited, and 10 steps for the rewrite's 100 copies, one a level
+  var tree = Tree(budget: WorkBudget(bytes: 1 << 20, steps: 210))
   let chain = try pointers(100, in: &tree)
-  // 10 below the bound: the rewrite's 100 copies, one a level, pass it
-  for _ in 0..<(maxNodes - 100 - 10) {
-    _ = try tree.add(.name("filler"))
-  }
   let keep = { (_: NodeID, _: Tree) -> Bool in false }
   let longForInt = { (id: NodeID, tree: inout Tree, _: Int) throws(DemangleError) -> NodeID? in
-    tree.isBuiltin(id, named: "int") ? try tree.add(.builtin("long")) : nil
+    tree.nodes.isBuiltin(id, named: "int") ? try tree.add(.builtin("long")) : nil
   }
   #expect(throws: DemangleError.tooLarge) {
     try tree.rewrite(chain, depth: 0, skip: keep, replace: longForInt)

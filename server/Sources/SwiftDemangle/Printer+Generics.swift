@@ -53,6 +53,8 @@ extension Printer {
       let count = try UInt32(truncatingIfNeeded: children[parameterDepth].requiredIndex)
       var index: UInt32 = 0
       while index < count {
+        // each parameter is looked for among the markers
+        try budget.draw(steps: 1 + markers.count)
         if index != 0 {
           output.write(", ")
         }

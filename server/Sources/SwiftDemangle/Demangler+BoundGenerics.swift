@@ -37,6 +37,9 @@ extension Demangler {
   mutating func bind(_ nominal: Node, to typeLists: [Node], from first: Int)
     throws(Failure) -> Node
   {
+    // a level's nodes, made again at each binding of one nominal type
+    try budget.draw()
+    try budget.draw(bytes: bytesPerPushedNode)
     genericNesting += 1
     defer { genericNesting -= 1 }
     if genericNesting > maxGenericNesting {

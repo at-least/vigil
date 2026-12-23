@@ -1,8 +1,52 @@
 import CZlib
 
 /// Inputs built to make a reader do more work than their size warrants, without a budget: allocations or loops that grow
-/// with the square of their bytes. The readers' tests and ReaderFuzz read them.
+/// with the square of their bytes, or doubles with every few of them. The readers' tests and ReaderFuzz read them.
 public enum Crafted {
+  /// A C++ name of `levels` closures whose two parameters are each the closure before: 14 bytes a level at most, and a
+  /// walk that looks into each visits 2^levels.
+  public static func cxxNameOfSharedClosures(levels: Int) -> String {
+    func substitution(_ n: Int) -> String {
+      n == 0 ? "S_" : "S\(String(n - 1, radix: 36).uppercased())_"
+    }
+    return "_Z1fNUlvE_E"
+      + (0..<levels).map { "NUl\(substitution($0))\(substitution($0))E_E" }.joined()
+  }
+
+  /// A C++ name of `levels` argument packs whose two arguments are each the pack before, the first of them empty: to
+  /// find whether the last prints anything, 2^levels are asked, and none is printed.
+  public static func cxxNameOfSharedEmptyPacks(levels: Int) -> String {
+    var name = "1fIJTL\(levels - 2)__TL\(levels - 2)__EEvv"
+    for level in stride(from: levels - 1, through: 1, by: -1) {
+      let parameter = level == 1 ? "T_" : "TL\(level - 2)__"
+      name = "1fIJ\(parameter)\(parameter)EEvZ\(name)E1x"
+    }
+    return "_Z1fIJEEvZ\(name)E1x"
+  }
+
+  /// A Swift name of a tuple of `runs` times 2,047 elements, 6 bytes a run, taken as a function's parameters, whose
+  /// labels are taken off the tuple one by one.
+  public static func swiftNameOfRepeatedParameters(runs: Int) -> String {
+    "_T0ySi_" + String(repeating: "S2047i", count: runs) + "tcD"
+  }
+
+  /// An ELF library of a function of 4 bytes for each of `names`, the first at 0x10 and each 0x10 after the one before,
+  /// with no debug info but its symbols.
+  public static func elfFunctions(named names: [String]) -> [UInt8] {
+    var strings: [UInt8] = [0]
+    var symbols = [UInt8](repeating: 0, count: 24)
+    for (i, name) in names.enumerated() {
+      symbols += le32(strings.count) + [0x12, 0] + le16(1) + le64(0x10 * (i + 1)) + le64(4)
+      strings += Array(name.utf8) + [0]
+    }
+    return elf(
+      [
+        ElfSection(name: ".text", type: 1, flags: 0x6, offset: 0, size: 16),
+        ElfSection(name: ".symtab", type: 2, offset: 16, size: symbols.count, link: 3, info: 1),
+        ElfSection(name: ".strtab", type: 3, offset: 16 + symbols.count, size: strings.count),
+      ], data: [UInt8](repeating: 0, count: 16) + symbols + strings)
+  }
+
   /// A 64-bit arm64 dSYM whose `count` function symbols all name one string of `length` bytes.
   public static func machOSymbolNames(count: Int, length: Int) -> [UInt8] {
     let uuid: [UInt8] = [

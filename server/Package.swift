@@ -198,10 +198,18 @@ let package = Package(
     .testTarget(
       name: "RetraceTests", dependencies: ["Retrace", "Budget", "CraftedInputs"],
       swiftSettings: strict),
-    .target(name: "SwiftDemangle", swiftSettings: strict + optimized),
-    .testTarget(name: "SwiftDemangleTests", dependencies: ["SwiftDemangle"], swiftSettings: strict),
-    .target(name: "CxxDemangle", swiftSettings: strict + optimized),
-    .testTarget(name: "CxxDemangleTests", dependencies: ["CxxDemangle"], swiftSettings: strict),
+    .target(
+      name: "SwiftDemangle", dependencies: ["Budget"], swiftSettings: strict + optimized),
+    .testTarget(
+      name: "SwiftDemangleTests",
+      dependencies: ["SwiftDemangle", "Budget", "CraftedInputs", "VigilHarness"],
+      swiftSettings: strict),
+    .target(
+      name: "CxxDemangle", dependencies: ["Budget"], swiftSettings: strict + optimized),
+    .testTarget(
+      name: "CxxDemangleTests",
+      dependencies: ["CxxDemangle", "Budget", "CraftedInputs", "VigilHarness"],
+      swiftSettings: strict),
     .target(
       name: "DebugInfo",
       dependencies: [
@@ -226,8 +234,8 @@ let package = Package(
     .executableTarget(
       name: "ReaderFuzz",
       dependencies: [
-        "Budget", "CraftedInputs", "DebugInfo", "Domain", "Reports", "Retrace", "Symbolicate",
-        "Tombstone", .product(name: "VigilWire", package: "swift"),
+        "Budget", "CraftedInputs", "CxxDemangle", "DebugInfo", "Domain", "Reports", "Retrace",
+        "SwiftDemangle", "Symbolicate", "Tombstone", .product(name: "VigilWire", package: "swift"),
       ],
       swiftSettings: strict),
     .testTarget(

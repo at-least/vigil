@@ -1,6 +1,14 @@
+import Budget
+import CraftedInputs
 import Testing
 
 @testable import DebugInfo
+
+/// Within a name's budget, as a symbol file's name is read.
+private func demangleFunction(_ name: String, language: Language) -> String? {
+  var budget = WorkBudget.ofAName
+  return demangleFunction(name, language: language, budget: &budget)
+}
 
 /// A frame's function leaves out a template function's return type, which c++filt prints.
 @Test func namesDemangleAsCxxfiltDoes() throws {
@@ -33,4 +41,35 @@ func aRustNameIsNotDemangled(_ language: Language) {
     demangleFunction("_ZN4core3fmt5write17h0123456789abcdefE", language: language)
       == "core::fmt::write::h0123456789abcdef")
   #expect(demangleFunction("_RNvCs1234_7mycrate3foo", language: language) == nil)
+}
+
+/// A name past its budget is given as the file holds it, and the names beside it are read.
+@Test func aNamePastItsBudgetIsGivenRawAndTheNextIsRead() throws {
+  let costly = Crafted.cxxNameOfSharedClosures(levels: 28)
+  let bytes = Crafted.elfFunctions(named: [costly, "_Z4nextv"])
+  var budget = WorkBudget(reading: bytes.count)
+  let table = try SymbolFile(bytes, debugID: "", budget: &budget).makeTable(budget: &budget)
+
+  #expect(try table.locations(at: 0x10, budget: &budget).map(\.function) == [costly])
+  #expect(try table.locations(at: 0x20, budget: &budget).map(\.function) == ["next()"])
+}
+
+/// Each name spends its own budget and no more, and all of them together the budget of who asks.
+@Test func manyCostlyNamesTogetherSpendTheBudgetOfWhoAsks() throws {
+  let bytes = Crafted.elfFunctions(
+    named: [String](repeating: Crafted.cxxNameOfSharedClosures(levels: 28), count: 4))
+  var reading = WorkBudget(reading: bytes.count)
+  let table = try SymbolFile(bytes, debugID: "", budget: &reading).makeTable(budget: &reading)
+
+  let ofThree = 3 * WorkBudget.ofAName.stepsLimit
+  var asking = WorkBudget(bytes: 1 << 20, steps: ofThree)
+  var read = 0
+  #expect(throws: TooMuchWork(resource: .steps, limit: ofThree)) {
+    for i in 1...4 {
+      _ = try table.locations(at: UInt64(0x10 * i), budget: &asking)
+      read += 1
+    }
+  }
+  // a name past its budget has spent all of it but its last draw
+  #expect([2, 3].contains(read))
 }

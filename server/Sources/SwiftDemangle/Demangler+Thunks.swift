@@ -332,6 +332,8 @@ extension Demangler {
     }
 
     for position in specialization.children.indices.reversed() {
+      // the update looks at each child's height
+      try budget.draw(steps: specialization.children.count)
       try specialization.updateChild(at: position) { (parameter) throws(Failure) in
         guard parameter.kind == .functionSignatureSpecializationParam else {
           return

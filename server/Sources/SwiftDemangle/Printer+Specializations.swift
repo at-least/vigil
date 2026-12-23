@@ -55,6 +55,7 @@ extension Printer {
   /// Prints a function signature specialization's parameter: its kinds, each with the payloads it takes.
   private mutating func printSpecializedParameter(_ parameter: Node, depth: Int) throws(Failure) {
     let end = parameter.children.count
+    try budget.draw(steps: 1 + end)
     var position = 0
     var payloadPosition = 0
 
@@ -176,7 +177,8 @@ extension Printer {
         }
         try print(child, depth: depth + 1)
       case .symbol:
-        output.write(try demangleNested(child.requiredText, depth: depth + 1))
+        output.write(
+          try demangleNested(child.requiredText, depth: depth + 1, budget: &budget))
       case .node:
         try print(child, depth: depth + 1)
       }
@@ -195,7 +197,7 @@ extension Printer {
 
   mutating func printSpecializedParameterPayload(_ payload: Node, depth: Int) throws(Failure) {
     if let text = payload.text {
-      output.write(try demangleNested(text, depth: depth + 1))
+      output.write(try demangleNested(text, depth: depth + 1, budget: &budget))
     } else if let index = payload.index {
       output.write(index)
     }

@@ -1,5 +1,7 @@
 // Copyright (c) 2014 - 2017 Apple Inc. and the Swift project authors; Apache License 2.0 with Runtime Library Exception (THIRD_PARTY_NOTICES.md).
 
+import Budget
+
 private let punycodeBase = 36
 private let punycodeTmin = 1
 private let punycodeTmax = 26
@@ -37,8 +39,10 @@ private func adaptedBias(delta: Int, pointCount: Int, isFirst: Bool) -> Int {
 }
 
 /// The overflow checks use Int32.max, so a name fails exactly where swift-demangle's 32-bit int overflows; n, i, w, k,
-/// t and oldi are RFC 3492's names for the decoder's state.
-func decodePunycode(_ input: some Collection<UInt8>) throws(Failure) -> [UInt32] {
+/// t and oldi are RFC 3492's names for the decoder's state. Draws a step for each code point an insertion moves.
+func decodePunycode(_ input: some Collection<UInt8>, budget: inout WorkBudget) throws(Failure)
+  -> [UInt32]
+{
   var input = Array(input)[...]
   var decoded: [UInt32] = []
   decoded.reserveCapacity(input.count)
@@ -94,6 +98,7 @@ func decodePunycode(_ input: some Collection<UInt8>) throws(Failure) -> [UInt32]
     }
     n += UInt32(i / (decoded.count + 1))
     i %= decoded.count + 1
+    try budget.draw(steps: 1 + decoded.count - i)
     decoded.insert(n, at: i)
     i += 1
   }
@@ -132,6 +137,8 @@ private func encodeToUTF8(_ scalars: [UInt32]) throws(Failure) -> [UInt8] {
   return decoded
 }
 
-func decodePunycodeUTF8(_ input: some Collection<UInt8>) throws(Failure) -> [UInt8] {
-  try encodeToUTF8(decodePunycode(input))
+func decodePunycodeUTF8(_ input: some Collection<UInt8>, budget: inout WorkBudget) throws(Failure)
+  -> [UInt8]
+{
+  try encodeToUTF8(decodePunycode(input, budget: &budget))
 }

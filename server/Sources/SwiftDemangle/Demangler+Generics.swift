@@ -289,7 +289,7 @@ extension Demangler {
       if type.isGenericParameter {
         return type
       }
-      push(type)
+      try push(type)
     }
     return try popAssociatedTypePath()
   }

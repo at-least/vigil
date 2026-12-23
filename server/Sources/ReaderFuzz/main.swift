@@ -1,15 +1,17 @@
-// Runs the crafted inputs, then random mutations of server/testdata's fixtures for a given number of seconds, through
-// the reader entries the worker and the symbol upload call, each within its budget.
+// Runs the crafted inputs, then random mutations of server/testdata's fixtures and recorded C++ and Swift names for a
+// given number of seconds, through the reader entries the worker and the symbol upload call, each within its budget.
 // A watchdog ends the run with a failure when one input takes more than its processor time or the process past its memory, and the
 // input is left in the folder the first line names. Usage: SWIFT_DETERMINISTIC_HASHING=1 ReaderFuzz <seconds> <testdata
 // folder> [<seed>], the seed a failed run's first line names, to repeat it, and a new one when it is left out.
 import Budget
 import CraftedInputs
+import CxxDemangle
 import DebugInfo
 import Domain
 import Foundation
 import Reports
 import Retrace
+import SwiftDemangle
 import Symbolicate
 import Synchronization
 import Tombstone
@@ -75,6 +77,8 @@ FileHandle.standardOutput.write(
 /// What an input is read as.
 enum Kind: String {
   case symbolFile, mapping, tombstone, metricKit, javaStack
+  /// Mangled names, one a line.
+  case cxxNames, swiftNames
 }
 
 struct Input {
@@ -180,6 +184,18 @@ func read(_ input: Input) {
     }
     var budget = WorkBudget(reading: body.count)
     _ = try? Reports.read(.androidExit, body: body, budget: &budget)
+  case .cxxNames:
+    for name in input.bytes.split(separator: UInt8(ascii: "\n")) {
+      var budget = WorkBudget.ofAName
+      _ = try? CxxDemangle.demangle(
+        String(decoding: name, as: UTF8.self), includingReturnType: false, budget: &budget)
+    }
+  case .swiftNames:
+    for name in input.bytes.split(separator: UInt8(ascii: "\n")) {
+      var budget = WorkBudget.ofAName
+      _ = try? SwiftDemangle.demangle(
+        String(decoding: name, as: UTF8.self), options: .simplifiedUI, budget: &budget)
+    }
   }
 }
 
@@ -232,6 +248,15 @@ func crafted() -> [Input] {
     Input(
       kind: .javaStack, name: "stack-of-causes",
       bytes: Array(Crafted.stackOfCauses(64, mapID: mapID).utf8)),
+    Input(
+      kind: .cxxNames, name: "cxx-name-of-shared-closures",
+      bytes: Array(Crafted.cxxNameOfSharedClosures(levels: 60).utf8)),
+    Input(
+      kind: .cxxNames, name: "cxx-name-of-shared-empty-packs",
+      bytes: Array(Crafted.cxxNameOfSharedEmptyPacks(levels: 60).utf8)),
+    Input(
+      kind: .swiftNames, name: "swift-name-of-repeated-parameters",
+      bytes: Array(Crafted.swiftNameOfRepeatedParameters(runs: 1_000).utf8)),
   ]
 }
 
@@ -246,6 +271,51 @@ let fixtures: [Input] = [
   ("symbolicate/mapping.txt", .mapping), ("retrace/two-mappings/first.txt", .mapping),
   ("android/tombstone.pb", .tombstone), ("ios/crash-diagnostic.json", .metricKit),
 ].map { Input(kind: $1, name: $0, bytes: fixture($0)) }
+
+/// The names of a recorded file: its runs of a mangled name's characters that start with one of `prefixes`.
+func recordedNames(_ path: String, as kind: Kind, prefixes: [String]) -> [Input] {
+  let prefixes = prefixes.map { Array($0.utf8) }
+  let names = fixture(path).split { byte in
+    let c = Unicode.Scalar(byte)
+    return
+      !(c.properties.isASCIIHexDigit || ("G"..."Z").contains(c) || ("g"..."z").contains(c)
+      || c == "_" || c == "$" || c == ".")
+  }
+  return names.filter { name in prefixes.contains { name.starts(with: $0) } }
+    .map { Input(kind: kind, name: path, bytes: Array($0)) }
+}
+
+/// A kind's names: the recorded ones, which hold few parts named twice, and those crafted to name one part twice at each
+/// of three levels, which a mutation makes more of.
+struct Names {
+  var recorded: [Input]
+  var crafted: [Input]
+
+  init(_ kind: Kind, recorded: [Input], crafted: [String]) {
+    self.recorded = recorded
+    self.crafted = crafted.map {
+      Input(kind: kind, name: "crafted names", bytes: Array($0.utf8))
+    }
+  }
+
+  func one(random: inout Random) -> Input {
+    let names = random.below(4) == 0 ? crafted : recorded
+    return names[random.below(names.count)]
+  }
+}
+
+let cxxNames = Names(
+  .cxxNames,
+  recorded: recordedNames("cxxdemangle/DemangleTestCases.inc", as: .cxxNames, prefixes: ["_Z"])
+    + recordedNames("cxxdemangle/demangle-expected", as: .cxxNames, prefixes: ["_Z"]),
+  crafted: [
+    Crafted.cxxNameOfSharedClosures(levels: 3), Crafted.cxxNameOfSharedEmptyPacks(levels: 3),
+  ])
+let swiftNames = Names(
+  .swiftNames,
+  recorded: recordedNames(
+    "swiftdemangle/names.txt", as: .swiftNames, prefixes: ["$s", "$S", "_$s", "_$S", "_T"]),
+  crafted: [Crafted.swiftNameOfRepeatedParameters(runs: 3)])
 
 /// The values that most often reach past a check: all ones, a sign bit, a page past a 32-bit size.
 let large: [UInt64] = [
@@ -290,6 +360,61 @@ func mutated(_ input: Input, random: inout Random) -> Input {
     if bytes.isEmpty { break }
   }
   return Input(kind: input.kind, name: input.name + " mutated", bytes: bytes)
+}
+
+/// `piece` with each substitution in it naming the one of `index`, `S_` the first: a chain of such copies, each naming
+/// what the one before it added, is what doubles with each.
+func naming(_ index: Int, in piece: ArraySlice<UInt8>) -> [UInt8] {
+  let substitution = Array(
+    (index == 0 ? "S_" : "S\(String(index - 1, radix: 36).uppercased())_").utf8)
+  var out: [UInt8] = []
+  var at = piece.startIndex
+  while at < piece.endIndex {
+    if piece[at] == UInt8(ascii: "S"),
+      let end = piece[at...].prefix(5).firstIndex(of: UInt8(ascii: "_"))
+    {
+      out += substitution
+      at = end + 1
+    } else {
+      out.append(piece[at])
+      at += 1
+    }
+  }
+  return out
+}
+
+/// A name with a piece of it repeated, at times each copy naming what the one before it added, and at times an edit of
+/// a file's: a name costs more than its length by naming again what it named before.
+func mutatedName(_ input: Input, random: inout Random) -> Input {
+  var bytes = input.bytes
+  let at = random.below(bytes.count)
+  // a production begins at a capital letter and most end with an E
+  let start = bytes[at...].firstIndex { (UInt8(ascii: "A")...UInt8(ascii: "Z")).contains($0) } ?? at
+  let ends = bytes[start...].prefix(24).indices.filter { bytes[$0] == UInt8(ascii: "E") }
+  let end =
+    ends.isEmpty
+    ? min(bytes.count, start + 1 + random.below(24)) : ends[random.below(ends.count)] + 1
+  let piece = bytes[start..<end]
+  let copies = 1 + random.below(64)
+  if random.below(2) == 0 {
+    bytes.insert(contentsOf: repeatElement(Array(piece), count: copies).joined(), at: end)
+  } else {
+    let (first, step) = (random.below(4), 1 + random.below(3))
+    bytes =
+      Array((input.kind == .cxxNames ? "_Z1f" : "$s").utf8) + piece
+      + (0..<copies).flatMap { naming(first + $0 * step, in: piece) }
+  }
+  let repeated = Input(kind: input.kind, name: input.name, bytes: bytes)
+  return random.below(4) == 0 ? mutated(repeated, random: &random) : repeated
+}
+
+/// A hundred names, each mutated, as one input: an input is a file written, which takes the time of reading a hundred
+/// names.
+func mutated(_ names: Names, random: inout Random) -> Input {
+  let mutations = (0..<100).map { _ in mutatedName(names.one(random: &random), random: &random) }
+  return Input(
+    kind: mutations[0].kind, name: "of a hundred mutated names",
+    bytes: Array(mutations.map(\.bytes).joined(separator: [UInt8(ascii: "\n")])))
 }
 
 /// The processor time the process has taken, in seconds.
@@ -364,7 +489,13 @@ for input in crafted() {
 }
 let deadline = Date().addingTimeInterval(seconds)
 while Date() < deadline {
-  run(mutated(fixtures[random.below(fixtures.count)], random: &random))
+  let input =
+    switch random.below(8) {
+    case 0: mutated(cxxNames, random: &random)
+    case 1: mutated(swiftNames, random: &random)
+    default: mutated(fixtures[random.below(fixtures.count)], random: &random)
+    }
+  run(input)
   count += 1
 }
 do {

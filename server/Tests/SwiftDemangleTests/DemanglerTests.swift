@@ -1,5 +1,8 @@
+import Budget
+import CraftedInputs
 import Foundation
 import Testing
+import VigilHarness
 
 @testable import SwiftDemangle
 
@@ -56,4 +59,21 @@ func demanglerAcceptsWhatSwiftAccepts(file: String) async throws {
   #expect(
     try demangle("$s4main1fyyx_q_tRv_r0_lF", options: swiftDemangleOptions())
       == "main.f<A, B>(A, B) -> ()")
+}
+
+/// A tuple of one element 2,047 times, taken as a function's labels: the tree's list is made anew for each.
+@Test func aNameWhoseLabelsRemakeTheListTheyNameIsRefused() async {
+  let name = Crafted.swiftNameOfRepeatedParameters(runs: 20)
+  #expect(await demangleWithin(name, .simplifiedUI) == .failure(.tooLarge(name: name)))
+}
+
+/// What a name spends is what it does, not its length: a repeat count pushes a node each time.
+@Test func eachNodePushedIsDrawnFromTheNamesBudget() throws {
+  func steps(_ name: String) throws -> Int {
+    var budget = WorkBudget.ofAName
+    _ = try demangle(name, options: .simplifiedUI, budget: &budget)
+    return budget.stepsSpent
+  }
+  let (once, often) = (try steps("$sSi_S2itD"), try steps("$sSi_S200itD"))
+  #expect(often - once >= 198 * 2, "\(once) steps for 3 elements, \(often) for 201")
 }

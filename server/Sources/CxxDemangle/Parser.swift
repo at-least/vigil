@@ -1,5 +1,7 @@
 // Copyright (c) 2015 The Go Authors. All rights reserved. BSD-3-Clause (THIRD_PARTY_NOTICES.md).
 
+import Budget
+
 /// The templates in scope where the parse stands, which a template parameter refers to.
 struct TemplateScope {
   /// Innermost last; nil for a cast operator's template, whose parameters are bound once it is parsed.
@@ -17,7 +19,7 @@ struct TemplateScope {
 
 struct Parser {
   var cursor: Cursor
-  var tree = Tree()
+  var tree: Tree
   /// What a substitution `S_`, `S0_`, ... refers to, in the order the name introduced it.
   var substitutions: [NodeID] = []
   var scope = TemplateScope()
@@ -29,8 +31,9 @@ struct Parser {
   // lookup: read by the substitution's letter
   let verboseSubstitutions: [Unicode.Scalar: NodeID]
 
-  init(_ bytes: [UInt8], from start: Int, to end: Int) throws(DemangleError) {
+  init(_ bytes: [UInt8], from start: Int, to end: Int, budget: WorkBudget) throws(DemangleError) {
     cursor = Cursor(bytes, from: start, to: end)
+    tree = Tree(budget: budget)
     standardSubstitutions = try makeStandardSubstitutions(in: &tree)
     verboseSubstitutions = try makeVerboseSubstitutions(in: &tree)
   }
@@ -47,10 +50,6 @@ struct Parser {
     depth -= 1
   }
 
-  func failure(_ reason: String, at offset: Int? = nil) -> DemangleError {
-    cursor.failure(reason, at: offset)
-  }
-
   mutating func parseMangledName() throws(DemangleError) -> NodeID {
     var a = try parseEncoding()
     while cursor.remaining > 1, cursor.peek() == ".",
@@ -60,7 +59,7 @@ struct Parser {
       a = try parseCloneSuffix(of: a)
     }
     if !cursor.isAtEnd {
-      throw failure("unparsed characters at end of mangled name")
+      throw cursor.failure("unparsed characters at end of mangled name")
     }
     return a
   }
@@ -69,7 +68,7 @@ struct Parser {
     try descend()
     defer { ascend() }
     guard let c = cursor.peek() else {
-      throw failure("expected encoding")
+      throw cursor.failure("expected encoding")
     }
     if c == "G" || c == "T" {
       return try parseSpecialName()
@@ -82,7 +81,7 @@ struct Parser {
       return name
     }
 
-    let template = tree.template(naming: name)
+    let template = try tree.template(naming: name)
     let enclosingLambdaLevel = scope.lambdaLevel
     if let template {
       scope.templates.append(template)
@@ -98,7 +97,7 @@ struct Parser {
     }
 
     let function = try parseBareFunctionType(
-      hasReturnType: tree.hasReturnType(name),
+      hasReturnType: try tree.hasReturnType(name),
       hasExplicitObjectParameter: hasExplicitObjectParameter)
 
     var constraint: NodeID?
@@ -179,7 +178,7 @@ struct Parser {
     try descend()
     defer { ascend() }
     guard let c = cursor.peek() else {
-      throw failure("expected name")
+      throw cursor.failure("expected name")
     }
     switch c {
     case "N":
@@ -201,7 +200,7 @@ struct Parser {
   @inline(never)
   private mutating func parseStdOrSubstitutedName() throws(DemangleError) -> NodeID {
     if cursor.remaining < 2 {
-      throw failure("expected substitution index", at: cursor.position + 1)
+      throw cursor.failure("expected substitution index", at: cursor.position + 1)
     }
     if cursor.peek(ahead: 1) == "t" {
       cursor.advance(2)
@@ -272,7 +271,7 @@ struct Parser {
     var cast: NodeID?
     while true {
       guard let c = cursor.peek() else {
-        throw failure("expected prefix")
+        throw cursor.failure("expected prefix")
       }
       var next: NodeID?
 
@@ -284,9 +283,9 @@ struct Parser {
         module = nil
         if isCast {
           if cast != nil {
-            throw failure("cast in scope of cast")
+            throw cursor.failure("cast in scope of cast")
           }
-          cast = tree.castInside(name)
+          cast = try tree.castInside(name)
         }
       } else {
         switch c {
@@ -307,7 +306,7 @@ struct Parser {
           }
         case "I":
           guard let name = prefix else {
-            throw failure("unexpected template arguments")
+            throw cursor.failure("unexpected template arguments")
           }
           let (args, constraint) = try parseTemplateArgs()
           let template = try tree.add(.template(name: name, args: args))
@@ -324,7 +323,7 @@ struct Parser {
           next = try parseTemplateParam()
         case "E":
           guard let prefix else {
-            throw failure("expected prefix")
+            throw cursor.failure("expected prefix")
           }
           if let c = cast, case .cast(let to) = tree[c] {
             if case .template = tree[to] {
@@ -336,7 +335,7 @@ struct Parser {
           return prefix
         case "M":
           guard prefix != nil else {
-            throw failure("unexpected lambda initializer")
+            throw cursor.failure("unexpected lambda initializer")
           }
           // A lambda's initializer scope is not recorded: the variable reads as a type scope.
           cursor.advance()
@@ -344,7 +343,7 @@ struct Parser {
         case "J":
           // clang can emit J for template arguments without the I, seen in large C++ programs.
           guard let name = prefix else {
-            throw failure("unexpected template arguments")
+            throw cursor.failure("unexpected template arguments")
           }
           var args: [NodeID] = []
           while cursor.peek() != "E" {
@@ -362,7 +361,7 @@ struct Parser {
           prefix = nil
           next = template
         default:
-          throw failure("unrecognized letter in prefix")
+          throw cursor.failure("unrecognized letter in prefix")
         }
       }
 
@@ -388,16 +387,16 @@ struct Parser {
     cursor.advance()
     let isInheriting = cursor.skip("I")
     guard let kind = cursor.peek() else {
-      throw failure("expected constructor type")
+      throw cursor.failure("expected constructor type")
     }
     guard let last else {
-      throw failure("constructor before name is seen")
+      throw cursor.failure("constructor before name is seen")
     }
     switch kind {
     case "1", "2", "3", "4", "5":
       break
     default:
-      throw failure("unknown constructor type")
+      throw cursor.failure("unknown constructor type")
     }
     cursor.advance()
     var base: NodeID?
@@ -411,16 +410,16 @@ struct Parser {
   @inline(never)
   private mutating func parseDestructor(of last: NodeID?) throws(DemangleError) -> NodeID {
     guard let kind = cursor.peek(ahead: 1) else {
-      throw failure("expected destructor type")
+      throw cursor.failure("expected destructor type")
     }
     guard let last else {
-      throw failure("destructor before name is seen")
+      throw cursor.failure("destructor before name is seen")
     }
     switch kind {
     case "0", "1", "2", "4", "5":
       break
     default:
-      throw failure("unknown destructor type")
+      throw cursor.failure("unknown destructor type")
     }
     cursor.advance(2)
     let destructor = try tree.add(.destructor(tree.unqualifiedName(of: last)))
@@ -433,12 +432,12 @@ struct Parser {
     let module = try parseModuleName(parent: module)
 
     if cursor.isAtEnd {
-      throw failure("expected unqualified name")
+      throw cursor.failure("expected unqualified name")
     }
 
     let isFriend = cursor.skip("F")
     if isFriend && cursor.isAtEnd {
-      throw failure("expected unqualified name")
+      throw cursor.failure("expected unqualified name")
     }
 
     var name: NodeID
@@ -465,7 +464,7 @@ struct Parser {
     } else {
       switch c {
       case "C", "D":
-        throw failure("constructor/destructor not in nested name")
+        throw cursor.failure("constructor/destructor not in nested name")
       case "L":
         cursor.advance()
         name = try parseSourceName()
@@ -473,7 +472,7 @@ struct Parser {
       case "U":
         name = try parseUnnamedName()
       default:
-        throw failure("expected unqualified name")
+        throw cursor.failure("expected unqualified name")
       }
     }
 
@@ -495,7 +494,7 @@ struct Parser {
   @inline(never)
   private mutating func parseUnnamedName() throws(DemangleError) -> NodeID {
     if cursor.remaining < 2 {
-      throw failure("expected closure or unnamed type", at: cursor.position + 1)
+      throw cursor.failure("expected closure or unnamed type", at: cursor.position + 1)
     }
     switch cursor.peek(ahead: 1) {
     case "b":
@@ -509,7 +508,7 @@ struct Parser {
     case "t":
       return try parseUnnamedType()
     default:
-      throw failure("expected closure or unnamed type", at: cursor.position + 1)
+      throw cursor.failure("expected closure or unnamed type", at: cursor.position + 1)
     }
   }
 
@@ -520,10 +519,10 @@ struct Parser {
   private mutating func parseIdentifier() throws(DemangleError) -> String {
     let length = try cursor.parseNumber()
     if length <= 0 {
-      throw failure("expected positive number")
+      throw cursor.failure("expected positive number")
     }
     if cursor.remaining < length {
-      throw failure("not enough characters for identifier")
+      throw cursor.failure("not enough characters for identifier")
     }
     var identifier = cursor.text(count: length)
     if cursor.hasPrefix("_GLOBAL_") && length > 10, let c = cursor.peek(ahead: 8),
@@ -552,7 +551,7 @@ struct Parser {
     op: NodeID, arity: Int
   ) {
     if cursor.remaining < 2 {
-      throw failure("missing operator code")
+      throw cursor.failure("missing operator code")
     }
     let start = cursor.position
     let code = cursor.text(count: 2)
@@ -573,7 +572,7 @@ struct Parser {
     } else if let op = operators[code] {
       return (try tree.add(.operator(op.spelling)), op.arity)
     } else {
-      throw failure("unrecognized operator code", at: start)
+      throw cursor.failure("unrecognized operator code", at: start)
     }
   }
 
@@ -606,12 +605,12 @@ struct Parser {
     let start = cursor.position
     var length = try cursor.parseNumber()
     if length <= 1 {
-      throw failure("java resource length less than 1", at: start)
+      throw cursor.failure("java resource length less than 1", at: start)
     }
     try cursor.require("_", else: "expected _ after number")
     length -= 1
     if cursor.remaining < length {
-      throw failure("not enough characters for java resource length")
+      throw cursor.failure("not enough characters for java resource length")
     }
     let escaped = Array(cursor.bytes(count: length))
     cursor.advance(length)
@@ -622,7 +621,7 @@ struct Parser {
         resource.append(escaped[i])
       } else {
         if escaped.count <= i + 1 {
-          throw failure("java resource escape at end of string", at: cursor.position - 1)
+          throw cursor.failure("java resource escape at end of string", at: cursor.position - 1)
         }
         i += 1
         switch Unicode.Scalar(escaped[i]) {
@@ -633,7 +632,7 @@ struct Parser {
         case "$":
           resource.append(UInt8(ascii: "$"))
         default:
-          throw failure(
+          throw cursor.failure(
             "unrecognized java resource escape", at: cursor.position - (length - i - 1))
         }
       }
@@ -647,7 +646,7 @@ struct Parser {
   private mutating func parseSpecialName() throws(DemangleError) -> NodeID {
     if cursor.skip("T") {
       guard let c = cursor.peek() else {
-        throw failure("expected special name code")
+        throw cursor.failure("expected special name code")
       }
       cursor.advance()
       switch c {
@@ -677,7 +676,7 @@ struct Parser {
         let start = cursor.position
         let offset = try cursor.parseNumber()
         if offset < 0 {
-          throw failure("expected positive offset", at: start)
+          throw cursor.failure("expected positive offset", at: start)
         }
         try cursor.require("_", else: "expected _ after number")
         let base = try parseType(inCast: false)
@@ -691,13 +690,13 @@ struct Parser {
       case "W":
         return try tree.add(.special(prefix: "TLS wrapper function for ", parseName().name))
       default:
-        throw failure("unrecognized special T name code")
+        throw cursor.failure("unrecognized special T name code")
       }
     }
 
     cursor.expect("G")
     guard let c = cursor.peek() else {
-      throw failure("expected special name code")
+      throw cursor.failure("expected special name code")
     }
     cursor.advance()
     switch c {
@@ -711,7 +710,7 @@ struct Parser {
       return try tree.add(.special(prefix: "hidden alias for ", parseEncoding()))
     case "T":
       guard let c = cursor.peek() else {
-        throw failure("expected special GT name code")
+        throw cursor.failure("expected special GT name code")
       }
       cursor.advance()
       let encoding = try parseEncoding()
@@ -722,18 +721,18 @@ struct Parser {
       return try parseJavaResource()
     case "I":
       guard let module = try parseModuleName(parent: nil) else {
-        throw failure("expected module after GI")
+        throw cursor.failure("expected module after GI")
       }
       return try tree.add(.special(prefix: "initializer for module ", module))
     default:
-      throw failure("unrecognized special G name code")
+      throw cursor.failure("unrecognized special G name code")
     }
   }
 
   /// A thunk's call offset, which is not printed.
   private mutating func skipCallOffset() throws(DemangleError) {
     guard let code = cursor.peek() else {
-      throw failure("missing call offset")
+      throw cursor.failure("missing call offset")
     }
     cursor.advance()
     try skipCallOffset(after: code)
@@ -749,7 +748,7 @@ struct Parser {
       try cursor.require("_", else: "expected _ after number")
       _ = try cursor.parseNumber()
     default:
-      throw failure("unrecognized call offset code", at: cursor.position - 1)
+      throw cursor.failure("unrecognized call offset code", at: cursor.position - 1)
     }
     try cursor.require("_", else: "expected _ after call offset")
   }
@@ -868,25 +867,26 @@ private let operators: [String: (spelling: String, arity: Int)] = [
 
 extension Tree {
   /// The template whose parameters a function's encoding refers to, if its name is one.
-  func template(naming name: NodeID) -> NodeID? {
+  mutating func template(naming name: NodeID) throws(DemangleError) -> NodeID? {
+    try step()
     switch self[name] {
     case .template:
       return name
     case .qualified(_, let unqualified, let isLocal):
       if isLocal {
-        return template(naming: unqualified)
+        return try template(naming: unqualified)
       }
       if case .constructor = self[unqualified] {
-        return template(naming: unqualified)
+        return try template(naming: unqualified)
       }
     case .methodWithQualifiers(let method, _, _):
-      return template(naming: method)
+      return try template(naming: method)
     case .constructor(_, let base):
       if let base {
-        return template(naming: base)
+        return try template(naming: base)
       }
     case .constraint(let constrained, _):
-      return template(naming: constrained)
+      return try template(naming: constrained)
     default:
       break
     }
@@ -894,9 +894,10 @@ extension Tree {
   }
 
   /// The last component of a name, which a constructor or destructor in its scope is named for.
-  func unqualifiedName(of name: NodeID) -> NodeID {
+  mutating func unqualifiedName(of name: NodeID) throws(DemangleError) -> NodeID {
     var name = name
     while true {
+      try step()
       switch self[name] {
       case .template(let inner, _), .qualified(_, let inner, _), .tagged(let inner, _):
         name = inner
@@ -906,14 +907,14 @@ extension Tree {
     }
   }
 
-  /// The cast operator inside the name parseUnqualifiedName answered as a cast.
   /// The cast under what `parseUnqualifiedName` wraps around it, outermost first: friend, ABI tags, module.
-  func castInside(_ name: NodeID) -> NodeID {
+  mutating func castInside(_ name: NodeID) throws(DemangleError) -> NodeID {
     var name = name
     if case .friend(let inner) = self[name] {
       name = inner
     }
     while case .tagged(let inner, _) = self[name] {
+      try step()
       name = inner
     }
     if case .moduleEntity(_, let inner) = self[name] {
@@ -925,27 +926,29 @@ extension Tree {
     return name
   }
 
-  func hasReturnType(_ a: NodeID) -> Bool {
+  mutating func hasReturnType(_ a: NodeID) throws(DemangleError) -> Bool {
+    try step()
     switch self[a] {
     case .qualified(_, let name, let isLocal):
-      return isLocal ? hasReturnType(name) : false
+      return isLocal ? try hasReturnType(name) : false
     case .template(let name, _):
-      return !isConstructorDestructorOrConversion(name)
+      return try !isConstructorDestructorOrConversion(name)
     case .typeWithQualifiers(let base, _):
-      return hasReturnType(base)
+      return try hasReturnType(base)
     case .methodWithQualifiers(let method, _, _):
-      return hasReturnType(method)
+      return try hasReturnType(method)
     case .constraint(let name, _):
-      return hasReturnType(name)
+      return try hasReturnType(name)
     default:
       return false
     }
   }
 
-  func isConstructorDestructorOrConversion(_ a: NodeID) -> Bool {
+  mutating func isConstructorDestructorOrConversion(_ a: NodeID) throws(DemangleError) -> Bool {
+    try step()
     switch self[a] {
     case .qualified(_, let name, _):
-      return isConstructorDestructorOrConversion(name)
+      return try isConstructorDestructorOrConversion(name)
     case .constructor, .destructor, .cast:
       return true
     default:

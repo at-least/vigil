@@ -176,6 +176,8 @@ extension Demangler {
       let label: Node
       if isOldMangling {
         var name: Node?
+        // the update makes the list of parameters anew
+        try budget.draw(steps: parameterCount)
         try labeledType.update(at: pathToTuple + [position]) { (element) throws(Failure) in
           if let nameIndex = element.children.firstIndex(where: { $0.kind == .tupleElementName }) {
             name = try Node(.identifier, text: element.child(at: nameIndex).requiredText)

@@ -1,5 +1,7 @@
 // Copyright (c) 2015 The Go Authors. All rights reserved. BSD-3-Clause (THIRD_PARTY_NOTICES.md).
 
+import Budget
+
 struct NodeID: Hashable {
   fileprivate let index: Int
 }
@@ -108,29 +110,20 @@ enum Node {
 /// 8 MiB); the deepest test name needs 43.
 let maxDepth = 256
 
-/// The most nodes one name's tree holds. A substitution's or a pack expansion's copy can hold copies of the one before,
-/// and a cast's template arguments are read again by the prefix, so a few hundred bytes could ask for 2^30 nodes; the
-/// largest tree of the recorded names holds 582.
-let maxNodes = 1 << 16
-
 /// The nodes of one demangled name, addressed by index: substitutions share nodes and make cycles, and a node changed in
-/// place is changed for every holder.
-struct Tree {
-  private var nodes: [Node] = []
+/// place is changed for every holder. A printer holds them and not their tree, whose budget would lie on the stack at
+/// each level of its calls.
+struct Nodes {
+  private var list: [Node] = []
 
-  /// Appends `node`, refusing it past `maxNodes`: every node of a name is made here, so no path of the parse, a copy's
-  /// or a reading taken back included, makes more.
-  mutating func add(_ node: Node) throws(DemangleError) -> NodeID {
-    if nodes.count >= maxNodes {
-      throw .tooLarge
-    }
-    nodes.append(node)
-    return NodeID(index: nodes.count - 1)
+  fileprivate(set) subscript(_ id: NodeID) -> Node {
+    get { list[id.index] }
+    set { list[id.index] = newValue }
   }
 
-  subscript(_ id: NodeID) -> Node {
-    get { nodes[id.index] }
-    set { nodes[id.index] = newValue }
+  fileprivate mutating func append(_ node: Node) -> NodeID {
+    list.append(node)
+    return NodeID(index: list.count - 1)
   }
 
   func text(of name: NodeID) -> String {
@@ -147,14 +140,6 @@ struct Tree {
     return args
   }
 
-  mutating func appendTemplateArg(_ arg: NodeID, to template: NodeID) {
-    guard case .template(let name, var args) = self[template] else {
-      fatalError("appendTemplateArg(_:to:) to a node that is no template")
-    }
-    args.append(arg)
-    self[template] = .template(name: name, args: args)
-  }
-
   func isBuiltin(_ id: NodeID, named name: String) -> Bool {
     guard case .builtin(let builtin) = self[id] else {
       return false
@@ -162,17 +147,64 @@ struct Tree {
     return builtin == name
   }
 
-  func printsNothing(_ a: NodeID) -> Bool {
+  func printsNothing(_ a: NodeID, budget: inout WorkBudget) throws(DemangleError) -> Bool {
+    try budget.draw()
     switch self[a] {
     case .argumentPack(let args):
-      return args.allSatisfy(printsNothing)
+      for arg in args where try !printsNothing(arg, budget: &budget) {
+        return false
+      }
+      return true
     case .expressionList(let exprs):
       return exprs.isEmpty
     case .packExpansion(let base, let pack):
-      return pack != nil && printsNothing(base)
+      return pack == nil ? false : try printsNothing(base, budget: &budget)
     default:
       return false
     }
+  }
+}
+
+/// The nodes of a name being read, and its budget.
+///
+/// A name of a few hundred bytes can ask for 2^30 nodes, as a substitution's or a pack expansion's copy can hold copies
+/// of the one before and a cast's template arguments are read again by the prefix; and for 2^30 visits of a few nodes
+/// it shares. So every node made and every node a walk visits is drawn from the name's budget.
+struct Tree {
+  private(set) var nodes = Nodes()
+  var budget: WorkBudget
+
+  init(budget: WorkBudget) {
+    self.budget = budget
+  }
+
+  /// Draws `count` steps: a node visited, or the turns of a loop over what a node or the name holds.
+  mutating func step(_ count: Int = 1) throws(DemangleError) {
+    try budget.draw(steps: count)
+  }
+
+  /// Appends `node`: every node of a name is made here, so no path of the parse, a copy's or a reading taken back
+  /// included, makes one that is not drawn.
+  mutating func add(_ node: Node) throws(DemangleError) -> NodeID {
+    try step()
+    let id = nodes.append(node)
+    try budget.draw(bytes: self[id].heldBytes)
+    return id
+  }
+
+  subscript(_ id: NodeID) -> Node {
+    get { nodes[id] }
+    set { nodes[id] = newValue }
+  }
+
+  /// Draws the list too, which is copied.
+  mutating func appendTemplateArg(_ arg: NodeID, to template: NodeID) throws(DemangleError) {
+    guard case .template(let name, var args) = self[template] else {
+      fatalError("appendTemplateArg(_:to:) to a node that is no template")
+    }
+    try step(args.count + 1)
+    args.append(arg)
+    self[template] = .template(name: name, args: args)
   }
 
   /// Visits `id` and, while `visit` answers true, its children; `depth` counts the walks this one is nested in.
@@ -180,6 +212,7 @@ struct Tree {
     _ id: NodeID, depth: Int,
     _ visit: (NodeID, inout Tree, Int) throws(DemangleError) -> Bool
   ) throws(DemangleError) {
+    try step()
     let depth = depth + 1
     if depth > maxDepth {
       throw .tooDeep
@@ -200,6 +233,7 @@ struct Tree {
     _ id: NodeID, depth: Int, skip: (NodeID, Tree) -> Bool,
     replace: (NodeID, inout Tree, Int) throws(DemangleError) -> NodeID?
   ) throws(DemangleError) -> NodeID? {
+    try step()
     let depth = depth + 1
     if depth > maxDepth {
       throw .tooDeep
@@ -228,7 +262,52 @@ struct Tree {
   }
 }
 
+extension WorkBudget {
+  /// `step(_:)` for the demangler, which throws DemangleError. A call of its own, as what is put inside a function that
+  /// calls itself is held on the stack at each of its levels.
+  @inline(never)
+  mutating func draw(steps count: Int = 1) throws(DemangleError) {
+    do {
+      try step(count)
+    } catch {
+      throw .tooLarge
+    }
+  }
+
+  /// `allocate(_:)` for the demangler, which throws DemangleError.
+  @inline(never)
+  mutating func draw(bytes count: Int) throws(DemangleError) {
+    do {
+      try allocate(count)
+    } catch {
+      throw .tooLarge
+    }
+  }
+}
+
 extension Node {
+  /// What the tree holds for the node: its place, its text and its list of children.
+  var heldBytes: Int {
+    let list: Int
+    switch self {
+    case .name(let text), .operator(let text), .clone(_, let text), .literal(_, let text, _),
+      .transformed(let text, _):
+      return MemoryLayout<Node>.stride + text.utf8.count
+    case .template(_, let nodes), .qualifiers(let nodes), .qualifier(_, let nodes),
+      .function(_, let nodes, _), .argumentPack(let nodes), .sizeofArgs(let nodes),
+      .templateTemplateParam(_, let nodes, _), .expressionList(let nodes),
+      .structuredBindings(let nodes), .enableIf(_, let nodes):
+      list = nodes.count
+    case .closure(let templateArgs, _, let parameters, _, _):
+      list = templateArgs.count + parameters.count
+    case .requires(let parameters, let requirements):
+      list = parameters.count + requirements.count
+    default:
+      list = 0
+    }
+    return MemoryLayout<Node>.stride + list * MemoryLayout<NodeID>.stride
+  }
+
   /// The node with each child `transform` answers for replaced, or nil when it answers nil for every child. Children
   /// are offered in field order; a template parameter's template is no child.
   func mappingChildren(_ transform: (NodeID) throws(DemangleError) -> NodeID?) throws(DemangleError)

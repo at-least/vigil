@@ -7,15 +7,21 @@
 // demangles), 4-asserts (a C++ assert refuses the name), 5-recursion-guard, 6-printer-bounds, 7-const-prop-guard and
 // 8-empty-children-guard; a move to another Swift tag keeps them.
 
+public import Budget
+
 // Not the runtime's swift_demangle: it ends the process on malformed names, six of testdata/swiftdemangle/names.txt's
 // on Swift 6.4.3.
-// Names past maxNameBytes and trees past maxTreeDepth are refused, since a Swift stack overflow ends the server.
+// Names past maxNameBytes and trees past maxTreeDepth are refused, since a Swift stack overflow ends the server. A name
+// of a hundred bytes can ask for work of its own size squared or worse, as a substitution takes a repeat count and puts
+// one node in many places: what is pushed, visited, copied or rebuilt is drawn from the name's budget.
 
 public enum DemangleError: Error, Equatable, Sendable, CustomStringConvertible {
   case malformed(name: String, reason: String)
   case tooLong(name: String)
   case tooDeep(name: String)
   case printsTooLong(name: String)
+  /// Reading the name takes more than its budget.
+  case tooLarge(name: String)
 
   public var description: String {
     switch self {
@@ -27,6 +33,8 @@ public enum DemangleError: Error, Equatable, Sendable, CustomStringConvertible {
       "swiftdemangle: mangled name nests too deep: \(name.prefix(200).debugDescription)"
     case .printsTooLong(let name):
       "swiftdemangle: demangled name too long: \(name.debugDescription) prints to \(maxOutputBytes) bytes or more"
+    case .tooLarge(let name):
+      "swiftdemangle: mangled name takes more work than a name's budget: \(name.prefix(200).debugDescription)"
     }
   }
 }
@@ -37,27 +45,54 @@ let maxNameBytes = 8192
 enum Failure: Error, Equatable {
   case malformed(String)
   case tooDeep
+  case tooLarge
 }
 
-func demangleTree(_ mangledName: String) throws(Failure) -> Node {
-  var demangler = try Demangler(mangledName)
+extension WorkBudget {
+  /// `step(_:)` for the demangler, which throws Failure.
+  @inline(never)
+  mutating func draw(steps count: Int = 1) throws(Failure) {
+    do {
+      try step(count)
+    } catch {
+      throw .tooLarge
+    }
+  }
+
+  /// `allocate(_:)` for the demangler, which throws Failure.
+  @inline(never)
+  mutating func draw(bytes count: Int) throws(Failure) {
+    do {
+      try allocate(count)
+    } catch {
+      throw .tooLarge
+    }
+  }
+}
+
+func demangleTree(_ mangledName: String, budget: inout WorkBudget) throws(Failure) -> Node {
+  var demangler = try Demangler(mangledName, budget: budget)
+  defer { budget = demangler.budget }
   return try demangler.parseSymbol()
 }
 
+/// Draws what it does from `budget`, the name's own (`WorkBudget.ofAName`).
 /// A name that does not demangle, or prints as nothing, throws malformed where swift-demangle prints it unchanged.
-public func demangle(_ mangledName: String, options: DemangleOptions) throws(DemangleError)
-  -> String
-{
+public func demangle(
+  _ mangledName: String, options: DemangleOptions, budget: inout WorkBudget
+) throws(DemangleError) -> String {
   if mangledName.utf8.count > maxNameBytes {
     throw .tooLong(name: mangledName)
   }
   let demangled: String
   do throws(Failure) {
-    demangled = try printed(demangleTree(mangledName), options: options, depth: 0)
+    let root = try demangleTree(mangledName, budget: &budget)
+    demangled = try printed(root, options: options, depth: 0, budget: &budget)
   } catch {
     switch error {
     case .malformed(let reason): throw .malformed(name: mangledName, reason: reason)
     case .tooDeep: throw .tooDeep(name: mangledName)
+    case .tooLarge: throw .tooLarge(name: mangledName)
     }
   }
   if demangled.utf8.count >= maxOutputBytes {

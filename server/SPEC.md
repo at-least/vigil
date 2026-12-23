@@ -1550,7 +1550,7 @@ Each was met in the Go server this one replaces or in the Swift ports, but 16, w
     frames are remapped one at a time until an exception's frames are kept. A number from outside is checked before
     arithmetic or a subscript uses it: a universal Mach-O's slices are at most `maxUniversalSlices` and apart, an ELF's compressed
     sections inflate to `maxInflatedSectionBytes` together, units read `.debug_abbrev` once, a LEB128 is at most `maxLEB128Bytes`, CxxDemangle
-    prints at most `maxOutputBytes` and parses a name into at most `maxNodes` nodes, one obfuscated frame retraces to at most `maxFramesPerFrame` and an exception keeps at most
+    prints at most `maxOutputBytes`, one obfuscated frame retraces to at most `maxFramesPerFrame` and an exception keeps at most
     `maxFramesPerException` frames. Held by a test of each bound, and of each input once crafted to abort or
     hang a reader (`CraftedInputs`, which the readers' tests build), and by the gate: a swift-syntax check refuses a
     `for`, `while` or `repeat` loop in DebugInfo, Retrace, Reports, Symbolicate or the Tombstone reader whose body does
@@ -1569,8 +1569,14 @@ Each was met in the Go server this one replaces or in the Swift ports, but 16, w
     `symbolicate`, with a report of 64 causes naming it), a new seed each run, with `SWIFT_DETERMINISTIC_HASHING` set so
     one repeats; its watchdog fails the gate when one input takes more than 20 s of processor time or the process grows past `maxBytes` and 512
     MiB resident (checked after each input as well), leaving the input; on Linux it caps its own address space at
-    4 GiB, and the gate its run at 120 s. The demanglers are left out of the rule: a name's length and its nesting are bounded
-    where it is read, so no loop of theirs outgrows its name.
+    4 GiB, and the gate its run at 120 s. Some of its inputs are C++ and Swift names, recorded and crafted ones with a part
+    repeated, each repeat naming what the one before it added.
+    What a C++ or a Swift name costs does not follow from its length: a substitution names a part again, so a walk of a
+    few nodes visits 2^depth of them, and a repeat count makes up to `maxRepeatCount` of one. Each name is therefore read within a budget
+    of its own (`WorkBudget.ofAName`: `stepsPerName` and `bytesPerName`), from which every node made or pushed, every
+    visit of a walk and every list made anew is drawn; a name past it stands in its frame as the file holds it, and the
+    rest of the file is read. What the names of a report's frames take is drawn from the report's budget as well. The
+    swift-syntax check of loops leaves the demanglers out, as what outgrows a name there is recursion, which it does not see.
 11. **A refusal worded in an internal term.** Errors are typed (`throws(IngestRefusal)`, `throws(UploadRefusal)`,
     `throws(Refusal)`, `throws(QueryRefusal)`, `throws(AdminRefusal)`, a storage failure a case of the last two), and one switch per surface maps each case to its status and words. Held by the compiler's
     exhaustiveness.

@@ -1,10 +1,11 @@
 // Copyright (c) 2017 Sentry (https://sentry.io) and individual contributors; MIT (THIRD_PARTY_NOTICES.md).
 
+import Budget
 import CxxDemangle
 import SwiftDemangle
 
-/// Nil where the name does not demangle; `.unknown` takes the language from the name's form.
-func demangleFunction(_ name: String, language: Language) -> String? {
+/// Nil where the name does not demangle, or takes more than `budget`, its own; `.unknown` takes the language from the name's form.
+func demangleFunction(_ name: String, language: Language, budget: inout WorkBudget) -> String? {
   if isMaybeMD5(name) {
     return name
   }
@@ -16,14 +17,14 @@ func demangleFunction(_ name: String, language: Language) -> String? {
       return name
     }
     if isMaybeCpp(name) {
-      return demangleCpp(name)
+      return demangleCpp(name, budget: &budget)
     }
     return nil
   case .cpp, .rust:
     // Rust's names are not demangled: one in its older mangling is a C++ name by its form and prints as one
-    return demangleCpp(name)
+    return demangleCpp(name, budget: &budget)
   case .swift:
-    return try? SwiftDemangle.demangle(name, options: .simplifiedUI)
+    return try? SwiftDemangle.demangle(name, options: .simplifiedUI, budget: &budget)
   case .unknown, .c, .d, .go:
     return nil
   }
@@ -70,10 +71,10 @@ private func isHexDigit(_ c: UInt8) -> Bool {
 /// A longer demangling fails and the raw name is kept, as the tools' bounded demangler buffer does.
 private let maxCppDemangled = 4096
 
-private func demangleCpp(_ name: String) -> String? {
+private func demangleCpp(_ name: String, budget: inout WorkBudget) -> String? {
   guard isMaybeCpp(name),
     let demangled = try? CxxDemangle.demangle(
-      strippingHashSuffix(name), includingReturnType: false),
+      strippingHashSuffix(name), includingReturnType: false, budget: &budget),
     demangled.utf8.count <= maxCppDemangled
   else {
     return nil

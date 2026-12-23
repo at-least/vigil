@@ -1,8 +1,11 @@
 // Copyright (c) 2015 The Go Authors. All rights reserved. BSD-3-Clause (THIRD_PARTY_NOTICES.md).
 
+import Budget
+
 extension Tree {
-  func description(of root: NodeID) throws(DemangleError) -> String {
-    var printer = Printer(tree: self)
+  mutating func description(of root: NodeID) throws(DemangleError) -> String {
+    var printer = Printer(nodes: nodes, budget: budget)
+    defer { budget = printer.budget }
     try printer.print(root)
     // print checks the bound before each node, so the last node's bytes may pass it
     guard printer.output.count <= maxOutputBytes else {
@@ -15,10 +18,46 @@ extension Tree {
 /// The most a demangling prints: the longest name the recorded answers hold is far below it.
 let maxOutputBytes = 1 << 16
 
+// Of the nodes, not of the printer: a printer that only reads itself in a call's arguments is copied for them, onto the
+// stack at each level of its own calls.
+extension Nodes {
+  fileprivate func operatorName(_ op: NodeID) -> String? {
+    guard case .operator(let name) = self[op] else {
+      return nil
+    }
+    return name
+  }
+
+  fileprivate func isDesignatedInitializer(_ x: NodeID) -> Bool {
+    switch self[x] {
+    case .binary(let op, let left, _):
+      guard let name = operatorName(op) else {
+        return false
+      }
+      if name == "]=" {
+        return true
+      }
+      if name != "=" {
+        return false
+      }
+      if case .literal = self[left] {
+        return false
+      }
+      return true
+    case .trinary(let op, _, _, _):
+      return operatorName(op) == "[...]="
+    default:
+      return false
+    }
+  }
+}
+
 /// A type is printed inside out: its declarator parts (`*`, `&`, a function's parameters, an array's dimension) wait on
 /// `inner` until the part they wrap has printed, and the innermost prints them.
 private struct Printer {
-  let tree: Tree
+  let nodes: Nodes
+  /// The tree's, which takes it back.
+  var budget: WorkBudget
 
   private var isInLambdaTemplateArgs = false
 
@@ -33,8 +72,9 @@ private struct Printer {
 
   private var depth = 0
 
-  init(tree: Tree) {
-    self.tree = tree
+  init(nodes: Nodes, budget: WorkBudget) {
+    self.budget = budget
+    self.nodes = nodes
   }
 
   private mutating func write(_ s: String) {
@@ -62,10 +102,12 @@ private struct Printer {
     guard output.count <= maxOutputBytes else {
       throw .printsTooLong
     }
+    // bounded by maxDepth
     var c = 0
     for v in printing where v == a {
       c += 1
       if c > 1 {
+        try budget.draw()
         return
       }
     }
@@ -75,6 +117,7 @@ private struct Printer {
   }
 
   private mutating func printWithoutCheck(_ a: NodeID) throws(DemangleError) {
+    try budget.draw()
     depth += 1
     defer { depth -= 1 }
     if depth > maxDepth {
@@ -88,7 +131,7 @@ private struct Printer {
   {
     var first = true
     for a in args {
-      if skippingEmpty && tree.printsNothing(a) {
+      if skippingEmpty, try nodes.printsNothing(a, budget: &budget) {
         continue
       }
       if !first {
@@ -109,7 +152,7 @@ private struct Printer {
   private mutating func printInnerButMethodQualifiers() throws(DemangleError) -> [NodeID] {
     var methods: [NodeID] = []
     while let a = inner.popLast() {
-      if case .methodWithQualifiers = tree[a] {
+      if case .methodWithQualifiers = nodes[a] {
         methods.append(a)
       } else {
         try printInner(a)
@@ -137,7 +180,7 @@ private struct Printer {
 
   private mutating func parenthesize(_ value: NodeID) throws(DemangleError) {
     let paren: Bool
-    switch tree[value] {
+    switch nodes[value] {
     case .name, .initializerList, .this, .functionParam:
       paren = false
     case .qualified(_, _, let isLocal):
@@ -155,23 +198,16 @@ private struct Printer {
   }
 
   private mutating func printOperatorSpelling(_ op: NodeID) throws(DemangleError) {
-    if case .operator(let name) = tree[op] {
+    if case .operator(let name) = nodes[op] {
       write(name)
     } else {
       try print(op)
     }
   }
 
-  private func operatorName(_ op: NodeID) -> String? {
-    guard case .operator(let name) = tree[op] else {
-      return nil
-    }
-    return name
-  }
-
   /// The declarator part of `a` alone, printed once what it wraps has printed.
   private mutating func printInner(_ a: NodeID) throws(DemangleError) {
-    switch tree[a] {
+    switch nodes[a] {
     case .typed(let name, _):
       try print(name)
     case .typeWithQualifiers(_, let qualifiers):
@@ -220,7 +256,7 @@ private struct Printer {
       try print(name)
     case .templateParamPack(let param):
       write("...")
-      if case .nonTypeTemplateParam(let name, _) = tree[param] {
+      if case .nonTypeTemplateParam(let name, _) = nodes[param] {
         try print(name)
       }
     default:
@@ -232,10 +268,10 @@ private struct Printer {
     var space = " "
     while let last = inner.last {
       var element = last
-      if case .typeWithQualifiers(let base, _) = tree[element] {
+      if case .typeWithQualifiers(let base, _) = nodes[element] {
         element = base
       }
-      if case .array = tree[element] {
+      if case .array = nodes[element] {
         if element == last {
           space = ""
         }
@@ -259,7 +295,7 @@ private struct Printer {
     var paren = false
     var space = false
     for a in inner.reversed() {
-      switch tree[a] {
+      switch nodes[a] {
       case .pointer, .reference, .rvalueReference:
         paren = true
       case .typeWithQualifiers, .complex, .imaginary, .pointerToMember:
@@ -320,31 +356,8 @@ private struct Printer {
     }
   }
 
-  private func isDesignatedInitializer(_ x: NodeID) -> Bool {
-    switch tree[x] {
-    case .binary(let op, let left, _):
-      guard let name = operatorName(op) else {
-        return false
-      }
-      if name == "]=" {
-        return true
-      }
-      if name != "=" {
-        return false
-      }
-      if case .literal = tree[left] {
-        return false
-      }
-      return true
-    case .trinary(let op, _, _, _):
-      return operatorName(op) == "[...]="
-    default:
-      return false
-    }
-  }
-
   private mutating func printNode(_ id: NodeID) throws(DemangleError) {
-    switch tree[id] {
+    switch nodes[id] {
     case .name(let text):
       write(text)
 
@@ -386,7 +399,7 @@ private struct Printer {
       guard let template else {
         fatalError("a template parameter is printed with no template")
       }
-      let args = tree.templateArgs(of: template)
+      let args = nodes.templateArgs(of: template)
       guard index < args.count else {
         fatalError("a template parameter's index is past its template's arguments")
       }
@@ -414,9 +427,10 @@ private struct Printer {
       write(name)
       if !exprs.isEmpty {
         write("(")
+        try budget.draw(steps: exprs.count)
         var first = true
         for e in exprs {
-          if case .expressionList(let list) = tree[e], list.isEmpty {
+          if case .expressionList(let list) = nodes[e], list.isEmpty {
             continue
           }
           if !first {
@@ -509,7 +523,7 @@ private struct Printer {
         write("_Sat ")
       }
       // The standard demangler skips printing "int".
-      if !tree.isBuiltin(base, named: "int") {
+      if !nodes.isBuiltin(base, named: "int") {
         try print(base)
         write(" ")
       }
@@ -585,15 +599,16 @@ private struct Printer {
       }
 
     case .sizeofPack(let pack):
-      guard case .argumentPack(let args) = tree[pack] else {
+      guard case .argumentPack(let args) = nodes[pack] else {
         fatalError("sizeof... of a node that is no argument pack")
       }
       write("\(args.count)")
 
     case .sizeofArgs(let args):
+      try budget.draw(steps: args.count)
       var c = 0
       for a in args {
-        switch tree[a] {
+        switch nodes[a] {
         case .argumentPack(let pack):
           c += pack.count
         case .expressionList(let exprs):
@@ -668,7 +683,7 @@ private struct Printer {
 
       inner = [id]
       var nonTypeName: NodeID?
-      if case .nonTypeTemplateParam(let name, let type) = tree[param] {
+      if case .nonTypeTemplateParam(let name, let type) = nodes[param] {
         nonTypeName = name
         try print(type)
       } else {
@@ -696,13 +711,13 @@ private struct Printer {
       try printBinary(id, op: op, left: left, right: right)
 
     case .trinary(_, let first, let second, let third):
-      if isDesignatedInitializer(id) {
+      if nodes.isDesignatedInitializer(id) {
         write("[")
         try print(first)
         write(" ... ")
         try print(second)
         write("]")
-        if isDesignatedInitializer(third) {
+        if nodes.isDesignatedInitializer(third) {
           try print(third)
         } else {
           write("=")
@@ -773,7 +788,7 @@ private struct Printer {
       write("[]")
       if case .closure(
         let templateArgs, let templateArgsConstraint, let parameters, _, let callConstraint) =
-        tree[closure]
+        nodes[closure]
       {
         try printClosureSignature(
           templateArgs: templateArgs, templateArgsConstraint: templateArgsConstraint,
@@ -785,8 +800,9 @@ private struct Printer {
       try printList(exprs)
 
     case .initializerList(let type, let exprs):
-      if let type, case .array(_, let element) = tree[type], case .builtin("char") = tree[element],
-        printAsString(exprs)
+      if let type, case .array(_, let element) = nodes[type],
+        case .builtin("char") = nodes[element],
+        try printAsString(exprs)
       {
         return
       }
@@ -922,10 +938,10 @@ private struct Printer {
   private mutating func printUnary(
     op opID: NodeID, operand: NodeID, isSuffix: Bool, isSizeofType: Bool
   ) throws(DemangleError) {
-    let op = operatorName(opID)
+    let op = nodes.operatorName(opID)
     var operand = operand
 
-    if op == "&", case .typed(let name, let type) = tree[operand], case .function = tree[type] {
+    if op == "&", case .typed(let name, let type) = nodes[operand], case .function = nodes[type] {
       operand = name
     }
 
@@ -935,7 +951,7 @@ private struct Printer {
 
     if let op {
       write(op)
-    } else if case .cast(let to) = tree[opID] {
+    } else if case .cast(let to) = nodes[opID] {
       write("(")
       try print(to)
       write(")")
@@ -960,7 +976,7 @@ private struct Printer {
   private mutating func printBinary(_ id: NodeID, op opID: NodeID, left: NodeID, right: NodeID)
     throws(DemangleError)
   {
-    let op = operatorName(opID)
+    let op = nodes.operatorName(opID)
 
     if let op, op.contains("cast") {
       write(op)
@@ -973,7 +989,7 @@ private struct Printer {
       return
     }
 
-    if let op, isDesignatedInitializer(id) {
+    if let op, nodes.isDesignatedInitializer(id) {
       if op == "=" {
         write(".")
       } else {
@@ -983,7 +999,7 @@ private struct Printer {
       if op == "]=" {
         write("]")
       }
-      if isDesignatedInitializer(right) {
+      if nodes.isDesignatedInitializer(right) {
         try print(right)
       } else {
         write("=")
@@ -1001,8 +1017,8 @@ private struct Printer {
     var left = left
     var skipParens = false
 
-    if let op, op.hasPrefix("()"), case .typed(let name, let type) = tree[left] {
-      if case .function(let returnType, _, _) = tree[type] {
+    if let op, op.hasPrefix("()"), case .typed(let name, let type) = nodes[left] {
+      if case .function(let returnType, _, _) = nodes[type] {
         if returnType == nil {
           left = name
         } else if op != "() " {
@@ -1045,7 +1061,7 @@ private struct Printer {
     throws(DemangleError)
   {
     var isFloat = false
-    if case .builtin(let name) = tree[type] {
+    if case .builtin(let name) = nodes[type] {
       if let suffix = integerLiteralSuffixes[name] {
         if isNegative {
           write("-")
@@ -1089,15 +1105,16 @@ private struct Printer {
   }
 
   /// Prints a char array's initializer as a string literal; false, printing nothing, when an element is no char.
-  private mutating func printAsString(_ exprs: NodeID) -> Bool {
-    guard case .expressionList(let elements) = tree[exprs] else {
+  private mutating func printAsString(_ exprs: NodeID) throws(DemangleError) -> Bool {
+    guard case .expressionList(let elements) = nodes[exprs] else {
       return false
     }
+    try budget.draw(steps: elements.count)
     let hex = Array("0123456789ABCDEF".utf8)
     var quoted: [UInt8] = [UInt8(ascii: "\"")]
     var inNumericEscape = false
     for e in elements {
-      guard case .literal(_, let value, false) = tree[e] else {
+      guard case .literal(_, let value, false) = nodes[e] else {
         return false
       }
       guard let value = Int(value), (0...255).contains(value) else {

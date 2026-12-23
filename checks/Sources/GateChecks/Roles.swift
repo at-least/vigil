@@ -8,8 +8,9 @@ public enum Role {
     "Budget", "Retrace", "DebugInfo", "SwiftDemangle", "CxxDemangle", "Tombstone", "Reports",
     "Symbolicate",
   ]
-  /// The readers of input from outside whose for, while and repeat loops each draw from a WorkBudget, or say why not. The demanglers are not among them: a
-  /// name's length and its nesting are bounded where they are read, so no loop of theirs outgrows its name.
+  /// The readers of input from outside whose for, while and repeat loops each draw from a WorkBudget, or say why not. The demanglers draw
+  /// from one too, a name's own, and are not among them: what outgrows a name there is a recursion over the parts it
+  /// names again, which a check of loops does not see.
   public static let budgetedReaders: Set<String> = [
     "DebugInfo", "Retrace", "Reports", "Symbolicate", "Tombstone",
   ]

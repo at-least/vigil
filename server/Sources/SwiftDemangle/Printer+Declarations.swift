@@ -9,34 +9,40 @@ enum TypeStyle {
   case function
 }
 
-extension Printer {
-  var closureType: TypeStyle { options.showFunctionArgumentTypes ? .function : .omitted }
-
-  func oneBasedIndex(of node: Node, at position: Int) throws(Failure) -> Int {
-    Int(truncatingIfNeeded: try node.child(at: position).requiredIndex) &+ 1
+extension Node {
+  func oneBasedIndex(at position: Int) throws(Failure) -> Int {
+    Int(truncatingIfNeeded: try child(at: position).requiredIndex) &+ 1
   }
+}
+
+// Of the options, not of the printer: a printer that only reads itself in a call's arguments is copied for them, onto
+// the stack at each level of its own calls.
+extension DemangleOptions {
+  var closureType: TypeStyle { showFunctionArgumentTypes ? .function : .omitted }
 
   func shouldPrintContext(_ context: Node) -> Bool {
     guard context.kind == .module else {
       return true
     }
     switch context.text {
-    case stdlibName: return options.displayStdlibModule
-    case manglingModuleObjC: return options.displayObjCModule
+    case stdlibName: return displayStdlibModule
+    case manglingModuleObjC: return displayObjCModule
     default: return true
     }
   }
+}
 
+extension Printer {
   mutating func printAttachedMacroExpansion(
     _ node: Node, role: String, depth: Int, asPrefixContext: Bool
   ) throws(Failure) -> Node? {
     // A malformed expansion with fewer children would be read past its end.
     try check(node.children.count >= 4, "attached macro expansion has fewer than 4 children")
     let macro = try printed(
-      node.childIfPresent(at: 2), options: DemangleOptions(), depth: depth + 1)
+      node.childIfPresent(at: 2), options: DemangleOptions(), depth: depth + 1, budget: &budget)
     return try printDeclaration(
       node, depth: depth, asPrefixContext: asPrefixContext, style: .omitted,
-      suffix: role + " macro @" + macro + " expansion #", number: oneBasedIndex(of: node, at: 3))
+      suffix: role + " macro @" + macro + " expansion #", number: node.oneBasedIndex(at: 3))
   }
 
   mutating func printAccessor(
@@ -86,7 +92,7 @@ extension Printer {
 
     var postfixContext: Node?
     let context = try declaration.child(at: 0)
-    if shouldPrintContext(context) {
+    if options.shouldPrintContext(context) {
       if isMultiWord {
         postfixContext = context
       } else {
@@ -108,6 +114,7 @@ extension Printer {
       if style == .function {
         var functionType = try required(type, "a declaration's type with no child")
         while functionType.kind == .dependentGenericType {
+          try budget.draw()
           functionType = try functionType.child(at: 1).child(at: 0)
         }
         switch functionType.kind {

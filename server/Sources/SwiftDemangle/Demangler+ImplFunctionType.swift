@@ -131,6 +131,8 @@ extension Demangler {
     let childCount = function.children.count
     for offset in 0..<typedCount {
       let type = try pop(.type)
+      // the update looks at each child's height
+      try budget.draw(steps: childCount)
       try function.updateChild(at: childCount - offset - 1) { (convention) throws(Failure) in
         try convention.append(type)
       }
