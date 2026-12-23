@@ -1181,12 +1181,11 @@ installs.
 - Distinct installs are an exact set of up to `installsPerHour` per group, release and hour, said as "at least" past it:
   no rule needs more than a small exact count, so no HyperLogLog.
 - Reports, bodies, lines, operations, batches and their counts (the count minutes, the installs' hours, `service_days`,
-  `tool_days`) are kept `keptDays`, which the apps' privacy labels declare; rows from the start of that day, by their
-  arrival, so the sweep deletes their rows, then each older day's directory of bodies (`<kind>/<project>/YYYY/MM/DD`,
-  walked as the directories that exist), and a month's or a year's directory it emptied. The sweep never deletes a
-  minute an undecided verification still reads (`earliestMinuteRead`, the window before of a look at its window's end):
-  that bound holds it, whether the sweep runs before a look or after it. Symbol files are never swept: an old build
-  stays on phones for months.
+  `tool_days`) are kept `keptDays`; rows from the start of that day, by their arrival, so the sweep deletes their rows,
+  then each older day's directory of bodies (`<kind>/<project>/YYYY/MM/DD`, walked as the directories that exist), and a
+  month's or a year's directory it emptied. The sweep never deletes a minute an undecided verification still reads
+  (`earliestMinuteRead`, the window before of a look at its window's end): that bound holds it, whether the sweep runs
+  before a look or after it. Symbol files are never swept: an old build stays on phones for months.
 
 ### 6.4 Deploys and verification
 
