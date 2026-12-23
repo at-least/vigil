@@ -54,24 +54,33 @@ private let attributeSendings: [String: Sending] = {
   return table
 }()
 
-/// The request headers whose whole meaning is the caller's address, each by who writes it and says so in its documents.
+/// The request headers whose whole meaning is the caller's address or port, each by who writes it.
 private let callerHeaders = [
   "forwarded",  // RFC 7239
   "x-forwarded-for",  // each proxy
   "x-real-ip",  // nginx's ingress, Traefik, Vercel
   "x-original-forwarded-for",  // nginx's ingress
   "x-envoy-external-address",  // Envoy
+  "x-cluster-client-ip",  // Zeus's Traffic Manager (now Ivanti's), Rackspace
   "wl-proxy-client-ip",  // WebLogic's plug-in
   "true-client-ip",  // Akamai, Cloudflare
   "cf-connecting-ip", "cf-connecting-ipv6", "cf-pseudo-ipv4",  // Cloudflare
   "cloudfront-viewer-address",  // CloudFront
   "fastly-client-ip",  // Fastly
+  "incap-client-ip",  // Imperva
+  "x-sucuri-clientip",  // Sucuri
+  "ali-cdn-real-ip",  // Alibaba Cloud
+  "eo-connecting-ip",  // Tencent's EdgeOne
+  "client-ip",  // Azure App Service
   "x-azure-clientip", "x-azure-socketip",  // Azure Front Door
   "x-appengine-user-ip",  // App Engine
   "do-connecting-ip",  // DigitalOcean
   "fly-client-ip",  // Fly.io
   "x-nf-client-connection-ip",  // Netlify
   "x-vercel-forwarded-for",  // Vercel
+  // no document of a writer's was found of these: proxies are set up to write them, and each name says what it holds
+  "x-client-ip", "proxy-client-ip", "forwarded-for", "x-forwarded", "x-forwarded-client-ip",
+  "x-real-port", "x-remote-ip", "x-remote-addr", "x-originating-ip",
 ]
 
 /// The request headers whose value is one URL or its path: this request's, or that of the page it came from.

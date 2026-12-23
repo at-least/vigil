@@ -54,10 +54,14 @@ func aCallersAddressIsNotSentUnderAnyOfItsNames(_ name: String) throws {
 
 @Test(arguments: [
   "forwarded", "x-forwarded-for", "x-real-ip", "x-original-forwarded-for",
-  "x-envoy-external-address", "wl-proxy-client-ip", "true-client-ip", "cf-connecting-ip",
+  "x-envoy-external-address", "x-cluster-client-ip", "wl-proxy-client-ip", "true-client-ip",
+  "cf-connecting-ip",
   "cf-connecting-ipv6", "cf-pseudo-ipv4", "cloudfront-viewer-address", "fastly-client-ip",
+  "incap-client-ip", "x-sucuri-clientip", "ali-cdn-real-ip", "eo-connecting-ip", "client-ip",
   "x-azure-clientip", "x-azure-socketip", "x-appengine-user-ip", "do-connecting-ip",
   "fly-client-ip", "x-nf-client-connection-ip", "x-vercel-forwarded-for",
+  "x-client-ip", "proxy-client-ip", "forwarded-for", "x-forwarded", "x-forwarded-client-ip",
+  "x-real-port", "x-remote-ip", "x-remote-addr", "x-originating-ip",
 ])
 func aHeaderAProxyWritesTheCallerInIsNotSent(_ header: String) throws {
   #expect(try sent(["http.request.header.\(header)": "192.0.2.4"]).isEmpty)
