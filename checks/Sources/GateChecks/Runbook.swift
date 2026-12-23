@@ -470,14 +470,17 @@ func environmentNames(_ runbook: RepositoryFile, _ files: [RepositoryFile]) -> [
 }
 
 /// What RUNBOOK.md writes of the unit: a setting, what of its value is written, and each way it is, a regex of one
-/// group.
+/// group. What it installs as root's own, the binary among it, is no account of the unit's.
 private let unitValuesShown:
   [(setting: String, part: @Sendable (Substring) -> Substring, patterns: [String])] = [
     (
       "User", { $0 },
-      [#"install -o (\w+) "#, #"chown (\w+):"#, #"sudo -u (\w+) "#, #"useradd .* (\w+)$"#]
+      [
+        #"install -o (?!root -g root )(\w+) "#, #"runuser -u (\w+) "#, #"sudo -u (\w+) "#,
+        #"useradd .* (\w+)$"#,
+      ]
     ),
-    ("Group", { $0 }, [#"install -o \w+ -g (\w+) "#, #"chown \w+:(\w+) "#]),
+    ("Group", { $0 }, [#"install -o (?!root -g root )\w+ -g (\w+) "#]),
     ("EnvironmentFile", { $0 }, [#"(/etc/[\w./-]+\.env)"#]),
     ("ExecStart", { $0.prefix { $0 != " " } }, [#"(/opt/[\w/]*/bin/\w+)"#]),
     ("StateDirectory", { $0 }, [#"/var/lib/(\w+)"#]),

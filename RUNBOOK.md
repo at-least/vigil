@@ -27,19 +27,20 @@ Caddy :443 ─► vigil 127.0.0.1:9003 ─┬─► SQLite /var/lib/vigil/vigil.
 From the checkout the binary is built in:
 
 ```
-ssh root@vigil.example.com apt install $(debian/section.sh run server)
+ssh root@vigil.example.com apt-get install --no-install-recommends --no-upgrade $(debian/section.sh run server)
 ```
 
+`--no-upgrade` leaves an installed package as it is: a newer one would restart the box's other services that use it.
 debian/packages.txt says why each package is there: the run section is what the binary loads or reads (the release
 check holds the binary to it), the server section what this runbook's commands use. Swift's runtime is inside the
 binary.
 
-On the box, as root, once: the service's user, and the folders of the binary and the settings.
+On the box, as root, once: the service's user, and the folders of the binary and the settings, both root's.
 
 ```
 useradd --system --user-group --home-dir /var/lib/vigil --no-create-home --shell /usr/sbin/nologin vigil
-install -d /opt/vigil/bin
-install -d -m 0700 /etc/vigil
+install -d -o root -g root -m 0755 /opt/vigil /opt/vigil/bin
+install -d -o root -g root -m 0700 /etc/vigil
 ```
 
 ### 2. The binary (built in a checkout on a Debian 13 machine)
@@ -51,12 +52,15 @@ onegate test --all
 # builds bin/vigil-linux-amd64, starts it once here and once alone in bare Debian 13
 swift run --package-path checks --build-system native ReleaseSmoke --in-debian
 scp bin/vigil-linux-amd64 root@vigil.example.com:/opt/vigil/bin/vigil.new
-ssh root@vigil.example.com 'chown vigil:vigil /opt/vigil/bin/vigil.new && mv /opt/vigil/bin/vigil.new /opt/vigil/bin/vigil'
+ssh root@vigil.example.com 'cd /opt/vigil/bin && chown root:root vigil.new && chmod 0755 vigil.new && mv vigil.new vigil'
 ```
 
 - `ReleaseSmoke --in-debian` is required before the copy: `onegate test` builds the debug configuration alone. It refuses a
   binary that loads a library of a package step 1 does not install, needs a glibc newer than Debian 13's, or whose
   `vigil version` is not the checkout's commit.
+- The binary and its folder stay root's, as root runs it at each upgrade: were they the service's user's, whoever took
+  over that user would be root by the next one. On a box where they still are, that user alone runs the binary and each
+  copy of it (`runuser -u <user> -- <binary> version`), until step 1's `install -d` and then this step made them root's.
 - Copy to `.new` and move it into place: Linux refuses to write a running executable, and scp fails with
   `dest open …: Failure`.
 - bin/vigil-linux-amd64.unstripped is the same build with its symbols: keep it on the builder, to name
@@ -239,7 +243,7 @@ replaced=/root/vigil-replaced-$(date +%Y%m%dT%H%M%S)
 mkdir "$replaced"
 mv /var/lib/vigil/vigil.db* "$replaced"/
 install -o vigil -g vigil -m 0640 /root/vigil-predeploy-<version>.db /var/lib/vigil/vigil.db
-install -o vigil -g vigil -m 0755 /root/vigil-<version>.bin /opt/vigil/bin/vigil
+install -o root -g root -m 0755 /root/vigil-<version>.bin /opt/vigil/bin/vigil
 systemctl start vigil
 curl -fsS http://127.0.0.1:9003/health
 ```
@@ -261,8 +265,17 @@ sqlite3 -cmd '.timeout 30000' /var/lib/vigil/vigil.db "VACUUM INTO '/root/vigil-
 tar -C /var/lib/vigil -czf /root/vigil-blobs.tar.gz blobs
 ```
 
-Restore onto a stopped vigil: vigil.db and the -wal, -shm and -journal beside it moved to a folder of their own, by
-Restore's first commands, then the copy as vigil.db (0640) and blobs/ unpacked beside it, both owned by vigil.
+Restore onto a stopped vigil, once Restore's first commands have moved vigil.db and the -wal, -shm and -journal beside it
+to a folder of their own. As root:
+
+```
+install -o vigil -g vigil -m 0640 /root/vigil-backup.db /var/lib/vigil/vigil.db
+runuser -u vigil -- tar -C /var/lib/vigil -xzf - < /root/vigil-blobs.tar.gz
+```
+
+The service's user unpacks blobs/ from what root's shell opens, so that root writes through no path which that user could
+have made a link of, and what is unpacked is that user's.
+
 *Written from the procedure, not run on the box.*
 
 ## What a stop and a kill lose

@@ -56,7 +56,7 @@ private let events = """
 
 private let catalog = """
   Caddy forwards to 127.0.0.1:9003 and SQLite /var/lib/vigil/vigil.db is the database.
-  install -o vigil -g vigil x; chown vigil:vigil x; sudo -u vigil x; /opt/vigil/bin/vigil version; init makes /var/lib/vigil (0750).
+  install -o vigil -g vigil x; runuser -u vigil x; install -o root -g root x; sudo -u vigil x; /opt/vigil/bin/vigil version; init makes /var/lib/vigil (0750).
   ### 4. Settings: /etc/vigil/vigil.env (root, 0600)
   DATABASE_PATH and `LISTEN_ADDR` (default 127.0.0.1:9003) are set there, and QUERY_TIMEOUT is a code.
   {"level":"info","looked_at_ms":1,"msg":"verify: pass","time":"2026-12-11T10:18:29.172Z"}
@@ -210,7 +210,8 @@ private func changed(_ text: String, _ old: String, _ new: String) -> String {
   // each place is read, so one right place hides no wrong one
   for (old, new, line) in [
     ("SQLite /var/lib/vigil/", "SQLite /var/lib/other/", 1), ("-g vigil x", "-g root x", 2),
-    ("chown vigil:vigil", "chown vigil:root", 2), ("sudo -u vigil", "sudo -u root", 2),
+    ("-o vigil -g vigil x", "-o root -g vigil x", 2),
+    ("runuser -u vigil", "runuser -u root", 2), ("sudo -u vigil", "sudo -u root", 2),
     ("bin/vigil version", "bin/other version", 2), ("(0750)", "(0700)", 2),
     ("useradd --system vigil", "useradd --system other", 19),
   ] {
