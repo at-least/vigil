@@ -53,6 +53,39 @@ private let unsampled = settings(rate: 0.000_001)
   #expect(recorder.sent().parts.flatMap(\.lines).map(\.errorSite?.line) == [1])
 }
 
+/// A vigil newer than this SDK may name a severity between those it knows: a logged error is a problem all the same.
+@Test func aThresholdThisSDKDoesNotKnowIsAnErrors() {
+  let recorder = makeRecorder(
+    settings(rate: 0.000_001, threshold: API.ServerSeverity(rawValue: "notable")))
+  recorder.request { recorder.log("slow", .warn, in: $0) }
+  #expect(recorder.sent().isEmpty)
+  recorder.request { recorder.log("no stock", .error, in: $0) }
+  #expect(recorder.sent().parts.count == 1)
+}
+
+/// A server cut off from vigil judges by no budget and no threshold vigil may have changed since, and samples no line.
+@Test func settingsTooOldToGoByMakeNoProblemAndSampleNoLine() {
+  let clock = Clock()
+  let recorder = makeRecorder(
+    settings(
+      rate: 0.000_001, threshold: .warn,
+      budgets: [API.ServerBudget(operation: "GET /cart", milliseconds: 1)]), clock: clock, draw: 0)
+  let acts: [(what: String, act: () -> Void)] = [
+    ("a line in no span", { recorder.log("asked") }),
+    ("a line at the threshold", { recorder.request { recorder.log("slow", .warn, in: $0) } }),
+    ("a span past its budget", { recorder.request { _ in clock.advance(by: .milliseconds(100)) } }),
+  ]
+  for (what, act) in acts {
+    act()
+    #expect(recorder.sent().count == 1, "\(what), by settings just answered")
+  }
+  clock.advance(by: rateHeldFor)
+  for (what, act) in acts {
+    act()
+    #expect(recorder.sent().isEmpty, "\(what), by settings too old")
+  }
+}
+
 /// In microseconds the longest budgets are past an Int64: none is passed by a span that took a moment.
 @Test func aBudgetPastWhatMicrosecondsHoldIsPassedByNone() {
   let most = Int64.max / 1_000
@@ -118,6 +151,37 @@ private let unsampled = settings(rate: 0.000_001)
   #expect(recorder.sent().parts.count == 1, "a minute begun anew")
 }
 
+/// Whose operation failed is the app's to be told by, whichever server ran it.
+@Test func aCountOfAnAppsFailuresNamesTheApp() {
+  let recorder = makeRecorder(
+    settings(rate: 1, origins: [API.OriginRates(service: "android", rates: [0.25])]))
+  for _ in 0..<(problemTracesPerMinute + 2) {
+    recorder.request(
+      traceparent: "00-\(halfTrace)-00f067aa0ba902b7-00", tracestate: "vigil=s:android;r:0.25",
+      failed: true)
+  }
+  recorder.with { $0.finish(at: $1) }
+  #expect(
+    recorder.sent().counted == [
+      API.CountedProblems(
+        of: .operation(API.CountedOperation(name: "GET /cart", origin: "android")), count: 2)
+    ])
+}
+
+@Test func aCountOfFatalErrorsIsOfFatalErrors() {
+  let recorder = makeRecorder(unsampled)
+  for _ in 0..<(problemTracesPerMinute + 2) {
+    recorder.request { recorder.log("gone", .fatal, in: $0) }
+  }
+  recorder.with { $0.finish(at: $1) }
+  let site = API.ServerSite(fileID: "Shop/Cart.swift", function: "pay()", line: 1)
+  #expect(
+    recorder.sent().counted == [
+      API.CountedProblems(
+        of: .loggedError(API.CountedError(site: site, severity: .fatal, message: "gone")), count: 2)
+    ])
+}
+
 /// By a request of its own too, however long after the minute.
 @Test func anErrorInNoSpanIsUnderTheCapOfItsSite() {
   let clock = Clock()
@@ -132,6 +196,18 @@ private let unsampled = settings(rate: 0.000_001)
   let sent = recorder.sent()
   #expect(sent.counted.map(\.count) == [2])
   #expect(sent.loose.count == 1)
+}
+
+/// As a sampled trace is: a cap on the sampled would bias what is estimated from them.
+@Test func aSampledErrorInNoSpanIsSentPastTheCap() {
+  let recorder = makeRecorder(settings(rate: 1), draw: 0)
+  for _ in 0..<(problemTracesPerMinute + 2) {
+    recorder.log("no stock", .error)
+  }
+  let sent = recorder.sent()
+  #expect(sent.loose.map(\.sampledAt) == Array(repeating: 1, count: problemTracesPerMinute + 2))
+  recorder.with { $0.finish(at: $1) }
+  #expect(recorder.sent().counted.isEmpty)
 }
 
 /// With the lines of the process before it, whatever they were written in, and none that is stored of itself.
