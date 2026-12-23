@@ -9,15 +9,15 @@ private enum Sending {
   case leftOut
   /// The address or port of the other end of the span's connection: the caller, but on a span of a call this server makes.
   case leftOutUnlessCalled
-  /// A URL or its path, which may carry the query.
-  case upToQuery
+  /// A URL or its path, which may carry the query, a fragment, and a user with a password.
+  case upToPath
 }
 
 private let attributeSendings: [String: Sending] = {
   var table: [String: Sending] = [
-    "url.query": .leftOut,
-    "url.full": .upToQuery, "url.original": .upToQuery, "url.path": .upToQuery,
-    "http.url": .upToQuery, "http.target": .upToQuery,
+    "url.query": .leftOut, "url.fragment": .leftOut,
+    "url.full": .upToPath, "url.original": .upToPath, "url.path": .upToPath,
+    "http.url": .upToPath, "http.target": .upToPath,
     // the caller's, whatever span they stand on; an address is a part of one or its host's name too
     "client.address": .leftOut, "client.port": .leftOut, "client.prefix": .leftOut,
     "client.mac.address": .leftOut, "client.socket.address": .leftOut,
@@ -40,8 +40,8 @@ private let attributeSendings: [String: Sending] = {
     "rpc.grpc.response.metadata.", "rpc.connect_rpc.response.metadata.",
   ]
   for (prefixes, headers, sending) in [
-    (requests, callerHeaders, Sending.leftOut), (requests, requestURLHeaders, .upToQuery),
-    (answers, answerURLHeaders, .upToQuery),
+    (requests, callerHeaders, Sending.leftOut), (requests, requestURLHeaders, .upToPath),
+    (answers, answerURLHeaders, .upToPath),
   ] {
     for prefix in prefixes {
       for header in headers {
@@ -88,7 +88,7 @@ private let answerURLHeaders = ["location", "content-location"]
 
 extension SpanAttributes {
   /// What is sent of a span's attributes, whoever put them there: all but a request's query string and its caller's
-  /// address and port, which are its user's data. A URL goes up to its query.
+  /// address and port, which are its user's data. A URL goes up to its path, without the user and password it names.
   func sentPairs(ofKind kind: SpanKind) -> [(key: String, value: String)] {
     // a consumer's other end is the broker, as the conventions have a messaging span's
     let isOfACallMade = kind == .client || kind == .producer || kind == .consumer
@@ -98,7 +98,7 @@ extension SpanAttributes {
       switch attributeSendings[hasCapital ? key.lowercased() : key] {
       case .leftOut: return nil
       case .leftOutUnlessCalled: return isOfACallMade ? (key, words(of: value)) : nil
-      case .upToQuery: return (key, words(of: withoutQuery(value)))
+      case .upToPath: return (key, words(of: upToPath(value)))
       case nil: return (key, words(of: value))
       }
     }
@@ -112,17 +112,26 @@ extension SpanAttributes {
 }
 
 /// A header sent more than once is an array.
-private func withoutQuery(_ url: SpanAttribute) -> SpanAttribute {
+private func upToPath(_ url: SpanAttribute) -> SpanAttribute {
   switch url {
-  case .stringArray(let urls): .stringArray(urls.map(upToQuery))
-  case .stringConvertibleArray(let urls): .stringArray(urls.map { upToQuery("\($0)") })
-  default: .string(upToQuery(words(of: url)))
+  case .stringArray(let urls): .stringArray(urls.map(upToPath))
+  case .stringConvertibleArray(let urls): .stringArray(urls.map { upToPath("\($0)") })
+  default: .string(upToPath(words(of: url)))
   }
 }
 
-/// What follows the query, a fragment, goes with it.
-private func upToQuery(_ url: String) -> String {
-  String(url.prefix { $0 != "?" })
+/// `url`, or a path, up to its query or its fragment, where a token of a sign-in may stand, and without the user and the
+/// password before its host. It is read by Unicode scalars, as a mark that combines with a `?` makes another Character.
+func upToPath(_ url: String) -> String {
+  let kept = url.unicodeScalars.prefix { $0 != "?" && $0 != "#" }
+  // the authority stands after a scheme and `://`, or after a leading `//` where the URL names no scheme
+  let scheme = kept.prefix { $0 != ":" && $0 != "/" }
+  let marks = scheme.isEmpty ? "//" : "://"
+  let afterScheme = kept[scheme.endIndex...]
+  guard afterScheme.starts(with: marks.unicodeScalars) else { return String(kept) }
+  let authority = afterScheme.dropFirst(marks.unicodeScalars.count).prefix { $0 != "/" }
+  guard let at = authority.lastIndex(of: "@") else { return String(kept) }
+  return String(kept[..<authority.startIndex]) + String(kept[kept.index(after: at)...])
 }
 
 /// The methods a request's name may begin with: those IANA registers for HTTP, but `PRI`, which no request has. Any other

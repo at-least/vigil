@@ -102,7 +102,7 @@ func aHeaderAProxyWritesTheCallerInIsNotSent(_ header: String) throws {
   "rpc.request.header.referer", "rpc.response.header.location", "rpc.response.metadata.location",
   "rpc.grpc.response.metadata.location", "rpc.connect_rpc.response.metadata.location",
 ])
-func aURLIsSentUpToItsQuery(_ name: String) throws {
+func aURLIsSentUpToItsPath(_ name: String) throws {
   let page = "https://shop.example/orders"
   #expect(try sent([name: "\(page)?coupon=k3yword#top"]) == [name: page])
   #expect(try sent([name: "/orders"]) == [name: "/orders"])
@@ -111,6 +111,34 @@ func aURLIsSentUpToItsQuery(_ name: String) throws {
   // a header sent twice
   let both = SpanAttribute.stringArray(["\(page)/1?coupon=k3yword", "\(page)/2"])
   #expect(try sent([name: both]) == [name: #"["\#(page)/1", "\#(page)/2"]"#])
+}
+
+/// The part of a URL after its path is no more than what a caller or a sign-in writes there, and the part before the host
+/// is a password's. `upToPath` is asked itself, as each case is of one text.
+@Test func aURLsFragmentAndItsPasswordAreCut() {
+  for (url, wanted) in [
+    ("https://app.example/cb#access_token=k3yword", "https://app.example/cb"),
+    ("https://app.example/cb#a?b", "https://app.example/cb"),
+    ("https://app.example#k3yword", "https://app.example"),
+    // a mark that combines with the scalar before it
+    ("/orders?\u{301}coupon=k3yword", "/orders"), ("/cb#\u{301}k3yword", "/cb"),
+    ("https://ann:k3yword@app.example/a", "https://app.example/a"),
+    ("https://ann@app.example:8443", "https://app.example:8443"),
+    ("https://ann:k3y@word@app.example/a?b", "https://app.example/a"),
+    ("https://ann:k3yword@\u{301}app.example/a", "https://\u{301}app.example/a"),
+    ("//ann:k3yword@app.example/a", "//app.example/a"),
+    // an @ that is the path's
+    ("https://app.example/@ann/a", "https://app.example/@ann/a"), ("/@ann:b/a", "/@ann:b/a"),
+    ("/go/https://b@c", "/go/https://b@c"), ("a//b@c", "a//b@c"), ("", ""),
+  ] {
+    let sent = upToPath(url)
+    #expect(sent.unicodeScalars.elementsEqual(wanted.unicodeScalars), "\(url): \(sent)")
+  }
+}
+
+@Test func aFragmentIsNotSent() throws {
+  #expect(
+    try sent(["url.fragment": "access_token=k3yword", "url.path": "/cb"]) == ["url.path": "/cb"])
 }
 
 @Test func aQuestionMarkInWhatIsNoURLIsSent() throws {

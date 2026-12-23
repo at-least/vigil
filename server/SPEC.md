@@ -724,8 +724,9 @@ app's, as any app binary holds an app key and one forged record would make a ser
   reason of a failed one (its status's message; else the words of the error recorded in it, as `withSpan` records what
   its body threw and sets a status of no message; else that status code), its duration, attributes, trace, span and
   parent. Its attributes leave without a request's query string and its caller's address and port, which are a user's
-  data, whoever put them on the span and whatever the server's set-up says; a URL or a path goes up to its query; and
-  what is left out takes none of the places of `maxAttributes`. They are known by name, by one table
+  data, whoever put them on the span and whatever the server's set-up says; a URL or a path goes up to its query or its
+  fragment, where a sign-in's token may stand, and without the user and the password before its host; and what is left
+  out takes none of the places of `maxAttributes`. They are known by name, by one table
   (sdk/swift-server/Sources/VigilServer/Request.swift): OpenTelemetry's names, present and older, and the headers in
   which a standard, a proxy or a content network documents that it writes the caller. Hummingbird writes older names,
   and one it changes is met by `noStoredSpanHoldsARequestsQueryOrItsCallersAddress`, which reads the values. The other
