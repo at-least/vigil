@@ -81,12 +81,13 @@ private func serversName(_ what: String, _ name: String) -> SharedValue {
     places: [constant(domain + "Text.swift", name), constant(serverSDK, name)])
 }
 
-/// What DESIGN.md tells a server's builder to have, which the root's package asks for: SwiftPM refuses what lacks it.
+/// What DESIGN.md tells a server's builder to have, which the root's package asks for.
 private func toldToServers(_ what: String, root: String, design: String) -> SharedValue {
   SharedValue(
     what: what,
     why:
-      "a server set up by DESIGN.md is refused by SwiftPM where the root's package asks for more",
+      "DESIGN.md repeats the version the root Package.swift asks for, and SwiftPM refuses a server set up with a lower "
+      + "one",
     places: [text(SwiftSDKManifest.root.path, root), text("DESIGN.md", design)])
 }
 

@@ -19,7 +19,8 @@ let package = Package(
   platforms: [.macOS(.v15)],
   products: [.library(name: "VigilServer", targets: ["VigilServer"])],
   // the root Package.swift's, by which VigilServerTrait refuses a build of VigilServer without its packages: on by
-  // default here, where they are always taken
+  // default here, where they are always taken. It is a trait and no `.define("Server")` in that target's settings, as
+  // the gate has every Swift target built with the standard settings alone
   traits: [.trait(name: "Server"), .default(enabledTraits: ["Server"])],
   dependencies: [
     // VigilServerWire, the servers' API

@@ -637,17 +637,18 @@ the fields marks which of them are a client's (`untrusted`).
 
 ### 5.4 The servers' SDK
 
-A server takes `VigilServer` (sdk/swift-server) by this repository's git URL, at the same tag as the apps' SDKs, with the
-package trait `Server` (DESIGN.md has the lines). SwiftPM reads the root's `Package.swift` alone of a package taken by its
-git URL, so that one manifest holds both SDKs, and it must cost an app nothing: each product of a package that
-`VigilServer` takes stands under the trait, which is off by default, and SwiftPM then resolves none of those packages, so
-an app's Package.resolved pins vigil alone (`anAppThatTakesThisRepositoryPinsItAlone`). A server that forgot the trait
-would be told `no such module 'Logging'`, which names no trait. So `VigilServer` there depends on a target of one `#error`,
-`VigilServerTrait`, which SwiftPM compiles before it and which gives the line to write
+A server takes `VigilServer` (sdk/swift-server) by this repository's git URL, at the same tag as the apps' SDKs, with
+the package trait `Server` (DESIGN.md has the lines). SwiftPM reads the root's `Package.swift` alone of a package taken
+by its git URL, so that one manifest holds both SDKs, and it must cost an app nothing: each product of a package that
+`VigilServer` takes stands under the trait, which is off by default, and SwiftPM then resolves none of those packages,
+so an app's Package.resolved pins vigil alone (`anAppThatTakesThisRepositoryPinsItAlone`). A server that forgot the
+trait would be told `no such module 'Logging'`, which names no trait. So `VigilServer` there depends on a target of one
+`#error`, `VigilServerTrait`, which SwiftPM compiles before it and which gives the line to write
 (`aServerThatForgotTheTraitIsToldTheLineToWrite`). The SDK's sources are built by two manifests, the root's and
 sdk/swift-server/Package.swift, as its tests run on Linux, which builds no `VigilSDK`; the gate holds their packages
-equal. vigil's own server takes the second by its path, `TracedServer` with it: SwiftPM refuses two targets of one name in
-a graph, and the root's and sdk/swift's are named alike.
+equal. The second holds `VigilServerTrait` too, as `VigilServer`'s sources import it, and has its own trait `Server` on
+by default, as its packages are always taken. vigil's own server takes the second by its path, `TracedServer` with it:
+SwiftPM refuses two targets of one name in a graph, and the root's and sdk/swift's are named alike.
 
 It is a swift-log `LogHandler` and a swift-distributed-tracing `Tracer` and `Instrument`, bootstrapped at the server's
 entry beside whatever handler the server already logs to (`MultiplexLogHandler`), inside `Vigil.run`, which is given the
@@ -1477,37 +1478,35 @@ Each was met in the Go server this one replaces or in the Swift ports, but 16, w
 - **Android end to end** on Linux, on an emulator of the run's own (API 34, e2e/android/emulator.sh), AcceptanceTests'
   `anAndroidAppsCrashesAreBriefedWithTheirFrames`, run when `ANDROID_HOME` is set. VigilHarness's `withEmulator` starts
   the emulator and an adb server for the run alone, ends both when the test passed or failed, and fails the test where a
-  process of them is left alive or holds a file open for writing outside the run's folder; its comment says
-  why the adb server is not shared. No adb command of a run starts a second server where the run's own has ended, as the
-  `adb reverse` the app reaches the server by ended with it: a test that fails after that names the end in its failure, and one that passes all the
-  same says it on standard error. So
-  runs on one machine share no device. The emulator takes the first pair of ports it
-  finds free: the test holds the pair it would take first and expects another; where another process holds that pair,
-  the test says so on standard error and does not check which pair the emulator took. Of the emulators its adb server
-  lists it expects its own alone. The test builds the e2e app's release with the SDK, runs
+  process of them is left alive or holds a file open for writing outside the run's folder; its comment says why the adb
+  server is not shared. No adb command of a run starts a second server where the run's own has ended, as the
+  `adb reverse` the app reaches the server by ended with it: a test that fails after that names the end in its failure,
+  and one that passes all the same says it on standard error. So runs on one machine share no device. The emulator takes
+  the first pair of ports it finds free: the test holds the pair it would take first and expects another; where another
+  process holds that pair, the test says so on standard error and does not check which pair the emulator took. Of the
+  emulators its adb server lists it expects its own alone. The test builds the e2e app's release with the SDK, runs
   `release.sh` (mapping, native libraries, registration with the APK's version and build) against a harness server,
-  deploys that release by the emulator's install beside two of the test's after a baseline, crashes
-  Java and native code, relaunches, which logs an error from a class R8 renamed, and asserts through the CLI, an hour
-  later by the clock lever, that each crash's and the logged error's new_error brief names the retraced and
-  symbolicated frames, the logged error's past the SDK's own, and that the project has no setup gap. Its three launches
-  are three sessions: the e2e app finishes its activity before it crashes in native code, so Android starts no
-  process of its own after the crash (5.1; without it one native crash in ten to twenty was followed by a fourth
-  launch, and a tenth session when that process lived to write its start), and the test launches again only once
-  Android's exit records name the crash and its activity manager holds no process of the app: the next launch's stop
-  comes before the crash of a process that is started and not yet named, and writes itself over the crash in the record
-  of one that has ended and is still held, and `pidof` finds neither. A count that is not the expected one, or a group that never
-  comes, prints each stored batch's journal line, the activity manager's lines of the app's process starts and
-  deaths, and the exit records.
+  deploys that release by the emulator's install beside two of the test's after a baseline, crashes Java and native
+  code, relaunches, which logs an error from a class R8 renamed, and asserts through the CLI, an hour later by the clock
+  lever, that each crash's and the logged error's new_error brief names the retraced and symbolicated frames, the logged
+  error's past the SDK's own, and that the project has no setup gap. Its three launches are three sessions: the e2e app
+  finishes its activity before it crashes in native code, so Android starts no process of its own after the crash (5.1;
+  without it one native crash in ten to twenty was followed by a fourth launch, and a tenth session when that process
+  lived to write its start), and the test launches again only once Android's exit records name the crash and its
+  activity manager holds no process of the app: the next launch's stop comes before the crash of a process that is
+  started and not yet named, and writes itself over the crash in the record of one that has ended and is still held, and
+  `pidof` finds neither. A count that is not the expected one, or a group that never comes, prints each stored batch's
+  journal line, the activity manager's lines of the app's process starts and deaths, and the exit records.
 - **iOS on a Mac**: a simulator gets no MetricKit, so the Mac runs `swift test` of the SDK, and AcceptanceTests'
   `theIOSAppsReleaseStepAndLaunchReachTheServer` generates the e2e app (e2e/ios/project.yml, by xcodegen, into an
   ignored project), builds it with the SDK from the root Package.swift, runs its release step (e2e/ios/release.sh: the
-  dSYM's DWARF uploaded, the release registered) against a harness server on the Mac, installs it on the
-  simulator `VIGIL_SIMULATOR` names, launches it, and reads its lines back, the error it logged as a group of its
-  `#fileID` and `#function` that crashed no session, and no setup gap. The gate's
-  `tests-on-macos` step makes that simulator for the run and deletes it after (onegate.json's `simulator`); run by hand with none, the test fails
-  with the command that gives it one;
-  the recorded iPhone payload goes through the SDK's subscriber path in `aMetricKitCrashSentByTheSwiftSDKIsBriefedWithItsFrames`.
-  A person checks a real device's crash after each SDK release, and its payload is recorded as new testdata.
+  dSYM's DWARF uploaded, the release registered) against a harness server on the Mac, installs it on the simulator
+  `VIGIL_SIMULATOR` names, launches it, and reads its lines back, the error it logged as a group of its `#fileID` and
+  `#function` that crashed no session, and no setup gap. The gate's `tests-on-macos` step makes that simulator for the
+  run and deletes it after (onegate.json's `simulator`); run by hand with none, the test fails with the command that
+  gives it one; the recorded iPhone payload goes through the SDK's subscriber path in
+  `aMetricKitCrashSentByTheSwiftSDKIsBriefedWithItsFrames`. A person checks a real device's crash after each SDK
+  release, and its payload is recorded as new testdata.
 - **The release binary**: checks/'s ReleaseSmoke builds what the box runs (scripts/release-build.sh: the release configuration
   with `--static-swift-stdlib`, since the plain release build needs 13 libraries of the toolchain that no Debian
   package holds; stripped; stamped with the commit, 5.5's `version`) and runs that file: it
@@ -1559,9 +1558,10 @@ Each was met in the Go server this one replaces or in the Swift ports, but 16, w
     as swift-distributed-tracing's and swift-log's.
   - An admin command is named `vigil-admin`, as it is run on the box (5.5), in the documents and in what the Swift, the
     Kotlin and the shell scripts say. Not read are the harness, which runs the binary itself, checks/, the testdata
-    folders, THIRD_PARTY_NOTICES.md and a file of another kind. The commands are read from `VigilAdmin`
-    (server/Sources/vigil/Admin.swift), the root the binary parses them under, so their own usage says `vigil-admin` too;
-    each it lists is declared in that file and says its `commandName`.
+    folders, THIRD_PARTY_NOTICES.md and a file of another kind, nor a command broken over two lines in a shell script's
+    here-document or in a block comment whose lines begin with no `*`. The commands are read from `VigilAdmin`
+    (server/Sources/vigil/Admin.swift), the root the binary parses them under, so their own usage says `vigil-admin`
+    too; each it lists is declared in that file and says its `commandName`.
   - A value two languages or two programs must each write is one in all of them, read in its own unit: the table
     `sharedValues` of checks/Sources/GateChecks/SharedValues.swift names each with what breaks when one differs. The
     lines an SDK writes of its own (`vigil.queue status=full`) have the same words in both of the apps', and each of the

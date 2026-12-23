@@ -67,8 +67,8 @@ An agent configuring an app follows this; `vigil-admin project create` prints th
 ## A server's setup
 
 An agent configuring a server in Swift follows this; `vigil-admin key create <project> --kind server` makes its key, and
-`vigil-admin key list <project>` prints it beside the `Vigil.Configuration` that reads it from the environment. server/Sources/TracedServer/Main.swift is a
-whole one, with Hummingbird, which vigil's own tests run.
+`vigil-admin key list <project>` prints it beside the `Vigil.Configuration` that reads it from the environment.
+server/Sources/TracedServer/Main.swift is a whole one, with Hummingbird, which vigil's own tests run.
 
 - The server takes `VigilServer` by this repository's git URL at the apps' SDK tag, with the package trait `Server`, which
   is off by default. It is built by Swift 6.2 or later, which the root Package.swift asks for; its own Package.swift may
@@ -91,9 +91,10 @@ whole one, with Hummingbird, which vigil's own tests run.
   `vigil.logHandler`, and `InstrumentationSystem.bootstrap(vigil.tracer)`. The first is `Logging`'s and the second
   `Tracing`'s, so the server's target takes those too, `.product(name: "Logging", package: "swift-log")` and
   `.product(name: "Tracing", package: "swift-distributed-tracing")`, and its Package.swift names both packages, each at
-  the version the root Package.swift gives or a later one of the same major version. Each is set up once in a process, so a server
-  that has another tracer gives it up. What makes the spans is the framework's own middleware, `TracingMiddleware` of
-  Hummingbird, added first; a piece of work inside a request that is worth its own count and time is a `withSpan`.
+  the version the root Package.swift gives or a later one of the same major version. Each of the two bootstraps is done
+  once in a process, so a server that has another tracer gives it up. What makes the spans is the framework's own
+  middleware, `TracingMiddleware` of Hummingbird, added first; a piece of work inside a request that is worth its own
+  count and time is a `withSpan`.
 - The process ends by a graceful stop: `runService()` returns at a SIGTERM, and `Vigil.run` then sends what is left. One
   that calls `exit` loses the last seconds.
 - A request to another server of the project carries its trace where its client is handed one: AsyncHTTPClient takes the

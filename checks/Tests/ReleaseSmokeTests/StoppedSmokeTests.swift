@@ -62,6 +62,10 @@ private let heedsNoSignal = """
   let said = String(decoding: try #require(ended).standardOutputContent, as: UTF8.self)
   let lines = said.split(separator: "\n").filter { $0.hasPrefix("release-smoke: ") }
   #expect(lines.count == 1, "\(said)")
-  #expect(
-    lines.first?.contains(" may be left, as it could not be removed: ") == true, "\(said)")
+  for words in [
+    " may be left, as it could not be removed: ",
+    "no folder of the PATH holds docker (/nonexistent): install it",
+  ] {
+    #expect(lines.first?.contains(words) == true, "\(said)")
+  }
 }
