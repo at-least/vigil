@@ -189,7 +189,7 @@ private struct ParsedFiles {
       return file
     }
     let file = parse(id) { (bytes, budget) throws(SymbolFileError) in
-      try SymbolFile(bytes, debugID: id.id, budget: &budget).makeTable(budget: &budget)
+      try SymbolTable(reading: bytes, debugID: id.id, budget: &budget)
     }
     tables[id] = file
     return file

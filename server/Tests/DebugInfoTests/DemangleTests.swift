@@ -75,7 +75,7 @@ func aRustNameIsNotDemangled(_ language: Language) {
   let costly = Crafted.cxxNameOfSharedClosures(levels: 28)
   let bytes = Crafted.elfFunctions(named: [costly, "_Z4nextv"])
   var budget = WorkBudget(reading: bytes.count)
-  let table = try SymbolFile(bytes, debugID: "", budget: &budget).makeTable(budget: &budget)
+  let table = try SymbolTable(reading: bytes, debugID: "", budget: &budget)
 
   #expect(
     try table.locations(at: 0x10, budget: &budget) == [
@@ -93,7 +93,7 @@ func aRustNameIsNotDemangled(_ language: Language) {
   let bytes = Crafted.elfFunctions(
     named: [String](repeating: Crafted.cxxNameOfSharedClosures(levels: 28), count: 4))
   var reading = WorkBudget(reading: bytes.count)
-  let table = try SymbolFile(bytes, debugID: "", budget: &reading).makeTable(budget: &reading)
+  let table = try SymbolTable(reading: bytes, debugID: "", budget: &reading)
 
   let ofThree = 3 * WorkBudget.ofAName.stepsLimit
   var asking = WorkBudget(bytes: 1 << 20, steps: ofThree)

@@ -31,8 +31,8 @@ struct Fixture: CustomTestStringConvertible, Sendable {
   func open() throws -> (file: SymbolFile, table: SymbolTable) {
     let bytes = try read(file)
     var budget = WorkBudget(reading: bytes.count)
-    let symbolFile = try SymbolFile(bytes, debugID: debugID, budget: &budget)
-    return (symbolFile, try symbolFile.makeTable(budget: &budget))
+    let table = try SymbolTable(reading: bytes, debugID: debugID, budget: &budget)
+    return (try DebugInfoTests.open(bytes, debugID: debugID), table)
   }
 }
 

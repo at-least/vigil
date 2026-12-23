@@ -6,8 +6,7 @@ import Testing
 
 func openAndLookUp(_ bytes: [UInt8], _ fixture: Fixture) {
   var budget = WorkBudget(reading: bytes.count)
-  guard let file = try? SymbolFile(bytes, debugID: fixture.debugID, budget: &budget),
-    let table = try? file.makeTable(budget: &budget)
+  guard let table = try? SymbolTable(reading: bytes, debugID: fixture.debugID, budget: &budget)
   else {
     return
   }

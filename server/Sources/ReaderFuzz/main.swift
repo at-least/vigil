@@ -129,8 +129,9 @@ func read(_ input: Input) {
     var budget = WorkBudget(reading: input.bytes.count)
     // a universal file is read for its first slice
     let slice = (try? SymbolFile.slices(of: input.bytes, budget: &budget))??.first
-    guard let file = try? SymbolFile(input.bytes, debugID: slice?.debugID ?? "", budget: &budget),
-      let table = try? file.makeTable(budget: &budget)
+    guard
+      let table = try? SymbolTable(
+        reading: input.bytes, debugID: slice?.debugID ?? "", budget: &budget)
     else { return }
     var lookups = WorkBudget(reading: 0)
     for offset: UInt64 in [0, 0x1000, 0x5370, 0x6000, 0xffff_ffff] {

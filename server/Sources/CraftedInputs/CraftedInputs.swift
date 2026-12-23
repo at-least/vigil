@@ -226,16 +226,11 @@ public enum Crafted {
 
   /// An ELF library whose line program has one file, in a directory with a name of `length` bytes.
   public static func elfFileOfALongDirectory(length: Int) -> [UInt8] {
-    // version 4: minimum instruction length 1, maximum operations 1, default_is_stmt, line base -5, line range 14,
-    // opcode base 13 and its 12 lengths, one include directory, one file in it
-    let header: [UInt8] =
-      [1, 1, 1, 0xfb, 14, 13] + [0, 1, 1, 1, 1, 0, 0, 0, 1, 0, 0, 1] + [UInt8(ascii: "/")]
-      + [UInt8](repeating: UInt8(ascii: "d"), count: length - 1) + [0, 0] + Array("a.c".utf8)
-      + [0, 1, 0, 0] + [0]
-    let line = le16(4) + le32(header.count) + header
+    let directory =
+      [UInt8(ascii: "/")] + [UInt8](repeating: UInt8(ascii: "d"), count: length - 1) + [0]
     return elfOfOneUnit(
       rootAttributes: (specs: [0x10, 0x17], values: le32(0)), abbreviations: [],
-      children: { _ in [] }, line: le32(line.count) + line)
+      children: { _ in [] }, line: lineProgram(directory: directory, rows: 0))
   }
 
   /// An ELF object of `symbols` symbols whose `.debug_info` has `count` relocation sections, all over the bytes of the
@@ -423,13 +418,57 @@ public enum Crafted {
       }, ranges: le64(0x10) + le64(0x20) + le64(0) + le64(0))
   }
 
+  /// An ELF library with a symbol and a function at 0x1000, 0x10 bytes long, into which one call is inlined at 0x1004: the
+  /// function's name, the call's and that of their file's directory have `length` bytes each.
+  public static func elfInlinedCallOfLongNames(length: Int) -> [UInt8] {
+    func name(_ letter: Unicode.Scalar) -> [UInt8] {
+      [UInt8](repeating: UInt8(ascii: letter), count: length) + [0]
+    }
+    // the root's name of the line program; low_pc, high_pc, a name, and the call's file and line
+    let place: [UInt8] = [0x11, 0x01, 0x12, 0x06, 0x03, 0x08]
+    let function: [UInt8] = [2] + le64(0x1000) + le32(0x10) + name("f")
+    let call: [UInt8] = [3] + le64(0x1004) + le32(4) + name("g") + [1, 7]
+    return elfOfOneUnit(
+      rootAttributes: (specs: [0x10, 0x17], values: le32(0)),
+      abbreviations: [[0x2e, 1] + place, [0x1d, 0] + place + [0x58, 0x0b, 0x59, 0x0b]],
+      children: { _ in function + call + [0] },
+      line: lineProgram(directory: [UInt8(ascii: "/")] + name("d"), rows: 0x10),
+      symbols: [(name: "next", address: 0x2000)])
+  }
+
+  /// An ELF library of `count` functions of 4 bytes each, from 0x1000 on, which have a symbol and line rows and which its
+  /// debug info does not describe, as it does none of an assembly file's.
+  public static func elfFunctionsOfSymbolsAlone(count: Int) -> [UInt8] {
+    elfOfOneUnit(
+      rootAttributes: (specs: [0x10, 0x17], values: le32(0)), abbreviations: [],
+      children: { _ in [] },
+      line: lineProgram(directory: Array("/src".utf8) + [0], rows: 4 * count),
+      symbols: (0..<count).map { (name: "f\($0)", address: 0x1000 + 4 * $0) })
+  }
+
+  /// A DWARF 4 line program of one file "a.c" in `directory`, which ends with a NUL, with a row for each of `rows` bytes
+  /// from 0x1000 on.
+  private static func lineProgram(directory: [UInt8], rows: Int) -> [UInt8] {
+    // version 4: minimum instruction length 1, maximum operations 1, default_is_stmt, line base -5, line range 14,
+    // opcode base 13 and its 12 lengths, one include directory, one file in it
+    let header: [UInt8] =
+      [1, 1, 1, 0xfb, 14, 13] + [0, 1, 1, 1, 1, 0, 0, 0, 1, 0, 0, 1] + directory + [0]
+      + Array("a.c".utf8) + [0, 1, 0, 0] + [0]
+    // DW_LNE_set_address, a special opcode a row, which goes on one byte before it, then DW_LNE_end_sequence
+    let program: [UInt8] =
+      rows == 0
+      ? [] : [0, 9, 2] + le64(0xfff) + [UInt8](repeating: 0x20, count: rows) + [0, 1, 1]
+    let body = le16(4) + le32(header.count) + header + program
+    return le32(body.count) + body
+  }
+
   /// An ELF library of one DWARF 4 unit: its root, of abbreviation 1, at address 0x10 and with `rootAttributes`, then
   /// `children`, which are given the offset of the first of them. Each of `abbreviations`, from 2 on, is its tag, whether
   /// it has children and its attributes.
   private static func elfOfOneUnit(
     rootAttributes: (specs: [UInt8], values: [UInt8]) = ([], []), abbreviations: [[UInt8]],
     children: (Int) -> [UInt8], strings: [UInt8] = [], ranges: [UInt8] = [], line: [UInt8] = [],
-    padding: Int = 0
+    symbols: [(name: String, address: Int)] = [], padding: Int = 0
   ) -> [UInt8] {
     var abbrev: [UInt8] = [1, 0x11, 1, 0x11, 0x01] + rootAttributes.specs + [0, 0]
     for (i, abbreviation) in abbreviations.enumerated() {
@@ -449,6 +488,20 @@ public enum Crafted {
     ] where !bytes.isEmpty {
       sections.append(ElfSection(name: name, type: 1, offset: data.count, size: bytes.count))
       data += bytes
+    }
+    if !symbols.isEmpty {
+      var (table, names): ([UInt8], [UInt8]) = ([UInt8](repeating: 0, count: 24), [0])
+      for symbol in symbols {
+        table += le32(names.count) + [0x12, 0] + le16(1) + le64(symbol.address) + le64(4)
+        names += Array(symbol.name.utf8) + [0]
+      }
+      sections += [
+        ElfSection(
+          name: ".symtab", type: 2, offset: data.count, size: table.count,
+          link: UInt32(sections.count + 2), info: 1),
+        ElfSection(name: ".strtab", type: 3, offset: data.count + table.count, size: names.count),
+      ]
+      data += table + names
     }
     return elf(sections, data: data + [UInt8](repeating: 0, count: padding))
   }

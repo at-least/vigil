@@ -4,9 +4,9 @@ import Testing
 
 @testable import DebugInfo
 
-/// The worker's read of a symbol file: the file, then its table, within the budget of its size.
+/// The worker's read of a symbol file.
 func readTable(_ bytes: [UInt8], budget: inout WorkBudget) throws(SymbolFileError) {
-  _ = try SymbolFile(bytes, debugID: "", budget: &budget).makeTable(budget: &budget)
+  _ = try SymbolTable(reading: bytes, debugID: "", budget: &budget)
 }
 
 /// The storage a string's bytes are in: names shared rather than copied are in one.
@@ -275,6 +275,18 @@ func anEntryIsDrawnForItsStringsAndItsListAsTheyAreHeld(_ heavy: Heavy) throws {
   #expect(most >= 900_000)
 }
 
+/// Where a function lies is kept for the functions made of symbols, and nothing is of those: as each of 1,000 is taken, no
+/// more is held than as the first was.
+@Test func aFunctionMadeOfASymbolLeavesNothingHeld() throws {
+  let bytes = Crafted.elfFunctionsOfSymbolsAlone(count: 1_000)
+  var budget = WorkBudget(reading: bytes.count)
+  let object = try SymbolFile(bytes, debugID: "", budget: &budget).object
+  var spent: [Int] = []
+  _ = try object.functions(budget: &budget) { _, budget in spent.append(budget.bytesSpent) }
+  #expect(spent.count == 1_000)
+  #expect(try #require(spent.max()) == #require(spent.first))
+}
+
 /// 10,000 types with names of 100 bytes: an entry's strings go with it, and none of these is a function's.
 @Test func theStringsOfAnEntryAreLetGoWithIt() throws {
   // DW_TAG_compile_unit with children, then DW_TAG_base_type: DW_AT_name (string)
@@ -291,6 +303,25 @@ func anEntryIsDrawnForItsStringsAndItsListAsTheyAreHeld(_ heavy: Heavy) throws {
     budget: &budget
   ) { _, _ in }
   #expect(budget.bytesSpent < 10_000)
+}
+
+/// A table holds the names of its functions and of the calls inlined into them, and the paths of their files, once the
+/// file and the lists they were read into are gone.
+@Test func whatATableHoldsStaysDrawnOnceItIsRead() throws {
+  let length = 100_000
+  let bytes = Crafted.elfInlinedCallOfLongNames(length: length)
+  var budget = WorkBudget(reading: bytes.count)
+  let table = try SymbolTable(reading: bytes, debugID: "", budget: &budget)
+  var lookups = WorkBudget(reading: 0)
+  let locations = try table.map.locations(at: 0x1004, budget: &lookups)
+  // the call and its function, each of a name of its own, in one file
+  try #require(locations.compactMap(\.function.name?.utf8.count) == [length, length])
+  let path = try #require(locations.last?.file?.utf8.count)
+  #expect(path > length)
+  #expect(table.map.held > 0)
+  #expect(budget.bytesSpent >= 2 * length + path + table.map.held)
+  // and little else: not the sections, nor what was made of them
+  #expect(budget.bytesSpent < 4 * length)
 }
 
 /// The addresses alone are sorted, so finishing a map holds the map and little beside it: 80 bytes an address, 68 of them

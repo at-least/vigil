@@ -22,16 +22,19 @@ func dwarfFunctions(
     unitLanguages: try unitLanguages(dwarf, budget: &budget))
   // lookup: membership of ranges already given
   var seenRanges: Set<[UInt64]> = []
-  // where the functions given lie, for those a symbol alone names
-  var covered: [AddressRange] = []
   func give(_ function: FunctionTree, budget: inout WorkBudget) throws(ParseError) {
+    try take(function, &budget)
+    budget.letGo(function.held)
+  }
+  // where the functions lie that the DWARF describes, for those a symbol alone names
+  var covered: [AddressRange] = []
+  func giveDescribed(_ function: FunctionTree, budget: inout WorkBudget) throws(ParseError) {
     if !isRelocatable {
       let root = function.nodes[FunctionTree.root]
       try budget.draw(bytes: inArray(AddressRange.self))
       covered.append(AddressRange(begin: root.address, end: root.end))
     }
-    try take(function, &budget)
-    budget.letGo(function.held)
+    try give(function, budget: &budget)
   }
   var tables: [(lines: LineTable, language: Language)] = []
   // lookup: a line program already read, found by what it is read with
@@ -71,7 +74,7 @@ func dwarfFunctions(
     if root.hasChildren {
       try reader.functions(
         in: &entries, language: language, lines: lines, seenRanges: &seenRanges, budget: &budget,
-        give: give)
+        give: giveDescribed)
     }
     budget.letGo(root.held)
   }

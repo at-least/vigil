@@ -16,43 +16,16 @@ public enum SymbolFileError: Error, Equatable, Sendable, CustomStringConvertible
   }
 }
 
+/// A symbol file as it stands, before its debug info is read: what a report's frames are looked up in is a `SymbolTable`.
 public struct SymbolFile: Sendable {
   let object: Object
-  /// What was drawn for the object, which the table made of it lets go.
-  private let held: Int
 
   /// `debugID` ("xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx", lower case) picks a universal file's slice; else it is unused.
-  public init(_ data: [UInt8], debugID: String, budget: inout WorkBudget) throws(SymbolFileError) {
-    let before = budget.bytesSpent
+  package init(_ data: [UInt8], debugID: String, budget: inout WorkBudget) throws(SymbolFileError) {
     object = try Object(data, debugID: debugID, budget: &budget)
-    held = budget.bytesSpent - before
   }
 
-  public var hasDebugInfo: Bool { object.hasDebugInfo }
-
-  /// Reads the whole debug info, the costly step of a file. `budget` is the one the file was read with: the file and
-  /// all that was made to read it end here, so what was drawn of it is given back and what the table holds is drawn.
-  public consuming func makeTable(budget: inout WorkBudget) throws(SymbolFileError) -> SymbolTable {
-    do throws(ParseError) {
-      let before = budget.bytesSpent - held
-      var writer = LocationMap.Writer()
-      let heldByPaths = try object.functions(budget: &budget) {
-        (function, budget) throws(ParseError) in
-        try writer.add(function, budget: &budget)
-      }
-      for symbol in object.symbols {
-        try budget.draw()
-        try writer.add(symbol, budget: &budget)
-      }
-      let map = try LocationMap(writer, budget: &budget)
-      budget.letGo(budget.bytesSpent - before)
-      try budget.draw(
-        bytes: map.held + writer.heldByNames + heldByPaths + object.heldBySymbolNames)
-      return SymbolTable(arch: object.arch, map: map)
-    } catch {
-      throw error.symbolFileError
-    }
-  }
+  package var hasDebugInfo: Bool { object.hasDebugInfo }
 }
 
 /// One object of a symbol file: a universal Mach-O file holds one per slice.
@@ -77,6 +50,34 @@ public struct SymbolFileSlice: Equatable, Sendable {
 public struct SymbolTable: Sendable {
   let arch: Arch
   let map: LocationMap
+
+  /// Reads a symbol file and the whole of its debug info, the costly step of a file. The file and all that is made to
+  /// read it end here, so what was drawn for them is given back, and what the table holds stays drawn. `debugID` picks a
+  /// universal file's slice, as `SymbolFile`'s does.
+  public init(reading data: [UInt8], debugID: String, budget: inout WorkBudget)
+    throws(SymbolFileError)
+  {
+    let before = budget.bytesSpent
+    let object = try Object(data, debugID: debugID, budget: &budget)
+    do throws(ParseError) {
+      var writer = LocationMap.Writer()
+      let heldByPaths = try object.functions(budget: &budget) {
+        (function, budget) throws(ParseError) in
+        try writer.add(function, budget: &budget)
+      }
+      for symbol in object.symbols {
+        try budget.draw()
+        try writer.add(symbol, budget: &budget)
+      }
+      arch = object.arch
+      map = try LocationMap(writer, budget: &budget)
+      budget.letGo(budget.bytesSpent - before)
+      try budget.draw(
+        bytes: map.held + writer.heldByNames + heldByPaths + object.heldBySymbolNames)
+    } catch {
+      throw error.symbolFileError
+    }
+  }
 
   /// `offset` counts from the image's base; the innermost function comes first.
   public func locations(at offset: UInt64, budget: inout WorkBudget) throws(TooMuchWork)

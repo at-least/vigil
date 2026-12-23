@@ -1530,7 +1530,7 @@ Each was met in the Go server this one replaces or in the Swift ports, but 16, w
     test holds on a thread of that size): before a static musl build or a macOS run is relied on, whose threads' stacks
     are smaller, they are measured again there or the work moves to a thread of a set stack size.
     What a reader allocates or loops over grows with its input's bytes and no faster, so a crafted input is refused
-    rather than aborting or stalling the worker or the upload. Every reader entry they call (`SymbolFile`, `makeTable`,
+    rather than aborting or stalling the worker or the upload. Every reader entry they call (`SymbolTable(reading:)`,
     a table's `locations`, `SymbolFile.slices`, `Mapping(parsing:)`, `MapID(mapping:)`, `readTombstone`, `keptTombstone`, `Reports.read`, `Reports.kept`,
     `symbolicate`, `identify`, and `Remapper`, a mapping's lookups) takes a `WorkBudget` (the `Budget` target) of the
     bytes it holds of what it reads and makes of it (a section's copy, a decoded name, a row of a table; what it holds no
@@ -1547,7 +1547,7 @@ Each was met in the Go server this one replaces or in the Swift ports, but 16, w
     past `maxBytes` together leave the report `raw(tooMuchWork)`, and a file parsed once the
     others spent the rest names no frame, so a report naming many large files costs no more than one budget. A file
     that was read holds of it what its table or its mapping does, all that was made to read it being let go
-    (`makeTable`), and one that was refused holds nothing; the steps of either are spent. An upload
+    (`SymbolTable(reading:)`), and one that was refused holds nothing; the steps of either are spent. An upload
     is held once, its parts appended as they arrive, and it and what its reading makes of it hold `maxBytes` at the most. Work is shared rather than
     repeated: an ELF or Mach-O string table's string (a symbol's or a section's name) is decoded once however many names
     point at it, the symbols' sort ranks each name's string once, a section name longer than any DWARF section's is not

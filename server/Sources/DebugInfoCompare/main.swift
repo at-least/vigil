@@ -65,7 +65,8 @@ func compare(_ answersPath: String, tool: String) -> Counts {
     let bytes = Array(try Data(contentsOf: URL(filePath: symbolPath)))
     var budget = WorkBudget(reading: bytes.count)
     let file = try SymbolFile(bytes, debugID: "", budget: &budget)
-    let table = try file.makeTable(budget: &budget)
+    var reading = WorkBudget(reading: bytes.count)
+    let table = try SymbolTable(reading: bytes, debugID: "", budget: &reading)
     let answers = try parseAnswers(
       String(decoding: try Data(contentsOf: URL(filePath: answersPath)), as: UTF8.self))
     guard !answers.isEmpty else {
