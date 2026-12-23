@@ -44,6 +44,7 @@ func dwarfFunctions(
     let lowPC = root.address(.lowPC) ?? 0
     if !isRelocatable && lowPC == 0 && !root.has(.ranges) {
       // lld leaves a unit it eliminated at low_pc 0 without ranges
+      budget.letGo(root.heldByStrings)
       continue
     }
     let language = root.constant(.language).map(Language.init(dwarf:)) ?? .unknown
@@ -59,7 +60,7 @@ func dwarfFunctions(
         }
         if let lines {
           try budget.draw(
-            bytes: inTable(LineTable.Key.self, Int.self)
+            bytes: inTable(LineTable.Key.self, Int.self) + inString(key.compDir.utf8.count)
               + inArray((lines: LineTable, language: Language).self))
           tableIndex[key] = tables.count
           tables.append((lines, language))
@@ -71,6 +72,7 @@ func dwarfFunctions(
         in: &entries, language: language, lines: lines, seenRanges: &seenRanges, budget: &budget,
         give: give)
     }
+    budget.letGo(root.heldByStrings)
   }
   // an object file's sections all start at 0, so a symbol's address does not say which sequence holds it
   if !isRelocatable {
@@ -92,13 +94,14 @@ private func unitLanguages(_ dwarf: DWARF, budget: inout WorkBudget) throws(Pars
     try budget.draw()
     var entries = dwarf.entries(of: unit)
     try budget.draw(bytes: inArray(Language?.self))
-    languages.append(
-      try firstEntry(&entries, budget: &budget)?.constant(.language).map(Language.init(dwarf:)))
+    let root = try firstEntry(&entries, budget: &budget)
+    languages.append(root?.constant(.language).map(Language.init(dwarf:)))
+    budget.letGo(root?.heldByStrings ?? 0)
   }
   return languages
 }
 
-/// A unit's root, past any null entry before it.
+/// A unit's root, past any null entry before it; the caller lets it go.
 private func firstEntry(_ entries: inout EntryCursor, budget: inout WorkBudget) throws(ParseError)
   -> Entry?
 {
@@ -215,6 +218,39 @@ private struct FunctionReader {
         break
       }
     }
+    func enter(_ e: Entry, at entryDepth: Int) throws(ParseError) {
+      if e.tag == .subprogram {
+        let first = builders.count
+        let function = try subprogram(
+          e, unitLanguage: language, seenRanges: &seenRanges, budget: &budget)
+        if let made = function.builders {
+          builders += made
+          try push(
+            OpenEntry(
+              kind: .function(builders: first..<builders.count, language: function.language),
+              entryDepth: entryDepth))
+        } else {
+          try push(OpenEntry(kind: .noCode, entryDepth: entryDepth))
+        }
+      } else if e.tag == .inlinedSubroutine, let parent = open.last {
+        let owner: Int
+        let parentLanguage: Language
+        switch parent.kind {
+        case .noCode:
+          return
+        case .function(_, let language):
+          owner = open.count - 1
+          parentLanguage = language
+        case .inlined(_, let parentOwner, let language):
+          owner = parentOwner
+          parentLanguage = language
+        }
+        try push(
+          try inlinedSubroutine(
+            e, depth: open.count - (owner + 1), owner: owner, parentLanguage: parentLanguage,
+            lines: lines, entryDepth: entryDepth, budget: &budget))
+      }
+    }
     var depth = 1
     while let record = try next(&entries, budget: &budget) {
       try budget.draw()
@@ -234,37 +270,8 @@ private struct FunctionReader {
       if e.hasChildren {
         depth += 1
       }
-      if e.tag == .subprogram {
-        let first = builders.count
-        let function = try subprogram(
-          e, unitLanguage: language, seenRanges: &seenRanges, budget: &budget)
-        if let made = function.builders {
-          builders += made
-          try push(
-            OpenEntry(
-              kind: .function(builders: first..<builders.count, language: function.language),
-              entryDepth: entryDepth))
-        } else {
-          try push(OpenEntry(kind: .noCode, entryDepth: entryDepth))
-        }
-      } else if e.tag == .inlinedSubroutine, let parent = open.last {
-        let owner: Int
-        let parentLanguage: Language
-        switch parent.kind {
-        case .noCode:
-          continue
-        case .function(_, let language):
-          owner = open.count - 1
-          parentLanguage = language
-        case .inlined(_, let parentOwner, let language):
-          owner = parentOwner
-          parentLanguage = language
-        }
-        try push(
-          try inlinedSubroutine(
-            e, depth: open.count - (owner + 1), owner: owner, parentLanguage: parentLanguage,
-            lines: lines, entryDepth: entryDepth, budget: &budget))
-      }
+      try enter(e, at: entryDepth)
+      budget.letGo(e.heldByStrings)
     }
     while let last = open.popLast() {
       try budget.draw()
@@ -338,25 +345,28 @@ private struct FunctionReader {
   private func functionLanguage(_ e: Entry, budget: inout WorkBudget) throws(ParseError)
     -> Language?
   {
-    var chain = [e]
+    var chain = [e.offset]
+    var last = e
     // bounded: at most maxResolveFunctionDepth
-    while let origin = chain[chain.count - 1].reference(.abstractOrigin) {
+    while let origin = last.reference(.abstractOrigin) {
       guard chain.count <= maxResolveFunctionDepth else {
         throw ParseError(
           "read DWARF entry at 0x\(String(e.offset, radix: 16)): more than \(maxResolveFunctionDepth) abstract origins"
         )
       }
-      guard let target = try dwarf.entry(at: origin, budget: &budget),
-        target.offset != chain[chain.count - 1].offset
-      else {
+      guard let target = try dwarf.entry(at: origin, budget: &budget) else {
         break
       }
-      chain.append(target)
+      budget.letGo(target.heldByStrings)
+      guard target.offset != last.offset else {
+        break
+      }
+      chain.append(target.offset)
+      last = target
     }
     // bounded: at most maxResolveFunctionDepth
     for (from, to) in zip(chain, chain.dropFirst()).reversed() {
-      if let unit = dwarf.unitIndex(containing: to.offset),
-        unit != dwarf.unitIndex(containing: from.offset),
+      if let unit = dwarf.unitIndex(containing: to), unit != dwarf.unitIndex(containing: from),
         let language = unitLanguages[unit]
       {
         return language
@@ -365,8 +375,16 @@ private struct FunctionReader {
     return nil
   }
 
-  /// The linkage name, else the name, of the entry or of the one its abstract origin or specification refers to.
+  /// The linkage name, else the name, of the entry or of the one its abstract origin or specification refers to, drawn
+  /// for who keeps it.
   private func functionName(_ e: Entry, budget: inout WorkBudget) throws(ParseError) -> String? {
+    func kept(_ name: AttributeValue) throws(ParseError) -> String? {
+      guard case .string(let name) = name else {
+        return nil
+      }
+      try budget.draw(bytes: inString(name.utf8.count))
+      return name
+    }
     var entry = e
     // bounded: at most maxResolveFunctionDepth
     for hop in 0...maxResolveFunctionDepth {
@@ -376,8 +394,7 @@ private struct FunctionReader {
         try budget.draw()
         switch attribute {
         case .linkageName, .mipsLinkageName:
-          if case .string(let v) = value { return v }
-          return nil
+          return try kept(value)
         case .name:
           name = value
         case .abstractOrigin, .specification:
@@ -387,8 +404,7 @@ private struct FunctionReader {
         }
       }
       if let name {
-        if case .string(let v) = name { return v }
-        return nil
+        return try kept(name)
       }
       guard case .reference(let offset) = reference else {
         return nil
@@ -396,8 +412,12 @@ private struct FunctionReader {
       guard hop < maxResolveFunctionDepth else {
         break
       }
-      guard let target = try dwarf.entry(at: offset, budget: &budget), target.offset != entry.offset
-      else {
+      guard let target = try dwarf.entry(at: offset, budget: &budget) else {
+        return nil
+      }
+      // held by this walk alone, one entry at a time
+      budget.letGo(target.heldByStrings)
+      guard target.offset != entry.offset else {
         return nil
       }
       entry = target

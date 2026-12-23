@@ -233,6 +233,24 @@ func whatIsMadeOfAFileIsDrawnAsBytesHeld(_ dense: Dense) {
   #expect(try #require(spent.last) - #require(spent.first) < trees / 2)
 }
 
+/// 10,000 types with names of 100 bytes: an entry's strings go with it, and none of these is a function's.
+@Test func theStringsOfAnEntryAreLetGoWithIt() throws {
+  // DW_TAG_compile_unit with children, then DW_TAG_base_type: DW_AT_name (string)
+  let abbreviations: [[UInt8]] = [[1, 0x11, 1, 0, 0], [2, 0x24, 0, 0x03, 0x08, 0, 0], [0]]
+  var sections = DWARFSections()
+  sections.abbrev = Array(abbreviations.joined())
+  let type = [2] + [UInt8](repeating: UInt8(ascii: "t"), count: 100) + [0]
+  let types = [[UInt8]](repeating: type, count: 10_000).joined()
+  let unit = [4, 0, 0, 0, 0, 0, 8] + [1] + types + [0]
+  sections.info = littleEndian(UInt32(unit.count)) + unit
+  var budget = WorkBudget(reading: unit.count)
+  try dwarfFunctions(
+    DWARF(sections, budget: &budget), symbols: [], loadAddress: 0, isRelocatable: true,
+    budget: &budget
+  ) { _, _ in }
+  #expect(budget.bytesSpent < 10_000)
+}
+
 /// The addresses alone are sorted, so finishing a map holds the map and little beside it: 80 bytes an address, 68 of them
 /// the map's own.
 @Test func anAddressMapIsFinishedWithinWhatItHolds() throws {

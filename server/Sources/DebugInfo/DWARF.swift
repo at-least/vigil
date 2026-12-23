@@ -141,6 +141,8 @@ struct Entry {
   let tag: Tag
   let hasChildren: Bool
   let attributes: [(name: AttributeName, value: AttributeValue)]
+  /// What was drawn for its strings: who lets the entry go gives it back, and who keeps one of them draws it.
+  let heldByStrings: Int
 
   func value(_ name: AttributeName) -> AttributeValue? {
     attributes.first { $0.name == name }?.value
@@ -373,6 +375,7 @@ struct DWARF {
     guard case .entry(let root) = try decoder.read(&r, budget: &budget) else {
       return UnitBases()
     }
+    budget.letGo(root.heldByStrings)
     return UnitBases(
       address: root.sectionOffset(.addrBase) ?? 0,
       stringOffsets: root.sectionOffset(.strOffsetsBase) ?? 0,
@@ -394,6 +397,7 @@ struct DWARF {
     guard case .entry(let root)? = try entries.next(budget: &budget) else {
       return 0
     }
+    budget.letGo(root.heldByStrings)
     return root.address(.entryPC) ?? root.address(.lowPC) ?? 0
   }
 
@@ -454,7 +458,7 @@ struct DWARF {
         over: info, named: "info", from: unit.entries.lowerBound, to: unit.entries.upperBound))
   }
 
-  /// The entry an attribute refers to; nil where the reference lands on a null entry.
+  /// The entry an attribute refers to, which the caller lets go; nil where the reference lands on a null entry.
   func entry(at offset: UInt64, budget: inout WorkBudget) throws(ParseError) -> Entry? {
     let hex = String(offset, radix: 16)
     guard let i = unitIndex(containing: offset) else {
@@ -531,6 +535,7 @@ private struct EntryDecoder {
     }
     var attributes: [(name: AttributeName, value: AttributeValue)] = []
     attributes.reserveCapacity(abbreviation.attributes.count)
+    let before = budget.bytesSpent
     for spec in abbreviation.attributes {
       try budget.draw()
       let value: AttributeValue
@@ -551,7 +556,7 @@ private struct EntryDecoder {
     return .entry(
       Entry(
         offset: offset, tag: abbreviation.tag, hasChildren: abbreviation.hasChildren,
-        attributes: attributes))
+        attributes: attributes, heldByStrings: budget.bytesSpent - before))
   }
 
   private func read(_ form: Form, _ r: inout ByteCursor, budget: inout WorkBudget)
