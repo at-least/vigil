@@ -24,7 +24,9 @@ named piece of work (a purchase, a sign-in) with its outcome and duration.
 Servers carry the servers' SDK (`sdk/swift-server`), which sends the same vigil
 their log lines and the spans of each request, and a request an app makes
 carries its trace, so the app's failure and the server's lines of that request
-read as one.
+read as one. Each SDK is taken by this repository's git URL at a tag; a server
+also enables the package trait `Server`, which is off by default, so that an app
+gets none of the packages the servers' SDK takes (DESIGN.md has the lines).
 
 It aims for enough to judge, not every record: normal traffic is sampled where
 it starts, at a rate vigil sets, while a problem (a crash, an error, a

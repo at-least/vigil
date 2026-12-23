@@ -341,8 +341,27 @@ func admin<T>(_ call: (Service) async throws(AdminRefusal) -> T) async throws ->
   }
 }
 
+/// The commands that are run on the box as `vigil-admin` (deploy/vigil-admin), under a root of that name, so that their
+/// usage is what the box takes. The gate's check of how a text names an admin command reads them here.
+struct VigilAdmin: AsyncParsableCommand {
+  static let configuration = CommandConfiguration(
+    commandName: "vigil-admin",
+    subcommands: [
+      Init.self, ProjectCommand.self, KeyCommand.self, TokenCommand.self, BinaryCommand.self,
+      ServiceCommand.self, ToolCalls.self,
+    ])
+
+  /// Whether `arguments` name one of them, or ask for the help of one. No word, or `help` alone, names none.
+  static func takes(_ arguments: [String]) -> Bool {
+    let named = arguments.first == "help" ? arguments.dropFirst().first : arguments.first
+    guard let name = named else { return false }
+    return configuration.subcommands.contains { $0.configuration.commandName == name }
+  }
+}
+
 struct Init: AsyncParsableCommand {
   static let configuration = CommandConfiguration(
+    commandName: "init",
     abstract:
       "Make the database at DATABASE_PATH and the blob directory, at install or to start a new database: no other "
       + "command makes them.")
@@ -631,6 +650,7 @@ struct ProjectCommand: AsyncParsableCommand {
 
   struct Create: AsyncParsableCommand {
     static let configuration = CommandConfiguration(
+      commandName: "create",
       abstract:
         "Create a project with its first ingest key, and print how an app, a server and CI send to it."
     )
@@ -672,6 +692,7 @@ struct ProjectCommand: AsyncParsableCommand {
 
   struct Delete: AsyncParsableCommand {
     static let configuration = CommandConfiguration(
+      commandName: "delete",
       abstract: "Delete a project with its rows, files and keys.")
 
     @Argument(help: "The project's name.")
@@ -691,7 +712,9 @@ struct KeyCommand: AsyncParsableCommand {
     subcommands: [Create.self, List.self, Revoke.self])
 
   struct Create: AsyncParsableCommand {
-    static let configuration = CommandConfiguration(abstract: "Add an ingest key to a project.")
+    static let configuration = CommandConfiguration(
+      commandName: "create",
+      abstract: "Add an ingest key to a project.")
 
     @Argument(help: "The project's name.")
     var project: String
@@ -713,6 +736,7 @@ struct KeyCommand: AsyncParsableCommand {
 
   struct List: AsyncParsableCommand {
     static let configuration = CommandConfiguration(
+      commandName: "list",
       abstract:
         "List a project's ingest keys, oldest first, and how an app and a server send with the newest of theirs."
     )
@@ -755,6 +779,7 @@ struct KeyCommand: AsyncParsableCommand {
 
   struct Revoke: AsyncParsableCommand {
     static let configuration = CommandConfiguration(
+      commandName: "revoke",
       abstract: "Revoke an ingest key: batches sent with it are refused.")
 
     @Argument(help: "The key.")
@@ -780,6 +805,7 @@ struct BinaryCommand: AsyncParsableCommand {
 
   struct Declare: AsyncParsableCommand {
     static let configuration = CommandConfiguration(
+      commandName: "declare",
       abstract: "Declare that a binary of the project has no symbol file and never will.")
 
     @Argument(help: "The project's name.")
@@ -809,6 +835,7 @@ struct BinaryCommand: AsyncParsableCommand {
 
   struct List: AsyncParsableCommand {
     static let configuration = CommandConfiguration(
+      commandName: "list",
       abstract: "List the project's declared symbol-less binaries with their reasons.")
 
     @Argument(help: "The project's name.")
@@ -831,6 +858,7 @@ struct BinaryCommand: AsyncParsableCommand {
 
   struct Undeclare: AsyncParsableCommand {
     static let configuration = CommandConfiguration(
+      commandName: "undeclare",
       abstract: "Take a declaration back: errors read from now on need the binary's symbol file.")
 
     @Argument(help: "The project's name.")
@@ -884,6 +912,7 @@ struct ServiceCommand: AsyncParsableCommand {
 
   struct List: AsyncParsableCommand {
     static let configuration = CommandConfiguration(
+      commandName: "list",
       abstract: "List the project's services with their settings, by name.")
 
     @Argument(help: "The project's name.")
@@ -960,6 +989,7 @@ struct TokenCommand: AsyncParsableCommand {
 
   struct Create: AsyncParsableCommand {
     static let configuration = CommandConfiguration(
+      commandName: "create",
       abstract: "Create a token and print it: it is shown this once.")
 
     @Argument(help: "Who uses it (daily-agent, shop-ci).")
@@ -981,6 +1011,7 @@ struct TokenCommand: AsyncParsableCommand {
 
   struct List: AsyncParsableCommand {
     static let configuration = CommandConfiguration(
+      commandName: "list",
       abstract: "List the tokens by name, never their secrets.")
 
     func run() async throws {
@@ -992,7 +1023,9 @@ struct TokenCommand: AsyncParsableCommand {
   }
 
   struct Revoke: AsyncParsableCommand {
-    static let configuration = CommandConfiguration(abstract: "Revoke a token by its name.")
+    static let configuration = CommandConfiguration(
+      commandName: "revoke",
+      abstract: "Revoke a token by its name.")
 
     @Argument(help: "The token's name.")
     var name: String

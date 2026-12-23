@@ -66,7 +66,7 @@ private func checkLibraries(of binary: String, packages: [String]) throws {
 }
 
 /// Where the binary runs: this machine, or a container.
-private struct Box {
+struct Box {
   /// The binary's path and its data folder's, as a shell in the box names them.
   let program: String
   let data: String
@@ -89,11 +89,12 @@ private struct Box {
     listen = "0.0.0.0:9003"
     shell = ["docker", "exec", "-u", "65534:65534", name, "sh", "-c"]
     container = name
-    _ = try answer([
-      "docker", "run", "-d", "--rm", "--name", name, "-p", "127.0.0.1::9003", "-v",
-      "\(binary):/vigil:ro", "debian:trixie", "sleep", "600",
-    ])
     do {
+      // a stop during it may leave the container made
+      _ = try answer([
+        "docker", "run", "-d", "--rm", "--name", name, "-p", "127.0.0.1::9003", "-v",
+        "\(binary):/vigil:ro", "debian:trixie", "sleep", "600",
+      ])
       let made = try attempt([
         "docker", "exec", name, "sh", "-c",
         "apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends "
@@ -111,9 +112,12 @@ private struct Box {
   func remove() {
     guard let container else { return }
     do {
-      _ = try answer(["docker", "rm", "-f", container])
+      _ = try answer(["docker", "rm", "-f", container], afterASignal: .startsAsCleanup)
     } catch {
-      print("release-smoke: the container \(container) is left: \(error)")
+      // `docker run` may have failed before it made one, as where Docker is missing
+      print(
+        "release-smoke: the container \(container) may be left, as it could not be removed: \(error)"
+      )
     }
   }
 
@@ -132,7 +136,7 @@ private struct Box {
 }
 
 /// The file the server's standard output goes to.
-private struct Journal {
+struct Journal {
   let path: String
 
   var text: String { (try? String(contentsOfFile: path, encoding: .utf8)) ?? "" }
@@ -150,7 +154,8 @@ private struct Journal {
   }
 }
 
-private func smoke(_ box: Box, version: String, journal: Journal, errors: String) throws {
+/// Starts the server in `box`, asks it everything and stops it. A signal that stops the smoke ends the server too.
+func smoke(_ box: Box, version: String, journal: Journal, errors: String) throws {
   let settings =
     "DATABASE_PATH=\(box.data)/vigil.db PUBLIC_URL=https://vigil.example LISTEN_ADDR=\(box.listen)"
   let said = try answer(box.words("\(box.program) version"))
@@ -164,26 +169,27 @@ private func smoke(_ box: Box, version: String, journal: Journal, errors: String
 
   let server = try Running(
     box.words("umask 027; echo $$ >\(box.data)/pid; \(settings) exec \(box.program) serve"),
-    output: journal.path, errors: errors)
+    output: .file(journal.path), errors: .file(errors))
   // by the pid serve's shell wrote: in a container the program run here is docker exec, which passes no signal on
-  let kill = { (signal: String) in
-    _ = try attempt(box.words("kill -\(signal) $(cat \(box.data)/pid)"))
+  func kill(_ signal: String, afterASignal: AfterASignal) throws {
+    _ = try attempt(
+      box.words("kill -\(signal) $(cat \(box.data)/pid)"), afterASignal: afterASignal)
   }
   do {
     try askEverything(box, settings: settings, version: version, journal: journal, errors: errors)
   } catch {
     // the server, given up unwaited as this throws, is waited for
-    try kill("KILL")
+    try kill("KILL", afterASignal: .startsAsCleanup)
     throw error
   }
-  try kill("TERM")
+  try kill("TERM", afterASignal: .isRefused)
   switch try server.wait(upTo: 10) {
   case .ended(let end):
     guard end == .exited(0) else {
       throw Refused("serve ended with \(end) after SIGTERM, not 0: \(tail(errors))")
     }
   case .running:
-    try kill("KILL")
+    try kill("KILL", afterASignal: .startsAsCleanup)
     throw Refused("serve did not end within 10 s of SIGTERM")
   }
   try refuseErrors(inJournal: journal.text)

@@ -63,7 +63,7 @@
           "why": "the end-to-end trace's Kotlin, e2e/trace, takes the SDK's internals, and only an acceptance test of the server runs it, so it is compiled before that test's step; abi is the e2e app's, which this builds nothing of",
           "run": ["onegate", "gradle", "e2e/android", "-q", "-Pabi=x86_64", ":vigil-sdk:compileDebugUnitTestSources"],
           "only-on": "linux",
-          "fix": "mend what the compiler says above"
+          "fix": "mend what the compiler says above; where that is \"SDK location not found\", set ANDROID_HOME to the folder of an Android SDK that holds the packages onegate.Dockerfile installs"
         },
         {
           "check": "store-write-builds",
@@ -76,7 +76,7 @@
             "-I",
             "server/.build/debug/Modules",
             "-Xcc",
-            "-fmodule-map-file=server/.build/checkouts/OneSQLite/Sources/CSQLite/include/module.modulemap",
+            "-fmodule-map-file=server/.build/checkouts/one-sqlite/Sources/CSQLite/include/module.modulemap",
             "server/testdata/plants/await-in-store-write.swift"
           ],
           "fix": "mend the plant, as it has to build without PLANT"
@@ -92,7 +92,7 @@
             "-I",
             "server/.build/debug/Modules",
             "-Xcc",
-            "-fmodule-map-file=server/.build/checkouts/OneSQLite/Sources/CSQLite/include/module.modulemap",
+            "-fmodule-map-file=server/.build/checkouts/one-sqlite/Sources/CSQLite/include/module.modulemap",
             "server/testdata/plants/await-in-store-write.swift",
             "-D",
             "PLANT"
@@ -222,6 +222,16 @@
           "check": "build",
           "run": ["swift", "build", "--build-tests", "--package-path", "sdk/swift-server"],
           "fix": "mend what the compiler says above"
+        },
+        {
+          "check": "root-build",
+          "why": "a server takes the SDK by the root's package with its trait; the target is named as Linux builds no VigilSDK, which stands beside it. It is built on the versions the servers' SDK is tested on: the root's own Package.resolved is not committed, as SwiftPM deletes it where the trait is off",
+          "run": [
+            "sh",
+            "-c",
+            "cp sdk/swift-server/Package.resolved Package.resolved && swift build --target VigilServer --traits Server"
+          ],
+          "fix": "mend what the compiler says above"
         }
       ],
       "steps": [
@@ -239,8 +249,8 @@
       "checks": [
         {
           "check": "root-build",
-          "why": "an app takes the SDK by the root's package",
-          "run": ["swift", "build"],
+          "why": "an app and a server take their SDKs by the root's package; without the trait VigilServer refuses its build. It is built on the versions the servers' SDK is tested on: the root's own Package.resolved is not committed, as SwiftPM and Xcode delete it where the trait is off",
+          "run": ["sh", "-c", "cp sdk/swift-server/Package.resolved Package.resolved && swift build --traits Server"],
           "fix": "mend what the compiler says above"
         },
         {

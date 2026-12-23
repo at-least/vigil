@@ -15,14 +15,14 @@ let notYetBuilt: [Unbuilt] = []
 let pointerTextsRead = [
   "README.md", "DESIGN.md", "RUNBOOK.md", "server/SPEC.md", "deploy/vigil.service",
   "scripts/release-build.sh", "server/Package.swift", "sdk/swift/Package.swift",
-  "sdk/swift-server/Package.swift",
+  "sdk/swift-server/Package.swift", "Package.swift",
 ]
 
 let specPath = "server/SPEC.md"
 private let thisFile = "checks/Sources/GateChecks/Pointers.swift"
 
 /// The texts an agent reads point at what exists: in the root's documents, server/SPEC.md, the scripts, deploy/
-/// and the whole-line comments of the Swift under server/, sdk/swift and sdk/swift-server, a path under one of the
+/// and the whole-line comments of the root Package.swift and of the Swift under server/, sdk/swift and sdk/swift-server, a path under one of the
 /// repository's folders is a file or folder git lists, and a document named in capitals (`DESIGN.md`) is one of the
 /// root's; a test named in a `Tests:` list of server/SPEC.md's section 10 is a test function. A glob, a path with a
 /// placeholder and a build product under `.build` name no one file and are not read. `unbuilt` is let dangle, each
@@ -116,7 +116,9 @@ private func pointerText(of file: RepositoryFile) -> [UInt8]? {
   if isDocument || isOperation || path == specPath {
     return file.bytes
   }
-  let isSwift = ["server/", "sdk/swift/", "sdk/swift-server/"].contains { path.hasPrefix($0) }
+  let isSwift =
+    path == "Package.swift"
+    || ["server/", "sdk/swift/", "sdk/swift-server/"].contains { path.hasPrefix($0) }
   guard isSwift, file.fileExtension == ".swift", !file.isUnderTestdata else { return nil }
   var comments = file.bytes
   var lineStart = 0

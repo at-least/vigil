@@ -15,7 +15,7 @@ let strict: [SwiftSetting] = [
 ]
 
 let processRunner: Target.Dependency = .product(
-  name: "ProcessRunner", package: "ProcessRunner")
+  name: "ProcessRunner", package: "process-runner")
 
 let package = Package(
   name: "vigil-checks",
@@ -24,9 +24,9 @@ let package = Package(
     // the release that parses the Swift of the toolchain the gate runs (6.4)
     .package(url: "https://github.com/swiftlang/swift-syntax.git", exact: "604.0.0"),
     // writes both sides of the SDKs' API from one schema
-    .package(url: "https://github.com/at-least/OneRPC.git", exact: "0.23.2"),
+    .package(url: "https://github.com/at-least/one-rpc.git", exact: "0.23.3"),
     // starts the programs they run, and ends each with all it started
-    .package(url: "https://github.com/at-least/ProcessRunner.git", exact: "0.5.1"),
+    .package(url: "https://github.com/at-least/process-runner.git", exact: "0.6.0"),
   ],
   targets: [
     // what is read of the release binary and its journal, from what the tools and the server print
@@ -38,6 +38,11 @@ let package = Package(
     .testTarget(
       name: "ShellCheckTestdataTests", dependencies: [processRunner, "ShellCheckTestdata"],
       swiftSettings: strict),
+    .testTarget(
+      name: "ReleaseSmokeTests", dependencies: [processRunner, "ReleaseSmoke"],
+      swiftSettings: strict),
+    // the root's package, as an app and a server that take it by its git URL meet it
+    .testTarget(name: "RootPackageTests", dependencies: [processRunner], swiftSettings: strict),
     .testTarget(
       name: "ReleaseCheckTests", dependencies: [processRunner, "ReleaseCheck"],
       swiftSettings: strict),
@@ -52,11 +57,11 @@ let package = Package(
       name: "RunGateChecks", dependencies: ["GateChecks", processRunner], swiftSettings: strict),
     .testTarget(name: "GateChecksTests", dependencies: ["GateChecks"], swiftSettings: strict),
     .executableTarget(
-      name: "GenerateAPI", dependencies: [.product(name: "OneRPC", package: "OneRPC")],
+      name: "GenerateAPI", dependencies: [.product(name: "OneRPC", package: "one-rpc")],
       swiftSettings: strict),
     .testTarget(
       name: "GenerateAPITests",
-      dependencies: ["GenerateAPI", .product(name: "OneRPC", package: "OneRPC")],
+      dependencies: ["GenerateAPI", .product(name: "OneRPC", package: "one-rpc")],
       swiftSettings: strict),
   ]
 )

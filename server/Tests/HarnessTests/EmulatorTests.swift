@@ -59,11 +59,17 @@
     }
   }
 
+  private let isAdbThere =
+    ProcessInfo.processInfo.environment["ANDROID_HOME"].map {
+      FileManager.default.isExecutableFile(atPath: "\($0)/platform-tools/adb")
+    } ?? false
+
   /// Runs `body` with a stand-in for the emulator's script, whose Android has booted at once, and one for adb, whose
-  /// server is a sleep. The script holds `outside`.emulator open for writing and the server `outside`.adb, and the script
-  /// is killed 2 s after `ending` is there, as a booted emulator takes that long to end once asked.
+  /// server is a sleep and whose `adb devices` ends with `devicesEnd`. The script holds `outside`.emulator
+  /// open for writing and the server `outside`.adb, and the script is killed 2 s after `ending` is there, as a booted
+  /// emulator takes that long to end once asked.
   private func withStandIn(
-    _ body: (_ ending: URL) async throws -> Void
+    devicesEnd: Int = 0, _ body: (_ ending: URL) async throws -> Void
   ) async throws {
     try await withFolder { folder in
       let sdk = folder.appending(path: "sdk")
@@ -95,6 +101,7 @@
               echo daemon started successfully
               ;;
             *kill-server) kill "$(cat "$TMPDIR/server.pid")" ;;
+            *devices) exit \(devicesEnd) ;;
             *getprop*) echo 1 ;;
           esac
           """
@@ -106,6 +113,162 @@
         script, sdk: sdk.path,
         environment: ["PATH=/usr/bin:/bin", "OUTSIDE=\(outside.path)", "ENDING=\(ending.path)"]
       ) { _ in try await body(ending) }
+    }
+  }
+
+  /// Runs `body` with adb itself, but for the commands `standIns` answers, cases of a shell's `case`, and a stand-in for the
+  /// emulator's script, which first runs adb with the words `first` and then runs `adb devices` over and over, as an
+  /// emulator runs adb commands of its own, with a line in `calls` after each, its exit status. `calls` is a link to a file
+  /// in the run's folder, as withEmulator refuses one that it finds held open for writing outside.
+  private func withAdb(
+    standIns: String, first: String, environment: [String] = [],
+    bootLimit: Duration = .seconds(60),
+    _ body: (_ emulator: Emulator, _ calls: URL) async throws -> Void
+  ) async throws {
+    let android = try #require(ProcessInfo.processInfo.environment["ANDROID_HOME"])
+    try await withFolder { folder in
+      let sdk = folder.appending(path: "sdk")
+      let script = folder.appending(path: "emulator.sh")
+      let calls = folder.appending(path: "calls")
+      try writeProgram(
+        """
+        #!/bin/sh
+        case "$*" in
+          \(standIns)
+          *) exec "\(android)/platform-tools/adb" "$@" ;;
+        esac
+        """, to: sdk.appending(path: "platform-tools/adb"))
+      try writeProgram(
+        """
+        #!/bin/sh
+        : >"$1/calls"
+        ln -s "$1/calls" "$CALLS"
+        "$ANDROID_HOME/platform-tools/adb" \(first)
+        mkdir -p "$1/avd/running"
+        echo port.serial=5554 >"$1/avd/running/pid_$$.ini"
+        while :; do
+          "$ANDROID_HOME/platform-tools/adb" devices
+          echo "$?" >>"$1/calls"
+          sleep 0.05
+        done
+        """, to: script)
+      try await withEmulator(
+        script, sdk: sdk.path,
+        environment: ["PATH=/usr/bin:/bin", "CALLS=\(calls.path)"] + environment,
+        bootLimit: bootLimit
+      ) { emulator in try await body(emulator, calls) }
+    }
+  }
+
+  /// A server started in place of the run's own, by the emulator's adb calls or the test's, has no `adb reverse` of the
+  /// test's, and one the test started also lists other emulators than the run's.
+  @Test(.enabled(if: isAdbThere, "ANDROID_HOME names no Android SDK with adb"))
+  func whereTheRunsAdbServerHasEndedNoOtherIsStartedAndTheFailureSaysSo() async throws {
+    let refusal = await #expect(throws: HarnessError.self) {
+      try await withAdb(standIns: "*getprop*) echo 1 ;;", first: "version") { emulator, calls in
+        /// adb as a test's body runs it, which has none of the run's variables.
+        func adb(_ words: [String]) throws -> (end: ChildEnd, text: String) {
+          try run(
+            emulator.adb[0], emulator.adb.dropFirst() + words, environment: ["PATH=/usr/bin:/bin"],
+            in: calls.deletingLastPathComponent())
+        }
+        func count() throws -> Int {
+          try String(contentsOf: calls, encoding: .utf8).split(separator: "\n").count
+        }
+        #expect(try adb(["devices"]).end == .exited(0), "the run's adb server runs")
+        #expect(try adb(["kill-server"]).end == .exited(0))
+        // of two calls of the emulator's that end from now on, the second began after the server's end
+        let before = try count()
+        let hasCalled = try await becomesTrue { try count() >= before + 2 }
+        #expect(hasCalled, "the emulator's adb calls ended")
+        let asked = try adb(["devices"])
+        #expect(asked.end == .exited(1), "an adb server answered: \(asked.text)")
+        throw HarnessError(description: "adb devices: \(asked.end)")
+      }
+    }
+    let said = refusal?.description ?? ""
+    for words in [
+      "while the test ran, the run's adb server had ended", "adb server killed by remote request",
+      "What the test then failed with: adb devices: exited(1)",
+    ] {
+      #expect(said.contains(words), "\(said)")
+    }
+  }
+
+  /// At once: in far less than the time the emulator may take to boot.
+  @Test(
+    .enabled(if: isAdbThere, "ANDROID_HOME names no Android SDK with adb"), .timeLimit(.minutes(2)))
+  func anAdbServerThatEndsBeforeAndroidHasBootedIsNamedAtOnce() async throws {
+    let refusal = await #expect(throws: HarnessError.self) {
+      try await withAdb(standIns: "", first: "kill-server", bootLimit: .seconds(600)) { _, _ in }
+    }
+    let said = refusal?.description ?? ""
+    #expect(said.contains("before Android had booted, the run's adb server had ended"), "\(said)")
+  }
+
+  /// 124 is timeout's, of an adb that ran past its time: the server may answer the next.
+  @Test(.enabled(if: isAdbThere, "ANDROID_HOME names no Android SDK with adb"))
+  func anAdbServerThatIsSlowToAnswerEndsNoBoot() async throws {
+    try await withAdb(
+      standIns: "*devices) exit 124 ;; *getprop*) echo 1 ;;", first: "version"
+    ) { emulator, _ in
+      #expect(emulator.serial == "emulator-5554")
+    }
+  }
+
+  /// Android is asked through the adb server, so one that did not answer up to the limit is why it is not known to have
+  /// booted.
+  @Test(.enabled(if: isAdbThere, "ANDROID_HOME names no Android SDK with adb"))
+  func anAdbServerThatDoesNotAnswerUpToTheBootsLimitIsNamedWithItsLog() async throws {
+    let refusal = await #expect(throws: HarnessError.self) {
+      try await withAdb(
+        standIns: "*devices) exit 124 ;; *getprop*) echo 0 ;;", first: "version",
+        bootLimit: .seconds(1)
+      ) { _, _ in }
+    }
+    let said = refusal?.description ?? ""
+    for words in [
+      "Android did not boot in the emulator within 1.0 seconds",
+      "At the last look at the adb server, the run's adb server did not answer: ",
+      "found exited(124)", "adb.\(getuid()).log holds:\n--- adb starting",
+    ] {
+      #expect(said.contains(words), "\(said)")
+    }
+  }
+
+  /// The stand-in answers the first of the harness's looks, which alone name the server's host, with timeout's 124. The
+  /// limit leaves far more time than the second look needs.
+  @Test(.enabled(if: isAdbThere, "ANDROID_HOME names no Android SDK with adb"))
+  func anAdbServerThatAnsweredSinceIsNotNamedAtTheBootsLimit() async throws {
+    let refusal = await #expect(throws: HarnessError.self) {
+      try await withAdb(
+        standIns: """
+          "-H "*devices)
+            [ -e "$TMPDIR/asked" ] || { : >"$TMPDIR/asked"; exit 124; } ;;
+          *getprop*) echo 0 ;;
+          """, first: "version", bootLimit: .seconds(20)
+      ) { _, _ in }
+    }
+    let said = refusal?.description ?? ""
+    #expect(said.contains("Android did not boot in the emulator within 20.0 seconds"), "\(said)")
+    #expect(!said.contains("adb server"), "\(said)")
+  }
+
+  /// adb goes to the server ADB_SERVER_SOCKET names before the one of the address and the port the run gives.
+  @Test(.enabled(if: isAdbThere, "ANDROID_HOME names no Android SDK with adb"))
+  func theEmulatorsAdbCallsGoToTheRunsServerWhateverServerTheAccountNames() async throws {
+    try await withAdb(
+      standIns: "*getprop*) echo 1 ;;", first: "version",
+      // nothing listens there
+      environment: ["ADB_SERVER_SOCKET=tcp:127.0.0.1:1"]
+    ) { _, calls in
+      var ends: [Substring] = []
+      let hasCalled = try await becomesTrue {
+        ends = try String(contentsOf: calls, encoding: .utf8).split(separator: "\n")
+        return !ends.isEmpty
+      }
+      #expect(hasCalled, "the emulator's adb calls ended")
+      #expect(ends.first == "0", "the exit status of each of the emulator's adb devices: \(ends)")
     }
   }
 
@@ -123,6 +286,25 @@
       "the emulator ended while the test ran: found signaled(9)", "memory limit", "the last words",
       "What the test then failed with: adb: device 'emulator-5554' not found",
       "/outside.adb held by ",
+    ] {
+      #expect(said.contains(words), "\(said)")
+    }
+  }
+
+  /// Only a server known to have ended says why the test failed: where it is slow, the emulator's end, which is known
+  /// some seconds after adb misses the device, is waited for as well.
+  @Test func anEmulatorsEndIsWaitedForWhereTheAdbServerIsOnlySlowToAnswer() async throws {
+    let refusal = await #expect(throws: HarnessError.self) {
+      try await withStandIn(devicesEnd: 124) { ending in
+        try Data().write(to: ending)
+        throw HarnessError(description: "adb: device 'emulator-5554' not found")
+      }
+    }
+    let said = refusal?.description ?? ""
+    for words in [
+      "while the test ran, the run's adb server did not answer: ",
+      "the emulator ended while the test ran: found signaled(9)",
+      "What the test then failed with: adb: device 'emulator-5554' not found",
     ] {
       #expect(said.contains(words), "\(said)")
     }

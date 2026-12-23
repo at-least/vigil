@@ -2,6 +2,8 @@ import AsyncHTTPClient
 public import Foundation
 public import Logging
 public import Tracing
+// holds nothing: it is compiled before this module, and says which trait is off where a server's Package.swift forgot it
+import VigilServerTrait
 import VigilServerWire
 
 /// vigil in a server's process: what it logs through swift-log and the spans swift-distributed-tracing's libraries make

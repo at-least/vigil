@@ -9,27 +9,63 @@
 
   private let package = "app.vigil.e2e"
 
-  /// Waits until Android's exit records of the e2e app name `crashes` crashes and no process of the app runs, at most
-  /// 30 s: the next launch sends what Android recorded, and its `am start -S` stops the app first. The record is the
-  /// wait, not the process's name alone: a process Android has started but not yet named for its app is none to
-  /// `pidof`, and the next launch then stopped it before it crashed, a death that is no crash and makes no group.
+  /// The lines of `dump`, what `dumpsys activity processes` wrote of the e2e app's package, that each name a process of it
+  /// the activity manager holds; nil where the dump is not whole, as one that ran past dumpsys's own time, and so says
+  /// nothing of a process it does not name.
+  private func processesHeld(in dump: String) -> [Substring]? {
+    guard dump.contains("ACTIVITY MANAGER RUNNING PROCESSES"), !dump.contains("DUMP TIMEOUT") else {
+      return nil
+    }
+    return dump.split(separator: "\n").filter {
+      $0.contains("ProcessRecord{") && $0.contains(":\(package)/")
+    }
+  }
+
+  @Test func ofADumpThatIsNotWholeNoProcessIsKnownToBeHeldOrNot() {
+    let heading = "ACTIVITY MANAGER RUNNING PROCESSES (dumpsys activity processes)\n"
+    let app = "  *APP* UID 10190 ProcessRecord{3f1a2b 4711:\(package)/u0a190}"
+    #expect(processesHeld(in: heading) == [])
+    #expect(processesHeld(in: heading + app) == [Substring(app)])
+    #expect(processesHeld(in: heading + "  *APP* UID 1000 ProcessRecord{1 9:system/1000}") == [])
+    for dump in [
+      "", "Can't find service: activity\n",
+      heading + "*** SERVICE 'activity' DUMP TIMEOUT (10000ms) EXPIRED ***\n",
+    ] {
+      #expect(processesHeld(in: dump) == nil, "\(dump)")
+    }
+  }
+
+  /// Waits until Android's exit records of the e2e app name `crashes` crashes and its activity manager holds no process
+  /// of the app, at most 30 s: the next launch sends what Android recorded, and its `am start -S` stops the app first.
+  /// A stop writes itself as the reason into the record of each process the activity manager still holds, a crash's too,
+  /// and it holds one from before the process is named, which `pidof` does not find yet, until some time after its end,
+  /// when `pidof` finds it no more.
   private func waitForTheCrash(adb: [String], _ crashes: Int) async throws {
     var records = ""
+    var dump = ""
     for _ in 0..<60 {
       records = try command(
         adb + ["shell", "dumpsys", "activity", "exit-info", package])
-      // pidof exits 1 when no process has the name
-      let running = try outcome(adb + ["shell", "pidof", package])
+      dump = try command(adb + ["shell", "dumpsys", "activity", "processes", package])
       if records.components(separatedBy: "(APP CRASH(").count - 1 == crashes,
-        running.end == .exited(1)
+        processesHeld(in: dump) == []
       {
         return
       }
       try await Task.sleep(for: .milliseconds(500))
     }
     throw HarnessError(
-      description:
-        "30 s after the launch Android records no \(crashes) crashes of \(package):\n\(records)")
+      description: """
+        30 s after the launch: found, of \(package), the exit records and the activity manager's dump of its processes \
+        below; wanted \(crashes) crashes, APP CRASH, in the first, and in the second its heading, ACTIVITY MANAGER RUNNING \
+        PROCESSES, no DUMP TIMEOUT and no ProcessRecord of the app; fix: a crash that is missing was recorded with another \
+        reason, or its process still runs; a dump that is not whole is of an Android too slow to write it: look at the \
+        machine's load
+        The exit records:
+        \(records)
+        The dump:
+        \(dump)
+        """)
   }
 
   /// Waits until the app's SDK says in logcat that it kept the settings it asked for, at most 30 s: the server's

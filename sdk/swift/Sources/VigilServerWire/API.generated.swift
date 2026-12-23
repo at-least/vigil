@@ -1026,6 +1026,73 @@ public enum OneRPCWire: Sendable {
     }
   }
 
+  /// A second read of a body, for the kind of its value at a path. A JSONDecoder reads it, as it did the first time, so
+  /// of a key written twice it takes the same value. JSONSerialization's true and 1 are both an NSNumber, which each
+  /// system tells apart in its own way.
+  private struct ValueFound: Decodable {
+    private struct NoValueAtPath: Error {}
+
+    /// Where the decoder carries the path to init(from:), which takes nothing else.
+    private static let pathKey = CodingUserInfoKey(rawValue: "path")
+
+    private let kind: String
+
+    /// A string, a number, true or false, null, an array or an object; nil where the body has no value at the path.
+    static func kind(at path: [any CodingKey], in body: Data) -> String? {
+      let decoder = JSONDecoder()
+      if let pathKey { decoder.userInfo[pathKey] = path }
+      // it throws for a body that is no JSON, and where the path leads to nothing
+      return (try? decoder.decode(ValueFound.self, from: body))?.kind
+    }
+
+    init(from decoder: any Decoder) throws {
+      guard let pathKey = Self.pathKey, let path = decoder.userInfo[pathKey] as? [any CodingKey]
+      else { throw NoValueAtPath() }
+      let holder = try path.reduce(decoder) { try Self.step(to: $1, in: $0) }
+      let value = try holder.singleValueContainer()
+      kind =
+        if value.decodeNil() {
+          "null"
+        } else if (try? value.decode(Bool.self)) != nil {
+          "true or false"
+        } else if Self.isKind(of: String.self, in: value) {
+          "a string"
+        } else if Self.isKind(of: Nothing.self, in: value) {
+          "an object"
+        } else if (try? holder.unkeyedContainer()) != nil {
+          "an array"
+        } else {
+          // not asked for: a Double refuses one past what it holds
+          "a number"
+        }
+    }
+
+    /// Whether a value is of the kind Kind is read from, a string or an object. One that is, and has a wrong escape in
+    /// it, is refused too, but with no typeMismatch: the decoder looks inside a string, or at an object's keys, only
+    /// once it reads one. A Bool has no inside, so it is one only where the decoder reads it.
+    private static func isKind<Kind: Decodable>(
+      of kind: Kind.Type, in value: any SingleValueDecodingContainer
+    ) -> Bool {
+      do { _ = try value.decode(kind) } catch DecodingError.typeMismatch { return false } catch {}
+      return true
+    }
+
+    /// The decoder of the value one key further. A key with an intValue is an item's, or a field's named by a number.
+    private static func step<Key: CodingKey>(to key: Key, in decoder: any Decoder) throws
+      -> any Decoder
+    {
+      if let index = key.intValue, var items = try? decoder.unkeyedContainer() {
+        while !items.isAtEnd, items.currentIndex < index { _ = try items.superDecoder() }
+        guard !items.isAtEnd, items.currentIndex == index else { throw NoValueAtPath() }
+        return try items.superDecoder()
+      }
+      let fields = try decoder.container(keyedBy: Key.self)
+      // a decoder gives null for a key that is missing
+      guard fields.contains(key) else { throw NoValueAtPath() }
+      return try fields.superDecoder(forKey: key)
+    }
+  }
+
   /// What whyUnwritten says of a Date outside times.
   fileprivate static let timeOutside = "a time outside the years -9999 to 9999"
 
@@ -1045,7 +1112,10 @@ public enum OneRPCWire: Sendable {
     return OneRPCMisfit(place: place(context.codingPath), problem: problem)
   }
 
-  /// Why a body is not read, by the decoder's error, which tells a body of no bytes as any that is no JSON.
+  /// Why a body is not read, by the decoder's error, which tells a body of no bytes as any that is no JSON. The kind of
+  /// what was found is read from the body at the error's path, as each system words the error in its own way. It is left
+  /// out in one case, where the body has no value at that path: the error is of another body, or of a decoder set to
+  /// read other keys than the body's (convertFromSnakeCase) or more than JSON (allowsJSON5).
   public static func whyUnread(_ error: any Error, of body: Data) -> OneRPCMisfit {
     guard !body.isEmpty else {
       return OneRPCMisfit(place: nil, problem: "empty, where a JSON object goes")
@@ -1070,9 +1140,9 @@ public enum OneRPCWire: Sendable {
       return OneRPCMisfit(
         place: place(context.codingPath), problem: "expected \(kind(type)), found null")
     case .typeMismatch(let type, let context):
+      let found = ValueFound.kind(at: context.codingPath, in: body).map { ", found \($0)" }
       return OneRPCMisfit(
-        place: place(context.codingPath),
-        problem: "expected \(kind(type))\(found(context.debugDescription))")
+        place: place(context.codingPath), problem: "expected \(kind(type))\(found ?? "")")
     case .dataCorrupted(let context):
       let problem =
         if let ours = context.underlyingError as? ValueNotRead {
@@ -1089,17 +1159,6 @@ public enum OneRPCWire: Sendable {
     @unknown default:
       return unknown
     }
-  }
-
-  /// ", found a string", of the decoder's "Expected to decode Int but found a string instead.", by its last word but one:
-  /// "number" was "a number" in an older system. A word that is none of these is not told.
-  private static func found(_ description: String) -> String {
-    let kinds = [
-      "string": "a string", "number": "a number", "bool": "true or false", "null": "null",
-      "array": "an array", "dictionary": "an object",
-    ]
-    let kind = description.split(separator: " ").dropLast().last.flatMap { kinds[String($0)] }
-    return kind.map { ", found \($0)" } ?? ""
   }
 
   /// An error of no kind a coder is known to throw, by its type alone.

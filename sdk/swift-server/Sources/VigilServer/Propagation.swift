@@ -158,7 +158,7 @@ extension LocalSpan {
 extension RemoteSpan {
   /// What goes on of the caller's, where no span of this process was begun in between: as it came, vigil's entry in its
   /// place, as the recommendation has a `tracestate` go on unmodified beside a `traceparent` that does. One past the bounds
-  /// is cut as any is.
+  /// is cut as any is, though the recommendation would have that go on whole too: a caller's may be of any length.
   var onward: String? {
     guard let tracestate else { return nil }
     let entries = entries(of: tracestate)
@@ -169,8 +169,9 @@ extension RemoteSpan {
 }
 
 /// vigil's entry first, as the last to write one stands first, and then the others' in their order, at most `maxEntries` in
-/// `maxTracestateBytes`. Where some must go, whole ones do, in the recommendation's order: those over `largeEntryBytes`, the
-/// last first, only as long as it is still past a bound, and then the last of the rest. vigil's own always stays.
+/// `maxTracestateBytes`. Where some must go, whole ones do: those over `largeEntryBytes`, the last first, only as long as it
+/// is still past a bound, and then the last of the rest. That is the recommendation's order for one of too many bytes; for
+/// one of too many entries it names none, and the same is taken. vigil's own always stays.
 private func tracestate(_ vigil: VigilEntry?, _ others: [String]) -> String? {
   let own = vigil.map { [$0.text] } ?? []
   var count = own.count + others.count

@@ -96,7 +96,7 @@ actor Sender<Transport: OneRPCSignedInTransport> where Transport.Failure: Custom
     }
     guard !lost.isEmpty else { return }
     say(
-      "stopped with \(lost.lines) lines and spans and \(lost.payloads) problems not sent, which are lost: \(failure ?? "recorded after the last send")"
+      "stopped with \(lost.lines) lines and spans and \(lost.payloads) problems not sent, which are lost: \(failure ?? "recorded during the last send or after it")"
     )
   }
 

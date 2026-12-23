@@ -60,8 +60,8 @@ func sdkSurfaces(_ files: [RepositoryFile]) -> [Finding] {
 
 /// The types of the servers' SDK a server names, all in its set-up (DESIGN.md, A server's setup).
 private let serverSDKTypes = [
-  "vigil", "vigil.configuration", "vigil.configuration.environment", "setuprefusal",
-  "setuprefusal.setting",
+  "Vigil", "Vigil.Configuration", "Vigil.Configuration.Environment", "SetUpRefusal",
+  "SetUpRefusal.Setting",
 ]
 
 /// A server's code calls swift-log and swift-distributed-tracing, and names no span or handler of the SDK's: a type of its
@@ -70,16 +70,25 @@ func serverSDKSurface(_ files: [RepositoryFile]) -> [Finding] {
   let sources = files.filter {
     $0.path.hasPrefix(serverSDKFolder) && $0.fileExtension == ".swift"
   }
-  let types = Set(sources.flatMap { swiftTypes($0.text) })
-  guard types != Set(serverSDKTypes) else { return [] }
-  return [
+  let types = sources.flatMap { file in
+    swiftTypes(file.text).map { (name: $0.name, line: $0.line, path: file.path) }
+  }
+  let list = "serverSDKTypes in checks/Sources/GateChecks/SDKSurface.swift"
+  let others = types.filter { !serverSDKTypes.contains($0.name) }.map {
+    finding(
+      $0.path, $0.line,
+      "shows a server the type \($0.name), which is none of its set-up: take `public` from it (a server is given a "
+        + "`some Tracer` and a `some LogHandler`), or add it to \(list) where it is of the set-up in DESIGN.md"
+    )
+  }
+  let missing = serverSDKTypes.filter { name in !types.contains { $0.name == name } }.map {
     Finding(
       place: serverSDKFolder,
       message:
-        "shows a server the types \(types.sorted()), want \(serverSDKTypes.sorted()), those of its set-up: take `public` "
-        + "from the others (a server is given a `some Tracer` and a `some LogHandler`), or correct serverSDKTypes in "
-        + "checks/Sources/GateChecks/SDKSurface.swift with the set-up in DESIGN.md")
-  ]
+        "shows a server no type \($0), which its set-up names: make it `public`, or take it from \(list) and from the "
+        + "set-up in DESIGN.md")
+  }
+  return others + missing
 }
 
 /// The Swift SDK's files whose cap's default is the one an app runs with: its tests give a cap of their own, so none
@@ -342,16 +351,18 @@ func swiftSurface(_ source: String) -> [String] {
   return surface.names
 }
 
-/// Those of `swiftSurface` that are types, an alias among them.
-func swiftTypes(_ source: String) -> [String] {
+/// Those of `swiftSurface` that are types, an alias among them, each in its own letter case with its line.
+func swiftTypes(_ source: String) -> [(name: String, line: Int)] {
+  let tree = Parser.parse(source: source)
   let surface = SwiftSurface(viewMode: .sourceAccurate)
-  surface.walk(Parser.parse(source: source))
-  return surface.types
+  surface.walk(tree)
+  let converter = SourceLocationConverter(fileName: "", tree: tree)
+  return surface.types.map { ($0.name, converter.location(for: $0.position).line) }
 }
 
 private final class SwiftSurface: SyntaxVisitor {
   var names: [String] = []
-  var types: [String] = []
+  var types: [(name: String, position: AbsolutePosition)] = []
   /// The enclosing types' names, whether a member that says no access is public there, and whether the type is a
   /// public enum, whose cases are.
   var scopes: [(name: String, membersArePublic: Bool, casesArePublic: Bool)] = []
@@ -364,24 +375,30 @@ private final class SwiftSurface: SyntaxVisitor {
         && scopes.last?.membersArePublic == true)
   }
 
-  func qualified(_ name: String) -> String {
-    (scopes.map(\.name) + [name.lowercased()]).joined(separator: ".")
+  func qualified(_ name: String) -> String { inItsOwnCase(name).lowercased() }
+
+  func inItsOwnCase(_ name: String) -> String {
+    (scopes.map(\.name) + [name]).joined(separator: ".")
   }
 
   func enter(
-    _ name: String, _ modifiers: DeclModifierListSyntax, membersArePublic: Bool,
+    _ name: TokenSyntax, _ modifiers: DeclModifierListSyntax, membersArePublic: Bool,
     isEnum: Bool = false
   ) {
     let isPublic = isPublic(modifiers)
     if isPublic {
-      names.append(qualified(name))
-      types.append(qualified(name))
+      append(type: name)
     }
-    scopes.append((name.lowercased(), membersArePublic && isPublic, isEnum && isPublic))
+    scopes.append((name.text, membersArePublic && isPublic, isEnum && isPublic))
+  }
+
+  func append(type name: TokenSyntax) {
+    names.append(qualified(name.text))
+    types.append((inItsOwnCase(name.text), name.positionAfterSkippingLeadingTrivia))
   }
 
   override func visit(_ node: EnumDeclSyntax) -> SyntaxVisitorContinueKind {
-    enter(node.name.text, node.modifiers, membersArePublic: false, isEnum: true)
+    enter(node.name, node.modifiers, membersArePublic: false, isEnum: true)
     return .visitChildren
   }
 
@@ -401,25 +418,25 @@ private final class SwiftSurface: SyntaxVisitor {
   override func visitPost(_ node: EnumDeclSyntax) { scopes.removeLast() }
 
   override func visit(_ node: StructDeclSyntax) -> SyntaxVisitorContinueKind {
-    enter(node.name.text, node.modifiers, membersArePublic: false)
+    enter(node.name, node.modifiers, membersArePublic: false)
     return .visitChildren
   }
   override func visitPost(_ node: StructDeclSyntax) { scopes.removeLast() }
 
   override func visit(_ node: ClassDeclSyntax) -> SyntaxVisitorContinueKind {
-    enter(node.name.text, node.modifiers, membersArePublic: false)
+    enter(node.name, node.modifiers, membersArePublic: false)
     return .visitChildren
   }
   override func visitPost(_ node: ClassDeclSyntax) { scopes.removeLast() }
 
   override func visit(_ node: ActorDeclSyntax) -> SyntaxVisitorContinueKind {
-    enter(node.name.text, node.modifiers, membersArePublic: false)
+    enter(node.name, node.modifiers, membersArePublic: false)
     return .visitChildren
   }
   override func visitPost(_ node: ActorDeclSyntax) { scopes.removeLast() }
 
   override func visit(_ node: ProtocolDeclSyntax) -> SyntaxVisitorContinueKind {
-    enter(node.name.text, node.modifiers, membersArePublic: true)
+    enter(node.name, node.modifiers, membersArePublic: true)
     return .visitChildren
   }
   override func visitPost(_ node: ProtocolDeclSyntax) { scopes.removeLast() }
@@ -427,7 +444,7 @@ private final class SwiftSurface: SyntaxVisitor {
   // an extension adds to its type's members and is no name of its own
   override func visit(_ node: ExtensionDeclSyntax) -> SyntaxVisitorContinueKind {
     let isPublic = node.modifiers.contains { $0.name.text == "public" }
-    scopes.append((node.extendedType.trimmedDescription.lowercased(), isPublic, false))
+    scopes.append((node.extendedType.trimmedDescription, isPublic, false))
     return .visitChildren
   }
   override func visitPost(_ node: ExtensionDeclSyntax) { scopes.removeLast() }
@@ -458,10 +475,7 @@ private final class SwiftSurface: SyntaxVisitor {
   }
 
   override func visit(_ node: TypeAliasDeclSyntax) -> SyntaxVisitorContinueKind {
-    if isPublic(node.modifiers) {
-      names.append(qualified(node.name.text))
-      types.append(qualified(node.name.text))
-    }
+    if isPublic(node.modifiers) { append(type: node.name) }
     return .skipChildren
   }
 }

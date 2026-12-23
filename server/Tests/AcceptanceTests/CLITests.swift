@@ -35,6 +35,30 @@ import VigilHarness
   }
 }
 
+/// On the box an admin command is run as vigil-admin; serve and version are the binary's own.
+@Test func anAdminCommandsUsageNamesItAsItIsRunOnTheBox() async throws {
+  try await withServer { server in
+    let helps = [
+      (["key", "create", "--help"], "USAGE: vigil-admin key create <project>"),
+      (["help", "service"], "USAGE: vigil-admin service <subcommand>"),
+      (["init", "--help"], "USAGE: vigil-admin init"),
+      (["tool-calls", "--help"], "USAGE: vigil-admin tool-calls"),
+      (["version", "--help"], "USAGE: vigil version"),
+      (["--help"], "USAGE: vigil <subcommand>"),
+      ([], "USAGE: vigil <subcommand>"),
+      (["help"], "USAGE: vigil <subcommand>"),
+    ]
+    for (arguments, usage) in helps {
+      let help = try await server.run(arguments)
+      #expect(help.end == .exited(0), "\(arguments): \(help.stderr)")
+      #expect(help.stdout.contains(usage), "\(arguments): \(help.stdout)")
+    }
+    let mistake = try await server.run(["project", "create"])
+    #expect(
+      mistake.stderr.contains("Usage: vigil-admin project create <slug>"), "\(mistake.stderr)")
+  }
+}
+
 @Test func aToolsAddressIsTakenWithItsLastSlashAndRefusedWhereItIsNone() async throws {
   try await withServer { server in
     let token = "VIGIL_TOKEN=\(try await createToken(server, "daily-agent"))"

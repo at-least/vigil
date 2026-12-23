@@ -15,6 +15,7 @@ import kotlinx.serialization.descriptors.PrimitiveKind
 import kotlinx.serialization.descriptors.PrimitiveSerialDescriptor
 import kotlinx.serialization.descriptors.SerialDescriptor
 import kotlinx.serialization.descriptors.buildClassSerialDescriptor
+import kotlinx.serialization.descriptors.nullable
 import kotlinx.serialization.encoding.CompositeDecoder
 import kotlinx.serialization.encoding.Decoder
 import kotlinx.serialization.encoding.Encoder
@@ -150,10 +151,10 @@ private fun Decoder.notOneCase(cases: SerialDescriptor, hasSeveral: Boolean): On
 }
 
 /**
- * " at path: $.updated", which [place] reads; nothing where the library tells none. It tells a path
- * only where a read fails, so two are asked for: a JsonElement, which is read again, is not both an
- * object and a list, and in a text neither follows a value, but in one that is no JSON. The path of
- * a JsonElement begins at the innermost object or list of it.
+ * " at path: $.updated", which [oneRPCWhyUnread] reads; nothing where the library tells none. It
+ * tells a path only where a read fails, so two are asked for: a JsonElement, which is read again,
+ * is not both an object and a list, and in a text neither follows a value, but in one that is no
+ * JSON. The path of a JsonElement begins at the innermost object or list of it.
  */
 private fun Decoder.pathOfTheValueRead(): String =
     try {
@@ -315,24 +316,33 @@ private fun <T> read(response: OneRPCResponse, method: String, serializer: KSeri
     try {
         OneRPCJson.decodeFromString(serializer, response.body)
     } catch (e: IllegalArgumentException) {
-        val empty = OneRPCMisfit(null, "empty, where a JSON object goes")
-        val why = if (response.body.isEmpty()) empty else misfit(e, response.body, serializer)
+        // no cause: the library's message quotes the body
+        val why = oneRPCWhyUnread(e, response.body, serializer)
         throw OneRPCUnreadableAnswer(method, response, why)
     }
 
 /**
- * The library's message quotes the body, so it is no cause, and of the path in it only the schema's
- * own names and the indices are taken: a value can hold a text that looks like a path. What was
- * found there is read from the body again.
+ * Why [body] was not read, of the [error] that OneRPCJson.decodeFromString threw for it with
+ * [serializer]: what a call's [OneRPCUnreadableAnswer] says of the same body. The error's own
+ * message may hold the body, so a log takes this and never that message. It quotes nothing of the
+ * body where [serializer] is of the schema's types; of a class the app wrote itself a value, or a
+ * key of a Map, written as the library's own path can name the place. It is for a text alone: the
+ * path in an error of decodeFromJsonElement begins at the innermost object.
  */
 @OptIn(kotlinx.serialization.ExperimentalSerializationApi::class)
-private fun misfit(
-    e: IllegalArgumentException,
+internal fun oneRPCWhyUnread(
+    error: IllegalArgumentException,
     body: String,
     serializer: KSerializer<*>,
 ): OneRPCMisfit {
+    if (body.isEmpty()) return OneRPCMisfit(null, "empty, where a JSON object goes")
+    // only the schema's own names and the indices are taken of the path in the message: a value can
+    // hold a text that looks like a path
     val path =
-        e.message.orEmpty().substringBefore("\nJSON input:").substringAfterLast("at path: $", "")
+        error.message
+            .orEmpty()
+            .substringBefore("\nJSON input:")
+            .substringAfterLast("at path: $", "")
     val json =
         try {
             OneRPCJson.parseToJsonElement(body)
@@ -341,12 +351,13 @@ private fun misfit(
         }
     val reached = serializer.descriptor.reached(path, json)
     // the path of a missing key is its holder's
-    val missing = (e as? kotlinx.serialization.MissingFieldException)?.missingFields?.firstOrNull()
+    val missing =
+        (error as? kotlinx.serialization.MissingFieldException)?.missingFields?.firstOrNull()
     val place = reached.path + missing?.let { ".$it" }.orEmpty()
     val problem =
         when {
             missing != null -> "missing"
-            e is OneRPCValueNotRead -> e.problem
+            error is OneRPCValueNotRead -> error.problem
             else -> reached.otherKind() ?: "not JSON of what goes there"
         }
     return OneRPCMisfit(place.removePrefix(".").ifEmpty { null }, problem)
@@ -359,31 +370,64 @@ private class OneRPCReached(
     val value: JsonElement?,
 ) {
     /**
-     * What goes here and the kind of what was found, for a string, a list or a struct, whose
-     * refusal is the library's; null where the kind is the wanted one or the body is not JSON.
+     * What goes here and the kind of what was found, where the two differ. It is null for a null
+     * that may stand here, where the body is not JSON, where what goes here has no kind of JSON to
+     * name, and for the runtime's own types, whose refusal is a [OneRPCValueNotRead] that says both
+     * itself.
      */
     @OptIn(kotlinx.serialization.ExperimentalSerializationApi::class)
     fun otherKind(): String? {
-        // a known value is a class of its own around its string
-        val kind = if (type.isInline) type.getElementDescriptor(0).kind else type.kind
+        if (type.nullable in ONERPC_OWN_TYPES) return null
         val wanted =
-            when (kind) {
-                PrimitiveKind.STRING -> "a string"
+            when (type.kind) {
+                PrimitiveKind.STRING,
+                PrimitiveKind.CHAR,
+                kotlinx.serialization.descriptors.SerialKind.ENUM -> "a string"
+                // these are of a class the app wrote itself: a schema's are the runtime's own
+                PrimitiveKind.BOOLEAN -> ONERPC_TRUE_OR_FALSE
+                PrimitiveKind.BYTE,
+                PrimitiveKind.SHORT,
+                PrimitiveKind.INT,
+                PrimitiveKind.LONG,
+                PrimitiveKind.FLOAT,
+                PrimitiveKind.DOUBLE -> "a number"
                 kotlinx.serialization.descriptors.StructureKind.LIST -> "an array"
-                else -> "an object"
+                is kotlinx.serialization.descriptors.StructureKind -> "an object"
+                // a sealed, a polymorphic or a contextual type
+                else -> return null
             }
+        if (type.isNullable && value is kotlinx.serialization.json.JsonNull) return null
         val found = value?.let(::kindFound)
         return if (found == null || found == wanted) null else "expected $wanted, found $found"
     }
 }
 
+/** Those the runtime reads and refuses itself, each as its nullable type. */
+@OptIn(kotlinx.serialization.ExperimentalSerializationApi::class)
+private val ONERPC_OWN_TYPES =
+    listOf(
+            OneRPCTimeSerializer,
+            OneRPCLongSerializer,
+            OneRPCDoubleSerializer,
+            OneRPCBooleanSerializer,
+        )
+        .map { it.descriptor.nullable }
+
 /**
  * The longest start of [path] that is a path in this type, and what [json] has there. Each field
  * whose name [path] starts with is followed, as a JSON name may hold a dot: shelf.notes[0].id is in
- * the field shelf though a field shelf.notes stands beside it.
+ * the field shelf though a field shelf.notes stands beside it. Of two fields that the whole path
+ * names, the refused one is that whose value is of another kind than goes there. Where the values
+ * of both are, the error does not say which it is, and the first declared is told: so it is with a
+ * number in quotes too, which the library reads as the number where the app wrote the class itself.
  */
 @OptIn(kotlinx.serialization.ExperimentalSerializationApi::class)
 private fun SerialDescriptor.reached(path: String, json: JsonElement?): OneRPCReached {
+    // a value class is written as what it holds: a known value is one, around its string
+    if (isInline) {
+        val held = getElementDescriptor(0)
+        return (if (isNullable) held.nullable else held).reached(path, json)
+    }
     fun inside(step: String, element: Int, value: JsonElement?): OneRPCReached? {
         if (!path.startsWith(step)) return null
         val rest = getElementDescriptor(element).reached(path.removePrefix(step), value)
@@ -400,7 +444,9 @@ private fun SerialDescriptor.reached(path: String, json: JsonElement?): OneRPCRe
                 inside(".${getElementName(it)}", it, fields?.get(getElementName(it)))
             }
         }
-    return further.filterNotNull().maxByOrNull { it.path.length } ?: OneRPCReached("", this, json)
+    // of equals it takes the first
+    val refused = compareBy<OneRPCReached>({ it.path.length }, { it.otherKind() != null })
+    return further.filterNotNull().maxWithOrNull(refused) ?: OneRPCReached("", this, json)
 }
 
 private fun <I> body(input: I, method: String, serializer: KSerializer<I>): String =

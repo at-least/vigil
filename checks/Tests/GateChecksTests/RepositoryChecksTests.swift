@@ -327,55 +327,170 @@ private let sdkManifest = """
   )
   """
 
+/// The root's manifest: what an app takes, and the servers' SDK under its trait.
+private let rootManifest = """
+  let package = Package(
+    name: "VigilSDK",
+    products: [
+      .library(name: "VigilSDK", targets: ["VigilSDK"]),
+      .library(name: "VigilServer", targets: ["VigilServer"]),
+    ],
+    traits: [.trait(name: "Server"), .default(enabledTraits: [])],
+    dependencies: [
+      .package(url: "https://github.com/apple/swift-log.git", from: "1.18.0"),
+      .package(url: "https://github.com/apple/swift-distributed-tracing.git", from: "1.8.0"),
+      .package(url: "https://github.com/swift-server/async-http-client.git", from: "1.37.1"),
+      .package(url: "https://github.com/apple/swift-nio.git", from: "2.106.0"),
+    ],
+    targets: [
+      .target(name: "VigilWire", path: "sdk/swift/Sources/VigilWire"),
+      .target(name: "VigilSDK", dependencies: ["VigilWire"]),
+      .target(name: "VigilServerWire"),
+      .target(name: "VigilServerTrait"),
+      .target(
+        name: "VigilServer",
+        dependencies: [
+          "VigilServerTrait", "VigilServerWire",
+          .product(name: "Logging", package: "swift-log", condition: .when(traits: ["Server"])),
+          .product(
+            name: "NIOCore", package: "swift-nio",
+            condition: .when(traits: ["Server"])),
+        ]),
+    ]
+  )
+  """
+
+/// `rootManifest` with `old` replaced, which has to be there.
+private func root(_ old: String, with new: String) throws -> [Finding] {
+  try #require(rootManifest.contains(old))
+  return swiftSDKManifest(rootManifest.replacing(old, with: new), .root)
+}
+
+/// An app takes the root's package: a package outside the trait is one more in every app, and one more under it is one more
+/// in every server.
+@Test func theRootNamesTheServersSDKsPackagesUnderItsTraitAlone() throws {
+  #expect(swiftSDKManifest(rootManifest, .root) == [])
+  let condition =
+    "write condition: .when(traits: [\"Server\"]) in it, or every app that takes vigil's SDK resolves and pins "
+  let whenOn = ", condition: .when(traits: [\"Server\"])"
+  #expect(
+    try root("package: \"swift-log\"\(whenOn)", with: "package: \"swift-log\"") == [
+      Finding(
+        place: "Package.swift:23",
+        message:
+          "takes the product Logging of swift-log with no condition: \(condition)swift-log with all it takes"
+      )
+    ])
+  #expect(
+    try root(
+      "package: \"swift-log\"\(whenOn)",
+      with: "package: \"swift-log\", condition: .when(platforms: [.linux])"
+    ).map(\.message) == [
+      "takes the product Logging of swift-log under the condition .when(platforms:[.linux]): "
+        + "\(condition)swift-log with all it takes"
+    ])
+  #expect(
+    try root(".default(enabledTraits: [])", with: ".default(enabledTraits: [\"Server\"])") == [
+      Finding(
+        place: "Package.swift:7",
+        message:
+          "enables the traits [\"Server\"] by default: write .default(enabledTraits: []), or every app that takes "
+          + "vigil's SDK resolves and pins the servers' packages")
+    ])
+  let metrics =
+    "    .package(url: \"https://github.com/apple/swift-metrics.git\", from: \"2.0.0\"),\n  ],\n  targets: ["
+  #expect(
+    try root("  ],\n  targets: [", with: metrics) == [
+      Finding(
+        place: "Package.swift:13",
+        message:
+          "takes the package https://github.com/apple/swift-metrics.git: remove it, since a server gets the SDK with "
+          + "https://github.com/apple/swift-log.git, https://github.com/apple/swift-distributed-tracing.git, "
+          + "https://github.com/swift-server/async-http-client.git, https://github.com/apple/swift-nio.git alone, and an "
+          + "app with none")
+    ])
+  // the call with its type written out is the same call
+  let spelledOut = metrics.replacing(".package(url:", with: "Package.Dependency.package(url:")
+  #expect(try root("  ],\n  targets: [", with: spelledOut).map(\.place) == ["Package.swift:13"])
+  // a product no server's SDK takes, though of a package it does
+  #expect(
+    try root("\"NIOCore\"", with: "\"NIOPosix\"").map(\.message) == [
+      "takes the product NIOPosix of swift-nio: remove it, since the SDK takes Logging, Tracing, AsyncHTTPClient, NIOCore, "
+        + "NIOHTTP1 alone"
+    ])
+  #expect(
+    try root(
+      "      .package(url: \"https://github.com/apple/swift-nio.git\", from: \"2.106.0\"),\n"
+        .dropFirst(2).description,
+      with: ""
+    ).map(\.place) == ["Package.swift"])
+}
+
 @Test func theSwiftSDKTakesNoPackage() {
-  #expect(swiftSDKManifest(sdkManifest, .root) == [])
-  let withPackage = sdkManifest.replacing(
+  let withPackage = withServer.replacing(
     "  targets: [",
     with:
       "  dependencies: [\n    .package(url: \"https://example.com/lib.git\", from: \"1.0.0\")\n  ],\n  targets: ["
   )
   #expect(
-    swiftSDKManifest(withPackage, .root) == [
+    swiftSDKManifest(withPackage, .sdk) == [
       Finding(
-        place: "Package.swift:7",
+        place: "sdk/swift/Package.swift:7",
         message:
           "names a package with .package(…): remove it, since an app gets the SDK with no dependency"
       )
     ])
-  // the call with its type written out is the same call
-  let spelledOut = withPackage.replacing(
-    "    .package(url:", with: "    Package.Dependency.package(url:")
-  #expect(spelledOut != withPackage)
-  #expect(swiftSDKManifest(spelledOut, .root).map(\.place) == ["Package.swift:7"])
   // an empty list of dependencies is none
-  let empty = sdkManifest.replacing(
+  let empty = withServer.replacing(
     "path: \"sdk/swift/Sources/VigilWire\"", with: "dependencies: []")
-  #expect(empty != sdkManifest)
-  #expect(swiftSDKManifest(empty, .root) == [])
+  #expect(empty != withServer)
+  #expect(swiftSDKManifest(empty, .sdk) == [])
 }
 
-@Test func theSwiftSDKsTargetsAreTheWireAndTheSDK() {
-  let third = sdkManifest.replacing(
-    "    .testTarget(", with: "    .target(name: \"Extras\"),\n    .testTarget(")
+@Test func theRootsTargetsAreTheTwoSDKsAndWhatTheyTake() throws {
   #expect(
-    swiftSDKManifest(third, .root).map(\.message) == [
-      "has the library targets [\"VigilWire\", \"VigilSDK\", \"Extras\"], want VigilWire then "
-        + "VigilSDK alone: the batch's types, which the server takes too, and the SDK"
+    try root(
+      "    .target(name: \"VigilServerWire\"),",
+      with: "    .target(name: \"Extras\"),\n    .target(name: \"VigilServerWire\"),"
+    ).map(\.message) == [
+      "has the library targets [\"VigilWire\", \"VigilSDK\", \"Extras\", \"VigilServerWire\", \"VigilServerTrait\", "
+        + "\"VigilServer\"], want VigilWire, VigilSDK, VigilServerWire, VigilServerTrait and VigilServer alone: an app's "
+        + "batch's types and its SDK, and a server's, with what refuses a build of its SDK without the trait"
     ])
-  let product = sdkManifest.replacing(
-    "dependencies: [\"VigilWire\"]),",
-    with: "dependencies: [\"VigilWire\", .product(name: \"Lib\", package: \"lib\")]),")
+  // their order is no matter
   #expect(
-    swiftSDKManifest(product, .root).map(\.message) == [
+    try root(
+      "    .target(name: \"VigilServerWire\"),\n    .target(name: \"VigilServerTrait\"),",
+      with: "    .target(name: \"VigilServerTrait\"),\n    .target(name: \"VigilServerWire\"),")
+      == [])
+  #expect(
+    try root(
+      "\"VigilServerTrait\", \"VigilServerWire\",",
+      with: "\"VigilServerWire\", \"VigilServerTrait\",") == [])
+  // an app's target takes no product, under the trait or not
+  #expect(
+    try root(
+      "dependencies: [\"VigilWire\"]),",
+      with:
+        "dependencies: [\"VigilWire\", .product(name: \"NIOCore\", package: \"swift-nio\", condition: .when(traits: [\"Server\"]))]),"
+    ).map(\.message) == [
       "VigilSDK depends on [\"VigilWire\", \"<not a string literal>\"], want nothing but "
         + "\"VigilWire\": an app gets the SDK with no dependency"
     ])
-  let wireDepends = sdkManifest.replacing(
-    "path: \"sdk/swift/Sources/VigilWire\"", with: "dependencies: [\"Other\"]")
-  #expect(swiftSDKManifest(wireDepends, .root).map(\.place) == ["Package.swift"])
+  #expect(
+    try root(
+      "path: \"sdk/swift/Sources/VigilWire\"", with: "dependencies: [\"Other\"]"
+    ).map(\.place) == ["Package.swift"])
+  #expect(
+    try root("\"VigilServerTrait\", \"VigilServerWire\",", with: "\"VigilServerWire\",").map(
+      \.message) == [
+        "VigilServer depends on [\"VigilServerWire\"], want nothing but \"VigilServerTrait\" and \"VigilServerWire\" and "
+          + "products: the first says which trait is off where a server forgot it, and is compiled before VigilServer as that "
+          + "depends on it"
+      ])
 }
 
-/// sdk/swift/Package.swift's manifest: the root's targets, the server's side of the API and the servers' API.
+/// sdk/swift/Package.swift's manifest: the apps' SDK, the server's side of the API and the servers' API.
 private let withServer = sdkManifest.replacing(
   "    .testTarget(",
   with:
@@ -390,7 +505,7 @@ private let withServer = sdkManifest.replacing(
   #expect(
     swiftSDKManifest(sdkManifest, .sdk).map(\.message) == [
       "has the library targets [\"VigilWire\", \"VigilSDK\"], want VigilWire, VigilSDK, VigilWireServer, "
-        + "VigilServerWire then VigilServerWireServer alone: the batch's types, which the server takes too, the SDK, "
+        + "VigilServerWire and VigilServerWireServer alone: the batch's types, which the server takes too, the SDK, "
         + "the server's side of the API, which OneRPC writes beside the types, and the servers' API, its types and "
         + "its server's side"
     ])
@@ -413,17 +528,12 @@ private let withServer = sdkManifest.replacing(
       "VigilServerWire depends on [\"VigilWire\"], want none: each API is of its own types, and neither side of one takes a "
         + "package or the other API"
     ])
-  #expect(
-    swiftSDKManifest(withServer, .root).map(\.message) == [
-      "has the library targets [\"VigilWire\", \"VigilSDK\", \"VigilWireServer\", \"VigilServerWire\", "
-        + "\"VigilServerWireServer\"], want VigilWire then VigilSDK alone: the batch's types, which the server takes too, and the SDK"
-    ])
 }
 
 @Test func theSDKsBuildFilesAreRead() {
   let files = [
     RepositoryFile(path: "sdk/android/build.gradle", text: gradle),
-    RepositoryFile(path: "Package.swift", text: sdkManifest),
+    RepositoryFile(path: "Package.swift", text: rootManifest),
     RepositoryFile(path: "sdk/swift/Package.swift", text: withServer),
     RepositoryFile(path: "sdk/swift-server/Package.swift", text: serverSDK),
   ]
@@ -536,24 +646,155 @@ private let serverSDK = """
       == true)
 }
 
+/// Swift's declarations of two commands, one with some under it.
+private let adminSource = RepositoryFile(
+  path: "server/Sources/vigil/Admin.swift",
+  text: """
+    struct VigilAdmin: AsyncParsableCommand {
+      static let configuration = CommandConfiguration(
+        commandName: "vigil-admin",
+        subcommands: [Init.self, KeyCommand.self, ServiceCommand.self, TokenCommand.self])
+    }
+    struct Init: AsyncParsableCommand {
+      static let configuration = CommandConfiguration(commandName: "init", abstract: "Make it.")
+    }
+    struct KeyCommand: AsyncParsableCommand {
+      static let configuration = CommandConfiguration(
+        commandName: "key", subcommands: [Create.self, List.self])
+      struct Create: AsyncParsableCommand {
+        static let configuration = CommandConfiguration(commandName: "create")
+      }
+      struct List: AsyncParsableCommand {
+        static let configuration = CommandConfiguration(commandName: "list")
+      }
+    }
+    struct ServiceCommand: AsyncParsableCommand {
+      static let configuration = CommandConfiguration(
+        commandName: "service", subcommands: [SetSettings.self])
+      struct SetSettings: AsyncParsableCommand {
+        static let configuration = CommandConfiguration(commandName: "set")
+      }
+    }
+    struct TokenCommand: AsyncParsableCommand {
+      static let configuration = CommandConfiguration(
+        commandName: "token", subcommands: [Create.self])
+      struct Create: AsyncParsableCommand {
+        static let configuration = CommandConfiguration(commandName: "create")
+      }
+    }
+    """)
+
 @Test func anAdminCommandIsNamedAsItIsRunOnTheBox() {
   func places(_ path: String, _ text: String) -> [String] {
-    adminCommands([RepositoryFile(path: path, text: text)]).map(\.place)
+    adminCommands([adminSource, RepositoryFile(path: path, text: text)]).map(\.place)
   }
-  #expect(places("RUNBOOK.md", "run vigil-admin key list shop, then `vigil fix --id 7`") == [])
-  #expect(places("DESIGN.md", "a vigil service lists its projects") == [])
+  let routes = "server/Sources/HTTP/Routes.swift"
+  #expect(places(routes, "\n\"vigil key list shop\"") == ["\(routes):2"])
+  // a command broken over two lines: between two literals, in a comment, in a literal of several lines, in a document
+  #expect(places(routes, "\"or vigil \"\n  + \"key create shop\"") == ["\(routes):1"])
+  #expect(places("sdk/A.kt", " * as `vigil\n * service set` says") == ["sdk/A.kt:1"])
   #expect(
-    places("server/Sources/HTTP/Routes.swift", "\n\"vigil key list shop\"") == [
-      "server/Sources/HTTP/Routes.swift:2"
+    places(routes, "  /// `vigil init\n  /// ` or vigil\n  /// init") == [
+      "\(routes):1", "\(routes):2",
     ])
-  // a command broken over two lines, between two literals and in a comment
+  #expect(places(routes, "\"\"\"\n  run vigil\n  key create shop\n  \"\"\"") == ["\(routes):2"])
+  // a line that begins with a macro is code, and what it opens is a literal
   #expect(
-    places("server/Sources/HTTP/Ingest.swift", "\"or vigil \"\n  + \"key create shop\"").count == 1)
-  #expect(places("sdk/android/src/main/java/A.kt", " * as `vigil\n * service set` says").count == 1)
+    places(routes, "#expect(text == \"\"\"\n  run vigil\n  init\n  \"\"\")") == ["\(routes):2"])
+  #expect(places("DESIGN.md", "Its key is made by `vigil\nkey create`.") == ["DESIGN.md:1"])
+  #expect(places("DESIGN.md", "on the box vigil runs vigil key create") == ["DESIGN.md:1"])
+  #expect(places("scripts/a.sh", "# what vigil\n# init makes") == ["scripts/a.sh:1"])
+  // a comment that begins after code and goes on under it
+  #expect(places(routes, "start()  // run vigil\n  // init first") == ["\(routes):1"])
   #expect(places("server/Sources/VigilHarness/Harness.swift", "/// Runs `vigil init`") == [])
   #expect(
-    adminCommands([RepositoryFile(path: "README.md", text: "vigil token create ci")]).first?
-      .message.contains("write `vigil-admin token create`") == true)
+    adminCommands([adminSource, RepositoryFile(path: "README.md", text: "vigil token create ci")])
+      .first?.message.contains("write `vigil-admin token create`") == true)
+  // a check that reads no command is told
+  #expect(adminCommands([]).map(\.place) == [adminSource.path])
+}
+
+/// A command whose name is not known is one no text is read for, so the check says it.
+@Test func anAdminCommandWhoseNameIsNotKnownIsRefused() {
+  func findings(_ old: String, _ new: String) -> [Finding] {
+    let source = adminSource.text.replacing(old, with: new)
+    #expect(source != adminSource.text, "\(old)")
+    return adminCommands([
+      RepositoryFile(path: adminSource.path, text: source),
+      RepositoryFile(path: "README.md", text: "vigil init"),
+    ])
+  }
+  let box =
+    "names `vigil init`: write `vigil-admin init`, by which an admin command is run on the box with the service's "
+    + "settings and user"
+  let readme = Finding(place: "README.md:1", message: box)
+  // one that is declared in another file
+  #expect(
+    findings("struct KeyCommand", "struct Other") == [
+      Finding(
+        place: "\(adminSource.path):4",
+        message:
+          "VigilAdmin lists KeyCommand.self, and the check of how texts name an admin command finds no struct KeyCommand "
+          + "in this file: declare it here, or have adminCommands in checks/Sources/GateChecks/AdminCommands.swift read the "
+          + "file it is in too"), readme,
+    ])
+  // one that the library names by its type, and one nested in another
+  #expect(
+    findings("commandName: \"token\", ", "") == [
+      Finding(
+        place: "\(adminSource.path):26",
+        message:
+          "TokenCommand has no commandName that is one string literal, so neither VigilAdmin.takes nor the check of how "
+          + "texts name an admin command knows how it is typed: write commandName: \"<the word it is typed by>\" in its "
+          + "CommandConfiguration"), readme,
+    ])
+  #expect(
+    findings("commandName: \"list\"", "") == [
+      Finding(
+        place: "\(adminSource.path):15",
+        message:
+          "KeyCommand.List has no commandName that is one string literal, so the check of how texts name an admin command "
+          + "does not know how it is typed: write commandName: \"<the word it is typed by>\" in its "
+          + "CommandConfiguration"), readme,
+    ])
+  // a list that is no list of types
+  #expect(
+    findings("[Create.self, List.self]", "keyCommands").map(\.message) == [
+      "KeyCommand lists keyCommands, and the check of how texts name an admin command reads a list of types alone: write "
+        + "each command there as <its type>.self", box,
+    ])
+}
+
+@Test func aTextThatNamesNoAdminCommandOfTheBinaryIsSound() {
+  for (path, text) in [
+    ("RUNBOOK.md", "run vigil-admin key list shop, then `vigil fix --id 7`"),
+    ("DESIGN.md", "a vigil service lists its projects"),
+    ("DESIGN.md", "the vigil token set in the environment"),
+    ("DESIGN.md", "An app reports to vigil.\n\nkey create makes a key, or to vigil\n\ninit"),
+    ("RUNBOOK.md", "/opt/vigil/bin/vigil init"),
+    (
+      "server/Sources/Store/Store.swift", "  /// What a call says to vigil\n  init(path: String) {}"
+    ),
+    ("sdk/A.kt", "    /** vigil\n     */\n    init {"),
+    // a longer word that begins as a command
+    ("DESIGN.md", "vigil initTracing, vigil init_db and vigil key create-all"),
+    // code above code
+    ("server/Sources/Store/Store.swift", "  let sdk = vigil\n  init(path: String) {}"),
+    (
+      "server/Sources/Store/Store.swift",
+      "#expect(text == \"\"\"\n  a\n  \"\"\")\nlet sdk = vigil\ninit(path: String) {}"
+    ),
+    ("scripts/a.sh", "run vigil\ninit now"),
+    // a literal that ends, and a comment after code, above code
+    ("server/Sources/Store/Store.swift", "  let name = \"vigil\"\n  init(path: String) {}"),
+    (
+      "server/Sources/Store/Store.swift",
+      "  let port = 1  // what is said to vigil\n  init(path: String) {}"
+    ),
+  ] {
+    let found = adminCommands([adminSource, RepositoryFile(path: path, text: text)])
+    #expect(found == [], "\(text)")
+  }
 }
 
 @Test func theChecksPackageTakesSwiftSyntaxOneRPCAndProcessRunnerAlone() {

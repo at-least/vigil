@@ -14,7 +14,7 @@ import ProcessRunner
       exit(2)
     }
     do {
-      try run(["scripts/release-build.sh"])
+      try run(["scripts/release-build.sh"], output: .ofThisProcess, errors: .ofThisProcess)
       try releaseSmoke(inDebian: false)
       if words.isEmpty {
         print("release-smoke: not run in a bare Debian 13 container, which --in-debian adds")

@@ -1,5 +1,8 @@
 /bin
 .build/
+# the versions SwiftPM took for the root's Package.swift: SwiftPM and Xcode delete the file whenever they resolve that
+# package with its trait Server off, as an app's build does. The gate builds it on sdk/swift-server/Package.resolved
+/Package.resolved
 # Claude Code's own files on this machine (its worktrees, settings): none is the project's, and the gate's record of
 # a tree counts every file git does not ignore
 /.claude/

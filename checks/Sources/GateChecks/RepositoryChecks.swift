@@ -339,7 +339,8 @@ func accountsInFixtures(_ files: [RepositoryFile]) -> [Finding] {
 
 /// The build files the server, the gate, the SDKs and the end-to-end app are built from, which the check must read.
 let buildFilesRead = [
-  "Package.swift", "sdk/swift/Package.swift", "server/Package.swift", "server/Package.resolved",
+  "Package.swift", "sdk/swift/Package.swift", "server/Package.swift",
+  "server/Package.resolved",
   "checks/Package.swift", "checks/Package.resolved", "sdk/swift-server/Package.swift",
   "sdk/swift-server/Package.resolved", "sdk/android/build.gradle",
   "sdk/android/settings.gradle", "e2e/android/build.gradle", "e2e/android/settings.gradle",
@@ -380,8 +381,9 @@ func sentryInBuildFiles(_ files: [RepositoryFile]) -> [Finding] {
 /// An app that takes the SDK takes nothing with it but Kotlin's own serialization, which depends on the Kotlin
 /// standard library alone (server/SPEC.md 5.1): the SDK serves other apps too, and one library brings its own (a
 /// Connect client brought five into an app). The Swift SDK takes nothing beyond VigilWire, its own module, and so
-/// does VigilWireServer, the server's side of the API, which the SDK's own package holds and an app's leaves out, as it
-/// does the servers' API: VigilServerWire and its server's side. The servers' SDK takes `serverSDKPackages` alone.
+/// does VigilWireServer, the server's side of the API, which the SDK's own package holds and the root's leaves out, as it
+/// does that of the servers' API. The servers' SDK takes `serverSDKPackages` alone, and in the root's package, which an
+/// app takes too, under the trait Server.
 func sdkDependencies(_ files: [RepositoryFile]) -> [Finding] {
   var findings: [Finding] = []
   let gradlePath = "sdk/android/build.gradle"
@@ -501,10 +503,13 @@ func gradleDependencies(_ gradle: String, path: String) -> [Finding] {
 private final class ManifestCalls: SyntaxVisitor {
   /// Each `.package(…)`: its line, and its `url:` or `path:` when that is one string literal.
   var packages: [(line: Int, source: String?)] = []
-  /// Each `.product(name:package:)`: its line, and its names when both are string literals.
-  var products: [(line: Int, name: String?, package: String?)] = []
+  /// Each `.product(name:package:condition:)`: its line, its names when both are string literals, and its condition as
+  /// it is written, without its spaces.
+  var products: [(line: Int, name: String?, package: String?, condition: String?)] = []
   /// Each `.target(…)`, with its dependencies when it names any: nil for one that is not a string literal.
   var targets: [(name: String, dependencies: [String?]?)] = []
+  /// Each `.default(enabledTraits:)`: its line, and the traits as they are written, without their spaces.
+  var defaultTraits: [(line: Int, enabled: String)] = []
   let converter: SourceLocationConverter
 
   init(_ tree: SourceFileSyntax, path: String) {
@@ -528,13 +533,22 @@ private final class ManifestCalls: SyntaxVisitor {
       products.append(
         (
           node.startLocation(converter: converter).line, argument("name").flatMap(stringLiteral),
-          argument("package").flatMap(stringLiteral)
+          argument("package").flatMap(stringLiteral),
+          (argument("condition")?.trimmedDescription).map { $0.filter { !$0.isWhitespace } }
         ))
     case "target":
       let dependencies = argument("dependencies").map { list in
         list.as(ArrayExprSyntax.self)?.elements.map { stringLiteral($0.expression) } ?? [nil]
       }
       targets.append((argument("name").flatMap(stringLiteral) ?? "", dependencies))
+    case "default":
+      if let enabled = argument("enabledTraits") {
+        defaultTraits.append(
+          (
+            node.startLocation(converter: converter).line,
+            enabled.trimmedDescription.filter { !$0.isWhitespace }
+          ))
+      }
     default:
       break
     }
@@ -542,7 +556,7 @@ private final class ManifestCalls: SyntaxVisitor {
   }
 }
 
-private func stringLiteral(_ expression: ExprSyntax) -> String? {
+func stringLiteral(_ expression: ExprSyntax) -> String? {
   guard let literal = expression.as(StringLiteralExprSyntax.self) else { return nil }
   var text = ""
   for segment in literal.segments {
@@ -559,68 +573,90 @@ private func calls(of manifest: String, path: String) -> ManifestCalls {
   return calls
 }
 
-/// A Swift SDK manifest and the library targets it holds, in their order.
+/// A Swift SDK manifest and the library targets it holds, in any order.
 struct SwiftSDKManifest {
   let path: String
   let targets: [String]
   /// Why, in the refusal.
   let said: String
 
-  /// The package an app takes.
+  /// The package an app and a server take.
   static let root = SwiftSDKManifest(
-    path: "Package.swift", targets: ["VigilWire", "VigilSDK"],
+    path: "Package.swift",
+    targets: ["VigilWire", "VigilSDK", "VigilServerWire", "VigilServerTrait", "VigilServer"],
     said:
-      "VigilWire then VigilSDK alone: the batch's types, which the server takes too, and the SDK"
+      "VigilWire, VigilSDK, VigilServerWire, VigilServerTrait and VigilServer alone: an app's batch's types and its "
+      + "SDK, and a server's, with what refuses a build of its SDK without the trait"
   )
   /// The SDK's own package, which also holds the server's side of the API and the servers' API, as OneRPC writes them
-  /// beside the types; an app's leaves them out.
+  /// beside the types; the root's leaves the servers' sides out.
   static let sdk = SwiftSDKManifest(
     path: "sdk/swift/Package.swift",
     targets: [
       "VigilWire", "VigilSDK", "VigilWireServer", "VigilServerWire", "VigilServerWireServer",
     ],
     said:
-      "VigilWire, VigilSDK, VigilWireServer, VigilServerWire then VigilServerWireServer alone: the batch's types, "
+      "VigilWire, VigilSDK, VigilWireServer, VigilServerWire and VigilServerWireServer alone: the batch's types, "
       + "which the server takes too, the SDK, the server's side of the API, which OneRPC writes beside the types, and "
       + "the servers' API, its types and its server's side")
 }
 
 /// What each target of the SDK's packages may depend on, its API's own types: the types themselves take nothing, and
-/// neither API's the other's.
+/// neither API's the other's. The servers' SDK also takes the target that refuses it without its trait, and products,
+/// which `serversPackages` reads.
 private let swiftSDKDependencies = [
-  "VigilSDK": "VigilWire", "VigilWireServer": "VigilWire",
-  "VigilServerWireServer": "VigilServerWire",
+  "VigilSDK": ["VigilWire"], "VigilWireServer": ["VigilWire"],
+  "VigilServerWireServer": ["VigilServerWire"],
+  serversSDK: ["VigilServerTrait", "VigilServerWire"],
 ]
+private let serversSDK = "VigilServer"
+/// The condition each product of a package has in the root's manifest: SwiftPM then resolves no package for one who
+/// takes it without the trait.
+private let underTheTrait = #".when(traits:["Server"])"#
 
 func swiftSDKManifest(_ manifest: String, _ wanted: SwiftSDKManifest) -> [Finding] {
   let path = wanted.path
   let calls = calls(of: manifest, path: path)
-  var findings = calls.packages.map {
+  var findings =
+    path == SwiftSDKManifest.root.path
+    ? serversPackages(
+      calls, path: path, of: serverSDKPackages.filter { $0.source.hasPrefix("https:") },
+      areUnderTheTrait: true)
+    : calls.packages.map {
+      finding(
+        path, $0.line,
+        "names a package with .package(…): remove it, since an app gets the SDK with no dependency")
+    }
+  findings += calls.defaultTraits.filter { $0.enabled != "[]" }.map {
     finding(
       path, $0.line,
-      "names a package with .package(…): remove it, since an app gets the SDK with no dependency")
+      "enables the traits \($0.enabled) by default: write .default(enabledTraits: []), or every app that takes vigil's "
+        + "SDK resolves and pins the servers' packages")
   }
   let names = calls.targets.map(\.name)
-  if names != wanted.targets {
+  if names.sorted() != wanted.targets.sorted() {
     findings.append(
       Finding(place: path, message: "has the library targets \(names), want \(wanted.said)"))
   }
   for target in calls.targets {
-    let own = swiftSDKDependencies[target.name]
-    guard let dependencies = target.dependencies, !dependencies.isEmpty,
-      own == nil || dependencies != [own]
-    else {
-      continue
-    }
+    let own = swiftSDKDependencies[target.name] ?? []
+    let isServersSDK = target.name == serversSDK
+    // a product of a package is no string literal
+    let dependencies = (target.dependencies ?? []).filter { !isServersSDK || $0 != nil }
+    guard Set(dependencies) != Set(own), isServersSDK || !dependencies.isEmpty else { continue }
     findings.append(
       Finding(
         place: path,
         message:
           "\(target.name) depends on \(dependencies.map { $0 ?? "<not a string literal>" }), want "
-          + (own.map { "nothing but \"\($0)\"" } ?? "none")
-          + (SwiftSDKManifest.root.targets.contains(target.name)
+          + (own.isEmpty
+            ? "none" : "nothing but \(own.map { "\"\($0)\"" }.joined(separator: " and "))")
+          + (["VigilWire", "VigilSDK"].contains(target.name)
             ? ": an app gets the SDK with no dependency"
-            : ": each API is of its own types, and neither side of one takes a package or the other API")
+            : isServersSDK
+              ? " and products: the first says which trait is off where a server forgot it, and is compiled before "
+                + "VigilServer as that depends on it"
+              : ": each API is of its own types, and neither side of one takes a package or the other API")
       ))
   }
   return findings
@@ -648,35 +684,56 @@ let serverSDKPackages: [(source: String, name: String, products: Set<String>)] =
 /// A server builds the SDK in its own process: a package the SDK takes is one more of that server's, resolved with its
 /// own.
 func serverSDKManifest(_ manifest: String) -> [Finding] {
-  let calls = calls(of: manifest, path: serverSDKPath)
+  serversPackages(
+    calls(of: manifest, path: serverSDKPath), path: serverSDKPath, of: serverSDKPackages,
+    areUnderTheTrait: false)
+}
+
+/// The manifest at `path` takes the packages `taken` and the products of each that the servers' SDK does, and no other:
+/// `areUnderTheTrait`, each product under the condition that an app's build does not meet.
+private func serversPackages(
+  _ calls: ManifestCalls, path: String,
+  of taken: [(source: String, name: String, products: Set<String>)], areUnderTheTrait: Bool
+) -> [Finding] {
   var findings = calls.packages.filter { package in
-    !serverSDKPackages.contains { $0.source == package.source }
+    !taken.contains { $0.source == package.source }
   }.map {
     finding(
-      serverSDKPath, $0.line,
+      path, $0.line,
       "takes the package \($0.source ?? "<not a string literal>"): remove it, since a server gets the SDK with "
-        + "\(serverSDKPackages.map(\.source).joined(separator: ", ")) alone")
+        + "\(taken.map(\.source).joined(separator: ", ")) alone"
+        + (areUnderTheTrait ? ", and an app with none" : ""))
   }
-  for wanted in serverSDKPackages
-  where !calls.packages.contains(where: { $0.source == wanted.source }) {
+  for wanted in taken where !calls.packages.contains(where: { $0.source == wanted.source }) {
     findings.append(
       Finding(
-        place: serverSDKPath,
+        place: path,
         message:
           "names no .package of \"\(wanted.source)\", so the check of the servers' SDK's dependencies reads less than "
           + "there is: write it as one string literal, or remove it from serverSDKPackages in "
           + "checks/Sources/GateChecks/RepositoryChecks.swift if the SDK takes it no more"))
   }
   for product in calls.products {
-    let own = serverSDKPackages.first { $0.name == product.package }
-    if let own, let name = product.name, own.products.contains(name) { continue }
-    // the library the package itself offers is a `.library`, so each `.product` is one it takes
-    findings.append(
-      finding(
-        serverSDKPath, product.line,
-        "takes the product \(product.name ?? "<not a string literal>") of \(product.package ?? "<not a string literal>"): "
-          + "remove it, since the SDK takes "
-          + serverSDKPackages.flatMap { $0.products.sorted() }.joined(separator: ", ") + " alone"))
+    let name = product.name ?? "<not a string literal>"
+    let package = product.package ?? "<not a string literal>"
+    guard taken.contains(where: { $0.name == package && $0.products.contains(name) }) else {
+      // the library the package itself offers is a `.library`, so each `.product` is one it takes
+      findings.append(
+        finding(
+          path, product.line,
+          "takes the product \(name) of \(package): remove it, since the SDK takes "
+            + taken.flatMap { $0.products.sorted() }.joined(separator: ", ") + " alone"))
+      continue
+    }
+    if areUnderTheTrait, product.condition != underTheTrait {
+      findings.append(
+        finding(
+          path, product.line,
+          "takes the product \(name) of \(package) "
+            + (product.condition.map { "under the condition \($0)" } ?? "with no condition")
+            + ": write condition: .when(traits: [\"Server\"]) in it, or every app that takes vigil's SDK resolves and "
+            + "pins \(package) with all it takes"))
+    }
   }
   return findings
 }
@@ -697,9 +754,11 @@ private struct ResolvedPackages: Decodable {
 
 /// The servers' SDK asks for its packages by their floors, so SwiftPM resolves its own tests to whatever is newest on the
 /// day: each package the server's build has too is pinned as there, or one run of the gate would test the SDK on two sets
-/// of versions, its unit tests on one and the acceptance tests on the other.
+/// of versions, its unit tests and the root's build, which takes these pins (onegate.json, `root-build`), on one and the
+/// acceptance tests on the other.
 func serverSDKPins(_ files: [RepositoryFile]) -> [Finding] {
-  let (sdk, server) = ("sdk/swift-server/Package.resolved", "server/Package.resolved")
+  let sdk = "sdk/swift-server/Package.resolved"
+  let server = "server/Package.resolved"
   var resolved: [[ResolvedPackages.Pin]] = []
   for path in [sdk, server] {
     guard let file = files.first(where: { $0.path == path }),
@@ -749,8 +808,8 @@ func serverSDKPins(_ files: [RepositoryFile]) -> [Finding] {
 /// The packages checks/, the gate's own package, takes, kept from the server's build by being a package of its own:
 /// swift-syntax for its checks, OneRPC for GenerateAPI, and ProcessRunner, which starts and ends the programs they run.
 let gatePackages = [
-  "https://github.com/swiftlang/swift-syntax.git", "https://github.com/at-least/OneRPC.git",
-  "https://github.com/at-least/ProcessRunner.git",
+  "https://github.com/swiftlang/swift-syntax.git", "https://github.com/at-least/one-rpc.git",
+  "https://github.com/at-least/process-runner.git",
 ]
 
 /// The server's dependencies are those server/SPEC.md section 10 lists and no other. The server package's are held
@@ -777,25 +836,4 @@ func gateDependencies(_ files: [RepositoryFile]) -> [Finding] {
           + "none: write the package's URL as one string literal"))
   }
   return findings
-}
-
-/// On the box an admin command is run as `vigil-admin`, with the service's settings and user (server/SPEC.md 5.5); the
-/// binary's own name alone is the agents' CLI on every machine. The harness runs the binary itself.
-func adminCommands(_ files: [RepositoryFile]) -> [Finding] {
-  // words a line's end parts, in a comment or between two literals, are one command still
-  let bare =
-    #/\bvigil[\s"+*/]+(?:(key|project|token|binary|service)[\s"+*/]+(create|list|revoke|delete|declare|undeclare|set)|(init|tool-calls))\b/#
-  return files.filter { file in
-    !file.isRecordedOrOthers && [".swift", ".kt", ".md", ".sh"].contains(file.fileExtension)
-      && !["checks/", "server/Sources/VigilHarness/"].contains { file.path.hasPrefix($0) }
-  }.flatMap { file in
-    file.text.matches(of: bare).map { match in
-      let command = [match.output.1, match.output.2, match.output.3].compactMap { $0 }
-        .joined(separator: " ")
-      return finding(
-        file.path, file.text[..<match.range.lowerBound].count { $0.isNewline } + 1,
-        "names `vigil \(command)`: write `vigil-admin \(command)`, by which an admin command is run on the box with the "
-          + "service's settings and user")
-    }
-  }
 }
