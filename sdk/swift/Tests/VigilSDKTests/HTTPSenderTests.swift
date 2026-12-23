@@ -146,8 +146,8 @@ private final class StubProtocol: URLProtocol {
     #expect(try await sender().send(batch) == .later("http 401: unknown ingest key"))
   }
 
-  /// `sendRecords` encodes a sealed batch again: its bytes must be the file's, or a batch the cap let through could
-  /// pass it as sent, and the queue measures the cap by the client's encoding (keys sorted, a `/` written bare, which a
+  /// `sendRecords` encodes a sealed batch again: its bytes must be the file's, or a batch its limit let through could
+  /// pass it as sent, and the queue measures a batch by the client's encoding (keys sorted, a `/` written bare, which a
   /// line with a path shows).
   @Test(.ownFolder) func aSealedBatchIsSentAsTheBytesItWasSealedAs() async throws {
     let queue = LogQueue(dir: try temporaryDirectory())

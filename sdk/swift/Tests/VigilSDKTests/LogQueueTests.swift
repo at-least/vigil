@@ -102,7 +102,7 @@ import VigilWire
   #expect(try sealed(second).map(\.messages) == (0...20).map { ["\($0)"] })
 }
 
-/// Past the cap, lines go before a launch's start or a crash: log batches oldest first, then the others oldest first,
+/// Past the queue's limit, lines go before a launch's start or a crash: log batches oldest first, then the others oldest first,
 /// and every kind deleted is counted.
 @Test(.ownFolder) func trimDeletesLogBatchesFirstAndCountsEachKind() throws {
   let dir = try temporaryDirectory()
@@ -119,12 +119,15 @@ import VigilWire
     _ = try queue.seal()
   }
   let sizes = try queue.batches().map { try Data(contentsOf: $0).count }
-  let keepingTwo = LogQueue(dir: dir, cap: sizes[0] + sizes[1])
-  #expect(try keepingTwo.trim() == LogQueue.Dropped(lines: 4, payloads: 0, starts: 0))
+  let keepingTwo = LogQueue(
+    dir: dir, limits: LogQueue.Limits(batch: batchLimitBytes, queue: sizes[0] + sizes[1]))
+  #expect(try keepingTwo.trim(beingSent: nil) == LogQueue.Dropped(lines: 4, payloads: 0, starts: 0))
   #expect(try sealed(keepingTwo).map(\.launchStart) == [true, false])
   #expect(try sealed(keepingTwo).map(\.payloads.count) == [0, 1])
-  let keepingNone = LogQueue(dir: dir, cap: 0)
-  #expect(try keepingNone.trim() == LogQueue.Dropped(lines: 0, payloads: 1, starts: 1))
+  let keepingNone = LogQueue(
+    dir: dir, limits: LogQueue.Limits(batch: batchLimitBytes, queue: 0))
+  #expect(
+    try keepingNone.trim(beingSent: nil) == LogQueue.Dropped(lines: 0, payloads: 1, starts: 1))
 }
 
 /// A batch file this queue did not name (an older SDK's) is trimmed as a log batch of nothing, never trapping the app.
@@ -132,14 +135,15 @@ import VigilWire
   let dir = try temporaryDirectory()
   try Data("{}".utf8).write(
     to: dir.appending(path: "1765400000000-0001-3-0f8e1234-6c1d-4e5f-9a7b-2c3d4e5f6a7b.batch"))
-  let queue = LogQueue(dir: dir, cap: 0)
-  #expect(try queue.trim() == LogQueue.Dropped(lines: 0, payloads: 0, starts: 0))
+  let queue = LogQueue(dir: dir, limits: LogQueue.Limits(batch: batchLimitBytes, queue: 0))
+  #expect(try queue.trim(beingSent: nil) == LogQueue.Dropped(lines: 0, payloads: 0, starts: 0))
   #expect(try queue.batches() == [])
 }
 
-/// No batch past the cap is ever written, so none is sent that ingest would refuse for its size.
-@Test(.ownFolder) func aBatchPastTheCapIsNeverKept() throws {
-  let queue = LogQueue(dir: try temporaryDirectory(), cap: 4096)
+/// No batch past its limit is ever written, so none is sent that ingest would refuse for its size.
+@Test(.ownFolder) func aBatchPastItsLimitIsNeverKept() throws {
+  let queue = LogQueue(
+    dir: try temporaryDirectory(), limits: LogQueue.Limits(batch: 4_096, queue: 16_384))
   _ = try queue.open(launch: launch("2.1"))
   #expect(
     try !queue.seal(
@@ -164,10 +168,11 @@ import VigilWire
   #expect(try queue.batches().allSatisfy { try Data(contentsOf: $0).count <= batchLimitBytes })
 }
 
-/// Lines are sealed before they pass half the queue's own cap, not the limit's: under a smaller cap, three lines of
-/// half of it go in three batches, none past the cap.
-@Test(.ownFolder) func linesPastHalfTheQueuesCapAreSealedBeforeTheyPassIt() throws {
-  let queue = LogQueue(dir: try temporaryDirectory(), cap: 4_096)
+/// Lines are sealed before they pass half the batch's limit the queue was given, not ingest's: under a smaller one, three
+/// lines of half of it go in three batches, none past it.
+@Test(.ownFolder) func linesPastHalfTheGivenLimitAreSealedBeforeTheyPassIt() throws {
+  let queue = LogQueue(
+    dir: try temporaryDirectory(), limits: LogQueue.Limits(batch: 4_096, queue: 16_384))
   _ = try queue.open(launch: launch("2.1"))
   var tooLarge = 0
   for _ in 0..<3 {
@@ -190,11 +195,12 @@ private let declined = API.BatchRecord.loggedError(
     at: Date(timeIntervalSince1970: 0.005), severity: .error, message: "card declined", count: 1,
     site: .swift(site)))
 
-/// A problem outside the sample goes with its context while the batch fits the cap, and without it past the cap: the
-/// problem is worth more than the lines before it, and a batch past the cap is never sent.
-@Test(.ownFolder) func aContextThatWouldPassTheCapIsLeftOutAndTheProblemSent() throws {
+/// A problem outside the sample goes with its context while the batch fits its limit, and without it past that: the
+/// problem is worth more than the lines before it, and a batch past its limit is never sent.
+@Test(.ownFolder) func aContextThatWouldPassTheLimitIsLeftOutAndTheProblemSent() throws {
   for (lineCharacters, contextLines) in [(10, 3), (2_000, 0)] {
-    let queue = LogQueue(dir: try temporaryDirectory(), cap: 4_000)
+    let queue = LogQueue(
+      dir: try temporaryDirectory(), limits: LogQueue.Limits(batch: 4_000, queue: 16_000))
     _ = try queue.open(launch: unsampled("2.2"))
     for _ in 0..<3 {
       _ = try queue.append(line(String(repeating: "x", count: lineCharacters)))
@@ -207,14 +213,14 @@ private let declined = API.BatchRecord.loggedError(
 }
 
 /// A held problem's count, written 1, is rewritten at its release: the batch was written with room for the count's
-/// widest, so no count carries it past the cap, where it would be dropped unsent. Each width of context is tried, so
-/// one lands within a count's digits of the cap.
-@Test(.ownFolder) func aCountedBatchStaysWithinTheCap() throws {
-  let cap = 4_000
+/// widest, so no count carries it past its limit, where it would be dropped unsent. Each width of context is tried, so
+/// one lands within a count's digits of the limit.
+@Test(.ownFolder) func aCountedBatchStaysWithinItsLimit() throws {
+  let limits = LogQueue.Limits(batch: 4_000, queue: 16_000)
   var past: [Int] = []
   for lineCharacters in 900...1_400 {
     let dir = try temporaryDirectory()
-    let queue = LogQueue(dir: dir, cap: cap)
+    let queue = LogQueue(dir: dir, limits: limits)
     _ = try queue.open(launch: unsampled("2.2"))
     for _ in 0..<3 {
       _ = try queue.append(line(String(repeating: "x", count: lineCharacters)))
@@ -223,12 +229,12 @@ private let declined = API.BatchRecord.loggedError(
       try queue.release(held, count: .max)
     }
     let sizes = try queue.batches().map { try Data(contentsOf: $0).count }
-    if sizes.contains(where: { $0 > cap }) {
+    if sizes.contains(where: { $0 > limits.batch }) {
       past.append(lineCharacters)
     }
     try FileManager.default.removeItem(at: dir)
   }
-  #expect(past == [], "the widths of context whose counted batch passed the cap")
+  #expect(past == [], "the widths of context whose counted batch passed its limit")
 }
 
 /// A logged error held, counted and written as a batch, then killed before its held file went: the next launch keeps

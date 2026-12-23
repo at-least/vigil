@@ -435,7 +435,7 @@ private final class Install: Sendable {
   #expect(notEnded.durationMs == 5_000)
   #expect(outside.messages == ["still paying"])
 
-  // sampled at 1, as the next launch: under the launch that began it, a batch each, as together they could pass the cap
+  // sampled at 1, as the next launch: under the launch that began it, a batch each, as together they could pass a batch's limit
   _ = second.begin("pay", attributes: [:])
   _ = second.begin("sync", attributes: [:])
   await device.kill(second)

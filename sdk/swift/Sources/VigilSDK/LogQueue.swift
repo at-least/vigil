@@ -31,16 +31,30 @@ final class LogQueue {
     let description: String
   }
 
+  /// The most bytes of batches a device keeps: a guess, measured on no app. Several of a batch's limit, so that what is
+  /// handed over together (two MetricKit payloads) fits and is sent.
+  static let queueLimitBytes = 4 * batchLimitBytes
+
+  struct Limits {
+    /// The most bytes one batch takes: one past it is never written.
+    let batch: Int
+    /// The most bytes the sealed batches take together, past which `trim` deletes.
+    let queue: Int
+
+    /// What an app's queue is held to.
+    static let app = Limits(batch: batchLimitBytes, queue: queueLimitBytes)
+  }
+
   private let dir: URL
-  private let cap: Int
-  /// Lines are sealed before their batch passes half the cap, leaving the launch and the envelope room to spare.
-  private var maxPendingBytes: Int { cap / 2 }
+  private let limits: Limits
+  /// Lines are sealed before their batch passes half its limit, leaving the launch and the envelope room to spare.
+  private var maxPendingBytes: Int { limits.batch / 2 }
   private let current: URL
   private let currentLaunch: URL
   private let currentOperations: URL
   private let ring: URL
   private let running: URL
-  /// The generated client's own encoder (keys sorted, `/` bare), so a batch is held to the cap as the bytes
+  /// The generated client's own encoder (keys sorted, `/` bare), so a batch is held to its limit as the bytes
   /// `sendRecords` sends, which encodes it again.
   private let encoder = OneRPCWire.encoder
   private var out: FileHandle?
@@ -50,12 +64,11 @@ final class LogQueue {
   private var pendingBytes = 0
   private var sealedCount = 0
 
-  /// `cap` is the most bytes one batch may take, and the most the sealed batches take together once a `trim` ran. The
-  /// recorder trims only while vigil cannot take them, so what is queued as a send begins, and what the launch
-  /// writes during one, may pass the cap until vigil has taken it or a send fails.
-  init(dir: URL, cap: Int = batchLimitBytes) {
+  /// The queue in `dir`, which seals and refuses a batch by `limits.batch`, and which `trim`, the recorder's at every
+  /// tick, holds to `limits.queue`: what is sealed between two ticks may pass that until the second.
+  init(dir: URL, limits: Limits = .app) {
     self.dir = dir
-    self.cap = cap
+    self.limits = limits
     current = dir.appendingPathComponent("current.items")
     currentLaunch = dir.appendingPathComponent("current.launch")
     currentOperations = dir.appendingPathComponent("current.operations")
@@ -65,8 +78,9 @@ final class LogQueue {
 
   /// Opens the queue for `launch`, which every batch of this launch names, and answers how many lines a previous
   /// launch left that could not be read (a partial last line, the process died writing it, or every line when the
-  /// launch they were written under cannot be read) and how many it left past the cap, never written. A killed launch's held problems are released as they were
-  /// written, its lines sealed under it, and the operations it never ended recorded.
+  /// launch they were written under cannot be read) and how many it left past a batch's limit, never
+  /// written. A killed launch's held problems are released as they were written, its lines sealed under it, and the
+  /// operations it never ended recorded.
   func open(launch: API.Launch) throws -> (unreadable: Int, tooLarge: Int) {
     try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
     for held in try heldFiles() {
@@ -134,7 +148,7 @@ final class LogQueue {
     return pendingRecords >= Self.maxLinesPerBatch ? try seal() : 0
   }
 
-  /// Seals the pending records, and answers how many it dropped as a batch past the cap.
+  /// Seals the pending records, and answers how many it dropped as a batch past its limit.
   func seal() throws -> Int {
     guard let launch else { fatalError("LogQueue.seal before open") }
     try out?.close()
@@ -148,7 +162,7 @@ final class LogQueue {
   }
 
   /// Takes `lines` and `operations` of `under`: every launch's lines into the ring, a sampled launch's into a batch
-  /// with its operations. Answers the records of a batch past the cap, never written.
+  /// with its operations. Answers the records of a batch past its limit, never written.
   private func seal(lines: [API.LogLine], operations: [API.Operation], under: API.Launch) throws
     -> Int
   {
@@ -182,20 +196,20 @@ final class LogQueue {
   /// launch's alone.
   func sealStart() throws {
     guard let launch else { fatalError("LogQueue.sealStart before open") }
-    // a launch and no item is far from the cap
+    // a launch and no item is far from a batch's limit
     _ = try write(start: true, under: launch)
   }
 
   /// Seals a problem of the running launch (a MetricKit payload) in a batch of its own, with its context outside the
-  /// sample, and answers whether it fit the cap.
+  /// sample, and answers whether it fit a batch's limit.
   func seal(_ problem: API.BatchRecord) throws -> Bool {
     try writeProblem(problem, context: try context(), under: launch, held: false) != nil
   }
 
   /// Writes a problem of the running launch (a logged error or an operation) in a batch of its own, as `seal` does,
   /// but held: a `.batch.held` file no send reads, which `release` makes a batch with the times its site or name came
-  /// meanwhile. Its context is the lines before it, read now. Answers the file, or nil for one past the cap, never
-  /// written.
+  /// meanwhile. Its context is the lines before it, read now. Answers the file, or nil for one past a batch's
+  /// limit, never written.
   func hold(_ problem: API.BatchRecord) throws -> URL? {
     try writeProblem(problem, context: try context(), under: launch, held: true)
   }
@@ -273,7 +287,7 @@ final class LogQueue {
       return begun.record(.failed(reason: Self.notEnded), durationMs: max(0, toLast), count: 1)
     }
     if under.sampled {
-      // a batch each, as a problem's is: together they could pass the cap, and a trim counts them with the reports
+      // a batch each, as a problem's is: together they could pass a batch's limit, and a trim counts them with the reports
       for record in records {
         _ = try write(reports: [.operation(record)], under: under)
       }
@@ -304,7 +318,7 @@ final class LogQueue {
   }
 
   /// Writes `problem` in a batch of its own, with `context` where the launch is outside the sample; a context that
-  /// would carry the batch past the cap is left out, as the problem is worth more.
+  /// would carry the batch past its limit is left out, as the problem is worth more.
   private func writeProblem(
     _ problem: API.BatchRecord, context: [API.LogLine], under: API.Launch?, held: Bool
   ) throws -> URL? {
@@ -356,10 +370,11 @@ final class LogQueue {
     }
   }
 
-  /// Deletes batches until the rest fit the cap, and answers what went: log batches oldest first, so a phone that
-  /// cannot reach vigil for weeks keeps its latest lines, and only then the others oldest first, as a launch's
-  /// start or a crash is worth more than a line.
-  func trim() throws -> Dropped {
+  /// Deletes batches until the rest fit the queue's limit, and answers what went: log batches oldest first, so a phone
+  /// that cannot reach vigil for weeks keeps its latest lines, and only then the others oldest first, as a launch's
+  /// start or a crash is worth more than a line. `beingSent`, the batch of a send under way, stays, and its bytes count:
+  /// vigil may have it already, and its answer alone deletes it.
+  func trim(beingSent: URL?) throws -> Dropped {
     let files = try batches()
     var sizes: [URL: Int] = [:]
     for file in files {
@@ -371,7 +386,7 @@ final class LogQueue {
       kinds.filter { $0.1.payloads == 0 && $0.1.starts == 0 }
       + kinds.filter { $0.1.payloads > 0 || $0.1.starts > 0 }
     var dropped = Dropped()
-    for (file, held) in order where total > cap {
+    for (file, held) in order where total > limits.queue && file != beingSent {
       total -= sizes[file] ?? 0
       dropped = dropped + held
       try FileManager.default.removeItem(at: file)
@@ -379,7 +394,7 @@ final class LogQueue {
     return dropped
   }
 
-  /// Writes a `.batch` file under a new id, unless it would pass the cap: its records are `logs` as lines, then a
+  /// Writes a `.batch` file under a new id, unless it would pass a batch's limit: its records are `logs` as lines, then a
   /// sampled launch's `operations`, then `reports`, its records of a report's kind (a problem operation among them).
   /// Its name holds the time it was sealed and its count in this launch (two sealed within one millisecond), so
   /// `batches()` is oldest first, then the lines (an operation counted with them), payloads and starts it holds, which
@@ -408,9 +423,9 @@ final class LogQueue {
         batchID: id.uuidString.lowercased(), launch: launch, launchStart: start,
         records: logs.map { .line($0) } + operations.map { .operation($0) } + reports))
     // a held report's count, written 1, may grow to an Int's widest at its release, which rewrites the batch: room is
-    // left for it here, so the release never carries it past the cap
+    // left for it here, so the release never carries it past the limit
     let countRoom = held ? String(Int.max).count - 1 : 0
-    guard body.count + countRoom <= cap else { return nil }
+    guard body.count + countRoom <= limits.batch else { return nil }
     sealedCount += 1
     let kinds = Dropped(
       lines: logs.count + operations.count, payloads: reports.count, starts: start ? 1 : 0)

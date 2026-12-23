@@ -18,7 +18,7 @@ final class Recorder: Sendable {
   static let tickInterval: TimeInterval = 30
   /// The most operations running at once: a guess, measured on no app. It bounds `operations.running`, which each end
   /// writes again; the next launch sends each one never ended in a batch of its own, which `maxAttributes` attributes
-  /// of `maxNameBytes` and `maxValueBytes` keep under the cap however JSON escapes them.
+  /// of `maxNameBytes` and `maxValueBytes` keep under a batch's limit however JSON escapes them.
   static let maxRunningOperations = 100
 
   let installID: String
@@ -36,7 +36,7 @@ final class Recorder: Sendable {
     dir: URL, launch: API.Launch, sender: any Sender, now: @escaping @Sendable () -> Date,
     elapsedMs: @escaping @Sendable () -> Int64, say: @escaping @Sendable (String) -> Void,
     kept: KeptSettings?, budgets: [String: Int64]?,
-    cap: Int = batchLimitBytes, tickInterval: TimeInterval = Recorder.tickInterval
+    limits: LogQueue.Limits = .app, tickInterval: TimeInterval = Recorder.tickInterval
   ) {
     installID = launch.installID
     self.launch = launch
@@ -47,14 +47,15 @@ final class Recorder: Sendable {
     self.elapsedMs = elapsedMs
     recording = Mutex(
       Recording(
-        dir: dir, items: LogQueue(dir: dir, cap: cap), launch: launch, now: now,
+        dir: dir, items: LogQueue(dir: dir, limits: limits), launch: launch, now: now,
         elapsedMs: elapsedMs, say: say, budgets: budgets,
         settingsDue: kept?.due(version: launch.version, build: launch.build, now: now()) ?? true))
   }
 
   /// Opens the queue and, for a sampled launch, seals its first batch, `launchStart` true, whatever else the launch
   /// does (vigil counts a session by it), and ticks at once: an app that dies before the first timer tick still sends,
-  /// and a queue that launches dying young left past the cap is sent, or trimmed where vigil cannot be reached. A launch outside the sample counts no session.
+  /// and a queue that launches dying young left past its limit is trimmed, whatever vigil answers. A launch outside the
+  /// sample counts no session.
   func start() {
     let at = now()
     queue.async {
@@ -205,15 +206,13 @@ final class Recorder: Sendable {
     await settle()
   }
 
-  /// Makes what is pending batches and sends what is queued. While a send is under way the tick leaves the sending to
-  /// it: it sends what this tick sealed once it is answered. While a failure's backoff waits the tick trims the queue.
+  /// Makes what is pending batches, holds the queue to its limit, whether a send is under way, a failure's backoff waits
+  /// or neither, and sends what is queued. While a send is under way the tick leaves the sending to it: it sends what
+  /// this tick sealed once it is answered.
   private func tick(_ recording: inout Recording) throws {
     try recording.sealPending()
+    try recording.trim()
     guard recording.sending == nil else { return }
-    if recording.backsOff {
-      try recording.trim()
-      return
-    }
     guard let first = try recording.nextCall() else { return }
     recording.sending = Task {
       var next: Call? = first
@@ -295,6 +294,9 @@ private struct Recording {
   var opened = false
   /// The send under way, nil while there is none. One the recorder stopped under stays, and ends with its answer.
   var sending: Task<Void, Never>?
+  /// The batch of the call `nextCall` answered last, which no trim deletes: nil for a settings call, while a failure's
+  /// backoff waits, and once nothing is left to send.
+  var beingSent: URL?
   var failures = 0
   /// When a failure's backoff ends, by `elapsedMs`: waited out by `now`, a device's date set back a day would hold every
   /// send up for that day. nil before the launch's first failure.
@@ -412,12 +414,9 @@ private struct Recording {
   /// Whether a failure's backoff waits: nothing is sent until it ends.
   var backsOff: Bool { nextSendAtMs.map { elapsedMs() < $0 } ?? false }
 
-  /// Deletes the batches past the cap and says what went, while vigil cannot take them: after a send that failed, and
-  /// at each tick of its backoff. Never before a send, which may take them all (MetricKit can hand over two payloads
-  /// that pass the cap together, and hands each over once), and never while one is under way: the file being sent is
-  /// deleted by its answer alone.
+  /// Deletes the oldest batches past the queue's limit, but for the one being sent, and says what went.
   mutating func trim() throws {
-    let dropped = try items.trim()
+    let dropped = try items.trim(beingSent: beingSent)
     if !dropped.isEmpty {
       try append(
         .warn,
@@ -430,6 +429,7 @@ private struct Recording {
   /// read from the disk at each call, so one sealed while a send was under way goes after it. nil while a failure's
   /// backoff waits, and once nothing is left, which ends the streak of failures.
   mutating func nextCall() throws -> Call? {
+    beingSent = nil
     guard !backsOff else { return nil }
     if settingsDue {
       return .ask(
@@ -439,6 +439,7 @@ private struct Recording {
     }
     while let file = try items.batches().first {
       if let batch = try items.read(file) {
+        beingSent = file
         return .send(batch, file: file)
       }
       // a file that holds no batch this SDK reads is deleted as vigil would refuse it, said each time: it is no batch
@@ -478,7 +479,7 @@ private struct Recording {
     }
   }
 
-  /// vigil could not be reached: said once a streak, and sent again after a backoff, the queue trimmed meanwhile.
+  /// vigil could not be reached: said once a streak, and sent again after a backoff.
   private mutating func later(_ reason: String) throws {
     if failures == 0 {
       say("vigil could not send, will retry: \(reason)")
@@ -486,7 +487,6 @@ private struct Recording {
     failures += 1
     let backoff = Recorder.tickInterval * Double(1 << min(failures - 1, Self.backoffSteps))
     nextSendAtMs = elapsedMs() + Int64(min(Self.maxBackoff, backoff) * 1000)
-    try trim()
   }
 
   /// Keeps `settings` for the next launch, answered now to the running launch's release.

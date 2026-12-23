@@ -11,7 +11,7 @@ private struct Recording {
   let said = Said()
 
   func recorder(
-    dir: URL? = nil, version: String = "2.2", cap: Int = batchLimitBytes,
+    dir: URL? = nil, version: String = "2.2", limits: LogQueue.Limits = .app,
     tickInterval: TimeInterval = Recorder.tickInterval, heldBy held: HeldSender? = nil,
     uptime: Clock? = nil
   ) throws -> Recorder {
@@ -23,7 +23,8 @@ private struct Recording {
       Recorder(
         dir: try dir ?? temporaryDirectory(), launch: launch(version), sender: held ?? sender,
         now: { clock.now }, elapsedMs: { milliseconds(uptime.now) },
-        say: { said.append($0) }, kept: nil, budgets: nil, cap: cap, tickInterval: tickInterval))
+        say: { said.append($0) }, kept: nil, budgets: nil, limits: limits,
+        tickInterval: tickInterval))
   }
 
   /// A launch as `Vigil.start` opens it, sampled by the settings the launches before it kept.
@@ -42,6 +43,14 @@ private struct Recording {
         }, sender: sender, now: { clock.now }, elapsedMs: { milliseconds(clock.now) },
         say: { said.append($0) }))
   }
+}
+
+/// What carries a line of a test to about 2 KB as a batch.
+private let filler = String(repeating: "x", count: 1_500)
+
+extension String {
+  /// A filled line's own words.
+  fileprivate var shortened: String { replacing(" \(filler)", with: "") }
 }
 
 /// A test that ends while a recorder of its own sends, its timer running: the recorder has stopped before the folder
@@ -157,38 +166,103 @@ private struct Recording {
   #expect(try files(in: dir, endingIn: ".batch") == [])
 }
 
-/// The batch being sent is deleted by its answer alone: what the app logs meanwhile passes the cap, whose trim would
-/// take this one, the oldest of lines, first.
-@Test(.ownFolder) func theBatchBeingSentIsDeletedByItsAnswerAlone() async throws {
+/// While a send is under way each tick still holds the queue to its limit: the oldest batches go but the one being sent,
+/// which its answer alone deletes and whose bytes count, and a line says what went.
+@Test(.ownFolder) func aQueuePastItsLimitIsTrimmedAroundTheBatchBeingSent() async throws {
   let dir = try temporaryDirectory()
   let recording = Recording()
   let sender = HeldSender()
-  let recorder = try recording.recorder(dir: dir, cap: 4_096, heldBy: sender)
+  // four batches of a line of 1,500 characters fit, and no fifth
+  let recorder = try recording.recorder(
+    dir: dir, limits: LogQueue.Limits(batch: 4_096, queue: 9_000), heldBy: sender)
   recorder.start()
   for _ in ["the settings", "the start"] {
     try await sender.next().answer(storedAtOne)
   }
   await recorder.settle()
-  let padding = String(repeating: "x", count: 1_500)
-  recorder.log(.info, "line 1 \(padding)", site: site)
+  let left = { try sealed(LogQueue(dir: dir)).map { $0.messages.map(\.shortened) } }
+  recorder.log(.info, "line 1 \(filler)", site: site)
   await recorder.tickWrites()
-  var sent = try await sender.next()
+  let first = try await sender.next()
   let file = try #require(try files(in: dir, endingIn: ".batch").first)
-  for n in 2...4 {
-    recorder.log(.info, "line \(n) \(padding)", site: site)
+  for n in 2...5 {
+    recorder.log(.info, "line \(n) \(filler)", site: site)
     await recorder.tickWrites()
   }
-  #expect(try files(in: dir, endingIn: ".batch").count == 4)
+  #expect(try left() == [["line 1"], ["line 3"], ["line 4"], ["line 5"]])
+  recorder.log(.info, "line 6 \(filler)", site: site)
+  await recorder.tickWrites()
+  let full = "vigil.queue status=full dropped_lines=1 dropped_payloads=0 dropped_starts=0"
+  #expect(try left() == [["line 1"], ["line 4"], ["line 5"], [full, "line 6"]])
   #expect(try files(in: dir, endingIn: ".batch").first == file)
-  sent.answer(storedAtOne)
-  for n in 2...4 {
-    sent = try await sender.next()
-    #expect(sent.batch?.messages == ["line \(n) \(padding)"])
+  first.answer(storedAtOne)
+  for messages in [["line 4"], ["line 5"], [full, "line 6"]] {
+    let sent = try await sender.next()
+    #expect(sent.batch?.messages.map(\.shortened) == messages)
     #expect(try !files(in: dir, endingIn: ".batch").contains(file), "deleted by its answer")
     sent.answer(storedAtOne)
   }
   await recorder.settle()
   #expect(recording.said.lines == [], "the recorder records on")
+}
+
+/// A send that failed trims nothing of its own, and its batch is protected no longer: the next tick, inside the backoff,
+/// takes it with the oldest.
+@Test(.ownFolder) func aFailedSendTrimsNothingAndItsBatchGoesWithTheOldest() async throws {
+  let dir = try temporaryDirectory()
+  let sender = HeldSender()
+  let recorder = try Recording().recorder(
+    dir: dir, limits: LogQueue.Limits(batch: 4_096, queue: 9_000), heldBy: sender)
+  recorder.start()
+  for _ in ["the settings", "the start"] {
+    try await sender.next().answer(storedAtOne)
+  }
+  await recorder.settle()
+  let left = { try sealed(LogQueue(dir: dir)).map { $0.messages.map(\.shortened) } }
+  recorder.log(.info, "line 1 \(filler)", site: site)
+  await recorder.tickWrites()
+  let first = try await sender.next()
+  // with no tick: each line seals the one before, as the two pass half a batch's limit
+  for n in 2...7 {
+    recorder.log(.info, "line \(n) \(filler)", site: site)
+  }
+  await recorder.settleWrites()
+  let queued = (1...6).map { ["line \($0)"] }
+  #expect(try left() == queued, "past the limit until the next tick")
+  first.answer(.later("offline"))
+  await recorder.settle()
+  #expect(try left() == queued, "the failure trimmed")
+  await recorder.tickNow()
+  #expect(try left() == [["line 4"], ["line 5"], ["line 6"], ["line 7"]])
+  #expect(sender.count == 3, "nothing is sent inside the backoff")
+}
+
+/// A queue that launches ended before their first answer left past its limit is held to it by the start's own tick,
+/// before vigil answers anything.
+@Test(.ownFolder) func aQueueLeftPastItsLimitIsTrimmedAtTheStart() async throws {
+  let dir = try temporaryDirectory()
+  let limits = LogQueue.Limits(batch: 4_096, queue: 9_000)
+  let before = LogQueue(dir: dir, limits: limits)
+  _ = try before.open(launch: launch("2.1"))
+  for n in 1...6 {
+    _ = try before.append(line("line \(n) \(filler)"))
+    _ = try before.seal()
+  }
+  let sender = HeldSender()
+  let recorder = try Recording().recorder(dir: dir, limits: limits, heldBy: sender)
+  recorder.start()
+  let ask = try await sender.next()
+  #expect(ask.batch == nil, "the settings call, which nothing has answered")
+  #expect(
+    try sealed(LogQueue(dir: dir)).map { $0.messages.map(\.shortened) }
+      == [["line 3"], ["line 4"], ["line 5"], ["line 6"], []], "and the launch's own start")
+  let written = String(
+    decoding: try Data(contentsOf: dir.appending(path: "current.items")), as: UTF8.self)
+  #expect(
+    written.contains("vigil.queue status=full dropped_lines=2 dropped_payloads=0 dropped_starts=0"),
+    "\(written)")
+  ask.answer(.later("offline"))
+  await recorder.settle()
 }
 
 /// An answer that comes after a disk failure stopped the recorder does nothing: the batch stays for the next launch, no
@@ -261,64 +335,62 @@ private struct Recording {
   #expect(recording.sender.sent.count == 2, "a stored batch is deleted")
 }
 
-/// Two MetricKit payloads handed over at once, each under the cap and together past it, both arrive: nothing is
-/// deleted before a send that may take it.
-@Test(.ownFolder) func payloadsPastTheCapTogetherAllArriveWhereVigilAnswers() async throws {
+/// Two MetricKit payloads handed over at once, each under a batch's limit and together past it, both arrive: the queue an
+/// app runs with holds several batches.
+@Test(.ownFolder) func payloadsPastABatchsLimitTogetherAllArriveWhereVigilAnswers() async throws {
   let recording = Recording()
-  let recorder = try recording.recorder(cap: 4_096)
+  let recorder = try recording.recorder()
   recorder.start()
   await recorder.settle()
-  let payloads = ["crash", "hang"].map { $0 + String(repeating: "x", count: 2_500) }
+  let payloads = ["crash", "hang"].map {
+    $0 + String(repeating: "x", count: batchLimitBytes * 3 / 5)
+  }
   recorder.report(diagnostics: payloads.map { Data($0.utf8) })
   await recorder.settle()
   // a trim's line would go with the next tick
   await recorder.tickNow()
   let sent = recording.sender.sent
-  #expect(sent.flatMap(\.payloads) == payloads)
+  // compared outside the macro, which would print megabytes
+  let haveAllArrived = sent.flatMap(\.payloads) == payloads
+  #expect(haveAllArrived, "\(sent.flatMap(\.payloads).map(\.count)) characters arrived")
   #expect(sent.flatMap(\.messages) == [], "no line says that a batch was dropped")
 }
 
-/// While vigil cannot be reached the queue is held to its cap, as the send fails and at each tick of its backoff: log
-/// batches go first, then the others oldest first, and a line says what went.
-@Test(.ownFolder) func aQueuePastTheCapIsTrimmedWhileVigilCannotBeReached() async throws {
+/// While a failure's backoff waits each tick holds the queue to its limit: log batches go first, then the others oldest
+/// first, and a line says what went.
+@Test(.ownFolder) func aQueuePastItsLimitIsTrimmedWhileVigilCannotBeReached() async throws {
   let dir = try temporaryDirectory()
   let recording = Recording()
-  let sender = HeldSender()
-  let recorder = try recording.recorder(dir: dir, cap: 4_096, heldBy: sender)
+  // two payloads and the start fit the queue's limit, and no line beside them
+  let recorder = try recording.recorder(
+    dir: dir, limits: LogQueue.Limits(batch: 4_096, queue: 4_096))
+  recording.sender.askAnswer = .later("offline")
   let left = { try sealed(LogQueue(dir: dir)).map { $0.payloads + $0.messages } }
   let said = {
     String(decoding: try Data(contentsOf: dir.appending(path: "current.items")), as: UTF8.self)
   }
   recorder.start()
-  let ask = try await sender.next()
-  // two payloads and the start fit the cap, and no line beside them
+  await recorder.settle()
   let padding = String(repeating: "x", count: 1_400)
   recorder.log(.info, "nav login", site: site)
-  recorder.report(diagnostics: [Data("crash\(padding)".utf8), Data("hang\(padding)".utf8)])
   recorder.log(.info, "nav home", site: site)
-  await recorder.tickWrites()
-  #expect(
-    try left() == [[], ["crash\(padding)"], ["hang\(padding)"], ["nav login"], ["nav home"]],
-    "past the cap while the send is under way")
-  ask.answer(.later("offline"))
+  recorder.report(diagnostics: [Data("crash\(padding)".utf8), Data("hang\(padding)".utf8)])
   await recorder.settle()
-  #expect(
-    try left() == [[], ["crash\(padding)"], ["hang\(padding)"]], "trimmed as the send failed")
+  #expect(try left() == [[], ["crash\(padding)"], ["hang\(padding)"]], "the lines go first")
   var line = try said()
   #expect(
     line.contains("vigil.queue status=full dropped_lines=2 dropped_payloads=0 dropped_starts=0"),
     "\(line)")
 
-  // two payloads more inside the backoff, whose tick seals that line too
+  // two payloads more, whose tick seals that line too
   recorder.report(diagnostics: [Data("disk\(padding)".utf8), Data("cpu\(padding)".utf8)])
   await recorder.settle()
-  #expect(
-    try left() == [["disk\(padding)"], ["cpu\(padding)"]], "trimmed at a tick of the backoff")
+  #expect(try left() == [["disk\(padding)"], ["cpu\(padding)"]], "then the others, oldest first")
   line = try said()
   #expect(
     line.contains("vigil.queue status=full dropped_lines=1 dropped_payloads=2 dropped_starts=1"),
     "\(line)")
-  #expect(sender.count == 1, "nothing is sent inside the backoff")
+  #expect(recording.sender.calls.count == 1, "nothing is sent inside the backoff")
 }
 
 /// Each MetricKit payload is sent as Apple wrote it, a batch of its own under the launch that received it.
@@ -393,7 +465,7 @@ private struct Recording {
 /// A payload past the limit is never queued; a line says how large it was.
 @Test(.ownFolder) func aPayloadPastTheLimitIsDroppedAndSaid() async throws {
   let recording = Recording()
-  let recorder = try recording.recorder(cap: 4096)
+  let recorder = try recording.recorder(limits: LogQueue.Limits(batch: 4_096, queue: 16_384))
   recorder.start()
   recorder.report(diagnostics: [Data(String(repeating: "x", count: 5000).utf8)])
   await recorder.tickNow()
@@ -439,17 +511,16 @@ private struct Recording {
   #expect(sent.last?.logs.map(\.severity) == [.warn])
 }
 
-/// Six batches of just under 1 MiB pass the 5 MiB a device keeps: the oldest lines go, the launch's start stays,
-/// and a line says what went.
-@Test(.ownFolder) func aDeviceKeepsItsNewestFiveMebibytesAndSaysHowManyLinesItDropped() async throws
-{
+/// Lines past the queue's limit, logged while vigil cannot take them: once it can, the launch's start and the newest lines
+/// arrive, and a line says how many went.
+@Test(.ownFolder) func aDeviceKeepsItsNewestLinesAndSaysHowManyItDropped() async throws {
   let recording = Recording()
-  let recorder = try recording.recorder()
+  // the start, four batches of a line of 1,500 characters and the line that says what went fit, and no fifth
+  let recorder = try recording.recorder(limits: LogQueue.Limits(batch: 4_096, queue: 10_000))
   recording.sender.answer = .later("unavailable")
   recorder.start()
-  let padding = String(repeating: "x", count: (1 << 20) - 1000)
-  for n in 1...6 {
-    recorder.log(.info, "line \(n) \(padding)", site: site)
+  for n in 1...5 {
+    recorder.log(.info, "line \(n) \(filler)", site: site)
     await recorder.tickNow()
   }
   #expect(recording.sender.sent.count == 1, "only the first tick is outside the backoff")
@@ -457,12 +528,9 @@ private struct Recording {
   recording.clock.now += 30
   await recorder.tickNow()
   // the first send, the start's, was answered later: it is sent again first, ahead of the lines kept
-  let delivered = recording.sender.sent.dropFirst().map {
-    $0.messages.map { $0.hasPrefix("line ") ? String($0.prefix(6)) : $0 }
-  }
   #expect(
-    delivered == [
-      [], ["line 2"], ["line 3"], ["line 4"], ["line 5"], ["line 6"],
+    recording.sender.sent.dropFirst().map { $0.messages.map(\.shortened) } == [
+      [], ["line 2"], ["line 3"], ["line 4"], ["line 5"],
       ["vigil.queue status=full dropped_lines=1 dropped_payloads=0 dropped_starts=0"],
     ])
 }
@@ -504,23 +572,6 @@ private struct Recording {
     await recorder.tickNow()
     #expect(recording.sender.sent.count == 2, "30 s after the failure, the date \(step) s off")
   }
-}
-
-/// A tick inside the backoff, which trims, sends nothing though the backoff ends while it trims: a trim right before a
-/// send would delete what the send could take.
-@Test(.ownFolder) func aTickThatTrimsSendsNothingThoughTheBackoffEndsMeanwhile() async throws {
-  let recording = Recording()
-  let uptime = Clock()
-  let recorder = try recording.recorder(uptime: uptime)
-  recording.sender.answer = .later("unavailable")
-  recorder.start()
-  await recorder.settle()
-  uptime.now += 29
-  uptime.step = 1
-  await recorder.tickNow()
-  #expect(recording.sender.sent.count == 1, "the tick began inside the backoff")
-  await recorder.tickNow()
-  #expect(recording.sender.sent.count == 2)
 }
 
 @Test(.ownFolder) func aBatchVigilCannotTakeNowWaitsItsBackoffAndIsSentAgainWhole() async throws {
@@ -593,8 +644,8 @@ private struct Recording {
     ])
 }
 
-/// The lines a killed launch left that would make a batch past the cap are dropped and said, as a seal's are.
-@Test(.ownFolder) func linesAKilledLaunchLeftPastTheCapAreSaid() async throws {
+/// The lines a killed launch left that would make a batch past its limit are dropped and said, as a seal's are.
+@Test(.ownFolder) func linesAKilledLaunchLeftPastTheLimitAreSaid() async throws {
   let dir = try temporaryDirectory()
   let killed = LogQueue(dir: dir)
   _ = try killed.open(launch: launch("2.1"))
@@ -602,7 +653,8 @@ private struct Recording {
     _ = try killed.append(line(String(repeating: "x", count: 2_000)))
   }
   let recording = Recording()
-  let recorder = try recording.recorder(dir: dir, cap: 4_000)
+  let recorder = try recording.recorder(
+    dir: dir, limits: LogQueue.Limits(batch: 4_000, queue: 16_000))
   recorder.start()
   await recorder.tickNow()
   #expect(

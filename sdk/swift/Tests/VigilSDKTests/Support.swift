@@ -272,20 +272,8 @@ final class HeldSender: Sender {
 
 final class Clock: Sendable {
   private let keptNow = Mutex(Date(timeIntervalSince1970: 1000))
-  private let keptStep = Mutex<TimeInterval>(0)
-  /// How far each read moves the clock on, after it.
-  var step: TimeInterval {
-    get { keptStep.withLock { $0 } }
-    set { keptStep.withLock { $0 = newValue } }
-  }
   var now: Date {
-    get {
-      let step = step
-      return keptNow.withLock {
-        defer { $0 += step }
-        return $0
-      }
-    }
+    get { keptNow.withLock { $0 } }
     set { keptNow.withLock { $0 = newValue } }
   }
 }

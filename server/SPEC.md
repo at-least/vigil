@@ -348,7 +348,7 @@ visible, as ingest reads it; an exit record that is none is not sent), a logged 
 past its time budget, each with the last `contextLines` lines the device kept before it (a ring of the last lines,
 which the SDK keeps on disk whether or not it sends them; an exit record of the process before goes with that
 process's last lines), and those lines count nothing (`weight` 0): they are there for the agent who reads the
-problem; a context that would carry its problem's batch past the cap is left out, as the problem is worth more. The
+problem; a context that would carry its problem's batch past its limit is left out, as the problem is worth more. The
 SDK's own lines (a trim, a refusal) of a launch outside the sample go the same way, as a later problem's context.
 Android sends the exit record of the process before under that process's own launch, so its crash weighs as the
 launch it ended (counted beside its session, or in no rate with its lines); a sampled one only at the rate the
@@ -372,17 +372,21 @@ has answered once.
 Every batch goes to `POST /v1/SendRecords`, and the settings come from `POST /v1/GetSettings`, both with the project's `app`
 ingest key as `Authorization: Bearer`, answered 200 and the batch's `batchID` with the settings, or a status and the error
 shape, where 400 alone tells the SDK to drop the batch. Android sends gzipped (`java.util.zip`); iOS sends plain, as
-Foundation has deflate and not the gzip frame. A batch is sealed on the device as the JSON it sends, and the
-SDK deletes the oldest of the batches that pass the cap together only while vigil cannot take them: after a send that
-failed, and each time it would send while the backoff waits. Never before a send, so what passes the cap together (a
-launch's large exit records, two MetricKit payloads, a week's lines) all goes when vigil can take it. What the Swift
-SDK writes while a send is under way may so pass the cap until vigil has taken it or a send fails. The Swift SDK waits
+Foundation has deflate and not the gzip frame. A batch is sealed on the device as the JSON it sends, and what each
+SDK keeps of them differs. The Swift SDK has a limit of the whole queue (`queueLimitBytes`), several times a
+batch's, so what is handed over together (two MetricKit payloads) is kept and sent, and one occasion: every tick, the
+start's among them, seals what is pending, deletes the oldest batches past that limit, and then sends. It does so
+whether vigil answers, fails or has not answered yet, so neither an app that logs faster than its batches go nor
+launches that each end before their first answer fill a device. The batch being sent is never among them, as its answer
+alone deletes it, but its bytes count. The Android SDK deletes the oldest batches past one batch's limit together, only
+after a send that failed and each time it would send while the backoff waits, so what it keeps has no bound while no
+send fails. The Swift SDK waits
 the backoff out by a monotonic clock, so a device's date set back holds no send up; the Android SDK waits by that
 date, and one set back holds its sends up for as long. The Swift SDK awaits vigil's answer beside the queue that
 writes: a line, an operation's begin and end and a MetricKit payload that come while a send is under way are on the
 disk before its answer (hazard 17), and a batch sealed meanwhile goes after it without waiting for the next tick. The
 Android SDK writes and sends on one thread, so what comes while a send is under way waits in memory for its answer.
-The SDKs' cap and
+The SDKs' limit of a batch and
 ingest's body limit are one number (`batchLimitBytes` in VigilWire), on the body as sent and as inflated; a
 body past it is answered 400, since it will never fit, and the SDK drops it. The Swift SDK seals lines at `maxLinesPerBatch`, or sooner
 before they pass half the limit, so long lines make more batches instead of one past it; a batch that would still pass
@@ -484,7 +488,7 @@ same refusal.
   another name, as a release sends what it was built with for years.
 
 The SDKs differ where the platforms do. Android reads `getHistoricalProcessExitReasons` at `start` on its own thread
-and sends each record it has not sent, at once, with the launch's `start` where the install is sampled (and trims past the cap), since an app
+and sends each record it has not sent, at once, with the launch's `start` where the install is sampled (what passes the limit is trimmed there only once a send failed: that one, or the start's before it, whose backoff waits), since an app
 crashing at start never reaches the tick that seals and sends its lines; it plants `vigil\n<version>\n<build>` as the process state summary; it
 reads the R8 map id from a frame of its own code; its uncaught-exception handler keeps the `printStackTrace` text,
 and the launch that reads the record of that pid puts it in, waiting a day for the record, since Android writes it a
@@ -499,7 +503,7 @@ build compiles the package with `DEBUG` set (the doc comment of `Vigil` says whi
 it sends its executable's LC_UUID and the bundle's binaries (`platform.ios.appBinaries`), since a payload names a
 frame's binary but not whose it is. Android's debuggable build is `debug`, any other `production`.
 
-What the Android SDK reads from the device or the app is read up to a bound, so no batch it seals passes the cap and
+What the Android SDK reads from the device or the app is read up to a bound, so no batch it seals passes its limit and
 no read holds the app: a line's message, its stack included, is cut at `MAX_MESSAGE_CHARS`, and the launch's lines are
 sealed once they pass `SEAL_BYTES` as well as at `MAX_LINES_PER_BATCH`; a record's trace is read up to
 `MAX_TRACE_BYTES` and left out past it (a cut tombstone reads as nothing); a kept Java stack is cut at
@@ -508,7 +512,7 @@ model and OS version at `MAX_FIELD_CHARS`; a summary past Android's 128 bytes is
 and its records name no release; vigil's error answer is read up to `MAX_ANSWER_BYTES`; a record's trace is read only for
 a record not already queued, as Android returns its whole history at every launch; a record is known by its pid and
 time, not by the newest time queued, which a clock once wrong ahead would leave hiding every later record. A batch past
-the cap is never sealed, and a `warn` line counts those that went; one on the disk past it (an older SDK's) is deleted
+its limit is never sealed, and a `warn` line counts those that went; one on the disk past it (an older SDK's) is deleted
 unsent, its lines counted as a trim's are. A send HttpURLConnection refuses by throwing (a header with a line
 break, a permission) is a failed send, said once a streak, and a batch refused with 400 is deleted, said in a
 `vigil.send status=refused` line once a launch for each reason (a launch vigil refuses would otherwise send that line,
@@ -1755,7 +1759,7 @@ Each was met in the Go server this one replaces or in the Swift ports, but 16, w
     held by the manifest check against the list of section 10, by URL (its direct ones: what they bring is theirs).
   - The two SDKs offer one surface: every declaration an app can name (Swift read with swift-syntax, Kotlin by its
     declarations' keywords) has the same name on both, letter case apart, and both have the severities info, warn,
-    error and fatal; and the Swift SDK's queues take VigilWire's cap on a batch unless a test gives another.
+    error and fatal; and the Swift SDK's queues hold a batch to VigilWire's limit unless a test gives another.
   - The servers' SDK shows a server the types of its set-up alone (`serverSDKTypes`): its spans and its handler are given
     as swift-distributed-tracing's and swift-log's.
   - An admin command is named `vigil-admin`, as it is run on the box (5.5), in the documents and in what the Swift, the
