@@ -97,7 +97,8 @@ public struct UnplacedBody: Sendable {
   let temporary: URL
   let target: URL
 
-  /// Renames the file over its key, and flushes the folder that holds the name, so a body placed outlasts a power loss.
+  /// Renames the file over its key, and flushes the folder that holds the name, so a body placed outlasts a power loss,
+  /// but where a folder on the way to it was found unflushed (`folderMaking`).
   public func place() throws {
     guard unsafe rename(temporary.path, target.path) == 0 else {
       throw RenameFailed(path: target.path, errno: errno)
@@ -157,7 +158,8 @@ public struct Blobs: Sendable {
   }
 
   /// Writes a temporary file, flushes it to the disk, renames it over the key and flushes the folder, so a crash never
-  /// leaves a short body under it, and once this returns no power loss takes the body.
+  /// leaves a short body under it, and once this returns no power loss takes the body, but where a folder on the way to
+  /// it was found unflushed (`folderMaking`).
   public func write(_ bytes: some DataProtocol, to key: BlobKey) throws {
     let body = try writeBeside(key, bytes)
     do {
