@@ -47,7 +47,7 @@ extension Mapping {
     _ frame: Lookup, rewritingFor thrownDescriptor: NameID?, outlinePosition: inout Int?,
     budget: inout WorkBudget
   ) throws(TooMuchWork) -> Answer {
-    if members(of: frame).first?.isOutline == true {
+    if let member = members(of: frame).first, facts.isOutline(member.key) {
       outlinePosition = frame.line ?? 0
       return .outline
     }
@@ -65,7 +65,7 @@ extension Mapping {
     try budget.step(members.count)
     frame.className = mapped.original
     if members.isEmpty {
-      return .known([mapped.classOnlyFrame(frame)])
+      return .known([mapped.classOnlyFrame(frame, in: self)])
     }
     var isCovered = false
     var removed = 0
@@ -87,7 +87,7 @@ extension Mapping {
       }
     }
     let frames = Array(
-      try mapped.frames(frame, members: members, names: names, budget: &budget).dropFirst(removed))
+      try mapped.frames(frame, members: members, in: self, budget: &budget).dropFirst(removed))
     if frames.isEmpty && !isCovered {
       return .unknown
     }
@@ -190,29 +190,32 @@ private func guessedSourceFile(
   return outer + Array(".java".utf8)
 }
 
+/// `mapping` is the one the class is of.
 extension MappedClass {
-  fileprivate func classOnlyFrame(_ frame: Lookup) -> MappedFrame {
+  fileprivate func classOnlyFrame(_ frame: Lookup, in mapping: Mapping) -> MappedFrame {
     MappedFrame(
       className: frame.className, method: nil,
-      file: .guessed(of: frame.className, beside: sourceFile), line: frame.line,
+      file: .guessed(of: frame.className, beside: mapping.facts.sourceFile(of: original)),
+      line: frame.line,
       isSynthesized: false)
   }
 
-  private func memberFrame(_ frame: Lookup, member: Member, line: Int?) -> MappedFrame {
+  private func memberFrame(_ frame: Lookup, member: Member, line: Int?, in mapping: Mapping)
+    -> MappedFrame
+  {
     let className = member.originalClass ?? frame.className
     return MappedFrame(
       className: className, method: member.key.name,
-      file: .guessed(of: className, beside: sourceFile), line: line,
-      isSynthesized: member.isSynthesized)
+      file: .guessed(of: className, beside: mapping.facts.sourceFile(of: original)), line: line,
+      isSynthesized: mapping.facts.isSynthesized(member.key))
   }
 
-  /// `names`: the mapping's, by which frames with no line are ordered.
   fileprivate func frames(
-    _ frame: Lookup, members: [Member], names: Names, budget: inout WorkBudget
+    _ frame: Lookup, members: [Member], in mapping: Mapping, budget: inout WorkBudget
   ) throws(TooMuchWork) -> [MappedFrame] {
     guard let line = frame.line, line != 0 else {
       return try framesWithoutLine(
-        frame, members: members, names: names, budget: &budget)
+        frame, members: members, in: mapping, budget: &budget)
     }
     let hasLineInfo = members.contains { $0.minified.lines != nil }
     var mapped: [MappedFrame] = []
@@ -222,35 +225,35 @@ extension MappedClass {
         break
       }
       mapped += frames(
-        frame, line: line, member: member, hasLineInfo: hasLineInfo, names: names
+        frame, line: line, member: member, hasLineInfo: hasLineInfo, in: mapping
       )
       .prefix(maxFramesPerFrame - mapped.count)
     }
     if mapped.isEmpty && hasLineInfo {
       // no entry covers the line: only the class is remapped
-      return [classOnlyFrame(frame)]
+      return [classOnlyFrame(frame, in: mapping)]
     }
     return mapped
   }
 
   private func frames(
-    _ frame: Lookup, line: Int, member: Member, hasLineInfo: Bool, names: Names
+    _ frame: Lookup, line: Int, member: Member, hasLineInfo: Bool, in mapping: Mapping
   ) -> [MappedFrame] {
     guard let minified = member.minified.lines else {
       if hasLineInfo && line > 0 {
         return []
       }
       guard let original = member.original else {
-        return [memberFrame(frame, member: member, line: frame.line)]
+        return [memberFrame(frame, member: member, line: frame.line, in: mapping)]
       }
       if original.lowerBound != original.upperBound,
         original.upperBound - original.lowerBound <= maxSpanExpansion
       {
         return original.prefix(maxFramesPerFrame).map {
-          memberFrame(frame, member: member, line: $0)
+          memberFrame(frame, member: member, line: $0, in: mapping)
         }
       }
-      return [memberFrame(frame, member: member, line: original.lowerBound)]
+      return [memberFrame(frame, member: member, line: original.lowerBound, in: mapping)]
     }
     guard minified.contains(line) else {
       return []
@@ -261,22 +264,23 @@ extension MappedClass {
       originalLine = original.lowerBound &+ line &- minified.lowerBound
     }
     let className = member.originalClass ?? frame.className
-    var file = SourceFile.guessed(of: className, beside: sourceFile)
-    if let memberFile = member.file {
+    var file = SourceFile.guessed(
+      of: className, beside: mapping.facts.sourceFile(of: original))
+    if let memberFile = mapping.facts.sourceFile(of: member.key.className) {
       file =
-        names[memberFile].elementsEqual("R8$$SyntheticClass".utf8)
+        mapping.names[memberFile].elementsEqual("R8$$SyntheticClass".utf8)
         ? .outerClass(of: className) : .written(memberFile)
     }
     return [
       MappedFrame(
         className: className, method: member.key.name, file: file, line: originalLine,
-        isSynthesized: member.isSynthesized)
+        isSynthesized: mapping.facts.isSynthesized(member.key))
     ]
   }
 
   /// At most `maxFramesPerFrame`, the first in the order retrace gives them.
   private func framesWithoutLine(
-    _ frame: Lookup, members: [Member], names: Names, budget: inout WorkBudget
+    _ frame: Lookup, members: [Member], in mapping: Mapping, budget: inout WorkBudget
   ) throws(TooMuchWork) -> [MappedFrame] {
     var hasBase = false
     var anyZeroHasRange = false
@@ -305,7 +309,7 @@ extension MappedClass {
       // entries sharing the first minified range are one inlined chain; its outermost is the method this class
       // really has
       let chain = members.prefix { $0.minified == members.first?.minified }
-      return chain.last.map { [memberFrame(frame, member: $0, line: nil)] } ?? []
+      return chain.last.map { [memberFrame(frame, member: $0, line: nil, in: mapping)] } ?? []
     }
 
     // what is sorted is made whole; the rest is cut as it is made
@@ -324,12 +328,14 @@ extension MappedClass {
       try budget.allocate(3 * inArray(MappedFrame.self))
       let line = member.original?.lowerBound
       if member.minified == .zero {
-        frames.append(memberFrame(frame, member: member, line: anyZeroHasRange ? nil : line))
+        frames.append(
+          memberFrame(frame, member: member, line: anyZeroHasRange ? nil : line, in: mapping))
       } else if !allUnwrittenSameName {
-        frames.append(memberFrame(frame, member: member, line: nil))
+        frames.append(memberFrame(frame, member: member, line: nil, in: mapping))
       } else if !unwrittenEmitted {
         unwrittenEmitted = true
-        frames.append(memberFrame(frame, member: member, line: unwritten > 1 ? nil : line))
+        frames.append(
+          memberFrame(frame, member: member, line: unwritten > 1 ? nil : line, in: mapping))
       }
     }
     if isSorted {
@@ -338,7 +344,7 @@ extension MappedClass {
       let levels = Int.bitWidth - frames.count.leadingZeroBitCount
       for frame in frames {
         try budget.step()
-        bytes += frame.method.map { names[$0].count } ?? 0
+        bytes += frame.method.map { mapping.names[$0].count } ?? 0
       }
       let (steps, overflow) = bytes.multipliedReportingOverflow(by: levels)
       try budget.step(overflow ? .max : steps)
@@ -346,7 +352,7 @@ extension MappedClass {
         guard let first = a.element.method, let second = b.element.method, first != second else {
           return a.offset < b.offset
         }
-        return names[first].lexicographicallyPrecedes(names[second])
+        return mapping.names[first].lexicographicallyPrecedes(mapping.names[second])
       }.map(\.element)
     }
     return Array(frames.prefix(maxFramesPerFrame))

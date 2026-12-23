@@ -9,6 +9,7 @@ import Foundation
 public struct Mapping: Sendable {
   var names = Names()
   var classes: ClassTable = [:]
+  var facts = Facts()
 
   /// Keeps `data` for as long as the mapping is kept, as its names are parts of it. Draws a step for each byte scanned
   /// or hashed, and the bytes of all it keeps beside `data`.
@@ -17,6 +18,7 @@ public struct Mapping: Sendable {
     try reading.read(Cursor(rest: ArraySlice(data)), budget: &budget)
     names = reading.names
     classes = reading.classes
+    facts = reading.facts
   }
 }
 
@@ -24,11 +26,7 @@ public struct Mapping: Sendable {
 private struct MappingReading {
   var names = Names()
   var classes: ClassTable = [:]
-  // lookup: read by original class name
-  private var classFacts: [NameID: ClassFacts] = [:]
-  /// Those of the methods a header says anything of.
-  // lookup: read by method key
-  private var methodFacts: [MethodKey: MethodFacts] = [:]
+  var facts = Facts()
   private var current: (obfuscated: NameID, original: NameID)?
   /// The record an R8 header written right after it belongs to.
   private var headed: Headed?
@@ -75,19 +73,18 @@ private struct MappingReading {
         headed = nil
       }
     }
-    try setFacts(budget: &budget)
   }
 
   private mutating func startClass(
     original: ArraySlice<UInt8>, obfuscated: ArraySlice<UInt8>, budget: inout WorkBudget
   ) throws(TooMuchWork) {
     try budget.allocate(
-      inTable(NameID.self, MappedClass.self) + inTable(NameID.self, ClassFacts.self))
+      inTable(NameID.self, MappedClass.self) + inTable(NameID.self, Facts.OfClass.self))
     let original = try names.add(original, budget: &budget)
     let obfuscated = try names.add(obfuscated, budget: &budget)
-    classes[obfuscated, default: MappedClass(original: original, sourceFile: nil, members: [:])]
+    classes[obfuscated, default: MappedClass(original: original, members: [:])]
       .original = original
-    classFacts[original] = ClassFacts(sourceFile: nil, isSynthesized: false)
+    facts.classes[original] = Facts.OfClass(sourceFile: nil, isSynthesized: false)
     current = (obfuscated, original)
     headed = .class(original: original)
   }
@@ -112,7 +109,7 @@ private struct MappingReading {
     classes[current.obfuscated]?.members[obfuscated, default: []].append(
       Member(
         key: key, originalClass: originalClass, minified: method.minified,
-        original: method.original, file: nil, isSynthesized: false, isOutline: false,
+        original: method.original,
         outlineCallsites: [:], rewriteRules: []))
     headed = .method(key, obfuscated: obfuscated)
   }
@@ -126,20 +123,20 @@ private struct MappingReading {
       case .sourceFile(let fileName):
         let bytes = Array(fileName.utf8)
         try budget.allocate(bytes.count)
-        classFacts[original]?.sourceFile = try names.add(bytes[...], budget: &budget)
+        facts.classes[original]?.sourceFile = try names.add(bytes[...], budget: &budget)
       case .synthesized:
-        classFacts[original]?.isSynthesized = true
+        facts.classes[original]?.isSynthesized = true
       case .other, .outline, .outlineCallsite, .rewriteFrame:
         break
       }
     case .method(let key, let obfuscated):
       switch header {
       case .synthesized:
-        try budget.allocate(inTable(MethodKey.self, MethodFacts.self))
-        methodFacts[key, default: MethodFacts()].isSynthesized = true
+        try budget.allocate(inTable(MethodKey.self, Facts.OfMethod.self))
+        facts.methods[key, default: Facts.OfMethod()].isSynthesized = true
       case .outline:
-        try budget.allocate(inTable(MethodKey.self, MethodFacts.self))
-        methodFacts[key, default: MethodFacts()].isOutline = true
+        try budget.allocate(inTable(MethodKey.self, Facts.OfMethod.self))
+        facts.methods[key, default: Facts.OfMethod()].isOutline = true
       case .rewriteFrame(let conditions, let actions):
         if let rule = try RewriteRule(
           conditions: conditions, actions: actions, names: &names, budget: &budget)
@@ -176,27 +173,6 @@ private struct MappingReading {
     }
     update(&classes.values[c].members.values[m][last])
   }
-
-  /// Sets each class's file and each member's file, synthesized and outline flags, in place: they come from headers
-  /// anywhere in the file, so they are set last.
-  private mutating func setFacts(budget: inout WorkBudget) throws(TooMuchWork) {
-    for c in classes.values.indices {
-      try budget.step()
-      classes.values[c].sourceFile = classFacts[classes.values[c].original]?.sourceFile
-      for m in classes.values[c].members.values.indices {
-        try budget.step()
-        for i in classes.values[c].members.values[m].indices {
-          try budget.step()
-          let key = classes.values[c].members.values[m][i].key
-          let (ofClass, ofMethod) = (classFacts[key.className], methodFacts[key])
-          classes.values[c].members.values[m][i].file = ofClass?.sourceFile
-          classes.values[c].members.values[m][i].isSynthesized =
-            (ofMethod?.isSynthesized ?? false) || (ofClass?.isSynthesized ?? false)
-          classes.values[c].members.values[m][i].isOutline = ofMethod?.isOutline ?? false
-        }
-      }
-    }
-  }
 }
 
 // lookup: read by a frame's obfuscated class name
@@ -204,7 +180,6 @@ typealias ClassTable = [NameID: MappedClass]
 
 struct MappedClass: Sendable {
   var original: NameID
-  var sourceFile: NameID?
   /// Each name's members in file order.
   // lookup: read by a frame's obfuscated method name
   var members: [NameID: [Member]]
@@ -217,9 +192,6 @@ struct Member: Sendable {
   var minified: MinifiedLines
   /// One line where the mapping gives one.
   var original: ClosedRange<Int>?
-  var file: NameID?
-  var isSynthesized: Bool
-  var isOutline: Bool
   // lookup: read by outline position
   var outlineCallsites: [Int: Int]
   var rewriteRules: [RewriteRule]
@@ -246,14 +218,32 @@ struct MethodKey: Hashable, BitwiseCopyable, Sendable {
   var arguments: NameID
 }
 
-private struct MethodFacts {
-  var isSynthesized = false
-  var isOutline = false
-}
+/// What R8's headers say of the original classes and methods, looked up where a frame is answered: one may stand anywhere
+/// in the file, after members of its class or method that were read before it.
+struct Facts: Sendable {
+  struct OfClass: Sendable {
+    var sourceFile: NameID?
+    var isSynthesized: Bool
+  }
 
-private struct ClassFacts {
-  var sourceFile: NameID?
-  var isSynthesized: Bool
+  struct OfMethod: Sendable {
+    var isSynthesized = false
+    var isOutline = false
+  }
+
+  // lookup: read by original class name
+  var classes: [NameID: OfClass] = [:]
+  /// Those of the methods a header says anything of.
+  // lookup: read by method key
+  var methods: [MethodKey: OfMethod] = [:]
+
+  func sourceFile(of className: NameID) -> NameID? { classes[className]?.sourceFile }
+
+  func isSynthesized(_ method: MethodKey) -> Bool {
+    methods[method]?.isSynthesized ?? false || classes[method.className]?.isSynthesized ?? false
+  }
+
+  func isOutline(_ method: MethodKey) -> Bool { methods[method]?.isOutline ?? false }
 }
 
 struct RewriteRule: Sendable {
