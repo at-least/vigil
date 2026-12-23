@@ -22,20 +22,7 @@ func drain(_ service: Service) async {
     case nil:
       return
     case .symbolicated(let id, let read)?:
-      let namings = Namings(read.resolved)
-      journal(
-        Symbolicated(
-          report: id.rawValue, outcome: read.resolved.outcome.rawValue, named: namings.named,
-          unnamed: namings.unnamed, unreadable: namings.unreadable,
-          noSymbolFile: namings.noSymbolFile, unreadTrace: read.resolved.unreadTrace?.rawValue,
-          unreadableFiles: read.unreadableFiles.isEmpty
-            ? nil
-            : read.unreadableFiles.map { "\($0.file.kind.rawValue) \($0.file.id): \($0.reason)" },
-          refusedNames: read.refusedNames.isEmpty
-            ? nil
-            : read.refusedNames.map {
-              "\($0.file.kind.rawValue) \($0.file.id): \($0.count), first \($0.first): \($0.why)"
-            }))
+      journal(Symbolicated(id, read))
     case .unresolved(let id, let reason)?:
       journal(NotRead(report: id.rawValue, reason: reason.rawValue))
     case .deleted(let id)?:
@@ -54,6 +41,11 @@ func drain(_ service: Service) async {
   }
 }
 
+/// The files a `worker: symbolicated` line lists of each kind, the rest counted: how many files a report's frames name has
+/// no bound, and journald splits a line past 48 KiB, which is no JSON then. A file's words take some 1,400 bytes at the
+/// most, of control characters that JSON writes in six bytes each.
+let maxListedFiles = 10
+
 struct Symbolicated: JournalEvent {
   var level: JournalLevel { .info }
   var msg = "worker: symbolicated"
@@ -64,19 +56,49 @@ struct Symbolicated: JournalEvent {
   var unreadable: Int
   var noSymbolFile: Int
   var unreadTrace: String?
-  /// The symbol files that were there and could not be read, each `<kind> <debug id>: <why>`.
+  /// The symbol files that were there and could not be read, each `<kind> <debug id>: <why>`: the first
+  /// `maxListedFiles`, and how many more there are.
   var unreadableFiles: [String]?
+  var moreUnreadableFiles: Int?
   /// The symbol files with mangled names past what is read of one, each
-  /// `<kind> <debug id>: <how many>, first <the first's start>: <why>`.
+  /// `<kind> <debug id>: <how many>, first <the first's start>: <why>`, listed as those are.
   var refusedNames: [String]?
+  var moreRefusedNames: Int?
 
   enum CodingKeys: String, CodingKey {
     case msg, report, outcome, named, unnamed, unreadable
     case noSymbolFile = "no_symbol_file"
     case unreadTrace = "unread_trace"
     case unreadableFiles = "unreadable_files"
+    case moreUnreadableFiles = "more_unreadable_files"
     case refusedNames = "refused_names"
+    case moreRefusedNames = "more_refused_names"
   }
+
+  init(_ id: ReportID, _ read: SymbolicatedReport) {
+    let namings = Namings(read.resolved)
+    report = id.rawValue
+    outcome = read.resolved.outcome.rawValue
+    named = namings.named
+    unnamed = namings.unnamed
+    unreadable = namings.unreadable
+    noSymbolFile = namings.noSymbolFile
+    unreadTrace = read.resolved.unreadTrace?.rawValue
+    (unreadableFiles, moreUnreadableFiles) = listed(read.unreadableFiles) {
+      "\($0.file.kind.rawValue) \($0.file.id): \($0.reason)"
+    }
+    (refusedNames, moreRefusedNames) = listed(read.refusedNames) {
+      "\($0.file.kind.rawValue) \($0.file.id): \($0.count), first \($0.first): \($0.why)"
+    }
+  }
+}
+
+/// The first `maxListedFiles` of `files` in words, and how many more there are: each nil where there is none.
+private func listed<File>(_ files: [File], _ words: (File) -> String) -> ([String]?, more: Int?) {
+  (
+    files.isEmpty ? nil : files.prefix(maxListedFiles).map(words),
+    more: files.count > maxListedFiles ? files.count - maxListedFiles : nil
+  )
 }
 
 struct NotRead: JournalEvent {

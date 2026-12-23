@@ -168,6 +168,13 @@ let package = Package(
         .product(name: "ArgumentParser", package: "swift-argument-parser"),
       ],
       swiftSettings: strict),
+    // the journal's lines that serve alone writes, encoded from values
+    .testTarget(
+      name: "VigilTests",
+      dependencies: [
+        "vigil", "Domain", "Journal", "Symbolicate", .product(name: "VigilWire", package: "swift"),
+      ],
+      swiftSettings: strict),
     // a server as a user's is, by Hummingbird and the servers' SDK, which the harness runs beside vigil
     .executableTarget(
       name: "TracedServer",
