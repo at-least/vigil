@@ -126,8 +126,8 @@ public func symbolicate(
 private struct ParsedFiles {
   enum File<Parsed> {
     case notUploaded
-    /// `unreadable` says why.
-    case unreadable
+    /// `ParsedFiles.unreadable` has it in words.
+    case unreadable(Unreadable)
     case read(Parsed)
   }
 
@@ -201,14 +201,18 @@ private struct ParsedFiles {
       file = .read(try read(bytes, &budget))
       held = budget.bytesSpent
     } catch {
-      let reason =
+      let (why, reason): (Unreadable, String) =
         switch error {
         case .tooMuchWork(let spent):
-          "past its budget: \(whatItPassed(spent, own: own, count: bytes.count))"
-        case .malformed, .noSlice: error.description
+          (
+            .pastItsBudget,
+            "past its budget: \(whatItPassed(spent, own: own, count: bytes.count))"
+          )
+        case .malformed: (.malformed, error.description)
+        case .noSlice: (.noSliceOfItsID, error.description)
         }
       unreadable.append(UnreadableFile(file: id, reason: reason))
-      file = .unreadable
+      file = .unreadable(why)
       held = 0
     }
     shared = WorkBudget(
@@ -234,9 +238,9 @@ private struct ParsedFiles {
   /// Takes a file that parsed as unreadable from here on: looking frames up in it took more than the lookups may.
   mutating func refuse(_ id: DebugID, _ spent: TooMuchWork) {
     if case .read? = tables[id] {
-      tables[id] = .unreadable
+      tables[id] = .unreadable(.pastItsBudget)
     } else if case .read? = mappings[id] {
-      mappings[id] = .unreadable
+      mappings[id] = .unreadable(.pastItsBudget)
     } else {
       return
     }
@@ -268,7 +272,7 @@ private func named(_ frame: SentNativeFrame, files: inout ParsedFiles) -> [Frame
   let table: SymbolTable
   switch files.table(id) {
   case .notUploaded: return asSent(.noSymbolFile(id))
-  case .unreadable: return asSent(.unreadable(id))
+  case .unreadable(let why): return asSent(.unreadable(id, why: why))
   case .read(let read): table = read
   }
   let locations: [Location]
@@ -279,7 +283,7 @@ private func named(_ frame: SentNativeFrame, files: inout ParsedFiles) -> [Frame
       : try table.locations(at: frame.offset, budget: &files.lookups)
   } catch {
     files.refuse(id, error)
-    return asSent(.unreadable(id))
+    return asSent(.unreadable(id, why: .pastItsBudget))
   }
   let named = locations.filter { $0.function != nil }
   guard !named.isEmpty else {
@@ -354,8 +358,8 @@ private func retraced(
     switch (files.mapping(id), answer) {
     case (.notUploaded, _):
       frames.append(.java(JavaFrame(frame, naming: .noSymbolFile(id))))
-    case (.unreadable, _):
-      frames.append(.java(JavaFrame(frame, naming: .unreadable(id))))
+    case (.unreadable(let why), _):
+      frames.append(.java(JavaFrame(frame, naming: .unreadable(id, why: why))))
     case (.read, .unknown):
       frames.append(.java(JavaFrame(frame, naming: .unnamed(id))))
     case (.read, .known(let originals)):

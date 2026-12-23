@@ -1598,7 +1598,7 @@ func operationBrief(sampling sample: Sample) -> Brief {
     // it may be the app's or the platform's, as no mapping tells
     (java(.asSent), false),
     (native("Shop", .named(by: file)), true), (native("Vendor", .unnamed(file)), true),
-    (native("Vendor", .unreadable(file)), true),
+    (native("Vendor", .unreadable(file, why: .malformed)), true),
     (native("Shop", .noSymbolFile(file)), true), (native("Shop", .asSent), true),
     (native("/data/app/shop/libcart.so", .noSymbolFile(file)), true),
     (native("/data/app/shop/libcart.so", .asSent), true),

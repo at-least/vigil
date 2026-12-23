@@ -100,7 +100,7 @@ private func lackedMapping(_ frame: Frame) -> DebugID? {
 extension Naming {
   fileprivate var lacked: DebugID? {
     switch self {
-    case .noSymbolFile(let id), .unreadable(let id): id
+    case .noSymbolFile(let id), .unreadable(let id, _): id
     case .asSent, .named, .unnamed: nil
     }
   }
@@ -158,7 +158,7 @@ extension Naming {
   var debugID: DebugID? {
     switch self {
     case .asSent: nil
-    case .named(let id), .unnamed(let id), .unreadable(let id), .noSymbolFile(let id): id
+    case .named(let id), .unnamed(let id), .unreadable(let id, _), .noSymbolFile(let id): id
     }
   }
 }

@@ -201,10 +201,21 @@ public enum Naming: Equatable, Sendable, Codable {
   case named(by: DebugID)
   /// The symbol file was there and named nothing at the frame: a reader's gap, or the wrong file.
   case unnamed(DebugID)
-  /// The symbol file was there and could not be read, or took more work than it may, reading it or looking frames up in
-  /// it; the journal says which.
-  case unreadable(DebugID)
+  /// The symbol file was there and gave the frame nothing, as it could not be read.
+  case unreadable(DebugID, why: Unreadable)
   case noSymbolFile(DebugID)
+}
+
+/// Why an uploaded symbol file could not be read: what is done of it is another thing for each. The journal has what was
+/// found.
+public enum Unreadable: String, Equatable, Sendable, Codable, CaseIterable {
+  /// It is not what a build made: the build's own is uploaded again.
+  case malformed
+  /// A universal Mach-O file that holds no architecture of the id it was found by.
+  case noSliceOfItsID
+  /// It is right, and reading it, or looking the report's frames up in it, takes more than it may: uploading it again
+  /// changes nothing.
+  case pastItsBudget
 }
 /// What a report's launch said of where it ran: what grouping and the counts read beside the body.
 public struct ReportLaunch: Equatable, Sendable, Codable {

@@ -42,7 +42,9 @@ private func crash(_ frames: [Frame], causes: Int = 0, message: String = "x") ->
     event(
       crash([
         java(.named(by: mapping)), java(.unnamed(mapping), file: "r8-map-id-7d1e"),
-        java(.unreadable(mapping), file: nil), native, native,
+        java(.unreadable(mapping, why: .malformed), file: nil), native, native,
+        java(.unreadable(mapping, why: .noSliceOfItsID)),
+        java(.unreadable(mapping, why: .pastItsBudget)),
       ])) == """
         event id=9 project=shop service=android release(untrusted)="2.0 (212)" kind=androidExit \
         arrived=2026-12-22T12:00:00Z instance=i-1 trace=-; read as crash; \
@@ -53,15 +55,25 @@ private func crash(_ frames: [Frame], causes: Int = 0, message: String = "x") ->
         1 r8Mapping "7d1e" names_nothing_here
         2 r8Mapping "7d1e" does_not_parse
         3 elf "ebd9" missing
+        4 r8Mapping "7d1e" has_no_slice_of_its_id
+        5 r8Mapping "7d1e" past_its_budget
         frames: e f frame(untrusted)
         1 - "app.shop.Cart.load (Cart.kt:8)"
         1 1 "app.shop.Cart.load (r8:8)"
         1 2 "app.shop.Cart.load"
         1 3 "libcart.so +0x1a2b"
         1 3 "libcart.so +0x1a2b"
+        1 4 "app.shop.Cart.load (Cart.kt:8)"
+        1 5 "app.shop.Cart.load (Cart.kt:8)"
         body: part text(untrusted)
         1 "a body\\n"
         """)
+}
+
+/// A brief says a state in a sentence.
+@Test func aFilesStateIsSaidInWords() {
+  #expect(LackedFile.State.pastItsBudget.words == "past its budget")
+  #expect(LackedFile.State.hasNoSliceOfItsID.words == "has no slice of its id")
 }
 
 @Test func anEventNotReadSaysWhy() {

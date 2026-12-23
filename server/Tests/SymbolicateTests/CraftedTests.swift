@@ -76,8 +76,25 @@ private func javaCrash(frames: [String]) throws -> SentReport {
     try crash(at: [0x10, 0x20]), files: [craftedLibrary: Array("no ELF".utf8)], budget: &budget,
     sharing: maxBytes)
   #expect(Namings(read.resolved).unreadable == 2)
+  #expect(
+    nativeFrames(read.resolved).allSatisfy {
+      $0.naming == .unreadable(craftedLibrary, why: .malformed)
+    })
   #expect(read.unreadableFiles.map(\.file) == [craftedLibrary])
   #expect(read.unreadableFiles.first?.reason.hasPrefix("malformed symbol file: ") == true)
+}
+
+/// A universal Mach-O file with no slice at all parses, and is not the file of the id it was found by.
+@Test func aFileWithNoSliceOfItsIDIsToldFromAMalformedOne() throws {
+  var budget = WorkBudget(reading: 0)
+  let universal: [UInt8] = [0xca, 0xfe, 0xba, 0xbe] + [UInt8](repeating: 0, count: 12)
+  let read = try symbolicate(
+    try crash(at: [0x10]), files: [craftedLibrary: universal], budget: &budget, sharing: maxBytes)
+  #expect(
+    nativeFrames(read.resolved).map(\.naming) == [
+      .unreadable(craftedLibrary, why: .noSliceOfItsID)
+    ])
+  #expect(read.unreadableFiles.map(\.reason) == ["no slice with the debug id"])
 }
 
 /// An ELF file quotes the name of a section it refuses, here one of a megabyte: the reason is cut, whole characters alone.
@@ -130,7 +147,7 @@ private func javaCrash(frames: [String]) throws -> SentReport {
   #expect(frames.prefix(2).allSatisfy { $0.function == costly })
   #expect(
     frames.map(\.naming) == [.named(by: craftedLibrary), .named(by: craftedLibrary)]
-      + [Naming](repeating: .unreadable(craftedLibrary), count: 3))
+      + [Naming](repeating: .unreadable(craftedLibrary, why: .pastItsBudget), count: 3))
   #expect(
     read.unreadableFiles == [
       UnreadableFile(
@@ -154,7 +171,8 @@ private func javaCrash(frames: [String]) throws -> SentReport {
   let frames = read.resolved.exceptions.flatMap(\.frames)
   #expect(
     frames.map(\.naming) == [
-      .named(by: craftedMapping), .unreadable(craftedMapping), .unreadable(craftedMapping),
+      .named(by: craftedMapping), .unreadable(craftedMapping, why: .pastItsBudget),
+      .unreadable(craftedMapping, why: .pastItsBudget),
     ])
   #expect(
     read.unreadableFiles.map(\.reason) == [

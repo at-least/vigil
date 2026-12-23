@@ -694,7 +694,9 @@ no quote.
   symbol file named or was tried on (an app uploads those of its own binaries alone), one of a binary its iOS app
   listed, as its grouping read them, and one inside its APK; a Java frame of a release that names no R8 mapping is the
   one not told apart. A native frame names its binary by its file's name, and `event` by the whole path. A symbol file
-  that named no frame is numbered at its report's end, as many frames of a report lack the same one. `brief --id
+  that named no frame is numbered at its report's end, as many frames of a report lack the same one, with why in
+  `event`'s words (`LackedFile.State`): it is missing, or it was uploaded and does not parse, holds no slice of its id,
+  is past its budget (it is right, and uploading it again changes nothing) or names nothing at the frame. `brief --id
   setup-<slug>` lists the setup item's gaps with their steps (the words `Setup`'s `Gap.step` holds for `status` too)
   and, under a missing symbol file, the ids of the newest `maxLackingReports` reports with a kept body one of whose
   frames lacked it, each read with `event --id`: an unsymbolicated error is in no group, so no query lists it, and the
@@ -1538,8 +1540,8 @@ Each was met in the Go server this one replaces or in the Swift ports, but 16, w
     they leave readable, stands beside those numbers. A spent budget throws `TooMuchWork`: the upload answers 400 (`UploadRefusal.tooMuchWork`); a symbol file the
     worker parses, within a budget of its own size, names no frame (`unreadable`), and one that parsed names none from
     the frame on whose lookup passes the budget that the lookups of the report share, one of the body's size; a report whose body costs more than
-    such a budget is `raw(tooMuchWork)`. Either way the report is stored, so no later pass reads it again, and the
-    journal says why the file was not read. A report's symbol files and their
+    such a budget is `raw(tooMuchWork)`. Either way the report is stored, so no later pass reads it again, each
+    frame with which kind of reason left it unread (`Unreadable`), and the journal says what was found. A report's symbol files and their
     parsing share `maxBytes` (`symbolicate`'s `sharing`, which the worker gives it, so a test sets it small) and the
     steps of one file as large as all of them: files
     past `maxBytes` together leave the report `raw(tooMuchWork)`, and a file parsed once the

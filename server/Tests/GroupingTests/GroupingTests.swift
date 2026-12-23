@@ -114,7 +114,8 @@ func unnamed(_ binary: String, _ naming: (DebugID) -> Naming, function: String? 
     ])
   #expect(grouped(crashed, appBinaries: [], symbolless: []) == .unsymbolicated(missing: [missing]))
   // a file that was there and could not be read depends on the report's other files
-  let unreadable = crash("SIGSEGV", nil, [unnamed(shopLibrary, Naming.unreadable)])
+  let unreadable = crash(
+    "SIGSEGV", nil, [unnamed(shopLibrary) { .unreadable($0, why: .malformed) }])
   #expect(
     grouped(unreadable, appBinaries: [], symbolless: []) == .unsymbolicated(missing: [missing]))
   let hang = crash("ANR", nil, [unnamed(shopLibrary, Naming.noSymbolFile)], outcome: .hang)
