@@ -333,6 +333,31 @@ private func makeService(_ server: Server, key: String, _ service: String, rate:
   }
 }
 
+/// Each name is counted apart, so the paths a caller makes up are of one.
+@Test func aRequestsOperationIsStoredUnderItsMethodAndItsRoute() async throws {
+  try await withServerOnTheMachinesClock { server in
+    _ = try await createProject(server, "shop")
+    let key = try await createServerKey(server, "shop")
+    try await server.withTracedServer(service: "shop-api", key: key) { address in
+      for (method, path, status) in [
+        (RequestMethod.get, "/orders", 200), (.post, "/orders", 500), (.get, "/made-up/1", 404),
+        (.get, "/made-up/2", 404), (.post, "/made-up/3", 404),
+      ] {
+        let answer = try await request(method, path, of: address)
+        #expect(answer.status == status, "\(path)")
+      }
+    }
+    let stored = try command([
+      "sqlite3", "-bail", server.folder.appending(path: "vigil.db").path,
+      "SELECT name, count(*) FROM operations WHERE name != 'GET /tracestate' GROUP BY 1 ORDER BY 1",
+    ])
+    #expect(
+      stored.split(separator: "\n") == [
+        "GET /orders|1", "GET NotFound|2", "POST /orders|1", "POST NotFound|1", "stock.reserve|1",
+      ])
+  }
+}
+
 #if os(Linux)
   /// Standard error is where the SDK says what vigil cannot be told, at a failed send and at a stop that loses a problem:
   /// one that takes no line stops neither the server nor its stop.
@@ -391,7 +416,7 @@ private func makeService(_ server: Server, key: String, _ service: String, rate:
       #expect(traces.count == 2)
 
       let read = try storedTrace(server, try #require(traces.first))
-      #expect(read.chain.map(\.name) == ["GET /cart in the app", "/cart"])
+      #expect(read.chain.map(\.name) == ["GET /cart in the app", "GET /cart"])
       #expect(read.chain.map(\.service) == ["android", "shop-api"])
       #expect(read.chain.map(\.outcome) == ["ok", "ok"])
       #expect(read.chain.map(\.weight) == [1.25, 1.25])
@@ -400,7 +425,7 @@ private func makeService(_ server: Server, key: String, _ service: String, rate:
 
       let failed = try storedTrace(server, try #require(traces.last))
       #expect(
-        failed.chain.map(\.name) == ["POST /orders in the app", "/orders", "stock.reserve"])
+        failed.chain.map(\.name) == ["POST /orders in the app", "POST /orders", "stock.reserve"])
       #expect(failed.chain.map(\.service) == ["android", "shop-api", "shop-api"])
       #expect(failed.chain.map(\.outcome) == ["failed", "failed", "failed"])
       #expect(failed.chain.map(\.weight) == [1, 1, 1], "a problem stands for itself")

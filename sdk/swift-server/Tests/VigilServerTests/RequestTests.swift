@@ -118,3 +118,101 @@ func aURLIsSentUpToItsQuery(_ name: String) throws {
   }
   #expect(try sent(attributes).keys.sorted() == names)
 }
+
+/// The name a span of `kind` is sent under.
+private func sentName(
+  _ name: String, ofKind kind: SpanKind = .server, _ attributes: SpanAttributes
+) throws -> String {
+  let recorder = makeRecorder(settings(rate: 1))
+  let span = VigilTracer(recorder: recorder).startSpan(name, context: .topLevel, ofKind: kind)
+  span.attributes = attributes
+  span.end()
+  return try #require(recorder.sent().parts.first?.spans.first).name
+}
+
+/// Hummingbird names a request by its route's pattern alone.
+@Test func aRequestIsNamedByItsMethodAndItsRoute() throws {
+  #expect(try sentName("/orders", ["http.request.method": "GET"]) == "GET /orders")
+  #expect(try sentName("/orders", ["http.request.method": "POST"]) == "POST /orders")
+  #expect(try sentName("/orders", ["http.method": "GET"]) == "GET /orders", "the older name")
+  #expect(try sentName("", ["http.request.method": "GET"]) == "GET unnamed")
+  #expect(try sentName("/orders", [:]) == "/orders", "no method is known")
+}
+
+@Test func aNameThatSaysItsMethodStaysAsItIs() throws {
+  for name in ["GET /orders", "GET", "HTTP GET route not found"] {
+    #expect(try sentName(name, ["http.request.method": "GET"]) == name)
+  }
+  #expect(try sentName("GETAWAY", ["http.request.method": "GET"]) == "GET GETAWAY")
+  #expect(try sentName("GET /orders", ["http.request.method": "POST"]) == "POST GET /orders")
+}
+
+/// A call the server makes, and work inside a request, are no requests of its own.
+@Test func onlyARequestsSpanIsNamedByItsMethod() throws {
+  for kind in [SpanKind.client, .producer, .consumer, .internal] {
+    #expect(try sentName("/orders", ofKind: kind, ["http.request.method": "GET"]) == "/orders")
+  }
+}
+
+/// HTTP/2 takes any word for a method, and each name is counted apart. A route on the span does not show that the server
+/// knows the word: Hummingbird writes a group's path, and `NotFound`, there before any method was matched.
+@Test func aMethodACallerMadeUpMakesNoName() throws {
+  for method in ["K3YWORD", "get", "_OTHER"] {
+    for route in [nil, "NotFound", "/api"] {
+      var attributes: SpanAttributes = ["http.request.method": .string(method)]
+      attributes["http.route"] = route
+      for (name, wanted) in [
+        ("HTTP \(method) route not found", "HTTP route not found"),
+        ("\(method) /api", "HTTP /api"), ("HTTP /api", "HTTP /api"), ("/api", "HTTP /api"),
+        (method, "HTTP"), ("HTTP", "HTTP"),
+      ] {
+        let sent = try sentName(name, attributes)
+        #expect(sent == wanted, "\(name) by \(method), its route \(route ?? "none")")
+      }
+    }
+  }
+  #expect(try sentName("/files", ["http.request.method": "PROPFIND"]) == "PROPFIND /files")
+}
+
+@Test func aNamesLimitHoldsWithItsMethod() throws {
+  let route = "/" + String(repeating: "é", count: maxNameBytes)
+  let name = try sentName(route, ["http.request.method": "DELETE"])
+  #expect(name.hasPrefix("DELETE /éé"))
+  #expect(name.utf8.count == maxNameBytes)
+}
+
+/// A budget is vigil's setting by the name an operation is stored under, and a count goes under it too.
+@Test func aRequestsBudgetAndItsCountGoByTheNameItIsSentUnder() throws {
+  let clock = Clock()
+  let recorder = makeRecorder(
+    settings(
+      rate: 0.000_001,
+      budgets: [
+        API.ServerBudget(operation: "POST /orders", milliseconds: 200),
+        // no request is counted under its route alone
+        API.ServerBudget(operation: "/orders", milliseconds: 1),
+      ]), clock: clock)
+  func request(_ method: String) {
+    let span = VigilTracer(recorder: recorder).startSpan(
+      "HTTP \(method) route not found", context: .topLevel, ofKind: .server)
+    span.attributes["http.request.method"] = method
+    // as Hummingbird does once the route has run
+    span.operationName = "/orders"
+    clock.advance(by: .milliseconds(300))
+    span.end()
+  }
+  request("GET")
+  #expect(recorder.sent().isEmpty, "GET /orders has no budget")
+  for _ in 0..<(problemTracesPerMinute + 2) {
+    request("POST")
+  }
+  let spans = recorder.sent().parts.flatMap(\.spans)
+  #expect(spans.map(\.name) == Array(repeating: "POST /orders", count: problemTracesPerMinute))
+  #expect(Set(spans.map(\.isPastBudget)) == [true])
+  recorder.with { $0.finish(at: $1) }
+  #expect(
+    recorder.sent().counted == [
+      API.CountedProblems(
+        of: .operation(API.CountedOperation(name: "POST /orders", origin: shop)), count: 2)
+    ])
+}

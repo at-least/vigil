@@ -73,14 +73,15 @@ None of these can be redesigned; the design takes them as they are.
 - **The Swift server ecosystem's APIs**: swift-log's `LogHandler`, which every logger call reaches with its level,
   message, metadata and its call's `file` (`#fileID` form), `function` and `line`; and swift-distributed-tracing's
   `Tracer` and `Instrument` (`InstrumentationSystem.bootstrap`), whose spans Hummingbird's `TracingMiddleware` and other
-  libraries on that API start with no code of the server's: a route's span is named by its route's template
-  (`/items/{id}`, seen with Hummingbird 2.29.0), carries `http.response.status_code`, and is set to an error status when
-  the handler throws, not when it returns a 5xx answer. It carries the request's query too (`url.query`), and, where the
-  server's request context holds it, the caller's address and port (`net.sock.peer.addr`, `net.sock.peer.port`), which
-  the SDK sends none of (5.4). Its `Instrument` sees a request's headers, so the incoming `traceparent` and `tracestate`
-  are read there. The W3C Trace Context's `traceparent` is a version, a 16-byte trace id, an 8-byte parent span id and
-  flags whose lowest bit says sampled; its `tracestate` is a list of `key=value` entries, each vendor's under a key of
-  its own.
+  libraries on that API start with no code of the server's: a request's span is of kind `server`, begins as `HTTP GET
+  route not found` and is named by its route's template without its method once the route has run (`/items/{id}`;
+  `NotFound` where none took it; seen with Hummingbird 2.29.0), which the SDK puts the method before (5.4); it carries
+  `http.request.method` and `http.response.status_code`, and is set to an error status when the handler throws, not when
+  it returns a 5xx answer. It carries the request's query too (`url.query`), and, where the server's request context
+  holds it, the caller's address and port (`net.sock.peer.addr`, `net.sock.peer.port`), which the SDK sends none of
+  (5.4). Its `Instrument` sees a request's headers, so the incoming `traceparent` and `tracestate` are read there. The
+  W3C Trace Context's `traceparent` is a version, a 16-byte trace id, an 8-byte parent span id and flags whose lowest
+  bit says sampled; its `tracestate` is a list of `key=value` entries, each vendor's under a key of its own.
 - **The reader**: an agent in a Claude Code session, through MCP or the CLI. Every tool's description is in every
   session's context, and every byte of an answer is tokens it reads: a tool and an answer each cost every session that
   meets them.
@@ -732,7 +733,13 @@ app's, as any app binary holds an app key and one forged record would make a ser
   `traceparent`, is a root, its parent marked on the wire as of this process or of another, and the roots are the
   server's exposure: a request an app's operation made is a root of the server it reached, so exposure does not shrink
   as an app wraps more of its requests, and it is decided where the span is made, as the app's side of the trace may
-  come later or never.
+  come later or never. Its name is the one it had at its end, and a request's (a span of kind `server` with a method)
+  says its method first, `GET /orders` and `POST /orders`, as a route's pattern alone would give the two one budget, one
+  failure rate and one count; a name that says its method already stays as it is. The SDK makes the name once, at the
+  span's end, before the budget is read, so the budgets of `service set`, the cap, the counts and what is stored go by
+  the one name, held to its limit with the method in it. What a caller makes up is in no name of a framework's that
+  names by the route: a path that no route takes is `GET NotFound`, whatever it is, and a method that IANA does not
+  register for HTTP, which HTTP/2 lets through, is `HTTP` there, as OpenTelemetry has it.
 - **Sampling** is decided once, where a trace begins, and followed at the rate it was made at by every service the trace
   reaches: nothing samples twice. A trace an app began comes with the app's decision, the `traceparent`'s sampled flag
   and vigil's own `tracestate` entry, `vigil=s:<service>;r:<rate>` (the app's service and its rate as a decimal
@@ -1904,6 +1911,7 @@ What the server or an SDK needs is taken in this order:
     `aServersVolumeIsJudgedOnADayItsReleaseServed`, `aServersFixesAreVerifiedByTheNextWholeDay`,
     `theServerQueueDropsItsOldestPastItsBound`, `theSDKsOwnSendsMakeNoSpanOrLine`,
     `aRequestIsSentWithoutItsQueryAndItsCallersAddress`, `noStoredSpanHoldsARequestsQueryOrItsCallersAddress`,
+    `aRequestIsNamedByItsMethodAndItsRoute`, `aRequestsOperationIsStoredUnderItsMethodAndItsRoute`,
     `anAppThatTakesThisRepositoryPinsItAlone`, `aServerThatForgotTheTraitIsToldTheLineToWrite`.
 26. **The agents' surface compacted.** Every answer as lines under a fields line; `status` whole (each service's
     newest deploy against the one before); `findings` as lines; the brief at 8 KiB with its Subject and Next; the five

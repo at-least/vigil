@@ -167,7 +167,8 @@ final class VigilSpan: Tracing.Span {
     let failure = failure(ended)
     let span = API.Span(
       spanID: place.spanID, parent: parent,
-      name: ended.name.isEmpty ? "unnamed" : cutBytes(ended.name, to: maxNameBytes),
+      // from here on the span's one name: the budget's, the cap's, the counts' and the stored one
+      name: VigilServer.operationName(ended.name, ofKind: kind, ended.attributes),
       start: date(nanoseconds: startedAt), durationMicroseconds: max(0, microseconds),
       outcome: failure == nil ? .ok : .failed,
       reason: failure.map { cutBytes($0, to: maxValueBytes) },

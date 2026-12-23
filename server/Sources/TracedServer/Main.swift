@@ -45,6 +45,7 @@ struct TracedServer {
         context.logger.info("cart.read items=3")
         return "3"
       }
+      router.get("/orders") { _, _ in "[]" }
       router.post("/orders") { _, context in
         try withSpan("stock.reserve") { _ in
           context.logger.error("orders.place_fail reason=no_stock")

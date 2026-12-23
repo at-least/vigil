@@ -1,6 +1,6 @@
 import Tracing
 
-// What of a request is sent. The attributes' names are OpenTelemetry's semantic
+// What of a request is sent, and the name it is counted under. The attributes' names are OpenTelemetry's semantic
 // conventions': the registry's of December 2026 and the older ones of its `net.*` and `http.*`, which instrumentations
 // still write, Hummingbird's among them.
 
@@ -105,4 +105,41 @@ private func withoutQuery(_ url: SpanAttribute) -> SpanAttribute {
 /// What follows the query, a fragment, goes with it.
 private func upToQuery(_ url: String) -> String {
   String(url.prefix { $0 != "?" })
+}
+
+/// The methods a request's name may begin with: those IANA registers for HTTP, but `PRI`, which no request has. Any other
+/// may be a caller's own word, of which each would make a name.
+private let registeredMethods: Set<String> = [
+  "ACL", "BASELINE-CONTROL", "BIND", "CHECKIN", "CHECKOUT", "CONNECT", "COPY", "DELETE", "GET",
+  "HEAD", "LABEL", "LINK", "LOCK", "MERGE", "MKACTIVITY", "MKCALENDAR", "MKCOL", "MKREDIRECTREF",
+  "MKWORKSPACE", "MOVE", "OPTIONS", "ORDERPATCH", "PATCH", "POST", "PROPFIND", "PROPPATCH", "PUT",
+  "QUERY", "REBIND", "REPORT", "SEARCH", "TRACE", "UNBIND", "UNCHECKOUT", "UNLINK", "UNLOCK",
+  "UPDATE", "UPDATEREDIRECTREF", "VERSION-CONTROL",
+]
+
+/// The name a span is counted, budgeted and stored under, within `maxNameBytes`. A request's says its method first, as
+/// frameworks name one by its route's pattern alone and `GET /orders` and `POST /orders` are two operations; one that
+/// says it already (`GET /orders`, Hummingbird's `HTTP GET route not found`) stays as it is.
+func operationName(
+  _ given: String, ofKind kind: SpanKind, _ attributes: SpanAttributes
+) -> String {
+  let name = given.isEmpty ? "unnamed" : given
+  guard kind == .server, let method = method(attributes) else {
+    return cutBytes(name, to: maxNameBytes)
+  }
+  func says(_ words: String) -> Bool { name == words || name.hasPrefix(words + " ") }
+  if registeredMethods.contains(method) {
+    let saysIt = says(method) || says("HTTP \(method)")
+    return cutBytes(saysIt ? name : "\(method) \(name)", to: maxNameBytes)
+  }
+  // `HTTP` in the method's place, as the conventions have it
+  let said = ["HTTP \(method)", method, "HTTP"].first(where: says) ?? ""
+  let rest = name.dropFirst(said.count).drop { $0 == " " }
+  return cutBytes(rest.isEmpty ? "HTTP" : "HTTP \(rest)", to: maxNameBytes)
+}
+
+/// The present name, else the older one.
+private func method(_ attributes: SpanAttributes) -> String? {
+  let value = attributes.get("http.request.method") ?? attributes.get("http.method")
+  return value.map(words(of:)).flatMap { $0.isEmpty ? nil : $0 }
 }

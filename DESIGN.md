@@ -117,3 +117,6 @@ server/Sources/TracedServer/Main.swift is a whole one, with Hummingbird, which v
   header puts on a span under another name.
 - A message's changing values stand in its metadata, not in its text, and no user's data in either; a span's name is a
   fixed word or a route's pattern (`/items/{id}`, as Hummingbird's middleware names one), as each name is counted apart.
+- A request's operation is named by its method and its route's pattern, `GET /items/{id}`: the SDK puts the method before
+  the name the framework gives, unless that says it already. Each method of a route is an operation of its own, and a
+  time budget names it whole: `vigil-admin service set <project> <service> --budget "GET /items/{id}=200"`.
