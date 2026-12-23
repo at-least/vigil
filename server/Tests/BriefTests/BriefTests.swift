@@ -658,6 +658,15 @@ private func golden(_ name: String, recording markdown: String) throws -> String
   untracked.opening = .untracked(
     week, since: Look(deploy: wide, evidence: lacking, found: regression))
   #expect(isBoundedOpen(untracked))
+  // fixed, and risen in the look of a deploy that held its commit, which Next names and the Verdict shows
+  var held = wide
+  held.id = huge.unsettledFix[0].deploy
+  untracked.opening = .untracked(
+    week, since: Look(deploy: held, evidence: lacking, found: regression))
+  let risen = render(untracked)
+  #expect(risen.utf8.count <= maxBriefBytes)
+  #expect(risen.hasSuffix(nextText(untracked, floor)))
+  #expect(nextText(untracked, floor).contains("but the one the Verdict shows"))
   // and one no look found risen, though a thousand deploys' looks saw it again
   untracked.opening = .untracked(week, since: nil)
   untracked.log = (0..<1_000).map {
@@ -1352,6 +1361,31 @@ func operationBrief(sampling sample: Sample) -> Brief {
     untrackedWeek,
     since: Look(deploy: verdicts, evidence: evidence, found: evidence.regressions[0]))
   #expect(earlier() == line + ".\n")
+
+  // a look of a deploy that held the fix found the finding risen while it was fixed, and its verdict settled nothing
+  verdicts.id = DeployID(rawValue: 9)
+  brief.opening = .untracked(
+    untrackedWeek,
+    since: Look(deploy: verdicts, evidence: evidence, found: evidence.regressions[0]))
+  short.rows = 3
+  short.releases = 3
+  func risen() -> String { nextText(brief, short) }
+  #expect(risen().contains("Deploys 8, 9 and 11 held the commit"), "\(risen())")
+  #expect(
+    risen().hasSuffix(
+      " The release of each deploy named, but the one the Verdict shows:\n\n```untrusted\ndeploy 8: \"3.8\" (\"308\")\n"
+        + "deploy 10: \"3.10\" (\"310\")\ndeploy 11: \"3.11\" (\"311\")\n```\n"), "\(risen())")
+  short.releases = 2
+  #expect(
+    risen().hasSuffix(
+      " The releases of the newest 2 of the 3 deploys named beside the one the Verdict shows:\n\n```untrusted\n"
+        + "deploy 10: \"3.10\" (\"310\")\ndeploy 11: \"3.11\" (\"311\")\n```\n"), "\(risen())")
+  short.releases = 0
+  #expect(
+    risen().hasSuffix(
+      " The release of no deploy named but the one the Verdict shows is shown, as a brief is short.\n"
+    ),
+    "\(risen())")
 }
 
 /// Each list a brief cuts says how many it holds and, where another answer has the rest, the call.

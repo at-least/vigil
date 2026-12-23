@@ -796,21 +796,27 @@ func nextText(_ brief: Brief, _ trim: Trim) -> String {
   }
 }
 
-/// The releases of the deploys Next names as having settled nothing, but that of the deploy the Verdict shows.
+/// The releases of the deploys Next names as having settled nothing, but that of the deploy the Verdict shows, which is
+/// said to be left out where it is one of them.
 private func releasesText(_ brief: Brief, _ trim: Trim) -> String {
   let named = deploysNamed(brief.unsettledFix, naming: trim.rows)
+  let inVerdict = brief.opening.look?.deploy.id
+  let isOneInVerdict = inVerdict.map(named.contains) ?? false
   let releases = brief.unsettledReleases.filter {
-    named.contains($0.deploy) && $0.deploy != brief.opening.look?.deploy.id
+    named.contains($0.deploy) && $0.deploy != inVerdict
   }
   guard !releases.isEmpty else { return "\n" }
   let shown = releases.suffix(trim.releases)
   guard !shown.isEmpty else {
-    return " The release of no deploy named is shown, as a brief is short.\n"
+    return
+      " The release of no deploy named\(isOneInVerdict ? " but the one the Verdict shows" : "") is shown, "
+      + "as a brief is short.\n"
   }
   return
     (shown.count == releases.count
-    ? " The release of each deploy named:\n\n"
-    : " The releases of the newest \(shown.count) of the \(releases.count) deploys named:\n\n")
+    ? " The release of each deploy named\(isOneInVerdict ? ", but the one the Verdict shows" : ""):\n\n"
+    : " The releases of the newest \(shown.count) of the \(releases.count) deploys named"
+      + "\(isOneInVerdict ? " beside the one the Verdict shows" : ""):\n\n")
     + fenced(
       shown.map { "deploy \($0.deploy.rawValue): \(releaseText($0.release))" }
         .joined(separator: "\n"))
