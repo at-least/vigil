@@ -1,3 +1,4 @@
+import AgentAnswers
 import Domain
 import Foundation
 import Hummingbird
@@ -8,12 +9,23 @@ import Tools
 
 /// A tool's answer: the status and the body the API answers, and MCP hands a model.
 struct ToolAnswer {
-  var status: HTTPResponse.Status
+  var status: HTTPResponse.Status = .ok
   var body: Data
-  /// JSON, but the brief's Markdown.
-  var contentType = "application/json"
+  var contentType: String
   /// A refusal's time to ask again after, which the API's answer says in its header and MCP's in the body alone.
   var retryAfterSeconds: Int?
+
+  static func json(_ body: Data) -> ToolAnswer {
+    ToolAnswer(body: body, contentType: "application/json")
+  }
+
+  static func lines(_ body: Data) -> ToolAnswer {
+    ToolAnswer(body: body, contentType: "text/plain; charset=utf-8")
+  }
+
+  static func markdown(_ text: String) -> ToolAnswer {
+    ToolAnswer(body: Data(text.utf8), contentType: "text/markdown; charset=utf-8")
+  }
 }
 
 /// The most bytes of a verb's body: past any text the tool table takes, so that table's limit is what refuses one.
@@ -61,9 +73,7 @@ extension Routes {
     var outcome = "ok"
     do {
       try check(arguments, of: tool)
-      answer = ToolAnswer(
-        status: .ok, body: try await run(tool.name, arguments, token: token.name, now: time),
-        contentType: tool.name == .brief ? "text/markdown; charset=utf-8" : "application/json")
+      answer = try await run(tool.name, arguments, token: token.name, now: time)
     } catch {
       let refusal = error as? APIError ?? .unexpected(cause: String(describing: error))
       if let cause = refusal.cause {
@@ -74,12 +84,14 @@ extension Routes {
       }
       outcome = refusal.code.rawValue
       answer = ToolAnswer(
-        status: refusal.status, body: refusal.body, retryAfterSeconds: refusal.retryAfterSeconds)
+        status: refusal.status, body: refusal.body, contentType: "application/json",
+        retryAfterSeconds: refusal.retryAfterSeconds)
     }
     // a verb that wrote counted itself in its own transaction; a refused one wrote nothing
     if tool.method == .get || outcome != "ok" {
       do {
-        try await service.countToolCall(tool: tool.name.rawValue, token: token.name, now: time)
+        try await service.countToolCall(
+          tool: tool.name.rawValue, token: token.name, bytes: answer.body.count, now: time)
       } catch {
         journal(
           Unexpected(
@@ -93,7 +105,7 @@ extension Routes {
         tool: tool.name.rawValue, token: token.name.rawValue,
         durationMs: duration.components.seconds * 1_000 + duration.components.attoseconds
           / 1_000_000_000_000_000,
-        outcome: outcome))
+        outcome: outcome, bytes: answer.body.count))
     return answer
   }
 
@@ -138,7 +150,7 @@ extension Routes {
   }
 
   func run(_ name: ToolName, _ arguments: Arguments, token: TokenName, now: Timestamp) async throws
-    -> Data
+    -> ToolAnswer
   {
     switch name {
     case .projects:
@@ -148,36 +160,37 @@ extension Routes {
       } catch {
         throw words(error)
       }
-      return encoded(
-        ProjectsAnswer(
-          about: About(noData: signals.isEmpty),
-          rows: signals.map {
-            .init(slug: $0.slug, lastBatchAtMs: $0.lastBatchAt.map { $0.milliseconds })
-          }))
+      return .json(
+        encoded(
+          ProjectsAnswer(
+            about: About(noData: signals.isEmpty),
+            rows: signals.map {
+              .init(slug: $0.slug, lastBatchAtMs: $0.lastBatchAt.map { $0.milliseconds })
+            })))
     case .logs:
-      return try await logs(arguments, now: now)
+      return .json(try await logs(arguments, now: now))
     case .event:
-      return try await event(arguments)
+      return .json(try await event(arguments))
     case .groups:
-      return try await groups(arguments, now: now)
+      return .json(try await groups(arguments, now: now))
     case .timeline:
-      return try await timeline(arguments, now: now)
+      return .json(try await timeline(arguments, now: now))
     case .events:
-      return try await events(arguments, now: now)
+      return .json(try await events(arguments, now: now))
     case .deploys:
-      return try await deploys(arguments, now: now)
+      return .json(try await deploys(arguments, now: now))
     case .findings:
-      return try await findings(arguments, now: now)
+      return .json(try await findings(arguments, now: now))
     case .brief:
       do {
-        return Data(try await service.brief(arguments["id"] ?? "").utf8)
+        return .markdown(try await service.brief(arguments["id"] ?? ""))
       } catch {
         throw words(error)
       }
     case .fix, .note, .dismiss, .reopen:
-      return try await verb(name, arguments, token: token, now: now)
+      return .lines(try await verb(name, arguments, token: token, now: now))
     case .status:
-      return try await status(now: now)
+      return .json(try await status(now: now))
     }
   }
 
@@ -338,9 +351,11 @@ struct ToolCalled: JournalEvent {
   var token: String
   var durationMs: Int64
   var outcome: String
+  /// The answer's, a refusal's too.
+  var bytes: Int
 
   enum CodingKeys: String, CodingKey {
-    case msg, tool, token, outcome
+    case msg, tool, token, outcome, bytes
     case durationMs = "duration_ms"
   }
 }

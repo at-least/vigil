@@ -1,6 +1,6 @@
 public import Domain
 import Findings
-import Foundation
+public import Foundation
 public import Setup
 import Store
 
@@ -66,10 +66,11 @@ extension Service {
   }
 
   /// Declares the finding fixed by `commit`; refused for a commit a deploy already holds.
-  public func fix(_ id: String, commit: CommitSHA, by token: TokenName, now: Timestamp)
-    async throws(VerbRefusal) -> FindingState
-  {
-    try await verb(id, tool: "fix", by: token, now: now) { finding, tx in
+  public func fix(
+    _ id: String, commit: CommitSHA, by token: TokenName, now: Timestamp,
+    answering: @escaping @Sendable (FindingID, FindingState) -> Data
+  ) async throws(VerbRefusal) -> Data {
+    try await verb(id, tool: "fix", by: token, now: now, answering: answering) { finding, tx in
       if let deploy = try tx.read.deployOf(commit: commit, service: finding.serviceID) {
         throw VerbRefusal.refused(.commitAlreadyDeployed(commit, by: deploy))
       }
@@ -77,37 +78,42 @@ extension Service {
     }
   }
 
-  public func dismiss(_ id: String, reason: String, by token: TokenName, now: Timestamp)
-    async throws(VerbRefusal) -> FindingState
-  {
-    try await verb(id, tool: "dismiss", by: token, now: now) { finding, tx in
+  public func dismiss(
+    _ id: String, reason: String, by token: TokenName, now: Timestamp,
+    answering: @escaping @Sendable (FindingID, FindingState) -> Data
+  ) async throws(VerbRefusal) -> Data {
+    try await verb(id, tool: "dismiss", by: token, now: now, answering: answering) { finding, tx in
       try move(finding, .dismiss(reason: reason, by: token), by: token, now: now, tx: tx)
     }
   }
 
-  public func reopen(_ id: String, reason: String, by token: TokenName, now: Timestamp)
-    async throws(VerbRefusal) -> FindingState
-  {
-    try await verb(id, tool: "reopen", by: token, now: now) { finding, tx in
+  public func reopen(
+    _ id: String, reason: String, by token: TokenName, now: Timestamp,
+    answering: @escaping @Sendable (FindingID, FindingState) -> Data
+  ) async throws(VerbRefusal) -> Data {
+    try await verb(id, tool: "reopen", by: token, now: now, answering: answering) { finding, tx in
       try tx.log(.note(reason), on: finding.id, by: token.rawValue, at: now)
       return try move(finding, .reopen, by: token, now: now, tx: tx)
     }
   }
 
-  public func note(_ id: String, text: String, by token: TokenName, now: Timestamp)
-    async throws(VerbRefusal) -> FindingState
-  {
-    try await verb(id, tool: "note", by: token, now: now) { finding, tx in
+  public func note(
+    _ id: String, text: String, by token: TokenName, now: Timestamp,
+    answering: @escaping @Sendable (FindingID, FindingState) -> Data
+  ) async throws(VerbRefusal) -> Data {
+    try await verb(id, tool: "note", by: token, now: now, answering: answering) { finding, tx in
       try tx.log(.note(text), on: finding.id, by: token.rawValue, at: now)
       return finding.state
     }
   }
 
-  /// Runs a verb on the finding `id` names in one write transaction, which also counts the call.
+  /// Runs a verb on the finding `id` names in one write transaction, which also counts the call and the bytes of what
+  /// `answering` makes of the finding's id and the state it is left in: the verb's answer.
   private func verb(
     _ id: String, tool: String, by token: TokenName, now: Timestamp,
+    answering: @escaping @Sendable (FindingID, FindingState) -> Data,
     _ body: @escaping @Sendable (StoredFinding, WriteTx) throws -> FindingState
-  ) async throws(VerbRefusal) -> FindingState {
+  ) async throws(VerbRefusal) -> Data {
     do {
       return try await store.write { tx in
         if id.hasPrefix(setupPrefix) {
@@ -117,9 +123,9 @@ extension Service {
         }
         guard let number = Int64(id), let finding = try tx.read.finding(FindingID(rawValue: number))
         else { throw VerbRefusal.noFinding(id) }
-        let state = try body(finding, tx)
-        try tx.countToolCall(tool: tool, token: token, day: now.day)
-        return state
+        let answer = answering(finding.id, try body(finding, tx))
+        try tx.countToolCall(tool: tool, token: token, day: now.day, bytes: answer.count)
+        return answer
       }
     } catch let refusal as VerbRefusal {
       throw refusal

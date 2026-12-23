@@ -494,6 +494,7 @@ actor DeployRows {
         server, token: agent,
         ["fix", "--id", "1", "--commit", c9])
       #expect(fixed.end == .exited(0))
+      #expect(fixed.stdout == "fix id=1 state=fixed\n")
       #expect(try await state(server, token: agent, "1") == "fixed")
     },
   ])

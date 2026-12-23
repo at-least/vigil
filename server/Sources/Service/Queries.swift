@@ -145,9 +145,11 @@ extension Service {
       cutAt: LogsCursor(fromMilliseconds: cut.next.milliseconds, skip: skip + limit - cut.before))
   }
 
-  /// Counts one call of a tool by a token on the day of `now`.
-  public func countToolCall(tool: String, token: TokenName, now: Timestamp) async throws {
-    try await store.write { tx in try tx.countToolCall(tool: tool, token: token, day: now.day)
+  /// Counts one call of a tool by a token on the day of `now`, and the bytes of its answer.
+  public func countToolCall(tool: String, token: TokenName, bytes: Int, now: Timestamp) async throws
+  {
+    try await store.write { tx in
+      try tx.countToolCall(tool: tool, token: token, day: now.day, bytes: bytes)
     }
   }
 }

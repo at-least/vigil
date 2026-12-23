@@ -31,10 +31,17 @@ import VigilHarness
       #expect(whole.end == .exited(0), "\(whole.stdout) \(whole.stderr)")
       // a reason at the limit is answered whole
       let reason = String(repeating: "d", count: limit)
-      try await must(server, token: agent, ["dismiss", "--id", "1", "--reason", reason])
+      let dismissal = try await verb(
+        server, token: agent, ["dismiss", "--id", "1", "--reason", reason])
+      #expect(dismissal.stdout == "dismiss id=1 state=dismissed\n")
       let dismissed = try await work(server, token: agent, all: true).first { $0.id == "1" }
       #expect(dismissed?.state?.reason == reason)
-      try await must(server, token: agent, ["reopen", "--id", "1", "--reason", "to go on"])
+      let reopened = try await server.send(
+        .post, "/api/v1/findings/reopen",
+        headers: [(name: "Authorization", value: "Bearer \(agent)")],
+        body: Data(#"{"id": "1", "reason": "to go on"}"#.utf8))
+      #expect(reopened.header("Content-Type") == "text/plain; charset=utf-8")
+      #expect(String(decoding: reopened.body, as: UTF8.self) == "reopen id=1 state=open")
       let byMCP = try await mcpCall(
         server, token: agent,
         #"{"name":"note","arguments":{"id":"1","text":""# + String(repeating: "c", count: limit + 1)

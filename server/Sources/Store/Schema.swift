@@ -320,6 +320,7 @@ let schema: [SQL] = [
     "tool" TEXT NOT NULL,
     "token" TEXT NOT NULL,
     "calls" INTEGER NOT NULL,
+    "bytes" INTEGER NOT NULL,
     PRIMARY KEY ("day", "tool", "token")
   )
   """,

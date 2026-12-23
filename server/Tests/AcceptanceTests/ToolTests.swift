@@ -115,15 +115,54 @@ import VigilWire
     #expect(!call.isError)
     let counts = try await server.run(["tool-calls"])
     #expect(counts.end == .exited(0))
+    let lines = counts.stdout.split(separator: "\n")
+    let calls = lines.map { $0.prefix { $0 != "," } }
     #expect(
-      counts.stdout
-        == "brief  0\ndeploys  0\ndismiss  0\nevent  0\nevents  0\nfindings  0\nfix  0\ngroups  0\n"
-        + "logs  2  (cli-agent 1, mcp-agent 1)\nnote  0\n"
-        + "projects  1  (cli-agent 1)\nreopen  0\nstatus  0\ntimeline  0\n")
+      calls == [
+        "brief  0 calls", "deploys  0 calls", "dismiss  0 calls", "event  0 calls",
+        "events  0 calls",
+        "findings  0 calls", "fix  0 calls", "groups  0 calls", "logs  2 calls", "note  0 calls",
+        "projects  1 call", "reopen  0 calls", "status  0 calls", "timeline  0 calls",
+      ])
+    let logs = lines.first { $0.hasPrefix("logs") }
+    #expect(logs?.contains("(cli-agent 1 call, ") == true, "\(counts.stdout)")
+    #expect(logs?.contains("; mcp-agent 1 call, ") == true, "\(counts.stdout)")
     let outcomes = try server.journal().filter { $0.contains(#""msg":"tool""#) }
     #expect(outcomes.count == 3)
     let required = outcomes.filter { $0.contains(#""outcome":"PARAMETER_ERROR.REQUIRED""#) }
     #expect(!required.isEmpty)
+  }
+}
+
+/// A query's answer, a refusal, an answer through MCP and a verb's, which its own transaction counts: the bytes an agent
+/// read of each.
+@Test func everyToolCallCountsItsAnswersBytes() async throws {
+  try await withFolder { folder in
+    let agent = try await newErrors(folder, exits: [javaCrash(pid: 1, message: "x")])
+    try await withServer(in: folder, clockOffsetSeconds: 2 * hourSeconds) { server in
+      func read(_ arguments: [String]) async throws -> Int {
+        // the CLI ends an answer's last line
+        try await verb(server, token: agent, arguments).stdout.utf8.count - 1
+      }
+      let status = try await read(["status"])
+      let refused = try await read(["status", "--color", "red"])
+      let byMCP = try await mcpCall(server, token: agent, #"{"name":"status"}"#)
+      let noted = try await verb(server, token: agent, ["note", "--id", "0001", "--text", "seen"])
+      // the finding's id, and not the words it was asked by
+      #expect(noted.stdout == "note id=1 state=open\n")
+      #expect(!byMCP.isError)
+      let journaled = try server.journal().filter { $0.contains(#""msg":"tool""#) }
+      let bytes = [status, refused, byMCP.text.utf8.count, "note id=1 state=open".utf8.count]
+      #expect(journaled.count == bytes.count, "\(journaled)")
+      for (line, bytes) in zip(journaled, bytes) {
+        #expect(line.contains(#""bytes":\#(bytes)"#), "\(bytes): \(line)")
+      }
+      let counts = try await server.run(["tool-calls"]).stdout.split(separator: "\n")
+      let ofStatus = "3 calls, \(bytes[0] + bytes[1] + bytes[2]) bytes"
+      let counted = counts.filter { !$0.contains("  0 calls") }.map { $0.prefix { $0 != "(" } }
+      #expect(
+        counted == ["note  1 call, \(bytes[3]) bytes  ", "status  \(ofStatus)  "], "\(counts)")
+    }
   }
 }
 

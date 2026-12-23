@@ -117,6 +117,10 @@ let package = Package(
       dependencies: ["Service", "Store", "Blobs", "Ingest", "Reports", "Budget", "Domain"],
       swiftSettings: strict),
     .target(name: "Tools", dependencies: ["Domain", "Findings"], swiftSettings: strict),
+    // the lines an agents' tool answers, written from values
+    .target(name: "AgentAnswers", dependencies: ["Domain"], swiftSettings: strict),
+    .testTarget(
+      name: "AgentAnswersTests", dependencies: ["AgentAnswers", "Domain"], swiftSettings: strict),
     .target(
       name: "Journal",
       dependencies: [
@@ -127,8 +131,8 @@ let package = Package(
     .target(
       name: "HTTP",
       dependencies: [
-        "Budget", "Service", "Ingest", "Symbolicate", "Setup", "Domain", "Tools", "Journal",
-        "Findings",
+        "AgentAnswers", "Budget", "Service", "Ingest", "Symbolicate", "Setup", "Domain", "Tools",
+        "Journal", "Findings",
         "CZlib",
         .product(name: "Logging", package: "swift-log"),
         .product(name: "VigilWire", package: "swift"),

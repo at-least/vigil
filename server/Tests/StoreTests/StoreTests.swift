@@ -403,14 +403,15 @@ let launch = ReportLaunch(
   let (store, _) = try await makeStore()
   let token = TokenName(rawValue: "daily-agent")
   try await store.write { tx in
-    try tx.countToolCall(tool: "logs", token: token, day: 9)
-    try tx.countToolCall(tool: "logs", token: token, day: 10)
-    try tx.countToolCall(tool: "logs", token: token, day: 10)
-    try tx.countToolCall(tool: "projects", token: token, day: 10)
+    try tx.countToolCall(tool: "logs", token: token, day: 9, bytes: 1)
+    try tx.countToolCall(tool: "logs", token: token, day: 10, bytes: 20)
+    try tx.countToolCall(tool: "logs", token: token, day: 10, bytes: 300)
+    try tx.countToolCall(tool: "projects", token: token, day: 10, bytes: 4_000)
   }
   let counts = try await store.read { tx in try tx.toolCalls(fromDay: 10) }
   #expect(counts.map(\.tool) == ["logs", "projects"])
   #expect(counts.map(\.calls) == [2, 1])
+  #expect(counts.map(\.bytes) == [320, 4_000])
 }
 
 @Test func deletingAProjectTakesItsRows() async throws {

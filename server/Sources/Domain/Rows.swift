@@ -50,11 +50,14 @@ public struct ToolCallCount: Equatable, Sendable {
   public var tool: String
   public var token: String
   public var calls: Int
+  /// The bytes of the calls' answers, refusals among them.
+  public var bytes: Int
 
-  public init(tool: String, token: String, calls: Int) {
+  public init(tool: String, token: String, calls: Int, bytes: Int) {
     self.tool = tool
     self.token = token
     self.calls = calls
+    self.bytes = bytes
   }
 }
 

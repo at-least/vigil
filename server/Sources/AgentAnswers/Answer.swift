@@ -1,0 +1,210 @@
+public import Domain
+
+/// The most bytes of a query's answer (a guess, measured on no app): past it rows are left out, and the head line says
+/// which and how to read them.
+public let maxAnswerBytes = 16 << 10
+
+/// The most bytes shown of a client's text a column gives no bound of its own: a title, a version, a name.
+public let maxFieldBytes = 200
+
+/// What a tool answers: one head line, then tables, each a line that names its fields and one line a record with its
+/// fields in that order, one space between two.
+///
+///     groups project=shop service=ios from=2026-12-22T08:00:00Z to=2026-12-23T08:00:00Z
+///     groups: id outcome events title(untrusted)
+///     3 crash 12 "java.lang.IllegalStateException: cart is gone"
+///
+/// A field with no value is `-`. A client's or an agent's text goes in a column `Column.untrusted` makes, which quotes
+/// it, or in the head line by `Asked.untrusted`; the server's own is a word with no space, or the sentence that ends a
+/// table's line.
+public struct Answer: Sendable {
+  private var head: String
+  /// What the head line says after what was asked: no data, where a partial window starts, what was cut.
+  private var remarks: [String] = []
+  private var tables: [WrittenTable] = []
+
+  /// An answer of `tool`, whose head line repeats what it was asked or is of.
+  public init(_ tool: String, _ asked: [Asked] = []) {
+    head = ([tool] + asked.map(\.written)).joined(separator: " ")
+  }
+
+  /// Adds words of the server's own to the head line.
+  public mutating func remark(_ words: String) {
+    remarks.append(oneLine(words))
+  }
+
+  /// Adds a table of `rows`, left out whole when there is none. `sentence` is the server's own words, which run to the
+  /// line's end after the last column. `cut` words, for the head line, that the answer's bound left only so many of the
+  /// rows, and how the rest are read.
+  public mutating func add<Row>(
+    _ name: String, _ rows: [Row], _ columns: [Column<Row>],
+    sentence: (name: String, words: (Row) -> String)? = nil,
+    cut: @escaping @Sendable (Int) -> String
+  ) {
+    guard !rows.isEmpty else { return }
+    var names = columns.map { $0.isUntrusted ? "\($0.name)(untrusted)" : $0.name }
+    if let sentence {
+      names.append(sentence.name)
+    }
+    let written = rows.map { row in
+      var fields = columns.map { $0.written(row) }
+      if let sentence {
+        fields.append(oneLine(sentence.words(row)))
+      }
+      return fields.joined(separator: " ")
+    }
+    tables.append(
+      WrittenTable(
+        fields: "\(name): " + names.joined(separator: " "), rows: written,
+        cut: { oneLine(cut($0)) }))
+  }
+
+  /// The answer as it is sent: its head line whole, and of the tables, in their order, the first rows that fit in
+  /// `maxBytes` with it. The one exit of every tool's lines, so no character of any field is one a reader acts on.
+  public func text(atMost maxBytes: Int) -> String {
+    var shown = tables.map(\.rows.count)
+    func written() -> String {
+      let cuts = zip(tables, shown).compactMap { table, rows in
+        rows < table.rows.count ? "cut: " + table.cut(rows) : nil
+      }
+      let lines = zip(tables, shown).flatMap { table, rows in
+        rows == 0 ? [] : [table.fields] + table.rows.prefix(rows)
+      }
+      return withoutActingCharacters(
+        ([([head] + remarks + cuts).joined(separator: "; ")] + lines).joined(separator: "\n"))
+    }
+    // the last table's last rows go first: each goes whole, and what was cut is said again of what is left
+    for table in tables.indices.reversed() {
+      while shown[table] > 0 {
+        let excess = written().utf8.count - maxBytes
+        guard excess > 0 else { return written() }
+        // as many rows as hold the excess, one at least
+        var freed = 0
+        while shown[table] > 0, freed < excess {
+          shown[table] -= 1
+          freed += tables[table].rows[shown[table]].utf8.count + 1
+        }
+      }
+    }
+    return written()
+  }
+}
+
+/// A table as written, before the answer's bound.
+private struct WrittenTable: Sendable {
+  var fields: String
+  var rows: [String]
+  var cut: @Sendable (Int) -> String
+}
+
+/// One thing a head line repeats, as `name=value`.
+public struct Asked: Sendable {
+  let written: String
+
+  /// The server's own word, `-` where there is none.
+  public static func own(_ name: String, _ value: String?) -> Asked {
+    Asked(written: "\(name)=\(word(value))")
+  }
+
+  /// A client's or an agent's text, `-` where there is none.
+  public static func untrusted(_ name: String, _ text: String?) -> Asked {
+    Asked(written: "\(name)(untrusted)=\(text.map { quoted($0, atMost: maxFieldBytes) } ?? "-")")
+  }
+}
+
+/// A table's column: its name, whether a client or an agent wrote it, and a row's value in it.
+public struct Column<Row> {
+  let name: String
+  let isUntrusted: Bool
+  let written: (Row) -> String
+
+  /// The server's own word: a number, a time, an id, a name it checked.
+  public static func own(_ name: String, _ value: @escaping (Row) -> String?) -> Column {
+    Column(name: name, isUntrusted: false) { word(value($0)) }
+  }
+
+  /// A client's or an agent's text, quoted, at most `maxBytes` of it.
+  public static func untrusted(
+    _ name: String, atMost maxBytes: Int = maxFieldBytes, _ text: @escaping (Row) -> String?
+  ) -> Column {
+    Column(name: name, isUntrusted: true) { row in
+      text(row).map { quoted($0, atMost: maxBytes) } ?? "-"
+    }
+  }
+
+  /// Several texts of a client's, each quoted, a comma between two, those past `maxBytes` counted.
+  public static func untrusted(
+    _ name: String, each texts: @escaping (Row) -> [String], atMost maxBytes: Int
+  ) -> Column {
+    Column(name: name, isUntrusted: true) { row in
+      list(texts(row).map { quoted($0, atMost: maxFieldBytes) }, atMost: maxBytes)
+    }
+  }
+
+  /// A client's attributes, each `"key"="value"`, a comma between two, those past `maxBytes` counted.
+  public static func untrusted(
+    _ name: String, attributes: @escaping (Row) -> [Attribute], atMost maxBytes: Int
+  ) -> Column {
+    Column(name: name, isUntrusted: true) { row in
+      list(
+        attributes(row).map {
+          quoted($0.key, atMost: maxFieldBytes) + "=" + quoted($0.value, atMost: maxFieldBytes)
+        }, atMost: maxBytes)
+    }
+  }
+}
+
+/// The first of `items` that `maxBytes` hold, one at least, a comma between two, then how many more there were; `-` for
+/// none.
+private func list(_ items: [String], atMost maxBytes: Int) -> String {
+  var written: [String] = []
+  var bytes = 0
+  for item in items {
+    bytes += item.utf8.count + 1
+    guard written.isEmpty || bytes <= maxBytes else { break }
+    written.append(item)
+  }
+  if written.count < items.count {
+    written.append("+\(items.count - written.count)_more")
+  }
+  return written.isEmpty ? "-" : written.joined(separator: ",")
+}
+
+/// A word of the server's own, `-` for none. One that could not stand bare, as it is empty, is the dash itself, holds a
+/// space, a quote or a line's end, or is past `maxFieldBytes`, is quoted as a client's text is: a mistake here ends no
+/// field.
+private func word(_ text: String?) -> String {
+  guard let text else { return "-" }
+  let isBare =
+    !text.isEmpty && text != "-" && text.utf8.count <= maxFieldBytes
+    && text.unicodeScalars.allSatisfy { $0 != "\"" && !$0.properties.isWhitespace }
+  return isBare ? text : quoted(text, atMost: maxFieldBytes)
+}
+
+/// The server's own words on one line.
+private func oneLine(_ words: String) -> String {
+  String(String.UnicodeScalarView(words.unicodeScalars.map { $0 == "\n" ? " " : $0 }))
+}
+
+/// `text` as a quoted string: its quote and backslash behind a backslash, a line feed as `\n`, so it ends no field and
+/// begins no line. Past `maxBytes` its first ones stand, whole characters, and after the closing quote how many bytes
+/// were left out. Read by scalar: a quote followed by a combining mark, and a line feed after a carriage return, are one
+/// Character that equals neither.
+public func quoted(_ text: String, atMost maxBytes: Int) -> String {
+  var written = "\""
+  var bytes = 0
+  for scalar in text.unicodeScalars {
+    let width = scalar.utf8.count
+    guard bytes + width <= maxBytes else {
+      return written + "\"+\(text.utf8.count - bytes)_bytes"
+    }
+    bytes += width
+    switch scalar {
+    case "\"": written += "\\\""
+    case "\\": written += "\\\\"
+    case "\n": written += "\\n"
+    default: written.unicodeScalars.append(scalar)
+    }
+  }
+  return written + "\""
+}

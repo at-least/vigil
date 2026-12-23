@@ -262,7 +262,7 @@ window's rows, never the table's.
   week), and `finding_log(id, finding_id, at, author, entry JSON)`: one log, so who moved a finding with which words
   is one read.
 - `symbol_files(project_id, debug_id, kind, blob_key, uploaded_at)`, primary key (project_id, kind, debug_id)
-- `tool_days(day, tool, token, calls)`: how often each agent tool is called.
+- `tool_days(day, tool, token, calls, bytes)`: how often each agent tool is called, and the bytes of what it answered.
 - `symbolless_binaries(project_id, name, reason, declared_at)`, primary key (project_id, name): the declared
   symbol-less binaries, with why a person declared each
 
@@ -523,6 +523,12 @@ Every answer is read as tokens by a session that pays for each one, so each is t
 says how to get more: a summary first, the detail by a query that names it, every answer bounded by rows and bytes and
 saying what it cut. An answer is lines of text, one record a line with its fields in a fixed order, under one line that
 names the fields, never a JSON object a record: the keys repeated on every record are most of such an answer's bytes.
+The `AgentAnswers` decision target writes them (`Answer`): a head line of the tool and what it was asked as
+`name=value`, with what the answer says of itself after it (no data, a partial window, what was cut), then a table for
+each kind of record, `<table>: <field> <field> …` over its records. One space parts two fields, and `-` is a field with
+no value. An answer past its bound (`maxAnswerBytes`, a guess, measured on no app) leaves out the last rows of its last
+tables, and its head line says how many were shown and how the rest are read; a text past its column's bound says after
+its closing quote how many bytes it left out.
 
 One rule holds for a client's or an agent's text on every surface (the brief, a tool's answer): no character a terminal or an editor acts on rather than shows reaches it, each a question mark
 in its place, by Unicode category (`isActingCharacter`: a control but tab and line feed, a format character such as a
@@ -531,7 +537,9 @@ binary and such a character reorders, hides or erases the words beside it. One f
 `withoutActingCharacters`, at each surface's one exit rather than field by field, so a new field cannot miss it: the
 brief's fence, and the writer of every tool's answer. In a line of an answer a client's or an agent's text is a quoted
 string with its quote, backslash and line feed escaped, so it can end no field and begin no line; the line that names
-the fields marks which of them are a client's (`untrusted`).
+the fields marks which of them are a client's (`untrusted`), as the head line does with a `name(untrusted)=`. One
+declaration both marks a client's text and quotes it (`Column.untrusted`, `Asked.untrusted`), so none stands marked and
+bare; a word of the server's own that could not stand bare is quoted too, unmarked.
 
 - **One tool table** (the `Tools` target), read by both the CLI (`vigil <tool> --<parameter> <value>`, with
   `VIGIL_URL` and `VIGIL_TOKEN`) and MCP (`POST /mcp`, an agent token), and the one function that answers a
@@ -1288,7 +1296,7 @@ Each was met in the Go server this one replaces or in the Swift ports, but 16, w
    what depends on a case (`FindingSubject`, `CommitRange`, `Symbolication`, setup gaps). Held by the compiler, and by
    swift-format's NeverForceUnwrap in the gate.
 5. **A decision woven into I/O.** The decision targets (`Ingest`, `Verify`, `Findings`, `Keep`, `Setup`, `Grouping`,
-   `Brief`, `Domain`, `VigilWire`, `VigilServerWire`, and the readers: `Budget`, `Retrace`, `DebugInfo`,
+   `Brief`, `AgentAnswers`, `Domain`, `VigilWire`, `VigilServerWire`, and the readers: `Budget`, `Retrace`, `DebugInfo`,
    `SwiftDemangle`, `CxxDemangle`, `Tombstone`, `Reports`, `Symbolicate`) depend on no OneSQLite, Hummingbird,
    AsyncHTTPClient, Store, Blobs, Outbound or networking; no target but `HTTP`, and `TracedServer`, which stands for a
    user's server (section 8), imports Hummingbird, none but `Outbound` AsyncHTTPClient, none but `HTTP` and `Outbound`

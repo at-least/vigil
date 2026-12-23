@@ -1,3 +1,4 @@
+import AgentAnswers
 import Domain
 import Foundation
 import HTTPTypes
@@ -34,13 +35,17 @@ extension Routes {
     -> Data
   {
     let id = arguments["id"] ?? ""
-    func moved(_ call: () async throws(VerbRefusal) -> FindingState) async throws(APIError) -> Data
-    {
+    func moved(_ call: () async throws(VerbRefusal) -> Data) async throws(APIError) -> Data {
       do {
-        return encoded(VerbJSON(id: id, state: StateJSON(try await call())))
+        return try await call()
       } catch {
         throw words(error, verb: name)
       }
+    }
+    @Sendable func answer(_ finding: FindingID, _ state: FindingState) -> Data {
+      let answer = Answer(
+        name.rawValue, [.own("id", String(finding.rawValue)), .own("state", word(of: state))])
+      return Data(answer.text(atMost: maxAnswerBytes).utf8)
     }
     switch name {
     case .fix:
@@ -52,19 +57,22 @@ extension Routes {
             + "step's registration names")
       }
       return try await moved { () throws(VerbRefusal) in
-        try await service.fix(id, commit: commit, by: token, now: now)
+        try await service.fix(id, commit: commit, by: token, now: now, answering: answer)
       }
     case .note:
       return try await moved { () throws(VerbRefusal) in
-        try await service.note(id, text: arguments["text"] ?? "", by: token, now: now)
+        try await service.note(
+          id, text: arguments["text"] ?? "", by: token, now: now, answering: answer)
       }
     case .dismiss:
       return try await moved { () throws(VerbRefusal) in
-        try await service.dismiss(id, reason: arguments["reason"] ?? "", by: token, now: now)
+        try await service.dismiss(
+          id, reason: arguments["reason"] ?? "", by: token, now: now, answering: answer)
       }
     case .reopen:
       return try await moved { () throws(VerbRefusal) in
-        try await service.reopen(id, reason: arguments["reason"] ?? "", by: token, now: now)
+        try await service.reopen(
+          id, reason: arguments["reason"] ?? "", by: token, now: now, answering: answer)
       }
     case .projects, .logs, .event, .groups, .timeline, .events, .deploys, .findings, .brief,
       .status:
@@ -158,6 +166,16 @@ func named(_ subject: FindingSubject) -> (rule: String, group: Int64?, operation
   }
 }
 
+/// A finding's state as every answer names it.
+func word(of state: FindingState) -> String {
+  switch state {
+  case .open: "open"
+  case .fixed: "fixed"
+  case .verified: "verified"
+  case .dismissed: "dismissed"
+  }
+}
+
 /// A finding's state as a word, with what it holds.
 struct StateJSON: Encodable {
   /// open, fixed, verified or dismissed.
@@ -174,18 +192,16 @@ struct StateJSON: Encodable {
   }
 
   init(_ state: FindingState) {
+    name = word(of: state)
     switch state {
     case .open:
-      name = "open"
+      break
     case .fixed(let commit, _, let by):
-      name = "fixed"
       self.commit = commit.rawValue
       self.by = by.rawValue
     case .verified(let deploy, _):
-      name = "verified"
       self.deploy = deploy.rawValue
     case .dismissed(let reason, let by, _):
-      name = "dismissed"
       untrustedReason = reason
       self.by = by.rawValue
     }
@@ -233,9 +249,4 @@ struct GapJSON: Encodable {
       kind = id.kind.rawValue
     }
   }
-}
-
-struct VerbJSON: Encodable {
-  var id: String
-  var state: StateJSON
 }

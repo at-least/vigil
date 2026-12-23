@@ -373,7 +373,8 @@ compares them with the server's events.
 - `untracked` (`project`, `finding`, `group`?, `operation`?): one for each finding the daily pass opened, of a group or
   of an operation's name.
 - `sweep` (`reports`, `operations`, `lines`, `batches`, `minutes`, `days`): what the daily pass deleted, once a day.
-- `tool` (`tool`, `token`, `duration_ms`, `outcome`): a tool call of an agent; `outcome` is ok or the error code.
+- `tool` (`tool`, `token`, `duration_ms`, `outcome`, `bytes`): a tool call of an agent; `outcome` is ok or the error
+  code, and `bytes` the answer's, a refusal's too.
 - `binary: declared` (`project`, `binary`, `reason`?): serve saw `vigil-admin binary declare`.
 - `binary: undeclared` (`project`, `binary`, `reason`?): serve saw a declaration taken back, which has no `reason`.
 - `service: set` (`project`, `service`, `old`, `new`): serve saw `vigil-admin service set` change a service's settings.
@@ -494,7 +495,7 @@ WHERE g.service_id IN (SELECT id FROM services WHERE project_id = ?);
 12. Tool calls (also `vigil-admin tool-calls`):
 
 ```sql
-SELECT date(day*86400,'unixepoch'), tool, token, calls FROM tool_days ORDER BY day, tool;
+SELECT date(day*86400,'unixepoch'), tool, token, calls, bytes FROM tool_days ORDER BY day, tool;
 ```
 
 13. Reports by kind and outcome:

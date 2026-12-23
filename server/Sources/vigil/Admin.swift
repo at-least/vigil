@@ -1010,7 +1010,8 @@ struct ToolCalls: AsyncParsableCommand {
   static let configuration = CommandConfiguration(
     commandName: "tool-calls",
     abstract:
-      "Print each tool's calls over the last \(keptDays) days, a tool no agent called among them."
+      "Print each tool's calls and their answers' bytes over the last \(keptDays) days, a tool no agent called among "
+      + "them."
   )
 
   func run() async throws {
@@ -1019,9 +1020,13 @@ struct ToolCalls: AsyncParsableCommand {
     }
     for tool in tools.map(\.name.rawValue).sorted() {
       let calls = counts.filter { $0.tool == tool }
-      let total = calls.reduce(0) { $0 + $1.calls }
-      let byToken = calls.map { "\($0.token) \($0.calls)" }.joined(separator: ", ")
-      print("\(tool)  \(total)" + (byToken.isEmpty ? "" : "  (\(byToken))"))
+      func words(_ calls: Int, _ bytes: Int) -> String {
+        "\(calls) call\(calls == 1 ? "" : "s"), \(bytes) bytes"
+      }
+      let byToken = calls.map { "\($0.token) \(words($0.calls, $0.bytes))" }
+      print(
+        "\(tool)  \(words(calls.reduce(0) { $0 + $1.calls }, calls.reduce(0) { $0 + $1.bytes }))"
+          + (byToken.isEmpty ? "" : "  (\(byToken.joined(separator: "; ")))"))
     }
   }
 }
