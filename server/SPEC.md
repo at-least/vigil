@@ -1586,7 +1586,10 @@ Each was met in the Go server this one replaces or in the Swift ports, but 16, w
     visit of a walk and every list made anew is drawn; a name past it stands in its frame as the file holds it, the
     journal says so (`refused_names`), and the rest of the file is read. What the names of a report's frames take is drawn
     from the budget of the report's lookups as well. The
-    swift-syntax check of loops leaves the demanglers out, as what outgrows a name there is recursion, which it does not see.
+    swift-syntax check of loops leaves the demanglers out: a turn of a loop there can cost more than one step (a list
+    made anew, code points moved, a literal read whole), and a recursion over shared parts is no loop, and the check sees
+    neither. The crafted names of their tests and `ReaderFuzz` hold them. A name's budget is given by `readingAName`
+    alone, which draws the name's steps from who asks: the check refuses `WorkBudget.ofAName` in a reader or a demangler.
 11. **A refusal worded in an internal term.** Errors are typed (`throws(IngestRefusal)`, `throws(UploadRefusal)`,
     `throws(Refusal)`, `throws(QueryRefusal)`, `throws(AdminRefusal)`, a storage failure a case of the last two), and one switch per surface maps each case to its status and words. Held by the compiler's
     exhaustiveness.

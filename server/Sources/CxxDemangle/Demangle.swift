@@ -34,7 +34,8 @@ public enum DemangleError: Error, Equatable, CustomStringConvertible {
   }
 }
 
-/// A bound on the work a name from outside can ask for; the longest test name is 653 bytes.
+/// The longest name taken, which bounds what reads the name's bytes once; the name's budget bounds the rest, which can
+/// read a part again for each place that names it. The longest test name is 653 bytes.
 let maxNameBytes = 8192
 
 /// Draws each node it makes and each it visits from `budget`, the name's own (`WorkBudget.ofAName`).

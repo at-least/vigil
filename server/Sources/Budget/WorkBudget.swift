@@ -134,10 +134,11 @@ public let bytesPerObject = 32
 /// 28 bytes where it is an object of numbers, 25 an array of them, 15 an array of arrays or of strings.
 public let bytesPerJSONByteDecoded = 32
 
-/// What one mangled name may spend. The names recorded under server/testdata (29,766 of C++'s and 1,000 of Swift's) spend
-/// at most 2,873 steps and 13 KB where they are C++'s, 5 steps a byte of the largest, and at most 6,151 steps and
-/// 395 KB where they are Swift's, 2 steps and 128 bytes a byte of the largest: at those rates a name of the 8 KiB the
-/// demanglers take needs 36,000 steps and 1 MiB.
+/// What one mangled name may spend. Of the names recorded under server/testdata, the 1,000 of Swift's spend at most 6,151
+/// steps and 395 KB, 2 steps and 128 bytes a byte of the largest. A Swift name's cost grows with its length, so one of the
+/// 8 KiB the demanglers take needs 16,000 steps and 1 MiB at that rate. The 29,766 of C++'s spend at most 2,873 steps
+/// and 13 KB. A C++ name's cost grows with the parts its substitutions name again and not with its length, so no rate
+/// carries over to a longer one: it may take 91 times the steps of the costliest recorded.
 let stepsPerName = 1 << 18
 let bytesPerName = 4 << 20
 
