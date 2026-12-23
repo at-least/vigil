@@ -533,6 +533,10 @@ such a file.
   `symbols/<project>/<kind>/<debug id>`, an upload of the same kind and id replacing it. The file is written beside its
   key before the transaction and renamed over it as the last thing in it, so an upload whose row is refused replaces
   nothing; one whose project was deleted meanwhile leaves no file and is answered 404.
+  A proxy in front of vigil may take less than vigil does and answer a large file with a 413 of its own: no answer of
+  vigil's to an upload is a 413, its own refusal of a file past the limit being a 400, so nothing in the journal tells
+  of it. `project create` says so beside the call it prints, and RUNBOOK.md's Install step 4 gives the way past the
+  proxy.
 - `POST /api/v1/releases?project=&service=&version=&build=` (a server's without `build`) with the commits, newest first,
   as the body, one whole SHA (40 or 64 hex digits) a line as `git log --format=%H -n 1000` prints them (LF or CRLF), a
   line of anything else refused: a registration. The step needs no previous release's name: a range starts after the
@@ -870,10 +874,13 @@ app's, as any app binary holds an app key and one forged record would make a ser
 - **A line** is each logger call at its handler's level or above: its time, its level read into the four severities
   (`trace`, `debug`, `info` and `notice` info, `warning` warn, `error` error, `critical` fatal; swift-log's `notice` is
   a normal event worth noting, not a warning), its message, its metadata as attributes (the logger's label is none), and
-  the trace and span the call was made in. The metadata is the server's own words and is sent as it is, but for
-  `hb.request.path`, under which Hummingbird's `LogRequestsMiddleware` writes each request's whole URI, and which is cut
-  as a span's `url.path` is. A call at or above the threshold is also a logged error, its site the call's `file`,
-  `function` and `line`; a server's event is one occurrence, so `error_rate` reads occurrences over roots.
+  the trace and span the call was made in. The metadata is the server's own words and is sent as it is, but for two keys
+  of Hummingbird's `LogRequestsMiddleware`: `hb.request.path`, under which it writes each request's whole URI, and which
+  is cut as a span's `url.path` is; and `hb.request.headers`, under which it writes the request's headers, those that
+  the server has it write, a dictionary that `authorization`, `cookie` and `set-cookie` are taken out of, their names in
+  any case, and that is sent with every other header as it is. A value there that is no dictionary has no names to go by
+  and is left out whole. A call at or above the threshold is also a logged error, its site the call's `file`, `function`
+  and `line`; a server's event is one occurrence, so `error_rate` reads occurrences over roots.
 - **A span** is an operation: its name, its outcome (failed when its status is an error or its
   `http.response.status_code` is 500 or more, as a handler that returns a 5xx answer sets no error status; else ok), the
   reason of a failed one (its status's message; else the words of the error recorded in it, as `withSpan` records what
@@ -882,19 +889,21 @@ app's, as any app binary holds an app key and one forged record would make a ser
   data, whoever put them on the span and whatever the server's set-up says; of an attribute known to hold a URL or a
   path the value is cut after its path, so without its query and its fragment, where a sign-in's token may stand, and
   loses the user and the password before its host; the connection string of a database or a broker, which may hold a
-  password and is often no one URL, and an answer's headers that hold a URL among other things, `link`, `refresh` and
-  `hx-location`, are left out whole; and what is left out takes none of the places of `maxAttributes`. They are known by
-  name, by one table (sdk/swift-server/Sources/VigilServer/Request.swift): OpenTelemetry's names, present and older; the
-  headers in which a proxy or a content network writes the caller, those too of which no writer's document was found but
-  whose name says it or is a variant of one here (`x-forwarded`); and the headers whose value is a URL or holds one,
-  `referer`, `location` and `link` among them. An attribute of any other name is sent as it is. Hummingbird writes older
-  names, and one it changes is met by `nothingStoredHoldsARequestsQueryOrItsCallersAddress`, which reads the values. The
-  other end of a call the server makes is no caller, nor is the broker a consumer's span has there, and its address is
-  sent. A span with no parent, or whose parent came from another process in a request's `traceparent`, is a root, its
-  parent marked on the wire as of this process or of another, and the roots are the server's exposure: a request an
-  app's operation made is a root of the server it reached, so exposure does not shrink as an app wraps more of its
-  requests, and it is decided where the span is made, as the app's side of the trace may come later or never. Its name
-  is the one it had at its end, and a request's (a span of kind `server` with a method) says its method first, `GET
+  password and is often no one URL, an answer's headers that hold a URL among other things, `link`, `refresh` and
+  `hx-location`, and the headers `authorization`, `cookie` and `set-cookie` of a request and of an answer, each of which
+  may hold what signs a user in, are left out whole; and what is left out takes none of the places of `maxAttributes`.
+  They are known by name, by one table (sdk/swift-server/Sources/VigilServer/Request.swift): OpenTelemetry's names,
+  present and older; the headers in which a proxy or a content network writes the caller, those too of which no writer's
+  document was found but whose name says it or is a variant of one here (`x-forwarded`); the three that may hold what
+  signs a user in; and the headers whose value is a URL or holds one, `referer`, `location` and `link` among them. An
+  attribute of any other name is sent as it is. Hummingbird writes older names, and one it changes is met by
+  `nothingStoredHoldsARequestsQueryOrItsCallersAddress` and `nothingStoredHoldsAHeaderThatSignsAUserIn`, which read the
+  values. The other end of a call the server makes is no caller, nor is the broker a consumer's span has there, and its
+  address is sent. A span with no parent, or whose parent came from another process in a request's `traceparent`, is a
+  root, its parent marked on the wire as of this process or of another, and the roots are the server's exposure: a
+  request an app's operation made is a root of the server it reached, so exposure does not shrink as an app wraps more
+  of its requests, and it is decided where the span is made, as the app's side of the trace may come later or never. Its
+  name is the one it had at its end, and a request's (a span of kind `server` with a method) says its method first, `GET
   /orders` and `POST /orders`, as a route's pattern alone would give the two one budget, one failure rate and one count;
   a name that says its method already stays as it is. The SDK makes the name once, at the span's end, before the budget
   is read, so the budgets of `service set`, the cap, the counts and what is stored go by the one name, held to its limit
@@ -966,8 +975,12 @@ setting, its value and the fix, never a library's error alone: a `DATABASE_PATH`
 cannot be written, that is a directory (as one that ends in `/` is), a device, a pipe or a socket, a link that leads to
 nothing or round in a circle, a path through something that is no directory or through a directory the user may not
 enter, a file the user cannot write, no database or no file at all (but for `init`, which refuses a file that is there,
-and a `-wal` or a `-journal` that stands at a path without its file, as they may hold a database's last writes and a new
-database would delete them, before it makes anything); a `BLOB_DIR` that does not exist
+emptied or not); a `-wal` or a `-journal` that is more than an empty file beside a path where nothing stands, before
+`init` makes anything, or such a `-wal` beside the missing target of a link there (one beside the link itself is not
+spoken of, as the database may be whole on a disk that is not mounted), and by the other commands such a `-wal` beside
+an emptied file too, as they may hold a database's last writes: OneSQLite refuses the log and leaves it, SQLite would
+delete the journal with a new database, and `leftByADatabase` alone says of both what they are and how they are put back
+or away, and names RUNBOOK.md's section for a vigil that still runs on that database; a `BLOB_DIR` that does not exist
 (but for `init`, which makes it with a new database) or takes no file (every command writes and deletes one file there,
 so a batch never meets it first as a 500), or that `serve` cannot lock or another `serve` holds; a `LISTEN_ADDR` that is
 not `<host>:<port>` split at its last colon (an IPv6 host stands in brackets), whose port is past 65535, where another
@@ -1185,12 +1198,11 @@ installs.
 - Distinct installs are an exact set of up to `installsPerHour` per group, release and hour, said as at least that many
   past it (section 3): no rule needs more than a small exact count, so no HyperLogLog.
 - Reports, bodies, lines, operations, batches and their counts (the count minutes, the installs' hours, `service_days`,
-  `tool_days`) are kept `keptDays`, which the apps' privacy labels declare; rows from the start of that day, by their
-  arrival, so the sweep deletes their rows, then each older day's directory of bodies (`<kind>/<project>/YYYY/MM/DD`,
-  walked as the directories that exist), and a month's or a year's directory it emptied. The sweep never deletes a
-  minute an undecided verification still reads (`earliestMinuteRead`, the window before of a look at its window's end):
-  that bound holds it, whether the sweep runs before a look or after it. Symbol files are never swept: an old build
-  stays on phones for months.
+  `tool_days`) are kept `keptDays`; rows from the start of that day, by their arrival, so the sweep deletes their rows,
+  then each older day's directory of bodies (`<kind>/<project>/YYYY/MM/DD`, walked as the directories that exist), and a
+  month's or a year's directory it emptied. The sweep never deletes a minute an undecided verification still reads
+  (`earliestMinuteRead`, the window before of a look at its window's end): that bound holds it, whether the sweep runs
+  before a look or after it. Symbol files are never swept: an old build stays on phones for months.
 
 ### 6.4 Deploys and verification
 
@@ -2112,7 +2124,9 @@ What the server or an SDK needs is taken in this order:
     `aServersVolumeIsJudgedOnADayItsReleaseServed`, `aServersFixesAreVerifiedByTheNextWholeDay`,
     `theServerQueueDropsItsOldestPastItsBound`, `theSDKsOwnSendsMakeNoSpanOrLine`,
     `aRequestIsSentWithoutItsQueryAndItsCallersAddress`, `aCallIsSentWithoutItsQuery`,
-    `nothingStoredHoldsARequestsQueryOrItsCallersAddress`,
+    `nothingStoredHoldsARequestsQueryOrItsCallersAddress`, `aHeaderThatSignsAUserInIsNotSent`,
+    `aRequestsLoggedHeadersAreSentWithoutThoseThatSignAUserIn`,
+    `aRequestsLoggedHeadersThatAreNoDictionaryAreNotSent`, `nothingStoredHoldsAHeaderThatSignsAUserIn`,
     `aRequestIsNamedByItsMethodAndItsRoute`, `aRequestsOperationIsStoredUnderItsMethodAndItsRoute`,
     `anAppThatTakesThisRepositoryPinsItAlone`, `aServerThatForgotTheTraitIsToldTheLineToWrite`.
 26. **The agents' surface compacted.** Every answer as lines under a fields line; `status` whole (each service's

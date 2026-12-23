@@ -326,19 +326,8 @@ private func makeService(_ server: Server, key: String, _ service: String, rate:
     #expect(caller.first == "127.0.0.1", "the server's framework knew its caller: \(caller)")
     let port = try #require(caller.last)
     #expect(port != "0", "\(caller)")
-    let stored = try command([
-      "sqlite3", "-bail", server.folder.appending(path: "vigil.db").path,
-      """
-      SELECT 'span ' || name || ' ' || ifnull(reason, '') || ' ' || attributes FROM operations
-      UNION ALL SELECT 'line ' || message || ' ' || attributes FROM lines
-      -- Hummingbird's word at its start of the address it listens on, which is the server's own
-      WHERE message NOT LIKE 'Server started and listening on %'
-      """,
-    ])
-    let ofTheRequest = stored.split(separator: "\n").first {
-      $0.hasPrefix("span GET /caller ")
-    }
-    let asked = try #require(ofTheRequest)
+    let stored = try storedSpansAndLines(server)
+    let asked = try stored.ofTheCallersSpan
     for (key, value) in [
       ("http.request.method", "GET"), ("url.path", "/caller"),
       ("user_agent.original", "shop-app/3"),
@@ -349,13 +338,73 @@ private func makeService(_ server: Server, key: String, _ service: String, rate:
         #"{"key":"\#(key)","value":"\#(value)"}"#)
       #expect(isKept, "\(key) \(value) in \(asked)")
     }
-    let ofItsLine = stored.split(separator: "\n").first { $0.hasPrefix("line Request ") }
-    let line = try #require(ofItsLine, "Hummingbird's line of the request")
+    let line = try stored.ofTheCallersLine
     #expect(line.contains("/caller"), "\(line)")
     for left in ["coupon", "k3yword", "127.0.0.1", port] {
-      #expect(!stored.contains(left), "\(left) in \(stored)")
+      #expect(!stored.text.contains(left), "\(left) in \(stored.text)")
     }
   }
+}
+
+/// Read by the values, as above: TracedServer has both of Hummingbird's middlewares record the three and `cache-control`,
+/// which arrives, of the request on its span and in its line, and of the answer on the span.
+@Test func nothingStoredHoldsAHeaderThatSignsAUserIn() async throws {
+  try await withServerOnTheMachinesClock { server in
+    _ = try await createProject(server, "shop")
+    let key = try await createServerKey(server, "shop")
+    try await server.withTracedServer(service: "shop-api", key: key) { address in
+      let answer = try await request(
+        .get, "/caller", of: address,
+        headers: [
+          (name: "Authorization", value: "Bearer s3cret-1"),
+          (name: "Cookie", value: "session=s3cret-2"),
+          (name: "Set-Cookie", value: "session=s3cret-3"),
+          (name: "Cache-Control", value: "max-age=7"),
+        ])
+      #expect(answer.status == 200)
+      let cookies = answer.headers.filter { $0.name.lowercased() == "set-cookie" }.map(\.value)
+      #expect(cookies == ["session=s3cret-answered", "theme=s3cret-answered-too"])
+    }
+    let stored = try storedSpansAndLines(server)
+    #expect(!stored.text.contains("s3cret"), "\(stored.text)")
+    let asked = try stored.ofTheCallersSpan
+    #expect(asked.contains("max-age=7"), "\(asked)")
+    #expect(asked.contains("no-store"), "\(asked)")
+    let line = try stored.ofTheCallersLine
+    #expect(line.contains("max-age=7"), "\(line)")
+  }
+}
+
+/// All that vigil stored of the spans and the lines but their times and ids, each on a line of its own.
+private struct StoredSpansAndLines {
+  var text: String
+
+  /// Of a request of TracedServer's `/caller`.
+  var ofTheCallersSpan: String {
+    get throws { try first("span GET /caller ") }
+  }
+  /// Hummingbird's of that request.
+  var ofTheCallersLine: String {
+    get throws { try first("line Request ") }
+  }
+
+  private func first(_ start: String) throws -> String {
+    let found = text.split(separator: "\n").first { $0.hasPrefix(start) }
+    return String(try #require(found, "\(start)in \(text)"))
+  }
+}
+
+private func storedSpansAndLines(_ server: Server) throws -> StoredSpansAndLines {
+  StoredSpansAndLines(
+    text: try command([
+      "sqlite3", "-bail", server.folder.appending(path: "vigil.db").path,
+      """
+      SELECT 'span ' || name || ' ' || ifnull(reason, '') || ' ' || attributes FROM operations
+      UNION ALL SELECT 'line ' || message || ' ' || attributes FROM lines
+      -- Hummingbird's word at its start of the address it listens on, which is the server's own
+      WHERE message NOT LIKE 'Server started and listening on %'
+      """,
+    ]))
 }
 
 /// Each name is counted apart, so the paths a caller makes up are of one.

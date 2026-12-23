@@ -117,14 +117,20 @@ server/Sources/TracedServer/Main.swift is a whole one, with Hummingbird, which v
   a broker, for the password in them, and an answer's `link`, `refresh` and `hx-location`, which hold a URL among other
   things. Of a URL under one of the names listed there, the headers `referer` and `location` among them, the query, the
   fragment and a user and password before the host are cut. An attribute of any other name is sent as it is, a URL with
-  its query too, and so is any other header the server has its middleware record, `cookie` and `authorization` among
-  them. Each header it has `LogRequestsMiddleware` write is sent whole, `x-forwarded-for` and `referer` too.
+  its query too, and so is any other header the server has its middleware record, but for the three of the next point.
+- The headers `authorization`, `cookie` and `set-cookie`, of a request and of an answer, are never sent, also where the
+  server has a middleware record them, as each may hold what signs its user in: neither on a span nor among the headers
+  that `LogRequestsMiddleware` writes. Every other header it has that middleware write is sent whole, `x-forwarded-for`
+  and `referer` too. A key of the server's own metadata is its own word, one named `cookie` too, and is sent, but for
+  `hb.request.headers`, the key that middleware writes under: a value there that is no dictionary of names and values is
+  left out whole.
 - Of a call the server makes, the server called, its port and the URL, cut after its path, are sent, and with them a
   secret that stands in the path. The path of a request, the words of an error and the name a span is given are sent as
   they are, so the server puts no user's data in them.
 - A message's changing values stand in its metadata, not in its text, and no user's data in either, as both are sent as
-  they are, but for the URI that `LogRequestsMiddleware` logs, which is cut after its path; a span's name is a fixed
-  word or a route's pattern (`/items/{id}`, as Hummingbird's middleware names one), as each name is counted apart.
+  they are, but for what `LogRequestsMiddleware` logs: the URI is cut after its path, and the headers go without the
+  three above; a span's name is a fixed word or a route's pattern (`/items/{id}`, as Hummingbird's middleware names
+  one), as each name is counted apart.
 - A request's operation is named by its method and its route's pattern, `GET /items/{id}`: the SDK puts the method
   before the name the framework gives, unless that says it already. Each method that IANA registers for HTTP makes an
   operation of its own of a route; any other is `HTTP` there, as a caller can make one up (`PURGE /x` is `HTTP /x`). A

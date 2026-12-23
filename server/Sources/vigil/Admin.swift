@@ -15,7 +15,7 @@ extension Settings {
   /// wrong never starts an empty database.
   func service() async throws -> Service {
     let path = try requireDatabasePath()
-    try refuseWhatIsNoFile(at: path)
+    try await refuseWhatIsNoFile(at: path)
     let files = FileManager.default
     guard files.fileExists(atPath: path) else {
       throw Mistake(
@@ -52,7 +52,7 @@ extension Settings {
   /// database behind that a second `init` would refuse.
   func install() async throws -> (database: String, blobs: URL) {
     let path = try requireDatabasePath()
-    try refuseWhatIsNoFile(at: path)
+    try await refuseWhatIsNoFile(at: path)
     let files = FileManager.default
     guard !files.fileExists(atPath: path) else {
       throw Mistake(
@@ -68,7 +68,6 @@ extension Settings {
           + "vigil runs as: `install -d -o <user> -g <group> -m 0750 \(shellWord(folder))`")
     }
     try requireWritableFolder(of: path)
-    try refuseWhatADatabaseLeft(at: path)
     let place = blobPlace(beside: path)
     if !files.fileExists(atPath: place.root.path) {
       try refuseObstacle(at: place)
@@ -81,6 +80,8 @@ extension Settings {
     _ = try writableBlobs(place)
     do {
       try await Store.make(at: path)
+    } catch StoreError.logWithoutDatabase(let log) {
+      throw leftByADatabase(at: path, log: log)
     } catch {
       throw Mistake(
         words: "DATABASE_PATH is \(path), where SQLite could not make a database: \(error)")
@@ -96,9 +97,10 @@ extension Settings {
     return databasePath
   }
 
-  /// Refuses a DATABASE_PATH that something but a file stands at or on the way to. It is asked before the rights of the
-  /// file and its directory are, as the fix of those is wrong for a device: nobody gives /dev to vigil's user.
-  private func refuseWhatIsNoFile(at path: String) throws {
+  /// Refuses a DATABASE_PATH that something but a file stands at or on the way to, or that a database left its log or its
+  /// journal at. It is asked before the rights of the file and its directory are, as the fix of those is wrong for a
+  /// device: nobody gives /dev to vigil's user.
+  private func refuseWhatIsNoFile(at path: String) async throws {
     let isADirectory = Mistake(
       words:
         "DATABASE_PATH is \(path), a directory's path: name the SQLite file in it, "
@@ -107,6 +109,7 @@ extension Settings {
     guard !path.hasSuffix("/") else { throw isADirectory }
     var found = stat()
     guard unsafe stat(path, &found) == 0 else {
+      try await refuseWhatADatabaseLeft(at: path)
       if let obstacle = obstacle(at: path) {
         throw Mistake(words: "DATABASE_PATH is \(path): \(obstacle)")
       }
@@ -123,26 +126,84 @@ extension Settings {
     }
   }
 
-  /// Refuses to make a database where the log or the journal of one stands and its file does not, as where the file alone
-  /// was moved: `Store.make` deletes both, and with them that database's last writes.
-  private func refuseWhatADatabaseLeft(at path: String) throws {
-    let left = [path + "-wal", path + "-journal"].filter { file in
-      var found = stat()
-      return unsafe lstat(file, &found) == 0
+  /// Refuses a path where no file is while the log or the journal of a database stands there, as where the file alone was
+  /// moved. The package refuses such a log itself, and only once `init` has made the blob directory; a journal it does not
+  /// refuse, and SQLite deletes it where a database is made.
+  private func refuseWhatADatabaseLeft(at path: String) async throws {
+    var found = stat()
+    guard unsafe lstat(path, &found) == 0 else {
+      let left = [path + "-wal", path + "-journal"].filter(holdsSomething)
+      guard left.isEmpty else { throw leftByADatabase(at: path, file: path, left) }
+      return
     }
-    guard !left.isEmpty else { return }
-    let folder = shellWord(URL(filePath: path).deletingLastPathComponent().path)
+    // a link that leads to no file: its database's log stands beside the link's target, where the package looks, and one
+    // beside the link itself says nothing of a database that may be whole on a disk that is not mounted. This open makes
+    // nothing, and what else it is refused for the caller says
+    do {
+      await (try await Store(path: path)).close()
+    } catch StoreError.logWithoutDatabase(let log) {
+      throw leftByADatabase(at: path, log: log)
+    } catch {}
+  }
+
+  /// The same of `log`, beside which the package found the file missing or empty.
+  private func leftByADatabase(at path: String, log: String) -> Mistake {
+    let file = String(log.dropLast("-wal".count))
+    return leftByADatabase(at: path, file: file, [log] + [file + "-journal"].filter(holdsSomething))
+  }
+
+  /// What is said of a database whose file was moved away alone, emptied or deleted: `left` is its log, its journal or
+  /// both, in this order, and `file` where its file belongs, which is a link's target where one is at `path`. What is done
+  /// while a vigil still runs on it is RUNBOOK.md's to say.
+  private func leftByADatabase(at path: String, file: String, _ left: [String]) -> Mistake {
+    let isEmptied = FileManager.default.fileExists(atPath: file)
+    var found = stat()
+    let isALink = unsafe lstat(path, &found) == 0 && found.st_mode & S_IFMT == S_IFLNK
+    let folder = shellWord(URL(filePath: file).deletingLastPathComponent().path)
+    let all = left.joined(separator: " and ")
     let them = left.count == 1 ? "it" : "them"
-    throw Mistake(
+    let whatIsThere = isEmptied ? "an empty file and no database is" : "no database is"
+    let place =
+      isALink
+      ? "a link to \(file), where \(whatIsThere), but beside \(file)"
+      : "where \(whatIsThere), but beside it"
+    let whatItsEndLoses =
+      isEmptied
+      ? "as it ends it may write the log into that empty file and then delete the log"
+      : "it may hold the only whole copy of that database, which is gone once it ends"
+    // vigil's database is in WAL, so a journal is not its own
+    let journalFirst =
+      left.last.flatMap { $0.hasSuffix("-journal") ? $0 : nil }.map {
+        "move \($0) to another folder, as by it SQLite could cut that file to nothing, and "
+      } ?? ""
+    let inPlace = isEmptied ? ", in place of the empty one" : ""
+    // `init` makes no database through a link, and one made in its place may be on another disk than the link led to
+    let putAway = (isEmptied ? [file] : []) + left + (isALink ? [path] : [])
+    let whereANewOneIs =
+      isALink
+      ? ", at \(path) itself, as the link there is moved too (set DATABASE_PATH to \(file) first to have it there)"
+      : ""
+    return Mistake(
       words:
-        "DATABASE_PATH is \(path), where no database is, but beside it \(left.count == 1 ? "stands" : "stand") "
-        + "\(left.joined(separator: " and ")), which may hold the last writes of the database that was there and which a "
-        + "new one would delete: where that database's file was moved, move \(them) beside "
-        + "that file, under its name, or else put \(them) away: "
+        "DATABASE_PATH is \(path), \(place) \(left.count == 1 ? "stands" : "stand") \(all), which may hold the last "
+        + "writes of the database that was there, so none is opened or made there. Look first whether a vigil still runs "
+        + "on that database (`pgrep -af 'vigil serve'`): \(whatItsEndLoses), so it is not stopped before what RUNBOOK.md's \"A log "
+        + "without its database\" says is done. Where the file that was last beside \(them) was moved within its disk, "
+        + "or while no vigil ran, \(journalFirst)put that file back at \(file)\(inPlace). For a new database, or for a copy or a backup of "
+        + "the old one, which \(all) would damage, put \(putAway.count == 1 ? "it" : "them") away: "
         + "`left=\(folder)/left-$(date +%Y%m%dT%H%M%S); mkdir \"$left\" && mv "
-        + "\(left.map(shellWord).joined(separator: " ")) \"$left\"/`, in a shell of the user vigil runs as "
+        + "\(putAway.map(shellWord).joined(separator: " ")) \"$left\"/`, in a shell of the user vigil runs as "
         + "(`runuser -u <user> -- sh`, as root) and not in root's, which would write through a path that this user could "
-        + "have made a link of; then leave that shell and run `vigil-admin init` as root")
+        + "have made a link of; then leave that shell and run `vigil-admin init` as root\(whereANewOneIs), or put the "
+        + "copy there as RUNBOOK.md's Restore does")
+  }
+
+  /// Whether more than an empty file is at `file`: a log or a journal of no bytes holds no write, and a folder there keeps
+  /// SQLite from making its own.
+  private func holdsSomething(_ file: String) -> Bool {
+    var found = stat()
+    return unsafe lstat(file, &found) == 0
+      && (found.st_mode & S_IFMT != S_IFREG || found.st_size > 0)
   }
 
   private func refuseObstacle(at place: (root: URL, setting: String)) throws {
@@ -280,8 +341,8 @@ extension Settings {
         + byReadWritePaths)
   }
 
-  /// How a new database takes the place of the file at DATABASE_PATH. That may be a database whose file was emptied, with
-  /// its last writes in the log beside it.
+  /// How a new database takes the place of the file at DATABASE_PATH. That may be one of another kind that was put over a
+  /// database's, whose last writes the log beside it holds.
   private var startingANewOne: String {
     "move it to another folder, and with it the -wal and the -journal where they stand beside it, as they may hold a "
       + "database's last writes, then run `vigil-admin init`"
@@ -305,6 +366,8 @@ extension Settings {
       return store
     } catch let mistake as Mistake {
       throw mistake
+    } catch StoreError.logWithoutDatabase(let log) {
+      throw leftByADatabase(at: path, log: log)
     } catch StoreError.notADatabase {
       throw Mistake(
         words:
@@ -845,6 +908,8 @@ struct ProjectCommand: AsyncParsableCommand {
         CI's release step, with a ci token (vigil-admin token create <name> --scope ci) as VIGIL_TOKEN:
           curl --fail-with-body -H "Authorization: Bearer $VIGIL_TOKEN" --data-binary @<symbol file> \\
             "\(url)/api/v1/symbols?project=\(project.slug)"
+          # a 413 is the answer of a proxy in front of vigil, never vigil's own: the proxy takes no file so large.
+          # Send this one past it, as vigil's RUNBOOK.md says in Install, step 4
           git log --format=%H -n 1000 | curl --fail-with-body \\
             -H "Authorization: Bearer $VIGIL_TOKEN" --data-binary @- \\
             "\(url)/api/v1/releases?project=\(project.slug)&service=<ios|android>&version=<version>&build=<build>"

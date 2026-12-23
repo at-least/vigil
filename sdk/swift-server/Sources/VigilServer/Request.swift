@@ -1,3 +1,4 @@
+import Logging
 import Tracing
 
 // What of a request is sent, and the name it is counted under. The attributes' names are OpenTelemetry's: those of its
@@ -43,7 +44,9 @@ private let attributeSendings: [String: Sending] = {
     "rpc.grpc.response.metadata.", "rpc.connect_rpc.response.metadata.",
   ]
   for (prefixes, headers, sending) in [
-    (requests, callerHeaders, Sending.leftOut), (requests, requestURLHeaders, .throughPath),
+    // a framework looks for each header it is told to record in both
+    (requests, signInHeaders, Sending.leftOut), (answers, signInHeaders, .leftOut),
+    (requests, callerHeaders, .leftOut), (requests, requestURLHeaders, .throughPath),
     (answers, answerURLHeaders, .throughPath), (answers, answerHeadersWithAURLInside, .leftOut),
   ] {
     for prefix in prefixes {
@@ -56,6 +59,10 @@ private let attributeSendings: [String: Sending] = {
   }
   return table
 }()
+
+/// The headers that may hold what signs a server's user in. The SDK never sends them, whatever a server records: the table
+/// above leaves them out of a span, and `loggedHeaders` out of a line's `hb.request.headers`.
+private let signInHeaders = ["authorization", "cookie", "set-cookie"]
 
 /// The request headers whose whole meaning is the caller's address or port, each by who writes it.
 private let callerHeaders = [
@@ -116,9 +123,10 @@ private let answerHeadersWithAURLInside = [
 
 extension SpanAttributes {
   /// What is sent of a span's attributes, whoever put them there: all but a request's query string and its caller's
-  /// address and port, which are its user's data, the connection string of a database or a broker, for its password, and
-  /// an answer's headers that hold a URL among other things. A URL under one of the table's names is cut after its path
-  /// and loses the user and password it names; under any other name it is sent as it is.
+  /// address and port, which are its user's data, the headers that may hold what signs a user in, the connection string
+  /// of a database or a broker, for its password, and an answer's headers that hold a URL among other things. A URL under
+  /// one of the table's names is cut after its path and loses the user and password it names; under any other name it is
+  /// sent as it is.
   func sentPairs(ofKind kind: SpanKind) -> [(key: String, value: String)] {
     // a consumer's other end is the broker, as the conventions have a messaging span's
     let isOfACallMade = kind == .client || kind == .producer || kind == .consumer
@@ -163,6 +171,19 @@ func throughPath(_ url: String) -> String {
   let authority = afterScheme.dropFirst(marks.unicodeScalars.count).prefix { $0 != "/" }
   guard let at = authority.lastIndex(of: "@") else { return String(kept) }
   return String(kept[..<authority.startIndex]) + String(kept[kept.index(after: at)...])
+}
+
+/// What is sent of the headers a server logs of a request, by their names in any case: all but `signInHeaders`. Nil of a
+/// value that is no dictionary, as Hummingbird's is one and swift-log's own another: it has no names to go by.
+func loggedHeaders(_ value: Logger.Metadata.Value) -> String? {
+  func isSent(_ name: String) -> Bool { !signInHeaders.contains(name.lowercased()) }
+  switch value {
+  case .dictionary(let headers):
+    return Logger.Metadata.Value.dictionary(headers.filter { isSent($0.key) }).description
+  case .stringConvertible(let headers as [String: String]):
+    return headers.filter { isSent($0.key) }.description
+  default: return nil
+  }
 }
 
 /// The methods a request's name may begin with: those IANA registers for HTTP, but `PRI`, which no request has. Any other

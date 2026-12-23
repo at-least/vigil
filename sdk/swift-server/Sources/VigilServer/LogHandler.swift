@@ -40,7 +40,9 @@ struct VigilLogHandler: LogHandler {
         at: Date(), severity: severity(of: event.level),
         message: cutBytes(event.message.description, to: maxMessageBytes),
         attributes: attributes(
-          of: pairs.map { ($0.key, sentValue(ofMetadata: $0.value, under: $0.key)) })),
+          of: pairs.compactMap { key, value in
+            sentValue(ofMetadata: value, under: key).map { (key, $0) }
+          })),
       site: API.ServerSite(
         fileID: event.file, function: event.function, line: Int(clamping: event.line)),
       span: ServiceContext.current?.localSpan)
@@ -48,10 +50,15 @@ struct VigilLogHandler: LogHandler {
   }
 }
 
-/// What is sent of a line's metadata under `key`: the server's own words as they are, whatever the key, but for the one
-/// that Hummingbird's `LogRequestsMiddleware` writes each request's whole URI under, its query with it.
-private func sentValue(ofMetadata value: Logger.Metadata.Value, under key: String) -> String {
-  key == "hb.request.path" ? throughPath(value.description) : value.description
+/// What is sent of a line's metadata under `key`, nil where nothing is: the server's own words as they are, whatever the
+/// key, but for the two that Hummingbird's `LogRequestsMiddleware` writes of each request: its whole URI, its query with
+/// it, and the headers it is told to.
+private func sentValue(ofMetadata value: Logger.Metadata.Value, under key: String) -> String? {
+  switch key {
+  case "hb.request.path": throughPath(value.description)
+  case "hb.request.headers": loggedHeaders(value)
+  default: value.description
+  }
 }
 
 /// swift-log's levels as vigil's four severities: its `notice` is a normal event worth noting, not a warning.
