@@ -860,10 +860,13 @@ app's, as any app binary holds an app key and one forged record would make a ser
 - **A line** is each logger call at its handler's level or above: its time, its level read into the four severities
   (`trace`, `debug`, `info` and `notice` info, `warning` warn, `error` error, `critical` fatal; swift-log's `notice` is
   a normal event worth noting, not a warning), its message, its metadata as attributes (the logger's label is none), and
-  the trace and span the call was made in. The metadata is the server's own words and is sent as it is, but for
-  `hb.request.path`, under which Hummingbird's `LogRequestsMiddleware` writes each request's whole URI, and which is cut
-  as a span's `url.path` is. A call at or above the threshold is also a logged error, its site the call's `file`,
-  `function` and `line`; a server's event is one occurrence, so `error_rate` reads occurrences over roots.
+  the trace and span the call was made in. The metadata is the server's own words and is sent as it is, but for two keys
+  of Hummingbird's `LogRequestsMiddleware`: `hb.request.path`, under which it writes each request's whole URI, and which
+  is cut as a span's `url.path` is; and `hb.request.headers`, under which it writes the request's headers, those that
+  the server has it write, a dictionary that `authorization`, `cookie` and `set-cookie` are taken out of, their names in
+  any case, and that is sent with every other header as it is. A value there that is no dictionary has no names to go by
+  and is left out whole. A call at or above the threshold is also a logged error, its site the call's `file`, `function`
+  and `line`; a server's event is one occurrence, so `error_rate` reads occurrences over roots.
 - **A span** is an operation: its name, its outcome (failed when its status is an error or its
   `http.response.status_code` is 500 or more, as a handler that returns a 5xx answer sets no error status; else ok), the
   reason of a failed one (its status's message; else the words of the error recorded in it, as `withSpan` records what
@@ -872,19 +875,21 @@ app's, as any app binary holds an app key and one forged record would make a ser
   data, whoever put them on the span and whatever the server's set-up says; of an attribute known to hold a URL or a
   path the value is cut after its path, so without its query and its fragment, where a sign-in's token may stand, and
   loses the user and the password before its host; the connection string of a database or a broker, which may hold a
-  password and is often no one URL, and an answer's headers that hold a URL among other things, `link`, `refresh` and
-  `hx-location`, are left out whole; and what is left out takes none of the places of `maxAttributes`. They are known by
-  name, by one table (sdk/swift-server/Sources/VigilServer/Request.swift): OpenTelemetry's names, present and older; the
-  headers in which a proxy or a content network writes the caller, those too of which no writer's document was found but
-  whose name says it or is a variant of one here (`x-forwarded`); and the headers whose value is a URL or holds one,
-  `referer`, `location` and `link` among them. An attribute of any other name is sent as it is. Hummingbird writes older
-  names, and one it changes is met by `nothingStoredHoldsARequestsQueryOrItsCallersAddress`, which reads the values. The
-  other end of a call the server makes is no caller, nor is the broker a consumer's span has there, and its address is
-  sent. A span with no parent, or whose parent came from another process in a request's `traceparent`, is a root, its
-  parent marked on the wire as of this process or of another, and the roots are the server's exposure: a request an
-  app's operation made is a root of the server it reached, so exposure does not shrink as an app wraps more of its
-  requests, and it is decided where the span is made, as the app's side of the trace may come later or never. Its name
-  is the one it had at its end, and a request's (a span of kind `server` with a method) says its method first, `GET
+  password and is often no one URL, an answer's headers that hold a URL among other things, `link`, `refresh` and
+  `hx-location`, and the headers `authorization`, `cookie` and `set-cookie` of a request and of an answer, each of which
+  may hold what signs a user in, are left out whole; and what is left out takes none of the places of `maxAttributes`.
+  They are known by name, by one table (sdk/swift-server/Sources/VigilServer/Request.swift): OpenTelemetry's names,
+  present and older; the headers in which a proxy or a content network writes the caller, those too of which no writer's
+  document was found but whose name says it or is a variant of one here (`x-forwarded`); the three that may hold what
+  signs a user in; and the headers whose value is a URL or holds one, `referer`, `location` and `link` among them. An
+  attribute of any other name is sent as it is. Hummingbird writes older names, and one it changes is met by
+  `nothingStoredHoldsARequestsQueryOrItsCallersAddress` and `nothingStoredHoldsAHeaderThatSignsAUserIn`, which read the
+  values. The other end of a call the server makes is no caller, nor is the broker a consumer's span has there, and its
+  address is sent. A span with no parent, or whose parent came from another process in a request's `traceparent`, is a
+  root, its parent marked on the wire as of this process or of another, and the roots are the server's exposure: a
+  request an app's operation made is a root of the server it reached, so exposure does not shrink as an app wraps more
+  of its requests, and it is decided where the span is made, as the app's side of the trace may come later or never. Its
+  name is the one it had at its end, and a request's (a span of kind `server` with a method) says its method first, `GET
   /orders` and `POST /orders`, as a route's pattern alone would give the two one budget, one failure rate and one count;
   a name that says its method already stays as it is. The SDK makes the name once, at the span's end, before the budget
   is read, so the budgets of `service set`, the cap, the counts and what is stored go by the one name, held to its limit
@@ -2078,7 +2083,9 @@ What the server or an SDK needs is taken in this order:
     `aServersVolumeIsJudgedOnADayItsReleaseServed`, `aServersFixesAreVerifiedByTheNextWholeDay`,
     `theServerQueueDropsItsOldestPastItsBound`, `theSDKsOwnSendsMakeNoSpanOrLine`,
     `aRequestIsSentWithoutItsQueryAndItsCallersAddress`, `aCallIsSentWithoutItsQuery`,
-    `nothingStoredHoldsARequestsQueryOrItsCallersAddress`,
+    `nothingStoredHoldsARequestsQueryOrItsCallersAddress`, `aHeaderThatSignsAUserInIsNotSent`,
+    `aRequestsLoggedHeadersAreSentWithoutThoseThatSignAUserIn`,
+    `aRequestsLoggedHeadersThatAreNoDictionaryAreNotSent`, `nothingStoredHoldsAHeaderThatSignsAUserIn`,
     `aRequestIsNamedByItsMethodAndItsRoute`, `aRequestsOperationIsStoredUnderItsMethodAndItsRoute`,
     `anAppThatTakesThisRepositoryPinsItAlone`, `aServerThatForgotTheTraitIsToldTheLineToWrite`.
 26. **The agents' surface compacted.** Every answer as lines under a fields line; `status` whole (each service's
