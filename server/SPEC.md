@@ -2225,8 +2225,9 @@ What the server or an SDK needs is taken in this order:
     files, and going back is starting it again; vigil takes over its domain and port, as the two never run at once.
     - Before it: no scheduled job tells the Go server by a check-in any more, so nothing goes silent at the switch. What
       tells instead is in force: the developer's own daily check of the backups, made from another machine than the one
-      they are taken on, which was seen to tell once; and servers in which a loop that failed ends the server, so that
-      systemd starts it again and its failure unit tells.
+      they are taken on, and a third machine's, the same day, that this check itself ran, both seen to tell, each by its
+      own message; and servers in which a loop that failed ends the server, so that systemd starts it again and its failure
+      unit tells.
     - The server starts on an empty database, by RUNBOOK.md's steps, on the developer's word to deploy; the two never
       run side by side. CI and agents take new keys and tokens, apps send only `SendRecords` from their next build,
       their release steps send `service=`, `version=` and `build=`, and the project's servers take `VigilServer`
