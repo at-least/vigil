@@ -15,7 +15,7 @@ public struct LookedAt: Equatable, Sendable {
 /// What one due deploy's look did.
 public enum VerifyOutcome: Equatable, Sendable {
   case looked(LookedAt)
-  /// The look threw: its transaction wrote nothing, and the deploy is looked at again by the next pass.
+  /// The look threw: its transaction wrote nothing, and the deploy is looked at again an hour later, which is committed.
   case failed(DeployID, String)
 }
 
@@ -32,8 +32,9 @@ extension Service {
   /// Looks at each deploy whose verification is due at `now`, each in a write transaction of its own: sets its next
   /// look and opens the findings of the new and returned errors it sees, or decides it, settles each regression of
   /// its verdict with the findings of its subject, and judges the fixes it brought. A deploy whose look fails is
-  /// said as failed and looked at again an hour later, and the next is looked at. `did` is told each deploy's outcome
-  /// once its look is committed or failed, so where a later one ends the pass, those before it are said all the same.
+  /// looked at again an hour later, and the next is looked at. `did` is told each deploy's outcome once it is committed,
+  /// a failed look's next one too, so where a later one ends the pass, those before it are said all the same, and a
+  /// database that takes no write ends the pass and is said as no look's failure.
   public func verifyDue(now: Timestamp, did: (VerifyOutcome) -> Void) async throws {
     for deploy in try await store.read({ tx in try tx.dueDeploys(now: now) }) {
       let outcome: VerifyOutcome
@@ -45,10 +46,9 @@ extension Service {
       } catch let stop as CancellationError {
         throw stop
       } catch {
-        did(.failed(deploy, String(describing: error)))
         // looked at again with the next hour's, not each second
         try await store.write { tx in try tx.setNextLook(now.adding(lookEvery), of: deploy) }
-        continue
+        outcome = .failed(deploy, String(describing: error))
       }
       did(outcome)
     }

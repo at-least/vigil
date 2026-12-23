@@ -85,7 +85,7 @@ func baselineCrashes(_ folder: URL, methods: [String]) async throws -> String {
 }
 
 /// The same of the looks: one that neither looks nor is put off ends the pass, and the verdict committed before it has
-/// its line.
+/// its line. It is no failed look, which would be made again an hour later: the next tick makes it.
 @Test func aVerdictIsJournaledThoughALaterLookEndsThePass() async throws {
   try await withFolder { folder in
     try await withServer(in: folder) { server in
@@ -110,7 +110,9 @@ func baselineCrashes(_ folder: URL, methods: [String]) async throws -> String {
           line.contains(#""msg":"\#($0)""#)
         }
       }
-      #expect(lines.prefix(3) == ["verdict", "verify: failed", "verify: stopped"], "\(lines)")
+      #expect(lines.first == "verdict", "\(lines)")
+      let rest = Set(lines.dropFirst())
+      #expect(rest == ["verify: stopped"], "\(lines)")
     }
   }
 }

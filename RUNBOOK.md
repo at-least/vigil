@@ -332,8 +332,9 @@ compares them with the server's events.
   not be read; it is tried again by itself.
 - `worker: stopped` (`error`): the database failed under the worker; the report stays due.
 - `verify: failed` (`deploy`, `error`): one deploy's look failed and is made again an hour later.
-- `verify: stopped` (`error`): the database failed under that pass; the next tick runs it again. The looks it made before
-  have their lines, and no `verify: pass` counts them.
+- `verify: stopped` (`error`): the database failed under that pass; the next tick runs it again. What the looks before it
+  opened or decided has its line (`verify: found`, `verdict`), and so has one that failed; a look that found nothing has
+  none, and no `verify: pass` counts any of them.
 - `daily: stopped` (`error`): the database or the disk failed under the daily pass; it runs again an hour later. What it
   did before has its lines, `untracked` and `sweep`.
 - `systemd: notify failed` (`state`, `socket`, `error`): serve could not reach systemd's socket; the watchdog will
@@ -398,8 +399,9 @@ compares them with the server's events.
 - `verify: pass` (`looked`): the looks a tick made.
 - `untracked` (`project`, `finding`, `group`?, `operation`?): one for each finding the daily pass opened, of a group or
   of an operation's name.
-- `sweep` (`reports`, `operations`, `lines`, `batches`, `minutes`, `days`): what the daily pass deleted, once a day. With
-  `daily: stopped` after it, a day of bodies could not be deleted, and `days` counts those deleted before it.
+- `sweep` (`reports`, `operations`, `lines`, `batches`, `minutes`, `days`): what the daily pass deleted, `days` of them days
+  of bodies; once a day. Where a day's folder cannot be deleted the pass runs again each hour, and each writes a `sweep`
+  before its `daily: stopped`, whose `days` counts those that pass deleted before the one it could not.
 - `tool` (`tool`, `token`, `duration_ms`, `outcome`, `bytes`): a tool call of an agent; `outcome` is ok or the error
   code, and `bytes` the answer's, a refusal's too.
 - `binary: declared` (`project`, `binary`, `reason`?): serve saw `vigil-admin binary declare`.
