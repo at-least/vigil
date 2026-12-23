@@ -303,8 +303,9 @@ private func makeService(_ server: Server, key: String, _ service: String, rate:
   }
 }
 
-/// Read by the values themselves, in the spans and in the lines, so that an attribute or a line's key that Hummingbird
-/// gives another name is met here: the SDK leaves out by name what it knows.
+/// Read by the values themselves, in all that is stored of the spans and the lines, so that an attribute or a line's key
+/// that Hummingbird gives another name is met here, and so is a value it writes into a name, a reason or a message: the SDK
+/// leaves out by name what it knows.
 @Test func nothingStoredHoldsARequestsQueryOrItsCallersAddress() async throws {
   try await withServerOnTheMachinesClock { server in
     _ = try await createProject(server, "shop")
@@ -321,18 +322,20 @@ private func makeService(_ server: Server, key: String, _ service: String, rate:
     let stored = try command([
       "sqlite3", "-bail", server.folder.appending(path: "vigil.db").path,
       """
-      SELECT attributes FROM operations UNION ALL
-      SELECT 'line ' || message || attributes FROM lines WHERE message = 'Request'
+      SELECT 'span ' || name || ' ' || ifnull(reason, '') || ' ' || attributes FROM operations
+      UNION ALL SELECT 'line ' || message || ' ' || attributes FROM lines
+      -- Hummingbird's word at its start of the address it listens on, which is the server's own
+      WHERE message NOT LIKE 'Server started and listening on %'
       """,
     ])
     let ofTheRequest = stored.split(separator: "\n").first {
-      $0.contains("/caller") && !$0.hasPrefix("line ")
+      $0.hasPrefix("span GET /caller ")
     }
     let asked = try #require(ofTheRequest)
     for kept in ["url.path", "shop-app/3", "http.request.method", "GET", "200"] {
       #expect(asked.contains(kept), "\(kept) in \(asked)")
     }
-    let ofItsLine = stored.split(separator: "\n").first { $0.hasPrefix("line ") }
+    let ofItsLine = stored.split(separator: "\n").first { $0.hasPrefix("line Request ") }
     let line = try #require(ofItsLine, "Hummingbird's line of the request")
     #expect(line.contains("/caller"), "\(line)")
     for left in ["coupon", "k3yword", "127.0.0.1", port] {
