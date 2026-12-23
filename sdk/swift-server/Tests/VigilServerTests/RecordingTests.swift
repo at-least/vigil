@@ -39,9 +39,11 @@ private let unsampled = settings(rate: 0.000_001)
     settings(
       rate: 0.000_001, threshold: .warn,
       budgets: [API.ServerBudget(operation: "GET /cart", milliseconds: 200)]), clock: clock)
-  recorder.request { _ in clock.advance(by: .milliseconds(200)) }
-  #expect(recorder.sent().isEmpty, "at its budget")
-  recorder.request { _ in clock.advance(by: .microseconds(200_100)) }
+  // the machine's own time between the calls is in a duration, so neither stands at the budget itself, which
+  // aBudgetPastWhatMicrosecondsHoldIsPassedByNone tells to the microsecond
+  recorder.request { _ in clock.advance(by: .milliseconds(100)) }
+  #expect(recorder.sent().isEmpty, "within its budget")
+  recorder.request { _ in clock.advance(by: .milliseconds(300)) }
   recorder.request("GET /slow") { _ in clock.advance(by: .seconds(9)) }
   let slow = recorder.sent().parts.flatMap(\.spans)
   #expect(slow.map(\.name) == ["GET /cart"])
