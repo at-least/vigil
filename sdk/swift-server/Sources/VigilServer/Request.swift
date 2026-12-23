@@ -21,7 +21,8 @@ private let attributeSendings: [String: Sending] = {
     "messaging.url": .throughPath,
     // how a database is connected to, a password with it, and often no URL that could be cut
     "db.connection_string": .leftOut, "db.url": .leftOut,
-    // the caller's, whatever span they stand on; an address is a part of one or its host's name too
+    // the caller's, whatever span they stand on: a part of an address (`prefix`) and its host's name (`domain`, `name`)
+    // count as the address, here and below
     "client.address": .leftOut, "client.port": .leftOut, "client.prefix": .leftOut,
     "client.mac.address": .leftOut, "client.socket.address": .leftOut,
     "client.socket.port": .leftOut, "source.address": .leftOut, "source.port": .leftOut,
