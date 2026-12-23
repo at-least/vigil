@@ -287,7 +287,8 @@ extension APIError {
       )
     case .notARate(let parameter, let value):
       self = .parameter(
-        .invalid, parameter, "\(parameter) is \(value): a sampling rate is a fraction in (0, 1]")
+        .invalid, parameter,
+        "\(parameter) is \(value): a sampling rate is a fraction \(SamplingRate.rangeWords)")
     case .rateNotHeld(let parameter, let value):
       self = .parameter(
         .invalid, parameter,

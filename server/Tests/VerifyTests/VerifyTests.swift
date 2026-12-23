@@ -60,7 +60,7 @@ func regressions(_ look: Look) -> [Regression] {
   for (k, lambda) in [(3, 7.5), (8, 7.5), (20, 7.5), (90, 100), (101, 100), (130, 100)] {
     #expect(abs(poissonTail(k, lambda) - summed(k, lambda)) <= 1e-12, "\(k) of \(lambda)")
   }
-  // a billion events, as a count record may say, summed over their spread and not one by one
+  // a billion events, as a count record may say, none of which is summed
   #expect(abs(poissonTail(1_000_000_000, 1e9) - 0.5) <= 1e-4)
 }
 
@@ -802,7 +802,7 @@ func operationRules(_ window: OperationWindow, sessions: Int = 1_000) -> [Operat
 /// the sessions a verdict waits for take ten times as many launches at a tenth.
 @Test func aLowerRateDecidesLaterAndOpensNothingFalse() {
   func window(sessions: Int, failedOf1000: Int, rate: Double) -> (Exposure, OperationCounts) {
-    func sampled(_ whole: Int) -> Int { Int((Double(whole) * rate).rounded()) }
+    func sampled(_ whole: Int) -> Int { Int(holding: Double(whole) * rate) }
     let runs = sessions
     let failed = runs * failedOf1000 / 1_000
     var seen = counts(sampled(runs), failed: sampled(failed), weight: 1 / rate)

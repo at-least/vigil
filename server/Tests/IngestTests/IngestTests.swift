@@ -485,11 +485,12 @@ func operation(
   }
 }
 
-/// A rate is a fraction in (0, 1]: one outside it would weigh a record nothing, or less than itself, or forever. That
-/// the service held it is the store's to say (`everyRateReplacedInTheLastTwoDaysIsStillTaken`).
+/// A rate is a fraction from the least a service samples at to 1: one outside it would weigh a record nothing, or less than
+/// itself, or more than a sum of weights has room for. That the service held it is the store's to say
+/// (`everyRateReplacedInTheLastTwoDaysIsStillTaken`).
 @Test func aBatchWhoseRateIsNoFractionIsRefused() throws {
   var batch = iosBatch()
-  for rate in [0, -0.25, 1.5, Double.nan, Double.infinity] {
+  for rate in [0, -0.25, 1e-300, 0.000_000_9, 1.5, Double.nan, Double.infinity] {
     batch.launch.rate = rate
     let thrown = #expect(throws: IngestRefusal.self) { try plan(batch) }
     guard case .notARate(let parameter, let value)? = thrown else {

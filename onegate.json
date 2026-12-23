@@ -102,6 +102,51 @@
             "await-in-store-write.swift:8:29: error: cannot pass function of type '@Sendable (WriteTx) async throws"
           ],
           "fix": "keep the closure of Store.write synchronous"
+        },
+        {
+          "check": "held-double-builds",
+          "why": "hazard 17: the plant of the check after this one is refused for its conversions alone",
+          "run": [
+            "swiftc",
+            "-typecheck",
+            "-swift-version",
+            "6",
+            "-warnings-as-errors",
+            "-I",
+            "server/.build/debug/Modules",
+            "server/testdata/plants/double-made-an-int.swift"
+          ],
+          "fix": "mend the plant, as it has to build without PLANT"
+        },
+        {
+          "check": "double-made-an-int",
+          "why": "hazard 17: Swift's own conversion of a Double an Int has no room for ends the process, so Domain's initializers of the same spelling stand before it and do not build",
+          "run": [
+            "swiftc",
+            "-typecheck",
+            "-swift-version",
+            "6",
+            "-warnings-as-errors",
+            "-I",
+            "server/.build/debug/Modules",
+            "server/testdata/plants/double-made-an-int.swift",
+            "-D",
+            "PLANT"
+          ],
+          "must-fail": true,
+          "prints": [
+            "double-made-an-int.swift:8:7: error: 'init(_:)' is deprecated: a Double an Int has no room for",
+            "double-made-an-int.swift:8:20: error: 'init(_:)' is deprecated: a Double an Int64 has no room for",
+            "double-made-an-int.swift:8:65: error: 'init(_:)' is deprecated: a Double a UInt64 has no room for",
+            "double-made-an-int.swift:9:7: error: 'init(_:)' is deprecated: a Double an Int8 has no room for",
+            "double-made-an-int.swift:9:21: error: 'init(_:)' is deprecated: a Double an Int16 has no room for",
+            "double-made-an-int.swift:9:36: error: 'init(_:)' is deprecated: a Double an Int32 has no room for",
+            "double-made-an-int.swift:10:7: error: 'init(_:)' is deprecated: a Double a UInt has no room for",
+            "double-made-an-int.swift:10:21: error: 'init(_:)' is deprecated: a Double a UInt8 has no room for",
+            "double-made-an-int.swift:10:36: error: 'init(_:)' is deprecated: a Double a UInt16 has no room for",
+            "double-made-an-int.swift:10:52: error: 'init(_:)' is deprecated: a Double a UInt32 has no room for"
+          ],
+          "fix": "keep the deprecated initializers of server/Sources/Domain/Numbers.swift"
         }
       ],
       "steps": [

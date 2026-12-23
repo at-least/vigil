@@ -3,7 +3,7 @@ import Foundation
 
 /// An estimate with those sampled beside it, `1648/412`: the column's name says the two, as `sessions/sampled`.
 func shown(_ count: Counted) -> String {
-  "\(Int(count.estimated.weight.rounded()))/\(count.sampled.records)"
+  "\(Int(holding: count.estimated.weight))/\(count.sampled.records)"
 }
 
 /// `1 report`, `2 reports`.
@@ -11,9 +11,27 @@ func counted(_ count: Int, _ noun: String) -> String {
   "\(count) \(noun)\(count == 1 ? "" : "s")"
 }
 
+/// What `atLeast` puts after a value, which the head line of each answer that can hold one says.
+let atLeastLegend = "12+ is at least 12, where a count stopped at the most it holds"
+
+/// `value`, `12+` where `isAtLeast`: the mark stands after it and is no `>`, which stands between two sides.
+func atLeast(_ value: String, _ isAtLeast: Bool) -> String {
+  value + (isAtLeast ? "+" : "")
+}
+
+/// A count of problems: `12`, or `1000000000+` where a row may hold less than came (`isAtLeast`).
+func shown(problems count: Int) -> String {
+  atLeast(String(count), isAtLeast(count))
+}
+
+/// `share`, a rate of `count` problems, as a percentage: `12%+` where a row may hold less than came.
+func percent(_ share: Double, ofProblems count: Int) -> String {
+  atLeast(percent(share), isAtLeast(count))
+}
+
 /// A share or a rate as a percentage, with one digit past the point under 10 and two under 1.
 func percent(_ share: Double) -> String {
-  let hundredths = Int((share * 10_000).rounded())
+  let hundredths = (share * 10_000).rounded()
   let digits = hundredths >= 1_000 ? 0 : hundredths >= 100 ? 1 : 2
   return (share * 100).formatted(
     .number.precision(.fractionLength(0...digits)).grouping(.never)

@@ -18,6 +18,8 @@ public final class Store: Sendable {
       database = try SQLiteDatabase(path: path, file: .mustExist)
     } catch .noFile {
       throw StoreError.noFile
+    } catch .logWithoutDatabase(_, let log) {
+      throw StoreError.logWithoutDatabase(log: log)
     } catch .emptyFile {
       throw StoreError.notADatabase
     } catch .cannotOpen(_, let failure) where failure.isNotADatabase {
@@ -32,8 +34,9 @@ public final class Store: Sendable {
     }
   }
 
-  /// Makes a database at `path`, where no file is; one that fails leaves no file, and a file already there is never
-  /// touched, so of two processes making one the second is refused.
+  /// Makes a database at `path`, where no file is; one that fails leaves no file and no log, and a file already there is
+  /// never touched, so of two processes making one the second is refused. Nor is a log of a database whose file is missing
+  /// or empty, nor what stands at the path beside it.
   public static func make(at path: String) async throws {
     do {
       let database = try SQLiteDatabase(path: path, file: .mustBeNew)
@@ -51,10 +54,20 @@ public final class Store: Sendable {
       await database.close()
     } catch SQLiteError.fileExists {
       throw StoreError.fileExists
+    } catch SQLiteError.logWithoutDatabase(_, let log) {
+      throw StoreError.logWithoutDatabase(log: log)
     } catch {
-      unsafe unlink(path)
+      deleteHalfMade(at: path)
       throw error
     }
+  }
+
+  /// Deletes what a making that failed left: the file, and then the log, which the close may leave, as on a full disk. The
+  /// log goes only once the file is gone: a log alone is refused by the next open, while a file whose log was deleted can
+  /// open as if it were whole.
+  static func deleteHalfMade(at path: String) {
+    guard unsafe unlink(path) == 0 || errno == ENOENT else { return }
+    unsafe unlink(path + "-wal")
   }
 
   /// Returns once the calls already made have run and the file alone is the whole database: without it the last writes

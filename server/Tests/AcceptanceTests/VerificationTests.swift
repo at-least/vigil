@@ -581,6 +581,38 @@ func logRelease(
   #expect(rows.map(\.state) == ["verified", "open"])
 }
 
+/// A look that fails says nothing of the fixes its deploy's verdict is held back for, so the daily pass and the status
+/// read of it, until the next look, what the look before it found.
+@Test func aLookThatFailsKeepsTheFixesItsDeployWaitsFor() async throws {
+  _ = try await loggedErrorTimeline([
+    { server, credentials in
+      try await must(
+        server, token: await credentials.agent, ["fix", "--id", "1", "--commit", c9])
+      try await logRelease(server, credentials, "3.0", [c9, c2], logged: 0)
+    },
+    { server, _ in
+      let third = try deploys(server).first { $0.version == "3.0" }
+      #expect(third?.verification.waitsForFixes == [1])
+      // the next look reads the fixed finding, whose evidence does not decode
+      try command([
+        "sqlite3", "-bail", server.folder.appending(path: "vigil.db").path,
+        "UPDATE findings SET evidence = '{}' WHERE id = 1",
+      ])
+    },
+    { server, _ in
+      let failed = try server.journal().filter { $0.contains(#""msg":"verify: failed""#) }
+      #expect(failed.count == 1, "\(failed)")
+      let third = try deploys(server).first { $0.version == "3.0" }
+      #expect(third?.verification.state == "watching")
+      #expect(third?.verification.waitsForFixes == [1])
+      try command([
+        "sqlite3", "-bail", server.folder.appending(path: "vigil.db").path,
+        "DELETE FROM findings",
+      ])
+    },
+  ])
+}
+
 /// A release can be registered after its look opened a finding, and the commit it then names be the fix's: it held the
 /// fix and had the error, so it can only reopen it, though its whole window's rate is a fraction of the first events'.
 @Test func aDeployVerifiesNoFixOfWhatItsOwnLookFound() async throws {

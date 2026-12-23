@@ -232,6 +232,27 @@ func aStopIsNoFailureInTheJournal(freeWrites: Int, inWorker: Bool) async throws 
   }
 }
 
+/// The daily pass has the first two writes of a start, and the look of the one deploy due the next.
+@Test func aStopInALookIsNoFailureInTheJournal() async throws {
+  try await withFolder { folder in
+    try await withServer(in: folder) { server in
+      try await launches(
+        server, key: try await createProject(server, "shop"), version: "1.0", count: 4)
+    }
+    let lever = lever(in: folder)
+    try Data("held 2".utf8).write(to: lever.file)
+    try await withServer(
+      in: folder, clockOffsetSeconds: hourSeconds, environment: [lever.setting, "WORKER_OFF=1"]
+    ) { server in
+      try await waitForJournal(server, #""msg":"sweep""#)
+      #expect(try await server.send(.get, "/nowhere").status == 404)
+    }
+    let journal = try String(contentsOf: folder.appending(path: "serve.out"), encoding: .utf8)
+      .split(separator: "\n").filter { $0.contains(#""msg":"verify"#) }
+    #expect(journal.isEmpty, "\(journal)")
+  }
+}
+
 @Test func theTestLeversSetAreAWarningAtStart() async throws {
   try await withFolder { folder in
     try await withServer(in: folder, environment: ["WORKER_OFF=1"]) { server in

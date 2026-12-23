@@ -56,21 +56,21 @@ private func call(_ tool: String, _ of: ServiceWindow, _ more: String) -> String
     + "--to \(shown(of.window.to)) \(more)"
 }
 
-/// `12`, or `>=12` where an hour's cap was reached.
+/// `12`, or `12+` where an hour's cap was reached.
 private func shown(_ installs: GroupInstalls) -> String {
-  (installs.isAtLeast ? ">=" : "") + String(installs.installs)
+  atLeast(String(installs.installs), installs.isAtLeast)
 }
 
 private func groupColumns(of kind: ServiceKind, releases limit: Int) -> [Column<QueriedGroup>] {
   let instances = kind == .app ? "installs" : "processes"
   return [
     .own("id") { String($0.id.rawValue) }, .own("outcome") { $0.outcome.rawValue },
-    .own("events") { String($0.events) }, .own(instances) { shown($0.installs) },
+    .own("events") { shown(problems: $0.events) }, .own(instances) { shown($0.installs) },
     .own(
       "events/\(instances)@r",
       each: { group in
         group.byRelease.prefix(limit).map {
-          "\($0.events)/\(shown($0.installs))@\($0.release.rawValue)"
+          "\(shown(problems: $0.events))/\(shown($0.installs))@\($0.release.rawValue)"
         } + (group.byRelease.count > limit ? ["older"] : [])
       }, atMost: maxFieldBytes),
     .untrusted("title") { $0.title },
@@ -111,6 +111,7 @@ public struct GroupsAnswer: Sendable {
     } else {
       answer.remark(
         "--group <id> has one's events, each read by vigil event, and its count by hour")
+      answer.remark(atLeastLegend)
     }
     answer.add(
       releases,
@@ -174,6 +175,9 @@ public struct GroupAnswer: Sendable {
     } else {
       answer.remark("vigil event --id <event> reads one, its body where it is kept")
     }
+    if skipped == 0 {
+      answer.remark(atLeastLegend)
+    }
     let ofGroup = skipped == 0 ? group.byRelease.prefix(maxReleasesOfOne).map(\.release) : []
     answer.add(releases, of: ofGroup + shownEvents.map(\.release))
     if skipped == 0 {
@@ -206,7 +210,7 @@ extension Answer {
       "hours", Array(hours.prefix(maxHourRows)),
       [
         .own("hour") { shown(Timestamp(rawValue: $0.hour * 3_600_000_000)) },
-        .own("events") { String($0.events) },
+        .own("events") { shown(problems: $0.events) },
       ], isCut: hours.count > maxHourRows
     ) { "the newest \($0) hours with events shown, and an earlier --to has those before" }
   }
@@ -245,7 +249,7 @@ private func operationColumns<Row>(_ part: @escaping (Row) -> OperationPart) -> 
     .own("failed") { share($0, \.failed) }, .own("over_budget") { share($0, \.overBudget) },
     .own("p50") { part($0).durations.percentile(0.5).map(shownMilliseconds) },
     .own("p95") { part($0).durations.percentile(0.95).map(shownMilliseconds) },
-    .own("problems") { String(part($0).problems.problems) },
+    .own("problems") { shown(problems: part($0).problems.problems) },
   ]
 }
 
@@ -285,6 +289,7 @@ public struct OperationsAnswer: Sendable {
           : "no data past the operations skipped")
     } else {
       answer.remark(operationWords)
+      answer.remark(atLeastLegend)
       answer.remark("--name <name> has one by hour, with why it failed")
     }
     if shownOperations.contains(where: { $0.parts.count > maxReleasesInARow }) {
@@ -341,6 +346,7 @@ public struct OperationAnswer: Sendable {
         "no data: no run of the operation arrived in the window, and --from reaches back further")
     } else {
       answer.remark(operationWords)
+      answer.remark(atLeastLegend)
     }
     if !reasons.isEmpty {
       answer.remark(

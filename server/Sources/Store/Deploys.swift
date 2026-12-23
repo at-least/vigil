@@ -180,6 +180,15 @@ extension WriteTx {
       """)
   }
 
+  /// Sets when a watching deploy looks next, and leaves the rest of its verification as it stands.
+  public func setNextLook(_ time: Timestamp, of deploy: DeployID) throws {
+    try db.execute(
+      """
+      UPDATE deploys SET verification = json_set(verification, '$.watching.nextLookAt', \(time.rawValue))
+      WHERE id = \(deploy.rawValue) AND json_extract(verification, '$.watching') IS NOT NULL
+      """)
+  }
+
   public func setRange(_ range: CommitRange, of deploy: DeployID) throws {
     try db.execute(
       """

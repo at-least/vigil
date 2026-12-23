@@ -174,12 +174,35 @@ func aConnectionStringIsNotSent(_ name: String) throws {
   }
 }
 
+private let requestHeaderPrefixes = [
+  "http.request.header.", "rpc.request.header.", "rpc.request.metadata.",
+  "rpc.grpc.request.metadata.", "rpc.connect_rpc.request.metadata.",
+]
+private let answerHeaderPrefixes = [
+  "http.response.header.", "rpc.response.header.", "rpc.response.metadata.",
+  "rpc.grpc.response.metadata.", "rpc.connect_rpc.response.metadata.",
+]
+
+/// Each may hold what signs its user in. A framework looks for a header it is told to record in the request and in the
+/// answer alike, and writes one that came twice as an array.
+@Test(
+  arguments: requestHeaderPrefixes + answerHeaderPrefixes,
+  [
+    "authorization", "cookie", "set-cookie", "set_cookie", "Authorization", "Cookie", "Set-Cookie",
+  ])
+func aHeaderThatSignsAUserInIsNotSent(_ prefix: String, _ header: String) throws {
+  for kind in spanKinds {
+    for value in [SpanAttribute.string("k3yword"), .stringArray(["k3yword", "k3yword-2"])] {
+      #expect(
+        try sent([prefix + header: value, prefix + "x-shop": "east"], ofKind: kind)
+          == [prefix + "x-shop": "east"], "\(kind): \(value)")
+    }
+  }
+}
+
 /// Each holds a URL among other things, which repeats the request's query.
 @Test(
-  arguments: [
-    "http.response.header.", "rpc.response.header.", "rpc.response.metadata.",
-    "rpc.grpc.response.metadata.", "rpc.connect_rpc.response.metadata.",
-  ],
+  arguments: answerHeaderPrefixes,
   [
     ("hx-location", #"{"path":"/orders","values":{"coupon":"k3yword"}}"#),
     ("hx-location", #"{"path":"https://ann:k3yword@shop.example/a"}"#),

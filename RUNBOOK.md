@@ -38,10 +38,14 @@ binary.
 On the box, as root, once: the service's user, and the folders of the binary and the settings, both root's.
 
 ```
-useradd --system --user-group --home-dir /var/lib/vigil --no-create-home --shell /usr/sbin/nologin vigil
+useradd --system --user-group --home-dir /nonexistent --no-create-home --shell /usr/sbin/nologin vigil
 install -d -o root -g root -m 0755 /opt/vigil /opt/vigil/bin
 install -d -o root -g root -m 0700 /etc/vigil
 ```
+
+The user has no home, as a program reads files of its user's home before anything else (`sqlite3` its `.sqliterc`, whose
+`.shell` lines it runs, with `-safe` too): in a home the service writes, /var/lib/vigil, whoever took over the service
+could leave a command there for the next `sudo -u vigil` or `runuser -u vigil`, which runs outside the unit's sandbox.
 
 ### 2. The binary (built in a checkout on a Debian 13 machine)
 
@@ -104,6 +108,14 @@ PUBLIC_URL=https://vigil.example.com
 ```
 
 - *Unchecked from here*: the box's Caddyfile forwards vigil.example.com to 127.0.0.1:9003.
+- A proxy in front of vigil may take smaller bodies than vigil does, and then answers a large symbol file with a 413
+  before vigil has seen it: curl prints the proxy's page, and the journal says nothing. Cloudflare's limit is 100 MB on
+  its Free and Pro plans, 200 MB on Business
+  (https://developers.cloudflare.com/support/troubleshooting/http-status-codes/4xx-client-error/error-413/). vigil's own
+  refusal is a 400 that names its limit. A machine that has ssh to the box sends the file past the proxy: while `ssh -N
+  -o ExitOnForwardFailure=yes -L 9003:127.0.0.1:9003 root@vigil.example.com` runs there, the call that `project create`
+  printed goes to `http://127.0.0.1:9003/api/v1/symbols?project=<project>`. Where the proxy hides the box's address, ssh
+  is given that address and not the name.
 - Optional: `BLOB_DIR` (default blobs/ beside the database; elsewhere it needs `ReadWritePaths=` in step 3's drop-in),
   `LISTEN_ADDR` (default 127.0.0.1:9003), `LOG_LEVEL` (the libraries' records: trace, debug, info, notice, warning,
   error or critical; default notice).
@@ -121,10 +133,14 @@ curl -fsS http://127.0.0.1:9003/health            # ok, 0 reports waiting
 journalctl -u vigil -o cat | tail
 ```
 
-vigil-admin's run makes /var/lib/vigil (0750), as the unit does; `init` makes the SQLite file there (0640),
-its schema, and blobs/. No other command makes them: every command that opens the database refuses a
-`DATABASE_PATH` where no database is, or a `BLOB_DIR` that does not exist, so a path written wrong in vigil.env
-never starts an empty database. The journal of a first start, each line one JSON object:
+vigil-admin's run makes /var/lib/vigil (0750), as the unit does; `init` makes the SQLite file there (0640), its schema,
+and blobs/. No other command makes them: every command that opens the database refuses a `DATABASE_PATH` where no
+database is, or a `BLOB_DIR` that does not exist, so a path written wrong in vigil.env never starts an empty database.
+Every command that opens the database, and `init`, refuses a path where the database's file is missing and its -wal or
+-journal, with bytes in it, is still there. Every such command but `init` refuses an emptied file beside such a -wal in
+the same words, and `init` refuses any path that holds a file. Nothing is changed, and the refusal says how they are put
+back or away; what is done first where a vigil still runs is "A log without its database".
+The journal of a first start, each line one JSON object:
 
 ```
 {"batches":0,"days":0,"level":"info","lines":0,"minutes":0,"msg":"sweep","operations":0,"reports":0,"time":"2026-12-11T10:18:29.172Z"}
@@ -138,7 +154,7 @@ never starts an empty database. The journal of a first start, each line one JSON
 
 `vigil-admin <command>` (as root) runs the CLI with the service's settings and user; `vigil-admin help`
 lists the commands. A project's and a token's name is a lower-case letter, then lower-case letters, digits and
-hyphens, at most `maxNameLength`.
+hyphens, at most `maxNameLength`; no token is named `vigil`, the author of what vigil itself writes in a finding's log.
 
 ```
 vigil-admin project create shop                   # prints its app key, the SDKs' calls, CI's two curl calls and a server's deploy step's
@@ -225,9 +241,9 @@ cp /opt/vigil/bin/vigil /root/vigil-$v.bin
 - The schema is version 1 (`PRAGMA user_version`), edited in place until the switch (server/SPEC.md section 10, stage
   27): until then an upgrade that changes it starts on a new database: the old file and the -wal, -shm and -journal
   beside it moved to a folder of their own, by Restore's first commands, then `vigil-admin init`, which refuses while a
-  -wal or a -journal is left there. After the switch the first schema change brings version 2 and the step that upgrades
-  a database to it, not written yet. A binary refuses a database of a version it does not know, so going back needs both
-  the database copy and the old binary.
+  -wal or a -journal that holds anything is left there. After the switch the first schema change brings version 2 and
+  the step that upgrades a database to it, not written yet. A binary refuses a database of a version it does not know,
+  so going back needs both the database copy and the old binary.
 
 Then `systemctl stop vigil`, Install's step 2 (and 3 when the unit changed), `systemctl start vigil`, and
 the deploy check.
@@ -256,10 +272,117 @@ curl -fsS http://127.0.0.1:9003/health
 
 *Written from the procedure, not run on the box.*
 
+## A log without its database
+
+A command refuses vigil.db as missing or emptied while its log, vigil.db-wal, is there, and `pgrep -af 'vigil serve'`
+names a vigil that still runs. Until that is looked into, nothing stops or restarts it: a deleted file lives as long as
+a process holds it open, and is gone with the last. The paths here are step 4's; where `DATABASE_PATH` is another, or a
+link, the refusal names the file and the log. As root, all of it in one shell of bash, for each number that pgrep names:
+
+```
+pid=<the number>
+ls -l "/proc/$pid/fd"
+```
+
+One of the numbers there leads to `/var/lib/vigil/vigil.db-wal`, the log that the refusal names: this vigil runs on the
+database that the log belongs to. Where none does, it runs on another database (it was started by hand on one of its
+own, or `DATABASE_PATH` was changed since): it is left alone, and its file is never moved beside this log, by which
+SQLite would cut it and put this database's pages into it, with no error, and then delete the log. Where no vigil holds
+the log, nothing below is done, and the refusal says the rest.
+
+The database's own file is the number by which `head -c 15 "/proc/$pid/fd/<n>"` prints `SQLite format 3`, or an empty
+file, and never the -wal's or the -shm's. What it leads to says what became of the file. Where `systemctl stop vigil`
+stands below, a vigil that is not the unit's (`systemctl show --property=MainPID --value vigil` prints another number)
+is stopped by `kill "$pid"`, and has ended once `kill -0 "$pid"` finds no such process.
+
+**A path that ends in `(deleted)`: the file was deleted, or moved to another disk, and vigil holds the only whole
+one.** What lies on the other disk is a copy that lacks what vigil wrote since, and the log would damage it. `<n>` is
+that number:
+
+```
+kept=/root/vigil-kept-$(date +%Y%m%dT%H%M%S); mkdir "$kept"
+held=; exec 9< "/proc/$pid/fd/<n>"
+[ "$(head -c 15 /proc/$$/fd/9)" = 'SQLite format 3' ] && held=yes; echo "held: $held"
+[ "$held" ] && [ -z "$holder" ] && { nohup sleep infinity > /dev/null 2>&1 & holder=$!; }
+[ "$held" ] && systemctl stop vigil
+[ "$held" ] && ! kill -0 "$pid" && cp /proc/$$/fd/9 "$kept/vigil.db" &&
+  cp /var/lib/vigil/vigil.db-wal "$kept/" && ls -l "$kept"
+```
+
+- This shell and a `sleep` it leaves behind hold the file too, so it outlives vigil. Where `held:` has no `yes`, the
+  number is not the database's file, and no line after it does anything: the lines from `held=` on are given again with
+  the right one.
+- Nothing below is done until both copies are listed. Where one failed (a full disk), or vigil had not ended yet,
+  nothing is lost: that is mended, and the last command, from `[ "$held" ] && ! kill` on, is given again alone. `No such
+  process` is how it says that vigil has ended. The whole block may be given again too, in the same shell: its `exec`
+  then finds no such file, the shell holds on to the one it has, and the copies go to a new folder.
+- The copies are made after the stop, so what vigil answered until its end is in them. vigil leaves the log of a deleted
+  file where it is.
+
+Where the session is lost, a new shell of root's finds the `sleep` that holds the file, the one whose line ends in
+`(deleted)`; where none does, vigil was not stopped, and the section is begun again:
+
+```
+for each in $(pgrep -x sleep); do echo "$each $(readlink "/proc/$each/fd/9")"; done
+```
+
+Once `pgrep -af 'vigil serve'` no longer names the vigil that held the file (one that still runs is stopped first), that
+number gives the copies, and what follows is done in this shell:
+
+```
+holder=<the number of that sleep>
+kept=/root/vigil-kept-$(date +%Y%m%dT%H%M%S); mkdir "$kept"
+cp "/proc/$holder/fd/9" "$kept/vigil.db" && cp /var/lib/vigil/vigil.db-wal "$kept/" && ls -l "$kept"
+```
+
+The two copies are one database: the log fits this copy of the file and no other, and the file without it may lack the
+last writes. They go back together, under names that fit. First Restore's `replaced=`, `mkdir` and `mv` lines, then:
+
+```
+install -T -o vigil -g vigil -m 0640 "$kept/vigil.db" /var/lib/vigil/vigil.db &&
+  install -T -o vigil -g vigil -m 0640 "$kept/vigil.db-wal" /var/lib/vigil/vigil.db-wal &&
+  systemctl start vigil
+curl -fsS http://127.0.0.1:9003/health
+```
+
+Where one fails, vigil is not started, and `$kept` still holds both. Once vigil runs on them, `kill "$holder"; holder=;
+exec 9<&-` lets the deleted file go.
+
+**Another path, or `/` alone, without `(deleted)`: the file was moved within its disk.** `/` alone is a place outside
+/var/lib/vigil, which vigil does not see: `find -H / -samefile "/proc/$pid/fd/<n>" 2> /dev/null` names it, while vigil
+runs. vigil writes on to the file there, and to the log at the old path. Both go together again once it has ended:
+
+```
+systemctl stop vigil
+aside=/root/vigil-journal-$(date +%Y%m%dT%H%M%S); mkdir "$aside"
+mv /var/lib/vigil/vigil.db-journal "$aside"/    # `No such file` where none is there, as is usual
+[ ! -e /var/lib/vigil/vigil.db-journal ] && mv -T <that path> /var/lib/vigil/vigil.db && systemctl start vigil
+```
+
+A journal, vigil.db-journal, is moved away first: it is not vigil's, whose database keeps a log, and by one that stands
+beside the file SQLite could cut the file to nothing.
+
+**`/var/lib/vigil/vigil.db` itself, which is empty: the file was emptied in place.** What was not in the log is gone.
+The log is copied before the stop, as vigil may write it into the emptied file as it ends, and delete it:
+
+```
+kept=/root/vigil-kept-$(date +%Y%m%dT%H%M%S)
+mkdir "$kept"
+cp /var/lib/vigil/vigil.db-wal "$kept/" && systemctl stop vigil
+```
+
+What the stop leaves at vigil.db's path is made of the log alone: still empty, or no database, or a damaged one, or one
+that opens. vigil is never started on it, not where it opens either. Restore moves it away and puts a copy or a backup
+there; the kept log fits neither, and is for reading by hand what came after it.
+
+*Written from the procedure, and tried on Linux with a vigil that a SIGTERM stopped: not on the box, nor with systemd's
+stop.*
+
 ## Backup
 
-The database first, then blobs/: a row is written after its file and deleted before it, so every file a row of the
-copy names is in the archive. As root:
+The database first, then blobs/: a row is written after its file and deleted before it, so every file that a row of
+the copy names was there when the copy was made. `project delete` takes a project's files before its rows, so none is
+run beside a backup, and one that stopped midway is ended first, by the same command. As root:
 
 ```
 sqlite3 -cmd '.timeout 30000' /var/lib/vigil/vigil.db "VACUUM INTO '/root/vigil-backup.db'"
@@ -277,6 +400,18 @@ runuser -u vigil -- tar -C /var/lib/vigil -xzf - < /root/vigil-blobs.tar.gz
 Root writes through no path which the service's user could have made a link of: `-T` replaces a link at vigil.db's path,
 and blobs/ is unpacked by that user, from what root's shell opens. What is unpacked is then that user's too.
 
+A row of the copy may name a file that is not in the archive, as vigil deleted it between the two commands: the body of
+a report it read then and does not keep, the bodies of a day it swept. With vigil stopped for both commands there is no
+such row, but for those of a project whose deletion ran beside the backup or had stopped midway before it. After a
+restore, vigil does this with such a row:
+
+- A report that was not read yet when the database was copied: it is never read, and is in no group and no count. The
+  journal says `worker: not read`, with the reason `bodyMissing`.
+- A report that was read, and whose body was kept: its group and its counts stand. Only the `event` tool, which shows
+  the body, fails for it, with a 500 and `api: unexpected` in the journal.
+- A symbol file: a report that needs it waits and is tried again, each wait longer than the last (at most a day), with
+  `worker: failed` in the journal each time. Once the file is uploaded again, the next try reads the report.
+
 *Written from the procedure, not run on the box.*
 
 ## What a stop and a kill lose
@@ -284,10 +419,14 @@ and blobs/ is unpacked by that user, from what root's shell opens. What is unpac
 - `systemctl stop` (SIGTERM): nothing. serve exits 0 within a second, or once the write under way has ended
   (the daily sweep's is the longest); reports still waiting are read at the next
   start.
-- A kill -9, a power loss, a watchdog kill: nothing that was answered 2xx. A batch, its session, its counts and its
-  reports are one transaction, and a waiting report is read at the next start. What can stay behind is a body file
-  whose transaction never committed, which its day's sweep deletes, and the temporary file of a symbol file upload
-  cut midway, which the next start deletes (`serve: interrupted uploads deleted`).
+- A kill -9, a power loss, a watchdog kill: nothing that was answered 2xx, but for a power loss soon after a kill that
+  came between the making of a folder and its flush, or after a flush of it that failed (server/SPEC.md, section 4). A
+  batch, its session, its counts and its reports are one transaction, and a waiting report is read at the next start.
+  What can stay behind is a body file whose transaction never committed, which its day's sweep deletes, a whole symbol
+  file whose upload was not answered, which the same upload sent again replaces, and the temporary file of one cut
+  midway, which the next start deletes (`serve: interrupted uploads deleted`).
+- A `project delete` killed, or stopped by a file or the database: the project, its rows and its keys are there, and
+  some or all of its files may be gone. The same command run again ends it.
 - A full disk: ingest answers 500 (the SDK keeps its batch and sends it again), reads go on, and with
   space back it goes on without a restart.
 
@@ -331,8 +470,13 @@ compares them with the server's events.
   not be read; it is tried again by itself.
 - `worker: stopped` (`error`): the database failed under the worker; the report stays due.
 - `verify: failed` (`deploy`, `error`): one deploy's look failed and is made again an hour later.
-- `verify: stopped` (`error`): the database failed under that pass; the next tick runs it again.
-- `daily: stopped` (`error`): the database or the disk failed under the daily pass; it runs again an hour later.
+- `verify: stopped` (`error`): the database failed under that pass; the next tick runs it again. Where it is a deploy's
+  look that failed and the time of its next look could not be written either, `error` names the deploy and both errors,
+  the look's and the write's: a deploy whose row takes no write stops the pass so each second. What the looks before it
+  opened or decided has its line (`verify: found`, `verdict`), and so has one that failed; a look that found nothing has
+  none, and no `verify: pass` counts any of them.
+- `daily: stopped` (`error`): the database or the disk failed under the daily pass; it runs again an hour later. What it
+  did before has its lines, `untracked` and `sweep`.
 - `systemd: notify failed` (`state`, `socket`, `error`): serve could not reach systemd's socket; the watchdog will
   restart it.
 
@@ -354,9 +498,9 @@ compares them with the server's events.
   second, `answered` the calls since the line before. Expected for months after an app moved to `SendRecords`, and
   nothing to fix on the box.
 - `api: refused` (`method`, `path`, `status`, `code`, `detail`, `project`?, `token`?): an agent's or CI's call
-  refused; `token` once it was read, `project` when the request named one. A release step's missing part that was sent
-  and refused is one of these lines, or an `api: unexpected` one where the server failed; with neither, it was never
-  sent.
+  refused; `token` once it was read, `project` when the request named one. A release step's missing part that vigil
+  refused is one of these lines, or an `api: unexpected` one where the server failed; with neither, it never reached
+  vigil: it was not sent, or a proxy in front of vigil answered it (a 413: Install, step 4).
 
 **info**: what was stored and decided.
 
@@ -395,7 +539,9 @@ compares them with the server's events.
 - `verify: pass` (`looked`): the looks a tick made.
 - `untracked` (`project`, `finding`, `group`?, `operation`?): one for each finding the daily pass opened, of a group or
   of an operation's name.
-- `sweep` (`reports`, `operations`, `lines`, `batches`, `minutes`, `days`): what the daily pass deleted, once a day.
+- `sweep` (`reports`, `operations`, `lines`, `batches`, `minutes`, `days`): what the daily pass deleted, once a day: rows,
+  and `days`, how many days' folders of bodies. Where a day's folder cannot be deleted the pass runs again each hour, and
+  each writes a `sweep`, its `days` those it deleted before that one, and then `daily: stopped`.
 - `tool` (`tool`, `token`, `duration_ms`, `outcome`, `bytes`): a tool call of an agent; `outcome` is ok or the error
   code, and `bytes` the answer's, a refusal's too.
 - `binary: declared` (`project`, `binary`, `reason`?): serve saw `vigil-admin binary declare`.
@@ -507,7 +653,8 @@ WHERE json_type(symbolication,'$.raw') IS NOT NULL OR json_type(symbolication,'$
 SELECT kind, debug_id, datetime(uploaded_at/1000000,'unixepoch'), blob_key FROM symbol_files WHERE project_id = ?;
 ```
 
-11. Events counted against bodies kept:
+11. Events counted against bodies kept (a row's events stop at `maxStoredCount`, so a row that shows that number may have
+    had more):
 
 ```sql
 SELECT g.id, substr(g.title,1,50), r.version, gr.events,

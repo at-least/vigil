@@ -56,7 +56,8 @@ enum ServerEnvironment: String {
 
 /// The service's settings, which `service set` writes, and the rates a carried trace may name.
 struct ServerSettings {
-  /// The share of the traces that begin at this service that send what is no problem, in (0, 1].
+  /// The share of the traces that begin at this service that send what is no problem, from 0.000001 (one in a
+  /// million) to 1.
   var rate: Double
   /// A line at or above it is a logged error.
   var threshold: ServerSeverity

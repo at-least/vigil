@@ -76,7 +76,7 @@ public struct DurationHistogram: Equatable, Sendable {
         guard bucket < durationBuckets.count else { break }
         let lower = bucket == 0 ? 0 : durationBuckets[bucket - 1]
         let width = Double(durationBuckets[bucket] - lower)
-        return lower + Int64((width * (wanted - below) / weight).rounded())
+        return lower + Int64(holding: width * (wanted - below) / weight)
       }
       below += weight
     }
@@ -189,7 +189,7 @@ public func dayCompared(
     Expected(count: (count * 1e6).rounded() / 1e6)
   }
   return DayCompared(
-    expected: withoutNoise(expected), seen: Sampled(records: Int(seen.rounded())),
+    expected: withoutNoise(expected), seen: Sampled(records: Int(holding: seen)),
     unchanged: withoutNoise(unchanged))
 }
 

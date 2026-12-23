@@ -87,7 +87,20 @@ let at = Timestamp(rawValue: 1_765_400_000_000_000)
   #expect(settings.replacedRates == [ReplacedRate(rate: .whole, replacedAt: changedAt)])
   // the same rate set again changes nothing, so the one before keeps its time
   #expect(settings.settingRate(tenth, at: changedAt.adding(1)) == settings)
-  #expect([0, -0.5, 1.5, Double.nan].allSatisfy { SamplingRate(rawValue: $0) == nil })
+}
+
+/// A record weighs one over its rate, so the least rate bounds each weight, and with it each sum of them.
+@Test func noServiceSamplesUnderOneInAMillion() throws {
+  for value in [0, -0.5, 1e-300, 1e-19, 0.000_000_999, 1.000_001, .infinity, .nan] {
+    #expect(SamplingRate(rawValue: value) == nil, "\(value)")
+    #expect(throws: DecodingError.self) {
+      try JSONDecoder().decode(SamplingRate.self, from: Data("\(value)".utf8))
+    }
+  }
+  let least = try #require(SamplingRate(rawValue: 0.000_001))
+  #expect(least.rawValue == SamplingRate.least)
+  #expect(Estimated(sampledAt: least).weight == 1e6)
+  #expect(SamplingRate(rawValue: 1) == .whole)
 }
 
 /// A rate replaced twice within two days is still taken: an install that asked before both changes sends at the
@@ -151,7 +164,7 @@ let at = Timestamp(rawValue: 1_765_400_000_000_000)
   durations.add(Estimated(weight: 90), toBucket: durationBucket(of: 100_000))
   durations.add(Estimated(weight: 10), toBucket: durationBucket(of: 1_000_000))
   // 50 of the 90 in (89.13, 100] ms
-  #expect(durations.percentile(0.5) == 89_130 + Int64((10_870.0 * 50 / 90).rounded()))
+  #expect(durations.percentile(0.5) == 89_130 + Int64(holding: 10_870.0 * 50 / 90))
   // 5 of the 10 in (891.3, 1,000] ms
   #expect(durations.percentile(0.95) == 945_650)
   #expect(durations.percentile(1) == 1_000_000)
@@ -210,7 +223,8 @@ let at = Timestamp(rawValue: 1_765_400_000_000_000)
   #expect(predictedRunsThatShowAReturn(from: 0, of: 1_000) == 40)
   let runs = predictedRunsThatShowAReturn(from: 17, of: 35)
   func shows(_ runs: Double) -> Bool {
-    binomialAtMost(17, of: 17 + Int(runs - runs.squareRoot()), odds: 35 / runs) < 0.01
+    binomialAtMost(
+      17, of: 17 + Int(holding: (runs - runs.squareRoot()).rounded(.down)), odds: 35 / runs) < 0.01
   }
   #expect(runs > 40)
   #expect(shows(runs))
@@ -269,15 +283,99 @@ let at = Timestamp(rawValue: 1_765_400_000_000_000)
   }
 }
 
-/// A server's count record may say a billion, and the tail is asked inside a write: past ten spreads no term is left that
-/// adds to it, on either side of the mean.
+/// A weight is one over a rate a caller gave, and no process ends by one that is past every Int.
+@Test func aWeightPastEveryIntEndsNoProcess() async {
+  await #expect(processExitsWith: .success) {
+    var durations = DurationHistogram()
+    durations.add(Estimated(weight: .infinity), toBucket: 1)
+    #expect(durations.percentile(0.95) != nil)
+
+    let runs = OriginRuns(
+      count: Counted(sampled: Sampled(records: 40), estimated: Estimated(weight: .infinity)),
+      failed: .zero)
+    let origin = OriginWindow(
+      before: runs, after: OriginSeen(origin: ServiceID(rawValue: 1), runs: runs, leastRate: .whole)
+    )
+    let day = dayCompared([origin], { $0.before }, in: [origin.after])
+    #expect(day.seen.records == 0)
+  }
+}
+
+/// The tail is asked inside a write: past ten spreads no term is left that adds to it, on either side of the mean.
 @Test func aPoissonTailCostsItsSpreadAndNotItsCount() {
-  let mean = 1e9
-  for count in [999_900_000, 1_000_000_000] {
+  let mean = 1e6
+  for count in [997_000, 1_000_000] {
     let terms = poissonAtMost(count, mean).terms
     #expect(terms > 0, "\(count)")
     #expect(Double(terms) < 10 * mean.squareRoot(), "\(count)")
   }
+}
+
+/// A sum of the counts servers say may be of trillions, whose spread alone is millions: no term is summed for them, and
+/// the sixty chances of an exposure that shows a fall take no time a write is held for.
+@Test func aChanceOfTrillionsIsAskedAtOnce() {
+  let started = ContinuousClock.now
+  #expect(poissonAtMost(10_000_000_000_000, 1e13).terms == 0)
+  #expect(abs(exposureThatShowsAFall(to: 10_000_000_000_000, from: 10_000_000_000_000) - 1) < 1e-5)
+  #expect(predictedRunsThatShowAReturn(from: 10_000_000_000_000, of: 1e13) > 0)
+  let took = ContinuousClock.now - started
+  #expect(took < .seconds(1), "\(took)")
+}
+
+/// Where a tail is no longer summed, on either side of the mean and as far out as the least chance a rule asks for, its
+/// chance is the sum's within six thousandths of it.
+@Test func aChanceIsTheSummedOneWhereItIsNoLongerSummed() {
+  /// The chance of at most `k`, and of more, of events whose likelihood each `next` gives from the one before.
+  func summed(_ k: Int, mean: Double, first: Double, next: (Int) -> Double, before: (Int) -> Double)
+    -> Double
+  {
+    var (tail, term) = (0.0, first)
+    let isUnder = Double(k) < mean
+    var i = k
+    while term > tail * 1e-17 {
+      if isUnder {
+        tail += term
+        term *= before(i)
+        i -= 1
+      } else {
+        term *= next(i)
+        tail += term
+        i += 1
+      }
+    }
+    return tail
+  }
+  let mean = 1_000_001.0
+  for spreads in [-3.1, -2.3, -1.6, -0.5, 0.5, 1.6, 2.3, 3.1] {
+    let k = Int(holding: mean + spreads * mean.squareRoot())
+    let chance = poissonAtMost(k, mean)
+    #expect(chance.terms == 0)
+    let tail = summed(
+      k, mean: mean, first: exp(Double(k) * log(mean) - mean - lgamma(Double(k) + 1)),
+      next: { mean / Double($0 + 1) }, before: { Double($0) / mean })
+    let found = spreads < 0 ? chance.chance : 1 - chance.chance
+    #expect(abs(found / tail - 1) < 0.006, "\(spreads) spreads: \(found) for \(tail)")
+  }
+  for (n, odds) in [(4_000_001, 1.0), (103_000_000, 0.01), (103_000_000, 100)] {
+    let mean = Double(n) * odds / (1 + odds)
+    for spreads in [-3.1, -2.3, -1.6, -0.5, 0.5, 1.6, 2.3, 3.1] {
+      let k = Int(holding: mean + spreads * (mean / (1 + odds)).squareRoot())
+      let first = exp(
+        lgamma(Double(n) + 1) - lgamma(Double(k) + 1) - lgamma(Double(n - k) + 1)
+          + Double(k) * log(odds) - Double(n) * log1p(odds))
+      let tail = summed(
+        k, mean: mean, first: first, next: { Double(n - $0) * odds / Double($0 + 1) },
+        before: { Double($0) / (Double(n - $0 + 1) * odds) })
+      let chance = binomialAtMost(k, of: n, odds: odds)
+      let found = spreads < 0 ? chance : 1 - chance
+      #expect(abs(found / tail - 1) < 0.006, "\(k) of \(n): \(found) for \(tail)")
+    }
+  }
+  // so many that the digits of their factorials are lost, few of which are on one side
+  let trillions = 100_000_000_000_000
+  let atMostThree = exp(-1) * (1 + 1 + 1 / 2.0 + 1 / 6.0)
+  #expect(abs(binomialAtMost(3, of: trillions, odds: 1e-14) - atMostThree) < 1e-9)
+  #expect(abs(binomialAtMost(trillions - 4, of: trillions, odds: 1e14) - (1 - atMostThree)) < 1e-9)
 }
 
 /// A time an answer wrote is the next call's argument as it stands, and no other form is taken for another time.
@@ -297,5 +395,21 @@ let at = Timestamp(rawValue: 1_765_400_000_000_000)
     " 2026-12-22T12:00:00Z", "2026-12-22T12:00:00.120Z.120Z", "1797940800000",
   ] {
     #expect(time(shown: other) == nil, "\(other)")
+  }
+}
+
+/// A year of nine digits and more is past what a `Timestamp` holds, and one that is no time a call can name ends no
+/// server.
+@Test func aYearPastEveryTimestampIsNoTime() async {
+  await #expect(processExitsWith: .success) {
+    for year in ["294248", "292278994", "292278995", "999999999", "9999999999"] {
+      for rest in ["-01-01T00:00:00Z", "-12-31T23:59:59.999Z"] {
+        #expect(time(shown: year + rest) == nil, "\(year)\(rest)")
+      }
+    }
+    // the last whole second and millisecond that one holds
+    for last in ["294247-01-10T04:00:54Z", "294247-01-10T04:00:54.775Z"] {
+      #expect(time(shown: last).map(shown) == last)
+    }
   }
 }

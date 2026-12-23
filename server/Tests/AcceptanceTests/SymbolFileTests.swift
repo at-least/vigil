@@ -103,6 +103,61 @@ struct Uploaded: Decodable, Equatable {
   }
 }
 
+/// A deletion that a folder stopped leaves the project, so the same command ends it once the folder is mended.
+@Test func aDeletionThatDidNotEndIsEndedByTheSameCommand() async throws {
+  try await withServer { server in
+    let key = try await createProject(server, "shop")
+    let ci = try await createToken(server, "release-step", scope: "ci")
+    let upload = try await uploadSymbolFile(
+      server, ci: ci, project: "shop", try fixture("symbolicate/libcrasher.so"))
+    #expect(upload.status == 200)
+    let files = FileManager.default
+    let folder = server.folder.appending(path: "blobs/symbols/1/elf").path
+    try files.setAttributes([.posixPermissions: 0o555], ofItemAtPath: folder)
+    defer { try? files.setAttributes([.posixPermissions: 0o755], ofItemAtPath: folder) }
+    let stopped = try await server.run(["project", "delete", "shop"])
+    #expect(stopped.end == .exited(2), "\(stopped.stdout)")
+    #expect(
+      stopped.stderr.contains(
+        "shop is not deleted: its rows and keys are there, and some or all of its files may be gone. Mend what the "
+          + "error names, if anything, and run vigil-admin project delete shop again, which ends it: "
+      ),
+      "\(stopped.stderr)")
+    #expect(try await server.run(["key", "list", "shop"]).stdout.contains(key))
+    try files.setAttributes([.posixPermissions: 0o755], ofItemAtPath: folder)
+    let ended = try await server.run(["project", "delete", "shop"])
+    #expect(ended.end == .exited(0), "\(ended.stderr)")
+    #expect(try blobFiles(server).isEmpty)
+    #expect(try await server.run(["key", "list", "shop"]).end == .exited(2))
+  }
+}
+
+/// The upload found its project and wrote its file, and the project is deleted while its row waits for the writer.
+@Test func anUploadWhoseProjectIsDeletedMeanwhileLeavesNoFile() async throws {
+  try await withFolder { folder in
+    let lever = folder.appending(path: "database-fails")
+    try await withServer(in: folder, environment: ["DATABASE_FAILS_WHILE=\(lever.path)"]) {
+      server in
+      _ = try await createProject(server, "shop")
+      let ci = try await createToken(server, "release-step", scope: "ci")
+      try await waitForTheStartPasses(server)
+      try Data("held 0".utf8).write(to: lever)
+      async let upload = uploadSymbolFile(
+        server, ci: ci, project: "shop", fixture("symbolicate/libcrasher.so"))
+      let isWritten = try await becomesTrue { try !blobFiles(server).isEmpty }
+      #expect(isWritten)
+      let deleted = try await server.run(["project", "delete", "shop"])
+      #expect(deleted.end == .exited(0), "\(deleted.stderr)")
+      try FileManager.default.removeItem(at: lever)
+      let answer = try await upload
+      #expect(answer.status == 404)
+      let refusal = try #require(try errors(answer.body).first)
+      #expect(refusal.detail.contains("shop was deleted before"), "\(refusal.detail)")
+      #expect(try blobFiles(server).isEmpty)
+    }
+  }
+}
+
 @Test func symbolFilesOfTwoKindsWithOneIdAreBothKept() async throws {
   try await withServer { server in
     let key = try await createProject(server, "shop")

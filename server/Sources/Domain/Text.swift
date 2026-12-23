@@ -129,7 +129,7 @@ public func unsettledFixWords(
       "\(deploys(quietDay.map(\.deploy))) held the commit, but served a day with too few runs "
         + "of its operation to judge this fix on, or with a count between what a fix leaves and what reopens it. To "
         + "dismiss the finding accepts the level its runs had fallen to: a later fall reopens it only at half of that "
-        + "level or less, and no fall does where that level was under \(Int(fellMinExpected)) runs."
+        + "level or less, and no fall does where that level was under \(Int(holding: fellMinExpected)) runs."
     )
   }
   let close = unsettled.filter { $0.why == .tooCloseToTell }

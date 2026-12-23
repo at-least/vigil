@@ -52,7 +52,7 @@ import VigilWire
     for pid in Int32(1)...11 {
       try await send(server, key: key, [javaCrash(pid: pid, message: "x")])
     }
-    #expect(try await groups(server, token: token).map(\.seen) == [">=10"])
+    #expect(try await groups(server, token: token).map(\.seen) == ["10+"])
   }
 }
 
