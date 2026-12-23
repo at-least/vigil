@@ -381,6 +381,8 @@ final class LogQueue {
       sizes[file] = try file.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0
     }
     var total = sizes.values.reduce(0, +)
+    // as at nearly every tick: what each batch holds is read and ordered only where one has to go
+    guard total > limits.queue else { return Dropped() }
     let kinds = files.map { ($0, Self.kinds(of: $0)) }
     let order =
       kinds.filter { $0.1.payloads == 0 && $0.1.starts == 0 }
