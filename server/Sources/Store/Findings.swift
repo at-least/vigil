@@ -89,12 +89,7 @@ extension ReadTx {
   /// The fixed findings of the service's subjects, by id: a deploy judges its own service's fixes alone, as a
   /// project's apps register the same commits.
   public func fixedFindings(service: ServiceID) throws -> [StoredFinding] {
-    try db.rows(
-      """
-      SELECT \(sql: findingColumns) FROM findings WHERE \(sql: subjectService) = \(service.rawValue)
-      AND json_extract(state, '$.fixed') IS NOT NULL ORDER BY id
-      """
-    ).map(StoredFinding.init(row:))
+    try db.rows(fixedFindingsQuery(service: service)).map(StoredFinding.init(row:))
   }
 
   /// The release's registered commits, nil when it was never registered.

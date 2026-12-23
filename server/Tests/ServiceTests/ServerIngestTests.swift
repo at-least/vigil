@@ -890,6 +890,34 @@ private func ingest(_ plan: IngestPlan, by service: Service) async throws -> Ing
   #expect(days.first?.origins.map(\.rows) == [RowsWritten(all: 10, sampled: 4, whole: 8)])
 }
 
+/// No rate leaves a debug build's rows out, an app's or a server's: they are stored whatever the sample.
+@Test func aDebugBuildsRowsAreCountedOutsideTheSample() async throws {
+  let (service, app, server) = try await makeService()
+  _ = try await ingest(
+    IngestPlan(
+      batchID: "a", instance: "i-1", service: .ios, release: ReleaseName(version: "1", build: "1"),
+      counts: false, startsSession: false, sampled: true, rate: half, debugIDs: [],
+      lines: [
+        PlannedLine(line: line("one").line, contextOf: nil, weight: Estimated(weight: 0))
+      ],
+      operations: [span("t-1", "1", name: "pay").operation], reports: [], unreadable: 0,
+      launch: ReportLaunch(osVersion: "18", deviceModel: "iPhone", appBinaries: [], sampledAt: nil)),
+    by: service)
+  _ = try await service.ingest(
+    batch(
+      process: process(counts: false),
+      parts: [part("t-2", sampledAt: quarter, spans: [span("t-2", "2")], lines: [line("two")])],
+      loose: [PlannedLooseLine(line: line("three"), sampledAt: quarter, before: [])]),
+    project: shop, now: now)
+  let days = try await service.store.read { tx in
+    try [app, server].flatMap { try tx.rowsByDay(of: $0, from: now.day) }
+  }
+  #expect(
+    days.flatMap(\.origins).map(\.rows) == [
+      RowsWritten(all: 2, sampled: 0, whole: 0), RowsWritten(all: 3, sampled: 0, whole: 0),
+    ])
+}
+
 /// The rows ingest counted are what the status line is read from.
 @Test func aServicePastItsRowsADayIsAStatusLine() async throws {
   let (service, app, _) = try await makeService()

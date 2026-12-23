@@ -128,14 +128,14 @@ extension Service {
   {
     try await query(slug, service: service, window: window) { service, of, tx in
       // a release more than is shown tells that there are older ones
-      let (groups, among) = try tx.groups(
+      let groups = try tx.groups(
         service: service.id, window: window, releases: maxReleasesInARow + 1, skip: skip,
         limit: maxGroupRows)
       return GroupsAnswer(
         of: of,
         releases: try tx.releases(
-          groups.flatMap { $0.byRelease.prefix(maxReleasesInARow).map(\.release) }),
-        groups: groups, skipped: skip, among: among)
+          groups.rows.flatMap { $0.byRelease.prefix(maxReleasesInARow).map(\.release) }),
+        groups: groups, skipped: skip)
     }
   }
 
@@ -165,7 +165,7 @@ extension Service {
     async throws(QueryRefusal) -> OperationsAnswer
   {
     try await query(slug, service: service, window: window) { service, of, tx in
-      let (names, among) = try tx.operationNames(
+      let names = try tx.operationNames(
         service: service.id, window: window, skip: skip, limit: maxOperationRows)
       let operations = try names.map { name in
         QueriedOperation(
@@ -177,9 +177,9 @@ extension Service {
       return OperationsAnswer(
         of: of,
         releases: try tx.releases(
-          operations.flatMap { $0.parts.prefix(maxReleasesInARow) }.map {
+          operations.rows.flatMap { $0.parts.prefix(maxReleasesInARow) }.map {
             ReleaseID(rawValue: $0.part)
-          }), operations: operations, skipped: skip, among: among)
+          }), operations: operations, skipped: skip)
     }
   }
 

@@ -30,6 +30,9 @@ public struct NewestDeploy: Equatable, Sendable {
 /// An open finding's row, as the partial index over them says it: SQLite uses the index for a query of the same words.
 let isOpen: SQL = "json_extract(state, '$.open') IS NOT NULL"
 
+/// A fixed finding's row, as the partial index over them says it.
+let isFixed: SQL = "json_extract(state, '$.fixed') IS NOT NULL"
+
 extension ReadTx {
   /// The service's newest deploy, nil of a service with none.
   public func newestDeploy(of service: ServiceID) throws -> NewestDeploy? {
@@ -115,12 +118,7 @@ extension ReadTx {
 
   /// Every fixed finding, by id.
   public func fixedFindings() throws -> [FixedFinding] {
-    try db.rows(
-      """
-      SELECT \(sql: findingColumns) FROM findings WHERE json_extract(state, '$.fixed') IS NOT NULL
-      ORDER BY id
-      """
-    ).map { row in
+    try db.rows(fixedFindingsQuery(service: nil)).map { row in
       let finding = try StoredFinding(row: row)
       guard case .fixed(let commit, let declaredAt, _) = finding.state else {
         fatalError(
@@ -141,6 +139,16 @@ func errorEventsQuery(of releases: SQL, in minutes: ClosedRange<Int64>) -> SQL {
   SELECT COALESCE(SUM(count), 0) FROM error_minutes WHERE release_id IN (\(sql: releases))
   AND minute BETWEEN \(minutes.lowerBound) AND \(minutes.upperBound)
   """
+}
+
+/// The read of `ReadTx.fixedFindings`, of one service's subjects or of all.
+func fixedFindingsQuery(service: ServiceID?) -> SQL {
+  let ofService: SQL =
+    service.map { "AND \(sql: subjectService) = \($0.rawValue)" } ?? ""
+  return """
+    SELECT \(sql: findingColumns) FROM findings INDEXED BY findings_fixed WHERE \(sql: isFixed) \(sql: ofService)
+    ORDER BY id
+    """
 }
 
 /// The read of `ReadTx.openFindings`.

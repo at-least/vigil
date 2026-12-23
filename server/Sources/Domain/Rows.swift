@@ -38,10 +38,10 @@ public struct APIToken: Equatable, Sendable {
 /// Rows batches wrote, apart by whether a lower rate would have left them out: a problem of the sample too, as one from
 /// outside it is stored while the keep rule keeps it, a few of a name in a release and an hour (server/SPEC.md 6.3).
 public struct RowsWritten: Equatable, Sendable {
-  /// Every one: reports with the lines beside them, a process's own lines and what came from outside the sample come
-  /// whatever the rate.
+  /// Every one: reports with the lines beside them, a process's own lines, what came from outside the sample and a debug
+  /// build's rows come whatever the rate.
   public var all: Int
-  /// Those of them that came with an install or a trace in the sample, but for its reports.
+  /// Those of them that came with a production install or a trace in the sample, but for its reports.
   public var sampled: Int
   /// How many `sampled` would have been at a rate of 1.
   public var whole: Double

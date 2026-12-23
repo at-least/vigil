@@ -739,77 +739,117 @@ let launch = ReportLaunch(
       before: 9)
   }
   let kept = now.minute - 1_440...now.minute
+  let one = ReleaseID(rawValue: 1)
+  let compared = operationSides(
+    service: shop, name: checkout, release: one, before: kept, after: kept
+  ).flatMap { rows in
+    [
+      operationSumsQuery(where: rows), operationDurationsQuery(where: rows),
+      originRunsQuery(where: rows),
+    ].map { ($0, [ofOperation]) }
+  }
+  let samples = [true, false].flatMap { problemsAlone in
+    let read = sampleOperationsQueries(
+      service: shop, name: checkout, problemsAlone: problemsAlone, newest: 2)
+    return [read.first, read.newest].map {
+      ($0, ["operations USING INDEX operations_by_name (service_id=? AND name=?)"])
+    }
+  }
   let ofExposure = "exposure_minutes USING INDEX sqlite_autoindex_exposure_minutes_1"
-  let cases: [(query: SQL, seeks: [String])] = [
-    (
-      exposureQuery(
-        service: shop, releases: otherReleases(of: shop, than: ReleaseID(rawValue: 1)),
-        minutes: kept),
-      ["\(ofExposure) (service_id=? AND release_id=? AND minute>? AND minute<?)"]
-    ),
-    (
-      exposureQuery(service: shop, releases: "1", minutes: kept),
-      ["\(ofExposure) (service_id=? AND release_id=? AND minute>? AND minute<?)"]
-    ),
-    (
-      groupsQuery(service: shop, window: window, skip: 0, limit: 10),
-      ["error_minutes USING INDEX error_minutes_by_time (release_id=? AND minute>? AND minute<?)"]
-    ),
-    (groupQuery(group, service: shop, window: window), [ofGroup]),
-    (eventsByReleaseQuery(of: group, window: window, limit: 10), [ofGroup]),
-    (groupHoursQuery(group, window: window, limit: 10), [ofGroup]),
-    (installs.perHour, [ofInstalls]), (installs.distinct, [ofInstalls]),
-    (ofItsRelease.perHour, [ofInstalls]), (ofItsRelease.distinct, [ofInstalls]),
-    (byHour.problems, [ofOperation]), (byHour.runs(1), [ofOperation]),
-    (byHour.weights(1), [ofOperation]),
-    (byRelease.problems, [ofOperation]), (byRelease.runs(1), [ofOperation]),
-    (byRelease.weights(1), [ofOperation]),
-    (
-      failureReasonsQuery(service: shop, name: checkout, limit: 10),
-      ["operations USING INDEX operations_problems (service_id=? AND name=?)"]
-    ),
-    (linesBefore(nil), ["lines USING INDEX lines_by_time (service_id=? AND at=? AND rowid<?)"]),
-    (
-      linesBefore([.warn, .error]),
-      Array(
-        repeating:
-          "lines USING INDEX lines_by_severity (service_id=? AND severity=? AND at=? AND rowid<?)",
-        count: 2)
-    ),
-    (
-      groupEventsQuery(group, window: window, skip: 0, limit: 10),
-      ["reports USING INDEX reports_by_group (group_id=? AND received_at>? AND received_at<?)"]
-    ),
-    (
-      operationNamesQuery(service: shop, window: window, skip: 0, limit: 10),
-      [
-        "operation_minutes USING PRIMARY KEY (service_id=? AND name=? AND minute>? AND minute<?)"
-      ]
-    ),
-    (
-      problemReasonsQuery(service: shop, name: "checkout", window: window, limit: 10),
-      [
-        "operations USING INDEX operations_problems (service_id=? AND name=? AND release_id=? AND received_at>? AND received_at<?)"
-      ]
-    ),
-    (lines(nil), ["lines USING INDEX lines_by_time (service_id=? AND at>? AND at<?)"]),
-    (
-      lines([.warn, .error]),
-      Array(
-        repeating:
-          "lines USING INDEX lines_by_severity (service_id=? AND severity=? AND at>? AND at<?)",
-        count: 2)
-    ),
-    (
-      trace.operations, ["operations USING INDEX operations_by_trace (trace_id=? AND service_id=?)"]
-    ),
-    (trace.lines, ["lines USING INDEX lines_by_trace (trace_id=? AND service_id=?)"]),
-    (trace.errors, ["reports USING INDEX reports_by_trace (trace_id=? AND service_id=?)"]),
-    (
-      lastLinesQuery(project: project, instance: "a", from: now, to: now.adding(10), limit: 10),
-      ["lines USING INDEX lines_by_time (service_id=? AND at>? AND at<?)"]
-    ),
-  ]
+  let cases: [(query: SQL, seeks: [String])] =
+    [
+      (
+        exposureQuery(
+          service: shop, releases: otherReleases(of: shop, than: ReleaseID(rawValue: 1)),
+          minutes: kept),
+        ["\(ofExposure) (service_id=? AND release_id=? AND minute>? AND minute<?)"]
+      ),
+      (
+        exposureQuery(service: shop, releases: "1", minutes: kept),
+        ["\(ofExposure) (service_id=? AND release_id=? AND minute>? AND minute<?)"]
+      ),
+      (
+        groupsQuery(service: shop, window: window, skip: 0, limit: 10),
+        ["error_minutes USING INDEX error_minutes_by_time (release_id=? AND minute>? AND minute<?)"]
+      ),
+      (groupQuery(group, service: shop, window: window), [ofGroup]),
+      (eventsByReleaseQuery(of: group, window: window, limit: 10), [ofGroup]),
+      (groupHoursQuery(group, window: window, limit: 10), [ofGroup]),
+      (installs.perHour, [ofInstalls]), (installs.distinct, [ofInstalls]),
+      (ofItsRelease.perHour, [ofInstalls]), (ofItsRelease.distinct, [ofInstalls]),
+      (byHour.problems, [ofOperation]), (byHour.runs(1), [ofOperation]),
+      (byHour.weights(1), [ofOperation]),
+      (byRelease.problems, [ofOperation]), (byRelease.runs(1), [ofOperation]),
+      (byRelease.weights(1), [ofOperation]),
+      (
+        failureReasonsQuery(service: shop, name: checkout, limit: 10),
+        ["operations USING INDEX operations_problems (service_id=? AND name=?)"]
+      ),
+      (linesBefore(nil), ["lines USING INDEX lines_by_time (service_id=? AND at=? AND rowid<?)"]),
+      (
+        linesBefore([.warn, .error]),
+        Array(
+          repeating:
+            "lines USING INDEX lines_by_severity (service_id=? AND severity=? AND at=? AND rowid<?)",
+          count: 2)
+      ),
+      (
+        groupEventsQuery(group, window: window, skip: 0, limit: 10),
+        ["reports USING INDEX reports_by_group (group_id=? AND received_at>? AND received_at<?)"]
+      ),
+      (
+        operationNamesQuery(service: shop, window: window, skip: 0, limit: 10),
+        [
+          "operation_minutes USING PRIMARY KEY (service_id=? AND name=? AND minute>? AND minute<?)"
+        ]
+      ),
+      (
+        problemReasonsQuery(service: shop, name: "checkout", window: window, limit: 10),
+        [
+          "operations USING INDEX operations_problems (service_id=? AND name=? AND release_id=? AND received_at>? AND received_at<?)"
+        ]
+      ),
+      (lines(nil), ["lines USING INDEX lines_by_time (service_id=? AND at>? AND at<?)"]),
+      (
+        lines([.warn, .error]),
+        Array(
+          repeating:
+            "lines USING INDEX lines_by_severity (service_id=? AND severity=? AND at>? AND at<?)",
+          count: 2)
+      ),
+      (
+        trace.operations,
+        ["operations USING INDEX operations_by_trace (trace_id=? AND service_id=?)"]
+      ),
+      (trace.lines, ["lines USING INDEX lines_by_trace (trace_id=? AND service_id=?)"]),
+      (trace.errors, ["reports USING INDEX reports_by_trace (trace_id=? AND service_id=?)"]),
+      (
+        lastLinesQuery(project: project, instance: "a", from: now, to: now.adding(10), limit: 10),
+        ["lines USING INDEX lines_by_time (service_id=? AND at>? AND at<?)"]
+      ),
+      (
+        unsymbolicatedQuery(service: shop, minutes: kept),
+        [
+          "unsymbolicated_minutes USING INDEX sqlite_autoindex_unsymbolicated_minutes_1 (release_id=? AND minute>? AND minute<?)"
+        ]
+      ),
+      (isPastTheOperationNamesQuery(service: shop, minutes: kept), [ofOperation]),
+      (
+        newestPastTheOperationNamesQuery(service: shop),
+        ["operations USING INDEX operations_by_name (service_id=? AND name=?)"]
+      ),
+      (
+        operationReleasesQuery(service: shop, name: checkout, limit: 10),
+        ["operation_minutes USING PRIMARY KEY (service_id=? AND name=?)"]
+      ),
+      (
+        operationSumsQuery(where: ofRelease(one, service: shop, name: checkout)),
+        ["operation_minutes USING PRIMARY KEY (service_id=? AND name=?)"]
+      ),
+      // no finding is sought: the index holds those that are fixed alone, and each of them is read
+      (fixedFindingsQuery(service: nil), ["findings USING INDEX findings_fixed"]),
+      (fixedFindingsQuery(service: shop), ["findings USING INDEX findings_fixed"]),
+    ] + compared + samples
   for (query, seeks) in cases {
     let plan = try await store.storedValues(["detail"], "EXPLAIN QUERY PLAN \(sql: query)")
       .flatMap { $0 }
@@ -818,7 +858,9 @@ let launch = ReportLaunch(
     let steps = plan.filter {
       $0.contains(" \(table) ") && !$0.hasSuffix("USING INTEGER PRIMARY KEY (rowid=?)")
     }
-    #expect(steps.map { $0.replacing("TEXT SEARCH ", with: "") } == seeks, "\(plan)")
+    #expect(
+      steps.map { $0.replacing("TEXT SEARCH ", with: "").replacing("TEXT SCAN ", with: "") }
+        == seeks, "\(plan)")
   }
 }
 
@@ -1578,8 +1620,8 @@ final class QueryEnd: Sendable {
       try tx.operationNames(service: service, window: window, skip: $0, limit: 3)
     }
   }
-  #expect(pages.map(\.names) == [["pay", "log in", "browse"], ["add"]])
-  #expect(pages.map(\.among) == [4, 4])
+  #expect(pages.map(\.rows) == [["pay", "log in", "browse"], ["add"]])
+  #expect(pages.map(\.count) == [4, 4])
 }
 
 @Test func aServicesGroupsAreThoseWithMostEventsPageByPage() async throws {
@@ -1606,8 +1648,8 @@ final class QueryEnd: Sendable {
       try tx.groups(service: service, window: window, releases: 1, skip: $0, limit: 2)
     }
   }
-  #expect(pages.map { $0.groups.map(\.title) } == [["three", "two"], ["one"]])
-  #expect(pages.map(\.among) == [3, 3])
+  #expect(pages.map { $0.rows.map(\.title) } == [["three", "two"], ["one"]])
+  #expect(pages.map(\.count) == [3, 3])
 }
 
 private func storedOperation(_ trace: String, span: Int, reason: String?) -> StoredOperationInput {

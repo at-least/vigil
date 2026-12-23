@@ -37,7 +37,7 @@ private func rows(_ answer: String) -> [String] {
 @Test func aServicesGroupsAreListedWithTheirNewestReleases() {
   let answer = GroupsAnswer(
     of: window(), releases: [release(5), release(4), release(3)],
-    groups: [group(7, releases: [5, 4, 3, 2])], skipped: 0, among: 1
+    groups: [group(7, releases: [5, 4, 3, 2])], skipped: 0
   ).text
   #expect(
     answer == """
@@ -75,7 +75,7 @@ private func rows(_ answer: String) -> [String] {
 @Test func aPageOfGroupsNamesTheCallOfTheNext() {
   let of = window(.server)
   let answer = GroupsAnswer(
-    of: of, releases: [], groups: [group(7), group(8)], skipped: 50, among: 60
+    of: of, releases: [], groups: Listed([group(7), group(8)], of: 60), skipped: 50
   ).text
   #expect(answer.contains(" skip=50; "), "\(answer)")
   #expect(answer.contains("; cut: 2 of 60 groups shown, those with most events first"))
@@ -88,7 +88,7 @@ private func rows(_ answer: String) -> [String] {
   let long = String(repeating: "a", count: maxFieldBytes)
   let cut = GroupsAnswer(
     of: of, releases: (1...50).map { release($0, long) },
-    groups: (1...50).map { group($0, title: long, releases: [$0]) }, skipped: 0, among: 50
+    groups: Listed((1...50).map { group($0, title: long, releases: [$0]) }, of: 50), skipped: 0
   ).text
   #expect(cut.utf8.count <= maxAnswerBytes)
   let shown = rows(cut).count { $0.contains(" crash ") }
@@ -105,8 +105,8 @@ private func rows(_ answer: String) -> [String] {
     "; a line is kept 30 days from its arrival, so one at a time before 2026-12-22T12:01:00Z is here only where its "
     + "instance's clock was behind"
   let answers = [
-    GroupsAnswer(of: of, releases: [], groups: [], skipped: 0, among: 0).text,
-    OperationsAnswer(of: of, releases: [], operations: [], skipped: 0, among: 0).text,
+    GroupsAnswer(of: of, releases: [], groups: [], skipped: 0).text,
+    OperationsAnswer(of: of, releases: [], operations: [], skipped: 0).text,
     OperationAnswer(of: of, name: "pay", releases: [], byRelease: [], byHour: [], reasons: []).text,
     LogsAnswer(
       of: of, severity: nil, instance: nil, attribute: nil, holds: nil, skipped: 0, limit: 50,
@@ -119,8 +119,8 @@ private func rows(_ answer: String) -> [String] {
     #expect(rows(answer) == [], "\(answer)")
   }
   for past in [
-    GroupsAnswer(of: of, releases: [], groups: [], skipped: 9, among: 0).text,
-    OperationsAnswer(of: of, releases: [], operations: [], skipped: 9, among: 0).text,
+    GroupsAnswer(of: of, releases: [], groups: [], skipped: 9).text,
+    OperationsAnswer(of: of, releases: [], operations: [], skipped: 9).text,
   ] {
     #expect(past.contains("; no data past the "), "\(past)")
   }
@@ -190,7 +190,7 @@ private func part(_ part: Int64, problems: Int = 1, isSampled: Bool = true) -> O
       QueriedOperation(name: "GET /orders", parts: [part(2)]),
       // only problems from outside the sample
       QueriedOperation(name: "pay", parts: [part(2, problems: 3, isSampled: false)]),
-    ], skipped: 0, among: 2
+    ], skipped: 0
   ).text
   let lines = rows(answer)
   #expect(
@@ -206,9 +206,10 @@ private func part(_ part: Int64, problems: Int = 1, isSampled: Bool = true) -> O
   let releases: [Int64] = [5, 4, 3, 2]
   let answer = OperationsAnswer(
     of: window(), releases: releases.prefix(3).map { release($0) },
-    operations: (0..<30).map {
-      QueriedOperation(name: "\($0) \(name)", parts: releases.map { part($0) })
-    }, skipped: 30, among: 80
+    operations: Listed(
+      (0..<30).map {
+        QueriedOperation(name: "\($0) \(name)", parts: releases.map { part($0) })
+      }, of: 80), skipped: 30
   ).text
   #expect(answer.utf8.count <= maxAnswerBytes)
   #expect(answer.contains("; of an operation its newest 3 releases, and --name has more"))
@@ -221,8 +222,9 @@ private func part(_ part: Int64, problems: Int = 1, isSampled: Bool = true) -> O
   #expect(rows(answer).last?.hasSuffix(" --skip \(30 + whole)") == true)
   // every one shown, and more follow
   let few = OperationsAnswer(
-    of: window(), releases: [], operations: [QueriedOperation(name: "pay", parts: [part(2)])],
-    skipped: 0, among: 2
+    of: window(), releases: [],
+    operations: Listed([QueriedOperation(name: "pay", parts: [part(2)])], of: 2),
+    skipped: 0
   ).text
   #expect(rows(few).last?.hasSuffix(" --skip 1") == true, "\(few)")
 }

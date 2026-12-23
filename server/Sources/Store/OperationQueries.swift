@@ -71,15 +71,13 @@ func operationPartsQueries(
 
 extension ReadTx {
   /// The service's operations with a run or a problem in the window, those with most problems first, then most runs,
-  /// past the first `skip`, at most `limit`; and how many there are in all.
+  /// past the first `skip`, at most `limit`.
   public func operationNames(service: ServiceID, window: Window, skip: Int, limit: Int) throws
-    -> (names: [String], among: Int)
+    -> Listed<String>
   {
     let rows = try db.rows(
       operationNamesQuery(service: service, window: window, skip: skip, limit: limit))
-    return (
-      try rows.map { try $0["name"] }, try rows.first.map { try $0["among"] } ?? 0
-    )
+    return Listed(try rows.map { try $0["name"] }, of: try among(rows))
   }
 
   public func hasOperation(_ name: String, service: ServiceID) throws -> Bool {

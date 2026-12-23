@@ -82,31 +82,29 @@ private func groupColumns(of kind: ServiceKind, releases limit: Int) -> [Column<
 public struct GroupsAnswer: Sendable {
   public var of: ServiceWindow
   public var releases: [QueriedRelease]
-  public var groups: [QueriedGroup]
+  /// A page of those with events in the window.
+  public var groups: Listed<QueriedGroup>
   /// How many groups come before the given ones.
   public var skipped: Int
-  /// How many groups have events in the window.
-  public var among: Int
 
   public init(
-    of: ServiceWindow, releases: [QueriedRelease], groups: [QueriedGroup], skipped: Int, among: Int
+    of: ServiceWindow, releases: [QueriedRelease], groups: Listed<QueriedGroup>, skipped: Int
   ) {
     self.of = of
     self.releases = releases
     self.groups = groups
     self.skipped = skipped
-    self.among = among
   }
 
   public var text: String {
-    fitting(groups.count) { answer(Array(groups.prefix($0))) }
+    fitting(groups.rows.count) { answer(Array(groups.rows.prefix($0))) }
   }
 
   private func answer(_ shownGroups: [QueriedGroup]) -> Answer {
     var answer = Answer("groups", of, skipped > 0 ? [.own("skip", String(skipped))] : [])
-    if groups.isEmpty {
+    if groups.rows.isEmpty {
       answer.remark(
-        among == 0 && skipped == 0
+        skipped == 0
           ? "no data: no group of the service has an event of its production in the window, and vigil status counts the "
             + "errors that joined none"
           : "no data past the groups skipped")
@@ -117,12 +115,12 @@ public struct GroupsAnswer: Sendable {
     answer.add(
       releases,
       of: shownGroups.flatMap { $0.byRelease.prefix(maxReleasesInARow).map(\.release) })
-    let (of, skipped, among) = (of, skipped, among)
+    let (of, skipped, count) = (of, skipped, groups.count)
     answer.add(
       "groups", shownGroups, groupColumns(of: of.kind, releases: maxReleasesInARow),
-      isCut: skipped + shownGroups.count < among
+      isCut: skipped + shownGroups.count < count
     ) {
-      "\($0) of \(among) groups shown, those with most events first"
+      "\($0) of \(count) groups shown, those with most events first"
     } next: {
       call("groups", of, "--skip \(skipped + $0)")
     }
@@ -259,32 +257,30 @@ private let operationWords =
 public struct OperationsAnswer: Sendable {
   public var of: ServiceWindow
   public var releases: [QueriedRelease]
-  public var operations: [QueriedOperation]
+  /// A page of those with a run or a problem in the window.
+  public var operations: Listed<QueriedOperation>
   /// How many operations come before the given ones.
   public var skipped: Int
-  /// How many operations have a run or a problem in the window.
-  public var among: Int
 
   public init(
-    of: ServiceWindow, releases: [QueriedRelease], operations: [QueriedOperation], skipped: Int,
-    among: Int
+    of: ServiceWindow, releases: [QueriedRelease], operations: Listed<QueriedOperation>,
+    skipped: Int
   ) {
     self.of = of
     self.releases = releases
     self.operations = operations
     self.skipped = skipped
-    self.among = among
   }
 
   public var text: String {
-    fitting(operations.count) { answer(Array(operations.prefix($0))) }
+    fitting(operations.rows.count) { answer(Array(operations.rows.prefix($0))) }
   }
 
   private func answer(_ shownOperations: [QueriedOperation]) -> Answer {
     var answer = Answer("operations", of, skipped > 0 ? [.own("skip", String(skipped))] : [])
-    if operations.isEmpty {
+    if operations.rows.isEmpty {
       answer.remark(
-        among == 0 && skipped == 0
+        skipped == 0
           ? "no data: no operation of the service's production arrived in the window"
           : "no data past the operations skipped")
     } else {
@@ -299,15 +295,15 @@ public struct OperationsAnswer: Sendable {
       operation.parts.prefix(maxReleasesInARow).map { (operation.name, $0) as Row }
     }
     answer.add(releases, of: rows.map { ReleaseID(rawValue: $0.part.part) })
-    let (of, skipped, count, among) = (of, skipped, shownOperations.count, among)
+    let (of, skipped, shown, count) = (of, skipped, shownOperations.count, operations.count)
     answer.add(
       "operations", rows,
       [.own("r") { String($0.part.part) }] + operationColumns { $0.part }
-        + [.untrusted("name") { $0.name }], isCut: skipped + count < among
+        + [.untrusted("name") { $0.name }], isCut: skipped + shown < count
     ) { _ in
-      "\(count) of \(among) operations shown, those with most problems first"
+      "\(shown) of \(count) operations shown, those with most problems first"
     } next: { _ in
-      call("operations", of, "--skip \(skipped + count)")
+      call("operations", of, "--skip \(skipped + shown)")
     }
     return answer
   }

@@ -1,4 +1,5 @@
-/// The first rows of a list, and how many the whole of it has: what shows them says how many it left out.
+/// The rows read of a list, its first or a later page's, and how many the whole of it has: what shows them says how many
+/// it left out. A page past the list's end has none of either.
 public struct Listed<Row> {
   public var rows: [Row]
   public var count: Int

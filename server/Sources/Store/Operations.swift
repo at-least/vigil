@@ -188,6 +188,96 @@ private let operationSums: SQL = """
   SUM(operation_minutes.problems) AS problems
   """
 
+/// The rows of `operation_minutes` a deploy's look compares of a name: the other releases' in the minutes `before`, and
+/// `release`'s in the minutes `after`.
+func operationSides(
+  service: ServiceID, name: String, release: ReleaseID, before: ClosedRange<Int64>,
+  after: ClosedRange<Int64>
+) -> [SQL] {
+  let of: SQL = """
+    operation_minutes.service_id = \(service.rawValue) AND operation_minutes.name = \(name)
+    """
+  return [
+    """
+    \(sql: of) AND release_id <> \(release.rawValue)
+    AND minute BETWEEN \(before.lowerBound) AND \(before.upperBound)
+    """,
+    """
+    \(sql: of) AND release_id = \(release.rawValue)
+    AND minute BETWEEN \(after.lowerBound) AND \(after.upperBound)
+    """,
+  ]
+}
+
+/// The rows of `operation_minutes` of a name in one release.
+func ofRelease(_ release: ReleaseID, service: ServiceID, name: String) -> SQL {
+  "service_id = \(service.rawValue) AND name = \(name) AND release_id = \(release.rawValue)"
+}
+
+/// The reads of an `OperationCounts` over the rows of `operation_minutes` that `rows` selects.
+func operationSumsQuery(where rows: SQL) -> SQL {
+  "SELECT \(sql: operationSums) FROM operation_minutes WHERE \(sql: rows)"
+}
+
+func operationDurationsQuery(where rows: SQL) -> SQL {
+  """
+  SELECT CAST(bucket.key AS INTEGER) AS bucket, SUM(bucket.value) AS weight
+  FROM operation_minutes, json_each(operation_minutes.durations) AS bucket WHERE \(sql: rows)
+  GROUP BY bucket.key ORDER BY 1
+  """
+}
+
+/// The read of the runs by origin over the rows of `operation_minutes` that `rows` selects.
+func originRunsQuery(where rows: SQL) -> SQL {
+  """
+  SELECT origin_service_id, \(sql: operationSums),
+  SUM((SELECT COALESCE(SUM(value), 0.0) FROM json_each(operation_minutes.durations))) AS estimated
+  FROM operation_minutes WHERE \(sql: rows) GROUP BY origin_service_id ORDER BY origin_service_id
+  """
+}
+
+/// The reads of `ReadTx.newestPastTheOperationNames`.
+func isPastTheOperationNamesQuery(service: ServiceID, minutes: ClosedRange<Int64>) -> SQL {
+  """
+  SELECT EXISTS (SELECT 1 FROM operation_minutes WHERE service_id = \(service.rawValue)
+  AND name = \(otherOperations) AND minute BETWEEN \(minutes.lowerBound) AND \(minutes.upperBound))
+  """
+}
+
+func newestPastTheOperationNamesQuery(service: ServiceID) -> SQL {
+  """
+  SELECT attributes FROM operations WHERE service_id = \(service.rawValue)
+  AND name = \(otherOperations) AND counts ORDER BY id DESC LIMIT 200
+  """
+}
+
+/// The read of the releases of `ReadTx.operationByRelease`: the name's minutes are read once, and not again for each
+/// release the service ever had that ran nothing of the name.
+func operationReleasesQuery(service: ServiceID, name: String, limit: Int) -> SQL {
+  """
+  SELECT id, version, build, COUNT(*) OVER () AS among FROM releases WHERE id IN (SELECT release_id
+  FROM operation_minutes WHERE service_id = \(service.rawValue) AND name = \(name)) ORDER BY id DESC LIMIT \(limit)
+  """
+}
+
+/// The reads of `ReadTx.sampleOperations`.
+func sampleOperationsQueries(service: ServiceID, name: String, problemsAlone: Bool, newest: Int)
+  -> (first: SQL, newest: SQL)
+{
+  let read: SQL = """
+    SELECT operations.id, releases.version, releases.build, operations.instance, operations.trace_id,
+    operations.span_id, operations.started_at, operations.received_at, operations.duration_us, operations.outcome,
+    operations.reason, operations.attributes, operations.problem FROM operations
+    JOIN releases ON releases.id = operations.release_id
+    WHERE operations.service_id = \(service.rawValue) AND operations.name = \(name) AND operations.counts
+    AND (operations.problem OR (\(!problemsAlone) AND operations.sampled))
+    """
+  return (
+    "\(sql: read) ORDER BY operations.id LIMIT 1",
+    "\(sql: read) ORDER BY operations.id DESC LIMIT \(newest)"
+  )
+}
+
 extension ReadTx {
   /// The service's operations with a run in either window, by name: the other releases' in the minutes `before`,
   /// `release`'s in the minutes `after`. Those past the cap are left out, as no deploy rule judges them.
@@ -200,19 +290,8 @@ extension ReadTx {
       """
     ).map { try $0["name"] as String }
     return try names.compactMap { name -> OperationWindow? in
-      let of: SQL = """
-        operation_minutes.service_id = \(service.rawValue) AND operation_minutes.name = \(name)
-        """
-      let sides: [SQL] = [
-        """
-        \(sql: of) AND release_id <> \(release.rawValue)
-        AND minute BETWEEN \(before.lowerBound) AND \(before.upperBound)
-        """,
-        """
-        \(sql: of) AND release_id = \(release.rawValue)
-        AND minute BETWEEN \(after.lowerBound) AND \(after.upperBound)
-        """,
-      ]
+      let sides = operationSides(
+        service: service, name: name, release: release, before: before, after: after)
       let counts = try sides.map { try operationCounts(where: $0) }
       guard counts != [.none, .none] else { return nil }
       let byOrigin = try sides.map { try originRuns(where: $0) }
@@ -262,13 +341,7 @@ extension ReadTx {
   }
 
   private func originRuns(where rows: SQL) throws -> [(origin: ServiceID, runs: OriginRuns)] {
-    try db.rows(
-      """
-      SELECT origin_service_id, \(sql: operationSums),
-      SUM((SELECT COALESCE(SUM(value), 0.0) FROM json_each(operation_minutes.durations))) AS estimated
-      FROM operation_minutes WHERE \(sql: rows) GROUP BY origin_service_id ORDER BY origin_service_id
-      """
-    ).map { row in
+    try db.rows(originRunsQuery(where: rows)).map { row in
       (
         try row.raw("origin_service_id"),
         OriginRuns(
@@ -293,19 +366,12 @@ extension ReadTx {
 
   private func operationCounts(where rows: SQL) throws -> OperationCounts {
     guard
-      let sums = try db.row(
-        "SELECT \(sql: operationSums) FROM operation_minutes WHERE \(sql: rows)"),
+      let sums = try db.row(operationSumsQuery(where: rows)),
       let runs = try sums["runs"] as Int?
     else { return .none }
     var durations = DurationHistogram()
     if runs > 0 {
-      for row in try db.rows(
-        """
-        SELECT CAST(bucket.key AS INTEGER) AS bucket, SUM(bucket.value) AS weight
-        FROM operation_minutes, json_each(operation_minutes.durations) AS bucket WHERE \(sql: rows)
-        GROUP BY bucket.key ORDER BY 1
-        """)
-      {
+      for row in try db.rows(operationDurationsQuery(where: rows)) {
         durations.add(Estimated(weight: try row["weight"]), toBucket: try row["bucket"])
       }
     }
@@ -356,18 +422,10 @@ extension ReadTx {
     of service: ServiceID, minutes: ClosedRange<Int64>, limit: Int
   ) throws -> [String]? {
     let isPast: Bool? = try db.value(
-      """
-      SELECT EXISTS (SELECT 1 FROM operation_minutes WHERE service_id = \(service.rawValue)
-      AND name = \(otherOperations) AND minute BETWEEN \(minutes.lowerBound) AND \(minutes.upperBound))
-      """)
+      isPastTheOperationNamesQuery(service: service, minutes: minutes))
     guard isPast == true else { return nil }
     // one name may fill the newest rows, so they are read past the limit; the names are for a person to know them by
-    let recent = try db.rows(
-      """
-      SELECT attributes FROM operations WHERE service_id = \(service.rawValue)
-      AND name = \(otherOperations) AND counts ORDER BY id DESC LIMIT 200
-      """
-    ).compactMap { row in
+    let recent = try db.rows(newestPastTheOperationNamesQuery(service: service)).compactMap { row in
       try (row.json("attributes") as [Attribute]).first { $0.key == ownNameAttribute }?.value
     }
     var newest: [String] = []
@@ -381,21 +439,12 @@ extension ReadTx {
   public func operationByRelease(service: ServiceID, name: String, limit: Int) throws
     -> Listed<OperationOfRelease>
   {
-    let releases = try db.rows(
-      """
-      SELECT id, version, build, COUNT(*) OVER () AS among FROM releases WHERE service_id = \(service.rawValue)
-      AND EXISTS (SELECT 1 FROM operation_minutes WHERE service_id = releases.service_id
-      AND operation_minutes.name = \(name) AND release_id = releases.id) ORDER BY id DESC LIMIT \(limit)
-      """
-    )
+    let releases = try db.rows(operationReleasesQuery(service: service, name: name, limit: limit))
     let counted = try releases.map { row in
       OperationOfRelease(
         version: try row["version"], build: try row["build"],
         counts: try operationCounts(
-          where: """
-            service_id = \(service.rawValue) AND name = \(name)
-            AND release_id = \(try row["id"] as Int64)
-            """))
+          where: ofRelease(try row.raw("id"), service: service, name: name)))
     }
     return Listed(counted.reversed(), of: try among(releases))
   }
@@ -415,17 +464,9 @@ extension ReadTx {
   public func sampleOperations(
     service: ServiceID, name: String, problemsAlone: Bool, newest: Int
   ) throws -> [SampledOperation] {
-    let read: SQL = """
-      SELECT operations.id, releases.version, releases.build, operations.instance, operations.trace_id,
-      operations.span_id, operations.started_at, operations.received_at, operations.duration_us, operations.outcome,
-      operations.reason, operations.attributes, operations.problem FROM operations
-      JOIN releases ON releases.id = operations.release_id
-      WHERE operations.service_id = \(service.rawValue) AND operations.name = \(name) AND operations.counts
-      AND (operations.problem OR (\(!problemsAlone) AND operations.sampled))
-      """
-    let rows =
-      try db.rows("\(sql: read) ORDER BY operations.id LIMIT 1")
-      + db.rows("\(sql: read) ORDER BY operations.id DESC LIMIT \(newest)").reversed()
+    let read = sampleOperationsQueries(
+      service: service, name: name, problemsAlone: problemsAlone, newest: newest)
+    let rows = try db.rows(read.first) + db.rows(read.newest).reversed()
     var samples: [SampledOperation] = []
     for row in rows {
       let id: OperationID = try row.raw("id")

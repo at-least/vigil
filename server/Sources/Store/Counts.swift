@@ -194,13 +194,7 @@ extension ReadTx {
   public func unsymbolicated(service: ServiceID, minutes: ClosedRange<Int64>) throws
     -> (errors: Unsymbolicated, lastMinute: Int64)?
   {
-    let rows = try db.rows(
-      """
-      SELECT missing, SUM(count) AS errors, MAX(minute) AS last FROM unsymbolicated_minutes
-      JOIN releases ON releases.id = unsymbolicated_minutes.release_id
-      WHERE releases.service_id = \(service.rawValue)
-      AND minute BETWEEN \(minutes.lowerBound) AND \(minutes.upperBound) GROUP BY missing ORDER BY missing
-      """)
+    let rows = try db.rows(unsymbolicatedQuery(service: service, minutes: minutes))
     // lookup: stored sorted below
     var missing: Set<DebugID> = []
     var errors = 0
@@ -231,6 +225,16 @@ extension ReadTx {
   public func keptBodies(of group: GroupID, inHourOf time: Timestamp, enough: Int) throws -> Int {
     try db.value(keptBodiesQuery(of: group, inHourOf: time, enough: enough)) ?? 0
   }
+}
+
+/// The read of a service's `ReadTx.unsymbolicated`.
+func unsymbolicatedQuery(service: ServiceID, minutes: ClosedRange<Int64>) -> SQL {
+  """
+  SELECT missing, SUM(count) AS errors, MAX(minute) AS last FROM unsymbolicated_minutes
+  JOIN releases ON releases.id = unsymbolicated_minutes.release_id
+  WHERE releases.service_id = \(service.rawValue)
+  AND minute BETWEEN \(minutes.lowerBound) AND \(minutes.upperBound) GROUP BY missing ORDER BY missing
+  """
 }
 
 /// The read of `ReadTx.keptBodies`. It ends at `enough`, as a server's ingest asks it for each error of a loop while it

@@ -89,20 +89,19 @@ func groupInstallsQueries(_ group: GroupID, hours: ClosedRange<Int64>, release: 
 
 extension ReadTx {
   /// The service's groups with events in the window, most events first, past the first `skip`, at most `limit`, each
-  /// with its newest `releases` releases there; and how many groups there are in all.
+  /// with its newest `releases` releases there.
   public func groups(service: ServiceID, window: Window, releases: Int, skip: Int, limit: Int)
-    throws -> (groups: [QueriedGroup], among: Int)
+    throws -> Listed<QueriedGroup>
   {
     let rows = try db.rows(groupsQuery(service: service, window: window, skip: skip, limit: limit))
-    return (
+    return Listed(
       try rows.map { row in
         let id: GroupID = try row.raw("id")
         return QueriedGroup(
           id: id, title: try row["title"], outcome: try row.raw("outcome"),
           events: try row["events"], installs: try groupInstalls(id, hours: window.hours),
           byRelease: try eventsByRelease(of: id, window: window, limit: releases))
-      }, try rows.first.map { try $0["among"] } ?? 0
-    )
+      }, of: try among(rows))
   }
 
   /// The service's group with its events in the window, none of them too; nil where the service has no such group.

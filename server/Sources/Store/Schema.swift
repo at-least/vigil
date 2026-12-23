@@ -333,6 +333,10 @@ let schema: [SQL] = [
   """
   CREATE INDEX "findings_open" ON "findings"("project_id") WHERE \(sql: isOpen)
   """,
+  // a look reads the fixes its deploy may judge, and the status each of them, beside every finding ever closed
+  """
+  CREATE INDEX "findings_fixed" ON "findings"("id") WHERE \(sql: isFixed)
+  """,
   """
   CREATE TABLE "finding_log" (
     "id" INTEGER PRIMARY KEY AUTOINCREMENT,

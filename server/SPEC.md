@@ -264,14 +264,14 @@ window's rows, never the table's.
   came with an install or a trace in the sample. A report's row and the lines beside it are not among them, nor are a
   process's own lines, which come whatever the rate, nor a problem operation from outside the sample with its context,
   which come only while the keep rule keeps them (6.3). A lower rate leaves out its share of `sampled`, but for the few
-  problems an hour of each name that the keep rule then keeps from outside. `whole` is how many `sampled` would have
-  been at a rate of 1, which gives what each other rate would have left of them, so the rate `rowsPastBudget` advises
-  (5.3) holds though the rate was changed since. A line's row holds no origin and no rate, so both are counted when it
-  is stored.
-- `findings(id, project_id, subject JSON, state JSON, opened_at, evidence JSON)`, the open ones indexed by project_id, `evidence` a `FindingEvidence`
-  (the deploy whose look opened it with the regression it found and the rate it found, or the untracked subject's
-  week), and `finding_log(id, finding_id, at, author, entry JSON)`: one log, so who moved a finding with which words
-  is one read.
+  problems an hour of each name that the keep rule then keeps from outside. Of a debug build none is, as its rows are
+  stored whatever the sample (6.3). `whole` is how many `sampled` would have been at a rate of 1, which gives what each
+  other rate would have left of them, so the rate `rowsPastBudget` advises (5.3) holds though the rate was changed
+  since. A line's row holds no origin and no rate, so both are counted when it is stored.
+- `findings(id, project_id, subject JSON, state JSON, opened_at, evidence JSON)`, the open ones indexed by project_id
+  and the fixed ones by id, `evidence` a `FindingEvidence` (the deploy whose look opened it with the regression it found
+  and the rate it found, or the untracked subject's week), and `finding_log(id, finding_id, at, author, entry JSON)`:
+  one log, so who moved a finding with which words is one read.
 - `symbol_files(project_id, debug_id, kind, blob_key, uploaded_at)`, primary key (project_id, kind, debug_id)
 - `tool_days(day, tool, token, calls, bytes)`: how often each agent tool is called, and the bytes of what it answered.
 - `symbolless_binaries(project_id, name, reason, declared_at)`, primary key (project_id, name): the declared
