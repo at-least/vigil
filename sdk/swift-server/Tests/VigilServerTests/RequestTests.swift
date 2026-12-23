@@ -102,7 +102,7 @@ func aHeaderAProxyWritesTheCallerInIsNotSent(_ header: String) throws {
   "rpc.request.header.referer", "rpc.response.header.location", "rpc.response.metadata.location",
   "rpc.grpc.response.metadata.location", "rpc.connect_rpc.response.metadata.location",
 ])
-func aURLIsSentUpToItsPath(_ name: String) throws {
+func aURLIsCutAfterItsPath(_ name: String) throws {
   let page = "https://shop.example/orders"
   #expect(try sent([name: "\(page)?coupon=k3yword#top"]) == [name: page])
   #expect(try sent([name: "/orders"]) == [name: "/orders"])
@@ -114,7 +114,7 @@ func aURLIsSentUpToItsPath(_ name: String) throws {
 }
 
 /// The part of a URL after its path is no more than what a caller or a sign-in writes there, and the part before the host
-/// is a password's. `upToPath` is asked itself, as each case is of one text.
+/// is a password's. `throughPath` is asked itself, as each case is of one text.
 @Test func aURLsFragmentAndItsPasswordAreCut() {
   for (url, wanted) in [
     ("https://app.example/cb#access_token=k3yword", "https://app.example/cb"),
@@ -131,7 +131,7 @@ func aURLIsSentUpToItsPath(_ name: String) throws {
     ("https://app.example/@ann/a", "https://app.example/@ann/a"), ("/@ann:b/a", "/@ann:b/a"),
     ("/go/https://b@c", "/go/https://b@c"), ("a//b@c", "a//b@c"), ("", ""),
   ] {
-    let sent = upToPath(url)
+    let sent = throughPath(url)
     #expect(sent.unicodeScalars.elementsEqual(wanted.unicodeScalars), "\(url): \(sent)")
   }
 }

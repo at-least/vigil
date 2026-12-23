@@ -1,4 +1,3 @@
-import Logging
 import Tracing
 
 // What of a request is sent, and the name it is counted under. The attributes' names are OpenTelemetry's: those of its
@@ -11,18 +10,14 @@ private enum Sending {
   /// The address or port of the other end of the span's connection: the caller, but on a span of a call this server makes.
   case leftOutUnlessCalled
   /// A URL or its path, which may carry the query, a fragment, and a user with a password.
-  case upToPath
+  case throughPath
 }
-
-/// What Hummingbird's `LogRequestsMiddleware` writes a request's whole URI under, its query with it, into the metadata of
-/// a line for each request.
-let loggedURIKey = "hb.request.path"
 
 private let attributeSendings: [String: Sending] = {
   var table: [String: Sending] = [
     "url.query": .leftOut, "url.fragment": .leftOut,
-    "url.full": .upToPath, "url.original": .upToPath, "url.path": .upToPath,
-    "http.url": .upToPath, "http.target": .upToPath, loggedURIKey: .upToPath,
+    "url.full": .throughPath, "url.original": .throughPath, "url.path": .throughPath,
+    "http.url": .throughPath, "http.target": .throughPath,
     // the caller's, whatever span they stand on; an address is a part of one or its host's name too
     "client.address": .leftOut, "client.port": .leftOut, "client.prefix": .leftOut,
     "client.mac.address": .leftOut, "client.socket.address": .leftOut,
@@ -45,8 +40,8 @@ private let attributeSendings: [String: Sending] = {
     "rpc.grpc.response.metadata.", "rpc.connect_rpc.response.metadata.",
   ]
   for (prefixes, headers, sending) in [
-    (requests, callerHeaders, Sending.leftOut), (requests, requestURLHeaders, .upToPath),
-    (answers, answerURLHeaders, .upToPath),
+    (requests, callerHeaders, Sending.leftOut), (requests, requestURLHeaders, .throughPath),
+    (answers, answerURLHeaders, .throughPath),
   ] {
     for prefix in prefixes {
       for header in headers {
@@ -93,7 +88,7 @@ private let answerURLHeaders = ["location", "content-location"]
 
 extension SpanAttributes {
   /// What is sent of a span's attributes, whoever put them there: all but a request's query string and its caller's
-  /// address and port, which are its user's data. A URL goes up to its path, without the user and password it names.
+  /// address and port, which are its user's data. A URL is cut after its path and loses the user and password it names.
   func sentPairs(ofKind kind: SpanKind) -> [(key: String, value: String)] {
     // a consumer's other end is the broker, as the conventions have a messaging span's
     let isOfACallMade = kind == .client || kind == .producer || kind == .consumer
@@ -103,7 +98,7 @@ extension SpanAttributes {
       switch attributeSendings[hasCapital ? key.lowercased() : key] {
       case .leftOut: return nil
       case .leftOutUnlessCalled: return isOfACallMade ? (key, words(of: value)) : nil
-      case .upToPath: return (key, words(of: upToPath(value)))
+      case .throughPath: return (key, words(of: throughPath(value)))
       case nil: return (key, words(of: value))
       }
     }
@@ -116,25 +111,19 @@ extension SpanAttributes {
   }
 }
 
-/// What is sent of a line's metadata under `key`: the server's own words as they are, whatever the key, but for the URI
-/// that Hummingbird logs, which the table has as it has a span's.
-func sentValue(ofMetadata value: Logger.Metadata.Value, under key: String) -> String {
-  guard key == loggedURIKey, attributeSendings[key] == .upToPath else { return value.description }
-  return upToPath(value.description)
-}
-
 /// A header sent more than once is an array.
-private func upToPath(_ url: SpanAttribute) -> SpanAttribute {
+private func throughPath(_ url: SpanAttribute) -> SpanAttribute {
   switch url {
-  case .stringArray(let urls): .stringArray(urls.map(upToPath))
-  case .stringConvertibleArray(let urls): .stringArray(urls.map { upToPath("\($0)") })
-  default: .string(upToPath(words(of: url)))
+  case .stringArray(let urls): .stringArray(urls.map(throughPath))
+  case .stringConvertibleArray(let urls): .stringArray(urls.map { throughPath("\($0)") })
+  default: .string(throughPath(words(of: url)))
   }
 }
 
-/// `url`, or a path, up to its query or its fragment, where a token of a sign-in may stand, and without the user and the
-/// password before its host. It is read by Unicode scalars, as a mark that combines with a `?` makes another Character.
-func upToPath(_ url: String) -> String {
+/// `url`, or a path, cut after its path, so without its query and its fragment, where a token of a sign-in may stand, and
+/// without the user and the password before its host. It is read by Unicode scalars, as a mark that combines with a `?`
+/// makes another Character.
+func throughPath(_ url: String) -> String {
   let kept = url.unicodeScalars.prefix { $0 != "?" && $0 != "#" }
   // the authority stands after a scheme and `://`, or after a leading `//` where the URL names no scheme
   let scheme = kept.prefix { $0 != ":" && $0 != "/" }

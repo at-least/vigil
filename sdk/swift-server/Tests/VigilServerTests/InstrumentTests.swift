@@ -64,7 +64,7 @@ private struct URI: CustomStringConvertible, Sendable {
 
 /// As Hummingbird's `LogRequestsMiddleware` writes a line for each request. What the server itself writes is its own, also
 /// under a name that a span's attribute would be left out by.
-@Test func aRequestsLoggedURIIsSentUpToItsPathAndEveryOtherKeyAsItIs() throws {
+@Test func aRequestsLoggedURIIsCutAfterItsPathAndEveryOtherKeyIsSentAsItIs() throws {
   let recorder = makeRecorder(settings(rate: 1), draw: 0)
   let own: Logger.Metadata = [
     "hb.request.method": "GET", "url.query": "a=b", "client.address": "east", "url.path": "/a?b",

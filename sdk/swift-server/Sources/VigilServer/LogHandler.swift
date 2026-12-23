@@ -48,6 +48,12 @@ struct VigilLogHandler: LogHandler {
   }
 }
 
+/// What is sent of a line's metadata under `key`: the server's own words as they are, whatever the key, but for the one
+/// that Hummingbird's `LogRequestsMiddleware` writes each request's whole URI under, its query with it.
+private func sentValue(ofMetadata value: Logger.Metadata.Value, under key: String) -> String {
+  key == "hb.request.path" ? throughPath(value.description) : value.description
+}
+
 /// swift-log's levels as vigil's four severities: its `notice` is a normal event worth noting, not a warning.
 private func severity(of level: Logger.Level) -> API.ServerSeverity {
   switch level {
