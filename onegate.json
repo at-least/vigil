@@ -105,7 +105,7 @@
         },
         {
           "check": "held-double-builds",
-          "why": "hazard 17: the plant of the check after this one is refused for its conversions alone",
+          "why": "hazard 18: the plant of the check after this one is refused for its conversions alone",
           "run": [
             "swiftc",
             "-typecheck",
@@ -120,7 +120,7 @@
         },
         {
           "check": "double-made-an-int",
-          "why": "hazard 17: Swift's own conversion of a Double an Int has no room for ends the process, so Domain's initializers of the same spelling stand before it and do not build",
+          "why": "hazard 18: Swift's own conversion of a Double an Int has no room for ends the process, so Domain's initializers of the same spelling stand before it and do not build",
           "run": [
             "swiftc",
             "-typecheck",

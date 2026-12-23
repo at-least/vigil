@@ -1668,7 +1668,7 @@ Each was met in the Go server this one replaces or in the Swift ports, but 16, w
     `aPayloadReportedWhileASendIsUnderWayIsOnTheDiskAndGoesAfterIt`). The Android SDK has the hazard: its one thread
     writes and sends (5.1).
 
-17. **A number from outside that an Int has no room for.** Swift ends the process where a Double that an Int cannot hold is
+18. **A number from outside that an Int has no room for.** Swift ends the process where a Double that an Int cannot hold is
     made one, and a weight, a rate and an expectation are Doubles reckoned from what a caller sent. `Int(holding:)`
     (Domain) is the one way: the nearest whole number, held at the Int's ends. Held by the compiler: Domain has
     an initializer of the spelling of Swift's own for a Double, deprecated, of each type of up to 64 bits, which stands
@@ -1826,6 +1826,8 @@ Each was met in the Go server this one replaces or in the Swift ports, but 16, w
   - No document gives the value of a constant of the server or the SDKs beside its name: the code alone says it.
   - RUNBOOK.md lists each journal line with its level and fields as the `JournalEvent` types have them, and the
     settings, the port and the unit's values as the binary and deploy/vigil.service do.
+  - The hazards of section 7 are numbered from 1, each number once and in order, as the sources and onegate.json name a
+    hazard by its number.
   - Texts point at what exists: in the root's documents, this file, scripts/, deploy/
     and the whole-line comments of the root Package.swift and of the Swift under server/, sdk/swift and sdk/swift-server, a path under one of the repository's folders is a
     file or folder git lists and a document named in capitals is one of the root's; a test named in a `Tests:` list
