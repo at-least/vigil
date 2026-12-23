@@ -266,22 +266,22 @@ func findingOne(_ folder: URL) async throws -> String {
   }
 }
 
-/// Waits until serve fed the watchdog `count` times.
-private func waitForWatchdog(_ notify: FakeNotifySocket, _ count: Int) async throws {
-  guard try await becomesTrue({ notify.taken.count { $0 == "WATCHDOG=1" } >= count }) else {
+/// Waits until serve told systemd `state` `count` times. Its listener says READY=1 and its passes WATCHDOG=1, beside each
+/// other and so in either order: one that was told says nothing of the other.
+private func waitForState(_ notify: FakeNotifySocket, _ state: String, count: Int) async throws {
+  guard try await becomesTrue({ notify.taken.count { $0 == state } >= count }) else {
     throw HarnessError(
       description:
-        "serve told systemd \(notify.taken), not \(count) WATCHDOG=1, \(waitedBeforeGivingUp) long")
+        "serve told systemd \(notify.taken), not \(count) \(state), \(waitedBeforeGivingUp) long")
   }
 }
 
 @Test func serveTellsSystemdItIsReadyAndFeedsTheWatchdog() async throws {
   try await withFolder { folder in
     try await withFakeNotifySocket(in: folder) { notify in
-      try await withServer(in: folder, environment: ["NOTIFY_SOCKET=\(notify.path)"]) { server in
-        try await waitForTheStartPasses(server)
-        try await waitForWatchdog(notify, 2)
-        #expect(notify.taken.contains("READY=1"))
+      try await withServer(in: folder, environment: ["NOTIFY_SOCKET=\(notify.path)"]) { _ in
+        try await waitForState(notify, "READY=1", count: 1)
+        try await waitForState(notify, "WATCHDOG=1", count: 2)
       }
     }
   }
@@ -291,14 +291,16 @@ private func waitForWatchdog(_ notify: FakeNotifySocket, _ count: Int) async thr
   try await withFolder { folder in
     let absent = folder.appending(path: "absent").path
     try await withServer(in: folder, environment: ["NOTIFY_SOCKET=\(absent)"]) { server in
-      try await waitForJournal(server, #""state":"WATCHDOG=1""#)
-      let said = try server.journal().filter { $0.contains(#""msg":"systemd: notify failed""#) }
-      let first = said.first { $0.contains(#""state":"READY=1""#) }
-      let ready = try #require(first, "\(said)")
-      #expect(ready.contains("No such file or directory"), "\(ready)")
-      // JSON may write "/" as "\/"
-      #expect(
-        ready.replacingOccurrences(of: "\\/", with: "/").contains(absent), "\(ready)")
+      for state in ["READY=1", "WATCHDOG=1"] {
+        let words = #""state":"\#(state)""#
+        try await waitForJournal(server, words)
+        let line = try server.journal().first { $0.contains(words) }
+        let said = try #require(line)
+        #expect(said.contains(#""msg":"systemd: notify failed""#), "\(said)")
+        #expect(said.contains("No such file or directory"), "\(said)")
+        // JSON may write "/" as "\/"
+        #expect(said.replacingOccurrences(of: "\\/", with: "/").contains(absent), "\(said)")
+      }
     }
   }
 }

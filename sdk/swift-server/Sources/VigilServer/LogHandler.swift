@@ -39,12 +39,19 @@ struct VigilLogHandler: LogHandler {
       line: API.ServerLine(
         at: Date(), severity: severity(of: event.level),
         message: cutBytes(event.message.description, to: maxMessageBytes),
-        attributes: attributes(of: pairs.map { ($0.key, $0.value.description) })),
+        attributes: attributes(
+          of: pairs.map { ($0.key, sentValue(ofMetadata: $0.value, under: $0.key)) })),
       site: API.ServerSite(
         fileID: event.file, function: event.function, line: Int(clamping: event.line)),
       span: ServiceContext.current?.localSpan)
     recorder.with { $0.log(line, at: $1) }
   }
+}
+
+/// What is sent of a line's metadata under `key`: the server's own words as they are, whatever the key, but for the one
+/// that Hummingbird's `LogRequestsMiddleware` writes each request's whole URI under, its query with it.
+private func sentValue(ofMetadata value: Logger.Metadata.Value, under key: String) -> String {
+  key == "hb.request.path" ? throughPath(value.description) : value.description
 }
 
 /// swift-log's levels as vigil's four severities: its `notice` is a normal event worth noting, not a warning.

@@ -58,6 +58,39 @@ private func makeLogger(_ recorder: Recorder, level: Logger.Level = .trace) -> L
   #expect(sent.line.attributes.map(\.key) == attributes.keys.sorted())
 }
 
+private struct URI: CustomStringConvertible, Sendable {
+  var description: String { "/orders?coupon=k3yword" }
+}
+
+/// As Hummingbird's `LogRequestsMiddleware` writes a line for each request, and as a logger or a metadata provider that was
+/// given the URI would. What the server itself writes is its own, also under a name that a span's attribute would be left
+/// out by.
+@Test func aRequestsLoggedURIIsCutAfterItsPathAndEveryOtherKeyIsSentAsItIs() throws {
+  let recorder = makeRecorder(settings(rate: 1), draw: 0)
+  let own: Logger.Metadata = [
+    "hb.request.method": "GET", "url.query": "a=b", "client.address": "east", "url.path": "/a?b",
+    "note": "why?#1", "hb.request.headers": "accept: a?b",
+  ]
+  let uri: Logger.Metadata = ["hb.request.path": .stringConvertible(URI())]
+  makeLogger(recorder).info("the call's", metadata: own.merging(uri) { $1 })
+  var logger = makeLogger(recorder)
+  logger[metadataKey: "hb.request.path"] = uri["hb.request.path"]
+  logger.info("the logger's", metadata: own)
+  var handler = VigilLogHandler(recorder: recorder)
+  handler.metadataProvider = Logger.MetadataProvider { uri }
+  Logger(label: "shop") { _ in handler }.info("a provider's", metadata: own)
+
+  let lines = recorder.sent().loose.map(\.line)
+  #expect(lines.map(\.message) == ["the call's", "the logger's", "a provider's"])
+  var wanted = own.mapValues(\.description)
+  wanted["hb.request.path"] = "/orders"
+  for line in lines {
+    #expect(
+      Dictionary(uniqueKeysWithValues: line.attributes.map { ($0.key, $0.value) }) == wanted,
+      "\(line.message)")
+  }
+}
+
 /// What a caller sends may be of any length.
 @Test func aLineAndASpanAreCutToTheirBounds() throws {
   let recorder = makeRecorder(settings(rate: 1), draw: 0)

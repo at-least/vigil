@@ -36,10 +36,11 @@
   }
 
   /// Waits until Android's exit records of the e2e app name `crashes` crashes and its activity manager holds no process
-  /// of the app, at most 30 s: the next launch sends what Android recorded, and its `am start -S` stops the app first.
-  /// A stop writes itself as the reason into the record of each process the activity manager still holds, a crash's too,
-  /// and it holds one from before the process is named, which `pidof` does not find yet, until some time after its end,
-  /// when `pidof` finds it no more.
+  /// of the app, for 60 askings half a second apart: 30 s and what the askings take, of which a dump that runs past
+  /// dumpsys's own time takes 10 s. The next launch sends what Android recorded, and its `am start -S` stops the app
+  /// first. A stop writes itself as the reason into the record of each process the activity manager still holds, a
+  /// crash's too, and it holds one from before the process is named, which `pidof` does not find yet, until some time
+  /// after its end, when `pidof` finds it no more.
   private func waitForTheCrash(adb: [String], _ crashes: Int) async throws {
     var records = ""
     var dump = ""
@@ -56,8 +57,9 @@
     }
     throw HarnessError(
       description: """
-        30 s after the launch: found, of \(package), the exit records and the activity manager's dump of its processes \
-        below; wanted \(crashes) crashes, APP CRASH, in the first, and in the second its heading, ACTIVITY MANAGER RUNNING \
+        after the launch, at the last of 60 askings half a second apart (30 s and what the askings took, 10 s for each \
+        dump that ran past dumpsys's own time): found, of \(package), the exit records and the activity manager's dump of \
+        its processes below; wanted \(crashes) crashes, APP CRASH, in the first, and in the second its heading, ACTIVITY MANAGER RUNNING \
         PROCESSES, no DUMP TIMEOUT and no ProcessRecord of the app; fix: a crash that is missing was recorded with another \
         reason, or its process still runs; a dump that is not whole is of an Android too slow to write it: look at the \
         machine's load

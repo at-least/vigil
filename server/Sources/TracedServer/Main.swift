@@ -1,11 +1,15 @@
 import Foundation
 import Hummingbird
 import Logging
+import NIOCore
 import Tracing
 import VigilServer
 
 /// A server as a user's is, set up as DESIGN.md says: Hummingbird, its spans and log lines vigil's by the servers' SDK. The
-/// acceptance tests run it beside vigil.
+/// acceptance tests run it beside vigil. Three things of it are for those tests alone, and a server needs none of them: the
+/// context `RequestOfACaller`, by which Hummingbird records each caller's address, in whose place `Router()` does; the
+/// routes that answer what a test reads, `/caller` and `/tracestate`; and `onServerRunning`, which prints the port that the
+/// tests' harness waits for.
 @main
 struct TracedServer {
   static func main() async throws {
@@ -26,7 +30,7 @@ struct TracedServer {
         ])
       }
       InstrumentationSystem.bootstrap(vigil.tracer)
-      let router = Router()
+      let router = Router(context: RequestOfACaller.self)
       router.add(middleware: TracingMiddleware())
       // what a request of this server's would carry on: none until it holds its settings
       router.get("/tracestate") { _, _ in
@@ -35,10 +39,17 @@ struct TracedServer {
           ServiceContext.current ?? .topLevel, into: &tracestate, using: Tracestate())
         return tracestate
       }
+      // the caller as the middleware puts it on the request's span: its address, then its port. This route's requests
+      // alone are logged by Hummingbird too, so that the tests of the others count the server's own lines
+      router.group().add(middleware: LogRequestsMiddleware(.info)).get("/caller") { _, context in
+        let caller = context.remoteAddress
+        return "\(caller?.ipAddress ?? "none") \(caller?.port ?? 0)"
+      }
       router.get("/cart") { _, context in
         context.logger.info("cart.read items=3")
         return "3"
       }
+      router.get("/orders") { _, _ in "[]" }
       router.post("/orders") { _, context in
         try withSpan("stock.reserve") { _ in
           context.logger.error("orders.place_fail reason=no_stock")
@@ -57,6 +68,18 @@ struct TracedServer {
       // a SIGTERM ends it, and the run around it sends what is left
       try await app.runService()
     }
+  }
+}
+
+/// A request with its caller's address, which Hummingbird's middleware puts on the request's span where the context holds
+/// one: the SDK sends none of it, which a test of vigil's asks here.
+private struct RequestOfACaller: RemoteAddressRequestContext {
+  var coreContext: CoreRequestContextStorage
+  let remoteAddress: SocketAddress?
+
+  init(source: Source) {
+    coreContext = .init(source: source)
+    remoteAddress = source.channel.remoteAddress
   }
 }
 

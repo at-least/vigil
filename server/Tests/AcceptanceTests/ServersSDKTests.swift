@@ -310,6 +310,79 @@ private func makeService(_ server: Server, key: String, _ service: String, rate:
   }
 }
 
+/// Read by the values themselves, in all that is stored of the spans and the lines, so that an attribute or a line's key
+/// that Hummingbird gives another name is met here, and so is a value it writes into a name, a reason or a message: the SDK
+/// leaves out by name what it knows.
+@Test func nothingStoredHoldsARequestsQueryOrItsCallersAddress() async throws {
+  try await withServerOnTheMachinesClock { server in
+    _ = try await createProject(server, "shop")
+    let key = try await createServerKey(server, "shop")
+    let caller = try await server.withTracedServer(service: "shop-api", key: key) { address in
+      let answer = try await request(
+        .get, "/caller?coupon=k3yword", of: address,
+        headers: [(name: "User-Agent", value: "shop-app/3")])
+      return String(decoding: answer.body, as: UTF8.self).split(separator: " ").map(String.init)
+    }
+    #expect(caller.first == "127.0.0.1", "the server's framework knew its caller: \(caller)")
+    let port = try #require(caller.last)
+    #expect(port != "0", "\(caller)")
+    let stored = try command([
+      "sqlite3", "-bail", server.folder.appending(path: "vigil.db").path,
+      """
+      SELECT 'span ' || name || ' ' || ifnull(reason, '') || ' ' || attributes FROM operations
+      UNION ALL SELECT 'line ' || message || ' ' || attributes FROM lines
+      -- Hummingbird's word at its start of the address it listens on, which is the server's own
+      WHERE message NOT LIKE 'Server started and listening on %'
+      """,
+    ])
+    let ofTheRequest = stored.split(separator: "\n").first {
+      $0.hasPrefix("span GET /caller ")
+    }
+    let asked = try #require(ofTheRequest)
+    for (key, value) in [
+      ("http.request.method", "GET"), ("url.path", "/caller"),
+      ("user_agent.original", "shop-app/3"),
+      ("http.response.status_code", "200"),
+    ] {
+      // JSON may write "/" as "\/"
+      let isKept = asked.replacingOccurrences(of: "\\/", with: "/").contains(
+        #"{"key":"\#(key)","value":"\#(value)"}"#)
+      #expect(isKept, "\(key) \(value) in \(asked)")
+    }
+    let ofItsLine = stored.split(separator: "\n").first { $0.hasPrefix("line Request ") }
+    let line = try #require(ofItsLine, "Hummingbird's line of the request")
+    #expect(line.contains("/caller"), "\(line)")
+    for left in ["coupon", "k3yword", "127.0.0.1", port] {
+      #expect(!stored.contains(left), "\(left) in \(stored)")
+    }
+  }
+}
+
+/// Each name is counted apart, so the paths a caller makes up are of one.
+@Test func aRequestsOperationIsStoredUnderItsMethodAndItsRoute() async throws {
+  try await withServerOnTheMachinesClock { server in
+    _ = try await createProject(server, "shop")
+    let key = try await createServerKey(server, "shop")
+    try await server.withTracedServer(service: "shop-api", key: key) { address in
+      for (method, path, status) in [
+        (RequestMethod.get, "/orders", 200), (.post, "/orders", 500), (.get, "/made-up/1", 404),
+        (.get, "/made-up/2", 404), (.post, "/made-up/3", 404),
+      ] {
+        let answer = try await request(method, path, of: address)
+        #expect(answer.status == status, "\(path)")
+      }
+    }
+    let stored = try command([
+      "sqlite3", "-bail", server.folder.appending(path: "vigil.db").path,
+      "SELECT name, count(*) FROM operations WHERE name != 'GET /tracestate' GROUP BY 1 ORDER BY 1",
+    ])
+    #expect(
+      stored.split(separator: "\n") == [
+        "GET /orders|1", "GET NotFound|2", "POST /orders|1", "POST NotFound|1", "stock.reserve|1",
+      ])
+  }
+}
+
 #if os(Linux)
   /// Standard error is where the SDK says what vigil cannot be told, at a failed send and at a stop that loses a problem:
   /// one that takes no line stops neither the server nor its stop.
@@ -369,7 +442,7 @@ private func makeService(_ server: Server, key: String, _ service: String, rate:
 
       let (answered, unanswered) = (try #require(traces.first), try #require(traces.last))
       let read = try await readTrace(server, token: agent, answered)
-      #expect(read.operations.map(\.name) == ["GET /cart in the app", "/cart"])
+      #expect(read.operations.map(\.name) == ["GET /cart in the app", "GET /cart"])
       #expect(read.operations.map(\.service) == ["android", "shop-api"])
       #expect(read.operations.map(\.outcome) == ["ok", "ok"])
       #expect(read.operations.map(\.parent) == [nil, "1"])
@@ -377,7 +450,9 @@ private func makeService(_ server: Server, key: String, _ service: String, rate:
 
       let failed = try await readTrace(server, token: agent, unanswered)
       #expect(
-        failed.operations.map(\.name) == ["POST /orders in the app", "/orders", "stock.reserve"])
+        failed.operations.map(\.name) == [
+          "POST /orders in the app", "POST /orders", "stock.reserve",
+        ])
       #expect(failed.operations.map(\.service) == ["android", "shop-api", "shop-api"])
       #expect(failed.operations.map(\.outcome) == ["failed", "failed", "failed"])
       #expect(failed.operations.first?.reason == "http 500")

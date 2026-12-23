@@ -30,11 +30,12 @@ let package = Package(
     // SwiftPM refuses two targets of one name in a graph
     .package(path: "../sdk/swift-server"),
     // the owner's SQLite package, which carries SQLite itself; only Store and its tests import it
-    .package(url: "https://github.com/at-least/one-sqlite.git", exact: "0.17.0"),
-    // Swift has no official HTTP server library; Hummingbird 2 on SwiftNIO, and only the HTTP target imports it
+    .package(url: "https://github.com/at-least/one-sqlite.git", exact: "0.18.0"),
+    // Swift has no official HTTP server library; Hummingbird 2 on SwiftNIO, which the HTTP target imports, and
+    // TracedServer, as a user's server does
     .package(url: "https://github.com/hummingbird-project/hummingbird.git", exact: "2.29.0"),
     // the base of Hummingbird and AsyncHTTPClient, named for its types HTTP reads (a body past its limit, the bound
-    // port) and Outbound does (an answer's headers, status and bytes)
+    // port), Outbound does (an answer's headers, status and bytes) and TracedServer does (its caller's address)
     .package(url: "https://github.com/apple/swift-nio.git", exact: "2.106.0"),
     // the types of Hummingbird's requests and answers, whose members HTTP reads
     .package(url: "https://github.com/apple/swift-http-types.git", exact: "1.8.0"),
@@ -170,6 +171,7 @@ let package = Package(
       dependencies: [
         .product(name: "VigilServer", package: "swift-server"),
         .product(name: "Hummingbird", package: "hummingbird"),
+        .product(name: "NIOCore", package: "swift-nio"),
         .product(name: "Logging", package: "swift-log"),
         .product(name: "Tracing", package: "swift-distributed-tracing"),
       ],

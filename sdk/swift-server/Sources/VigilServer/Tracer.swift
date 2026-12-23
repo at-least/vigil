@@ -44,7 +44,7 @@ struct VigilTracer: Tracer {
     }
     context.trace = .local(place)
     return VigilSpan(
-      operationName, context: context, place: place, parent: parent, recorder: recorder,
+      operationName, kind: kind, context: context, place: place, parent: parent, recorder: recorder,
       startedAt: instant().nanosecondsSinceEpoch)
   }
 
@@ -96,6 +96,7 @@ final class VigilSpan: Tracing.Span {
   }
 
   let context: ServiceContext
+  private let kind: SpanKind
   private let place: LocalSpan
   private let parent: API.SpanParent?
   private let recorder: Recorder
@@ -107,10 +108,11 @@ final class VigilSpan: Tracing.Span {
   private let state: Mutex<State>
 
   init(
-    _ name: String, context: ServiceContext, place: LocalSpan, parent: API.SpanParent?,
-    recorder: Recorder, startedAt: UInt64
+    _ name: String, kind: SpanKind, context: ServiceContext, place: LocalSpan,
+    parent: API.SpanParent?, recorder: Recorder, startedAt: UInt64
   ) {
     self.context = context
+    self.kind = kind
     self.place = place
     self.parent = parent
     self.recorder = recorder
@@ -165,12 +167,14 @@ final class VigilSpan: Tracing.Span {
     let failure = failure(ended)
     let span = API.Span(
       spanID: place.spanID, parent: parent,
-      name: ended.name.isEmpty ? "unnamed" : cutBytes(ended.name, to: maxNameBytes),
+      // from here on the span's one name: the budget's, the cap's, the counts' and the stored one
+      name: VigilServer.operationName(ended.name, ofKind: kind, ended.attributes),
       start: date(nanoseconds: startedAt), durationMicroseconds: max(0, microseconds),
       outcome: failure == nil ? .ok : .failed,
       reason: failure.map { cutBytes($0, to: maxValueBytes) },
       // the recorder's to say, as it holds the budgets
-      isPastBudget: false, attributes: VigilServer.attributes(of: ended.attributes.pairs))
+      isPastBudget: false,
+      attributes: VigilServer.attributes(of: ended.attributes.sentPairs(ofKind: kind)))
     recorder.with { $0.end(span, place, at: $1) }
   }
 }
@@ -203,15 +207,7 @@ extension Duration {
   }
 }
 
-extension SpanAttributes {
-  fileprivate var pairs: [(key: String, value: String)] {
-    var pairs: [(key: String, value: String)] = []
-    forEach { pairs.append(($0, words(of: $1))) }
-    return pairs
-  }
-}
-
-private func words(of attribute: SpanAttribute) -> String {
+func words(of attribute: SpanAttribute) -> String {
   switch attribute {
   case .int32(let value): "\(value)"
   case .int64(let value): "\(value)"

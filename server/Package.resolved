@@ -1,5 +1,5 @@
 {
-  "originHash" : "4c5d0f0b47af60f10b48b031a117ea587230d3a592f763b3fd909579219bcbf7",
+  "originHash" : "82e3b9ee970de8296a069e4e117ce6b06db514dc64947aaedc06122c20e7072d",
   "pins" : [
     {
       "identity" : "async-http-client",
@@ -24,8 +24,8 @@
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/at-least/one-sqlite.git",
       "state" : {
-        "revision" : "4d5ccf490181780232111328730909f85c91cefb",
-        "version" : "0.17.0"
+        "revision" : "910cc5d011f02c0bbea9aac612d34eb6d1fd04f6",
+        "version" : "0.18.0"
       }
     },
     {

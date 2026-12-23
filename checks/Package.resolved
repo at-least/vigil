@@ -1,13 +1,13 @@
 {
-  "originHash" : "14442e797098d815dbc6df192eea764a7acfe9c4549effbc32b1ffc9ab585f14",
+  "originHash" : "497594619b82fc5e0886fe5eb6121e910c8857431195f4a7e648c110b802ec84",
   "pins" : [
     {
       "identity" : "one-rpc",
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/at-least/one-rpc.git",
       "state" : {
-        "revision" : "a02ab66dbc01610a21d48676d400f2191f16a11b",
-        "version" : "0.23.3"
+        "revision" : "05bba340ef92085fa44bedbbaf9ac160767830f3",
+        "version" : "0.23.4"
       }
     },
     {
@@ -15,8 +15,8 @@
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/at-least/process-runner.git",
       "state" : {
-        "revision" : "7cf30f00ec7cf5738097557d831bd4868d844000",
-        "version" : "0.6.0"
+        "revision" : "b6a5abd288386e6c8e12cd3d6a766a8704b86457",
+        "version" : "0.7.0"
       }
     },
     {

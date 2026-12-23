@@ -45,9 +45,10 @@ public enum Role {
   /// A server as a user's is, with Hummingbird and the servers' SDK, which the harness runs beside vigil: it is no part of
   /// vigil, and what vigil's own targets take through one alone it takes itself.
   public static let tracedServer = "TracedServer"
-  /// What a user's server takes to send to vigil: its framework, the two APIs it logs and traces through, and the SDK.
+  /// What a user's server takes to send to vigil: its framework, the two APIs it logs and traces through, and the SDK;
+  /// and NIOCore, whose SocketAddress a request's context of Hummingbird's holds its caller by.
   public static let tracedServerMayTake: Set<String> = [
-    "Hummingbird", "Logging", "Tracing", "VigilServer",
+    "Hummingbird", "Logging", "NIOCore", "Tracing", "VigilServer",
   ]
   /// Why TracedServer may not take anything else, and what to do.
   static let tracedServerTakesNoOther =
@@ -92,7 +93,7 @@ public enum Library: Sendable {
   /// An owner's tests read the library's values that the owner's internals answer with.
   func mayBeTaken(by target: String) -> Bool {
     owners.contains { target == $0 || target == "\($0)Tests" }
-      || (self == .httpServer && target == Role.tracedServer)
+      || ([.httpServer, .nio].contains(self) && target == Role.tracedServer)
   }
 
   var owners: [String] {
