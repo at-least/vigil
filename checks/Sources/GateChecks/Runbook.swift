@@ -537,9 +537,8 @@ private let ownersShown: [(folder: String, isTheServices: Bool)] = [
 private struct Giving {
   let line: Int
   let command: String
-  /// `<user>:<group>`, nil where the command names none.
+  /// `<user>:<group>`, or the user alone where the command names no group; nil where it names no user.
   let owner: String?
-  /// Whole paths, but one that is relative where the line names no folder it is in.
   let destinations: [String]
   /// An `install` of a file that, with no `-T`, follows a link at its destination into the folder it leads to.
   let followsALink: Bool
@@ -548,27 +547,24 @@ private struct Giving {
 /// The options of `install` that take a value, and those that take none, which the runbook's commands are read with.
 private let installOptions = (ofAValue: ["-o", "-g", "-m"], ofNone: ["-d", "-T"])
 
-/// Each `install` and `chown` that names a destination, a command in a sentence among them, and a finding for each whose
-/// words this does not read.
+/// Each `install` and `chown` that names a destination, a command in a sentence and one after `ssh <host>` or `sudo`
+/// among them, and a finding for each whose words this does not read.
 private func givings(in runbook: RepositoryFile) -> (read: [Giving], findings: [Finding]) {
   var read: [Giving] = []
   var findings: [Finding] = []
   for line in numberedLines(runbook.text) {
-    var folder: String?
     for command in line.text.split(whereSeparator: { ";&|'\"`()".contains($0) }) {
-      let words = command.split(whereSeparator: \.isWhitespace).map(String.init)
-      func whole(_ path: String) -> String {
-        path.hasPrefix("/") ? path : folder.map { "\($0)/\(path)" } ?? path
-      }
+      var words = command.split(whereSeparator: \.isWhitespace).map(String.init)
+      if words.first == "ssh" { words = Array(words.dropFirst(2)) }
+      if words.first == "sudo" { words.removeFirst() }
       switch words.first {
-      case "cd": folder = words.dropFirst().first.map(whole)
       case "chown":
         let operands = words.dropFirst().filter { !$0.hasPrefix("-") }
         guard operands.count > 1 else { continue }
         read.append(
           Giving(
             line: line.number, command: words.joined(separator: " "), owner: operands.first,
-            destinations: operands.dropFirst().map(whole), followsALink: false))
+            destinations: Array(operands.dropFirst()), followsALink: false))
       // `install` alone is a word of a sentence too
       case "install" where words.count > 1 && words[1].hasPrefix("-"):
         var values: [String: String] = [:]
@@ -597,13 +593,11 @@ private func givings(in runbook: RepositoryFile) -> (read: [Giving], findings: [
           continue
         }
         guard let last = operands.last else { continue }
-        let user = values["-o"]
-        let group = values["-g"]
-        let owner = user.flatMap { user in group.map { "\(user):\($0)" } }
+        let owner = values["-o"].map { user in values["-g"].map { "\(user):\($0)" } ?? user }
         read.append(
           Giving(
             line: line.number, command: words.joined(separator: " "), owner: owner,
-            destinations: (flags.contains("-d") ? operands : [last]).map(whole),
+            destinations: flags.contains("-d") ? operands : [last],
             followsALink: flags.isDisjoint(with: ["-d", "-T"])))
       default: continue
       }
@@ -616,10 +610,18 @@ private func givings(in runbook: RepositoryFile) -> (read: [Giving], findings: [
 /// and elsewhere to root, who runs the binary at each upgrade, so that whoever took over the service's user is not root
 /// by it. A file is written under /var/lib/ with `-T`, as the service's user may have made a link at its path.
 func owners(_ runbook: RepositoryFile, _ files: [RepositoryFile]) -> [Finding] {
-  // a unit that is missing, or has no such line, is `unitValues`' finding
-  guard let unit = files.first(where: { $0.path == unitPath })?.text,
-    let user = unitValue("User", in: unit), let group = unitValue("Group", in: unit)
-  else { return [] }
+  // a unit that is missing, or has no `User=`, is `unitValues`' finding
+  guard let unit = files.first(where: { $0.path == unitPath })?.text else { return [] }
+  guard let group = unitValue("Group", in: unit) else {
+    return [
+      Finding(
+        place: unitPath,
+        message:
+          "has no line `Group=`, so whose the files are that \(runbookPath)'s commands write is compared with nothing: "
+          + "write the group the service runs as, or correct owners in \(thisFile)")
+    ]
+  }
+  guard let user = unitValue("User", in: unit) else { return [] }
   var (read, findings) = givings(in: runbook)
   var seen: Set<String> = []
   for giving in read {
@@ -629,7 +631,7 @@ func owners(_ runbook: RepositoryFile, _ files: [RepositoryFile]) -> [Finding] {
           finding(
             runbookPath, giving.line,
             "`\(giving.command)` writes \(destination), and whose that is to be is not known: write the whole path, or "
-              + "`cd <folder> && ` before the command in its line, or add the folder to ownersShown in \(thisFile)"
+              + "add its folder to ownersShown in \(thisFile)"
           ))
         continue
       }
@@ -637,10 +639,13 @@ func owners(_ runbook: RepositoryFile, _ files: [RepositoryFile]) -> [Finding] {
       let wanted = place.isTheServices ? "\(user):\(group)" : "root:root"
       if giving.owner != wanted {
         let names = wanted.split(separator: ":")
+        let given =
+          giving.owner.map { $0.contains(":") ? $0 : "\($0) and names no group" }
+          ?? "whoever runs it"
         findings.append(
           finding(
             runbookPath, giving.line,
-            "`\(giving.command)` gives \(destination) to \(giving.owner ?? "whoever runs it"), and what is under "
+            "`\(giving.command)` gives \(destination) to \(given), and what is under "
               + "\(place.folder) is \(place.isTheServices ? "the unit's user's and group's (\(unitPath))" : "root's"): "
               + "write `\(giving.command.hasPrefix("chown") ? "chown \(wanted)" : "-o \(names[0]) -g \(names[1])")`"
           ))

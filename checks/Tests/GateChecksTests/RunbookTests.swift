@@ -56,7 +56,7 @@ private let events = """
 
 private let catalog = """
   Caddy forwards to 127.0.0.1:9003 and SQLite /var/lib/vigil/vigil.db is the database.
-  install -T -o vigil -g vigil x /var/lib/vigil/vigil.db; runuser -u vigil x; `install -d -o root -g root /opt/vigil/bin /etc/vigil`; cd /opt/vigil/bin && chown root:root new; sudo -u vigil x; /opt/vigil/bin/vigil version; init makes /var/lib/vigil (0750).
+  install -T -o vigil -g vigil x /var/lib/vigil/vigil.db; runuser -u vigil x; `install -d -o root -g root /opt/vigil/bin /etc/vigil`; chown root:root /opt/vigil/bin/vigil.new; sudo -u vigil x; /opt/vigil/bin/vigil version; init makes /var/lib/vigil (0750).
   ### 4. Settings: /etc/vigil/vigil.env (root, 0600)
   DATABASE_PATH and `LISTEN_ADDR` (default 127.0.0.1:9003) are set there, and QUERY_TIMEOUT is a code.
   {"level":"info","looked_at_ms":1,"msg":"verify: pass","time":"2026-12-11T10:18:29.172Z"}
@@ -230,6 +230,7 @@ private func changed(_ text: String, _ old: String, _ new: String) -> String {
 @Test func aFileTheRunbookGivesToAnotherOwnerIsRefused() {
   let database = "install -T -o vigil -g vigil x /var/lib/vigil/vigil.db"
   let folders = "install -d -o root -g root /opt/vigil/bin /etc/vigil"
+  let binary = "chown root:root /opt/vigil/bin/vigil.new"
   for (old, new, said) in [
     (
       database, "install -T -o root -g root x /var/lib/vigil/vigil.db",
@@ -250,11 +251,27 @@ private func changed(_ text: String, _ old: String, _ new: String) -> String {
       folders, folders + "; install -o vigil -g vigil x /opt/vigil/bin/vigil",
       ["write `-o root -g root`"]
     ),
-    ("chown root:root new", "chown vigil:vigil new", ["gives /opt/vigil/bin/new to vigil:vigil"]),
-    ("chown root:root new", "chown root new", ["write `chown root:root`"]),
+    (
+      database, "install -T -o vigil x /var/lib/vigil/vigil.db",
+      ["to vigil and names no group, and what is under /var/lib/"]
+    ),
+    (
+      binary, "chown vigil:vigil /opt/vigil/bin/vigil.new",
+      ["gives /opt/vigil/bin/vigil.new to vigil:vigil"]
+    ),
+    (binary, "chown root /opt/vigil/bin/vigil.new", ["to root and names no group"]),
+    (
+      binary, "ssh root@vigil.example.com chown vigil:vigil /opt/vigil/bin/vigil.new",
+      ["write `chown root:root`"]
+    ),
+    (binary, "sudo chown vigil:vigil /opt/vigil/bin/vigil.new", ["write `chown root:root`"]),
+    (
+      folders, "ssh me@box sudo install -d -o vigil -g vigil /opt/vigil/bin; " + folders,
+      ["gives /opt/vigil/bin to vigil:vigil"]
+    ),
     // whose it is to be cannot be told
-    ("cd /opt/vigil/bin && chown", "chown", ["`chown root:root new` writes new, and whose"]),
-    ("chown root:root new", "chown root:root /srv/new", ["writes /srv/new, and whose"]),
+    (binary, "chown root:root new", ["`chown root:root new` writes new, and whose"]),
+    (binary, "chown root:root /srv/new", ["writes /srv/new, and whose"]),
     (folders, "install --owner=vigil x /opt/x; " + folders, ["the option --owner=vigil"]),
   ] {
     let findings = runbook(files(runbook: changed(catalog, old, new)))
@@ -267,6 +284,9 @@ private func changed(_ text: String, _ old: String, _ new: String) -> String {
   let unread = runbook(files(runbook: changed(catalog, database, "")))
   #expect(unread.map(\.place) == ["RUNBOOK.md"])
   #expect(unread.first?.message.contains("writes under /var/lib/") == true, "\(unread)")
+  let ofNoGroup = runbook(files(unit: changed(unit, "Group=vigil", "")))
+  #expect(ofNoGroup.map(\.place) == ["deploy/vigil.service"])
+  #expect(ofNoGroup.first?.message.contains("has no line `Group=`") == true, "\(ofNoGroup)")
 }
 
 /// A line's name in a sentence goes stale when the line is renamed, as its entry in the catalog does.

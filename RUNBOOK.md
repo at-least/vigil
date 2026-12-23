@@ -52,7 +52,7 @@ onegate test --all
 # builds bin/vigil-linux-amd64, starts it once here and once alone in bare Debian 13
 swift run --package-path checks --build-system native ReleaseSmoke --in-debian
 scp bin/vigil-linux-amd64 root@vigil.example.com:/opt/vigil/bin/vigil.new
-ssh root@vigil.example.com 'cd /opt/vigil/bin && chown root:root vigil.new && chmod 0755 vigil.new && mv vigil.new vigil'
+ssh root@vigil.example.com 'chown root:root /opt/vigil/bin/vigil.new && chmod 0755 /opt/vigil/bin/vigil.new && mv /opt/vigil/bin/vigil.new /opt/vigil/bin/vigil'
 ```
 
 - `ReleaseSmoke --in-debian` is required before the copy: `onegate test` builds the debug configuration alone. It refuses a
