@@ -5,7 +5,6 @@ package vigil.sdk
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.PrintStream
-import java.nio.file.Files
 import java.util.Locale
 import java.util.UUID
 import java.util.concurrent.CountDownLatch
@@ -19,7 +18,10 @@ import kotlinx.serialization.serializer
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.TemporaryFolder
 import vigil.sdk.Vigil.Severity
 import vigil.sdk.api.AndroidExit
 import vigil.sdk.api.JVMFrame
@@ -31,7 +33,12 @@ import vigil.sdk.api.OneRPCJson
 import vigil.sdk.api.SendRecords
 
 class RecorderTest {
-    private val dir: File = Files.createTempDirectory("vigil").toFile()
+    /** The test's own folder, deleted with all it holds at its end, passed or failed. */
+    @get:Rule val folder = TemporaryFolder()
+
+    private val dir: File
+        get() = folder.root
+
     private val sent = mutableListOf<SendRecords.Input>()
 
     @Volatile private var answer: Sent = storedAtOne
@@ -61,7 +68,13 @@ class RecorderTest {
         )
     }
 
-    private val recorder = launch("219")
+    private lateinit var recorder: Recorder
+
+    /** After the rule has made the folder, which no property has at its own start. */
+    @Before
+    fun launchTheApp() {
+        recorder = launch("219")
+    }
 
     private fun SendRecords.Input.messages() = logs.map { it.message }
 
@@ -81,7 +94,7 @@ class RecorderTest {
     fun restoreSystemErrAndEndTheLaunches() {
         System.setErr(systemErr)
         dir.setWritable(true)
-        executors.forEach { it.shutdownNow() }
+        endAll(executors)
     }
 
     /**
@@ -314,7 +327,7 @@ class RecorderTest {
      */
     @Test
     fun anInstallIdThatCannotBeKeptStopsTheRecorderWithOneLine() {
-        val file = Files.createTempFile("vigil", "not-a-directory").toFile()
+        val file = folder.newFile("not-a-directory")
         val executor = Executors.newSingleThreadScheduledExecutor()
         executors += executor
         val launch = { id: String, _: Sampling -> launchOf("219", installID = id) }

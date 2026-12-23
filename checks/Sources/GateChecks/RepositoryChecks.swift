@@ -39,12 +39,14 @@ public struct RepositoryFile: Sendable {
 /// is tested with the packages the server is built with, the two SDKs
 /// offer one surface, a value written in two files is one in both, no document gives a constant's value, texts point at
 /// what exists, RUNBOOK.md lists the journal's lines and the settings as the server has them, the servers' SDK shows a
-/// server its set-up alone, and an admin command is named as it is run.
+/// server its set-up alone, an admin command is named as it is run, and a test makes nothing in the temporary folder but
+/// by its package's one way.
 public func check(_ files: [RepositoryFile]) async -> [Finding] {
   let checks: [@Sendable ([RepositoryFile]) -> [Finding]] = [
     ownerMarks, otherSymbolFileNames, unnoticedPorts, accountsInFixtures, sentryInBuildFiles,
     sdkDependencies, serverSDKPins, gateDependencies, sdkSurfaces, swiftCaps, sharedValueChecks,
     constantsInDocuments, danglingPointers, runbook, serverSDKSurface, adminCommands,
+    testFolders,
   ]
   // side by side: one after another they took 1.6 s of the gate
   return await withTaskGroup(of: (Int, [Finding]).self) { group in
@@ -836,4 +838,43 @@ func gateDependencies(_ files: [RepositoryFile]) -> [Finding] {
           + "none: write the package's URL as one string literal"))
   }
   return findings
+}
+
+// MARK: - The tests' folders
+
+/// The one file under a Tests/ folder that may name the temporary folder: it holds the trait its package's tests have
+/// their folders by. The other packages' ways are in sources of theirs, which the tests take.
+private let swiftSDKTestSupport = "sdk/swift/Tests/VigilSDKTests/Support.swift"
+
+/// A test that makes a file or a folder in the temporary folder by itself leaves it there where it fails, or always, and
+/// each run adds to it: a folder of the test's own is deleted at its end, by one function a package.
+func testFolders(_ files: [RepositoryFile]) -> [Finding] {
+  files.flatMap { file -> [Finding] in
+    let names: [String]
+    let way: String
+    switch file.fileExtension {
+    case ".swift" where file.path.contains("/Tests/") && file.path != swiftSDKTestSupport:
+      names = [".temporaryDirectory", "NSTemporaryDirectory"]
+      way =
+        if file.path.hasPrefix("sdk/swift/") {
+          "@Test(.ownFolder) and temporaryDirectory()"
+        } else if file.path.hasPrefix("checks/") {
+          "TestFolder's withFolder { folder in … }"
+        } else {
+          "VigilHarness's withFolder { folder in … }"
+        }
+    case ".kt" where file.path.contains("/src/test/") || file.path.hasPrefix("e2e/trace/"):
+      names = ["createTempDirectory", "createTempFile", "java.io.tmpdir"]
+      way = "JUnit's `@get:Rule val folder = TemporaryFolder()`"
+    default: return []
+    }
+    return names.flatMap { name in
+      file.bytes.offsets(of: name).map {
+        finding(
+          file.path, file.bytes.line(of: $0),
+          "\(name) in a test, whose files stay in the temporary folder after it: make them in a folder of the test's own, "
+            + "deleted at its end, by \(way)")
+      }
+    }
+  }
 }

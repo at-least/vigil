@@ -1,5 +1,6 @@
 import Foundation
 import ProcessRunner
+import TestFolder
 import Testing
 
 @testable import ShellCheckTestdata
@@ -8,19 +9,17 @@ import Testing
 private func withRepository<Made>(_ files: [String: String], _ work: (String) throws -> Made) throws
   -> Made
 {
-  let folder = FileManager.default.temporaryDirectory.appending(
-    path: "vigil-shellcheck-\(UUID().uuidString)")
-  try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-  defer { try? FileManager.default.removeItem(at: folder) }
-  _ = try answer(["git", "init", "-q"], in: folder.path)
-  for (path, text) in files {
-    let file = folder.appending(path: path)
-    try FileManager.default.createDirectory(
-      at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
-    try Data(text.utf8).write(to: file)
+  try withFolder { folder in
+    _ = try answer(["git", "init", "-q"], in: folder.path)
+    for (path, text) in files {
+      let file = folder.appending(path: path)
+      try FileManager.default.createDirectory(
+        at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+      try Data(text.utf8).write(to: file)
+    }
+    _ = try answer(["git", "add", "-A"], in: folder.path)
+    return try work(folder.path)
   }
-  _ = try answer(["git", "add", "-A"], in: folder.path)
-  return try work(folder.path)
 }
 
 @Test func aRepositoryWithNoTestdataScriptIsRefused() throws {

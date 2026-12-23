@@ -3,6 +3,8 @@
 package vigil.sdk
 
 import java.io.File
+import java.util.concurrent.ExecutorService
+import java.util.concurrent.TimeUnit
 import kotlin.time.Instant
 import vigil.sdk.api.AndroidBuild
 import vigil.sdk.api.AndroidExit
@@ -24,6 +26,17 @@ import vigil.sdk.api.Settings
  * it.
  */
 internal fun File.names(): List<String> = checkNotNull(list()) { "$this is no folder" }.toList()
+
+/**
+ * Ends the launches' threads, and waits until each has ended: one that still writes would write
+ * into the test's folder as it is deleted.
+ */
+internal fun endAll(executors: List<ExecutorService>) {
+    executors.forEach { it.shutdownNow() }
+    executors.forEach {
+        check(it.awaitTermination(10, TimeUnit.SECONDS)) { "a launch's thread runs on" }
+    }
+}
 
 /** An exit record with the fields a test names, the rest zero. */
 internal fun exitOf(

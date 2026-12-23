@@ -149,7 +149,7 @@ private final class StubProtocol: URLProtocol {
   /// `sendRecords` encodes a sealed batch again: its bytes must be the file's, or a batch the cap let through could
   /// pass it as sent, and the queue measures the cap by the client's encoding (keys sorted, a `/` written bare, which a
   /// line with a path shows).
-  @Test func aSealedBatchIsSentAsTheBytesItWasSealedAs() throws {
+  @Test(.ownFolder) func aSealedBatchIsSentAsTheBytesItWasSealedAs() throws {
     let queue = LogQueue(dir: try temporaryDirectory())
     _ = try queue.open(launch: launch("2.2"))
     _ = try queue.append(line("player.select path=/music/a"))

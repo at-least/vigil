@@ -75,10 +75,13 @@ let package = Package(
       swiftSettings: strict),
     .testTarget(
       name: "StoreTests",
-      dependencies: ["Store", "Domain", .product(name: "OneSQLite", package: "one-sqlite")],
+      dependencies: [
+        "Store", "Domain", "VigilHarness", .product(name: "OneSQLite", package: "one-sqlite"),
+      ],
       swiftSettings: strict),
     .target(name: "Blobs", dependencies: ["Domain"], swiftSettings: strict),
-    .testTarget(name: "BlobsTests", dependencies: ["Blobs", "Domain"], swiftSettings: strict),
+    .testTarget(
+      name: "BlobsTests", dependencies: ["Blobs", "Domain", "VigilHarness"], swiftSettings: strict),
     .target(
       name: "Outbound",
       dependencies: [
@@ -120,7 +123,7 @@ let package = Package(
       name: "ServiceTests",
       dependencies: [
         "AgentAnswers", "Service", "Store", "Blobs", "Findings", "Ingest", "Reports", "Budget",
-        "Domain",
+        "Domain", "VigilHarness",
       ],
       swiftSettings: strict),
     .target(name: "Tools", dependencies: ["Domain", "Findings"], swiftSettings: strict),

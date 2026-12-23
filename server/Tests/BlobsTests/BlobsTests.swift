@@ -1,14 +1,9 @@
 import Domain
 import Foundation
 import Testing
+import VigilHarness
 
 @testable import Blobs
-
-func makeRoot() throws -> URL {
-  let root = FileManager.default.temporaryDirectory.appending(path: "blobs-\(UUID().uuidString)")
-  try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-  return root
-}
 
 @Test func aDatedKeyNamesItsHourInUTC() {
   // 2026-12-10T21:59:00.123456Z
@@ -33,19 +28,23 @@ func makeRoot() throws -> URL {
   }
 }
 
-@Test func aBodyIsReadAsWrittenAndLeavesNoTemporaryFile() throws {
-  let blobs = Blobs(root: try makeRoot())
-  let key = BlobKey(rawValue: "reports/1/2026/12/10/21/b1")
-  try blobs.write(Data("first".utf8), to: key)
-  try blobs.write(Data("second, longer".utf8), to: key)
-  #expect(try blobs.read(key) == Data("second, longer".utf8))
-  let folder = blobs.url(of: key).deletingLastPathComponent().path
-  #expect(try FileManager.default.contentsOfDirectory(atPath: folder) == ["b1"])
+@Test func aBodyIsReadAsWrittenAndLeavesNoTemporaryFile() async throws {
+  try await withFolder { root in
+    let blobs = Blobs(root: root)
+    let key = BlobKey(rawValue: "reports/1/2026/12/10/21/b1")
+    try blobs.write(Data("first".utf8), to: key)
+    try blobs.write(Data("second, longer".utf8), to: key)
+    #expect(try blobs.read(key) == Data("second, longer".utf8))
+    let folder = blobs.url(of: key).deletingLastPathComponent().path
+    #expect(try FileManager.default.contentsOfDirectory(atPath: folder) == ["b1"])
+  }
 }
 
-@Test func aMissingBodyThrows() throws {
-  let blobs = Blobs(root: try makeRoot())
-  #expect(throws: (any Error).self) { try blobs.read(BlobKey(rawValue: "reports/none")) }
+@Test func aMissingBodyThrows() async throws {
+  try await withFolder { root in
+    let blobs = Blobs(root: root)
+    #expect(throws: (any Error).self) { try blobs.read(BlobKey(rawValue: "reports/none")) }
+  }
 }
 
 @Test func eachDateIsTheDayItsCivilDateNames() {
@@ -55,74 +54,85 @@ func makeRoot() throws -> URL {
   }
 }
 
-@Test func theDaysBeforeOneAreDeletedWithEveryBodyInThem() throws {
-  let blobs = Blobs(root: try makeRoot())
-  let day: Int64 = 86_400_000_000
-  let monday = Timestamp(rawValue: 20_000 * day + 5)
-  for (at, name) in [(monday.rawValue - day, "old"), (monday.rawValue, "kept")] {
-    try blobs.write(
-      Data(name.utf8),
-      to: .dated(.reports, project: ProjectID(rawValue: 1), at: Timestamp(rawValue: at), name: name)
-    )
+@Test func theDaysBeforeOneAreDeletedWithEveryBodyInThem() async throws {
+  try await withFolder { root in
+    let blobs = Blobs(root: root)
+    let day: Int64 = 86_400_000_000
+    let monday = Timestamp(rawValue: 20_000 * day + 5)
+    for (at, name) in [(monday.rawValue - day, "old"), (monday.rawValue, "kept")] {
+      try blobs.write(
+        Data(name.utf8),
+        to: .dated(
+          .reports, project: ProjectID(rawValue: 1), at: Timestamp(rawValue: at), name: name)
+      )
+    }
+    try blobs.write(Data(), to: BlobKey(rawValue: "reports/1/notes/x"))
+    try blobs.write(Data(), to: BlobKey(rawValue: "symbols/1/elf/abc"))
+    #expect(try blobs.deleteDays(before: monday.day) == 1)
+    #expect(
+      !blobs.exists(
+        .dated(
+          .reports, project: ProjectID(rawValue: 1), at: Timestamp(rawValue: monday.rawValue - day),
+          name: "old")))
+    #expect(
+      blobs.exists(.dated(.reports, project: ProjectID(rawValue: 1), at: monday, name: "kept")))
+    #expect(blobs.exists(BlobKey(rawValue: "reports/1/notes/x")))
+    #expect(blobs.exists(BlobKey(rawValue: "symbols/1/elf/abc")))
   }
-  try blobs.write(Data(), to: BlobKey(rawValue: "reports/1/notes/x"))
-  try blobs.write(Data(), to: BlobKey(rawValue: "symbols/1/elf/abc"))
-  #expect(try blobs.deleteDays(before: monday.day) == 1)
-  #expect(
-    !blobs.exists(
-      .dated(
-        .reports, project: ProjectID(rawValue: 1), at: Timestamp(rawValue: monday.rawValue - day),
-        name: "old")))
-  #expect(blobs.exists(.dated(.reports, project: ProjectID(rawValue: 1), at: monday, name: "kept")))
-  #expect(blobs.exists(BlobKey(rawValue: "reports/1/notes/x")))
-  #expect(blobs.exists(BlobKey(rawValue: "symbols/1/elf/abc")))
 }
 
-@Test func aWriteThatFailsLeavesNoTemporaryFile() throws {
-  let blobs = Blobs(root: try makeRoot())
-  let key = BlobKey(rawValue: "symbols/1/elf/abc")
-  // a folder with a file in it stands where the body goes, so the rename over it fails
-  try blobs.write(Data(), to: BlobKey(rawValue: "symbols/1/elf/abc/inside"))
-  #expect(throws: RenameFailed.self) { try blobs.write(Data("a symbol file".utf8), to: key) }
-  let folder = blobs.url(of: key).deletingLastPathComponent().path
-  #expect(try FileManager.default.contentsOfDirectory(atPath: folder) == ["abc"])
-}
-
-@Test func theTemporaryFilesAKilledUploadLeftAreDeleted() throws {
-  let blobs = Blobs(root: try makeRoot())
-  try blobs.write(Data(), to: BlobKey(rawValue: "symbols/1/elf/abc"))
-  try blobs.write(Data(), to: BlobKey(rawValue: "symbols/1/elf/.abc.6F1C"))
-  try blobs.write(Data(), to: BlobKey(rawValue: "symbols/2/r8Mapping/.abcd1234.77AA"))
-  try blobs.write(Data(), to: BlobKey(rawValue: "reports/1/2026/12/10/21/.b1.6F1C"))
-  #expect(try blobs.deleteInterruptedSymbolFileWrites() == 2)
-  #expect(blobs.exists(BlobKey(rawValue: "symbols/1/elf/abc")))
-  #expect(!blobs.exists(BlobKey(rawValue: "symbols/1/elf/.abc.6F1C")))
-  #expect(!blobs.exists(BlobKey(rawValue: "symbols/2/r8Mapping/.abcd1234.77AA")))
-  // a dated body's goes with its day
-  #expect(blobs.exists(BlobKey(rawValue: "reports/1/2026/12/10/21/.b1.6F1C")))
-  #expect(try Blobs(root: try makeRoot()).deleteInterruptedSymbolFileWrites() == 0)
-}
-
-@Test func theSweepLeavesNoEmptyMonthOrYear() throws {
-  let blobs = Blobs(root: try makeRoot())
-  let day: Int64 = 86_400_000_000
-  let project = ProjectID(rawValue: 1)
-  // 2024-10-04: the last day of November 2024, and the first two of December, come 57, 58 and 59 days later
-  let start = 20_000 * day
-  for (offset, name) in [(-400, "last-year"), (57, "november"), (58, "december"), (59, "kept")] {
-    try blobs.write(
-      Data(),
-      to: .dated(
-        .reports, project: project, at: Timestamp(rawValue: start + Int64(offset) * day), name: name
-      ))
+@Test func aWriteThatFailsLeavesNoTemporaryFile() async throws {
+  try await withFolder { root in
+    let blobs = Blobs(root: root)
+    let key = BlobKey(rawValue: "symbols/1/elf/abc")
+    // a folder with a file in it stands where the body goes, so the rename over it fails
+    try blobs.write(Data(), to: BlobKey(rawValue: "symbols/1/elf/abc/inside"))
+    #expect(throws: RenameFailed.self) { try blobs.write(Data("a symbol file".utf8), to: key) }
+    let folder = blobs.url(of: key).deletingLastPathComponent().path
+    #expect(try FileManager.default.contentsOfDirectory(atPath: folder) == ["abc"])
   }
-  #expect(try blobs.deleteDays(before: 20_059) == 3)
-  let folder = blobs.root.appending(path: "reports/1")
-  #expect(try FileManager.default.contentsOfDirectory(atPath: folder.path) == ["2024"])
-  #expect(
-    try FileManager.default.contentsOfDirectory(atPath: folder.appending(path: "2024").path) == [
-      "12"
-    ])
+}
+
+@Test func theTemporaryFilesAKilledUploadLeftAreDeleted() async throws {
+  try await withFolder { root in
+    let blobs = Blobs(root: root)
+    try blobs.write(Data(), to: BlobKey(rawValue: "symbols/1/elf/abc"))
+    try blobs.write(Data(), to: BlobKey(rawValue: "symbols/1/elf/.abc.6F1C"))
+    try blobs.write(Data(), to: BlobKey(rawValue: "symbols/2/r8Mapping/.abcd1234.77AA"))
+    try blobs.write(Data(), to: BlobKey(rawValue: "reports/1/2026/12/10/21/.b1.6F1C"))
+    #expect(try blobs.deleteInterruptedSymbolFileWrites() == 2)
+    #expect(blobs.exists(BlobKey(rawValue: "symbols/1/elf/abc")))
+    #expect(!blobs.exists(BlobKey(rawValue: "symbols/1/elf/.abc.6F1C")))
+    #expect(!blobs.exists(BlobKey(rawValue: "symbols/2/r8Mapping/.abcd1234.77AA")))
+    // a dated body's goes with its day
+    #expect(blobs.exists(BlobKey(rawValue: "reports/1/2026/12/10/21/.b1.6F1C")))
+    #expect(try Blobs(root: root.appending(path: "none")).deleteInterruptedSymbolFileWrites() == 0)
+  }
+}
+
+@Test func theSweepLeavesNoEmptyMonthOrYear() async throws {
+  try await withFolder { root in
+    let blobs = Blobs(root: root)
+    let day: Int64 = 86_400_000_000
+    let project = ProjectID(rawValue: 1)
+    // 2024-10-04: the last day of November 2024, and the first two of December, come 57, 58 and 59 days later
+    let start = 20_000 * day
+    for (offset, name) in [(-400, "last-year"), (57, "november"), (58, "december"), (59, "kept")] {
+      try blobs.write(
+        Data(),
+        to: .dated(
+          .reports, project: project, at: Timestamp(rawValue: start + Int64(offset) * day),
+          name: name
+        ))
+    }
+    #expect(try blobs.deleteDays(before: 20_059) == 3)
+    let folder = blobs.root.appending(path: "reports/1")
+    #expect(try FileManager.default.contentsOfDirectory(atPath: folder.path) == ["2024"])
+    #expect(
+      try FileManager.default.contentsOfDirectory(atPath: folder.appending(path: "2024").path) == [
+        "12"
+      ])
+  }
 }
 
 @Test func aTimeBeforeTheEpochIsDatedTheHourItFallsIn() {

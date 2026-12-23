@@ -5,7 +5,6 @@ package vigil.sdk
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.PrintStream
-import java.nio.file.Files
 import java.util.concurrent.Executors
 import java.util.concurrent.ScheduledExecutorService
 import kotlinx.serialization.json.Json
@@ -19,7 +18,10 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.TemporaryFolder
 import vigil.sdk.Vigil.Severity
 import vigil.sdk.api.Attribute
 import vigil.sdk.api.BatchRecord
@@ -34,7 +36,12 @@ import vigil.sdk.api.SendRecords
 
 /** Launches of one install, each sampled by the settings the launches before it kept. */
 class SamplingTest {
-    private val dir: File = Files.createTempDirectory("vigil").toFile()
+    /** The test's own folder, deleted with all it holds at its end, passed or failed. */
+    @get:Rule val folder = TemporaryFolder()
+
+    private val dir: File
+        get() = folder.root
+
     private val sent = mutableListOf<SendRecords.Input>()
     private val asked = mutableListOf<GetSettings.Input>()
 
@@ -65,8 +72,9 @@ class SamplingTest {
             answer
         }
 
-    init {
-        // the install's id, whose fraction is 0.696 (sdk/testdata/sampling.json)
+    @Before
+    fun keepTheInstallsId() {
+        // whose fraction is 0.696 (sdk/testdata/sampling.json)
         writeAtomically(File(dir, "install_id"), INSTALL.toByteArray())
     }
 
@@ -94,7 +102,7 @@ class SamplingTest {
 
     @After
     fun endTheLaunches() {
-        executors.forEach { it.shutdownNow() }
+        endAll(executors)
     }
 
     private fun sentNow() = synchronized(sent) { sent.toList() }

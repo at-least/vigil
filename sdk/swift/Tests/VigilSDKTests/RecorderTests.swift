@@ -40,7 +40,7 @@ private struct Recording {
 }
 
 /// A launch is a session: its first batch is `launchStart` and holds nothing else, and later batches are not.
-@Test func theLaunchsFirstBatchIsItsStartAndItsLinesFollowWithoutOne() throws {
+@Test(.ownFolder) func theLaunchsFirstBatchIsItsStartAndItsLinesFollowWithoutOne() throws {
   let recording = Recording()
   let recorder = try recording.recorder()
   recorder.start()
@@ -59,7 +59,7 @@ private struct Recording {
 }
 
 /// Each MetricKit payload is sent as Apple wrote it, a batch of its own under the launch that received it.
-@Test func aMetricKitPayloadIsSentUnchangedInABatchOfItsOwn() throws {
+@Test(.ownFolder) func aMetricKitPayloadIsSentUnchangedInABatchOfItsOwn() throws {
   let recording = Recording()
   let recorder = try recording.recorder()
   recorder.start()
@@ -76,7 +76,7 @@ private struct Recording {
 /// An error or a fatal is also a logged error, sent once a launch for each site (file, function and line) in a batch
 /// of its own, at the tick after it with the times the site came until then; an info or a warn is a line alone, and
 /// every call is a line too.
-@Test func aSiteLoggedManyTimesInOneLaunchIsOneEvent() throws {
+@Test(.ownFolder) func aSiteLoggedManyTimesInOneLaunchIsOneEvent() throws {
   let recording = Recording()
   let recorder = try recording.recorder()
   recorder.start()
@@ -105,7 +105,7 @@ private struct Recording {
 }
 
 /// A launch killed before its tick leaves its logged errors held: the next launch sends them as they were written.
-@Test func aHeldLoggedErrorIsSentWhenTheProcessIsKilled() throws {
+@Test(.ownFolder) func aHeldLoggedErrorIsSentWhenTheProcessIsKilled() throws {
   let dir = try temporaryDirectory()
   let recording = Recording()
   recording.sender.answer = .later("offline")
@@ -128,7 +128,7 @@ private struct Recording {
 }
 
 /// A payload past the limit is never queued; a line says how large it was.
-@Test func aPayloadPastTheLimitIsDroppedAndSaid() throws {
+@Test(.ownFolder) func aPayloadPastTheLimitIsDroppedAndSaid() throws {
   let recording = Recording()
   let recorder = try recording.recorder(cap: 4096)
   recorder.start()
@@ -142,7 +142,7 @@ private struct Recording {
 }
 
 /// 500 lines seal a batch without waiting for the tick.
-@Test func linesPastFiveHundredAreSentInBatchesOfFiveHundred() throws {
+@Test(.ownFolder) func linesPastFiveHundredAreSentInBatchesOfFiveHundred() throws {
   let recording = Recording()
   let recorder = try recording.recorder()
   recorder.start()
@@ -156,7 +156,7 @@ private struct Recording {
 }
 
 /// A launch killed mid-write: its whole lines are sent under its launch, and this launch counts the cut one.
-@Test func aKilledLaunchsCutLineIsCountedInALineOfThisLaunch() throws {
+@Test(.ownFolder) func aKilledLaunchsCutLineIsCountedInALineOfThisLaunch() throws {
   let dir = try temporaryDirectory()
   let killed = LogQueue(dir: dir)
   _ = try killed.open(launch: launch("2.1"))
@@ -178,7 +178,7 @@ private struct Recording {
 
 /// Six batches of just under 1 MiB pass the 5 MiB a device keeps: the oldest lines go, the launch's start stays,
 /// and a line says what went.
-@Test func aDeviceKeepsItsNewestFiveMebibytesAndSaysHowManyLinesItDropped() throws {
+@Test(.ownFolder) func aDeviceKeepsItsNewestFiveMebibytesAndSaysHowManyLinesItDropped() throws {
   let recording = Recording()
   let recorder = try recording.recorder()
   recording.sender.answer = .later("unavailable")
@@ -203,7 +203,7 @@ private struct Recording {
     ])
 }
 
-@Test func theWaitBetweenSendsDoublesFrom30SecondsUpTo30Minutes() throws {
+@Test(.ownFolder) func theWaitBetweenSendsDoublesFrom30SecondsUpTo30Minutes() throws {
   let recording = Recording()
   let recorder = try recording.recorder()
   recording.sender.answer = .later("unavailable")
@@ -221,7 +221,7 @@ private struct Recording {
   }
 }
 
-@Test func aBatchVigilCannotTakeNowWaitsItsBackoffAndIsSentAgainWhole() throws {
+@Test(.ownFolder) func aBatchVigilCannotTakeNowWaitsItsBackoffAndIsSentAgainWhole() throws {
   let recording = Recording()
   let recorder = try recording.recorder()
   recording.sender.answer = .later("unavailable")
@@ -237,7 +237,7 @@ private struct Recording {
   #expect(sent.first == sent.last)
 }
 
-@Test func aFailureStreakIsSaidOnceAndTheNextStreakAgain() throws {
+@Test(.ownFolder) func aFailureStreakIsSaidOnceAndTheNextStreakAgain() throws {
   let recording = Recording()
   let recorder = try recording.recorder()
   recording.sender.answer = .later("http 503: UNAVAILABLE: ingest is behind")
@@ -263,7 +263,7 @@ private struct Recording {
 
 /// A 400 says the batch will never be stored: it is deleted, and a line says why.
 /// A refused batch is deleted, said in a warn line once a launch for each reason.
-@Test func aRefusedBatchIsDeletedAndSaysSo() throws {
+@Test(.ownFolder) func aRefusedBatchIsDeletedAndSaysSo() throws {
   let recording = Recording()
   let recorder = try recording.recorder()
   recorder.start()
@@ -292,7 +292,7 @@ private struct Recording {
 }
 
 /// The lines a killed launch left that would make a batch past the cap are dropped and said, as a seal's are.
-@Test func linesAKilledLaunchLeftPastTheCapAreSaid() throws {
+@Test(.ownFolder) func linesAKilledLaunchLeftPastTheCapAreSaid() throws {
   let dir = try temporaryDirectory()
   let killed = LogQueue(dir: dir)
   _ = try killed.open(launch: launch("2.1"))
@@ -309,7 +309,7 @@ private struct Recording {
 
 /// A stopped recorder cancels its timer: left, it would wake the queue every tick for the life of the process, its
 /// handler holding the recorder.
-@Test func aStoppedRecorderCancelsItsTimer() throws {
+@Test(.ownFolder) func aStoppedRecorderCancelsItsTimer() throws {
   let recording = Recording()
   weak var gone: Recorder?
   do {
@@ -326,7 +326,7 @@ private struct Recording {
 
 /// A launch vigil refuses every batch of sends its refusal's line once: said at every refusal, the line's own batch
 /// would be refused in turn, and sent again at every tick.
-@Test func aLaunchVigilRefusesStopsSending() throws {
+@Test(.ownFolder) func aLaunchVigilRefusesStopsSending() throws {
   let recording = Recording()
   let recorder = try recording.recorder()
   recording.sender.answer = .refused("release is required")
@@ -340,7 +340,7 @@ private struct Recording {
 
 /// A sealed file without a field the API requires (an older SDK's) is answered as vigil would answer it: deleted
 /// unsent, and a line says so.
-@Test func aSealedFileThatHoldsNoBatchIsDeletedUnsentAndSaysSo() throws {
+@Test(.ownFolder) func aSealedFileThatHoldsNoBatchIsDeletedUnsentAndSaysSo() throws {
   let dir = try temporaryDirectory()
   try Data(#"{"batchID":"0b6f3a5e-6c1d-4e5f-9a7b-2c3d4e5f6a7b"}"#.utf8).write(
     to: dir.appending(path: "0000000000001-0001-1-0-0-0b6f3a5e-6c1d-4e5f-9a7b-2c3d4e5f6a7b.batch"))
@@ -357,7 +357,7 @@ private struct Recording {
   #expect(try LogQueue(dir: dir).batches() == [])
 }
 
-@Test func aDiskFailureStopsTheRecorderAndNothingThrows() throws {
+@Test(.ownFolder) func aDiskFailureStopsTheRecorderAndNothingThrows() throws {
   let file = try temporaryDirectory().appending(path: "not-a-directory")
   try Data().write(to: file)
   let recording = Recording()
@@ -373,7 +373,9 @@ private struct Recording {
     "the line carries the disk's error")
 }
 
-@Test func aStartWhoseDirectoryCannotBeMadeNamesTheInstallInMemoryAndStopsRecording() throws {
+@Test(.ownFolder) func aStartWhoseDirectoryCannotBeMadeNamesTheInstallInMemoryAndStopsRecording()
+  throws
+{
   let file = try temporaryDirectory().appending(path: "not-a-directory")
   try Data().write(to: file)
   let recording = Recording()
@@ -386,7 +388,7 @@ private struct Recording {
   #expect(recording.said.lines.first?.hasPrefix("vigil stopped recording: ") == true)
 }
 
-@Test func aStartKeepsTheInstallIDForTheNextLaunchAndSendsUnderIt() throws {
+@Test(.ownFolder) func aStartKeepsTheInstallIDForTheNextLaunchAndSendsUnderIt() throws {
   let dir = try temporaryDirectory().appending(path: "vigil")
   let recording = Recording()
   let first = recording.open(dir, version: "2.1")
@@ -409,7 +411,7 @@ private struct Recording {
 }
 
 /// The install id must not come back on another phone from a backup.
-@Test func aStartLeavesItsDirectoryOutOfBackups() throws {
+@Test(.ownFolder) func aStartLeavesItsDirectoryOutOfBackups() throws {
   let dir = try temporaryDirectory().appending(path: "vigil")
   _ = Recording().open(dir, version: "2.2")
   #expect(
@@ -419,7 +421,7 @@ private struct Recording {
 
 /// The directory is there and the install id in it cannot be read: the launch is a new install under a new id, which
 /// the next launch reads, and a line says so.
-@Test func aStartThatCannotReadItsInstallIDIsANewInstallAndSaysSo() throws {
+@Test(.ownFolder) func aStartThatCannotReadItsInstallIDIsANewInstallAndSaysSo() throws {
   for written in ["a directory", "no uuid"] {
     let dir = try temporaryDirectory().appending(path: "vigil")
     let id = dir.appending(path: "install_id")
@@ -448,7 +450,7 @@ private struct Recording {
 
 /// No other work of the recorder's seals a line under a batch's share, so one that arrives was sent by the timer, and a
 /// second by its repeat.
-@Test func theTimerSendsWhatWasLoggedSinceItsLastTick() throws {
+@Test(.ownFolder) func theTimerSendsWhatWasLoggedSinceItsLastTick() throws {
   let recording = Recording()
   let recorder = try recording.recorder(tickInterval: 0.05)
   let arrived = recording.sender.arrived
@@ -463,7 +465,7 @@ private struct Recording {
 
 /// An app that crashes at start, before the first 30 s tick, still sends its launch: the start batch goes at once,
 /// and so does a MetricKit payload the moment it is queued.
-@Test func theStartAndAPayloadAreSentWithoutWaitingForTheTick() throws {
+@Test(.ownFolder) func theStartAndAPayloadAreSentWithoutWaitingForTheTick() throws {
   let recording = Recording()
   let recorder = try recording.recorder()
   recorder.start()

@@ -33,16 +33,20 @@ let package = Package(
     .target(name: "ReleaseCheck", dependencies: [processRunner], swiftSettings: strict),
     .executableTarget(
       name: "ReleaseSmoke", dependencies: [processRunner, "ReleaseCheck"], swiftSettings: strict),
+    // the one way a test here comes to a folder
+    .target(name: "TestFolder", swiftSettings: strict),
     .executableTarget(
       name: "ShellCheckTestdata", dependencies: [processRunner], swiftSettings: strict),
     .testTarget(
-      name: "ShellCheckTestdataTests", dependencies: [processRunner, "ShellCheckTestdata"],
+      name: "ShellCheckTestdataTests",
+      dependencies: [processRunner, "ShellCheckTestdata", "TestFolder"],
       swiftSettings: strict),
     .testTarget(
-      name: "ReleaseSmokeTests", dependencies: [processRunner, "ReleaseSmoke"],
+      name: "ReleaseSmokeTests", dependencies: [processRunner, "ReleaseSmoke", "TestFolder"],
       swiftSettings: strict),
     // the root's package, as an app and a server that take it by its git URL meet it
-    .testTarget(name: "RootPackageTests", dependencies: [processRunner], swiftSettings: strict),
+    .testTarget(
+      name: "RootPackageTests", dependencies: [processRunner, "TestFolder"], swiftSettings: strict),
     .testTarget(
       name: "ReleaseCheckTests", dependencies: [processRunner, "ReleaseCheck"],
       swiftSettings: strict),

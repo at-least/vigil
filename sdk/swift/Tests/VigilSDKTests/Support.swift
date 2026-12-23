@@ -5,10 +5,37 @@ import VigilWire
 
 @testable import VigilSDK
 
+/// Gives a test a folder of its own, deleted at its end, passed or failed, which `temporaryDirectory()` makes its folders
+/// in.
+struct OwnFolder: TestTrait, TestScoping {
+  @TaskLocal static var current: URL?
+
+  func provideScope(
+    for test: Test, testCase: Test.Case?, performing function: @Sendable () async throws -> Void
+  ) async throws {
+    let folder = FileManager.default.temporaryDirectory.appending(
+      path: "vigil-\(UUID().uuidString)")
+    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    do {
+      try await Self.$current.withValue(folder) { try await function() }
+    } catch {
+      try? FileManager.default.removeItem(at: folder)
+      throw error
+    }
+    try FileManager.default.removeItem(at: folder)
+  }
+}
+
+extension Trait where Self == OwnFolder {
+  static var ownFolder: Self { Self() }
+}
+
+/// A new folder in the test's own.
 func temporaryDirectory() throws -> URL {
-  let dir = FileManager.default.temporaryDirectory.appendingPathComponent(
-    "vigil-\(UUID().uuidString)")
-  try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+  let own = try #require(
+    OwnFolder.current, "the test makes a folder and has none of its own: write @Test(.ownFolder)")
+  let dir = own.appending(path: UUID().uuidString)
+  try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: false)
   return dir
 }
 

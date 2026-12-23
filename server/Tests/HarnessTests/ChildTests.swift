@@ -21,20 +21,21 @@ import Testing
   #expect(listed.text.split(separator: "\n") == ["0", "1", "2"] + lsOwn)
 }
 
-@Test func aCommandsStatusOutputFolderAndEnvironmentAreItsOwn() throws {
-  let folder = FileManager.default.temporaryDirectory
-  let ran = try run(
-    "/bin/sh", ["-c", "pwd; echo $GREETING; echo late >&2; exit 3"],
-    environment: ["GREETING=hello"], in: folder)
-  #expect(ran.end == .exited(3))
-  // pwd answers the physical path: macOS's temporary folder is under /var, a link to /private/var that Foundation's
-  // resolvingSymlinksInPath keeps
-  let resolved = unsafe try #require(realpath(folder.path, nil))
-  defer { unsafe free(resolved) }
-  let physical = unsafe String(cString: resolved)
-  #expect(ran.text == "\(physical)\nhello\nlate\n")
-  #expect(throws: HarnessError.self) {
-    try run("/no/such/program", [], environment: [], in: folder)
+@Test func aCommandsStatusOutputFolderAndEnvironmentAreItsOwn() async throws {
+  try await withFolder { folder in
+    let ran = try run(
+      "/bin/sh", ["-c", "pwd; echo $GREETING; echo late >&2; exit 3"],
+      environment: ["GREETING=hello"], in: folder)
+    #expect(ran.end == .exited(3))
+    // pwd answers the physical path: macOS's temporary folder is under /var, a link to /private/var that Foundation's
+    // resolvingSymlinksInPath keeps
+    let resolved = unsafe try #require(realpath(folder.path, nil))
+    defer { unsafe free(resolved) }
+    let physical = unsafe String(cString: resolved)
+    #expect(ran.text == "\(physical)\nhello\nlate\n")
+    #expect(throws: HarnessError.self) {
+      try run("/no/such/program", [], environment: [], in: folder)
+    }
   }
 }
 
@@ -152,12 +153,13 @@ private func blockUntilItsEnd(_ child: Child) -> (ranAtFirst: Bool, hasEnded: Bo
   }
 }
 
-@Test func aChildASignalEndedIsNotOneThatExitedWithItsNumber() throws {
-  let folder = FileManager.default.temporaryDirectory
-  let interrupted = try run("/bin/sh", ["-c", "kill -INT $$"], environment: [], in: folder)
-  #expect(interrupted.end == .signaled(SIGINT))
-  let refused = try run("/bin/sh", ["-c", "exit 2"], environment: [], in: folder)
-  #expect(refused.end == .exited(2))
+@Test func aChildASignalEndedIsNotOneThatExitedWithItsNumber() async throws {
+  try await withFolder { folder in
+    let interrupted = try run("/bin/sh", ["-c", "kill -INT $$"], environment: [], in: folder)
+    #expect(interrupted.end == .signaled(SIGINT))
+    let refused = try run("/bin/sh", ["-c", "exit 2"], environment: [], in: folder)
+    #expect(refused.end == .exited(2))
+  }
 }
 
 /// A test past the slots waits for one: with every test's servers started at once a small machine answers none in time.

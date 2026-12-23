@@ -1,19 +1,25 @@
 package vigil.sdk
 
 import java.io.File
-import java.nio.file.Files
 import java.util.concurrent.Executors
 import java.util.concurrent.ScheduledExecutorService
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
+import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.TemporaryFolder
 import vigil.sdk.Vigil.Severity
 import vigil.sdk.api.SendRecords
 
 /** Launches over one directory, each of which may end before its recorder's first tick. */
 class LaunchTest {
-    private val dir: File = Files.createTempDirectory("vigil").toFile()
+    /** The test's own folder, deleted with all it holds at its end, passed or failed. */
+    @get:Rule val folder = TemporaryFolder()
+
+    private val dir: File
+        get() = folder.root
+
     private val sent = mutableListOf<SendRecords.Input>()
 
     @Volatile private var answer: Sent = storedAtOne
@@ -42,7 +48,7 @@ class LaunchTest {
 
     @After
     fun endTheLaunches() {
-        executors.forEach { it.shutdownNow() }
+        endAll(executors)
     }
 
     private fun queuedBytes() =

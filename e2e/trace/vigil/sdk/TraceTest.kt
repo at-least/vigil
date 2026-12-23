@@ -3,11 +3,12 @@ package vigil.sdk
 import java.io.File
 import java.net.HttpURLConnection
 import java.net.URL
-import java.nio.file.Files
 import java.util.Properties
 import java.util.concurrent.Executors
 import org.junit.Assert.assertEquals
+import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.TemporaryFolder
 import vigil.sdk.api.GetSettings
 import vigil.sdk.api.SendRecords
 
@@ -17,6 +18,9 @@ import vigil.sdk.api.SendRecords
  * key, a server that carries the servers' SDK, and the file the traces' ids go to.
  */
 class TraceTest {
+    /** The test's own folder, deleted with all it holds at its end, passed or failed. */
+    @get:Rule val folder = TemporaryFolder()
+
     @Test
     fun anOperationsRequestsCarryItsTrace() {
         val given = Properties().apply { File(GIVEN).reader().use { load(it) } }
@@ -30,7 +34,7 @@ class TraceTest {
 
                 override fun ask(call: GetSettings.Input) = http.ask(call).also { answers += it }
             }
-        val dir = Files.createTempDirectory("vigil").toFile()
+        val dir = folder.root
         // an install whose fraction, 0.696 (sdk/testdata/sampling.json), is under the test's rate
         writeAtomically(
             File(dir, "install_id"),

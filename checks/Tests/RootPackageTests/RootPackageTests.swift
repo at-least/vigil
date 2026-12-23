@@ -1,5 +1,6 @@
 import Foundation
 import ProcessRunner
+import TestFolder
 import Testing
 
 // The root Package.swift as those who take it meet it: a git repository of the files here, at a commit, taken by a package
@@ -18,13 +19,19 @@ private struct Resolved: Decodable {
 }
 
 /// Runs `body` with the path of a package, made in a folder of its own, that takes `product` of this repository without the
-/// trait and imports it, and with that of an empty cache for SwiftPM; the folder is deleted after.
+/// trait and imports it, with that of an empty cache for SwiftPM, and with the environment SwiftPM is run in, whose
+/// temporary folder is in the test's: it leaves its lock files there. The folder is deleted after.
 private func withoutTheTrait<Found>(
-  _ product: String, _ body: (_ package: String, _ cache: String) throws -> Found
+  _ product: String,
+  _ body: (_ package: String, _ cache: String, _ environment: ProgramEnvironment) throws -> Found
 ) throws -> Found {
-  let folder = FileManager.default.temporaryDirectory
-    .appending(path: "vigil-root-package-\(UUID().uuidString)")
-  defer { try? FileManager.default.removeItem(at: folder) }
+  try withFolder { folder in try withoutTheTrait(product, in: folder, body) }
+}
+
+private func withoutTheTrait<Found>(
+  _ product: String, in folder: URL,
+  _ body: (_ package: String, _ cache: String, _ environment: ProgramEnvironment) throws -> Found
+) throws -> Found {
   // what the root's targets are built from
   let vigil = folder.appending(path: "vigil")
   for path in ["Package.swift", "sdk/swift/Sources", "sdk/swift-server/Sources"] {
@@ -59,15 +66,19 @@ private func withoutTheTrait<Found>(
 
     """
   try Data(manifest.utf8).write(to: package.appending(path: "Package.swift"))
-  return try body(package.path, folder.appending(path: "cache").path)
+  let temporary = folder.appending(path: "temporary")
+  try FileManager.default.createDirectory(at: temporary, withIntermediateDirectories: false)
+  return try body(
+    package.path, folder.appending(path: "cache").path,
+    .ofThisProcess(adding: ["TMPDIR": temporary.path]))
 }
 
 /// Each package more would be fetched, and pinned, by every app that takes vigil's SDK.
 @Test func anAppThatTakesThisRepositoryPinsItAlone() throws {
-  let pins = try withoutTheTrait("VigilSDK") { package, cache in
-    _ = try answer([
-      "swift", "package", "--package-path", package, "--cache-path", cache, "resolve",
-    ])
+  let pins = try withoutTheTrait("VigilSDK") { package, cache, environment in
+    _ = try answer(
+      ["swift", "package", "--package-path", package, "--cache-path", cache, "resolve"],
+      environment: environment)
     let resolved = try Data(contentsOf: URL(fileURLWithPath: "\(package)/Package.resolved"))
     return try JSONDecoder().decode(Resolved.self, from: resolved).pins.map(\.identity)
   }
@@ -82,8 +93,10 @@ private func withoutTheTrait<Found>(
 
 /// The first error is the one its reader mends, and `no such module` names no trait. DESIGN.md gives the same line.
 @Test func aServerThatForgotTheTraitIsToldTheLineToWrite() throws {
-  let (end, text) = try withoutTheTrait("VigilServer") { package, cache in
-    try attempt(["swift", "build", "--package-path", package, "--cache-path", cache])
+  let (end, text) = try withoutTheTrait("VigilServer") { package, cache, environment in
+    try attempt(
+      ["swift", "build", "--package-path", package, "--cache-path", cache], environment: environment
+    )
   }
   #expect(end != .exited(0))
   let line =

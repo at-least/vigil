@@ -116,7 +116,7 @@ private final class Install: Sendable {
 
 /// An install vigil has not answered yet sends its problems alone, with the lines before each, and asks for its
 /// settings, which the next launch samples by; no start, no line of itself.
-@Test func anInstallWithNoSettingsYetSendsItsProblemsAlone() throws {
+@Test(.ownFolder) func anInstallWithNoSettingsYetSendsItsProblemsAlone() throws {
   let device = try Install()
   let first = device.launch()
   first.log(.info, "opened the cart", site: site)
@@ -147,7 +147,7 @@ private final class Install: Sendable {
 
 /// An install outside the sample sends no line of itself and counts no session: each problem (a logged error, a
 /// MetricKit payload) goes with the last 50 lines the device kept, this launch's and the ones' before.
-@Test func anInstallNotSampledSendsItsProblemsWithTheirContextAlone() throws {
+@Test(.ownFolder) func anInstallNotSampledSendsItsProblemsWithTheirContextAlone() throws {
   let device = try Install()
   try device.keep(rate: 0.5)
   device.sender.answer = .stored(settings(rate: 0.5))
@@ -184,7 +184,7 @@ private final class Install: Sendable {
 
 /// Every answer carries the settings, which the next launch samples by: a launch's sampling is fixed at its start. A
 /// launch asks for them when none were answered in a day or the last answer was another release's.
-@Test func theSettingsReachAnInstallInEveryAnswer() throws {
+@Test(.ownFolder) func theSettingsReachAnInstallInEveryAnswer() throws {
   let device = try Install()
   try device.keep(rate: 1)
   let first = device.launch()
@@ -214,7 +214,7 @@ private final class Install: Sendable {
 /// A launch samples by no settings vigil may no longer hold: answered more than two days ago, or in the clock's
 /// future, or kept in a file that cannot be read, they are none: the launch sends its problems alone, at no rate vigil
 /// checks, and asks again.
-@Test func settingsVigilMayNoLongerHoldAreNone() throws {
+@Test(.ownFolder) func settingsVigilMayNoLongerHoldAreNone() throws {
   let device = try Install()
   let twoDays = KeptSettings.rateHeldFor
   let kept: [() throws -> Void] = [
@@ -238,7 +238,7 @@ private final class Install: Sendable {
 
 /// A launch asks before it sends; vigil out of reach holds the batches back with the call, and a refusal of the call,
 /// said in a line, holds back none.
-@Test func aSettingsCallGoesFirstAndARefusalHoldsNoBatchBack() throws {
+@Test(.ownFolder) func aSettingsCallGoesFirstAndARefusalHoldsNoBatchBack() throws {
   let device = try Install()
   // answered a day and a minute ago: due, and still held, so the launch is sampled
   try device.keep(rate: 1, answeredAt: device.clock.now - KeptSettings.maxAge - 60)
@@ -267,7 +267,7 @@ private final class Install: Sendable {
 
 /// The ring keeps the lines a sampled launch sent too: a problem of the launch after, outside the sample, goes with
 /// them.
-@Test func theRingKeepsTheLinesASampledLaunchSent() throws {
+@Test(.ownFolder) func theRingKeepsTheLinesASampledLaunchSent() throws {
   let device = try Install()
   try device.keep(rate: 1)
   device.sender.answer = .stored(settings(rate: 0.5))
@@ -282,7 +282,7 @@ private final class Install: Sendable {
 
 /// A new install id, made for one that could not be read, samples by no settings the install before it kept: it asks
 /// vigil for its own, which tells vigil of the release it runs.
-@Test func aNewInstallIDAsksForItsOwnSettings() throws {
+@Test(.ownFolder) func aNewInstallIDAsksForItsOwnSettings() throws {
   let device = try Install()
   try device.keep(rate: 1)
   try Data("not-a-uuid".utf8).write(to: device.dir.appending(path: "install_id"))
@@ -298,7 +298,7 @@ private final class Install: Sendable {
 
 /// Settings of the id before go whatever they are, a directory in their place too: the launch records, takes none of
 /// them, asks for its own and keeps the answer.
-@Test func theSettingsOfTheIDBeforeGoWhateverTheyAre() throws {
+@Test(.ownFolder) func theSettingsOfTheIDBeforeGoWhateverTheyAre() throws {
   let device = try Install()
   let kept = device.dir.appending(path: "settings")
   try FileManager.default.createDirectory(at: kept, withIntermediateDirectories: true)
@@ -315,7 +315,7 @@ private final class Install: Sendable {
 
 /// A line at or above the launch's threshold is a logged error; a threshold word this SDK does not know is error, so
 /// no info or warn line sends a report.
-@Test func aLineAtOrAboveTheThresholdTakesItsSite() throws {
+@Test(.ownFolder) func aLineAtOrAboveTheThresholdTakesItsSite() throws {
   for (threshold, logged) in [
     (API.LogSeverity.warn, ["warn", "error", "fatal"]), (.error, ["error", "fatal"]),
     (API.LogSeverity(rawValue: "loud"), ["error", "fatal"]),
@@ -337,7 +337,7 @@ private final class Install: Sendable {
 
 /// A sampled install sends its launch, its lines and every operation, ok or failed, in the launch's batches; each
 /// operation is one of a trace whose `traceparent` says sampled, with the rate vigil set in its `tracestate`.
-@Test func aSampledInstallSendsItsLaunchLinesAndOperations() throws {
+@Test(.ownFolder) func aSampledInstallSendsItsLaunchLinesAndOperations() throws {
   let device = try Install()
   try device.keep(rate: 1)
   let recorder = device.launch()
@@ -368,7 +368,7 @@ private final class Install: Sendable {
 
 /// A line logged while an operation runs carries its trace and span: the operation begun last and not yet ended,
 /// whatever thread logs it; `operations.running` holds the ones running alone.
-@Test func anOperationsLinesAreInItsTrace() throws {
+@Test(.ownFolder) func anOperationsLinesAreInItsTrace() throws {
   let device = try Install()
   try device.keep(rate: 1)
   let recorder = device.launch()
@@ -409,7 +409,7 @@ private final class Install: Sendable {
 /// An operation a killed launch never ended is a failure at the next start, under the launch that began it unless
 /// that one was sampled at another rate than the running launch, its duration to the last line that launch wrote:
 /// under a sampled launch as an operation, else as its problem, one a name with how many, with its context.
-@Test func anOperationNotEndedIsAFailureAtTheNextStart() throws {
+@Test(.ownFolder) func anOperationNotEndedIsAFailureAtTheNextStart() throws {
   let device = try Install()
   let first = device.launch()
   _ = first.begin("checkout", attributes: [:])
@@ -477,7 +477,7 @@ private final class Install: Sendable {
 /// An install outside the sample sends an operation's problem (a failure, or a run past its name's budget) once a
 /// launch for each name, at the tick, with the times it came, and its context; an operation that is none, nothing.
 /// Its trace says unsampled.
-@Test func anOperationsProblemOutsideTheSampleIsSentOnceALaunchWithItsCount() throws {
+@Test(.ownFolder) func anOperationsProblemOutsideTheSampleIsSentOnceALaunchWithItsCount() throws {
   let device = try Install()
   try device.keep(
     rate: 0.5,
@@ -525,7 +525,7 @@ private final class Install: Sendable {
 
 /// With no settings, an operation's `tracestate` is none: its rate is no rate vigil set. One named "" is not
 /// recorded, said in a line; a name and an attribute are cut to the bytes vigil takes, at a character's start.
-@Test func anOperationWithNoSettingsCarriesNoRate() throws {
+@Test(.ownFolder) func anOperationWithNoSettingsCarriesNoRate() throws {
   let device = try Install()
   let recorder = device.launch()
   let operation = recorder.begin("checkout", attributes: [:])
@@ -555,7 +555,7 @@ private final class Install: Sendable {
 /// What an operation holds is cut to what vigil takes (a name and a key to 128 bytes, a value and a reason to 1,024,
 /// its first 32 attributes), and an app that never ends one cannot grow what the SDK keeps of them: past 100 running,
 /// one more is not recorded, said in a line.
-@Test func anOperationIsCutToWhatVigilTakesAndItsRunningOnesAreBounded() throws {
+@Test(.ownFolder) func anOperationIsCutToWhatVigilTakesAndItsRunningOnesAreBounded() throws {
   let device = try Install()
   try device.keep(rate: 1)
   let recorder = device.launch()
@@ -595,7 +595,7 @@ private final class Install: Sendable {
 
 /// A launch stopped by its disk before its queue opened leaves the operations the launch before never ended: the next
 /// launch records them.
-@Test func aLaunchStoppedBeforeItsQueueOpenedLeavesTheNotEndedToTheNext() throws {
+@Test(.ownFolder) func aLaunchStoppedBeforeItsQueueOpenedLeavesTheNotEndedToTheNext() throws {
   let device = try Install()
   let first = device.launch()
   _ = first.begin("checkout", attributes: [:])
@@ -621,7 +621,7 @@ private final class Install: Sendable {
 /// The settings kept name the release they were answered to, and the next launch of another asks again. A batch a
 /// launch of the release before left is sent after the running launch asked: its answer is not kept under that
 /// release, or the next launch would ask once more.
-@Test func anOlderReleasesBatchLeavesTheSettingsKeptForTheRunningOne() throws {
+@Test(.ownFolder) func anOlderReleasesBatchLeavesTheSettingsKeptForTheRunningOne() throws {
   let device = try Install()
   try device.keep(rate: 1, version: "2.1")
   let before = device.launch("2.1")

@@ -3,17 +3,22 @@ package vigil.sdk
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.PrintStream
-import java.nio.file.Files
 import java.util.UUID
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
+import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.TemporaryFolder
 import vigil.sdk.api.JVMFrame
 import vigil.sdk.api.SendRecords
 
 class VigilTest {
-    private val dir: File = Files.createTempDirectory("vigil").toFile()
+    /** The test's own folder, deleted with all it holds at its end, passed or failed. */
+    @get:Rule val folder = TemporaryFolder()
+
+    private val dir: File
+        get() = folder.root
 
     /** vigil refuses a launch that names an empty release: an app with no versionName throws. */
     @Test
@@ -113,7 +118,7 @@ class VigilTest {
                 1,
             )
         r.tickNow()
-        executor.shutdownNow()
+        endAll(listOf(executor))
         assertEquals(r.installId, File(dir, "install_id").readText())
         assertEquals(
             listOf("vigil.install status=unreadable_id action=new_install"),

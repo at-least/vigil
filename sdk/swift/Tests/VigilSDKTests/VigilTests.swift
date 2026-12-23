@@ -7,7 +7,7 @@ import VigilWire
 
 /// MetricKit names a frame's binary, not whose it is: the SDK lists the bundle's own, the executable and each
 /// embedded framework by the name of its `.framework` directory.
-@Test func theAppsBinariesAreItsExecutableAndItsEmbeddedFrameworks() throws {
+@Test(.ownFolder) func theAppsBinariesAreItsExecutableAndItsEmbeddedFrameworks() throws {
   let frameworks = try temporaryDirectory()
   for name in ["Connect.framework", "AnalyticsSDK.framework", "libswiftCore.dylib", "notes.txt"] {
     try FileManager.default.createDirectory(

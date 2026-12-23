@@ -4,10 +4,11 @@ package vigil.sdk
 
 import java.io.File
 import java.io.IOException
-import java.nio.file.Files
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertThrows
+import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.TemporaryFolder
 import vigil.sdk.api.BatchRecord
 import vigil.sdk.api.JVMFrame
 import vigil.sdk.api.JVMSite
@@ -15,7 +16,11 @@ import vigil.sdk.api.LogSite
 import vigil.sdk.api.LoggedError
 
 class LogQueueTest {
-    private val dir: File = Files.createTempDirectory("logqueue").toFile()
+    /** The test's own folder, deleted with all it holds at its end, passed or failed. */
+    @get:Rule val folder = TemporaryFolder()
+
+    private val dir: File
+        get() = folder.root
 
     private fun launch(version: String) = launchOf(version)
 
@@ -32,8 +37,7 @@ class LogQueueTest {
     fun aContextThatWouldPassTheCapIsLeftOutAndTheProblemSent() {
         val logged = loggedAt(5)
         for ((lineChars, contextLines) in listOf(10 to 3, 2_000 to 0)) {
-            val folder = Files.createTempDirectory("logqueue").toFile()
-            val q = LogQueue(folder, 4_000)
+            val q = LogQueue(folder.newFolder(), 4_000)
             q.open(launch("219").copy(sampled = false), nowMs = 10, pid = 1)
             repeat(3) { q.append(line("x".repeat(lineChars))) }
             q.release(
@@ -58,14 +62,14 @@ class LogQueueTest {
         val cap = 4_000L
         val past =
             (900..1_400).filter { lineChars ->
-                val folder = Files.createTempDirectory("logqueue").toFile()
-                val q = LogQueue(folder, cap)
+                val own = folder.newFolder()
+                val q = LogQueue(own, cap)
                 q.open(launch("219").copy(sampled = false), nowMs = 10, pid = 1)
                 repeat(3) { q.append(line("x".repeat(lineChars))) }
                 val held = checkNotNull(q.hold(BatchRecord.loggedError(loggedAt(5))))
                 q.release(held, count = Long.MAX_VALUE)
                 val sizes = q.batches().map { it.length() }
-                folder.deleteRecursively()
+                own.deleteRecursively()
                 sizes.any { it > cap }
             }
         assertEquals(
@@ -168,13 +172,13 @@ class LogQueueTest {
      */
     @Test
     fun aBatchAtTheCapIsSealedAndOneAByteShortOfRoomIsNot() {
-        val measure = LogQueue(Files.createTempDirectory("measure").toFile(), Long.MAX_VALUE)
+        val measure = LogQueue(folder.newFolder(), Long.MAX_VALUE)
         measure.open(launch("219"), nowMs = 10, pid = 1)
         measure.append(line("x".repeat(500)))
         measure.seal()
         val size = measure.batches().maxOf { it.length() }
         for ((cap, sealed) in listOf(size to true, size - 1 to false)) {
-            val q = LogQueue(Files.createTempDirectory("cap").toFile(), cap)
+            val q = LogQueue(folder.newFolder(), cap)
             q.open(launch("219"), nowMs = 10, pid = 1)
             q.append(line("x".repeat(500)))
             assertEquals("a cap of $cap bytes", sealed, q.seal().sealed)
