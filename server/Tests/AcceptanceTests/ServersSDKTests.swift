@@ -332,8 +332,15 @@ private func makeService(_ server: Server, key: String, _ service: String, rate:
       $0.hasPrefix("span GET /caller ")
     }
     let asked = try #require(ofTheRequest)
-    for kept in ["url.path", "shop-app/3", "http.request.method", "GET", "200"] {
-      #expect(asked.contains(kept), "\(kept) in \(asked)")
+    for (key, value) in [
+      ("http.request.method", "GET"), ("url.path", "/caller"),
+      ("user_agent.original", "shop-app/3"),
+      ("http.response.status_code", "200"),
+    ] {
+      // JSON may write "/" as "\/"
+      let isKept = asked.replacingOccurrences(of: "\\/", with: "/").contains(
+        #"{"key":"\#(key)","value":"\#(value)"}"#)
+      #expect(isKept, "\(key) \(value) in \(asked)")
     }
     let ofItsLine = stored.split(separator: "\n").first { $0.hasPrefix("line Request ") }
     let line = try #require(ofItsLine, "Hummingbird's line of the request")
