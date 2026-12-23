@@ -164,7 +164,7 @@ func read(_ input: Input) {
     // lookup: the mapping's bytes, found by its id
     _ = try? symbolicate(
       sent, files: [DebugID(kind: .r8Mapping, id: id.rawValue): input.bytes], budget: &report,
-      sharing: maxBytes)
+      sharing: WorkBudget(bytes: maxBytes, steps: maxSteps))
   case .tombstone:
     var budget = WorkBudget(reading: input.bytes.count)
     let crash = try? readTombstone(input.bytes, budget: &budget)

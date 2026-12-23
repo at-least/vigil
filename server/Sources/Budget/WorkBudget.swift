@@ -98,24 +98,29 @@ public struct TooMuchWork: Error, Equatable, Sendable, CustomStringConvertible {
 /// What any input may spend, whatever its size: the work a reader does once, and a small report's lookups.
 public let baseBytes = 64 << 20
 public let baseSteps = 16 << 20
-/// What each byte read may spend beyond the base. The native fixtures under server/testdata hold at most 6.1
-/// bytes and take 2.8 steps a byte (a dSYM of a small Swift app); this package's own test build, 156 MB with its debug
-/// info, takes 1.4 steps a byte, 211 of the 1,074 million it has, and draws 644 MiB at its most, 4.3 bytes a byte, where
-/// the process grew by as much, and the table it leaves 151. An R8 mapping of 65 MB, synthesized as R8 writes one and no
-/// real app's, was read once: its 32,540 classes and 390,480 methods, with their names, arguments, lines and headers,
-/// spend 3.1 bytes and 1.8 steps a byte, 191 of the 1,062 MiB, where the process grew by 130, and 119 million of the 540
-/// million steps it has.
+/// What each byte read may spend beyond the base. The native fixtures under server/testdata hold at most 6.1 bytes and
+/// take 2.8 steps a byte (a dSYM of a small Swift app); this package's own test build, 156 MB with its debug info,
+/// takes 1.4 steps a byte, 211 of the 1,272 million it has, and draws 644 MiB at its most, 4.3 bytes a byte, where the
+/// process grew by as much, and the table it leaves 151. A release build of the same tests, 107.5 MB of debug sections
+/// and symbols without the code and the sections that are not read, takes 4.1 steps a byte for its inlined calls, 441
+/// million, and leaves a table of 239 MiB. An R8 mapping of 65 MB, synthesized as R8 writes one and no real app's, was
+/// read once: its 32,540 classes and 390,480 methods, with their names, arguments, lines and headers, spend 3.1 bytes
+/// and 1.8 steps a byte, 191 of the 1,062 MiB, where the process grew by 130, and 119 million of the 540 million steps
+/// it has.
 public let bytesPerByteRead = 16
 public let stepsPerByteRead = 8
 /// The most any input may hold, whatever its size, and a report's symbol files with what is made of them: the server's
 /// worker and upload must fit beside each other in a few GiB. A native file at 6.1 bytes a byte passes it past some
 /// 225 MB, and one as this package's past some 300 MB; a mapping at 3.1 past some 390 MB.
 public let maxBytes = 1_536 << 20
-/// The most steps any input may take, whatever its size, and a report's symbol files together, so that a crafted file ends
-/// in seconds however large it is: in a release build the files crafted to make a step dear took 1 to 12 ns for each, and
-/// 26 ns in a mapping of nothing but short class lines, which passes `maxBytes` first. So does a file at the rates
-/// above.
-public let maxSteps = 1 << 30
+/// The most steps any input may take, whatever its size, and a report's symbol files together, so that crafted ones
+/// hold the worker half a minute at the most however large they are: in a release build the files crafted to make a
+/// step dear took 1 to 12 ns for each, and 26 ns in a mapping of nothing but short class lines, which passes `maxBytes`
+/// first. So does one file at any rate above. A report's files together may come to the steps first, as a file that was
+/// read gives back the bytes of its reading and none of its steps: at 4.1 steps a byte from some 520 MB together, at
+/// 2.8 from some 760 MB, where what their tables hold leaves them room for so much. Three of that release build, 1,324
+/// million steps, are read in one report, in 10 s.
+public let maxSteps = 1 << 31
 
 /// What an array holds for one element: twice its size, as it grows by doubling.
 public func inArray<Element>(_: Element.Type) -> Int {

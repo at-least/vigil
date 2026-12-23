@@ -1586,16 +1586,17 @@ Each was met in the Go server this one replaces or in the Swift ports, but 16, w
     longer it gives back, `letGo`) and the steps of its
     loops: `WorkBudget(reading:)` gives `baseBytes` and `baseSteps`, and `bytesPerByteRead` and
     `stepsPerByteRead` for each byte read, and never more bytes than `maxBytes` nor more steps than `maxSteps`; what real files take of them, and how large a file
-    they leave readable, stands beside those numbers. A spent budget throws `TooMuchWork`: the upload answers 400,
+    they leave readable, stands beside those numbers. One file at the rates measured passes `maxBytes` first; a report's
+    files together may come to `maxSteps` first, as the steps of one that was read stay spent. A spent budget throws `TooMuchWork`: the upload answers 400,
     and tells a file that passed the bound its size gives (`UploadRefusal.tooMuchWork`) from one too large for what the
     server may hold (`tooLarge`), which uploading it again does not mend; a symbol file the
     worker parses, within a budget of its own size, names no frame (`unreadable`), and one that parsed names none from
     the frame on whose lookup passes the budget that the lookups of the report share, one of the body's size; a report whose body costs more than
     such a budget is `raw(tooMuchWork)`. Either way the report is stored, so no later pass reads it again, each
     frame with which kind of reason left it unread (`Unreadable`), and the journal says what was found. A report's symbol files and their
-    parsing share `maxBytes` (`symbolicate`'s `sharing`, which the worker gives it, as the upload
-    gives `identify` its own, so a test sets it small) and the
-    steps of one file as large as all of them: files
+    parsing share `maxBytes`, and the steps of one file as large as all of them, `maxSteps` at the most
+    (`symbolicate`'s `sharing`, which the worker gives it, as the upload gives `identify` its own, so a test sets it
+    small): files
     past `maxBytes` together leave the report `raw(tooMuchWork)`, by their sizes and before one is read, and a file parsed once the
     others spent the rest names no frame, so a report naming many large files costs no more than one budget. A file
     that was read holds of it what its table or its mapping does, all that was made to read it being let go

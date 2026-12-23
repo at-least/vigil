@@ -584,9 +584,12 @@ compares them with the server's events.
       hold` little of it, this file is too large by itself, and only a raised `maxBytes` lets it be read; where they hold
       much, the report's files are too large together, and each may be read in a report that names it alone. Raising
       `maxBytes` costs as much memory for the worker's read, and as much again for an upload's beside it.
-    - `passes the` number of `steps a report's symbol files share`: as with the bytes, the file is right where it is not
-      crafted, and `the others took` says how much of the steps was theirs. The number is what one file as large as all of
-      them may take, `maxSteps` at the most, which bounds the time the worker is held.
+    - `passes the` number of `steps a report's symbol files share`: the file is right where the build wrote it, and `the
+      others took` says how much of the steps was theirs. The number is what one file as large as all of them may take,
+      `maxSteps` (beside `maxBytes`) at the most, and grows with the files where it is less. Where `the others took` much,
+      the report's files take too many together, and each may be read in a report that names it alone; where they took
+      little, this file takes them by itself, which no build's file was measured to. `maxSteps` says beside it from what
+      size together a release build's files come to it. Raising it lets a crafted file hold the worker as much longer.
     - `more than an input of its size needs`: no build tool makes such a file, or a real one costs more than the numbers
       beside `maxBytes` were measured to: where the file is the build's own, measure it before they are raised.
     - `looking up the report's frames`: the report's frames took more, and not the file, which is right: a report's

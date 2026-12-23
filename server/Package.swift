@@ -230,7 +230,7 @@ let package = Package(
     .testTarget(
       name: "SymbolicateTests",
       dependencies: [
-        "Symbolicate", "Retrace", "Reports", "Domain", "Budget", "CraftedInputs",
+        "DebugInfo", "Symbolicate", "Retrace", "Reports", "Domain", "Budget", "CraftedInputs",
         .product(name: "VigilWire", package: "swift"),
       ],
       swiftSettings: strict),

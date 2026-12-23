@@ -88,18 +88,19 @@ private func cutForTheJournal(_ text: String) -> String {
 
 /// Names a report's frames with the bytes of the symbol files of `debugIDs(of:isAppOwn:)` that were uploaded; each file is
 /// parsed here once for the report, within a budget of its own size that the report's files share, so the files' bytes
-/// and their parsing together stay within `sharing` (the server's is `maxBytes`) and the steps of their parsing within
-/// those of one file as large as all: files past `sharing` together leave the report `tooMuchWork`, and one parsed once
-/// the others spent the rest is unreadable. Looking the frames up draws from one budget as large as the report's: a file
+/// and their parsing together stay within the bytes of `sharing` and the steps of their parsing within its steps, and
+/// within those of one file as large as all (the server's are `maxBytes` and `maxSteps`): files past its bytes together
+/// leave the report `tooMuchWork`, and one parsed once the others spent the rest is unreadable. Looking the frames up draws from one budget as large as the report's: a file
 /// whose lookups pass it is unreadable from that frame on, and what was named before stays. The report's `budget` is
 /// drawn for its frames alone.
 // lookup: a symbol file's bytes, found by its id
 public func symbolicate(
-  _ report: SentReport, files: [DebugID: [UInt8]], budget: inout WorkBudget, sharing: Int
+  _ report: SentReport, files: [DebugID: [UInt8]], budget: inout WorkBudget,
+  sharing: WorkBudget
 ) throws(Unresolved) -> SymbolicatedReport {
   // bounded: a turn a symbol file, which the worker read whole
   let held = files.values.reduce(0) { $0 + $1.count }
-  guard held <= sharing else {
+  guard held <= sharing.bytesLimit else {
     throw .tooMuchWork
   }
   var parsed = ParsedFiles(
@@ -153,9 +154,9 @@ private struct ParsedFiles {
 
   // lookup: a symbol file's bytes, found by its id
   let files: [DebugID: [UInt8]]
-  /// The bytes the files and what is made of them may hold together, and the steps their parsing may take together: those
-  /// of a file as large as all of them.
-  let sharing: Int
+  /// The bytes the files and what is made of them may hold together, and the most steps their parsing may take together.
+  let sharing: WorkBudget
+  /// The steps it may: those of a file as large as all of them, and no more than `sharing` has.
   let sharedSteps: Int
   /// The bytes the files and what is made of those parsed hold, and the steps their parsing took.
   private var held: Int
@@ -178,11 +179,11 @@ private struct ParsedFiles {
   }
 
   // lookup: a symbol file's bytes, found by its id
-  init(files: [DebugID: [UInt8]], held: Int, sharing: Int, lookups: WorkBudget) {
+  init(files: [DebugID: [UInt8]], held: Int, sharing: WorkBudget, lookups: WorkBudget) {
     self.files = files
     self.held = held
     self.sharing = sharing
-    sharedSteps = WorkBudget(reading: held).stepsLimit
+    sharedSteps = min(WorkBudget(reading: held).stepsLimit, sharing.stepsLimit)
     self.lookups = lookups
   }
 
@@ -222,7 +223,8 @@ private struct ParsedFiles {
     }
     let own = WorkBudget(reading: bytes.count)
     var budget = WorkBudget(
-      bytes: min(own.bytesLimit, sharing - held), steps: min(own.stepsLimit, sharedSteps - taken))
+      bytes: min(own.bytesLimit, sharing.bytesLimit - held),
+      steps: min(own.stepsLimit, sharedSteps - taken))
     let file: File<Parsed>
     do throws(SymbolFileError) {
       file = .read(try read(bytes, &budget))
@@ -250,13 +252,18 @@ private struct ParsedFiles {
   /// files leave of what all share, said with how much of it is theirs, so that a file too large by itself is told from
   /// files too large together.
   private func whatItPassed(_ spent: TooMuchWork, own: WorkBudget, count: Int) -> String {
-    let ownLimit = spent.resource == .bytes ? own.bytesLimit : own.stepsLimit
-    if spent.limit == ownLimit {
+    let isOwn =
+      switch spent.resource {
+      case .bytes: spent.limit == own.bytesLimit
+      // a file so large that its size alone gives it all the steps there are met those, and not what its size gives
+      case .steps: spent.limit == own.stepsLimit && own.stepsLimit < sharing.stepsLimit
+      }
+    if isOwn {
       return spent.description
     }
     return switch spent.resource {
     case .bytes:
-      "this file's \(count) bytes and what is made of them pass the \(sharing) bytes a report's symbol files share, of which the others hold \(held - count)"
+      "this file's \(count) bytes and what is made of them pass the \(sharing.bytesLimit) bytes a report's symbol files share, of which the others hold \(held - count)"
     case .steps:
       "reading this file's \(count) bytes passes the \(sharedSteps) steps a report's symbol files share, of which the others took \(taken)"
     }

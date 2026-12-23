@@ -52,14 +52,14 @@ extension Service {
       let stored = try await store.read { tx in
         try tx.symbolFiles(project: waiting.projectID, ids: ids)
       }
-      // the bytes the report's symbol files and their parsing share, which symbolicate holds
-      let sharing = maxBytes
+      // the bytes the report's symbol files and their parsing share, and the steps, which symbolicate holds
+      let sharing = WorkBudget(bytes: maxBytes, steps: maxSteps)
       // asked of them all before one is read, as files that pass it together are not to be held to find that out
       var held = 0
       for file in stored {
         held += try readFile(.symbolFile(file.debugID), file.blobKey, blobs.size(of:))
       }
-      guard held <= sharing else { throw Unresolved.tooMuchWork }
+      guard held <= sharing.bytesLimit else { throw Unresolved.tooMuchWork }
       // lookup: a symbol file's bytes, found by its id
       var files: [DebugID: [UInt8]] = [:]
       for file in stored {

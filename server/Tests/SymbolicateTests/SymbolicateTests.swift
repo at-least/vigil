@@ -19,7 +19,7 @@ func readReport(_ kind: ReportKind, body: Data) throws(Unresolved) -> SentReport
 /// `symbolicate` within a budget a small report has, as the worker reads it.
 func resolve(_ report: SentReport, files: [DebugID: [UInt8]]) throws(Unresolved) -> Resolved {
   var budget = WorkBudget(reading: 0)
-  return try symbolicate(report, files: files, budget: &budget, sharing: maxBytes).resolved
+  return try symbolicate(report, files: files, budget: &budget, sharing: allThereIs).resolved
 }
 
 func diagnostic() throws -> SentReport {
@@ -66,7 +66,8 @@ func nativeFrames(_ resolved: Resolved) -> [NativeFrame] {
   func symbolicated(sharing: Int) throws -> (named: Int, unreadable: [UnreadableFile]) {
     var budget = WorkBudget(reading: 0)
     let read = try symbolicate(
-      report, files: [crasher: library], budget: &budget, sharing: sharing)
+      report, files: [crasher: library], budget: &budget,
+      sharing: WorkBudget(bytes: sharing, steps: maxSteps))
     return (Namings(read.resolved).named, read.unreadableFiles)
   }
   let whole = try symbolicated(sharing: maxBytes)
@@ -96,11 +97,13 @@ func nativeFrames(_ resolved: Resolved) -> [NativeFrame] {
   var budget = WorkBudget(reading: 0)
   #expect(throws: Unresolved.tooMuchWork) {
     _ = try symbolicate(
-      report, files: files, budget: &budget, sharing: library.count + 9)
+      report, files: files, budget: &budget,
+      sharing: WorkBudget(bytes: library.count + 9, steps: maxSteps))
   }
   var within = WorkBudget(reading: 0)
   let read = try symbolicate(
-    report, files: files, budget: &within, sharing: library.count + 10)
+    report, files: files, budget: &within,
+    sharing: WorkBudget(bytes: library.count + 10, steps: maxSteps))
   #expect(Namings(read.resolved).named == 0)
 }
 

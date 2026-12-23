@@ -1,5 +1,6 @@
 import Budget
 import CraftedInputs
+import DebugInfo
 import Domain
 import Foundation
 import Reports
@@ -9,6 +10,8 @@ import Testing
 @testable import Symbolicate
 
 let craftedID = String(repeating: "ab", count: 32)
+/// What the worker gives a report's symbol files.
+let allThereIs = WorkBudget(bytes: maxBytes, steps: maxSteps)
 
 /// A stack's frames each name a method that 200,000 methods of a mapping share.
 @Test func anExceptionsFramesAreRetracedUpToItsBound() throws {
@@ -74,7 +77,7 @@ private func javaCrash(frames: [String]) throws -> SentReport {
   var budget = WorkBudget(reading: 0)
   let read = try symbolicate(
     try crash(at: [0x10, 0x20]), files: [craftedLibrary: Array("no ELF".utf8)], budget: &budget,
-    sharing: maxBytes)
+    sharing: allThereIs)
   #expect(Namings(read.resolved).unreadable == 2)
   #expect(
     nativeFrames(read.resolved).allSatisfy {
@@ -89,7 +92,7 @@ private func javaCrash(frames: [String]) throws -> SentReport {
   var budget = WorkBudget(reading: 0)
   let universal: [UInt8] = [0xca, 0xfe, 0xba, 0xbe] + [UInt8](repeating: 0, count: 12)
   let read = try symbolicate(
-    try crash(at: [0x10]), files: [craftedLibrary: universal], budget: &budget, sharing: maxBytes)
+    try crash(at: [0x10]), files: [craftedLibrary: universal], budget: &budget, sharing: allThereIs)
   #expect(
     nativeFrames(read.resolved).map(\.naming) == [
       .unreadable(craftedLibrary, why: .noSliceOfItsID)
@@ -102,7 +105,7 @@ private func javaCrash(frames: [String]) throws -> SentReport {
   var budget = WorkBudget(reading: 0)
   let library = Crafted.elfLibraryOfALongRefusedSectionName(length: 1_000_000)
   let read = try symbolicate(
-    try crash(at: [0x10]), files: [craftedLibrary: library], budget: &budget, sharing: maxBytes)
+    try crash(at: [0x10]), files: [craftedLibrary: library], budget: &budget, sharing: allThereIs)
   let reason = try #require(read.unreadableFiles.first?.reason)
   #expect(reason.hasPrefix("malformed symbol file: "), "\(reason)")
   #expect(reason.hasSuffix("AAA…"), "\(reason)")
@@ -121,7 +124,7 @@ private func javaCrash(frames: [String]) throws -> SentReport {
   var budget = WorkBudget(reading: 0)
   let read = try symbolicate(
     try javaCrash(frames: ["a.a"]), files: [craftedMapping: mapping], budget: &budget,
-    sharing: maxBytes)
+    sharing: allThereIs)
   #expect(Namings(read.resolved).unreadable == 1)
   #expect(
     read.unreadableFiles == [
@@ -142,7 +145,7 @@ private func javaCrash(frames: [String]) throws -> SentReport {
   var budget = WorkBudget(reading: 0)
   let read = try symbolicate(
     try crash(at: [0x10, 0x20, 0x30, 0x20, 0x40]), files: [craftedLibrary: library],
-    budget: &budget, sharing: maxBytes)
+    budget: &budget, sharing: allThereIs)
   #expect(Namings(read.resolved).named == 5)
   #expect(read.unreadableFiles == [])
   let refused = try #require(read.refusedNames.first)
@@ -162,7 +165,7 @@ private func javaCrash(frames: [String]) throws -> SentReport {
   var budget = WorkBudget(bytes: 1 << 20, steps: ofTwoNames)
   let read = try symbolicate(
     try crash(at: [0x10, 0x20, 0x30, 0x40, 0x50]), files: [craftedLibrary: library],
-    budget: &budget, sharing: maxBytes)
+    budget: &budget, sharing: allThereIs)
   let frames = nativeFrames(read.resolved)
   #expect(frames.prefix(2).allSatisfy { $0.function == costly })
   #expect(
@@ -187,7 +190,7 @@ private func javaCrash(frames: [String]) throws -> SentReport {
   var budget = WorkBudget(bytes: 1 << 20, steps: 1 << 20)
   let read = try symbolicate(
     try javaCrash(frames: ["b.c", "a.a", "b.c"]), files: [craftedMapping: mapping], budget: &budget,
-    sharing: maxBytes)
+    sharing: allThereIs)
   let frames = read.resolved.exceptions.flatMap(\.frames)
   #expect(
     frames.map(\.naming) == [
@@ -216,7 +219,7 @@ private func javaCrash(frames: [String]) throws -> SentReport {
       (DebugID(kind: .r8Mapping, id: $0), Crafted.mappingOfBlankLines(lines: 1_400, mapID: $0))
     })
   var budget = WorkBudget(reading: 0)
-  let read = try symbolicate(report, files: files, budget: &budget, sharing: maxBytes)
+  let read = try symbolicate(report, files: files, budget: &budget, sharing: allThereIs)
   #expect(read.unreadableFiles.map(\.file.id) == Array(ids.suffix(2)))
   let count = files.values.reduce(0) { $0 + $1.count }
   let reason = try #require(read.unreadableFiles.first?.reason)
@@ -250,7 +253,7 @@ private func crashInTwoLibraries() throws -> SentReport {
     var budget = WorkBudget(reading: 0)
     return try symbolicate(
       report, files: [craftedLibrary: library, another: library], budget: &budget,
-      sharing: 2 * library.count + parsing)
+      sharing: WorkBudget(bytes: 2 * library.count + parsing, steps: maxSteps))
   }
   let neither = try read(allowing: 6 << 20).unreadableFiles
   #expect(neither.map(\.file) == [craftedLibrary, another])
@@ -266,9 +269,64 @@ private func crashInTwoLibraries() throws -> SentReport {
   var budget = WorkBudget(reading: 0)
   let read = try symbolicate(
     try crashInTwoLibraries(), files: [craftedLibrary: dense, another: library], budget: &budget,
-    sharing: dense.count + library.count + 8 << 20)
+    sharing: WorkBudget(bytes: dense.count + library.count + 8 << 20, steps: maxSteps))
   #expect(read.unreadableFiles.map(\.file) == [craftedLibrary])
   #expect(nativeFrames(read.resolved).map(\.function) == [nil, "first"])
+}
+
+/// The files of one report share the steps the server gives a report's, however few a file of their size takes.
+@Test func aReportsSymbolFilesAreReadWhileTheStepsTheyShareLast() throws {
+  let library = Crafted.elfFunctions(named: (0..<20_000).map { "a_function_\(100_000 + $0)" })
+  var one = WorkBudget(reading: library.count)
+  _ = try SymbolTable(reading: library, debugID: craftedLibrary.id, budget: &one)
+  func read(sharing steps: Int) throws -> SymbolicatedReport {
+    var budget = WorkBudget(reading: 0)
+    return try symbolicate(
+      try crashInTwoLibraries(), files: [craftedLibrary: library, another: library],
+      budget: &budget,
+      sharing: WorkBudget(bytes: maxBytes, steps: steps))
+  }
+  let both = try read(sharing: 2 * one.stepsSpent)
+  #expect(both.unreadableFiles == [])
+  #expect(Namings(both.resolved).named == 2)
+  let less = 2 * one.stepsSpent - 1
+  #expect(
+    try read(sharing: less).unreadableFiles == [
+      UnreadableFile(
+        file: another,
+        reason:
+          "past its budget: reading this file's \(library.count) bytes passes the \(less) steps a report's symbol files share, of which the others took \(one.stepsSpent)"
+      )
+    ])
+}
+
+/// What three copies of a release build of this package's tests took, each of 107,520,032 bytes of debug sections and
+/// symbols: 441,460,991 steps, which three passed 2^30 by together.
+@Test func threeLargeReleaseBuildsAreWithinTheStepsAReportsFilesShare() {
+  let steps = 3 * 441_460_991
+  #expect(steps > 1 << 30)
+  #expect(steps <= WorkBudget(reading: 3 * 107_520_032).stepsLimit)
+}
+
+/// A file as large as `maxSteps` is met by takes what any file may, and is not said to take more than its size needs.
+@Test func aFileThatTakesAllTheStepsThereAreIsSaidToHavePassedThose() throws {
+  let mapping = Crafted.mappingOfBlankLines(lines: 4_000, mapID: craftedID)
+  let own = WorkBudget(reading: mapping.count).stepsLimit
+  func reason(sharing steps: Int) throws -> [String] {
+    var budget = WorkBudget(reading: 0)
+    return try symbolicate(
+      try javaCrash(frames: ["a.a"]), files: [craftedMapping: mapping], budget: &budget,
+      sharing: WorkBudget(bytes: maxBytes, steps: steps)
+    ).unreadableFiles.map(\.reason)
+  }
+  #expect(
+    try reason(sharing: own) == [
+      "past its budget: reading this file's \(mapping.count) bytes passes the \(own) steps a report's symbol files share, of which the others took 0"
+    ])
+  #expect(
+    try reason(sharing: own + 1) == [
+      "past its budget: reading it takes more than \(own) steps, more than an input of its size needs"
+    ])
 }
 
 /// A file that would pass what a report's files share by itself is told from two that pass it together by how much of it
@@ -280,7 +338,7 @@ private func crashInTwoLibraries() throws -> SentReport {
     var budget = WorkBudget(reading: 0)
     return try symbolicate(
       try crashInTwoLibraries(), files: [craftedLibrary: library, another: other], budget: &budget,
-      sharing: sharing
+      sharing: WorkBudget(bytes: sharing, steps: maxSteps)
     ).unreadableFiles.map(\.reason)
   }
   func reason(othersHold others: Int, of sharing: Int) -> String {
