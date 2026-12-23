@@ -1779,6 +1779,31 @@ func aLogWithoutItsDatabaseIsRefusedAndKept(_ left: LeftOfADatabase) async throw
   }
 }
 
+/// A rate raised while a window runs: its first runs came at the lower one, so the whole window is read at that. One that
+/// began once the lower was taken no more is read at the rate that replaced it.
+@Test func anOriginsLeastRateIsOfItsWindowsBeginning() async throws {
+  try await withStore { store, _ in
+    let tenth = try #require(SamplingRate(rawValue: 0.1))
+    let hour: Int64 = 3_600_000_000
+    let raised = now.adding(hour)
+    let rates = try await store.write { tx in
+      _ = try tx.insertProject(slug: "a")
+      let api = try tx.ensureService(project: project, name: "api").id
+      let settings = ServiceSettings.initial.settingRate(tenth, at: now.adding(-2 * rateHeldFor))
+        .settingRate(.whole, at: raised)
+      try tx.setSettings(settings, of: api)
+      let release = try tx.release(service: api, version: "1", build: "", debugIDs: [])
+      return try [now, raised.adding(rateHeldFor + hour)].flatMap { began in
+        try tx.read.operationOrigins(
+          service: api, name: "pay", release: release,
+          minutes: began.minute...began.adding(24 * hour).minute, origins: [api]
+        ).map(\.leastRate)
+      }
+    }
+    #expect(rates == [tenth, .whole])
+  }
+}
+
 /// Two services may run an operation of one name, and a finding is of one of them.
 @Test func aFindingOfAnotherServicesOperationHidesNothingAtTheDailyPass() async throws {
   try await withStore { store, _ in
