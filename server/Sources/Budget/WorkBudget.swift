@@ -24,11 +24,11 @@ public struct WorkBudget: Sendable {
   }
 
   /// The budget of reading `count` bytes that are held while they are read, as an upload's body is: they and what is made
-  /// of them hold no more than `maxBytes` together.
-  public init(readingHeld count: Int) {
+  /// of them hold no more than `sharing` together.
+  public init(readingHeld count: Int, sharing: Int) {
     let reading = WorkBudget(reading: count)
     self.init(
-      bytes: min(reading.bytesLimit, max(0, maxBytes - count)), steps: reading.stepsLimit)
+      bytes: min(reading.bytesLimit, max(0, sharing - count)), steps: reading.stepsLimit)
   }
 
   /// Draws `count` bytes before they are allocated.

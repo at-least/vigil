@@ -41,41 +41,14 @@ extension Routes {
       bytes.append(contentsOf: part.readableBytesView)
     }
     let ids: [DebugID]
-    var budget = WorkBudget(readingHeld: bytes.count)
     do {
-      ids = try identify(bytes, budget: &budget)
+      ids = try identify(bytes, sharing: maxBytes)
     } catch {
-      throw words(error)
+      throw APIError(status: .badRequest, code: .invalid, detail: error.description)
     }
     try await service.storeSymbolFile(bytes, ids: ids, project: project.id, now: clock())
     journal(SymbolFileStored(project: slug, symbolFiles: ids.map(StoredID.init)))
     return jsonResponse(.ok, encoded(SymbolFileAnswer(symbolFiles: ids.map(StoredID.init))))
-  }
-
-  func words(_ refusal: UploadRefusal) -> APIError {
-    let detail =
-      switch refusal {
-      case .noMapID:
-        "the body is neither Mach-O nor ELF, and as an R8 mapping its header names no # pg_map_id, so "
-          + "nothing in an app would name it: upload the mapping.txt R8 writes (ProGuard's has no id), a "
-          + "dSYM's DWARF file or an unstripped ELF library"
-      case .noUUID:
-        "the Mach-O file has no LC_UUID: upload the DWARF file inside the build's dSYM"
-      case .noBuildID:
-        "the ELF file has no GNU build id: link it with --build-id, as the NDK does by default"
-      case .strippedMachO(let uuid):
-        "the Mach-O file \(uuid) holds no debug info: upload the DWARF file inside the build's dSYM, not "
-          + "the binary"
-      case .strippedELF(let buildID):
-        "the ELF file \(buildID) is stripped, so it names no source line: upload the unstripped library "
-          + "the NDK build leaves beside it"
-      case .malformed(let reason):
-        "the symbol file does not read: \(reason)"
-      case .tooMuchWork(let spent):
-        "the symbol file costs more to read than a symbol file of its size (\(spent)): it is corrupt or crafted; "
-          + "upload the file the build wrote"
-      }
-    return APIError(status: .badRequest, code: .invalid, detail: detail)
   }
 }
 

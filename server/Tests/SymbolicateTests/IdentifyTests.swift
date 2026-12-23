@@ -11,10 +11,9 @@ func read(_ path: String) throws -> [UInt8] {
   Array(try Data(contentsOf: testdata.appending(path: path)))
 }
 
-/// `identify` within the budget of the file's size, as the upload reads it.
+/// `identify` as the upload reads a body.
 func identified(_ data: [UInt8]) throws(UploadRefusal) -> [DebugID] {
-  var budget = WorkBudget(reading: data.count)
-  return try identify(data, budget: &budget)
+  try identify(data, sharing: maxBytes)
 }
 
 let mapID = "5cb7076925f9237da96d422c5ca8b86b05a41c0103bed12bbbb794f42b022cf5"
@@ -72,14 +71,34 @@ let mapID = "5cb7076925f9237da96d422c5ca8b86b05a41c0103bed12bbbb794f42b022cf5"
   }
 }
 
-@Test func aFileCostingMoreThanItsBudgetIsRefused() throws {
-  for file in ["symbolicate/libcrasher.so", "ios/MXProbe.dwarf", "symbolicate/mapping.txt"] {
-    var budget = WorkBudget(bytes: 0, steps: 0)
+@Test func anUploadIsReadWithinWhatItsBodyLeaves() throws {
+  for file in ["symbolicate/libcrasher.so", "ios/MXProbe.dwarf"] {
     let bytes = try read(file)
-    #expect("\(file)") {
-      try identify(bytes, budget: &budget)
-    } throws: { error in
-      if case .tooMuchWork = error as? UploadRefusal { true } else { false }
+    #expect(throws: UploadRefusal.tooLarge(bytes: bytes.count, sharing: bytes.count), "\(file)") {
+      try identify(bytes, sharing: bytes.count)
     }
+  }
+}
+
+@Test func anUploadTooLargeForTheServerIsToldApartFromACraftedOne() {
+  let count = 400 << 20
+  let left = TooMuchWork(resource: .bytes, limit: maxBytes - count)
+  let large = UploadRefusal(left, reading: count, sharing: maxBytes)
+  #expect(
+    large.description
+      == "the symbol file is 419430400 bytes, and takes with what is made of it more than the 1610612736 bytes the "
+      + "server may hold: uploading it again changes nothing, and only a server whose maxBytes "
+      + "(server/Sources/Budget/WorkBudget.swift) is raised takes it")
+  // the bound its own size gives it, of either kind, is one that no build's file passes
+  let small = 1 << 20
+  let own = WorkBudget(reading: small)
+  for spent in [
+    TooMuchWork(resource: .bytes, limit: own.bytesLimit),
+    TooMuchWork(resource: .steps, limit: own.stepsLimit),
+  ] {
+    #expect(
+      UploadRefusal(spent, reading: small, sharing: maxBytes).description
+        == "the symbol file costs more to read than a symbol file of its size (\(spent)): it is corrupt or crafted; "
+        + "upload the file the build wrote")
   }
 }

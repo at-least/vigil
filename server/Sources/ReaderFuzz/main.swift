@@ -124,8 +124,7 @@ func exitBody(javaStackTrace: String) -> Data? {
 func read(_ input: Input) {
   switch input.kind {
   case .symbolFile:
-    var upload = WorkBudget(readingHeld: input.bytes.count)
-    _ = try? identify(input.bytes, budget: &upload)
+    _ = try? identify(input.bytes, sharing: maxBytes)
     var budget = WorkBudget(reading: input.bytes.count)
     // a universal file is read for its first slice
     let slice = (try? SymbolFile.slices(of: input.bytes, budget: &budget))??.first
@@ -139,8 +138,7 @@ func read(_ input: Input) {
       _ = try? table.locations(ofCallReturningTo: offset, budget: &lookups)
     }
   case .mapping:
-    var upload = WorkBudget(readingHeld: input.bytes.count)
-    _ = try? identify(input.bytes, budget: &upload)
+    _ = try? identify(input.bytes, sharing: maxBytes)
     var budget = WorkBudget(reading: input.bytes.count)
     guard let mapping = try? Mapping(parsing: input.bytes, budget: &budget) else { return }
     var lookups = WorkBudget(reading: 0)
@@ -156,7 +154,8 @@ func read(_ input: Input) {
       }
     }
     // a report of 64 causes, each a frame of the mapping, symbolicated as the worker does
-    guard let id = try? MapID(mapping: input.bytes, budget: &upload),
+    var header = WorkBudget(reading: input.bytes.count)
+    guard let id = try? MapID(mapping: input.bytes, budget: &header),
       let body = exitBody(javaStackTrace: Crafted.stackOfCauses(64, mapID: id.rawValue))
     else { return }
     var report = WorkBudget(reading: body.count)
