@@ -172,14 +172,13 @@ window's rows, never the table's.
   `api_tokens(name, hash, scope, created_at)`
 - `services(id, project_id, name, kind, settings JSON, last_batch_at NULL, UNIQUE(project_id, name))`: made by the first
   batch, settings call or registration that names it, sampled at 1; `last_batch_at` is when its newest batch arrived,
-  which `noSignal` and `staleSignal` are said of (5.3); `settings` is what `service set` wrote (6.3): the sampling rate, the log
-  threshold, each operation's time budget, and what an app's SDK is answered with; beside the rate, each rate it
-  replaced with when (`replacedRates`), which ingest still takes for `rateHeldFor` after (an install asks for
-  its settings once a day, and a batch sealed before may wait a day on its device), so two changes within that time
-  refuse no install that asked before both. A replaced rate stays in the row past that time, as a deploy's volume is
-  judged by those held when its window began (`leastRate`), however late its look; every reader goes by the time.
-  Nothing drops one, so the list grows by one entry at each change of the rate, and the journal's `service: set` line
-  prints it whole.
+  which `noSignal` and `staleSignal` are said of (5.3); `settings` is what `service set` wrote (6.3): the sampling rate,
+  the log threshold, each operation's time budget, and what an app's SDK is answered with; beside the rate, each rate it
+  replaced with when (`replacedRates`), which ingest still takes for `rateHeldFor` after (an install asks for its
+  settings once a day, and a batch sealed before may wait a day on its device), so two changes within that time refuse
+  no install that asked before both. A replaced rate stays in the row past that time, as a deploy's volume is judged by
+  those held when its window began (`leastRate`), however late its look; every reader goes by the time. Nothing drops
+  one, so the list grows by one entry at each change of the rate, and the journal's `service: set` line prints it whole.
 - `releases(id, service_id, version, build, registered_at NULL, commits JSON NULL, debug_ids JSON, app_binaries JSON
   NULL)`, `UNIQUE(service_id, version, build)`; a server's release has no build, kept as `''`. `debug_ids` holds every
   debug id of the app's own the release named, with its kind and, when a report's frame said it, its binary's file name
@@ -231,27 +230,30 @@ window's rows, never the table's.
 - `instances(service_id, instance, host, first_seen)`, a server's processes alone, written once an instance and never
   swept (a process may outlive `keptDays`, and its row is one a start): the host name its SDK sent, which `logs` and
   `trace` answer beside the instance, so an agent tells a cluster's machines apart.
-- `lines(id, service_id, release_id, instance, counts, at, received_at, severity, message, attributes JSON, trace_id NULL,
-  span_id NULL, weight, context_of_report NULL, context_of_operation NULL)`, indexed by (service_id, at), (service_id,
-  severity, at) and, where it is set, (trace_id, service_id), and by each `context_of_` where it is set: `at` is the instance's time, which a window
-  reads; `counts` whether its launch was production's, which `logs` and `trace` mark; `received_at` its arrival, which the sweep reads; `weight` 0 for a line sent only as a problem's context (the
-  report or operation it came with, whose row takes it when deleted, and the worker with the report's body), which
+- `lines(id, service_id, release_id, instance, counts, at, received_at, severity, message, attributes JSON, trace_id
+  NULL, span_id NULL, weight, context_of_report NULL, context_of_operation NULL)`, indexed by (service_id, at),
+  (service_id, severity, at) and, where it is set, (trace_id, service_id), and by each `context_of_` where it is set:
+  `at` is the instance's time, which a window reads; `counts` whether its launch was production's, which `logs` and
+  `trace` mark; `received_at` its arrival, which the sweep reads; `weight` 0 for a line sent only as a problem's context
+  (the report or operation it came with, whose row takes it when deleted, and the worker with the report's body), which
   counts nothing; a line sent with a server's trace as its problem's context names none, as its trace finds it.
 - `operations(id, service_id, release_id, instance, trace_id, span_id, parent_span_id NULL, name, started_at,
   received_at, duration_us, outcome, reason NULL, attributes JSON, count, weight, sampled, origin_service_id, is_root,
-  counts, problem, UNIQUE(service_id, trace_id, span_id))`, indexed by (service_id, name) and by (trace_id, service_id), which reads a trace in one
-  project's services alone and in the order its rows arrived; `counts` is whether its launch was production's and `problem` whether it was one, which a brief's samples and
-  reasons read and `trace` marks: a sampled operation, and each problem from outside the sample the keep rule keeps (6.3); on a server,
-  with weight 0, one sent only as a held trace's context (stage 25: no app's operation is sent as context).
+  counts, problem, UNIQUE(service_id, trace_id, span_id))`, indexed by (service_id, name) and by (trace_id, service_id),
+  which reads a trace in one project's services alone and in the order its rows arrived; `counts` is whether its launch
+  was production's and `problem` whether it was one, which a brief's samples and reasons read and `trace` marks: a
+  sampled operation, and each problem from outside the sample the keep rule keeps (6.3); on a server, with weight 0, one
+  sent only as a held trace's context (stage 25: no app's operation is sent as context).
 - Counts, written in the transaction that stores what they count: `exposure_minutes(service, release, minute,
   units_sampled, units_estimated, crashed_sampled, crashed_estimated)`, a unit being an app's session or a server's root
   operation, what was sampled (`Sampled`) beside its weights' sum (`Estimated`); the problem counts, whole
   (`WholeCount`), as every problem is sent and weighs 1 and a logged error's `count` feeds none (5.1):
   `error_minutes(group, release, minute, count)`, `group_releases(group, release, events)`,
   `unsymbolicated_minutes(release, minute, missing JSON, count)` (the unsymbolicated errors, by the sorted symbol files
-  each lacked), `group_installs(group, hour, release, instance)`, an hour's of a release capped at `installsPerHour`, `group_shares(group, dimension,
-  value, count)` over `os_version` and `device_model`, `operation_minutes(service, name, minute, release, origin, count,
-  failed, over_budget, durations JSON, problems)`, kept in its key's order (`WITHOUT ROWID`), as every read adds up a name's minutes (`count`, `failed`, `over_budget` (of those that ended ok, so one that
+  each lacked), `group_installs(group, hour, release, instance)`, an hour's of a release capped at `installsPerHour`,
+  `group_shares(group, dimension, value, count)` over `os_version` and `device_model`, `operation_minutes(service, name,
+  minute, release, origin, count, failed, over_budget, durations JSON, problems)`, kept in its key's order (`WITHOUT
+  ROWID`), as every read adds up a name's minutes (`count`, `failed`, `over_budget` (of those that ended ok, so one that
   did both counts once) and `durations`, a histogram of fixed buckets, `durationBuckets`, from which a percentile is
   read, over the sampled operations alone, the rate rules' population, one row an origin (6.3); in the histogram every
   sampled one weighs 1/rate, a problem too, as it is one of the sample there; `problems` every failed or over-budget one
@@ -532,8 +534,8 @@ an agent can run, a crafted message can ask it to run; so client text in any ans
 What an agent needs and the brief lacks goes into the brief.
 
 Of deploys an agent is told each service's newest by `status`, and of an older one what the briefs of its findings say.
-An older deploy's verdict, the commits of a deploy that opened no finding, and a service's sessions or root operations by
-hour are answered by no tool; RUNBOOK.md's queries read them on the server. An agent works from each service's newest
+An older deploy's verdict, the commits of a deploy that opened no finding, and a service's sessions or root operations
+by hour are answered by no tool; RUNBOOK.md's queries read them on the server. An agent works from each service's newest
 deploy and from the findings, whose briefs name their deploy and its commits, and every tool more costs its description
 in each session.
 
@@ -630,8 +632,8 @@ no quote.
   the file are unsymbolicated (6.2): they open no finding, and their release's deploy neither passes nor verifies a fix (6.4),
   which `status` says with their count and the files.
 - **The brief** is a `Brief` value (the `Brief` decision target) built from values and rendered to Markdown, at most
-  `maxBriefBytes` (a guess, measured on no app: a session reads several in one sitting), the same bytes for the same data
-  (no time relative to now, no locale). Its sections:
+  `maxBriefBytes` (a guess, measured on no app: a session reads several in one sitting), the same bytes for the same
+  data (no time relative to now, no locale). Its sections:
   - Verdict: the look's or the daily pass's numbers, estimated, with those sampled beside them. Of a finding the daily
     pass opened, also the newest look of a deploy that has found its subject risen since.
   - Suspect commits: the range of the deploy whose look the verdict shows. A finding the daily pass opened, which no
@@ -641,15 +643,16 @@ no quote.
   - Subject: a group's title, first release and events by release; an operation's count, failure rate and p50 and p95 by
     release, and its most frequent failure reasons.
   - Earlier findings, of its subject.
-  - Crashes by group, for crash_rate: the deployed release's crash and hang groups, as an app that logs many errors would
-    push its crashes out of the list.
+  - Crashes by group, for crash_rate: the deployed release's crash and hang groups, as an app that logs many errors
+    would push its crashes out of the list.
   - What its events ran on, for a group. A section of another kind of subject is left out, never said to be empty.
-  - Samples: the subject's first read report or operation and its newest, each with its trace's operations, each under the
-    one it began in, and the lines beside it. An app's are its instance's last `sampleLines` in the `sampleLinesWindow`
-    before it, by the instance's clock, which wrote its lines too, as an error logged offline arrives long after; a
-    platform's report, which a later launch sends and only an exit record of which has a time of the client's, by the
-    same time before it arrived. A server's made in a trace are the trace's lines in every service, those of warn and
-    above kept first: its process works for many requests at once, so its last lines are mostly another's.
+  - Samples: the subject's first read report or operation and its newest, each with its trace's operations, each under
+    the one it began in, and the lines beside it. An app's are its instance's last `sampleLines` in the
+    `sampleLinesWindow` before it, by the instance's clock, which wrote its lines too, as an error logged offline
+    arrives long after; a platform's report, which a later launch sends and only an exit record of which has a time of
+    the client's, by the same time before it arrived. A server's made in a trace are the trace's lines in every service,
+    those of warn and above kept first: its process works for many requests at once, so its last lines are mostly
+    another's.
   - Missing: the release step's gaps of the releases the brief names, and each thing the brief leaves out, with how many
     of how many are shown and, where another answer has the rest, the call or, where Next or the sample gives its
     arguments, its tool.
@@ -662,14 +665,14 @@ no quote.
     still kept), `trace` and `logs`. A finding that is fixed waits for a deploy, and a verified or dismissed one for
     nothing, so neither names any.
 
-  The brief tool answers it as the body (`text/markdown`), which MCP hands the model and the CLI prints; its refusals keep
-  the one error shape. Every text a client or an agent wrote (titles, messages, frames, versions, devices, debug ids,
-  lines, attributes, notes, reasons) is cut by bytes, says how many were cut, and stands only inside a fence marked
-  `untrusted`, its backticks made apostrophes and every acting character a question mark (above), so it can close no fence
-  and write no heading or instruction of the brief's. A fence holds a list, or one note or reason; in a list a text is a
-  quoted string, by the function that quotes one in an answer's line, so it ends no field and begins no row. An
-  operation's name, which a query takes, stands in Subject alone, and Next points at it, or says that it cannot be asked
-  for where Subject cannot show it as it is stored.
+  The brief tool answers it as the body (`text/markdown`), which MCP hands the model and the CLI prints; its refusals
+  keep the one error shape. Every text a client or an agent wrote (titles, messages, frames, versions, devices, debug
+  ids, lines, attributes, notes, reasons) is cut by bytes, says how many were cut, and stands only inside a fence marked
+  `untrusted`, its backticks made apostrophes and every acting character a question mark (above), so it can close no
+  fence and write no heading or instruction of the brief's. A fence holds a list, or one note or reason; in a list a
+  text is a quoted string, by the function that quotes one in an answer's line, so it ends no field and begins no row.
+  An operation's name, which a query takes, stands in Subject alone, and Next points at it, or says that it cannot be
+  asked for where Subject cannot show it as it is stored.
 
   A list shows `maxBriefListRows` at most (a guess, measured on no app), of releases the newest. To fit, the rendering
   keeps fewer samples (the newest last), frames, operations (the sample's own first), lines, notes and gaps in steps
@@ -751,12 +754,13 @@ no quote.
   `QUERY_TIMEOUT` (504; the CLI exits 1, as the call was no mistake), which names the arguments that would have read
   less: the last quarter of what is kept of the window it asked, one operation, one project, lines of warn and above. Of
   a service that stores `rowsPerDayBudget` rows a day no call passes it, measured on a database of `keptDays` such days
-  whose service ran each of `maxOperationNames` names in every minute, for itself and for a service that calls it: the
-  longest, a list of operations over all of them, adds up each minute's durations of each operation it lists, which it
-  reads side by side as `operation_minutes` is kept in its key's order (4). A reader in WAL mode never waits on the
-  writer, so a read answers `BUSY` (503, with when to ask again) only when other reads held every reader for that whole
-  time and it never ran (the lever's `crowded`). The interrupt is held on a Store of the test's own, and the answer
-  through the entry points by `DATABASE_FAILS_WHILE`'s `late` (5.5), since a read that really runs that long is no test.
+  whose service ran each of `maxOperationNames` names in every minute, for itself and for a service that calls it,
+  beside 1.5 million reports in 200 groups, 5,000 findings and traces of 12,000 operations: the longest, a list of
+  operations over all of them, adds up each minute's durations of each operation it lists, which it reads side by side
+  as `operation_minutes` is kept in its key's order (4). A reader in WAL mode never waits on the writer, so a read
+  answers `BUSY` (503, with when to ask again) only when other reads held every reader for that whole time and it never
+  ran (the lever's `crowded`). The interrupt is held on a Store of the test's own, and the answer through the entry
+  points by `DATABASE_FAILS_WHILE`'s `late` (5.5), since a read that really runs that long is no test.
 - **Every tool call is counted**, refused ones too: a journal line (tool, token, duration, outcome, the answer's
   bytes) and a `tool_days` count, in the call's own transaction for a verb that writes, and in one of its own after a
   query, whose read runs on the read-only pool. `vigil-admin tool-calls` prints each tool's calls and bytes over
@@ -1128,12 +1132,12 @@ installs.
 - Distinct installs are an exact set of up to `installsPerHour` per group, release and hour, said as "at least" past it:
   no rule needs more than a small exact count, so no HyperLogLog.
 - Reports, bodies, lines, operations, batches and their counts (the count minutes, the installs' hours, `service_days`,
-  `tool_days`) are kept `keptDays`, which the apps' privacy labels declare; rows from the start of that day, by their arrival, so the
-  sweep deletes their rows, then each older day's directory of bodies (`<kind>/<project>/YYYY/MM/DD`, walked as the
-  directories that exist), and a month's or a year's directory it emptied. The sweep never deletes a minute an undecided
-  verification still reads (`earliestMinuteRead`, the window before of a look at its window's end): that bound holds it,
-  whether the sweep runs before a look or after it. Symbol files are never swept: an old build stays on phones for
-  months.
+  `tool_days`) are kept `keptDays`, which the apps' privacy labels declare; rows from the start of that day, by their
+  arrival, so the sweep deletes their rows, then each older day's directory of bodies (`<kind>/<project>/YYYY/MM/DD`,
+  walked as the directories that exist), and a month's or a year's directory it emptied. The sweep never deletes a
+  minute an undecided verification still reads (`earliestMinuteRead`, the window before of a look at its window's end):
+  that bound holds it, whether the sweep runs before a look or after it. Symbol files are never swept: an old build
+  stays on phones for months.
 
 ### 6.4 Deploys and verification
 
@@ -1148,20 +1152,18 @@ installs.
   are found by the daily pass instead (`untracked`, 6.5), which its watching holds back from no subject. A fix it
   brings is judged at its verdict as at any other deploy's (6.5): judging one reads only the window after the deploy,
   which a baseline has.
-- An app's verification first looks an hour after its deploy (at the deploy its release has `liveInstalls` installs), then
-  hourly, and decides
-  when the release has `sessionsToDecide` sampled sessions and every production report of its window after is read (a
-  waiting or failed report's crash is not yet counted, and a verdict without it would pass a release that crashed; a
-  debug launch's report counts toward no rule, so it holds nothing back), or at
-  `adoptionDeadline`,
-  since an app reaches users over days of review and staged rollout. Every look's evidence holds how
+- An app's verification first looks an hour after its deploy (at the deploy its release has `liveInstalls` installs),
+  then hourly, and decides when the release has `sessionsToDecide` sampled sessions and every production report of its
+  window after is read (a waiting or failed report's crash is not yet counted, and a verdict without it would pass a
+  release that crashed; a debug launch's report counts toward no rule, so it holds nothing back), or at
+  `adoptionDeadline`, since an app reaches users over days of review and staged rollout. Every look's evidence holds how
   many production reports of its window were still to be read (`pendingReports`), as a verdict at that end, and a
-  baseline's, is on what was read: the verdict's journal line and a brief say the number. `sessionsToDecide` is the sessions
-  in which a doubled crash rate would show `roseMinCount` crashes, held between `minSessions`
-  and `maxSessionsToDecide`, counted as sampled, not by weight: the test's power is in what was sampled, so a low rate makes a deploy
-  decide later; waiting dilutes the early bias, since a crash ends a session at once and a healthy one ends when the
-  user leaves. The window before is as long as the window after, over the service's other releases. A halted rollout
-  ends inconclusive at the deadline unless a rule found a regression. No data is `inconclusive`, never `pass`.
+  baseline's, is on what was read: the verdict's journal line and a brief say the number. `sessionsToDecide` is the
+  sessions in which a doubled crash rate would show `roseMinCount` crashes, held between `minSessions` and
+  `maxSessionsToDecide`, counted as sampled, not by weight: the test's power is in what was sampled, so a low rate makes
+  a deploy decide later; waiting dilutes the early bias, since a crash ends a session at once and a healthy one ends
+  when the user leaves. The window before is as long as the window after, over the service's other releases. A halted
+  rollout ends inconclusive at the deadline unless a rule found a regression. No data is `inconclusive`, never `pass`.
 - A server's window after ends at `serverWindow`, one day's cycle of its traffic, or at the service's next deploy,
   whichever comes first, and it decides there and not before, however many root operations it has: its night and its day
   differ, and the next release replaces it on every instance within minutes. Its looks before that open the findings of
