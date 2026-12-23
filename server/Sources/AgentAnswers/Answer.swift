@@ -36,11 +36,13 @@ public struct Answer: Sendable {
   /// Adds a table of `rows`, left out whole when there is none. `sentence` is the server's own words, which run to the
   /// line's end after the last column. `isCut` says that more rows follow the given ones. Where not every row is shown,
   /// `cut` words it for the head line, given how many are, and `next` is the call that reads on, the answer's last line.
-  /// `keeping` of its first rows are cut only once no other table has a row left to cut.
+  /// `keeping` of its first rows are cut only once no other table has a row left to cut. `spare` of its last rows are cut
+  /// before every other table's rows but those that are spare too.
   public mutating func add<Row>(
     _ name: String, _ rows: [Row], _ columns: [Column<Row>],
     sentence: (name: String, words: (Row) -> String)? = nil, isCut: Bool = false, keeping: Int = 0,
-    cut: @escaping @Sendable (Int) -> String, next: (@Sendable (Int) -> String)? = nil
+    spare: Int = 0, cut: @escaping @Sendable (Int) -> String,
+    next: (@Sendable (Int) -> String)? = nil
   ) {
     guard !rows.isEmpty else { return }
     var names = columns.map { $0.isUntrusted ? "\($0.name)(untrusted)" : $0.name }
@@ -61,7 +63,8 @@ public struct Answer: Sendable {
     tables.append(
       WrittenTable(
         fields: "\(name): " + names.joined(separator: " "), rows: written, isCut: isCut,
-        kept: min(keeping, written.count), cut: { oneLine(cut($0)) }, next: following))
+        kept: min(keeping, written.count), needed: written.count - spare, cut: { oneLine(cut($0)) },
+        next: following))
   }
 
   /// The answer as it is sent: its head line whole, and of the tables, in their order, the first rows that fit in
@@ -83,8 +86,9 @@ public struct Answer: Sendable {
         ([([head] + remarks + cuts).joined(separator: "; ")] + lines + next).joined(
           separator: "\n"))
     }
-    // the last table's last rows go first: each goes whole, and what was cut is said again of what is left
-    for kept in [tables.map(\.kept), tables.map { _ in 0 }] {
+    // the last table's last rows go first, spare ones before any other: each goes whole, and what was cut is said again
+    // of what is left
+    for kept in [tables.map(\.needed), tables.map(\.kept), tables.map { _ in 0 }] {
       for table in tables.indices.reversed() {
         while shown[table] > kept[table] {
           let excess = written().utf8.count - maxBytes
@@ -131,6 +135,8 @@ private struct WrittenTable: Sendable {
   var isCut: Bool
   /// How many of its first rows go last.
   var kept: Int
+  /// How many of its first rows are not spare.
+  var needed: Int
   var cut: @Sendable (Int) -> String
   var next: (@Sendable (Int) -> String)?
 }

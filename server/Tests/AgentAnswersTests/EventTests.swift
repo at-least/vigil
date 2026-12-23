@@ -70,6 +70,45 @@ private func crash(_ frames: [Frame], causes: Int = 0, message: String = "x") ->
         """)
 }
 
+private func unreadable(_ id: String) -> Frame {
+  java(.unreadable(DebugID(kind: .r8Mapping, id: id), why: .malformed))
+}
+
+/// `status` leads to a report by an unreadable file of any of its frames, so its event names that file past the frames
+/// it shows, after those of the frames shown.
+@Test func anEventNamesTheFilesOfTheFramesItDoesNotShow() {
+  let shown = Array(repeating: java(.noSymbolFile(library)), count: maxEventFrames)
+  let past = event(crash(shown + [unreadable("deep")]))
+  #expect(
+    past.contains(
+      "state\n1 elf \"ebd9\" missing\n2 r8Mapping \"deep\" does_not_parse\nframes: "), "\(past)")
+  #expect(past.contains("; cut: 40 of 41 frames shown"), "\(past)")
+  // the frames of an exception that is not shown
+  let last = Thrown(type: "java.lang.Error", message: "x", frames: [unreadable("last")])
+  let first = Thrown(type: "java.lang.Error", message: "x", frames: [java(.asSent)])
+  let exceptions = Array(repeating: first, count: maxEventExceptions) + [last]
+  let deep = event(.done(Resolved(outcome: .crash, unreadTrace: nil, exceptions: exceptions)))
+  #expect(deep.contains("state\n1 r8Mapping \"last\" does_not_parse\n"), "\(deep)")
+}
+
+/// The files of frames that are not shown take the room that is left: they are cut before a frame shown and the file it
+/// lacked, and after the parts of the body that another call answers.
+@Test func theFilesOfFramesNotShownGiveWayToTheFramesShown() {
+  let shown = (1...maxEventFrames).map { unreadable("shown\($0)") }
+  let past = (1...1_000).map { unreadable("past\($0)") }
+  let body = String(repeating: "b", count: 8 * maxBodyPartBytes)
+  let answer = event(crash(shown + past), body: body)
+  #expect(answer.utf8.count <= maxAnswerBytes)
+  let rows = answer.split(separator: "\n")
+  #expect(rows.count { $0.hasPrefix("1 ") && $0.contains("app.shop.Cart.load") } == 40)
+  #expect(rows.count { $0.contains("\"shown") } == 40)
+  let files = rows.count { $0.contains("\"past") }
+  #expect(files > 100, "\(answer)")
+  #expect(answer.contains("; cut: \(40 + files) of 1040 symbol files that named no frame shown"))
+  #expect(answer.contains("; cut: 1 of the 8 parts of its body shown"), "\(answer)")
+  #expect(answer.hasSuffix("\nnext: vigil event --id 9 --skip 1"), "\(answer.suffix(80))")
+}
+
 /// A brief says a state in a sentence.
 @Test func aFilesStateIsSaidInWords() {
   #expect(LackedFile.State.pastItsBudget.words == "past its budget")

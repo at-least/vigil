@@ -758,9 +758,10 @@ no quote.
     `maxLogsPage` (the window, the page and its bound are each a guess, measured on no app); the next starts at the time
     of the first line left out, past how many at that time were read. A long message is cut in a page, and shown to
     `maxLoneLineBytes` alone.
-  - `event --id`: a report's exceptions and frames, with the symbol files that named none of them, then the body its
-    client sent, in parts at its lines' ends: the first few beside the frames, which were read from it, and the rest
-    by `--skip`. What is cut of an event's exceptions and frames its body has; once that is no longer kept no call
+  - `event --id`: a report's exceptions and frames, with the symbol files that left a frame unnamed, those of the frames
+    shown first and then those of every other frame of the report, which give way to the frames where the answer has no
+    room; then the body its client sent, in parts at its lines' ends: the first few beside the frames, which were read
+    from it, and the rest by `--skip`. What is cut of an event's exceptions and frames its body has; once that is no longer kept no call
     answers it, and the head line says so.
 
   Of the lists of groups, a group's reports, operations, lines and a body's parts, one a page holds part of ends in a

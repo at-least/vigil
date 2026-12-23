@@ -55,7 +55,7 @@ public struct EventAnswer: Sendable {
       [
         .own("part") { String($0.offset + 1) },
         .untrusted("text", atMost: maxBodyPartBytes) { $0.element },
-      ], isCut: skipped + page.count < parts.count, keeping: 1
+      ], isCut: skipped + page.count < parts.count, keeping: 1, spare: max(0, page.count - 1)
     ) {
       "\($0) of the \(parts.count) parts of its body shown"
         + (skipped > 0 ? " past those skipped" : "")
@@ -104,17 +104,16 @@ public struct EventAnswer: Sendable {
         thrown.frames.prefix(maxEventFrames).map { (exception: place + 1, frame: $0) }
       }
       let all = resolved.exceptions.reduce(0) { $0 + $1.frames.count }
-      var files: [LackedFile] = []
-      for file in frames.compactMap({ lackedFile(of: $0.frame) }) where !files.contains(file) {
-        files.append(file)
-      }
-      let lacked = files
+      let framesShown = frames.map(\.frame)
+      // the other frames' files follow, as one of them may be why the report is in no group: they give way to the frames
+      // shown, and the body's later parts, which another call answers, to them
+      let lacked = lackedFiles(of: framesShown + resolved.exceptions.flatMap(\.frames))
       answer.add(
         "symbol_files", Array(lacked.enumerated()),
         [
           .own("f") { String($0.offset + 1) }, .own("kind") { $0.element.id.kind.rawValue },
           .untrusted("debug_id") { $0.element.id.id }, .own("state") { $0.element.state.rawValue },
-        ]
+        ], spare: lacked.count - lackedFiles(of: framesShown).count
       ) { "\($0) of \(lacked.count) symbol files that named no frame shown" }
       answer.add(
         "frames", frames,
@@ -160,7 +159,7 @@ func bodyParts(_ body: String) -> [String] {
 }
 
 /// A symbol file that did not name a frame it should have.
-public struct LackedFile: Equatable, Sendable {
+public struct LackedFile: Hashable, Sendable {
   public enum State: String, Sendable {
     case missing
     case doesNotParse = "does_not_parse"
@@ -176,6 +175,13 @@ public struct LackedFile: Equatable, Sendable {
   }
   public var id: DebugID
   public var state: State
+}
+
+/// The symbol files that left `frames` as their client sent them, each once, in the frames' order.
+func lackedFiles(of frames: [Frame]) -> [LackedFile] {
+  // lookup: the files that a frame before left
+  var seen: Set<LackedFile> = []
+  return frames.compactMap(lackedFile).filter { seen.insert($0).inserted }
 }
 
 /// The symbol file that left the frame as its client sent it; nil where one named it or it needs none.

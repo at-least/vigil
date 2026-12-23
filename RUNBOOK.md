@@ -569,12 +569,12 @@ compares them with the server's events.
 - `worker: symbolicated` (`report`, `outcome`, `named`, `unnamed`, `unreadable`, `no_symbol_file`, `unread_trace`?,
   `unreadable_files`?, `more_unreadable_files`?, `refused_names`?, `more_refused_names`?): a report read. The two lists
   hold the first `maxListedFiles` (server/Sources/vigil/Worker.swift) files each, and the `more_` counts how many are
-  left out; `event` has those of the frames it shows, which it bounds too. `unread_trace` when a native crash's exit
-  record gave no frames (why, a case of `UnreadTrace` in server/Sources/Domain/Report.swift); `unreadable_files` each a
-  kind and debug id of an uploaded file that names no frame, or none from some frame on, then a colon and why, cut with
-  `…` where it is long. The report is stored and not read again, so what is done of it is for the reports after it;
-  `event` and a brief say of each such file `does_not_parse`, `has_no_slice_of_its_id` or `past_its_budget`, which are
-  these three in their order:
+  left out; `event` has every file that could not be read, as far as its answer has room. `unread_trace` when a native
+  crash's exit record gave no frames (why, a case of `UnreadTrace` in server/Sources/Domain/Report.swift);
+  `unreadable_files` each a kind and debug id of an uploaded file that names no frame, or none from some frame on, then a
+  colon and why, cut with `…` where it is long. The report is stored and not read again, so what is done of it is for the
+  reports after it; `event` and a brief say of each such file `does_not_parse`, `has_no_slice_of_its_id` or
+  `past_its_budget`, which are these three in their order:
   - `malformed symbol file`, with what was found: the file is not what the build made. Upload the build's own again, from
     the release step (DESIGN.md).
   - `no slice with the debug id`: a universal file that holds no architecture of that id. Upload the file whose
