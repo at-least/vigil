@@ -127,34 +127,43 @@ public func ruleWord(_ subject: FindingSubject) -> String {
   }
 }
 
-/// What the rates of a page's findings are, of the rules that found them alone: the head line says it to a reader that has
-/// seen no rule.
+/// What the rates of a page's findings are, of the rules that found them alone, each by the word its row has: the head
+/// line says it to a reader that has seen no rule.
 func rateLegend(_ evidence: [FindingEvidence]) -> String {
-  var kinds: [String] = []
+  // what each rule's rate is, two of `untracked`, which finds a group or an operation; the rules in the page's order
+  var rules: [(rule: String, what: [String])] = []
   var isWeek = false
   var isLook = false
   for one in evidence {
-    let kind: String
     switch one {
-    case .untracked(let week):
-      isWeek = true
-      kind =
-        switch week.subject {
-        case .group: "of a group's rule its events a session or a root operation"
-        case .operation: "of an untracked operation its problems a run"
-        }
-    case .regression(let found, _):
-      isLook = true
-      kind =
-        switch found.subject {
-        case .group: "of a group's rule its events a session or a root operation"
-        case .crashRate: "of crashRate the crashed sessions a session sampled"
-        case .operation(_, _, .duration): "of duration the operation's p95"
-        case .operation(_, _, .volume): "of volume the operation's runs sampled"
-        case .operation: "of failureRate the runs sampled that failed or passed their budget"
-        }
+    case .untracked: isWeek = true
+    case .regression: isLook = true
     }
-    if !kinds.contains(kind) { kinds.append(kind) }
+    let what =
+      switch one.subject {
+      case .group(_, .untracked): "a group's events per session or root operation"
+      case .group: "the group's events per session or root operation"
+      case .crashRate: "crashed sessions per sampled session"
+      case .operation(_, _, .untracked): "an operation's problems per run"
+      case .operation(_, _, .duration): "the operation's p95"
+      case .operation(_, _, .volume): "the operation's runs sampled"
+      case .operation(_, _, .failureRate):
+        "the share of the operation's sampled runs that failed or passed their budget"
+      }
+    let rule = ruleWord(one.subject)
+    if let place = rules.firstIndex(where: { $0.rule == rule }) {
+      if !rules[place].what.contains(what) { rules[place].what.append(what) }
+    } else {
+      rules.append((rule, [what]))
+    }
+  }
+  var kinds: [(rules: [String], what: String)] = []
+  for (rule, what) in rules.map({ ($0.rule, $0.what.joined(separator: ", or ")) }) {
+    if let place = kinds.firstIndex(where: { $0.what == what }) {
+      kinds[place].rules.append(rule)
+    } else {
+      kinds.append(([rule], what))
+    }
   }
   return "rate"
     + (isLook
@@ -162,8 +171,9 @@ func rateLegend(_ evidence: [FindingEvidence]) -> String {
       : "")
     + (isWeek
       ? (isLook ? ", and one value alone" : "")
-        + " is of the \(untrackedWeek / 86_400_000_000) days before it was opened"
-      : "") + "; it is " + kinds.joined(separator: ", ")
+        + " is of the \(untrackedWeek / 86_400_000_000) days before the finding was opened"
+      : "") + "; "
+    + kinds.map { "\($0.rules.joined(separator: ", ")): \($0.what)" }.joined(separator: "; ")
 }
 
 /// The rate of a finding's evidence, `expected>found`: what the time before the deploy predicted and what the look found,

@@ -181,7 +181,8 @@ func aClientsTextInTheStatusEndsNoFieldAndBeginsNoLine(crafted: String) throws {
     // rounded down, as the rows are to stay under
     (
       past(0.1299),
-      "vigil-admin service set shop ios --rate 0.12 would have held them, where its rate now is 0.25"
+      "vigil-admin service set shop ios --rate 0.12 would have held them, but for the few problems an hour of each "
+        + "name that are kept at any rate; its rate now is 0.25"
     ),
     (past(0.001_99), "vigil-admin service set shop ios --rate 0.0019 would have held them"),
     (
@@ -203,10 +204,11 @@ func aClientsTextInTheStatusEndsNoFieldAndBeginsNoLine(crafted: String) throws {
 
 /// What a look over 60 sessions sampled after the deploy found.
 private func evidence(
-  _ unsymbolicated: Unsymbolicated, _ subjects: [FindingSubject] = [], pendingReports: Int = 0
+  _ unsymbolicated: Unsymbolicated, _ subjects: [FindingSubject] = [], pendingReports: Int = 0,
+  before: Int = 500
 ) -> Evidence {
   Evidence(
-    service: .app, lookedAt: now, before: Exposure(units: .whole(500), crashed: .whole(0)),
+    service: .app, lookedAt: now, before: Exposure(units: .whole(before), crashed: .whole(0)),
     after: Exposure(units: .whole(60), crashed: .whole(0)),
     unitsToDecide: Sampled(records: 100),
     regressions: subjects.map {
@@ -254,8 +256,10 @@ private func evidence(
       "its window ended at 60 of the 100 sessions sampled it needs"
     ),
     (
-      decided(.inconclusive(reason: .tooFewBefore)), "inconclusive",
-      "too few before it to compare with"
+      .decided(
+        verdict: .inconclusive(reason: .tooFewBefore), evidence: evidence(.none, before: 40)),
+      "inconclusive",
+      "40 before it of the 100 sessions sampled a comparison needs"
     ),
     (
       decided(.inconclusive(reason: .unsymbolicated), unsymbolicated: lacked), "inconclusive",
@@ -289,7 +293,8 @@ private func evidence(
   #expect(
     line(awaiting: [files[4]])
       == #"unsymbolicated shop api "elf file5","elf file1","elf file2" in no group and no finding: 7 errors of 7 days, "#
-      + "which lacked 5 symbol files, the first 3 named, 1 still missing: vigil brief --id setup-shop lists each with "
+      + "which lacked 5 symbol files, the first of them named, those still missing first, 1 still missing: vigil brief "
+      + "--id setup-shop lists each with "
       + "its step")
   let settled = line(awaiting: [])
   #expect(!settled.contains("vigil brief"), "\(settled)")

@@ -58,6 +58,12 @@ private func shape(_ operations: [TracedOperation]) -> [String] {
   #expect(shape([operation("a", in: "a")]) == ["a in ring"])
   #expect(
     shape([operation("a", in: "b"), operation("b", in: "a", at: 1)]) == ["a in ring", "b in 1"])
+  // one that hangs off a ring by the earliest clock is in none: it names its parent as any other
+  #expect(
+    shape([
+      operation("hung", in: "b", at: 0), operation("under", in: "hung", at: 1),
+      operation("a", in: "b", at: 5), operation("b", in: "a", at: 9),
+    ]) == ["a in ring", "b in 1", "hung in 2", "under in 3"])
   // two of one span id: what names it began in the first
   #expect(
     shape([
@@ -143,6 +149,26 @@ private func shape(_ operations: [TracedOperation]) -> [String] {
   #expect(answer.contains(" of 401 lines shown, those of warn and above first"))
   #expect(answer.contains("\n901 error 2 - \"no stock\" -"), "\(answer.suffix(300))")
   #expect(!answer.contains("parent ?"))
+}
+
+/// The lines of warn and above that an answer leaves out are counted, as those are what a reader looks for.
+@Test func aTraceSaysHowManyGraveLinesItLeftOut() {
+  func cut(grave: Int) -> String {
+    TraceAnswer(
+      project: "shop", id: "0a",
+      trace: QueriedTrace(
+        operations: [operation("root")],
+        lines: (0..<60).map { line("\($0)", at: Int64($0), $0 < grave ? .warn : .info) },
+        errors: [], hasMore: false)
+    ).text
+  }
+  #expect(
+    cut(grave: 57).contains(
+      "cut: 50 of 60 lines shown, those of warn and above first, 7 of them among those left out: vigil logs "
+    ))
+  #expect(
+    cut(grave: 50).contains("cut: 50 of 60 lines shown, those of warn and above first: vigil logs ")
+  )
 }
 
 @Test func aTraceWithNothingStoredSaysNoData() {

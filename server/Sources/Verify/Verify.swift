@@ -143,14 +143,6 @@ extension WatchedDeploy {
     Double(now.rawValue - at.rawValue) / Double(max(1, windowEnd.rawValue - at.rawValue))
   }
 
-  /// The units sampled a verdict needs on each side.
-  var leastToCompare: Sampled {
-    switch kind {
-    case .app: minSessions
-    case .server: minRoots
-    }
-  }
-
   /// The units sampled in its window that decide it: of an app's, the sessions in which a doubled crash rate would show;
   /// a server sends no crash of its own.
   func unitsToDecide(before: Exposure) -> Sampled {
@@ -158,6 +150,14 @@ extension WatchedDeploy {
     case .app: sessionsToDecide(before: before)
     case .server: minRoots
     }
+  }
+}
+
+/// The units sampled a verdict needs on each side.
+public func leastToCompare(of kind: ServiceKind) -> Sampled {
+  switch kind {
+  case .app: minSessions
+  case .server: minRoots
   }
 }
 
@@ -241,7 +241,7 @@ public func look(_ deploy: WatchedDeploy, now: Timestamp, windows: Windows) -> L
     return .decide(.inconclusive(reason: .noData), evidence([]))
   }
   if windows.after.units.sampled >= need {
-    guard windows.before.units.sampled >= deploy.leastToCompare else {
+    guard windows.before.units.sampled >= leastToCompare(of: deploy.kind) else {
       return .decide(.inconclusive(reason: .tooFewBefore), evidence([]))
     }
     let verdict: Verdict =

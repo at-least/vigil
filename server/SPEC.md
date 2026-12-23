@@ -260,13 +260,14 @@ window's rows, never the table's.
   those places, one left without a count by the sweep giving up its own. `error_minutes` is indexed by (release, minute)
   too, as `status` reads a day of a service's errors and the table's key begins with the group.
 - `service_days(service, day, origin, rows, sampled, whole)`: the rows a day's batches of the service wrote, by the
-  service whose rate sampled them, written with them, once a batch for each such service: `sampled` those a lower rate
-  would have left out, which is what came with an install or a trace in the sample but its reports: a problem operation
-  and the context of one come from outside it only while the keep rule keeps them (6.3), a few of a name, where a
-  report's row and the lines beside it, what did come from outside the sample and a process's own lines come whatever
-  the rate; and `whole` how many those would have been at a
-  rate of 1, so what `rowsPastBudget` advises (5.3) holds though the rate was changed since. A line's row holds no
-  origin and no rate, so both are counted when it is stored.
+  service whose rate sampled them, written with them, once a batch for each such service. `sampled` counts those that
+  came with an install or a trace in the sample. A report's row and the lines beside it are not among them, nor are a
+  process's own lines, which come whatever the rate, nor a problem operation from outside the sample with its context,
+  which come only while the keep rule keeps them (6.3). A lower rate leaves out its share of `sampled`, but for the few
+  problems an hour of each name that the keep rule then keeps from outside. `whole` is how many `sampled` would have
+  been at a rate of 1, which gives what each other rate would have left of them, so the rate `rowsPastBudget` advises
+  (5.3) holds though the rate was changed since. A line's row holds no origin and no rate, so both are counted when it
+  is stored.
 - `findings(id, project_id, subject JSON, state JSON, opened_at, evidence JSON)`, the open ones indexed by project_id, `evidence` a `FindingEvidence`
   (the deploy whose look opened it with the regression it found and the rate it found, or the untracked subject's
   week), and `finding_log(id, finding_id, at, author, entry JSON)`: one log, so who moved a finding with which words
@@ -560,60 +561,61 @@ bare; a word of the server's own that could not stand bare is quoted too, unmark
 and a trace's id stand bare though a client sent them, as ingest checked each to a closed form that holds no space and
 no quote.
 
-- **One tool table** (the `Tools` target), read by both the CLI (`vigil <tool> --<parameter> <value>`, with
-  `VIGIL_URL` and `VIGIL_TOKEN`) and MCP (`POST /mcp`, an agent token), and the one function that answers a
-  call serves both. MCP keeps numbers as written (a whole number read as Int64, another through Decimal). An argument
-  is taken as it was given and never trimmed, as a name, an attribute and a line's text may begin or end in a space. The CLI prints the answer's body, and exits 2 for a refusal the call caused (a 4xx), 1 for the server's
-  or the network's. Each tool's description is one or two sentences, as every session holds them all; how
-  an answer is read (`readingAnswers`) is said once, in what MCP's initialize answers and in the CLI's help.
+- **One tool table** (the `Tools` target), read by both the CLI (`vigil <tool> --<parameter> <value>`, with `VIGIL_URL`
+  and `VIGIL_TOKEN`) and MCP (`POST /mcp`, an agent token), and the one function that answers a call serves both. MCP
+  keeps numbers as written (a whole number read as Int64, another through Decimal). An argument is taken as it was given
+  and never trimmed, as a name, an attribute and a line's text may begin or end in a space. The CLI prints the answer's
+  body, and exits 2 for a refusal the call caused (a 4xx), 1 for the server's or the network's. Each tool's description
+  is one or two sentences, as every session holds them all; how an answer is read (`readingAnswers`) is said once, in
+  what MCP's initialize answers and in the CLI's help.
 - **`status`**, the first call of a session: for each project and service, its newest deploy against the time before it
   (the verdict with why it is what it is, the exposure, the crash rate of an app, the error and failure rates, and the
   `maxMovedOperations` operations whose failures or p95 moved most, a guess, measured on no app), the open findings by
   rule, and the server's own status. The two sides are the last of the deploy's window and as many minutes just before
-  the deploy, `comparedWindow` of each at most (`comparedMinutes`; a guess, measured on no app): an app's whole window is
-  weeks of every operation's minutes, read at each session's start. The verdict is of the whole window, and the head line
-  says so. Two sides are written `before>after`, `none` for one that held nothing to count, and errors of a side where no
-  session or root was sampled, which have no rate, as their count. A deploy is shown whatever its age, but its counts go
-  after `keptDays`: once a minute of the time before it is older, nothing is compared, `not_kept` stands in place of the
-  sides and the head line says why. Where the time before holds the service's previous deploy too, the row says when that
-  was, as that side is of no one steady release. An operation's
-  move is weighed by the square root of its runs (`movedMost`), so one failure of a rare one is no larger than a tenth of
-  a busy one's, and a p95 moved where a rule would call it slower (`isSlower`), either way. One call reads the operations of
-  services while their names are within `maxComparedNames`; of the others the row says `unread`, and the head line of how many: every service's
-  would run past `queryTimeLimit`, which answers nothing. The server's own status is what no finding holds, so no agent has
-  it as work, decided from values by `standingStatus` (the `Findings` target) and each worded once: `reportsWaiting`
-  (reports waiting longer than `backlogStaleAfter`), `reportsFailed` (reports whose read failed), `unsymbolicated`
-  (a service's unsymbolicated errors of the last `untrackedWeek`, with how many files they lacked and the first
-  `maxNamedFiles` of them, those still a gap first; it names the setup item's brief while that lists one of them, and once
-  none is missing says that these errors stay unread and when the line goes, 6.5), `noSignal` (nothing ever
-  arrived for a service, or for a project that has none), `staleSignal` (nothing for `signalStaleAfter`), `noDeploy` (a service sends, and no
-  release of it became a deploy), `unsettledFix` (a fix no deploy settled, 6.5), `setupGap` (a release step's gaps, by
-  the setup item's id),
-  `tooManyOperationNames` (a service past `maxOperationNames`, with its newest names counted as `(other)`) and
-  `rowsPastBudget` (a service that stored more rows a day than `rowsPerDayBudget`, with the
-  rate that would have kept it under, of the origin whose traces made most of its rows: a server's rows from an app's
-  traces are lowered by the app's rate, not its own), the newer of today and yesterday, and none once the rate that
-  origin has now would have held it. At most `maxStatusBytes` (a guess, measured on no app): the projects with the most to say are one line each until the rest fit,
-  naming `status --project <slug>`, which answers that project whole, under the bound of every query's answer. Of more
-  projects than have a line each the head line says how many are not shown, and that no call lists them.
+  the deploy, `comparedWindow` of each at most (`comparedMinutes`; a guess, measured on no app): an app's whole window
+  is weeks of every operation's minutes, read at each session's start. The verdict is of the whole window, and the head
+  line says so. Two sides are written `before>after`, `none` for one that held nothing to count, and errors of a side
+  where no session or root was sampled, which have no rate, as their count. A deploy is shown whatever its age, but its
+  counts go after `keptDays`: once a minute of the time before it is older, nothing is compared, `not_kept` stands in
+  place of the sides and the head line says why. Where the time before holds the service's previous deploy too, the row
+  says when that was, as that side is of no one steady release. An operation's move is weighed by the square root of its
+  runs (`movedMost`), so one failure of a rare one is no larger than a tenth of a busy one's, and a p95 moved where a
+  rule would call it slower (`isSlower`), either way. One call reads the operations of services while their names are
+  within `maxComparedNames`; of the others the row says `unread`, and the head line of how many: every service's would
+  run past `queryTimeLimit`, which answers nothing. The server's own status is what no finding holds, so no agent has it
+  as work, decided from values by `standingStatus` (the `Findings` target) and each worded once: `reportsWaiting`
+  (reports waiting longer than `backlogStaleAfter`), `reportsFailed` (reports whose read failed), `unsymbolicated` (a
+  service's unsymbolicated errors of the last `untrackedWeek`, with how many files they lacked and the first
+  `maxNamedFiles` of them, those still a gap first; it names the setup item's brief while that lists one of them, and
+  once none is missing says that these errors stay unread and when the line goes, 6.5), `noSignal` (nothing ever arrived
+  for a service, or for a project that has none), `staleSignal` (nothing for `signalStaleAfter`), `noDeploy` (a service
+  sends, and no release of it became a deploy), `unsettledFix` (a fix no deploy settled, 6.5), `setupGap` (a release
+  step's gaps, by the setup item's id), `tooManyOperationNames` (a service past `maxOperationNames`, with its newest
+  names counted as `(other)`) and `rowsPastBudget` (a service that stored more rows a day than `rowsPerDayBudget`, with
+  the rate that would have kept it under, of the origin whose traces made most of its rows: a server's rows from an
+  app's traces are lowered by the app's rate, not its own), the newer of today and yesterday, and none once the rate
+  that origin has now would have held it. The rate is said to have held the day but for the few problems an hour of each
+  name that are kept at any rate. At most `maxStatusBytes` (a guess, measured on no app): the projects with the most to
+  say are one line each until the rest fit, naming `status --project <slug>`, which answers that project whole, under
+  the bound of every query's answer. Of more projects than have a line each the head line says how many are not shown,
+  and that no call lists them.
 - **Work**: `findings [--all] [--cursor <id>]` begins with one line saying how many status lines stand, read with
-  `status` and never repeated here, as a session calls both, and lists what an agent can start
-  now: open findings, and each project's setup item while it has a gap; one line a finding (id, project, service,
-  rule, opened, its rate, its state with `--all`, subject's title); the rate is its evidence's, of the deploy's look it
-  stands for (6.5): what the time before predicted and what the look found, of what the rule counts over, or of a
-  duration and a volume the two values, and of the daily pass's week, before it opened the finding, the one it found;
-  the head line says so of the rules on the page (`rateLegend`). A page holds `maxWorkRows` findings by id; its last
-  line names the cursor of the next (the findings after that id), and the setup items come on the page that ends the
-  findings. A page read after a cursor names it, and one with nothing after it says that the first page may have
-  findings, never that none is open. `brief --id`, `fix --id --commit` (refused for a commit a deployed
+  `status` and never repeated here, as a session calls both, and lists what an agent can start now: open findings, and
+  each project's setup item while it has a gap; one line a finding (id, project, service, rule, opened, its rate, its
+  state with `--all`, subject's title); the rate is its evidence's, of the deploy's look it stands for (6.5): what the
+  time before predicted and what the look found, of what the rule counts over, or of a duration and a volume the two
+  values, and of the daily pass's week, before it opened the finding, the one it found; the head line says so of the
+  rules on the page (`rateLegend`). A page holds `maxWorkRows` findings by id; its last line names the cursor of the
+  next (the findings after that id), and the setup items come on the page that ends the findings. A page read after a
+  cursor names it, and one with nothing after it says that no finding after that id is open and names the call that
+  reads from the first, never that none is open. `brief --id`, `fix --id --commit` (refused for a commit a deployed
   release registered; the commit is required, a whole SHA, as MCP runs no git and a short one matches no registered
   commit), `note --id --text`, `dismiss --id --reason`, `reopen --id --reason`. An id is a finding's number or
-  `setup-<slug>`. A note's text and a verb's reason
-  hold at most `maxVerbTextBytes` (the tool table's, so the CLI and MCP refuse a longer one in the same words):
-  a finding's brief shows its log. A verb is a POST whose arguments are its body,
-  one JSON object as MCP's tools/call takes (the CLI sends it so; a query's arguments are the URL's query), since the
-  HTTP parser answers a URL past its length with no words; it is
-  counted in its own transaction; a refused one is counted after it.
+  `setup-<slug>`. A note's text and a verb's reason hold at most `maxVerbTextBytes` (the tool table's, so the CLI and
+  MCP refuse a longer one in the same words): a finding's brief shows its log. A verb is a POST whose arguments are its
+  body, one JSON object as MCP's tools/call takes (the CLI sends it so; a query's arguments are the URL's query), since
+  the HTTP parser answers a URL past its length with no words; it is counted in its own transaction; a refused one is
+  counted after it.
 - **The setup item** is `setup-<project slug>`. A gap is a production release's (one a production instance sent; a
   batch of another environment names no debug id, as a debug build's binaries are not the release step's): a deploy with no registration, or
   a debug id of the app's own with no symbol file. Its brief lists each gap with the step that fills it, the project's name in the step's URL. A missing
@@ -694,11 +696,12 @@ no quote.
   - `trace`: one trace id's operations as a tree, its errors and its lines, across the app and the servers of the
     project, each kind by time within its place. The times of a row are its own instance's clock's, so a server's may
     stand before the call that made it: the tree says which began in which, by the parents the clients named, and no
-    time is moved. An operation whose parent is not stored is at the top, its parent `?`, and of a ring, operations
-    a client named each in another of them, the first is, its parent `ring`, and each is shown once. Past its rows a trace
-    shows its problems with what they ran in, and its lines of warn and above, before the rest, and leaves out lines
-    before operations, as `logs` has those, over the time the head line names unless the instances' clocks stand
-    further apart than a window of `logs`; what it left out of the problems it counts. A client chooses a trace's id, so one read takes `maxTraceRows` of a kind in a service.
+    time is moved. An operation whose parent is not stored is at the top, its parent `?`. Where operations name each
+    other as parents in a ring, the first of them by time is at the top, its parent `ring`, and each is shown once. Past
+    its rows a trace shows its problems with what they ran in, and its lines of warn and above, before the rest, and
+    leaves out lines before operations, as `logs` has those, over the time the head line names unless the instances'
+    clocks stand further apart than a window of `logs`; what it left out of the problems and of those lines it counts. A
+    client chooses a trace's id, so one read takes `maxTraceRows` of a kind in a service.
   - `logs`: a service's lines, oldest first, in a window of at most `maxLogsWindow` by their instances' clocks, which
     may end before the kept days, as those bound a line's arrival by the server's: the head line then says that a line
     of that time is there only where its instance's clock was behind; filtered by a minimum severity, an
@@ -709,8 +712,8 @@ no quote.
     `maxLoneLineBytes` alone.
   - `event --id`: a report's exceptions and frames, with the symbol files that named none of them, then the body its
     client sent, in parts at its lines' ends: the first few beside the frames, which were read from it, and the rest
-    by `--skip`. What is cut of an event's exceptions and frames its body has; once that is no longer kept, nothing
-    has it, and the head line says so.
+    by `--skip`. What is cut of an event's exceptions and frames its body has; once that is no longer kept no call
+    answers it, and the head line says so.
 
   Of the lists of groups, a group's reports, operations, lines and a body's parts, one a page holds part of ends in a
   `next:` line, the call that reads on: its `--skip` is how many rows, or parts, were read, as a page's rows have an
@@ -733,11 +736,12 @@ no quote.
   silence; in a JSON object, a verb's body or MCP's arguments, the reader of JSON has left one out before vigil sees it.
   One given empty is refused too, as an answer to the call without it would be of more than was asked.
 - **One error shape** everywhere, App Store Connect's: `errors[]` of status, `code`, title, detail, `source.parameter`,
-  and `meta.retry_after_seconds` in the body (and in `Retry-After`), since MCP hands a model the body alone. A tool's refusal says an argument back as an answer does a client's text, quoted and cut (`shownArgument`), its name in
+  and `meta.retry_after_seconds` in the body (and in `Retry-After`), since MCP hands a model the body alone. A tool's
+  refusal says an argument back as an answer does a client's text, quoted and cut (`shownArgument`), its name in
   `source.parameter` too where the tool takes none of that name: an agent passes on what it read, and a call holds up to
-  a MiB of it. `code` is an enum, `ErrorCode` in server/Sources/HTTP/Errors.swift, which lists them: `QUERY_TIMEOUT` is never retried
-  unchanged, `BUSY` is retried after its time. Its privacy thresholds and noise are not
-  taken: they would hide what debugging needs.
+  a MiB of it. `code` is an enum, `ErrorCode` in server/Sources/HTTP/Errors.swift, which lists them: `QUERY_TIMEOUT` is
+  never retried unchanged, `BUSY` is retried after its time. Its privacy thresholds and noise are not taken: they would
+  hide what debugging needs.
 - Agent reads run on the pool's read-only connections, each interrupted past `queryTimeLimit` and answered
   `QUERY_TIMEOUT` (504; the CLI exits 1, as the call was no mistake), which names the arguments that would have read
   less: the last quarter of the window it asked, one operation, one project, lines of warn and above. Of a

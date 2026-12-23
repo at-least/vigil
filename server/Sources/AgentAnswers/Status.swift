@@ -302,7 +302,11 @@ func verdictWords(_ verification: Verification, project: String) -> String {
       case .baseline: words.append("the service's first deploy, compared with nothing")
       case .noData: words.append("nothing sampled in its window")
       case .deadline: words.append("its window ended at \(have) of the \(need) it needs")
-      case .tooFewBefore: words.append("too few before it to compare with")
+      case .tooFewBefore:
+        words.append(
+          "\(found.before.units.sampled.records) before it of the "
+            + "\(leastToCompare(of: found.service.kind).records) \(found.service.kind.units) sampled a comparison needs"
+        )
       case .unsymbolicated: break
       }
     }
@@ -388,7 +392,10 @@ private struct StandingLine {
       words =
         "in no group and no finding: \(counted(unread.errors, "error")) of \(untrackedWeek / 86_400_000_000) days, which "
         + "lacked \(counted(files.count, "symbol file"))"
-        + (files.count > maxNamedFiles ? ", the first \(maxNamedFiles) named" : "")
+        + (files.count > maxNamedFiles
+          ? ", the first of them named"
+            + (unread.awaited.isEmpty ? "" : ", those still missing first")
+          : "")
         + (unread.awaited.isEmpty
           ? ": none is missing now, as each was uploaded or its binary declared symbol-less since; these errors stay "
             + "unread, and this line goes at \(shown(unread.endsAt))"
@@ -408,8 +415,9 @@ private struct StandingLine {
       words =
         "\(past.rows) rows on \(day), past the \(rowsPerDayBudget) a day: "
         + (past.rateToHold.map {
-          "vigil-admin service set \(place.project) \(past.origin) --rate \(roundedDown($0)) would have held them, where "
-            + "its rate now is \(past.rate.rawValue)"
+          "vigil-admin service set \(place.project) \(past.origin) --rate \(roundedDown($0)) would have held them, but "
+            + "for the few problems an hour of each name that are kept at any rate; its rate now is "
+            + "\(past.rate.rawValue)"
         }
           ?? "no rate holds them, as \(past.otherRows) are reports, problems from outside the sample, a process's own "
           + "lines or other services' traces, which come whatever the rate of \(past.origin)")

@@ -28,7 +28,7 @@ public struct EventAnswer: Sendable {
 
   public var text: String {
     let id = report.id.rawValue
-    let rest = body == nil ? "the rest is kept nowhere" : "the body has all as they were sent"
+    let rest = body == nil ? "no call answers the rest" : "the body has all as they were sent"
     var answer = Answer(
       "event",
       [

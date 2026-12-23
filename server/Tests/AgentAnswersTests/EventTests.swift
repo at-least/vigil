@@ -96,12 +96,12 @@ private func crash(_ frames: [Frame], causes: Int = 0, message: String = "x") ->
   #expect(bodyParts(String(repeating: "a line\n", count: 1_000)).allSatisfy { $0.hasSuffix("\n") })
 }
 
-/// What is cut of an event whose body is gone is nowhere else.
+/// What is cut of an event whose body is gone no other call answers, though its frames are kept.
 @Test func anEventWithNoBodyNamesNoneForWhatItCut() {
   let gone = event(crash([java(.asSent)], causes: 9), body: nil)
   #expect(gone.contains("; its body is no longer kept"), "\(gone)")
-  #expect(gone.contains("after what it caused; the rest is kept nowhere"), "\(gone)")
-  #expect(gone.contains("8 of 10 frames shown, the innermost first; the rest is kept nowhere"))
+  #expect(gone.contains("after what it caused; no call answers the rest"), "\(gone)")
+  #expect(gone.contains("8 of 10 frames shown, the innermost first; no call answers the rest"))
   #expect(!gone.contains("the body has"), "\(gone)")
 }
 

@@ -15,7 +15,8 @@ public struct TreeOperation: Equatable, Sendable {
     case none
     /// It names one that is not among the operations.
     case missing
-    /// It names one that began in it itself, or in what did: a client's mistake.
+    /// It names one that began in it itself, or in what did: a client's mistake. The first by time of those that name each
+    /// other so.
     case ring
     /// By its number.
     case operation(Int)
@@ -64,9 +65,22 @@ public func tree(_ operations: [TracedOperation]) -> [TreeOperation] {
   for place in places where parents[place] == nil {
     readDown(from: place)
   }
-  // what is left began in one another
+  // what is left hangs off a ring, or is in it: followed up by its own parents, each comes round to an operation of one
   for place in places where numbers[place] == 0 {
-    readDown(from: place)
+    // lookup: each is asked whether it was passed
+    var passed: Set<Int> = []
+    var above = place
+    while passed.insert(above).inserted, let parent = parents[above] {
+      above = parent
+    }
+    var ring = [above]
+    while let parent = parents[ring[ring.count - 1]], parent != above {
+      ring.append(parent)
+    }
+    readDown(
+      from: ring.min {
+        (operations[$0].startedAt, $0) < (operations[$1].startedAt, $1)
+      } ?? above)
   }
   return read
 }
@@ -242,6 +256,7 @@ public struct TraceAnswer: Sendable {
       numbers[row.operation.spanID] = row.number
     }
     let numberOf = numbers
+    let graveOut = lines.count { $0.severity >= .warn } - shownLines.count { $0.severity >= .warn }
     let project = project
     answer.add(
       "lines", shownLines,
@@ -253,7 +268,9 @@ public struct TraceAnswer: Sendable {
         .untrusted("attributes", attributes: \.attributes, atMost: maxFieldBytes),
       ], isCut: shownLines.count < lines.count
     ) {
-      "\($0) of \(lines.count) lines shown, those of warn and above first: vigil logs --project \(project) "
+      "\($0) of \(lines.count) lines shown, those of warn and above first"
+        + (graveOut > 0 ? ", \(graveOut) of them among those left out" : "")
+        + ": vigil logs --project \(project) "
         + "--service <service> --instance <instance> "
         // one instance's clock may be days off another's, and no window of logs then holds both
         + (end <= start.adding(maxLogsWindow)
