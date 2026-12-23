@@ -65,11 +65,6 @@ private func checkLibraries(of binary: String, packages: [String]) throws {
   }
 }
 
-/// The seconds a program that ends the server or removes the container may take, which hangs where Docker does. Docker
-/// does either within a few seconds, a loaded machine's too. After a closed terminal nobody sends the second signal that
-/// would end a cleanup, so this bound alone does.
-private let secondsToEndOrRemove = 60
-
 /// Where the binary runs: this machine, or a container.
 struct Box {
   /// The binary's path and its data folder's, as a shell in the box names them.
@@ -78,6 +73,10 @@ struct Box {
   let listen: String
   private let shell: [String]
   private let container: String?
+  /// The seconds a program that ends the server or removes the container may take, which hangs where Docker does. Docker
+  /// does either within a few seconds, a loaded machine's too. After a closed terminal nobody sends the second signal
+  /// that would end a cleanup, so this bound alone does.
+  private let secondsToAnswer: Int
 
   init(here binary: String, data: String) {
     program = binary
@@ -85,15 +84,17 @@ struct Box {
     listen = "127.0.0.1:0"
     shell = ["sh", "-c"]
     container = nil
+    secondsToAnswer = 60
   }
 
-  init(container binary: String, packages: [String]) throws {
+  init(container binary: String, packages: [String], secondsToAnswer: Int = 60) throws {
     let name = "vigil-release-smoke-\(getpid())"
     program = "/vigil"
     data = "/data"
     listen = "0.0.0.0:9003"
     shell = ["docker", "exec", "-u", "65534:65534", name, "sh", "-c"]
     container = name
+    self.secondsToAnswer = secondsToAnswer
     do {
       // a stop during it may leave the container made
       _ = try answer([
@@ -116,30 +117,74 @@ struct Box {
 
   func remove() {
     guard let container else { return }
+    let why: String
     do {
-      _ = try answer(
-        ["docker", "rm", "-f", container], stoppingAfter: secondsToEndOrRemove,
+      let (end, said) = try attempt(
+        ["docker", "rm", "-f", container], stoppingAfter: secondsToAnswer,
         atASignal: .runsAsCleanup)
+      switch end {
+      case .exited(0): return
+      case .stopped: why = noAnswer + (said.isEmpty ? "" : ", and had said: \(said)")
+      case .exited, .signaled: why = "docker rm ended with \(end): \(said)"
+      }
     } catch {
       // `docker run` may have failed before it made one, as where Docker is missing
-      print(
-        "release-smoke: the container \(container) may be left, as it could not be removed: \(error)"
-      )
+      why = "\(error)"
     }
+    print(
+      "release-smoke: the container \(container) may be left: once Docker answers, remove it with "
+        + "`docker rm -f \(container)`: \(why)")
+  }
+
+  /// Asks the server to end, as a part of the work, and answers what the command said where it did not send the signal,
+  /// nil where it did. One that hangs is refused at once: the signal may never have been sent, and a server that ended
+  /// all the same was not seen to end by it.
+  func askTheServerToEnd() throws -> String? {
+    let (end, said) = try signalServer("TERM", atASignal: .endsAsWork)
+    switch end {
+    case .exited(0): return nil
+    case .exited, .signaled: return "\(end): \(said)"
+    case .stopped:
+      throw Refused(
+        "the server was not seen to stop on SIGTERM: \(noAnswer), when the command that sends it was run. "
+          + "\(container == nil ? "Run" : "Once Docker answers, run") ReleaseSmoke again")
+    }
+  }
+
+  /// Ends the server, as a part of the cleanup, which goes on where that fails: a container's is then ended as the
+  /// container is removed.
+  func killTheServer() {
+    let why: String
+    do {
+      let (end, said) = try signalServer("KILL", atASignal: .runsAsCleanup)
+      switch end {
+      // otherwise than with 0 too, as where the server is gone already
+      case .exited: return
+      case .stopped: why = noAnswer
+      case .signaled: why = "\(end): \(said)"
+      }
+    } catch {
+      why = "\(error)"
+    }
+    print(
+      "release-smoke: the server was not seen to be ended by SIGKILL: \(why)"
+        + (container.map { ". The container \($0), whose removal ends it too, is removed next" }
+          ?? ""))
+  }
+
+  /// What did not answer where a program ran past its bound.
+  private var noAnswer: String {
+    "\(container == nil ? "the shell" : "Docker") did not answer within \(secondsToAnswer) s"
   }
 
   /// Sends `signal` to the server by the pid serve's shell wrote: in a container the program run here is docker exec,
   /// which passes no signal on.
-  func signalServer(_ signal: String, atASignal: AtASignal) throws {
-    let (end, _) = try attempt(
-      words("kill -\(signal) $(cat \(data)/pid)"), stoppingAfter: secondsToEndOrRemove,
+  private func signalServer(_ signal: String, atASignal: AtASignal) throws -> (
+    end: End, text: String
+  ) {
+    try attempt(
+      words("kill -\(signal) $(cat \(data)/pid)"), stoppingAfter: secondsToAnswer,
       atASignal: atASignal)
-    if case .stopped = end {
-      print(
-        "release-smoke: the server may still run"
-          + (container.map { " in the container \($0), which may be left" } ?? "")
-          + ", as the command that sends it SIG\(signal) ended with \(end)")
-    }
   }
 
   /// `script` as the command a shell in the box runs.
@@ -195,18 +240,22 @@ func smoke(_ box: Box, version: String, journal: Journal, errors: String) throws
     try askEverything(box, settings: settings, version: version, journal: journal, errors: errors)
   } catch {
     // the server, given up unwaited as this throws, is waited for
-    try box.signalServer("KILL", atASignal: .runsAsCleanup)
+    box.killTheServer()
     throw error
   }
-  try box.signalServer("TERM", atASignal: .endsAsWork)
+  // refused where it hangs, the server is given up unwaited, which ends it here, and a container goes with its removal
+  let notSent = try box.askTheServerToEnd()
   switch try server.wait(upTo: 10) {
   case .ended(let end):
     guard end == .exited(0) else {
       throw Refused("serve ended with \(end) after SIGTERM, not 0: \(tail(errors))")
     }
   case .running:
-    try box.signalServer("KILL", atASignal: .runsAsCleanup)
-    throw Refused("serve did not end within 10 s of SIGTERM")
+    box.killTheServer()
+    throw Refused(
+      "serve did not end within 10 s of SIGTERM"
+        + (notSent.map { ", which was not sent: the command that sends it ended with \($0)" } ?? "")
+    )
   }
   try refuseErrors(inJournal: journal.text)
 }
