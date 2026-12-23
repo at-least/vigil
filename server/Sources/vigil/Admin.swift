@@ -161,7 +161,6 @@ extension Settings {
     let isALink = unsafe lstat(path, &found) == 0 && found.st_mode & S_IFMT == S_IFLNK
     let folder = shellWord(URL(filePath: file).deletingLastPathComponent().path)
     let all = left.joined(separator: " and ")
-    let them = left.count == 1 ? "it" : "them"
     let whatIsThere = isEmptied ? "an empty file and no database is" : "no database is"
     let place =
       isALink
@@ -188,7 +187,7 @@ extension Settings {
         "DATABASE_PATH is \(path), \(place) \(left.count == 1 ? "stands" : "stand") \(all), which may hold the last "
         + "writes of the database that was there, so none is opened or made there. Look first whether a vigil still runs "
         + "on that database (`pgrep -af 'vigil serve'`): \(whatItsEndLoses), so it is not stopped before what RUNBOOK.md's \"A log "
-        + "without its database\" says is done. Where the file that was last beside \(them) was moved within its disk, "
+        + "without its database\" says is done. Where the file that was last beside \(all) was moved within its disk, "
         + "or while no vigil ran, \(journalFirst)put that file back at \(file)\(inPlace). For a new database, or for a copy or a backup of "
         + "the old one, which \(all) would damage, put \(putAway.count == 1 ? "it" : "them") away: "
         + "`left=\(folder)/left-$(date +%Y%m%dT%H%M%S); mkdir \"$left\" && mv "

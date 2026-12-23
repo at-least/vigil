@@ -526,6 +526,10 @@ func everyCommandRefusesALogWithoutItsDatabaseAndKeepsIt(
         lost.isEmptied
           ? "write the log into that empty file" : "the only whole copy of that database",
         "it is not stopped before what RUNBOOK.md's \"A log without its database\" says is done",
+        // a file moved to another disk while a vigil ran is a copy, and the log fits no copy
+        "-\(besideAJournal ? "journal" : "wal") was moved within its disk, or while no vigil ran, ",
+        "or for a copy or a backup of the old one, which ",
+        "-\(besideAJournal ? "journal" : "wal") would damage, put ",
         "then leave that shell and run `vigil-admin init` as root",
       ] {
         #expect(said.contains(part), "\(command) lacks \(part): \(said)")
