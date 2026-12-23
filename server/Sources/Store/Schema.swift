@@ -152,6 +152,11 @@ let schema: [SQL] = [
   """
   CREATE INDEX "reports_by_group" ON "reports"("group_id", "received_at")
   """,
+  // a setup item's brief reads a service's newest that made no group, beside every report in one; the row's id, which
+  // ends each entry, gives their order
+  """
+  CREATE INDEX "reports_ungrouped" ON "reports"("service_id") WHERE \(sql: isKeptUngrouped)
+  """,
   """
   CREATE INDEX "reports_by_trace" ON "reports"("trace_id", "service_id") WHERE "trace_id" IS NOT NULL
   """,
@@ -345,6 +350,10 @@ let schema: [SQL] = [
     "author" TEXT NOT NULL,
     "entry" JSONTEXT NOT NULL
   )
+  """,
+  // a look reads the log of each group's verified finding, and a brief its finding's own
+  """
+  CREATE INDEX "finding_log_by_finding" ON "finding_log"("finding_id")
   """,
   """
   CREATE TABLE "symbol_files" (

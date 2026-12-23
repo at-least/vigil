@@ -99,25 +99,33 @@ extension ReadTx {
   }
 
   /// The project's newest reports the worker read that joined no group and kept their bodies, newest first, at
-  /// most `limit`: the unsymbolicated errors someone can still read.
+  /// most `limit`: the unsymbolicated errors someone can still read. As many are read of each service, in the index's
+  /// order, and the newest of all of them kept.
   public func keptUngroupedReports(project: ProjectID, limit: Int) throws -> [(
     id: ReportID, symbolication: Symbolication
   )] {
-    try db.rows(keptUngroupedReportsQuery(project: project, limit: limit)).map { row in
-      (
-        try row.raw("id"),
-        try row.json("symbolication")
-      )
+    let ofEachService = try services(project: project).flatMap { service in
+      try db.rows(keptUngroupedReportsQuery(service: service.id, limit: limit)).map { row in
+        let id: ReportID = try row.raw("id")
+        return (id: id, row: row)
+      }
+    }
+    return try ofEachService.sorted { $0.id.rawValue > $1.id.rawValue }.prefix(limit).map {
+      ($0.id, try $0.row.json("symbolication"))
     }
   }
 }
 
-/// The read of `ReadTx.keptUngroupedReports`.
-func keptUngroupedReportsQuery(project: ProjectID, limit: Int) -> SQL {
+/// A row of `reports` that `ReadTx.keptUngroupedReports` reads, as the partial index over them says it. The JSON is asked
+/// last, so that it is parsed of no report that is in a group or lost its body.
+let isKeptUngrouped: SQL = """
+  group_id IS NULL AND blob_key IS NOT NULL AND json_type(symbolication, '$.done') IS NOT NULL
   """
-  SELECT id, symbolication FROM reports
-  WHERE service_id IN (\(sql: servicesOf(project))) AND group_id IS NULL
-  AND blob_key IS NOT NULL AND json_type(symbolication, '$.done') IS NOT NULL
+
+/// The read of `ReadTx.keptUngroupedReports` for one service.
+func keptUngroupedReportsQuery(service: ServiceID, limit: Int) -> SQL {
+  """
+  SELECT id, symbolication FROM reports WHERE service_id = \(service.rawValue) AND \(sql: isKeptUngrouped)
   ORDER BY id DESC LIMIT \(limit)
   """
 }

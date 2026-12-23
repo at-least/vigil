@@ -233,34 +233,35 @@ extension WriteTx {
   }
 }
 
-/// The read of `ReadTx.groupWindowCounts`.
+/// The read of `ReadTx.groupWindowCounts`, in the transaction a look moves findings in. The groups with events are read
+/// first, and by themselves, and the findings once for all of them: the groups whose newest is a verified error are a list
+/// SQLite makes once and seeks each group in.
 func groupWindowCountsQuery(
   deploy: DeployID, release: ReleaseID, before: ClosedRange<Int64>, after: ClosedRange<Int64>
 ) -> SQL {
   """
+  WITH met AS MATERIALIZED (SELECT group_id, SUM(count) AS events FROM error_minutes
+  WHERE release_id = \(release.rawValue)
+  AND minute BETWEEN \(after.lowerBound) AND \(after.upperBound) GROUP BY group_id)
   SELECT groups.id, groups.first_release_id = \(release.rawValue) AS is_new,
-  COALESCE((SELECT json_extract(findings.state, '$.verified.byDeploy') < \(deploy.rawValue)
-  AND json_extract(findings.subject, '$.group.rule') <> 'errorRate'
-  -- nor a logged error's, whose fix leaves a rate as error_rate's does
-  AND groups.outcome <> \(Outcome.loggedError.rawValue)
-  -- the build holds the fix that was verified: an old build that never did brings no return
-  AND EXISTS (SELECT 1 FROM releases, json_each(releases.commits) AS registered
-  WHERE releases.id = \(release.rawValue)
-  AND registered.value = (SELECT json_extract(entry, '$.moved._0.fixed.commit')
-  FROM finding_log WHERE finding_id = findings.id
-  AND json_extract(entry, '$.moved._0.fixed.commit') IS NOT NULL ORDER BY id DESC LIMIT 1))
-  FROM findings
-  WHERE json_extract(findings.subject, '$.group.id') = groups.id
+  -- not a logged error's, whose fix leaves a rate as error_rate's does
+  groups.outcome <> \(Outcome.loggedError.rawValue)
+  AND groups.id IN (SELECT json_extract(subject, '$.group.id') FROM findings
+  WHERE id IN (SELECT MAX(id) FROM findings WHERE json_extract(subject, '$.group.id') IS NOT NULL
   -- not a finding this deploy's own regression stands for (whoever opened it): the group's state before it
-  AND COALESCE(json_extract(findings.evidence, '$.regression.deploy'), 0) <> \(deploy.rawValue)
-  ORDER BY findings.id DESC LIMIT 1), 0) AS was_verified,
+  AND COALESCE(json_extract(evidence, '$.regression.deploy'), 0) <> \(deploy.rawValue)
+  GROUP BY json_extract(subject, '$.group.id'))
+  AND json_extract(state, '$.verified.byDeploy') < \(deploy.rawValue)
+  AND json_extract(subject, '$.group.rule') <> 'errorRate'
+  -- the build holds the fix that was verified: an old build that never did brings no return
+  AND (SELECT json_extract(entry, '$.moved._0.fixed.commit') FROM finding_log WHERE finding_id = findings.id
+  AND json_extract(entry, '$.moved._0.fixed.commit') IS NOT NULL ORDER BY id DESC LIMIT 1)
+  IN (SELECT registered.value FROM releases, json_each(releases.commits) AS registered
+  WHERE releases.id = \(release.rawValue))) AS was_verified,
   (SELECT COALESCE(SUM(count), 0) FROM error_minutes WHERE group_id = groups.id
   AND release_id <> \(release.rawValue)
   AND minute BETWEEN \(before.lowerBound) AND \(before.upperBound)) AS before,
-  SUM(error_minutes.count) AS after FROM error_minutes
-  JOIN groups ON groups.id = error_minutes.group_id
-  WHERE error_minutes.release_id = \(release.rawValue)
-  AND error_minutes.minute BETWEEN \(after.lowerBound) AND \(after.upperBound) GROUP BY groups.id
+  met.events AS after FROM met JOIN groups ON groups.id = met.group_id
   ORDER BY groups.id
   """
 }

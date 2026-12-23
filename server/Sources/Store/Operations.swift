@@ -237,8 +237,7 @@ func originRunsQuery(where rows: SQL) -> SQL {
 }
 
 /// The read of the operations of `ReadTx.unnamedOperationWeeks`, in the transaction the daily pass opens findings in. The
-/// week's names with a problem are read first, and by themselves: every finding there ever was is read for each of those,
-/// and would be for each of their minutes.
+/// week's names with a problem are read first, and by themselves, and the findings once, for the names to take from them.
 func unnamedOperationsQuery(project: ProjectID, minutes: ClosedRange<Int64>) throws -> SQL {
   """
   WITH week AS MATERIALIZED (SELECT service_id, name FROM operation_minutes
@@ -246,19 +245,17 @@ func unnamedOperationsQuery(project: ProjectID, minutes: ClosedRange<Int64>) thr
   AND name IN (SELECT name FROM operation_names WHERE service_id IN (\(sql: servicesOf(project)))
   UNION SELECT \(otherOperations))
   AND minute BETWEEN \(minutes.lowerBound) AND \(minutes.upperBound)
-  GROUP BY service_id, name HAVING SUM(problems) > 0)
+  GROUP BY service_id, name HAVING SUM(problems) > 0
+  EXCEPT SELECT json_extract(subject, '$.operation.service'), json_extract(subject, '$.operation.name') FROM findings
+  WHERE json_extract(subject, '$.operation.rule')
+    IN (SELECT value FROM json_each(\(try storedJSON(OperationRule.untracked.ofTheSameFault)))))
   SELECT service_id, name,
   name <> \(otherOperations) AND EXISTS (SELECT 1 FROM deploys JOIN operation_minutes AS judged
   ON judged.release_id = deploys.release_id WHERE judged.service_id = week.service_id
   AND judged.name = week.name AND judged.problems > 0 AND deploys.previous_id IS NOT NULL
   AND judged.minute >= \(sql: firstMinuteJudged)
   AND \(sql: isYetToJudge)) AS judged
-  FROM week WHERE NOT EXISTS (SELECT 1 FROM findings
-  WHERE json_extract(findings.subject, '$.operation.service') = week.service_id
-  AND json_extract(findings.subject, '$.operation.name') = week.name
-  AND json_extract(findings.subject, '$.operation.rule')
-    IN (SELECT value FROM json_each(\(try storedJSON(OperationRule.untracked.ofTheSameFault)))))
-  ORDER BY service_id, name
+  FROM week ORDER BY service_id, name
   """
 }
 

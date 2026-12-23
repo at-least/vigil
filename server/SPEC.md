@@ -170,7 +170,9 @@ SQLite is enough because sampling bounds what is written: a service's rows a day
 not with its traffic, and its rate is lowered where they grow past what a day should hold (5.5, the status's
 `rowsPastBudget`). The reads that `eachQueryReadsItsRowsThroughAnIndex` lists, of the agents' queries, of a deploy's
 look and of the daily pass, each seek what grows with a service's days in an index by what they ask (a service, a group,
-a name, a trace, a time), so their cost is those rows and never the table's.
+a name, a trace, a time), so their cost is those rows and never the table's. The findings, of which there is one a fault
+and not one an event, have no index by subject: a look's read of its groups, and the daily pass's of the week's groups
+and operations, go through all of them once each, however many groups or names they ask of.
 
 - `projects(id, slug UNIQUE)`, `ingest_keys(key, project_id, kind, created_at)` (`kind` `app` or `server`; `key list` names the newest of each),
   `api_tokens(name, hash, scope, created_at)`
@@ -210,7 +212,8 @@ a name, a trace, a time), so their cost is those rows and never the table's.
   where it ran (its OS version and device model, the app's binaries on iOS: those the report's own release recorded,
   else the sending launch's `platform.ios.appBinaries`, and the rate its install was sampled at, none outside the
   sample, which a crash's session count reads), which grouping and the counts read beside the body; a server's report
-  has none. It is indexed by (group_id, received_at) and, where a trace made it, by (trace_id, service_id). `kind` is
+  has none. It is indexed by (group_id, received_at), where a trace made it by (trace_id, service_id), and by service
+  where the worker read it, it joined no group and its body is kept, which a setup item's brief reads (5.3). `kind` is
   `androidExit`, `metricKitDiagnostic` or `loggedError`. `dedupe_key` is (install, pid, timestamp)
   for an exit record, the payload's hash for a diagnostic, (instance, batch, its place in the batch) for a
   logged error, an app's or a server's: unique in the report's service, as an install's id and a payload are the
@@ -276,8 +279,8 @@ a name, a trace, a time), so their cost is those rows and never the table's.
   since. A line's row holds no origin and no rate, so both are counted when it is stored.
 - `findings(id, project_id, subject JSON, state JSON, opened_at, evidence JSON)`, the open ones indexed by project_id
   and the fixed ones by id, `evidence` a `FindingEvidence` (the deploy whose look opened it with the regression it found
-  and the rate it found, or the untracked subject's week), and `finding_log(id, finding_id, at, author, entry JSON)`:
-  one log, so who moved a finding with which words is one read.
+  and the rate it found, or the untracked subject's week), and `finding_log(id, finding_id, at, author, entry JSON)`,
+  indexed by finding_id: one log, so who moved a finding with which words is one read.
 - `symbol_files(project_id, debug_id, kind, blob_key, uploaded_at)`, primary key (project_id, kind, debug_id)
 - `tool_days(day, tool, token, calls, bytes)`: how often each agent tool is called, and the bytes of what it answered.
 - `symbolless_binaries(project_id, name, reason, declared_at)`, primary key (project_id, name): the declared

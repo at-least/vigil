@@ -705,7 +705,9 @@ let launch = ReportLaunch(
 
 /// The reads here, of the agents' queries, of a deploy's look and of the daily pass, seek the rows that grow with a
 /// service's days in an index of SPEC section 4 by what each was asked: the table's step in SQLite's plan names the index
-/// and each column the seek holds to. A read is one of them only where it is in this list.
+/// and each column the seek holds to. A read is one of them only where it is in this list. Of the reads that the daily pass
+/// and a look make inside their write, and of the reports in no group, each table's step is held: the findings are read in
+/// a list that is made once, and not again for each group or name.
 @Test func eachQueryReadsItsRowsThroughAnIndex() async throws {
   let (store, _) = try await makeStore()
   let window = Window(from: now, to: now.adding(3_600_000_000), keptFrom: nil)
@@ -836,32 +838,12 @@ let launch = ReportLaunch(
         ]
       ),
       (isPastTheOperationNamesQuery(service: shop, minutes: kept), [ofOperation]),
-      (try unnamedOperationsQuery(project: project, minutes: kept), [ofOperation]),
-      (
-        unnamedGroupsQuery(project: project, minutes: kept),
-        [
-          "error_minutes USING INDEX error_minutes_by_time (release_id=? AND minute>? AND minute<?)",
-          "error_minutes USING COVERING INDEX sqlite_autoindex_error_minutes_1 (group_id=?)",
-        ]
-      ),
       (sampled.first, ["reports USING INDEX reports_by_group (group_id=?)"]),
       (sampled.newest, ["reports USING INDEX reports_by_group (group_id=?)"]),
       (
         unsymbolicatedBeforeQuery(one),
         [
           "unsymbolicated_minutes USING INDEX sqlite_autoindex_unsymbolicated_minutes_1 (release_id=?)"
-        ]
-      ),
-      (
-        keptUngroupedReportsQuery(project: project, limit: 10),
-        ["reports USING INDEX reports_by_group (group_id=?)"]
-      ),
-      (
-        groupWindowCountsQuery(
-          deploy: DeployID(rawValue: 1), release: one, before: kept, after: kept),
-        [
-          "error_minutes USING INDEX error_minutes_by_time (release_id=? AND minute>? AND minute<?)",
-          "error_minutes USING INDEX sqlite_autoindex_error_minutes_1 (group_id=?)",
         ]
       ),
       (
@@ -892,38 +874,109 @@ let launch = ReportLaunch(
       steps.map { $0.replacing("TEXT SEARCH ", with: "").replacing("TEXT SCAN ", with: "") }
         == seeks, "\(plan)")
   }
+
+  let ofServices = "SEARCH services USING COVERING INDEX sqlite_autoindex_services_1 (project_id=?)"
+  let ofWindow =
+    "SEARCH error_minutes USING INDEX error_minutes_by_time (release_id=? AND minute>? AND minute<?)"
+  let ofGroups = "SEARCH groups USING INTEGER PRIMARY KEY (rowid=?)"
+  let ofDeploys = "SEARCH deploys USING INDEX sqlite_autoindex_deploys_1 (release_id=?)"
+  // a step under CORRELATED is run for each row of the read, and is a seek; one under LIST or MATERIALIZE once
+  let whole: [(query: SQL, plan: [String])] = [
+    (
+      keptUngroupedReportsQuery(service: shop, limit: 10),
+      ["SEARCH reports USING INDEX reports_ungrouped (service_id=?)"]
+    ),
+    (
+      groupWindowCountsQuery(
+        deploy: DeployID(rawValue: 1), release: one, before: kept, after: kept),
+      [
+        "MATERIALIZE", ofWindow, "SCAN met", ofGroups,
+        "LIST", "SEARCH findings USING INTEGER PRIMARY KEY (rowid=?)",
+        "LIST", "SCAN findings",
+        "LIST", "SEARCH releases USING INTEGER PRIMARY KEY (rowid=?)",
+        "SCAN registered VIRTUAL TABLE INDEX 1:",
+        "CORRELATED", "SEARCH finding_log USING INDEX finding_log_by_finding (finding_id=?)",
+        "CORRELATED",
+        "SEARCH error_minutes USING INDEX sqlite_autoindex_error_minutes_1 (group_id=?)",
+      ]
+    ),
+    (
+      try unnamedOperationsQuery(project: project, minutes: kept),
+      [
+        "MATERIALIZE", "SEARCH \(ofOperation)", "LIST", ofServices,
+        "LIST",
+        "SEARCH operation_names USING COVERING INDEX sqlite_autoindex_operation_names_1 (service_id=?)",
+        "LIST", ofServices, "SCAN CONSTANT ROW",
+        "SCAN findings", "LIST", "SCAN json_each VIRTUAL TABLE INDEX 1:", "SCAN week",
+        "CORRELATED", "SEARCH judged USING PRIMARY KEY (service_id=? AND name=?)", ofDeploys,
+      ]
+    ),
+    (
+      unnamedGroupsQuery(project: project, minutes: kept),
+      [
+        "MATERIALIZE", ofWindow, "LIST",
+        "SEARCH releases USING COVERING INDEX sqlite_autoindex_releases_1 (service_id=?)",
+        "LIST", ofServices, "SCAN week", ofGroups, "LIST", "SCAN findings",
+        "CORRELATED",
+        "SEARCH error_minutes USING COVERING INDEX sqlite_autoindex_error_minutes_1 (group_id=?)",
+        ofDeploys,
+      ]
+    ),
+  ]
+  for (query, expected) in whole {
+    let plan = try await store.storedValues(["detail"], "EXPLAIN QUERY PLAN \(sql: query)")
+      .flatMap { $0 }.map { String($0.dropFirst("TEXT ".count)) }
+    let steps = plan.compactMap { step -> String? in
+      let kind = step.prefix { $0 != " " }
+      return switch kind {
+      case "SEARCH", "SCAN": step
+      case "MATERIALIZE", "LIST", "CORRELATED": String(kind)
+      // how a step's rows are sorted, grouped or put together
+      default: nil
+      }
+    }
+    #expect(steps == expected, "\(plan)")
+  }
 }
 
-/// The daily pass holds the writer while it reads the week's operations, so the findings are read once for each name with a
-/// problem, from a list of those, and not once for each of their minutes.
-@Test func theDailyPassReadsTheFindingsOnceForEachNameOfTheWeek() async throws {
+/// A setup item's brief searches them for those that lacked a symbol file, whichever of the project's services sent them.
+@Test func theKeptReportsInNoGroupAreTheNewestOfAllTheProjectsServices() async throws {
   let (store, _) = try await makeStore()
-  let query = try unnamedOperationsQuery(project: project, minutes: 0...10_080)
-  let plan = try await store.storedValues(["detail"], "EXPLAIN QUERY PLAN \(sql: query)")
-    .flatMap { $0 }
-  let findings = try #require(plan.firstIndex { $0.contains("SCAN findings") }, "\(plan)")
-  let steps = plan[..<findings]
-  let list = steps.lastIndex { $0.hasSuffix("SCAN week") }
-  let minutes = steps.lastIndex { $0.contains(" operation_minutes ") }
-  #expect(plan.first == "TEXT MATERIALIZE week", "\(plan)")
-  #expect(try #require(minutes) < #require(list), "\(plan)")
-  // the names of the project's services, not of every project's
-  let names = plan.filter { $0.contains(" operation_names ") }
-  #expect(names.count == 1, "\(plan)")
-  #expect(names.first?.hasSuffix("(service_id=?)") == true, "\(plan)")
-}
-
-/// Of the groups too, whose week's list may be of thousands: the findings are read once for them all.
-@Test func theDailyPassReadsTheFindingsOnceForTheWeeksGroups() async throws {
-  let (store, _) = try await makeStore()
-  let query = unnamedGroupsQuery(project: project, minutes: 0...10_080)
-  let plan = try await store.storedValues(["detail"], "EXPLAIN QUERY PLAN \(sql: query)")
-    .flatMap { $0 }
-  #expect(plan.first == "TEXT MATERIALIZE week", "\(plan)")
-  let findings = try #require(plan.firstIndex { $0.contains(" findings") }, "\(plan)")
-  // a list SQLite makes once, where a correlated subquery is run for each group
-  #expect(plan[findings - 1].hasPrefix("TEXT LIST SUBQUERY"), "\(plan)")
-  #expect(plan[..<findings].contains("TEXT SCAN week"), "\(plan)")
+  let read = try await store.write { tx in
+    var services: [(id: ServiceID, release: ReleaseID)] = []
+    for (slug, name) in [("a", "ios"), ("a", "android"), ("b", "ios")] {
+      _ = try tx.insertProject(slug: slug)
+      let of = ProjectID(rawValue: slug == "a" ? 1 : 2)
+      let id = try tx.ensureService(project: of, name: name).id
+      services.append((id, try tx.release(service: id, version: "1", build: "1", debugIDs: [])))
+    }
+    let group = try tx.group(
+      service: services[0].id, fingerprint: "f", title: "t", outcome: .crash,
+      release: services[0].release)
+    let done = try storedJSON(
+      Symbolication.done(Resolved(outcome: .crash, unreadTrace: nil, exceptions: [])))
+    func add(_ service: Int, _ symbolication: SQL, blob: String? = "k", group: GroupID? = nil)
+      throws -> Int64
+    {
+      try tx.db.insert(
+        """
+        INSERT INTO reports (service_id, release_id, instance, received_at, kind, dedupe_key, blob_key, symbolication,
+        counts, group_id) VALUES (\(services[service].id.rawValue), \(services[service].release.rawValue), 'i', 1,
+        'androidExit', (SELECT COUNT(*) FROM reports), \(blob), \(sql: symbolication), 1, \(group?.rawValue))
+        """)
+    }
+    let kept = try [0, 1, 1, 0].map { try add($0, "\(done)") }
+    _ = try add(2, "\(done)")
+    _ = try add(0, "\(done)", group: group)
+    _ = try add(0, "\(done)", blob: nil)
+    _ = try add(1, waitingLiteral)
+    func newest(_ limit: Int) throws -> [Int64] {
+      try tx.read.keptUngroupedReports(project: project, limit: limit).map(\.id.rawValue)
+    }
+    return (kept: kept, all: try newest(10), three: try newest(3))
+  }
+  #expect(read.all == read.kept.reversed())
+  #expect(read.three == read.kept.suffix(3).reversed())
 }
 
 /// A brief reads three of a group's reports, which may be a million, each with its JSON: the index gives their order.
