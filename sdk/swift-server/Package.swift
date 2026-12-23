@@ -18,6 +18,9 @@ let package = Package(
   name: "VigilServer",
   platforms: [.macOS(.v15)],
   products: [.library(name: "VigilServer", targets: ["VigilServer"])],
+  // the root Package.swift's, by which VigilServerTrait refuses a build of VigilServer without its packages: on by
+  // default here, where they are always taken
+  traits: [.trait(name: "Server"), .default(enabledTraits: ["Server"])],
   dependencies: [
     // VigilServerWire, the servers' API
     .package(path: "../swift"),
@@ -32,9 +35,12 @@ let package = Package(
   ],
   targets: [
     .target(
+      name: "VigilServerTrait",
+      swiftSettings: strict + [.treatWarning("ExplicitSendable", as: .error)]),
+    .target(
       name: "VigilServer",
       dependencies: [
-        .product(name: "VigilServerWire", package: "swift"),
+        "VigilServerTrait", .product(name: "VigilServerWire", package: "swift"),
         .product(name: "Logging", package: "swift-log"),
         .product(name: "Tracing", package: "swift-distributed-tracing"),
         .product(name: "AsyncHTTPClient", package: "async-http-client"),
