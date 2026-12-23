@@ -205,7 +205,14 @@ INSERT INTO ingest_keys (key, project_id, kind, created_at)
 SELECT '<key>', id, 'app', CAST(strftime('%s','now') AS INTEGER) * 1000000 FROM projects WHERE slug = 'android';
 ```
 
-(`sudo -u vigil sqlite3 -cmd '.timeout 30000' /var/lib/vigil/vigil.db`.)
+It is given to this, as root:
+
+```
+runuser -u vigil -- sh -c 'test -s /var/lib/vigil/vigil.db && exec sqlite3 -init /dev/null -cmd ".timeout 30000" /var/lib/vigil/vigil.db'
+```
+
+Where it ends at once and says nothing, vigil.db is missing or empty, and `sqlite3` would delete its log: "A log without
+its database".
 
 ### 7. The deploy check
 
@@ -327,8 +334,8 @@ curl -fsS http://127.0.0.1:9003/health
 
 A command refuses vigil.db as missing or emptied, or the block of Upgrade or of Backup stops for that, and
 `pgrep -af 'vigil serve'` names a vigil that still runs. Until that is looked into, nothing stops or restarts it: a
-deleted file lives as long as a process holds it open, and is gone with the last. Nor is `sqlite3` given vigil.db's path,
-by the command of the key put back by hand (Install, step 6), by that of "Diagnosis: the database" or by any other:
+deleted file lives as long as a process holds it open, and is gone with the last. Nor is `sqlite3` given vigil.db's path
+by any command but this runbook's own, which look first whether the file is there and holds anything (`test -s`):
 beside a file that is missing or empty, SQLite deletes the log, vigil.db-wal, at the first statement that reads the
 database, a `SELECT` or a `VACUUM INTO` too, and leaves an empty vigil.db; `VACUUM INTO` then writes a copy with nothing
 in it and ends as if it had gone well. `-readonly` keeps the log beside a missing file alone, as it cannot open that, and
@@ -739,7 +746,14 @@ names each run, outside `-u vigil`, for as long as the journal is kept.
 
 ## Diagnosis: the database
 
-`sqlite3 -readonly /var/lib/vigil/vigil.db`. A time is unix microseconds
+As root:
+
+```
+runuser -u vigil -- sh -c 'test -s /var/lib/vigil/vigil.db && exec sqlite3 -init /dev/null -readonly /var/lib/vigil/vigil.db'
+```
+
+Where it ends at once and says nothing, vigil.db is missing or empty, and `sqlite3` would delete its log, beside an empty
+file with `-readonly` too: "A log without its database". A time is unix microseconds
 (`datetime(col/1000000,'unixepoch')`), a count's `minute` is minutes (`datetime(minute*60,'unixepoch')`),
 `tool_days.day` is days. A `?` is the project's id, or its service's where the query says so (query 1). Every query below is run against a database a test
 makes through the server's entry points (AcceptanceTests' `theRunbooksQueriesRunOnADatabaseTheServerMade`), so each

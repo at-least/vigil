@@ -218,9 +218,8 @@ private func changed(_ text: String, _ old: String, _ new: String) -> String {
       runbook(files(runbook: changed(catalog, old, new))).map(\.place) == ["RUNBOOK.md:\(line)"],
       "\(new)")
   }
-  #expect(
-    runbook(files(runbook: changed(catalog, "sudo -u vigil x;", ""))).map(\.place) == ["RUNBOOK.md"]
-  )
+  let namingNoUser = changed(changed(catalog, "sudo -u vigil x;", ""), "runuser -u vigil x; ", "")
+  #expect(runbook(files(runbook: namingNoUser)).map(\.place) == ["RUNBOOK.md"])
   #expect(
     runbook(files(unit: changed(unit, "User=vigil", ""))).map(\.place) == ["deploy/vigil.service"])
 }

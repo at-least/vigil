@@ -474,7 +474,7 @@ func environmentNames(_ runbook: RepositoryFile, _ files: [RepositoryFile]) -> [
 /// group. Whom the runbook's commands give a file to is `ownersShown`'s.
 private let unitValuesShown:
   [(setting: String, part: @Sendable (Substring) -> Substring, patterns: [String])] = [
-    ("User", { $0 }, [#"runuser -u (\w+) "#, #"sudo -u (\w+) "#, #"useradd .* (\w+)$"#]),
+    ("User", { $0 }, [#"(?:runuser|sudo) -u (\w+) "#, #"useradd .* (\w+)$"#]),
     ("EnvironmentFile", { $0 }, [#"(/etc/[\w./-]+\.env)"#]),
     ("ExecStart", { $0.prefix { $0 != " " } }, [#"(/opt/[\w/]*/bin/\w+)"#]),
     ("StateDirectory", { $0 }, [#"/var/lib/(\w+)"#]),
