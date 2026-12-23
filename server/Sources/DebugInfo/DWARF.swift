@@ -141,8 +141,9 @@ struct Entry {
   let tag: Tag
   let hasChildren: Bool
   let attributes: [(name: AttributeName, value: AttributeValue)]
-  /// What was drawn for its strings: who lets the entry go gives it back, and who keeps one of them draws it.
-  let heldByStrings: Int
+  /// What was drawn for the list of its attributes and its strings: who lets the entry go gives it back, and who keeps
+  /// one of the strings draws it.
+  let held: Int
 
   func value(_ name: AttributeName) -> AttributeValue? {
     attributes.first { $0.name == name }?.value
@@ -177,6 +178,9 @@ struct Entry {
     if case .reference(let v) = value(name) { v } else { nil }
   }
 }
+
+/// What an entry's list holds for each attribute, a string's own bytes beside it.
+let bytesPerAttribute = MemoryLayout<(name: AttributeName, value: AttributeValue)>.stride
 
 /// What reading at an entry's position gives: an entry, or the null entry that ends a list of children.
 enum EntryRecord {
@@ -375,7 +379,7 @@ struct DWARF {
     guard case .entry(let root) = try decoder.read(&r, budget: &budget) else {
       return UnitBases()
     }
-    budget.letGo(root.heldByStrings)
+    budget.letGo(root.held)
     return UnitBases(
       address: root.sectionOffset(.addrBase) ?? 0,
       stringOffsets: root.sectionOffset(.strOffsetsBase) ?? 0,
@@ -397,7 +401,7 @@ struct DWARF {
     guard case .entry(let root)? = try entries.next(budget: &budget) else {
       return 0
     }
-    budget.letGo(root.heldByStrings)
+    budget.letGo(root.held)
     return root.address(.entryPC) ?? root.address(.lowPC) ?? 0
   }
 
@@ -533,9 +537,11 @@ private struct EntryDecoder {
     guard let abbreviation = unit.abbreviations[id] else {
       throw r.error("unknown abbreviation table index")
     }
+    let before = budget.bytesSpent
+    try budget.draw(
+      bytes: bytesPerObject + abbreviation.attributes.count * bytesPerAttribute)
     var attributes: [(name: AttributeName, value: AttributeValue)] = []
     attributes.reserveCapacity(abbreviation.attributes.count)
-    let before = budget.bytesSpent
     for spec in abbreviation.attributes {
       try budget.draw()
       let value: AttributeValue
@@ -556,7 +562,7 @@ private struct EntryDecoder {
     return .entry(
       Entry(
         offset: offset, tag: abbreviation.tag, hasChildren: abbreviation.hasChildren,
-        attributes: attributes, heldByStrings: budget.bytesSpent - before))
+        attributes: attributes, held: budget.bytesSpent - before))
   }
 
   private func read(_ form: Form, _ r: inout ByteCursor, budget: inout WorkBudget)

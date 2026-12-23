@@ -176,14 +176,13 @@ struct ByteCursor {
     return value
   }
 
-  /// Draws the string's bytes, and a step for each of them scanned.
+  /// Draws a step for each byte scanned, and what the string holds.
   mutating func readCString(budget: inout WorkBudget) throws(ParseError) -> String {
     guard let nul = bytes[offset..<end].firstIndex(of: 0) else {
       throw error("underflow")
     }
     try budget.draw(steps: nul - offset)
-    try budget.draw(bytes: inString(nul - offset))
-    let text = String(decoding: bytes[offset..<nul], as: UTF8.self)
+    let text = try string(decoding: bytes[offset..<nul], budget: &budget)
     offset = nul + 1
     return text
   }
@@ -214,7 +213,7 @@ struct StringTable {
   }
 
   /// The string at `start`, counted from the table's start; nil past the table, or with no NUL where that is refused.
-  /// Draws the bytes of each string decoded, and a step for each byte scanned.
+  /// Draws what each string decoded holds, and a step for each byte scanned.
   mutating func string(at start: Int, budget: inout WorkBudget) throws(ParseError) -> String? {
     if let known = decoded[start] {
       return known
@@ -230,8 +229,8 @@ struct StringTable {
     }
     let end = nul ?? bytes.endIndex
     try budget.draw(steps: end - first)
-    try budget.draw(bytes: inString(end - first) + inTable(Int.self, String.self))
-    let text = String(decoding: bytes[first..<end], as: UTF8.self)
+    try budget.draw(bytes: inTable(Int.self, String.self))
+    let text = try DebugInfo.string(decoding: bytes[first..<end], budget: &budget)
     decoded[start] = text
     return text
   }
@@ -242,6 +241,22 @@ func inString(_ count: Int) -> Int {
   count > 15 ? bytesPerObject + count : count
 }
 
-func fixedString(_ bytes: ArraySlice<UInt8>) -> String {
-  String(decoding: bytes.prefix { $0 != 0 }, as: UTF8.self)
+/// The string of a file's `bytes`, drawn for what it holds. Bytes that are no UTF-8 are repaired: the string may hold
+/// U+FFFD, three bytes, for each of them, and is written a character at a time, which is drawn in steps too.
+func string(decoding bytes: ArraySlice<UInt8>, budget: inout WorkBudget) throws(ParseError)
+  -> String
+{
+  if (try? UTF8Span(validating: bytes.span)) != nil {
+    try budget.draw(bytes: inString(bytes.count))
+  } else {
+    try budget.draw(steps: 3 * bytes.count)
+    try budget.draw(bytes: inString(3 * bytes.count))
+  }
+  return String(decoding: bytes, as: UTF8.self)
+}
+
+/// The string of a name of a fixed width, whose bytes end at its first NUL.
+func fixedString(_ bytes: ArraySlice<UInt8>, budget: inout WorkBudget) throws(ParseError) -> String
+{
+  try string(decoding: bytes.prefix { $0 != 0 }, budget: &budget)
 }

@@ -312,6 +312,103 @@ public enum Crafted {
       ], data: info + abbrev + [UInt8](repeating: 0, count: 16))
   }
 
+  /// An ELF library whose debug entries make far more than their bytes: a function that names a second entry as its
+  /// abstract origin, which names a third, both of them with three strings, each the one string of `length` bytes that
+  /// are no UTF-8, which a string holds as three bytes each.
+  public static func elfOriginsWithStringsOfNoUTF8(length: Int) -> [UInt8] {
+    let strings: [UInt8] = [0x25, 0x0e, 0x1b, 0x0e, 0x5a, 0x0e]
+    return elfOfOneUnit(
+      abbreviations: [
+        [0x2e, 0, 0x11, 0x01, 0x12, 0x06, 0x31, 0x13], [0x34, 0] + strings + [0x31, 0x13],
+        [0x34, 0] + strings,
+      ],
+      children: { first in
+        let noOffset = [UInt8](repeating: 0, count: 12)
+        let function: [UInt8] = [2] + le64(0x10) + le32(0x10) + le32(first + 17)
+        let second: [UInt8] = [3] + noOffset + le32(first + 34)
+        return function + second + [4] + noOffset
+      }, strings: [UInt8](repeating: 0xff, count: length) + [0])
+  }
+
+  /// An ELF library of a function and two entries, each the abstract origin of the one before, all of one abbreviation
+  /// of `count` attributes that take no byte of an entry, and 2 of the abbreviation. `size` is the file's at the least,
+  /// what fills it read by nothing.
+  public static func elfOriginsOfManyAttributes(count: Int, size: Int = 0) -> [UInt8] {
+    let flags = [[UInt8]](repeating: [0x3f, 0x19], count: count).joined()
+    return elfOfOneUnit(
+      abbreviations: [[0x2e, 0, 0x11, 0x01, 0x12, 0x06, 0x31, 0x13] + flags],
+      children: { first in
+        var entries: [UInt8] = []
+        for origin in [first + 17, first + 34, first + 34] {
+          entries += [2] + le64(0x10) + le32(0x10) + le32(origin)
+        }
+        return entries
+      }, padding: max(0, size - flags.count))
+  }
+
+  /// An ELF library of a function and as many calls inlined into it at one address as there are `lengths`, theirs in
+  /// bytes. `size` is the file's at the least, what fills it read by nothing.
+  public static func elfOverlappingInlinedCalls(lengths: [Int], size: Int = 0) -> [UInt8] {
+    var calls: [UInt8] = []
+    for length in lengths {
+      calls += [3] + le64(0x1000) + le32(length)
+    }
+    let place: [UInt8] = [0x11, 0x01, 0x12, 0x06]
+    return elfOfOneUnit(
+      abbreviations: [[0x2e, 1] + place, [0x1d, 0] + place],
+      children: { _ in [2] + le64(0x1000) + le32(0x4000_0000) + calls + [0] },
+      padding: max(0, size - calls.count))
+  }
+
+  /// An ELF library of a function and `calls` calls inlined into it, of 2 bytes each, which all name one chain of
+  /// abstract origins `hops` entries long, the last of which has the name. They lie outside the function, so nothing of
+  /// one is held once it is read.
+  public static func elfInlinedCallsOfAChain(calls: Int, hops: Int) -> [UInt8] {
+    // the call's range list is at 0 for all of them, an implicit constant of the abbreviation
+    let call: [UInt8] = [0x1d, 0, 0x55, 0x21, 0, 0x31, 0x11]
+    return elfOfOneUnit(
+      abbreviations: [
+        [0x34, 0, 0x31, 0x11], [0x34, 0, 0x03, 0x08], [0x2e, 1, 0x11, 0x01, 0x12, 0x06], call,
+      ],
+      children: { first in
+        var entries: [UInt8] = []
+        for hop in 1..<hops {
+          entries += [2, UInt8(first + 2 * hop)]
+        }
+        entries += [3, UInt8(ascii: "f"), 0, 4] + le64(0x1000) + le32(0x10)
+        entries += [[UInt8]](repeating: [5, UInt8(first)], count: calls).joined()
+        return entries + [0]
+      }, ranges: le64(0x10) + le64(0x20) + le64(0) + le64(0))
+  }
+
+  /// An ELF library of one DWARF 4 unit: its root, of abbreviation 1 and at address 0x10, then `children`, which are given
+  /// the offset of the first of them. Each of `abbreviations`, from 2 on, is its tag, whether it has children and its
+  /// attributes.
+  private static func elfOfOneUnit(
+    abbreviations: [[UInt8]], children: (Int) -> [UInt8], strings: [UInt8] = [],
+    ranges: [UInt8] = [], padding: Int = 0
+  ) -> [UInt8] {
+    var abbrev: [UInt8] = [1, 0x11, 1, 0x11, 0x01, 0, 0]
+    for (i, abbreviation) in abbreviations.enumerated() {
+      abbrev += [UInt8(i + 2)] + abbreviation + [0, 0]
+    }
+    abbrev += [0]
+    let header = le16(4) + le32(0) + [8]
+    let root = [1] + le64(0x10)
+    let body = header + root + children(4 + header.count + root.count) + [0]
+    let info = le32(body.count) + body
+    var data = info
+    var sections = [ElfSection(name: ".text", type: 1, flags: 0x6, offset: 0, size: 16)]
+    sections.append(ElfSection(name: ".debug_info", type: 1, offset: 0, size: info.count))
+    for (name, bytes) in [
+      (".debug_abbrev", abbrev), (".debug_str", strings), (".debug_ranges", ranges),
+    ] where !bytes.isEmpty {
+      sections.append(ElfSection(name: name, type: 1, offset: data.count, size: bytes.count))
+      data += bytes
+    }
+    return elf(sections, data: data + [UInt8](repeating: 0, count: padding))
+  }
+
   /// An R8 mapping (`# pg_map_id: mapID`) whose class `a` has `count` methods all obfuscated to `a`, with no line.
   public static func mappingOfOneName(count: Int, mapID: String) -> [UInt8] {
     var text = "# pg_map_id: \(mapID)\ncom.example.Main -> a:\n"

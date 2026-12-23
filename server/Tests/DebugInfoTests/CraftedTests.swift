@@ -233,6 +233,48 @@ func whatIsMadeOfAFileIsDrawnAsBytesHeld(_ dense: Dense) {
   #expect(try #require(spent.last) - #require(spent.first) < trees / 2)
 }
 
+/// Entries that hold more than the bytes they are read from.
+enum Heavy: CaseIterable, Sendable {
+  /// Strings of no UTF-8, repaired to three bytes for each.
+  case repairedStrings
+  /// Attributes that take no byte of the entry.
+  case manyAttributes
+
+  var file: [UInt8] {
+    switch self {
+    case .repairedStrings: Crafted.elfOriginsWithStringsOfNoUTF8(length: 100_000)
+    case .manyAttributes: Crafted.elfOriginsOfManyAttributes(count: 100_000)
+    }
+  }
+}
+
+@Test(arguments: Heavy.allCases)
+func anEntryIsDrawnForItsStringsAndItsListAsTheyAreHeld(_ heavy: Heavy) throws {
+  let bytes = heavy.file
+  var budget = WorkBudget(reading: bytes.count)
+  let sections = try ELFFile(bytes, budget: &budget).dwarfSections(budget: &budget)
+  let dwarf = try DWARF(sections, budget: &budget)
+  var entries = dwarf.entries(of: try #require(dwarf.units.first))
+  var most = 0
+  while true {
+    let before = budget.bytesSpent
+    guard case .entry(let entry)? = try entries.next(budget: &budget) else {
+      break
+    }
+    let strings = entry.attributes.reduce(0) { sum, attribute in
+      guard case .string(let text) = attribute.value else { return sum }
+      return sum + text.utf8.count
+    }
+    let holds = strings + entry.attributes.capacity * bytesPerAttribute
+    #expect(budget.bytesSpent - before >= holds)
+    #expect(entry.held == budget.bytesSpent - before)
+    most = max(most, holds)
+    budget.letGo(entry.held)
+  }
+  // three strings of 100,000 bytes each and more, or as many attributes of 32
+  #expect(most >= 900_000)
+}
+
 /// 10,000 types with names of 100 bytes: an entry's strings go with it, and none of these is a function's.
 @Test func theStringsOfAnEntryAreLetGoWithIt() throws {
   // DW_TAG_compile_unit with children, then DW_TAG_base_type: DW_AT_name (string)

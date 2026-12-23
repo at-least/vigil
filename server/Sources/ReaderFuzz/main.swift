@@ -225,6 +225,12 @@ func crafted() -> [Input] {
       kind: .symbolFile, name: "elf-ranges-of-a-long-named-unit",
       bytes: Crafted.elfRangesOfALongNamedUnit(size: 2_000_000)),
     Input(
+      kind: .symbolFile, name: "elf-origins-with-strings-of-no-utf8",
+      bytes: Crafted.elfOriginsWithStringsOfNoUTF8(length: 8_000_000)),
+    Input(
+      kind: .symbolFile, name: "elf-origins-of-many-attributes",
+      bytes: Crafted.elfOriginsOfManyAttributes(count: 1_000_000)),
+    Input(
       kind: .symbolFile, name: "elf-compressed-symtab",
       bytes: Crafted.elfCompressedRelocations(count: 1, claim: 240_000_000)),
     Input(
