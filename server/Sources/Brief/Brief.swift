@@ -307,12 +307,33 @@ public enum SampleLines: Equatable, Sendable {
   case ofItsTrace([QueriedLine])
 }
 
+/// A report as its symbol files named it.
+public struct ReadReport: Equatable, Sendable {
+  public var id: ReportID
+  /// A logged error's own time, by its install's clock, which its lines end at; nil for a platform's report, whose lines
+  /// end at its arrival.
+  public var loggedAt: Timestamp?
+  /// False of one the keep rule kept no body of, or no longer.
+  public var isBodyKept: Bool
+  /// The binaries of its iOS app, which tell the app's frames from the system's; empty of any other.
+  public var appBinaries: [String]
+  public var resolved: Resolved
+
+  public init(
+    id: ReportID, loggedAt: Timestamp?, isBodyKept: Bool, appBinaries: [String], resolved: Resolved
+  ) {
+    self.id = id
+    self.loggedAt = loggedAt
+    self.isBodyKept = isBodyKept
+    self.appBinaries = appBinaries
+    self.resolved = resolved
+  }
+}
+
 /// One report of the group or one run of the operation, with its trace's operations and the lines beside it.
 public struct Sample: Equatable, Sendable {
   public enum Of: Equatable, Sendable {
-    /// `loggedAt` is a logged error's own time, by its install's clock, which its lines end at; nil for a platform's
-    /// report, whose lines end at its arrival. `isBodyKept` is false of one the keep rule kept no body of, or no longer.
-    case report(ReportID, loggedAt: Timestamp?, isBodyKept: Bool, Resolved)
+    case report(ReadReport)
     /// Its instance's lines end when it ended, by the instance's clock.
     case operation(OperationRun)
   }
@@ -330,7 +351,7 @@ public struct Sample: Equatable, Sendable {
   /// later launch sends it; an operation's end.
   public var linesUntil: Timestamp {
     switch of {
-    case .report(_, let loggedAt, _, _): loggedAt ?? receivedAt
+    case .report(let report): report.loggedAt ?? receivedAt
     case .operation(let run): run.startedAt.adding(run.durationMicroseconds)
     }
   }
@@ -366,11 +387,14 @@ public struct LoggedEntry: Equatable, Sendable {
   public var at: Timestamp
   public var author: String
   public var entry: FindingLogEntry
+  /// Of the deploy the entry names; nil of an entry that names none.
+  public var release: ReleaseName?
 
-  public init(at: Timestamp, author: String, entry: FindingLogEntry) {
+  public init(at: Timestamp, author: String, entry: FindingLogEntry, release: ReleaseName?) {
     self.at = at
     self.author = author
     self.entry = entry
+    self.release = release
   }
 }
 

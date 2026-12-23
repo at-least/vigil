@@ -65,7 +65,7 @@ outcome: crash
   "app.shop.Cart.save (Cart.kt:8)"
   "app.shop.Main.onCreate (Main.kt:20)"
 caused by "java.io.IOException": "disk full"
-  "/data/app/~~x/lib/arm64/libcrasher.so +0x1a2b" [1]
+  "libcrasher.so +0x1a2b" [1]
 [1] an unstripped ELF library "ebd996d6" missing
 ```
 
@@ -87,7 +87,7 @@ outcome: crash
   "app.shop.Cart.save (Cart.kt:8)"
   "app.shop.Main.onCreate (Main.kt:20)"
 caused by "java.io.IOException": "disk full"
-  "/data/app/~~x/lib/arm64/libcrasher.so +0x1a2b" [1]
+  "libcrasher.so +0x1a2b" [1]
 [1] an unstripped ELF library "ebd996d6" missing
 ```
 

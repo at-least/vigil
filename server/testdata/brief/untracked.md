@@ -51,7 +51,7 @@ outcome: crash
   "app.shop.Cart.save (Cart.kt:8)"
   "app.shop.Main.onCreate (Main.kt:20)"
 caused by "java.io.IOException": "disk full"
-  "/data/app/~~x/lib/arm64/libcrasher.so +0x1a2b" [1]
+  "libcrasher.so +0x1a2b" [1]
 [1] an unstripped ELF library "ebd996d6" missing
 ```
 
@@ -73,7 +73,7 @@ outcome: crash
   "app.shop.Cart.save (Cart.kt:8)"
   "app.shop.Main.onCreate (Main.kt:20)"
 caused by "java.io.IOException": "disk full"
-  "/data/app/~~x/lib/arm64/libcrasher.so +0x1a2b" [1]
+  "libcrasher.so +0x1a2b" [1]
 [1] an unstripped ELF library "ebd996d6" missing
 ```
 
@@ -98,7 +98,11 @@ android "2.0" ("212")
 
 ## Notes
 
-- 2025-12-10T21:53:20Z vigil: opened by deploy 4's look.
+- 2025-12-10T21:53:20Z vigil: opened by deploy 4's look; its release:
+
+```untrusted
+"2.0" ("212")
+```
 
 ## Next
 

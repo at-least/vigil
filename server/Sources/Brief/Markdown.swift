@@ -186,13 +186,12 @@ func markdown(_ brief: Brief, _ trim: Trim) -> String {
         + "checkout).\n"
     }
   } else {
-    let sawItAgain = brief.log.contains { if case .recurred = $0.entry { true } else { false } }
     out +=
       "None: the daily pass opened it and no deploy's look has found it risen since, so no deploy's commits are "
-      + "suspects; " + (sawItAgain ? "Notes, below, says which deploys saw it again. " : "")
+      + "suspects; "
       + (brief.operation == nil
         ? "Subject, below, names the release it began in.\n"
-        : "Subject, below, counts it by release.\n")
+        : "Subject, below, counts it by release.\n") + sawItAgainText(brief.log)
   }
 
   out += "\n## Subject\n\n"
@@ -248,13 +247,14 @@ func markdown(_ brief: Brief, _ trim: Trim) -> String {
   if let operation = brief.operation {
     if let (shown, count) = cutOf(operation.byRelease, trim) {
       cuts.append(
-        "releases of the operation: the newest \(shown) of \(count) shown; "
-          + "`\(operationCall(brief, operation).call)` has more")
+        "releases of the operation: the newest \(shown) of \(count) shown")
     }
     if let (shown, count) = cutOf(operation.reasons, trim) {
+      let (call, isOfItAlone) = operationCall(brief, operation)
       cuts.append(
-        "reasons of its failures: the first \(shown) of \(count) shown; "
-          + "`\(operationCall(brief, operation).call)` has more")
+        "reasons of its failures: the first \(shown) of \(count) shown"
+          + (isOfItAlone && shown < maxReasonRows
+            ? "; `\(call)` has up to \(maxReasonRows) of those since \(shownStart(brief))" : ""))
     }
   }
 
@@ -275,7 +275,8 @@ func markdown(_ brief: Brief, _ trim: Trim) -> String {
     out += groupLines(brief.crashesByGroup.rows, trim)
     if let (shown, count) = cutOf(brief.crashesByGroup, trim) {
       cuts.append(
-        "crashes by group: the first \(shown) of \(count) shown; `\(windowCall("groups", brief))` has more"
+        "crashes by group: the first \(shown) of \(count) shown; `\(windowCall("groups", brief))` lists every group "
+          + "with events since, those of logged errors too"
       )
     }
   }
@@ -317,8 +318,8 @@ func markdown(_ brief: Brief, _ trim: Trim) -> String {
     : gapsText(brief.gaps, project: brief.project, lacking: [], shown: trim.gaps)
   if brief.gaps.count > trim.gaps {
     cuts.append(
-      "gaps: \(trim.gaps) of \(brief.gaps.count) shown, and `vigil brief --id \(setupPrefix)\(brief.project)` lists the "
-        + "project's")
+      "gaps: \(trim.gaps) of \(brief.gaps.count) shown, and `vigil brief --id \(setupPrefix)\(brief.project)` lists up "
+        + "to \(maxGaps) of the project's")
   }
   if !cuts.isEmpty {
     out += "\nLeft out, as a brief is short:\n\n"
@@ -330,11 +331,30 @@ func markdown(_ brief: Brief, _ trim: Trim) -> String {
     out += "None.\n"
   }
   for entry in log {
-    out += noteText(entry, trim)
+    out += noteText(entry, trim, inVerdict: brief.opening.look?.deploy.id)
   }
 
   out += "\n## Next\n\n" + nextText(brief, trim)
   return out
+}
+
+/// The deploys whose looks saw the subject again and found no rise: the newest with its release, the others counted, as
+/// Notes shows the newest entries alone. Nothing where none did.
+func sawItAgainText(_ log: [LoggedEntry]) -> String {
+  let looks = log.compactMap { line in
+    if case .recurred(let evidence, let deploy) = line.entry {
+      (deploy: deploy, at: evidence.lookedAt, release: line.release)
+    } else {
+      nil
+    }
+  }
+  guard let newest = looks.last else { return "" }
+  // lookup: counted alone
+  let others = Set(looks.map(\.deploy)).count - 1
+  return
+    "\nDeploy \(newest.deploy.rawValue)'s look at \(shown(newest.at)) saw it again and found no rise"
+    + (others > 0 ? ", as did those of \(others) other deploy\(others == 1 ? "" : "s")" : "")
+    + (newest.release.map { "; its release:\n\n" + fenced(releaseText($0)) } ?? ".\n")
 }
 
 /// How many rows of a list the rendering shows and how many there are, nil where it shows them all.
@@ -465,31 +485,42 @@ func releaseText(_ release: ReleaseName) -> String {
 }
 
 /// Whether a frame is known to be the app's own: written in its source, named or tried by a symbol file, which an app
-/// uploads of its own binaries alone, or inside its APK. A platform's frame and an app's of no symbol file look alike
-/// otherwise, and neither is known.
-func isKnownAsTheApps(_ frame: Frame) -> Bool {
+/// uploads of its own binaries alone, of a binary its iOS app listed, or inside its APK. A Java frame of an app whose
+/// release names no R8 mapping looks like a platform's, and is not known.
+func isKnownAsTheApps(_ frame: Frame, appBinaries: [String]) -> Bool {
   switch (frame, frame.naming) {
   case (.source, _), (_, .named), (_, .unnamed), (_, .unreadable): true
   case (.native(let native), .asSent), (.native(let native), .noSymbolFile):
-    isAppOwn(binary: native.binary, appBinaries: [])
+    isAppOwn(binary: native.binary, appBinaries: appBinaries)
   case (.java, .noSymbolFile): true
   case (.java, .asSent): false
   }
 }
 
-/// Which of an exception's frames are shown where it has more than `limit`: those known as the app's before the others,
-/// each kind from the innermost, in the order they stand in the stack.
-func shownFrames(_ frames: [Frame], limit: Int) -> [Int] {
-  let own = frames.indices.filter { isKnownAsTheApps(frames[$0]) }
-  let others = frames.indices.filter { !isKnownAsTheApps(frames[$0]) }
-  return (own + others).prefix(limit).sorted()
+/// Which of an exception's frames are shown where it has more than `limit`: the innermost, where it happened, whoever's it
+/// is, then those known as the app's before the others, each kind from the innermost; in the order they stand in the
+/// stack.
+func shownFrames(_ frames: [Frame], limit: Int, appBinaries: [String]) -> [Int] {
+  let further = frames.indices.dropFirst()
+  let own = further.filter { isKnownAsTheApps(frames[$0], appBinaries: appBinaries) }
+  let others = further.filter { !isKnownAsTheApps(frames[$0], appBinaries: appBinaries) }
+  return (frames.indices.prefix(1) + own + others).prefix(limit).sorted()
+}
+
+/// A frame as a brief writes it, its binary by its file's name: an Android path is longer than a short brief's cut, which
+/// would leave out both the library and the function.
+func briefFrameText(_ frame: Frame) -> String {
+  guard case .native(var native) = frame else { return frameText(frame) }
+  native.binary = binaryName(native.binary)
+  return frameText(.native(native))
 }
 
 /// A report's release and outcome, then each exception with its frames, the innermost first, those left out counted where
 /// they stood, and at the end the symbol files that named none of the shown, by the numbers their frames have.
-func reportText(_ resolved: Resolved, of release: ReleaseName, _ trim: Trim) -> (
+func reportText(_ report: ReadReport, of release: ReleaseName, _ trim: Trim) -> (
   framesShown: Int, text: String
 ) {
+  let resolved = report.resolved
   var lines = [
     "release: " + releaseText(release), "outcome: \(resolved.outcome.rawValue)",
   ]
@@ -502,7 +533,8 @@ func reportText(_ resolved: Resolved, of release: ReleaseName, _ trim: Trim) -> 
     lines.append(
       (index == 0 ? "" : "caused by ") + quoted(thrown.type, atMost: trim.quotedBytes)
         + (thrown.message.map { ": " + quoted($0, atMost: trim.quotedBytes) } ?? ""))
-    let shown = shownFrames(thrown.frames, limit: trim.frames)
+    let shown = shownFrames(
+      thrown.frames, limit: trim.frames, appBinaries: report.appBinaries)
     framesShown += shown.count
     var next = 0
     for place in shown {
@@ -516,7 +548,7 @@ func reportText(_ resolved: Resolved, of release: ReleaseName, _ trim: Trim) -> 
         if !lacked.contains(file) { lacked.append(file) }
         note = lacked.firstIndex(of: file).map { " [\($0 + 1)]" } ?? ""
       }
-      lines.append("  " + quoted(frameText(frame), atMost: trim.quotedBytes) + note)
+      lines.append("  " + quoted(briefFrameText(frame), atMost: trim.quotedBytes) + note)
     }
     if next < thrown.frames.count {
       lines.append("  (\(thrown.frames.count - next) more frames)")
@@ -573,9 +605,9 @@ func sampleText(_ sample: Sample, of brief: Brief, _ trim: Trim, _ cuts: inout [
   let instance = brief.kind.instance
   let (subject, time): (String, String)
   switch sample.of {
-  case .report(let id, let loggedAt, _, _):
-    subject = "report \(id.rawValue)"
-    time = loggedAt.map { "logged \(shown($0)) by its \(instance)'s clock, " } ?? ""
+  case .report(let report):
+    subject = "report \(report.id.rawValue)"
+    time = report.loggedAt.map { "logged \(shown($0)) by its \(instance)'s clock, " } ?? ""
   case .operation(let run):
     subject = "operation \(run.id.rawValue)"
     time = "started \(shown(run.startedAt)) by its \(instance)'s clock, "
@@ -584,15 +616,18 @@ func sampleText(_ sample: Sample, of brief: Brief, _ trim: Trim, _ cuts: inout [
     "### \(subject.prefix(1).uppercased() + subject.dropFirst()), \(time)arrived \(shown(sample.receivedAt)), "
     + "\(instance) \(sample.instance.prefix(36))\n\n"
   switch sample.of {
-  case .report(let id, _, _, let resolved):
-    let (shown, text) = reportText(resolved, of: sample.release, trim)
+  case .report(let report):
+    let (shown, text) = reportText(report, of: sample.release, trim)
     out += "Its release, then each exception, innermost frame first:\n\n"
     out += fenced(text)
-    let count = resolved.exceptions.reduce(0) { $0 + $1.frames.count }
+    let count = report.resolved.exceptions.reduce(0) { $0 + $1.frames.count }
     if shown < count {
       cuts.append(
-        "\(subject): \(shown) of its \(count) frames shown, those known as the app's own first; "
-          + "`vigil event --id \(id.rawValue)` has the others")
+        "\(subject): \(shown) of its \(count) frames shown, the innermost of each exception and those known as the app's "
+          + "own first; `vigil event --id \(report.id.rawValue)` has "
+          + (framesOfEvent(report.resolved).map {
+            $0 + (report.isBodyKept ? ", and its body the rest" : "")
+          } ?? "the others"))
     }
   case .operation(let run):
     out += "Its release, outcome, duration and attributes:\n\n"
@@ -609,7 +644,8 @@ func sampleText(_ sample: Sample, of brief: Brief, _ trim: Trim, _ cuts: inout [
     out += fenced(text)
     if shown < trace.operations.count {
       cuts.append(
-        "\(subject): \(shown) of its trace's \(trace.operations.count) operations shown, the problems first; `vigil trace` has more"
+        "\(subject): \(shown) of its trace's \(trace.operations.count) operations shown, the problems first; "
+          + "`vigil trace` shows up to \(maxTraceAnswerRows)"
       )
     }
   }
@@ -621,6 +657,17 @@ func sampleText(_ sample: Sample, of brief: Brief, _ trim: Trim, _ cuts: inout [
   return out + linesText(sample, subject, instance: instance, trim, &cuts)
 }
 
+/// Which frames of a report `event` answers, nil where it answers every one.
+func framesOfEvent(_ resolved: Resolved) -> String? {
+  let isPastExceptions = resolved.exceptions.count > maxEventExceptions
+  guard
+    isPastExceptions || resolved.exceptions.contains(where: { $0.frames.count > maxEventFrames })
+  else { return nil }
+  return "the innermost \(maxEventFrames) of each "
+    + (isPastExceptions ? "of its first \(maxEventExceptions) exceptions" : "exception")
+    + ", as many as its \(maxAnswerBytes >> 10) KiB hold"
+}
+
 /// The lines beside a sample, its instance's last or its trace's.
 func linesText(
   _ sample: Sample, _ subject: String, instance: String, _ trim: Trim, _ cuts: inout [String]
@@ -630,8 +677,7 @@ func linesText(
   case .ofItsInstance(let all):
     let end =
       switch sample.of {
-      case .report(_, loggedAt: nil, _, _): "it arrived"
-      case .report: "it was logged"
+      case .report(let report): report.loggedAt == nil ? "it arrived" : "it was logged"
       case .operation: "it ended"
       }
     heading =
@@ -654,7 +700,7 @@ func linesText(
     if all.count > rows.count {
       cuts.append(
         "\(subject): \(rows.count) of its trace's \(all.count) lines shown, those of warn and above first; `vigil trace` "
-          + "has more")
+          + "shows up to \(maxTraceAnswerRows), and names the call for the rest")
     }
   }
   return "\n\(heading):\n\n"
@@ -691,11 +737,16 @@ func gapsText(_ gaps: [Gap], project: String, lacking: [Lacking], shown: Int) ->
   return out
 }
 
-func noteText(_ line: LoggedEntry, _ trim: Trim) -> String {
+/// `inVerdict` is the deploy the Verdict shows with its release: an entry of another gives its own.
+func noteText(_ line: LoggedEntry, _ trim: Trim, inVerdict: DeployID?) -> String {
   let head = "- \(shown(line.at)) \(line.author): "
+  func ended(_ deploy: DeployID) -> String {
+    guard deploy != inVerdict, let release = line.release else { return ".\n" }
+    return "; its release:\n\n" + fenced(releaseText(release))
+  }
   switch line.entry {
   case .opened(_, let deploy):
-    return head + "opened by deploy \(deploy.rawValue)'s look.\n"
+    return head + "opened by deploy \(deploy.rawValue)'s look" + ended(deploy)
   case .openedUntracked:
     return head + "opened by the daily pass.\n"
   case .note(let text):
@@ -704,7 +755,8 @@ func noteText(_ line: LoggedEntry, _ trim: Trim) -> String {
     return head + "moved to \(stateWord(state)).\n"
   case .recurred(let evidence, let deploy):
     return head
-      + "recurred: deploy \(deploy.rawValue)'s look at \(shown(evidence.lookedAt)) saw its subject again.\n"
+      + "recurred: deploy \(deploy.rawValue)'s look at \(shown(evidence.lookedAt)) saw its subject again"
+      + ended(deploy)
   }
 }
 
@@ -768,12 +820,15 @@ func readFurtherText(_ brief: Brief) -> String {
     )
   }
   if let newest = brief.samples.last {
-    if case .report(let report, _, let isBodyKept, _) = newest.of {
+    if case .report(let report) = newest.of {
+      let part = framesOfEvent(report.resolved)
       calls.append(
         (
-          "vigil event --id \(report.rawValue)",
-          "the newest sample's every frame"
-            + (isBodyKept ? ", and its body" : "; its body is no longer kept")
+          "vigil event --id \(report.id.rawValue)",
+          (part.map { "of the newest sample's frames \($0)" } ?? "the newest sample's every frame")
+            + (report.isBodyKept
+              ? ", and its body" + (part == nil ? "" : ", which has the rest")
+              : "; its body is no longer kept")
         ))
     }
     if let trace = newest.trace {
@@ -801,12 +856,15 @@ func asked(_ brief: Brief) -> String {
 
 /// The call of `groups` or `operations` for the finding's service since what opened it.
 func windowCall(_ tool: String, _ brief: Brief) -> String {
-  let from =
-    switch brief.opening {
-    case .look(let look): look.deploy.at
-    case .untracked(let week, _): week.from
-    }
-  return "vigil \(tool) \(asked(brief)) --from \(shown(from))"
+  "vigil \(tool) \(asked(brief)) --from \(shownStart(brief))"
+}
+
+/// When what opened the finding began: the look's deploy, or the daily pass's week.
+func shownStart(_ brief: Brief) -> String {
+  switch brief.opening {
+  case .look(let look): shown(look.deploy.at)
+  case .untracked(let week, _): shown(week.from)
+  }
 }
 
 /// The call that reads the finding's operation, and whether it is of that one alone: its name is the client's own words,
@@ -911,7 +969,7 @@ func toDecideText(_ evidence: Evidence) -> String {
     return switch day {
     case .windowStillOpen:
       "\(pass). This look came before that end and judged no rate, duration or volume of an operation: vigil status "
-        + "has the verdict once it is given"
+        + "has the verdict once it is given, while no newer deploy of the service stands"
     case .underADay:
       "\(pass). The window held no whole day that the release served, so no operation's volume was judged"
     case .wholeDay: pass

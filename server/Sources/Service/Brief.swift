@@ -30,6 +30,14 @@ extension Service {
 private func finding(_ id: FindingID, _ tx: ReadTx) throws -> Brief? {
   guard let (finding, project) = try tx.findingOfProject(id) else { return nil }
   let log = try tx.findingLog(id)
+  func existing(_ deploy: DeployID) throws -> DeployFacts {
+    guard let facts = try tx.briefDeploy(deploy) else {
+      throw QueryRefusal.storage("finding \(id.rawValue) has no deploy \(deploy.rawValue)")
+    }
+    return DeployFacts(
+      id: facts.id, release: ReleaseName(version: facts.version, build: facts.build),
+      at: facts.at, range: facts.range)
+  }
   /// The newest logged look, of `deploy` alone where one is given, that found the subject risen, with what it found as it
   /// counted it: the finding's own counts are of its deploy's whole window so far. A look that saw the subject again and
   /// found no rise is logged too (one event of a crash in a window that judges its fix, or in one compared with
@@ -47,13 +55,7 @@ private func finding(_ id: FindingID, _ tx: ReadTx) throws -> Brief? {
       guard deploy == nil || deploy == looked,
         let found = evidence.regressions.first(where: { subject($0.subject) })
       else { continue }
-      guard let facts = try tx.briefDeploy(looked) else {
-        throw QueryRefusal.storage("finding \(id.rawValue) has no deploy \(looked.rawValue)")
-      }
-      return Look(
-        deploy: DeployFacts(
-          id: facts.id, release: ReleaseName(version: facts.version, build: facts.build),
-          at: facts.at, range: facts.range), evidence: evidence, found: found)
+      return Look(deploy: try existing(looked), evidence: evidence, found: found)
     }
     return nil
   }
@@ -117,7 +119,9 @@ private func finding(_ id: FindingID, _ tx: ReadTx) throws -> Brief? {
         try read(
           Sample(
             of: .report(
-              report.id, loggedAt: report.loggedAt, isBodyKept: report.isBodyKept, report.resolved),
+              ReadReport(
+                id: report.id, loggedAt: report.loggedAt, isBodyKept: report.isBodyKept,
+                appBinaries: report.appBinaries, resolved: report.resolved)),
             receivedAt: report.receivedAt, release: release, instance: report.instance, trace: nil,
             lines: .ofItsInstance([])), traceID: report.traceID, span: nil))
     }
@@ -213,8 +217,19 @@ private func finding(_ id: FindingID, _ tx: ReadTx) throws -> Brief? {
     subject: finding.subject, state: finding.state, openedAt: finding.openedAt, opening: opening,
     group: group, operation: operation, earlier: earlier, crashesByGroup: crashesByGroup,
     ranOn: ranOn, samples: samples, gaps: gaps,
-    log: log.map { LoggedEntry(at: $0.at, author: $0.author, entry: $0.entry) },
+    log: try log.map { line in
+      LoggedEntry(
+        at: line.at, author: line.author, entry: line.entry,
+        release: try deployNamed(by: line.entry).map { try existing($0).release })
+    },
     fixTerms: terms(of: rule), unsettledFix: unsettled)
+}
+
+private func deployNamed(by entry: FindingLogEntry) -> DeployID? {
+  switch entry {
+  case .opened(_, let deploy), .recurred(_, let deploy): deploy
+  case .openedUntracked, .note, .moved: nil
+  }
 }
 
 /// The newest kept unsymbolicated reports a setup brief searches for those that lacked each missing file.

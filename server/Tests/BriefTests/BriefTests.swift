@@ -1,3 +1,4 @@
+import AgentAnswers
 import Domain
 import Foundation
 import Setup
@@ -46,10 +47,19 @@ func crash(_ message: String) -> Resolved {
     ])
 }
 
+/// A report read as `resolved`, of an app that listed no binary unless `appBinaries` has it.
+func read(
+  _ id: Int64, loggedAt: Timestamp?, isBodyKept: Bool, appBinaries: [String] = [],
+  _ resolved: Resolved
+) -> ReadReport {
+  ReadReport(
+    id: ReportID(rawValue: id), loggedAt: loggedAt, isBodyKept: isBodyKept,
+    appBinaries: appBinaries, resolved: resolved)
+}
+
 func sample(_ id: Int64, _ minutes: Int64) -> Sample {
   Sample(
-    of: .report(
-      ReportID(rawValue: id), loggedAt: nil, isBodyKept: true, crash("cart \(id) is gone")),
+    of: .report(read(id, loggedAt: nil, isBodyKept: true, crash("cart \(id) is gone"))),
     receivedAt: time(minutes), release: release,
     instance: "0f8e2c1a-1111-4222-8333-944455556666", trace: nil,
     lines: .ofItsInstance([
@@ -117,7 +127,7 @@ func groupBrief(
               subject: .group(id: group, rule: rule), before: 0, after: 12, expected: 0,
               unsmoothed: 0,
               exposure: lookedOver, basis: .exposure)),
-          deploy: deploy.id))
+          deploy: deploy.id), release: release)
     ] + log,
     fixTerms: rule == .errorRate
       ? .rate(.eventsOverExposure, perThousand: 8.36, over: 1_030) : .gone,
@@ -219,7 +229,9 @@ func operationBrief(
     ],
     crashesByGroup: [], ranOn: [], samples: samples, gaps: [],
     log: [
-      LoggedEntry(at: time(60), author: "vigil", entry: .opened(evidence(found), deploy: deploy.id))
+      LoggedEntry(
+        at: time(60), author: "vigil", entry: .opened(evidence(found), deploy: deploy.id),
+        release: release)
     ], fixTerms: .rate(.problemsOverRuns, perThousand: 4.1, over: 1_212), unsettledFix: [])
 }
 
@@ -302,7 +314,8 @@ func serverBrief(_ rule: OperationRule, _ day: DayServed) throws -> Brief {
   brief.openedAt = lookedAt
   brief.log = [
     LoggedEntry(
-      at: lookedAt, author: "vigil", entry: .opened(look.evidence, deploy: look.deploy.id))
+      at: lookedAt, author: "vigil", entry: .opened(look.evidence, deploy: look.deploy.id),
+      release: release)
   ]
   return brief
 }
@@ -344,7 +357,7 @@ let briefs: [(name: String, markdown: String)] = {
     exposure: lookedOver, from: time(-7 * 1_440), to: at)
   untrackedOperation.opening = .untracked(failingWeek, since: nil)
   untrackedOperation.log = [
-    LoggedEntry(at: at, author: "vigil", entry: .openedUntracked(failingWeek))
+    LoggedEntry(at: at, author: "vigil", entry: .openedUntracked(failingWeek), release: nil)
   ]
   // a later deploy's look found it failing more often, so what that deploy brought is suspect
   let failing = Regression(
@@ -355,7 +368,8 @@ let briefs: [(name: String, markdown: String)] = {
     failingWeek, since: Look(deploy: deploy, evidence: evidence(failing), found: failing))
   untrackedFoundSince.log.append(
     LoggedEntry(
-      at: time(60), author: "vigil", entry: .recurred(evidence(failing), deploy: deploy.id)))
+      at: time(60), author: "vigil", entry: .recurred(evidence(failing), deploy: deploy.id),
+      release: release))
   untrackedOperation.state = .fixed(
     commit: CommitSHA(rawValue: "c9c9c9c9c9c9c9c9c9c9c9c9c9c9c9c9c9c9c9c9"),
     declaredAt: time(90), by: agent)
@@ -393,13 +407,14 @@ let briefs: [(name: String, markdown: String)] = {
             by: agent),
           log: [
             LoggedEntry(
-              at: time(80), author: "daily-agent", entry: .note("the cart is saved twice")),
+              at: time(80), author: "daily-agent", entry: .note("the cart is saved twice"),
+              release: nil),
             LoggedEntry(
               at: time(90), author: "daily-agent",
               entry: .moved(
                 .fixed(
                   commit: CommitSHA(rawValue: "c9c9c9c9c9c9c9c9c9c9c9c9c9c9c9c9c9c9c9c9"),
-                  declaredAt: time(90), by: agent))),
+                  declaredAt: time(90), by: agent)), release: nil),
           ],
           unsettledFix: [
             UnsettledFix(
@@ -574,13 +589,14 @@ private func golden(_ name: String, recording markdown: String) throws -> String
     samples: (0..<3).map { index in
       Sample(
         of: .report(
-          ReportID(rawValue: Int64(index)), loggedAt: nil, isBodyKept: true,
-          Resolved(
-            outcome: .crash, unreadTrace: nil,
-            exceptions: Array(
-              repeating: Thrown(
-                type: long, message: long, frames: Array(repeating: frame, count: 1_024)),
-              count: 64))),
+          read(
+            Int64(index), loggedAt: nil, isBodyKept: true,
+            Resolved(
+              outcome: .crash, unreadTrace: nil,
+              exceptions: Array(
+                repeating: Thrown(
+                  type: long, message: long, frames: Array(repeating: frame, count: 1_024)),
+                count: 64)))),
         receivedAt: at, release: name, instance: "0f8e2c1a-1111-4222-8333-944455556666",
         trace: wideTrace,
         lines: .ofItsInstance(
@@ -591,7 +607,7 @@ private func golden(_ name: String, recording markdown: String) throws -> String
         service: "ios", version: long, build: long, DebugID(kind: .machO, id: long), binary: binary)
     },
     log: (0..<1_000).map {
-      LoggedEntry(at: time(Int64($0)), author: agent.rawValue, entry: .note(long))
+      LoggedEntry(at: time(Int64($0)), author: agent.rawValue, entry: .note(long), release: nil)
     },
     fixTerms: .rate(.crashesOverSessionsSampled, perThousand: 1e14, over: .max), unsettledFix: [])
   let dismissed = render(huge)
@@ -620,6 +636,21 @@ private func golden(_ name: String, recording markdown: String) throws -> String
   let fixed = render(huge)
   #expect(fixed.utf8.count <= maxBriefBytes)
   #expect(fixed.hasSuffix(nextText(huge, floor)))
+  let week = Untracked(
+    subject: .group(group, installs: GroupInstalls(installs: .max, isAtLeast: true)), events: .max,
+    exposure: lookedOver, from: at, to: at)
+  var untracked = huge
+  untracked.opening = .untracked(
+    week, since: Look(deploy: wide, evidence: lacking, found: regression))
+  #expect(isBoundedOpen(untracked))
+  // and one no look found risen, though a thousand deploys' looks saw it again
+  untracked.opening = .untracked(week, since: nil)
+  untracked.log = (0..<1_000).map {
+    LoggedEntry(
+      at: at, author: "vigil", entry: .recurred(lacking, deploy: DeployID(rawValue: .max - $0)),
+      release: name)
+  }
+  #expect(isBoundedOpen(untracked))
   var crashRate = huge
   crashRate.subject = .crashRate(service: ServiceID(rawValue: 1))
   crashRate.group = nil
@@ -687,7 +718,7 @@ func whole<Row>(_ rows: [Row]) -> Listed<Row> {
     }, of: 11)
   let markdown = render(brief)
   #expect(
-    markdown.contains("- releases of the operation: the newest 10 of 11 shown; `vigil operations "),
+    markdown.contains("- releases of the operation: the newest 10 of 11 shown\n"),
     "\(markdown)")
   #expect(markdown.contains("\"1.2\" (\"2\")"), "\(markdown)")
   #expect(markdown.contains("\"1.11\" (\"11\")"), "\(markdown)")
@@ -892,19 +923,21 @@ let untrackedWeek = Untracked(
     ], hasMore: false)
   let ofReport = Sample(
     of: .report(
-      ReportID(rawValue: 9), loggedAt: at, isBodyKept: true,
-      Resolved(
-        outcome: .crash, unreadTrace: nil,
-        exceptions: [
-          Thrown(
-            type: crafted, message: crafted,
-            frames: [
-              .java(
-                JavaFrame(
-                  className: crafted, method: crafted, file: crafted, line: 1,
-                  naming: .noSymbolFile(DebugID(kind: .elf, id: crafted))))
-            ])
-        ])), receivedAt: at, release: ReleaseName(version: crafted, build: crafted), instance: "i",
+      read(
+        9, loggedAt: at, isBodyKept: true,
+        Resolved(
+          outcome: .crash, unreadTrace: nil,
+          exceptions: [
+            Thrown(
+              type: crafted, message: crafted,
+              frames: [
+                .java(
+                  JavaFrame(
+                    className: crafted, method: crafted, file: crafted, line: 1,
+                    naming: .noSymbolFile(DebugID(kind: .elf, id: crafted))))
+              ])
+          ]))), receivedAt: at, release: ReleaseName(version: crafted, build: crafted),
+    instance: "i",
     trace: trace, lines: .ofItsInstance([SampleLine(at: at, severity: "info", message: crafted)]))
   let ofRun = Sample(
     of: .operation(
@@ -952,7 +985,7 @@ let untrackedWeek = Untracked(
     crash.exceptions = crash.exceptions.map {
       Thrown(type: wide, message: wide, frames: Array(repeating: frame, count: $0.frames.count + 9))
     }
-    one.of = .report(ReportID(rawValue: id), loggedAt: nil, isBodyKept: true, crash)
+    one.of = .report(read(id, loggedAt: nil, isBodyKept: true, crash))
     one.lines = .ofItsInstance(
       Array(
         repeating: SampleLine(at: at, severity: "info", message: wide), count: sampleLines))
@@ -998,7 +1031,7 @@ func operationBrief(sampling sample: Sample) -> Brief {
   #expect(!markdown.contains("query 20"), "\(markdown)")
   #expect(
     markdown.contains(
-      "\n- operation 8: 12 of its trace's 31 operations shown, the problems first; `vigil trace` has more\n"
+      "\n- operation 8: 12 of its trace's 31 operations shown, the problems first; `vigil trace` shows up to 50\n"
     ),
     "\(markdown)")
   #expect(!markdown.contains("more rows than were read"), "\(markdown)")
@@ -1054,8 +1087,8 @@ func operationBrief(sampling sample: Sample) -> Brief {
   #expect(!markdown.contains("\"line 36\""), "\(markdown)")
   #expect(
     markdown.contains(
-      "\n- operation 8: \(sampleLines) of its trace's 40 lines shown, those of warn and above first; `vigil trace` has "
-        + "more\n"),
+      "\n- operation 8: \(sampleLines) of its trace's 40 lines shown, those of warn and above first; "
+        + "`vigil trace` shows up to 50, and names the call for the rest\n"),
     "\(markdown)")
 }
 
@@ -1063,19 +1096,20 @@ func operationBrief(sampling sample: Sample) -> Brief {
 @Test func aReportsSymbolFilesAreAllListed() {
   var one = sample(41, 30)
   one.of = .report(
-    ReportID(rawValue: 41), loggedAt: nil, isBodyKept: true,
-    Resolved(
-      outcome: .crash, unreadTrace: nil,
-      exceptions: [
-        Thrown(
-          type: "SIGSEGV", message: nil,
-          frames: (1...12).map {
-            .native(
-              NativeFrame(
-                binary: "lib\($0).so", offset: 1, function: nil, file: nil, line: nil,
-                naming: .noSymbolFile(DebugID(kind: .elf, id: "file\($0)"))))
-          })
-      ]))
+    read(
+      41, loggedAt: nil, isBodyKept: true,
+      Resolved(
+        outcome: .crash, unreadTrace: nil,
+        exceptions: [
+          Thrown(
+            type: "SIGSEGV", message: nil,
+            frames: (1...12).map {
+              .native(
+                NativeFrame(
+                  binary: "lib\($0).so", offset: 1, function: nil, file: nil, line: nil,
+                  naming: .noSymbolFile(DebugID(kind: .elf, id: "file\($0)"))))
+            })
+        ])))
   var brief = groupBrief(.newError, opening: .untracked(untrackedWeek, since: nil))
   brief.samples = [one]
   let markdown = render(brief)
@@ -1091,8 +1125,8 @@ func operationBrief(sampling sample: Sample) -> Brief {
   let markdown = render(brief)
   #expect(
     markdown.contains(
-      "\nLeft out, as a brief is short:\n\n- gaps: 10 of 11 shown, and `vigil brief --id setup-shop` lists the "
-        + "project's\n"), "\(markdown)")
+      "\nLeft out, as a brief is short:\n\n- gaps: 10 of 11 shown, and `vigil brief --id setup-shop` lists up to "
+        + "20 of the project's\n"), "\(markdown)")
 }
 
 /// What an earlier session noted is answered by the brief alone: whole while it fits, and by how much it is cut.
@@ -1103,7 +1137,8 @@ func operationBrief(sampling sample: Sample) -> Brief {
         .newError, opening: .untracked(untrackedWeek, since: nil),
         log: [
           LoggedEntry(
-            at: at, author: "agent", entry: .note(String(repeating: "n", count: bytes) + "end"))
+            at: at, author: "agent", entry: .note(String(repeating: "n", count: bytes) + "end"),
+            release: nil)
         ]))
   }
   #expect(brief(2_000).contains("nend\n"))
@@ -1161,8 +1196,7 @@ func operationBrief(sampling sample: Sample) -> Brief {
 @Test func nextNamesTheNewestSamplesBodyOnlyWhereItIsKept() {
   for (isBodyKept, has) in [(true, ", and its body"), (false, "; its body is no longer kept")] {
     var newest = sample(57, 55)
-    newest.of = .report(
-      ReportID(rawValue: 57), loggedAt: nil, isBodyKept: isBodyKept, crash("cart 57 is gone"))
+    newest.of = .report(read(57, loggedAt: nil, isBodyKept: isBodyKept, crash("cart 57 is gone")))
     var brief = groupBrief(.newError, opening: .untracked(untrackedWeek, since: nil))
     brief.samples = [sample(41, 30), newest]
     let markdown = nextText(brief, floor)
@@ -1187,7 +1221,8 @@ func operationBrief(sampling sample: Sample) -> Brief {
   #expect(markdown.contains("\n- and \(40 - shown) more, each shown here once "), "\(markdown)")
 }
 
-/// A deploy's look that saw a crash again and found no rise of it brought no suspect, and is not said not to have been.
+/// A deploy's look that saw a crash again and found no rise of it brought no suspect. The newest is said with its release
+/// where the suspects are, as Notes may have cut its entry and no other answer names an older deploy's.
 @Test func aRecurrenceNoLookFoundRisenBringsNoSuspectAndIsNamed() {
   var seen = evidence(
     .init(
@@ -1197,19 +1232,50 @@ func operationBrief(sampling sample: Sample) -> Brief {
   func suspects(_ log: [LoggedEntry]) -> String {
     var brief = groupBrief(.untracked, opening: .untracked(untrackedWeek, since: nil))
     brief.log = log
-    let markdown = render(brief)
-    return markdown.components(separatedBy: "## Suspect commits\n\n").last?
-      .components(separatedBy: "\n").first ?? ""
+    return render(brief).components(separatedBy: "## Suspect commits\n\n")[1]
+      .components(separatedBy: "\n## Subject")[0]
   }
   let none =
     "None: the daily pass opened it and no deploy's look has found it risen since, so no deploy's commits are "
-    + "suspects; "
-  let subject = "Subject, below, names the release it began in."
-  #expect(suspects([]) == none + subject)
+    + "suspects; Subject, below, names the release it began in.\n"
+  func recurred(_ deployID: Int64, _ minutes: Int64) -> LoggedEntry {
+    var look = seen
+    look.lookedAt = time(minutes)
+    return LoggedEntry(
+      at: time(minutes), author: "vigil",
+      entry: .recurred(look, deploy: DeployID(rawValue: deployID)),
+      release: ReleaseName(version: "3.\(deployID)", build: "9"))
+  }
+  #expect(suspects([]) == none)
   #expect(
-    suspects([
-      LoggedEntry(at: time(60), author: "vigil", entry: .recurred(seen, deploy: deploy.id))
-    ]) == none + "Notes, below, says which deploys saw it again. " + subject)
+    suspects([recurred(5, 60)]) == none
+      + "\nDeploy 5's look at \(shown(time(60))) saw it again and found no rise; its release:\n\n"
+      + "```untrusted\n\"3.5\" (\"9\")\n```\n")
+  // more entries after it than any Notes shows
+  let notes = (0..<40).map {
+    LoggedEntry(at: time(80 + $0), author: "daily-agent", entry: .note("seen"), release: nil)
+  }
+  #expect(
+    suspects([recurred(5, 60), recurred(6, 65), recurred(7, 70), recurred(7, 75)] + notes) == none
+      + "\nDeploy 7's look at \(shown(time(75))) saw it again and found no rise, as did those of 2 other deploys; "
+      + "its release:\n\n```untrusted\n\"3.7\" (\"9\")\n```\n")
+}
+
+/// The Verdict shows one deploy with its release, and Notes gives that of each other.
+@Test func aNoteOfADeploysLookNamesItsRelease() {
+  let seen = evidence(
+    .init(
+      subject: .group(id: GroupID(rawValue: 9), rule: .newError), before: 0, after: 1, expected: 0,
+      unsmoothed: 0, exposure: lookedOver, basis: .exposure))
+  let line = LoggedEntry(
+    at: time(60), author: "vigil", entry: .recurred(seen, deploy: DeployID(rawValue: 5)),
+    release: release)
+  let head =
+    "- \(shown(time(60))) vigil: recurred: deploy 5's look at \(shown(seen.lookedAt)) saw its subject again"
+  #expect(
+    noteText(line, floor, inVerdict: deploy.id)
+      == head + "; its release:\n\n```untrusted\n\"2.0\" (\"212\")\n```\n")
+  #expect(noteText(line, floor, inVerdict: DeployID(rawValue: 5)) == head + ".\n")
 }
 
 /// Each list a brief cuts says how many it holds and, where another answer has the rest, the call.
@@ -1231,17 +1297,34 @@ func operationBrief(sampling sample: Sample) -> Brief {
   #expect(
     crashes.contains(
       "\n- crashes by group: the first 1 of 43 shown; `vigil groups --project shop --service android --from \(from)` "
-        + "has more\n"), "\(crashes)")
+        + "lists every group with events since, those of logged errors too\n"), "\(crashes)")
 
   var ofOperation = operationBrief(
     .failureRate, before: 4, after: 30, expected: 3.1, runs: 480, samples: [])
   ofOperation.operation?.reasons.count = 44
+  // no call has the older releases: the one of the operation starts at the deploy, and shows as many
+  ofOperation.operation?.byRelease.count = 45
   let named =
     "`vigil operations --project shop --service android --from \(shown(at)) --name <its name, as Subject quotes it>`"
   let operation = render(ofOperation)
   #expect(
-    operation.contains("\n- reasons of its failures: the first 2 of 44 shown; \(named) has more\n"),
+    operation.contains(
+      "\n- reasons of its failures: the first 2 of 44 shown; \(named) has up to 10 of those since \(shown(at))\n"
+    ),
     "\(operation)")
+  #expect(
+    operation.contains("\n- releases of the operation: the newest 2 of 45 shown\n"), "\(operation)")
+  // as many as the call shows, and those of a name it cannot be asked for
+  let reasons = (0..<10).map { OperationFacts.Reason(words: "reason \($0)", count: 1) }
+  ofOperation.operation?.reasons = Listed(reasons, of: 44)
+  let whole = render(ofOperation)
+  #expect(
+    whole.contains("\n- reasons of its failures: the first 10 of 44 shown\n"), "\(whole)")
+  ofOperation.operation?.reasons = Listed(Array(reasons.prefix(2)), of: 44)
+  ofOperation.operation?.name = "GET `x`"
+  let unnamed = render(ofOperation)
+  #expect(
+    unnamed.contains("\n- reasons of its failures: the first 2 of 44 shown\n"), "\(unnamed)")
 }
 
 /// The sections of another kind of subject are left out: that nothing was read is not that there is none.
@@ -1270,19 +1353,20 @@ func operationBrief(sampling sample: Sample) -> Brief {
   }
   var one = sample(57, 55)
   one.of = .report(
-    ReportID(rawValue: 57), loggedAt: nil, isBodyKept: true,
-    Resolved(
-      outcome: .crash, unreadTrace: nil,
-      exceptions: [
-        Thrown(
-          type: "EXC_BAD_ACCESS", message: nil,
-          frames: [
-            frame("Probe", 0x464c, "writeThroughNull()", .named(by: file)),
-            frame("Probe", 0x4700, "thunk", .named(by: file)),
-          ] + system + [
-            frame("Probe", 0x4068, "main", .named(by: file)), frame("dyld", 0x10, nil, .asSent),
-          ])
-      ]))
+    read(
+      57, loggedAt: nil, isBodyKept: true,
+      Resolved(
+        outcome: .crash, unreadTrace: nil,
+        exceptions: [
+          Thrown(
+            type: "EXC_BAD_ACCESS", message: nil,
+            frames: [
+              frame("Probe", 0x464c, "writeThroughNull()", .named(by: file)),
+              frame("Probe", 0x4700, "thunk", .named(by: file)),
+            ] + system + [
+              frame("Probe", 0x4068, "main", .named(by: file)), frame("dyld", 0x10, nil, .asSent),
+            ])
+        ])))
   var brief = groupBrief(.newError, opening: .untracked(untrackedWeek, since: nil))
   brief.samples = [one]
   let markdown = render(brief)
@@ -1294,8 +1378,8 @@ func operationBrief(sampling sample: Sample) -> Brief {
     ), "\(markdown)")
   #expect(
     markdown.contains(
-      "\n- report 57: 12 of its 17 frames shown, those known as the app's own first; `vigil event --id 57` has the "
-        + "others\n"), "\(markdown)")
+      "\n- report 57: 12 of its 17 frames shown, the innermost of each exception and those known as the app's own "
+        + "first; `vigil event --id 57` has the others\n"), "\(markdown)")
 }
 
 /// Four causes of long frames beside long notes: the newest sample is kept, short, before it is left out.
@@ -1303,27 +1387,137 @@ func operationBrief(sampling sample: Sample) -> Brief {
   let wide = String(repeating: "w", count: 400)
   var one = sample(57, 55)
   one.of = .report(
-    ReportID(rawValue: 57), loggedAt: nil, isBodyKept: true,
-    Resolved(
-      outcome: .crash, unreadTrace: nil,
-      exceptions: Array(
-        repeating: Thrown(
-          type: wide, message: wide,
-          frames: Array(
-            repeating: .source(SourceFrame(fileID: "Shop/Cart.swift", function: wide, line: 1)),
-            count: 20)), count: 4)))
+    read(
+      57, loggedAt: nil, isBodyKept: true,
+      Resolved(
+        outcome: .crash, unreadTrace: nil,
+        exceptions: Array(
+          repeating: Thrown(
+            type: wide, message: wide,
+            frames: Array(
+              repeating: .source(SourceFrame(fileID: "Shop/Cart.swift", function: wide, line: 1)),
+              count: 20)), count: 4))))
   var brief = groupBrief(
     .newError, opening: .untracked(untrackedWeek, since: nil),
     log: (0..<4).map {
       LoggedEntry(
         at: time(70 + $0), author: "daily-agent",
-        entry: .note(String(repeating: "n", count: 4_000)))
+        entry: .note(String(repeating: "n", count: 4_000)), release: nil)
     })
   brief.samples = [one]
   brief.gaps = Array(repeating: brief.gaps[0], count: 3)
   let markdown = render(brief)
   #expect(markdown.utf8.count <= maxBriefBytes)
   #expect(markdown.contains("\n### Report 57, "), "\(markdown)")
+  #expect(markdown.contains("\n  \"\(String(repeating: "w", count: 80))\"+"), "\(markdown)")
+}
+
+/// An Android frame names its library by the whole path it was installed at, longer than a short brief's cut of a text.
+@Test func aFrameIsShownByItsLibrarysNameAndItsFunction() throws {
+  let shortest = try #require(trims.dropLast().last)
+  #expect(shortest.samples == 1)
+  let path = "/data/app/~~\(String(repeating: "k", count: 60))==/shop.app/base.apk!libcart.so"
+  let frame = Frame.native(
+    NativeFrame(
+      binary: path, offset: 0x1a2b, function: "cart_save", file: nil, line: nil,
+      naming: .named(by: DebugID(kind: .elf, id: "ebd996d6"))))
+  let report = read(
+    57, loggedAt: nil, isBodyKept: true,
+    Resolved(
+      outcome: .crash, unreadTrace: nil,
+      exceptions: [Thrown(type: "SIGSEGV", message: nil, frames: [frame])]))
+  let text = reportText(report, of: release, shortest).text
+  #expect(text.contains("\n  \"libcart.so +0x1a2b cart_save\""), "\(text)")
+}
+
+/// `event` shows as many frames of an exception, and as many exceptions, so a report with more has the rest in its body
+/// alone, and no longer once that is gone.
+@Test(arguments: [
+  (frames: maxEventFrames, causes: maxEventExceptions, of: nil as String?),
+  (maxEventFrames + 1, 1, "the innermost 40 of each exception, as many as its 16 KiB hold"),
+  (
+    1, maxEventExceptions + 1,
+    "the innermost 40 of each of its first 8 exceptions, as many as its 16 KiB hold"
+  ),
+]) func eventIsSaidToShowTheFramesItDoes(_ shape: (frames: Int, causes: Int, of: String?)) {
+  let frame = Frame.source(SourceFrame(fileID: "Shop/Cart.swift", function: "save()", line: 1))
+  for isBodyKept in [true, false] {
+    var one = sample(57, 55)
+    one.of = .report(
+      read(
+        57, loggedAt: nil, isBodyKept: isBodyKept,
+        Resolved(
+          outcome: .crash, unreadTrace: nil,
+          exceptions: Array(
+            repeating: Thrown(
+              type: "E", message: nil, frames: Array(repeating: frame, count: shape.frames)),
+            count: shape.causes))))
+    var brief = groupBrief(.newError, opening: .untracked(untrackedWeek, since: nil))
+    brief.samples = [one]
+    let markdown = render(brief)
+    let (inCuts, inNext) =
+      if let part = shape.of {
+        (
+          "`vigil event --id 57` has \(part)" + (isBodyKept ? ", and its body the rest\n" : "\n"),
+          "- `vigil event --id 57`: of the newest sample's frames \(part)"
+            + (isBodyKept
+              ? ", and its body, which has the rest\n" : "; its body is no longer kept\n")
+        )
+      } else {
+        (
+          "`vigil event --id 57` has the others\n",
+          "- `vigil event --id 57`: the newest sample's every frame"
+            + (isBodyKept ? ", and its body\n" : "; its body is no longer kept\n")
+        )
+      }
+    #expect(markdown.contains(inCuts), "\(inCuts): \(markdown)")
+    #expect(markdown.contains(inNext), "\(inNext): \(markdown)")
+  }
+}
+
+/// Every kind of frame there is, by what is known of whose it is.
+@Test func aFrameIsKnownAsTheAppsByItsSourceItsSymbolFileOrItsBinary() {
+  let file = DebugID(kind: .machO, id: "3aa44474")
+  let mapping = DebugID(kind: .r8Mapping, id: "7d1e0f4b")
+  func java(_ naming: Naming) -> Frame {
+    .java(
+      JavaFrame(
+        className: "app.shop.Cart", method: "save", file: "Cart.kt", line: 8, naming: naming))
+  }
+  func native(_ binary: String, _ naming: Naming) -> Frame {
+    .native(
+      NativeFrame(
+        binary: binary, offset: 1, function: nil, file: nil, line: nil, naming: naming))
+  }
+  for (frame, isKnown) in [
+    (.source(SourceFrame(fileID: "Shop/Cart.swift", function: "save()", line: 1)), true),
+    (java(.named(by: mapping)), true), (java(.noSymbolFile(mapping)), true),
+    // it may be the app's or the platform's, as no mapping tells
+    (java(.asSent), false),
+    (native("Shop", .named(by: file)), true), (native("Vendor", .unnamed(file)), true),
+    (native("Vendor", .unreadable(file)), true),
+    (native("Shop", .noSymbolFile(file)), true), (native("Shop", .asSent), true),
+    (native("/data/app/shop/libcart.so", .noSymbolFile(file)), true),
+    (native("/data/app/shop/libcart.so", .asSent), true),
+    (native("libdispatch.dylib", .noSymbolFile(file)), false),
+    (native("/system/lib64/libc.so", .asSent), false),
+  ] as [(Frame, Bool)] {
+    #expect(isKnownAsTheApps(frame, appBinaries: ["Shop"]) == isKnown, "\(frame)")
+  }
+}
+
+/// The innermost frame is where it happened, so it stands though it is the system's, and the app's own come next.
+@Test func theInnermostFrameIsShownWhoeversItIs() {
+  func frame(_ binary: String) -> Frame {
+    .native(
+      NativeFrame(
+        binary: binary, offset: 1, function: nil, file: nil, line: nil, naming: .asSent))
+  }
+  let frames = ["libsystem_kernel.dylib", "libsystem_c.dylib", "Shop", "UIKitCore", "Shop"].map(
+    frame)
+  #expect(shownFrames(frames, limit: 1, appBinaries: ["Shop"]) == [0])
+  #expect(shownFrames(frames, limit: 3, appBinaries: ["Shop"]) == [0, 2, 4])
+  #expect(shownFrames(frames, limit: 4, appBinaries: ["Shop"]) == [0, 1, 2, 4])
 }
 
 /// More lines than were read are not counted as if they were all.

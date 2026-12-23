@@ -247,8 +247,10 @@ func fixTimeline(
       seen.append(try await state(server, token: agent, "1"))
       let text = try await brief(server, token: agent, "1")
       #expect(
-        text.contains("Notes, below, says which deploys saw it again. ") == comesBack, "\(text)")
-      #expect(text.contains(" recurred: deploy 1's look at ") == comesBack, "\(text)")
+        text.contains(" saw it again and found no rise; its release:\n\n```untrusted\n\"1.0\" ")
+          == comesBack,
+        "\(text)")
+      #expect(text.contains("recurred: deploy 1's look at ") == comesBack, "\(text)")
       let baseline = try deploys(server).first {
         $0.version == "1.0"
       }

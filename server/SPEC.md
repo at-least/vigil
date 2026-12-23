@@ -633,8 +633,9 @@ no quote.
   - Verdict: the look's or the daily pass's numbers, estimated, with those sampled beside them. Of a finding the daily
     pass opened, also the newest look of a deploy that has found its subject risen since.
   - Suspect commits: the range of the deploy whose look the verdict shows. A finding the daily pass opened, which no
-    look has found risen since, has none: a look that saw its subject again and found no rise (one event of a crash in
-    the window that judges its fix, or after a baseline) is in Notes, which this section then names.
+    look has found risen since, has none: of the looks that saw its subject again and found no rise (one event of a
+    crash in the window that judges its fix, or after a baseline) this section says the newest, with its deploy's
+    release, and how many other deploys' did.
   - Subject: a group's title, first release and events by release; an operation's count, failure rate and p50 and p95 by
     release, and its most frequent failure reasons.
   - Earlier findings, of its subject.
@@ -650,12 +651,13 @@ no quote.
   - Missing: the release step's gaps of the releases the brief names, and each thing the brief leaves out, with how many
     of how many are shown and, where another answer has the rest, the call or, where Next or the sample gives its
     arguments, its tool.
-  - Notes: the log. A note is answered here alone, so it is whole while the brief has room, and says how many bytes were
-    cut where it has not.
+  - Notes: the log, a deploy's look with that deploy's release where the Verdict shows another's. A note is answered
+    here alone, so it is whole while the brief has room, and says how many bytes were cut where it has not.
   - Next: what the finding's state asks for and, of an open one, the queries that read further, each with the arguments
-    that name this finding's: its group's (of a crash rate, the group with most crashes) or its operation's since what
-    opened it, and its newest sample's `event` (which says whether the sample's body is still kept), `trace` and `logs`.
-    A finding that is fixed waits for a deploy, and a verified or dismissed one for nothing, so neither names any.
+    that name this finding's and what its answer has of it: its group's (of a crash rate, the group with most crashes)
+    or its operation's since what opened it, and its newest sample's `event` (which says whether the sample's body is
+    still kept), `trace` and `logs`. A finding that is fixed waits for a deploy, and a verified or dismissed one for
+    nothing, so neither names any.
 
   The brief tool answers it as the body (`text/markdown`), which MCP hands the model and the CLI prints; its refusals keep
   the one error shape. Every text a client or an agent wrote (titles, messages, frames, versions, devices, debug ids,
@@ -667,18 +669,20 @@ no quote.
   for where Subject cannot show it as it is stored.
 
   A list shows `maxBriefListRows` at most (a guess, measured on no app), of releases the newest. To fit, the rendering
-  keeps fewer samples (the newest last), frames, operations (the sample's own first), lines, notes and gaps in steps down
-  to a floor every list and text of which is cut by count and bytes; the step before it still shows the newest sample. An
-  exception's frames are cut to those known as the app's own first, then the innermost of the others, each run of those
-  left out counted where it stood: a platform's stack holds a dozen frames of the system between the app's two ends. Known
-  as the app's is a frame of its source, one a symbol file named or was tried on (an app uploads those of its own
-  binaries alone), and one inside its APK; an iOS binary's frame without its symbol file is not told from a system's. A
-  symbol file that named no frame is numbered at its
-  report's end, as many frames of a report lack the same one. `brief --id setup-<slug>` lists the setup item's gaps with
-  their steps (the words `Setup`'s `Gap.step` holds for `status` too) and, under a missing symbol file, the ids of the
-  newest `maxLackingReports` reports with a kept body one of whose frames lacked it, each read with `event --id`: an
-  unsymbolicated error is in no group, so no query lists it, and the brief is where whoever fills the gap finds the bodies
-  6.3 keeps. Each rule's golden file is server/testdata/brief/<rule>.md, rewritten by `RECORD_BRIEFS=1` on BriefTests.
+  keeps fewer samples (the newest last), frames, operations (the sample's own first), lines, notes and gaps in steps
+  down to a floor every list and text of which is cut by count and bytes; the step before it still shows the newest
+  sample. An exception's frames are cut to the innermost, where it happened, whoever's it is, then to those known as the
+  app's own, then to the innermost of the others, each run of those left out counted where it stood: a platform's stack
+  holds a dozen frames of the system between the app's two ends. Known as the app's is a frame of its source, one a
+  symbol file named or was tried on (an app uploads those of its own binaries alone), one of a binary its iOS app
+  listed, as its grouping read them, and one inside its APK; a Java frame of a release that names no R8 mapping is the
+  one not told apart. A native frame names its binary by its file's name, and `event` by the whole path. A symbol file
+  that named no frame is numbered at its report's end, as many frames of a report lack the same one. `brief --id
+  setup-<slug>` lists the setup item's gaps with their steps (the words `Setup`'s `Gap.step` holds for `status` too)
+  and, under a missing symbol file, the ids of the newest `maxLackingReports` reports with a kept body one of whose
+  frames lacked it, each read with `event --id`: an unsymbolicated error is in no group, so no query lists it, and the
+  brief is where whoever fills the gap finds the bodies 6.3 keeps. Each rule's golden file is
+  server/testdata/brief/<rule>.md, rewritten by `RECORD_BRIEFS=1` on BriefTests.
 - **Five queries** with typed, closed parameters, each needing what it reads (a project and a service, or an id), so
   none answers a whole table. A query exists only where the brief cannot know the window.
   - `groups`: a service's groups with their `outcome`, events and installs, of an app, or processes, of a server, in

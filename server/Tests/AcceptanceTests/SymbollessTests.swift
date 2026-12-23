@@ -59,7 +59,7 @@ func declareVendorBinary(_ server: Server) async throws {
           // the vendor's crash is a finding of its own, by the binary's name and offsets
           states.append(try await state(server, token: agent, "2"))
           let found = try await brief(server, token: agent, "2")
-          #expect(found.contains("base.apk!\(vendorBinary) +0x66a"), "\(found)")
+          #expect(found.contains("\n  \"\(vendorBinary) +0x66a\""), "\(found)")
           // 3.0's unread error lacked the same file: 4.0's commits are no suspects
           #expect(found.contains("It may be older than its first release"), "\(found)")
           #expect(found.contains("No commit of this deploy is a suspect yet"), "\(found)")

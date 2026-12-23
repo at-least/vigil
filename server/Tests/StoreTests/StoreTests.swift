@@ -596,8 +596,8 @@ let launch = ReportLaunch(
   #expect(kept == 1)
 }
 
-/// A brief names a sample's body where one is kept, so each sample says whether its own is.
-@Test func aBriefsSampleSaysWhetherItsBodyIsKept() async throws {
+/// A brief names a sample's body where one is kept, and tells its app's frames by the binaries its grouping read.
+@Test func aBriefsSampleSaysWhetherItsBodyIsKeptAndWhatBinariesAreItsApps() async throws {
   let (store, _) = try await makeStore()
   try await store.write { tx in
     _ = try tx.insertProject(slug: "a")
@@ -608,7 +608,9 @@ let launch = ReportLaunch(
     for id: Int64 in [1, 2] {
       _ = try tx.insertReport(
         service: service, release: release, instance: "i1", at: now, kind: .androidExit,
-        dedupeKey: "k\(id)", loggedAt: nil, blobKey: "reports/\(id)", counts: true, launch: launch)
+        dedupeKey: "k\(id)", loggedAt: nil, blobKey: "reports/\(id)", counts: true,
+        launch: ReportLaunch(
+          osVersion: "26.1", deviceModel: "iPhone17,1", appBinaries: ["Shop"], sampledAt: .whole))
       try tx.setSymbolication(
         .done(Resolved(outcome: .crash, unreadTrace: nil, exceptions: [])),
         of: ReportID(rawValue: id))
@@ -621,6 +623,7 @@ let launch = ReportLaunch(
   }
   #expect(samples.map(\.id.rawValue) == [1, 2])
   #expect(samples.map(\.isBodyKept) == [true, false])
+  #expect(samples.map(\.appBinaries) == [["Shop"], ["Shop"]])
 }
 
 @Test func aFailedReadIsSkippedUntilItIsDue() async throws {
