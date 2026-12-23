@@ -108,8 +108,9 @@ public struct Vigil: Sendable {
 
   static func clientConfiguration() -> HTTPClient.Configuration {
     var configuration = HTTPClient.Configuration()
-    // else the tracer the process has by now, where a server set its own up before this: with this SDK's, a send would be
-    // traced, sent and traced again
+    // else it takes the tracer the process has by now, and each send is a span of the server's: none where the server sets
+    // its tracer up in the body `run` is given, which runs after this, but one that was set up before `run`, or in the body
+    // of another `run`
     configuration.tracing.tracer = nil
     configuration.redirectConfiguration = .disallow
     // a refused connection is the sender's to try again, after its own wait: else it is tried for all of `requestTimeout`

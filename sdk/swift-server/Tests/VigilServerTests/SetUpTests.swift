@@ -85,9 +85,15 @@ private func configuration(
   #expect(first.environment == .production)
 }
 
-/// AsyncHTTPClient takes the tracer the process has set up where it is not told none.
-@Test func theSDKsClientTracesNoSend() {
-  #expect(Vigil.clientConfiguration().tracing.tracer == nil)
+/// A process has one tracer, which the server may have set up before it calls `run`: its own, or that of a `run` still
+/// going, as here. AsyncHTTPClient takes it where it is told of none, and each send would be a span of the server's.
+@Test func theSDKTracesNoSendWhereTheProcessHasATracer() async {
+  await #expect(processExitsWith: .success) {
+    let recorder = makeRecorder(settings(rate: 1))
+    InstrumentationSystem.bootstrap(VigilTracer(recorder: recorder))
+    try await runToALoss(url: "http://127.0.0.1:1")
+    #expect(recorder.sent().isEmpty)
+  }
 }
 
 /// A vigil that does not answer costs the server nothing it does: `run` gives what the server gave, or threw.
