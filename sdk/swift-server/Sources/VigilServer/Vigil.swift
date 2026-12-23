@@ -58,11 +58,14 @@ public struct Vigil: Sendable {
   /// standard error, or a `warn` line of its own in vigil.
   ///
   /// It changes how the process takes one signal, SIGPIPE, which a write to a pipe or a socket whose reader has gone
-  /// raises, and which ends a process that takes it as it began. On Linux the whole process ignores it from the call on,
-  /// in place of what the server had set, so such a write fails with EPIPE: swift-nio does the same at the first socket a
-  /// process makes with it. A server that sets the signal otherwise in `body` can be ended by a line or a send of the
-  /// SDK's. On macOS the process's signals stay as they are, and a write to its standard error raises none from the SDK's
-  /// first line there on.
+  /// raises, and whose default is to end the process. On Linux the whole process ignores it from the call on, after `run`
+  /// has returned too, in place of what the server had set, so such a write fails with EPIPE: swift-nio does the same at
+  /// the first socket a process makes with it. A program the server starts begins with the signal ignored too, as
+  /// Foundation's `Process` does not set it back: one that counts on the signal to end it, as the first of a shell's pipe
+  /// does, meets a failed write instead. A server that sets the signal otherwise in `body` can be ended by a line or a
+  /// send of the SDK's. On macOS the process's signals stay as they are: at each line of its own the SDK turns the signal
+  /// off for the open file that standard error is then, so for standard output too where both are one pipe, and for each
+  /// program that shares it.
   public static func run<Result: Sendable>(
     _ configuration: Configuration, _ body: @Sendable (Vigil) async throws -> Result
   ) async throws -> Result {
