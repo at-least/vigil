@@ -6,19 +6,32 @@ import Budget
 /// a longer chain, which no compiler writes, refuses the file as a missing entry does.
 let maxResolveFunctionDepth = 32
 
-/// Every function the DWARF describes, then those with line rows and no subprogram, named by their symbol. Units that
-/// share a line program read it once, and the first of them gives its language.
+/// What takes each function once it is read; the tree is let go once it has been taken.
+typealias FunctionSink = (FunctionTree, inout WorkBudget) throws(ParseError) -> Void
+
+/// Gives `take` every function the DWARF describes, then those with line rows and no subprogram, named by their symbol.
+/// Units that share a line program read it once, and the first of them gives its language.
 func dwarfFunctions(
   _ dwarf: DWARF, symbols: [Symbol], loadAddress: UInt64, isRelocatable: Bool,
-  budget: inout WorkBudget
-) throws(ParseError) -> [FunctionTree] {
+  budget: inout WorkBudget, take: FunctionSink
+) throws(ParseError) {
   let reader = FunctionReader(
     dwarf: dwarf, symbols: try SymbolMap(namingOrder: symbols, budget: &budget),
     loadAddress: loadAddress, isRelocatable: isRelocatable,
     unitLanguages: try unitLanguages(dwarf, budget: &budget))
   // lookup: membership of ranges already given
   var seenRanges: Set<[UInt64]> = []
-  var functions: [FunctionTree] = []
+  // where the functions given lie, for those a symbol alone names
+  var covered: [AddressRange] = []
+  func give(_ function: FunctionTree, budget: inout WorkBudget) throws(ParseError) {
+    if !isRelocatable {
+      let root = function.nodes[FunctionTree.root]
+      try budget.draw(bytes: inArray(AddressRange.self))
+      covered.append(AddressRange(begin: root.address, end: root.end))
+    }
+    try take(function, &budget)
+    budget.letGo(function.held)
+  }
   var tables: [(lines: LineTable, language: Language)] = []
   // lookup: a line program already read, found by what it is read with
   var tableIndex: [LineTable.Key: Int] = [:]
@@ -54,17 +67,21 @@ func dwarfFunctions(
       }
     }
     if root.hasChildren {
-      functions += try reader.functions(
-        in: &entries, language: language, lines: lines, seenRanges: &seenRanges, budget: &budget)
+      try reader.functions(
+        in: &entries, language: language, lines: lines, seenRanges: &seenRanges, budget: &budget,
+        give: give)
     }
   }
-  functions += try reader.symbolFunctions(tables, besides: functions, budget: &budget)
+  // an object file's sections all start at 0, so a symbol's address does not say which sequence holds it
+  if !isRelocatable {
+    try reader.symbolFunctions(tables, besides: covered, budget: &budget, give: give)
+  }
   // the tables end here: what a function keeps of a row is its own, but for the file's name
   for (lines, _) in tables {
     try budget.draw()
     budget.letGo(lines.heldByRows)
   }
-  return functions
+  budget.letGo(covered.count * inArray(AddressRange.self) + reader.symbols.held)
 }
 
 private func unitLanguages(_ dwarf: DWARF, budget: inout WorkBudget) throws(ParseError)
@@ -145,13 +162,12 @@ private struct FunctionReader {
 
   func relative(_ address: UInt64) -> UInt64 { address &- loadAddress }
 
-  /// The functions of a unit's children; `seenRanges` keeps a function the linker copied into several units once.
+  /// Gives the functions of a unit's children; `seenRanges` keeps a function the linker copied into several units once.
   // lookup: membership of ranges already given
   func functions(
     in entries: inout EntryCursor, language: Language, lines: LineTable?,
-    seenRanges: inout Set<[UInt64]>, budget: inout WorkBudget
-  ) throws(ParseError) -> [FunctionTree] {
-    var out: [FunctionTree] = []
+    seenRanges: inout Set<[UInt64]>, budget: inout WorkBudget, give: FunctionSink
+  ) throws(ParseError) {
     var open: [OpenEntry] = []
     var builders: [(range: AddressRange, builder: FunctionBuilder)] = []
     func push(_ entry: OpenEntry) throws(ParseError) {
@@ -174,7 +190,7 @@ private struct FunctionReader {
                 budget: &budget)
             }
           }
-          out.append(try builders[i].builder.build(budget: &budget))
+          try give(try builders[i].builder.build(budget: &budget), &budget)
           held += builders[i].builder.held
         }
         builders.removeLast(range.count)
@@ -254,7 +270,6 @@ private struct FunctionReader {
       try budget.draw()
       try close(last)
     }
-    return out
   }
 
   private func next(_ entries: inout EntryCursor, budget: inout WorkBudget) throws(ParseError)
@@ -448,20 +463,15 @@ private struct FunctionReader {
   }
 
   /// Assembly and a Swift macro's closures have line rows and no subprogram, and the tools answer with their lines.
+  /// `given` is where the functions given before lie.
   func symbolFunctions(
-    _ tables: [(lines: LineTable, language: Language)], besides functions: [FunctionTree],
-    budget: inout WorkBudget
-  ) throws(ParseError) -> [FunctionTree] {
-    // an object file's sections all start at 0, so a symbol's address does not say which sequence holds it
-    guard !isRelocatable else {
-      return []
-    }
-    try budget.draw(
-      bytes: functions.count * (2 * inSort(AddressRange.self) + inArray(UInt64.self)))
-    try budget.draw(steps: comparisons(sorting: functions.count))
-    let covered = functions.map {
-      AddressRange(begin: $0.nodes[FunctionTree.root].address, end: $0.nodes[FunctionTree.root].end)
-    }.sorted { $0.begin < $1.begin }
+    _ tables: [(lines: LineTable, language: Language)], besides given: [AddressRange],
+    budget: inout WorkBudget, give: FunctionSink
+  ) throws(ParseError) {
+    let sorting = given.count * (inSort(AddressRange.self) + inArray(UInt64.self))
+    try budget.draw(bytes: sorting)
+    try budget.draw(steps: comparisons(sorting: given.count))
+    let covered = given.sorted { $0.begin < $1.begin }
     var coveredEnd: [UInt64] = []
     for range in covered {
       try budget.draw()
@@ -493,11 +503,11 @@ private struct FunctionReader {
     }
     try budget.draw(steps: comparisons(sorting: made.count))
     made.sort { $0.range.begin < $1.range.begin }
-    var out: [FunctionTree] = []
+    // no function made begins below the end of the one before it
     var madeEnd: UInt64 = 0
     for function in made {
       try budget.draw()
-      guard out.isEmpty || function.range.begin >= madeEnd else {
+      guard function.range.begin >= madeEnd else {
         continue
       }
       var builder = FunctionBuilder(
@@ -509,10 +519,10 @@ private struct FunctionReader {
           LineInfo(address: relative(row.address), size: row.size, file: row.file, line: row.line),
           budget: &budget)
       }
-      out.append(try builder.build(budget: &budget))
+      try give(try builder.build(budget: &budget), &budget)
       budget.letGo(builder.held)
       madeEnd = function.range.end
     }
-    return out
+    budget.letGo(sorting + made.count * bytesPerMade)
   }
 }

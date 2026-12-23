@@ -51,9 +51,23 @@ func functions(abbrev: [UInt8], entries: [UInt8], addressSize: UInt8 = 8) throws
   sections.info =
     littleEndian(UInt32(2 + 4 + 1 + entries.count)) + [4, 0, 0, 0, 0, 0, addressSize] + entries
   var budget = WorkBudget(reading: abbrev.count + entries.count)
-  return try dwarfFunctions(
+  var functions: [FunctionTree] = []
+  try dwarfFunctions(
     DWARF(sections, budget: &budget), symbols: [], loadAddress: 0, isRelocatable: true,
-    budget: &budget)
+    budget: &budget
+  ) { function, _ in functions.append(function) }
+  return functions
+}
+
+/// The map of functions alone.
+func locationMap(of functions: [FunctionBuilder], budget: inout WorkBudget) throws(ParseError)
+  -> LocationMap
+{
+  var writer = LocationMap.Writer()
+  for function in functions {
+    try writer.add(try function.build(budget: &budget), budget: &budget)
+  }
+  return try LocationMap(writer, budget: &budget)
 }
 
 @Test func deeplyNestedEntriesAreReadWithoutRecursing() throws {
@@ -184,9 +198,7 @@ private let lineHeader: [UInt8] =
     LineInfo(address: 0, size: 0x100, file: "a.c", line: 1), budget: &budget)
   // ends at 0x1_0000_0010
   let long = FunctionBuilder(name: "long", language: .c, address: 0x1000, size: 0xffff_f010)
-  let map = try LocationMap(
-    functions: [try first.build(budget: &budget), try long.build(budget: &budget)], symbols: [],
-    budget: &budget)
+  let map = try locationMap(of: [first, long], budget: &budget)
   #expect(try map.locations(at: 0x20, budget: &budget).map(\.function.name) == ["first"])
   #expect(try map.locations(at: 0x2000, budget: &budget).map(\.function.name) == ["long"])
 }
@@ -229,8 +241,7 @@ private let lineHeader: [UInt8] =
   }
   try builder.addLine(
     LineInfo(address: 0x1000 + UInt64(depth), size: 1, file: "a.c", line: 1), budget: &budget)
-  let map = try LocationMap(
-    functions: [try builder.build(budget: &budget)], symbols: [], budget: &budget)
+  let map = try locationMap(of: [builder], budget: &budget)
   let names = try map.locations(at: 0x1000 + UInt64(depth), budget: &budget).map(\.function.name)
   #expect(names.count == depth + 1)
   #expect(names.first == "g\(depth - 1)")

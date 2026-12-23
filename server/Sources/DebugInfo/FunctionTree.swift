@@ -60,14 +60,17 @@ struct FunctionTree {
 
   /// `nodes[root]` is the function; every other node is a call inlined into it.
   private(set) var nodes: [Node]
+  /// What was drawn for the nodes and their lines: who lets the tree go gives it back.
+  private(set) var held = 0
 
   fileprivate init(_ function: Node, budget: inout WorkBudget) throws(ParseError) {
-    try budget.draw(bytes: Self.bytesPerNode + inArray(FunctionTree.self))
-    nodes = [function]
+    nodes = []
+    _ = try add(function, budget: &budget)
   }
 
   fileprivate mutating func add(_ node: Node, budget: inout WorkBudget) throws(ParseError) -> Int {
     try budget.draw(bytes: Self.bytesPerNode)
+    held += Self.bytesPerNode
     nodes.append(node)
     return nodes.count - 1
   }
@@ -76,6 +79,7 @@ struct FunctionTree {
     _ line: LineInfo, to node: Int, budget: inout WorkBudget
   ) throws(ParseError) {
     try budget.draw(bytes: inArray(LineInfo.self))
+    held += inArray(LineInfo.self)
     nodes[node].lines.append(line)
   }
 

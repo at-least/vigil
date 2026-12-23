@@ -29,11 +29,15 @@ public struct SymbolFile: Sendable {
   /// Reads the whole debug info, the costly step of a file.
   public func makeTable(budget: inout WorkBudget) throws(SymbolFileError) -> SymbolTable {
     do throws(ParseError) {
-      return SymbolTable(
-        arch: object.arch,
-        map: try LocationMap(
-          functions: try object.functions(budget: &budget), symbols: object.symbols,
-          budget: &budget))
+      var writer = LocationMap.Writer()
+      try object.functions(budget: &budget) { (function, budget) throws(ParseError) in
+        try writer.add(function, budget: &budget)
+      }
+      for symbol in object.symbols {
+        try budget.draw()
+        try writer.add(symbol, budget: &budget)
+      }
+      return SymbolTable(arch: object.arch, map: try LocationMap(writer, budget: &budget))
     } catch {
       throw error.symbolFileError
     }

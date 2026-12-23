@@ -30,7 +30,7 @@ struct SourceLocation: Hashable {
 
 /// The source locations of a file's code, by address: the innermost location, then each call site it was inlined at.
 struct LocationMap {
-  private enum Slot {
+  fileprivate enum Slot {
     case location(SourceLocation)
     /// A function's or a symbol's end, where no other starts.
     case end
@@ -40,16 +40,7 @@ struct LocationMap {
   private let slots: [Slot]
   private let callLocations: [SourceLocation]
 
-  init(functions: [FunctionTree], symbols: [Symbol], budget: inout WorkBudget) throws(ParseError) {
-    var writer = Writer()
-    for function in functions {
-      try budget.draw()
-      try writer.add(function, budget: &budget)
-    }
-    for symbol in symbols {
-      try budget.draw()
-      try writer.add(symbol, budget: &budget)
-    }
+  init(_ writer: Writer, budget: inout WorkBudget) throws(ParseError) {
     try budget.draw(
       bytes: writer.slots.count
         * (inSort((key: UInt32, value: Slot).self) + MemoryLayout<UInt32>.stride
@@ -81,17 +72,18 @@ struct LocationMap {
     return out
   }
 
-  private struct CallSite {
+  fileprivate struct CallSite {
     var address: UInt32
     var location: Int?
   }
 
-  private struct Writer {
-    var callLocations: [SourceLocation] = []
+  /// The map as its functions, then its symbols, are added.
+  struct Writer {
+    fileprivate var callLocations: [SourceLocation] = []
     // lookup: read by location
-    var callLocationIndex: [SourceLocation: Int] = [:]
-    // lookup: read by address, and sorted by address before it is kept
-    var slots: [UInt32: Slot] = [:]
+    private var callLocationIndex: [SourceLocation: Int] = [:]
+    // lookup: read by address, and its addresses sorted before it is kept
+    fileprivate var slots: [UInt32: Slot] = [:]
 
     /// Draws what a new address takes in the table.
     private mutating func set(_ slot: Slot, at address: UInt32, budget: inout WorkBudget)
@@ -126,6 +118,8 @@ struct LocationMap {
     }
 
     mutating func add(_ tree: FunctionTree, budget: inout WorkBudget) throws(ParseError) {
+      // what the walk holds of the tree, given back at its end: a call site and a call of each inlinee, a step each
+      var held = 0
       var pending = [(node: FunctionTree.root, calls: [CallSite(address: 0, location: nil)])]
       while let (index, calls) = pending.popLast() {
         try budget.draw()
@@ -183,6 +177,7 @@ struct LocationMap {
                 steps: 1 + (location.function.name?.utf8.count ?? 0)
                   + (location.file?.utf8.count ?? 0))
               try budget.draw(bytes: inArray(CallSite.self))
+              held += inArray(CallSite.self)
               callees.append(
                 CallSite(
                   address: inlineeRanges[inlineeIndex].start,
@@ -211,6 +206,7 @@ struct LocationMap {
           for inlinee in f.inlinees.reversed() {
             try budget.draw()
             try budget.draw(bytes: inArray((node: Int, calls: [CallSite]).self))
+            held += inArray((node: Int, calls: [CallSite]).self)
             pending.append((inlinee, callees))
           }
         }
@@ -218,6 +214,7 @@ struct LocationMap {
           try set(.end, at: UInt32(f.end), budget: &budget)
         }
       }
+      budget.letGo(held)
     }
 
     mutating func add(_ symbol: Symbol, budget: inout WorkBudget) throws(ParseError) {

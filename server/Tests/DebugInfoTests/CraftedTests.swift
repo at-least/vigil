@@ -203,6 +203,36 @@ func whatIsMadeOfAFileIsDrawnAsBytesHeld(_ dense: Dense) {
   #expect(small.bytesSpent == 100)
 }
 
+/// Of 10,000 functions read one after another, each is let go once it has been taken, so what is held of them grows by
+/// less than half of what their trees take.
+@Test func aFunctionIsLetGoOnceItIsTaken() throws {
+  // DW_TAG_compile_unit with children, then DW_TAG_subprogram: DW_AT_low_pc (addr), DW_AT_high_pc (data4)
+  let abbreviations: [[UInt8]] = [
+    [1, 0x11, 1, 0, 0], [2, 0x2e, 0, 0x11, 0x01, 0x12, 0x06, 0, 0], [0],
+  ]
+  var sections = DWARFSections()
+  sections.abbrev = Array(abbreviations.joined())
+  let count = 10_000
+  var entries: [UInt8] = [1]
+  for i in 0..<count {
+    entries += [2] + littleEndian(UInt64(0x1000 + 8 * i)) + littleEndian(UInt32(8))
+  }
+  let unit = [4, 0, 0, 0, 0, 0, 8] + entries + [0]
+  sections.info = littleEndian(UInt32(unit.count)) + unit
+  var budget = WorkBudget(reading: unit.count)
+  var spent: [Int] = []
+  var trees = 0
+  try dwarfFunctions(
+    DWARF(sections, budget: &budget), symbols: [], loadAddress: 0, isRelocatable: true,
+    budget: &budget
+  ) { function, budget in
+    spent.append(budget.bytesSpent)
+    trees += function.held
+  }
+  #expect(spent.count == count)
+  #expect(try #require(spent.last) - #require(spent.first) < trees / 2)
+}
+
 @Test func aLEB128PastItsBoundIsRefused() {
   let padded = [UInt8](repeating: 0x80, count: maxLEB128Bytes - 1) + [0x01]
   var accepted = ByteCursor(padded, order: .little, name: "test")

@@ -105,9 +105,10 @@ struct Object {
       try file.functionSymbols(above: loadAddress, budget: &budget), budget: &budget)
   }
 
-  func functions(budget: inout WorkBudget) throws(ParseError) -> [FunctionTree] {
+  /// Gives `take` each function of the debug info.
+  func functions(budget: inout WorkBudget, take: FunctionSink) throws(ParseError) {
     guard hasDebugInfo else {
-      return []
+      return
     }
     let sections: DWARFSections
     let dwarf: DWARF
@@ -121,11 +122,10 @@ struct Object {
     } catch {
       throw error.within("read DWARF")
     }
-    let functions = try dwarfFunctions(
+    try dwarfFunctions(
       dwarf, symbols: symbols, loadAddress: loadAddress, isRelocatable: isRelocatable,
-      budget: &budget)
+      budget: &budget, take: take)
     budget.letGo(sections.held)
-    return functions
   }
 }
 
@@ -315,6 +315,9 @@ private func bigEndianUInt32(_ data: [UInt8], at offset: Int) -> UInt32 {
 /// The first name at each symbol's address, for the functions the DWARF does not name or does not hold.
 struct SymbolMap {
   private let starts: [(address: UInt64, name: String)]
+
+  /// What was drawn for the map: who lets it go gives it back.
+  var held: Int { starts.count * inArray((address: UInt64, name: String).self) }
 
   /// `symbols` in `sortedSymbols`' order.
   init(namingOrder symbols: [Symbol], budget: inout WorkBudget) throws(ParseError) {
