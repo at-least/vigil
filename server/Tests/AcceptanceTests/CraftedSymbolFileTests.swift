@@ -20,10 +20,15 @@ private struct ReadLine: Decodable {
   }
 }
 
-/// The journal's lines of the reports symbolicated, since `serve` started.
-private func symbolicated(_ server: Server) throws -> [ReadLine] {
+/// The journal's lines of the reports the worker read, since `serve` started, whatever came of each read.
+private func reads(_ server: Server) throws -> [ReadLine] {
   try server.journal().map { try JSONDecoder().decode(ReadLine.self, from: Data($0.utf8)) }
-    .filter { $0.msg == "worker: symbolicated" }
+    .filter { $0.msg.hasPrefix("worker: ") && $0.report != nil }
+}
+
+/// Each read as `<message> <report>`.
+private func said(_ reads: [ReadLine]) -> [String] {
+  reads.map { "\($0.msg) \($0.report.map(String.init) ?? "")" }
 }
 
 /// What came of a report whose symbol file was built to hold the worker, and of the reports after it.
@@ -32,10 +37,10 @@ private struct WhatCameOfIt {
   var line: ReadLine
   /// From its batch's send until the worker was done.
   var took: Duration
-  /// The reports symbolicated once a second one, of another project, was sent, then those since the server was started
+  /// The worker's reads once a second report, of another project, was sent, then those since the server was started
   /// again on the same folder and a third was sent.
-  var symbolicated: [Int64?]
-  var symbolicatedSinceTheRestart: [Int64?]
+  var reads: [String]
+  var readsSinceTheRestart: [String]
 }
 
 /// Sends `crash`, whose frames name the uploaded `file`, then a report of another project, and starts the server again on
@@ -57,20 +62,20 @@ private func send(_ crash: (Int32) -> API.AndroidExit, naming file: Data) async 
       try await send(server, key: shop, [crash(1)])
       let took = clock.now - sent
       let read = try await event(server, token: token, 1)
-      let line = try #require(try symbolicated(server).first)
+      let line = try #require(try reads(server).first)
 
       try await send(server, key: other, [javaCrash(pid: 2, message: "x")])
       return (
         shop,
         WhatCameOfIt(
           read: read, line: line, took: took,
-          symbolicated: try symbolicated(server).map(\.report), symbolicatedSinceTheRestart: [])
+          reads: said(try reads(server)), readsSinceTheRestart: [])
       )
     }
-    came.symbolicatedSinceTheRestart = try await withServer(in: folder) { server in
+    came.readsSinceTheRestart = try await withServer(in: folder) { server in
       try await waitForTheStartPasses(server)
       try await send(server, key: shop, [javaCrash(pid: 3, message: "x")])
-      return try symbolicated(server).map(\.report)
+      return said(try reads(server))
     }
     return came
   }
@@ -78,8 +83,8 @@ private func send(_ crash: (Int32) -> API.AndroidExit, naming file: Data) async 
 
 /// A library whose first function has a C++ name of 400 bytes that a walk of its shared parts would visit 2^28 times: it
 /// is shown as the library holds it, cut as any long name is, and said in the journal's line with why; the library's
-/// other function is shown by its name. The library
-/// and the crash in it are held to the code that makes them by `theCraftedFixturesAreWhatTheCodeMakes`.
+/// other function is shown by its name. The library and the crash in it are held to the code that makes them by
+/// `theCraftedFixturesAreWhatTheCodeMakes`.
 @Test func aLibraryWhoseOneNameIsPastItsBudgetIsReadAndHoldsNoOtherReport() async throws {
   let library = try fixture("crafted/shared-closures.so")
   let trace = try fixture("crafted/shared-closures-tombstone.pb")
@@ -98,8 +103,8 @@ private func send(_ crash: (Int32) -> API.AndroidExit, naming file: Data) async 
   let buildID = String(repeating: "eb", count: 20)
   #expect(said.hasPrefix("elf \(buildID): 1, first _Z1fNUlvE_ENUlS_S_E_E"), "\(said)")
   #expect(said.hasSuffix("…: takes more work than a name's budget"), "\(said)")
-  #expect(came.symbolicated == [1, 2])
-  #expect(came.symbolicatedSinceTheRestart == [3])
+  #expect(came.reads == ["worker: symbolicated 1", "worker: symbolicated 2"])
+  #expect(came.readsSinceTheRestart == ["worker: symbolicated 3"])
 }
 
 private let mapID = String(repeating: "ab", count: 32)
@@ -139,8 +144,8 @@ private func whyPastItsBudget(_ line: ReadLine) throws -> Substring {
       of:
         /looking up the report's frames takes more than \d+ bytes, more than a report of its size needs/
     ) != nil, "\(why)")
-  #expect(came.symbolicated == [1, 2])
-  #expect(came.symbolicatedSinceTheRestart == [3])
+  #expect(came.reads == ["worker: symbolicated 1", "worker: symbolicated 2"])
+  #expect(came.readsSinceTheRestart == ["worker: symbolicated 3"])
 }
 
 /// A mapping whose parse is past its budget, of lines each looked past to the end of all of them: the same.
@@ -155,6 +160,6 @@ private func whyPastItsBudget(_ line: ReadLine) throws -> Substring {
     why.wholeMatch(
       of: /reading it takes more than \d+ steps, more than an input of its size needs/
     ) != nil, "\(why)")
-  #expect(came.symbolicated == [1, 2])
-  #expect(came.symbolicatedSinceTheRestart == [3])
+  #expect(came.reads == ["worker: symbolicated 1", "worker: symbolicated 2"])
+  #expect(came.readsSinceTheRestart == ["worker: symbolicated 3"])
 }

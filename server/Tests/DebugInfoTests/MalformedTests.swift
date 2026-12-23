@@ -227,9 +227,11 @@ private let lineHeader: [UInt8] =
   }
 }
 
+/// The steps are those of a file of as many bytes as there are calls, so the work grows no faster than their depth: one
+/// step for each pair of them would be 5 * 10^9.
 @Test func deeplyInlinedCallsAreBuiltAndLookedUpWithoutRecursing() throws {
   let depth = 100_000
-  var budget = WorkBudget(bytes: maxBytes, steps: .max)
+  var budget = WorkBudget(bytes: maxBytes, steps: WorkBudget(reading: depth).stepsLimit)
   var builder = FunctionBuilder(
     name: "f", language: .c, address: 0x1000, size: UInt64(2 * depth + 2))
   // each call starts a byte after its caller and ends a byte before it
