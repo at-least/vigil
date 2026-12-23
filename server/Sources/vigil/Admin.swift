@@ -68,6 +68,7 @@ extension Settings {
           + "vigil runs as: `install -d -o <user> -g <group> -m 0750 \(folder)`")
     }
     try requireWritableFolder(of: path)
+    try refuseWhatADatabaseLeft(at: path)
     let place = blobPlace(beside: path)
     if !files.fileExists(atPath: place.root.path) {
       try refuseObstacle(at: place)
@@ -120,6 +121,25 @@ extension Settings {
           "DATABASE_PATH is \(path): \(kind(of: found)) is there, where SQLite keeps no database: give the path of a "
           + "file on disk")
     }
+  }
+
+  /// Refuses to make a database where the log or the journal of one stands and its file does not, as where the file alone
+  /// was moved: `Store.make` deletes both, and with them that database's last writes.
+  private func refuseWhatADatabaseLeft(at path: String) throws {
+    let left = [path + "-wal", path + "-journal"].filter { file in
+      var found = stat()
+      return unsafe lstat(file, &found) == 0
+    }
+    guard !left.isEmpty else { return }
+    let away = "\(URL(filePath: path).deletingLastPathComponent().path)/left-$(date +%Y%m%dT%H%M%S)"
+    throw Mistake(
+      words:
+        "DATABASE_PATH is \(path), where no database is, but beside it \(left.count == 1 ? "stands" : "stand") "
+        + "\(left.joined(separator: " and ")), which may hold the last writes of the database that was there and which a "
+        + "new one would delete: where that database's file was moved, move \(left.count == 1 ? "it" : "them") beside "
+        + "that file, under its name, or else put \(left.count == 1 ? "it" : "them") away, as root: "
+        + "`left=\(away); mkdir \"$left\" && mv \(left.joined(separator: " ")) \"$left\"/`; then run "
+        + "`vigil-admin init`")
   }
 
   private func refuseObstacle(at place: (root: URL, setting: String)) throws {
@@ -258,10 +278,10 @@ extension Settings {
   }
 
   /// How a new database takes the place of the file at DATABASE_PATH. That may be a database whose file was emptied, with
-  /// its last writes in the log beside it, and `Store.make` deletes a log and a journal that stand at its path.
+  /// its last writes in the log beside it.
   private var startingANewOne: String {
     "move it to another folder, and with it the -wal and the -journal where they stand beside it, as they may hold a "
-      + "database's last writes and `init` deletes them there, then run `vigil-admin init`"
+      + "database's last writes, then run `vigil-admin init`"
   }
 
   /// Opens the database at `path`, and keeps it from others' reading.

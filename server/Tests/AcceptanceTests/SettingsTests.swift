@@ -366,6 +366,50 @@ import VigilServer
   }
 }
 
+/// The file of a database was moved, and its log or its journal was not: a new database at the path would delete them, and
+/// the last writes they may hold.
+@Test(arguments: [["-wal"], ["-journal"], ["-wal", "-journal"]])
+func initRefusesAPathWhereADatabaseLeftItsLogOrItsJournal(left: [String]) async throws {
+  try await withServer { server in
+    let folder = server.folder.appending(path: "moved")
+    let files = FileManager.default
+    try files.createDirectory(at: folder, withIntermediateDirectories: false)
+    let path = folder.appending(path: "vigil.db").path
+    for ending in left {
+      try Data("the last writes".utf8).write(to: URL(filePath: path + ending))
+    }
+    let settings = ["DATABASE_PATH=\(path)", "BLOB_DIR="]
+    let refused = try await server.run(["init"], environment: settings)
+    #expect(refused.end == .exited(2), "\(refused.stderr)")
+    let paths = left.map { path + $0 }
+    let names = left.map { "vigil.db\($0)" }.sorted()
+    for part in [
+      "vigil: DATABASE_PATH is \(path), where no database is, but beside it",
+      paths.joined(separator: " and "), "may hold the last writes", "then run `vigil-admin init`",
+    ] {
+      #expect(refused.stderr.contains(part), "lacks \(part): \(refused.stderr)")
+    }
+    // nothing was made, nor taken away
+    let there = try files.contentsOfDirectory(atPath: folder.path).sorted()
+    #expect(there == names)
+    for file in paths {
+      #expect(try Data(contentsOf: URL(filePath: file)) == Data("the last writes".utf8), "\(file)")
+    }
+
+    // the fix as it is written puts them away, and init then makes the database
+    let fix = try #require(refused.stderr.firstMatch(of: /as root: `(.+?)`; then run/)?.1)
+    let ran = try run(
+      "/bin/sh", ["-c", String(fix)], environment: ["PATH=/usr/bin:/bin"], in: folder)
+    #expect(ran.end == .exited(0), "\(ran.text)")
+    let folders = try files.contentsOfDirectory(atPath: folder.path)
+    #expect(folders.count == 1, "\(folders)")
+    let away = "\(folder.path)/\(try #require(folders.first))"
+    #expect(try files.contentsOfDirectory(atPath: away).sorted() == names)
+    let made = try await server.run(["init"], environment: settings)
+    #expect(made.end == .exited(0), "\(made.stderr)")
+  }
+}
+
 /// What stands at a path or on the way to it is named with its own fix: `install -d` of a file's path fails, and a device
 /// is not moved away.
 @Test func initNamesWhatStandsWhereTheDatabaseIsWanted() async throws {

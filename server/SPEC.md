@@ -953,7 +953,9 @@ is named. A setting a command cannot work with is refused before it does anythin
 setting, its value and the fix, never a library's error alone: a `DATABASE_PATH` whose directory does not exist or
 cannot be written, that is a directory (as one that ends in `/` is), a device, a pipe or a socket, a link that leads to
 nothing or round in a circle, a path through something that is no directory or through a directory the user may not
-enter, a file the user cannot write, no database or no file at all (but for `init`); a `BLOB_DIR` that does not exist
+enter, a file the user cannot write, no database or no file at all (but for `init`, which refuses a file that is there,
+and a `-wal` or a `-journal` that stands at a path without its file, as they may hold a database's last writes and a new
+database would delete them, before it makes anything); a `BLOB_DIR` that does not exist
 (but for `init`, which makes it with a new database) or takes no file (every command writes and deletes one file there,
 so a batch never meets it first as a 500), or that `serve` cannot lock or another `serve` holds; a `LISTEN_ADDR` that is
 not `<host>:<port>` split at its last colon (an IPv6 host stands in brackets), whose port is past 65535, where another
