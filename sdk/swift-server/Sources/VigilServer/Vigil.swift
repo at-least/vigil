@@ -151,13 +151,14 @@ extension Vigil.Configuration: CustomStringConvertible, CustomDebugStringConvert
 /// at this line, as the server may have put another file in its place, and not for the process. Each is what swift-nio does
 /// for its sockets there.
 private func sayOnStandardError(_ line: String) {
-  let standardError = FileHandle.standardError
   #if canImport(Darwin)
-    // refused where standard error is closed, or a socket whose reader has gone: the line is dropped
-    guard fcntl(standardError.fileDescriptor, F_SETNOSIGPIPE, 1) != -1 else { return }
+    // refused where standard error is closed, or a socket whose reader has gone: the line is dropped. By its number, as
+    // FileHandle's `fileDescriptor` ends the process where the server closed that handle: it raises an Objective-C
+    // exception, which Swift cannot catch
+    guard fcntl(STDERR_FILENO, F_SETNOSIGPIPE, 1) != -1 else { return }
   #endif
   do {
-    try standardError.write(contentsOf: Data("vigil: \(line)\n".utf8))
+    try FileHandle.standardError.write(contentsOf: Data("vigil: \(line)\n".utf8))
   } catch {
     // dropped, as the doc comment says
   }

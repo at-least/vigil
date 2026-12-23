@@ -142,6 +142,15 @@ func aServerGoesOnWhenStandardErrorsReaderIsGone(url: String, madeASocketBefore:
   }
 }
 
+/// A server may close its standard error: the SDK's line is dropped.
+@Test func aServerGoesOnWhenItClosedItsStandardError() async {
+  await #expect(processExitsWith: .exitCode(7)) {
+    try FileHandle.standardError.close()
+    try await runToALoss(url: "http://127.0.0.1:1")
+    exit(7)
+  }
+}
+
 /// What the sender says of a failed send is a line on standard error, so it holds nothing of the request's headers.
 @Test func aFailedSendIsSaidWithoutTheKey() async throws {
   let client = HTTPClient(
