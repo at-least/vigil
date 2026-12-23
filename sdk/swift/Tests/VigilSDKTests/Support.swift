@@ -6,23 +6,52 @@ import VigilWire
 @testable import VigilSDK
 
 /// Gives a test a folder of its own, deleted at its end, passed or failed, which `temporaryDirectory()` makes its folders
-/// in.
+/// in, once each recorder the test made (`endedBeforeItsFolderGoes`) has ended: one still at work would lose a file it
+/// deletes, or make its folder again.
 struct OwnFolder: TestTrait, TestScoping {
-  @TaskLocal static var current: URL?
+  @TaskLocal static var current: OwnFolder.Place?
 
   func provideScope(
     for test: Test, testCase: Test.Case?, performing function: @Sendable () async throws -> Void
   ) async throws {
-    let folder = FileManager.default.temporaryDirectory.appending(
-      path: "vigil-\(UUID().uuidString)")
-    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    let place = try Place()
     do {
-      try await Self.$current.withValue(folder) { try await function() }
+      try await Self.$current.withValue(place) { try await function() }
     } catch {
-      try? FileManager.default.removeItem(at: folder)
+      place.endRecorders()
+      try? FileManager.default.removeItem(at: place.folder)
       throw error
     }
-    try FileManager.default.removeItem(at: folder)
+    place.endRecorders()
+    try FileManager.default.removeItem(at: place.folder)
+  }
+
+  /// A test's folder, and the recorders that may work in it.
+  final class Place: Sendable {
+    let folder: URL
+    /// None is kept alive: a test may ask that its recorder goes by itself.
+    private let recorders = Mutex<[Made]>([])
+
+    private struct Made: Sendable {
+      weak let recorder: Recorder?
+    }
+
+    init() throws {
+      folder = FileManager.default.temporaryDirectory.appending(path: "vigil-\(UUID().uuidString)")
+      try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    }
+
+    func add(_ recorder: Recorder) {
+      recorders.withLock { $0.append(Made(recorder: recorder)) }
+    }
+
+    /// Stops each, which cancels its timer, and waits for what its queue was given. One that is gone has none left, as its
+    /// queue's work and its timer each hold it.
+    func endRecorders() {
+      let made = recorders.withLock { $0.compactMap(\.recorder) }
+      for recorder in made { recorder.stop(CocoaError(.userCancelled)) }
+      for recorder in made { recorder.settle() }
+    }
   }
 }
 
@@ -30,13 +59,25 @@ extension Trait where Self == OwnFolder {
   static var ownFolder: Self { Self() }
 }
 
+private let hasNoFolder: Comment =
+  "the test has no folder of its own: write @Test(.ownFolder)"
+
 /// A new folder in the test's own.
 func temporaryDirectory() throws -> URL {
-  let own = try #require(
-    OwnFolder.current, "the test makes a folder and has none of its own: write @Test(.ownFolder)")
-  let dir = own.appending(path: UUID().uuidString)
+  let own = try #require(OwnFolder.current, hasNoFolder)
+  let dir = own.folder.appending(path: UUID().uuidString)
   try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: false)
   return dir
+}
+
+/// `recorder`, which has ended before the test's folder is deleted: every way a test makes a recorder gives it by this.
+func endedBeforeItsFolderGoes(_ recorder: Recorder) -> Recorder {
+  if let own = OwnFolder.current {
+    own.add(recorder)
+  } else {
+    Issue.record(hasNoFolder)
+  }
+  return recorder
 }
 
 let installA = "01020304-0506-0708-090a-0b0c0d0e0f10"

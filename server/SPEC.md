@@ -1629,7 +1629,7 @@ Each was met in the Go server this one replaces or in the Swift ports, but 16, w
   call writes, write a SQLite file of their own. The readers' tests read the recorded answers of the platforms' tools
   under server/testdata.
 - **A test's files**: a test of any package that writes one makes it in a folder of its own, deleted at the test's end,
-  passed or failed, and closes a store before that. The server's take the folder by VigilHarness's `withFolder`, checks/'s
+  passed or failed, and closes a store and ends an SDK's recorder before that. The server's take the folder by VigilHarness's `withFolder`, checks/'s
   by TestFolder's, the Swift SDK's by the trait `.ownFolder`, which its `temporaryDirectory()` asks for, and the Kotlin
   ones by JUnit's `TemporaryFolder` rule. The repository's checks refuse a test that takes the temporary folder itself.
 - **The API**: GenerateAPITests holds the generated files to the schemas of sdk/swift/Schema, and OneRPC's own tests

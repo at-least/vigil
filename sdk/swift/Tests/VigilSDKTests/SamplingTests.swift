@@ -53,16 +53,17 @@ private final class Install: Sendable {
   func launch(_ version: String = "2.2") -> Recorder {
     let clock = clock
     let said = said
-    return Vigil.open(
-      dir: dir,
-      launch: { id, sampling in
-        var opened = VigilSDKTests.launch(version, install: id)
-        opened.sampled = sampling.sampled
-        opened.rate = sampling.rate
-        opened.threshold = sampling.threshold
-        return opened
-      }, sender: sender, now: { clock.now }, elapsedMs: { milliseconds(clock.now) },
-      say: { said.append($0) })
+    return endedBeforeItsFolderGoes(
+      Vigil.open(
+        dir: dir,
+        launch: { id, sampling in
+          var opened = VigilSDKTests.launch(version, install: id)
+          opened.sampled = sampling.sampled
+          opened.rate = sampling.rate
+          opened.threshold = sampling.threshold
+          return opened
+        }, sender: sender, now: { clock.now }, elapsedMs: { milliseconds(clock.now) },
+        say: { said.append($0) }))
   }
 
   /// Leaves `recorder` as a kill does, once its queue wrote what it was given: no tick, no end of what runs. Its timer

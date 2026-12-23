@@ -1,4 +1,5 @@
 import Foundation
+import Synchronization
 import Testing
 import VigilWire
 
@@ -16,27 +17,93 @@ private struct Recording {
     let clock = clock
     let said = said
     // a sampled launch at the rate 1 that has no settings kept: it asks for them first
-    return Recorder(
-      dir: try dir ?? temporaryDirectory(), launch: launch(version), sender: sender,
-      now: { clock.now }, elapsedMs: { milliseconds(clock.now) },
-      say: { said.append($0) }, kept: nil, budgets: nil, cap: cap, tickInterval: tickInterval)
+    return endedBeforeItsFolderGoes(
+      Recorder(
+        dir: try dir ?? temporaryDirectory(), launch: launch(version), sender: sender,
+        now: { clock.now }, elapsedMs: { milliseconds(clock.now) },
+        say: { said.append($0) }, kept: nil, budgets: nil, cap: cap, tickInterval: tickInterval))
   }
 
   /// A launch as `Vigil.start` opens it, sampled by the settings the launches before it kept.
   func open(_ dir: URL, version: String) -> Recorder {
     let said = said
     let clock = clock
-    return Vigil.open(
-      dir: dir,
-      launch: { id, sampling in
-        var opened = launch(version, install: id)
-        opened.sampled = sampling.sampled
-        opened.rate = sampling.rate
-        opened.threshold = sampling.threshold
-        return opened
-      }, sender: sender, now: { clock.now }, elapsedMs: { milliseconds(clock.now) },
-      say: { said.append($0) })
+    return endedBeforeItsFolderGoes(
+      Vigil.open(
+        dir: dir,
+        launch: { id, sampling in
+          var opened = launch(version, install: id)
+          opened.sampled = sampling.sampled
+          opened.rate = sampling.rate
+          opened.threshold = sampling.threshold
+          return opened
+        }, sender: sender, now: { clock.now }, elapsedMs: { milliseconds(clock.now) },
+        say: { said.append($0) }))
   }
+}
+
+/// Answers once the folder at `dir` has gone, or half a second has passed with it there.
+private final class SendsUntilItsFolderGoes: Sender {
+  let dir: URL
+  let sending = DispatchSemaphore(value: 0)
+  private let wentMeanwhile = Mutex(false)
+
+  var folderWentMeanwhile: Bool { wentMeanwhile.withLock { $0 } }
+
+  init(dir: URL) {
+    self.dir = dir
+  }
+
+  func send(_ batch: API.SendRecords.Input) -> Sent {
+    sending.signal()
+    let limit = ContinuousClock.now + .milliseconds(500)
+    while ContinuousClock.now < limit {
+      if !FileManager.default.fileExists(atPath: dir.path) {
+        wentMeanwhile.withLock { $0 = true }
+        break
+      }
+      usleep(1_000)
+    }
+    return storedAtOne
+  }
+
+  func ask(_ call: API.GetSettings.Input) -> Sent { storedAtOne }
+}
+
+/// A test that ends while a recorder of its own sends, its timer running: the folder stays until the recorder has
+/// deleted the batch it sent, and what it had still to write is not written after it.
+@Test(arguments: [false, true]) func aTestsFolderGoesOnceItsRecordersHaveEnded(isFailing: Bool)
+  async throws
+{
+  let made = Mutex<(sender: SendsUntilItsFolderGoes, place: OwnFolder.Place)?>(nil)
+  let said = Said()
+  let test = try #require(Test.current)
+  do {
+    try await OwnFolder().provideScope(for: test, testCase: Test.Case.current) {
+      let place = try #require(OwnFolder.current)
+      let sender = SendsUntilItsFolderGoes(dir: place.folder)
+      made.withLock { $0 = (sender, place) }
+      let recorder = endedBeforeItsFolderGoes(
+        Recorder(
+          dir: try temporaryDirectory(), launch: launch("2.2"), sender: sender,
+          now: { Date(timeIntervalSince1970: 1000) }, elapsedMs: { 0 }, say: { said.append($0) },
+          kept: nil, budgets: nil, tickInterval: 0.05))
+      recorder.start()
+      sender.sending.wait()
+      if isFailing { throw CocoaError(.featureUnsupported) }
+    }
+    #expect(!isFailing)
+  } catch let error as CocoaError where error.code == .featureUnsupported {
+    #expect(isFailing)
+  }
+  let (sender, place) = try #require(made.withLock { $0 })
+  // a recorder that was left at work does the rest of it here, before what became of it is read
+  place.endRecorders()
+  #expect(!sender.folderWentMeanwhile, "the folder went while a recorder sent")
+  #expect(!FileManager.default.fileExists(atPath: place.folder.path))
+  // the stop at the test's end alone: the batch was deleted and the settings kept
+  #expect(said.lines.count == 1, "\(said.lines)")
+  #expect(said.lines.first?.contains("\(CocoaError(.userCancelled))") == true, "\(said.lines)")
 }
 
 /// A launch is a session: its first batch is `launchStart` and holds nothing else, and later batches are not.
