@@ -291,9 +291,7 @@ as-vigil
 
 - Nothing after it is done, `systemctl stop vigil` least of all, until its last line is `copied:` with both files. It stops
   at the first step that fails: a file whose name ends in `.unchecked` is what that step left, is no copy, and is deleted
-  before the next try, as it takes the room of one. Where
-  it says that vigil.db is missing or empty, a vigil that still runs may hold the only whole database, which is gone
-  once it ends: "A log without its database" comes first.
+  before the next try, as it takes the room of one.
 - The user `vigil` makes the copy, in a new folder of its own under /var/lib/vigil, which goes with the shell that made
   it (one that a kill -9 left is /var/lib/vigil/copy-…, and is deleted), and root's shell writes it to a file that root
   alone reads: root opens no path there which that user could have made a link of. The disk of /var/lib/vigil needs as
@@ -391,8 +389,6 @@ v=<version>-<time>
 - To go back to a replaced database, the first block is given, then the files of its folder are moved back together, by
   `runuser -u vigil -- sh -c 'mv -t /var/lib/vigil /var/lib/vigil/replaced-<time>-<letters>/vigil.db*'`, and vigil is
   started.
-
-*What nobody ran: the box, systemd's own stop, and root beside a user `vigil`.*
 
 ## A log without its database
 
@@ -537,9 +533,6 @@ is not there by then is never read.
 ```
 runuser -u vigil -- tar -C /var/lib/vigil -xzf - < /root/vigil-blobs-<time>.tar.gz
 ```
-
-Root writes through no path which the service's user could have made a link of: `-T` replaces a link at vigil.db's path,
-and blobs/ is unpacked by that user, from what root's shell opens. What is unpacked is then that user's too.
 
 A row of the copy may name a file that is not in the archive, as vigil deleted it between the database's copy and the
 archive: the body of a report it read then and does not keep, the bodies of a day it swept. With vigil stopped while both
