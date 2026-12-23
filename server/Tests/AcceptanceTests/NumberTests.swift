@@ -48,9 +48,15 @@ struct NumberSample {
 /// Every number a caller may send by a schema's methods, read off the schema: each field, of a type an `Input` leads to,
 /// whose own type is neither a text, a Bool nor one the schema declares.
 func sentNumbers(ofSchema folder: String) throws -> [SentNumber] {
-  let text = try String(
-    contentsOf: checkout.appending(path: "sdk/swift/Schema/\(folder)/Batches.swift"),
-    encoding: .utf8)
+  try sentNumbers(
+    in: String(
+      contentsOf: checkout.appending(path: "sdk/swift/Schema/\(folder)/Batches.swift"),
+      encoding: .utf8))
+}
+
+/// The same of a schema's text. A line in no form read here ends it, as it may declare a number: a field in another
+/// spelling, or a case of a list or of a named value.
+func sentNumbers(in text: String) throws -> [SentNumber] {
   var members: [String: [(name: String, type: String)]] = [:]
   var owner = ""
   for line in text.split(separator: "\n") {
@@ -62,8 +68,11 @@ func sentNumbers(ofSchema folder: String) throws -> [SentNumber] {
       members[owner]?.append((String(field.1), String(field.2)))
     } else if let one = line.firstMatch(of: /^\s+case (\w+)\((\w+)\)$/) {
       members[owner]?.append((String(one.1), String(one.2)))
-    } else if line.firstMatch(of: /^\s+var\s/) != nil {
-      throw HarnessError(description: "\(folder): a field this test cannot read: \(line)")
+    } else if line.firstMatch(of: /^\s*(\/\/|import \w+$|\}$|case \w+(, \w+)*$|case \w+ = "\w+"$)/)
+      == nil
+    {
+      // a comment, an end and a case that holds nothing are all that declares no number
+      throw HarnessError(description: "a line of the schema this test cannot read: \(line)")
     }
   }
   var numbers: Set<SentNumber> = []
@@ -124,6 +133,23 @@ private func appSamples() -> [NumberSample] {
   ]
 }
 
+/// A line of a schema that may declare a number, in a form the reader above does not know, ends the test that reads it:
+/// what it passed over would be a number never sent.
+@Test func aLineOfASchemaThatIsNotReadIsSaid() throws {
+  func schema(_ line: String) -> String {
+    "struct Input {\n  /// How many.\n  var records: [Record]\n}\nenum Record {\n  \(line)\n}\n"
+  }
+  #expect(try sentNumbers(in: schema("case count(Int)")).map(\.field) == ["Record.count"])
+  #expect(try sentNumbers(in: schema("case ok, failed")).isEmpty)
+  for line in [
+    "case many([Int])", "case at(time: Date)", "case both(Int, Int)", "case ok, count(Int)",
+    "let count: Int", "var count = 0", "indirect case count(Int)",
+  ] {
+    let error = #expect(throws: HarnessError.self) { try sentNumbers(in: schema(line)) }
+    #expect(error?.description.contains(line) == true, "\(line)")
+  }
+}
+
 /// Whatever number a client or a server's SDK sends, at the ends of what its field holds, is stored or refused by the
 /// name of its field, and nothing that reads it later ends the server: a look, a daily pass and every answer. The fields
 /// are read off the two schemas, so one added to them fails here until a batch holds it.
@@ -154,6 +180,13 @@ private func appSamples() -> [NumberSample] {
         let first = String(decoding: try sample.batch(0), as: UTF8.self).replacing(c1, with: c2)
         #expect(try await send(Data(first.utf8), "server-v1").status == 200, "\(sample.field)")
       }
+      // so what is sent as sampled at the least rate is held, and weighs a million
+      for service in ["android", "shop-api"] {
+        let set = try await server.run([
+          "service", "set", "shop", service, "--rate", "0.000001",
+        ])
+        #expect(set.end == .exited(0), "\(set.stderr)")
+      }
       var index = 0
       for (schema, samples) in schemas {
         let numbers = try sentNumbers(ofSchema: schema)
@@ -180,6 +213,17 @@ private func appSamples() -> [NumberSample] {
       try await withServer(in: folder, clockOffsetSeconds: hours * hourSeconds) { server in
         try await waitForTheStartPasses(server)
         try await askEverything(server, token: await credentials.agent)
+        if hours == 2 {
+          let status = try Lines(
+            await answered(server, token: await credentials.agent, ["status"]))
+          let exposures = try status.records("services").values("sessions_or_roots/sampled")
+          for exposure in exposures.compactMap(\.self) {
+            let after = exposure.split(separator: ">").last ?? ""
+            let estimate = after.split(separator: "/").first.flatMap { Int($0) } ?? 0
+            #expect(estimate >= 1_000_000, "\(exposure)")
+          }
+          #expect(exposures.count == 2)
+        }
         let stopped = try server.journal().filter {
           $0.contains(#": stopped""#) || $0.contains(#": failed""#)
         }
@@ -191,30 +235,55 @@ private func appSamples() -> [NumberSample] {
   }
 }
 
+/// What the server answers one query, a tool's name and its arguments as the CLI takes them. Asked of it by HTTP, as the
+/// hundreds asked here would each start a process of the CLI's.
+private func query(_ server: Server, token: String, _ call: [String]) async throws -> Response {
+  var url = URLComponents()
+  url.path = "/api/v1/\(call[0])"
+  url.queryItems = stride(from: 1, to: call.count, by: 2).map {
+    URLQueryItem(name: String(call[$0].dropFirst(2)), value: call[$0 + 1])
+  }
+  let path = try #require(url.string)
+  return try await server.send(
+    .get, path, headers: [(name: "Authorization", value: "Bearer \(token)")])
+}
+
+/// The text of a query that is to be answered.
+@discardableResult
+private func answered(_ server: Server, token: String, _ call: [String]) async throws -> String {
+  let answer = try await query(server, token: token, call)
+  let text = String(decoding: answer.body, as: UTF8.self)
+  guard answer.status == 200 else {
+    throw HarnessError(description: "\(call): \(answer.status) \(text)")
+  }
+  return text
+}
+
 /// Asks each query of an agent, of each service, and each finding's brief.
 private func askEverything(_ server: Server, token: String) async throws {
-  try await must(server, token: token, ["status"])
+  try await answered(server, token: token, ["status"])
   for finding in try await work(server, token: token, all: true) {
-    try await must(server, token: token, ["brief", "--id", finding.id])
+    try await answered(server, token: token, ["brief", "--id", finding.id])
   }
-  try await must(
+  try await answered(
     server, token: token,
     ["trace", "--project", "shop", "--id", "4bf92f3577b34da6a3ce929d0e0e4736"])
   for service in ["android", "shop-api"] {
     let asked = ["--project", "shop", "--service", service]
-    try await must(server, token: token, ["operations"] + asked + wholeRun)
-    let groups = try await lines(server, token: token, ["groups"] + asked + wholeRun)
+    try await answered(server, token: token, ["operations"] + asked + wholeRun)
+    let groups = try Lines(
+      await answered(server, token: token, ["groups"] + asked + wholeRun))
     for group in try groups.records("groups").values("id").compactMap(\.self) {
-      let events = try await lines(
-        server, token: token, ["groups", "--group", group] + asked + wholeRun)
+      let events = try Lines(
+        await answered(server, token: token, ["groups", "--group", group] + asked + wholeRun))
       for event in try events.records("events").values("event").compactMap(\.self) {
-        try await must(server, token: token, ["event", "--id", event])
+        try await answered(server, token: token, ["event", "--id", event])
       }
     }
     // the days the numbers sent as times are in: the first the API takes is before any a call can name
     for day in ["1970-01-01", "9999-12-31"] {
       let window = ["--from", "\(day)T00:00:00Z", "--to", "\(day)T23:59:59Z"]
-      try await must(server, token: token, ["logs"] + asked + window)
+      try await answered(server, token: token, ["logs"] + asked + window)
     }
   }
 }
@@ -246,9 +315,9 @@ private func askEverything(_ server: Server, token: String) async throws {
       }
     }
     for call in calls {
-      let run = try await verb(server, token: agent, call)
-      #expect([.exited(0), .exited(2)].contains(run.end), "\(call): \(run.end) \(run.stderr)")
-      #expect(!run.stderr.contains(#""status":"5"#), "\(call): \(run.stderr)")
+      let answer = try await query(server, token: agent, call)
+      let text = String(decoding: answer.body, as: UTF8.self)
+      #expect([200, 400, 404].contains(answer.status), "\(call): \(answer.status) \(text)")
     }
     try await must(server, token: agent, ["status"])
   }
