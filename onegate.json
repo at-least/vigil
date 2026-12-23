@@ -225,8 +225,12 @@
         },
         {
           "check": "root-build",
-          "why": "a server takes the SDK by the root's package with its trait; the target is named as Linux builds no VigilSDK, which stands beside it",
-          "run": ["swift", "build", "--target", "VigilServer", "--traits", "Server"],
+          "why": "a server takes the SDK by the root's package with its trait; the target is named as Linux builds no VigilSDK, which stands beside it. It is built on the versions the servers' SDK is tested on: the root's own Package.resolved is not committed, as SwiftPM deletes it where the trait is off",
+          "run": [
+            "sh",
+            "-c",
+            "cp sdk/swift-server/Package.resolved Package.resolved && swift build --target VigilServer --traits Server"
+          ],
           "fix": "mend what the compiler says above"
         }
       ],
@@ -245,8 +249,8 @@
       "checks": [
         {
           "check": "root-build",
-          "why": "an app and a server take their SDKs by the root's package; without the trait SwiftPM resolves none of the server's packages, deletes the committed Package.resolved that pins them, and VigilServer refuses its build",
-          "run": ["swift", "build", "--traits", "Server"],
+          "why": "an app and a server take their SDKs by the root's package; without the trait VigilServer refuses its build. It is built on the versions the servers' SDK is tested on: the root's own Package.resolved is not committed, as SwiftPM and Xcode delete it where the trait is off",
+          "run": ["sh", "-c", "cp sdk/swift-server/Package.resolved Package.resolved && swift build --traits Server"],
           "fix": "mend what the compiler says above"
         },
         {

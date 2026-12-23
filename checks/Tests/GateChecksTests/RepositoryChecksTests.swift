@@ -597,13 +597,12 @@ private let serverSDK = """
     }
     return #"{"pins": [\#(listed.joined(separator: ", "))], "version": 3}"#
   }
-  func said(sdk: String, root: String? = nil) -> [Finding] {
+  func said(sdk: String) -> [Finding] {
     serverSDKPins([
       RepositoryFile(
         path: "server/Package.resolved",
         text: resolved([("hummingbird", "2.29.0"), ("swift-nio", "2.106.0")])),
       RepositoryFile(path: "sdk/swift-server/Package.resolved", text: sdk),
-      RepositoryFile(path: "Package.resolved", text: root ?? resolved([("swift-nio", "2.106.0")])),
     ])
   }
   // one the server does not take is the SDK's own
@@ -617,31 +616,10 @@ private let serverSDK = """
           + "write the \"state\" of server/Package.resolved there, as the SDK is tested on the versions the server's "
           + "acceptance tests run it with")
     ])
-  // the root's build with the trait runs on the same
-  let nio = resolved([("swift-nio", "2.106.0")])
-  #expect(
-    said(sdk: nio, root: resolved([("swift-nio", "2.106.1")])).map(\.place) == ["Package.resolved"])
   // what reads too little says so
   #expect(said(sdk: resolved([])).map(\.place) == ["sdk/swift-server/Package.resolved"])
   #expect(said(sdk: "pins").map(\.place) == ["sdk/swift-server/Package.resolved"])
-  #expect(
-    serverSDKPins([]).map(\.place) == ["sdk/swift-server/Package.resolved", "Package.resolved"])
-}
-
-/// SwiftPM deletes the root's when a command there runs without the trait. A resolve would write another one, of the
-/// newest versions.
-@Test func theRootsPinsThatSwiftPMDeletedAreRefusedOnceWithWhatBringsThemBack() async {
-  let refusal = Finding(
-    place: "Package.resolved",
-    message:
-      "is missing, or is no Package.resolved this reads: SwiftPM deletes it when a command at the repository's root runs "
-      + "without the trait Server. Run git restore Package.resolved, and give that command --traits Server"
-  )
-  let missing = await check(cleanBuildFiles())
-  #expect(missing.filter { $0.place == "Package.resolved" } == [refusal])
-  let unreadable = await check(
-    cleanBuildFiles() + [RepositoryFile(path: "Package.resolved", text: "pins")])
-  #expect(unreadable.filter { $0.place == "Package.resolved" } == [refusal])
+  #expect(serverSDKPins([]).map(\.place) == ["sdk/swift-server/Package.resolved"])
 }
 
 /// A registry's package has no revision, and a tag made again is one version of two.
@@ -653,7 +631,6 @@ private let serverSDK = """
     return serverSDKPins([
       RepositoryFile(path: "server/Package.resolved", text: resolved(server)),
       RepositoryFile(path: "sdk/swift-server/Package.resolved", text: resolved(sdk)),
-      RepositoryFile(path: "Package.resolved", text: resolved(server)),
     ]).map(\.message)
   }
   #expect(findings(sdk: #"{"version": "2.1.0"}"#, server: #"{"version": "2.1.0"}"#) == [])

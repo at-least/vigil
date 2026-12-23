@@ -337,8 +337,7 @@ func accountsInFixtures(_ files: [RepositoryFile]) -> [Finding] {
 
 // MARK: - Sentry
 
-/// The build files the server, the gate, the SDKs and the end-to-end app are built from, which the check must read. The
-/// root's Package.resolved is read where it is there: where it is not, `serverSDKPins` says why and what to run.
+/// The build files the server, the gate, the SDKs and the end-to-end app are built from, which the check must read.
 let buildFilesRead = [
   "Package.swift", "sdk/swift/Package.swift", "server/Package.swift",
   "server/Package.resolved",
@@ -755,14 +754,10 @@ private struct ResolvedPackages: Decodable {
 
 /// The servers' SDK asks for its packages by their floors, so SwiftPM resolves its own tests to whatever is newest on the
 /// day: each package the server's build has too is pinned as there, or one run of the gate would test the SDK on two sets
-/// of versions, its unit tests and the root's build on one and the acceptance tests on the other.
+/// of versions, its unit tests and the root's build, which takes these pins (onegate.json, `root-build`), on one and the
+/// acceptance tests on the other.
 func serverSDKPins(_ files: [RepositoryFile]) -> [Finding] {
-  ["sdk/swift-server/Package.resolved", rootPins].flatMap { serverSDKPins(files, at: $0) }
-}
-
-private let rootPins = "Package.resolved"
-
-private func serverSDKPins(_ files: [RepositoryFile], at sdk: String) -> [Finding] {
+  let sdk = "sdk/swift-server/Package.resolved"
   let server = "server/Package.resolved"
   var resolved: [[ResolvedPackages.Pin]] = []
   for path in [sdk, server] {
@@ -772,12 +767,9 @@ private func serverSDKPins(_ files: [RepositoryFile], at sdk: String) -> [Findin
       return [
         Finding(
           place: path,
-          message: path == rootPins
-            // a resolve here would take the newest version of each package, and the pins would differ from the server's
-            ? "is missing, or is no Package.resolved this reads: SwiftPM deletes it when a command at the repository's root "
-              + "runs without the trait Server. Run git restore Package.resolved, and give that command --traits Server"
-            : "is no Package.resolved this reads, so the servers' SDK's packages are not compared with the server's: run "
-              + "swift package --package-path \(path.split(separator: "/").dropLast().joined(separator: "/")) resolve"
+          message:
+            "is no Package.resolved this reads, so the servers' SDK's packages are not compared with the server's: run "
+            + "swift package --package-path \(path.split(separator: "/").dropLast().joined(separator: "/")) resolve"
         )
       ]
     }
