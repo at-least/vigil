@@ -87,6 +87,22 @@ private func repositoryWithOneName() -> [RepositoryFile] {
     ])
 }
 
+@Test func aKeyInAProgramsWordsIsRefused() {
+  // in two parts, as this file is read by the check too
+  let header = "Authorization: " + "Bearer"
+  let files = [
+    RepositoryFile(path: "a.sh", text: "url=x\nauth=\"\(header) $TOKEN\"\ncurl -H \"$auth\"\n"),
+    RepositoryFile(path: "b.md", text: "curl -X POST \\\n  -H \\\n  '\(header) <key>'\n"),
+    RepositoryFile(path: "c.swift", text: "words += [\"-H\", \"\(header) \\(key)\"]\n"),
+    RepositoryFile(path: "d.sh", text: "curl --header=\"\(header) $TOKEN\"\n"),
+    // a file, an input and a sentence
+    RepositoryFile(path: "e.sh", text: "curl -H @<(printf '\(header) %s\\n' \"$TOKEN\")\n"),
+    RepositoryFile(path: "f.swift", text: "try given(\"\(header) \\(key)\")\n"),
+    RepositoryFile(path: "g.md", text: "the key as `\(header) <key>`\n"),
+  ]
+  #expect(keysInWords(files).map(\.place) == ["a.sh:2", "b.md:3", "c.swift:1", "d.sh:1"])
+}
+
 @Test func aPortedSwiftFileTheNoticesDoNotNameIsRefused() {
   let header = "// Copyright (c) 2015 The Authors. BSD-3-Clause \(portMark)\nlet x = 1\n"
   let notices = """

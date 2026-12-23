@@ -248,6 +248,36 @@ import VigilServer
   }
 }
 
+/// The lines are given to bash as they are printed, but for the names in <>, with the machine's curl: each call is answered
+/// 200, and no word of curl's holds the token.
+@Test func theCallsProjectCreatePrintsAreAnswered() async throws {
+  try await withServer { server in
+    let ci = try await createToken(server, "release-step", scope: "ci")
+    let made = try await server.run(["project", "create", "shop"])
+    let sections = made.stdout.split(separator: "\n\n").filter { $0.contains("curl --") }
+    #expect(sections.count == 2, "\(made.stdout)")
+    var lines = sections.flatMap { $0.split(separator: "\n").drop { !$0.contains("curl --") } }
+      .joined(separator: "\n")
+    for (name, value) in [
+      ("<symbol file>", "server/testdata/debuginfo/names.dSYM"), ("<ios|android>", "ios"),
+      ("<version>", "1.0"), ("<build>", "1"), ("<server's name>", "checkout"),
+    ] {
+      #expect(lines.contains(name), "\(lines)")
+      lines = lines.replacing(name, with: value)
+    }
+    let said = try command(
+      [
+        "bash", "-c",
+        #"curl() { printf 'words: %s\n' "$*"; command curl -sS -w '\nanswered %{http_code}\n' "$@"; }"#
+          + "\n\(lines)",
+      ], environment: ["VIGIL_TOKEN": ci])
+    let answers = said.split(separator: "\n").filter { $0.hasPrefix("answered ") }
+    #expect(answers == ["answered 200", "answered 200", "answered 200"], "\(said)")
+    #expect(said.contains("words: --fail-with-body -H @/dev/fd/"), "\(said)")
+    #expect(!said.contains(ci), "\(said)")
+  }
+}
+
 /// The code `project create` prints for a server is the code compiled here, but that a URL a test cannot make ends the
 /// test alone: a label or a type of the SDK's that changes fails this build.
 @Test func theConfigurationProjectCreatePrintsCompiles() async throws {

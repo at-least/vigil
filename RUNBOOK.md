@@ -217,11 +217,12 @@ its database".
 ### 7. The deploy check
 
 After an install or upgrade, one batch through the public URL proves the route, the key, the store and the worker.
-Its environment keeps it out of every count.
+Its environment keeps it out of every count. It is bash's, whose `printf` starts no program, so that the key stands in
+no program's words, which every user of the machine can read.
 
 ```
 curl -X POST https://vigil.example.com/v1/SendRecords \
-  -H 'Content-Type: application/json' -H 'Authorization: Bearer <the app ingest key>' \
+  -H 'Content-Type: application/json' -H @<(printf 'Authorization: Bearer <the app ingest key>\n') \
   -d '{"batchID":"<a lowercase UUID>","launch":{"installID":"dec0de00-0000-4000-8000-000000000001","version":"deploy-check","build":"<vigil version>","environment":"deploy-check","osVersion":"0","deviceModel":"curl","platform":{"android":{}},"sampled":false,"rate":1,"threshold":"error"},
        "launchStart":false,
        "records":[{"androidExit":{"reason":10,"status":0,"importance":100,"pssKB":0,"rssKB":0,"at":<now in ms>,"processName":"deploy-check","pid":1}}]}'

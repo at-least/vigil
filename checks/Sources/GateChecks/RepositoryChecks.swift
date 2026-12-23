@@ -39,14 +39,14 @@ public struct RepositoryFile: Sendable {
 /// is tested with the packages the server is built with, the two SDKs
 /// offer one surface, a value written in two files is one in both, no document gives a constant's value, texts point at
 /// what exists, RUNBOOK.md lists the journal's lines and the settings as the server has them, the servers' SDK shows a
-/// server its set-up alone, an admin command is named as it is run, and a test makes nothing in the temporary folder but
+/// server its set-up alone, an admin command is named as it is run, no key stands in a program's words, and a test makes nothing in the temporary folder but
 /// by its package's one way.
 public func check(_ files: [RepositoryFile]) async -> [Finding] {
   let checks: [@Sendable ([RepositoryFile]) -> [Finding]] = [
     ownerMarks, otherSymbolFileNames, unnoticedPorts, accountsInFixtures, sentryInBuildFiles,
     sdkDependencies, serverSDKPins, gateDependencies, sdkSurfaces, swiftLimits, sharedValueChecks,
     constantsInDocuments, danglingPointers, runbook, serverSDKSurface, adminCommands,
-    testFolders, swiftSDKWaits, hazardNumbers,
+    testFolders, swiftSDKWaits, hazardNumbers, keysInWords,
   ]
   // side by side: one after another they took 1.6 s of the gate
   return await withTaskGroup(of: (Int, [Finding]).self) { group in
@@ -234,6 +234,28 @@ func otherSymbolFileNames(_ files: [RepositoryFile]) -> [Finding] {
           "names \(read.count) text files, want the documents, both SDKs and the sources, so the check "
           + "of a symbol file's name reads too little: run RunGateChecks from the repository's root"
       ))
+  }
+  return findings
+}
+
+// MARK: - Keys in a program's words
+
+/// A program's words are every user's of the machine to read while it runs, so no text shows or runs one with a key or a
+/// token among them: an `Authorization` header is no word of `-H`, in a shell's lines and in a list of words alike, and no
+/// shell variable, which is kept to be one.
+func keysInWords(_ files: [RepositoryFile]) -> [Finding] {
+  var findings: [Finding] = []
+  for file in files where !file.isRecordedOrOthers {
+    for start in file.bytes.offsets(of: "Authorization: Bearer ") {
+      let before = String(decoding: file.bytes[..<start].suffix(40), as: UTF8.self)
+      guard before.contains(/(?:(?:-H|--header)["']?,?[\s=\\]*|\w=)["']$/) else { continue }
+      findings.append(
+        finding(
+          file.path, file.bytes.line(of: start),
+          "puts a key in a program's words, which every user of the machine can read while it runs: give curl the "
+            + "header in a file, as bash does by -H @<(printf 'Authorization: Bearer %s\\n' \"$VIGIL_TOKEN\"), or on "
+            + "its input by -H @-"))
+    }
   }
   return findings
 }

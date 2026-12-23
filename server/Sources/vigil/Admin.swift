@@ -904,22 +904,23 @@ struct ProjectCommand: AsyncParsableCommand {
         The app starts the SDK first thing at launch:
         \(startCalls(url: url, key: key))
 
-        CI's release step, with a ci token (vigil-admin token create <name> --scope ci) as VIGIL_TOKEN:
-          curl --fail-with-body -H "Authorization: Bearer $VIGIL_TOKEN" --data-binary @<symbol file> \\
+        CI's release step, with a ci token (vigil-admin token create <name> --scope ci) as VIGIL_TOKEN. The lines
+        are bash's, which gives curl the token in a file: a program's own words are every user's of the machine to read:
+          curl --fail-with-body -H @<(printf 'Authorization: Bearer %s\\n' "$VIGIL_TOKEN") --data-binary @<symbol file> \\
             "\(url)/api/v1/symbols?project=\(project.slug)"
           # a 413 is the answer of a proxy in front of vigil, never vigil's own: the proxy takes no file so large.
           # Send this one past it, as vigil's RUNBOOK.md says in Install, step 4
           git log --format=%H -n 1000 | curl --fail-with-body \\
-            -H "Authorization: Bearer $VIGIL_TOKEN" --data-binary @- \\
+            -H @<(printf 'Authorization: Bearer %s\\n' "$VIGIL_TOKEN") --data-binary @- \\
             "\(url)/api/v1/releases?project=\(project.slug)&service=<ios|android>&version=<version>&build=<build>"
 
         A server runs in Vigil.run with this, \(serverKeyVariable) in its environment, not in its code, a key that
         vigil-admin key create \(project.slug) --kind server makes:
         \(serverConfiguration(url: url))
 
-        A server's deploy step registers its release before it starts, its version the commit, with no build:
+        A server's deploy step, bash's too, registers its release before it starts, its version the commit, with no build:
           git log --format=%H -n 1000 | curl --fail-with-body \\
-            -H "Authorization: Bearer $VIGIL_TOKEN" --data-binary @- \\
+            -H @<(printf 'Authorization: Bearer %s\\n' "$VIGIL_TOKEN") --data-binary @- \\
             "\(url)/api/v1/releases?project=\(project.slug)&service=<server's name>&version=<version>"
         """)
     }

@@ -92,7 +92,8 @@ struct Box {
     program = "/vigil"
     data = "/data"
     listen = "0.0.0.0:9003"
-    shell = ["docker", "exec", "-u", "65534:65534", name, "sh", "-c"]
+    // -i, or what `attempt(_:given:)` gives does not reach the box's shell
+    shell = ["docker", "exec", "-i", "-u", "65534:65534", name, "sh", "-c"]
     container = name
     self.secondsToAnswer = secondsToAnswer
     do {
@@ -326,7 +327,8 @@ private func askEverything(
   // the server's own port, as the box's shell reaches it
   let asked = try attempt(
     box.words(
-      "VIGIL_URL=http://127.0.0.1:\(port) VIGIL_TOKEN=\(secret) \(box.program) status"))
+      "IFS= read -r VIGIL_TOKEN && export VIGIL_TOKEN && VIGIL_URL=http://127.0.0.1:\(port) exec \(box.program) status"
+    ), given: String(secret))
   // an answer's first line is its tool's name
   guard asked.end == .exited(0), asked.text.hasPrefix("status\n") else {
     throw Refused(
@@ -349,13 +351,27 @@ private func deployCheckBatch(version: String) -> String {
   """
 }
 
+/// Runs `words` with `line` on their input, a key or a token: a program's words are every user's of the machine to read
+/// while it runs, and its input and its environment are not.
+private func attempt(_ words: [String], given line: String) throws -> (end: End, text: String) {
+  try attempt(
+    ["bash", "-c", #"set -o pipefail; printf '%s\n' "$GIVEN" | "$@""#, "bash"] + words,
+    environment: .ofThisProcess(adding: ["GIVEN": line]))
+}
+
 /// POSTs `body` to `url` and refuses any status but `status`.
 private func expect(_ status: Int, _ what: String, of url: String, key: String?, body: String)
   throws
 {
-  var words = ["curl", "-s", "-o", "/dev/null", "-w", "%{http_code}", url]
-  if let key { words += ["-H", "Authorization: Bearer \(key)"] }
-  words += ["-H", "Content-Type: application/json", "-d", body]
-  let got = try attempt(words).text
+  let words = [
+    "curl", "-s", "-o", "/dev/null", "-w", "%{http_code}", url, "-H",
+    "Content-Type: application/json", "-d", body,
+  ]
+  let got =
+    if let key {
+      try attempt(words + ["-H", "@-"], given: "Authorization: Bearer \(key)").text
+    } else {
+      try attempt(words).text
+    }
   guard got == String(status) else { throw Refused("\(what) was answered \(got), not \(status)") }
 }
