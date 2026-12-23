@@ -297,22 +297,26 @@ and the deploy check.
 
 ## Restore (going back)
 
-What arrived after the copy is lost. As root:
+What arrived after the copy is lost. Where vigil.db is missing or empty, "A log without its database" comes first: a vigil
+that still runs may hold the only whole database, which its stop loses. As root:
 
 ```
 systemctl stop vigil
 replaced=/root/vigil-replaced-$(date +%Y%m%dT%H%M%S)
 mkdir "$replaced"
 mv /var/lib/vigil/vigil.db* "$replaced"/
-install -T -o vigil -g vigil -m 0640 /root/vigil-predeploy-<version>-<time>.db /var/lib/vigil/vigil.db
-install -o root -g root -m 0755 /root/vigil-<version>-<time>.bin /opt/vigil/bin/vigil
-systemctl start vigil
+! ls -d /var/lib/vigil/vigil.db* 2> /dev/null | grep . &&
+  install -T -o vigil -g vigil -m 0640 /root/vigil-predeploy-<version>-<time>.db /var/lib/vigil/vigil.db &&
+  install -o root -g root -m 0755 /root/vigil-<version>-<time>.bin /opt/vigil/bin/vigil &&
+  systemctl start vigil
 curl -fsS http://127.0.0.1:9003/health
 ```
 
 - `mv` takes vigil.db and the -wal, -shm and -journal that stand beside it, and none of them is deleted: the log may
   hold the last writes, and it fits only the very file it was written beside. Left beside the copy, its pages would be
   read into the copy.
+- Where a path is printed, `mv` failed, as on a full disk, and nothing is installed over the database that is still
+  there: the `mv` is given again once that is mended, then the command after it.
 - With `-T` the copy is written at vigil.db's own path, and a link that stands there is replaced: without it, a link to
   a folder has root put the copy into that folder.
 - To go back to the replaced database, move the files of its folder back together.
@@ -531,8 +535,9 @@ Restore onto a stopped vigil, once Restore's first commands have moved vigil.db 
 to a folder of their own. As root:
 
 ```
-install -T -o vigil -g vigil -m 0640 /root/vigil-backup-<time>.db /var/lib/vigil/vigil.db
-runuser -u vigil -- tar -C /var/lib/vigil -xzf - < /root/vigil-blobs-<time>.tar.gz
+! ls -d /var/lib/vigil/vigil.db* 2> /dev/null | grep . &&
+  install -T -o vigil -g vigil -m 0640 /root/vigil-backup-<time>.db /var/lib/vigil/vigil.db &&
+  runuser -u vigil -- tar -C /var/lib/vigil -xzf - < /root/vigil-blobs-<time>.tar.gz
 ```
 
 Root writes through no path which the service's user could have made a link of: `-T` replaces a link at vigil.db's path,
