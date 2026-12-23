@@ -85,7 +85,8 @@ func baselineCrashes(_ folder: URL, methods: [String]) async throws -> String {
 }
 
 /// The same of the looks: one that neither looks nor is put off ends the pass, and the verdict committed before it has
-/// its line. It is no failed look, which would be made again an hour later: the next tick makes it.
+/// its line. The one that ends it is not journaled as `verify: failed`, whose deploy is looked at again an hour later: as
+/// no next look of it is written, its deploy is due still, and the next tick looks again.
 @Test func aVerdictIsJournaledThoughALaterLookEndsThePass() async throws {
   try await withFolder { folder in
     try await withServer(in: folder) { server in
