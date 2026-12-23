@@ -301,15 +301,81 @@ let at = Timestamp(rawValue: 1_765_400_000_000_000)
   }
 }
 
-/// A server's count record may say a billion, and the tail is asked inside a write: past ten spreads no term is left that
-/// adds to it, on either side of the mean.
+/// The tail is asked inside a write: past ten spreads no term is left that adds to it, on either side of the mean.
 @Test func aPoissonTailCostsItsSpreadAndNotItsCount() {
-  let mean = 1e9
-  for count in [999_900_000, 1_000_000_000] {
+  let mean = 1e6
+  for count in [997_000, 1_000_000] {
     let terms = poissonAtMost(count, mean).terms
     #expect(terms > 0, "\(count)")
     #expect(Double(terms) < 10 * mean.squareRoot(), "\(count)")
   }
+}
+
+/// A sum of the counts servers say may be of trillions, whose spread alone is millions: no term is summed for them, and
+/// the sixty chances of an exposure that shows a fall take no time a write is held for.
+@Test func aChanceOfTrillionsIsAskedAtOnce() {
+  let started = ContinuousClock.now
+  #expect(poissonAtMost(10_000_000_000_000, 1e13).terms == 0)
+  #expect(abs(exposureThatShowsAFall(to: 10_000_000_000_000, from: 10_000_000_000_000) - 1) < 1e-5)
+  #expect(predictedRunsThatShowAReturn(from: 10_000_000_000_000, of: 1e13) > 0)
+  let took = ContinuousClock.now - started
+  #expect(took < .seconds(1), "\(took)")
+}
+
+/// Where a tail is no longer summed, on either side of the mean and as far out as a rule asks, its chance is the sum's
+/// within a thousandth.
+@Test func aChanceIsTheSummedOneWhereItIsNoLongerSummed() {
+  /// The chance of at most `k`, and of more, of events whose likelihood each `next` gives from the one before.
+  func summed(_ k: Int, mean: Double, first: Double, next: (Int) -> Double, before: (Int) -> Double)
+    -> Double
+  {
+    var (tail, term) = (0.0, first)
+    let isUnder = Double(k) < mean
+    var i = k
+    while term > tail * 1e-17 {
+      if isUnder {
+        tail += term
+        term *= before(i)
+        i -= 1
+      } else {
+        term *= next(i)
+        tail += term
+        i += 1
+      }
+    }
+    return tail
+  }
+  let mean = 1.21e6
+  for spreads in [-5.0, -3.1, -2.3, -0.5, 0.5, 2.3, 3.1, 5] {
+    let k = Int(holding: mean + spreads * mean.squareRoot())
+    let chance = poissonAtMost(k, mean)
+    #expect(chance.terms == 0)
+    let tail = summed(
+      k, mean: mean, first: exp(Double(k) * log(mean) - mean - lgamma(Double(k) + 1)),
+      next: { mean / Double($0 + 1) }, before: { Double($0) / mean })
+    let found = spreads < 0 ? chance.chance : 1 - chance.chance
+    #expect(abs(found / tail - 1) < 0.001, "\(spreads) spreads: \(found) for \(tail)")
+  }
+  for (n, odds) in [(5_000_000, 1.0), (200_000_000, 0.01), (200_000_000, 100)] {
+    let mean = Double(n) * odds / (1 + odds)
+    for spreads in [-5.0, -2.3, -0.5, 0.5, 2.3, 5] {
+      let k = Int(holding: mean + spreads * (mean / (1 + odds)).squareRoot())
+      let first = exp(
+        lgamma(Double(n) + 1) - lgamma(Double(k) + 1) - lgamma(Double(n - k) + 1)
+          + Double(k) * log(odds) - Double(n) * log1p(odds))
+      let tail = summed(
+        k, mean: mean, first: first, next: { Double(n - $0) * odds / Double($0 + 1) },
+        before: { Double($0) / (Double(n - $0 + 1) * odds) })
+      let chance = binomialAtMost(k, of: n, odds: odds)
+      let found = spreads < 0 ? chance : 1 - chance
+      #expect(abs(found / tail - 1) < 0.001, "\(k) of \(n): \(found) for \(tail)")
+    }
+  }
+  // so many that the digits of their factorials are lost, few of which are on one side
+  let trillions = 100_000_000_000_000
+  let atMostThree = exp(-1) * (1 + 1 + 1 / 2.0 + 1 / 6.0)
+  #expect(abs(binomialAtMost(3, of: trillions, odds: 1e-14) - atMostThree) < 1e-9)
+  #expect(abs(binomialAtMost(trillions - 4, of: trillions, odds: 1e14) - (1 - atMostThree)) < 1e-9)
 }
 
 /// A time an answer wrote is the next call's argument as it stands, and no other form is taken for another time.

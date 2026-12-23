@@ -101,18 +101,58 @@ public func predictedRunsThatShowAReturn(from opened: Int, of predicted: Double)
   return runs
 }
 
+/// The most variance of a count whose tail is summed term by term, some ten spreads of it: ten thousand terms at this one.
+/// A sum of the counts servers say may be of trillions, and a look asks its tail sixty times inside a write, so past it
+/// `chanceAtMost` answers at once, within a thousandth of the sum as far out as any rule asks.
+let maxSummedVariance = 1e6
+
+/// Past this many events the digits of their factorial no longer hold its difference from the next one's.
+private let mostWithAFactorial = 1e12
+
+/// How far `seen` is from the mean `expected` of a Poisson count: half its deviance, `seen·ln(seen/expected) − (seen −
+/// expected)`.
+private func halfDeviance(of seen: Double, from expected: Double) -> Double {
+  let share = (seen - expected) / expected
+  guard abs(share) < 0.01 else { return seen * log(seen / expected) - (seen - expected) }
+  // so near the mean the two parts take each other's digits, and the first terms of their series are all there is
+  let series =
+    1.0 / 2 - share * (1.0 / 6 - share * (1.0 / 12 - share * (1.0 / 20 - share * (1.0 / 30))))
+  return expected * share * share * series
+}
+
+/// P(X ≤ k) of a count of a large variance around `mean`, by `halfDeviance`, that of `k` and a half: the root of twice a
+/// deviance is a normal deviate, on k's side of the mean.
+private func chanceAtMost(_ k: Int, mean: Double, halfDeviance: Double) -> Double {
+  let root = halfDeviance.squareRoot()
+  return erfc(Double(k) + 0.5 < mean ? root : -root) / 2
+}
+
 /// P(X ≤ k) of n events that are each counted with `odds` to 1. The tail on k's side of the mean is summed, from k
 /// outwards, where each term is smaller than the last, so its cost is the spread of X and never k: a fix of a group
-/// with a million events asks this at each hourly look, inside a write.
+/// with a million events asks this at each hourly look, inside a write. Past `maxSummedVariance` nothing is summed.
 func binomialAtMost(_ k: Int, of n: Int, odds: Double) -> Double {
   guard k < n, odds > 0 else { return 1 }
+  let mean = Double(n) * odds / (1 + odds)
+  let meanOfOthers = Double(n) / (1 + odds)
+  guard mean / (1 + odds) <= maxSummedVariance else {
+    let seen = Double(k) + 0.5
+    return chanceAtMost(
+      k, mean: mean,
+      halfDeviance: halfDeviance(of: seen, from: mean)
+        + halfDeviance(of: Double(n) - seen, from: meanOfOthers))
+  }
+  // so many with so small a variance are nearly all on one side, and the few on the other are a Poisson count
+  guard Double(n) <= mostWithAFactorial else {
+    return odds < 1
+      ? poissonAtMost(k, mean).chance : 1 - poissonAtMost(n - k - 1, meanOfOthers).chance
+  }
   func term(_ i: Int) -> Double {
     func logFactorial(_ n: Int) -> Double { lgamma(Double(n) + 1) }
     return exp(
       logFactorial(n) - logFactorial(i) - logFactorial(n - i) + Double(i) * log(odds)
         - Double(n) * log1p(odds))
   }
-  let isUnderTheMean = Double(k) < Double(n) * odds / (1 + odds)
+  let isUnderTheMean = Double(k) < mean
   var i = isUnderTheMean ? k : k + 1
   var next = term(i)
   var tail = 0.0
@@ -143,11 +183,17 @@ public func poissonTail(_ k: Int, _ lambda: Double) -> Double {
   max(0, 1 - poissonAtMost(k - 1, lambda).chance)
 }
 
-/// P(X ≤ k) for X ~ Poisson(lambda), summed as `binomialAtMost` is, so its cost is the spread of X and never k: a
-/// server's count record may say a billion, and each look asks this inside a write. `terms` is how many it summed.
+/// P(X ≤ k) for X ~ Poisson(lambda), summed as `binomialAtMost` is, so its cost is the spread of X and never k, and past
+/// `maxSummedVariance` nothing is. `terms` is how many it summed.
 func poissonAtMost(_ k: Int, _ lambda: Double) -> (chance: Double, terms: Int) {
   guard k >= 0 else { return (0, 0) }
   guard lambda > 0 else { return (1, 0) }
+  guard lambda <= maxSummedVariance else {
+    return (
+      chanceAtMost(
+        k, mean: lambda, halfDeviance: halfDeviance(of: Double(k) + 0.5, from: lambda)), 0
+    )
+  }
   let isUnderTheMean = Double(k) < lambda
   var i = isUnderTheMean ? k : k + 1
   // in log space, as lambda^i and i! overflow a Double
