@@ -1704,9 +1704,9 @@ Each was met in the Go server this one replaces or in the Swift ports, but 16, w
     start is the likeliest to meet it. In the Swift SDK `Sender`'s calls are `async` and the recorder's queue runs
     synchronous closures alone, so an `await` of an answer on it does not compile; a Task beside the queue awaits it.
     A wait that blocks the queue's thread does compile (a semaphore a Task signals, the hazard's own form): a
-    swift-syntax check refuses, anywhere in the Swift SDK's sources, a queue's `sync`, which would hold the app's own
-    thread through a trim and never end on the recorder's queue, and a call of hazard 3's, but for `Task.sleep`, which
-    blocks no thread. It goes by those names: another call that blocks (`pthread_cond_wait`, a lock, a read to a file's
+    swift-syntax check refuses, anywhere in the Swift SDK's sources, a queue's `sync` or `asyncAndWait`, either of
+    which would hold the app's own thread through a trim and never end on the recorder's queue, and a call of hazard
+    3's, but for `Task.sleep`, which blocks no thread. It goes by those names: another call that blocks (`pthread_cond_wait`, a lock, a read to a file's
     end) it does not know. Held by the compiler, by that check (`swiftSDKWaits`), and by tests with a sender that does not answer
     until the test does
     (`whatIsLoggedBegunAndEndedWhileASendIsUnderWayIsOnTheDisk`,
