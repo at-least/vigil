@@ -23,7 +23,8 @@ Group=vigil
 EnvironmentFile=/etc/vigil/vigil.env
 # DATABASE_PATH and BLOB_DIR are under /var/lib/vigil: ProtectSystem and
 # ProtectHome leave no other place the service may write. A BLOB_DIR
-# elsewhere needs ReadWritePaths=<that directory> here (every vigil
+# elsewhere needs ReadWritePaths=<that directory> in the box's drop-in
+# (RUNBOOK.md, Install step 3), then systemctl daemon-reload (every vigil
 # command refuses to start on a directory it cannot write)
 StateDirectory=vigil
 # the database holds the ingest keys and users' log lines: the service's user and group alone

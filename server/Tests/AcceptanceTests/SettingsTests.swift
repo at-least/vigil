@@ -63,13 +63,13 @@ import VigilServer
       ),
       (
         ["DATABASE_PATH=\(folder.path)"],
-        ["DATABASE_PATH is \(folder.path), a directory", "\(folder.path)/vigil.db"]
+        ["DATABASE_PATH is \(folder.path), a directory's path", "\(folder.path)/vigil.db"]
       ),
       (
         ["DATABASE_PATH=\(closed.path)/vigil.db"],
         [
           "DATABASE_PATH is \(closed.path)/vigil.db", "cannot write the directory",
-          "`chmod u+rwx \(closed.path)`",
+          "chmod u+rwx", "chown this one",
         ]
       ),
       (
@@ -81,11 +81,18 @@ import VigilServer
       ),
       (
         ["DATABASE_PATH=\(own.path)/vigil.db/"],
-        ["DATABASE_PATH is \(own.path)/vigil.db/, which ends in /", "give \(own.path)/vigil.db"]
+        [
+          "DATABASE_PATH is \(own.path)/vigil.db/, a directory's path: name the SQLite file in it, "
+            + "\(own.path)/vigil.db/vigil.db"
+        ]
       ),
       (
         ["DATABASE_PATH=/etc/hosts"],
-        ["DATABASE_PATH is /etc/hosts", "cannot write the file", "chown"]
+        [
+          "DATABASE_PATH is /etc/hosts",
+          "cannot write the file: where it is vigil's database, chown it",
+          "or else give that database's path",
+        ]
       ),
       (
         ["DATABASE_PATH=\(unmade.path)"],
@@ -110,21 +117,29 @@ import VigilServer
         ["DATABASE_PATH=\(loop)"],
         [
           "DATABASE_PATH is \(loop)", "a link to \(loop), which leads round in a circle",
-          "`rm \(loop)`",
+          "take it away (`rm \(loop)`)",
         ]
       ),
       (
         ["DATABASE_PATH=\(astray)"],
         [
-          "DATABASE_PATH is \(astray)", "a link to \(gone), which leads to nothing",
-          "`rm \(astray)`",
+          "DATABASE_PATH is \(astray)",
+          "a link to \(gone), which leads to nothing: give the path it was to lead to",
+          "is its disk mounted?", "where the link itself is wrong, take it away (`rm \(astray)`)",
         ]
       ),
       (
         ["DATABASE_PATH=\(locked.path)/vigil.db"],
         [
           "DATABASE_PATH is \(locked.path)/vigil.db", "cannot look at \(locked.path)/vigil.db",
-          "Permission denied",
+          "Permission denied", "`namei -l \(locked.path)/vigil.db`", "chown that directory",
+        ]
+      ),
+      (
+        ["BLOB_DIR=\(locked.path)/blobs"],
+        [
+          "BLOB_DIR is \(locked.path)/blobs", "cannot look at \(locked.path)/blobs",
+          "chown that directory",
         ]
       ),
       (
@@ -135,27 +150,34 @@ import VigilServer
         ["DATABASE_PATH=\(readOnly.path)"],
         [
           "DATABASE_PATH is \(readOnly.path)", "cannot write the file",
-          "`chmod u+rw \(readOnly.path)`",
+          "chown it to the user vigil runs as (chmod u+rw)",
         ]
       ),
       (
         ["BLOB_DIR=\(closed.path)"],
-        ["BLOB_DIR is \(closed.path)", "cannot write", "chmod u+rwx", "ReadWritePaths="]
+        [
+          "BLOB_DIR is \(closed.path)", "cannot write", "chmod u+rwx",
+          "by ReadWritePaths= in a drop-in of vigil.service, then run `systemctl daemon-reload` (RUNBOOK.md, Install "
+            + "step 3)",
+        ]
       ),
       (
         ["BLOB_DIR=\(folder.path)/absent-blobs"],
         [
           "BLOB_DIR is \(folder.path)/absent-blobs", "does not exist", "vigil-admin init",
-          "`mkdir -p \(folder.path)/absent-blobs`",
+          "`install -d -o <user> -g <group> -m 0750 \(folder.path)/absent-blobs`",
         ]
       ),
       (
         ["BLOB_DIR=\(astray)"],
-        ["BLOB_DIR is \(astray)", "a link to \(gone), which leads to nothing", "`rm \(astray)`"]
+        [
+          "BLOB_DIR is \(astray)", "a link to \(gone), which leads to nothing",
+          "is its disk mounted?",
+        ]
       ),
       (
         ["BLOB_DIR=\(noDatabase.path)"],
-        ["BLOB_DIR is \(noDatabase.path)", "cannot write", "a file is there", "ReadWritePaths="]
+        ["BLOB_DIR is \(noDatabase.path)", "cannot write", "ReadWritePaths="]
       ),
       (
         ["BLOB_DIR=\(unreadable.path)"],
@@ -350,6 +372,18 @@ import VigilServer
     let through = folder.appending(path: "through").path
     try files.createSymbolicLink(atPath: through, withDestinationPath: "\(file)/deeper")
     let long = "\(folder.path)/\(String(repeating: "a", count: 300))"
+    let shut = folder.appending(path: "shut").path
+    let locked = folder.appending(path: "locked").path
+    for (path, mode) in [(shut, 0o555), (locked, 0o000)] {
+      try files.createDirectory(atPath: path, withIntermediateDirectories: false)
+      try files.setAttributes([.posixPermissions: mode], ofItemAtPath: path)
+    }
+    defer {
+      for path in [shut, locked] {
+        try? files.setAttributes([.posixPermissions: 0o755], ofItemAtPath: path)
+      }
+    }
+    let missing = "is its disk mounted?"
     let cases: [(path: String, words: [String], wrongFix: String)] = [
       ("/dev/null", ["a device is there", "give the path of a file on disk"], "move it away"),
       (pipe, ["a pipe is there", "give the path of a file on disk"], "move it away"),
@@ -360,19 +394,25 @@ import VigilServer
         "\(loop)/vigil.db", ["a link to \(loop), which leads round in a circle", "`rm \(loop)`"],
         "mkdir"
       ),
-      (astray, ["a link to \(gone), which leads to nothing", "`rm \(astray)`"], "fileExists"),
+      (astray, ["a link to \(gone), which leads to nothing", missing], "mend what"),
+      ("\(astray)/vigil.db", ["a link to \(gone), which leads to nothing", missing], "mkdir"),
       (
-        "\(astray)/vigil.db", ["a link to \(gone), which leads to nothing", "`rm \(astray)`"],
+        through,
+        ["a link to \(file)/deeper, which leads through something that is no directory", missing],
+        "namei"
+      ),
+      (long, ["File name too long", "give another path"], "look at the filesystem"),
+      (
+        "\(folder.path)/not-made/", ["a directory's path", "\(folder.path)/not-made/vigil.db"],
         "mkdir"
       ),
+      ("\(file)/", ["a directory's path", "\(file)/vigil.db"], "folder must exist"),
       (
-        through, ["a link to \(file)/deeper, which leads through something that is no directory"],
+        "\(locked)/vigil.db", ["cannot look at \(locked)/vigil.db", "chown that directory"],
         "run the command as"
       ),
-      (long, ["File name too long", "give another path"], "run the command as"),
-      ("\(file)/", ["which ends in /", "give \(file)"], "folder must exist"),
       (file, ["already holds a file", "if it is vigil's"], "mkdir"),
-      ("/etc/vigil.db", ["give a path in a directory the user vigil runs as owns"], "chmod"),
+      ("\(shut)/vigil.db", ["give a path in a directory the user vigil runs as owns"], "mkdir"),
     ]
     for (path, words, wrongFix) in cases {
       let run = try await server.run(["init"], environment: ["DATABASE_PATH=\(path)"])

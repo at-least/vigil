@@ -101,7 +101,7 @@ PUBLIC_URL=https://vigil.example.com
 ```
 
 - *Unchecked from here*: the box's Caddyfile forwards vigil.example.com to 127.0.0.1:9003.
-- Optional: `BLOB_DIR` (default blobs/ beside the database; elsewhere it needs `ReadWritePaths=` in the unit),
+- Optional: `BLOB_DIR` (default blobs/ beside the database; elsewhere it needs `ReadWritePaths=` in step 3's drop-in),
   `LISTEN_ADDR` (default 127.0.0.1:9003), `LOG_LEVEL` (the libraries' records: trace, debug, info, notice, warning,
   error or critical; default notice).
 - Never `CLOCK_FILE`, `WORKER_OFF` or `DATABASE_FAILS_WHILE`: they are the tests' levers,

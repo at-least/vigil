@@ -944,43 +944,46 @@ and ingest samples by, 6.3: no tool sets them, as they change what every later r
 manifest hands the build's `VIGIL_VERSION` to the one C target, `CVersion`, as a macro, and any other build says `dev`), `help`.
 Built with swift-argument-parser; a mistake is answered in the command's own words with exit 2, and an unknown project
 is named. A setting a command cannot work with is refused before it does anything, exit 2, in words that name the
-setting, its value and the fix, never a library's error alone; what stands at `DATABASE_PATH` or on the way to
-it is named before any right to it, since the fix of a right is wrong for a device: a `DATABASE_PATH` whose directory does not exist or
-cannot be written, that is a directory, a device, a pipe or a socket, a link that leads to nothing, a path through
-something that is no directory, a file the user cannot write, no database or no file at all (but for
-`init`); a `BLOB_DIR` that does not exist (but for `init`, which makes it with a new database) or takes no file (every command writes and
-deletes one file there, so a batch never meets it first as a 500), or that `serve` cannot lock or another `serve`
-holds; a `LISTEN_ADDR` that is not `<host>:<port>` split at its last colon (an IPv6 host stands in brackets), whose port is
-past 65535, where another process listens or whose host is none of the machine's (HTTP hands the entry a
-`ListenFailure`, so NIO's errors stay in HTTP); a `PUBLIC_URL` or a `VIGIL_URL` that is no http or https URL with a host. It reads `DATABASE_PATH`, `BLOB_DIR`, `CLOCK_FILE` (the acceptance tests' lever on time, a
-path: every vigil process's clock stands at the instant the file holds, in microseconds since the epoch,
-until the test writes another, so a restart is a later hour or day and nothing a test counts on in one second, minute
-or hour depends on the machine's speed; a file that holds none is refused; never set on the box), `WORKER_OFF` (`1` runs serve without its symbolication worker, so
-what it stores waits for the next start whatever the machine's speed; never set on the box),
-`DATABASE_FAILS_WHILE` (an absolute path: while a file is there every write of a process's database fails, and every
-read too unless the file's text is `writes`; with the text `late` nothing fails, and a read with a time limit is
-answered as one that ran past it; with `crowded` the same, as one no reader was free for; with `held <n>` nothing fails, and each write after the process's first n waits
-until its pass is stopped; so a test sees a running server's database fail, time out, wait and answer again; never
-set on the box),
-`LISTEN_ADDR` (its default is `defaultListenAddress`; port 0 takes a free one, which the
-journal's `serve: listening` line names), `PUBLIC_URL` (which `project create` prints the SDKs' and CI's calls with, and `key list` the SDKs') and `NOTIFY_SOCKET` (systemd's: `READY=1` once serve listens,
-`WATCHDOG=1` after each tick's passes, which `WatchdogSec` waits for). `/health` answers `ok` with the backlog (reports waiting, and failed reads), and 503 with the reason in the journal when the
-database does not answer: it reads the backlog in a write transaction that writes nothing, since a reader's snapshot
-answers beside a writer that fails, and ingest needs the writer; so it waits while a long write holds the writer. Each refusal and decision is one JSON journal line (`ingest: refused` with the `project` once its key named one, `ingest: old format refused`, `api: refused` with the `token`'s name once it was read and the `project` the request named,
-`verdict`, `untracked`, `sweep`; `serve: caught up` once the start's passes ran), so a run can be explained from the journal. Every line on stdout is JSON with `time`
-(UTC to the millisecond, `2026-12-11T07:27:18.123Z`, so the lines of one second keep their order), `level` and `msg`;
-a line the journal does not take (a full disk, a reader gone) is dropped, and serve ignores SIGPIPE, so no write of
-a line ends the server: the server's own lines are typed events written by `journal(_:)`, each a `JournalEvent` whose type
-says its level, so none is written without one: `error` for a failure of the server's or of what it depends on (a
-500, a pass the database stopped, a read that failed), `warning` for what a
-person should look at (`serve: test levers set` at a start with a test's lever set, a pass running long), `notice` for a
-refusal a client or a person caused (a 4xx), `info` for what was stored or decided; a stop cancels
-the passes and writes no failure. The libraries'
-(Hummingbird's, NIO's) swift-log records go through Journal's LogHandler, bootstrapped at the entry, as JSON lines
-with their label and metadata, at `LOG_LEVEL` and above (swift-log's levels, trace to critical; default `notice`,
-which keeps request-by-request records out; another word is refused at the entry; the server's own lines are written
-at every level;
-AsyncHTTPClient logs nothing unless handed a Logger, and is handed none).
+setting, its value and the fix, never a library's error alone: a `DATABASE_PATH` whose directory does not exist or
+cannot be written, that is a directory (as one that ends in `/` is), a device, a pipe or a socket, a link that leads to
+nothing or round in a circle, a path through something that is no directory or through a directory the user may not
+enter, a file the user cannot write, no database or no file at all (but for `init`); a `BLOB_DIR` that does not exist
+(but for `init`, which makes it with a new database) or takes no file (every command writes and deletes one file there,
+so a batch never meets it first as a 500), or that `serve` cannot lock or another `serve` holds; a `LISTEN_ADDR` that is
+not `<host>:<port>` split at its last colon (an IPv6 host stands in brackets), whose port is past 65535, where another
+process listens or whose host is none of the machine's (HTTP hands the entry a `ListenFailure`, so NIO's errors stay in
+HTTP); a `PUBLIC_URL` or a `VIGIL_URL` that is no http or https URL with a host. What stands at a path is named before
+who may write it, as a chown is the wrong fix for a device. It reads `DATABASE_PATH`, `BLOB_DIR`, `CLOCK_FILE` (the
+acceptance tests' lever on time, a path: every vigil process's clock stands at the instant the file holds, in
+microseconds since the epoch, until the test writes another, so a restart is a later hour or day and nothing a test
+counts on in one second, minute or hour depends on the machine's speed; a file that holds none is refused; never set on
+the box), `WORKER_OFF` (`1` runs serve without its symbolication worker, so what it stores waits for the next start
+whatever the machine's speed; never set on the box), `DATABASE_FAILS_WHILE` (an absolute path: while a file is there
+every write of a process's database fails, and every read too unless the file's text is `writes`; with the text `late`
+nothing fails, and a read with a time limit is answered as one that ran past it; with `crowded` the same, as one no
+reader was free for; with `held <n>` nothing fails, and each write after the process's first n waits until its pass is
+stopped; so a test sees a running server's database fail, time out, wait and answer again; never set on the box),
+`LISTEN_ADDR` (its default is `defaultListenAddress`; port 0 takes a free one, which the journal's `serve: listening`
+line names), `PUBLIC_URL` (which `project create` prints the SDKs' and CI's calls with, and `key list` the SDKs') and
+`NOTIFY_SOCKET` (systemd's: `READY=1` once serve listens, `WATCHDOG=1` after each tick's passes, which `WatchdogSec`
+waits for). `/health` answers `ok` with the backlog (reports waiting, and failed reads), and 503 with the reason in the
+journal when the database does not answer: it reads the backlog in a write transaction that writes nothing, since a
+reader's snapshot answers beside a writer that fails, and ingest needs the writer; so it waits while a long write holds
+the writer. Each refusal and decision is one JSON journal line (`ingest: refused` with the `project` once its key named
+one, `ingest: old format refused`, `api: refused` with the `token`'s name once it was read and the `project` the request
+named, `verdict`, `untracked`, `sweep`; `serve: caught up` once the start's passes ran), so a run can be explained from
+the journal. Every line on stdout is JSON with `time` (UTC to the millisecond, `2026-12-11T07:27:18.123Z`, so the lines
+of one second keep their order), `level` and `msg`; a line the journal does not take (a full disk, a reader gone) is
+dropped, and serve ignores SIGPIPE, so no write of a line ends the server: the server's own lines are typed events
+written by `journal(_:)`, each a `JournalEvent` whose type says its level, so none is written without one: `error` for a
+failure of the server's or of what it depends on (a 500, a pass the database stopped, a read that failed), `warning` for
+what a person should look at (`serve: test levers set` at a start with a test's lever set, a pass running long),
+`notice` for a refusal a client or a person caused (a 4xx), `info` for what was stored or decided; a stop cancels the
+passes and writes no failure. The libraries' (Hummingbird's, NIO's) swift-log records go through Journal's LogHandler,
+bootstrapped at the entry, as JSON lines with their label and metadata, at `LOG_LEVEL` and above (swift-log's levels,
+trace to critical; default `notice`, which keeps request-by-request records out; another word is refused at the entry;
+the server's own lines are written at every level; AsyncHTTPClient logs nothing unless handed a Logger, and is handed
+none).
 
 ## 6. Rules
 
@@ -1875,7 +1878,7 @@ What the server or an SDK needs is taken in this order:
    `aBurstPastTheRateLimitIsAnswered429`, `anOldSDKsBatchIsAnswered400SoItsBuildDropsIt`,
    `aBatchPastTheBodyLimitIsRefused`, `cliMistakesAreAnsweredInTheirWords`, `aToolsCallThatIsRedirectedIsFollowedNowhere`,
    `aSettingServeCannotStartOnIsRefusedNamingItAndItsFix`, `aPathWrittenWrongIsRefusedAndNeverMadeAnEmptyDatabase`,
-   `projectCreateNeedsAPublicURLAppsCanReach`,
+   `initNamesWhatStandsWhereTheDatabaseIsWanted`, `projectCreateNeedsAPublicURLAppsCanReach`,
    `whatVigilCreatesOnlyItsUserAndGroupRead`, `serveDeletesWhatAKilledUploadLeftAtItsStart`,
    `tokensAreShownOnce`, `everyRouteAnswersTheErrorShape`, `aMissingParameterIsRequiredOnEveryPath`,
    `mcpKeepsNumbersAsWritten`, `everyToolCallIsCounted`, `aProjectsAndATokensNameAreLettersDigitsAndHyphens`,

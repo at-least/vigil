@@ -28,8 +28,9 @@ extension Settings {
       throw Mistake(
         words:
           "DATABASE_PATH is \(path), and vigil cannot write the file: "
-          + writeFix(at: path, chmod: "u+rw", ofAnothers: "chown it to the user vigil runs as")
-      )
+          + (readOnlyFix(at: path)
+            ?? "where it is vigil's database, chown it to the user vigil runs as (chmod u+rw), or else give that "
+            + "database's path"))
     }
     try requireWritableFolder(of: path)
     let place = blobPlace(beside: path)
@@ -38,9 +39,10 @@ extension Settings {
       throw Mistake(
         words:
           "\(place.setting), which does not exist, while the database does: give the directory `vigil-admin init` made "
-          + "with the database, or, where that one is gone, make an empty one, owned by the user vigil runs as: "
-          + "`mkdir -p \(place.root.path)`; no command makes it beside a database that is there, so a path written "
-          + "wrong is not taken for an empty blob directory")
+          + "with the database, or, where that one is gone, make an empty one as root, with the user and the group vigil "
+          + "runs as: `install -d -o <user> -g <group> -m 0750 \(place.root.path)`; no command makes it beside a "
+          + "database that is there, so a path written wrong is not taken for an empty blob directory"
+      )
     }
     let blobs = try writableBlobs(place)
     return Service(store: try await openStore(at: path), blobs: blobs)
@@ -52,11 +54,12 @@ extension Settings {
     let path = try requireDatabasePath()
     try refuseWhatIsNoFile(at: path)
     let files = FileManager.default
-    let alreadyHeld = Mistake(
-      words:
-        "DATABASE_PATH is \(path), which already holds a file: if it is vigil's database, serve and the other commands take "
-        + "it as it is; to start a new one, move it away and run `vigil-admin init` again")
-    guard !files.fileExists(atPath: path) else { throw alreadyHeld }
+    guard !files.fileExists(atPath: path) else {
+      throw Mistake(
+        words:
+          "DATABASE_PATH is \(path), which already holds a file: if it is vigil's database, serve and the other commands "
+          + "take it as it is; to start a new one, move it away and run `vigil-admin init` again")
+    }
     let folder = URL(filePath: path).deletingLastPathComponent().path
     guard files.fileExists(atPath: folder) else {
       throw Mistake(
@@ -77,9 +80,6 @@ extension Settings {
     _ = try writableBlobs(place)
     do {
       try await Store.make(at: path)
-    } catch StoreError.fileExists {
-      // another `init` made it since the look above
-      throw alreadyHeld
     } catch {
       throw Mistake(
         words: "DATABASE_PATH is \(path), where SQLite could not make a database: \(error)")
@@ -98,26 +98,22 @@ extension Settings {
   /// Refuses a DATABASE_PATH that something but a file stands at or on the way to. It is asked before the rights of the
   /// file and its directory are, as the fix of those is wrong for a device: nobody gives /dev to vigil's user.
   private func refuseWhatIsNoFile(at path: String) throws {
+    let isADirectory = Mistake(
+      words:
+        "DATABASE_PATH is \(path), a directory's path: name the SQLite file in it, "
+        + URL(filePath: path).appending(path: "vigil.db").path)
+    // made or not, as no file's path ends so
+    guard !path.hasSuffix("/") else { throw isADirectory }
     var found = stat()
     guard unsafe stat(path, &found) == 0 else {
       if let obstacle = obstacle(at: path) {
         throw Mistake(words: "DATABASE_PATH is \(path): \(obstacle)")
       }
-      guard !path.hasSuffix("/") else {
-        throw Mistake(
-          words:
-            "DATABASE_PATH is \(path), which ends in / as a directory's path does: give \(URL(filePath: path).path), "
-            + "a file's")
-      }
       return
     }
     switch found.st_mode & S_IFMT {
     case S_IFREG: return
-    case S_IFDIR:
-      throw Mistake(
-        words:
-          "DATABASE_PATH is \(path), a directory: name the SQLite file in it, "
-          + URL(filePath: path).appending(path: "vigil.db").path)
+    case S_IFDIR: throw isADirectory
     default:
       throw Mistake(
         words:
@@ -153,24 +149,48 @@ extension Settings {
 
   /// Why `place` could not be looked at, with its fix; nil where nothing is there.
   private func obstacle(at place: String, failure: Int32) -> String? {
-    let end: String
     switch failure {
-    case ENOENT: end = "to nothing"
-    case ELOOP: end = "round in a circle"
-    case ENOTDIR: end = "through something that is no directory"
+    case ENOENT, ENOTDIR, ELOOP: return obstacle(atTheLink: place, failure: failure)
     case EACCES:
       return
-        "vigil cannot look at \(place) (\(errorWords(failure))): run the command as the user vigil runs as, as "
-        + "vigil-admin does, or give a path that user can reach"
-    default:
+        "vigil cannot look at \(place) (\(errorWords(failure))), as the user it runs as may not enter a directory on "
+        + "the way (`namei -l \(place)`, as root, shows each with its owner and mode): chown that directory to that "
+        + "user where it is vigil's alone, or give a path that user can reach; `vigil-admin` runs a command by hand "
+        + "as that user"
+    case ENAMETOOLONG:
       return "vigil cannot look at \(place) (\(errorWords(failure))): give another path"
+    default: return unreadable(place, failure)
     }
-    guard let target = try? FileManager.default.destinationOfSymbolicLink(atPath: place) else {
-      return nil
+  }
+
+  private func unreadable(_ place: String, _ failure: Int32) -> String {
+    "vigil cannot look at \(place) (\(errorWords(failure))): look at the filesystem it is on"
+  }
+
+  /// Where a link at `place` leads that nothing is found by, with its fix; nil where nothing is there, no link either.
+  private func obstacle(atTheLink place: String, failure: Int32) -> String? {
+    var found = stat()
+    guard unsafe lstat(place, &found) == 0 else {
+      return errno == ENOENT ? nil : unreadable(place, errno)
     }
+    guard found.st_mode & S_IFMT == S_IFLNK else { return nil }
+    let link: String
+    do {
+      link =
+        "at \(place) stands a link to \(try FileManager.default.destinationOfSymbolicLink(atPath: place))"
+    } catch {
+      return
+        "at \(place) stands a link that cannot be read (\(error.localizedDescription)): look at the filesystem it is on"
+    }
+    guard failure != ELOOP else {
+      return
+        "\(link), which leads round in a circle: take it away (`rm \(place)`) or give another path"
+    }
+    // no `rm` alone: what it led to may be on a disk that is not mounted, and `init` would then start an empty database
     return
-      "at \(place) stands a link to \(target), which leads \(end): mend what it leads to, or take the link away "
-      + "(`rm \(place)`), or give another path"
+      "\(link), which leads \(failure == ENOENT ? "to nothing" : "through something that is no directory"): give the "
+      + "path it was to lead to, or put back what stood there (is its disk mounted?), or, where the link itself is "
+      + "wrong, take it away (`rm \(place)`)"
   }
 
   /// What a refusal calls what was found where it is not wanted: anything but a directory.
@@ -190,25 +210,24 @@ extension Settings {
         words:
           "DATABASE_PATH is \(path), and vigil cannot write the directory \(folder), where SQLite keeps the "
           + "file's -wal and -shm beside it: "
-          + writeFix(
-            at: folder, chmod: "u+rwx",
-            ofAnothers:
-              "give a path in a directory the user vigil runs as owns, or chown this one to that user where "
-              + "it is vigil's alone"))
+          + (readOnlyFix(at: folder)
+            ?? "give a path in a directory the user vigil runs as owns and has every right to (chmod u+rwx), or "
+            + "chown this one to that user where it is vigil's alone"))
     }
   }
 
-  /// How the user vigil runs as, who cannot write what is at `path`, comes to write it: a chown to that user changes
-  /// nothing on what is that user's already, nor on a filesystem that is only read.
-  private func writeFix(at path: String, chmod mode: String, ofAnothers fix: String) -> String {
-    if unsafe access(path, W_OK) != 0, errno == EROFS {
-      return
-        "its filesystem is read-only to vigil: under systemd give a path inside the StateDirectory, or name the "
-        + "database's directory by ReadWritePaths= in vigil.service"
-    }
-    var found = stat()
-    guard unsafe stat(path, &found) == 0, found.st_uid == geteuid() else { return fix }
-    return "the user vigil runs as owns it, without the right to write it: `chmod \(mode) \(path)`"
+  /// How vigil comes to write what is at `path` on a filesystem that is read-only to it, where neither a chown nor a chmod
+  /// changes anything; nil where it is not.
+  private func readOnlyFix(at path: String) -> String? {
+    guard unsafe access(path, W_OK) != 0, errno == EROFS else { return nil }
+    return
+      "its filesystem is read-only to vigil: under systemd give a path inside the StateDirectory, or name the "
+      + "database's directory \(byReadWritePaths)"
+  }
+
+  /// How a directory outside the StateDirectory is given to the service.
+  private var byReadWritePaths: String {
+    "by ReadWritePaths= in a drop-in of vigil.service, then run `systemctl daemon-reload` (RUNBOOK.md, Install step 3)"
   }
 
   /// The blob directory, and how its setting is named in a refusal: BLOB_DIR, or blobs/ beside the database.
@@ -231,17 +250,11 @@ extension Settings {
   }
 
   private func cannotWrite(_ place: (root: URL, setting: String), _ error: any Error) -> Mistake {
-    var found = stat()
-    let isOther =
-      unsafe stat(place.root.path, &found) == 0 && found.st_mode & S_IFMT != S_IFDIR
-    let why =
-      isOther
-      ? "\(kind(of: found)) is there, where a directory is wanted" : error.localizedDescription
-    return Mistake(
+    Mistake(
       words:
-        "\(place.setting), which vigil cannot write (\(why)): give a directory the user vigil runs as owns and has "
-        + "every right to (chmod u+rwx); under systemd it is inside the StateDirectory or named "
-        + "by ReadWritePaths= in vigil.service")
+        "\(place.setting), which vigil cannot write (\(error.localizedDescription)): give a directory the user vigil "
+        + "runs as owns and has every right to (chmod u+rwx); under systemd it is inside the StateDirectory or named "
+        + byReadWritePaths)
   }
 
   /// Opens the database at `path`, and keeps it from others' reading.
