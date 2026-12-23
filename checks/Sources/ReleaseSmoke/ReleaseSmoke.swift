@@ -114,7 +114,10 @@ struct Box {
     do {
       _ = try answer(["docker", "rm", "-f", container], afterASignal: .startsAsCleanup)
     } catch {
-      print("release-smoke: the container \(container) is left: \(error)")
+      // `docker run` may have failed before it made one, as where Docker is missing
+      print(
+        "release-smoke: the container \(container) may be left, as it could not be removed: \(error)"
+      )
     }
   }
 

@@ -49,3 +49,19 @@ private let heedsNoSignal = """
     #expect(refusal == ESRCH, "the server \(server) still runs")
   }
 }
+
+/// Without Docker nothing was made, and the error says what is missing.
+@Test func aContainerThatCannotBeRemovedMayBeLeft() async throws {
+  let ended = await #expect(
+    processExitsWith: .success, observing: [\.standardOutputContent]
+  ) {
+    // no program of any name is found, Docker's client among them
+    unsafe setenv("PATH", "/nonexistent", 1)
+    #expect(throws: (any Error).self) { try Box(container: "/nonexistent/vigil", packages: []) }
+  }
+  let said = String(decoding: try #require(ended).standardOutputContent, as: UTF8.self)
+  let lines = said.split(separator: "\n").filter { $0.hasPrefix("release-smoke: ") }
+  #expect(lines.count == 1, "\(said)")
+  #expect(
+    lines.first?.contains(" may be left, as it could not be removed: ") == true, "\(said)")
+}
