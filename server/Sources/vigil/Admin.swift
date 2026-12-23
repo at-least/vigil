@@ -431,6 +431,12 @@ func words(_ refusal: AdminRefusal) -> Mistake {
       words: "a project is named \(slug) already: vigil-admin key create \(slug) adds a key to it")
   case .noProject(let slug):
     Mistake(words: "no project is named \(slug): vigil-admin project create \(slug) creates it")
+  case .projectNotDeleted(let slug, let error):
+    Mistake(
+      words:
+        "\(slug) is not deleted: its rows and keys are there, and some or all of its files may be gone. Mend what the "
+        + "error names, if anything, and run vigil-admin project delete \(slug) again, which ends it: \(error)"
+    )
   case .noKey(let key):
     Mistake(
       words: "no project has the key \(key): vigil-admin key list <project> names a project's keys")

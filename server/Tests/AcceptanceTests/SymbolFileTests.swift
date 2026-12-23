@@ -117,7 +117,12 @@ struct Uploaded: Decodable, Equatable {
     defer { try? files.setAttributes([.posixPermissions: 0o755], ofItemAtPath: folder) }
     let stopped = try await server.run(["project", "delete", "shop"])
     #expect(stopped.end == .exited(2), "\(stopped.stdout)")
-    #expect(stopped.stderr.contains("the blob directory failed"), "\(stopped.stderr)")
+    #expect(
+      stopped.stderr.contains(
+        "shop is not deleted: its rows and keys are there, and some or all of its files may be gone. Mend what the "
+          + "error names, if anything, and run vigil-admin project delete shop again, which ends it: "
+      ),
+      "\(stopped.stderr)")
     #expect(try await server.run(["key", "list", "shop"]).stdout.contains(key))
     try files.setAttributes([.posixPermissions: 0o755], ofItemAtPath: folder)
     let ended = try await server.run(["project", "delete", "shop"])

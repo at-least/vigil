@@ -259,7 +259,8 @@ curl -fsS http://127.0.0.1:9003/health
 ## Backup
 
 The database first, then blobs/: a row is written after its file and deleted before it, so every file a row of the
-copy names is in the archive. As root:
+copy names is in the archive. `project delete` takes a project's files before its rows, so none is run beside a
+backup. As root:
 
 ```
 sqlite3 -cmd '.timeout 30000' /var/lib/vigil/vigil.db "VACUUM INTO '/root/vigil-backup.db'"
@@ -289,6 +290,8 @@ and blobs/ is unpacked by that user, from what root's shell opens. What is unpac
   whose transaction never committed, which its day's sweep deletes, a whole symbol file whose upload was not answered,
   which the same upload sent again replaces, and the temporary file of one cut midway, which the next start deletes
   (`serve: interrupted uploads deleted`).
+- A `project delete` killed, or stopped by a file or the database: the project, its rows and its keys are there, and
+  some or all of its files may be gone. The same command run again ends it.
 - A full disk: ingest answers 500 (the SDK keeps its batch and sends it again), reads go on, and with
   space back it goes on without a restart.
 

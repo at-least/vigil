@@ -38,6 +38,7 @@ extension Service {
       }
       let written = bodies
       try await store.write { tx in
+        guard try tx.read.hasProject(project) else { throw ProjectDeleted() }
         for id in ids {
           try tx.upsertSymbolFile(
             project: project, debugID: id,
@@ -51,9 +52,7 @@ extension Service {
       for body in bodies {
         body.discard()
       }
-      // where the database does not answer this either, the first failure is the one to say
-      let hasProject = try? await store.read { tx in try tx.hasProject(project) }
-      throw hasProject == false ? ProjectDeleted() : error
+      throw error
     }
   }
 }

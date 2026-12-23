@@ -19,7 +19,7 @@ private let quarter = SamplingRate(rawValue: 0.25) ?? .whole
 
 /// Runs `body` with a project's app `ios`, its traces sampled at a half, and its server `shop-api`, at a quarter, over a
 /// database of the test's own, closed and then deleted with its folder when `body` returns or throws.
-private func withService<T>(
+func withService<T>(
   _ body: (Service, _ app: ServiceID, _ server: ServiceID) async throws -> T
 ) async throws -> T {
   try await withFolder { folder in

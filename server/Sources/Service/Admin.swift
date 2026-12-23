@@ -7,6 +7,9 @@ import Store
 public enum AdminRefusal: Error, Equatable, Sendable {
   case projectExists(slug: String)
   case noProject(slug: String)
+  /// A file or the database failed as the project was deleted: its rows and keys are there, and the same command run
+  /// again ends the deletion.
+  case projectNotDeleted(slug: String, String)
   case noKey(String)
   case tokenExists(name: String)
   case noToken(name: String)
@@ -89,14 +92,18 @@ extension Service {
   public func deleteProject(slug: String) async throws(AdminRefusal) {
     try await admin {
       let project = try await existing(slug)
-      // most of them before the transaction, which holds the writer
-      try blobs.deleteBodies(of: project.id)
-      let blobs = self.blobs
-      try await store.write { tx in
-        // and those that came since: an upload places its file in a write transaction, so after this one, where its
-        // project is gone, it places none
+      do {
+        // most of them before the transaction, which holds the writer
         try blobs.deleteBodies(of: project.id)
-        try tx.deleteProject(project.id)
+        let blobs = self.blobs
+        try await store.write { tx in
+          // and those that came since: an upload places its file in a write transaction, so after this one, where its
+          // project is gone, it places none
+          try blobs.deleteBodies(of: project.id)
+          try tx.deleteProject(project.id)
+        }
+      } catch {
+        throw AdminRefusal.projectNotDeleted(slug: slug, String(describing: error))
       }
     }
   }
