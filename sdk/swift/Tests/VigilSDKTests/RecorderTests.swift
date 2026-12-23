@@ -12,15 +12,17 @@ private struct Recording {
 
   func recorder(
     dir: URL? = nil, version: String = "2.2", cap: Int = batchLimitBytes,
-    tickInterval: TimeInterval = Recorder.tickInterval, heldBy held: HeldSender? = nil
+    tickInterval: TimeInterval = Recorder.tickInterval, heldBy held: HeldSender? = nil,
+    uptime: Clock? = nil
   ) throws -> Recorder {
     let clock = clock
+    let uptime = uptime ?? clock
     let said = said
     // a sampled launch at the rate 1 that has no settings kept: it asks for them first
     return endedBeforeItsFolderGoes(
       Recorder(
         dir: try dir ?? temporaryDirectory(), launch: launch(version), sender: held ?? sender,
-        now: { clock.now }, elapsedMs: { milliseconds(clock.now) },
+        now: { clock.now }, elapsedMs: { milliseconds(uptime.now) },
         say: { said.append($0) }, kept: nil, budgets: nil, cap: cap, tickInterval: tickInterval))
   }
 
@@ -481,6 +483,44 @@ private struct Recording {
     sends += 1
     #expect(recording.sender.sent.count == sends, "not sent \(wait) s after failure \(sends - 1)")
   }
+}
+
+/// The wait after a failed send is measured by the monotonic clock: the device's date set right, a day back or a day on,
+/// neither holds a send up nor sends sooner.
+@Test(.ownFolder) func theWaitAfterAFailedSendIsNotMeasuredByTheDevicesDate() async throws {
+  let day: TimeInterval = 24 * 60 * 60
+  for step in [-day, day] {
+    let recording = Recording()
+    let uptime = Clock()
+    let recorder = try recording.recorder(uptime: uptime)
+    recording.sender.answer = .later("unavailable")
+    recorder.start()
+    await recorder.settle()
+    recording.clock.now += step
+    uptime.now += 29
+    await recorder.tickNow()
+    #expect(recording.sender.sent.count == 1, "29 s after the failure, the date \(step) s off")
+    uptime.now += 1
+    await recorder.tickNow()
+    #expect(recording.sender.sent.count == 2, "30 s after the failure, the date \(step) s off")
+  }
+}
+
+/// A tick inside the backoff, which trims, sends nothing though the backoff ends while it trims: a trim right before a
+/// send would delete what the send could take.
+@Test(.ownFolder) func aTickThatTrimsSendsNothingThoughTheBackoffEndsMeanwhile() async throws {
+  let recording = Recording()
+  let uptime = Clock()
+  let recorder = try recording.recorder(uptime: uptime)
+  recording.sender.answer = .later("unavailable")
+  recorder.start()
+  await recorder.settle()
+  uptime.now += 29
+  uptime.step = 1
+  await recorder.tickNow()
+  #expect(recording.sender.sent.count == 1, "the tick began inside the backoff")
+  await recorder.tickNow()
+  #expect(recording.sender.sent.count == 2)
 }
 
 @Test(.ownFolder) func aBatchVigilCannotTakeNowWaitsItsBackoffAndIsSentAgainWhole() async throws {

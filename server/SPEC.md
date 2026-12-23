@@ -376,11 +376,13 @@ Foundation has deflate and not the gzip frame. A batch is sealed on the device a
 SDK deletes the oldest of the batches that pass the cap together only while vigil cannot take them: after a send that
 failed, and each time it would send while the backoff waits. Never before a send, so what passes the cap together (a
 launch's large exit records, two MetricKit payloads, a week's lines) all goes when vigil can take it. What the Swift
-SDK writes while a send is under way may so pass the cap until vigil has taken it or a send fails. The Swift SDK
-awaits vigil's answer beside the queue that writes: a line, an operation's begin and end and a MetricKit payload that
-come while a send is under way are on the disk before its answer (hazard 17), and a batch sealed meanwhile goes after
-it without waiting for the next tick. The Android SDK writes and sends on one thread, so what comes while a send is
-under way waits in memory for its answer. The SDKs' cap and
+SDK writes while a send is under way may so pass the cap until vigil has taken it or a send fails. The Swift SDK waits
+the backoff out by a monotonic clock, so a device's date set back holds no send up; the Android SDK waits by that
+date, and one set back holds its sends up for as long. The Swift SDK awaits vigil's answer beside the queue that
+writes: a line, an operation's begin and end and a MetricKit payload that come while a send is under way are on the
+disk before its answer (hazard 17), and a batch sealed meanwhile goes after it without waiting for the next tick. The
+Android SDK writes and sends on one thread, so what comes while a send is under way waits in memory for its answer.
+The SDKs' cap and
 ingest's body limit are one number (`batchLimitBytes` in VigilWire), on the body as sent and as inflated; a
 body past it is answered 400, since it will never fit, and the SDK drops it. The Swift SDK seals lines at `maxLinesPerBatch`, or sooner
 before they pass half the limit, so long lines make more batches instead of one past it; a batch that would still pass

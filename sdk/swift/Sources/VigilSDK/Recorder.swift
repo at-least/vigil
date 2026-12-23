@@ -12,8 +12,8 @@ import VigilWire
 ///
 /// `kept` is the settings kept on the device, read once by `Vigil.open`, which the launch samples by where
 /// `Sampling.of` takes them: nil where none were kept or none could be read, and the launch asks for them. `budgets` is each operation's time budget by name from those settings, nil
-/// where the launch samples by none (`Sampling.budgets`). `elapsedMs` is a monotonic clock an operation's duration is
-/// read by, as the wall clock `now` can step back while one runs.
+/// where the launch samples by none (`Sampling.budgets`). `elapsedMs` is a monotonic clock an operation's duration
+/// and the wait after a failed send are read by, as the wall clock `now` can step back meanwhile.
 final class Recorder: Sendable {
   static let tickInterval: TimeInterval = 30
   /// The most operations running at once: a guess, measured on no app. It bounds `operations.running`, which each end
@@ -47,8 +47,8 @@ final class Recorder: Sendable {
     self.elapsedMs = elapsedMs
     recording = Mutex(
       Recording(
-        dir: dir, items: LogQueue(dir: dir, cap: cap), launch: launch, now: now, say: say,
-        budgets: budgets,
+        dir: dir, items: LogQueue(dir: dir, cap: cap), launch: launch, now: now,
+        elapsedMs: elapsedMs, say: say, budgets: budgets,
         settingsDue: kept?.due(version: launch.version, build: launch.build, now: now()) ?? true))
   }
 
@@ -284,6 +284,7 @@ private struct Recording {
   let items: LogQueue
   let launch: API.Launch
   let now: @Sendable () -> Date
+  let elapsedMs: @Sendable () -> Int64
   let say: @Sendable (String) -> Void
   let budgets: [String: Int64]?
   /// Whether the launch asks vigil for its settings before it sends.
@@ -295,7 +296,9 @@ private struct Recording {
   /// The send under way, nil while there is none. One the recorder stopped under stays, and ends with its answer.
   var sending: Task<Void, Never>?
   var failures = 0
-  var nextSendAt = Date.distantPast
+  /// When a failure's backoff ends, by `elapsedMs`: waited out by `now`, a device's date set back a day would hold every
+  /// send up for that day. nil before the launch's first failure.
+  var nextSendAtMs: Int64?
   var stopped = false
   /// The sites the launch reported a logged error of.
   var reportedSites: Set<API.SwiftSite> = []
@@ -311,13 +314,14 @@ private struct Recording {
 
   init(
     dir: URL, items: LogQueue, launch: API.Launch, now: @escaping @Sendable () -> Date,
-    say: @escaping @Sendable (String) -> Void,
+    elapsedMs: @escaping @Sendable () -> Int64, say: @escaping @Sendable (String) -> Void,
     budgets: [String: Int64]?, settingsDue: Bool
   ) {
     self.dir = dir
     self.items = items
     self.launch = launch
     self.now = now
+    self.elapsedMs = elapsedMs
     self.say = say
     self.budgets = budgets
     self.settingsDue = settingsDue
@@ -406,7 +410,7 @@ private struct Recording {
   }
 
   /// Whether a failure's backoff waits: nothing is sent until it ends.
-  var backsOff: Bool { now() < nextSendAt }
+  var backsOff: Bool { nextSendAtMs.map { elapsedMs() < $0 } ?? false }
 
   /// Deletes the batches past the cap and says what went, while vigil cannot take them: after a send that failed, and
   /// at each tick of its backoff. Never before a send, which may take them all (MetricKit can hand over two payloads
@@ -481,7 +485,7 @@ private struct Recording {
     }
     failures += 1
     let backoff = Recorder.tickInterval * Double(1 << min(failures - 1, Self.backoffSteps))
-    nextSendAt = now().addingTimeInterval(min(Self.maxBackoff, backoff))
+    nextSendAtMs = elapsedMs() + Int64(min(Self.maxBackoff, backoff) * 1000)
     try trim()
   }
 
