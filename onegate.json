@@ -194,7 +194,7 @@
             "jvm-target": {
               "version": "17",
               "file": "sdk/android/build.gradle",
-              "holds": "targetCompatibility = JavaVersion.VERSION_17\n"
+              "holds": "targetCompatibility = JavaVersion.VERSION_17"
             },
             "plant": { "kotlin-package": "vigil.sdk", "folder": "sdk/android/src/main/java/vigil/sdk" }
           }
