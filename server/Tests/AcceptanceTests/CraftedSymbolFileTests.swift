@@ -17,9 +17,11 @@ private struct ReadLine: Decodable {
   }
 }
 
-/// The journal's lines of the reports the worker read, since `serve` started, whatever came of each read.
-private func reads(_ server: Server) throws -> [ReadLine] {
-  try server.journal().map { try JSONDecoder().decode(ReadLine.self, from: Data($0.utf8)) }
+/// The journal's lines of the reports the worker read, since `serve` started, whatever came of each read: waits for
+/// `count` of them, as a report's line comes after its read is stored.
+private func reads(_ server: Server, _ count: Int) async throws -> [ReadLine] {
+  try await waitForJournal(server, #""report":"#, count: count)
+  return try server.journal().map { try JSONDecoder().decode(ReadLine.self, from: Data($0.utf8)) }
     .filter { $0.msg.hasPrefix("worker: ") && $0.report != nil }
 }
 
@@ -54,20 +56,19 @@ private func send(_ crash: (Int32) -> API.AndroidExit, naming file: Data) async 
 
       try await send(server, key: shop, [crash(1)])
       let read = try await event(server, token: token, 1)
-      let line = try #require(try reads(server).first)
+      let line = try #require(try await reads(server, 1).first)
 
       try await send(server, key: other, [javaCrash(pid: 2, message: "x")])
       return (
         shop,
         WhatCameOfIt(
-          read: read, line: line,
-          reads: said(try reads(server)), readsSinceTheRestart: [])
+          read: read, line: line, reads: said(try await reads(server, 2)), readsSinceTheRestart: [])
       )
     }
     came.readsSinceTheRestart = try await withServer(in: folder) { server in
       try await waitForTheStartPasses(server)
       try await send(server, key: shop, [javaCrash(pid: 3, message: "x")])
-      return said(try reads(server))
+      return said(try await reads(server, 1))
     }
     return came
   }
@@ -170,7 +171,7 @@ private func whyPastItsBudget(_ line: ReadLine) throws -> Substring {
 
     try await send(server, key: shop, [obfuscatedCrash(pid: 1)])
     try await send(server, key: shop, [javaCrash(pid: 2, message: "x")])
-    let reads = try reads(server)
+    let reads = try await reads(server, 2)
     #expect(said(reads) == ["worker: not read 1", "worker: symbolicated 2"])
     #expect(reads.first?.reason == "tooMuchWork")
   }
