@@ -214,7 +214,8 @@ them all again.
   where it ran (its OS version and device model, the app's binaries on iOS: those the report's own release recorded,
   else the sending launch's `platform.ios.appBinaries`, and the rate its install was sampled at, none outside the
   sample, which a crash's session count reads), which grouping and the counts read beside the body; a server's report
-  has none. It is indexed by (group_id, received_at), where a trace made it by (trace_id, service_id), and by service
+  has none. It is indexed by id where it waits and, in an index of its own, where `next_try_at` is set, the two that the
+  queue is read by; by (group_id, received_at), where a trace made it by (trace_id, service_id), and by service
   where the worker read it, it joined no group and its body is kept, which a setup item's brief alone reads (5.3), and
   once more by service where, of those, a frame's symbol file was there and could not be read, which `status` alone
   reads (5.3). `kind` is
@@ -250,8 +251,10 @@ them all again.
   counts nothing; a line sent with a server's trace as its problem's context names none, as its trace finds it.
 - `operations(id, service_id, release_id, instance, trace_id, span_id, parent_span_id NULL, name, started_at,
   received_at, duration_us, outcome, reason NULL, attributes JSON, count, weight, sampled, origin_service_id, is_root,
-  counts, problem, UNIQUE(service_id, trace_id, span_id))`, indexed by (service_id, name) and by (trace_id, service_id),
-  which reads a trace in one project's services alone and in the order its rows arrived; `counts` is whether its launch
+  counts, problem, UNIQUE(service_id, trace_id, span_id))`, indexed by (service_id, name), by (trace_id, service_id),
+  which reads a trace in one project's services alone and in the order its rows arrived, and, where `problem` and
+  `counts` are both set, by (service_id, name, release_id, received_at), which is read for the keep rule's count of an
+  hour's problems (6.3) and for the reasons that a brief and the `operations` tool give; `counts` is whether its launch
   was production's and `problem` whether it was one, which a brief's samples and reasons read and `trace` marks: a
   sampled operation, and each problem from outside the sample the keep rule keeps (6.3); on a server, with weight 0, one
   sent only as a held trace's context (stage 25: no app's operation is sent as context).
