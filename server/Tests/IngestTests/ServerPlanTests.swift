@@ -256,7 +256,7 @@ private func refusal(_ records: API.ServerRecord..., process: API.ServerProcess 
       == .unknownWord(
         parameter: "records[0].trace.spans[0].outcome", value: "cancelled", known: ["ok", "failed"])
   )
-  for rate in [0, -0.5, 1.01, Double.infinity] {
+  for rate in [0, -0.5, 1e-300, 0.000_000_9, 1.01, Double.infinity] {
     #expect(
       refusal(part(sampledAt: rate))
         == .notARate(parameter: "records[0].trace.sampledAt", value: rate))

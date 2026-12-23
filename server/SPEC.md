@@ -413,8 +413,8 @@ same refusal.
   `metricKitDiagnostic` or a `loggedError`), and a line sent as a problem's context names that problem's place in
   `records` (`contextOf`). An install with no settings yet sends `sampled` false at the rate 1 and the threshold
   `error`. Ingest (`Ingest.plan`) refuses with 400 a batch whose ids are no UUIDs, an empty `version` or `build` (no
-  release is named ""), a rate outside (0, 1], or a sampled launch's rate its service has not held in the last
-  `rateHeldFor` (its settings' `replacedRates`: the app key is in every app binary, and a forged rate would be a forged
+  release is named ""), a rate under `SamplingRate.least` or past 1, or a sampled launch's rate its service has not held
+  in the last `rateHeldFor` (its settings' `replacedRates`: the app key is in every app binary, and a forged rate would be a forged
   weight; a launch outside the sample sends nothing its rate weighs), an exit record's `traceBase64` that is no base64
   or a number of its past Android's 32 bits, a logged error under the batch's own `threshold` or whose JVM site holds no
   frame, a trace or span id that is not the lowercase hex digits of its length, or a line's trace id without its span id
@@ -1630,6 +1630,8 @@ Each was met in the Go server this one replaces or in the Swift ports, but 16, w
     imports Domain, and the package builds with warnings as errors; and by a check of the gate that plants such
     conversions. A file that does not import Domain is not held: none of those under Sources but the harness's has a
     Double to convert.
+    A `SamplingRate` is `SamplingRate.least` at the lowest, wherever it comes from (`service set`, a batch, a stored
+    row), so a record's weight is bounded where it is read, and so is each sum of weights.
 
 ## 8. How it is verified
 

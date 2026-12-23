@@ -137,7 +137,7 @@ public enum IngestRefusal: Error, Equatable, Sendable {
   case notInt32(parameter: String, value: Int)
   /// A logged error under the threshold the launch sent it at.
   case underTheThreshold(parameter: String, severity: String, threshold: String)
-  /// A sampling rate outside (0, 1].
+  /// A sampling rate under `SamplingRate.least` or past 1.
   case notARate(parameter: String, value: Double)
   /// A rate the service has not held in the last two days (`rateHeldFor`): a forged rate would be a forged weight.
   case rateNotHeld(parameter: String, value: Double)

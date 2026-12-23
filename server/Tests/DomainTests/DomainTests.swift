@@ -87,7 +87,20 @@ let at = Timestamp(rawValue: 1_765_400_000_000_000)
   #expect(settings.replacedRates == [ReplacedRate(rate: .whole, replacedAt: changedAt)])
   // the same rate set again changes nothing, so the one before keeps its time
   #expect(settings.settingRate(tenth, at: changedAt.adding(1)) == settings)
-  #expect([0, -0.5, 1.5, Double.nan].allSatisfy { SamplingRate(rawValue: $0) == nil })
+}
+
+/// A record weighs one over its rate, so the least rate bounds each weight, and with it each sum of them.
+@Test func noServiceSamplesUnderOneInAMillion() throws {
+  for value in [0, -0.5, 1e-300, 1e-19, 0.000_000_999, 1.000_001, .infinity, .nan] {
+    #expect(SamplingRate(rawValue: value) == nil, "\(value)")
+    #expect(throws: DecodingError.self) {
+      try JSONDecoder().decode(SamplingRate.self, from: Data("\(value)".utf8))
+    }
+  }
+  let least = try #require(SamplingRate(rawValue: 0.000_001))
+  #expect(least.rawValue == SamplingRate.least)
+  #expect(Estimated(sampledAt: least).weight == 1e6)
+  #expect(SamplingRate(rawValue: 1) == .whole)
 }
 
 /// A rate replaced twice within two days is still taken: an install that asked before both changes sends at the

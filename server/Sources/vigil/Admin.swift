@@ -1112,7 +1112,10 @@ struct ServiceCommand: AsyncParsableCommand {
     @Argument(help: "The service's name, as vigil-admin service list names it.")
     var service: String
 
-    @Option(help: "The share of installs or traces that send what is no problem, in (0, 1].")
+    @Option(
+      help:
+        "The share of installs or traces that send what is no problem, \(SamplingRate.rangeWords)."
+    )
     var rate: SamplingRate?
 
     @Option(help: "The severity a line is a logged error at: info, warn, error or fatal.")

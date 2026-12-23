@@ -1011,7 +1011,8 @@ func fallen(to sampled: Int, weight: Double) throws -> Regression {
 func day(_ sampled: Int, weight: Double, origin: Int64 = 1, leastRate: Double? = nil) throws
   -> OriginSeen
 {
-  let rate = try #require(SamplingRate(rawValue: leastRate ?? 1 / weight), "a rate is in (0, 1]")
+  let rate = try #require(
+    SamplingRate(rawValue: leastRate ?? 1 / weight), "a rate is \(SamplingRate.rangeWords)")
   return OriginSeen(
     origin: ServiceID(rawValue: origin),
     runs: OriginRuns(
