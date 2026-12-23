@@ -248,42 +248,62 @@ leaves a `releases` row `deploy-check` of its build, which nothing sweeps.
 On the box, as root, in a shell of bash, before installing:
 
 ```
+from=/var/lib/vigil/vigil.db
 (
   set -euo pipefail
   umask 077
   v=$(/opt/vigil/bin/vigil version | cut -d' ' -f2)
   v=$v-$(date +%Y%m%dT%H%M%S)
   copy=/root/vigil-predeploy-$v.db
-  runuser -u vigil -- bash -s > "$copy.unchecked" << 'as-vigil'
+  binary=/root/vigil-$v.bin
+  runuser -u vigil -- bash -s "$from" > "$copy.unchecked" << 'as-vigil'
 set -euo pipefail
-test -s /var/lib/vigil/vigil.db || {
-  echo 'vigil.db is missing or empty: stop nothing, copy nothing and go to "A log without its database"' >&2
+test -s "$1" || {
+  echo "$1 is missing or empty: stop nothing, copy nothing and go to \"A log without its database\"" >&2
   exit 1
 }
 folder=$(mktemp -d /var/lib/vigil/copy-XXXXXXXXXX)
 trap 'rm -rf "$folder"' EXIT
-sqlite3 -init /dev/null -readonly -cmd '.timeout 30000' /var/lib/vigil/vigil.db "VACUUM INTO '$folder/copy'" >&2
+sqlite3 -init /dev/null -readonly -cmd '.timeout 30000' "$1" "VACUUM INTO '$folder/copy'" >&2 || {
+  echo "$1 was not copied, for what sqlite3 says above. Where that is \"malformed\" or \"not a database\", the file itself is" >&2
+  echo "damaged: Restore puts an earlier copy in the place of vigil.db, and keeps the damaged one" >&2
+  exit 1
+}
 cat "$folder/copy"
 as-vigil
   look() { sqlite3 -init /dev/null -safe -readonly "$copy.unchecked" "$1"; }
   [ "$(look 'PRAGMA integrity_check')" = ok ] || {
-    echo "$copy.unchecked is damaged: stop nothing, and run this again; damaged again, vigil.db itself is" >&2
+    echo "$copy.unchecked is damaged: give this block again. Where it is damaged again, so is $from:" >&2
+    echo "Restore puts an earlier copy in the place of vigil.db, and keeps the damaged one" >&2
     exit 1
   }
   [ "$(look 'SELECT count(*) > 0 FROM projects')" = 1 ] || {
-    echo "$copy.unchecked holds no project: where vigil had one, stop nothing and go to 'A log without its database'" >&2
+    echo "$copy.unchecked holds no project: where vigil had one, stop nothing and go to \"A log without its database\"" >&2
     echo "where it never had one, there is nothing to copy" >&2
     exit 1
   }
+  cp /opt/vigil/bin/vigil "$binary.unchecked"
+  mv "$binary.unchecked" "$binary"
   mv "$copy.unchecked" "$copy"
-  cp /opt/vigil/bin/vigil "/root/vigil-$v.bin"
-  echo "copied: $copy and /root/vigil-$v.bin"
+  echo "copied: $copy and $binary"
 )
 ```
 
-- Nothing after it is done, `systemctl stop vigil` least of all, until its last line is `copied:` with both files. Where
-  it says that vigil.db is missing or empty, a vigil that still runs may hold the only whole database, which is gone once
-  it ends: "A log without its database" comes first. Backup says how the copy is made and what it holds.
+- Nothing after it is done, `systemctl stop vigil` least of all, until its last line is `copied:` with both files. It stops
+  at the first step that fails: a file whose name ends in `.unchecked` is what that step left, is no copy, and is deleted
+  before the next try, as it takes the room of one. Where
+  it says that vigil.db is missing or empty, a vigil that still runs may hold the only whole database, which is gone
+  once it ends: "A log without its database" comes first.
+- The user `vigil` makes the copy, in a new folder of its own under /var/lib/vigil, which goes with the shell that made
+  it (one that a kill -9 left is /var/lib/vigil/copy-…, and is deleted), and root's shell writes it to a file that root
+  alone reads: root opens no path there which that user could have made a link of. The disk of /var/lib/vigil needs as
+  much free room as the database takes, beside what vigil writes meanwhile, and /root's as much again: both at once where
+  they are one disk, as the folder goes only once root's file is written.
+- An emptied file and a new database are whole to `PRAGMA integrity_check`, so a copy that holds no project is refused.
+- A copy holds each event that vigil held as it was made, up to `keptDays` old, and vigil deletes nothing from it: one
+  that is kept n days holds them n days longer than vigil does. How long copies are kept is yours to decide, by what your
+  apps' users were told. That goes for each file that a block of this runbook leaves, a replaced database's and a held
+  one's too.
 - `vigil version` prints the commit the installed binary was built from, so both files are named by the version being
   left, and by the time, so that no copy takes the place of an earlier one.
 - `VACUUM INTO` copies one consistent snapshot of the live WAL database in a single read transaction while vigil
@@ -485,65 +505,29 @@ where the unit is deploy/vigil.service's.*
 
 The database first, then blobs/: a row is written after its file and deleted before it, so every file that a row of
 the copy names was there when the copy was made. `project delete` takes a project's files before its rows, so none is
-run beside a backup, and one that stopped midway is ended first, by the same command. As root, in a shell of bash:
+run beside a backup, and one that stopped midway is ended first, by the same command. Upgrade's block copies the
+database, and the binary that reads it. Once it said `copied:`, as root, in a shell of bash:
 
 ```
 (
   set -euo pipefail
   umask 077
-  at=$(date +%Y%m%dT%H%M%S)
-  copy=/root/vigil-backup-$at.db
-  files=/root/vigil-blobs-$at.tar.gz
-  runuser -u vigil -- bash -s > "$copy.unchecked" << 'as-vigil'
-set -euo pipefail
-test -s /var/lib/vigil/vigil.db || {
-  echo 'vigil.db is missing or empty: stop nothing, copy nothing and go to "A log without its database"' >&2
-  exit 1
-}
-folder=$(mktemp -d /var/lib/vigil/copy-XXXXXXXXXX)
-trap 'rm -rf "$folder"' EXIT
-sqlite3 -init /dev/null -readonly -cmd '.timeout 30000' /var/lib/vigil/vigil.db "VACUUM INTO '$folder/copy'" >&2
-cat "$folder/copy"
-as-vigil
-  look() { sqlite3 -init /dev/null -safe -readonly "$copy.unchecked" "$1"; }
-  [ "$(look 'PRAGMA integrity_check')" = ok ] || {
-    echo "$copy.unchecked is damaged: stop nothing, and run this again; damaged again, vigil.db itself is" >&2
-    exit 1
-  }
-  [ "$(look 'SELECT count(*) > 0 FROM projects')" = 1 ] || {
-    echo "$copy.unchecked holds no project: where vigil had one, stop nothing and go to 'A log without its database'" >&2
-    echo "where it never had one, there is nothing to copy" >&2
-    exit 1
-  }
+  files=/root/vigil-blobs-$(date +%Y%m%dT%H%M%S).tar.gz
   # tar ends with 1 where a file changed or went while it was read, as vigil deletes some meanwhile
   runuser -u vigil -- bash -c 'tar -C /var/lib/vigil -czf - blobs || [ $? = 1 ]' > "$files.unchecked"
-  mv "$copy.unchecked" "$copy"
   mv "$files.unchecked" "$files"
-  echo "copied: $copy and $files"
+  echo "copied: $files"
 )
 ```
 
-- It stops at the first step that fails, and a copy is there only once the last line is `copied:`. A file whose name ends
-  in `.unchecked` is what a step that failed left: it is no copy, and is deleted before the next try, as it takes the
-  room of one.
-- The user `vigil` makes the copy, in a new folder of its own under /var/lib/vigil, which goes with the shell that made
-  it (one that a kill -9 left is /var/lib/vigil/copy-…, and is deleted), and reads blobs/; root's shell writes both to
-  files that root alone reads: root opens no path there which that user could have made a link of. The disk of /var/lib/vigil needs as
-  much free room as the database takes, beside what vigil writes meanwhile, and /root's as much again with the archive's:
-  both at once where they are one disk, as the folder goes only once root's file is written.
-- `test -s` stands before `sqlite3`, as `-readonly` makes no empty vigil.db where there is none, but saves no log: beside
-  an empty vigil.db it deletes it ("A log without its database").
-- An emptied file and a new database are whole to `PRAGMA integrity_check`, so a copy that holds no project is refused.
-- A copy holds each event that vigil held as it was made, up to `keptDays` old, and vigil deletes nothing from it: one
-  that is kept n days holds them n days longer than vigil does. How long copies are kept is yours to decide, by what your
-  apps' users were told. That goes for each file this runbook leaves under /root, a replaced database's too.
+The archive that belongs to a copy is the first one made after it.
 
 Restore onto a stopped vigil, once Restore's first commands have moved vigil.db and the -wal, -shm and -journal beside it
 to a folder of their own. As root:
 
 ```
 ! ls -d /var/lib/vigil/vigil.db* 2> /dev/null | grep . &&
-  install -T -o vigil -g vigil -m 0640 /root/vigil-backup-<time>.db /var/lib/vigil/vigil.db &&
+  install -T -o vigil -g vigil -m 0640 /root/vigil-predeploy-<version>-<time>.db /var/lib/vigil/vigil.db &&
   runuser -u vigil -- tar -C /var/lib/vigil -xzf - < /root/vigil-blobs-<time>.tar.gz
 ```
 
@@ -551,9 +535,9 @@ Root writes through no path which the service's user could have made a link of: 
 and blobs/ is unpacked by that user, from what root's shell opens. What is unpacked is then that user's too.
 
 A row of the copy may name a file that is not in the archive, as vigil deleted it between the database's copy and the
-archive: the body of a report it read then and does not keep, the bodies of a day it swept. With vigil stopped while the
-block runs there is no such row, but for those of a project whose deletion ran beside the backup or had stopped midway before it. After a
-restore, vigil does this with such a row:
+archive: the body of a report it read then and does not keep, the bodies of a day it swept. With vigil stopped while both
+blocks run there is no such row, but for those of a project whose deletion ran beside the backup or had stopped midway
+before it. After a restore, vigil does this with such a row:
 
 - A report that was not read yet when the database was copied: it is never read, and is in no group and no count. The
   journal says `worker: not read`, with the reason `bodyMissing`.
@@ -561,8 +545,6 @@ restore, vigil does this with such a row:
   the body, fails for it, with a 500 and `api: unexpected` in the journal.
 - A symbol file: a report that needs it waits and is tried again, each wait longer than the last (at most a day), with
   `worker: failed` in the journal each time. Once the file is uploaded again, the next try reads the report.
-
-*Tried on Linux with the release binary running, and restored from: not on the box, nor with a user `vigil` beside root.*
 
 ## What a stop and a kill lose
 

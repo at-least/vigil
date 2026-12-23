@@ -40,6 +40,20 @@ public struct Server: Sendable {
   public let folder: URL
   /// The clock every vigil process of this server reads, nil when that is the machine's.
   let standingClock: ServerClock?
+  /// The number of serve's process, nil for an address whose server is no `vigil serve` that `withServer` started.
+  var serving: Int32?
+
+  /// The number of serve's process, for a test that has another program read its files in /proc or end it.
+  public var processID: Int32 {
+    get throws {
+      guard let serving else {
+        throw HarnessError(
+          description:
+            "the harness started no serve at \(url): take the server that withServer gives")
+      }
+      return serving
+    }
+  }
 
   /// The clock every vigil process of this server reads, for the test to read and move: refused on a server that
   /// runs on the machine's.
@@ -212,7 +226,7 @@ private func withServer<T>(
       throw HarnessError(description: "port \(port) makes no URL")
     }
     let result = try await body(
-      Server(url: url, folder: folder, standingClock: standingClock))
+      Server(url: url, folder: folder, standingClock: standingClock, serving: serving.pid))
     await serving.stop()
     return result
   } catch {

@@ -1,0 +1,312 @@
+#if os(Linux)
+  import Foundation
+  import Testing
+  import VigilHarness
+
+  // What an operator pastes to copy, put back or save the database, run as RUNBOOK.md has it. Linux alone, as the blocks read
+  // /proc and take GNU's options.
+
+  /// The block of commands at `index` among those of RUNBOOK.md's `section`, those marked `sql` left out.
+  private func runbookBlock(_ section: String, _ index: Int) throws -> String {
+    let runbook = try String(contentsOf: checkout.appending(path: "RUNBOOK.md"), encoding: .utf8)
+    let text = try #require(runbook.components(separatedBy: "\n## \(section)\n").dropFirst().first)
+    let ofSection = try #require(text.components(separatedBy: "\n## ").first)
+    var blocks: [String] = []
+    // text and block by turns, each fence at the beginning of its line
+    for (place, part) in "\n\(ofSection)".components(separatedBy: "\n```").enumerated()
+    where place % 2 == 1 && part.hasPrefix("\n") {
+      blocks.append(String(part.dropFirst()) + "\n")
+    }
+    guard blocks.indices.contains(index) else {
+      throw HarnessError(
+        description: "RUNBOOK.md's \(section) has \(blocks.count) blocks, and none at \(index)")
+    }
+    return blocks[index]
+  }
+
+  private let upgrade = ("Upgrade", 0)
+  private let putAway = ("Restore (going back)", 0)
+  private let putBack = ("Restore (going back)", 1)
+  private let hold = ("A log without its database", 0)
+  private let copyFiles = ("Backup", 0)
+  private let unpackFiles = ("Backup", 1)
+
+  /// A machine for the runbook's blocks: the server's folder is /var/lib/vigil, and `operator` in it holds /root, the
+  /// binary, and stand-ins for the commands that only root may give or that reach the machine's own vigil.
+  private struct Box {
+    let state: URL
+    private var own: URL { state.appending(path: "operator") }
+    var root: URL { own.appending(path: "root") }
+    var binary: URL { own.appending(path: "vigil") }
+
+    /// The programs are written by the shell and not by this process, whose descriptor a program that another test starts
+    /// meanwhile may hold, and Linux starts no file that is open for writing.
+    init(at state: URL) throws {
+      self.state = state
+      try command(["bash", "-c", Self.making, "bash", own.path])
+    }
+
+    private static let making = #"""
+      set -euo pipefail
+      mkdir "$1" "$1/root" "$1/bin"
+      cat > "$1/bin/systemctl" << 'EOF'
+      #!/bin/bash
+      # main holds the number of the unit's process, and asked what was asked of the unit
+      box=$(dirname "$0")/..
+      main=$(cat "$box/main" 2> /dev/null || echo 0)
+      kill -0 "$main" 2> /dev/null || main=0
+      echo "$*" >> "$box/asked"
+      if [ "$1" = "$(cat "$box/failing" 2> /dev/null)" ]; then echo "systemctl: $1 failed" >&2; exit 1; fi
+      case "$*" in
+        'show --property=MainPID --value vigil') echo "$main" ;;
+        'stop vigil')
+          [ "$main" = 0 ] || kill "$main"
+          while [ "$main" != 0 ] && kill -0 "$main" 2> /dev/null; do sleep 0.02; done
+          ;;
+        'start vigil') ;;
+        *) echo "systemctl: this stand-in knows no $*" >&2; exit 1 ;;
+      esac
+      EOF
+      cat > "$1/bin/runuser" << 'EOF'
+      #!/bin/bash
+      [ "$1 $2 $3" = '-u vigil --' ] || { echo "runuser: this stand-in knows no $*" >&2; exit 1; }
+      shift 3
+      exec "$@"
+      EOF
+      cat > "$1/bin/install" << 'EOF'
+      #!/bin/bash
+      box=$(dirname "$0")/..
+      options=()
+      while [ $# -gt 2 ]; do
+        case $1 in -o | -g) shift 2 ;; -m) options+=("$1" "$2"); shift 2 ;; *) options+=("$1"); shift ;; esac
+      done
+      if [ "$(basename "$2")" = "$(cat "$box/failing" 2> /dev/null)" ]; then
+        head -c 4096 "$1" > "$2"
+        echo "install: error writing '$2': No space left on device" >&2
+        exit 1
+      fi
+      exec install "${options[@]}" "$1" "$2"
+      EOF
+      printf '#!/bin/bash\necho ok, 0 reports waiting\n' > "$1/bin/curl"
+      printf '#!/bin/bash\necho vigil 1234abcd\n' > "$1/vigil"
+      chmod +x "$1"/bin/* "$1/vigil"
+      """#
+
+    /// `block` with the machine's own folders and commands changed for this box's. One that still names any is refused.
+    func changed(_ block: String) throws -> String {
+      var text = block
+      for (named, kept) in [
+        ("/var/lib/vigil", "@state@"), ("/root/", "@root@/"), ("/opt/vigil/bin/vigil", "@binary@"),
+      ] {
+        text = text.replacing(named, with: kept)
+      }
+      text = text.replacing(/\b(systemctl|runuser|curl|install(?= -))\b/) { "@bin@/\($0.1)" }
+      let folders = /\/(bin|boot|etc|home|mnt|opt|root|run|srv|sys|tmp|usr|var)\b/
+      let commands =
+        /\b(chown|curl|journalctl|killall|pkill|reboot|runuser|service|shutdown|su|sudo|systemctl|systemd-run|useradd|vigil-admin)\b/
+      let left = text.replacing(/@bin@\/\w+/, with: "")
+      if let found = left.firstMatch(of: folders)?.0 ?? left.firstMatch(of: commands)?.0 {
+        throw HarnessError(
+          description:
+            "a block of RUNBOOK.md names the machine's own \(found), and is not run: change it for the box's in Box.changed"
+        )
+      }
+      return
+        text
+        .replacing("@state@", with: state.path).replacing("@root@", with: root.path)
+        .replacing("@binary@", with: binary.path)
+        .replacing("@bin@", with: own.appending(path: "bin").path)
+    }
+
+    /// Gives a block in a shell of its own, its first line changed for `firstLine` where there is one.
+    func give(_ block: (section: String, index: Int), firstLine: String? = nil) throws -> (
+      end: ChildEnd, text: String
+    ) {
+      var text = try changed(try runbookBlock(block.section, block.index))
+      if let firstLine {
+        text = firstLine + "\n" + text.split(separator: "\n", maxSplits: 1)[1]
+      }
+      return try run(text)
+    }
+
+    /// Runs commands that a block printed, which name the box's own already.
+    func run(_ text: String) throws -> (end: ChildEnd, text: String) {
+      try outcome(["bash", "-c", text])
+    }
+
+    /// The process that the stand-in for systemctl calls the unit's.
+    func setUnit(_ processID: Int32) throws {
+      try Data("\(processID)".utf8).write(to: own.appending(path: "main"))
+    }
+
+    /// What fails from now on: `stop` or `start` of systemctl, or `install` to a file of this name, which it leaves cut.
+    func setFailing(_ name: String) throws {
+      try Data(name.utf8).write(to: own.appending(path: "failing"))
+    }
+
+    func asked() throws -> [String] {
+      try String(contentsOf: own.appending(path: "asked"), encoding: .utf8)
+        .split(separator: "\n").map(String.init).filter { !$0.hasPrefix("show") }
+    }
+
+    func copies() throws -> [String] {
+      try FileManager.default.contentsOfDirectory(atPath: root.path).sorted()
+    }
+
+    /// The databases that were put away, the first one first.
+    func replaced() throws -> [URL] {
+      try FileManager.default.contentsOfDirectory(atPath: state.path)
+        .filter { $0.hasPrefix("replaced-") }.sorted().map {
+          state.appending(path: $0).appending(path: "vigil.db")
+        }
+    }
+
+    /// The processes, `except` left out, that have the database's files or a holder's own open.
+    func holders() throws -> [Int32] {
+      let found = try run(
+        "find /proc/[0-9]*/fd \\( -lname '\(state.path)/*vigil.db*' -o -lname '\(root.path)/*/holder' \\) "
+          + "2> /dev/null | cut -d/ -f3 | sort -un")
+      return found.text.split(separator: "\n").compactMap { Int32($0) }
+    }
+
+    /// Ends what a block or a test left running on this box's files.
+    func endWhatHolds() throws {
+      for each in try holders() {
+        kill(each, SIGKILL)
+      }
+    }
+  }
+
+  /// The batches the database at `file` holds.
+  private func batches(in file: URL) throws -> Int {
+    let text = try command(["sqlite3", "-bail", file.path, "SELECT count(*) FROM batches"])
+    guard let count = Int(text.trimmingCharacters(in: .whitespacesAndNewlines)) else {
+      throw HarnessError(description: "\(file.path) told no count of its batches: \(text)")
+    }
+    return count
+  }
+
+  /// Runs `body` with a server that is the unit's of a box, and ends every process that is left on the box's files.
+  private func withBox(_ body: (Server, Box, _ key: String) async throws -> Void) async throws {
+    try await withServer { server in
+      let box = try Box(at: server.folder)
+      try box.setUnit(try server.processID)
+      let key = try await createProject(server, "shop")
+      do {
+        try await body(server, box, key)
+        try box.endWhatHolds()
+      } catch {
+        try box.endWhatHolds()
+        throw error
+      }
+    }
+  }
+
+  /// Sends `count` batches, each of which has to be answered 200.
+  private func send(_ count: Int, to server: Server, key: String) async throws {
+    for _ in 0..<count {
+      let answer = try await sendRecords(server, key: key, try makeBatch(start: true))
+      guard answer.status == 200 else {
+        throw HarnessError(description: "a batch was answered \(answer.status)")
+      }
+    }
+  }
+
+  /// Sends batches until one is not answered 200, as when the server is stopped, and answers how many were.
+  private func sendUntilTheEnd(to server: Server, key: String) async -> Int {
+    var answered = 0
+    while let body = try? makeBatch(start: true),
+      let answer = try? await sendRecords(server, key: key, body), answer.status == 200
+    {
+      answered += 1
+    }
+    return answered
+  }
+
+  /// `<version>-<time>` of the copy that Upgrade's block said it made.
+  private func version(ofTheCopyIn text: String) throws -> String {
+    let match = try #require(
+      text.firstMatch(of: /copied: \S*vigil-predeploy-(\S+)\.db and/), "\(text)")
+    return String(match.1)
+  }
+
+  @Test(arguments: [
+    "cat /etc/vigil/vigil.env", "rm /root", "journalctl -u vigil", "echo; sudo true",
+    "vigil-admin init",
+  ])
+  func aBlockThatNamesTheMachinesOwnIsNotRun(_ block: String) async throws {
+    try await withFolder { folder in
+      let box = try Box(at: folder)
+      #expect(throws: HarnessError.self) { try box.changed(block) }
+    }
+  }
+
+  // MARK: - Upgrade
+
+  @Test func theRunbooksCopyHoldsTheDatabase() async throws {
+    try await withBox { server, box, key in
+      try await send(3, to: server, key: key)
+      let ran = try box.give(upgrade)
+      #expect(ran.end == .exited(0), "\(ran.text)")
+      let version = try version(ofTheCopyIn: ran.text)
+      #expect(try box.copies() == ["vigil-\(version).bin", "vigil-predeploy-\(version).db"])
+      #expect(try batches(in: box.root.appending(path: "vigil-predeploy-\(version).db")) == 3)
+      let state = try FileManager.default.contentsOfDirectory(atPath: box.state.path)
+      let folders = state.filter { $0.hasPrefix("copy-") }
+      #expect(folders.isEmpty, "\(state)")
+    }
+  }
+
+  /// Beside a file that is missing or empty, `sqlite3` would delete the log, which may hold the only rows there are: the
+  /// block stops before it, says where to go on, and copies nothing.
+  @Test(arguments: [false, true])
+  func theRunbooksCopyOfALostDatabaseKeepsItsLog(isEmptied: Bool) async throws {
+    try await withFolder { folder in
+      let box = try Box(at: folder)
+      if isEmptied {
+        try Data().write(to: folder.appending(path: "vigil.db"))
+      }
+      let log = folder.appending(path: "vigil.db-wal")
+      try Data("the last writes".utf8).write(to: log)
+      let ran = try box.give(upgrade)
+      #expect(ran.end == .exited(1), "\(ran.text)")
+      #expect(ran.text.contains("go to \"A log without its database\""), "\(ran.text)")
+      let left = try box.copies()
+      let unchecked = left.filter { $0.hasSuffix(".db.unchecked") }
+      #expect(left == unchecked)
+      #expect(try Data(contentsOf: log) == Data("the last writes".utf8))
+    }
+  }
+
+  @Test func theRunbooksCopyOfADamagedDatabaseSaysThatItIs() async throws {
+    try await withFolder { folder in
+      try await withServer(in: folder) { _ in }
+      let box = try Box(at: folder)
+      // every page but the first
+      try command([
+        "dd", "if=/dev/zero", "of=\(folder.path)/vigil.db", "bs=4096", "seek=1", "count=20",
+        "conv=notrunc",
+      ])
+      let ran = try box.give(upgrade)
+      #expect(ran.end == .exited(1), "\(ran.text)")
+      #expect(
+        ran.text.contains("the file itself is\ndamaged: Restore puts an earlier copy"),
+        "\(ran.text)")
+    }
+  }
+
+  /// A copy goes back with the binary that reads it, so neither has its name while the other is not whole.
+  @Test func theRunbooksCopyHasItsNameOnceTheBinaryIsCopiedToo() async throws {
+    try await withFolder { folder in
+      try await withServer(in: folder) { server in _ = try await createProject(server, "shop") }
+      let box = try Box(at: folder)
+      // a program that starts and cannot be read
+      try command(["install", "-m", "0111", "/bin/echo", box.binary.path])
+      let ran = try box.give(upgrade)
+      #expect(ran.end == .exited(1), "\(ran.text)")
+      let left = try box.copies()
+      let named = left.filter { !$0.hasSuffix(".unchecked") }
+      #expect(named.isEmpty, "\(left)")
+    }
+  }
+#endif
