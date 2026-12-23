@@ -177,6 +177,7 @@ private func refusal(_ server: Server, token: String, _ arguments: [String]) asy
       // one given empty is a mistake of the caller's, and not one left out: its answer would be of everything
       (["groups"] + ofShop + ["--group", ""], "group", "group is given empty, "),
       (["logs"] + ofShop + ["--severity="], "severity", "severity is given empty, "),
+      (["logs"] + ofShop + ["--severity="], "severity", " (one of info, warn, error, fatal)"),
       (["logs"] + ofShop + ["--text", ""], "text", "give it a value or leave it out"),
       (["logs", "--project", "", "--service", "android"], "project", "project is required"),
       (["trace", "--project", "shop", "--id", "4BF9"], "id", "32 lowercase hex digits"),
@@ -225,7 +226,7 @@ private func refusal(_ server: Server, token: String, _ arguments: [String]) asy
     let byCLI = try await verb(
       server, token: agent, ["note", "--id", "1", "--text", "a", "--text", "b"])
     #expect(byCLI.end == .exited(2))
-    #expect(byCLI.stderr.contains("--text is given twice: give it once"), "\(byCLI.stderr)")
+    #expect(byCLI.stderr.contains("\"--text\" is given twice: give it once"), "\(byCLI.stderr)")
   }
 }
 

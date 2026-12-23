@@ -297,7 +297,7 @@ struct ToolsList: Encodable {
         for parameter in parameters {
           let type =
             switch parameter.kind {
-            case .text, .time, .choice: "string"
+            case .text, .prose, .time, .choice: "string"
             case .integer, .count: "integer"
             case .flag: "boolean"
             }
@@ -306,7 +306,7 @@ struct ToolsList: Encodable {
           case .choice(let words): property.words = words
           case .count(let range):
             (property.minimum, property.maximum) = (range.lowerBound, range.upperBound)
-          case .text, .integer, .time, .flag: break
+          case .text, .prose, .integer, .time, .flag: break
           }
           try container.encode(
             property,

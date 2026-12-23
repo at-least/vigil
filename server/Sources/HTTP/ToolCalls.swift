@@ -116,7 +116,7 @@ extension Routes {
   }
 
   /// Refuses an argument the tool does not take, one given twice or empty, a required one left out and a value of the
-  /// wrong kind.
+  /// wrong kind, each with what it takes.
   func check(_ arguments: Arguments, of tool: Tool) throws(APIError) {
     for argument in arguments.all where tool.parameter(named: argument.name) == nil {
       let taken = tool.parameters.map(\.name).joined(separator: ", ")
@@ -133,32 +133,32 @@ extension Routes {
     }
     for parameter in tool.parameters {
       let given = arguments[parameter.name]
-      // a verb's text is for a reader, who reads nothing in one of spaces alone; a query's may be what a line holds
-      let isBlank = parameter.maxBytes != nil && given?.allSatisfy(\.isWhitespace) == true
-      if !parameter.isRequired, given?.isEmpty == true {
+      if parameter.isRequired, given?.isEmpty != false {
+        throw .parameter(
+          .required, parameter.name,
+          "\(tool.name.rawValue): \(parameter.name) is required: \(parameter.help)\(parameter.taken)"
+        )
+      }
+      guard let value = given else { continue }
+      guard !value.isEmpty else {
         throw .parameter(
           .invalid, parameter.name,
           "\(parameter.name) is given empty, which asks for nothing: give it a value or leave it out: \(parameter.help)"
-        )
-      }
-      guard let value = given, !value.isEmpty, !isBlank else {
-        if parameter.isRequired {
-          throw .parameter(
-            .required, parameter.name,
-            "\(tool.name.rawValue): \(parameter.name) is required: \(parameter.help)")
-        }
-        continue
+            + parameter.taken)
       }
       let shown = shownArgument(value)
       switch parameter.kind {
-      case .text:
-        if let limit = parameter.maxBytes, value.utf8.count > limit {
-          throw .parameter(
-            .invalid, parameter.name,
-            "\(parameter.name) is \(value.utf8.count) bytes, past the \(limit) a "
-              + "\(tool.name.rawValue)'s \(parameter.name) holds: say it in fewer, and put what is longer "
-              + "(a log, a diff) where the finding's fix is")
-        }
+      case .prose(let limit) where value.utf8.count > limit:
+        throw .parameter(
+          .invalid, parameter.name,
+          "\(parameter.name) is \(value.utf8.count) bytes, past the \(limit) a "
+            + "\(tool.name.rawValue)'s \(parameter.name) holds: say it in fewer, and put what is longer "
+            + "(a log, a diff) where the finding's fix is")
+      case .prose where value.allSatisfy(\.isWhitespace):
+        throw .parameter(
+          .invalid, parameter.name,
+          "\(parameter.name) holds spaces and line ends alone, which tell its reader nothing: give it in words: "
+            + parameter.help)
       case .integer where Int64(value) == nil:
         throw .parameter(
           .invalid, parameter.name,
@@ -180,7 +180,7 @@ extension Routes {
       case .flag where value != "true" && value != "false":
         throw .parameter(
           .invalid, parameter.name, "\(parameter.name) is \(shown), not true or false")
-      case .integer, .count, .time, .choice, .flag:
+      case .text, .prose, .integer, .count, .time, .choice, .flag:
         break
       }
     }
@@ -192,9 +192,9 @@ extension Routes {
     switch name {
     case .groups: return .lines(try await query(.groups, arguments, now: now))
     case .operations: return .lines(try await query(.operations, arguments, now: now))
-    case .trace: return .lines(try await query(.trace, arguments, now: now))
+    case .trace: return .lines(try await trace(arguments))
     case .logs: return .lines(try await query(.logs, arguments, now: now))
-    case .event: return .lines(try await query(.event, arguments, now: now))
+    case .event: return .lines(try await event(arguments))
     case .findings:
       return .lines(try await findings(arguments, now: now))
     case .brief:

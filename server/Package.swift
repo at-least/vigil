@@ -86,6 +86,7 @@ let package = Package(
         .product(name: "NIOHTTP1", package: "swift-nio"),
       ],
       swiftSettings: strict),
+    .testTarget(name: "OutboundTests", dependencies: ["Outbound"], swiftSettings: strict),
     .target(
       name: "Ingest",
       dependencies: [
@@ -154,8 +155,9 @@ let package = Package(
     .executableTarget(
       name: "vigil",
       dependencies: [
-        "HTTP", "Service", "Store", "Blobs", "Domain", "Tools", "Outbound", "Journal", "CVersion",
-        "Verify",
+        "AgentAnswers", "HTTP", "Service", "Store", "Blobs", "Domain", "Tools", "Outbound",
+        "Journal",
+        "CVersion", "Verify",
         .product(name: "Logging", package: "swift-log"),
         .product(name: "VigilWire", package: "swift"),
         "Symbolicate",

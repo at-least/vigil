@@ -1,3 +1,5 @@
+import AgentAnswers
+import Domain
 import Foundation
 import Outbound
 import Tools
@@ -62,8 +64,9 @@ func runTool(_ tool: Tool, _ arguments: [String], settings: Settings) async -> I
   if (300..<400).contains(response.status) {
     FileHandle.standardError.write(
       Data(
-        ("vigil: \(target.absoluteString) answered \(response.status), a redirect to "
-          + "\(response.header("Location") ?? "another address"), which is not followed: set VIGIL_URL to "
+        ("vigil: \(withoutQuery(target.absoluteString)) answered \(response.status), a redirect to "
+          + "\(response.header("Location").map { shownBack(withoutQuery($0)) } ?? "another address"), which is not "
+          + "followed: set VIGIL_URL to "
           + "the address vigil itself answers at\n").utf8))
     return 1
   }
@@ -75,6 +78,12 @@ func runTool(_ tool: Tool, _ arguments: [String], settings: Settings) async -> I
   }
 }
 
+/// What was given or answered as the CLI's own words say it back, which a terminal shows: quoted and cut as an answer does
+/// a client's text, with nothing the terminal would act on.
+func shownBack(_ text: String) -> String {
+  withoutActingCharacters(quoted(text, atMost: maxFieldBytes))
+}
+
 /// `--name value`, `--name=value`, and `--flag` for a flag; a name the tool does not take is sent on, for the server
 /// to refuse in the one error shape.
 func parse(_ arguments: [String], for tool: Tool) -> Result<Arguments, Mistake> {
@@ -83,7 +92,8 @@ func parse(_ arguments: [String], for tool: Tool) -> Result<Arguments, Mistake> 
   while let word = rest.popFirst() {
     guard word.hasPrefix("--"), word.count > 2 else {
       return .failure(
-        Mistake(words: "\(word) is not --<parameter>: the tool takes no positional argument"))
+        Mistake(
+          words: "\(shownBack(word)) is not --<parameter>: the tool takes no positional argument"))
     }
     let name = String(word.dropFirst(2))
     if let equals = name.firstIndex(of: "=") {
@@ -94,13 +104,14 @@ func parse(_ arguments: [String], for tool: Tool) -> Result<Arguments, Mistake> 
     } else if let value = rest.popFirst() {
       parsed.append(.init(name: name, value: value))
     } else {
-      return .failure(Mistake(words: "--\(name) takes a value"))
+      return .failure(Mistake(words: "\(shownBack(word)) takes a value"))
     }
   }
   // a verb's body is a JSON object, which would hold one of the two in silence
   for (index, argument) in parsed.enumerated()
   where parsed[..<index].contains(where: { $0.name == argument.name }) {
-    return .failure(Mistake(words: "--\(argument.name) is given twice: give it once"))
+    return .failure(
+      Mistake(words: "\(shownBack("--" + argument.name)) is given twice: give it once"))
   }
   return .success(Arguments(parsed))
 }
@@ -118,14 +129,8 @@ func usage(of tool: Tool) -> String {
   lines.append("")
   lines.append(tool.description)
   for parameter in tool.parameters {
-    let taken =
-      switch parameter.kind {
-      case .choice(let words): " (one of \(words.joined(separator: ", ")))"
-      case .count(let range): " (\(range.lowerBound) to \(range.upperBound))"
-      case .text, .integer, .time, .flag: ""
-      }
     lines.append(
-      "  --\(parameter.name)  \(parameter.help)\(taken)\(parameter.isRequired ? " (required)" : "")"
+      "  --\(parameter.name)  \(parameter.help)\(parameter.taken)\(parameter.isRequired ? " (required)" : "")"
     )
   }
   return lines.joined(separator: "\n")

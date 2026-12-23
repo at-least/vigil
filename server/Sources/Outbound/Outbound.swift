@@ -37,6 +37,12 @@ public struct OutboundResponse: Sendable {
   }
 }
 
+/// A URL's text without its query, which holds a call's every argument, a text to search for too: what is said of an
+/// address names it alone.
+public func withoutQuery(_ url: String) -> String {
+  String(url.prefix { $0 != "?" && $0 != "#" })
+}
+
 public enum OutboundError: Error, Sendable, CustomStringConvertible {
   /// No answer came: the address refused, the name did not resolve, the connection broke.
   case unreachable(URL, reason: String)
@@ -45,10 +51,12 @@ public enum OutboundError: Error, Sendable, CustomStringConvertible {
 
   public var description: String {
     switch self {
-    case .unreachable(let url, let reason): "\(url.absoluteString) did not answer: \(reason)"
-    case .timedOut(let url, let after): "\(url.absoluteString) did not answer within \(after)"
+    case .unreachable(let url, let reason):
+      "\(withoutQuery(url.absoluteString)) did not answer: \(reason)"
+    case .timedOut(let url, let after):
+      "\(withoutQuery(url.absoluteString)) did not answer within \(after)"
     case .answerTooLarge(let url, let limit):
-      "\(url.absoluteString) answered more than \(limit) bytes"
+      "\(withoutQuery(url.absoluteString)) answered more than \(limit) bytes"
     }
   }
 }

@@ -230,13 +230,17 @@ private func listedTools(_ server: Server, token: String) async throws -> [Liste
   try await withFolder { folder in
     let agent = try await newErrors(folder, exits: [javaCrash(pid: 1, message: "x")])
     try await withServer(in: folder, clockOffsetSeconds: 2 * hourSeconds) { server in
-      for blank in ["", " \n\t"] {
+      for (blank, code, words) in [
+        ("", "PARAMETER_ERROR.REQUIRED", "note: text is required"),
+        (" \n\t", "PARAMETER_ERROR.INVALID", "text holds spaces and line ends alone, "),
+      ] {
         let refused = try await verb(
           server, token: agent, ["note", "--id", "1", "--text", blank])
         #expect(refused.end == .exited(2))
         let refusal = try errors(Data(refused.stdout.utf8)).first
-        #expect(refusal?.code == "PARAMETER_ERROR.REQUIRED")
+        #expect(refusal?.code == code)
         #expect(refusal?.source?.parameter == "text")
+        #expect(refusal?.detail.contains(words) == true, "\(refusal?.detail ?? "")")
       }
       try await must(server, token: agent, ["note", "--id", "1", "--text", "  indented\nplain"])
       let markdown = try await brief(server, token: agent, "1")

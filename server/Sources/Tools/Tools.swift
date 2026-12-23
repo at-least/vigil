@@ -12,7 +12,10 @@ public enum ToolName: String, Sendable, CaseIterable {
 
 public struct Parameter: Sendable {
   public enum Kind: Equatable, Sendable {
+    /// What a query looks for or names, spaces and all.
     case text
+    /// Words for whoever reads the finding next, of at most so many UTF-8 bytes and never spaces alone.
+    case prose(maxBytes: Int)
     /// A whole number, passed on as written.
     case integer
     /// How many: a whole number of the range.
@@ -29,8 +32,15 @@ public struct Parameter: Sendable {
   public var help: String
   public var kind: Kind
   public var isRequired: Bool
-  /// The most UTF-8 bytes of a text; nil for one whose use bounds it.
-  public var maxBytes: Int?
+
+  /// The words or the numbers it takes and no other, to follow its help; empty where its help says what it takes.
+  public var taken: String {
+    switch kind {
+    case .choice(let words): " (one of \(words.joined(separator: ", ")))"
+    case .count(let range): " (\(range.lowerBound) to \(range.upperBound))"
+    case .text, .prose, .integer, .time, .flag: ""
+    }
+  }
 }
 
 /// The most bytes of a note or of a verb's reason: a finding's brief shows them whole or cut, and no log grows by
@@ -66,7 +76,7 @@ public let tools: [Tool] = [
   Tool(
     name: .status,
     summary:
-      "A session's first call: each service's newest deploy beside the time before it, its open findings by rule, and "
+      "Each service's newest deploy beside the time before it, its open findings by rule, and "
       + "what keeps findings from coming or moving",
     details:
       "A project too long for the answer is one line that names the call with --project, which reads it whole.",
@@ -189,8 +199,7 @@ public let tools: [Tool] = [
     parameters: [
       findingID,
       Parameter(
-        name: "text", help: "the note", kind: .text, isRequired: true,
-        maxBytes: maxVerbTextBytes),
+        name: "text", help: "the note", kind: .prose(maxBytes: maxVerbTextBytes), isRequired: true),
     ], path: "/api/v1/findings/note", method: .post),
   Tool(
     name: .dismiss, summary: "Dismiss a finding that needs no fix",
@@ -202,16 +211,17 @@ public let tools: [Tool] = [
     parameters: [
       findingID,
       Parameter(
-        name: "reason", help: "why no fix is needed", kind: .text, isRequired: true,
-        maxBytes: maxVerbTextBytes),
+        name: "reason", help: "why no fix is needed", kind: .prose(maxBytes: maxVerbTextBytes),
+        isRequired: true),
     ], path: "/api/v1/findings/dismiss", method: .post),
   Tool(
     name: .reopen, summary: "Reopen a dismissed finding", details: "",
     parameters: [
       findingID,
       Parameter(
-        name: "reason", help: "why the dismissal was wrong", kind: .text, isRequired: true,
-        maxBytes: maxVerbTextBytes),
+        name: "reason", help: "why the dismissal was wrong",
+        kind: .prose(maxBytes: maxVerbTextBytes),
+        isRequired: true),
     ], path: "/api/v1/findings/reopen", method: .post),
 ]
 

@@ -356,12 +356,31 @@ func aStopIsNoFailureInTheJournal(freeWrites: Int, inWorker: Bool) async throws 
           ["logs"] + ofShop + ["--to", to, "--text", "cart"],
           "--from \(before(6)), the last quarter of its window, or with --severity warn, which"
         ),
+        (
+          // no line of info is left out by asking for it, and a skip is of the rows of the call it was given with
+          ["logs"] + ofShop
+            + ["--to", to, "--text", "cart", "--severity", "info", "--skip", "50"],
+          "or with --severity warn, which reads the lines at or above it alone, without --skip"
+        ),
+        (
+          ["logs"] + ofShop + ["--to", to, "--severity", "error"],
+          "takes as long: ask it with --from \(before(6)), the last quarter of its window\n"
+        ),
+        (
+          ["groups"] + ofShop + ["--from", before(192), "--to", to, "--skip", "50"],
+          "--from \(before(48)), the last quarter of its window, without --skip\n"
+        ),
+        // a window that is refused says so, whatever the database does
+        (
+          ["logs"] + ofShop + ["--from", before(192), "--to", to, "--skip", "50"],
+          "hours one logs answer reads: give --to "
+        ),
         (["status"], "ask it with --project <slug>, which reads that project alone"),
         (["findings"], "takes as long: no argument of it reads less"),
       ] {
         let late = try await server.run(arguments, environment: ["VIGIL_TOKEN=\(agent)"])
         let detail = try errors(Data(late.stdout.utf8)).first?.detail ?? late.stdout
-        #expect(detail.contains(words), "\(arguments): \(detail)")
+        #expect((detail + "\n").contains(words), "\(arguments): \(detail)")
       }
       let byMCP = try await mcpCall(
         server, token: agent,
@@ -371,7 +390,7 @@ func aStopIsNoFailureInTheJournal(freeWrites: Int, inWorker: Bool) async throws 
       let counted = try server.journal().filter {
         $0.contains(#""msg":"tool""#) && $0.contains(#""outcome":"QUERY_TIMEOUT""#)
       }
-      #expect(counted.count == 8, "\(counted)")
+      #expect(counted.count == 11, "\(counted)")
       // what no limit times (ingest, the passes) goes on
       #expect(try await server.send(.get, "/health").status == 200)
       try FileManager.default.removeItem(at: lever.file)

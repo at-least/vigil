@@ -17,13 +17,21 @@ import VigilHarness
       ),
       (["token", "revoke", "nosuch"], "no token is named nosuch"),
       (["frobnicate"], "Unexpected argument 'frobnicate'"),
-      (["logs", "shop"], "shop is not --<parameter>"),
+      (["logs", "shop"], "vigil logs: \"shop\" is not --<parameter>"),
+      // what a terminal would act on is shown
+      (["logs", "a\u{1b}[2K\nb"], "vigil logs: \"a?[2K\\nb\" is not --<parameter>"),
+      (["logs", "--a\u{1b}[2K"], "vigil logs: \"--a?[2K\" takes a value"),
+      (["logs", "--limit", "1", "--limit", "2"], "vigil logs: \"--limit\" is given twice"),
     ]
     for (arguments, words) in cases {
       let run = try await server.run(arguments, environment: ["VIGIL_TOKEN=\(token)"])
       #expect(run.end == .exited(2), "\(arguments)")
       #expect(run.stderr.contains(words), "\(arguments): \(run.stderr)")
     }
+    let wide = String(repeating: "w", count: 10_000)
+    let cut = try await server.run(["logs", wide], environment: ["VIGIL_TOKEN=\(token)"])
+    #expect(cut.stderr.contains("_bytes is not --<parameter>"), "\(cut.stderr)")
+    #expect(!cut.stderr.contains(wide), "\(cut.stderr)")
     let unknown = try await server.run(
       ["logs", "--project", "nosuch", "--service", "android"], environment: ["VIGIL_TOKEN=\(token)"]
     )
@@ -102,14 +110,19 @@ import VigilHarness
     try await withServer(in: folder) { server in
       let token = try await createToken(server, "daily-agent")
       let location = server.url.absoluteString + "/api/v1/status"
-      try await withRedirectingAddress(in: folder.appending(path: "redirect"), location: location) {
+      try await withRedirectingAddress(
+        in: folder.appending(path: "redirect"), location: location + "?project=shop"
+      ) {
         redirecting, asked in
         let run = try await redirecting.run(
-          ["status"], environment: ["VIGIL_TOKEN=\(token)"])
+          ["status", "--project", "shop"], environment: ["VIGIL_TOKEN=\(token)"])
         #expect(run.end == .exited(1), "\(run.stderr)")
+        // each named without the call's arguments
         #expect(
-          run.stderr.contains("a redirect to \(location), which is not followed"), "\(run.stderr)")
-        #expect(asked() == ["/api/v1/status"])
+          run.stderr.contains(
+            "/api/v1/status answered 302, a redirect to \"\(location)\", which is not followed"),
+          "\(run.stderr)")
+        #expect(asked() == ["/api/v1/status?project=shop"])
         let calls = try server.journal().filter { $0.contains(#""msg":"tool""#) }
         #expect(calls.isEmpty, "\(calls)")
       }

@@ -5,94 +5,122 @@ import Service
 import Tools
 
 extension Routes {
-  /// The five queries, each the text it answers.
-  func query(_ name: QueryName, _ arguments: Arguments, now: Timestamp) async throws -> String {
-    do {
+  /// A query of a service in a window, the text it answers. One that ran past its time is told what reads less of the
+  /// window it read.
+  func query(_ name: WindowedQuery, _ arguments: Arguments, now: Timestamp) async throws -> String {
+    let clock: WindowClock =
       switch name {
-      case .groups:
-        let window = try askedWindow(arguments, now: now, by: .servers)
-        let skip = arguments.number("skip") ?? 0
-        guard let group = arguments.number("group") else {
-          return try await service.groups(
-            slug: arguments["project"] ?? "", service: arguments["service"] ?? "", window: window,
-            skip: skip
-          ).text
-        }
-        return try await service.group(
-          GroupID(rawValue: Int64(group)), slug: arguments["project"] ?? "",
-          service: arguments["service"] ?? "", window: window, skip: skip
-        ).text
-      case .operations:
-        let window = try askedWindow(arguments, now: now, by: .servers)
-        guard let operation = arguments["name"] else {
-          return try await service.operations(
-            slug: arguments["project"] ?? "", service: arguments["service"] ?? "", window: window,
-            skip: arguments.number("skip") ?? 0
-          ).text
-        }
-        guard arguments["skip"] == nil else {
-          throw APIError.parameter(
-            .illegal, "skip",
-            "skip leaves out the first operations of the list, and name asks for one")
-        }
-        return try await service.operation(
-          operation, slug: arguments["project"] ?? "", service: arguments["service"] ?? "",
-          window: window
-        ).text
-      case .trace:
-        return try await service.trace(try askedTrace(arguments), slug: arguments["project"] ?? "")
-          .text
-      case .logs:
-        return try await service.logs(
-          slug: arguments["project"] ?? "", service: arguments["service"] ?? "",
-          window: try askedWindow(arguments, now: now, by: .instances),
-          severity: arguments["severity"].flatMap(Severity.init(rawValue:)),
-          instance: arguments["instance"], attribute: try askedAttribute(arguments),
-          holds: arguments["text"], skip: arguments.number("skip") ?? 0,
-          limit: arguments.number("limit") ?? defaultLogsPage
-        ).text
-      case .event:
-        let id = arguments.number("id") ?? 0
-        guard
-          let event = try await service.event(
-            ReportID(rawValue: Int64(id)), skip: arguments.number("skip") ?? 0)
-        else {
-          throw APIError(
-            status: .notFound, code: .notFound,
-            detail:
-              "no event has the id \(id): groups --group lists a group's, and trace a trace's",
-            parameter: "id")
-        }
-        return event.text
+      case .groups, .operations: .servers
+      case .logs: .instances
       }
+    let window: Window
+    do {
+      window = try askedWindow(arguments, now: now, by: clock)
+    } catch {
+      throw words(error, narrower: [])
+    }
+    do {
+      return try await answer(name, arguments, in: window)
+    } catch QueryRefusal.timedOut {
+      throw words(.timedOut, narrower: narrower(name, arguments, than: window))
     } catch let refusal as QueryRefusal {
-      throw words(refusal, narrower: narrower(name, arguments, now: now))
+      throw words(refusal, narrower: [])
     }
   }
 
-  /// What reads less than the query as it was asked: the last quarter of its window, and what leaves out most of its rows.
-  private func narrower(_ name: QueryName, _ arguments: Arguments, now: Timestamp) -> [String] {
-    let clock: WindowClock
-    var narrower: [String] = []
+  private func answer(_ name: WindowedQuery, _ arguments: Arguments, in window: Window) async throws
+    -> String
+  {
+    let (slug, service) = (arguments["project"] ?? "", arguments["service"] ?? "")
+    let skip = arguments.number("skip") ?? 0
     switch name {
-    case .trace, .event: return []
-    case .groups: clock = .servers
+    case .groups:
+      guard let group = arguments.number("group") else {
+        return try await self.service.groups(
+          slug: slug, service: service, window: window, skip: skip
+        ).text
+      }
+      return try await self.service.group(
+        GroupID(rawValue: Int64(group)), slug: slug, service: service, window: window, skip: skip
+      ).text
     case .operations:
-      clock = .servers
+      guard let operation = arguments["name"] else {
+        return try await self.service.operations(
+          slug: slug, service: service, window: window, skip: skip
+        ).text
+      }
+      guard arguments["skip"] == nil else {
+        throw APIError.parameter(
+          .illegal, "skip",
+          "skip leaves out the first operations of the list, and name asks for one")
+      }
+      return try await self.service.operation(
+        operation, slug: slug, service: service, window: window
+      ).text
+    case .logs:
+      return try await self.service.logs(
+        slug: slug, service: service, window: window, severity: askedSeverity(arguments),
+        instance: arguments["instance"], attribute: try askedAttribute(arguments),
+        holds: arguments["text"], skip: skip, limit: arguments.number("limit") ?? defaultLogsPage
+      ).text
+    }
+  }
+
+  func trace(_ arguments: Arguments) async throws -> String {
+    let id = try askedTrace(arguments)
+    do {
+      return try await service.trace(id, slug: arguments["project"] ?? "").text
+    } catch {
+      throw words(error, narrower: [])
+    }
+  }
+
+  func event(_ arguments: Arguments) async throws -> String {
+    let id = arguments.number("id") ?? 0
+    let event: EventAnswer?
+    do {
+      event = try await service.event(
+        ReportID(rawValue: Int64(id)), skip: arguments.number("skip") ?? 0)
+    } catch {
+      throw words(error, narrower: [])
+    }
+    guard let event else {
+      throw APIError(
+        status: .notFound, code: .notFound,
+        detail: "no event has the id \(id): groups --group lists a group's, and trace a trace's",
+        parameter: "id")
+    }
+    return event.text
+  }
+
+  /// What reads less than the query as it was asked: the last quarter of its window, and what leaves out most of its rows.
+  /// A skip counts the rows of the call it was given with, so none goes with a call that reads others.
+  private func narrower(_ name: WindowedQuery, _ arguments: Arguments, than window: Window)
+    -> [String]
+  {
+    let quarter = (window.to.rawValue - window.from.rawValue) / 4
+    let from = Timestamp(clampingMilliseconds: window.to.adding(-quarter).milliseconds)
+    var narrower = ["--from \(shown(from)), the last quarter of its window"]
+    switch name {
+    case .groups: break
+    case .operations:
       if arguments["name"] == nil {
         narrower.append("--name <an operation's name>, which reads that one alone")
       }
     case .logs:
-      clock = .instances
-      if arguments["severity"] == nil {
+      if (askedSeverity(arguments) ?? .info) < .warn {
         narrower.append("--severity warn, which reads the lines at or above it alone")
       }
     }
-    // a window that was refused is worded by its own refusal
-    guard let window = try? askedWindow(arguments, now: now, by: clock) else { return narrower }
-    let quarter = (window.to.rawValue - window.from.rawValue) / 4
-    let from = Timestamp(clampingMilliseconds: window.to.adding(-quarter).milliseconds)
-    return ["--from \(shown(from)), the last quarter of its window"] + narrower
+    if arguments["skip"] != nil {
+      narrower[narrower.count - 1] += ", without --skip"
+    }
+    return narrower
+  }
+
+  /// The least severity asked for, a word the tool table takes; nil of a call for every line.
+  private func askedSeverity(_ arguments: Arguments) -> Severity? {
+    arguments["severity"].flatMap(Severity.init(rawValue:))
   }
 
   /// The window `from` and `to` ask for, each checked by the tool table to be a time.
@@ -131,9 +159,9 @@ extension Routes {
   }
 }
 
-/// The tools that read further than `status` and a brief.
-enum QueryName {
-  case groups, operations, trace, logs, event
+/// The queries of a service in a window.
+enum WindowedQuery {
+  case groups, operations, logs
 }
 
 extension Arguments {

@@ -719,22 +719,26 @@ no quote.
   `next:` line, the call that reads on: its `--skip` is how many rows, or parts, were read, as a page's rows have an
   order of their own and no one id to go on from, and its window the one this page read, so a later page is of the same
   rows. A report read late still counts at the minute it arrived in, and may move a group between two pages: a page is
-  of what is stored as it is read, and a session that must have every group reads the pages again. A page holds one row at least, whatever the texts beside it, so that call always goes on. Of every other list the
-  head line says what was cut and what has the rest: an earlier `--to` has older hours and releases, `logs` a trace's
-  lines, the body an event's exceptions and frames; a trace's further operations that ended ok, and an operation's rarer
-  reasons, no call lists. What the rows of a table share (a release, an instance, a trace)
-  is a small table before them, named by its number, so no row repeats a commit's or a trace's whole id. Counts are by
-  whole minutes (installs by whole hours), each estimate with those sampled beside it as `estimate/sampled`, the
-  problems whole. Every answer's head line says `no data` for empty (zeros read as a quiet hour), where a partial window
-  starts, and what cut it; a window that ends before the kept days is a refusal, but of `logs`, whose times are not
-  the server's. A window is `from`/`to`, the last `defaultWindowHours` when left out, echoed in the head line; that of
-  the counts then ends with the last whole minute, as the one still filling would order a list anew between its pages,
-  so a `from` in the filling minute is refused, and the refusal says where the window ends. A time is written and taken
-  in one form, ISO 8601 in UTC
-  with milliseconds where it has any (`shown`, `time(shown:)`), so one an answer printed is the next call's argument as
-  it stands. An argument given twice, at the CLI or in the API's URL, is refused, as one of the two would be left out in
-  silence; in a JSON object, a verb's body or MCP's arguments, the reader of JSON has left one out before vigil sees it.
-  One given empty is refused too, as an answer to the call without it would be of more than was asked.
+  of what is stored as it is read, and a session that must have every group reads the pages again. A page holds one row
+  at least, whatever the texts beside it, so that call always goes on. Of every other list the head line says what was
+  cut and what has the rest: an earlier `--to` has older hours and releases, `logs` a trace's lines, the body an event's
+  exceptions and frames; a trace's further operations that ended ok, and an operation's rarer reasons, no call lists.
+  What the rows of a table share (a release, an instance, a trace) is a small table before them, named by its number, so
+  no row repeats a commit's or a trace's whole id. Counts are by whole minutes (installs by whole hours), each estimate
+  with those sampled beside it as `estimate/sampled`, the problems whole. Every answer's head line says `no data` for
+  empty (zeros read as a quiet hour), where a partial window starts, and what cut it; a window that ends before the kept
+  days is a refusal, but of `logs`, whose times are not the server's. A window is `from`/`to`, the last
+  `defaultWindowHours` when left out, echoed in the head line; that of the counts then ends with the last whole minute,
+  as the one still filling would order a list anew between its pages, so a `from` in the filling minute is refused, and
+  the refusal says where the window ends. A time is written and taken in one form, ISO 8601 in UTC with milliseconds
+  where it has any (`shown`, `time(shown:)`), so one an answer printed is the next call's argument as it stands. An
+  argument given twice, at the CLI or in the API's URL, is refused, as one of the two would be left out in silence; in a
+  JSON object, a verb's body or MCP's arguments, the reader of JSON has left one out before vigil sees it. One given
+  empty is refused too, as an answer to the call without it would be of more than was asked, and so is a note's text or
+  a verb's reason of spaces alone (`Parameter.Kind.prose`), which tells its reader nothing. A refusal says what the
+  argument takes, an empty one's too. The CLI refuses what is no argument itself, in the words it says back quoted and
+  cut the same way, and names an address that did not answer, or answered with a redirect, without its query, which
+  holds a call's arguments.
 - **One error shape** everywhere, App Store Connect's: `errors[]` of status, `code`, title, detail, `source.parameter`,
   and `meta.retry_after_seconds` in the body (and in `Retry-After`), since MCP hands a model the body alone. A tool's
   refusal says an argument back as an answer does a client's text, quoted and cut (`shownArgument`), its name in
@@ -744,13 +748,13 @@ no quote.
   hide what debugging needs.
 - Agent reads run on the pool's read-only connections, each interrupted past `queryTimeLimit` and answered
   `QUERY_TIMEOUT` (504; the CLI exits 1, as the call was no mistake), which names the arguments that would have read
-  less: the last quarter of the window it asked, one operation, one project, lines of warn and above. Of a
-  service that stores `rowsPerDayBudget` rows a day no call passes it, measured on a database of `keptDays` such days
-  whose service ran each of `maxOperationNames` names in every minute, for itself and for a service that calls it: the
-  longest, a list of operations over all of them, adds up each minute's durations of each operation it lists, which
-  it reads side by side as `operation_minutes` is kept in its key's order (4). A reader in WAL mode never waits on the writer,
-  so a read answers `BUSY` (503, with when to ask again) only when other reads held every reader for that whole time and it
-  never ran (the lever's `crowded`). The interrupt is held on a Store of the test's own, and the answer through the entry
+  less: the last quarter of the window it asked, one operation, one project, lines of warn and above. Of a service that
+  stores `rowsPerDayBudget` rows a day no call passes it, measured on a database of `keptDays` such days whose service
+  ran each of `maxOperationNames` names in every minute, for itself and for a service that calls it: the longest, a list
+  of operations over all of them, adds up each minute's durations of each operation it lists, which it reads side by
+  side as `operation_minutes` is kept in its key's order (4). A reader in WAL mode never waits on the writer, so a read
+  answers `BUSY` (503, with when to ask again) only when other reads held every reader for that whole time and it never
+  ran (the lever's `crowded`). The interrupt is held on a Store of the test's own, and the answer through the entry
   points by `DATABASE_FAILS_WHILE`'s `late` (5.5), since a read that really runs that long is no test.
 - **Every tool call is counted**, refused ones too: a journal line (tool, token, duration, outcome, the answer's
   bytes) and a `tool_days` count, in the call's own transaction for a verb that writes, and in one of its own after a
