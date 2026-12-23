@@ -750,7 +750,7 @@ func serverSDKPins(_ files: [RepositoryFile]) -> [Finding] {
 /// swift-syntax for its checks, OneRPC for GenerateAPI, and ProcessRunner, which starts and ends the programs they run.
 let gatePackages = [
   "https://github.com/swiftlang/swift-syntax.git", "https://github.com/at-least/one-rpc.git",
-  "https://github.com/at-least/ProcessRunner.git",
+  "https://github.com/at-least/process-runner.git",
 ]
 
 /// The server's dependencies are those server/SPEC.md section 10 lists and no other. The server package's are held

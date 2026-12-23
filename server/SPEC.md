@@ -1412,7 +1412,7 @@ Each was met in the Go server this one replaces or in the Swift ports, but 16, w
     every descriptor from 3 itself and starting with no signal blocked, which the tasks' threads block) is the one way
     a program is run, a test's command through its `run`; a swift-syntax check refuses `Process` and `NSTask` in
     every target, and the C library's spawn, fork and exec calls outside VigilHarness; the package
-    checks/, which the check does not read, runs every program by posix_spawn too (github.com/at-least/ProcessRunner). A child's end says whether
+    checks/, which the check does not read, runs every program by posix_spawn too (github.com/at-least/process-runner). A child's end says whether
     it exited or a signal ended it (`ChildEnd`), so a signal's number is never read as an exit status.
 
 16. **A sampled count read as the whole, or the whole as sampled.** A rate of weights over a count of records, or a

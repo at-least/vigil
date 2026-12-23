@@ -15,7 +15,7 @@ let strict: [SwiftSetting] = [
 ]
 
 let processRunner: Target.Dependency = .product(
-  name: "ProcessRunner", package: "ProcessRunner")
+  name: "ProcessRunner", package: "process-runner")
 
 let package = Package(
   name: "vigil-checks",
@@ -26,7 +26,7 @@ let package = Package(
     // writes both sides of the SDKs' API from one schema
     .package(url: "https://github.com/at-least/one-rpc.git", exact: "0.23.3"),
     // starts the programs they run, and ends each with all it started
-    .package(url: "https://github.com/at-least/ProcessRunner.git", exact: "0.5.1"),
+    .package(url: "https://github.com/at-least/process-runner.git", exact: "0.6.0"),
   ],
   targets: [
     // what is read of the release binary and its journal, from what the tools and the server print
@@ -37,6 +37,9 @@ let package = Package(
       name: "ShellCheckTestdata", dependencies: [processRunner], swiftSettings: strict),
     .testTarget(
       name: "ShellCheckTestdataTests", dependencies: [processRunner, "ShellCheckTestdata"],
+      swiftSettings: strict),
+    .testTarget(
+      name: "ReleaseSmokeTests", dependencies: [processRunner, "ReleaseSmoke"],
       swiftSettings: strict),
     .testTarget(
       name: "ReleaseCheckTests", dependencies: [processRunner, "ReleaseCheck"],
