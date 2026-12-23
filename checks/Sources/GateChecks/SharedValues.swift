@@ -81,6 +81,15 @@ private func serversName(_ what: String, _ name: String) -> SharedValue {
     places: [constant(domain + "Text.swift", name), constant(serverSDK, name)])
 }
 
+/// What DESIGN.md tells a server's builder to have, which the root's package asks for: SwiftPM refuses what lacks it.
+private func toldToServers(_ what: String, root: String, design: String) -> SharedValue {
+  SharedValue(
+    what: what,
+    why:
+      "a server set up by DESIGN.md is refused by SwiftPM where the root's package asks for more",
+    places: [text(SwiftSDKManifest.root.path, root), text("DESIGN.md", design)])
+}
+
 /// A package the servers' SDK and the server both take, by the last part of its URL: the SDK in its own package and in
 /// the root's, which a server takes it by.
 func sdkFloor(_ package: String) -> SharedValue {
@@ -341,6 +350,14 @@ let sharedValues: [SharedValue] =
           "server/Tests/AcceptanceTests/IOSEndToEndTests.swift",
           #"onegate simulator "([^"]+)" newest"#),
       ]),
+  ]
+  + [
+    toldToServers(
+      "the oldest macOS VigilServer is built for", root: #"\.macOS\(\.v(\d+)\)"#,
+      design: #"\.macOS\(\.v(\d+)\)"#),
+    toldToServers(
+      "the oldest Swift the root's package is built by", root: #"swift-tools-version: ([\d.]+)"#,
+      design: #"Swift ([\d.]+) or later"#),
   ]
   // each package the servers' SDK takes by its URL
   + serverSDKPackages.filter { $0.source.hasPrefix("https:") }.map { sdkFloor($0.name) }

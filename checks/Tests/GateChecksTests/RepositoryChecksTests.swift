@@ -454,9 +454,19 @@ private func root(_ old: String, with new: String) throws -> [Finding] {
       with: "    .target(name: \"Extras\"),\n    .target(name: \"VigilServerWire\"),"
     ).map(\.message) == [
       "has the library targets [\"VigilWire\", \"VigilSDK\", \"Extras\", \"VigilServerWire\", \"VigilServerTrait\", "
-        + "\"VigilServer\"], want VigilWire, VigilSDK, VigilServerWire, VigilServerTrait then VigilServer alone: an app's "
+        + "\"VigilServer\"], want VigilWire, VigilSDK, VigilServerWire, VigilServerTrait and VigilServer alone: an app's "
         + "batch's types and its SDK, and a server's, with what refuses a build of its SDK without the trait"
     ])
+  // their order is no matter
+  #expect(
+    try root(
+      "    .target(name: \"VigilServerWire\"),\n    .target(name: \"VigilServerTrait\"),",
+      with: "    .target(name: \"VigilServerTrait\"),\n    .target(name: \"VigilServerWire\"),")
+      == [])
+  #expect(
+    try root(
+      "\"VigilServerTrait\", \"VigilServerWire\",",
+      with: "\"VigilServerWire\", \"VigilServerTrait\",") == [])
   // an app's target takes no product, under the trait or not
   #expect(
     try root(
@@ -495,7 +505,7 @@ private let withServer = sdkManifest.replacing(
   #expect(
     swiftSDKManifest(sdkManifest, .sdk).map(\.message) == [
       "has the library targets [\"VigilWire\", \"VigilSDK\"], want VigilWire, VigilSDK, VigilWireServer, "
-        + "VigilServerWire then VigilServerWireServer alone: the batch's types, which the server takes too, the SDK, "
+        + "VigilServerWire and VigilServerWireServer alone: the batch's types, which the server takes too, the SDK, "
         + "the server's side of the API, which OneRPC writes beside the types, and the servers' API, its types and "
         + "its server's side"
     ])
@@ -611,14 +621,27 @@ private let serverSDK = """
   let nio = resolved([("swift-nio", "2.106.0")])
   #expect(
     said(sdk: nio, root: resolved([("swift-nio", "2.106.1")])).map(\.place) == ["Package.resolved"])
-  #expect(
-    said(sdk: nio, root: "").first?.message.hasSuffix("run swift package --traits Server resolve")
-      == true)
   // what reads too little says so
   #expect(said(sdk: resolved([])).map(\.place) == ["sdk/swift-server/Package.resolved"])
   #expect(said(sdk: "pins").map(\.place) == ["sdk/swift-server/Package.resolved"])
   #expect(
     serverSDKPins([]).map(\.place) == ["sdk/swift-server/Package.resolved", "Package.resolved"])
+}
+
+/// SwiftPM deletes the root's when a command there runs without the trait. A resolve would write another one, of the
+/// newest versions.
+@Test func theRootsPinsThatSwiftPMDeletedAreRefusedOnceWithWhatBringsThemBack() async {
+  let refusal = Finding(
+    place: "Package.resolved",
+    message:
+      "is missing, or is no Package.resolved this reads: SwiftPM deletes it when a command at the repository's root runs "
+      + "without the trait Server. Run git restore Package.resolved, and give that command --traits Server"
+  )
+  let missing = await check(cleanBuildFiles())
+  #expect(missing.filter { $0.place == "Package.resolved" } == [refusal])
+  let unreadable = await check(
+    cleanBuildFiles() + [RepositoryFile(path: "Package.resolved", text: "pins")])
+  #expect(unreadable.filter { $0.place == "Package.resolved" } == [refusal])
 }
 
 /// A registry's package has no revision, and a tag made again is one version of two.
@@ -698,6 +721,9 @@ private let adminSource = RepositoryFile(
       "\(routes):1", "\(routes):2",
     ])
   #expect(places(routes, "\"\"\"\n  run vigil\n  key create shop\n  \"\"\"") == ["\(routes):2"])
+  // a line that begins with a macro is code, and what it opens is a literal
+  #expect(
+    places(routes, "#expect(text == \"\"\"\n  run vigil\n  init\n  \"\"\")") == ["\(routes):2"])
   #expect(places("DESIGN.md", "Its key is made by `vigil\nkey create`.") == ["DESIGN.md:1"])
   #expect(places("DESIGN.md", "on the box vigil runs vigil key create") == ["DESIGN.md:1"])
   #expect(places("scripts/a.sh", "# what vigil\n# init makes") == ["scripts/a.sh:1"])
@@ -721,9 +747,6 @@ private let adminSource = RepositoryFile(
       RepositoryFile(path: "README.md", text: "vigil init"),
     ])
   }
-  // a line that begins with a macro is code, and what it opens is a literal
-  #expect(
-    places(routes, "#expect(text == \"\"\"\n  run vigil\n  init\n  \"\"\")") == ["\(routes):2"])
   let box =
     "names `vigil init`: write `vigil-admin init`, by which an admin command is run on the box with the service's "
     + "settings and user"
@@ -780,6 +803,10 @@ private let adminSource = RepositoryFile(
     ("DESIGN.md", "vigil initTracing, vigil init_db and vigil key create-all"),
     // code above code
     ("server/Sources/Store/Store.swift", "  let sdk = vigil\n  init(path: String) {}"),
+    (
+      "server/Sources/Store/Store.swift",
+      "#expect(text == \"\"\"\n  a\n  \"\"\")\nlet sdk = vigil\ninit(path: String) {}"
+    ),
     ("scripts/a.sh", "run vigil\ninit now"),
     // a literal that ends, and a comment after code, above code
     ("server/Sources/Store/Store.swift", "  let name = \"vigil\"\n  init(path: String) {}"),
@@ -803,10 +830,6 @@ private let adminSource = RepositoryFile(
         .package(url: "\(gatePackages[1])", revision: "4d522d9"),
         .package(url: "\(gatePackages[2])", exact: "0.1.0"),
       ]
-    (
-      "server/Sources/Store/Store.swift",
-      "#expect(text == \"\"\"\n  a\n  \"\"\")\nlet sdk = vigil\ninit(path: String) {}"
-    ),
     )
     """
   #expect(gateDependencies([RepositoryFile(path: path, text: manifest)]) == [])

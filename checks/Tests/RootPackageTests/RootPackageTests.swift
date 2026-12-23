@@ -17,8 +17,8 @@ private struct Resolved: Decodable {
   var pins: [Pin]
 }
 
-/// Runs `body` in a folder with a package of `name` in it, which takes `product` of this repository without the trait and
-/// imports it; the folder is deleted after.
+/// Runs `body` with the path of a package, made in a folder of its own, that takes `product` of this repository without the
+/// trait and imports it, and with that of an empty cache for SwiftPM; the folder is deleted after.
 private func withoutTheTrait<Found>(
   _ product: String, _ body: (_ package: String, _ cache: String) throws -> Found
 ) throws -> Found {
@@ -88,7 +88,11 @@ private func withoutTheTrait<Found>(
   #expect(end != .exited(0))
   let line =
     #".package(url: "https://github.com/at-least/vigil", exact: "<version>", traits: ["Server"])"#
-  #expect(text.contains("In your Package.swift write: \(line)"), "\(text)")
+  // an app that chose this product and a build at the repository's own root end at the same error
+  #expect(
+    text.contains(
+      "In your Package.swift write: \(line) for a server; an app takes the product VigilSDK instead; in vigil's own "
+        + "repository, build with: swift build --target VigilServer --traits Server"), "\(text)")
   #expect(!text.contains("no such module"), "\(text)")
   let design = try String(contentsOf: here.appending(path: "DESIGN.md"), encoding: .utf8)
   #expect(design.contains(line), "DESIGN.md, A server's setup, gives another line")

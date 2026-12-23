@@ -108,6 +108,22 @@ private let swiftFile = """
       + "tests ran the SDK on")
 }
 
+/// DESIGN.md is what a server's builder has before SwiftPM refuses anything.
+@Test func aServersBuilderIsToldWhatTheRootsPackageAsksFor() throws {
+  func findings(design: String) throws -> [Finding] {
+    let files = [
+      "Package.swift": "// swift-tools-version: 6.2\nplatforms: [.iOS(.v18), .macOS(.v15)],",
+      "DESIGN.md": design,
+    ]
+    return try shared("the oldest macOS VigilServer is built for", files)
+      + shared("the oldest Swift the root's package is built by", files)
+  }
+  #expect(try findings(design: "Swift 6.2 or later, `platforms: [.macOS(.v15)]`") == [])
+  #expect(try findings(design: "Swift 6.2 or later, `platforms: [.macOS(.v14)]`").count == 1)
+  #expect(try findings(design: "Swift 6.1 or later, `platforms: [.macOS(.v15)]`").count == 1)
+  #expect(try findings(design: "Swift, on a Mac").map(\.place) == ["DESIGN.md", "DESIGN.md"])
+}
+
 /// One added to the packages the SDK may take is compared with no word more.
 @Test func eachPackageTheServersSDKTakesHasItsFloorCompared() {
   let compared = sharedValues.map(\.what)

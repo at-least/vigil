@@ -71,21 +71,27 @@ An agent configuring a server in Swift follows this; `vigil-admin key create <pr
 whole one, with Hummingbird, which vigil's own tests run.
 
 - The server takes `VigilServer` by this repository's git URL at the apps' SDK tag, with the package trait `Server`, which
-  is off by default. Its Package.swift, of tools version 6.1 or later, as an older one names no trait, holds the package
-  among its `dependencies:` and the product among its target's, `<version>` being the tag's without its `v`:
+  is off by default. It is built by Swift 6.2 or later, which the root Package.swift asks for; its own Package.swift may
+  be of tools version 6.1, and of no older one, which names no trait. That holds the package among its `dependencies:`
+  and the product among its target's, `<version>` being the tag's without its `v`:
 
   ```swift
   .package(url: "https://github.com/at-least/vigil", exact: "<version>", traits: ["Server"])
   .product(name: "VigilServer", package: "vigil")
   ```
 
+  To build on a Mac too it has `platforms: [.macOS(.v15)]`, or a later one: without the line SwiftPM builds it for an
+  older macOS than `VigilServer`'s and refuses that. Linux reads no such line.
   A build without the trait stops at an error that gives the first line; a trait's name written wrongly is refused as the
   packages are resolved. A trait is one for a whole Package.swift and all it takes: one that holds an app and a server
   together pins every package of the server's for the app too, so an app that is to pin vigil alone has a package or an
   Xcode project of its own.
 - `Vigil.run` is given the whole of the server's life, at its entry. Inside it, before anything logs or makes a span:
   `LoggingSystem.bootstrap` with a `MultiplexLogHandler` of the handler the server logs to already and
-  `vigil.logHandler`, and `InstrumentationSystem.bootstrap(vigil.tracer)`. Each is set up once in a process, so a server
+  `vigil.logHandler`, and `InstrumentationSystem.bootstrap(vigil.tracer)`. The first is `Logging`'s and the second
+  `Tracing`'s, so the server's target takes those too, `.product(name: "Logging", package: "swift-log")` and
+  `.product(name: "Tracing", package: "swift-distributed-tracing")`, and its Package.swift names both packages, each at
+  the version the root Package.swift gives or a later one of the same major version. Each is set up once in a process, so a server
   that has another tracer gives it up. What makes the spans is the framework's own middleware, `TracingMiddleware` of
   Hummingbird, added first; a piece of work inside a request that is worth its own count and time is a `withSpan`.
 - The process ends by a graceful stop: `runService()` returns at a SIGTERM, and `Vigil.run` then sends what is left. One
