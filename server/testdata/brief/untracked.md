@@ -14,7 +14,7 @@ The daily pass found group 3, which no finding had named, with events from 2025-
 
 ## Suspect commits
 
-None: the daily pass opened it and no deploy's look has found it since, so no deploy's commits are suspects; Subject, below, names the release it began in.
+None: the daily pass opened it and no deploy's look has found it risen since, so no deploy's commits are suspects; Subject, below, names the release it began in.
 
 ## Subject
 
@@ -30,12 +30,6 @@ first release: "1.9" ("200")
 ## Earlier findings
 
 - Finding 2: newError of group 3, verified by deploy 3.
-
-## Crashes by group
-
-```untrusted
-group 3, 12 events: "java.lang.IllegalStateException: cart is gone"
-```
 
 ## What its events ran on
 

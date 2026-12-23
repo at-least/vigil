@@ -51,14 +51,6 @@ The reasons its kept failures gave, the most frequent first (a problem from outs
 
 - Finding 2: duration of an operation, verified by deploy 3.
 
-## Crashes by group
-
-None.
-
-## What its events ran on
-
-None.
-
 ## Samples
 
 ### Operation 19, started 2025-12-10T21:47:20Z by its process's clock, arrived 2025-12-10T21:48:20Z, process 0f8e2c1a-1111-4222-8333-944455556666
@@ -72,7 +64,7 @@ duration: 350ms
 "items": "2"
 ```
 
-Its trace 4bf92f3577b34da6a3ce929d0e0e4736, each operation under the one it began in (? where that is not shown), from the first one's start:
+Its trace 4bf92f3577b34da6a3ce929d0e0e4736, each operation under the one it began in (? where that is not shown), its start counted from the earliest one's, each by its own instance's clock:
 
 ```untrusted
 +0ms android "checkout" 350ms failed "card declined"

@@ -609,23 +609,25 @@ bare; a word of the server's own that could not stand bare is quoted too, unmark
   `maxBriefBytes` (a guess, measured on no app: a session reads several in one sitting), the same bytes for the same data
   (no time relative to now, no locale). Its sections:
   - Verdict: the look's or the daily pass's numbers, estimated, with those sampled beside them. Of a finding the daily
-    pass opened, also the newest look of a deploy that has found its subject since.
+    pass opened, also the newest look of a deploy that has found its subject risen since.
   - Suspect commits: the range of the deploy whose look the verdict shows. A finding the daily pass opened, which no
-    look has found since, has none.
+    look has found risen since, has none: a look that saw its subject again and found no rise (one event of a crash in
+    the window that judges its fix, or after a baseline) is in Notes, which this section then names.
   - Subject: a group's title, first release and events by release; an operation's count, failure rate and p50 and p95 by
     release, and its most frequent failure reasons.
   - Earlier findings, of its subject.
   - Crashes by group, for crash_rate: the deployed release's crash and hang groups, as an app that logs many errors would
     push its crashes out of the list.
-  - What its events ran on.
+  - What its events ran on, for a group. A section of another kind of subject is left out, never said to be empty.
   - Samples: the subject's first read report or operation and its newest, each with its trace's operations, each under the
     one it began in, and the lines beside it. An app's are its instance's last `sampleLines` in the `sampleLinesWindow`
     before it, by the instance's clock, which wrote its lines too, as an error logged offline arrives long after; a
     platform's report, which a later launch sends and only an exit record of which has a time of the client's, by the
     same time before it arrived. A server's made in a trace are the trace's lines in every service, those of warn and
     above kept first: its process works for many requests at once, so its last lines are mostly another's.
-  - Missing: the release step's gaps of the releases the brief names, and each thing the brief leaves out, with its count
-    and, where another answer has it, the call.
+  - Missing: the release step's gaps of the releases the brief names, and each thing the brief leaves out, with how many
+    of how many are shown and, where another answer has the rest, the call or, where Next or the sample gives its
+    arguments, its tool.
   - Notes: the log. A note is answered here alone, so it is whole while the brief has room, and says how many bytes were
     cut where it has not.
   - Next: what the finding's state asks for and, of an open one, the queries that read further, each with the arguments
@@ -644,7 +646,12 @@ bare; a word of the server's own that could not stand bare is quoted too, unmark
 
   A list shows `maxBriefListRows` at most (a guess, measured on no app), of releases the newest. To fit, the rendering
   keeps fewer samples (the newest last), frames, operations (the sample's own first), lines, notes and gaps in steps down
-  to a floor every list and text of which is cut by count and bytes. A symbol file that named no frame is numbered at its
+  to a floor every list and text of which is cut by count and bytes; the step before it still shows the newest sample. An
+  exception's frames are cut to those known as the app's own first, then the innermost of the others, each run of those
+  left out counted where it stood: a platform's stack holds a dozen frames of the system between the app's two ends. Known
+  as the app's is a frame of its source, one a symbol file named or was tried on (an app uploads those of its own
+  binaries alone), and one inside its APK; an iOS binary's frame without its symbol file is not told from a system's. A
+  symbol file that named no frame is numbered at its
   report's end, as many frames of a report lack the same one. `brief --id setup-<slug>` lists the setup item's gaps with
   their steps (the words `Setup`'s `Gap.step` holds for `status` too) and, under a missing symbol file, the ids of the
   newest `maxLackingReports` reports with a kept body one of whose frames lacked it, each read with `event --id`: an

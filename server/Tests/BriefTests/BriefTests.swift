@@ -96,9 +96,7 @@ func groupBrief(
         id: FindingID(rawValue: 2), subject: .group(id: group, rule: .newError),
         state: .verified(byDeploy: DeployID(rawValue: 3), at: time(-600)))
     ],
-    crashesByGroup: [
-      GroupLine(id: group, title: "java.lang.IllegalStateException: cart is gone", events: 12)
-    ],
+    crashesByGroup: [],
     ranOn: [
       Share(dimension: "os_version", value: "14", count: 10),
       Share(dimension: "device_model", value: "Pixel 8", count: 12),
@@ -330,6 +328,9 @@ let briefs: [(name: String, markdown: String)] = {
     .newError, opening: .look(Look(deploy: deploy, evidence: evidence(crashes), found: crashes)))
   crashRate.subject = .crashRate(service: ServiceID(rawValue: 1))
   crashRate.group = nil
+  crashRate.crashesByGroup = [
+    GroupLine(id: group, title: "java.lang.IllegalStateException: cart is gone", events: 12)
+  ]
   crashRate.ranOn = []
   crashRate.samples = []
   crashRate.earlier = []
@@ -515,8 +516,9 @@ private func golden(_ name: String, recording markdown: String) throws -> String
   #expect(cut("short", to: 101) == "short")
 }
 
-@Test func aBriefOfEveryFieldAtItsCapsFitsItsBound() {
-  let long = String(repeating: "`", count: 100_000)
+/// A backtick is written as one byte, and a quote as two.
+@Test(arguments: ["`", "\""]) func aBriefOfEveryFieldAtItsCapsFitsItsBound(_ character: String) {
+  let long = String(repeating: character, count: 100_000)
   let name = ReleaseName(version: long, build: long)
   let group = GroupID(rawValue: 3)
   let sha = CommitSHA(rawValue: String(repeating: "c", count: 64))
@@ -557,15 +559,15 @@ private func golden(_ name: String, recording markdown: String) throws -> String
           release: name, errors: 1,
           lacked: Array(repeating: DebugID(kind: .machO, id: long), count: 1_000)), count: 1_000)),
     operation: nil,
-    earlier: (0..<1_000).map {
-      EarlierFinding(
-        id: FindingID(rawValue: Int64($0)), subject: .group(id: group, rule: .errorReturned),
-        state: .fixed(commit: sha, declaredAt: at, by: agent))
-    },
-    crashesByGroup: (0..<1_000).map {
-      GroupLine(id: GroupID(rawValue: Int64($0)), title: long, events: 1)
-    },
-    ranOn: (0..<1_000).map { Share(dimension: "device_model", value: long, count: $0) },
+    earlier: whole(
+      (0..<1_000).map {
+        EarlierFinding(
+          id: FindingID(rawValue: Int64($0)), subject: .group(id: group, rule: .errorReturned),
+          state: .fixed(commit: sha, declaredAt: at, by: agent))
+      }),
+    crashesByGroup: whole(
+      (0..<1_000).map { GroupLine(id: GroupID(rawValue: Int64($0)), title: long, events: 1) }),
+    ranOn: whole((0..<1_000).map { Share(dimension: "device_model", value: long, count: $0) }),
     samples: (0..<3).map { index in
       Sample(
         of: .report(
@@ -591,6 +593,14 @@ private func golden(_ name: String, recording markdown: String) throws -> String
     fixTerms: .rate(.crashesOverSessionsSampled, perThousand: 1e14, over: .max), unsettledFix: [])
   let dismissed = render(huge)
   #expect(dismissed.utf8.count <= maxBriefBytes)
+  // an open one's Next names the calls that read on
+  func isBoundedOpen(_ brief: Brief) -> Bool {
+    var brief = brief
+    brief.state = .open
+    let open = render(brief)
+    return open.utf8.count <= maxBriefBytes && open.hasSuffix(nextText(brief, floor))
+  }
+  #expect(isBoundedOpen(huge))
   #expect(dismissed.hasSuffix(nextText(huge, floor)))
   #expect(dismissed.contains("Left out, as a brief is short:"))
   // a fixed finding's Next names the deploys that settled nothing, however many held its commit
@@ -607,17 +617,22 @@ private func golden(_ name: String, recording markdown: String) throws -> String
   let fixed = render(huge)
   #expect(fixed.utf8.count <= maxBriefBytes)
   #expect(fixed.hasSuffix(nextText(huge, floor)))
+  var crashRate = huge
+  crashRate.subject = .crashRate(service: ServiceID(rawValue: 1))
+  crashRate.group = nil
+  #expect(isBoundedOpen(crashRate))
   // an operation's, whose section stands in the group's place
   huge.subject = .operation(service: ServiceID(rawValue: 1), name: long, rule: .failureRate)
   huge.group = nil
   huge.operation = OperationFacts(
     service: slug, name: long,
-    byRelease: Array(
-      repeating: .init(
-        release: name,
-        counts: operationCounts(1_000_000_000, failed: .max, problems: .max, milliseconds: 1_300)),
-      count: 1_000),
-    reasons: Array(repeating: .init(words: long, count: .max), count: 1_000),
+    byRelease: whole(
+      Array(
+        repeating: .init(
+          release: name,
+          counts: operationCounts(1_000_000_000, failed: .max, problems: .max, milliseconds: 1_300)),
+        count: 1_000)),
+    reasons: whole(Array(repeating: .init(words: long, count: .max), count: 1_000)),
     origins: Array(
       repeating: OriginFacts(
         service: slug + "b", before: OriginRuns(count: .whole(.max), failed: .zero),
@@ -635,6 +650,12 @@ private func golden(_ name: String, recording markdown: String) throws -> String
   let operation = render(huge)
   #expect(operation.utf8.count <= maxBriefBytes)
   #expect(operation.hasSuffix(nextText(huge, floor)))
+  #expect(isBoundedOpen(huge))
+}
+
+/// A list none of whose rows was left unread.
+func whole<Row>(_ rows: [Row]) -> Listed<Row> {
+  Listed(rows, of: rows.count)
 }
 
 /// The operation's name is the app's own words: it stands in a fence alone, wherever the brief says its subject.
@@ -655,14 +676,17 @@ private func golden(_ name: String, recording markdown: String) throws -> String
 @Test func aBriefSaysTheOperationsReleasesItCutAreTheOldest() {
   var brief = operationBrief(
     .failureRate, before: 4, after: 30, expected: 3.1, runs: 480, samples: [])
-  brief.operation?.byRelease = (1...11).map {
-    .init(
-      release: ReleaseName(version: "1.\($0)", build: "\($0)"),
-      counts: operationCounts(100, failed: 1, problems: 1, milliseconds: 100))
-  }
+  brief.operation?.byRelease = Listed(
+    (2...11).map {
+      .init(
+        release: ReleaseName(version: "1.\($0)", build: "\($0)"),
+        counts: operationCounts(100, failed: 1, problems: 1, milliseconds: 100))
+    }, of: 11)
   let markdown = render(brief)
-  #expect(markdown.contains("- releases of the operation: the newest 10 shown\n"), "\(markdown)")
-  #expect(!markdown.contains("\"1.1\" (\"1\")"), "\(markdown)")
+  #expect(
+    markdown.contains("- releases of the operation: the newest 10 of 11 shown; `vigil operations "),
+    "\(markdown)")
+  #expect(markdown.contains("\"1.2\" (\"2\")"), "\(markdown)")
   #expect(markdown.contains("\"1.11\" (\"11\")"), "\(markdown)")
 }
 
@@ -887,7 +911,6 @@ let untrackedWeek = Untracked(
   var brief = groupBrief(.newError, opening: .untracked(untrackedWeek, since: nil))
   brief.samples = [ofReport, ofRun]
   brief.group?.title = crafted
-  brief.crashesByGroup = [GroupLine(id: GroupID(rawValue: 3), title: crafted, events: 1)]
   brief.ranOn = [Share(dimension: "device_model", value: crafted, count: 1)]
   let markdown = render(brief)
   #expect(!markdown.split(separator: "\n").contains { $0.hasPrefix("forged") }, "\(markdown)")
@@ -903,6 +926,13 @@ let untrackedWeek = Untracked(
     .failureRate, before: 4, after: 30, expected: 3.1, runs: 480, samples: [])
   ofOperation.operation?.name = crafted
   ofOperation.operation?.reasons = [.init(words: crafted, count: 1)]
+  var ofCrashes = brief
+  ofCrashes.subject = .crashRate(service: ServiceID(rawValue: 1))
+  ofCrashes.group = nil
+  ofCrashes.crashesByGroup = [GroupLine(id: GroupID(rawValue: 3), title: crafted, events: 1)]
+  let crashes = render(ofCrashes)
+  #expect(crashes.contains("group 3, 1 events: \"a?\\nb"), "\(crashes)")
+  #expect(!crashes.split(separator: "\n").contains { $0.hasPrefix("forged") }, "\(crashes)")
   let operation = render(ofOperation)
   #expect(!operation.split(separator: "\n").contains { $0.hasPrefix("forged") }, "\(operation)")
 }
@@ -964,7 +994,8 @@ func operationBrief(sampling sample: Sample) -> Brief {
   #expect(!markdown.contains("query 20"), "\(markdown)")
   #expect(
     markdown.contains(
-      "\n- operation 8: 12 of its trace's 31 operations shown, the problems first\n"),
+      "\n- operation 8: 12 of its trace's 31 operations shown, the problems first; `vigil trace` has more\n"
+    ),
     "\(markdown)")
   #expect(!markdown.contains("more rows than were read"), "\(markdown)")
   one.trace?.hasMore = true
@@ -1019,8 +1050,8 @@ func operationBrief(sampling sample: Sample) -> Brief {
   #expect(!markdown.contains("\"line 36\""), "\(markdown)")
   #expect(
     markdown.contains(
-      "\n- operation 8: \(sampleLines) of its trace's 40 lines shown, those of warn and above first\n"
-    ),
+      "\n- operation 8: \(sampleLines) of its trace's 40 lines shown, those of warn and above first; `vigil trace` has "
+        + "more\n"),
     "\(markdown)")
 }
 
@@ -1083,10 +1114,13 @@ func operationBrief(sampling sample: Sample) -> Brief {
     var brief = operationBrief(
       .failureRate, before: 4, after: 30, expected: 3.1, runs: 480, samples: [])
     brief.subject = .operation(service: ServiceID(rawValue: 1), name: name, rule: .failureRate)
+    brief.operation?.name = name
     return nextText(brief, floor)
   }
   #expect(calls("GET \"x\"").contains(" --name <its name, as Subject quotes it>`: "))
-  for name in ["GET `x`", "a\u{202E}b", String(repeating: "x", count: maxOperationNameBytes + 1)] {
+  for name in [
+    "GET `x`", "a\nb", "a\u{202E}b", String(repeating: "x", count: maxOperationNameBytes + 1),
+  ] {
     #expect(!calls(name).contains("--name"), "\(name)")
     #expect(calls(name).contains("so it cannot be asked for alone"), "\(name)")
   }
@@ -1097,6 +1131,7 @@ func operationBrief(sampling sample: Sample) -> Brief {
   var brief = groupBrief(.newError, opening: .untracked(untrackedWeek, since: nil))
   brief.subject = .crashRate(service: ServiceID(rawValue: 1))
   brief.samples = []
+  brief.crashesByGroup = [GroupLine(id: GroupID(rawValue: 3), title: "cart", events: 12)]
   #expect(
     nextText(brief, floor).contains(" --group 3`: the reports of the group with most crashes"))
   brief.crashesByGroup = []
@@ -1131,4 +1166,162 @@ func operationBrief(sampling sample: Sample) -> Brief {
   let shown = markdown.split(separator: "\n").count { $0.hasPrefix("- No symbol file: ") }
   #expect((2..<maxGaps).contains(shown))
   #expect(markdown.contains("\n- and \(40 - shown) more, each shown here once "), "\(markdown)")
+}
+
+/// A deploy's look that saw a crash again and found no rise of it brought no suspect, and is not said not to have been.
+@Test func aRecurrenceNoLookFoundRisenBringsNoSuspectAndIsNamed() {
+  var seen = evidence(
+    .init(
+      subject: .group(id: GroupID(rawValue: 9), rule: .newError), before: 0, after: 1, expected: 0,
+      unsmoothed: 0, exposure: lookedOver, basis: .exposure))
+  seen.regressions = []
+  func suspects(_ log: [LoggedEntry]) -> String {
+    var brief = groupBrief(.untracked, opening: .untracked(untrackedWeek, since: nil))
+    brief.log = log
+    let markdown = render(brief)
+    return markdown.components(separatedBy: "## Suspect commits\n\n").last?
+      .components(separatedBy: "\n").first ?? ""
+  }
+  let none =
+    "None: the daily pass opened it and no deploy's look has found it risen since, so no deploy's commits are "
+    + "suspects; "
+  let subject = "Subject, below, names the release it began in."
+  #expect(suspects([]) == none + subject)
+  #expect(
+    suspects([
+      LoggedEntry(at: time(60), author: "vigil", entry: .recurred(seen, deploy: deploy.id))
+    ]) == none + "Notes, below, says which deploys saw it again. " + subject)
+}
+
+/// Each list a brief cuts says how many it holds and, where another answer has the rest, the call.
+@Test func whatABriefLeavesOutIsCountedAndNamedWithItsCall() {
+  var ofGroup = groupBrief(.newError, opening: .untracked(untrackedWeek, since: nil))
+  ofGroup.earlier.count = 41
+  ofGroup.ranOn.count = 42
+  let group = render(ofGroup)
+  #expect(group.contains("\n- earlier findings: the newest 1 of 41 shown\n"), "\(group)")
+  #expect(group.contains("\n- what its events ran on: the first 2 of 42 shown\n"), "\(group)")
+
+  var ofCrashes = ofGroup
+  ofCrashes.subject = .crashRate(service: ServiceID(rawValue: 1))
+  ofCrashes.group = nil
+  ofCrashes.crashesByGroup = Listed(
+    [GroupLine(id: GroupID(rawValue: 3), title: "cart", events: 2)], of: 43)
+  let crashes = render(ofCrashes)
+  let from = shown(untrackedWeek.from)
+  #expect(
+    crashes.contains(
+      "\n- crashes by group: the first 1 of 43 shown; `vigil groups --project shop --service android --from \(from)` "
+        + "has more\n"), "\(crashes)")
+
+  var ofOperation = operationBrief(
+    .failureRate, before: 4, after: 30, expected: 3.1, runs: 480, samples: [])
+  ofOperation.operation?.reasons.count = 44
+  let named =
+    "`vigil operations --project shop --service android --from \(shown(at)) --name <its name, as Subject quotes it>`"
+  let operation = render(ofOperation)
+  #expect(
+    operation.contains("\n- reasons of its failures: the first 2 of 44 shown; \(named) has more\n"),
+    "\(operation)")
+}
+
+/// The sections of another kind of subject are left out: that nothing was read is not that there is none.
+@Test func aBriefHasNoSectionOfWhatItDidNotRead() {
+  let group = render(groupBrief(.newError, opening: .untracked(untrackedWeek, since: nil)))
+  #expect(!group.contains("## Crashes by group"), "\(group)")
+  #expect(group.contains("## What its events ran on"), "\(group)")
+  let operation = render(operationBrief(sampling: run(8, 30, .failed)))
+  #expect(!operation.contains("## Crashes by group"), "\(operation)")
+  #expect(!operation.contains("## What its events ran on"), "\(operation)")
+}
+
+/// A platform's stack as MetricKit sends it: the app's two frames, those of the system it was called by, and the app's
+/// `main` past where the frames are cut.
+@Test func theAppsFramesOutlastTheSystemsWhereASampleIsCut() {
+  let file = DebugID(kind: .machO, id: "3aa44474")
+  func frame(_ binary: String, _ offset: UInt64, _ function: String?, _ naming: Naming) -> Frame {
+    .native(
+      NativeFrame(
+        binary: binary, offset: offset, function: function, file: nil, line: nil, naming: naming))
+  }
+  let system = (0..<13).map { index in
+    frame(
+      "libdispatch.dylib", UInt64(0x100 + index), nil,
+      .noSymbolFile(DebugID(kind: .machO, id: "system")))
+  }
+  var one = sample(57, 55)
+  one.of = .report(
+    ReportID(rawValue: 57), loggedAt: nil,
+    Resolved(
+      outcome: .crash, unreadTrace: nil,
+      exceptions: [
+        Thrown(
+          type: "EXC_BAD_ACCESS", message: nil,
+          frames: [
+            frame("Probe", 0x464c, "writeThroughNull()", .named(by: file)),
+            frame("Probe", 0x4700, "thunk", .named(by: file)),
+          ] + system + [
+            frame("Probe", 0x4068, "main", .named(by: file)), frame("dyld", 0x10, nil, .asSent),
+          ])
+      ]))
+  var brief = groupBrief(.newError, opening: .untracked(untrackedWeek, since: nil))
+  brief.samples = [one]
+  let markdown = render(brief)
+  #expect(markdown.contains("\n  \"Probe +0x464c writeThroughNull()\"\n"), "\(markdown)")
+  // nine of the system's beside the app's three
+  #expect(
+    markdown.contains(
+      "\n  \"libdispatch.dylib +0x108\" [1]\n  (4 more frames)\n  \"Probe +0x4068 main\"\n  (1 more frames)\n"
+    ), "\(markdown)")
+  #expect(
+    markdown.contains(
+      "\n- report 57: 12 of its 17 frames shown, those known as the app's own first; `vigil event --id 57` has the "
+        + "others\n"), "\(markdown)")
+}
+
+/// Four causes of long frames beside long notes: the newest sample is kept, short, before it is left out.
+@Test func aBriefOfLongCausesAndLongNotesKeepsASample() {
+  let wide = String(repeating: "w", count: 400)
+  var one = sample(57, 55)
+  one.of = .report(
+    ReportID(rawValue: 57), loggedAt: nil,
+    Resolved(
+      outcome: .crash, unreadTrace: nil,
+      exceptions: Array(
+        repeating: Thrown(
+          type: wide, message: wide,
+          frames: Array(
+            repeating: .source(SourceFrame(fileID: "Shop/Cart.swift", function: wide, line: 1)),
+            count: 20)), count: 4)))
+  var brief = groupBrief(
+    .newError, opening: .untracked(untrackedWeek, since: nil),
+    log: (0..<4).map {
+      LoggedEntry(
+        at: time(70 + $0), author: "daily-agent",
+        entry: .note(String(repeating: "n", count: 4_000)))
+    })
+  brief.samples = [one]
+  brief.gaps = Array(repeating: brief.gaps[0], count: 3)
+  let markdown = render(brief)
+  #expect(markdown.utf8.count <= maxBriefBytes)
+  #expect(markdown.contains("\n### Report 57, "), "\(markdown)")
+}
+
+/// More lines than were read are not counted as if they were all.
+@Test func aSamplesLinesSayWhereMoreStandBeforeThoseRead() {
+  func cutOf(_ lines: Int) -> String {
+    var one = sample(57, 55)
+    one.lines = .ofItsInstance(
+      (0..<lines).map { SampleLine(at: at, severity: "info", message: "line \($0)") })
+    var brief = groupBrief(.newError, opening: .untracked(untrackedWeek, since: nil))
+    brief.samples = [one]
+    return render(brief)
+  }
+  #expect(!cutOf(sampleLines).contains("lines shown"), "\(cutOf(sampleLines))")
+  let more = cutOf(sampleLines + 1)
+  #expect(
+    more.contains(
+      "\n- report 57: the last \(sampleLines) of its more than \(sampleLines) lines shown; `vigil logs` has the "
+        + "others\n"), "\(more)")
+  #expect(!more.contains("\"line 0\""), "\(more)")
 }

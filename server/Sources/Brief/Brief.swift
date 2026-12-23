@@ -19,11 +19,11 @@ public struct Brief: Equatable, Sendable {
   /// The subject's operation, nil when its subject is none.
   public var operation: OperationFacts?
   /// The subject's findings before this one, newest first.
-  public var earlier: [EarlierFinding]
-  /// The deployed release's groups, most events first.
-  public var crashesByGroup: [GroupLine]
-  /// The group's events by OS version and by device model, most first.
-  public var ranOn: [Share]
+  public var earlier: Listed<EarlierFinding>
+  /// Of a crash rate alone: the deployed release's crash and hang groups, most events first.
+  public var crashesByGroup: Listed<GroupLine>
+  /// Of a group alone: its events by OS version and by device model, most first.
+  public var ranOn: Listed<Share>
   /// The group's first read report and its newest, or the operation's first run and its newest, oldest first.
   public var samples: [Sample]
   /// The release step's gaps of the releases the brief names.
@@ -38,8 +38,9 @@ public struct Brief: Equatable, Sendable {
   public init(
     id: FindingID, project: String, service: String, kind: ServiceKind, subject: FindingSubject,
     state: FindingState, openedAt: Timestamp, opening: Opening, group: GroupFacts?,
-    operation: OperationFacts?, earlier: [EarlierFinding], crashesByGroup: [GroupLine],
-    ranOn: [Share], samples: [Sample], gaps: [Gap], log: [LoggedEntry], fixTerms: FixTerms,
+    operation: OperationFacts?, earlier: Listed<EarlierFinding>,
+    crashesByGroup: Listed<GroupLine>, ranOn: Listed<Share>, samples: [Sample], gaps: [Gap],
+    log: [LoggedEntry], fixTerms: FixTerms,
     unsettledFix: [UnsettledFix]
   ) {
     self.id = id
@@ -66,7 +67,7 @@ public struct Brief: Equatable, Sendable {
 /// What opened the finding.
 public enum Opening: Equatable, Sendable {
   case look(Look)
-  /// The daily pass, and the newest look of a deploy that has found the subject since: what that deploy brought is
+  /// The daily pass, and the newest look of a deploy that has found the subject risen since: what that deploy brought is
   /// suspect, as it is of a finding its look opened.
   case untracked(Untracked, since: Look?)
 
@@ -197,15 +198,15 @@ public struct OperationFacts: Equatable, Sendable {
 
   public var service: String
   public var name: String
-  /// By release, the newest last.
-  public var byRelease: [OfRelease]
+  /// By release, the newest ones, the newest last.
+  public var byRelease: Listed<OfRelease>
   /// Of its kept failures, the most frequent first.
-  public var reasons: [Reason]
+  public var reasons: Listed<Reason>
   /// The origins the look's rule judged it by, empty where the rule takes its runs as one.
   public var origins: [OriginFacts]
 
   public init(
-    service: String, name: String, byRelease: [OfRelease], reasons: [Reason],
+    service: String, name: String, byRelease: Listed<OfRelease>, reasons: Listed<Reason>,
     origins: [OriginFacts]
   ) {
     self.service = service
@@ -298,7 +299,8 @@ public struct SampleTrace: Equatable, Sendable {
 
 /// The lines beside a sample.
 public enum SampleLines: Equatable, Sendable {
-  /// Its instance's last before it, oldest first: an app's install does one person's work, so they lead to it.
+  /// Its instance's last before it, oldest first, and one more than `sampleLines` where more stand before them: an app's
+  /// install does one person's work, so they lead to it.
   case ofItsInstance([SampleLine])
   /// Its trace's in every service, by time: a server's process works for many at once, and its last lines are mostly
   /// other requests'.

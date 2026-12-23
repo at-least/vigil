@@ -166,6 +166,22 @@ func keptProblemsQuery(
   """
 }
 
+/// The read of `ReadTx.failureReasons`: a failed operation is always a problem, so the index of those serves it, and the
+/// name's every run that ended ok is not read.
+func failureReasonsQuery(service: ServiceID, name: String, limit: Int) -> SQL {
+  """
+  SELECT reason, COUNT(*) AS count, COUNT(*) OVER () AS among FROM operations INDEXED BY operations_problems
+  WHERE service_id = \(service.rawValue) AND name = \(name) AND problem AND counts
+  AND outcome = \(OperationOutcome.failed.rawValue) AND reason IS NOT NULL
+  GROUP BY reason ORDER BY count DESC, reason LIMIT \(limit)
+  """
+}
+
+/// How many rows a read has whatever its limit, which each of its rows says as `among`.
+func among(_ rows: [SQLiteRow]) throws -> Int {
+  try rows.first.map { try $0["among"] } ?? 0
+}
+
 /// The sums of `operation_minutes` rows an `OperationCounts` is read from, its durations apart.
 private let operationSums: SQL = """
   SUM(operation_minutes.count) AS runs, SUM(operation_minutes.failed + operation_minutes.over_budget) AS failed,
@@ -361,17 +377,18 @@ extension ReadTx {
     return newest
   }
 
-  /// The operation's counts by release, the newest release last, at most the `limit` newest.
+  /// The operation's counts by release, the newest release last, at most the `limit` newest of them.
   public func operationByRelease(service: ServiceID, name: String, limit: Int) throws
-    -> [OperationOfRelease]
+    -> Listed<OperationOfRelease>
   {
-    try db.rows(
+    let releases = try db.rows(
       """
-      SELECT id, version, build FROM releases WHERE service_id = \(service.rawValue)
+      SELECT id, version, build, COUNT(*) OVER () AS among FROM releases WHERE service_id = \(service.rawValue)
       AND EXISTS (SELECT 1 FROM operation_minutes WHERE service_id = releases.service_id
       AND operation_minutes.name = \(name) AND release_id = releases.id) ORDER BY id DESC LIMIT \(limit)
       """
-    ).map { row in
+    )
+    let counted = try releases.map { row in
       OperationOfRelease(
         version: try row["version"], build: try row["build"],
         counts: try operationCounts(
@@ -379,20 +396,17 @@ extension ReadTx {
             service_id = \(service.rawValue) AND name = \(name)
             AND release_id = \(try row["id"] as Int64)
             """))
-    }.reversed()
+    }
+    return Listed(counted.reversed(), of: try among(releases))
   }
 
-  /// The reasons the kept failed operations of the name gave, most first, at most `limit`.
-  public func failureReasons(service: ServiceID, name: String, limit: Int) throws -> [(
-    reason: String, count: Int
-  )] {
-    try db.rows(
-      """
-      SELECT reason, COUNT(*) AS count FROM operations WHERE service_id = \(service.rawValue)
-      AND name = \(name) AND outcome = \(OperationOutcome.failed.rawValue) AND reason IS NOT NULL AND counts
-      GROUP BY reason ORDER BY count DESC, reason LIMIT \(limit)
-      """
-    ).map { (reason: try $0["reason"], count: try $0["count"]) }
+  /// The reasons the kept failed operations of the name gave, most first, at most `limit` of them.
+  public func failureReasons(service: ServiceID, name: String, limit: Int) throws -> Listed<
+    (reason: String, count: Int)
+  > {
+    let rows = try db.rows(failureReasonsQuery(service: service, name: name, limit: limit))
+    return Listed(
+      try rows.map { (reason: try $0["reason"], count: try $0["count"]) }, of: try among(rows))
   }
 
   /// The kept problem operations of the name, or with them the sampled ones when `problemsAlone` is false (never one sent as

@@ -131,48 +131,49 @@ extension ReadTx {
     }
   }
 
-  /// The crash and hang groups with events in `release`, most first, at most `limit`: a crash rate's brief lists them,
-  /// and a logged error ends no session.
-  public func crashGroups(ofReleaseOf deploy: DeployID, limit: Int) throws -> [BriefGroup] {
-    try briefGroups(
+  /// The crash and hang groups with events in `release`, most first, at most `limit` of them: a crash rate's brief lists
+  /// them, and a logged error ends no session.
+  public func crashGroups(ofReleaseOf deploy: DeployID, limit: Int) throws -> Listed<BriefGroup> {
+    let rows = try db.rows(
       """
-      SELECT groups.id, groups.title, group_releases.events FROM group_releases
+      SELECT groups.id, groups.title, group_releases.events, COUNT(*) OVER () AS among FROM group_releases
       JOIN groups ON groups.id = group_releases.group_id 
       WHERE group_releases.release_id = (SELECT release_id FROM deploys WHERE id = \(deploy.rawValue))
       AND groups.outcome IN ('crash', 'hang')
       ORDER BY group_releases.events DESC, groups.id LIMIT \(limit)
       """)
+    return Listed(
+      try rows.map {
+        BriefGroup(id: try $0.raw("id"), title: try $0["title"], events: try $0["events"])
+      }, of: try among(rows))
   }
 
-  private func briefGroups(_ sql: SQL) throws -> [BriefGroup] {
-    try db.rows(sql).map {
-      BriefGroup(id: try $0.raw("id"), title: try $0["title"], events: try $0["events"])
-    }
-  }
-
-  /// The project's findings of the subject before `finding`, newest first.
+  /// The project's findings of the subject before `finding`, newest first, at most `limit` of them.
   public func earlierFindings(
     project: ProjectID, subject: FindingSubject, before finding: FindingID, limit: Int
-  ) throws -> [StoredFinding] {
-    try db.rows(
+  ) throws -> Listed<StoredFinding> {
+    let rows = try db.rows(
       """
-      SELECT \(sql: findingColumns) FROM findings
+      SELECT \(sql: findingColumns), COUNT(*) OVER () AS among FROM findings
       WHERE project_id = \(project.rawValue) AND id < \(finding.rawValue) AND \(sql: try isOf(subject))
       ORDER BY id DESC LIMIT \(limit)
-      """
-    ).map(StoredFinding.init(row:))
+      """)
+    return Listed(try rows.map(StoredFinding.init(row:)), of: try among(rows))
   }
 
-  /// The group's events by OS version and by device model, most first, at most `limit`.
-  public func shares(of group: GroupID, limit: Int) throws -> [(
-    dimension: String, value: String, count: Int
-  )] {
-    try db.rows(
+  /// The group's events by OS version and by device model, most first, at most `limit` of them.
+  public func shares(of group: GroupID, limit: Int) throws -> Listed<
+    (dimension: String, value: String, count: Int)
+  > {
+    let rows = try db.rows(
       """
-      SELECT dimension, value, count FROM group_shares WHERE group_id = \(group.rawValue)
-      ORDER BY count DESC, dimension, value LIMIT \(limit)
-      """
-    ).map { (dimension: try $0["dimension"], value: try $0["value"], count: try $0["count"]) }
+      SELECT dimension, value, count, COUNT(*) OVER () AS among FROM group_shares
+      WHERE group_id = \(group.rawValue) ORDER BY count DESC, dimension, value LIMIT \(limit)
+      """)
+    return Listed(
+      try rows.map {
+        (dimension: try $0["dimension"], value: try $0["value"], count: try $0["count"])
+      }, of: try among(rows))
   }
 
   /// The group's first read report and its newest `newest`, oldest first.

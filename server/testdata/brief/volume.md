@@ -43,14 +43,6 @@ The reasons its kept failures gave, the most frequent first (a problem from outs
 
 - Finding 2: duration of an operation, verified by deploy 3.
 
-## Crashes by group
-
-None.
-
-## What its events ran on
-
-None.
-
 ## Samples
 
 None.

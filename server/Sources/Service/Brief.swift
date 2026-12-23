@@ -5,9 +5,6 @@ import Findings
 import Setup
 import Store
 
-/// A list is read one row past what the brief shows, so it can say it was cut.
-let briefListLimit = maxBriefListRows + 1
-
 extension Service {
   /// The brief of a finding (its number) or of a project's setup item (`setup-<slug>`), as Markdown.
   public func brief(_ id: String) async throws(QueryRefusal) -> String {
@@ -33,49 +30,49 @@ extension Service {
 private func finding(_ id: FindingID, _ tx: ReadTx) throws -> Brief? {
   guard let (finding, project) = try tx.findingOfProject(id) else { return nil }
   let log = try tx.findingLog(id)
-  /// The logged look of a deploy, with what it found of the subject as it counted it: the finding's own counts are of its
-  /// deploy's whole window so far.
-  func look(
-    of deployID: DeployID, _ evidence: Evidence, at subject: (FindingSubject) -> Bool
-  ) throws -> Look {
-    guard let deploy = try tx.briefDeploy(deployID) else {
-      throw QueryRefusal.storage("finding \(id.rawValue) has no deploy \(deployID.rawValue)")
+  /// The newest logged look, of `deploy` alone where one is given, that found the subject risen, with what it found as it
+  /// counted it: the finding's own counts are of its deploy's whole window so far. A look that saw the subject again and
+  /// found no rise is logged too (one event of a crash in a window that judges its fix, or in one compared with
+  /// nothing), and brought no suspect.
+  func newestLook(
+    of deploy: DeployID? = nil, finding subject: (FindingSubject) -> Bool
+  ) throws -> Look? {
+    for line in log.reversed() {
+      let (evidence, looked): (Evidence, DeployID)
+      switch line.entry {
+      case .opened(let its, let deploy), .recurred(let its, let deploy):
+        (evidence, looked) = (its, deploy)
+      case .openedUntracked, .note, .moved: continue
+      }
+      guard deploy == nil || deploy == looked,
+        let found = evidence.regressions.first(where: { subject($0.subject) })
+      else { continue }
+      guard let facts = try tx.briefDeploy(looked) else {
+        throw QueryRefusal.storage("finding \(id.rawValue) has no deploy \(looked.rawValue)")
+      }
+      return Look(
+        deploy: DeployFacts(
+          id: facts.id, release: ReleaseName(version: facts.version, build: facts.build),
+          at: facts.at, range: facts.range), evidence: evidence, found: found)
     }
-    guard let found = evidence.regressions.first(where: { subject($0.subject) }) else {
-      throw QueryRefusal.storage(
-        "deploy \(deployID.rawValue)'s look in the log of finding \(id.rawValue) found nothing of its subject"
-      )
-    }
-    return Look(
-      deploy: DeployFacts(
-        id: deploy.id, release: ReleaseName(version: deploy.version, build: deploy.build),
-        at: deploy.at, range: deploy.range), evidence: evidence, found: found)
-  }
-  // newest first
-  let looks = log.reversed().compactMap { entry -> (deploy: DeployID, evidence: Evidence)? in
-    switch entry.entry {
-    case .opened(let evidence, let deploy), .recurred(let evidence, let deploy): (deploy, evidence)
-    case .openedUntracked, .note, .moved: nil
-    }
+    return nil
   }
   let opening: Opening
   switch finding.evidence {
   case .regression(let stands, let deployID):
     // the look of the deploy the evidence names: the one that opened the finding, or the last that reopened it
-    guard let logged = looks.first(where: { $0.deploy == deployID }) else {
+    guard let look = try newestLook(of: deployID, finding: { $0 == stands.subject }) else {
       throw QueryRefusal.storage(
-        "finding \(id.rawValue) has no look of deploy \(deployID.rawValue) in its log")
+        "the log of finding \(id.rawValue) has no look of deploy \(deployID.rawValue) that found its subject"
+      )
     }
-    opening = .look(try look(of: deployID, logged.evidence) { $0 == stands.subject })
+    opening = .look(look)
   case .untracked(let week):
     opening = .untracked(
-      week,
-      since: try looks.first.map {
-        try look(of: $0.deploy, $0.evidence, at: finding.subject.isOfTheSameFault(as:))
-      })
+      week, since: try newestLook(finding: finding.subject.isOfTheSameFault(as:)))
   }
   var group: GroupFacts?
-  var ranOn: [Share] = []
+  var ranOn: Listed<Share> = []
   var operation: OperationFacts?
   var samples: [Sample] = []
   let services = try tx.services(project: finding.projectID).map(\.id)
@@ -96,11 +93,12 @@ private func finding(_ id: FindingID, _ tx: ReadTx) throws -> Brief? {
         return sample
       }
     }
+    // one more than is shown says that more stand before them
     sample.lines = .ofItsInstance(
       try tx.lastLines(
         project: finding.projectID, instance: sample.instance,
         from: sample.linesUntil.adding(-sampleLinesWindow), to: sample.linesUntil,
-        limit: sampleLines
+        limit: sampleLines + 1
       ).map { SampleLine(at: $0.at, severity: $0.severity.rawValue, message: $0.message) })
     return sample
   }
@@ -108,7 +106,7 @@ private func finding(_ id: FindingID, _ tx: ReadTx) throws -> Brief? {
   if case .group(let groupID, _) = finding.subject, let facts = try tx.briefGroup(groupID) {
     let first = ReleaseName(version: facts.firstVersion, build: facts.firstBuild)
     named.append(first)
-    ranOn = try tx.shares(of: groupID, limit: briefListLimit).map {
+    ranOn = try tx.shares(of: groupID, limit: maxBriefListRows).map {
       Share(dimension: $0.dimension, value: $0.value, count: $0.count)
     }
     let reports = try tx.sampleReports(of: groupID, newest: maxSamples - 1)
@@ -156,12 +154,12 @@ private func finding(_ id: FindingID, _ tx: ReadTx) throws -> Brief? {
     let origins = opening.look?.found.basis.origins ?? []
     operation = OperationFacts(
       service: try nameOf(service), name: name,
-      byRelease: try tx.operationByRelease(service: service, name: name, limit: briefListLimit)
+      byRelease: try tx.operationByRelease(service: service, name: name, limit: maxBriefListRows)
         .map {
           OperationFacts.OfRelease(
             release: ReleaseName(version: $0.version, build: $0.build), counts: $0.counts)
         },
-      reasons: try tx.failureReasons(service: service, name: name, limit: briefListLimit).map {
+      reasons: try tx.failureReasons(service: service, name: name, limit: maxBriefListRows).map {
         OperationFacts.Reason(words: $0.reason, count: $0.count)
       },
       origins: try origins.map {
@@ -186,14 +184,14 @@ private func finding(_ id: FindingID, _ tx: ReadTx) throws -> Brief? {
             lines: .ofItsInstance([])), traceID: run.traceID, span: run.spanID))
     }
   }
-  let crashesByGroup =
-    try opening.look.map {
-      try tx.crashGroups(ofReleaseOf: $0.deploy.id, limit: briefListLimit).map {
-        GroupLine(id: $0.id, title: $0.title, events: $0.events)
-      }
-    } ?? []
+  var crashesByGroup: Listed<GroupLine> = []
+  if case .crashRate = finding.subject, let deploy = opening.look?.deploy {
+    crashesByGroup = try tx.crashGroups(ofReleaseOf: deploy.id, limit: maxBriefListRows).map {
+      GroupLine(id: $0.id, title: $0.title, events: $0.events)
+    }
+  }
   let earlier = try tx.earlierFindings(
-    project: finding.projectID, subject: finding.subject, before: id, limit: briefListLimit
+    project: finding.projectID, subject: finding.subject, before: id, limit: maxBriefListRows
   ).map { EarlierFinding(id: $0.id, subject: $0.subject, state: $0.state) }
   let gaps = try setupGaps(of: finding.projectID, tx).filter { gap in
     switch gap {

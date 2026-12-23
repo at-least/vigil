@@ -217,8 +217,10 @@ func fixTimeline(
 }
 
 /// A service's first deploy is a baseline and opens nothing, but a fix its release holds is judged at its verdict as at
-/// any deploy's: judging a fix reads only the window after the deploy, which a baseline has (SPEC 6.4).
-@Test func aBaselineThatHoldsAFixJudgesIt() async throws {
+/// any deploy's: judging a fix reads only the window after the deploy, which a baseline has (SPEC 6.4). A crash of it
+/// there reopens the finding, whose brief names no suspect: a baseline is compared with nothing.
+@Test(arguments: [false, true]) func aBaselineThatHoldsAFixJudgesIt(_ comesBack: Bool) async throws
+{
   let credentials = Credentials()
   var seen: [String?] = []
   try await hourly([
@@ -236,18 +238,24 @@ func fixTimeline(
       let fixed = try await verb(server, token: agent, ["fix", "--id", "1", "--commit", c1])
       #expect(fixed.end == .exited(0), "\(fixed.stdout)")
       try await registerRelease(server, ci: ci, "1.0", [c1])
-      try await launches(server, key: key, version: "1.0", count: 150)
+      try await launches(
+        server, key: key, version: "1.0", count: 150, exits: comesBack ? [crashG(1)] : [])
     },
     { _ in },
     { server in
-      seen.append(try await state(server, token: await credentials.agent, "1"))
+      let agent = await credentials.agent
+      seen.append(try await state(server, token: agent, "1"))
+      let text = try await brief(server, token: agent, "1")
+      #expect(
+        text.contains("Notes, below, says which deploys saw it again. ") == comesBack, "\(text)")
+      #expect(text.contains(" recurred: deploy 1's look at ") == comesBack, "\(text)")
       let baseline = try deploys(server).first {
         $0.version == "1.0"
       }
       #expect(baseline?.findings == [])
     },
   ])
-  #expect(seen == ["open", "verified"])
+  #expect(seen == ["open", comesBack ? "open" : "verified"])
 }
 
 @Test func aRecurrenceInTheFixsWindowReopensIt() async throws {

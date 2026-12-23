@@ -555,7 +555,7 @@ private func failedOrder(_ traceID: String) -> API.ServerRecord {
     let opened = try await work(server, token: agent, all: true).filter { $0.rule == "untracked" }
     let id = try #require(opened.first).id
     let before = try await brief(server, token: agent, id)
-    #expect(before.contains("no deploy's look has found it since"), "\(before)")
+    #expect(before.contains("no deploy's look has found it risen since"), "\(before)")
 
     try await ran(server, key: key, c1, orders(failed: 4))
     try server.clock.advance(seconds: 1 * hourSeconds)
@@ -564,7 +564,8 @@ private func failedOrder(_ traceID: String) -> API.ServerRecord {
     try server.clock.advance(seconds: 25 * hourSeconds)
     try await waitForJournal(server, #""after_root_operations_sampled":1000"#)
     let isFoundSince = try await becomesTrue {
-      try await brief(server, token: agent, id).contains("A deploy's look has found it since:")
+      try await brief(server, token: agent, id).contains(
+        "A deploy's look has found it risen since:")
     }
     #expect(isFoundSince)
     let since = try await brief(server, token: agent, id)

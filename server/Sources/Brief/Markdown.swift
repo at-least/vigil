@@ -1,6 +1,7 @@
 import AgentAnswers
 import Domain
 import Foundation
+import Grouping
 import Setup
 
 /// How much of its lists and texts one rendering keeps: `render` tries each in turn until the brief fits.
@@ -32,6 +33,10 @@ let trims = [
   Trim(
     samples: 1, frames: 5, operations: 6, lines: 5, logEntries: 4, gaps: 2, commits: 10, rows: 4,
     quotedBytes: 160, noteBytes: 500),
+  // long causes beside long notes: the sample is what the finding is worked from, so it outlasts all but the newest note
+  Trim(
+    samples: 1, frames: 2, operations: 3, lines: 2, logEntries: 2, gaps: 1, commits: 5, rows: 2,
+    quotedBytes: 80, noteBytes: 400),
   floor,
 ]
 
@@ -127,7 +132,7 @@ func markdown(_ brief: Brief, _ trim: Trim) -> String {
   if case .untracked(let week, let since) = brief.opening {
     out += untrackedText(week, of: brief.kind)
     if since != nil {
-      out += "\nA deploy's look has found it since:\n\n"
+      out += "\nA deploy's look has found it risen since:\n\n"
     }
   }
   if let look = brief.opening.look {
@@ -181,8 +186,10 @@ func markdown(_ brief: Brief, _ trim: Trim) -> String {
         + "checkout).\n"
     }
   } else {
+    let sawItAgain = brief.log.contains { if case .recurred = $0.entry { true } else { false } }
     out +=
-      "None: the daily pass opened it and no deploy's look has found it since, so no deploy's commits are suspects; "
+      "None: the daily pass opened it and no deploy's look has found it risen since, so no deploy's commits are "
+      + "suspects; " + (sawItAgain ? "Notes, below, says which deploys saw it again. " : "")
       + (brief.operation == nil
         ? "Subject, below, names the release it began in.\n"
         : "Subject, below, counts it by release.\n")
@@ -238,39 +245,54 @@ func markdown(_ brief: Brief, _ trim: Trim) -> String {
       )
     }
   }
-  // the store answers one more than is shown, so how many there are is not known here
-  if (brief.operation?.byRelease.count ?? 0) > trim.rows {
-    cuts.append("releases of the operation: the newest \(trim.rows) shown")
-  }
-  for (name, count) in [
-    ("reasons of its failures", brief.operation?.reasons.count ?? 0),
-    ("earlier findings", brief.earlier.count), ("crashes by group", brief.crashesByGroup.count),
-    ("what its events ran on", brief.ranOn.count),
-  ] where count > trim.rows {
-    cuts.append("\(name): the first \(trim.rows) shown")
+  if let operation = brief.operation {
+    if let (shown, count) = cutOf(operation.byRelease, trim) {
+      cuts.append(
+        "releases of the operation: the newest \(shown) of \(count) shown; "
+          + "`\(operationCall(brief, operation).call)` has more")
+    }
+    if let (shown, count) = cutOf(operation.reasons, trim) {
+      cuts.append(
+        "reasons of its failures: the first \(shown) of \(count) shown; "
+          + "`\(operationCall(brief, operation).call)` has more")
+    }
   }
 
   out += "\n## Earlier findings\n\n"
-  if brief.earlier.isEmpty {
+  if brief.earlier.rows.isEmpty {
     out += "None.\n"
   } else {
-    out += brief.earlier.prefix(trim.rows).map {
+    out += brief.earlier.rows.prefix(trim.rows).map {
       "- Finding \($0.id.rawValue): \(subjectWords($0.subject)), \(stateWord($0.state)).\n"
     }.joined()
   }
+  if let (shown, count) = cutOf(brief.earlier, trim) {
+    cuts.append("earlier findings: the newest \(shown) of \(count) shown")
+  }
 
-  out += "\n## Crashes by group\n\n"
-  out += groupLines(brief.crashesByGroup, trim)
+  if case .crashRate = brief.subject {
+    out += "\n## Crashes by group\n\n"
+    out += groupLines(brief.crashesByGroup.rows, trim)
+    if let (shown, count) = cutOf(brief.crashesByGroup, trim) {
+      cuts.append(
+        "crashes by group: the first \(shown) of \(count) shown; `\(windowCall("groups", brief))` has more"
+      )
+    }
+  }
 
-  out += "\n## What its events ran on\n\n"
-  if brief.ranOn.isEmpty {
-    out += "None.\n"
-  } else {
-    out += fenced(
-      brief.ranOn.prefix(trim.rows).map {
-        "\($0.dimension) \(name($0.value)): \($0.count)"
-      }
-      .joined(separator: "\n"))
+  if brief.group != nil {
+    out += "\n## What its events ran on\n\n"
+    out +=
+      brief.ranOn.rows.isEmpty
+      ? "None.\n"
+      : fenced(
+        brief.ranOn.rows.prefix(trim.rows).map {
+          "\($0.dimension) \(name($0.value)): \($0.count)"
+        }
+        .joined(separator: "\n"))
+    if let (shown, count) = cutOf(brief.ranOn, trim) {
+      cuts.append("what its events ran on: the first \(shown) of \(count) shown")
+    }
   }
 
   out += "\n## Samples\n\n"
@@ -313,6 +335,12 @@ func markdown(_ brief: Brief, _ trim: Trim) -> String {
 
   out += "\n## Next\n\n" + nextText(brief, trim)
   return out
+}
+
+/// How many rows of a list the rendering shows and how many there are, nil where it shows them all.
+func cutOf<Row>(_ list: Listed<Row>, _ trim: Trim) -> (shown: Int, count: Int)? {
+  let shown = min(list.rows.count, trim.rows)
+  return shown < list.count ? (shown, list.count) : nil
 }
 
 /// A finding's subject in the brief's own words: an operation's name is the client's, and stands in a fence alone
@@ -374,7 +402,7 @@ func untrackedText(_ week: Untracked, of kind: ServiceKind) -> String {
 func operationText(_ operation: OperationFacts, _ trim: Trim) -> String {
   var out =
     "Its service and name, then by release its runs, problems (failed, or past its time budget), and durations:\n\n"
-  let releases = operation.byRelease.suffix(trim.rows).map { row in
+  let releases = operation.byRelease.rows.suffix(trim.rows).map { row in
     let counts = row.counts
     let runs =
       "\(releaseText(row.release)): \(tenths(counts.count.estimated.weight)) runs "
@@ -388,7 +416,7 @@ func operationText(_ operation: OperationFacts, _ trim: Trim) -> String {
     ([
       "\(operation.service) \(quoted(operation.name, atMost: maxOperationNameBytes))"
     ] + releases).joined(separator: "\n"))
-  guard !operation.reasons.isEmpty else {
+  guard !operation.reasons.rows.isEmpty else {
     return out + "\nNo failure of it that is kept gave a reason.\n"
   }
   out +=
@@ -396,7 +424,7 @@ func operationText(_ operation: OperationFacts, _ trim: Trim) -> String {
     + "few is counted above and not kept):\n\n"
   return out
     + fenced(
-      operation.reasons.prefix(trim.rows).map {
+      operation.reasons.rows.prefix(trim.rows).map {
         "\($0.count): \(quoted($0.words, atMost: trim.quotedBytes))"
       }.joined(separator: "\n"))
 }
@@ -436,27 +464,62 @@ func releaseText(_ release: ReleaseName) -> String {
     ? name(release.version) : "\(name(release.version)) (\(name(release.build)))"
 }
 
-/// A report's release and outcome, then each exception with its frames, the innermost first, and at the end the symbol
-/// files that named none of them, by the numbers their frames have.
-func reportText(_ resolved: Resolved, of release: ReleaseName, _ trim: Trim) -> String {
+/// Whether a frame is known to be the app's own: written in its source, named or tried by a symbol file, which an app
+/// uploads of its own binaries alone, or inside its APK. A platform's frame and an app's of no symbol file look alike
+/// otherwise, and neither is known.
+func isKnownAsTheApps(_ frame: Frame) -> Bool {
+  switch (frame, frame.naming) {
+  case (.source, _), (_, .named), (_, .unnamed), (_, .unreadable): true
+  case (.native(let native), .asSent), (.native(let native), .noSymbolFile):
+    isAppOwn(binary: native.binary, appBinaries: [])
+  case (.java, .noSymbolFile): true
+  case (.java, .asSent): false
+  }
+}
+
+/// Which of an exception's frames are shown where it has more than `limit`: those known as the app's before the others,
+/// each kind from the innermost, in the order they stand in the stack.
+func shownFrames(_ frames: [Frame], limit: Int) -> [Int] {
+  let own = frames.indices.filter { isKnownAsTheApps(frames[$0]) }
+  let others = frames.indices.filter { !isKnownAsTheApps(frames[$0]) }
+  return (own + others).prefix(limit).sorted()
+}
+
+/// A report's release and outcome, then each exception with its frames, the innermost first, those left out counted where
+/// they stood, and at the end the symbol files that named none of the shown, by the numbers their frames have.
+func reportText(_ resolved: Resolved, of release: ReleaseName, _ trim: Trim) -> (
+  framesShown: Int, text: String
+) {
   var lines = [
     "release: " + releaseText(release), "outcome: \(resolved.outcome.rawValue)",
   ]
   if let unread = resolved.unreadTrace {
     lines.append("trace not read: \(unread.rawValue)")
   }
+  var framesShown = 0
   var lacked: [LackedFile] = []
   for (index, thrown) in resolved.exceptions.prefix(maxExceptions).enumerated() {
     lines.append(
       (index == 0 ? "" : "caused by ") + quoted(thrown.type, atMost: trim.quotedBytes)
         + (thrown.message.map { ": " + quoted($0, atMost: trim.quotedBytes) } ?? ""))
-    for frame in thrown.frames.prefix(trim.frames) {
+    let shown = shownFrames(thrown.frames, limit: trim.frames)
+    framesShown += shown.count
+    var next = 0
+    for place in shown {
+      if place > next {
+        lines.append("  (\(place - next) more frames)")
+      }
+      next = place + 1
+      let frame = thrown.frames[place]
       var note = ""
       if let file = lackedFile(of: frame) {
         if !lacked.contains(file) { lacked.append(file) }
         note = lacked.firstIndex(of: file).map { " [\($0 + 1)]" } ?? ""
       }
       lines.append("  " + quoted(frameText(frame), atMost: trim.quotedBytes) + note)
+    }
+    if next < thrown.frames.count {
+      lines.append("  (\(thrown.frames.count - next) more frames)")
     }
   }
   if resolved.exceptions.count > maxExceptions {
@@ -465,7 +528,7 @@ func reportText(_ resolved: Resolved, of release: ReleaseName, _ trim: Trim) -> 
   lines += lacked.enumerated().map { place, file in
     "[\(place + 1)] \(file.id.kind.words) \(name(file.id.id)) \(file.state.words)"
   }
-  return lines.joined(separator: "\n")
+  return (framesShown, lines.joined(separator: "\n"))
 }
 
 func runText(_ run: OperationRun, of release: ReleaseName, _ trim: Trim) -> String {
@@ -521,11 +584,15 @@ func sampleText(_ sample: Sample, of brief: Brief, _ trim: Trim, _ cuts: inout [
     "### \(subject.prefix(1).uppercased() + subject.dropFirst()), \(time)arrived \(shown(sample.receivedAt)), "
     + "\(instance) \(sample.instance.prefix(36))\n\n"
   switch sample.of {
-  case .report(_, _, let resolved):
+  case .report(let id, _, let resolved):
+    let (shown, text) = reportText(resolved, of: sample.release, trim)
     out += "Its release, then each exception, innermost frame first:\n\n"
-    out += fenced(reportText(resolved, of: sample.release, trim))
-    if resolved.exceptions.contains(where: { $0.frames.count > trim.frames }) {
-      cuts.append("\(subject): frames cut at \(trim.frames) an exception")
+    out += fenced(text)
+    let count = resolved.exceptions.reduce(0) { $0 + $1.frames.count }
+    if shown < count {
+      cuts.append(
+        "\(subject): \(shown) of its \(count) frames shown, those known as the app's own first; "
+          + "`vigil event --id \(id.rawValue)` has the others")
     }
   case .operation(let run):
     out += "Its release, outcome, duration and attributes:\n\n"
@@ -537,12 +604,12 @@ func sampleText(_ sample: Sample, of brief: Brief, _ trim: Trim, _ cuts: inout [
   if let trace = sample.trace, !trace.operations.isEmpty {
     let (shown, text) = traceText(trace, trim)
     out +=
-      "\nIts trace \(trace.id.prefix(32)), each operation under the one it began in (? where that is not shown), from "
-      + "the first one's start:\n\n"
+      "\nIts trace \(trace.id.prefix(32)), each operation under the one it began in (? where that is not shown), its "
+      + "start counted from the earliest one's, each by its own instance's clock:\n\n"
     out += fenced(text)
     if shown < trace.operations.count {
       cuts.append(
-        "\(subject): \(shown) of its trace's \(trace.operations.count) operations shown, the problems first"
+        "\(subject): \(shown) of its trace's \(trace.operations.count) operations shown, the problems first; `vigil trace` has more"
       )
     }
   }
@@ -573,7 +640,10 @@ func linesText(
       "\(shown($0.at)) \($0.severity) \(quoted($0.message, atMost: trim.quotedBytes))"
     }
     if all.count > rows.count {
-      cuts.append("\(subject): the last \(rows.count) of its \(all.count) lines shown")
+      cuts.append(
+        "\(subject): the last \(rows.count) of its "
+          + (all.count > sampleLines ? "more than \(sampleLines)" : "\(all.count)")
+          + " lines shown; `vigil logs` has the others")
     }
   case .ofItsTrace(let all):
     heading = "Its trace's lines in every service"
@@ -583,8 +653,8 @@ func linesText(
     }
     if all.count > rows.count {
       cuts.append(
-        "\(subject): \(rows.count) of its trace's \(all.count) lines shown, those of warn and above first"
-      )
+        "\(subject): \(rows.count) of its trace's \(all.count) lines shown, those of warn and above first; `vigil trace` "
+          + "has more")
     }
   }
   return "\n\(heading):\n\n"
@@ -665,43 +735,36 @@ func nextText(_ brief: Brief, _ trim: Trim) -> String {
 /// The queries that read further than the brief, each with the arguments that name this finding's: of its subject since
 /// what opened it, and of its newest sample.
 func readFurtherText(_ brief: Brief) -> String {
-  let service = "--project \(brief.project) --service \(brief.service)"
-  let from =
-    switch brief.opening {
-    case .look(let look): "--from \(shown(look.deploy.at))"
-    case .untracked(let week, _): "--from \(shown(week.from))"
-    }
   let instance = brief.kind.instance
   var calls: [(call: String, has: String)] = []
   switch brief.subject {
   case .group(let group, _):
     calls.append(
       (
-        "vigil groups \(service) \(from) --group \(group.rawValue)",
+        "\(windowCall("groups", brief)) --group \(group.rawValue)",
         "its reports and its count by hour"
       ))
-  case .operation(_, let name, _):
-    // the name is the client's own words, which stand in a fence alone
-    calls.append(
-      isShownWhole(name)
-        ? (
-          "vigil operations \(service) \(from) --name <its name, as Subject quotes it>",
-          "its runs by release and by hour, and why they failed"
-        )
-        : (
-          "vigil operations \(service) \(from)",
-          "the service's operations by release; this one's name is cut in Subject or holds characters no answer shows, "
-            + "so it cannot be asked for alone"
+  case .operation:
+    if let operation = brief.operation {
+      let (call, isOfItAlone) = operationCall(brief, operation)
+      calls.append(
+        (
+          call,
+          isOfItAlone
+            ? "its runs by release and by hour, and why they failed"
+            : "the service's operations by release; this one's name is cut in Subject or holds characters no answer "
+              + "shows as they are, so it cannot be asked for alone"
         ))
+    }
   case .crashRate:
     // of the service's groups those with most events first are often errors its app logged, not crashes
     calls.append(
-      brief.crashesByGroup.first.map {
+      brief.crashesByGroup.rows.first.map {
         (
-          "vigil groups \(service) \(from) --group \($0.id.rawValue)",
+          "\(windowCall("groups", brief)) --group \($0.id.rawValue)",
           "the reports of the group with most crashes, and its count by hour"
         )
-      } ?? ("vigil groups \(service) \(from)", "the service's groups, those with most events first")
+      } ?? (windowCall("groups", brief), "the service's groups, those with most events first")
     )
   }
   if let newest = brief.samples.last {
@@ -719,7 +782,7 @@ func readFurtherText(_ brief: Brief) -> String {
     let end = newest.linesUntil
     calls.append(
       (
-        "vigil logs \(service) --instance \(newest.instance.prefix(36)) "
+        "vigil logs \(asked(brief)) --instance \(newest.instance.prefix(36)) "
           + "--from \(shown(end.adding(-sampleLinesWindow))) --to \(shown(end.adding(60_000_000)))",
         "the newest sample's \(instance)'s lines, to a minute past it"
       ))
@@ -727,9 +790,33 @@ func readFurtherText(_ brief: Brief) -> String {
   return "\nRead further:\n\n" + calls.map { "- `\($0.call)`: \($0.has)\n" }.joined()
 }
 
-/// Whether Subject quotes an operation's name as it is stored.
+/// The arguments that name the finding's service.
+func asked(_ brief: Brief) -> String {
+  "--project \(brief.project) --service \(brief.service)"
+}
+
+/// The call of `groups` or `operations` for the finding's service since what opened it.
+func windowCall(_ tool: String, _ brief: Brief) -> String {
+  let from =
+    switch brief.opening {
+    case .look(let look): look.deploy.at
+    case .untracked(let week, _): week.from
+    }
+  return "vigil \(tool) \(asked(brief)) --from \(shown(from))"
+}
+
+/// The call that reads the finding's operation, and whether it is of that one alone: its name is the client's own words,
+/// which stand in Subject's fence and nowhere else.
+func operationCall(_ brief: Brief, _ operation: OperationFacts) -> (call: String, isOfItAlone: Bool)
+{
+  let call = windowCall("operations", brief)
+  return isShownWhole(operation.name)
+    ? (call + " --name <its name, as Subject quotes it>", true) : (call, false)
+}
+
+/// Whether Subject quotes an operation's name as it is stored: a line feed is quoted as two other characters.
 func isShownWhole(_ name: String) -> Bool {
-  name.utf8.count <= maxOperationNameBytes && !name.contains("`")
+  name.utf8.count <= maxOperationNameBytes && !name.contains { $0 == "`" || $0.isNewline }
     && withoutActingCharacters(name) == name
 }
 

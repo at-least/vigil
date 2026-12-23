@@ -36,10 +36,6 @@ None.
 group 3, 12 events: "java.lang.IllegalStateException: cart is gone"
 ```
 
-## What its events ran on
-
-None.
-
 ## Samples
 
 None.

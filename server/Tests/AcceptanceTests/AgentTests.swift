@@ -5,7 +5,7 @@ import VigilWire
 
 /// The brief's sections, in order.
 let briefSections = [
-  "Verdict", "Suspect commits", "Subject", "Earlier findings", "Crashes by group",
+  "Verdict", "Suspect commits", "Subject", "Earlier findings",
   "What its events ran on", "Samples", "Missing", "Notes", "Next",
 ]
 
