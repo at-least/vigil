@@ -20,6 +20,10 @@ extension ReadTx {
     try db.row("SELECT id, slug FROM projects WHERE slug = \(slug)").map(Project.init(row:))
   }
 
+  public func hasProject(_ id: ProjectID) throws -> Bool {
+    try db.value("SELECT EXISTS (SELECT 1 FROM projects WHERE id = \(id.rawValue))") ?? false
+  }
+
   /// Every project, by slug.
   public func projects() throws -> [Project] {
     try db.rows("SELECT id, slug FROM projects ORDER BY slug").map(Project.init(row:))

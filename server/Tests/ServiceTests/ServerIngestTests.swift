@@ -1072,6 +1072,36 @@ private func ingest(_ plan: IngestPlan, by service: Service) async throws -> Ing
   }
 }
 
+/// A symbol file whose row could not be written replaces nothing and leaves nothing.
+@Test func anUploadThatFailsKeepsTheFileItWouldHaveReplaced() async throws {
+  try await withFolder { folder in
+    let path = folder.appending(path: "vigil.db").path
+    let lever = folder.appending(path: "database-fails")
+    try await Store.make(at: path)
+    let blobs = Blobs(root: folder.appending(path: "blobs"))
+    let service = Service(
+      store: try await Store(path: path, failingWhileFileAt: lever.path), blobs: blobs)
+    let id = DebugID(kind: .elf, id: "abc")
+    let key = BlobKey.symbolFile(id, project: shop)
+    do {
+      _ = try await service.store.write { tx in try tx.insertProject(slug: "shop") }
+      try await service.storeSymbolFile([1], ids: [id], project: shop, now: now)
+      try Data("writes".utf8).write(to: lever)
+      await #expect(throws: StoreError.self) {
+        try await service.storeSymbolFile([2], ids: [id], project: shop, now: now)
+      }
+      #expect(try blobs.read(key) == Data([1]))
+      let names = try FileManager.default.contentsOfDirectory(
+        atPath: blobs.root.appending(path: key.rawValue).deletingLastPathComponent().path)
+      #expect(names == ["abc"])
+    } catch {
+      await service.close()
+      throw error
+    }
+    await service.close()
+  }
+}
+
 /// The time before a deploy holds the one before it where the two are within the hours compared, and then only.
 @Test func theStatusSaysThatTheTimeBeforeHoldsAnotherDeploy() async throws {
   try await withService { service, _, _ in

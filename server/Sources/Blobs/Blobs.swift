@@ -29,7 +29,7 @@ public struct BlobKey: RawRepresentable, Hashable, Sendable, Codable {
   static let symbols = "symbols"
 
   /// Every folder that holds bodies of the project.
-  public static func folders(of project: ProjectID) -> [BlobKey] {
+  static func folders(of project: ProjectID) -> [BlobKey] {
     (DatedBody.allCases.map(\.rawValue) + [symbols]).map {
       BlobKey(rawValue: "\($0)/\(project.rawValue)")
     }
@@ -85,6 +85,24 @@ public struct HoldFailed: Error {
   public var errno: Int32
 }
 
+/// A body that is whole on the disk under a temporary name, and under its key once it is placed.
+public struct UnplacedBody: Sendable {
+  let temporary: URL
+  let target: URL
+
+  /// Renames the file over its key.
+  public func place() throws {
+    guard unsafe rename(temporary.path, target.path) == 0 else {
+      throw RenameFailed(path: target.path, errno: errno)
+    }
+  }
+
+  /// Deletes the file, where it was not placed: a full disk stays full while a body that never got its name lies there.
+  public func discard() {
+    try? FileManager.default.removeItem(at: temporary)
+  }
+}
+
 /// The files under `BLOB_DIR`.
 public struct Blobs: Sendable {
   public let root: URL
@@ -100,25 +118,42 @@ public struct Blobs: Sendable {
   /// Writes a temporary file, flushes it to the disk and renames it over the key, so a crash never leaves a short
   /// body under it.
   public func write(_ bytes: some DataProtocol, to key: BlobKey) throws {
+    let body = try writeBeside(key, bytes)
+    do {
+      try body.place()
+    } catch {
+      body.discard()
+      throw error
+    }
+  }
+
+  /// Writes the body whole to a temporary file beside its key, flushed to the disk: what stands under the key stays
+  /// until the body is placed there. The caller places it or discards it.
+  public func writeBeside(_ key: BlobKey, _ bytes: some DataProtocol) throws -> UnplacedBody {
     let target = url(of: key)
     try FileManager.default.createDirectory(
       at: target.deletingLastPathComponent(), withIntermediateDirectories: true)
-    let temporary = target.deletingLastPathComponent().appending(
-      path: ".\(target.lastPathComponent).\(UUID().uuidString)")
-    try Data().write(to: temporary)
+    let body = UnplacedBody(
+      temporary: target.deletingLastPathComponent().appending(
+        path: ".\(target.lastPathComponent).\(UUID().uuidString)"), target: target)
+    try Data().write(to: body.temporary)
     do {
       // written from the caller's bytes as they are: a symbol file of 500 MiB is not copied into a Data first
-      let handle = try FileHandle(forWritingTo: temporary)
+      let handle = try FileHandle(forWritingTo: body.temporary)
       try handle.write(contentsOf: bytes)
       try handle.synchronize()
       try handle.close()
-      guard unsafe rename(temporary.path, target.path) == 0 else {
-        throw RenameFailed(path: target.path, errno: errno)
-      }
     } catch {
-      // a full disk stays full while a body that never got its name lies there
-      try? FileManager.default.removeItem(at: temporary)
+      body.discard()
       throw error
+    }
+    return body
+  }
+
+  /// Deletes every folder that holds bodies of the project.
+  public func deleteBodies(of project: ProjectID) throws {
+    for key in BlobKey.folders(of: project) where exists(key) {
+      try delete(key)
     }
   }
 

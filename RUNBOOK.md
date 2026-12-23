@@ -286,8 +286,9 @@ and blobs/ is unpacked by that user, from what root's shell opens. What is unpac
   start.
 - A kill -9, a power loss, a watchdog kill: nothing that was answered 2xx. A batch, its session, its counts and its
   reports are one transaction, and a waiting report is read at the next start. What can stay behind is a body file
-  whose transaction never committed, which its day's sweep deletes, and the temporary file of a symbol file upload
-  cut midway, which the next start deletes (`serve: interrupted uploads deleted`).
+  whose transaction never committed, which its day's sweep deletes, a whole symbol file whose upload was not answered,
+  which the same upload sent again replaces, and the temporary file of one cut midway, which the next start deletes
+  (`serve: interrupted uploads deleted`).
 - A full disk: ingest answers 500 (the SDK keeps its batch and sends it again), reads go on, and with
   space back it goes on without a restart.
 

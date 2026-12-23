@@ -523,7 +523,9 @@ such a file.
   whole GNU build id in lower-case hex, as a tombstone's frame names it), so a release step needs bash and curl and no
   vigil command, and answers the ids it read. A mapping without `pg_map_id` is refused: nothing in the app would
   name it; so is a stripped binary, which names no line. The body is stored once per id, under
-  `symbols/<project>/<kind>/<debug id>`, an upload of the same kind and id replacing it.
+  `symbols/<project>/<kind>/<debug id>`, an upload of the same kind and id replacing it. The file is written beside its
+  key before the transaction and renamed over it as the last thing in it, so an upload whose row is refused replaces
+  nothing; one whose project was deleted meanwhile leaves no file and is answered 404.
 - `POST /api/v1/releases?project=&service=&version=&build=` (a server's without `build`) with the commits, newest first,
   as the body, one whole SHA (40 or 64 hex digits) a line as `git log --format=%H -n 1000` prints them (LF or CRLF), a
   line of anything else refused: a registration. The step needs no previous release's name: a range starts after the
@@ -934,7 +936,8 @@ app's, as any app binary holds an app key and one forged record would make a ser
 `vigil-admin` runs the `vigil` binary with the service's settings and user: `init` (makes the database and
 the blob directory, once, at install, and refuses a `DATABASE_PATH` that holds a file; no other command makes either,
 so a path written wrong is refused and never served as an empty database), `serve`, `project create|delete
-<slug>` (delete takes its rows, files and keys; a project's and a token's name is a lower-case letter, then lower-case
+<slug>` (delete takes its files, and then its rows and keys, so one that a folder stopped or a kill cut midway leaves the
+project and is ended by the same command run again; a project's and a token's name is a lower-case letter, then lower-case
 letters, digits and hyphens, at most `maxNameLength`, `isName`, since it stands bare in a URL's query, in `setup-<slug>` and in the
 commands the brief and `project create` print; no token is named `vigil`, the author of what vigil itself writes in a
 finding's log), `key create [--kind app|server]|list|revoke` (`app` unless named; `list` prints how to send with the
