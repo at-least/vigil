@@ -260,8 +260,7 @@
     },
     {
       "part": "server-sdk",
-      "only-on": "linux",
-      "why": "a server in Swift runs on Linux",
+      "why": "a server in Swift runs on Linux, and is built and tried on a Mac, where the SDK has code that macOS alone compiles and sends by another client, Network.framework's",
       "checks": [
         {
           "check": "build",
@@ -270,12 +269,13 @@
         },
         {
           "check": "root-build",
-          "why": "a server takes the SDK by the root's package with its trait; the target is named as Linux builds no VigilSDK, which stands beside it. It is built on the versions the servers' SDK is tested on, sdk/swift-server/Package.resolved",
+          "why": "a server takes the SDK by the root's package with its trait; the target is named as Linux builds no VigilSDK, which stands beside it, and macOS builds both in swift-sdk's root-build. It is built on the versions the servers' SDK is tested on, sdk/swift-server/Package.resolved",
           "run": [
             "sh",
             "-c",
             "cp sdk/swift-server/Package.resolved Package.resolved && swift build --target VigilServer --traits Server"
           ],
+          "only-on": "linux",
           "fix": "mend what the compiler says above"
         }
       ],
