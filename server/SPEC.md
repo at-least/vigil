@@ -401,7 +401,9 @@ it (one line or one MetricKit payload past the limit) is never written, and a `w
 A trim on either platform deletes log batches before starts and crash reports, oldest first within each, and says
 what it deleted in one `warn` line of the same words on both, so one query reads both platforms' trims:
 `vigil.queue status=full dropped_lines=N dropped_payloads=M dropped_starts=K`, a payload being a MetricKit
-payload on iOS, an exit record on Android, and a logged error or a problem operation on both. A `warn` line also says the lines a previous launch left unreadable (a
+payload on iOS, an exit record on Android, and a logged error or a problem operation on both. That line is a log line
+of the app like any other and goes with the oldest batches too: the trim that takes it counts it as one line, and the
+numbers it carried are told no more. So what these lines say together is the least that was lost. A `warn` line also says the lines a previous launch left unreadable (a
 last line cut by a kill, a launch file it cannot decode). An iOS executable linked without an LC_UUID ends the app at `start`, as an Info.plist without
 a version or a build, or with an empty one, does: no dSYM could be found for its frames, and vigil refuses a launch
 that names an empty release with 400. An Android app with no `versionName`, or an empty one, throws at `start` for the
@@ -869,7 +871,9 @@ within `requestTimeout`, is sent again as it was, under its own id, after a wait
 `serverQueueBytes` (a guess, measured on no server), the batch on its way among them, each record counted at no less than
 the bytes it is sent as: past it the
 oldest records go, and a `warn` line of its own at the head of the next batch says what went in the apps' words,
-`vigil.queue status=full dropped_lines=N dropped_payloads=M dropped_starts=0`, so one query reads every SDK's trims; a
+`vigil.queue status=full dropped_lines=N dropped_payloads=M dropped_starts=0`, so one query reads every SDK's trims.
+No trim takes that line, as it is in no queue, but it goes with its batch where vigil refuses that or a stop loses it, so
+here too the numbers are the least that was lost. A
 refused batch, and a refused call for the settings, is such a line too, in the apps' words; a batch's with how many were
 refused since the start, and only at each doubling of that count, as its reason names a record's place and value and may
 be a new one each time. What vigil cannot be told, as
