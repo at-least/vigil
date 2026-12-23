@@ -53,7 +53,8 @@ enum Node {
   case vector(dimension: NodeID, base: NodeID)
   case elaborated(keyword: String, type: NodeID)
   case decltype(NodeID)
-  case `operator`(String)
+  /// `designatesField` tells `di`, a designated initializer of a field, from `aS`, an assignment: both are spelled "=".
+  case `operator`(String, designatesField: Bool = false)
   /// An inheriting constructor's `base` is not printed.
   case constructor(name: NodeID, base: NodeID?)
   case destructor(NodeID)
@@ -290,7 +291,7 @@ extension Node {
   var heldBytes: Int {
     let list: Int
     switch self {
-    case .name(let text), .operator(let text), .clone(_, let text), .literal(_, let text, _),
+    case .name(let text), .operator(let text, _), .clone(_, let text), .literal(_, let text, _),
       .transformed(let text, _):
       return MemoryLayout<Node>.stride + text.utf8.count
     case .template(_, let nodes), .qualifiers(let nodes), .qualifier(_, let nodes),

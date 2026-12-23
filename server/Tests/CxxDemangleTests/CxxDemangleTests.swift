@@ -336,6 +336,18 @@ private func readLLVMCaseInputs() throws -> [String] {
   #expect(demangled("_ZN1AW1MFcv1BEv") == .success("A::operator B@M[friend]()"))
 }
 
+/// Both operators are spelled "=". The answers are c++filt 2.44's.
+@Test func anAssignmentIsNoDesignatedInitializer() {
+  #expect(
+    demangled("_Z1fIiEvPDTaSfp_fp_E") == .success("void f<int>(decltype ({parm#1}={parm#1})*)"))
+  #expect(
+    demangled("_Z1fIiEvPDTtlT_dxLi1EaSfp_fp_EE")
+      == .success("void f<int>(decltype (int{[1]=({parm#1}={parm#1})})*)"))
+  #expect(
+    demangled("_Z1fIiEvPDTtlT_di1adi1bfp_EE")
+      == .success("void f<int>(decltype (int{.a.b={parm#1}})*)"))
+}
+
 /// A cast's template parameter that its template arguments cannot reach (inside a lambda's parameters, or a function
 /// type's exception specification) is refused, never left for the printer to crash on.
 @Test func aCastsTemplateParameterNothingBindsIsRefused() {

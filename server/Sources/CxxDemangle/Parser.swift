@@ -450,7 +450,7 @@ struct Parser {
       if case .cast = tree[name] {
         isCast = true
       }
-      if case .operator("operator\"\" ") = tree[name] {
+      if case .operator("operator\"\" ", _) = tree[name] {
         let suffix = try parseSourceName()
         name = try tree.add(.unary(op: name, operand: suffix, isSuffix: false, isSizeofType: false))
       }
@@ -570,7 +570,7 @@ struct Parser {
       }
       return (try tree.add(.cast(to: type)), 1)
     } else if let op = operators[code] {
-      return (try tree.add(.operator(op.spelling)), op.arity)
+      return (try tree.add(.operator(op.spelling, designatesField: code == "di")), op.arity)
     } else {
       throw cursor.failure("unrecognized operator code", at: start)
     }

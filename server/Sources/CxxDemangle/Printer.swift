@@ -22,7 +22,7 @@ let maxOutputBytes = 1 << 16
 // stack at each level of its own calls.
 extension Nodes {
   fileprivate func operatorName(_ op: NodeID) -> String? {
-    guard case .operator(let name) = self[op] else {
+    guard case .operator(let name, _) = self[op] else {
       return nil
     }
     return name
@@ -30,20 +30,11 @@ extension Nodes {
 
   fileprivate func isDesignatedInitializer(_ x: NodeID) -> Bool {
     switch self[x] {
-    case .binary(let op, let left, _):
-      guard let name = operatorName(op) else {
+    case .binary(let op, _, _):
+      guard case .operator(let name, let designatesField) = self[op] else {
         return false
       }
-      if name == "]=" {
-        return true
-      }
-      if name != "=" {
-        return false
-      }
-      if case .literal = self[left] {
-        return false
-      }
-      return true
+      return designatesField || name == "]="
     case .trinary(let op, _, _, _):
       return operatorName(op) == "[...]="
     default:
@@ -198,7 +189,7 @@ private struct Printer {
   }
 
   private mutating func printOperatorSpelling(_ op: NodeID) throws(DemangleError) {
-    if case .operator(let name) = nodes[op] {
+    if case .operator(let name, _) = nodes[op] {
       write(name)
     } else {
       try print(op)
@@ -552,7 +543,7 @@ private struct Printer {
       try print(expr)
       write(")")
 
-    case .operator(let name):
+    case .operator(let name, _):
       write("operator")
       if let c = name.utf8.first, c >= UInt8(ascii: "a"), c <= UInt8(ascii: "z") {
         write(" ")
