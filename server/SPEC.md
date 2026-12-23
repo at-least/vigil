@@ -1631,9 +1631,10 @@ Each was met in the Go server this one replaces or in the Swift ports, but 16, w
 17. **A number from outside that an Int has no room for.** Swift ends the process where a Double that an Int cannot hold is
     made one, and a weight, a rate and an expectation are Doubles reckoned from what a caller sent. `Int(holding:)`
     (Domain) is the one way: the nearest whole number, held at the Int's ends. Held by the compiler: Domain has
-    initializers of the spelling of Swift's own for a Double, deprecated, which stand before Swift's in each file that
-    imports Domain, and the package builds with warnings as errors; and by a check of the gate that plants such
-    conversions. A file that does not import Domain is not held: none of those under Sources but the harness's has a
+    an initializer of the spelling of Swift's own for a Double, deprecated, of each type of up to 64 bits, which stands
+    before Swift's in each file that imports Domain, and the package builds with warnings as errors; and by a check of
+    the gate that plants such a conversion to each. A file that does not import Domain is not held: none of those under
+    Sources but the harness's has a
     Double to convert.
     A `SamplingRate` is `SamplingRate.least` at the lowest, wherever it comes from (`service set`, a batch, a stored
     row), so a record's weight is bounded where it is read, and so is each sum of weights. SQLite fails a sum that

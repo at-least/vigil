@@ -135,9 +135,16 @@
           ],
           "must-fail": true,
           "prints": [
-            "double-made-an-int.swift:7:6: error: 'init(_:)' is deprecated: a Double an Int has no room for",
-            "double-made-an-int.swift:7:19: error: 'init(_:)' is deprecated: a Double an Int64 has no room for",
-            "double-made-an-int.swift:7:64: error: 'init(_:)' is deprecated: a Double a UInt64 has no room for"
+            "double-made-an-int.swift:8:7: error: 'init(_:)' is deprecated: a Double an Int has no room for",
+            "double-made-an-int.swift:8:20: error: 'init(_:)' is deprecated: a Double an Int64 has no room for",
+            "double-made-an-int.swift:8:65: error: 'init(_:)' is deprecated: a Double a UInt64 has no room for",
+            "double-made-an-int.swift:9:7: error: 'init(_:)' is deprecated: a Double an Int8 has no room for",
+            "double-made-an-int.swift:9:21: error: 'init(_:)' is deprecated: a Double an Int16 has no room for",
+            "double-made-an-int.swift:9:36: error: 'init(_:)' is deprecated: a Double an Int32 has no room for",
+            "double-made-an-int.swift:10:7: error: 'init(_:)' is deprecated: a Double a UInt has no room for",
+            "double-made-an-int.swift:10:21: error: 'init(_:)' is deprecated: a Double a UInt8 has no room for",
+            "double-made-an-int.swift:10:36: error: 'init(_:)' is deprecated: a Double a UInt16 has no room for",
+            "double-made-an-int.swift:10:52: error: 'init(_:)' is deprecated: a Double a UInt32 has no room for"
           ],
           "fix": "keep the deprecated initializers of server/Sources/Domain/Numbers.swift"
         }
