@@ -354,11 +354,14 @@ internal fun oneRPCWhyUnread(
     val missing =
         (error as? kotlinx.serialization.MissingFieldException)?.missingFields?.firstOrNull()
     val place = reached.path + missing?.let { ".$it" }.orEmpty()
+    val otherKind = reached.otherKind()
     val problem =
         when {
             missing != null -> "missing"
             error is OneRPCValueNotRead -> error.problem
-            else -> reached.otherKind() ?: "not JSON of what goes there"
+            otherKind != null -> otherKind
+            json == null -> "not JSON of what goes there"
+            else -> "a value the field cannot hold"
         }
     return OneRPCMisfit(place.removePrefix(".").ifEmpty { null }, problem)
 }
@@ -371,9 +374,9 @@ private class OneRPCReached(
 ) {
     /**
      * What goes here and the kind of what was found, where the two differ. It is null for a null
-     * that may stand here, where the body is not JSON, where what goes here has no kind of JSON to
-     * name, and for the runtime's own types, whose refusal is a [OneRPCValueNotRead] that says both
-     * itself.
+     * that may stand here, where the body is not JSON or has no value here, where what goes here
+     * has no kind of JSON to name, and for the runtime's own types, whose refusal is a
+     * [OneRPCValueNotRead] that says both itself.
      */
     @OptIn(kotlinx.serialization.ExperimentalSerializationApi::class)
     fun otherKind(): String? {
@@ -418,8 +421,10 @@ private val ONERPC_OWN_TYPES =
  * whose name [path] starts with is followed, as a JSON name may hold a dot: shelf.notes[0].id is in
  * the field shelf though a field shelf.notes stands beside it. Of two fields that the whole path
  * names, the refused one is that whose value is of another kind than goes there. Where the values
- * of both are, the error does not say which it is, and the first declared is told: so it is with a
- * number in quotes too, which the library reads as the number where the app wrote the class itself.
+ * of both are, the error does not say which it is, and the first declared is told. A number in
+ * quotes counts as a value of another kind too, though the library reads it as the number where the
+ * app wrote the class itself: it is told then in place of a refused value of the kind that goes
+ * there, as a number too large, wherever the two are declared.
  */
 @OptIn(kotlinx.serialization.ExperimentalSerializationApi::class)
 private fun SerialDescriptor.reached(path: String, json: JsonElement?): OneRPCReached {
