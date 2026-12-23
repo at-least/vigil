@@ -238,7 +238,13 @@ import VigilServer
     let made = try await server.run(
       ["project", "create", "shop"], environment: ["PUBLIC_URL=https://vigil.example/"])
     #expect(made.end == .exited(0), "\(made.stderr)")
-    #expect(made.stdout.contains(#""https://vigil.example/api/v1/symbols?project=shop""#))
+    // beside the upload, what a 413 is: a proxy's, as vigil refuses a file that is too large with a 400
+    #expect(
+      made.stdout.contains(
+        #"""
+        "https://vigil.example/api/v1/symbols?project=shop"
+          # a 413 is the answer of a proxy in front of vigil, never vigil's own
+        """#), "\(made.stdout)")
   }
 }
 

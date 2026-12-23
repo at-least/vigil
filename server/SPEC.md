@@ -524,6 +524,10 @@ such a file.
   vigil command, and answers the ids it read. A mapping without `pg_map_id` is refused: nothing in the app would
   name it; so is a stripped binary, which names no line. The body is stored once per id, under
   `symbols/<project>/<kind>/<debug id>`, an upload of the same kind and id replacing it.
+  A proxy in front of vigil may take less than vigil does and answer a large file with a 413 of its own: no answer of
+  vigil's to an upload is a 413, its own refusal of a file past the limit being a 400, so nothing in the journal tells
+  of it. `project create` says so beside the call it prints, and RUNBOOK.md's Install step 4 gives the way past the
+  proxy.
 - `POST /api/v1/releases?project=&service=&version=&build=` (a server's without `build`) with the commits, newest first,
   as the body, one whole SHA (40 or 64 hex digits) a line as `git log --format=%H -n 1000` prints them (LF or CRLF), a
   line of anything else refused: a registration. The step needs no previous release's name: a range starts after the

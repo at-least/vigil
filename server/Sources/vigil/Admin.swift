@@ -897,6 +897,8 @@ struct ProjectCommand: AsyncParsableCommand {
         CI's release step, with a ci token (vigil-admin token create <name> --scope ci) as VIGIL_TOKEN:
           curl --fail-with-body -H "Authorization: Bearer $VIGIL_TOKEN" --data-binary @<symbol file> \\
             "\(url)/api/v1/symbols?project=\(project.slug)"
+          # a 413 is the answer of a proxy in front of vigil, never vigil's own: the proxy takes no file so large.
+          # Send this one past it, as vigil's RUNBOOK.md says in Install, step 4
           git log --format=%H -n 1000 | curl --fail-with-body \\
             -H "Authorization: Bearer $VIGIL_TOKEN" --data-binary @- \\
             "\(url)/api/v1/releases?project=\(project.slug)&service=<ios|android>&version=<version>&build=<build>"
