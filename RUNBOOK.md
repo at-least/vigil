@@ -584,9 +584,10 @@ compares them with the server's events.
       number is `maxBytes` (server/Sources/Budget/WorkBudget.swift), which says beside it how large a file it lets be
       read. Where `the others hold` little of it, this file is too large by itself, and only a raised `maxBytes` lets
       it be read; where they hold much, the report's files are too large together, and each may be read in a report
-      that names it alone. A release build's files come to this bound before the steps: by those measured, together from
-      some 430 MB, and one alone from some 225 MB where it takes the most memory for its size, or 300 MB. Raising
-      `maxBytes` costs as much memory for the worker's read, and as much again for an upload's beside it.
+      that names it alone. A release build's files come to this bound before the steps: of those measured, four of 107 MB
+      did and three of 165 MB, and by the memory a native file was measured to take for its size, one alone does from
+      some 225 to 300 MB. Raising `maxBytes` costs as much memory for the worker's read, and as much again for an
+      upload's beside it.
     - `passes the` number of `steps a report's symbol files share`: the file is right where the build wrote it, and `the
       others took` says how much of the steps was theirs. The number is what one file as large as all of them may take,
       `maxSteps` (beside `maxBytes`) at the most, and grows with the files where it is less. Where `the others took` much,

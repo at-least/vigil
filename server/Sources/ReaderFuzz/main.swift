@@ -18,9 +18,10 @@ import Tombstone
 import VigilWire
 
 /// One input may take this much processor time: a spent budget of the largest fixture takes well under it in a debug
-/// build. A crafted input is as small as shows its fault, a second or two in a debug build of a quiet machine, as the same
-/// work takes several times the processor time on a busy one. The clock's time would also count what other programs of a busy machine run meanwhile; an input that waits
-/// for ever is ended by the gate's bound of the whole run.
+/// build. A crafted input is made as small as shows its fault and takes a second or two of it there, as the same work
+/// takes more processor time on a busy machine, which one near the bound would fail for. The clock's time would also
+/// count what other programs of a busy machine run meanwhile; an input that waits for ever is ended by the gate's bound
+/// of the whole run.
 let secondsPerInput: Double = 20
 /// The process may grow this far: a budget's bytes, and room for what the readers keep beside them.
 let maxResidentBytes = maxBytes + 512 << 20

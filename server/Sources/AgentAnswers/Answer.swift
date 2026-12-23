@@ -63,7 +63,8 @@ public struct Answer: Sendable {
     tables.append(
       WrittenTable(
         fields: "\(name): " + names.joined(separator: " "), rows: written, isCut: isCut,
-        kept: min(keeping, written.count), needed: written.count - spare, cut: { oneLine(cut($0)) },
+        kept: min(keeping, written.count), needed: max(0, written.count - spare),
+        cut: { oneLine(cut($0)) },
         next: following))
   }
 
