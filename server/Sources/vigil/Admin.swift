@@ -341,8 +341,26 @@ func admin<T>(_ call: (Service) async throws(AdminRefusal) -> T) async throws ->
   }
 }
 
+/// The commands that are run on the box as `vigil-admin` (deploy/vigil-admin), under a root of that name, so that their
+/// usage is what the box takes. The gate's check of how a text names an admin command reads them here.
+struct VigilAdmin: AsyncParsableCommand {
+  static let configuration = CommandConfiguration(
+    commandName: "vigil-admin",
+    subcommands: [
+      Init.self, ProjectCommand.self, KeyCommand.self, TokenCommand.self, BinaryCommand.self,
+      ServiceCommand.self, ToolCalls.self,
+    ])
+
+  /// Whether `arguments` name one of them, or ask for the help of one.
+  static func takes(_ arguments: [String]) -> Bool {
+    let name = arguments.first == "help" ? arguments.dropFirst().first : arguments.first
+    return configuration.subcommands.contains { $0.configuration.commandName == name }
+  }
+}
+
 struct Init: AsyncParsableCommand {
   static let configuration = CommandConfiguration(
+    commandName: "init",
     abstract:
       "Make the database at DATABASE_PATH and the blob directory, at install or to start a new database: no other "
       + "command makes them.")

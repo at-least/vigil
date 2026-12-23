@@ -334,7 +334,8 @@ private func twoSDKs(
 
 /// A span or a handler of the SDK's own that a server could name is refused: it is given each as the API's.
 @Test func theServersSDKShowsAServerItsSetUpAlone() {
-  func said(_ more: String) -> [String] {
+  let folder = "sdk/swift-server/Sources/VigilServer/"
+  func said(_ more: String) -> [Finding] {
     let setUp = """
       public struct Vigil {
         public struct Configuration { public enum Environment { case production } }
@@ -343,14 +344,28 @@ private func twoSDKs(
       public enum SetUpRefusal { public enum Setting { case key } }
       extension Vigil.Configuration: CustomStringConvertible { public var description: String { "" } }
       """
-    let folder = "sdk/swift-server/Sources/VigilServer/"
     return serverSDKSurface([
       RepositoryFile(path: folder + "Vigil.swift", text: setUp),
       RepositoryFile(path: folder + "Tracer.swift", text: more),
-    ]).map(\.message)
+    ])
   }
   #expect(said("struct VigilTracer: Tracer {}") == [])
-  #expect(said("public struct VigilTracer: Tracer {}").first?.contains("vigiltracer") == true)
-  #expect(said("public typealias Span = VigilSpan").count == 1)
-  #expect(serverSDKSurface([]).count == 1, "a check that reads no source is told")
+  // each at its line, by the name its file gives it
+  let shown = said(
+    "import Tracing\n\npublic struct VigilTracer: Tracer {}\npublic typealias Span = Int")
+  #expect(shown.map(\.place) == ["\(folder)Tracer.swift:3", "\(folder)Tracer.swift:4"])
+  #expect(
+    shown.first?.message.hasPrefix(
+      "shows a server the type VigilTracer, which is none of its set-up: take `public` from it")
+      == true)
+  // a check that reads no source is told what it misses, one finding a type
+  let missing = serverSDKSurface([])
+  #expect(Set(missing.map(\.place)) == [folder])
+  #expect(
+    missing.map { $0.message.prefix { $0 != "," } } == [
+      "shows a server no type Vigil", "shows a server no type Vigil.Configuration",
+      "shows a server no type Vigil.Configuration.Environment",
+      "shows a server no type SetUpRefusal",
+      "shows a server no type SetUpRefusal.Setting",
+    ])
 }

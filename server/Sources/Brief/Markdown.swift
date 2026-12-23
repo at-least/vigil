@@ -694,8 +694,8 @@ func originsText(_ operation: OperationFacts, by found: Regression) -> String {
       ? "against that service's own runs before, those that lost most first. One counts for no more than it ran before, one with no run before is left out, "
         + "and both days are taken at the lower of its two rates, so what the rule counted is under these sums:\n\n"
       : "those with most problems first. Of one's runs after, as many problems are expected as its own share of problems "
-        + "before gives, drawn toward the whole operation's share the fewer of its runs before were sampled: one with "
-        + "none before is held to the operation's share, and one with a handful that always failed more than the others "
+        + "before gives, drawn toward the whole operation's share, the more so the fewer of its runs before were sampled: "
+        + "one with none before is held to the operation's share, and one with a handful that always failed more than the others "
         + "can read as a rise only because more of its runs were sampled:\n\n")
     + fenced(
       operation.origins.sorted { (-moved($0), $0.service) < (-moved($1), $1.service) }.prefix(

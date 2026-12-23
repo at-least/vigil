@@ -673,7 +673,7 @@ severity it does not know is skipped and counted, but a logged error of one refu
 left out in silence. The 400 drops every request the batch holds, so the SDK sends nothing that earns it: its set-up
 refuses a service, a version or a host the plan would, before the server serves (and a key that is no printable ASCII, as
 no header holds one that ends in a line's end; and a URL that holds a user or a password; nothing the SDK says holds
-any of these, nor the key where an answer repeats it), a span a library named "" goes as
+the key, also where an answer repeats it, or a URL's user or password), a span a library named "" goes as
 `unnamed`, and a duration is read off a clock that never steps back. A rate or an origin vigil does not hold is no such reason, as a process cut off
 from vigil cannot know its rate was changed: what was sampled by it is stored as outside the sample, its problems
 counted whole and the rest as their context, its origin the server itself where the project has no service of the name.
@@ -724,7 +724,7 @@ app's, as any app binary holds an app key and one forged record would make a ser
   kept: by its trace id's first 8 bytes, as a fraction, under the server's rate, the same test on every server, so a
   trace is sampled on all of them or none, with the server as its origin, and its outgoing `tracestate` carries the
   server's entry on, first, and the other vendors' entries in their order, within the recommendation's least bounds
-  (`maxTracestateBytes`), as a caller's header may be of any length: where some must go, whole ones do, those over
+  (`maxTracestateBytes`, `maxEntries`), as a caller's header may be of any length: where some must go, whole ones do, those over
   `largeEntryBytes` first and then the last ones. A request passed on in no span of this server's has its `tracestate` go
   on as it came, within the same bounds, as its `traceparent` does. A server's own rate so bounds only the traces that
   begin there: its rows from an app's requests are lowered by the app's rate (`rowsPastBudget` names it). Each part of a
@@ -1094,11 +1094,13 @@ installs.
     (`smoothedExpectedFailures`), as in the judging of the finding's fix and dismissal (`expectedFailures`), so one with
     few runs before says little of its own and one with none has the operation's: a client's first day, or the deploy
     that begins to follow the apps' `vigil=` entries and so moves their runs to other origins, hides no rise. The costs,
-    stated, each a finding opened though the server did not change: a new client that fails more than the others did
-    opens one at the deploy it came with; and so does an origin that always failed more than twice as often as the
-    operation, where fewer of its runs before were sampled than `runsDrawnFromTheWhole` and many after, as its rate was
-    raised or it ran more. Its own share, where that is the larger, would open neither, but the fix is judged by the
-    same prediction, and one failure of two runs before would then verify a fix that changed nothing. An operation past
+    stated, each a finding opened though the server did not change. A new client that fails more than the others did
+    opens one at the deploy it came with, as it has no run before and is held to the operation's share. And so does an
+    origin that always failed more than the operation, where fewer of its runs before were sampled than
+    `runsDrawnFromTheWhole` and many after, as its rate was raised or it ran more: with hardly a run before, twice as
+    often as the operation is enough; with five it is four times, with nine twenty times. Its own share, where that is
+    the larger, would open none for that origin, but the fix is judged by the same prediction, and one failure of two
+    runs before would then verify a fix that changed nothing. An operation past
     its budget is a failure of this rule too, so a budget lowered between the windows reads as a rise (a cost stated: the
     dismissal that says so holds at the new level). An operation with no run before opens nothing here: its failures are
     the daily pass's.
@@ -1294,8 +1296,8 @@ Each was met in the Go server this one replaces or in the Swift ports, but 16, w
    user's server (section 8), imports Hummingbird, none but `Outbound` AsyncHTTPClient, none but `HTTP` and `Outbound`
    NIO, and none but `TracedServer` and `AcceptanceTests` VigilServer and swift-distributed-tracing, which are a user's
    server's. Held by the gate: its import check (a target imports one of the package's targets, or a product
-   server/Package.swift names, only as its own direct dependency; OneSQLite only in Store, Hummingbird and HTTPTypes only
-   in HTTP and TracedServer, AsyncHTTPClient only in Outbound, NIO only in HTTP and Outbound, each also in its target's
+   server/Package.swift names, only as its own direct dependency; OneSQLite only in Store, Hummingbird only
+   in HTTP and TracedServer, HTTPTypes only in HTTP, AsyncHTTPClient only in Outbound, NIO only in HTTP and Outbound, each also in its target's
    own tests; VigilServer and each module that has swift-distributed-tracing's API (`tracingModules`) only in
    TracedServer and AcceptanceTests; no `@_exported` import, which would hand a module past the check; `import
    FoundationNetworking` nowhere), and its manifest check, which reads server/Package.swift as `swift package
@@ -1538,7 +1540,10 @@ Each was met in the Go server this one replaces or in the Swift ports, but 16, w
     error and fatal; and the Swift SDK's queues take VigilWire's cap on a batch unless a test gives another.
   - The servers' SDK shows a server the types of its set-up alone (`serverSDKTypes`): its spans and its handler are given
     as swift-distributed-tracing's and swift-log's.
-  - An admin command is named `vigil-admin` in every document and printed line, as it is run on the box (5.5).
+  - An admin command is named `vigil-admin`, as it is run on the box (5.5), in the documents and in what the Swift, the
+    Kotlin and the shell scripts say, but for the harness, which runs the binary itself. The commands are read from
+    `VigilAdmin` (server/Sources/vigil/Admin.swift), the root the binary parses them under, so their own usage says
+    `vigil-admin` too. A file of another kind is not read.
   - A value two languages or two programs must each write is one in all of them, read in its own unit: the table
     `sharedValues` of checks/Sources/GateChecks/SharedValues.swift names each with what breaks when one differs. The
     lines an SDK writes of its own (`vigil.queue status=full`) have the same words in both of the apps', and each of the

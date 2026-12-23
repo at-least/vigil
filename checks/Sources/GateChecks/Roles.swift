@@ -60,8 +60,8 @@ public enum Role {
   ]
 }
 
-/// The modules of swift-distributed-tracing, and ServiceContextModule, which its `Instrumentation` takes and exports whole
-/// again under a module of its own.
+/// The modules of swift-distributed-tracing a target could import, ServiceContextModule among them, which exports
+/// `Instrumentation` whole.
 private let tracingModules: Set<String> = [
   "Tracing", "Instrumentation", "InMemoryTracing", "ServiceContextModule",
 ]

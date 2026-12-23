@@ -59,7 +59,7 @@ final class Listener: Sendable {
   /// Each request's body, in the same order.
   var bodies: [String] { state.withLock { $0.bodies } }
 
-  /// How many answers were written, of one that stays open what comes before it does.
+  /// How many answers were written. One whose connection then stays open counts once its text is written.
   var headsWritten: Int { state.withLock { $0.headsWritten } }
 
   /// The first connection gets the first of `answers`, and one past the last is closed with none.

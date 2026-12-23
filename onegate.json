@@ -63,7 +63,7 @@
           "why": "the end-to-end trace's Kotlin, e2e/trace, takes the SDK's internals, and only an acceptance test of the server runs it, so it is compiled before that test's step; abi is the e2e app's, which this builds nothing of",
           "run": ["onegate", "gradle", "e2e/android", "-q", "-Pabi=x86_64", ":vigil-sdk:compileDebugUnitTestSources"],
           "only-on": "linux",
-          "fix": "mend what the compiler says above"
+          "fix": "mend what the compiler says above; where that is \"SDK location not found\", set ANDROID_HOME to the folder of an Android SDK that holds the packages onegate.Dockerfile installs"
         },
         {
           "check": "store-write-builds",

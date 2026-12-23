@@ -405,7 +405,7 @@ private func refusal(_ detail: String) -> String {
   #expect(vigil.batches.count == 1)
   #expect(
     said.all == [
-      "stopped with 1 lines and spans and 0 problems not sent, which are lost: recorded after the last send"
+      "stopped with 1 lines and spans and 0 problems not sent, which are lost: recorded during the last send or after it"
     ])
   running.end()
 }

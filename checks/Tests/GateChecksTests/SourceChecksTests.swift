@@ -163,16 +163,20 @@ func places(
     ])
 }
 
-/// Another target is told to call the owner's functions, which TracedServer may not take either.
-@Test func theTracedServersImportOfALibraryIsRefusedByItsOwnRule() {
-  let traced = SourceFile(
-    path: "server/Sources/TracedServer/Main.swift", target: "TracedServer", isTest: false,
-    text: "import NIOCore")
-  #expect(
-    check(traced, in: manifest, at: "server/Package.swift").map(\.message) == [
-      "TracedServer imports NIOCore: TracedServer takes only Hummingbird and Logging and Tracing and VigilServer, as the "
-        + "user's server it stands for does, and is no part of vigil: remove the other"
-    ])
+/// Another target is told to call the owner's functions, or to depend on the module, and the manifest's check refuses
+/// TracedServer both.
+@Test func whatTheTracedServerMayNotImportIsRefusedByItsOwnRule() {
+  // a library's, and targets of vigil's own
+  for module in ["NIOCore", "Domain", "HTTP"] {
+    let traced = SourceFile(
+      path: "server/Sources/TracedServer/Main.swift", target: "TracedServer", isTest: false,
+      text: "import Foundation\nimport \(module)")
+    #expect(
+      check(traced, in: manifest, at: "server/Package.swift").map(\.message) == [
+        "TracedServer imports \(module): TracedServer takes only Hummingbird and Logging and Tracing and VigilServer, as "
+          + "the user's server it stands for does, and is no part of vigil: remove the other"
+      ])
+  }
 }
 
 @Test func aStatementBuiltAtRunTimeIsRefusedOutsideTheTests() {

@@ -542,7 +542,7 @@ private final class ManifestCalls: SyntaxVisitor {
   }
 }
 
-private func stringLiteral(_ expression: ExprSyntax) -> String? {
+func stringLiteral(_ expression: ExprSyntax) -> String? {
   guard let literal = expression.as(StringLiteralExprSyntax.self) else { return nil }
   var text = ""
   for segment in literal.segments {
@@ -777,25 +777,4 @@ func gateDependencies(_ files: [RepositoryFile]) -> [Finding] {
           + "none: write the package's URL as one string literal"))
   }
   return findings
-}
-
-/// On the box an admin command is run as `vigil-admin`, with the service's settings and user (server/SPEC.md 5.5); the
-/// binary's own name alone is the agents' CLI on every machine. The harness runs the binary itself.
-func adminCommands(_ files: [RepositoryFile]) -> [Finding] {
-  // words a line's end parts, in a comment or between two literals, are one command still
-  let bare =
-    #/\bvigil[\s"+*/]+(?:(key|project|token|binary|service)[\s"+*/]+(create|list|revoke|delete|declare|undeclare|set)|(init|tool-calls))\b/#
-  return files.filter { file in
-    !file.isRecordedOrOthers && [".swift", ".kt", ".md", ".sh"].contains(file.fileExtension)
-      && !["checks/", "server/Sources/VigilHarness/"].contains { file.path.hasPrefix($0) }
-  }.flatMap { file in
-    file.text.matches(of: bare).map { match in
-      let command = [match.output.1, match.output.2, match.output.3].compactMap { $0 }
-        .joined(separator: " ")
-      return finding(
-        file.path, file.text[..<match.range.lowerBound].count { $0.isNewline } + 1,
-        "names `vigil \(command)`: write `vigil-admin \(command)`, by which an admin command is run on the box with the "
-          + "service's settings and user")
-    }
-  }
 }

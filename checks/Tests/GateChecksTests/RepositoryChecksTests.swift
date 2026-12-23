@@ -536,24 +536,78 @@ private let serverSDK = """
       == true)
 }
 
+/// Swift's declarations of two commands, one with some under it.
+private let adminSource = RepositoryFile(
+  path: "server/Sources/vigil/Admin.swift",
+  text: """
+    struct VigilAdmin: AsyncParsableCommand {
+      static let configuration = CommandConfiguration(
+        commandName: "vigil-admin",
+        subcommands: [Init.self, KeyCommand.self, ServiceCommand.self, TokenCommand.self])
+    }
+    struct Init: AsyncParsableCommand {
+      static let configuration = CommandConfiguration(commandName: "init", abstract: "Make it.")
+    }
+    struct KeyCommand: AsyncParsableCommand {
+      static let configuration = CommandConfiguration(
+        commandName: "key", subcommands: [Create.self, List.self])
+      struct Create: AsyncParsableCommand {}
+      struct List: AsyncParsableCommand {}
+    }
+    struct ServiceCommand: AsyncParsableCommand {
+      static let configuration = CommandConfiguration(
+        commandName: "service", subcommands: [SetSettings.self])
+      struct SetSettings: AsyncParsableCommand {
+        static let configuration = CommandConfiguration(commandName: "set")
+      }
+    }
+    struct TokenCommand: AsyncParsableCommand {
+      static let configuration = CommandConfiguration(
+        commandName: "token", subcommands: [Create.self])
+      struct Create: AsyncParsableCommand {}
+    }
+    """)
+
 @Test func anAdminCommandIsNamedAsItIsRunOnTheBox() {
   func places(_ path: String, _ text: String) -> [String] {
-    adminCommands([RepositoryFile(path: path, text: text)]).map(\.place)
+    adminCommands([adminSource, RepositoryFile(path: path, text: text)]).map(\.place)
   }
-  #expect(places("RUNBOOK.md", "run vigil-admin key list shop, then `vigil fix --id 7`") == [])
-  #expect(places("DESIGN.md", "a vigil service lists its projects") == [])
+  let routes = "server/Sources/HTTP/Routes.swift"
+  #expect(places(routes, "\n\"vigil key list shop\"") == ["\(routes):2"])
+  // a command broken over two lines: between two literals, in a comment, in a literal of several lines, in a document
+  #expect(places(routes, "\"or vigil \"\n  + \"key create shop\"") == ["\(routes):1"])
+  #expect(places("sdk/A.kt", " * as `vigil\n * service set` says") == ["sdk/A.kt:1"])
   #expect(
-    places("server/Sources/HTTP/Routes.swift", "\n\"vigil key list shop\"") == [
-      "server/Sources/HTTP/Routes.swift:2"
+    places(routes, "  /// `vigil init\n  /// ` or vigil\n  /// init") == [
+      "\(routes):1", "\(routes):2",
     ])
-  // a command broken over two lines, between two literals and in a comment
-  #expect(
-    places("server/Sources/HTTP/Ingest.swift", "\"or vigil \"\n  + \"key create shop\"").count == 1)
-  #expect(places("sdk/android/src/main/java/A.kt", " * as `vigil\n * service set` says").count == 1)
+  #expect(places(routes, "  run vigil\n  key create shop") == ["\(routes):1"])
+  #expect(places("DESIGN.md", "Its key is made by `vigil\nkey create`.") == ["DESIGN.md:1"])
+  #expect(places("DESIGN.md", "on the box vigil runs vigil key create") == ["DESIGN.md:1"])
+  #expect(places("scripts/a.sh", "# what vigil\n# init makes") == ["scripts/a.sh:1"])
   #expect(places("server/Sources/VigilHarness/Harness.swift", "/// Runs `vigil init`") == [])
   #expect(
-    adminCommands([RepositoryFile(path: "README.md", text: "vigil token create ci")]).first?
-      .message.contains("write `vigil-admin token create`") == true)
+    adminCommands([adminSource, RepositoryFile(path: "README.md", text: "vigil token create ci")])
+      .first?.message.contains("write `vigil-admin token create`") == true)
+  // a check that reads no command is told
+  #expect(adminCommands([]).map(\.place) == [adminSource.path])
+}
+
+@Test func aTextThatNamesNoAdminCommandOfTheBinaryIsSound() {
+  for (path, text) in [
+    ("RUNBOOK.md", "run vigil-admin key list shop, then `vigil fix --id 7`"),
+    ("DESIGN.md", "a vigil service lists its projects"),
+    ("DESIGN.md", "the vigil token set in the environment"),
+    ("DESIGN.md", "An app reports to vigil.\n\nkey create makes a key, or to vigil\n\ninit"),
+    ("RUNBOOK.md", "/opt/vigil/bin/vigil init"),
+    (
+      "server/Sources/Store/Store.swift", "  /// What a call says to vigil\n  init(path: String) {}"
+    ),
+    ("sdk/A.kt", "    /** vigil\n     */\n    init {"),
+  ] {
+    let found = adminCommands([adminSource, RepositoryFile(path: path, text: text)])
+    #expect(found == [], "\(text)")
+  }
 }
 
 @Test func theChecksPackageTakesSwiftSyntaxOneRPCAndProcessRunnerAlone() {

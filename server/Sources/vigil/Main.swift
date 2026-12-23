@@ -57,8 +57,10 @@ struct Main {
     if let name = arguments.first, let tool = tool(named: name) {
       exit(await runTool(tool, Array(arguments.dropFirst()), settings: settings))
     }
+    let root: any ParsableCommand.Type =
+      VigilAdmin.takes(arguments) ? VigilAdmin.self : Vigil.self
     do {
-      var command = try Vigil.parseAsRoot(arguments)
+      var command = try root.parseAsRoot(arguments)
       if var command = command as? any AsyncParsableCommand {
         try await command.run()
       } else {
@@ -68,8 +70,8 @@ struct Main {
       FileHandle.standardError.write(Data("vigil: \(refusal.words)\n".utf8))
       exit(2)
     } catch {
-      let code = Vigil.exitCode(for: error)
-      let message = Vigil.fullMessage(for: error)
+      let code = root.exitCode(for: error)
+      let message = root.fullMessage(for: error)
       if code == .success {
         print(message)
         exit(0)
@@ -145,15 +147,10 @@ struct Vigil: AsyncParsableCommand {
       \(tools.map { "  \($0.name.rawValue)  \($0.summary)" }.joined(separator: "\n"))
       `vigil <tool> --help` lists a tool's parameters.
 
-      The admin commands read DATABASE_PATH, BLOB_DIR (default: blobs beside the database), LISTEN_ADDR (serve; \
+      The admin commands, run on the server's machine as vigil-admin, read DATABASE_PATH, BLOB_DIR (default: blobs beside the database), LISTEN_ADDR (serve; \
       default \(defaultListenAddress)), PUBLIC_URL (what apps and CI reach vigil at) and LOG_LEVEL (the libraries' records).
       """,
-    subcommands: [
-      Init.self, Serve.self, ProjectCommand.self, KeyCommand.self, TokenCommand.self,
-      BinaryCommand.self, ServiceCommand.self,
-      ToolCalls.self,
-      VersionCommand.self,
-    ])
+    subcommands: [Serve.self, VersionCommand.self] + VigilAdmin.configuration.subcommands)
 }
 
 struct VersionCommand: ParsableCommand {
