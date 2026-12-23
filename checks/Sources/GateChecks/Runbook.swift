@@ -659,7 +659,8 @@ func owners(_ runbook: RepositoryFile, _ files: [RepositoryFile]) -> [Finding] {
       }
     }
   }
-  for (folder, _) in ownersShown where !seen.contains(folder) {
+  // under the service's own folder deploy/vigil-database writes, as the service's user
+  for (folder, isTheServices) in ownersShown where !isTheServices && !seen.contains(folder) {
     findings.append(
       Finding(
         place: runbookPath,

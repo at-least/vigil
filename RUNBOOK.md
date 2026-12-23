@@ -87,11 +87,11 @@ ssh root@vigil.example.com 'chown root:root /opt/vigil/bin/vigil.new && chmod 07
 
 ```
 scp deploy/vigil.service root@vigil.example.com:/etc/systemd/system/
-scp deploy/vigil-admin root@vigil.example.com:/usr/local/sbin/
+scp deploy/vigil-admin deploy/vigil-database root@vigil.example.com:/usr/local/sbin/
 ssh root@vigil.example.com systemctl daemon-reload
 ```
 
-Copy both again with any upgrade that changes them, then `systemctl daemon-reload`.
+Copy the three again with any upgrade that changes them, then `systemctl daemon-reload`.
 
 A box whose user, settings file or binary is another, or that wants more of systemd, says so in a drop-in, never in a
 changed copy of the unit: an upgrade's copy would take the change away. It is
@@ -113,6 +113,12 @@ ExecStart=<binary> serve
 
 `vigil-admin` takes the user and group, the settings file, the binary and the state directory with its mode from the
 unit as systemd has it, so they are written in the drop-in alone. `systemctl cat vigil` prints the unit with its drop-ins.
+
+`vigil-database` takes the user, the settings file and the binary from there too, and the database's path from that file. It
+is each step of Upgrade, Restore, "A log without its database" and Backup below, given as root. What every command of it
+does: its last line, `next:`, is the next step for the state that the machine is in then; one that refuses says what was
+changed until then; and each may be given again at any time, in any shell. The copies it makes are folders of root's
+home, which root alone reads.
 
 ### 4. Settings: /etc/vigil/vigil.env (root, 0600)
 
@@ -153,7 +159,7 @@ database is, or a `BLOB_DIR` that does not exist, so a path written wrong in vig
 Every command that opens the database, and `init`, refuses a path where the database's file is missing and its -wal or
 -journal, with bytes in it, is still there. Every such command but `init` refuses an emptied file beside such a -wal in
 the same words, and `init` refuses any path that holds a file. Nothing is changed, and the refusal says how they are put
-back or away; what is done first where a vigil still runs is "A log without its database".
+back or away, on the box by `vigil-database put-away`; what is done first where a vigil still runs is "A log without its database".
 The journal of a first start, each line one JSON object:
 
 ```
@@ -246,299 +252,104 @@ leaves a `releases` row `deploy-check` of its build, which nothing sweeps.
 
 ## Upgrade
 
-On the box, as root, in a shell of bash, before installing:
+Before installing, as root on the box:
 
 ```
-from=/var/lib/vigil/vigil.db
-(
-  set -euo pipefail
-  umask 077
-  v=$(/opt/vigil/bin/vigil version | cut -d' ' -f2)
-  v=$v-$(date +%Y%m%dT%H%M%S)
-  copy=/root/vigil-predeploy-$v.db
-  binary=/root/vigil-$v.bin
-  runuser -u vigil -- bash -s "$from" > "$copy.unchecked" << 'as-vigil'
-set -euo pipefail
-test -s "$1" || {
-  echo "$1 is missing or empty: stop nothing, copy nothing and go to \"A log without its database\"" >&2
-  exit 1
-}
-folder=$(mktemp -d /var/lib/vigil/copy-XXXXXXXXXX)
-trap 'rm -rf "$folder"' EXIT
-sqlite3 -init /dev/null -readonly -cmd '.timeout 30000' "$1" "VACUUM INTO '$folder/copy'" >&2 || {
-  echo "$1 was not copied, for what sqlite3 says above. Where that is \"malformed\" or \"not a database\", the file itself is" >&2
-  echo "damaged: Restore puts an earlier copy in the place of vigil.db, and keeps the damaged one" >&2
-  exit 1
-}
-cat "$folder/copy"
-as-vigil
-  look() { sqlite3 -init /dev/null -safe -readonly "$copy.unchecked" "$1"; }
-  [ "$(look 'PRAGMA integrity_check')" = ok ] || {
-    echo "$copy.unchecked is damaged: give this block again. Where it is damaged again, so is $from:" >&2
-    echo "Restore puts an earlier copy in the place of vigil.db, and keeps the damaged one" >&2
-    exit 1
-  }
-  [ "$(look 'SELECT count(*) > 0 FROM projects')" = 1 ] || {
-    echo "$copy.unchecked holds no project: where vigil had one, stop nothing and go to \"A log without its database\"" >&2
-    echo "where it never had one, there is nothing to copy" >&2
-    exit 1
-  }
-  cp /opt/vigil/bin/vigil "$binary.unchecked"
-  mv "$binary.unchecked" "$binary"
-  mv "$copy.unchecked" "$copy"
-  echo "copied: $copy and $binary"
-)
+vigil-database copy
 ```
 
-- Nothing after it is done, `systemctl stop vigil` least of all, until its last line is `copied:` with both files. It stops
-  at the first step that fails: a file whose name ends in `.unchecked` is what that step left, is no copy, and is deleted
-  before the next try, as it takes the room of one.
-- The user `vigil` makes the copy, in a new folder of its own under /var/lib/vigil, which goes with the shell that made
-  it (one that a kill -9 left is /var/lib/vigil/copy-…, and is deleted), and root's shell writes it to a file that root
-  alone reads: root opens no path there which that user could have made a link of. The disk of /var/lib/vigil needs as
-  much free room as the database takes, beside what vigil writes meanwhile, and /root's as much again: both at once where
-  they are one disk, as the folder goes only once root's file is written.
-- An emptied file and a new database are whole to `PRAGMA integrity_check`, so a copy that holds no project is refused.
+Once it said `copied:`, `vigil-database stop`, Install's step 2 (and 3 when the unit or a script changed), `systemctl start
+vigil`, and the deploy check. vigil is stopped by `vigil-database stop` and not by `systemctl stop vigil`: it refuses while
+vigil runs on another file than the one at the database's path, or on one that was emptied, whose only whole copy may
+go with it.
+
+- The copy is /root/vigil-copy-<version>-<time>-<letters>, which holds `vigil.db` and `vigil`, the binary that reads it:
+  `vigil version` prints the commit the installed binary was built from. A folder without `vigil.db` is no copy. The disk of
+  the database needs as much free room as the database takes, beside what vigil writes meanwhile, and root's home as much
+  again and the binary: both at once where they are one disk.
 - A copy holds each event that vigil held as it was made, up to `keptDays` old, and vigil deletes nothing from it: one
   that is kept n days holds them n days longer than vigil does. How long copies are kept is yours to decide, by what your
-  apps' users were told. That goes for each file that a block of this runbook leaves, a replaced database's and a held
-  one's too.
-- `vigil version` prints the commit the installed binary was built from, so both files are named by the version being
-  left, and by the time, so that no copy takes the place of an earlier one.
-- `VACUUM INTO` copies one consistent snapshot of the live WAL database in a single read transaction while vigil
+  apps' users were told. That goes for each folder that `vigil-database` leaves, a replaced database's and a held one's too.
+- It is one consistent snapshot of the live WAL database, taken by `VACUUM INTO` in a single read transaction while vigil
   keeps writing; the CLI's `.backup` starts over each time another connection writes, which ingest does all the time.
 - Going back needs no copy of blobs/: a body is written under a new key and never changed, so a file the restored
   database does not name is swept with its day. A row that it does name may lack its file, as vigil may have deleted that
   since: the body of a report that waited when the copy was made, was read after and is not kept, the bodies of a day it
   swept. Backup says what vigil does with such a row.
 - The schema is version 1 (`PRAGMA user_version`), edited in place until the switch (server/SPEC.md section 10, stage
-  27): until then an upgrade that changes it starts on a new database: the old file and the -wal, -shm and -journal
-  beside it put away by Restore's first block, then `vigil-admin init`, which refuses while a -wal or a -journal that
-  holds anything is left there. After the switch the first schema change brings version 2 and
-  the step that upgrades a database to it, not written yet. A binary refuses a database of a version it does not know,
-  so going back needs both the database copy and the old binary.
-
-Once it said `copied:`: `systemctl stop vigil`, Install's step 2 (and 3 when the unit changed), `systemctl start vigil`,
-and the deploy check.
+  27): until then an upgrade that changes it starts on a new database, after `vigil-database put-away` and Install's step 2,
+  by `vigil-admin init`. After the switch the first schema change brings version 2 and the step that upgrades a database to
+  it, not written yet. A binary refuses a database of a version it does not know, but two binaries of before the switch may
+  each call another schema version 1, which none refuses: so a database goes back with its own binary.
 
 ## Restore (going back)
 
-What arrived after the copy is lost. As root, in a shell of bash, first what stands at vigil.db's path is put away:
+What arrived after the copy is lost to vigil, and stays in what is put away. As root:
 
 ```
-(
-  set -euo pipefail
-  trap 'echo "not put away: once what is said above is mended, give this block again" >&2' ERR
-  runs=$(systemctl show --property=MainPID --value vigil)
-  [ "$runs" = 0 ] || {
-    [ -s /var/lib/vigil/vigil.db ] &&
-      [ "$(find -L "/proc/$runs/fd" -maxdepth 1 -samefile /var/lib/vigil/vigil.db 2> /dev/null)" ]
-  } || {
-    echo "vigil runs, and its file is not at /var/lib/vigil/vigil.db any more, or was emptied: its stop may lose the only" >&2
-    echo "whole database, so stop nothing and go to \"A log without its database\"" >&2
-    exit 1
-  }
-  systemctl stop vigil
-  runuser -u vigil -- bash -s << 'as-vigil'
-set -euo pipefail
-shopt -s nullglob
-there=(/var/lib/vigil/vigil.db*)
-[ "${#there[@]}" -gt 0 ] || { echo "nothing stands at vigil.db's path: the next block puts the copy there"; exit; }
-folder=$(mktemp -d "/var/lib/vigil/replaced-$(date +%Y%m%dT%H%M%S)-XXXXXX")
-mv -t "$folder" -- "${there[@]}"
-echo "put away in $folder: ${there[*]##*/}. The next block puts the copy there"
-as-vigil
-)
+vigil-database put-away
+vigil-database put-back /root/vigil-copy-<version>-<time>-<letters>
 ```
 
-Then the copy is put there, and the binary that was copied with it:
-
-```
-v=<version>-<time>
-(
-  set -euo pipefail
-  trap 'echo "not restored: once what is said above is mended, give this block again" >&2' ERR
-  copy=/root/vigil-predeploy-$v.db
-  binary=/root/vigil-$v.bin
-  [ -s "$copy" ] && [ -s "$binary" ] || {
-    echo "nothing was done, as $copy or $binary is missing or empty. Give this block again, its" >&2
-    echo "first line with the <version>-<time> of a copy that is there:" >&2
-    ls /root/vigil-*.db /root/vigil-*.bin >&2 || true
-    exit 1
-  }
-  there=$(find /var/lib/vigil -maxdepth 1 -name 'vigil.db*')
-  [ -z "$there" ] && [ "$(systemctl show --property=MainPID --value vigil)" = 0 ] || {
-    echo "nothing was done, as vigil runs or something stands at vigil.db's path: the block before this one comes first" >&2
-    exit 1
-  }
-  install -o root -g root -m 0755 $binary /opt/vigil/bin/vigil
-  install -T -o vigil -g vigil -m 0640 $copy /var/lib/vigil/restored
-  mv -T /var/lib/vigil/restored /var/lib/vigil/vigil.db
-  systemctl start vigil
-  curl -fsS http://127.0.0.1:9003/health
-  echo "restored: vigil runs on $copy"
-)
-```
-
-- Either block may be given again at any time, in any shell: the first moves what it finds to a new folder each time, on
-  the same disk, and the second puts nothing over a file. So the first one, given after the second, puts the copy away, and
-  the database that it replaced stays in the folder it was put in.
-- vigil.db is put away with the -wal, -shm and -journal that stand beside it: the log may hold the last writes, and it fits
-  only the very file it was written beside. Left beside the copy, its pages would be read into the copy.
-- With `-T` a link that stands at the path is replaced: without it, a link to a folder has root put the copy into that
-  folder.
-- To go back to a replaced database, the first block is given, then the files of its folder are moved back together, by
-  `runuser -u vigil -- sh -c 'mv -t /var/lib/vigil /var/lib/vigil/replaced-<time>-<letters>/vigil.db*'`, and vigil is
-  started.
+- `put-away` stops vigil and moves vigil.db, with the -wal, -shm and -journal beside it, to
+  /var/lib/vigil/replaced-<time>-<letters>: the log may hold the last writes, and it fits only the very file it was written
+  beside. The installed binary is kept beside itself, as /opt/vigil/bin/vigil-replaced-<time>-<letters>, a second name
+  that takes no room until the binary is replaced. Where another binary than the one that runs is installed already,
+  `put-away` refuses, as `copy` does: the one that reads the database would be gone with the stop.
+- `put-back` puts the copy and its binary in their places, and blobs/ from a backup's archive, and starts vigil. It puts
+  nothing over a file and nothing beside a log. It takes no folder but root's own, as root runs the binary in it. One
+  database file made elsewhere is a copy too, given by its path: the installed binary then stays.
+- The way back to a replaced database is the same: `put-away`, then `put-back` with the folder that it is in, whose binary
+  goes back with it.
+- Once the copy is in its place, vigil may store rows on it, though the start or the look at it failed. So `put-back`,
+  given again, moves nothing then and says what is there. To put another copy there, `put-away` is given first.
+- What is kept is deleted by hand, once nobody goes back to it: the folder, and the binary that has its name.
 
 ## A log without its database
 
-A command refuses vigil.db as missing or emptied, or a block of this runbook sends you here. Nothing stops or restarts
-vigil then but the block below, nor is the box restarted: a deleted file lives as long as a process holds it open, and is
-gone with the last. Nor is `sqlite3` given vigil.db's path by any command but this runbook's own, which look first whether
-the file is there and holds anything (`test -s`): beside a file that is missing or empty, SQLite deletes the log,
-vigil.db-wal, at the first statement that reads the database, a `SELECT` or a `VACUUM INTO` too, and beside an empty one
-with `-readonly` as well. Where `sqlite3` was given it already, nothing below changes: vigil holds the log that was
-deleted as it holds the file.
-
-The paths here are step 4's; where `DATABASE_PATH` is another, or a link, the refusal names the file and the log. As root,
-in a shell of bash:
+A command refuses vigil.db as missing or emptied, or `vigil-database` says that vigil runs on another file. Nothing stops
+or restarts vigil then but the command below, nor is the box restarted: a deleted file lives as long as a process holds it
+open, and is gone with the last. Nor is `sqlite3` given vigil.db's path by any command but this runbook's own, which look
+first whether the file is there and holds anything (`test -s`): beside a file that is missing or empty, SQLite deletes the
+log, vigil.db-wal, at the first statement that reads the database, a `SELECT` or a `VACUUM INTO` too, and beside an empty
+one with `-readonly` as well. Where `sqlite3` was given it already, nothing below changes: vigil holds the log that was
+deleted as it holds the file. As root:
 
 ```
-pid=$(systemctl show --property=MainPID --value vigil)
-(
-  set -euo pipefail
-  umask 077
-  trap 'echo "not done: once what is said above is mended, give this block again, which goes on with what is held" >&2' ERR
-  holder=$(find /proc/[0-9]*/fd -lname '/root/vigil-held-*/holder' 2> /dev/null | cut -d/ -f3 | sort -un || true)
-  if [ -z "$holder" ]; then
-    [ "$pid" != 0 ] || {
-      echo "vigil's unit does not run. Where a line below is a vigil that runs, give this block again with its number in the" >&2
-      echo "first line, pid=<number>. Where none is, nothing holds the file, and what a command of vigil refused with says what" >&2
-      echo "is done" >&2
-      pgrep -af 'vigil serve' >&2 || true
-      exit 1
-    }
-    grep -qzx 'DATABASE_PATH=/var/lib/vigil/vigil.db' "/proc/$pid/environ" || {
-      echo "nothing was done: $pid was not started on /var/lib/vigil/vigil.db, and is left alone" >&2
-      exit 1
-    }
-    held=$(mktemp -d "/root/vigil-held-$(date +%Y%m%dT%H%M%S)-XXXXXX")
-    # every file that vigil has open, but those that SQLite makes for a moment's use
-    holder=$(
-      for fd in "/proc/$pid/fd/"*; do
-        case $(readlink "$fd") in
-          */etilqs_*) ;;
-          /*) [ ! -f "$fd" ] || exec {n}< "$fd" ;;
-        esac
-      done
-      nohup sleep infinity > "$held/holder" 2>&1 < /dev/null &
-      echo $!
-    )
-  fi
-  held=$(dirname "$(readlink "/proc/$holder/fd/1")")
-  # which is the database and which the log is told by how each begins: the path of one that was moved or deleted is another
-  identify() {
-    file='' log=''
-    for fd in "/proc/$holder/fd/"*; do
-      case $([ ! -f "$fd" ] || head -c 16 "$fd" | od -An -v -tx1 | tr -d ' \n') in
-        53514c69746520666f726d6174203300) file=$fd ;;
-        377f0682* | 377f0683*) log=$fd ;;
-      esac
-    done
-  }
-  users() {
-    # taken before find starts, which has the files open too
-    local running=(/proc/[0-9]*/fd)
-    find -L "${running[@]}" -maxdepth 1 \( -samefile "${file:-$log}" -o -samefile "${log:-$file}" \) 2> /dev/null |
-      cut -d/ -f3 | sort -un | grep -vx "$holder" || true
-  }
-  identify
-  [ "$file$log" ] || {
-    kill "$holder"
-    echo "nothing was stopped: neither a database nor a log is among the files that vigil has open" >&2
-    exit 1
-  }
-  runs=$(systemctl show --property=MainPID --value vigil)
-  [ "$runs" = 0 ] || users | grep -x "$runs" > /dev/null || {
-    echo "nothing was done: vigil runs, and not on the files that are held. Where it runs on what Restore put there, they are" >&2
-    echo "let go by: kill $holder; runuser -u vigil -- rm -rf /var/lib/vigil/held" >&2
-    exit 1
-  }
-  # an emptied file may be written from the log as vigil ends
-  if [ "$log" ] && [ ! -e "$held/log-before-the-stop" ]; then
-    cp "$log" "$held/log.unchecked"
-    mv "$held/log.unchecked" "$held/log-before-the-stop"
-  fi
-  systemctl stop vigil
-  others=$(users)
-  [ -z "$others" ] || {
-    echo "these still have the held files open: end each, by kill <number>, then give this block again:" >&2
-    for each in $others; do echo "$each $(tr '\0' ' ' < "/proc/$each/cmdline")" >&2; done
-    exit 1
-  }
-  identify
-  cp "${file:-/dev/null}" "$held/vigil.db"
-  cp "${log:-/dev/null}" "$held/vigil.db-wal"
-  cmp "${file:-/dev/null}" "$held/vigil.db"
-  cmp "${log:-/dev/null}" "$held/vigil.db-wal"
-  [ "$file" ] || {
-    echo "vigil.db was emptied, and what was not in its log is gone: Restore puts an earlier copy there. The log is kept in" >&2
-    echo "$held, where what came after that copy is read by hand" >&2
-    exit 1
-  }
-  tar -C "$held" -cf - vigil.db vigil.db-wal | runuser -u vigil -- bash -c \
-    'rm -rf /var/lib/vigil/held && mkdir /var/lib/vigil/held && tar -C /var/lib/vigil/held -xf -'
-  echo "held by $holder, and copied to $held. Upgrade's block makes one file of the copies: give it with this first line:"
-  echo "from=/var/lib/vigil/held/vigil.db"
-)
+vigil-database hold
 ```
 
 - Before it stops anything, it has a `sleep` hold every file that vigil has open, which outlives vigil and this shell:
-  whatever deletes, moves or empties a path afterwards, what vigil answered until its end is there. It may be given again
-  at any time, in any shell, and goes on with what is held. What it says last is what comes next.
-- Where Upgrade's block then ends with `copied:`, that is a copy like every other, of all that was held, and goes back by
-  Restore. Where it ends with a refusal, the two files are no whole database, as where vigil.db was emptied and vigil wrote
-  a part of it again: Restore puts an earlier copy there, and what came after that copy is read by hand in
-  /root/vigil-held-….
-- Once vigil runs on what Restore put there, this block, given again, says how what is held is let go. A file that was
-  moved is left where it lies: it lacks what was in the log, and is no copy to go back to.
+  whatever deletes, moves or empties a path afterwards, what vigil answered until its end is there. `ps` shows it as
+  `vigil-database holds … for <folder>`: nobody ends it but `vigil-database let-go`.
+- It then stops vigil and makes a copy like every other of what is held, in /root/vigil-held-<time>-<letters>, which goes
+  back by Restore. Where what is held is no whole database, as where vigil.db was emptied, it says so: an earlier copy goes
+  back, and what came after that one is read by hand in that folder, whose `log-before-the-stop` is the log as vigil had it.
+- After a restart of the box nothing holds the files, and that folder is what there is: it goes back the same way.
+- `vigil-database let-go`, once vigil runs on what was put back, ends what holds the files, and refuses before that.
+- A file that was moved is left where it lies: it lacks what was in the log, and is no copy to go back to.
 
-The tests run the blocks of Upgrade, Restore, Backup and this section on Linux (AcceptanceTests' RunbookBlockTests), with
-stand-ins for `systemctl`, `runuser`, `curl` and the owners of `install`. What nobody ran: the box, systemd's own stop, the
-unit's own mount namespace, and root beside a user `vigil`.
+AcceptanceTests' VigilDatabaseTests run `vigil-database` on Linux, with stand-ins for `systemctl`, `systemd-run`, `runuser`
+and the owners of `install`. What nobody ran: the box, systemd's own stop, the unit's own mount namespace, and root beside
+a user `vigil`.
 
 ## Backup
 
 The database first, then blobs/: a row is written after its file and deleted before it, so every file that a row of
 the copy names was there when the copy was made. `project delete` takes a project's files before its rows, so none is
-run beside a backup, and one that stopped midway is ended first, by the same command. Upgrade's block copies the
-database, and the binary that reads it. Once it said `copied:`, as root, in a shell of bash:
+run beside a backup, and one that stopped midway is ended first, by the same command. As root:
 
 ```
-(
-  set -euo pipefail
-  umask 077
-  files=/root/vigil-blobs-$(date +%Y%m%dT%H%M%S).tar.gz
-  # tar ends with 1 where a file changed or went while it was read, as vigil deletes some meanwhile
-  runuser -u vigil -- bash -c 'tar -C /var/lib/vigil -czf - blobs || [ $? = 1 ]' > "$files.unchecked"
-  mv "$files.unchecked" "$files"
-  echo "copied: $files"
-)
+vigil-database backup
 ```
 
-The archive that belongs to a copy is the first one made after it. The two go back by Restore's first block, then this
-command, which may be given again where it fails, and then Restore's second block, which starts vigil: a report whose file
-is not there by then is never read.
-
-```
-runuser -u vigil -- tar -C /var/lib/vigil -xzf - < /root/vigil-blobs-<time>.tar.gz
-```
+It is Upgrade's copy with `blobs.tar.gz` in the folder, and goes back by Restore: `put-back` unpacks the archive before it
+starts vigil, as a report whose file is not there by then is never read.
 
 A row of the copy may name a file that is not in the archive, as vigil deleted it between the database's copy and the
-archive: the body of a report it read then and does not keep, the bodies of a day it swept. With vigil stopped while both
-blocks run there is no such row, but for those of a project whose deletion ran beside the backup or had stopped midway
-before it. After a restore, vigil does this with such a row:
+archive: the body of a report it read then and does not keep, the bodies of a day it swept. After `vigil-database stop`
+there is no such row, but for those of a project whose deletion ran beside the backup or had stopped midway before it.
+After a restore, vigil does this with such a row:
 
 - A report that was not read yet when the database was copied: it is never read, and is in no group and no count. The
   journal says `worker: not read`, with the reason `bodyMissing`.

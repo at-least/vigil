@@ -159,7 +159,6 @@ extension Settings {
     let isEmptied = FileManager.default.fileExists(atPath: file)
     var found = stat()
     let isALink = unsafe lstat(path, &found) == 0 && found.st_mode & S_IFMT == S_IFLNK
-    let folder = shellWord(URL(filePath: file).deletingLastPathComponent().path)
     let all = left.joined(separator: " and ")
     let whatIsThere = isEmptied ? "an empty file and no database is" : "no database is"
     let place =
@@ -182,19 +181,20 @@ extension Settings {
       isALink
       ? ", at \(path) itself, as the link there is moved too (set DATABASE_PATH to \(file) first to have it there)"
       : ""
+    // vigil-database refuses a link, as SQLite's log is beside the file that it leads to
+    let byTheScript =
+      isALink ? "" : "give `vigil-database put-away` as root on the box; elsewhere, "
     return Mistake(
       words:
         "DATABASE_PATH is \(path), \(place) \(left.count == 1 ? "stands" : "stand") \(all), which may hold the last "
         + "writes of the database that was there, so none is opened or made there. Look first whether a vigil still runs "
         + "on that database (`pgrep -af 'vigil serve'`): \(whatItsEndLoses), so it is not stopped before what RUNBOOK.md's \"A log "
-        + "without its database\" says is done. Where the file that was last beside \(all) was moved within its disk, "
-        + "or while no vigil ran, \(journalFirst)put that file back at \(file)\(inPlace). For a new database, or for a copy or a backup of "
-        + "the old one, which \(all) would damage, put \(putAway.count == 1 ? "it" : "them") away: "
-        + "`left=\(folder)/left-$(date +%Y%m%dT%H%M%S); mkdir \"$left\" && mv "
-        + "\(putAway.map(shellWord).joined(separator: " ")) \"$left\"/`, in a shell of the user vigil runs as "
-        + "(`runuser -u <user> -- sh`, as root) and not in root's, which would write through a path that this user could "
-        + "have made a link of; then leave that shell and run `vigil-admin init` as root\(whereANewOneIs), or put the "
-        + "copy there as RUNBOOK.md's Restore does")
+        + "without its database\" says is done, `vigil-database hold` as root on the box. Where the file that was last beside "
+        + "\(all) was moved within its disk, or while no vigil ran, \(journalFirst)put that file back at \(file)\(inPlace). "
+        + "For a new database, or for a copy or a backup of the old one, which \(all) would damage, "
+        + "\(byTheScript)move \(putAway.joined(separator: " and ")) to another folder, as the user vigil runs as and not as "
+        + "root, which would write through a path that this user could have made a link of. Then `vigil-admin init` makes a "
+        + "new one\(whereANewOneIs), or the copy goes there as RUNBOOK.md's Restore says")
   }
 
   /// Whether more than an empty file is at `file`: a log or a journal of no bytes holds no write, and a folder there keeps

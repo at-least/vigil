@@ -279,10 +279,11 @@ private func changed(_ text: String, _ old: String, _ new: String) -> String {
       #expect(finding.message.contains(words), "\(new): \(finding)")
     }
   }
-  // a folder no command writes in would be compared with nothing
-  let unread = runbook(files(runbook: changed(catalog, database, "")))
+  // a folder of root's that no command writes in would be compared with nothing; in the service's own a script writes
+  let unread = runbook(files(runbook: changed(catalog, folders, "")))
   #expect(unread.map(\.place) == ["RUNBOOK.md"])
-  #expect(unread.first?.message.contains("writes under /var/lib/") == true, "\(unread)")
+  #expect(unread.first?.message.contains("writes under /etc/") == true, "\(unread)")
+  #expect(runbook(files(runbook: changed(catalog, database, ""))) == [])
   let ofNoGroup = runbook(files(unit: changed(unit, "Group=vigil", "")))
   #expect(ofNoGroup.map(\.place) == ["deploy/vigil.service"])
   #expect(ofNoGroup.first?.message.contains("has no line `Group=`") == true, "\(ofNoGroup)")
