@@ -262,7 +262,8 @@ let package = Package(
     .testTarget(
       name: "FindingsTests", dependencies: ["Findings", "Domain"], swiftSettings: strict),
     .target(name: "Setup", dependencies: ["Domain"], swiftSettings: strict),
-    .target(name: "Brief", dependencies: ["Domain", "Setup"], swiftSettings: strict),
+    .target(
+      name: "Brief", dependencies: ["AgentAnswers", "Domain", "Setup"], swiftSettings: strict),
     .testTarget(
       // Verify, whose rules find what the briefs of a server's operation show
       name: "BriefTests", dependencies: ["Brief", "Domain", "Setup", "Verify"],

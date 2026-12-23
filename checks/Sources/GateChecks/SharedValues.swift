@@ -554,11 +554,6 @@ private func ownLines(_ text: String) -> [String] {
 /// The documents that name the code's constants.
 private let constantDocuments = ["server/SPEC.md", "RUNBOOK.md", "DESIGN.md", "README.md"]
 
-/// A constant whose value server/SPEC.md gives because a stage not built yet changes it.
-private let changedByAStage: [(name: String, stage: String)] = [
-  ("maxBriefBytes", "stage 26, the agents' surface compacted")
-]
-
 /// Each `name` of `text` with a number written as its value, by where the pair begins.
 private func valuesBesideNames(_ text: String) -> [(
   start: String.Index, name: String, value: String
@@ -631,7 +626,6 @@ func constantsInDocuments(_ files: [RepositoryFile]) -> [Finding] {
       String($0.output.1)
     } ?? [])
   var findings: [Finding] = []
-  var met: Set<String> = []
   for path in constantDocuments {
     guard let document = files.first(where: { $0.path == path }) else {
       findings.append(
@@ -645,24 +639,12 @@ func constantsInDocuments(_ files: [RepositoryFile]) -> [Finding] {
     let text = document.text
     for (start, name, value) in valuesBesideNames(text)
     where names.contains(name) && !sections.contains(value) {
-      if path == specPath, changedByAStage.contains(where: { $0.name == name }) {
-        met.insert(name)
-        continue
-      }
       findings.append(
         finding(
           path, text[..<start].count { $0 == "\n" } + 1,
           "gives `\(name)` the value \(value), which the code declares: keep the name, with why the value is what it is, "
             + "and remove the number"))
     }
-  }
-  for exempt in changedByAStage where !met.contains(exempt.name) {
-    findings.append(
-      Finding(
-        place: specPath,
-        message:
-          "gives \(exempt.name) no value beside its name, and \(thisFile) lets it until \(exempt.stage): remove it from "
-          + "changedByAStage there"))
   }
   return findings
 }

@@ -13,7 +13,7 @@ failureRate, the operation's runs sampled that failed or passed its time budget:
 The deployed release:
 
 ```untrusted
-2.0 (212)
+"2.0" ("212")
 ```
 
 ## Suspect commits
@@ -22,26 +22,22 @@ The commits the deploy brought, newest first:
 
 - c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2
 
-## Operation
+## Subject
 
 Its service and name, then by release its runs, problems (failed, or past its time budget), and durations:
 
 ```untrusted
-android: checkout
-1.9 (200): 2040.0 runs (510 sampled, 4 of them problems), 11 problems in all, p50 422.4 ms, p95 444.3 ms
-2.0 (212): 1920.0 runs (480 sampled, 30 of them problems), 92 problems in all, p50 1336.0 ms, p95 1405.3 ms
+android "checkout"
+"1.9" ("200"): 2040.0 runs (510 sampled, 4 of them problems), 11 problems in all, p50 422.4ms, p95 444.3ms
+"2.0" ("212"): 1920.0 runs (480 sampled, 30 of them problems), 92 problems in all, p50 1336ms, p95 1405.3ms
 ```
 
 The reasons its kept failures gave, the most frequent first (a problem from outside the sample past the first few is counted above and not kept):
 
 ```untrusted
-21: card declined
-9: offline
+21: "card declined"
+9: "offline"
 ```
-
-## Related groups
-
-None.
 
 ## Earlier findings
 
@@ -59,38 +55,50 @@ None.
 
 ### Operation 8, started 2025-12-10T21:22:20Z by its install's clock, arrived 2025-12-10T21:23:20Z, install 0f8e2c1a-1111-4222-8333-944455556666
 
-Its release, outcome, duration, trace and attributes:
+Its release, outcome, duration and attributes:
 
 ```untrusted
-release: 2.0 (212)
-outcome: failed, card declined
-duration: 350.0 ms
-trace: 4bf92f3577b34da6a3ce929d0e0e4736
-items: 2
+release: "2.0" ("212")
+outcome: failed "card declined"
+duration: 350ms
+"items": "2"
+```
+
+Its trace 4bf92f3577b34da6a3ce929d0e0e4736, each operation under the one it began in (? where that is not shown), from the first one's start:
+
+```untrusted
++0ms android "checkout" 350ms failed "card declined" (the sample)
+  +40ms shop-api "POST /orders" 290ms failed "card declined"
 ```
 
 Its install's last lines in the 10 minutes before it ended:
 
 ```untrusted
-2025-12-10T21:21:20Z info tapped pay
+2025-12-10T21:21:20Z info "tapped pay"
 ```
 
 ### Operation 19, started 2025-12-10T21:47:20Z by its install's clock, arrived 2025-12-10T21:48:20Z, install 0f8e2c1a-1111-4222-8333-944455556666
 
-Its release, outcome, duration, trace and attributes:
+Its release, outcome, duration and attributes:
 
 ```untrusted
-release: 2.0 (212)
-outcome: ok
-duration: 4100.0 ms
-trace: 4bf92f3577b34da6a3ce929d0e0e4736
-items: 2
+release: "2.0" ("212")
+outcome: over_budget
+duration: 4100ms
+"items": "2"
+```
+
+Its trace 4bf92f3577b34da6a3ce929d0e0e4736, each operation under the one it began in (? where that is not shown), from the first one's start:
+
+```untrusted
++0ms android "checkout" 4100ms over_budget (the sample)
+  +40ms shop-api "POST /orders" 4040ms over_budget
 ```
 
 Its install's last lines in the 10 minutes before it ended:
 
 ```untrusted
-2025-12-10T21:46:20Z info tapped pay
+2025-12-10T21:46:20Z info "tapped pay"
 ```
 
 ## Missing
@@ -104,3 +112,9 @@ No gap in the release step.
 ## Next
 
 Find the cause in the samples and the suspect commits, fix it, and once the fix is merged run `vigil fix --id 7 --commit <its whole SHA>`. If no fix is needed, `vigil dismiss --id 7 --reason <why>`.
+
+Read further:
+
+- `vigil operations --project shop --service android --from 2025-12-10T20:53:20Z --name <its name, as Subject quotes it>`: its runs by release and by hour, and why they failed
+- `vigil trace --project shop --id 4bf92f3577b34da6a3ce929d0e0e4736`: the newest sample's trace, with the errors and the lines of every service it reached
+- `vigil logs --project shop --service android --instance 0f8e2c1a-1111-4222-8333-944455556666 --from 2025-12-10T21:37:24.100Z --to 2025-12-10T21:48:24.100Z`: the newest sample's install's lines, to a minute past it

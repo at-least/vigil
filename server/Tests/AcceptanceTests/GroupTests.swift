@@ -205,6 +205,13 @@ func send(
       #expect(rows.isEmpty, "\(question)")
       let old = try await server.run(
         question + ["--from", longAgo, "--to", longAgo], environment: ["VIGIL_TOKEN=\(token)"])
+      if question[0] == "logs" {
+        // a line's time is its instance's, whose clock may be that far behind
+        let read = try Lines(old.stdout)
+        #expect(read.head.contains(noData), "\(read.head)")
+        #expect(read.head.contains("partial: nothing older than "), "\(read.head)")
+        continue
+      }
       #expect(old.end == .exited(2), "\(question)")
       #expect(try errors(Data(old.stdout.utf8)).map(\.code) == ["PARAMETER_ERROR.OUT_OF_RETENTION"])
     }

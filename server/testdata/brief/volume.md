@@ -13,7 +13,7 @@ volume, the operation's runs sampled: 12 after, 900 before, 358.6 expected by th
 The deployed release:
 
 ```untrusted
-2.0 (212)
+"2.0" ("212")
 ```
 
 ## Suspect commits
@@ -22,26 +22,22 @@ The commits the deploy brought, newest first:
 
 - c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2
 
-## Operation
+## Subject
 
 Its service and name, then by release its runs, problems (failed, or past its time budget), and durations:
 
 ```untrusted
-android: checkout
-1.9 (200): 2040.0 runs (510 sampled, 4 of them problems), 11 problems in all, p50 422.4 ms, p95 444.3 ms
-2.0 (212): 1920.0 runs (480 sampled, 30 of them problems), 92 problems in all, p50 1336.0 ms, p95 1405.3 ms
+android "checkout"
+"1.9" ("200"): 2040.0 runs (510 sampled, 4 of them problems), 11 problems in all, p50 422.4ms, p95 444.3ms
+"2.0" ("212"): 1920.0 runs (480 sampled, 30 of them problems), 92 problems in all, p50 1336ms, p95 1405.3ms
 ```
 
 The reasons its kept failures gave, the most frequent first (a problem from outside the sample past the first few is counted above and not kept):
 
 ```untrusted
-21: card declined
-9: offline
+21: "card declined"
+9: "offline"
 ```
-
-## Related groups
-
-None.
 
 ## Earlier findings
 
@@ -70,3 +66,7 @@ No gap in the release step.
 ## Next
 
 Find the cause in the samples and the suspect commits, fix it, and once the fix is merged run `vigil fix --id 7 --commit <its whole SHA>`. If no fix is needed, `vigil dismiss --id 7 --reason <why>`.
+
+Read further:
+
+- `vigil operations --project shop --service android --from 2025-12-10T20:53:20Z --name <its name, as Subject quotes it>`: its runs by release and by hour, and why they failed

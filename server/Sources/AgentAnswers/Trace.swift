@@ -6,11 +6,11 @@ public let maxTraceAnswerRows = 50
 public let maxTraceErrorRows = 10
 
 /// An operation in the tree its trace is.
-struct TreeOperation: Equatable {
-  var operation: TracedOperation
+public struct TreeOperation: Equatable, Sendable {
+  public var operation: TracedOperation
   /// Its place in the tree read from the top, from 1.
-  var number: Int
-  enum Parent: Equatable {
+  public var number: Int
+  public enum Parent: Equatable, Sendable {
     /// It names none: the trace begins at it.
     case none
     /// It names one that is not among the operations, or that began in it itself.
@@ -18,12 +18,12 @@ struct TreeOperation: Equatable {
     /// By its number.
     case operation(Int)
   }
-  var parent: Parent
+  public var parent: Parent
 }
 
 /// The operations as the tree they are, each before those that began in it, and those by when they started: one whose
 /// parent is not here stands at the top. Every one is in it once, whatever parents a client named.
-func tree(_ operations: [TracedOperation]) -> [TreeOperation] {
+public func tree(_ operations: [TracedOperation]) -> [TreeOperation] {
   let places = operations.indices.sorted {
     (operations[$0].startedAt, $0) < (operations[$1].startedAt, $1)
   }
@@ -68,8 +68,10 @@ func tree(_ operations: [TracedOperation]) -> [TreeOperation] {
 }
 
 /// Of a tree the operations an answer shows, at most `limit`, in the tree's order: each problem with those it ran in as
-/// far up as there is room, then the first of the others.
-func shownOperations(_ tree: [TreeOperation], limit: Int) -> [TreeOperation] {
+/// far up as there is room, then the first of the others. The one of the span `asked` for comes before any.
+public func shownOperations(
+  _ tree: [TreeOperation], limit: Int, asked: String? = nil
+) -> [TreeOperation] {
   guard tree.count > limit else { return tree }
   var isShown = Array(repeating: false, count: tree.count)
   var left = limit
@@ -78,9 +80,10 @@ func shownOperations(_ tree: [TreeOperation], limit: Int) -> [TreeOperation] {
     isShown[index] = true
     left -= 1
   }
-  for (index, row) in tree.enumerated() where row.operation.isProblem && left > 0 {
+  let own = tree.indices.filter { tree[$0].operation.spanID == asked }.prefix(1)
+  for index in own + tree.indices.filter({ tree[$0].operation.isProblem }) where left > 0 {
     show(index)
-    var above = row.parent
+    var above = tree[index].parent
     // a parent stands before what began in it, so this ends
     while left > 0, case .operation(let number) = above {
       show(number - 1)
@@ -93,8 +96,14 @@ func shownOperations(_ tree: [TreeOperation], limit: Int) -> [TreeOperation] {
   return tree.indices.filter { isShown[$0] }.map { tree[$0] }
 }
 
+/// The lines by when they were written, those of one moment as they arrived.
+public func inTimeOrder(_ lines: [QueriedLine]) -> [QueriedLine] {
+  lines.enumerated().sorted { ($0.element.at, $0.offset) < ($1.element.at, $1.offset) }
+    .map(\.element)
+}
+
 /// Of the lines by time those an answer shows, at most `limit`: those of warn and above first, then the first others.
-func shownLines(_ lines: [QueriedLine], limit: Int) -> [QueriedLine] {
+public func shownLines(_ lines: [QueriedLine], limit: Int) -> [QueriedLine] {
   guard lines.count > limit else { return lines }
   let grave = lines.indices.filter { lines[$0].severity >= .warn }.prefix(limit)
   let others = lines.indices.filter { lines[$0].severity < .warn }.prefix(limit - grave.count)
@@ -115,9 +124,7 @@ public struct TraceAnswer: Sendable {
 
   public var text: String {
     let tree = tree(trace.operations)
-    let lines = trace.lines.enumerated().sorted {
-      ($0.element.at, $0.offset) < ($1.element.at, $1.offset)
-    }.map(\.element)
+    let lines = inTimeOrder(trace.lines)
     // fewer rows are chosen anew until they fit, so what is left out is never what the choice puts first; one of each
     // fits whatever a client named it
     var limit = maxTraceAnswerRows

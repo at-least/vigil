@@ -13,7 +13,7 @@ crashRate, crashed sessions sampled: 30 after, 5 before, 2.4 expected.
 The deployed release:
 
 ```untrusted
-2.0 (212)
+"2.0" ("212")
 ```
 
 ## Suspect commits
@@ -22,13 +22,9 @@ The commits the deploy brought, newest first:
 
 - c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2
 
-## Group
+## Subject
 
-None: the subject is the service's crash rate.
-
-## Related groups
-
-None.
+The service's crash rate: the crashed sessions of those sampled.
 
 ## Earlier findings
 
@@ -37,7 +33,7 @@ None.
 ## Crashes by group
 
 ```untrusted
-group 3, 12 events: java.lang.IllegalStateException: cart is gone
+group 3, 12 events: "java.lang.IllegalStateException: cart is gone"
 ```
 
 ## What its events ran on
@@ -53,9 +49,9 @@ None.
 - No symbol file: an unstripped ELF library is missing; its debug id, service, release and binary:
 
 ```untrusted
-ebd996d6
-android 2.0 (212)
-libcrasher.so
+"ebd996d6"
+android "2.0" ("212")
+"libcrasher.so"
 ```
 
   Step: upload the unstripped library the NDK build leaves to /api/v1/symbols?project=shop; or, when libcrasher.so is a vendor's binary no symbol file exists for, a person declares it on the server: vigil-admin binary declare shop libcrasher.so --reason <why it has no symbol file>
@@ -67,3 +63,7 @@ libcrasher.so
 ## Next
 
 Find the cause in the samples and the suspect commits, fix it, and once the fix is merged run `vigil fix --id 7 --commit <its whole SHA>`. If no fix is needed, `vigil dismiss --id 7 --reason <why>`.
+
+Read further:
+
+- `vigil groups --project shop --service android --from 2025-12-10T20:53:20Z --group 3`: the reports of the group with most crashes, and its count by hour

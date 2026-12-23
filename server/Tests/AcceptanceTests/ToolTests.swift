@@ -36,7 +36,7 @@ import VigilWire
       ),
       (
         .get,
-        "/api/v1/logs?project=shop&service=android&from=1970-01-01T00:00:00Z&to=1970-01-01T00:00:01Z",
+        "/api/v1/groups?project=shop&service=android&from=1970-01-01T00:00:00Z&to=1970-01-01T00:00:01Z",
         bearer(agent), nil, 400,
         "PARAMETER_ERROR.OUT_OF_RETENTION"
       ),

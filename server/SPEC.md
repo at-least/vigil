@@ -606,29 +606,50 @@ bare; a word of the server's own that could not stand bare is quoted too, unmark
   the file are unsymbolicated (6.2): they open no finding, and their release's deploy neither passes nor verifies a fix (6.4),
   which `status` says with their count and the files.
 - **The brief** is a `Brief` value (the `Brief` decision target) built from values and rendered to Markdown, at most
-  8 KiB (`maxBriefBytes`, a guess, measured on no app: the 64 KiB before it was most of a session's reading), the same bytes for the same data (no time relative to now, no locale). Its sections:
-  Verdict (the look's or the daily pass's numbers, estimated, with those sampled beside them), Suspect commits (the
-  deploy's range), Subject (a group's title, first release and events by release; an operation's count, failure rate
-  and p50 and p95 by release, and its most frequent failure reasons), Earlier findings (of its subject), Crashes by
-  group (for crash_rate: the deployed release's crash and hang groups, as an app that logs many errors would push its
-  crashes out of the list), What its events ran on, Samples (the subject's first read report or operation and its
-  newest, each with its trace's operations and its instance's last `sampleLines` lines in the `sampleLinesWindow` before it, by the
-  instance's clock, which wrote its lines too, as an error logged offline arrives long after; a platform's report,
-  which a later launch sends and only an exit record of which has a time of the client's, by the same time before it
-  arrived), Missing (the release step's gaps of the releases it names, and what was cut), Notes (the log), Next (the
-  queries that read further: `trace`, `logs`, `event`, each with the arguments that name this finding's). The brief
-  tool answers it as the body (`text/markdown`), which MCP hands the model and the CLI prints; its refusals keep the
-  one error shape. Every text a
-  client or an agent wrote (titles, messages, frames, versions, devices, debug ids, lines, attributes, notes, reasons) is cut
-  by bytes and stands only inside a fence marked `untrusted`, its backticks made apostrophes and every
-  acting character a question mark (above), so a quote is no longer than its cut, and it can close no fence and
-  write no heading or instruction of the brief's; a list shows `maxBriefListRows` at most (a guess, measured on no app), of releases the newest, and says what it left out. To fit, the rendering keeps fewer samples,
-  frames, lines, notes and gaps in steps down to a floor every list and text of which is cut by count and bytes, and Missing
-  says what was cut. `brief --id setup-<slug>` lists the setup item's gaps with their steps (the words `Setup`'s
-  `Gap.step` holds for `status` too) and, under a missing symbol file, the ids of the newest `maxLackingReports`
-  reports with a kept body one of whose frames lacked it, each read with `event --id`: an unsymbolicated
-  error is in no group, so no query lists it, and the brief is where whoever fills the gap finds the bodies 6.3 keeps.
-  Each rule's golden file is server/testdata/brief/<rule>.md, rewritten by `RECORD_BRIEFS=1` on BriefTests.
+  `maxBriefBytes` (a guess, measured on no app: a session reads several in one sitting), the same bytes for the same data
+  (no time relative to now, no locale). Its sections:
+  - Verdict: the look's or the daily pass's numbers, estimated, with those sampled beside them. Of a finding the daily
+    pass opened, also the newest look of a deploy that has found its subject since.
+  - Suspect commits: the range of the deploy whose look the verdict shows. A finding the daily pass opened, which no
+    look has found since, has none.
+  - Subject: a group's title, first release and events by release; an operation's count, failure rate and p50 and p95 by
+    release, and its most frequent failure reasons.
+  - Earlier findings, of its subject.
+  - Crashes by group, for crash_rate: the deployed release's crash and hang groups, as an app that logs many errors would
+    push its crashes out of the list.
+  - What its events ran on.
+  - Samples: the subject's first read report or operation and its newest, each with its trace's operations, each under the
+    one it began in, and the lines beside it. An app's are its instance's last `sampleLines` in the `sampleLinesWindow`
+    before it, by the instance's clock, which wrote its lines too, as an error logged offline arrives long after; a
+    platform's report, which a later launch sends and only an exit record of which has a time of the client's, by the
+    same time before it arrived. A server's made in a trace are the trace's lines in every service, those of warn and
+    above kept first: its process works for many requests at once, so its last lines are mostly another's.
+  - Missing: the release step's gaps of the releases the brief names, and each thing the brief leaves out, with its count
+    and, where another answer has it, the call.
+  - Notes: the log. A note is answered here alone, so it is whole while the brief has room, and says how many bytes were
+    cut where it has not.
+  - Next: what the finding's state asks for and, of an open one, the queries that read further, each with the arguments
+    that name this finding's: its group's (of a crash rate, the group with most crashes) or its operation's since what
+    opened it, and its newest sample's `event`, `trace` and `logs`. A finding that is fixed waits for a deploy, and a
+    verified or dismissed one for nothing, so neither names any.
+
+  The brief tool answers it as the body (`text/markdown`), which MCP hands the model and the CLI prints; its refusals keep
+  the one error shape. Every text a client or an agent wrote (titles, messages, frames, versions, devices, debug ids,
+  lines, attributes, notes, reasons) is cut by bytes, says how many were cut, and stands only inside a fence marked
+  `untrusted`, its backticks made apostrophes and every acting character a question mark (above), so it can close no fence
+  and write no heading or instruction of the brief's. A fence holds a list, or one note or reason; in a list a text is a
+  quoted string, by the function that quotes one in an answer's line, so it ends no field and begins no row. An
+  operation's name, which a query takes, stands in Subject alone, and Next points at it, or says that it cannot be asked
+  for where Subject cannot show it as it is stored.
+
+  A list shows `maxBriefListRows` at most (a guess, measured on no app), of releases the newest. To fit, the rendering
+  keeps fewer samples (the newest last), frames, operations (the sample's own first), lines, notes and gaps in steps down
+  to a floor every list and text of which is cut by count and bytes. A symbol file that named no frame is numbered at its
+  report's end, as many frames of a report lack the same one. `brief --id setup-<slug>` lists the setup item's gaps with
+  their steps (the words `Setup`'s `Gap.step` holds for `status` too) and, under a missing symbol file, the ids of the
+  newest `maxLackingReports` reports with a kept body one of whose frames lacked it, each read with `event --id`: an
+  unsymbolicated error is in no group, so no query lists it, and the brief is where whoever fills the gap finds the bodies
+  6.3 keeps. Each rule's golden file is server/testdata/brief/<rule>.md, rewritten by `RECORD_BRIEFS=1` on BriefTests.
 - **Five queries** with typed, closed parameters, each needing what it reads (a project and a service, or an id), so
   none answers a whole table. A query exists only where the brief cannot know the window.
   - `groups`: a service's groups with their `outcome`, events and installs, of an app, or processes, of a server, in
@@ -643,7 +664,8 @@ bare; a word of the server's own that could not stand bare is quoted too, unmark
     time is moved. An operation whose parent is not stored is at the top, its parent `?`, and one a client named in a
     ring is shown once. Past its rows a trace shows its problems with what they ran in, and its lines of warn and
     above, before the rest. A client chooses a trace's id, so one read takes `maxTraceRows` of a kind in a service.
-  - `logs`: a service's lines, oldest first, in a window of at most `maxLogsWindow` by their instances' clocks, filtered
+  - `logs`: a service's lines, oldest first, in a window of at most `maxLogsWindow` by their instances' clocks, however long before the kept
+    days, which bound a line's arrival by the server's; filtered
     by a minimum severity, an instance, an attribute's whole value (`--attr key=value`, split at the first equals sign)
     or a text the message holds, letter case told apart. A page is `defaultLogsPage` lines unless `--limit` asks for up to
     `maxLogsPage` (the window, the page and its bound are each a guess, measured on no app); the next starts at the time
@@ -1021,7 +1043,7 @@ installs.
   rule it is counted, and its body, its context and its rows are not stored.
 - Every report has a row and is counted. Its body is kept for a group's first `keepFirstPerRelease` events in each
   release (new_error and the brief's first sample read them; those a server only counted are among them) and
-  `keepPerHour` an hour, the first ones counted among them (the brief's newest samples); past those it is deleted after
+  `keepPerHour` an hour, the first ones counted among them (the brief's newest sample); past those it is deleted after
   its transaction. A problem operation from outside the sample, an app's or a server's, keeps its row by the same rule,
   counted over its name's problem rows kept of its release (swept with the other rows, so a release keeps
   `keepFirstPerRelease` more after each sweep), and past it neither it nor its context is stored; one in the sample keeps its row whatever its
@@ -1919,13 +1941,15 @@ What the server or an SDK needs is taken in this order:
     `aServersVolumeIsJudgedOnADayItsReleaseServed`, `aServersFixesAreVerifiedByTheNextWholeDay`,
     `theServerQueueDropsItsOldestPastItsBound`, `theSDKsOwnSendsMakeNoSpanOrLine`.
 26. **The agents' surface compacted.** Every answer as lines under a fields line; `status` whole (each service's
-    newest deploy against the time before it); `findings` as lines; the brief at 8 KiB with its Subject and Next; the five
-    queries, `logs` with its filters, `operations` and `trace` new; no other tool reads (what every deploy and every
+    newest deploy against the time before it); `findings` as lines; the brief at its bound with its Subject and
+    Next; the five queries, `logs` with its filters, `operations` and `trace` new; no other tool reads (what every deploy and every
     release's exposure were, `status` says of the newest and RUNBOOK.md's queries of the rest); a call's answer bytes
-    counted. The end-to-end
-    tests that read a trace back by RUNBOOK.md's query of one read it by the `trace` tool. Depends on
+    counted. The end-to-end tests that read a trace back by RUNBOOK.md's query of one read it by the `trace` tool. Depends on
     25. Tests: `anAnswerIsOneLineARecordUnderItsFieldsLine`, `clientTextInALineEndsNoFieldAndBeginsNoLine`,
-    `theStatusFitsItsBound`, `aBriefFitsItsBound`, `logsNeedsAServiceAndAWindowOfADayAtMost`,
+    `theStatusFitsItsBound`, `aBriefFitsItsBound`, `aBriefsNextCallsReadItsFindingFurther`,
+    `aServersSampleShowsItsTracesLinesAndNoOthers`, `anUntrackedFindingsBriefNamesTheDeployThatFoundItSince`,
+    `aClientsTextBeginsNoLineAndEndsNoFieldOfAFencesList`, `logsReadsTheLinesOfAClockLongBehind`,
+    `logsNeedsAServiceAndAWindowOfADayAtMost`,
     `logsFiltersByAnAttributesValue`, `aTraceIsItsOperationsAsATreeAcrossServices`,
     `eachQueryReadsItsRowsThroughAnIndex`, `aClientsTextEndsNoFieldOfAnyQuerysAnswer`,
     `eachOperationIsInItsTreeOnceWhateverParentsAClientNamed`, `anArgumentGivenTwiceIsRefused`,

@@ -57,6 +57,24 @@ private func refusal(_ server: Server, token: String, _ arguments: [String]) asy
   }
 }
 
+/// The kept days bound a row's arrival by the server's clock. A line's time is its instance's, so one that was years
+/// behind has its lines read at the times it gave them, as a brief's Next names; a count of that time is refused.
+@Test func logsReadsTheLinesOfAClockLongBehind() async throws {
+  try await withServer { server in
+    let key = try await createProject(server, "shop")
+    let agent = try await createToken(server, "daily-agent")
+    let behind = runStartMilliseconds - 400 * 86_400_000
+    let sent = try await sendRecords(
+      server, key: key, makeBatch(logs: [log(behind, .info, "a year behind")]))
+    #expect(sent.status == 200)
+    let window = ["--from", shownTime(behind - 1_000), "--to", shownTime(behind + 1_000)]
+    let read = try await lines(server, token: agent, ["logs"] + ofShop + window)
+    #expect(try read.records("lines").values("message") == ["a year behind"])
+    let counts = try await refusal(server, token: agent, ["groups"] + ofShop + window)
+    #expect(counts.code == "PARAMETER_ERROR.OUT_OF_RETENTION")
+  }
+}
+
 @Test func logsFiltersByAnAttributesValue() async throws {
   try await withServer { server in
     let key = try await createProject(server, "shop")

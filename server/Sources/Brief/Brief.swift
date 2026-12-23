@@ -6,7 +6,9 @@ public import Setup
 public struct Brief: Equatable, Sendable {
   public var id: FindingID
   public var project: String
-  /// The kind of the subject's service, which says what its exposure counts.
+  /// The subject's service.
+  public var service: String
+  /// Its kind, which says what its exposure counts.
   public var kind: ServiceKind
   public var subject: FindingSubject
   public var state: FindingState
@@ -16,15 +18,13 @@ public struct Brief: Equatable, Sendable {
   public var group: GroupFacts?
   /// The subject's operation, nil when its subject is none.
   public var operation: OperationFacts?
-  /// Other groups first seen in the group's first release, most events first.
-  public var related: [GroupLine]
   /// The subject's findings before this one, newest first.
   public var earlier: [EarlierFinding]
   /// The deployed release's groups, most events first.
   public var crashesByGroup: [GroupLine]
   /// The group's events by OS version and by device model, most first.
   public var ranOn: [Share]
-  /// The group's first kept report and its newest, or the operation's, oldest first.
+  /// The group's first read report and its newest, or the operation's first run and its newest, oldest first.
   public var samples: [Sample]
   /// The release step's gaps of the releases the brief names.
   public var gaps: [Gap]
@@ -36,14 +36,15 @@ public struct Brief: Equatable, Sendable {
   public var unsettledFix: [UnsettledFix]
 
   public init(
-    id: FindingID, project: String, kind: ServiceKind, subject: FindingSubject, state: FindingState,
-    openedAt: Timestamp, opening: Opening, group: GroupFacts?, operation: OperationFacts?,
-    related: [GroupLine], earlier: [EarlierFinding], crashesByGroup: [GroupLine], ranOn: [Share],
-    samples: [Sample], gaps: [Gap], log: [LoggedEntry], fixTerms: FixTerms,
+    id: FindingID, project: String, service: String, kind: ServiceKind, subject: FindingSubject,
+    state: FindingState, openedAt: Timestamp, opening: Opening, group: GroupFacts?,
+    operation: OperationFacts?, earlier: [EarlierFinding], crashesByGroup: [GroupLine],
+    ranOn: [Share], samples: [Sample], gaps: [Gap], log: [LoggedEntry], fixTerms: FixTerms,
     unsettledFix: [UnsettledFix]
   ) {
     self.id = id
     self.project = project
+    self.service = service
     self.kind = kind
     self.subject = subject
     self.state = state
@@ -51,7 +52,6 @@ public struct Brief: Equatable, Sendable {
     self.opening = opening
     self.group = group
     self.operation = operation
-    self.related = related
     self.earlier = earlier
     self.crashesByGroup = crashesByGroup
     self.ranOn = ranOn
@@ -65,9 +65,31 @@ public struct Brief: Equatable, Sendable {
 
 /// What opened the finding.
 public enum Opening: Equatable, Sendable {
-  /// A deploy's look: the deploy, and what that look compared.
-  case look(DeployFacts, Evidence, Regression)
-  case untracked(Untracked)
+  case look(Look)
+  /// The daily pass, and the newest look of a deploy that has found the subject since: what that deploy brought is
+  /// suspect, as it is of a finding its look opened.
+  case untracked(Untracked, since: Look?)
+
+  /// The look whose deploy's commits are the suspects.
+  public var look: Look? {
+    switch self {
+    case .look(let look): look
+    case .untracked(_, let since): since
+    }
+  }
+}
+
+/// A deploy's look: the deploy, what the look compared, and what it found of the finding's subject.
+public struct Look: Equatable, Sendable {
+  public var deploy: DeployFacts
+  public var evidence: Evidence
+  public var found: Regression
+
+  public init(deploy: DeployFacts, evidence: Evidence, found: Regression) {
+    self.deploy = deploy
+    self.evidence = evidence
+    self.found = found
+  }
 }
 
 public struct DeployFacts: Equatable, Sendable {
@@ -234,35 +256,62 @@ public struct Share: Equatable, Sendable {
 /// One operation as a brief shows it.
 public struct OperationRun: Equatable, Sendable {
   public var id: OperationID
-  public var traceID: String
   /// By its install's clock.
   public var startedAt: Timestamp
   public var durationMicroseconds: Int64
   public var outcome: OperationOutcome
   public var reason: String?
   public var attributes: [Attribute]
+  /// It failed, or passed its time budget.
+  public var isProblem: Bool
 
   public init(
-    id: OperationID, traceID: String, startedAt: Timestamp, durationMicroseconds: Int64,
-    outcome: OperationOutcome, reason: String?, attributes: [Attribute]
+    id: OperationID, startedAt: Timestamp, durationMicroseconds: Int64, outcome: OperationOutcome,
+    reason: String?, attributes: [Attribute], isProblem: Bool
   ) {
     self.id = id
-    self.traceID = traceID
     self.startedAt = startedAt
     self.durationMicroseconds = durationMicroseconds
     self.outcome = outcome
     self.reason = reason
     self.attributes = attributes
+    self.isProblem = isProblem
   }
 }
 
-/// One report of the group or one run of the operation, with its install's last lines before it.
+/// The trace a sample was made in: its operations across the project's services, the first to arrive.
+public struct SampleTrace: Equatable, Sendable {
+  public var id: String
+  /// The sample's own, where it is an operation.
+  public var span: String?
+  public var operations: [TracedOperation]
+  /// The trace holds more rows than were read.
+  public var hasMore: Bool
+
+  public init(id: String, span: String?, operations: [TracedOperation], hasMore: Bool) {
+    self.id = id
+    self.span = span
+    self.operations = operations
+    self.hasMore = hasMore
+  }
+}
+
+/// The lines beside a sample.
+public enum SampleLines: Equatable, Sendable {
+  /// Its instance's last before it, oldest first: an app's install does one person's work, so they lead to it.
+  case ofItsInstance([SampleLine])
+  /// Its trace's in every service, by time: a server's process works for many at once, and its last lines are mostly
+  /// other requests'.
+  case ofItsTrace([QueriedLine])
+}
+
+/// One report of the group or one run of the operation, with its trace's operations and the lines beside it.
 public struct Sample: Equatable, Sendable {
   public enum Of: Equatable, Sendable {
     /// `loggedAt` is a logged error's own time, by its install's clock, which its lines end at; nil for a platform's
     /// report, whose lines end at its arrival.
     case report(ReportID, loggedAt: Timestamp?, Resolved)
-    /// Its lines end when it ended, by its install's clock.
+    /// Its instance's lines end when it ended, by the instance's clock.
     case operation(OperationRun)
   }
 
@@ -270,28 +319,42 @@ public struct Sample: Equatable, Sendable {
   public var receivedAt: Timestamp
   public var release: ReleaseName
   public var instance: String
-  /// Oldest first.
-  public var lines: [SampleLine]
+  /// Nil of a report made in none, as a platform's is.
+  public var trace: SampleTrace?
+  public var lines: SampleLines
+
+  /// Where its instance's lines end: a logged error's own time, on the clock its instance's lines were written by, as it may
+  /// arrive long after (sent from offline, or from a clock ahead of the server's); a platform's report's arrival, as a
+  /// later launch sends it; an operation's end.
+  public var linesUntil: Timestamp {
+    switch of {
+    case .report(_, let loggedAt, _): loggedAt ?? receivedAt
+    case .operation(let run): run.startedAt.adding(run.durationMicroseconds)
+    }
+  }
 
   public init(
-    of: Of, receivedAt: Timestamp, release: ReleaseName, instance: String, lines: [SampleLine]
+    of: Of, receivedAt: Timestamp, release: ReleaseName, instance: String, trace: SampleTrace?,
+    lines: SampleLines
   ) {
     self.of = of
     self.receivedAt = receivedAt
     self.release = release
     self.instance = instance
+    self.trace = trace
     self.lines = lines
   }
 }
 
 public struct SampleLine: Equatable, Sendable {
-  public var atMilliseconds: Int64
+  /// By its instance's clock.
+  public var at: Timestamp
   /// info, warn, error or fatal.
   public var severity: String
   public var message: String
 
-  public init(atMilliseconds: Int64, severity: String, message: String) {
-    self.atMilliseconds = atMilliseconds
+  public init(at: Timestamp, severity: String, message: String) {
+    self.at = at
     self.severity = severity
     self.message = message
   }
@@ -341,5 +404,5 @@ public let maxLackingReports = 3
 public let sampleLines = 15
 /// The window before a report its sample's lines are read from.
 public let sampleLinesWindow: Int64 = 10 * 60_000_000
-/// The samples a brief holds at most: the group's first kept report and its newest.
-public let maxSamples = 3
+/// The samples a brief holds at most: its subject's first and its newest.
+public let maxSamples = 2

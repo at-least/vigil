@@ -21,7 +21,7 @@ android: 1600.0 runs (400 sampled, 0 of them problems) after, 0.0 runs (0 sample
 The deployed release:
 
 ```untrusted
-4b5887e
+"4b5887e"
 ```
 
 ## Suspect commits
@@ -30,26 +30,22 @@ The commits the deploy brought, newest first:
 
 - c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2
 
-## Operation
+## Subject
 
 Its service and name, then by release its runs, problems (failed, or past its time budget), and durations:
 
 ```untrusted
-shop-api: checkout
-3a4776d: 3600.0 runs (900 sampled, 4 of them problems), 11 problems in all, p50 422.4 ms, p95 444.3 ms
-4b5887e: 3280.0 runs (820 sampled, 30 of them problems), 92 problems in all, p50 422.4 ms, p95 444.3 ms
+shop-api "checkout"
+"3a4776d": 3600.0 runs (900 sampled, 4 of them problems), 11 problems in all, p50 422.4ms, p95 444.3ms
+"4b5887e": 3280.0 runs (820 sampled, 30 of them problems), 92 problems in all, p50 422.4ms, p95 444.3ms
 ```
 
 The reasons its kept failures gave, the most frequent first (a problem from outside the sample past the first few is counted above and not kept):
 
 ```untrusted
-21: card declined
-9: offline
+21: "card declined"
+9: "offline"
 ```
-
-## Related groups
-
-None.
 
 ## Earlier findings
 
@@ -65,7 +61,30 @@ None.
 
 ## Samples
 
-None.
+### Operation 19, started 2025-12-10T21:47:20Z by its process's clock, arrived 2025-12-10T21:48:20Z, process 0f8e2c1a-1111-4222-8333-944455556666
+
+Its release, outcome, duration and attributes:
+
+```untrusted
+release: "4b5887e"
+outcome: failed "card declined"
+duration: 350ms
+"items": "2"
+```
+
+Its trace 4bf92f3577b34da6a3ce929d0e0e4736, each operation under the one it began in (? where that is not shown), from the first one's start:
+
+```untrusted
++0ms android "checkout" 350ms failed "card declined"
+  +40ms shop-api "POST /orders" 290ms failed "card declined" (the sample)
+```
+
+Its trace's lines in every service:
+
+```untrusted
+2025-12-10T21:47:20.060Z shop-api info "charging the card"
+2025-12-10T21:47:20.290Z shop-api error "card declined"
+```
 
 ## Missing
 
@@ -78,3 +97,9 @@ No gap in the release step.
 ## Next
 
 Find the cause in the samples and the suspect commits, fix it, and once the fix is merged run `vigil fix --id 7 --commit <its whole SHA>`. If no fix is needed, `vigil dismiss --id 7 --reason <why>`.
+
+Read further:
+
+- `vigil operations --project shop --service shop-api --from 2025-12-10T20:53:20Z --name <its name, as Subject quotes it>`: its runs by release and by hour, and why they failed
+- `vigil trace --project shop --id 4bf92f3577b34da6a3ce929d0e0e4736`: the newest sample's trace, with the errors and the lines of every service it reached
+- `vigil logs --project shop --service shop-api --instance 0f8e2c1a-1111-4222-8333-944455556666 --from 2025-12-10T21:37:20.350Z --to 2025-12-10T21:48:20.350Z`: the newest sample's process's lines, to a minute past it

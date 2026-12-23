@@ -70,7 +70,8 @@ func groupsOf(_ server: Server, token: String, _ findings: [ListedWork]) async t
 func gapsNamed(_ server: Server, token: String, _ project: String) async throws -> [String] {
   let text = try await brief(server, token: token, "setup-\(project)")
   return text.components(separatedBy: "```untrusted\n").dropFirst().map { fence in
-    String(fence.prefix { $0 != "\n" })
+    // each name is quoted, and none of a test's holds a quote
+    String(fence.prefix { $0 != "\n" }).replacing("\"", with: "")
   }
 }
 

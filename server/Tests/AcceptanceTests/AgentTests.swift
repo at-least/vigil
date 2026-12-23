@@ -5,7 +5,7 @@ import VigilWire
 
 /// The brief's sections, in order.
 let briefSections = [
-  "Verdict", "Suspect commits", "Group", "Related groups", "Earlier findings", "Crashes by group",
+  "Verdict", "Suspect commits", "Subject", "Earlier findings", "Crashes by group",
   "What its events ran on", "Samples", "Missing", "Notes", "Next",
 ]
 
@@ -16,6 +16,26 @@ func brief(_ server: Server, token: String, _ id: String) async throws -> String
     throw HarnessError(description: "brief \(id): \(run.end) \(run.stdout) \(run.stderr)")
   }
   return run.stdout
+}
+
+/// The calls a brief's Next names, each as the words of its arguments; `name` stands for the words that ask for the
+/// operation's name.
+func nextCalls(_ markdown: String, name: String = "") -> [[String]] {
+  let next = markdown.components(separatedBy: "\nRead further:\n").last ?? ""
+  return next.split(separator: "\n").compactMap { line in
+    guard line.hasPrefix("- `vigil "), let end = line.dropFirst(3).firstIndex(of: "`") else {
+      return nil
+    }
+    return line[..<end].dropFirst("- `vigil ".count).components(separatedBy: " ").reduce(into: []) {
+      words, word in
+      // the words between < and > are one argument
+      if let last = words.last, last.hasPrefix("<"), !last.hasSuffix(">") {
+        words[words.count - 1] = "\(last) \(word)"
+      } else {
+        words.append(word)
+      }
+    }.map { $0.hasPrefix("<") ? name : $0 }
+  }
 }
 
 /// The `## ` headings a Markdown reader sees: the lines inside a fenced block are its text, never a heading.
@@ -155,6 +175,26 @@ func newErrors(
   }
 }
 
+/// An agent goes on from a brief by the calls it names, as they stand: each reads the finding's own rows.
+@Test func aBriefsNextCallsReadItsFindingFurther() async throws {
+  try await withFolder { folder in
+    let agent = try await newErrors(
+      folder, exits: [javaCrash(pid: 1, message: "x"), javaCrash(pid: 2, message: "x")],
+      lines: [log(runStartMilliseconds - 1_000, .warn, "cart is empty")])
+    try await withServer(in: folder, clockOffsetSeconds: 2 * hourSeconds) { server in
+      let calls = nextCalls(try await brief(server, token: agent, "1"))
+      #expect(calls.map(\.first) == ["groups", "event", "logs"])
+      var answers: [Lines] = []
+      for call in calls {
+        answers.append(try await lines(server, token: agent, call))
+      }
+      #expect(try answers[0].records("events").values("event") == ["2", "1"])
+      #expect(answers[1].head.contains(" id=2 "), "\(answers[1].head)")
+      #expect(try answers[2].records("lines").values("message") == ["cart is empty"])
+    }
+  }
+}
+
 @Test func aBriefFitsItsBound() async throws {
   try await withFolder { folder in
     let long = String(repeating: "Wide", count: 500)
@@ -174,9 +214,9 @@ func newErrors(
     try await withServer(in: folder, clockOffsetSeconds: 2 * hourSeconds) { server in
       let markdown = try await brief(server, token: agent, "1")
       // the CLI prints the body and a line feed
-      #expect(markdown.utf8.count - 1 <= 64 << 10)
+      #expect(markdown.utf8.count - 1 <= 8 << 10)
       #expect(headings(markdown) == briefSections)
-      #expect(markdown.contains("Cut to fit"))
+      #expect(markdown.contains("Left out, as a brief is short:"))
     }
   }
 }

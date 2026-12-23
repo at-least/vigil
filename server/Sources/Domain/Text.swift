@@ -35,14 +35,14 @@ public func isName(_ text: String) -> Bool {
   return text.utf8.allSatisfy(nameRest.utf8.contains)
 }
 
-/// The most numbers `listed` names; the rest it counts.
-let maxListedNumbers = 10
+/// The deploys of each kind `unsettledFixWords` names where there is room; the rest it counts.
+public let maxListedNumbers = 10
 
-/// `numbers` as prose: "3", "3 and 4", "3, 4 and 5"; past `maxListedNumbers`, "1, 2, …, 10 and 2 more".
-func listed(_ numbers: [String]) -> String {
-  if numbers.count > maxListedNumbers {
-    return numbers.prefix(maxListedNumbers).joined(separator: ", ") + " and "
-      + "\(numbers.count - maxListedNumbers) more"
+/// `numbers` as prose: "3", "3 and 4", "3, 4 and 5"; past `naming` of them, "1, 2, …, 10 and 2 more".
+func listed(_ numbers: [String], naming: Int) -> String {
+  if numbers.count > naming {
+    return numbers.prefix(naming).joined(separator: ", ") + " and "
+      + "\(numbers.count - naming) more"
   }
   guard numbers.count > 1, let last = numbers.last else { return numbers.first ?? "" }
   return numbers.dropLast().joined(separator: ", ") + " and " + last
@@ -53,12 +53,15 @@ public let setupPrefix = "setup-"
 
 /// Why no deploy settled a fix, in the one wording the status tool and the brief show: the deploys that held its
 /// commit, by what kept each from judging it; with none, the question whether the commit ever shipped.
-public func unsettledFixWords(_ unsettled: [UnsettledFix], project: String) -> String {
+public func unsettledFixWords(
+  _ unsettled: [UnsettledFix], project: String, naming: Int
+) -> String {
   guard !unsettled.isEmpty else {
     return "No deploy's release registered the commit. Was it merged and released?"
   }
   func deploys(_ ids: [DeployID]) -> String {
-    (ids.count == 1 ? "Deploy " : "Deploys ") + listed(ids.map { String($0.rawValue) })
+    (ids.count == 1 ? "Deploy " : "Deploys ")
+      + listed(ids.map { String($0.rawValue) }, naming: naming)
   }
   var sentences: [String] = []
   let unread = unsettled.filter { if case .unsymbolicated = $0.why { true } else { false } }
@@ -74,7 +77,7 @@ public func unsettledFixWords(_ unsettled: [UnsettledFix], project: String) -> S
   if !pending.isEmpty {
     sentences.append(
       "\(deploys(pending.map(\.0))) held the commit, but decided with reports still to be read "
-        + "(\(listed(pending.map { String($0.1) }))), any of which may be of the error it fixed: one read since is an event "
+        + "(\(listed(pending.map { String($0.1) }, naming: naming))), any of which may be of the error it fixed: one read since is an event "
         + "of its group, which vigil groups --group lists, and while reads fail vigil status has a reportsFailed line."
     )
   }
@@ -89,7 +92,7 @@ public func unsettledFixWords(_ unsettled: [UnsettledFix], project: String) -> S
   if let units = few.first?.units {
     sentences.append(
       "\(deploys(few.map(\.0))) held the commit, but decided on too few \(units) to judge this "
-        + "fix on (\(listed(few.map(\.words))))."
+        + "fix on (\(listed(few.map(\.words), naming: naming)))."
     )
   }
   let fewRuns = unsettled.filter { $0.why == .tooFewOperations }

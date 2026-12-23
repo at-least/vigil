@@ -159,19 +159,22 @@ func bodyParts(_ body: String) -> [String] {
 }
 
 /// A symbol file that did not name a frame it should have.
-struct LackedFile: Equatable {
-  enum State: String {
+public struct LackedFile: Equatable, Sendable {
+  public enum State: String, Sendable {
     case missing
     case doesNotParse = "does_not_parse"
     /// It is there, and is the wrong one or has nothing at the frame.
     case namesNothingHere = "names_nothing_here"
+
+    /// The same in a sentence.
+    public var words: String { rawValue.replacing("_", with: " ") }
   }
-  var id: DebugID
-  var state: State
+  public var id: DebugID
+  public var state: State
 }
 
 /// The symbol file that left the frame as its client sent it; nil where one named it or it needs none.
-func lackedFile(of frame: Frame) -> LackedFile? {
+public func lackedFile(of frame: Frame) -> LackedFile? {
   switch frame.naming {
   case .asSent, .named: nil
   case .unnamed(let id): LackedFile(id: id, state: .namesNothingHere)

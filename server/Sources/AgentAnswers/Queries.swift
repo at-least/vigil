@@ -369,7 +369,7 @@ public struct OperationAnswer: Sendable {
 }
 
 /// How an operation ended, a slow one apart from one that ended ok within its budget.
-func problemWord(_ outcome: OperationOutcome, isProblem: Bool) -> String {
+public func problemWord(_ outcome: OperationOutcome, isProblem: Bool) -> String {
   switch outcome {
   case .failed: "failed"
   case .ok: isProblem ? "over_budget" : "ok"

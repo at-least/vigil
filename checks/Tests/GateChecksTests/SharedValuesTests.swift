@@ -218,26 +218,19 @@ private func shared(_ what: String, _ files: [String: String]) throws -> [Findin
     }
     """
   func said(
-    _ spec: String, code: String = declared,
-    brief: String = "\n8 KiB (`maxBriefBytes`) at stage 26",
-    without: String? = nil, runbook: String = ""
+    _ spec: String, code: String = declared, without: String? = nil, runbook: String = ""
   ) -> [String] {
     constantsInDocuments(
       [
         RepositoryFile(path: "server/Sources/Domain/Keeping.swift", text: code),
-        RepositoryFile(
-          path: "server/Sources/Domain/BriefBound.swift", text: "let maxBriefBytes = 64 << 10"),
-        RepositoryFile(path: "server/SPEC.md", text: spec + brief + "\n## 8. Tests\n### 6.1 Ids"),
+        RepositoryFile(path: "server/SPEC.md", text: spec + "\n## 8. Tests\n### 6.1 Ids"),
       ]
         + ["RUNBOOK.md", "DESIGN.md", "README.md"].filter { $0 != without }.map {
           RepositoryFile(path: $0, text: $0 == "RUNBOOK.md" ? runbook : "")
         }
     ).map(\.place)
   }
-  // the value a stage changes is server/SPEC.md's alone to give
-  #expect(said("", runbook: "`maxBriefBytes` (64 KiB)") == ["RUNBOOK.md:1"])
-  #expect(
-    said("", brief: "", runbook: "`maxBriefBytes` (64 KiB)") == ["RUNBOOK.md:1", "server/SPEC.md"])
+  #expect(said("", runbook: "`keptDays` (30 days)") == ["RUNBOOK.md:1"])
   for right in [
     "kept `keptDays` (a guess), 6.3's rule; 30 days of `other` (5), `maxRows` rows",
     "read whole, `keptDays` (6.1), and `maxRows`, 3 of them",
@@ -256,7 +249,6 @@ private func shared(_ what: String, _ files: [String: String]) throws -> [Findin
   ] {
     #expect(said(written) == ["server/SPEC.md:1"], "\(written)")
   }
-  #expect(said("", brief: "") == ["server/SPEC.md"])
   #expect(said("", without: "DESIGN.md") == ["DESIGN.md"])
   #expect(constantsInDocuments([]).map(\.place) == ["git ls-files"])
 }

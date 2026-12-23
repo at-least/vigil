@@ -29,9 +29,18 @@ public enum QueryRefusal: Error, Equatable, Sendable {
 /// How long an agent's question may hold a reader: a question past it is refused, never retried unchanged.
 public let queryTimeLimit: Duration = .seconds(10)
 
-/// The window a query reads: the last `defaultWindowHours` unless given, refused where it ends before the kept days.
-public func window(from: Timestamp?, to: Timestamp?, now: Timestamp) throws(QueryRefusal) -> Window
-{
+/// Whose clock the times of a window are by.
+public enum WindowClock {
+  case servers
+  /// A line's: one written by a clock that was behind is kept from its arrival, however old its time.
+  case instances
+}
+
+/// The window a query reads: the last `defaultWindowHours` unless given, refused where it ends before the kept days by
+/// the server's clock.
+public func window(
+  from: Timestamp?, to: Timestamp?, now: Timestamp, by clock: WindowClock
+) throws(QueryRefusal) -> Window {
   // what an answer shows of a time is whole milliseconds, and its window is what the next call is asked of
   let to = to ?? Timestamp(clampingMilliseconds: now.milliseconds)
   let from = from ?? to.adding(-defaultWindowHours * 3_600_000_000)
@@ -39,7 +48,7 @@ public func window(from: Timestamp?, to: Timestamp?, now: Timestamp) throws(Quer
   guard from <= to else { throw .fromAfterTo(asked) }
   let keptFrom = Timestamp(
     clampingMilliseconds: now.adding(-Int64(keptDays) * 86_400_000_000).milliseconds)
-  guard to >= keptFrom else { throw .outOfRetention(keptFrom: keptFrom) }
+  guard to >= keptFrom || clock == .instances else { throw .outOfRetention(keptFrom: keptFrom) }
   return Window(from: from, to: to, keptFrom: from < keptFrom ? keptFrom : nil)
 }
 

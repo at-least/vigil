@@ -43,7 +43,7 @@ func loggedError(_ message: String, line: Int) -> API.LoggedError {
       #expect(try listed.values("event") == ["2", "1"])
       #expect(try await event(server, token: token, 1).outcome == "loggedError")
       let text = try await brief(server, token: token, "1")
-      #expect(text.contains("at pay(for:) (Shop/Checkout.swift:12)"), "\(text)")
+      #expect(text.contains("\n  \"pay(for:) (Shop/Checkout.swift:12)\"\n"), "\(text)")
       #expect(try sessions(server) == (8, 0))
     }
   }
@@ -106,15 +106,15 @@ func loggedError(_ message: String, line: Int) -> API.LoggedError {
       let payment = briefs.first { $0.contains("newError of group 1\n") }
       let text = try #require(payment, "\(briefs)")
       #expect(text.contains("before it was logged"), "\(text)")
-      #expect(text.contains("info checkout opened"), "\(text)")
-      #expect(text.contains("info step 7\n"), "\(text)")
-      #expect(text.contains("info step 19\n"), "\(text)")
-      #expect(!text.contains("info step 6\n"), "\(text)")
+      #expect(text.contains(#"info "checkout opened""#), "\(text)")
+      #expect(text.contains(#"info "step 7""#), "\(text)")
+      #expect(text.contains(#"info "step 19""#), "\(text)")
+      #expect(!text.contains(#"info "step 6""#), "\(text)")
       #expect(!text.contains("coupon checked"), "\(text)")
       #expect(!text.contains("receipt shown"), "\(text)")
       let coupon = briefs.first { $0.contains("newError of group 2\n") }
       let other = try #require(coupon, "\(briefs)")
-      #expect(other.contains("info coupon checked"), "\(other)")
+      #expect(other.contains(#"info "coupon checked""#), "\(other)")
       #expect(!other.contains("coupon typed"), "\(other)")
     }
   }

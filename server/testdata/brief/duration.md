@@ -8,12 +8,12 @@ Opened at 2025-12-10T21:53:20Z; now open.
 
 Deploy 4 at 2025-12-10T20:53:20Z, looked at 2025-12-10T21:53:20Z: 1648.0 sessions (412 sampled), 12.0 crashed (3 sampled) after it, against 1034.0 sessions (1034 sampled), 5.0 crashed (5 sampled) of the other releases in as many minutes before; 100 sessions sampled are enough to decide it.
 
-duration, the operation's p95: 1380.0 ms after, 412.3 ms before, over 480 runs sampled after.
+duration, the operation's p95: 1380ms after, 412.3ms before, over 480 runs sampled after.
 
 The deployed release:
 
 ```untrusted
-2.0 (212)
+"2.0" ("212")
 ```
 
 ## Suspect commits
@@ -22,26 +22,22 @@ The commits the deploy brought, newest first:
 
 - c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2
 
-## Operation
+## Subject
 
 Its service and name, then by release its runs, problems (failed, or past its time budget), and durations:
 
 ```untrusted
-android: checkout
-1.9 (200): 2040.0 runs (510 sampled, 4 of them problems), 11 problems in all, p50 422.4 ms, p95 444.3 ms
-2.0 (212): 1920.0 runs (480 sampled, 30 of them problems), 92 problems in all, p50 1336.0 ms, p95 1405.3 ms
+android "checkout"
+"1.9" ("200"): 2040.0 runs (510 sampled, 4 of them problems), 11 problems in all, p50 422.4ms, p95 444.3ms
+"2.0" ("212"): 1920.0 runs (480 sampled, 30 of them problems), 92 problems in all, p50 1336ms, p95 1405.3ms
 ```
 
 The reasons its kept failures gave, the most frequent first (a problem from outside the sample past the first few is counted above and not kept):
 
 ```untrusted
-21: card declined
-9: offline
+21: "card declined"
+9: "offline"
 ```
-
-## Related groups
-
-None.
 
 ## Earlier findings
 
@@ -59,20 +55,26 @@ None.
 
 ### Operation 19, started 2025-12-10T21:47:20Z by its install's clock, arrived 2025-12-10T21:48:20Z, install 0f8e2c1a-1111-4222-8333-944455556666
 
-Its release, outcome, duration, trace and attributes:
+Its release, outcome, duration and attributes:
 
 ```untrusted
-release: 2.0 (212)
-outcome: ok
-duration: 1400.0 ms
-trace: 4bf92f3577b34da6a3ce929d0e0e4736
-items: 2
+release: "2.0" ("212")
+outcome: over_budget
+duration: 1400ms
+"items": "2"
+```
+
+Its trace 4bf92f3577b34da6a3ce929d0e0e4736, each operation under the one it began in (? where that is not shown), from the first one's start:
+
+```untrusted
++0ms android "checkout" 1400ms over_budget (the sample)
+  +40ms shop-api "POST /orders" 1340ms over_budget
 ```
 
 Its install's last lines in the 10 minutes before it ended:
 
 ```untrusted
-2025-12-10T21:46:20Z info tapped pay
+2025-12-10T21:46:20Z info "tapped pay"
 ```
 
 ## Missing
@@ -86,3 +88,9 @@ No gap in the release step.
 ## Next
 
 Find the cause in the samples and the suspect commits, fix it, and once the fix is merged run `vigil fix --id 7 --commit <its whole SHA>`. If no fix is needed, `vigil dismiss --id 7 --reason <why>`.
+
+Read further:
+
+- `vigil operations --project shop --service android --from 2025-12-10T20:53:20Z --name <its name, as Subject quotes it>`: its runs by release and by hour, and why they failed
+- `vigil trace --project shop --id 4bf92f3577b34da6a3ce929d0e0e4736`: the newest sample's trace, with the errors and the lines of every service it reached
+- `vigil logs --project shop --service android --instance 0f8e2c1a-1111-4222-8333-944455556666 --from 2025-12-10T21:37:21.400Z --to 2025-12-10T21:48:21.400Z`: the newest sample's install's lines, to a minute past it

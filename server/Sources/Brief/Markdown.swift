@@ -1,35 +1,57 @@
+import AgentAnswers
 import Domain
 import Foundation
 import Setup
 
-/// How much of the long lists one rendering keeps: `render` tries each in turn until the brief fits.
+/// How much of its lists and texts one rendering keeps: `render` tries each in turn until the brief fits.
 struct Trim: Equatable {
   var samples: Int
+  /// Of each exception, trace and instance of a sample.
   var frames: Int
+  var operations: Int
   var lines: Int
   var logEntries: Int
   var gaps: Int
+  var commits: Int
+  /// Of each list that has no number of its own.
+  var rows: Int
+  /// The most bytes of one text in a list: a title, a message, a frame, a line.
+  var quotedBytes: Int
+  /// The most bytes of a note or a reason, which nothing else answers.
+  var noteBytes: Int
 }
 
+/// Each a guess, measured on no app.
 let trims = [
-  Trim(samples: maxSamples, frames: 20, lines: sampleLines, logEntries: 30, gaps: maxGaps),
-  Trim(samples: 2, frames: 10, lines: 10, logEntries: 20, gaps: maxGaps),
-  Trim(samples: 1, frames: 5, lines: 5, logEntries: 10, gaps: 10),
-  // the floor: every list it keeps is cut by count and every text by bytes, so it fits whatever the values (a test of
-  // every field at its caps holds it)
-  Trim(samples: 0, frames: 0, lines: 0, logEntries: 5, gaps: 5),
+  Trim(
+    samples: maxSamples, frames: 12, operations: 12, lines: sampleLines, logEntries: 30, gaps: 10,
+    commits: 50, rows: maxBriefListRows, quotedBytes: 300, noteBytes: 4 << 10),
+  Trim(
+    samples: maxSamples, frames: 6, operations: 8, lines: 8, logEntries: 6, gaps: 3, commits: 20,
+    rows: 6, quotedBytes: 200, noteBytes: 1_000),
+  Trim(
+    samples: 1, frames: 5, operations: 6, lines: 5, logEntries: 4, gaps: 2, commits: 10, rows: 4,
+    quotedBytes: 160, noteBytes: 500),
+  floor,
 ]
 
-/// The most bytes of one text a brief quotes: a title, a message, a frame, a line, a note.
-let maxQuotedBytes = 1_000
-/// The most bytes of a name a brief quotes: a version, a build, an OS version, a device, a token.
-let maxNameBytes = 100
-let maxCommits = 50
-/// The rows a brief lists of each list: groups, earlier findings, shares, releases.
+/// What every brief keeps: each list it keeps is cut by count and each text by bytes, so it fits whatever the values (a
+/// test of every field at its caps holds it).
+let floor = Trim(
+  samples: 0, frames: 0, operations: 0, lines: 0, logEntries: 1, gaps: 0, commits: 3, rows: 1,
+  quotedBytes: 100, noteBytes: 500)
+
+/// The most bytes of a name a brief quotes: a version, a build, an OS version, a device, an attribute's key. A commit's
+/// whole id, which a server's version is, and an R8 mapping's debug id fit, each a SHA-256 in hex at most.
+let maxNameBytes = 64
+/// The rows a brief lists of each list while it fits: groups, earlier findings, shares, releases.
 public let maxBriefListRows = 10
-/// The gaps a setup brief lists, and a finding's brief while it fits.
+/// The gaps a setup brief lists while it fits.
 let maxGaps = 20
 let maxExceptions = 4
+/// The most bytes of an operation's name, which Next asks a query of and which is wanted whole for it: longer than any
+/// that is not made of a client's data.
+let maxOperationNameBytes = 200
 
 /// The brief's Markdown: its sections in a fixed order, client and agent text only inside fences marked untrusted.
 public func render(_ brief: Brief) -> String {
@@ -39,12 +61,26 @@ public func render(_ brief: Brief) -> String {
       return text
     }
   }
-  return markdown(brief, trims[trims.count - 1])
+  return markdown(brief, floor)
 }
 
 public func render(_ setup: SetupBrief) -> String {
+  for shown in stride(from: maxGaps, to: 1, by: -1) {
+    let text = markdown(setup, shown: shown)
+    if text.utf8.count <= maxBriefBytes {
+      return text
+    }
+  }
+  return markdown(setup, shown: 1)
+}
+
+func markdown(_ setup: SetupBrief, shown: Int) -> String {
   var out = "# Setup of \(setup.project)\n\n\(untrustedNotice)\n\n## Gaps\n\n"
-  out += gapsText(setup.gaps, project: setup.project, lacking: setup.lacking, shown: maxGaps)
+  out += gapsText(setup.gaps, project: setup.project, lacking: setup.lacking, shown: shown)
+  if setup.gaps.count > shown {
+    out +=
+      "- and \(setup.gaps.count - shown) more, each shown here once those before it are filled.\n"
+  }
   out += "\n## Next\n\n"
   out +=
     setup.gaps.isEmpty
@@ -55,10 +91,10 @@ public func render(_ setup: SetupBrief) -> String {
 }
 
 /// What a window's unsymbolicated errors hide, and the symbol files that would have named them.
-func unsymbolicatedText(_ unsymbolicated: Unsymbolicated) -> String {
+func unsymbolicatedText(_ unsymbolicated: Unsymbolicated, rows: Int) -> String {
   guard unsymbolicated.errors > 0 else { return "" }
-  let shown = unsymbolicated.missing.prefix(maxBriefListRows)
-  let ids = shown.map { "\($0.kind.rawValue) \(cut($0.id, to: maxNameBytes))" }.joined(
+  let shown = unsymbolicated.missing.prefix(rows)
+  let ids = shown.map { "\($0.kind.rawValue) \(name($0.id))" }.joined(
     separator: "\n")
   let more =
     unsymbolicated.missing.count > shown.count
@@ -85,40 +121,43 @@ func markdown(_ brief: Brief, _ trim: Trim) -> String {
   var cuts: [String] = []
   var out = "# Finding \(brief.id.rawValue) of \(brief.project): \(subjectWords(brief.subject))\n\n"
   out += "\(untrustedNotice)\n\n"
-  out += stateText(brief.state, openedAt: brief.openedAt)
+  out += stateText(brief.state, openedAt: brief.openedAt, trim)
 
   out += "\n## Verdict\n\n"
-  switch brief.opening {
-  case .look(let deploy, let evidence, let regression):
+  if case .untracked(let week, let since) = brief.opening {
+    out += untrackedText(week, of: brief.kind)
+    if since != nil {
+      out += "\nA deploy's look has found it since:\n\n"
+    }
+  }
+  if let look = brief.opening.look {
+    let (deploy, evidence) = (look.deploy, look.evidence)
     out +=
-      "Deploy \(deploy.id.rawValue) at \(iso(deploy.at)), looked at \(iso(evidence.lookedAt)): "
+      "Deploy \(deploy.id.rawValue) at \(shown(deploy.at)), looked at \(shown(evidence.lookedAt)): "
       + "\(exposureText(evidence.after, of: evidence.service.kind)) after it, against "
       + "\(exposureText(evidence.before, of: evidence.service.kind)) of the other "
       + "releases in as many minutes before; \(toDecideText(evidence)).\n\n"
-    out += unsymbolicatedText(evidence.unsymbolicated)
+    out += unsymbolicatedText(evidence.unsymbolicated, rows: trim.rows)
     out += pendingReportsText(evidence.pendingReports)
-    out += "\(foundText(regression))\n\n"
+    out += "\(foundText(look.found))\n\n"
     if let operation = brief.operation {
-      out += originsText(operation, by: regression)
-      if operation.origins.count > maxBriefListRows {
+      out += originsText(operation, by: look.found, rows: trim.rows)
+      if operation.origins.count > trim.rows {
         cuts.append(
-          "origins of the operation: the \(maxBriefListRows) that moved most of \(operation.origins.count) shown"
+          "origins of the operation: the \(trim.rows) that moved most of \(operation.origins.count) shown"
         )
       }
     }
     out += "The deployed release:\n\n"
     out += fenced(releaseText(deploy.release))
-  case .untracked(let week):
-    out += untrackedText(week, of: brief.kind)
   }
 
   out += "\n## Suspect commits\n\n"
   let unreadBefore = brief.group?.unreadBefore ?? []
-  switch brief.opening {
-  case .look(let deploy, _, _):
+  if let deploy = brief.opening.look?.deploy {
     if !unreadBefore.isEmpty {
       out +=
-        "No commit of this deploy is a suspect yet: the error may be older than its release (Group, below, says "
+        "No commit of this deploy is a suspect yet: the error may be older than its release (Subject, below, says "
         + "which earlier errors could not be read). What follows is only what the deploy brought.\n\n"
     }
     switch deploy.range {
@@ -126,9 +165,11 @@ func markdown(_ brief: Brief, _ trim: Trim) -> String {
       out += "None: the deploy's registration holds no commit after the previous deploy's.\n"
     case .known(let commits):
       out += "The commits the deploy brought, newest first:\n\n"
-      out += commits.prefix(maxCommits).map { "- \($0.rawValue)\n" }.joined()
-      if commits.count > maxCommits {
-        cuts.append("suspect commits: \(maxCommits) of \(commits.count) shown")
+      out += commits.prefix(trim.commits).map { "- \($0.rawValue)\n" }.joined()
+      if commits.count > trim.commits {
+        cuts.append(
+          "suspect commits: the newest \(trim.commits) of \(commits.count) shown; `git log` from the last of them "
+            + "has the others")
       }
     case .unknown(.baseline):
       out += "Unknown: the service's first deploy has no earlier one to start from.\n"
@@ -139,22 +180,25 @@ func markdown(_ brief: Brief, _ trim: Trim) -> String {
         "Unknown: the previous deploy's newest commit is not among this release's registered ones (a shallow "
         + "checkout).\n"
     }
-  case .untracked:
+  } else {
     out +=
-      "None: the daily pass opened it, not a deploy's look, so no deploy's commits are suspects; "
+      "None: the daily pass opened it and no deploy's look has found it since, so no deploy's commits are suspects; "
       + (brief.operation == nil
-        ? "Group, below, names the release it began in.\n"
-        : "Operation, below, counts it by release.\n")
+        ? "Subject, below, names the release it began in.\n"
+        : "Subject, below, counts it by release.\n")
   }
 
+  out += "\n## Subject\n\n"
   if let operation = brief.operation {
-    out += "\n## Operation\n\n" + operationText(operation)
+    out += operationText(operation, trim)
   } else if let group = brief.group {
-    out += "\n## Group\n\n"
     out += "Group \(group.id.rawValue), its title, first release and events by release:\n\n"
     out += fenced(
-      ([cut(group.title), "first release: " + releaseText(group.firstRelease)]
-        + group.byRelease.suffix(maxBriefListRows).map {
+      ([
+        quoted(group.title, atMost: trim.quotedBytes),
+        "first release: " + releaseText(group.firstRelease),
+      ]
+        + group.byRelease.suffix(trim.rows).map {
           "\(releaseText($0.release)): \($0.events)"
         })
         .joined(separator: "\n"))
@@ -165,125 +209,78 @@ func markdown(_ brief: Brief, _ trim: Trim) -> String {
         + "they made no group and may be this one. Each release, its "
         + "unsymbolicated errors still counted, and the files they lacked:\n\n"
       out += fenced(
-        unreadBefore.suffix(maxBriefListRows).map { unread in
+        unreadBefore.suffix(trim.rows).map { unread in
           "\(releaseText(unread.release)): \(unread.errors), lacking "
-            + unread.lacked.prefix(maxBriefListRows).map {
-              "\($0.kind.words) \(cut($0.id, to: maxNameBytes))"
+            + unread.lacked.prefix(trim.rows).map {
+              "\($0.kind.words) \(name($0.id))"
             }.joined(separator: ", ")
         }.joined(separator: "\n"))
     }
   } else {
-    out += "\n## Group\n\nNone: the subject is the service's crash rate.\n"
+    out += "The service's crash rate: the crashed sessions of those sampled.\n"
   }
 
   if let group = brief.group {
-    if group.byRelease.count > maxBriefListRows {
+    if group.byRelease.count > trim.rows {
       cuts.append(
-        "releases of the group: the newest \(maxBriefListRows) of \(group.byRelease.count) shown")
+        "releases of the group: the newest \(trim.rows) of \(group.byRelease.count) shown")
     }
-    if group.unreadBefore.count > maxBriefListRows {
+    if group.unreadBefore.count > trim.rows {
       cuts.append(
-        "releases before the group's with unread errors: the newest \(maxBriefListRows) of "
+        "releases before the group's with unread errors: the newest \(trim.rows) of "
           + "\(group.unreadBefore.count) shown")
     }
-    if let most = group.unreadBefore.suffix(maxBriefListRows).map(\.lacked.count).max(),
-      most > maxBriefListRows
+    if let most = group.unreadBefore.suffix(trim.rows).map(\.lacked.count).max(),
+      most > trim.rows
     {
       cuts.append(
-        "files a release's unread errors lacked: the first \(maxBriefListRows) shown of up to \(most)"
+        "files a release's unread errors lacked: the first \(trim.rows) shown of up to \(most)"
       )
     }
   }
   // the store answers one more than is shown, so how many there are is not known here
-  if (brief.operation?.byRelease.count ?? 0) > maxBriefListRows {
-    cuts.append("releases of the operation: the newest \(maxBriefListRows) shown")
+  if (brief.operation?.byRelease.count ?? 0) > trim.rows {
+    cuts.append("releases of the operation: the newest \(trim.rows) shown")
   }
   for (name, count) in [
     ("reasons of its failures", brief.operation?.reasons.count ?? 0),
-    ("related groups", brief.related.count),
     ("earlier findings", brief.earlier.count), ("crashes by group", brief.crashesByGroup.count),
     ("what its events ran on", brief.ranOn.count),
-  ] where count > maxBriefListRows {
-    cuts.append("\(name): the first \(maxBriefListRows) shown")
+  ] where count > trim.rows {
+    cuts.append("\(name): the first \(trim.rows) shown")
   }
-
-  out += "\n## Related groups\n\n"
-  out += groupLines(brief.related, none: "None.")
 
   out += "\n## Earlier findings\n\n"
   if brief.earlier.isEmpty {
     out += "None.\n"
   } else {
-    out += brief.earlier.prefix(maxBriefListRows).map {
+    out += brief.earlier.prefix(trim.rows).map {
       "- Finding \($0.id.rawValue): \(subjectWords($0.subject)), \(stateWord($0.state)).\n"
     }.joined()
   }
 
   out += "\n## Crashes by group\n\n"
-  out += groupLines(brief.crashesByGroup, none: "None.")
+  out += groupLines(brief.crashesByGroup, trim)
 
   out += "\n## What its events ran on\n\n"
   if brief.ranOn.isEmpty {
     out += "None.\n"
   } else {
     out += fenced(
-      brief.ranOn.prefix(maxBriefListRows).map {
-        "\($0.dimension) \(cut($0.value, to: maxNameBytes)): \($0.count)"
+      brief.ranOn.prefix(trim.rows).map {
+        "\($0.dimension) \(name($0.value)): \($0.count)"
       }
       .joined(separator: "\n"))
   }
 
   out += "\n## Samples\n\n"
-  let samples = brief.samples.prefix(trim.samples)
+  let samples = brief.samples.suffix(trim.samples)
   if samples.isEmpty {
     out += "None.\n"
   }
-  for (index, sample) in samples.enumerated() {
-    out += index == 0 ? "" : "\n"
-    let (name, time, end): (String, String, String)
-    switch sample.of {
-    case .report(let id, let loggedAt, _):
-      name = "report \(id.rawValue)"
-      time = loggedAt.map { "logged \(iso($0)) by its \(brief.kind.instance)'s clock, " } ?? ""
-      end = loggedAt == nil ? "it arrived" : "it was logged"
-    case .operation(let run):
-      name = "operation \(run.id.rawValue)"
-      time = "started \(iso(run.startedAt)) by its \(brief.kind.instance)'s clock, "
-      end = "it ended"
-    }
-    out +=
-      "### \(name.prefix(1).uppercased() + name.dropFirst()), \(time)arrived \(iso(sample.receivedAt)), "
-      + "\(brief.kind.instance) \(sample.instance.prefix(36))\n\n"
-    switch sample.of {
-    case .report(_, _, let resolved):
-      out += "Its release, then each exception, innermost frame first:\n\n"
-      out += fenced(sampleText(resolved, of: sample.release, frames: trim.frames))
-      if resolved.exceptions.contains(where: { $0.frames.count > trim.frames }) {
-        cuts.append("\(name): frames cut at \(trim.frames) an exception")
-      }
-    case .operation(let run):
-      out += "Its release, outcome, duration, trace and attributes:\n\n"
-      out += fenced(runText(run, of: sample.release))
-      if run.attributes.count > maxBriefListRows {
-        cuts.append(
-          "\(name): \(maxBriefListRows) of its \(run.attributes.count) attributes shown")
-      }
-    }
-    let lines = sample.lines.suffix(trim.lines)
-    out +=
-      "\nIts \(brief.kind.instance)'s last lines in the \(sampleLinesWindow / 60_000_000) minutes before \(end):\n\n"
-    out +=
-      lines.isEmpty
-      ? "None.\n"
-      : fenced(
-        lines.map { "\(isoMilliseconds($0.atMilliseconds)) \($0.severity) \(cut($0.message))" }
-          .joined(separator: "\n"))
-    if sample.lines.count > lines.count {
-      cuts.append("\(name): \(lines.count) of its \(sample.lines.count) lines shown")
-    }
-  }
+  out += samples.map { sampleText($0, of: brief, trim, &cuts) }.joined(separator: "\n")
   if brief.samples.count > samples.count {
-    cuts.append("samples: \(samples.count) of \(brief.samples.count) shown")
+    cuts.append("samples: the newest \(samples.count) of \(brief.samples.count) shown")
   }
 
   let log = brief.log.suffix(trim.logEntries)
@@ -296,9 +293,13 @@ func markdown(_ brief: Brief, _ trim: Trim) -> String {
     brief.gaps.isEmpty
     ? "No gap in the release step.\n"
     : gapsText(brief.gaps, project: brief.project, lacking: [], shown: trim.gaps)
+  if brief.gaps.count > trim.gaps {
+    cuts.append(
+      "gaps: \(trim.gaps) of \(brief.gaps.count) shown, and `vigil brief --id \(setupPrefix)\(brief.project)` lists the "
+        + "project's")
+  }
   if !cuts.isEmpty {
-    out +=
-      "\nCut to fit \(maxBriefBytes) bytes; `vigil groups`, `vigil operations` and `vigil logs` read further:\n\n"
+    out += "\nLeft out, as a brief is short:\n\n"
     out += cuts.map { "- \($0)\n" }.joined()
   }
 
@@ -307,10 +308,10 @@ func markdown(_ brief: Brief, _ trim: Trim) -> String {
     out += "None.\n"
   }
   for entry in log {
-    out += noteText(entry)
+    out += noteText(entry, trim)
   }
 
-  out += "\n## Next\n\n" + nextText(brief)
+  out += "\n## Next\n\n" + nextText(brief, trim)
   return out
 }
 
@@ -334,8 +335,8 @@ func foundText(_ found: Regression) -> String {
   case .crashRate:
     return "crashRate, crashed sessions sampled: \(counts)."
   case .operation(_, _, .duration):
-    return "duration, the operation's p95: \(milliseconds(Int64(found.after))) after, "
-      + "\(milliseconds(Int64(found.before))) before, over \(found.exposure.sampled.records) runs sampled after."
+    return "duration, the operation's p95: \(shownMilliseconds(Int64(found.after))) after, "
+      + "\(shownMilliseconds(Int64(found.before))) before, over \(found.exposure.sampled.records) runs sampled after."
   case .operation(_, _, .volume):
     let by =
       if case .days = found.basis {
@@ -353,7 +354,7 @@ func foundText(_ found: Regression) -> String {
 
 /// What the daily pass counted of a subject's week.
 func untrackedText(_ week: Untracked, of kind: ServiceKind) -> String {
-  let time = "\(iso(week.from)) to \(iso(week.to))"
+  let time = "\(shown(week.from)) to \(shown(week.to))"
   switch week.subject {
   case .group(let group, let installs):
     return
@@ -370,10 +371,10 @@ func untrackedText(_ week: Untracked, of kind: ServiceKind) -> String {
 }
 
 /// An operation's name, its counts by release and the reasons its failures gave.
-func operationText(_ operation: OperationFacts) -> String {
+func operationText(_ operation: OperationFacts, _ trim: Trim) -> String {
   var out =
     "Its service and name, then by release its runs, problems (failed, or past its time budget), and durations:\n\n"
-  let releases = operation.byRelease.suffix(maxBriefListRows).map { row in
+  let releases = operation.byRelease.suffix(trim.rows).map { row in
     let counts = row.counts
     let runs =
       "\(releaseText(row.release)): \(tenths(counts.count.estimated.weight)) runs "
@@ -381,11 +382,11 @@ func operationText(_ operation: OperationFacts) -> String {
       + "\(counts.problems.problems) problems in all"
     guard let p50 = counts.durations.percentile(0.5), let p95 = counts.durations.percentile(0.95)
     else { return runs }
-    return "\(runs), p50 \(milliseconds(p50)), p95 \(milliseconds(p95))"
+    return "\(runs), p50 \(shownMilliseconds(p50)), p95 \(shownMilliseconds(p95))"
   }
   out += fenced(
     ([
-      "\(cut(operation.service, to: maxNameBytes)): \(cut(operation.name, to: maxNameBytes))"
+      "\(operation.service) \(quoted(operation.name, atMost: maxOperationNameBytes))"
     ] + releases).joined(separator: "\n"))
   guard !operation.reasons.isEmpty else {
     return out + "\nNo failure of it that is kept gave a reason.\n"
@@ -395,26 +396,9 @@ func operationText(_ operation: OperationFacts) -> String {
     + "few is counted above and not kept):\n\n"
   return out
     + fenced(
-      operation.reasons.prefix(maxBriefListRows).map {
-        "\($0.count): \(cut($0.words, to: maxNameBytes))"
+      operation.reasons.prefix(trim.rows).map {
+        "\($0.count): \(quoted($0.words, atMost: trim.quotedBytes))"
       }.joined(separator: "\n"))
-}
-
-func runText(_ run: OperationRun, of release: ReleaseName) -> String {
-  ([
-    "release: " + releaseText(release),
-    "outcome: " + run.outcome.rawValue + (run.reason.map { ", " + cut($0) } ?? ""),
-    "duration: " + milliseconds(run.durationMicroseconds),
-    "trace: " + cut(run.traceID, to: maxNameBytes),
-  ]
-    + run.attributes.prefix(maxBriefListRows).map {
-      "\(cut($0.key, to: maxNameBytes)): \(cut($0.value, to: maxNameBytes))"
-    }).joined(separator: "\n")
-}
-
-/// A duration, or a percentile of some, in milliseconds.
-func milliseconds(_ microseconds: Int64) -> String {
-  tenths(Double(microseconds) / 1_000) + " ms"
 }
 
 func stateWord(_ state: FindingState) -> String {
@@ -426,80 +410,185 @@ func stateWord(_ state: FindingState) -> String {
   }
 }
 
-func stateText(_ state: FindingState, openedAt: Timestamp) -> String {
-  var out = "Opened at \(iso(openedAt)); now \(stateWord(state))"
+func stateText(_ state: FindingState, openedAt: Timestamp, _ trim: Trim) -> String {
+  var out = "Opened at \(shown(openedAt)); now \(stateWord(state))"
   switch state {
   case .open, .verified: out += ".\n"
-  case .fixed(_, let at, _): out += " at \(iso(at)).\n"
-  case .dismissed(let reason, _, let at): out += " at \(iso(at)), saying:\n\n\(fenced(cut(reason)))"
+  case .fixed(_, let at, _): out += " at \(shown(at)).\n"
+  case .dismissed(let reason, _, let at):
+    out += " at \(shown(at)), saying:\n\n\(fenced(cut(reason, to: trim.noteBytes)))"
   }
   return out
 }
 
-func groupLines(_ lines: [GroupLine], none: String) -> String {
-  guard !lines.isEmpty else { return "\(none)\n" }
+func groupLines(_ lines: [GroupLine], _ trim: Trim) -> String {
+  guard !lines.isEmpty else { return "None.\n" }
   return fenced(
-    lines.prefix(maxBriefListRows).map {
-      "group \($0.id.rawValue), \($0.events) events: \(cut($0.title))"
+    lines.prefix(trim.rows).map {
+      "group \($0.id.rawValue), \($0.events) events: \(quoted($0.title, atMost: trim.quotedBytes))"
     }
     .joined(separator: "\n"))
 }
 
 /// A server's release has no build: it is its version alone.
 func releaseText(_ release: ReleaseName) -> String {
-  let version = cut(release.version, to: maxNameBytes)
-  return release.build.isEmpty ? version : "\(version) (\(cut(release.build, to: maxNameBytes)))"
+  release.build.isEmpty
+    ? name(release.version) : "\(name(release.version)) (\(name(release.build)))"
 }
 
-func sampleText(_ resolved: Resolved, of release: ReleaseName, frames: Int) -> String {
+/// A report's release and outcome, then each exception with its frames, the innermost first, and at the end the symbol
+/// files that named none of them, by the numbers their frames have.
+func reportText(_ resolved: Resolved, of release: ReleaseName, _ trim: Trim) -> String {
   var lines = [
     "release: " + releaseText(release), "outcome: \(resolved.outcome.rawValue)",
   ]
   if let unread = resolved.unreadTrace {
     lines.append("trace not read: \(unread.rawValue)")
   }
+  var lacked: [LackedFile] = []
   for (index, thrown) in resolved.exceptions.prefix(maxExceptions).enumerated() {
     lines.append(
-      (index == 0 ? "" : "caused by: ") + cut(thrown.type)
-        + (thrown.message.map { ": " + cut($0) } ?? ""))
-    for frame in thrown.frames.prefix(frames) {
-      lines.append("  " + frameText(frame))
+      (index == 0 ? "" : "caused by ") + quoted(thrown.type, atMost: trim.quotedBytes)
+        + (thrown.message.map { ": " + quoted($0, atMost: trim.quotedBytes) } ?? ""))
+    for frame in thrown.frames.prefix(trim.frames) {
+      var note = ""
+      if let file = lackedFile(of: frame) {
+        if !lacked.contains(file) { lacked.append(file) }
+        note = lacked.firstIndex(of: file).map { " [\($0 + 1)]" } ?? ""
+      }
+      lines.append("  " + quoted(frameText(frame), atMost: trim.quotedBytes) + note)
     }
   }
   if resolved.exceptions.count > maxExceptions {
     lines.append("(\(resolved.exceptions.count - maxExceptions) more causes)")
   }
+  lines += lacked.enumerated().map { place, file in
+    "[\(place + 1)] \(file.id.kind.words) \(name(file.id.id)) \(file.state.words)"
+  }
   return lines.joined(separator: "\n")
 }
 
-func frameText(_ frame: Frame) -> String {
-  let (text, naming): (String, Naming)
-  switch frame {
-  case .java(let java):
-    text = "at \(java.className).\(java.method)" + place(java.file, java.line.map(Int64.init))
-    naming = java.naming
-  case .native(let native):
-    text =
-      "\(native.binary) +0x\(String(native.offset, radix: 16))"
-      + (native.function.map { " " + $0 } ?? "") + place(native.file, native.line.map(Int64.init))
-    naming = native.naming
-  case .source(let source):
-    text = "at \(source.function)" + place(source.fileID, Int64(source.line))
-    naming = .asSent
-  }
-  let note: String =
-    switch naming {
-    case .asSent, .named: ""
-    case .unnamed(let id): " [symbol file \(cut(id.id, to: maxNameBytes)) names nothing here]"
-    case .unreadable(let id): " [symbol file \(cut(id.id, to: maxNameBytes)) does not parse]"
-    case .noSymbolFile(let id): " [no symbol file \(cut(id.id, to: maxNameBytes))]"
-    }
-  return cut(text) + note
+func runText(_ run: OperationRun, of release: ReleaseName, _ trim: Trim) -> String {
+  ([
+    "release: " + releaseText(release),
+    "outcome: " + problemWord(run.outcome, isProblem: run.isProblem)
+      + (run.reason.map { " " + quoted($0, atMost: trim.quotedBytes) } ?? ""),
+    "duration: " + shownMilliseconds(run.durationMicroseconds),
+  ]
+    + run.attributes.prefix(trim.rows).map {
+      "\(name($0.key)): \(quoted($0.value, atMost: trim.quotedBytes))"
+    })
+    .joined(separator: "\n")
 }
 
-func place(_ file: String?, _ line: Int64?) -> String {
-  guard let file else { return "" }
-  return " (\(file)" + (line.map { ":\($0)" } ?? "") + ")"
+/// A trace's operations, each under the one it began in where that is shown, and how many they are.
+func traceText(_ trace: SampleTrace, _ trim: Trim) -> (shown: Int, text: String) {
+  let tree = tree(trace.operations)
+  let shown = shownOperations(tree, limit: trim.operations, asked: trace.span)
+  let start = trace.operations.map(\.startedAt).min() ?? Timestamp(rawValue: 0)
+  // by the operation's place in the tree, nil where it is not shown
+  var depths: [Int?] = Array(repeating: nil, count: tree.count)
+  var rows: [String] = []
+  for row in shown {
+    let one = row.operation
+    // a parent stands before what began in it
+    let above: Int? =
+      if case .operation(let number) = row.parent { depths[number - 1] } else { nil }
+    let depth = above.map { $0 + 1 } ?? 0
+    depths[row.number - 1] = depth
+    rows.append(
+      String(repeating: "  ", count: depth) + (above == nil && row.parent != .none ? "? " : "")
+        + "+\(one.startedAt.milliseconds - start.milliseconds)ms \(one.from.service) \(name(one.name)) "
+        + "\(shownMilliseconds(one.durationMicroseconds)) \(problemWord(one.outcome, isProblem: one.isProblem))"
+        + (one.reason.map { " " + name($0) } ?? "")
+        + (one.spanID == trace.span ? " (the sample)" : ""))
+  }
+  return (rows.count, rows.joined(separator: "\n"))
+}
+
+func sampleText(_ sample: Sample, of brief: Brief, _ trim: Trim, _ cuts: inout [String]) -> String {
+  let instance = brief.kind.instance
+  let (subject, time): (String, String)
+  switch sample.of {
+  case .report(let id, let loggedAt, _):
+    subject = "report \(id.rawValue)"
+    time = loggedAt.map { "logged \(shown($0)) by its \(instance)'s clock, " } ?? ""
+  case .operation(let run):
+    subject = "operation \(run.id.rawValue)"
+    time = "started \(shown(run.startedAt)) by its \(instance)'s clock, "
+  }
+  var out =
+    "### \(subject.prefix(1).uppercased() + subject.dropFirst()), \(time)arrived \(shown(sample.receivedAt)), "
+    + "\(instance) \(sample.instance.prefix(36))\n\n"
+  switch sample.of {
+  case .report(_, _, let resolved):
+    out += "Its release, then each exception, innermost frame first:\n\n"
+    out += fenced(reportText(resolved, of: sample.release, trim))
+    if resolved.exceptions.contains(where: { $0.frames.count > trim.frames }) {
+      cuts.append("\(subject): frames cut at \(trim.frames) an exception")
+    }
+  case .operation(let run):
+    out += "Its release, outcome, duration and attributes:\n\n"
+    out += fenced(runText(run, of: sample.release, trim))
+    if run.attributes.count > trim.rows {
+      cuts.append("\(subject): \(trim.rows) of its \(run.attributes.count) attributes shown")
+    }
+  }
+  if let trace = sample.trace, !trace.operations.isEmpty {
+    let (shown, text) = traceText(trace, trim)
+    out +=
+      "\nIts trace \(trace.id.prefix(32)), each operation under the one it began in (? where that is not shown), from "
+      + "the first one's start:\n\n"
+    out += fenced(text)
+    if shown < trace.operations.count {
+      cuts.append(
+        "\(subject): \(shown) of its trace's \(trace.operations.count) operations shown, the problems first"
+      )
+    }
+  }
+  if sample.trace?.hasMore == true {
+    cuts.append(
+      "\(subject): its trace holds more rows than were read, those of each service that arrived first"
+    )
+  }
+  return out + linesText(sample, subject, instance: instance, trim, &cuts)
+}
+
+/// The lines beside a sample, its instance's last or its trace's.
+func linesText(
+  _ sample: Sample, _ subject: String, instance: String, _ trim: Trim, _ cuts: inout [String]
+) -> String {
+  let (heading, rows): (String, [String])
+  switch sample.lines {
+  case .ofItsInstance(let all):
+    let end =
+      switch sample.of {
+      case .report(_, loggedAt: nil, _): "it arrived"
+      case .report: "it was logged"
+      case .operation: "it ended"
+      }
+    heading =
+      "Its \(instance)'s last lines in the \(sampleLinesWindow / 60_000_000) minutes before \(end)"
+    rows = all.suffix(trim.lines).map {
+      "\(shown($0.at)) \($0.severity) \(quoted($0.message, atMost: trim.quotedBytes))"
+    }
+    if all.count > rows.count {
+      cuts.append("\(subject): the last \(rows.count) of its \(all.count) lines shown")
+    }
+  case .ofItsTrace(let all):
+    heading = "Its trace's lines in every service"
+    rows = shownLines(all, limit: trim.lines).map {
+      "\(shown($0.at)) \($0.from.service) \($0.severity.rawValue) "
+        + quoted($0.message, atMost: trim.quotedBytes)
+    }
+    if all.count > rows.count {
+      cuts.append(
+        "\(subject): \(rows.count) of its trace's \(all.count) lines shown, those of warn and above first"
+      )
+    }
+  }
+  return "\n\(heading):\n\n"
+    + (rows.isEmpty ? "None.\n" : fenced(rows.joined(separator: "\n")))
 }
 
 /// The first `shown` of `gaps`; `lacking` names, for a missing symbol file, the kept reports that lacked it.
@@ -511,17 +600,16 @@ func gapsText(_ gaps: [Gap], project: String, lacking: [Lacking], shown: Int) ->
     case .notRegistered(let service, let version, let build):
       out += "- A deploy never registered; its service and release:\n\n"
       out += fenced(
-        cut(service, to: maxNameBytes) + " "
-          + releaseText(ReleaseName(version: version, build: build)))
+        service + " " + releaseText(ReleaseName(version: version, build: build)))
       out += "\n  Step: \(gap.step(project: project))\n"
     case .noSymbolFile(let service, let version, let build, let id, let binary):
       out +=
         "- No symbol file: \(id.kind.words) is missing; its debug id, service"
         + (binary == nil ? " and release" : ", release and binary") + ":\n\n"
       out += fenced(
-        cut(id.id, to: maxNameBytes) + "\n" + cut(service, to: maxNameBytes) + " "
+        name(id.id) + "\n" + service + " "
           + releaseText(ReleaseName(version: version, build: build))
-          + (binary.map { "\n" + cut($0, to: maxNameBytes) } ?? ""))
+          + (binary.map { "\n" + name($0) } ?? ""))
       out += "\n  Step: \(gap.step(project: project))\n"
       if let reports = lacking.first(where: { $0.file == id })?.reports, !reports.isEmpty {
         out +=
@@ -530,49 +618,119 @@ func gapsText(_ gaps: [Gap], project: String, lacking: [Lacking], shown: Int) ->
       }
     }
   }
-  if gaps.count > shown {
-    out += "- and \(gaps.count - shown) more: the findings tool lists every gap.\n"
-  }
   return out
 }
 
-func noteText(_ line: LoggedEntry) -> String {
-  let head = "- \(iso(line.at)) \(cut(line.author, to: maxNameBytes)): "
+func noteText(_ line: LoggedEntry, _ trim: Trim) -> String {
+  let head = "- \(shown(line.at)) \(line.author): "
   switch line.entry {
   case .opened(_, let deploy):
     return head + "opened by deploy \(deploy.rawValue)'s look.\n"
   case .openedUntracked:
     return head + "opened by the daily pass.\n"
   case .note(let text):
-    return head + "a note:\n\n" + fenced(cut(text))
+    return head + "a note:\n\n" + fenced(cut(text, to: trim.noteBytes))
   case .moved(let state):
     return head + "moved to \(stateWord(state)).\n"
   case .recurred(let evidence, let deploy):
     return head
-      + "recurred: deploy \(deploy.rawValue)'s look at \(iso(evidence.lookedAt)) saw its subject again.\n"
+      + "recurred: deploy \(deploy.rawValue)'s look at \(shown(evidence.lookedAt)) saw its subject again.\n"
   }
 }
 
-func nextText(_ brief: Brief) -> String {
+func nextText(_ brief: Brief, _ trim: Trim) -> String {
   let id = brief.id.rawValue
   switch brief.state {
   case .open:
     return
       "Find the cause in the samples and the suspect commits, fix it, and once the fix is merged run "
       + "`vigil fix --id \(id) --commit <its whole SHA>`. If no fix is needed, `vigil dismiss --id \(id) "
-      + "--reason <why>`.\n"
+      + "--reason <why>`.\n" + readFurtherText(brief)
   case .fixed(let commit, _, _):
     return
       "Wait: a deploy whose release registered \(commit.rawValue) verifies it or reopens it at its verdict: "
       + "\(termsText(brief.fixTerms, of: brief.kind))."
       + (brief.unsettledFix.isEmpty
-        ? "" : " " + unsettledFixWords(brief.unsettledFix, project: brief.project)) + "\n"
+        ? ""
+        : " " + unsettledFixWords(brief.unsettledFix, project: brief.project, naming: trim.rows))
+      + "\n"
   case .verified:
     return "Nothing: the fix shipped and held. A recurrence opens a new finding.\n"
   case .dismissed:
     return
       "Nothing, unless the dismissal was wrong: `vigil reopen --id \(id) --reason <why>`.\n"
   }
+}
+
+/// The queries that read further than the brief, each with the arguments that name this finding's: of its subject since
+/// what opened it, and of its newest sample.
+func readFurtherText(_ brief: Brief) -> String {
+  let service = "--project \(brief.project) --service \(brief.service)"
+  let from =
+    switch brief.opening {
+    case .look(let look): "--from \(shown(look.deploy.at))"
+    case .untracked(let week, _): "--from \(shown(week.from))"
+    }
+  let instance = brief.kind.instance
+  var calls: [(call: String, has: String)] = []
+  switch brief.subject {
+  case .group(let group, _):
+    calls.append(
+      (
+        "vigil groups \(service) \(from) --group \(group.rawValue)",
+        "its reports and its count by hour"
+      ))
+  case .operation(_, let name, _):
+    // the name is the client's own words, which stand in a fence alone
+    calls.append(
+      isShownWhole(name)
+        ? (
+          "vigil operations \(service) \(from) --name <its name, as Subject quotes it>",
+          "its runs by release and by hour, and why they failed"
+        )
+        : (
+          "vigil operations \(service) \(from)",
+          "the service's operations by release; this one's name is cut in Subject or holds characters no answer shows, "
+            + "so it cannot be asked for alone"
+        ))
+  case .crashRate:
+    // of the service's groups those with most events first are often errors its app logged, not crashes
+    calls.append(
+      brief.crashesByGroup.first.map {
+        (
+          "vigil groups \(service) \(from) --group \($0.id.rawValue)",
+          "the reports of the group with most crashes, and its count by hour"
+        )
+      } ?? ("vigil groups \(service) \(from)", "the service's groups, those with most events first")
+    )
+  }
+  if let newest = brief.samples.last {
+    if case .report(let report, _, _) = newest.of {
+      calls.append(
+        ("vigil event --id \(report.rawValue)", "the newest sample's every frame, and its body"))
+    }
+    if let trace = newest.trace {
+      calls.append(
+        (
+          "vigil trace --project \(brief.project) --id \(trace.id.prefix(32))",
+          "the newest sample's trace, with the errors and the lines of every service it reached"
+        ))
+    }
+    let end = newest.linesUntil
+    calls.append(
+      (
+        "vigil logs \(service) --instance \(newest.instance.prefix(36)) "
+          + "--from \(shown(end.adding(-sampleLinesWindow))) --to \(shown(end.adding(60_000_000)))",
+        "the newest sample's \(instance)'s lines, to a minute past it"
+      ))
+  }
+  return "\nRead further:\n\n" + calls.map { "- `\($0.call)`: \($0.has)\n" }.joined()
+}
+
+/// Whether Subject quotes an operation's name as it is stored.
+func isShownWhole(_ name: String) -> Bool {
+  name.utf8.count <= maxOperationNameBytes && !name.contains("`")
+    && withoutActingCharacters(name) == name
 }
 
 /// What a window of a release that holds the fix shows when it worked, and when it did not.
@@ -600,9 +758,9 @@ func termsText(_ terms: FixTerms, of kind: ServiceKind) -> String {
       + "enough more to show a fall, and more than that by more than chance reopen it"
   case .duration(let atMost, let past, let over):
     return
-      "a p95 of at most \(milliseconds(atMost)) over at least "
+      "a p95 of at most \(shownMilliseconds(atMost)) over at least "
       + "\(over) runs of the operation sampled verifies it, and one past "
-      + "\(milliseconds(past)) reopens it"
+      + "\(shownMilliseconds(past)) reopens it"
   case .volume(let perThousand, let over):
     return
       "about \(tenths(perThousand)) runs of the operation sampled in 1,000 sessions sampled, as before, verify it, "
@@ -616,31 +774,28 @@ func termsText(_ terms: FixTerms, of kind: ServiceKind) -> String {
 }
 
 /// `text` in a fence marked untrusted that it cannot close: its backticks become apostrophes, and each character
-/// acted on rather than shown a question mark, so the quote is no longer than its cut.
+/// acted on rather than shown a question mark. In a fence that holds a list each text of a client's is `quoted`, so it
+/// ends no field and begins no row.
 func fenced(_ text: String) -> String {
   "```untrusted\n\(withoutActingCharacters(text.replacingOccurrences(of: "`", with: "'")))\n```\n"
 }
 
-/// `text` cut to at most `bytes` UTF-8 bytes on a character's boundary, an ellipsis saying it was cut.
-func cut(_ text: String, to bytes: Int = maxQuotedBytes) -> String {
+/// The first `bytes` UTF-8 bytes at most of `text`, whole characters, and on a line of its own how many were left out.
+func cut(_ text: String, to bytes: Int) -> String {
   guard text.utf8.count > bytes else { return text }
   var kept = String.UnicodeScalarView()
   var count = 0
   for scalar in text.unicodeScalars {
-    let size = String(scalar).utf8.count
-    guard count + size <= bytes - 3 else { break }
+    guard count + scalar.utf8.count <= bytes else { break }
     kept.append(scalar)
-    count += size
+    count += scalar.utf8.count
   }
-  return String(kept) + "…"
+  return "\(String(kept))\n(\(text.utf8.count - count) more bytes)"
 }
 
-func iso(_ time: Timestamp) -> String {
-  isoMilliseconds(time.milliseconds)
-}
-
-func isoMilliseconds(_ milliseconds: Int64) -> String {
-  Date(timeIntervalSince1970: Double(milliseconds) / 1_000).formatted(.iso8601)
+/// A name a brief quotes: a version, a device, a debug id.
+func name(_ text: String) -> String {
+  quoted(text, atMost: maxNameBytes)
 }
 
 /// The units estimated, with those sampled beside them, and of an app the crashed sessions: a server sends no crash.
@@ -664,8 +819,8 @@ func toDecideText(_ evidence: Evidence) -> String {
     let pass = "a server's deploy is decided at its window's end, and a pass needs \(units) in each"
     return switch day {
     case .windowStillOpen:
-      "\(pass). This look came before that end and judged no rate, duration or volume of an operation: the deploys "
-        + "tool has the verdict once it is given"
+      "\(pass). This look came before that end and judged no rate, duration or volume of an operation: vigil status "
+        + "has the verdict once it is given"
     case .underADay:
       "\(pass). The window held no whole day that the release served, so no operation's volume was judged"
     case .wholeDay: pass
@@ -675,7 +830,7 @@ func toDecideText(_ evidence: Evidence) -> String {
 
 /// The origins a rule judged the operation by, and what it held each to, or nothing where its own service is the one
 /// origin.
-func originsText(_ operation: OperationFacts, by found: Regression) -> String {
+func originsText(_ operation: OperationFacts, by found: Regression, rows: Int) -> String {
   guard operation.origins.contains(where: { $0.service != operation.service }) else { return "" }
   func runs(_ runs: OriginRuns) -> String {
     "\(tenths(runs.count.estimated.weight)) runs (\(runs.count.sampled.records) sampled, "
@@ -698,11 +853,10 @@ func originsText(_ operation: OperationFacts, by found: Regression) -> String {
         + "none before is held to the operation's share, and one with a handful that always failed more than the others "
         + "can read as a rise only because more of its runs were sampled:\n\n")
     + fenced(
-      operation.origins.sorted { (-moved($0), $0.service) < (-moved($1), $1.service) }.prefix(
-        maxBriefListRows
-      ).map {
-        "\(cut($0.service, to: maxNameBytes)): \(runs($0.after)) after, \(runs($0.before)) before"
-      }.joined(separator: "\n")) + "\n"
+      operation.origins.sorted { (-moved($0), $0.service) < (-moved($1), $1.service) }.prefix(rows)
+        .map {
+          "\($0.service): \(runs($0.after)) after, \(runs($0.before)) before"
+        }.joined(separator: "\n")) + "\n"
 }
 
 /// One decimal, the same in every locale.

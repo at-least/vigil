@@ -449,9 +449,9 @@ func platformCrash(_ number: Int, version: String, build: String? = nil) throws 
     ),
   ])
   let late = try #require(briefs.first { $0.contains("com.example.Cart") })
-  #expect(late.contains("first release: 3.0 (3.0)"))
+  #expect(late.contains(#"first release: "3.0" ("3.0")"#))
   #expect(late.contains("It may be older than its first release"), "\(late)")
-  #expect(late.contains("2.0 (2.0): 3, lacking an R8 mapping \(anrMapID)"), "\(late)")
+  #expect(late.contains(#""2.0" ("2.0"): 3, lacking an R8 mapping "\#(anrMapID)""#), "\(late)")
   #expect(late.contains("No commit of this deploy is a suspect yet"))
   // a crash whose frames no symbol file names is new in 3.0, its range the suspects
   let new = try #require(briefs.first { !$0.contains("com.example.Cart") })

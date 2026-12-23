@@ -1027,7 +1027,10 @@ final class QueryEnd: Sendable {
         attempts: 0)
       _ = try tx.countError(report, in: group)
     }
-    return try tx.read.crashGroupsOfRelease(release, limit: 10).map(\.title)
+    let deploy = try tx.insertDeploy(
+      of: release, at: now, range: .unknown(reason: .baseline),
+      verification: .watching(nextLookAt: now))
+    return try tx.read.crashGroups(ofReleaseOf: deploy, limit: 10).map(\.title)
   }
   #expect(listed == ["crash", "hang"])
 }

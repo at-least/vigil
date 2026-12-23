@@ -716,7 +716,7 @@ func decidedDeploy(
       UnsettledFix(deploy: DeployID(rawValue: 9), why: .unsymbolicated(errors: 4)),
     ])
   #expect(
-    unsettledFixWords(unsettled, project: "shop")
+    unsettledFixWords(unsettled, project: "shop", naming: maxListedNumbers)
       == "Deploys 3 and 9 held the commit, but their windows held unsymbolicated errors, any of which may be the error it "
       + "fixed: vigil brief --id setup-shop names the missing symbol files. Deploy 8 held the commit, but decided "
       + "with reports still to be read (3), any of which may be of the error it fixed: one read since is an event of "
@@ -728,7 +728,7 @@ func decidedDeploy(
       + "where none will, vigil dismiss closes the finding."
   )
   #expect(
-    unsettledFixWords([], project: "shop")
+    unsettledFixWords([], project: "shop", naming: maxListedNumbers)
       == "No deploy's release registered the commit. Was it merged and released?")
 }
 
@@ -838,7 +838,7 @@ func groupOf(_ week: Untracked) -> Int64? {
       deploy: DeployID(rawValue: Int64($0)), why: .tooFewUnits(of: .app, have: $0, need: 100))
   }
   #expect(
-    unsettledFixWords(unsettled, project: "shop")
+    unsettledFixWords(unsettled, project: "shop", naming: maxListedNumbers)
       == "Deploys 1, 2, 3, 4, 5, 6, 7, 8, 9, 10 and 2 more held the commit, but decided on too few sessions "
       + "to judge this fix on (1 of 100, 2 of 100, 3 of 100, 4 of 100, 5 of 100, 6 of 100, 7 of 100, 8 of 100, "
       + "9 of 100, 10 of 100 and 2 more). A later deploy that holds the commit can settle it; "

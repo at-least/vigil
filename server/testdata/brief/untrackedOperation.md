@@ -10,28 +10,24 @@ The daily pass found an operation, named below, which no finding had named, with
 
 ## Suspect commits
 
-None: the daily pass opened it, not a deploy's look, so no deploy's commits are suspects; Operation, below, counts it by release.
+None: the daily pass opened it and no deploy's look has found it since, so no deploy's commits are suspects; Subject, below, counts it by release.
 
-## Operation
+## Subject
 
 Its service and name, then by release its runs, problems (failed, or past its time budget), and durations:
 
 ```untrusted
-android: checkout
-1.9 (200): 2040.0 runs (510 sampled, 4 of them problems), 11 problems in all, p50 422.4 ms, p95 444.3 ms
-2.0 (212): 1920.0 runs (480 sampled, 30 of them problems), 92 problems in all, p50 1336.0 ms, p95 1405.3 ms
+android "checkout"
+"1.9" ("200"): 2040.0 runs (510 sampled, 4 of them problems), 11 problems in all, p50 422.4ms, p95 444.3ms
+"2.0" ("212"): 1920.0 runs (480 sampled, 30 of them problems), 92 problems in all, p50 1336ms, p95 1405.3ms
 ```
 
 The reasons its kept failures gave, the most frequent first (a problem from outside the sample past the first few is counted above and not kept):
 
 ```untrusted
-21: card declined
-9: offline
+21: "card declined"
+9: "offline"
 ```
-
-## Related groups
-
-None.
 
 ## Earlier findings
 
@@ -49,20 +45,26 @@ None.
 
 ### Operation 8, started 2025-12-10T21:22:20Z by its install's clock, arrived 2025-12-10T21:23:20Z, install 0f8e2c1a-1111-4222-8333-944455556666
 
-Its release, outcome, duration, trace and attributes:
+Its release, outcome, duration and attributes:
 
 ```untrusted
-release: 2.0 (212)
-outcome: failed, card declined
-duration: 350.0 ms
-trace: 4bf92f3577b34da6a3ce929d0e0e4736
-items: 2
+release: "2.0" ("212")
+outcome: failed "card declined"
+duration: 350ms
+"items": "2"
+```
+
+Its trace 4bf92f3577b34da6a3ce929d0e0e4736, each operation under the one it began in (? where that is not shown), from the first one's start:
+
+```untrusted
++0ms android "checkout" 350ms failed "card declined" (the sample)
+  +40ms shop-api "POST /orders" 290ms failed "card declined"
 ```
 
 Its install's last lines in the 10 minutes before it ended:
 
 ```untrusted
-2025-12-10T21:21:20Z info tapped pay
+2025-12-10T21:21:20Z info "tapped pay"
 ```
 
 ## Missing

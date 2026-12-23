@@ -21,7 +21,7 @@ func percent(_ share: Double) -> String {
 }
 
 /// A duration, or a percentile of some, in milliseconds with a tenth, `412.3ms`.
-func shownMilliseconds(_ microseconds: Int64) -> String {
+public func shownMilliseconds(_ microseconds: Int64) -> String {
   // a client's duration may be any number, and one added to the largest would stop the process
   let tenths = microseconds / 100 + (microseconds % 100 >= 50 ? 1 : 0)
   return tenths % 10 == 0 ? "\(tenths / 10)ms" : "\(tenths / 10).\(tenths % 10)ms"

@@ -368,7 +368,7 @@ private struct StandingLine {
       self.place = place
       words =
         "finding \(finding.rawValue), declared fixed by \(commit.rawValue.prefix(12)) at \(shown(declaredAt)): "
-        + unsettledFixWords(unsettled, project: place.project)
+        + unsettledFixWords(unsettled, project: place.project, naming: maxListedNumbers)
     case .setupGap(let place, let gaps):
       name = "setupGap"
       self.place = place

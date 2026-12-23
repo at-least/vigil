@@ -5,7 +5,6 @@ import OneSQLite
 /// A deploy as a brief names it.
 public struct BriefDeploy: Equatable, Sendable {
   public var id: DeployID
-  public var release: ReleaseID
   public var version: String
   public var build: String
   public var at: Timestamp
@@ -37,6 +36,8 @@ public struct BriefReport: Equatable, Sendable {
   public var version: String
   public var build: String
   public var instance: String
+  /// Nil of one made in no trace, as a platform's is.
+  public var traceID: String?
   public var resolved: Resolved
 }
 
@@ -72,13 +73,11 @@ extension ReadTx {
   public func briefDeploy(_ id: DeployID) throws -> BriefDeploy? {
     try db.row(
       """
-      SELECT deploys.id, deploys.release_id, releases.version, releases.build, deploys.at,
-      deploys.range FROM deploys JOIN releases ON releases.id = deploys.release_id WHERE deploys.id = \(id.rawValue)
+      SELECT deploys.id, releases.version, releases.build, deploys.at, deploys.range FROM deploys JOIN releases ON releases.id = deploys.release_id WHERE deploys.id = \(id.rawValue)
       """
     ).map {
       BriefDeploy(
-        id: try $0.raw("id"), release: try $0.raw("release_id"), version: try $0["version"],
-        build: try $0["build"],
+        id: try $0.raw("id"), version: try $0["version"], build: try $0["build"],
         at: try $0.raw("at"), range: try $0.json("range"))
     }
   }
@@ -132,26 +131,14 @@ extension ReadTx {
     }
   }
 
-  /// The other groups first seen in `release`, most events first, at most `limit`.
-  public func groupsFirstSeen(in release: ReleaseID, besides group: GroupID, limit: Int) throws
-    -> [BriefGroup]
-  {
-    try briefGroups(
-      """
-      SELECT groups.id, groups.title, COALESCE(SUM(group_releases.events), 0) AS events FROM groups
-      LEFT JOIN group_releases ON group_releases.group_id = groups.id
-      WHERE groups.first_release_id = \(release.rawValue) AND groups.id <> \(group.rawValue) GROUP BY groups.id
-      ORDER BY events DESC, groups.id LIMIT \(limit)
-      """)
-  }
-
   /// The crash and hang groups with events in `release`, most first, at most `limit`: a crash rate's brief lists them,
   /// and a logged error ends no session.
-  public func crashGroupsOfRelease(_ release: ReleaseID, limit: Int) throws -> [BriefGroup] {
+  public func crashGroups(ofReleaseOf deploy: DeployID, limit: Int) throws -> [BriefGroup] {
     try briefGroups(
       """
       SELECT groups.id, groups.title, group_releases.events FROM group_releases
-      JOIN groups ON groups.id = group_releases.group_id WHERE group_releases.release_id = \(release.rawValue)
+      JOIN groups ON groups.id = group_releases.group_id 
+      WHERE group_releases.release_id = (SELECT release_id FROM deploys WHERE id = \(deploy.rawValue))
       AND groups.outcome IN ('crash', 'hang')
       ORDER BY group_releases.events DESC, groups.id LIMIT \(limit)
       """)
@@ -192,7 +179,7 @@ extension ReadTx {
   public func sampleReports(of group: GroupID, newest: Int) throws -> [BriefReport] {
     let read: SQL = """
       SELECT reports.id, reports.received_at, reports.logged_at, releases.version, releases.build,
-      reports.instance, reports.symbolication FROM reports JOIN releases ON releases.id = reports.release_id
+      reports.instance, reports.trace_id, reports.symbolication FROM reports JOIN releases ON releases.id = reports.release_id
       WHERE reports.group_id = \(group.rawValue) AND json_extract(reports.symbolication, '$.done') IS NOT NULL
       """
     let rows =
@@ -211,7 +198,7 @@ extension ReadTx {
           id: id, receivedAt: try row.raw("received_at"), loggedAt: try row.rawIfAny("logged_at"),
           version: try row["version"],
           build: try row["build"],
-          instance: try row["instance"], resolved: resolved))
+          instance: try row["instance"], traceID: try row["trace_id"], resolved: resolved))
     }
     return reports
   }

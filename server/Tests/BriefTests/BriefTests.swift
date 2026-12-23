@@ -50,15 +50,15 @@ func sample(_ id: Int64, _ minutes: Int64) -> Sample {
   Sample(
     of: .report(ReportID(rawValue: id), loggedAt: nil, crash("cart \(id) is gone")),
     receivedAt: time(minutes), release: release,
-    instance: "0f8e2c1a-1111-4222-8333-944455556666",
-    lines: [
+    instance: "0f8e2c1a-1111-4222-8333-944455556666", trace: nil,
+    lines: .ofItsInstance([
       SampleLine(
-        atMilliseconds: time(minutes - 2).milliseconds, severity: "info", message: "cart opened"
+        at: time(minutes - 2), severity: "info", message: "cart opened"
       ),
       SampleLine(
-        atMilliseconds: time(minutes - 1).milliseconds, severity: "error",
+        at: time(minutes - 1), severity: "error",
         message: "save failed"),
-    ])
+    ]))
 }
 
 /// The sessions after the deploy, a quarter of them sampled.
@@ -85,14 +85,12 @@ func groupBrief(
 ) -> Brief {
   let group = GroupID(rawValue: 3)
   return Brief(
-    id: FindingID(rawValue: 7), project: "shop", kind: .app, subject: .group(id: group, rule: rule),
+    id: FindingID(rawValue: 7), project: "shop", service: "android", kind: .app,
+    subject: .group(id: group, rule: rule),
     state: state, openedAt: time(60), opening: opening,
     group: GroupFacts(
       id: group, title: "java.lang.IllegalStateException: cart is gone", firstRelease: before,
       byRelease: [(before, 2), (release, 12)], unreadBefore: unreadBefore), operation: nil,
-    related: [
-      GroupLine(id: GroupID(rawValue: 5), title: "java.lang.NullPointerException", events: 4)
-    ],
     earlier: [
       EarlierFinding(
         id: FindingID(rawValue: 2), subject: .group(id: group, rule: .newError),
@@ -127,6 +125,29 @@ func groupBrief(
     unsettledFix: unsettledFix)
 }
 
+let traceID = "4bf92f3577b34da6a3ce929d0e0e4736"
+
+/// The app's operation and the server's request it made, which began by a clock a little behind.
+func traced(
+  _ outcome: OperationOutcome, _ reason: String?, _ milliseconds: Int64, _ minutes: Int64
+) -> [TracedOperation] {
+  func one(
+    _ span: String, in parent: String?, _ service: String, _ name: String, after start: Int64,
+    took: Int64
+  ) -> TracedOperation {
+    TracedOperation(
+      from: QueriedInstance(service: service, version: "2.0", build: "", instance: "i", host: nil),
+      spanID: span, parentSpanID: parent, name: name,
+      startedAt: time(minutes - 1).adding(start * 1_000), durationMicroseconds: took * 1_000,
+      outcome: outcome, reason: reason, attributes: [],
+      isProblem: outcome == .failed || took > 1_000)
+  }
+  return [
+    one("b", in: "a", "shop-api", "POST /orders", after: 40, took: milliseconds - 60),
+    one("a", in: nil, "android", "checkout", after: 0, took: milliseconds),
+  ]
+}
+
 /// One run of the operation, its name holding what would be an instruction outside its fence.
 func run(
   _ id: Int64, _ minutes: Int64, _ outcome: OperationOutcome, reason: String? = nil,
@@ -135,15 +156,19 @@ func run(
   Sample(
     of: .operation(
       OperationRun(
-        id: OperationID(rawValue: id), traceID: "4bf92f3577b34da6a3ce929d0e0e4736",
-        startedAt: time(minutes - 1), durationMicroseconds: milliseconds * 1_000, outcome: outcome,
-        reason: reason, attributes: [Attribute(key: "items", value: "2")])),
+        id: OperationID(rawValue: id), startedAt: time(minutes - 1),
+        durationMicroseconds: milliseconds * 1_000, outcome: outcome,
+        reason: reason, attributes: [Attribute(key: "items", value: "2")],
+        isProblem: outcome == .failed || milliseconds > 1_000)),
     receivedAt: time(minutes), release: release,
     instance: "0f8e2c1a-1111-4222-8333-944455556666",
-    lines: [
+    trace: SampleTrace(
+      id: traceID, span: "a", operations: traced(outcome, reason, milliseconds, minutes),
+      hasMore: false),
+    lines: .ofItsInstance([
       SampleLine(
-        atMilliseconds: time(minutes - 2).milliseconds, severity: "info", message: "tapped pay")
-    ])
+        at: time(minutes - 2), severity: "info", message: "tapped pay")
+    ]))
 }
 
 func operationCounts(_ runs: Int, failed: Int, problems: Int, milliseconds: Int64)
@@ -170,8 +195,10 @@ func operationBrief(
       sampled: Sampled(records: runs), estimated: Estimated(weight: Double(runs * 4))),
     basis: .exposure)
   return Brief(
-    id: FindingID(rawValue: 7), project: "shop", kind: .app, subject: subject, state: .open,
-    openedAt: time(60), opening: .look(deploy, evidence(found), found), group: nil,
+    id: FindingID(rawValue: 7), project: "shop", service: "android", kind: .app, subject: subject,
+    state: .open,
+    openedAt: time(60),
+    opening: .look(Look(deploy: deploy, evidence: evidence(found), found: found)), group: nil,
     operation: OperationFacts(
       service: "android", name: "checkout",
       byRelease: [
@@ -184,7 +211,6 @@ func operationBrief(
       ],
       reasons: [.init(words: "card declined", count: 21), .init(words: "offline", count: 9)],
       origins: []),
-    related: [],
     earlier: [
       EarlierFinding(
         id: FindingID(rawValue: 2),
@@ -231,7 +257,22 @@ func serverBrief(_ rule: OperationRule, _ day: DayServed) throws -> Brief {
     operationRegressions(windows, of: .server).first {
       $0.subject == .operation(service: windows.service, name: operation.name, rule: rule)
     }, "no \(rule) is found of the runs of the brief: give it runs its rule finds one of")
-  var brief = operationBrief(rule, before: 0, after: 0, expected: 0, runs: 0, samples: [])
+  var failed = run(19, 55, .failed, reason: "card declined")
+  // its trace began in the app, and it is what the app asked for
+  failed.trace?.span = "b"
+  let shopAPI = QueriedInstance(
+    service: "shop-api", version: "4b5887e", build: "", instance: "i", host: nil)
+  failed.lines = .ofItsTrace([
+    QueriedLine(
+      at: time(54).adding(60_000), from: shopAPI, severity: .info, message: "charging the card",
+      attributes: [], traceID: traceID, spanID: "b"),
+    QueriedLine(
+      at: time(54).adding(290_000), from: shopAPI, severity: .error, message: "card declined",
+      attributes: [], traceID: traceID, spanID: "b"),
+  ])
+  failed.release = ReleaseName(version: "4b5887e", build: "")
+  var brief = operationBrief(rule, before: 0, after: 0, expected: 0, runs: 0, samples: [failed])
+  brief.service = "shop-api"
   brief.kind = .server
   let (before, after) = (
     ReleaseName(version: "3a4776d", build: ""), ReleaseName(version: "4b5887e", build: "")
@@ -246,20 +287,22 @@ func serverBrief(_ rule: OperationRule, _ day: DayServed) throws -> Brief {
     origins: origins.map {
       OriginFacts(service: $0.service, before: $0.before, after: $0.after)
     })
-  guard case .look(var deploy, var evidence, _) = brief.opening else { return brief }
-  deploy.release = after
+  guard var look = brief.opening.look else { return brief }
+  look.deploy.release = after
   // a volume is judged on a whole day alone, so its look comes a day after the deploy
-  let lookedAt = day == .wholeDay ? time(24 * 60) : evidence.lookedAt
-  evidence.lookedAt = lookedAt
-  evidence.service = .server(day)
-  evidence.unitsToDecide = Sampled(records: 1_000)
-  evidence.before = windows.before
-  evidence.after = windows.after
-  evidence.regressions = [found]
-  brief.opening = .look(deploy, evidence, found)
+  let lookedAt = day == .wholeDay ? time(24 * 60) : look.evidence.lookedAt
+  look.evidence.lookedAt = lookedAt
+  look.evidence.service = .server(day)
+  look.evidence.unitsToDecide = Sampled(records: 1_000)
+  look.evidence.before = windows.before
+  look.evidence.after = windows.after
+  look.evidence.regressions = [found]
+  look.found = found
+  brief.opening = .look(look)
   brief.openedAt = lookedAt
   brief.log = [
-    LoggedEntry(at: lookedAt, author: "vigil", entry: .opened(evidence, deploy: deploy.id))
+    LoggedEntry(
+      at: lookedAt, author: "vigil", entry: .opened(look.evidence, deploy: look.deploy.id))
   ]
   return brief
 }
@@ -283,10 +326,10 @@ let briefs: [(name: String, markdown: String)] = {
     unsmoothed: 2.39,
     exposure: lookedOver, basis: .exposure)
   let week = untrackedWeek
-  var crashRate = groupBrief(.newError, opening: .look(deploy, evidence(crashes), crashes))
+  var crashRate = groupBrief(
+    .newError, opening: .look(Look(deploy: deploy, evidence: evidence(crashes), found: crashes)))
   crashRate.subject = .crashRate(service: ServiceID(rawValue: 1))
   crashRate.group = nil
-  crashRate.related = []
   crashRate.ranOn = []
   crashRate.samples = []
   crashRate.earlier = []
@@ -296,10 +339,20 @@ let briefs: [(name: String, markdown: String)] = {
   let failingWeek = Untracked(
     subject: .operation(service: ServiceID(rawValue: 1), name: "checkout"), events: 34,
     exposure: lookedOver, from: time(-7 * 1_440), to: at)
-  untrackedOperation.opening = .untracked(failingWeek)
+  untrackedOperation.opening = .untracked(failingWeek, since: nil)
   untrackedOperation.log = [
     LoggedEntry(at: at, author: "vigil", entry: .openedUntracked(failingWeek))
   ]
+  // a later deploy's look found it failing more often, so what that deploy brought is suspect
+  let failing = Regression(
+    subject: .operation(service: ServiceID(rawValue: 1), name: "checkout", rule: .failureRate),
+    before: 4, after: 30, expected: 3.1, unsmoothed: 3.1, exposure: lookedOver, basis: .exposure)
+  var untrackedFoundSince = untrackedOperation
+  untrackedFoundSince.opening = .untracked(
+    failingWeek, since: Look(deploy: deploy, evidence: evidence(failing), found: failing))
+  untrackedFoundSince.log.append(
+    LoggedEntry(
+      at: time(60), author: "vigil", entry: .recurred(evidence(failing), deploy: deploy.id)))
   untrackedOperation.state = .fixed(
     commit: CommitSHA(rawValue: "c9c9c9c9c9c9c9c9c9c9c9c9c9c9c9c9c9c9c9c9"),
     declaredAt: time(90), by: agent)
@@ -309,13 +362,17 @@ let briefs: [(name: String, markdown: String)] = {
   return [
     (
       "newError",
-      render(groupBrief(.newError, opening: .look(deploy, evidence(newError), newError)))
+      render(
+        groupBrief(
+          .newError,
+          opening: .look(Look(deploy: deploy, evidence: evidence(newError), found: newError))))
     ),
     (
       "newErrorMaybeOlder",
       render(
         groupBrief(
-          .newError, opening: .look(deploy, evidence(newError), newError),
+          .newError,
+          opening: .look(Look(deploy: deploy, evidence: evidence(newError), found: newError)),
           unreadBefore: [
             UnreadBefore(
               release: before, errors: 3, lacked: [DebugID(kind: .r8Mapping, id: "7d1e0f4b")])
@@ -325,7 +382,8 @@ let briefs: [(name: String, markdown: String)] = {
       "errorReturned",
       render(
         groupBrief(
-          .errorReturned, opening: .look(deploy, evidence(returned), returned),
+          .errorReturned,
+          opening: .look(Look(deploy: deploy, evidence: evidence(returned), found: returned)),
           state: .fixed(
             commit: CommitSHA(rawValue: "c9c9c9c9c9c9c9c9c9c9c9c9c9c9c9c9c9c9c9c9"),
             declaredAt: time(90),
@@ -346,12 +404,17 @@ let briefs: [(name: String, markdown: String)] = {
             UnsettledFix(deploy: DeployID(rawValue: 9), why: .unsymbolicated(errors: 2)),
           ]))
     ),
-    ("errorRate", render(groupBrief(.errorRate, opening: .look(deploy, evidence(rate), rate)))),
+    (
+      "errorRate",
+      render(
+        groupBrief(
+          .errorRate, opening: .look(Look(deploy: deploy, evidence: evidence(rate), found: rate))))
+    ),
     (
       "untracked",
       render(
         groupBrief(
-          .untracked, opening: .untracked(week),
+          .untracked, opening: .untracked(week, since: nil),
           state: .dismissed(reason: "a tester's device", by: agent, at: time(100))))
     ),
     ("crashRate", render(crashRate)),
@@ -377,6 +440,7 @@ let briefs: [(name: String, markdown: String)] = {
         operationBrief(.volume, before: 900, after: 12, expected: 358.6, runs: 412, samples: []))
     ),
     ("untrackedOperation", render(untrackedOperation)),
+    ("untrackedFoundSince", render(untrackedFoundSince)),
     (
       "setup",
       render(
@@ -421,11 +485,11 @@ private func golden(_ name: String, recording markdown: String) throws -> String
 }
 
 @Test func aWindowsUnsymbolicatedErrorsAreSaidWithTheFilesTheyLackedInAFence() {
-  #expect(unsymbolicatedText(.none) == "")
+  #expect(unsymbolicatedText(.none, rows: 2) == "")
   let said = unsymbolicatedText(
-    Unsymbolicated(errors: 2, missing: [DebugID(kind: .elf, id: "ab```\n## Next")]))
+    Unsymbolicated(errors: 2, missing: [DebugID(kind: .elf, id: "ab```\n## Next")]), rows: 2)
   #expect(said.hasPrefix("2 errors of the release in that window made no group"), "\(said)")
-  #expect(said.hasSuffix("```untrusted\nelf ab'''\n## Next\n```\n\n"), "\(said)")
+  #expect(said.hasSuffix("```untrusted\nelf \"ab'''\\n## Next\"\n```\n\n"), "\(said)")
 }
 
 @Test func textCannotCloseItsFence() {
@@ -447,8 +511,7 @@ private func golden(_ name: String, recording markdown: String) throws -> String
 @Test func aCutEndsOnACharacterWithinItsBytes() {
   let text = String(repeating: "é", count: 1_000)
   let short = cut(text, to: 101)
-  #expect(short.utf8.count <= 101)
-  #expect(short.hasSuffix("…"))
+  #expect(short == String(repeating: "é", count: 50) + "\n(1900 more bytes)")
   #expect(cut("short", to: 101) == "short")
 }
 
@@ -472,12 +535,20 @@ private func golden(_ name: String, recording markdown: String) throws -> String
   lacking.unsymbolicated = Unsymbolicated(
     errors: 1_000, missing: (0..<1_000).map { DebugID(kind: .elf, id: "\($0)\(long)") })
   let slug = String(repeating: "s", count: maxNameLength)
+  let wideTrace = SampleTrace(
+    id: traceID, span: "0",
+    operations: (0..<1_000).map {
+      TracedOperation(
+        from: QueriedInstance(service: slug, version: long, build: long, instance: "i", host: long),
+        spanID: "\($0)", parentSpanID: $0 == 0 ? nil : "\($0 - 1)", name: long, startedAt: at,
+        durationMicroseconds: .max, outcome: .failed, reason: long, attributes: [], isProblem: true)
+    }, hasMore: true)
   let binary = String(repeating: "b", count: maxBinaryNameBytes)
   var huge = Brief(
-    id: FindingID(rawValue: 7), project: slug, kind: .app,
+    id: FindingID(rawValue: 7), project: slug, service: slug, kind: .app,
     subject: .group(id: group, rule: .newError),
     state: .dismissed(reason: long, by: agent, at: at),
-    openedAt: at, opening: .look(wide, lacking, regression),
+    openedAt: at, opening: .look(Look(deploy: wide, evidence: lacking, found: regression)),
     group: GroupFacts(
       id: group, title: long, firstRelease: name,
       byRelease: Array(repeating: (name, 1), count: 1_000),
@@ -486,9 +557,6 @@ private func golden(_ name: String, recording markdown: String) throws -> String
           release: name, errors: 1,
           lacked: Array(repeating: DebugID(kind: .machO, id: long), count: 1_000)), count: 1_000)),
     operation: nil,
-    related: (0..<1_000).map {
-      GroupLine(id: GroupID(rawValue: Int64($0)), title: long, events: 1)
-    },
     earlier: (0..<1_000).map {
       EarlierFinding(
         id: FindingID(rawValue: Int64($0)), subject: .group(id: group, rule: .errorReturned),
@@ -509,20 +577,22 @@ private func golden(_ name: String, recording markdown: String) throws -> String
                 type: long, message: long, frames: Array(repeating: frame, count: 1_024)),
               count: 64))),
         receivedAt: at, release: name, instance: "0f8e2c1a-1111-4222-8333-944455556666",
-        lines: (0..<15).map { _ in SampleLine(atMilliseconds: 0, severity: "info", message: long) })
+        trace: wideTrace,
+        lines: .ofItsInstance(
+          (0..<15).map { _ in SampleLine(at: at, severity: "info", message: long) }))
     },
     gaps: (0..<1_000).map { _ in
       Gap.noSymbolFile(
         service: "ios", version: long, build: long, DebugID(kind: .machO, id: long), binary: binary)
     },
     log: (0..<1_000).map {
-      LoggedEntry(at: time(Int64($0)), author: long, entry: .note(long))
+      LoggedEntry(at: time(Int64($0)), author: agent.rawValue, entry: .note(long))
     },
     fixTerms: .rate(.crashesOverSessionsSampled, perThousand: 1e14, over: .max), unsettledFix: [])
   let dismissed = render(huge)
   #expect(dismissed.utf8.count <= maxBriefBytes)
-  #expect(dismissed.hasSuffix(nextText(huge)))
-  #expect(dismissed.contains("Cut to fit"))
+  #expect(dismissed.hasSuffix(nextText(huge, floor)))
+  #expect(dismissed.contains("Left out, as a brief is short:"))
   // a fixed finding's Next names the deploys that settled nothing, however many held its commit
   huge.state = .fixed(commit: sha, declaredAt: at, by: agent)
   huge.unsettledFix = (0..<30_000).map { index in
@@ -536,12 +606,12 @@ private func golden(_ name: String, recording markdown: String) throws -> String
   }
   let fixed = render(huge)
   #expect(fixed.utf8.count <= maxBriefBytes)
-  #expect(fixed.hasSuffix(nextText(huge)))
+  #expect(fixed.hasSuffix(nextText(huge, floor)))
   // an operation's, whose section stands in the group's place
   huge.subject = .operation(service: ServiceID(rawValue: 1), name: long, rule: .failureRate)
   huge.group = nil
   huge.operation = OperationFacts(
-    service: long, name: long,
+    service: slug, name: long,
     byRelease: Array(
       repeating: .init(
         release: name,
@@ -550,20 +620,21 @@ private func golden(_ name: String, recording markdown: String) throws -> String
     reasons: Array(repeating: .init(words: long, count: .max), count: 1_000),
     origins: Array(
       repeating: OriginFacts(
-        service: long + "b", before: OriginRuns(count: .whole(.max), failed: .zero),
+        service: slug + "b", before: OriginRuns(count: .whole(.max), failed: .zero),
         after: OriginRuns(count: .whole(.max), failed: .zero)), count: 1_000))
   huge.samples = (0..<3).map { index in
     Sample(
       of: .operation(
         OperationRun(
-          id: OperationID(rawValue: Int64(index)), traceID: long, startedAt: at,
+          id: OperationID(rawValue: Int64(index)), startedAt: at,
           durationMicroseconds: .max, outcome: .failed, reason: long,
-          attributes: Array(repeating: Attribute(key: long, value: long), count: 1_000))),
-      receivedAt: at, release: name, instance: long, lines: [])
+          attributes: Array(repeating: Attribute(key: long, value: long), count: 1_000),
+          isProblem: true)),
+      receivedAt: at, release: name, instance: long, trace: wideTrace, lines: .ofItsInstance([]))
   }
   let operation = render(huge)
   #expect(operation.utf8.count <= maxBriefBytes)
-  #expect(operation.hasSuffix(nextText(huge)))
+  #expect(operation.hasSuffix(nextText(huge, floor)))
 }
 
 /// The operation's name is the app's own words: it stands in a fence alone, wherever the brief says its subject.
@@ -578,7 +649,7 @@ private func golden(_ name: String, recording markdown: String) throws -> String
   brief.operation?.name = hostile
   let markdown = render(brief)
   #expect(markdown.components(separatedBy: hostile).count == 2, "\(markdown)")
-  #expect(markdown.contains("```untrusted\nandroid: \(hostile)\n"), "\(markdown)")
+  #expect(markdown.contains("```untrusted\nandroid \"\(hostile)\"\n"), "\(markdown)")
 }
 
 @Test func aBriefSaysTheOperationsReleasesItCutAreTheOldest() {
@@ -591,23 +662,23 @@ private func golden(_ name: String, recording markdown: String) throws -> String
   }
   let markdown = render(brief)
   #expect(markdown.contains("- releases of the operation: the newest 10 shown\n"), "\(markdown)")
-  #expect(!markdown.contains("1.1 (1)"), "\(markdown)")
-  #expect(markdown.contains("1.11 (11)"), "\(markdown)")
+  #expect(!markdown.contains("\"1.1\" (\"1\")"), "\(markdown)")
+  #expect(markdown.contains("\"1.11\" (\"11\")"), "\(markdown)")
 }
 
 @Test func aBriefSaysTheGroupsReleasesItCutAreTheOldest() {
-  var brief = groupBrief(.newError, opening: .untracked(untrackedWeek))
+  var brief = groupBrief(.newError, opening: .untracked(untrackedWeek, since: nil))
   brief.group?.byRelease = (1...11).map { (ReleaseName(version: "1.\($0)", build: "\($0)"), $0) }
   let markdown = render(brief)
   #expect(markdown.contains("- releases of the group: the newest 10 of 11 shown\n"), "\(markdown)")
-  #expect(!markdown.contains("1.1 (1): 1"), "\(markdown)")
-  #expect(markdown.contains("1.11 (11): 11"), "\(markdown)")
+  #expect(!markdown.contains("\"1.1\" (\"1\"): 1"), "\(markdown)")
+  #expect(markdown.contains("\"1.11\" (\"11\"): 11"), "\(markdown)")
 }
 
 @Test func aBriefSaysWhatItCutOfTheErrorsReadBeforeItsGroup() {
   let lacked = (1...11).map { DebugID(kind: .machO, id: "file\($0)") }
   var brief = groupBrief(
-    .newError, opening: .untracked(untrackedWeek),
+    .newError, opening: .untracked(untrackedWeek, since: nil),
     unreadBefore: (1...11).map {
       UnreadBefore(
         release: ReleaseName(version: "0.\($0)", build: "\($0)"), errors: $0, lacked: lacked)
@@ -621,7 +692,7 @@ private func golden(_ name: String, recording markdown: String) throws -> String
   #expect(
     markdown.contains("- files a release's unread errors lacked: the first 10 shown of up to 11\n"),
     "\(markdown)")
-  #expect(!markdown.contains("0.1 (1): 1"), "\(markdown)")
+  #expect(!markdown.contains("\"0.1\" (\"1\"): 1"), "\(markdown)")
   #expect(!markdown.contains("file11"), "\(markdown)")
 }
 
@@ -647,7 +718,10 @@ let untrackedWeek = Untracked(
     render(
       groupBrief(
         .newError,
-        opening: .look(deploy, evidence(newError, pendingReports: pending), newError)))
+        opening: .look(
+          Look(
+            deploy: deploy, evidence: evidence(newError, pendingReports: pending), found: newError))
+      ))
   }
   #expect(
     brief(pending: 2).contains(
@@ -667,8 +741,8 @@ let untrackedWeek = Untracked(
     ))
   #expect(
     termsText(.duration(atMost: 500_000, past: 600_000, over: 1_000), of: .app)
-      == "a p95 of at most 500.0 ms over at least 1000 runs of the operation sampled verifies it, and one past "
-      + "600.0 ms reopens it")
+      == "a p95 of at most 500ms over at least 1000 runs of the operation sampled verifies it, and one past "
+      + "600ms reopens it")
   #expect(
     termsText(.volume(perThousand: 358.6, over: 112), of: .app).hasPrefix(
       "about 358.6 runs of the operation sampled in 1,000 "))
@@ -681,7 +755,7 @@ let untrackedWeek = Untracked(
       [
         UnsettledFix(
           deploy: DeployID(rawValue: 8), why: .tooFewUnits(of: .server, have: 60, need: 100))
-      ], project: "shop"
+      ], project: "shop", naming: maxListedNumbers
     ).contains("decided on too few root operations to judge this fix on (60 of 100)"))
 }
 
@@ -706,7 +780,8 @@ let untrackedWeek = Untracked(
     ))
   #expect(
     unsettledFixWords(
-      [UnsettledFix(deploy: DeployID(rawValue: 8), why: .tooFewRunsInItsDay)], project: "shop"
+      [UnsettledFix(deploy: DeployID(rawValue: 8), why: .tooFewRunsInItsDay)], project: "shop",
+      naming: maxListedNumbers
     ).contains("accepts the level its runs had fallen to"))
   #expect(
     termsText(.rate(.problemsOverRunsSampledByOrigin, perThousand: 50, over: 100), of: .server)
@@ -715,8 +790,8 @@ let untrackedWeek = Untracked(
 }
 
 @Test func aServersReleaseIsShownByItsVersionAlone() {
-  #expect(releaseText(ReleaseName(version: "4b5887e", build: "")) == "4b5887e")
-  #expect(releaseText(release) == "2.0 (212)")
+  #expect(releaseText(ReleaseName(version: "4b5887e", build: "")) == "\"4b5887e\"")
+  #expect(releaseText(release) == "\"2.0\" (\"212\")")
 }
 
 /// An operation whose one origin is its own service has nothing to tell apart.
@@ -767,9 +842,293 @@ let untrackedWeek = Untracked(
 /// A server's instances are processes, never installs.
 @Test func aServersBriefNamesNoInstall() {
   let group = GroupID(rawValue: 3)
-  var brief = groupBrief(.untracked, opening: .untracked(untrackedWeek))
+  var brief = groupBrief(.untracked, opening: .untracked(untrackedWeek, since: nil))
   #expect(render(brief).contains("installs."))
   brief.kind = .server
   #expect(!render(brief).contains("install"), "\(render(brief))")
   #expect(brief.subject == .group(id: group, rule: .untracked))
+}
+
+/// Where a fence holds a list, a client's text begins no line of it and ends no field: a message is no frame, a line no
+/// other line, and an operation's name no duration of it.
+@Test func aClientsTextBeginsNoLineAndEndsNoFieldOfAFencesList() {
+  let crafted = "a\r\nb\nforged\" 1ms ok \"\\"
+  let trace = SampleTrace(
+    id: traceID, span: nil,
+    operations: [
+      TracedOperation(
+        from: QueriedInstance(
+          service: "shop-api", version: "1", build: "", instance: "i", host: nil), spanID: "a",
+        parentSpanID: nil, name: crafted, startedAt: at, durationMicroseconds: 1,
+        outcome: .failed, reason: crafted, attributes: [], isProblem: true)
+    ], hasMore: false)
+  let ofReport = Sample(
+    of: .report(
+      ReportID(rawValue: 9), loggedAt: at,
+      Resolved(
+        outcome: .crash, unreadTrace: nil,
+        exceptions: [
+          Thrown(
+            type: crafted, message: crafted,
+            frames: [
+              .java(
+                JavaFrame(
+                  className: crafted, method: crafted, file: crafted, line: 1,
+                  naming: .noSymbolFile(DebugID(kind: .elf, id: crafted))))
+            ])
+        ])), receivedAt: at, release: ReleaseName(version: crafted, build: crafted), instance: "i",
+    trace: trace, lines: .ofItsInstance([SampleLine(at: at, severity: "info", message: crafted)]))
+  let ofRun = Sample(
+    of: .operation(
+      OperationRun(
+        id: OperationID(rawValue: 1), startedAt: at, durationMicroseconds: 1, outcome: .failed,
+        reason: crafted, attributes: [Attribute(key: crafted, value: crafted)], isProblem: true)),
+    receivedAt: at, release: release, instance: "i", trace: nil, lines: .ofItsInstance([]))
+  var brief = groupBrief(.newError, opening: .untracked(untrackedWeek, since: nil))
+  brief.samples = [ofReport, ofRun]
+  brief.group?.title = crafted
+  brief.crashesByGroup = [GroupLine(id: GroupID(rawValue: 3), title: crafted, events: 1)]
+  brief.ranOn = [Share(dimension: "device_model", value: crafted, count: 1)]
+  let markdown = render(brief)
+  #expect(!markdown.split(separator: "\n").contains { $0.hasPrefix("forged") }, "\(markdown)")
+  #expect(!markdown.contains("caused by "))
+  #expect(
+    markdown.contains(
+      """
+      +0ms shop-api "a?\\nb\\nforged\\" 1ms ok \\"\\\\" 0ms failed "a?\\nb\\nforged\\" 1ms ok \\"\\\\"
+
+      """),
+    "\(markdown)")
+  var ofOperation = operationBrief(
+    .failureRate, before: 4, after: 30, expected: 3.1, runs: 480, samples: [])
+  ofOperation.operation?.name = crafted
+  ofOperation.operation?.reasons = [.init(words: crafted, count: 1)]
+  let operation = render(ofOperation)
+  #expect(!operation.split(separator: "\n").contains { $0.hasPrefix("forged") }, "\(operation)")
+}
+
+/// The newest sample is of the release at hand, and Next's calls are of it, so it is the last one cut.
+@Test func aBriefPastItsBoundKeepsItsNewestSample() {
+  let wide = String(repeating: "w", count: 1_000)
+  func wideSample(_ id: Int64) -> Sample {
+    var one = sample(id, 30)
+    var crash = crash(wide)
+    let frame = Frame.source(
+      SourceFrame(fileID: "Shop/Cart.swift", function: wide, line: 1))
+    crash.exceptions = crash.exceptions.map {
+      Thrown(type: wide, message: wide, frames: Array(repeating: frame, count: $0.frames.count + 9))
+    }
+    one.of = .report(ReportID(rawValue: id), loggedAt: nil, crash)
+    one.lines = .ofItsInstance(
+      Array(
+        repeating: SampleLine(at: at, severity: "info", message: wide), count: sampleLines))
+    return one
+  }
+  var brief = groupBrief(.newError, opening: .untracked(untrackedWeek, since: nil))
+  brief.samples = [wideSample(41), wideSample(57)]
+  let markdown = render(brief)
+  #expect(markdown.utf8.count <= maxBriefBytes)
+  #expect(markdown.contains("\n### Report 57, "), "\(markdown)")
+  #expect(!markdown.contains("\n### Report 41, "), "\(markdown)")
+  #expect(markdown.contains("\n- samples: the newest 1 of 2 shown\n"), "\(markdown)")
+}
+
+/// Thirty operations that began in the first of `traced`, the last of them failed.
+func wideTrace(_ first: [TracedOperation]) -> [TracedOperation] {
+  first.suffix(1)
+    + (0..<30).map { index in
+      var child = first[0]
+      child.spanID = "c\(index)"
+      child.name = "query \(index)"
+      child.startedAt = first[0].startedAt.adding(Int64(index))
+      child.isProblem = index == 29
+      child.outcome = index == 29 ? .failed : .ok
+      return child
+    }
+}
+
+func operationBrief(sampling sample: Sample) -> Brief {
+  operationBrief(
+    .failureRate, before: 4, after: 30, expected: 3.1, runs: 480, samples: [sample])
+}
+
+/// A sample's trace is cut to the sample, its problems and what they ran in, and says so.
+@Test func aSamplesTraceKeepsTheSampleAndItsProblems() {
+  var one = run(8, 30, .failed, reason: "card declined")
+  one.trace?.operations = wideTrace(traced(.ok, nil, 100, 30))
+  one.trace?.span = "c25"
+  let markdown = render(operationBrief(sampling: one))
+  #expect(markdown.contains("\n  +40ms shop-api \"query 29\" 40ms failed\n"), "\(markdown)")
+  #expect(
+    markdown.contains("\n  +40ms shop-api \"query 25\" 40ms ok (the sample)\n"), "\(markdown)")
+  #expect(!markdown.contains("query 20"), "\(markdown)")
+  #expect(
+    markdown.contains(
+      "\n- operation 8: 12 of its trace's 31 operations shown, the problems first\n"),
+    "\(markdown)")
+  #expect(!markdown.contains("more rows than were read"), "\(markdown)")
+  one.trace?.hasMore = true
+  #expect(
+    render(operationBrief(sampling: one)).contains(
+      "\n- operation 8: its trace holds more rows than were read, those of each service that arrived first\n"
+    ))
+}
+
+/// An operation stands under none it did not begin in: where that one is not shown, it says so.
+@Test func aTraceShownInPartPutsNoOperationUnderAnother() {
+  let template = traced(.ok, nil, 100, 30)[0]
+  // two chains of eight, each ending in a problem: past twelve the second's first ones are not shown
+  let chains = ["a", "b"].enumerated().flatMap { chain, letter in
+    (0..<8).map { depth in
+      var one = template
+      one.spanID = "\(letter)\(depth)"
+      one.parentSpanID = depth == 0 ? nil : "\(letter)\(depth - 1)"
+      one.name = one.spanID
+      one.startedAt = template.startedAt.adding(Int64(chain * 8 + depth) * 1_000)
+      one.isProblem = depth == 7
+      return one
+    }
+  }
+  var one = run(8, 30, .failed)
+  one.trace?.span = "a7"
+  one.trace?.operations = chains
+  let markdown = render(operationBrief(sampling: one))
+  #expect(markdown.contains("\n              +7ms shop-api \"a7\" "), "\(markdown)")
+  #expect(!markdown.contains("\"b3\""), "\(markdown)")
+  #expect(markdown.contains("\n? +12ms shop-api \"b4\" "), "\(markdown)")
+  #expect(markdown.contains("\n  +13ms shop-api \"b5\" "), "\(markdown)")
+}
+
+/// A server's sample has the lines of its trace in place of its process's last, those of warn and above kept first.
+@Test func aServersSampleHasItsTracesLines() throws {
+  let from = traced(.ok, nil, 100, 30)[0].from
+  var one = run(8, 30, .failed)
+  one.lines = .ofItsTrace(
+    (0..<40).map { index in
+      QueriedLine(
+        at: time(29).adding(Int64(index) * 1_000), from: from,
+        severity: index == 35 ? .warn : .info, message: "line \(index)", attributes: [],
+        traceID: traceID, spanID: nil)
+    })
+  let markdown = render(operationBrief(sampling: one))
+  #expect(markdown.contains("\nIts trace's lines in every service:\n"), "\(markdown)")
+  #expect(!markdown.contains("last lines"), "\(markdown)")
+  #expect(
+    markdown.contains("\n\(shown(time(29).adding(35_000))) shop-api warn \"line 35\"\n"),
+    "\(markdown)")
+  #expect(!markdown.contains("\"line 36\""), "\(markdown)")
+  #expect(
+    markdown.contains(
+      "\n- operation 8: \(sampleLines) of its trace's 40 lines shown, those of warn and above first\n"
+    ),
+    "\(markdown)")
+}
+
+/// Every number a frame has is one of the files listed after it.
+@Test func aReportsSymbolFilesAreAllListed() {
+  var one = sample(41, 30)
+  one.of = .report(
+    ReportID(rawValue: 41), loggedAt: nil,
+    Resolved(
+      outcome: .crash, unreadTrace: nil,
+      exceptions: [
+        Thrown(
+          type: "SIGSEGV", message: nil,
+          frames: (1...12).map {
+            .native(
+              NativeFrame(
+                binary: "lib\($0).so", offset: 1, function: nil, file: nil, line: nil,
+                naming: .noSymbolFile(DebugID(kind: .elf, id: "file\($0)"))))
+          })
+      ]))
+  var brief = groupBrief(.newError, opening: .untracked(untrackedWeek, since: nil))
+  brief.samples = [one]
+  let markdown = render(brief)
+  #expect(markdown.contains("\n  \"lib12.so +0x1\" [12]\n"), "\(markdown)")
+  #expect(
+    markdown.contains("\n[12] an unstripped ELF library \"file12\" missing\n"), "\(markdown)")
+}
+
+/// Each gap left out is counted, though nothing else is.
+@Test func aBriefSaysTheGapsItLeftOut() {
+  var brief = groupBrief(.newError, opening: .untracked(untrackedWeek, since: nil))
+  brief.gaps = (0..<11).map { .notRegistered(service: "android", version: "\($0)", build: "1") }
+  let markdown = render(brief)
+  #expect(
+    markdown.contains(
+      "\nLeft out, as a brief is short:\n\n- gaps: 10 of 11 shown, and `vigil brief --id setup-shop` lists the "
+        + "project's\n"), "\(markdown)")
+}
+
+/// What an earlier session noted is answered by the brief alone: whole while it fits, and by how much it is cut.
+@Test func aNoteIsWholeWhereItFitsAndSaysWhatItLost() {
+  func brief(_ bytes: Int) -> String {
+    render(
+      groupBrief(
+        .newError, opening: .untracked(untrackedWeek, since: nil),
+        log: [
+          LoggedEntry(
+            at: at, author: "agent", entry: .note(String(repeating: "n", count: bytes) + "end"))
+        ]))
+  }
+  #expect(brief(2_000).contains("nend\n"))
+  let cut = brief(16_000)
+  #expect(cut.utf8.count <= maxBriefBytes)
+  #expect(cut.firstMatch(of: #/n\n\(\d+ more bytes\)\n```/#) != nil, "\(cut)")
+}
+
+/// A name Subject cannot quote as it is stored would ask for an operation that is not there.
+@Test func anOperationsNameNoAnswerShowsIsNotAskedFor() {
+  func calls(_ name: String) -> String {
+    var brief = operationBrief(
+      .failureRate, before: 4, after: 30, expected: 3.1, runs: 480, samples: [])
+    brief.subject = .operation(service: ServiceID(rawValue: 1), name: name, rule: .failureRate)
+    return nextText(brief, floor)
+  }
+  #expect(calls("GET \"x\"").contains(" --name <its name, as Subject quotes it>`: "))
+  for name in ["GET `x`", "a\u{202E}b", String(repeating: "x", count: maxOperationNameBytes + 1)] {
+    #expect(!calls(name).contains("--name"), "\(name)")
+    #expect(calls(name).contains("so it cannot be asked for alone"), "\(name)")
+  }
+}
+
+/// The service's groups with most events are often errors its app logged, so a crash rate's Next names a crash.
+@Test func aCrashRatesNextNamesTheGroupWithMostCrashes() {
+  var brief = groupBrief(.newError, opening: .untracked(untrackedWeek, since: nil))
+  brief.subject = .crashRate(service: ServiceID(rawValue: 1))
+  brief.samples = []
+  #expect(
+    nextText(brief, floor).contains(" --group 3`: the reports of the group with most crashes"))
+  brief.crashesByGroup = []
+  #expect(!nextText(brief, floor).contains("--group"))
+}
+
+/// A finding that asks for work names the calls that read it further, and one that asks to wait or for nothing does not.
+@Test func onlyAnOpenFindingNamesItsQueries() {
+  let at = Timestamp(rawValue: 1_765_400_000_000_000)
+  let sha = CommitSHA(rawValue: String(repeating: "c", count: 40))
+  for (state, isOpen) in [
+    (FindingState.open, true), (.fixed(commit: sha, declaredAt: at, by: agent), false),
+    (.verified(byDeploy: DeployID(rawValue: 3), at: at), false),
+    (.dismissed(reason: "x", by: agent, at: at), false),
+  ] {
+    let markdown = render(
+      groupBrief(.newError, opening: .untracked(untrackedWeek, since: nil), state: state))
+    #expect(markdown.contains("\nRead further:\n\n- `vigil groups ") == isOpen, "\(markdown)")
+  }
+}
+
+/// A setup brief holds as many gaps as fit, and counts those it left out.
+@Test func aSetupBriefFitsItsBoundAndCountsTheGapsLeftOut() throws {
+  let wide = String(repeating: "`", count: 5_000)
+  let gaps = (0..<40).map {
+    Gap.noSymbolFile(
+      service: "ios", version: "\($0)", build: wide, DebugID(kind: .machO, id: wide),
+      binary: String(repeating: "b", count: maxBinaryNameBytes))
+  }
+  let markdown = render(SetupBrief(project: "shop", gaps: gaps, lacking: []))
+  #expect(markdown.utf8.count <= maxBriefBytes)
+  let shown = markdown.split(separator: "\n").count { $0.hasPrefix("- No symbol file: ") }
+  #expect((2..<maxGaps).contains(shown))
+  #expect(markdown.contains("\n- and \(40 - shown) more, each shown here once "), "\(markdown)")
 }

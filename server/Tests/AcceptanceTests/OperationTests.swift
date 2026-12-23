@@ -74,8 +74,14 @@ func sendOperations(
         checkout.contains(
           "failureRate, the operation's runs sampled that failed or passed its time budget: 60 after, 0 before, "
             + "1.0 expected, over 300 runs sampled after."), "\(checkout)")
-      #expect(checkout.contains("60: card declined"), "\(checkout)")
-      #expect(checkout.contains("outcome: failed, card declined"), "\(checkout)")
+      #expect(checkout.contains(#"60: "card declined""#), "\(checkout)")
+      #expect(checkout.contains(#"outcome: failed "card declined""#), "\(checkout)")
+      let further = nextCalls(checkout, name: "checkout")
+      #expect(further.map(\.first) == ["operations", "trace", "logs"])
+      let runs = try await lines(server, token: agent, further[0])
+      #expect(try runs.records("problems").values("reason") == ["card declined"])
+      let trace = try await lines(server, token: agent, further[1])
+      #expect(try trace.records("operations").values("name").contains("checkout"))
       for row in await opened.rows {
         try await must(server, token: agent, ["fix", "--id", row.id, "--commit", c9])
       }
@@ -188,7 +194,7 @@ func eachFaultOfAnOperationIsAFindingOfItsOwn(second: Int64) async throws {
       let text = try await brief(server, token: agent, id)
       #expect(text.contains(": 40, in 600.0 runs (600 sampled)."), "\(text)")
       // the keep rule keeps the first three's rows, which the reasons are read of
-      #expect(text.contains("\n3: card declined\n"), "\(text)")
+      #expect(text.contains("\n3: \"card declined\"\n"), "\(text)")
     },
   ])
 }
@@ -260,7 +266,7 @@ func eachFaultOfAnOperationIsAFindingOfItsOwn(second: Int64) async throws {
       let found = try await listedFindings(server, token: agent)
       #expect(found.map(\.title) == ["(other)", "open 1"])
       let text = try await brief(server, token: agent, try #require(found.first?.id))
-      #expect(text.contains("vigil.operation: open 201"), "\(text)")
+      #expect(text.contains(#""vigil.operation": "open 201""#), "\(text)")
       #expect(text.contains(": 2, in 2.0 runs (2 sampled)."), "\(text)")
     }
   }

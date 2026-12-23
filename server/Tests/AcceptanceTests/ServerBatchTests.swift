@@ -469,3 +469,107 @@ func aServersVolumeIsJudgedOnADayItsReleaseServed(byTheFirst: Int, isWhole: Bool
     }
   }
 }
+
+/// A trace an app began: what the server ran of it, which failed, and the lines written in it.
+private func failedOrder(_ traceID: String) -> API.ServerRecord {
+  let root = "00f067aa0ba902b7"
+  return .trace(
+    API.TracePart(
+      traceID: traceID, origin: "android", sampledAt: 1,
+      spans: [
+        API.Span(
+          spanID: root, parent: .remote(API.ParentSpan(spanID: "a3ce929d0e0e4736")),
+          name: "POST /orders", start: at(runStartMilliseconds), durationMicroseconds: 1_500,
+          outcome: .failed, reason: "http 500", isPastBudget: false, attributes: [])
+      ],
+      lines: [
+        API.SpanLine(spanID: root, line: line("order received"), errorSite: nil),
+        API.SpanLine(
+          spanID: root, line: line("no such column", severity: .error),
+          errorSite: API.ServerSite(
+            fileID: "Shop/Orders.swift", function: "place(_:)", line: 41)),
+      ]))
+}
+
+/// A server's process works for many requests at once: a sample of a server's shows the lines of its own trace, and the
+/// call Next names reads that trace.
+@Test func aServersSampleShowsItsTracesLinesAndNoOthers() async throws {
+  let trace = "4bf92f3577b34da6a3ce929d0e0e4736"
+  try await withServer { server in
+    let appKey = try await createProject(server, "shop")
+    let key = try await createServerKey(server, "shop")
+    let agent = try await createToken(server, "daily-agent")
+    try await launches(server, key: appKey, version: "219", count: 1)
+    let calm = OriginDay(origin: "shop-api", name: "GET /cart", runs: 100, failed: 0)
+    try await ran(server, key: key, c1, [calm])
+    try server.clock.advance(seconds: 23 * hourSeconds)
+    let others = API.LooseLine(
+      line: line("another request's"), errorSite: nil, sampledAt: 1, before: [])
+    let sent = try await send(
+      server, key: key, [failedOrder(trace), .line(others)] + calm.records,
+      process: process(version: c2))
+    try #require(sent.status == 200, "\(String(decoding: sent.body, as: UTF8.self))")
+    try await waitForTheWorker(server)
+    try server.clock.advance(seconds: 25 * hourSeconds)
+    try await waitForJournal(server, #""after_root_operations_sampled":101"#)
+
+    let found = try await work(server, token: agent, all: true).filter { $0.rule == "newError" }
+    let brief = try await brief(server, token: agent, try #require(found.first).id)
+    #expect(brief.contains("\nIts trace's lines in every service:\n"), "\(brief)")
+    #expect(brief.contains(#" shop-api info "order received""#), "\(brief)")
+    #expect(brief.contains(#" shop-api error "no such column""#), "\(brief)")
+    #expect(!brief.contains("another request's"), "\(brief)")
+    let traces = nextCalls(brief).filter { $0.first == "trace" }
+    let read = try await lines(server, token: agent, try #require(traces.first, "\(brief)"))
+    #expect(try read.records("operations").values("name") == ["POST /orders"])
+    #expect(try read.records("lines").values("message") == ["order received", "no such column"])
+  }
+}
+
+/// The daily pass opened the finding before a deploy raised its rate: the brief names that deploy, its look's counts and
+/// its commits, though the finding was open already.
+@Test func anUntrackedFindingsBriefNamesTheDeployThatFoundItSince() async throws {
+  try await withServer { server in
+    let appKey = try await createProject(server, "shop")
+    let key = try await createServerKey(server, "shop")
+    let ci = try await createToken(server, "deploy-step", scope: "ci")
+    let agent = try await createToken(server, "daily-agent")
+    try await launches(server, key: appKey, version: "219", count: 1)
+    func orders(failed: Int) -> [OriginDay] {
+      [OriginDay(origin: "shop-api", name: "POST /orders", runs: 1_000, failed: failed)]
+    }
+    func register(_ version: String, _ commits: [String]) async throws {
+      let answer = try await server.send(
+        .post, "/api/v1/releases?project=shop&service=shop-api&version=\(version)",
+        headers: [(name: "Authorization", value: "Bearer \(ci)")],
+        body: Data(commits.joined(separator: "\n").utf8))
+      try #require(answer.status == 200)
+    }
+    try await register(c1, [c1])
+    try await ran(server, key: key, c1, orders(failed: 4))
+    try server.clock.advance(seconds: 25 * hourSeconds)
+    let isOpened = try await becomesTrue {
+      try await work(server, token: agent, all: true).map(\.rule).contains("untracked")
+    }
+    #expect(isOpened)
+    let opened = try await work(server, token: agent, all: true).filter { $0.rule == "untracked" }
+    let id = try #require(opened.first).id
+    let before = try await brief(server, token: agent, id)
+    #expect(before.contains("no deploy's look has found it since"), "\(before)")
+
+    try await ran(server, key: key, c1, orders(failed: 4))
+    try server.clock.advance(seconds: 1 * hourSeconds)
+    try await register(c2, [c2, c9, c1])
+    try await ran(server, key: key, c2, orders(failed: 200))
+    try server.clock.advance(seconds: 25 * hourSeconds)
+    try await waitForJournal(server, #""after_root_operations_sampled":1000"#)
+    let isFoundSince = try await becomesTrue {
+      try await brief(server, token: agent, id).contains("A deploy's look has found it since:")
+    }
+    #expect(isFoundSince)
+    let since = try await brief(server, token: agent, id)
+    #expect(since.contains("\nfailureRate, "), "\(since)")
+    #expect(since.contains(": 200 after, 4 before, "), "\(since)")
+    #expect(since.contains("newest first:\n\n- \(c2)\n- \(c9)\n\n"), "\(since)")
+  }
+}

@@ -10,7 +10,7 @@ extension Routes {
     do {
       switch name {
       case .groups:
-        let window = try askedWindow(arguments, now: now)
+        let window = try askedWindow(arguments, now: now, by: .servers)
         let skip = arguments.number("skip") ?? 0
         guard let group = arguments.number("group") else {
           return try await service.groups(
@@ -23,7 +23,7 @@ extension Routes {
           service: arguments["service"] ?? "", window: window, skip: skip
         ).text
       case .operations:
-        let window = try askedWindow(arguments, now: now)
+        let window = try askedWindow(arguments, now: now, by: .servers)
         guard let operation = arguments["name"] else {
           return try await service.operations(
             slug: arguments["project"] ?? "", service: arguments["service"] ?? "", window: window,
@@ -45,7 +45,7 @@ extension Routes {
       case .logs:
         return try await service.logs(
           slug: arguments["project"] ?? "", service: arguments["service"] ?? "",
-          window: try askedWindow(arguments, now: now),
+          window: try askedWindow(arguments, now: now, by: .instances),
           severity: arguments["severity"].flatMap(Severity.init(rawValue:)),
           instance: arguments["instance"], attribute: try askedAttribute(arguments),
           holds: arguments["text"], skip: arguments.number("skip") ?? 0,
@@ -71,10 +71,12 @@ extension Routes {
   }
 
   /// The window `from` and `to` ask for, each checked by the tool table to be a time.
-  private func askedWindow(_ arguments: Arguments, now: Timestamp) throws(QueryRefusal) -> Window {
+  private func askedWindow(
+    _ arguments: Arguments, now: Timestamp, by clock: WindowClock
+  ) throws(QueryRefusal) -> Window {
     try window(
       from: arguments["from"].flatMap { time(shown: $0) },
-      to: arguments["to"].flatMap { time(shown: $0) }, now: now)
+      to: arguments["to"].flatMap { time(shown: $0) }, now: now, by: clock)
   }
 
   private func askedTrace(_ arguments: Arguments) throws(APIError) -> String {

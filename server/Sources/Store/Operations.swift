@@ -50,12 +50,15 @@ public struct SampledOperation: Equatable, Sendable {
   public var build: String
   public var instance: String
   public var traceID: String
+  public var spanID: String
   public var startedAt: Timestamp
   public var receivedAt: Timestamp
   public var durationMicroseconds: Int64
   public var outcome: OperationOutcome
   public var reason: String?
   public var attributes: [Attribute]
+  /// It failed, or passed its time budget.
+  public var isProblem: Bool
 }
 
 extension WriteTx {
@@ -400,8 +403,8 @@ extension ReadTx {
   ) throws -> [SampledOperation] {
     let read: SQL = """
       SELECT operations.id, releases.version, releases.build, operations.instance, operations.trace_id,
-      operations.started_at, operations.received_at, operations.duration_us, operations.outcome,
-      operations.reason, operations.attributes FROM operations
+      operations.span_id, operations.started_at, operations.received_at, operations.duration_us, operations.outcome,
+      operations.reason, operations.attributes, operations.problem FROM operations
       JOIN releases ON releases.id = operations.release_id
       WHERE operations.service_id = \(service.rawValue) AND operations.name = \(name) AND operations.counts
       AND (operations.problem OR (\(!problemsAlone) AND operations.sampled))
@@ -417,9 +420,11 @@ extension ReadTx {
         SampledOperation(
           id: id, version: try row["version"], build: try row["build"],
           instance: try row["instance"], traceID: try row["trace_id"],
+          spanID: try row["span_id"],
           startedAt: try row.raw("started_at"), receivedAt: try row.raw("received_at"),
           durationMicroseconds: try row["duration_us"], outcome: try row.raw("outcome"),
-          reason: try row["reason"], attributes: try row.json("attributes")))
+          reason: try row["reason"], attributes: try row.json("attributes"),
+          isProblem: try row["problem"]))
     }
     return samples
   }

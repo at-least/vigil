@@ -14,23 +14,17 @@ The daily pass found group 3, which no finding had named, with events from 2025-
 
 ## Suspect commits
 
-None: the daily pass opened it, not a deploy's look, so no deploy's commits are suspects; Group, below, names the release it began in.
+None: the daily pass opened it and no deploy's look has found it since, so no deploy's commits are suspects; Subject, below, names the release it began in.
 
-## Group
+## Subject
 
 Group 3, its title, first release and events by release:
 
 ```untrusted
-java.lang.IllegalStateException: cart is gone
-first release: 1.9 (200)
-1.9 (200): 2
-2.0 (212): 12
-```
-
-## Related groups
-
-```untrusted
-group 5, 4 events: java.lang.NullPointerException
+"java.lang.IllegalStateException: cart is gone"
+first release: "1.9" ("200")
+"1.9" ("200"): 2
+"2.0" ("212"): 12
 ```
 
 ## Earlier findings
@@ -40,14 +34,14 @@ group 5, 4 events: java.lang.NullPointerException
 ## Crashes by group
 
 ```untrusted
-group 3, 12 events: java.lang.IllegalStateException: cart is gone
+group 3, 12 events: "java.lang.IllegalStateException: cart is gone"
 ```
 
 ## What its events ran on
 
 ```untrusted
-os_version 14: 10
-device_model Pixel 8: 12
+os_version "14": 10
+device_model "Pixel 8": 12
 ```
 
 ## Samples
@@ -57,20 +51,21 @@ device_model Pixel 8: 12
 Its release, then each exception, innermost frame first:
 
 ```untrusted
-release: 2.0 (212)
+release: "2.0" ("212")
 outcome: crash
-java.lang.IllegalStateException: cart 41 is gone
-  at app.shop.Cart.save (Cart.kt:8)
-  at app.shop.Main.onCreate (Main.kt:20)
-caused by: java.io.IOException: disk full
-  /data/app/~~x/lib/arm64/libcrasher.so +0x1a2b [no symbol file ebd996d6]
+"java.lang.IllegalStateException": "cart 41 is gone"
+  "app.shop.Cart.save (Cart.kt:8)"
+  "app.shop.Main.onCreate (Main.kt:20)"
+caused by "java.io.IOException": "disk full"
+  "/data/app/~~x/lib/arm64/libcrasher.so +0x1a2b" [1]
+[1] an unstripped ELF library "ebd996d6" missing
 ```
 
 Its install's last lines in the 10 minutes before it arrived:
 
 ```untrusted
-2025-12-10T21:21:20Z info cart opened
-2025-12-10T21:22:20Z error save failed
+2025-12-10T21:21:20Z info "cart opened"
+2025-12-10T21:22:20Z error "save failed"
 ```
 
 ### Report 57, arrived 2025-12-10T21:48:20Z, install 0f8e2c1a-1111-4222-8333-944455556666
@@ -78,20 +73,21 @@ Its install's last lines in the 10 minutes before it arrived:
 Its release, then each exception, innermost frame first:
 
 ```untrusted
-release: 2.0 (212)
+release: "2.0" ("212")
 outcome: crash
-java.lang.IllegalStateException: cart 57 is gone
-  at app.shop.Cart.save (Cart.kt:8)
-  at app.shop.Main.onCreate (Main.kt:20)
-caused by: java.io.IOException: disk full
-  /data/app/~~x/lib/arm64/libcrasher.so +0x1a2b [no symbol file ebd996d6]
+"java.lang.IllegalStateException": "cart 57 is gone"
+  "app.shop.Cart.save (Cart.kt:8)"
+  "app.shop.Main.onCreate (Main.kt:20)"
+caused by "java.io.IOException": "disk full"
+  "/data/app/~~x/lib/arm64/libcrasher.so +0x1a2b" [1]
+[1] an unstripped ELF library "ebd996d6" missing
 ```
 
 Its install's last lines in the 10 minutes before it arrived:
 
 ```untrusted
-2025-12-10T21:46:20Z info cart opened
-2025-12-10T21:47:20Z error save failed
+2025-12-10T21:46:20Z info "cart opened"
+2025-12-10T21:47:20Z error "save failed"
 ```
 
 ## Missing
@@ -99,9 +95,9 @@ Its install's last lines in the 10 minutes before it arrived:
 - No symbol file: an unstripped ELF library is missing; its debug id, service, release and binary:
 
 ```untrusted
-ebd996d6
-android 2.0 (212)
-libcrasher.so
+"ebd996d6"
+android "2.0" ("212")
+"libcrasher.so"
 ```
 
   Step: upload the unstripped library the NDK build leaves to /api/v1/symbols?project=shop; or, when libcrasher.so is a vendor's binary no symbol file exists for, a person declares it on the server: vigil-admin binary declare shop libcrasher.so --reason <why it has no symbol file>
