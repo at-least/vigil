@@ -38,10 +38,14 @@ binary.
 On the box, as root, once: the service's user, and the folders of the binary and the settings, both root's.
 
 ```
-useradd --system --user-group --home-dir /var/lib/vigil --no-create-home --shell /usr/sbin/nologin vigil
+useradd --system --user-group --home-dir /nonexistent --no-create-home --shell /usr/sbin/nologin vigil
 install -d -o root -g root -m 0755 /opt/vigil /opt/vigil/bin
 install -d -o root -g root -m 0700 /etc/vigil
 ```
+
+The user has no home, as a program reads files of its user's home before anything else (`sqlite3` its `.sqliterc`, whose
+`.shell` lines it runs, with `-safe` too): in a home the service writes, /var/lib/vigil, whoever took over the service
+could leave a command there for the next `sudo -u vigil` or `runuser -u vigil`, which runs outside the unit's sandbox.
 
 ### 2. The binary (built in a checkout on a Debian 13 machine)
 
