@@ -226,8 +226,11 @@ private func askEverything(_ server: Server, token: String) async throws {
     let agent = try await createToken(server, "daily-agent")
     try await launches(server, key: key, version: "1.0", count: 1, exits: [crashG(1)])
     let whole = ["-9223372036854775808", "-1", "0", "9223372036854775807", "9223372036854775808"]
-    // the years a time is read in, whose ends lie further apart than an Int64 of microseconds
-    let times = ["0000-01-01T00:00:00Z", "0001-01-03T00:00:00Z", "294247-01-10T04:00:54Z"]
+    // the years a time is read in, whose ends lie further apart than an Int64 of microseconds, and two past them
+    let times = [
+      "0000-01-01T00:00:00Z", "0001-01-03T00:00:00Z", "294247-01-10T04:00:54Z",
+      "999999999-01-01T00:00:00Z", "9999999999-01-01T00:00:00Z",
+    ]
     let service = ["--project", "shop", "--service", "android"]
     var calls: [[String]] = []
     for value in whole {

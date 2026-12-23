@@ -23,8 +23,9 @@ public func time(shown text: String) -> Timestamp? {
     whole = text[..<point] + "Z"
   }
   guard let date = try? Date.ISO8601FormatStyle().parse(whole) else { return nil }
-  let time = Timestamp(
-    clampingMilliseconds: Int64(holding: date.timeIntervalSince1970) * 1_000 + milliseconds)
+  // a whole second times 1,000 is exact in a Double as far as a `Timestamp` reaches
+  let time = Timestamp(clampingMilliseconds: Int64(holding: date.timeIntervalSince1970 * 1_000))
+    .adding(milliseconds * 1_000)
   // what the parser takes and `shown` does not write is another form
   return shown(time) == text ? time : nil
 }

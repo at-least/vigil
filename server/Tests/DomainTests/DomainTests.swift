@@ -397,3 +397,19 @@ let at = Timestamp(rawValue: 1_765_400_000_000_000)
     #expect(time(shown: other) == nil, "\(other)")
   }
 }
+
+/// A year of nine digits and more is past what a `Timestamp` holds, and one that is no time a call can name ends no
+/// server.
+@Test func aYearPastEveryTimestampIsNoTime() async {
+  await #expect(processExitsWith: .success) {
+    for year in ["294248", "292278994", "292278995", "999999999", "9999999999"] {
+      for rest in ["-01-01T00:00:00Z", "-12-31T23:59:59.999Z"] {
+        #expect(time(shown: year + rest) == nil, "\(year)\(rest)")
+      }
+    }
+    // the last whole second and millisecond that one holds
+    for last in ["294247-01-10T04:00:54Z", "294247-01-10T04:00:54.775Z"] {
+      #expect(time(shown: last).map(shown) == last)
+    }
+  }
+}
