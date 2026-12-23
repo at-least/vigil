@@ -113,8 +113,13 @@ public struct Vigil: Sendable {
     // of another `run`
     configuration.tracing.tracer = nil
     configuration.redirectConfiguration = .disallow
-    // a refused connection is the sender's to try again, after its own wait: else it is tried for all of `requestTimeout`
+    // a connection that is refused, or whose name does not resolve, is the sender's to try again, after its own wait: else
+    // it takes all of `requestTimeout`, and the sender is told that the time was over and not what refused it. By the first
+    // the client makes no new try of its own. The second is of macOS alone, whose client is Network.framework's and within
+    // one try waits for the network to change: AsyncHTTPClient recommends that wait, which serves a caller that does not
+    // try again by itself
     configuration.connectionPool.retryConnectionEstablishment = false
+    configuration.networkFrameworkWaitForConnectivity = false
     return configuration
   }
 }
