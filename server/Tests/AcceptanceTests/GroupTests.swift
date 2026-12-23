@@ -255,7 +255,7 @@ func timeless(_ text: String) -> String {
         var texts: [String] = []
         let ofShop = ["--project", "shop", "--service", "android"]
         for question in [
-          ["groups"] + ofShop + upToNow(), ["groups"] + ofShop + ["--group", "1"] + upToNow(),
+          ["groups"] + ofShop + wholeRun, ["groups"] + ofShop + ["--group", "1"] + wholeRun,
           ["event", "--id", "3"],
         ] {
           let run = try await server.run(question, environment: ["VIGIL_TOKEN=\(token)"])

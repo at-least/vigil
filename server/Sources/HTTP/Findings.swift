@@ -41,7 +41,7 @@ extension Routes {
       guard let commit = CommitSHA(sha: given) else {
         throw APIError.parameter(
           .invalid, "commit",
-          "commit is \(given), not a whole SHA: give git rev-parse HEAD's 40 hex digits, which the release "
+          "commit is \(shownArgument(given)), not a whole SHA: give git rev-parse HEAD's 40 hex digits, which the release "
             + "step's registration names")
       }
       return try await moved { () throws(VerbRefusal) in
@@ -72,7 +72,8 @@ extension Routes {
     case .noFinding(let id):
       APIError(
         status: .notFound, code: .notFound,
-        detail: "no finding has the id \(id): the findings tool lists them", parameter: "id")
+        detail: "no finding has the id \(shownArgument(id)): the findings tool lists them",
+        parameter: "id")
     case .setupItem(let slug):
       APIError(
         status: .conflict, code: .state,

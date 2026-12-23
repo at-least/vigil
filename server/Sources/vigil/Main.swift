@@ -139,11 +139,12 @@ struct Mistake: Error {
 struct Vigil: AsyncParsableCommand {
   static let configuration = CommandConfiguration(
     commandName: "vigil",
-    abstract: "vigil verifies the deploys of iOS and Android apps.",
+    abstract: "vigil verifies the deploys of apps and servers.",
     discussion: """
       The agents' tools, with VIGIL_URL and VIGIL_TOKEN (an agent token):
       \(tools.map { "  \($0.name.rawValue)  \($0.summary)" }.joined(separator: "\n"))
       `vigil <tool> --help` lists a tool's parameters.
+      \(readingAnswers)
 
       The admin commands read DATABASE_PATH, BLOB_DIR (default: blobs beside the database), LISTEN_ADDR (serve; \
       default \(defaultListenAddress)), PUBLIC_URL (what apps and CI reach vigil at) and LOG_LEVEL (the libraries' records).

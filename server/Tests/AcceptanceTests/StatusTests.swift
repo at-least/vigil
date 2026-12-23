@@ -75,7 +75,7 @@ func status(_ server: Server, token: String) async throws -> ReadStatus {
       .get, "/api/v1/status?projects=shop",
       headers: [(name: "Authorization", value: "Bearer \(agent)")])
     #expect(argued.status == 400)
-    #expect(try errors(argued.body).first?.source?.parameter == "projects")
+    #expect(try errors(argued.body).first?.source?.parameter == #""projects""#)
     let byCLI = try await status(server, token: agent)
     #expect(byCLI.standing.map(\.line) == ["noSignal"])
     let byMCP = try await mcpCall(server, token: agent, #"{"name":"status","arguments":{}}"#)
@@ -159,7 +159,7 @@ func status(_ server: Server, token: String) async throws -> ReadStatus {
       #expect(unknown.end == .exited(2))
       #expect(
         try errors(Data(unknown.stdout.utf8)).map(\.detail) == [
-          "no project is named nosuch: vigil status lists them"
+          "no project is named \"nosuch\": vigil status lists them"
         ])
     },
   ])

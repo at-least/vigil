@@ -203,7 +203,7 @@ public struct Column<Row> {
 
 /// The first of `items` that `maxBytes` hold, one at least, a comma between two, then how many more there were; `-` for
 /// none.
-private func list(_ items: [String], atMost maxBytes: Int) -> String {
+public func list(_ items: [String], atMost maxBytes: Int) -> String {
   var written: [String] = []
   var bytes = 0
   for item in items {

@@ -529,6 +529,12 @@ An agent gets vigil's answers, never its database: no SQL, no free text. Report 
 an agent can run, a crafted message can ask it to run; so client text in any answer is fenced and marked untrusted.
 What an agent needs and the brief lacks goes into the brief.
 
+Of deploys an agent is told each service's newest by `status`, and of an older one what the briefs of its findings say.
+An older deploy's verdict, the commits of a deploy that opened no finding, and a service's sessions or root operations by
+hour are answered by no tool; RUNBOOK.md's queries read them on the server. An agent works from each service's newest
+deploy and from the findings, whose briefs name their deploy and its commits, and every tool more costs its description
+in each session.
+
 Every answer is read as tokens by a session that pays for each one, so each is the least that lets the agent act and
 says how to get more: a summary first, the detail by a query that names it, every answer bounded by rows and bytes and
 saying what it cut. An answer is lines of text, one record a line with its fields in a fixed order, under one line that
@@ -549,13 +555,16 @@ brief's fence, and the writer of every tool's answer. In a line of an answer a c
 string with its quote, backslash and line feed escaped, so it can end no field and begin no line; the line that names
 the fields marks which of them are a client's (`untrusted`), as the head line does with a `name(untrusted)=`. One
 declaration both marks a client's text and quotes it (`Column.untrusted`, `Asked.untrusted`), so none stands marked and
-bare; a word of the server's own that could not stand bare is quoted too, unmarked.
+bare; a word of the server's own that could not stand bare is quoted too, unmarked. A service's name, an instance's id
+and a trace's id stand bare though a client sent them, as ingest checked each to a closed form that holds no space and
+no quote.
 
 - **One tool table** (the `Tools` target), read by both the CLI (`vigil <tool> --<parameter> <value>`, with
   `VIGIL_URL` and `VIGIL_TOKEN`) and MCP (`POST /mcp`, an agent token), and the one function that answers a
-  call serves both. MCP keeps numbers as written (a whole number read as Int64, another through Decimal) and trims
-  arguments. The CLI prints the answer's body, and exits 2 for a refusal the call caused (a 4xx), 1 for the server's
-  or the network's. Each tool's description is one or two sentences, as every session holds them all.
+  call serves both. MCP keeps numbers as written (a whole number read as Int64, another through Decimal). An argument
+  is taken as it was given and never trimmed, as a name, an attribute and a line's text may begin or end in a space. The CLI prints the answer's body, and exits 2 for a refusal the call caused (a 4xx), 1 for the server's
+  or the network's. Each tool's description is one or two sentences, as every session holds them all; how
+  an answer is read (`readingAnswers`) is said once, in what MCP's initialize answers and in the CLI's help.
 - **`status`**, the first call of a session: for each project and service, its newest deploy against the time before it
   (the verdict with why it is what it is, the exposure, the crash rate of an app, the error and failure rates, and the
   `maxMovedOperations` operations whose failures or p95 moved most, a guess, measured on no app), the open findings by
@@ -715,9 +724,11 @@ bare; a word of the server's own that could not stand bare is quoted too, unmark
   with milliseconds where it has any (`shown`, `time(shown:)`), so one an answer printed is the next call's argument as
   it stands. An argument given twice, at the CLI or in the API's URL, is refused, as one of the two would be left out in
   silence; in a JSON object, a verb's body or MCP's arguments, the reader of JSON has left one out before vigil sees it.
+  One given empty is refused too, as an answer to the call without it would be of more than was asked.
 - **One error shape** everywhere, App Store Connect's: `errors[]` of status, `code`, title, detail, `source.parameter`,
-  and `meta.retry_after_seconds` in the body (and in `Retry-After`), since MCP hands a model the body alone. `code`
-  is an enum, `ErrorCode` in server/Sources/HTTP/Errors.swift, which lists them: `QUERY_TIMEOUT` is never retried
+  and `meta.retry_after_seconds` in the body (and in `Retry-After`), since MCP hands a model the body alone. A tool's refusal says an argument back as an answer does a client's text, quoted and cut (`shownArgument`), its name in
+  `source.parameter` too where the tool takes none of that name: an agent passes on what it read, and a call holds up to
+  a MiB of it. `code` is an enum, `ErrorCode` in server/Sources/HTTP/Errors.swift, which lists them: `QUERY_TIMEOUT` is never retried
   unchanged, `BUSY` is retried after its time. Its privacy thresholds and noise are not
   taken: they would hide what debugging needs.
 - Agent reads run on the pool's read-only connections, each interrupted past `queryTimeLimit` and answered
@@ -1084,8 +1095,8 @@ installs.
   resolved: `group_releases` is never swept, or a swept count would read as new and open a false new_error.
 - Distinct installs are an exact set of up to `installsPerHour` per group, release and hour, said as "at least" past it:
   no rule needs more than a small exact count, so no HyperLogLog.
-- Reports, bodies, lines, operations, batches and their counts (the count minutes, the installs' hours, `tool_days`) are
-  kept `keptDays`, which the apps' privacy labels declare; rows from the start of that day, by their arrival, so the
+- Reports, bodies, lines, operations, batches and their counts (the count minutes, the installs' hours, `service_days`,
+  `tool_days`) are kept `keptDays`, which the apps' privacy labels declare; rows from the start of that day, by their arrival, so the
   sweep deletes their rows, then each older day's directory of bodies (`<kind>/<project>/YYYY/MM/DD`, walked as the
   directories that exist), and a month's or a year's directory it emptied. The sweep never deletes a minute an undecided
   verification still reads (`earliestMinuteRead`, the window before of a look at its window's end): that bound holds it,
@@ -1532,7 +1543,8 @@ Each was met in the Go server this one replaces or in the Swift ports, but 16, w
   only HTTP and Outbound take NIO), `VigilWire` and `VigilServerWire` (to build an app's and a server's batches),
   `VigilServer` and the `Tracing` it is called by (a server's client of the same HTTP surface) and, on macOS,
   `VigilSDK` (an app's: its queue and sender against the server). They go in
-  through HTTP and the CLI and read back through them. Every process of a test's folder reads the test's own clock
+  through HTTP and the CLI and read back through them, or, what no tool answers, by RUNBOOK.md's queries on the
+  run's database. Every process of a test's folder reads the test's own clock
   (`ServerClock`), which stands still until the test moves it, so no test rests on how long its steps take; a test that
   reads back lines a real device stamped, as the iOS app's does, runs its server on the machine's
   (`withServerOnTheMachinesClock`). At most `testsAtOnce` of them hold a folder, and so run servers, at once

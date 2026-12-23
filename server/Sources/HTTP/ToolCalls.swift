@@ -28,6 +28,12 @@ struct ToolAnswer {
   }
 }
 
+/// An argument's name or value as a refusal says it back: a call may hold a MiB of a text a client wrote, and what is no
+/// word of vigil's stands quoted and cut in a refusal as in an answer.
+func shownArgument(_ text: String) -> String {
+  quoted(text, atMost: maxFieldBytes)
+}
+
 /// The most bytes of a verb's body: past any text the tool table takes, so that table's limit is what refuses one.
 let verbBodyLimitBytes = 1 << 20
 
@@ -41,7 +47,7 @@ extension Routes {
     guard tool.method == .post else { return Arguments(query) }
     guard query.isEmpty else {
       throw APIError.parameter(
-        .illegal, query[0].name,
+        .illegal, shownArgument(query[0].name),
         "POST \(tool.path) takes its parameters as the body's JSON object, not in the URL")
     }
     let body: Data
@@ -109,23 +115,33 @@ extension Routes {
     return answer
   }
 
-  /// Refuses an argument the tool does not take, a required one left out and a value of the wrong kind.
+  /// Refuses an argument the tool does not take, one given twice or empty, a required one left out and a value of the
+  /// wrong kind.
   func check(_ arguments: Arguments, of tool: Tool) throws(APIError) {
     for argument in arguments.all where tool.parameter(named: argument.name) == nil {
       let taken = tool.parameters.map(\.name).joined(separator: ", ")
       throw .parameter(
-        .illegal, argument.name,
-        "\(tool.name.rawValue) takes no \(argument.name)"
+        .illegal, shownArgument(argument.name),
+        "\(tool.name.rawValue) takes no \(shownArgument(argument.name))"
           + (taken.isEmpty ? "; it takes no arguments" : "; it takes \(taken)"))
     }
     for (index, argument) in arguments.all.enumerated()
     where arguments.all[..<index].contains(where: { $0.name == argument.name }) {
       throw .parameter(
         .illegal, argument.name,
-        "\(argument.name) is given twice: give it once, as \(tool.name.rawValue) reads one of it")
+        "\(argument.name) is given twice: give it once, as one of the two would be left out")
     }
     for parameter in tool.parameters {
-      guard let value = arguments[parameter.name] else {
+      let given = arguments[parameter.name]
+      // a verb's text is for a reader, who reads nothing in one of spaces alone; a query's may be what a line holds
+      let isBlank = parameter.maxBytes != nil && given?.allSatisfy(\.isWhitespace) == true
+      if !parameter.isRequired, given?.isEmpty == true {
+        throw .parameter(
+          .invalid, parameter.name,
+          "\(parameter.name) is given empty, which asks for nothing: give it a value or leave it out: \(parameter.help)"
+        )
+      }
+      guard let value = given, !value.isEmpty, !isBlank else {
         if parameter.isRequired {
           throw .parameter(
             .required, parameter.name,
@@ -133,6 +149,7 @@ extension Routes {
         }
         continue
       }
+      let shown = shownArgument(value)
       switch parameter.kind {
       case .text:
         if let limit = parameter.maxBytes, value.utf8.count > limit {
@@ -145,24 +162,24 @@ extension Routes {
       case .integer where Int64(value) == nil:
         throw .parameter(
           .invalid, parameter.name,
-          "\(parameter.name) is \(value), not a whole number: \(parameter.help)")
+          "\(parameter.name) is \(shown), not a whole number: \(parameter.help)")
       case .count(let range) where Int(value).map(range.contains) != true:
         throw .parameter(
           .invalid, parameter.name,
-          "\(parameter.name) is \(value), not a whole number from \(range.lowerBound) to \(range.upperBound): "
+          "\(parameter.name) is \(shown), not a whole number from \(range.lowerBound) to \(range.upperBound): "
             + parameter.help)
       case .time where time(shown: value) == nil:
         throw .parameter(
           .invalid, parameter.name,
-          "\(parameter.name) is \(value), not a time as every answer writes one, in UTC: 2026-12-23T08:00:00Z, or with "
+          "\(parameter.name) is \(shown), not a time as every answer writes one, in UTC: 2026-12-23T08:00:00Z, or with "
             + "milliseconds 2026-12-23T08:00:00.120Z")
       case .choice(let words) where !words.contains(value):
         throw .parameter(
           .invalid, parameter.name,
-          "\(parameter.name) is \(value), not \(words.joined(separator: ", ")): \(parameter.help)")
+          "\(parameter.name) is \(shown), not \(words.joined(separator: ", ")): \(parameter.help)")
       case .flag where value != "true" && value != "false":
         throw .parameter(
-          .invalid, parameter.name, "\(parameter.name) is \(value), not true or false")
+          .invalid, parameter.name, "\(parameter.name) is \(shown), not true or false")
       case .integer, .count, .time, .choice, .flag:
         break
       }
@@ -203,12 +220,15 @@ extension Routes {
     case .noProject(let slug):
       APIError(
         status: .notFound, code: .notFound,
-        detail: "no project is named \(slug): vigil status lists them", parameter: "project")
+        detail: "no project is named \(shownArgument(slug)): vigil status lists them",
+        parameter: "project")
     case .noService(let name, let project, let services):
       APIError(
         status: .notFound, code: .notFound,
-        detail: "\(project) has no service \(name): "
-          + (services.isEmpty ? "it has none yet" : "it has \(services.joined(separator: ", "))"),
+        // a server's key may have named any number of them
+        detail: "\(project) has no service \(shownArgument(name)): "
+          + (services.isEmpty
+            ? "it has none yet" : "it has \(list(services, atMost: maxFieldBytes))"),
         parameter: "service")
     case .outOfRetention(let keptFrom):
       .parameter(
@@ -241,7 +261,8 @@ extension Routes {
     case .noFinding(let id):
       APIError(
         status: .notFound, code: .notFound,
-        detail: "no finding or setup item has the id \(id): the findings tool lists them",
+        detail:
+          "no finding or setup item has the id \(shownArgument(id)): the findings tool lists them",
         parameter: "id")
     case .noGroup(let group, let project, let service):
       APIError(
@@ -253,7 +274,7 @@ extension Routes {
       APIError(
         status: .notFound, code: .notFound,
         detail:
-          "\(project)'s \(service) has no operation \(name): vigil operations --project \(project) --service "
+          "\(project)'s \(service) has no operation \(shownArgument(name)): vigil operations --project \(project) --service "
           + "\(service) lists them", parameter: "name")
     }
   }

@@ -86,7 +86,7 @@ extension Routes {
     else {
       throw .parameter(
         .invalid, "id",
-        "id is \(id), not a trace's: 32 lowercase hex digits, as logs, groups --group and operations --name name one"
+        "id is \(shownArgument(id)), not a trace's: 32 lowercase hex digits, as logs, groups --group and operations --name name one"
       )
     }
     return id
@@ -98,7 +98,7 @@ extension Routes {
     guard let equals = given.firstIndex(of: "="), equals != given.startIndex else {
       throw .parameter(
         .invalid, "attr",
-        "attr is \(given), not <key>=<value>: the attribute's key as a line of logs shows it, an equals sign, and the "
+        "attr is \(shownArgument(given)), not <key>=<value>: the attribute's key as a line of logs shows it, an equals sign, and the "
           + "whole of its value")
     }
     return Attribute(

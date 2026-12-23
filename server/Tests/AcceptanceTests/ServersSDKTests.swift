@@ -397,7 +397,7 @@ private func makeService(_ server: Server, key: String, _ service: String, rate:
       #expect(Set(operations.map(\.sampled)) == [1])
       // the error it logged is a group's, by its site
       let groups = try await server.run(
-        ["groups", "--project", "shop", "--service", "shop-api"] + upToNow(),
+        ["groups", "--project", "shop", "--service", "shop-api"] + wholeRun,
         environment: ["VIGIL_TOKEN=\(agent)"])
       #expect(groups.stdout.contains("orders.place_fail reason=no_stock"), "\(groups.stdout)")
     }

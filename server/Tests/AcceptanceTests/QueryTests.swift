@@ -38,7 +38,7 @@ private func refusal(_ server: Server, token: String, _ arguments: [String]) asy
     let another = try await refusal(
       server, token: agent, ["logs", "--project", "shop", "--service", "ios"])
     #expect(another.code == "NOT_FOUND")
-    #expect(another.words == "shop has no service ios: it has android")
+    #expect(another.words == "shop has no service \"ios\": it has android")
 
     let from = runStartMilliseconds - 3 * 86_400_000
     let day: Int64 = 86_400_000
@@ -104,7 +104,7 @@ private func refusal(_ server: Server, token: String, _ arguments: [String]) asy
       #expect(try read.records("instances").values("production") == ["yes", "no"], "\(call)")
       #expect(read.head.contains("; production no: of its rows no count, "), "\(read.head)")
     }
-    let counted = try await lines(server, token: agent, ["operations"] + ofShop + upToNow())
+    let counted = try await lines(server, token: agent, ["operations"] + ofShop + wholeRun)
     #expect(try counted.records("operations").values("runs/sampled") == ["1/1"])
   }
 }
@@ -125,6 +125,7 @@ private func refusal(_ server: Server, token: String, _ arguments: [String]) asy
       sent("cart 71", .info, [("cart", "71")]),
       sent("user 7", .error, [("user", "7")]),
       sent("no attribute of cart=7", .info, []),
+      sent("/pay?a&b=c#d+e%20f  at", .info, [(" k ", "1&2=3#4")]),
     ]
     let install = UUID()
     #expect(
@@ -142,6 +143,11 @@ private func refusal(_ server: Server, token: String, _ arguments: [String]) asy
       (["--text", "cart 7"], ["cart 7", "cart 71", "another's cart 7"]),
       (["--severity", "warn"], ["cart 7", "user 7"]),
       (["--severity", "warn", "--text", "cart"], ["cart 7"]), (["--text", "CART"], []),
+      // what a URL gives a meaning of its own is the value's, and so is a space at its ends
+      (["--text", "a&b=c#d+e%20f"], ["/pay?a&b=c#d+e%20f  at"]),
+      (["--attr", " k =1&2=3#4"], ["/pay?a&b=c#d+e%20f  at"]), (["--attr", "k=1&2=3#4"], []),
+      (["--text", "  at"], ["/pay?a&b=c#d+e%20f  at"]),
+      (["--text", "cart "], ["cart 7", "cart 71", "another's cart 7"]),
     ] as [([String], [String])] {
       let read = try await lines(server, token: agent, ["logs"] + ofShop + filter)
       let shown = try read.records("lines").map { try $0.value("message") }
@@ -167,7 +173,12 @@ private func refusal(_ server: Server, token: String, _ arguments: [String]) asy
         ["logs"] + ofShop + ["--from", "2026-12-23"], "from",
         "not a time as every answer writes one"
       ),
-      (["groups"] + ofShop + ["--skip", "-1"], "skip", "not a whole number from 0 to "),
+      (["groups"] + ofShop + ["--skip", "-1"], "skip", "\"-1\", not a whole number from 0 to "),
+      // one given empty is a mistake of the caller's, and not one left out: its answer would be of everything
+      (["groups"] + ofShop + ["--group", ""], "group", "group is given empty, "),
+      (["logs"] + ofShop + ["--severity="], "severity", "severity is given empty, "),
+      (["logs"] + ofShop + ["--text", ""], "text", "give it a value or leave it out"),
+      (["logs", "--project", "", "--service", "android"], "project", "project is required"),
       (["trace", "--project", "shop", "--id", "4BF9"], "id", "32 lowercase hex digits"),
       (["event", "--id", "first"], "id", "not a whole number"),
       (
@@ -204,7 +215,8 @@ private func refusal(_ server: Server, token: String, _ arguments: [String]) asy
     #expect(byAPI.status == 400)
     let refused = try #require(try errors(byAPI.body).first)
     #expect(refused.code == "PARAMETER_ERROR.ILLEGAL")
-    #expect(refused.detail == "service is given twice: give it once, as groups reads one of it")
+    #expect(
+      refused.detail == "service is given twice: give it once, as one of the two would be left out")
     let byCLI = try await verb(
       server, token: agent, ["note", "--id", "1", "--text", "a", "--text", "b"])
     #expect(byCLI.end == .exited(2))
@@ -212,7 +224,7 @@ private func refusal(_ server: Server, token: String, _ arguments: [String]) asy
   }
 }
 
-/// A trace outside the sample, a group and an operation of a service are read of that service alone, and by release.
+/// A service's groups, operations and lines are read of that service alone, and by release.
 @Test func aServicesQueriesReadThatServiceAlone() async throws {
   try await withServer { server in
     let key = try await createProject(server, "shop")
@@ -231,7 +243,7 @@ private func refusal(_ server: Server, token: String, _ arguments: [String]) asy
     try await sent(otherKey, "9.0", 4, "transfer")
     try await waitForTheWorker(server)
 
-    let listed = try await lines(server, token: agent, ["groups"] + ofShop + upToNow())
+    let listed = try await lines(server, token: agent, ["groups"] + ofShop + wholeRun)
     #expect(
       try listed.records("releases").values("release") == ["2.0 (212)", "1.0 (212)"])
     let group = try #require(listed.records("groups").first)
@@ -244,14 +256,14 @@ private func refusal(_ server: Server, token: String, _ arguments: [String]) asy
       server, token: agent, ["groups"] + ofShop + ["--group", "\(other)"])
     #expect(notShops.code == "NOT_FOUND")
 
-    let operations = try await lines(server, token: agent, ["operations"] + ofShop + upToNow())
+    let operations = try await lines(server, token: agent, ["operations"] + ofShop + wholeRun)
     let shares = operations.records("operations")
     #expect(try shares.values("r") == ["2", "1"])
     #expect(try shares.values("runs/sampled") == ["1/1", "2/2"])
     #expect(try shares.values("failed") == ["100%", "100%"])
     #expect(try shares.values("name") == ["pay", "pay"])
     let pay = try await lines(
-      server, token: agent, ["operations"] + ofShop + ["--name", "pay"] + upToNow())
+      server, token: agent, ["operations"] + ofShop + ["--name", "pay"] + wholeRun)
     #expect(try pay.records("problems").values("reason") == ["http 500"])
     #expect(try pay.records("problems").values("kept") == ["3"])
     #expect(try pay.records("by_hour").values("runs/sampled") == ["3/3"])
@@ -284,11 +296,10 @@ private func refusal(_ server: Server, token: String, _ arguments: [String]) asy
     let group = try #require(logged.first)
     #expect(group.title.contains("x\" 9 -"), "\(group)")
     var read: [String: Lines] = [:]
-    let upToNow = upToNow()
     for call in [
-      ["groups"] + ofShop + upToNow, ["groups"] + ofShop + ["--group", "\(group.id)"] + upToNow,
-      ["operations"] + ofShop + upToNow,
-      ["operations"] + ofShop + ["--name", "pay \(crafted)"] + upToNow, ["logs"] + ofShop,
+      ["groups"] + ofShop + wholeRun, ["groups"] + ofShop + ["--group", "\(group.id)"] + wholeRun,
+      ["operations"] + ofShop + wholeRun,
+      ["operations"] + ofShop + ["--name", "pay \(crafted)"] + wholeRun, ["logs"] + ofShop,
       ["trace", "--project", "shop", "--id", "4bf92f3577b34da6a3ce929d0e0e4736"],
       ["event", "--id", "1"], ["event", "--id", "2"],
     ] {

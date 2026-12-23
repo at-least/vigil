@@ -48,12 +48,12 @@ enum RPCMethod: String, CaseIterable {
   case toolsCall = "tools/call"
 }
 
-/// Where a request's JSON did not read, in the request's own keys (`params.arguments.project`), and what was wrong
+/// Where a request's JSON did not read, in the request's own keys (`"params.arguments.project"`), and what was wrong
 /// there: never the decoder's own words, which name the server's types.
 func placeNotRead(_ error: any Error) -> String {
   func place(_ path: [any CodingKey]) -> String {
     let keys = path.map { key in key.intValue.map { "[\($0)]" } ?? ".\(key.stringValue)" }.joined()
-    return keys.isEmpty ? "the request" : String(keys.drop { $0 == "." })
+    return keys.isEmpty ? "the request" : shownArgument(String(keys.drop { $0 == "." }))
   }
   switch error as? DecodingError {
   case .keyNotFound(let key, let context):
@@ -175,7 +175,7 @@ extension Routes {
         id,
         error: RPCError(
           code: -32_601,
-          message: "method not found: \(named): the methods answered are "
+          message: "method not found: \(shownArgument(named)): the methods answered are "
             + RPCMethod.allCases.map(\.rawValue).joined(separator: ", ")))
     }
     switch method {
@@ -214,7 +214,7 @@ extension Routes {
           id,
           error: RPCError(
             code: -32_602,
-            message: "no tool is named \(call.params.name): tools/list names them"))
+            message: "no tool is named \(shownArgument(call.params.name)): tools/list names them"))
       }
       let answer = await self.call(
         tool, call.params.arguments?.arguments ?? Arguments([]), token: token)

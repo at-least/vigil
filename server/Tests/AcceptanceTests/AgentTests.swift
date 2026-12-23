@@ -128,12 +128,26 @@ func newErrors(
       folder, version: "2.0\u{202E}",
       exits: (1...3).map { javaCrash(pid: $0, message: "nul\u{0} \(acting)", method: "save") })
     try await withServer(in: folder, clockOffsetSeconds: 2 * hourSeconds) { server in
+      let key = try #require(try await keyOf(server))
+      let beside = try makeBatch(
+        logs: [
+          log(
+            runStartMilliseconds, .error, acting,
+            attributes: [API.Attribute(key: acting, value: acting)])
+        ],
+        operations: [operation(acting, span: 1, outcome: .failed, reason: acting)],
+        version: "2.0\u{202E}")
+      #expect(try await sendRecords(server, key: key, beside).status == 200)
       try await waitForTheStartPasses(server)
       try await must(server, token: agent, ["note", "--id", "1", "--text", acting])
       let group = try #require(try await groups(server, token: agent).first?.id)
       let ofShop = ["--project", "shop", "--service", "android"]
       for tool in [
         ["findings", "--all"], ["groups"] + ofShop, ["groups"] + ofShop + ["--group", "\(group)"],
+        ["operations"] + ofShop + wholeRun,
+        ["operations"] + ofShop + ["--name", acting] + wholeRun,
+        ["logs"] + ofShop,
+        ["trace", "--project", "shop", "--id", "4bf92f3577b34da6a3ce929d0e0e4736"],
         ["event", "--id", "1"], ["brief", "--id", "1"], ["status"],
       ] {
         let run = try await verb(server, token: agent, tool)
@@ -148,7 +162,10 @@ func newErrors(
   for (surface, answer) in shown {
     let found = answer.unicodeScalars.filter { scalars.contains($0) }.map(\.value)
     #expect(found == [], "\(surface)")
-    if ["findings --all, dismissed", "event --id 1"].contains(surface) {
+    if ["findings --all, dismissed", "event --id 1"].contains(surface)
+      || surface.hasPrefix("operations")
+      || surface.hasPrefix("trace") || surface.hasPrefix("logs")
+    {
       // the text beside them stands, and what a client wrote as six plain characters is no escape
       #expect(answer.contains("gnp.exe"), "\(surface): \(answer)")
       #expect(answer.contains(#"\\u001b"#), "\(surface): \(answer)")

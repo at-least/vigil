@@ -30,7 +30,7 @@ import VigilHarness
     #expect(unknown.end == .exited(2))
     #expect(
       try errors(Data(unknown.stdout.utf8)).map(\.detail) == [
-        "no project is named nosuch: vigil status lists them"
+        "no project is named \"nosuch\": vigil status lists them"
       ])
   }
 }

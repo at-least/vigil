@@ -8,10 +8,12 @@ func shownTime(_ milliseconds: Int64) -> String {
   return whole.dropLast() + "." + String(String(1_000 + milliseconds % 1_000).dropFirst()) + "Z"
 }
 
-/// The arguments of a window to the end of this minute and the next: left out, the end of one of counts is that of the
-/// last whole minute, before what a test has just sent.
-func upToNow() -> [String] {
-  ["--to", shownTime(Int64(Date.now.timeIntervalSince1970 * 1_000) + 60_000)]
+/// The arguments of a window of counts that holds all a test sends, whatever hour its server's clock stands at: left
+/// out, the end is the last whole minute, before what was sent just now.
+let wholeRun = window(from: runStartMilliseconds - 86_400_000)
+
+private func window(from: Int64) -> [String] {
+  ["--from", shownTime(from), "--to", shownTime(runStartMilliseconds + 60 * 86_400_000)]
 }
 
 /// What the head line of an answer with no row says.
@@ -27,15 +29,14 @@ struct ListedGroup: Equatable {
   var title: String
 }
 
-/// A service's groups of the last day, or since `from`, up to now.
+/// A service's groups of the whole run, or since `from`.
 func groups(
   _ server: Server, token: String, _ project: String = "shop", service: String = "android",
   from: Int64? = nil
 ) async throws -> [ListedGroup] {
   let answer = try await lines(
     server, token: token,
-    ["groups", "--project", project, "--service", service] + upToNow()
-      + (from.map { ["--from", shownTime($0)] } ?? []))
+    ["groups", "--project", project, "--service", service] + (from.map(window(from:)) ?? wholeRun))
   return try answer.records("groups").map { row in
     let seen = row.table.fields.contains("installs") ? "installs" : "processes"
     guard let id = try row.value("id").flatMap({ Int64($0) }),
@@ -47,14 +48,14 @@ func groups(
   }
 }
 
-/// The reports `groups --group` lists of a group of shop's app up to now, `more` arguments given.
+/// The reports `groups --group` lists of a group of shop's app in the whole run, `more` arguments given.
 func reports(
   _ server: Server, token: String, group: Int64, _ more: [String] = []
 ) async throws -> Lines {
   try await lines(
     server, token: token,
     ["groups", "--project", "shop", "--service", "android", "--group", "\(group)"]
-      + upToNow() + more)
+      + wholeRun + more)
 }
 
 /// The messages of the lines a service wrote in the last day, or since `from`, oldest first.
