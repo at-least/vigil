@@ -834,6 +834,7 @@ let launch = ReportLaunch(
         ]
       ),
       (isPastTheOperationNamesQuery(service: shop, minutes: kept), [ofOperation]),
+      (try unnamedOperationsQuery(project: project, minutes: kept), [ofOperation]),
       (
         newestPastTheOperationNamesQuery(service: shop),
         ["operations USING INDEX operations_by_name (service_id=? AND name=?)"]
@@ -862,6 +863,21 @@ let launch = ReportLaunch(
       steps.map { $0.replacing("TEXT SEARCH ", with: "").replacing("TEXT SCAN ", with: "") }
         == seeks, "\(plan)")
   }
+}
+
+/// The daily pass holds the writer while it reads the week's operations, so the findings are read once for each name with a
+/// problem, from a list of those, and not once for each of their minutes.
+@Test func theDailyPassReadsTheFindingsOnceForEachNameOfTheWeek() async throws {
+  let (store, _) = try await makeStore()
+  let query = try unnamedOperationsQuery(project: project, minutes: 0...10_080)
+  let plan = try await store.storedValues(["detail"], "EXPLAIN QUERY PLAN \(sql: query)")
+    .flatMap { $0 }
+  let findings = try #require(plan.firstIndex { $0.contains("SCAN findings") }, "\(plan)")
+  let steps = plan[..<findings]
+  let list = steps.lastIndex { $0.hasSuffix("SCAN week") }
+  let minutes = steps.lastIndex { $0.contains(" operation_minutes ") }
+  #expect(plan.first == "TEXT MATERIALIZE week", "\(plan)")
+  #expect(try #require(minutes) < #require(list), "\(plan)")
 }
 
 @Test func aGroupsReportsAreFoundThroughAnIndex() async throws {
@@ -1421,6 +1437,7 @@ final class QueryEnd: Sendable {
         """)
     }
     for name in ["pay", otherOperations] {
+      #expect(try tx.operationName(name, service: service) == name)
       try tx.countOperation(
         CountedOperation(
           name: name, durationMicroseconds: 100_000, failed: true, overBudget: false, weight: nil,

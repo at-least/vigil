@@ -236,6 +236,31 @@ func originRunsQuery(where rows: SQL) -> SQL {
   """
 }
 
+/// The read of the operations of `ReadTx.unnamedOperationWeeks`, in the transaction the daily pass opens findings in. The
+/// week's names with a problem are read first, and by themselves: every finding there ever was is read for each of those,
+/// and would be for each of their minutes.
+func unnamedOperationsQuery(project: ProjectID, minutes: ClosedRange<Int64>) throws -> SQL {
+  """
+  WITH week AS MATERIALIZED (SELECT service_id, name FROM operation_minutes
+  WHERE service_id IN (\(sql: servicesOf(project)))
+  AND name IN (SELECT name FROM operation_names UNION SELECT \(otherOperations))
+  AND minute BETWEEN \(minutes.lowerBound) AND \(minutes.upperBound)
+  GROUP BY service_id, name HAVING SUM(problems) > 0)
+  SELECT service_id, name,
+  name <> \(otherOperations) AND EXISTS (SELECT 1 FROM deploys JOIN operation_minutes AS judged
+  ON judged.release_id = deploys.release_id WHERE judged.service_id = week.service_id
+  AND judged.name = week.name AND judged.problems > 0 AND deploys.previous_id IS NOT NULL
+  AND judged.minute >= \(sql: firstMinuteJudged)
+  AND \(sql: isYetToJudge)) AS judged
+  FROM week WHERE NOT EXISTS (SELECT 1 FROM findings
+  WHERE json_extract(findings.subject, '$.operation.service') = week.service_id
+  AND json_extract(findings.subject, '$.operation.name') = week.name
+  AND json_extract(findings.subject, '$.operation.rule')
+    IN (SELECT value FROM json_each(\(try storedJSON(OperationRule.untracked.ofTheSameFault)))))
+  ORDER BY service_id, name
+  """
+}
+
 /// The reads of `ReadTx.newestPastTheOperationNames`.
 func isPastTheOperationNamesQuery(service: ServiceID, minutes: ClosedRange<Int64>) -> SQL {
   """
@@ -387,22 +412,7 @@ extension ReadTx {
     -> [OperationWeek]
   {
     try db.rows(
-      """
-      SELECT service_id, name,
-      name <> \(otherOperations) AND EXISTS (SELECT 1 FROM deploys JOIN operation_minutes AS judged
-      ON judged.release_id = deploys.release_id WHERE judged.service_id = operation_minutes.service_id
-      AND judged.name = operation_minutes.name AND judged.problems > 0 AND deploys.previous_id IS NOT NULL
-      AND judged.minute >= \(sql: firstMinuteJudged)
-      AND \(sql: isYetToJudge)) AS judged
-      FROM operation_minutes WHERE service_id IN (\(sql: servicesOf(project)))
-      AND minute BETWEEN \(fromMinute) AND \(toMinute)
-      AND NOT EXISTS (SELECT 1 FROM findings
-      WHERE json_extract(findings.subject, '$.operation.service') = operation_minutes.service_id
-      AND json_extract(findings.subject, '$.operation.name') = operation_minutes.name
-      AND json_extract(findings.subject, '$.operation.rule')
-        IN (SELECT value FROM json_each(\(try storedJSON(OperationRule.untracked.ofTheSameFault)))))
-      GROUP BY service_id, name HAVING SUM(problems) > 0 ORDER BY service_id, name
-      """
+      unnamedOperationsQuery(project: project, minutes: fromMinute...toMinute)
     ).map { row in
       let service: ServiceID = try row.raw("service_id")
       let name: String = try row["name"]
