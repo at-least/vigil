@@ -157,7 +157,7 @@ extension Service {
           }
           try tx.insertLine(
             planned.line, weight: planned.weight, contextOf: context, service: service,
-            release: release, instance: plan.instance,
+            release: release, instance: plan.instance, counts: plan.counts,
             receivedAt: now)
           stored.lines += 1
           let isOfReport = if case .report = context { true } else { false }

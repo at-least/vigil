@@ -161,6 +161,13 @@ public struct Column<Row> {
     Column(name: name, isUntrusted: false) { word(value($0)) }
   }
 
+  /// Several words of the server's own, a comma between two, those past `maxBytes` counted.
+  public static func own(
+    _ name: String, each words: @escaping (Row) -> [String], atMost maxBytes: Int
+  ) -> Column {
+    Column(name: name, isUntrusted: false) { list(words($0).map(word), atMost: maxBytes) }
+  }
+
   /// A client's or an agent's text, quoted, at most `maxBytes` of it.
   public static func untrusted(
     _ name: String, atMost maxBytes: Int = maxFieldBytes, _ text: @escaping (Row) -> String?

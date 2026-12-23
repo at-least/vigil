@@ -70,8 +70,42 @@ private func refusal(_ server: Server, token: String, _ arguments: [String]) asy
     let window = ["--from", shownTime(behind - 1_000), "--to", shownTime(behind + 1_000)]
     let read = try await lines(server, token: agent, ["logs"] + ofShop + window)
     #expect(try read.records("lines").values("message") == ["a year behind"])
+    // it is not said that no line of that time is there, as one is
+    #expect(read.head.contains("only where its instance's clock was behind"), "\(read.head)")
+    #expect(!read.head.contains("partial"), "\(read.head)")
     let counts = try await refusal(server, token: agent, ["groups"] + ofShop + window)
     #expect(counts.code == "PARAMETER_ERROR.OUT_OF_RETENTION")
+  }
+}
+
+/// A debug launch's rows are answered with the others, said to be a debug launch's: no count or finding reads them, so an
+/// agent that took one for a user's would look for a fault nobody has.
+@Test func aDebugLaunchsRowsAreMarkedInLogsAndTrace() async throws {
+  try await withServer { server in
+    let key = try await createProject(server, "shop")
+    let agent = try await createToken(server, "daily-agent")
+    func send(_ environment: API.Environment, span: Int) async throws {
+      let batch = try makeBatch(
+        logs: [log(runStartMilliseconds - 1_000 + Int64(span), .info, "\(environment)")],
+        operations: [operation("checkout", span: span)], environment: environment)
+      #expect(try await sendRecords(server, key: key, batch).status == 200)
+    }
+    let trace = ["trace", "--project", "shop", "--id", "4bf92f3577b34da6a3ce929d0e0e4736"]
+    try await send(.production, span: 1)
+    for call in [["logs"] + ofShop, trace] {
+      let read = try await lines(server, token: agent, call)
+      let instances = read.tables.first { $0.name == "instances" }
+      #expect(instances?.fields.contains("instance") == true, "\(call)")
+      #expect(instances?.fields.contains("production") == false, "\(call)")
+    }
+    try await send(.debug, span: 2)
+    for call in [["logs"] + ofShop, trace] {
+      let read = try await lines(server, token: agent, call)
+      #expect(try read.records("instances").values("production") == ["yes", "no"], "\(call)")
+      #expect(read.head.contains("; production no: of its rows no count, "), "\(read.head)")
+    }
+    let counted = try await lines(server, token: agent, ["operations"] + ofShop + upToNow())
+    #expect(try counted.records("operations").values("runs/sampled") == ["1/1"])
   }
 }
 
@@ -197,7 +231,7 @@ private func refusal(_ server: Server, token: String, _ arguments: [String]) asy
     try await sent(otherKey, "9.0", 4, "transfer")
     try await waitForTheWorker(server)
 
-    let listed = try await lines(server, token: agent, ["groups"] + ofShop)
+    let listed = try await lines(server, token: agent, ["groups"] + ofShop + upToNow())
     #expect(
       try listed.records("releases").values("release") == ["2.0 (212)", "1.0 (212)"])
     let group = try #require(listed.records("groups").first)
@@ -210,13 +244,14 @@ private func refusal(_ server: Server, token: String, _ arguments: [String]) asy
       server, token: agent, ["groups"] + ofShop + ["--group", "\(other)"])
     #expect(notShops.code == "NOT_FOUND")
 
-    let operations = try await lines(server, token: agent, ["operations"] + ofShop)
+    let operations = try await lines(server, token: agent, ["operations"] + ofShop + upToNow())
     let shares = operations.records("operations")
     #expect(try shares.values("r") == ["2", "1"])
     #expect(try shares.values("runs/sampled") == ["1/1", "2/2"])
     #expect(try shares.values("failed") == ["100%", "100%"])
     #expect(try shares.values("name") == ["pay", "pay"])
-    let pay = try await lines(server, token: agent, ["operations"] + ofShop + ["--name", "pay"])
+    let pay = try await lines(
+      server, token: agent, ["operations"] + ofShop + ["--name", "pay"] + upToNow())
     #expect(try pay.records("problems").values("reason") == ["http 500"])
     #expect(try pay.records("problems").values("kept") == ["3"])
     #expect(try pay.records("by_hour").values("runs/sampled") == ["3/3"])
@@ -249,10 +284,11 @@ private func refusal(_ server: Server, token: String, _ arguments: [String]) asy
     let group = try #require(logged.first)
     #expect(group.title.contains("x\" 9 -"), "\(group)")
     var read: [String: Lines] = [:]
+    let upToNow = upToNow()
     for call in [
-      ["groups"] + ofShop, ["groups"] + ofShop + ["--group", "\(group.id)"],
-      ["operations"] + ofShop,
-      ["operations"] + ofShop + ["--name", "pay \(crafted)"], ["logs"] + ofShop,
+      ["groups"] + ofShop + upToNow, ["groups"] + ofShop + ["--group", "\(group.id)"] + upToNow,
+      ["operations"] + ofShop + upToNow,
+      ["operations"] + ofShop + ["--name", "pay \(crafted)"] + upToNow, ["logs"] + ofShop,
       ["trace", "--project", "shop", "--id", "4bf92f3577b34da6a3ce929d0e0e4736"],
       ["event", "--id", "1"], ["event", "--id", "2"],
     ] {

@@ -27,7 +27,7 @@ extension Service {
       let projects = try tx.projects()
       let isCut = found.count > limit
       return WorkAnswer(
-        isOfAll: all,
+        isOfAll: all, after: after,
         statusLines: try standingLines(
           tx, of: try projects.map { try withNewestDeploys($0, tx) }, now: now
         ).count,

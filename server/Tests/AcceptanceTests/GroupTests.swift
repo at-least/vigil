@@ -209,7 +209,8 @@ func send(
         // a line's time is its instance's, whose clock may be that far behind
         let read = try Lines(old.stdout)
         #expect(read.head.contains(noData), "\(read.head)")
-        #expect(read.head.contains("partial: nothing older than "), "\(read.head)")
+        #expect(read.head.contains("; a line is kept 30 days from its arrival, "), "\(read.head)")
+        #expect(!read.head.contains("partial: "), "\(read.head)")
         continue
       }
       #expect(old.end == .exited(2), "\(question)")
@@ -254,7 +255,8 @@ func timeless(_ text: String) -> String {
         var texts: [String] = []
         let ofShop = ["--project", "shop", "--service", "android"]
         for question in [
-          ["groups"] + ofShop, ["groups"] + ofShop + ["--group", "1"], ["event", "--id", "3"],
+          ["groups"] + ofShop + upToNow(), ["groups"] + ofShop + ["--group", "1"] + upToNow(),
+          ["event", "--id", "3"],
         ] {
           let run = try await server.run(question, environment: ["VIGIL_TOKEN=\(token)"])
           texts.append(timeless(run.stdout))

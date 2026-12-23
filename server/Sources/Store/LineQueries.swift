@@ -32,7 +32,7 @@ public struct LinePage: Equatable, Sendable {
 private func instanceColumns(of table: SQL) -> SQL {
   """
   services.name AS service, releases.version, releases.build, \(sql: table).instance,
-  (SELECT host FROM instances WHERE instances.service_id = \(sql: table).service_id
+  \(sql: table).counts, (SELECT host FROM instances WHERE instances.service_id = \(sql: table).service_id
   AND instances.instance = \(sql: table).instance) AS host
   """
 }
@@ -41,7 +41,7 @@ extension QueriedInstance {
   init(row: SQLiteRow) throws {
     self.init(
       service: try row["service"], version: try row["version"], build: try row["build"],
-      instance: try row["instance"], host: try row["host"])
+      instance: try row["instance"], host: try row["host"], counts: try row["counts"])
   }
 }
 
@@ -99,6 +99,25 @@ func linePageQuery(
     """
 }
 
+/// How many of the filter's lines stand before the one of the id at its time.
+func linesBeforeQuery(
+  service: ServiceID, _ filter: LineFilter, at time: Timestamp, before id: Int64
+) -> SQL {
+  // each severity's own by its index, and every one's by the index of times
+  func before(_ severity: Severity?) -> SQL {
+    let of: SQL = if let severity { "AND lines.severity = \(severity.rawValue)" } else { "" }
+    return """
+      SELECT lines.id FROM lines WHERE lines.service_id = \(service.rawValue) \(sql: of)
+      AND lines.at = \(time.rawValue) AND lines.id < \(id) AND \(sql: matches(filter))
+      """
+  }
+  var each: SQL = before(filter.severities?.first)
+  for severity in filter.severities?.dropFirst() ?? [] {
+    each = "\(sql: each) UNION ALL \(sql: before(severity))"
+  }
+  return "SELECT COUNT(*) FROM (\(sql: each))"
+}
+
 extension ReadTx {
   /// The service's lines of `filter` in the window by their instances' clocks, past the first `skip`: by time, then
   /// arrival, so a line that arrives later sorts after every one before it at its time and a skip still counts the same
@@ -111,19 +130,10 @@ extension ReadTx {
     guard skip > 0, let first = rows.first else {
       return LinePage(lines: try rows.map(QueriedLine.init(row:)), skippedAtItsFirst: 0)
     }
-    var of: SQL = ""
-    if let severities = filter.severities {
-      of = """
-        AND lines.severity IN (SELECT value FROM json_each(\(try storedJSON(severities.map(\.rawValue)))))
-        """
-    }
     let skipped =
       try db.value(
-        """
-        SELECT COUNT(*) FROM lines WHERE lines.service_id = \(service.rawValue)
-        AND lines.at = \(try first["at"] as Int64) AND lines.id < \(try first["id"] as Int64)
-        AND \(sql: matches(filter)) \(sql: of)
-        """) ?? 0
+        linesBeforeQuery(
+          service: service, filter, at: try first.raw("at"), before: try first["id"])) ?? 0
     return LinePage(lines: try rows.map(QueriedLine.init(row:)), skippedAtItsFirst: skipped)
   }
 }

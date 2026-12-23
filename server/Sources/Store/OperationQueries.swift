@@ -36,6 +36,39 @@ func problemReasonsQuery(service: ServiceID, name: String, window: Window, limit
   """
 }
 
+/// The three reads of `ReadTx.operationParts`: the newest parts with their problems, then of the parts from the oldest of
+/// those on their runs and the weights of their durations.
+func operationPartsQueries(
+  service: ServiceID, name: String, window: Window, by kind: OperationPartKind, limit: Int
+) -> (problems: SQL, runs: (_ oldest: Int64) -> SQL, weights: (_ oldest: Int64) -> SQL) {
+  let rows: SQL = """
+    service_id = \(service.rawValue) AND name = \(name)
+    AND minute BETWEEN \(window.minutes.lowerBound) AND \(window.minutes.upperBound)
+    """
+  let part = kind.column
+  return (
+    """
+    SELECT \(sql: part) AS part, SUM(problems) AS problems FROM operation_minutes WHERE \(sql: rows)
+    GROUP BY part ORDER BY part DESC LIMIT \(limit)
+    """,
+    { oldest in
+      """
+      SELECT \(sql: part) AS part, origin_service_id, SUM(count) AS runs, SUM(failed) AS failed,
+      SUM(over_budget) AS over_budget FROM operation_minutes
+      WHERE \(sql: rows) AND \(sql: part) >= \(oldest) GROUP BY part, origin_service_id ORDER BY part, origin_service_id
+      """
+    },
+    { oldest in
+      """
+      SELECT \(sql: part) AS part, origin_service_id, CAST(bucket.key AS INTEGER) AS bucket,
+      SUM(bucket.value) AS weight FROM operation_minutes, json_each(operation_minutes.durations) AS bucket
+      WHERE \(sql: rows) AND \(sql: part) >= \(oldest) GROUP BY part, origin_service_id, bucket.key
+      ORDER BY part, origin_service_id, bucket.key
+      """
+    }
+  )
+}
+
 extension ReadTx {
   /// The service's operations with a run or a problem in the window, those with most problems first, then most runs,
   /// past the first `skip`, at most `limit`; and how many there are in all.
@@ -61,39 +94,20 @@ extension ReadTx {
   public func operationParts(
     service: ServiceID, name: String, window: Window, by kind: OperationPartKind, limit: Int
   ) throws -> [OperationPart] {
-    let rows: SQL = """
-      service_id = \(service.rawValue) AND name = \(name)
-      AND minute BETWEEN \(window.minutes.lowerBound) AND \(window.minutes.upperBound)
-      """
-    let part = kind.column
-    let problems = try db.rows(
-      """
-      SELECT \(sql: part) AS part, SUM(problems) AS problems FROM operation_minutes WHERE \(sql: rows)
-      GROUP BY part ORDER BY part DESC LIMIT \(limit)
-      """
-    ).map { (part: try $0["part"] as Int64, problems: WholeCount(problems: try $0["problems"])) }
+    let queries = operationPartsQueries(
+      service: service, name: name, window: window, by: kind, limit: limit)
+    let problems = try db.rows(queries.problems).map {
+      (part: try $0["part"] as Int64, problems: WholeCount(problems: try $0["problems"]))
+    }
     guard let oldest = problems.last?.part else { return [] }
-    let sums = try db.rows(
-      """
-      SELECT \(sql: part) AS part, origin_service_id, SUM(count) AS runs, SUM(failed) AS failed,
-      SUM(over_budget) AS over_budget FROM operation_minutes
-      WHERE \(sql: rows) AND \(sql: part) >= \(oldest) GROUP BY part, origin_service_id ORDER BY part, origin_service_id
-      """
-    ).map { row in
+    let sums = try db.rows(queries.runs(oldest)).map { row in
       (
         part: try row["part"] as Int64, origin: try row.raw("origin_service_id") as ServiceID,
         runs: try row["runs"] as Int, failed: try row["failed"] as Int,
         overBudget: try row["over_budget"] as Int
       )
     }
-    let weights = try db.rows(
-      """
-      SELECT \(sql: part) AS part, origin_service_id, CAST(bucket.key AS INTEGER) AS bucket,
-      SUM(bucket.value) AS weight FROM operation_minutes, json_each(operation_minutes.durations) AS bucket
-      WHERE \(sql: rows) AND \(sql: part) >= \(oldest) GROUP BY part, origin_service_id, bucket.key
-      ORDER BY part, origin_service_id, bucket.key
-      """
-    ).map { row in
+    let weights = try db.rows(queries.weights(oldest)).map { row in
       (
         part: try row["part"] as Int64, origin: try row.raw("origin_service_id") as ServiceID,
         bucket: try row["bucket"] as Int, weight: Estimated(weight: try row["weight"])

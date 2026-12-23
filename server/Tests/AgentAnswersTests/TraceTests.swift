@@ -5,9 +5,9 @@ import Testing
 
 private let start = Timestamp(rawValue: 1_797_940_800_000_000)
 private let app = QueriedInstance(
-  service: "ios", version: "2.0", build: "212", instance: "i-1", host: nil)
+  service: "ios", version: "2.0", build: "212", instance: "i-1", host: nil, counts: true)
 private let api = QueriedInstance(
-  service: "shop-api", version: "c1", build: "", instance: "p-1", host: "web-1")
+  service: "shop-api", version: "c1", build: "", instance: "p-1", host: "web-1", counts: true)
 
 private func operation(
   _ span: String, in parent: String? = nil, at milliseconds: Int64 = 0, isProblem: Bool = false,
@@ -35,6 +35,7 @@ private func shape(_ operations: [TracedOperation]) -> [String] {
     switch row.parent {
     case .none: row.operation.spanID
     case .missing: "\(row.operation.spanID) in ?"
+    case .ring: "\(row.operation.spanID) in ring"
     case .operation(let number): "\(row.operation.spanID) in \(number)"
     }
   }
@@ -54,9 +55,9 @@ private func shape(_ operations: [TracedOperation]) -> [String] {
   // a parent that never arrived
   #expect(shape([operation("b", in: "gone", at: 1), operation("a")]) == ["a", "b in ?"])
   // itself, and two in each other
-  #expect(shape([operation("a", in: "a")]) == ["a in ?"])
+  #expect(shape([operation("a", in: "a")]) == ["a in ring"])
   #expect(
-    shape([operation("a", in: "b"), operation("b", in: "a", at: 1)]) == ["a in ?", "b in 1"])
+    shape([operation("a", in: "b"), operation("b", in: "a", at: 1)]) == ["a in ring", "b in 1"])
   // two of one span id: what names it began in the first
   #expect(
     shape([
@@ -134,7 +135,8 @@ private func shape(_ operations: [TracedOperation]) -> [String] {
     answer.contains(
       "; the trace holds more rows than were read, those of each service that arrived first"))
   let cut = try #require(answer.firstMatch(of: /cut: ([0-9]+) of 402 operations shown/))
-  #expect((2..<50).contains(Int(cut.1) ?? 0))
+  // `logs` has the lines, and no call the operations: every one of those there is room for is shown
+  #expect(Int(cut.1) == 50)
   // one not read may have failed
   #expect(!answer.contains("every other one ended ok"))
   #expect(answer.contains("\n402 1 900 1.5ms failed "), "the problem is the last of the tree")
@@ -168,6 +170,70 @@ private func shape(_ operations: [TracedOperation]) -> [String] {
   let long = answer(problems: 60, textBytes: maxFieldBytes)
   #expect(long.contains(" of 200 operations shown"))
   #expect(!long.contains("ended ok"), "\(long.prefix(600))")
+  #expect(
+    long.contains(
+      "cut: 50 of 200 operations shown, the problems and what they ran in first, 50 of 60 problems among them"
+    ),
+    "\(long.prefix(600))")
+}
+
+/// What stands at the top as its parents name each other in a ring is no operation whose parent never arrived.
+@Test func theTopOfARingIsNotSaidToMissItsParent() {
+  func answer(_ operations: [TracedOperation]) -> String {
+    TraceAnswer(
+      project: "shop", id: "0a",
+      trace: QueriedTrace(operations: operations, lines: [], errors: [], hasMore: false)
+    ).text
+  }
+  let ring = answer([operation("a", in: "b"), operation("b", in: "a", at: 1)])
+  #expect(ring.contains("\n1 ring 0 "), "\(ring)")
+  #expect(ring.contains("; parent ring is "), "\(ring)")
+  #expect(!ring.contains("not stored"), "\(ring)")
+  let lost = answer([operation("a", in: "gone")])
+  #expect(lost.contains("\n1 ? 0 "), "\(lost)")
+  #expect(!lost.contains("parent ring"), "\(lost)")
+}
+
+/// The window of lines the head names holds the trace's rows, or, where two clocks are further apart than a window may be, is
+/// not said to.
+@Test func aTracesLinesAreSoughtWhereEachInstancesClockPutThem() {
+  func answer(apart milliseconds: Int64) -> String {
+    TraceAnswer(
+      project: "shop", id: "0a",
+      trace: QueriedTrace(
+        operations: [operation("a")], lines: (0..<60).map { line("\($0)", at: milliseconds) },
+        errors: [], hasMore: false)
+    ).text
+  }
+  let near = answer(apart: 1_000)
+  #expect(
+    near.contains("--from 2026-12-22T12:00:00Z --to 2026-12-22T12:00:01Z has an instance's"),
+    "\(near.prefix(600))")
+  let far = answer(apart: 25 * 3_600_000)
+  #expect(!far.contains("--from 2026"), "\(far.prefix(600))")
+  #expect(far.contains("has an instance's, --from and --to taken from its own rows' at_ms"))
+}
+
+/// A debug launch's or process's rows are said to be, as nothing vigil judges by reads them.
+@Test func anInstanceOutsideProductionIsMarked() {
+  func answer(_ instance: QueriedInstance) -> String {
+    TraceAnswer(
+      project: "shop", id: "0a",
+      trace: QueriedTrace(
+        operations: [operation("a"), operation("b", from: instance)], lines: [], errors: [],
+        hasMore: false)
+    ).text
+  }
+  #expect(!answer(api).contains("production"))
+  var debug = api
+  debug.counts = false
+  let marked = answer(debug)
+  #expect(
+    marked.contains("; production no: of its rows no count, finding or deploy reads anything"))
+  #expect(
+    marked.contains(
+      "\ninstances: i service r instance host(untrusted) production\n1 ios 1 i-1 - yes\n2 shop-api 2 p-1 \"web-1\" no\n"
+    ), "\(marked)")
 }
 
 /// A client's clock, duration and texts are any: an answer of the furthest is an answer, by its bound.

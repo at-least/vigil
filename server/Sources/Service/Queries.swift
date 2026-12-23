@@ -37,15 +37,26 @@ public enum WindowClock {
 }
 
 /// The window a query reads: the last `defaultWindowHours` unless given, refused where it ends before the kept days by
-/// the server's clock.
+/// the server's clock. Left out, the end of one of counts is the last whole minute's, as they are kept by the minute and
+/// the one still filling would order a page's rows anew under the page after it.
 public func window(
   from: Timestamp?, to: Timestamp?, now: Timestamp, by clock: WindowClock
 ) throws(QueryRefusal) -> Window {
   // what an answer shows of a time is whole milliseconds, and its window is what the next call is asked of
-  let to = to ?? Timestamp(clampingMilliseconds: now.milliseconds)
-  let from = from ?? to.adding(-defaultWindowHours * 3_600_000_000)
-  let asked = Window(from: from, to: to, keptFrom: nil)
-  guard from <= to else { throw .fromAfterTo(asked) }
+  let length = defaultWindowHours * 3_600_000_000
+  let minute = Timestamp(rawValue: now.minute * 60_000_000)
+  let asked: (from: Timestamp, to: Timestamp) =
+    switch (to, clock) {
+    case (let to?, _): (to.adding(-length), to)
+    case (nil, .servers): (minute.adding(-length), minute.adding(-1_000))
+    case (nil, .instances):
+      (
+        Timestamp(clampingMilliseconds: now.milliseconds).adding(-length),
+        Timestamp(clampingMilliseconds: now.milliseconds)
+      )
+    }
+  let (from, to) = (from ?? asked.from, asked.to)
+  guard from <= to else { throw .fromAfterTo(Window(from: from, to: to, keptFrom: nil)) }
   let keptFrom = Timestamp(
     clampingMilliseconds: now.adding(-Int64(keptDays) * 86_400_000_000).milliseconds)
   guard to >= keptFrom || clock == .instances else { throw .outOfRetention(keptFrom: keptFrom) }

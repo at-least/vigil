@@ -52,6 +52,24 @@ private func rows(_ answer: String) -> [String] {
       """)
 }
 
+/// Counts by release past a field's bytes are cut between two of them, never inside a number.
+@Test func aGroupsReleasesAreCutBetweenTwo() throws {
+  let releases = (1...10).map { Int64(1_000_000_000_000 + $0) }
+  var one = group(7, releases: releases)
+  one.byRelease = one.byRelease.map { of in
+    var of = of
+    of.events = 1_234_567
+    return of
+  }
+  let answer = GroupAnswer(
+    of: window(), releases: [], group: one, events: [], skipped: 0, isCut: false, hours: []
+  ).text
+  let line = try #require(rows(answer).first { $0.hasPrefix("7 crash ") })
+  let counts = try #require(line.split(separator: " ").dropFirst(4).first).split(separator: ",")
+  #expect(counts.dropLast().allSatisfy { $0.hasPrefix("1234567/2@1000000000") }, "\(line)")
+  #expect(counts.last == "+\(10 - (counts.count - 1))_more", "\(line)")
+}
+
 /// The next page's call names the window as this one read it, not the server's day by then, and counts from the first
 /// group this one left out, by its rows' limit or by its bytes'.
 @Test func aPageOfGroupsNamesTheCallOfTheNext() {
@@ -82,6 +100,10 @@ private func rows(_ answer: String) -> [String] {
 @Test func aQueryWithNoRowSaysNoDataAndNotWhatItWouldHold() {
   let of = window(keptFrom: noon.adding(60_000_000))
   let partial = "; partial: nothing older than 2026-12-22T12:01:00Z is kept"
+  // a line's time is its instance's clock's, so older ones may be there
+  let byArrival =
+    "; a line is kept 30 days from its arrival, so one at a time before 2026-12-22T12:01:00Z is here only where its "
+    + "instance's clock was behind"
   let answers = [
     GroupsAnswer(of: of, releases: [], groups: [], skipped: 0, among: 0).text,
     OperationsAnswer(of: of, releases: [], operations: [], skipped: 0, among: 0).text,
@@ -92,7 +114,7 @@ private func rows(_ answer: String) -> [String] {
       skippedAtItsFirst: 0
     ).text,
   ]
-  for answer in answers {
+  for (answer, partial) in zip(answers, [partial, partial, partial, byArrival]) {
     #expect(answer.contains(partial + "; no data: "), "\(answer)")
     #expect(rows(answer) == [], "\(answer)")
   }

@@ -231,17 +231,17 @@ window's rows, never the table's.
 - `instances(service_id, instance, host, first_seen)`, a server's processes alone, written once an instance and never
   swept (a process may outlive `keptDays`, and its row is one a start): the host name its SDK sent, which `logs` and
   `trace` answer beside the instance, so an agent tells a cluster's machines apart.
-- `lines(id, service_id, release_id, instance, at, received_at, severity, message, attributes JSON, trace_id NULL,
+- `lines(id, service_id, release_id, instance, counts, at, received_at, severity, message, attributes JSON, trace_id NULL,
   span_id NULL, weight, context_of_report NULL, context_of_operation NULL)`, indexed by (service_id, at), (service_id,
   severity, at) and, where it is set, (trace_id, service_id), and by each `context_of_` where it is set: `at` is the instance's time, which a window
-  reads; `received_at` its arrival, which the sweep reads; `weight` 0 for a line sent only as a problem's context (the
+  reads; `counts` whether its launch was production's, which `logs` and `trace` mark; `received_at` its arrival, which the sweep reads; `weight` 0 for a line sent only as a problem's context (the
   report or operation it came with, whose row takes it when deleted, and the worker with the report's body), which
   counts nothing; a line sent with a server's trace as its problem's context names none, as its trace finds it.
 - `operations(id, service_id, release_id, instance, trace_id, span_id, parent_span_id NULL, name, started_at,
   received_at, duration_us, outcome, reason NULL, attributes JSON, count, weight, sampled, origin_service_id, is_root,
   counts, problem, UNIQUE(service_id, trace_id, span_id))`, indexed by (service_id, name) and by (trace_id, service_id), which reads a trace in one
   project's services alone and in the order its rows arrived; `counts` is whether its launch was production's and `problem` whether it was one, which a brief's samples and
-  reasons read: a sampled operation, and each problem from outside the sample the keep rule keeps (6.3); on a server,
+  reasons read and `trace` marks: a sampled operation, and each problem from outside the sample the keep rule keeps (6.3); on a server,
   with weight 0, one sent only as a held trace's context (stage 25: no app's operation is sent as context).
 - Counts, written in the transaction that stores what they count: `exposure_minutes(service, release, minute,
   units_sampled, units_estimated, crashed_sampled, crashed_estimated)`, a unit being an app's session or a server's root
@@ -591,9 +591,11 @@ bare; a word of the server's own that could not stand bare is quoted too, unmark
   now: open findings, and each project's setup item while it has a gap; one line a finding (id, project, service,
   rule, opened, its rate, its state with `--all`, subject's title); the rate is its evidence's, of the deploy's look it
   stands for (6.5): what the time before predicted and what the look found, of what the rule counts over, or of a
-  duration and a volume the two values, and of the daily pass's week the one it found. A page holds `maxWorkRows` findings by id; its last
+  duration and a volume the two values, and of the daily pass's week, before it opened the finding, the one it found;
+  the head line says so of the rules on the page (`rateLegend`). A page holds `maxWorkRows` findings by id; its last
   line names the cursor of the next (the findings after that id), and the setup items come on the page that ends the
-  findings. `brief --id`, `fix --id --commit` (refused for a commit a deployed
+  findings. A page read after a cursor names it, and one with nothing after it says that the first page may have
+  findings, never that none is open. `brief --id`, `fix --id --commit` (refused for a commit a deployed
   release registered; the commit is required, a whole SHA, as MCP runs no git and a short one matches no registered
   commit), `note --id --text`, `dismiss --id --reason`, `reopen --id --reason`. An id is a finding's number or
   `setup-<slug>`. A note's text and a verb's reason
@@ -678,11 +680,14 @@ bare; a word of the server's own that could not stand bare is quoted too, unmark
   - `trace`: one trace id's operations as a tree, its errors and its lines, across the app and the servers of the
     project, each kind by time within its place. The times of a row are its own instance's clock's, so a server's may
     stand before the call that made it: the tree says which began in which, by the parents the clients named, and no
-    time is moved. An operation whose parent is not stored is at the top, its parent `?`, and one a client named in a
-    ring is shown once. Past its rows a trace shows its problems with what they ran in, and its lines of warn and
-    above, before the rest. A client chooses a trace's id, so one read takes `maxTraceRows` of a kind in a service.
+    time is moved. An operation whose parent is not stored is at the top, its parent `?`, and of a ring, operations
+    a client named each in another of them, the first is, its parent `ring`, and each is shown once. Past its rows a trace
+    shows its problems with what they ran in, and its lines of warn and above, before the rest, and leaves out lines
+    before operations, as `logs` has those, over the time the head line names unless the instances' clocks stand
+    further apart than a window of `logs`; what it left out of the problems it counts. A client chooses a trace's id, so one read takes `maxTraceRows` of a kind in a service.
   - `logs`: a service's lines, oldest first, in a window of at most `maxLogsWindow` by their instances' clocks, which
-    may end before the kept days, as those bound a line's arrival by the server's; filtered by a minimum severity, an
+    may end before the kept days, as those bound a line's arrival by the server's: the head line then says that a line
+    of that time is there only where its instance's clock was behind; filtered by a minimum severity, an
     instance, an attribute's whole value (`--attr key=value`, split at the first equals sign) or a text the message
     holds, letter case told apart. A page is `defaultLogsPage` lines unless `--limit` asks for up to
     `maxLogsPage` (the window, the page and its bound are each a guess, measured on no app); the next starts at the time
@@ -690,12 +695,14 @@ bare; a word of the server's own that could not stand bare is quoted too, unmark
     `maxLoneLineBytes` alone.
   - `event --id`: a report's exceptions and frames, with the symbol files that named none of them, then the body its
     client sent, in parts at its lines' ends: the first few beside the frames, which were read from it, and the rest
-    by `--skip`.
+    by `--skip`. What is cut of an event's exceptions and frames its body has; once that is no longer kept, nothing
+    has it, and the head line says so.
 
   Of the lists of groups, a group's reports, operations, lines and a body's parts, one a page holds part of ends in a
   `next:` line, the call that reads on: its `--skip` is how many rows, or parts, were read, as a page's rows have an
   order of their own and no one id to go on from, and its window the one this page read, so a later page is of the same
-  rows. A page holds one row at least, whatever the texts beside it, so that call always goes on. Of every other list the
+  rows. A report read late still counts at the minute it arrived in, and may move a group between two pages: a page is
+  of what is stored as it is read, and a session that must have every group reads the pages again. A page holds one row at least, whatever the texts beside it, so that call always goes on. Of every other list the
   head line says what was cut and what has the rest: an earlier `--to` has older hours and releases, `logs` a trace's
   lines, the body an event's exceptions and frames; a trace's further operations that ended ok, and an operation's rarer
   reasons, no call lists. What the rows of a table share (a release, an instance, a trace)
@@ -703,7 +710,8 @@ bare; a word of the server's own that could not stand bare is quoted too, unmark
   whole minutes (installs by whole hours), each estimate with those sampled beside it as `estimate/sampled`, the
   problems whole. Every answer's head line says `no data` for empty (zeros read as a quiet hour), where a partial window
   starts, and what cut it; a window that ends before the kept days is a refusal, but of `logs`, whose times are not
-  the server's. A window is `from`/`to`, the last `defaultWindowHours` when left out, echoed in the head line. A time is written and taken in one form, ISO 8601 in UTC
+  the server's. A window is `from`/`to`, the last `defaultWindowHours` when left out, echoed in the head line; that of
+  the counts then ends with the last whole minute, as the one still filling would order a list anew between its pages. A time is written and taken in one form, ISO 8601 in UTC
   with milliseconds where it has any (`shown`, `time(shown:)`), so one an answer printed is the next call's argument as
   it stands. An argument given twice, at the CLI or in the API's URL, is refused, as one of the two would be left out in
   silence; in a JSON object, a verb's body or MCP's arguments, the reader of JSON has left one out before vigil sees it.

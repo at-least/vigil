@@ -9,7 +9,8 @@ private func line(_ message: String, at milliseconds: Int64 = 0, trace: String? 
 {
   QueriedLine(
     at: start.adding(milliseconds * 1_000),
-    from: QueriedInstance(service: "ios", version: "2.0", build: "212", instance: "i-1", host: nil),
+    from: QueriedInstance(
+      service: "ios", version: "2.0", build: "212", instance: "i-1", host: nil, counts: true),
     severity: .warn, message: message, attributes: [Attribute(key: "cart", value: "7")],
     traceID: trace, spanID: nil)
 }
@@ -106,4 +107,19 @@ private func shownTime(_ milliseconds: Int64) -> String {
   #expect(page.contains("\n\(shown) 1 \(shown - 1)f"), "\(page.prefix(600))")
   #expect(!page.contains("\n\(shown + 1) 1 "), "an instance no line shown names")
   #expect(!page.contains(" instances shown"))
+}
+
+/// A line of which every byte is written as two fits its answer, shown to its bound.
+@Test func aLoneLineOfEscapedBytesFitsItsAnswer() {
+  let quotes = String(repeating: "\"", count: 2 * maxLoneLineBytes)
+  var one = line(quotes)
+  one.attributes = (0..<9).map { _ in Attribute(key: quotes, value: quotes) }
+  one.from.host = quotes
+  one.from.version = quotes
+  let answer = logs([one], limit: 1)
+  #expect(answer.utf8.count <= maxAnswerBytes)
+  #expect(
+    answer.contains(
+      " \"" + String(repeating: "\\\"", count: maxLoneLineBytes) + "\"+\(maxLoneLineBytes)_bytes "),
+    "\(answer.prefix(600))")
 }

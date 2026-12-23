@@ -295,6 +295,7 @@ let schema: [SQL] = [
     "trace_id" TEXT,
     "span_id" TEXT,
     "weight" REAL NOT NULL,
+    "counts" INTEGER NOT NULL,
     "context_of_report" INTEGER REFERENCES "reports"("id") ON DELETE CASCADE,
     "context_of_operation" INTEGER REFERENCES "operations"("id") ON DELETE CASCADE
   )

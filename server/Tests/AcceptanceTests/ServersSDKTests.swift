@@ -390,14 +390,14 @@ private func makeService(_ server: Server, key: String, _ service: String, rate:
 
       let sampling = try [answered, unanswered].map { try traceSampling(server, $0) }
       let weights = sampling.map { $0.operations.map(\.weight) }
-      #expect(weights == [[1.25, 1.25], [1, 1, 1]])
-      #expect(sampling[0].lines.map(\.weight) == [1.25], "a problem's own stands for itself")
+      #expect(weights == [[1.25, 1.25], [1, 1, 1]], "a problem's own stands for itself")
+      #expect(sampling[0].lines.map(\.weight) == [1.25])
       let operations = sampling.flatMap(\.operations)
       #expect(Set(operations.map(\.origin)) == ["android"])
       #expect(Set(operations.map(\.sampled)) == [1])
       // the error it logged is a group's, by its site
       let groups = try await server.run(
-        ["groups", "--project", "shop", "--service", "shop-api"],
+        ["groups", "--project", "shop", "--service", "shop-api"] + upToNow(),
         environment: ["VIGIL_TOKEN=\(agent)"])
       #expect(groups.stdout.contains("orders.place_fail reason=no_stock"), "\(groups.stdout)")
     }

@@ -145,13 +145,18 @@ public struct QueriedInstance: Equatable, Sendable {
   public var instance: String
   /// A server's machine, as its SDK named it; an app has none.
   public var host: String?
+  /// It ran in production: of any other no count, finding or deploy reads anything.
+  public var counts: Bool
 
-  public init(service: String, version: String, build: String, instance: String, host: String?) {
+  public init(
+    service: String, version: String, build: String, instance: String, host: String?, counts: Bool
+  ) {
     self.service = service
     self.version = version
     self.build = build
     self.instance = instance
     self.host = host
+    self.counts = counts
   }
 }
 

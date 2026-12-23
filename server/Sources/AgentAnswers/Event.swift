@@ -28,6 +28,7 @@ public struct EventAnswer: Sendable {
 
   public var text: String {
     let id = report.id.rawValue
+    let rest = body == nil ? "the rest is kept nowhere" : "the body has all as they were sent"
     var answer = Answer(
       "event",
       [
@@ -38,7 +39,7 @@ public struct EventAnswer: Sendable {
         + [.own("instance", report.instance), .own("trace", report.traceID)]
         + (skipped > 0 ? [.own("skip", String(skipped))] : []))
     if skipped == 0 {
-      addReading(to: &answer)
+      addReading(to: &answer, rest: rest)
     }
     let parts = body.map { bodyParts(String(decoding: $0, as: UTF8.self)) } ?? []
     if body == nil {
@@ -64,8 +65,8 @@ public struct EventAnswer: Sendable {
     return answer.text(atMost: maxAnswerBytes)
   }
 
-  /// What the server read of the report, or why it read nothing.
-  private func addReading(to answer: inout Answer) {
+  /// What the server read of the report, or why it read nothing; `rest` says where what is cut of it is.
+  private func addReading(to answer: inout Answer, rest: String) {
     switch report.symbolication {
     case .waiting:
       answer.remark("not read yet: ask again in a minute for its frames")
@@ -98,7 +99,7 @@ public struct EventAnswer: Sendable {
           .own("e") { String($0.offset + 1) }, .untrusted("type") { $0.element.type },
           .untrusted("message", atMost: maxEventMessageBytes) { $0.element.message },
         ], isCut: exceptions.count < count
-      ) { "\($0) of \(count) exceptions shown, each cause after what it caused; the body has all" }
+      ) { "\($0) of \(count) exceptions shown, each cause after what it caused; \(rest)" }
       let frames = exceptions.flatMap { place, thrown in
         thrown.frames.prefix(maxEventFrames).map { (exception: place + 1, frame: $0) }
       }
@@ -124,7 +125,7 @@ public struct EventAnswer: Sendable {
           },
           .untrusted("frame", atMost: maxFrameBytes) { frameText($0.frame) },
         ], isCut: frames.count < all
-      ) { "\($0) of \(all) frames shown, the innermost first; the body has all as they were sent" }
+      ) { "\($0) of \(all) frames shown, the innermost first; \(rest)" }
     }
   }
 }

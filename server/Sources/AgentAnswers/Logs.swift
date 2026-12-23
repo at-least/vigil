@@ -50,7 +50,11 @@ public struct LogsAnswer: Sendable {
     if let holds { asked.append(.untrusted("text", holds)) }
     if skipped > 0 { asked.append(.own("skip", String(skipped))) }
     asked.append(.own("limit", String(limit)))
-    var answer = Answer("logs", of, asked)
+    // a line's time is its instance's clock's, and the kept days bound its arrival by the server's
+    var answer = Answer("logs", of, asked) {
+      "a line is kept \(keptDays) days from its arrival, so one at a time before \(shown($0)) is here only where its "
+        + "instance's clock was behind"
+    }
     if lines.isEmpty {
       answer.remark(
         "no data: no such line is stored at a time of the window by its instance's clock")

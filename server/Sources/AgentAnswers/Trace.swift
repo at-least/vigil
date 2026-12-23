@@ -13,8 +13,10 @@ public struct TreeOperation: Equatable, Sendable {
   public enum Parent: Equatable, Sendable {
     /// It names none: the trace begins at it.
     case none
-    /// It names one that is not among the operations, or that began in it itself.
+    /// It names one that is not among the operations.
     case missing
+    /// It names one that began in it itself, or in what did: a client's mistake.
+    case ring
     /// By its number.
     case operation(Int)
   }
@@ -49,6 +51,8 @@ public func tree(_ operations: [TracedOperation]) -> [TreeOperation] {
       let parent: TreeOperation.Parent =
         if place != top, let parent = parents[place] {
           .operation(numbers[parent])
+        } else if parents[place] != nil {
+          .ring
         } else {
           operations[place].parentSpanID == nil ? .none : .missing
         }
@@ -125,18 +129,21 @@ public struct TraceAnswer: Sendable {
   public var text: String {
     let tree = tree(trace.operations)
     let lines = inTimeOrder(trace.lines)
-    // fewer rows are chosen anew until they fit, so what is left out is never what the choice puts first; one of each
-    // fits whatever a client named it
-    var limit = maxTraceAnswerRows
-    while limit > 1 {
-      let text = answer(tree, lines, limit: limit).text(atMost: .max)
-      if text.utf8.count <= maxAnswerBytes { return text }
-      limit /= 2
+    // fewer rows are chosen anew until they fit, so what is left out is never what the choice puts first: of the lines
+    // before the operations, as `logs` has those and no call lists these; one of each fits whatever a client named it
+    let limits = sequence(first: maxTraceAnswerRows) { $0 > 1 ? $0 / 2 : nil }
+    for operations in limits {
+      for shownLines in limits {
+        let text = answer(tree, lines, atMost: (operations, shownLines)).text(atMost: .max)
+        if text.utf8.count <= maxAnswerBytes { return text }
+      }
     }
-    return answer(tree, lines, limit: limit).text(atMost: maxAnswerBytes)
+    return answer(tree, lines, atMost: (1, 1)).text(atMost: maxAnswerBytes)
   }
 
-  private func answer(_ tree: [TreeOperation], _ lines: [QueriedLine], limit: Int) -> Answer {
+  private func answer(
+    _ tree: [TreeOperation], _ lines: [QueriedLine], atMost limit: (operations: Int, lines: Int)
+  ) -> Answer {
     var answer = Answer("trace", [.own("project", project), .own("id", id)])
     let starts = trace.operations.map(\.startedAt) + lines.map(\.at) + trace.errors.map(\.at)
     guard let start = starts.min() else {
@@ -146,23 +153,27 @@ public struct TraceAnswer: Sendable {
       return answer
     }
     let end =
-      min(
-        (trace.operations.map { $0.startedAt.adding($0.durationMicroseconds) } + starts).max()
-          ?? start, start.adding(maxLogsWindow))
+      (trace.operations.map { $0.startedAt.adding($0.durationMicroseconds) } + starts).max()
+      ?? start
     answer.remark(
       "at_ms counts from \(shown(start)), each row's by its own instance's clock")
     if trace.hasMore {
       answer.remark(
         "the trace holds more rows than were read, those of each service that arrived first")
     }
-    let operations = shownOperations(tree, limit: limit)
-    let shownLines = shownLines(lines, limit: limit)
+    let operations = shownOperations(tree, limit: limit.operations)
+    let shownLines = shownLines(lines, limit: limit.lines)
     let errors = Array(
       trace.errors.sorted { ($0.at, $0.event.rawValue) < ($1.at, $1.event.rawValue) }
-        .prefix(min(limit, maxTraceErrorRows)))
+        .prefix(min(limit.operations, maxTraceErrorRows)))
     if operations.contains(where: { $0.parent == .missing }) {
       answer.remark(
         "parent ? is an operation not stored: still to arrive, or outside the sample and no problem"
+      )
+    }
+    if operations.contains(where: { $0.parent == .ring }) {
+      answer.remark(
+        "parent ring is an operation that its client says began in this one too, so the trace begins at neither"
       )
     }
     if !errors.isEmpty {
@@ -181,10 +192,11 @@ public struct TraceAnswer: Sendable {
       String(time.milliseconds - start.milliseconds)
     }
     answer.addInstances(places, withService: true)
+    let problems = (
+      shown: operations.count { $0.operation.isProblem }, all: tree.count { $0.operation.isProblem }
+    )
     // an operation not read may have been a problem
-    let areProblemsShown =
-      !trace.hasMore
-      && operations.count { $0.operation.isProblem } == tree.count { $0.operation.isProblem }
+    let areProblemsShown = !trace.hasMore && problems.shown == problems.all
     answer.add(
       "operations", operations,
       [
@@ -193,6 +205,7 @@ public struct TraceAnswer: Sendable {
           switch $0.parent {
           case .none: nil
           case .missing: "?"
+          case .ring: "ring"
           case .operation(let number): String(number)
           }
         },
@@ -209,7 +222,10 @@ public struct TraceAnswer: Sendable {
       ], isCut: operations.count < tree.count
     ) {
       "\($0) of \(tree.count) operations shown, the problems and what they ran in first"
-        + (areProblemsShown ? ": every other one ended ok" : "")
+        + (areProblemsShown
+          ? ": every other one ended ok"
+          : problems.shown < problems.all
+            ? ", \(problems.shown) of \(problems.all) problems among them" : "")
     }
     let errorCount = trace.errors.count
     answer.add(
@@ -238,7 +254,12 @@ public struct TraceAnswer: Sendable {
       ], isCut: shownLines.count < lines.count
     ) {
       "\($0) of \(lines.count) lines shown, those of warn and above first: vigil logs --project \(project) "
-        + "--service <service> --instance <instance> --from \(shown(start)) --to \(shown(end)) has an instance's"
+        + "--service <service> --instance <instance> "
+        // one instance's clock may be days off another's, and no window of logs then holds both
+        + (end <= start.adding(maxLogsWindow)
+          ? "--from \(shown(start)) --to \(shown(end)) has an instance's"
+          : "has an instance's, --from and --to taken from its own rows' at_ms, as the instances' clocks are further "
+            + "apart than its window")
     }
     return answer
   }
@@ -271,6 +292,10 @@ extension Answer {
     ]
     if instances.contains(where: { $0.host != nil }) {
       columns.append(.untrusted("host") { $0.element.host })
+    }
+    if instances.contains(where: { !$0.counts }) {
+      remark("production no: of its rows no count, finding or deploy reads anything")
+      columns.append(.own("production") { $0.element.counts ? "yes" : "no" })
     }
     add("instances", Array(instances.enumerated()), columns) {
       "\($0) of \(count) instances shown"

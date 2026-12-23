@@ -19,7 +19,12 @@ public let maxReasonRows = 10
 
 extension Answer {
   /// An answer of a query of a service, its head line repeating the window and the rest it was asked.
-  init(_ tool: String, _ of: ServiceWindow, _ asked: [Asked] = []) {
+  init(
+    _ tool: String, _ of: ServiceWindow, _ asked: [Asked] = [],
+    partial: (_ keptFrom: Timestamp) -> String = {
+      "partial: nothing older than \(shown($0)) is kept"
+    }
+  ) {
     self.init(
       tool,
       [
@@ -27,7 +32,7 @@ extension Answer {
         .own("from", shown(of.window.from)), .own("to", shown(of.window.to)),
       ] + asked)
     if let keptFrom = of.window.keptFrom {
-      remark("partial: nothing older than \(shown(keptFrom)) is kept")
+      remark(partial(keptFrom))
     }
   }
 
@@ -61,13 +66,13 @@ private func groupColumns(of kind: ServiceKind, releases limit: Int) -> [Column<
   return [
     .own("id") { String($0.id.rawValue) }, .own("outcome") { $0.outcome.rawValue },
     .own("events") { String($0.events) }, .own(instances) { shown($0.installs) },
-    .own("events/\(instances)@r") { group in
-      let more = group.byRelease.count > limit ? ["older"] : []
-      let releases = group.byRelease.prefix(limit).map {
-        "\($0.events)/\(shown($0.installs))@\($0.release.rawValue)"
-      }
-      return group.byRelease.isEmpty ? nil : (releases + more).joined(separator: ",")
-    },
+    .own(
+      "events/\(instances)@r",
+      each: { group in
+        group.byRelease.prefix(limit).map {
+          "\($0.events)/\(shown($0.installs))@\($0.release.rawValue)"
+        } + (group.byRelease.count > limit ? ["older"] : [])
+      }, atMost: maxFieldBytes),
     .untrusted("title") { $0.title },
   ]
 }

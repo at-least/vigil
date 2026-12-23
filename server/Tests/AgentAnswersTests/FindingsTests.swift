@@ -24,10 +24,12 @@ private func finding(
 }
 
 private func answer(
-  _ findings: [WorkAnswer.Finding], all: Bool = false, isCut: Bool = false,
+  _ findings: [WorkAnswer.Finding], all: Bool = false, after: Int64? = nil, isCut: Bool = false,
   setup: [(project: String, gaps: Int)] = []
 ) -> WorkAnswer {
-  WorkAnswer(isOfAll: all, statusLines: 0, findings: findings, isCut: isCut, setup: setup)
+  WorkAnswer(
+    isOfAll: all, after: after.map(FindingID.init(rawValue:)), statusLines: 0, findings: findings,
+    isCut: isCut, setup: setup)
 }
 
 /// Each rule's rate is over what the rule counts: a group's events over the sessions they stand for, a crash rate and an
@@ -65,7 +67,7 @@ private func answer(
   ]
   #expect(
     answer(rows, setup: [(project: "shop", gaps: 2)]).text == """
-      findings; no status line stands; rate is expected>found by the deploy's look the finding stands for, one value alone the week's before the daily pass that opened it
+      findings; no status line stands; rate a>b: b is what the deploy's look found after it, and a what the time before predicts for as long; it is of a group's rule its events a session or a root operation, of crashRate the crashed sessions a session sampled, of failureRate the runs sampled that failed or passed their budget, of duration the operation's p95, of volume the operation's runs sampled
       findings: id project service rule opened rate title(untrusted)
       1 shop ios newError 2026-12-10T21:59:00Z 0%>3% "cart is gone"
       2 shop ios crashRate 2026-12-10T21:59:00Z 2%>10% -
@@ -79,6 +81,47 @@ private func answer(
     answer([]).text
       == "findings; no status line stands; no data: no finding is open and no release step left a gap"
   )
+}
+
+/// A page after the last open finding is not one of a project with none.
+@Test func aPageAfterTheLastFindingSaysThatNoneFollowsIt() {
+  #expect(
+    answer([], after: 7).text
+      == "findings cursor=7; no status line stands; no data: no finding after 7 is open and no release step left a gap: "
+      + "vigil findings reads from the first")
+  #expect(
+    answer([], all: true, after: 7, setup: [(project: "shop", gaps: 2)]).text == """
+      findings all=true cursor=7; no status line stands; no finding after 7 exists: vigil findings --all reads from the first
+      setup: id project gaps
+      setup-shop shop 2
+      """)
+}
+
+/// The words of a page's rates are of the rules on it: what the daily pass found is of a week, beside no deploy.
+@Test func aPagesRatesAreSaidOfItsRulesAlone() {
+  func week(_ subject: Untracked.Subject) -> FindingEvidence {
+    .untracked(
+      Untracked(
+        subject: subject, events: 2, exposure: .whole(100), from: now.adding(-7 * 86_400_000_000),
+        to: now))
+  }
+  let ofGroup = week(
+    .group(GroupID(rawValue: 3), installs: GroupInstalls(installs: 2, isAtLeast: false)))
+  let ofOperation = week(.operation(service: ios, name: "pay"))
+  let alone = answer([finding(1, ofGroup), finding(2, ofOperation)]).text
+  #expect(
+    alone.contains(
+      "; rate is of the 7 days before it was opened; it is of a group's rule its events a session or a root operation, "
+        + "of an untracked operation its problems a run\n"), "\(alone)")
+  let volume = evidence(
+    .operation(service: ios, name: "pay", rule: .volume), before: 310, after: 4, expected: 300.4,
+    unsmoothed: 300.4, over: .whole(100))
+  let both = answer([finding(1, ofGroup), finding(2, volume)]).text
+  #expect(
+    both.contains(
+      "predicts for as long, and one value alone is of the 7 days before it was opened; it is of a group"
+    ),
+    "\(both)")
 }
 
 /// The last line is the call of the next page, after the last finding shown: a page the bytes cut before its rows are

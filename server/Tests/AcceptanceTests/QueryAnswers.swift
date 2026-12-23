@@ -8,6 +8,12 @@ func shownTime(_ milliseconds: Int64) -> String {
   return whole.dropLast() + "." + String(String(1_000 + milliseconds % 1_000).dropFirst()) + "Z"
 }
 
+/// The arguments of a window to the end of this minute and the next: left out, the end of one of counts is that of the
+/// last whole minute, before what a test has just sent.
+func upToNow() -> [String] {
+  ["--to", shownTime(Int64(Date.now.timeIntervalSince1970 * 1_000) + 60_000)]
+}
+
 /// What the head line of an answer with no row says.
 let noData = "; no data"
 
@@ -21,14 +27,14 @@ struct ListedGroup: Equatable {
   var title: String
 }
 
-/// A service's groups in the last day, or since `from`.
+/// A service's groups of the last day, or since `from`, up to now.
 func groups(
   _ server: Server, token: String, _ project: String = "shop", service: String = "android",
   from: Int64? = nil
 ) async throws -> [ListedGroup] {
   let answer = try await lines(
     server, token: token,
-    ["groups", "--project", project, "--service", service]
+    ["groups", "--project", project, "--service", service] + upToNow()
       + (from.map { ["--from", shownTime($0)] } ?? []))
   return try answer.records("groups").map { row in
     let seen = row.table.fields.contains("installs") ? "installs" : "processes"
@@ -41,13 +47,14 @@ func groups(
   }
 }
 
-/// The reports `groups --group` lists of a group of shop's app, `more` arguments given.
+/// The reports `groups --group` lists of a group of shop's app up to now, `more` arguments given.
 func reports(
   _ server: Server, token: String, group: Int64, _ more: [String] = []
 ) async throws -> Lines {
   try await lines(
     server, token: token,
-    ["groups", "--project", "shop", "--service", "android", "--group", "\(group)"] + more)
+    ["groups", "--project", "shop", "--service", "android", "--group", "\(group)"]
+      + upToNow() + more)
 }
 
 /// The messages of the lines a service wrote in the last day, or since `from`, oldest first.

@@ -1,4 +1,5 @@
 public import Domain
+import Findings
 
 /// What the findings tool answers: a page of findings, and with the one that ends them each project's setup item.
 public struct WorkAnswer: Sendable {
@@ -27,6 +28,8 @@ public struct WorkAnswer: Sendable {
   }
   /// Every finding was asked for, and not the open ones alone.
   public var isOfAll: Bool
+  /// The finding the page begins after, nil of the first page.
+  public var after: FindingID?
   /// How many status lines stand.
   public var statusLines: Int
   public var findings: [Finding]
@@ -36,10 +39,11 @@ public struct WorkAnswer: Sendable {
   public var setup: [(project: String, gaps: Int)]
 
   public init(
-    isOfAll: Bool, statusLines: Int, findings: [Finding], isCut: Bool,
+    isOfAll: Bool, after: FindingID?, statusLines: Int, findings: [Finding], isCut: Bool,
     setup: [(project: String, gaps: Int)]
   ) {
     self.isOfAll = isOfAll
+    self.after = after
     self.statusLines = statusLines
     self.findings = findings
     self.isCut = isCut
@@ -47,20 +51,29 @@ public struct WorkAnswer: Sendable {
   }
 
   public var text: String {
-    var answer = Answer("findings", isOfAll ? [.own("all", "true")] : [])
+    let (page, all) = (findings, isOfAll ? " --all" : "")
+    var answer = Answer(
+      "findings",
+      (isOfAll ? [.own("all", "true")] : [])
+        + (after.map { [.own("cursor", String($0.rawValue))] } ?? []))
     answer.remark(
       statusLines == 0
         ? "no status line stands"
         : "status lines that stand: \(statusLines), which vigil status reads"
     )
-    if findings.isEmpty, setup.isEmpty {
-      answer.remark(
-        "no data: no finding \(isOfAll ? "exists" : "is open") and no release step left a gap")
-    }
-    if !findings.isEmpty {
-      answer.remark(
-        "rate is expected>found by the deploy's look the finding stands for, one value alone the week's before the daily "
-          + "pass that opened it")
+    if findings.isEmpty {
+      let none = "no finding" + (after.map { " after \($0.rawValue)" } ?? "")
+      let words =
+        "\(none) \(isOfAll ? "exists" : "is open")"
+        + (setup.isEmpty ? " and no release step left a gap" : "")
+        + (after == nil ? "" : ": vigil findings\(all) reads from the first")
+      if setup.isEmpty {
+        answer.remark("no data: \(words)")
+      } else if after != nil {
+        answer.remark(words)
+      }
+    } else {
+      answer.remark(rateLegend(findings.map(\.evidence)))
     }
     var columns: [Column<Finding>] = [
       .own("id") { String($0.id.rawValue) }, .own("project") { $0.project },
@@ -71,7 +84,6 @@ public struct WorkAnswer: Sendable {
       columns.append(.own("state") { word(of: $0.state) })
     }
     columns.append(.untrusted("title") { $0.title })
-    let (page, all) = (findings, isOfAll ? " --all" : "")
     answer.add("findings", findings, columns, isCut: isCut) { shown in
       "\(shown) findings shown"
     } next: { shown in
@@ -113,6 +125,45 @@ public func ruleWord(_ subject: FindingSubject) -> String {
   case .operation(_, _, let rule): rule.rawValue
   case .crashRate: "crashRate"
   }
+}
+
+/// What the rates of a page's findings are, of the rules that found them alone: the head line says it to a reader that has
+/// seen no rule.
+func rateLegend(_ evidence: [FindingEvidence]) -> String {
+  var kinds: [String] = []
+  var isWeek = false
+  var isLook = false
+  for one in evidence {
+    let kind: String
+    switch one {
+    case .untracked(let week):
+      isWeek = true
+      kind =
+        switch week.subject {
+        case .group: "of a group's rule its events a session or a root operation"
+        case .operation: "of an untracked operation its problems a run"
+        }
+    case .regression(let found, _):
+      isLook = true
+      kind =
+        switch found.subject {
+        case .group: "of a group's rule its events a session or a root operation"
+        case .crashRate: "of crashRate the crashed sessions a session sampled"
+        case .operation(_, _, .duration): "of duration the operation's p95"
+        case .operation(_, _, .volume): "of volume the operation's runs sampled"
+        case .operation: "of failureRate the runs sampled that failed or passed their budget"
+        }
+    }
+    if !kinds.contains(kind) { kinds.append(kind) }
+  }
+  return "rate"
+    + (isLook
+      ? " a>b: b is what the deploy's look found after it, and a what the time before predicts for as long"
+      : "")
+    + (isWeek
+      ? (isLook ? ", and one value alone" : "")
+        + " is of the \(untrackedWeek / 86_400_000_000) days before it was opened"
+      : "") + "; it is " + kinds.joined(separator: ", ")
 }
 
 /// The rate of a finding's evidence, `expected>found`: what the time before the deploy predicted and what the look found,

@@ -43,6 +43,50 @@ func groupEventsQuery(_ group: GroupID, window: Window, skip: Int, limit: Int) -
   """
 }
 
+/// The read of `ReadTx.group`: the releases are named, here and in the reads after it, so that each one's minutes are
+/// sought and not all the group ever had.
+func groupQuery(_ id: GroupID, service: ServiceID, window: Window) -> SQL {
+  """
+  SELECT title, outcome, (SELECT COALESCE(SUM(count), 0) FROM error_minutes WHERE group_id = groups.id
+  AND release_id IN (SELECT id FROM releases WHERE service_id = groups.service_id)
+  AND minute BETWEEN \(window.minutes.lowerBound) AND \(window.minutes.upperBound)) AS events
+  FROM groups WHERE id = \(id.rawValue) AND service_id = \(service.rawValue)
+  """
+}
+
+/// A group's events in the window by `part` of a row, the newest first.
+private func eventsQuery(of group: GroupID, by part: SQL, window: Window, limit: Int) -> SQL {
+  """
+  SELECT \(sql: part) AS part, SUM(count) AS events FROM error_minutes WHERE group_id = \(group.rawValue)
+  AND release_id IN (SELECT release_id FROM group_releases WHERE group_id = \(group.rawValue))
+  AND minute BETWEEN \(window.minutes.lowerBound) AND \(window.minutes.upperBound)
+  GROUP BY part ORDER BY part DESC LIMIT \(limit)
+  """
+}
+
+func eventsByReleaseQuery(of group: GroupID, window: Window, limit: Int) -> SQL {
+  eventsQuery(of: group, by: "release_id", window: window, limit: limit)
+}
+
+/// The read of `ReadTx.groupHours`.
+func groupHoursQuery(_ group: GroupID, window: Window, limit: Int) -> SQL {
+  eventsQuery(of: group, by: "minute / 60", window: window, limit: limit)
+}
+
+/// The two reads of `ReadTx.groupInstalls`: how many each hour of a release holds, and how many distinct ones.
+func groupInstallsQueries(_ group: GroupID, hours: ClosedRange<Int64>, release: ReleaseID?) -> (
+  perHour: SQL, distinct: SQL
+) {
+  let of: SQL = """
+    group_id = \(group.rawValue) AND hour BETWEEN \(hours.lowerBound) AND \(hours.upperBound)
+    AND (\(release?.rawValue) IS NULL OR release_id = \(release?.rawValue))
+    """
+  return (
+    "SELECT COUNT(*) FROM group_installs WHERE \(sql: of) GROUP BY hour, release_id",
+    "SELECT COUNT(DISTINCT instance) FROM group_installs WHERE \(sql: of)"
+  )
+}
+
 extension ReadTx {
   /// The service's groups with events in the window, most events first, past the first `skip`, at most `limit`, each
   /// with its newest `releases` releases there; and how many groups there are in all.
@@ -65,15 +109,9 @@ extension ReadTx {
   public func group(_ id: GroupID, service: ServiceID, window: Window, releases: Int) throws
     -> QueriedGroup?
   {
-    guard
-      let row = try db.row(
-        """
-        SELECT title, outcome, (SELECT COALESCE(SUM(count), 0) FROM error_minutes WHERE group_id = groups.id
-        AND release_id IN (SELECT id FROM releases WHERE service_id = groups.service_id)
-        AND minute BETWEEN \(window.minutes.lowerBound) AND \(window.minutes.upperBound)) AS events
-        FROM groups WHERE id = \(id.rawValue) AND service_id = \(service.rawValue)
-        """)
-    else { return nil }
+    guard let row = try db.row(groupQuery(id, service: service, window: window)) else {
+      return nil
+    }
     return QueriedGroup(
       id: id, title: try row["title"], outcome: try row.raw("outcome"), events: try row["events"],
       installs: try groupInstalls(id, hours: window.hours),
@@ -83,16 +121,8 @@ extension ReadTx {
   private func eventsByRelease(of group: GroupID, window: Window, limit: Int) throws
     -> [QueriedGroup.Of]
   {
-    // the releases are named, so that each one's minutes are sought and not all the group ever had
-    try db.rows(
-      """
-      SELECT release_id, SUM(count) AS events FROM error_minutes WHERE group_id = \(group.rawValue)
-      AND release_id IN (SELECT release_id FROM group_releases WHERE group_id = \(group.rawValue))
-      AND minute BETWEEN \(window.minutes.lowerBound) AND \(window.minutes.upperBound)
-      GROUP BY release_id ORDER BY release_id DESC LIMIT \(limit)
-      """
-    ).map { row in
-      let release: ReleaseID = try row.raw("release_id")
+    try db.rows(eventsByReleaseQuery(of: group, window: window, limit: limit)).map { row in
+      let release: ReleaseID = try row.raw("part")
       return QueriedGroup.Of(
         release: release, events: try row["events"],
         installs: try groupInstalls(group, hours: window.hours, release: release))
@@ -103,14 +133,9 @@ extension ReadTx {
   public func groupInstalls(
     _ group: GroupID, hours: ClosedRange<Int64>, release: ReleaseID? = nil
   ) throws -> GroupInstalls {
-    let of: SQL = """
-      group_id = \(group.rawValue) AND hour BETWEEN \(hours.lowerBound) AND \(hours.upperBound)
-      AND (\(release?.rawValue) IS NULL OR release_id = \(release?.rawValue))
-      """
-    let perHour: [Int] = try db.values(
-      "SELECT COUNT(*) FROM group_installs WHERE \(sql: of) GROUP BY hour, release_id")
-    let distinct =
-      try db.value("SELECT COUNT(DISTINCT instance) FROM group_installs WHERE \(sql: of)") ?? 0
+    let queries = groupInstallsQueries(group, hours: hours, release: release)
+    let perHour: [Int] = try db.values(queries.perHour)
+    let distinct = try db.value(queries.distinct) ?? 0
     return GroupInstalls(installs: distinct, isAtLeast: perHour.contains(installsPerHour))
   }
 
@@ -120,14 +145,8 @@ extension ReadTx {
 
   /// The group's events in the window by hour, the newest first, at most `limit` hours.
   public func groupHours(_ group: GroupID, window: Window, limit: Int) throws -> [GroupHour] {
-    try db.rows(
-      """
-      SELECT minute / 60 AS hour, SUM(count) AS events FROM error_minutes WHERE group_id = \(group.rawValue)
-      AND release_id IN (SELECT release_id FROM group_releases WHERE group_id = \(group.rawValue))
-      AND minute BETWEEN \(window.minutes.lowerBound) AND \(window.minutes.upperBound)
-      GROUP BY hour ORDER BY hour DESC LIMIT \(limit)
-      """
-    ).map { GroupHour(hour: try $0["hour"], events: try $0["events"]) }
+    try db.rows(groupHoursQuery(group, window: window, limit: limit))
+      .map { GroupHour(hour: try $0["part"], events: try $0["events"]) }
   }
 
   /// The group's reports that arrived in the window, the newest first, past the first `skip`, at most `limit`.

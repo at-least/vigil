@@ -164,7 +164,7 @@ extension WriteTx {
   /// problem's context, which counts nothing. `contextOf` names an app's problem; a server's trace finds its own.
   public func insertLine(
     _ line: Line, weight: Estimated, contextOf: StoredContext?, service: ServiceID,
-    release: ReleaseID, instance: String, receivedAt: Timestamp
+    release: ReleaseID, instance: String, counts: Bool, receivedAt: Timestamp
   ) throws {
     let (report, operation): (ReportID?, OperationID?) =
       switch contextOf {
@@ -175,10 +175,10 @@ extension WriteTx {
     try db.execute(
       """
       INSERT INTO lines (service_id, release_id, instance, at, received_at, severity, message, attributes,
-      trace_id, span_id, weight, context_of_report, context_of_operation)
+      trace_id, span_id, weight, counts, context_of_report, context_of_operation)
       VALUES (\(service.rawValue), \(release.rawValue), \(instance), \(line.at.rawValue), \(receivedAt.rawValue),
       \(line.severity.rawValue), \(line.message), \(try storedJSON(line.attributes)), \(line.span?.traceID),
-      \(line.span?.spanID), \(weight.weight), \(report?.rawValue), \(operation?.rawValue))
+      \(line.span?.spanID), \(weight.weight), \(counts), \(report?.rawValue), \(operation?.rawValue))
       """)
   }
 

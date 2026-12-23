@@ -134,7 +134,8 @@ func traced(
     took: Int64
   ) -> TracedOperation {
     TracedOperation(
-      from: QueriedInstance(service: service, version: "2.0", build: "", instance: "i", host: nil),
+      from: QueriedInstance(
+        service: service, version: "2.0", build: "", instance: "i", host: nil, counts: true),
       spanID: span, parentSpanID: parent, name: name,
       startedAt: time(minutes - 1).adding(start * 1_000), durationMicroseconds: took * 1_000,
       outcome: outcome, reason: reason, attributes: [],
@@ -259,7 +260,7 @@ func serverBrief(_ rule: OperationRule, _ day: DayServed) throws -> Brief {
   // its trace began in the app, and it is what the app asked for
   failed.trace?.span = "b"
   let shopAPI = QueriedInstance(
-    service: "shop-api", version: "4b5887e", build: "", instance: "i", host: nil)
+    service: "shop-api", version: "4b5887e", build: "", instance: "i", host: nil, counts: true)
   failed.lines = .ofItsTrace([
     QueriedLine(
       at: time(54).adding(60_000), from: shopAPI, severity: .info, message: "charging the card",
@@ -541,7 +542,8 @@ private func golden(_ name: String, recording markdown: String) throws -> String
     id: traceID, span: "0",
     operations: (0..<1_000).map {
       TracedOperation(
-        from: QueriedInstance(service: slug, version: long, build: long, instance: "i", host: long),
+        from: QueriedInstance(
+          service: slug, version: long, build: long, instance: "i", host: long, counts: true),
         spanID: "\($0)", parentSpanID: $0 == 0 ? nil : "\($0 - 1)", name: long, startedAt: at,
         durationMicroseconds: .max, outcome: .failed, reason: long, attributes: [], isProblem: true)
     }, hasMore: true)
@@ -882,7 +884,8 @@ let untrackedWeek = Untracked(
     operations: [
       TracedOperation(
         from: QueriedInstance(
-          service: "shop-api", version: "1", build: "", instance: "i", host: nil), spanID: "a",
+          service: "shop-api", version: "1", build: "", instance: "i", host: nil, counts: true),
+        spanID: "a",
         parentSpanID: nil, name: crafted, startedAt: at, durationMicroseconds: 1,
         outcome: .failed, reason: crafted, attributes: [], isProblem: true)
     ], hasMore: false)

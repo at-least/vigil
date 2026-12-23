@@ -281,7 +281,7 @@ private struct ServerBatchWrite {
   mutating func insert(_ line: Line, weight: Estimated, contextOf: StoredContext?) throws {
     try tx.insertLine(
       line, weight: weight, contextOf: contextOf, service: service.id, release: release,
-      instance: process.instance, receivedAt: now)
+      instance: process.instance, counts: process.counts, receivedAt: now)
     stored.lines += 1
   }
 

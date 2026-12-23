@@ -332,7 +332,7 @@ let launch = ReportLaunch(
         at: now, severity: .warn, message: "card declined",
         attributes: [Attribute(key: "screen", value: "pay")], span: span),
       weight: Estimated(weight: 4), contextOf: nil, service: service, release: release,
-      instance: "i", receivedAt: now)
+      instance: "i", counts: true, receivedAt: now)
     _ = try tx.insertOperation(
       StoredOperationInput(
         name: "checkout", span: span, parentSpanID: nil, startedAt: now,
@@ -392,7 +392,8 @@ let launch = ReportLaunch(
     ] as [(String, StoredContext?)] {
       try tx.insertLine(
         Line(at: now, severity: .info, message: message), weight: Estimated(weight: 0),
-        contextOf: context, service: service, release: release, instance: "i", receivedAt: now)
+        contextOf: context, service: service, release: release, instance: "i", counts: true,
+        receivedAt: now)
     }
   }
   try await store.write { tx in
@@ -652,13 +653,14 @@ let launch = ReportLaunch(
     for line in mine {
       try tx.insertLine(
         line, weight: Estimated(weight: 1), contextOf: nil, service: service, release: release,
-        instance: "i",
+        instance: "i", counts: true,
         receivedAt: now)
     }
     try tx.insertLine(
       Line(at: at(102), severity: .info, message: "another instance's"),
       weight: Estimated(weight: 1),
-      contextOf: nil, service: service, release: release, instance: "j", receivedAt: now)
+      contextOf: nil, service: service, release: release, instance: "j", counts: true,
+      receivedAt: now)
     return try [3, 10].map {
       try tx.read.lastLines(project: project, instance: "i", from: at(100), to: at(110), limit: $0)
     }
@@ -684,6 +686,26 @@ let launch = ReportLaunch(
       window: window, skip: 0, limit: 10)
   }
   let trace = traceQueries(service: shop, "0a")
+  let (group, checkout) = (GroupID(rawValue: 1), "checkout")
+  let ofGroup =
+    "error_minutes USING INDEX sqlite_autoindex_error_minutes_1 (group_id=? AND release_id=? AND minute>? AND minute<?)"
+  let ofInstalls =
+    "group_installs USING COVERING INDEX sqlite_autoindex_group_installs_1 (group_id=? AND hour>? AND hour<?)"
+  let ofOperation =
+    "operation_minutes USING INDEX sqlite_autoindex_operation_minutes_1 (service_id=? AND name=? AND minute>? AND minute<?)"
+  let installs = groupInstallsQueries(group, hours: window.hours, release: nil)
+  let ofItsRelease = groupInstallsQueries(
+    group, hours: window.hours, release: ReleaseID(rawValue: 1))
+  let byHour = operationPartsQueries(
+    service: shop, name: checkout, window: window, by: .hour, limit: 10)
+  let byRelease = operationPartsQueries(
+    service: shop, name: checkout, window: window, by: .release, limit: 10)
+  func linesBefore(_ severities: [Severity]?) -> SQL {
+    linesBeforeQuery(
+      service: shop,
+      LineFilter(severities: severities, instance: nil, attribute: nil, text: nil), at: now,
+      before: 9)
+  }
   let kept = now.minute - 1_440...now.minute
   let ofExposure = "exposure_minutes USING INDEX sqlite_autoindex_exposure_minutes_1"
   let cases: [(query: SQL, seeks: [String])] = [
@@ -701,8 +723,29 @@ let launch = ReportLaunch(
       groupsQuery(service: shop, window: window, skip: 0, limit: 10),
       ["error_minutes USING INDEX error_minutes_by_time (release_id=? AND minute>? AND minute<?)"]
     ),
+    (groupQuery(group, service: shop, window: window), [ofGroup]),
+    (eventsByReleaseQuery(of: group, window: window, limit: 10), [ofGroup]),
+    (groupHoursQuery(group, window: window, limit: 10), [ofGroup]),
+    (installs.perHour, [ofInstalls]), (installs.distinct, [ofInstalls]),
+    (ofItsRelease.perHour, [ofInstalls]), (ofItsRelease.distinct, [ofInstalls]),
+    (byHour.problems, [ofOperation]), (byHour.runs(1), [ofOperation]),
+    (byHour.weights(1), [ofOperation]),
+    (byRelease.problems, [ofOperation]), (byRelease.runs(1), [ofOperation]),
+    (byRelease.weights(1), [ofOperation]),
     (
-      groupEventsQuery(GroupID(rawValue: 1), window: window, skip: 0, limit: 10),
+      failureReasonsQuery(service: shop, name: checkout, limit: 10),
+      ["operations USING INDEX operations_problems (service_id=? AND name=?)"]
+    ),
+    (linesBefore(nil), ["lines USING INDEX lines_by_time (service_id=? AND at=? AND rowid<?)"]),
+    (
+      linesBefore([.warn, .error]),
+      Array(
+        repeating:
+          "lines USING INDEX lines_by_severity (service_id=? AND severity=? AND at=? AND rowid<?)",
+        count: 2)
+    ),
+    (
+      groupEventsQuery(group, window: window, skip: 0, limit: 10),
       ["reports USING INDEX reports_by_group (group_id=? AND received_at>? AND received_at<?)"]
     ),
     (
@@ -1608,7 +1651,8 @@ private func storedOperation(_ trace: String, span: Int, reason: String?) -> Sto
     ] {
       try tx.insertLine(
         Line(at: now, severity: severity, message: message), weight: Estimated(weight: 1),
-        contextOf: nil, service: service, release: release, instance: "i", receivedAt: now)
+        contextOf: nil, service: service, release: release, instance: "i", counts: true,
+        receivedAt: now)
     }
     return try [nil, [Severity.warn, .error]].map {
       try tx.read.linePage(
