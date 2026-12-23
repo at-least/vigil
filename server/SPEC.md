@@ -1445,7 +1445,10 @@ start), so the line before systemd's `Watchdog timeout` names the pass that did 
 fixed, so every run does the same work in the same order; no pass relies on another having run first in its tick
 (the sweep's bound keeps the count minutes a look reads either way). What is due is read from the domain rows;
 there is no schedule table, so no lost or stale schedule row exists to rebuild, and a tick that finds nothing due
-writes nothing. Each pass is idempotent, so running one again at a restart harms nothing.
+writes nothing. Each pass is idempotent, so running one again at a restart harms nothing. The daily pass and the
+verifications tell their caller of each thing they did once it is committed (`DailyDeed`, `VerifyOutcome`), which
+journals it then: where a later step throws or a stop ends the pass, no other pass does those again, and so none would
+write their lines.
 
 ## 7. Hazards, and what makes each impossible
 
@@ -1966,6 +1969,7 @@ What the server or an SDK needs is taken in this order:
     `aBaselinesGroupsOpenUntrackedFindingsWithoutWaitingForItsVerdict`,
     `anUntrackedGroupWaitsWhileANonBaselineDeployWatchesIt`, `aStaleFixSaysWhichDeploysHeldItAndWhyNoneSettledIt`,
     `theSweepDeletesAReportPastRetention`, `theSweepKeepsWhatAVerificationReads`,
+    `whatADailyPassDidIsJournaledThoughItStopsAfterIt`, `aVerdictIsJournaledThoughALaterLookEndsThePass`,
     `workThatRunsLongIsSaidOnceWhileItRunsAndQuickWorkNever`.
 16. **The agents' surface.** The `Brief` value and its Markdown (one golden file per rule, bounded, fenced client
     text), and the work list's cursor. Depends on 15. Tests: `clientTextCannotWriteTheBrief`, `noSurfaceShowsACharacterItWouldActOn`,

@@ -32,24 +32,26 @@ extension Service {
   /// Looks at each deploy whose verification is due at `now`, each in a write transaction of its own: sets its next
   /// look and opens the findings of the new and returned errors it sees, or decides it, settles each regression of
   /// its verdict with the findings of its subject, and judges the fixes it brought. A deploy whose look fails is
-  /// answered as failed and looked at again an hour later, and the next is looked at.
-  public func verifyDue(now: Timestamp) async throws -> [VerifyOutcome] {
-    let due = try await store.read { tx in try tx.dueDeploys(now: now) }
-    var outcomes: [VerifyOutcome] = []
-    for deploy in due {
+  /// said as failed and looked at again an hour later, and the next is looked at. `did` is told each deploy's outcome
+  /// once its look is committed or failed, so where a later one ends the pass, those before it are said all the same.
+  public func verifyDue(now: Timestamp, did: (VerifyOutcome) -> Void) async throws {
+    for deploy in try await store.read({ tx in try tx.dueDeploys(now: now) }) {
+      let outcome: VerifyOutcome
       do {
-        outcomes.append(
-          .looked(
-            try await store.write { tx in
-              try lookAt(try tx.read.dueDeploy(deploy), now: now, tx: tx)
-            }))
+        outcome = .looked(
+          try await store.write { tx in
+            try lookAt(try tx.read.dueDeploy(deploy), now: now, tx: tx)
+          })
+      } catch let stop as CancellationError {
+        throw stop
       } catch {
-        outcomes.append(.failed(deploy, String(describing: error)))
+        did(.failed(deploy, String(describing: error)))
         // looked at again with the next hour's, not each second
         try await store.write { tx in try tx.setNextLook(now.adding(lookEvery), of: deploy) }
+        continue
       }
+      did(outcome)
     }
-    return outcomes
   }
 
   /// Registers a release's commits, newest first, and fills the ranges of its deploy and the one after it.

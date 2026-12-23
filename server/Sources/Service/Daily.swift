@@ -5,19 +5,19 @@ import Foundation
 public import Store
 import Verify
 
-/// What one daily pass did.
-public struct DailyOutcome: Sendable {
-  /// The untracked findings it opened, by project.
-  public var opened: [(project: String, finding: FindingID, subject: Untracked.Subject)]
-  public var swept: Swept
-  /// The days' directories of bodies it deleted.
-  public var days: Int
+/// One thing a daily pass did, which stands whatever comes after it.
+public enum DailyDeed: Sendable {
+  /// It opened an untracked finding.
+  case opened(project: String, finding: FindingID, subject: Untracked.Subject)
+  /// It deleted the rows past their keeping, and this many days' directories of bodies.
+  case swept(Swept, days: Int)
 }
 
 extension Service {
   /// Once a day: opens the untracked findings, in a write transaction, then sweeps what is past its keeping, the rows
-  /// in a transaction of their own before their days' files.
-  public func dailyPass(now: Timestamp) async throws -> DailyOutcome {
+  /// in a transaction of their own before their days' files. `did` is told each deed once it is committed, so where a
+  /// later step throws, those before it are said all the same.
+  public func dailyPass(now: Timestamp, did: (DailyDeed) -> Void) async throws {
     let weekFrom = now.adding(-untrackedWeek)
     let opened = try await store.write { tx in
       var opened: [(project: String, finding: FindingID, subject: Untracked.Subject)] = []
@@ -51,13 +51,18 @@ extension Service {
       }
       return opened
     }
+    for one in opened {
+      did(.opened(project: one.project, finding: one.finding, subject: one.subject))
+    }
     let (eventsBefore, aggregatesBefore) = sweepBounds(
       now: now, watching: try await store.read { tx in try tx.watchingDeploys() })
     let swept = try await store.write { tx in
       try tx.sweep(eventsBefore: eventsBefore, aggregatesBefore: aggregatesBefore)
     }
-    let days = try blobs.deleteDays(before: eventsBefore.day)
-    return DailyOutcome(opened: opened, swept: swept, days: days)
+    var days = 0
+    // told however the deletion of the folders ends, with those it came to
+    defer { did(.swept(swept, days: days)) }
+    try blobs.deleteDays(before: eventsBefore.day) { days += 1 }
   }
 }
 

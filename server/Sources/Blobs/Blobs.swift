@@ -173,16 +173,16 @@ public struct Blobs: Sendable {
   }
 
   /// Deletes the dated bodies' directories (`<kind>/<project>/YYYY/MM/DD`) of the days before `day`, days since the
-  /// epoch in UTC, answering how many it deleted; a name that is no date is left alone.
-  public func deleteDays(before day: Int64) throws -> Int {
-    var deleted = 0
+  /// epoch in UTC, and calls `deleted` after each, so where one cannot be deleted those before it are known; a name that
+  /// is no date is left alone.
+  public func deleteDays(before day: Int64, deleted: () -> Void) throws {
     for kind in DatedBody.allCases {
       for project in try names(in: root.appending(path: kind.rawValue)) {
         let projectFolder = root.appending(path: "\(kind.rawValue)/\(project)")
         for year in try names(in: projectFolder) {
-          var deletedOfYear = 0
+          var isYearLess = false
           for month in try names(in: projectFolder.appending(path: year)) {
-            var deletedOfMonth = 0
+            var isMonthLess = false
             for date in try names(in: projectFolder.appending(path: "\(year)/\(month)")) {
               guard let y = Int64(year), let m = Int64(month), let d = Int64(date),
                 (1...12).contains(m), (1...31).contains(d), (0...9_999).contains(y),
@@ -190,21 +190,20 @@ public struct Blobs: Sendable {
               else { continue }
               try FileManager.default.removeItem(
                 at: projectFolder.appending(path: "\(year)/\(month)/\(date)"))
-              deletedOfMonth += 1
+              deleted()
+              isMonthLess = true
             }
-            deleted += deletedOfMonth
-            deletedOfYear += deletedOfMonth
-            if deletedOfMonth > 0 {
+            if isMonthLess {
               try removeIfEmpty(projectFolder.appending(path: "\(year)/\(month)"))
+              isYearLess = true
             }
           }
-          if deletedOfYear > 0 {
+          if isYearLess {
             try removeIfEmpty(projectFolder.appending(path: year))
           }
         }
       }
     }
-    return deleted
   }
 
   /// Removes a month's or a year's folder the sweep emptied, so the folders do not outnumber the days kept.
