@@ -762,7 +762,8 @@ no quote.
     of the first line left out, past how many at that time were read. A long message is cut in a page, and shown to
     `maxLoneLineBytes` alone.
   - `event --id`: a report's exceptions and frames, with the symbol files that left a frame unnamed, those of the frames
-    shown first and then those of every other frame of the report, which give way to the frames where the answer has no
+    shown first and then those of every other frame of the report, of which the ones that could not be read stand before
+    the rest, as `status` sends its reader here for them, and which give way to the frames where the answer has no
     room; then the body its client sent, in parts at its lines' ends: the first few beside the frames, which were read
     from it, and the rest by `--skip`. What is cut of an event's exceptions and frames its body has; once that is no longer kept no call
     answers it, and the head line says so.
@@ -774,7 +775,8 @@ no quote.
   of what is stored as it is read, and a session that must have every group reads the pages again. A page holds one row
   at least, whatever the texts beside it, so that call always goes on. Of every other list the head line says what was
   cut and what has the rest: an earlier `--to` has older hours and releases, `logs` a trace's lines, the body an event's
-  exceptions and frames; a trace's further operations that ended ok, and an operation's rarer reasons, no call lists.
+  exceptions and frames; an event's further symbol files, a trace's further operations that ended ok, and an operation's
+  rarer reasons, no call lists.
   What the rows of a table share (a release, an instance, a trace) is a small table before them, named by its number, so
   no row repeats a commit's or a trace's whole id. Counts are by whole minutes (installs by whole hours), each estimate
   with those sampled beside it as `estimate/sampled`, the problems whole. Every answer's head line says `no data` for
