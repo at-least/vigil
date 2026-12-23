@@ -294,8 +294,10 @@ them all again.
 Bodies are files under `BLOB_DIR` (default `blobs/` beside `DATABASE_PATH`): a report's body and a symbol file; lines
 and operations are rows. A row names its body by `blob_key`. A body is written to a temporary file and renamed over its
 key, so a crash never leaves a short body that reads as whole, and the file, the folder it is renamed in and each folder
-made for it are flushed to the disk (`Blobs.write`) before the transaction of its row commits, which SQLite flushes too
-(`synchronous` stands at its default, FULL), so a power loss takes nothing that was answered 2xx; a write that fails
+this write makes for it are flushed to the disk (`Blobs.write`) before the transaction of its row commits, which SQLite
+flushes too (`synchronous` stands at its default, FULL), so a power loss takes nothing that was answered 2xx, but where a
+kill came between the making of a folder and its flush: the next write finds the folder there and does not flush it, so
+until the system writes it by itself a power loss takes it with what it holds; a write that fails
 deletes its temporary file (a full disk would stay full of a large upload that never got its name), and `serve` deletes at its start those a kill left
 under `symbols/` (`serve: interrupted uploads deleted`), where nothing else deletes; it holds a lock of `BLOB_DIR` until it ends,
 and a second `serve` there is refused, as it would delete the first's uploads in flight; a dated body's goes with its

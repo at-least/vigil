@@ -119,7 +119,8 @@ private func flush(folder: URL) throws {
   guard fsync(descriptor) == 0 else { throw FlushFailed(path: folder.path, errno: errno) }
 }
 
-/// Held while a folder is made, so a write that finds one finds it flushed.
+/// Held while a folder is made, so a write that finds one of this process's finds it flushed. One whose maker was killed
+/// before its flush is found unflushed, until the system writes it by itself.
 private let folderMaking = Mutex(())
 
 /// Makes the folder and each on the way to it that is not there, flushing the one that holds each.
@@ -254,9 +255,9 @@ public struct Blobs: Sendable {
       for project in try names(in: root.appending(path: kind.rawValue)) {
         let projectFolder = root.appending(path: "\(kind.rawValue)/\(project)")
         for year in try names(in: projectFolder) {
-          var isYearLess = false
+          var deletedInYear = false
           for month in try names(in: projectFolder.appending(path: year)) {
-            var isMonthLess = false
+            var deletedInMonth = false
             for date in try names(in: projectFolder.appending(path: "\(year)/\(month)")) {
               guard let y = Int64(year), let m = Int64(month), let d = Int64(date),
                 (1...12).contains(m), (1...31).contains(d), (0...9_999).contains(y),
@@ -265,14 +266,14 @@ public struct Blobs: Sendable {
               try FileManager.default.removeItem(
                 at: projectFolder.appending(path: "\(year)/\(month)/\(date)"))
               deleted()
-              isMonthLess = true
+              deletedInMonth = true
             }
-            if isMonthLess {
+            if deletedInMonth {
               try removeIfEmpty(projectFolder.appending(path: "\(year)/\(month)"))
-              isYearLess = true
+              deletedInYear = true
             }
           }
-          if isYearLess {
+          if deletedInYear {
             try removeIfEmpty(projectFolder.appending(path: year))
           }
         }
