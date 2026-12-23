@@ -10,10 +10,6 @@
     public let adb: [String]
   }
 
-  /// How long an emulator may take from its script's start until Android has booted, in which a machine without them
-  /// fetches the emulator and its system image: about 40 s where both are there.
-  private let bootLimit: Duration = .seconds(600)
-
   /// How long an emulator may take to end once asked, which is 1 to 2 s when it has booted.
   private let endLimit: Duration = .seconds(30)
 
@@ -36,8 +32,11 @@
   /// client of the run's starts another where that one has ended, `body`'s, the emulator's own and this function's alike:
   /// it would lack what `body` had set up, and one that `body` started would lack the variables given here and list other
   /// emulators than the run's. A `body` that throws once the server has ended fails by a refusal that says so.
+  ///
+  /// `bootLimit` is how long the emulator may take from its script's start until Android has booted, in which a machine
+  /// without them fetches the emulator and its system image: about 40 s where both are there.
   public func withEmulator<T>(
-    _ script: URL, sdk: String, environment: [String],
+    _ script: URL, sdk: String, environment: [String], bootLimit: Duration = .seconds(600),
     _ body: (Emulator) async throws -> T
   ) async throws -> T {
     let made = FileManager.default.temporaryDirectory.appending(
@@ -58,8 +57,13 @@
       // the emulator runs adb commands of its own, most of them once Android has booted
       ("ANDROID_ADB_SERVER_ADDRESS", clientsHost),
     ]
+    // an adb command given no -H and no -P, as the emulator's own are, goes to the server this names before it reads the
+    // address and the port above
+    let leftOut = "ADB_SERVER_SOCKET"
     let variables =
-      environment.filter { variable in !own.contains { variable.hasPrefix("\($0.0)=") } }
+      environment.filter { variable in
+        !(own.map(\.0) + [leftOut]).contains { variable.hasPrefix("\($0)=") }
+      }
       + own.map { "\($0.0)=\($0.1)" }
     let program = "\(sdk)/platform-tools/adb"
     let adb = [program, "-H", clientsHost, "-P", "\(adbPort)"]
@@ -75,7 +79,7 @@
         errorOutput: written[1].path)
       do {
         let emulator = try await booted(
-          child, adb: adb, environment: variables, in: folder, written: written)
+          child, adb: adb, environment: variables, in: folder, written: written, within: bootLimit)
         result = await whileItRuns(
           child, written: written,
           adbServer: { look(atServerOf: adb, environment: variables, in: folder) },
@@ -242,6 +246,7 @@
     atServerOf adb: [String], environment: [String], in folder: URL
   ) -> AdbServer {
     let command = (adb + ["devices"]).joined(separator: " ")
+    func log() -> String { whatWasWritten(to: [folder.appending(path: "adb.\(getuid()).log")]) }
     let asked: (end: ChildEnd, text: String)
     do {
       asked = try run(
@@ -251,6 +256,7 @@
         """
         whether the run's adb server had ended is not known: \(command), run by /usr/bin/timeout: found \(error); \
         wanted it run and its output read; fix: of the error not known, look at what it names
+        \(log())
         """)
     }
     switch asked.end {
@@ -264,13 +270,14 @@
         emulator; fix: what it wrote, below, says why. "killed by remote request" is a client's kill-server, or a client \
         of another version of adb, which "callchain" names with what ran it: have it name another port. Nothing there of \
         an end is a signal's: the kernel's at a memory limit (`journalctl -k`), or a kill by pid or name
-        \(whatWasWritten(to: [folder.appending(path: "adb.\(getuid()).log")]))
+        \(log())
         """)
     default:
       return .notKnown(
         """
         the run's adb server did not answer: \(command): found \(asked.end) and "\(asked.text)"; wanted exit 0; fix: \
         exited(124) is timeout's, after \(adbLimit) s: look at the machine's load
+        \(log())
         """)
     }
   }
@@ -294,11 +301,14 @@
 
   /// Waits until Android has booted in the emulator that `child` runs in `folder`.
   private func booted(
-    _ child: Child, adb: [String], environment: [String], in folder: URL, written: [URL]
+    _ child: Child, adb: [String], environment: [String], in folder: URL, written: [URL],
+    within bootLimit: Duration
   ) async throws -> Emulator {
     let clock = ContinuousClock()
     let deadline = clock.now + bootLimit
     var seen = "no console port written under its folder's avd/running"
+    // what the last look at the adb server found, where it got no answer: Android is asked through that server
+    var serverWords: String?
     while clock.now < deadline {
       if !child.isRunning, let end = await child.end {
         throw HarnessError(
@@ -311,9 +321,12 @@
             \(whatWasWritten(to: written))
             """)
       }
-      // one that is slow to answer is asked again, as Android is
-      if case .ended(let words) = look(atServerOf: adb, environment: environment, in: folder) {
+      switch look(atServerOf: adb, environment: environment, in: folder) {
+      case .answers: serverWords = nil
+      case .ended(let words):
         throw HarnessError(description: "before Android had booted, \(words)")
+      // one that is slow to answer is asked again, as Android is
+      case .notKnown(let words): serverWords = words
       }
       if let port = try consolePort(in: folder) {
         let serial = "emulator-\(port)"
@@ -334,7 +347,7 @@
       description: """
         Android did not boot in the emulator within \(bootLimit): found \(seen); wanted sys.boot_completed 1; fix: not \
         known, look at what it wrote and at the machine's load.
-        \(whatWasWritten(to: written))
+        \(whatWasWritten(to: written))\(serverWords.map { "\nAt the last look at the adb server, \($0)" } ?? "")
         """)
   }
 
