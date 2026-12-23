@@ -116,8 +116,13 @@ func storage(_ name: String) -> UnsafeRawPointer? {
 @Test func aRelocationIsDrawnForWhatReadingItCosts() {
   let bytes = Crafted.elfRelocations(count: 100, symbols: 1_000)
   var budget = WorkBudget(reading: bytes.count)
-  // .debug_info holds no unit, so the DWARF is malformed once the relocations are applied
-  #expect(throws: SymbolFileError.self) { try readTable(bytes, budget: &budget) }
+  // each that is applied writes its symbol's value over the zeros .debug_info begins with, which reads as a unit of
+  // version 1
+  #expect {
+    try readTable(bytes, budget: &budget)
+  } throws: { error in
+    "\(error)".contains("unsupported DWARF version 1")
+  }
   #expect(budget.stepsSpent >= 100 * 1_001 * stepsPerRelocation)
 }
 

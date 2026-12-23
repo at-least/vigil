@@ -155,8 +155,11 @@ public let stepsPerEntry = 8
 /// Reading a string, an offset or an address that an attribute names by where it lies in another section.
 public let stepsPerLookup = 2
 /// Reading a relocation of a section and applying it: many sections of them may lie over the same bytes, so a file may be
-/// full of them, and at one step each took 16 ns, near three times a step of a file full of inlined calls on that machine.
-public let stepsPerRelocation = 2
+/// full of them. In a release build, on an Intel Core Ultra 7 270K Plus under Linux with other work beside it, where a
+/// step of a file full of inlined calls took 6 ns, one that is applied took 17 ns where the symbols fit the processor's
+/// cache, 43 where each names one of a million symbols at random, and 90 where one of four million, as it then waits for
+/// the memory; one that names no symbol and is skipped took 13.
+public let stepsPerRelocation = 8
 /// Decoding a header of a mapping as JSON, however short it is.
 public let stepsPerJSONDecoded = 96
 
