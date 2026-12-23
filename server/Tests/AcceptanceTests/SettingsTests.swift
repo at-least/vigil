@@ -21,6 +21,17 @@ import VigilServer
     try Data().write(to: unmade)
     let pipe = folder.appending(path: "pipe")
     try #require(unsafe mkfifo(pipe.path, 0o600) == 0)
+    // a link to itself, and one to a file that is gone
+    let loop = folder.appending(path: "loop").path
+    try files.createSymbolicLink(atPath: loop, withDestinationPath: loop)
+    let astray = folder.appending(path: "astray").path
+    let gone = folder.appending(path: "gone/vigil.db").path
+    try files.createSymbolicLink(atPath: astray, withDestinationPath: gone)
+    // a folder that may not be entered, so nobody sees whether a database is in it
+    let locked = folder.appending(path: "locked")
+    try files.createDirectory(at: locked, withIntermediateDirectories: false)
+    try files.setAttributes([.posixPermissions: 0o000], ofItemAtPath: locked.path)
+    defer { try? files.setAttributes([.posixPermissions: 0o755], ofItemAtPath: locked.path) }
     let otherSchema = folder.appending(path: "other-schema.db")
     var database = try Data(contentsOf: folder.appending(path: "vigil.db"))
     // the low byte of PRAGMA user_version in SQLite's file header
@@ -56,11 +67,25 @@ import VigilServer
       ),
       (
         ["DATABASE_PATH=\(closed.path)/vigil.db"],
-        ["DATABASE_PATH is \(closed.path)/vigil.db", "cannot write the directory"]
+        [
+          "DATABASE_PATH is \(closed.path)/vigil.db", "cannot write the directory",
+          "`chmod u+rwx \(closed.path)`",
+        ]
       ),
       (
         ["DATABASE_PATH=\(noDatabase.path)"],
-        ["DATABASE_PATH is \(noDatabase.path)", "not a database vigil made", "move it away"]
+        [
+          "DATABASE_PATH is \(noDatabase.path)", "not a database vigil made",
+          "move it away and run `vigil-admin init`",
+        ]
+      ),
+      (
+        ["DATABASE_PATH=\(own.path)/vigil.db/"],
+        ["DATABASE_PATH is \(own.path)/vigil.db/, which ends in /", "give \(own.path)/vigil.db"]
+      ),
+      (
+        ["DATABASE_PATH=/etc/hosts"],
+        ["DATABASE_PATH is /etc/hosts", "cannot write the file", "chown"]
       ),
       (
         ["DATABASE_PATH=\(unmade.path)"],
@@ -71,24 +96,66 @@ import VigilServer
         ["DATABASE_PATH is \(pipe.path)", "a pipe is there", "give the path of a file on disk"]
       ),
       (
+        ["DATABASE_PATH=/dev/null"],
+        ["DATABASE_PATH is /dev/null", "a device is there", "give the path of a file on disk"]
+      ),
+      (
+        ["DATABASE_PATH=\(noDatabase.path)/vigil.db"],
+        [
+          "DATABASE_PATH is \(noDatabase.path)/vigil.db",
+          "a file stands at \(noDatabase.path), where a directory is wanted",
+        ]
+      ),
+      (
+        ["DATABASE_PATH=\(loop)"],
+        [
+          "DATABASE_PATH is \(loop)", "a link to \(loop), which leads round in a circle",
+          "`rm \(loop)`",
+        ]
+      ),
+      (
+        ["DATABASE_PATH=\(astray)"],
+        [
+          "DATABASE_PATH is \(astray)", "a link to \(gone), which leads to nothing",
+          "`rm \(astray)`",
+        ]
+      ),
+      (
+        ["DATABASE_PATH=\(locked.path)/vigil.db"],
+        [
+          "DATABASE_PATH is \(locked.path)/vigil.db", "cannot look at \(locked.path)/vigil.db",
+          "Permission denied",
+        ]
+      ),
+      (
         ["DATABASE_PATH=\(otherSchema.path)"],
         ["DATABASE_PATH is \(otherSchema.path)", "a database of schema 2", "reads schema 1 alone"]
       ),
       (
         ["DATABASE_PATH=\(readOnly.path)"],
-        ["DATABASE_PATH is \(readOnly.path)", "cannot write the file", "chown"]
+        [
+          "DATABASE_PATH is \(readOnly.path)", "cannot write the file",
+          "`chmod u+rw \(readOnly.path)`",
+        ]
       ),
       (
         ["BLOB_DIR=\(closed.path)"],
-        ["BLOB_DIR is \(closed.path)", "cannot write", "ReadWritePaths="]
+        ["BLOB_DIR is \(closed.path)", "cannot write", "chmod u+rwx", "ReadWritePaths="]
       ),
       (
         ["BLOB_DIR=\(folder.path)/absent-blobs"],
-        ["BLOB_DIR is \(folder.path)/absent-blobs", "does not exist", "vigil-admin init"]
+        [
+          "BLOB_DIR is \(folder.path)/absent-blobs", "does not exist", "vigil-admin init",
+          "`mkdir -p \(folder.path)/absent-blobs`",
+        ]
+      ),
+      (
+        ["BLOB_DIR=\(astray)"],
+        ["BLOB_DIR is \(astray)", "a link to \(gone), which leads to nothing", "`rm \(astray)`"]
       ),
       (
         ["BLOB_DIR=\(noDatabase.path)"],
-        ["BLOB_DIR is \(noDatabase.path)", "cannot write", "ReadWritePaths="]
+        ["BLOB_DIR is \(noDatabase.path)", "cannot write", "a file is there", "ReadWritePaths="]
       ),
       (
         ["BLOB_DIR=\(unreadable.path)"],
@@ -262,5 +329,64 @@ import VigilServer
     #expect(
       again.stderr.contains("DATABASE_PATH is \(new), which already holds a file"),
       "\(again.stderr)")
+  }
+}
+
+/// What stands at a path or on the way to it is named with its own fix: `mkdir -p` of a file's path fails, and a device
+/// is not moved away.
+@Test func initNamesWhatStandsWhereTheDatabaseIsWanted() async throws {
+  try await withServer { server in
+    let folder = server.folder
+    let files = FileManager.default
+    let file = folder.appending(path: "a-file").path
+    try Data("a file\n".utf8).write(to: URL(filePath: file))
+    let pipe = folder.appending(path: "pipe").path
+    try #require(unsafe mkfifo(pipe, 0o600) == 0)
+    let loop = folder.appending(path: "loop").path
+    try files.createSymbolicLink(atPath: loop, withDestinationPath: loop)
+    let astray = folder.appending(path: "astray").path
+    let gone = folder.appending(path: "gone").path
+    try files.createSymbolicLink(atPath: astray, withDestinationPath: gone)
+    let through = folder.appending(path: "through").path
+    try files.createSymbolicLink(atPath: through, withDestinationPath: "\(file)/deeper")
+    let long = "\(folder.path)/\(String(repeating: "a", count: 300))"
+    let cases: [(path: String, words: [String], wrongFix: String)] = [
+      ("/dev/null", ["a device is there", "give the path of a file on disk"], "move it away"),
+      (pipe, ["a pipe is there", "give the path of a file on disk"], "move it away"),
+      ("\(file)/vigil.db", ["a file stands at \(file), where a directory is wanted"], "mkdir"),
+      ("\(file)/deep/vigil.db", ["a file stands at \(file), where a directory is wanted"], "mkdir"),
+      (loop, ["a link to \(loop), which leads round in a circle", "`rm \(loop)`"], "fileExists"),
+      (
+        "\(loop)/vigil.db", ["a link to \(loop), which leads round in a circle", "`rm \(loop)`"],
+        "mkdir"
+      ),
+      (astray, ["a link to \(gone), which leads to nothing", "`rm \(astray)`"], "fileExists"),
+      (
+        "\(astray)/vigil.db", ["a link to \(gone), which leads to nothing", "`rm \(astray)`"],
+        "mkdir"
+      ),
+      (
+        through, ["a link to \(file)/deeper, which leads through something that is no directory"],
+        "run the command as"
+      ),
+      (long, ["File name too long", "give another path"], "run the command as"),
+      ("\(file)/", ["which ends in /", "give \(file)"], "folder must exist"),
+      (file, ["already holds a file", "if it is vigil's"], "mkdir"),
+      ("/etc/vigil.db", ["give a path in a directory the user vigil runs as owns"], "chmod"),
+    ]
+    for (path, words, wrongFix) in cases {
+      let run = try await server.run(["init"], environment: ["DATABASE_PATH=\(path)"])
+      #expect(run.end == .exited(2), "\(path): \(run.stderr)")
+      #expect(run.stderr.hasPrefix("vigil: DATABASE_PATH is \(path)"), "\(run.stderr)")
+      for part in words {
+        #expect(run.stderr.contains(part), "\(path) lacks \(part): \(run.stderr)")
+      }
+      #expect(!run.stderr.contains(wrongFix), "\(path): \(run.stderr)")
+    }
+    let blobs = try await server.run(
+      ["init"], environment: ["DATABASE_PATH=\(folder.path)/new.db", "BLOB_DIR=\(loop)"])
+    #expect(blobs.end == .exited(2), "\(blobs.stderr)")
+    #expect(
+      blobs.stderr.contains("BLOB_DIR is \(loop): at \(loop) stands a link"), "\(blobs.stderr)")
   }
 }
