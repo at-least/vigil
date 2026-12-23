@@ -218,10 +218,15 @@ private func javaCrash(frames: [String]) throws -> SentReport {
   var budget = WorkBudget(reading: 0)
   let read = try symbolicate(report, files: files, budget: &budget, sharing: maxBytes)
   #expect(read.unreadableFiles.map(\.file.id) == Array(ids.suffix(2)))
-  #expect(
-    read.unreadableFiles.allSatisfy {
-      $0.reason.hasSuffix("steps, what the report's symbol files left of what they share")
-    })
+  let count = files.values.reduce(0) { $0 + $1.count }
+  let reason = try #require(read.unreadableFiles.first?.reason)
+  let said =
+    "past its budget: reading this file's \(count / 6) bytes passes the \(WorkBudget(reading: count).stepsLimit) "
+    + "steps a report's symbol files share, of which the others took "
+  #expect(reason.hasPrefix(said))
+  // the four before it, of some 4 million steps each
+  let others = try #require(Int(reason.dropFirst(said.count)))
+  #expect(others > 15_000_000)
 }
 
 /// A report whose two frames each lie in a library of their own, `craftedLibrary` and then `another`.
@@ -249,11 +254,6 @@ private func crashInTwoLibraries() throws -> SentReport {
   }
   let neither = try read(allowing: 6 << 20).unreadableFiles
   #expect(neither.map(\.file) == [craftedLibrary, another])
-  // neither is alone, so each is said to have had what the other left
-  #expect(
-    neither.allSatisfy {
-      $0.reason.hasSuffix("bytes, what the report's symbol files left of what they share")
-    })
   let both = try read(allowing: 18 << 20)
   #expect(both.unreadableFiles == [])
   #expect(Namings(both.resolved).named == 2)
@@ -269,6 +269,31 @@ private func crashInTwoLibraries() throws -> SentReport {
     sharing: dense.count + library.count + 8 << 20)
   #expect(read.unreadableFiles.map(\.file) == [craftedLibrary])
   #expect(nativeFrames(read.resolved).map(\.function) == [nil, "first"])
+}
+
+/// A file that would pass what a report's files share by itself is told from two that pass it together by how much of it
+/// the others are said to hold.
+@Test func whatTheOtherFilesHoldIsSaidOfAFileThatPassesWhatAllShare() throws {
+  let library = Crafted.elfFunctions(named: (0..<20_000).map { "a_function_\(100_000 + $0)" })
+  let small = Crafted.elfFunctions(named: ["first"])
+  func reasons(beside other: [UInt8], sharing: Int) throws -> [String] {
+    var budget = WorkBudget(reading: 0)
+    return try symbolicate(
+      try crashInTwoLibraries(), files: [craftedLibrary: library, another: other], budget: &budget,
+      sharing: sharing
+    ).unreadableFiles.map(\.reason)
+  }
+  func reason(othersHold others: Int, of sharing: Int) -> String {
+    "past its budget: this file's \(library.count) bytes and what is made of them pass the \(sharing) bytes "
+      + "a report's symbol files share, of which the others hold \(others)"
+  }
+  let little = library.count + small.count + 6 << 20
+  #expect(
+    try reasons(beside: small, sharing: little) == [reason(othersHold: small.count, of: little)])
+  let much = 2 * library.count + 6 << 20
+  #expect(
+    try reasons(beside: library, sharing: much)
+      == [String](repeating: reason(othersHold: library.count, of: much), count: 2))
 }
 
 /// The files the acceptance tests upload and send, which take nothing of the server's package but what a user has.

@@ -80,7 +80,7 @@ func nativeFrames(_ resolved: Resolved) -> [NativeFrame] {
       UnreadableFile(
         file: crasher,
         reason:
-          "past its budget: this file, with what is made of it, holds more than the \(library.count) bytes that a report's symbol files may"
+          "past its budget: this file's \(library.count) bytes and what is made of them pass the \(library.count) bytes a report's symbol files share, of which the others hold 0"
       )
     ])
 }

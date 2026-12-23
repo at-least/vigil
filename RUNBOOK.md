@@ -401,20 +401,25 @@ compares them with the server's events.
     the release step (DESIGN.md).
   - `no slice with the debug id`: a universal file that holds no architecture of that id. Upload the file whose
     id it is.
-  - `past its budget`: the file is right, and uploading it again changes nothing. Where `this file, with what is made of
-    it, holds more` than a number of bytes, that is `maxBytes` (server/Sources/Budget/WorkBudget.swift), which says beside
-    it how large a file it lets be read; raising it costs as much memory for the worker's read, and as much again for an
-    upload's beside it. Where it is `what the report's symbol files left of what they share`, the report named others that
-    took the rest of the same bytes. Where it is `more than an input of its size needs`, no build tool makes such a file,
-    or a real one costs more than the numbers beside `maxBytes` were measured to: measure it before they are raised.
-    `looking up the report's frames` says that the report's frames, and not the file, took more: a report's lookups share
-    one budget, and an exception's mappings are said together, as which of them spent it is not told.
+  - `past its budget`: uploading the file again changes nothing. What passed is one of these:
+    - `pass the` number of `bytes a report's symbol files share`: the file is right. The number is `maxBytes`
+      (server/Sources/Budget/WorkBudget.swift), which says beside it how large a file it lets be read. Where `the others
+      hold` little of it, this file is too large by itself, and only a raised `maxBytes` lets it be read; where they hold
+      much, the report's files are too large together, and each may be read in a report that names it alone. Raising
+      `maxBytes` costs as much memory for the worker's read, and as much again for an upload's beside it.
+    - `passes the` number of `steps a report's symbol files share`: as with the bytes, the file is right where it is not
+      crafted, and `the others took` says how much of the steps was theirs. The number is what one file as large as all of
+      them may take, `maxSteps` at the most, which bounds the time the worker is held.
+    - `more than an input of its size needs`: no build tool makes such a file, or a real one costs more than the numbers
+      beside `maxBytes` were measured to: where the file is the build's own, measure it before they are raised.
+    - `looking up the report's frames`: the report's frames took more, and not the file, which is right: a report's
+      lookups share one budget, and an exception's mappings are said together, as which of them spent it is not told.
 
   `refused_names` each a kind and debug id of a file that was read, then how many of the mangled names the report's
   frames asked of it were past what is read of one, the first of them, cut with `…` where it is long, and why. Their
   frames show the name as the file holds it and count as `named`; the file is right and is not to be uploaded again. Of
-  a name that `takes more work than a name's budget`, `stepsPerName` in server/Sources/Budget/WorkBudget.swift is the
-  bound, with what the names it was measured on took beside it.
+  a name that `takes more work than a name's budget`, `stepsPerName` and `bytesPerName` in
+  server/Sources/Budget/WorkBudget.swift are the bounds, with what the names they were measured on took beside them.
 - `worker: not read` (`report`, `reason`): a report that will not be read, and why.
 - `worker: deleted meanwhile` (`report`): its project was deleted, or the sweep took it, before its read.
 - `verify: found` (`deploy`, `findings`): a look opened findings before its verdict.

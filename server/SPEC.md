@@ -1544,7 +1544,8 @@ Each was met in the Go server this one replaces or in the Swift ports, but 16, w
     the frame on whose lookup passes the budget that the lookups of the report share, one of the body's size; a report whose body costs more than
     such a budget is `raw(tooMuchWork)`. Either way the report is stored, so no later pass reads it again, each
     frame with which kind of reason left it unread (`Unreadable`), and the journal says what was found. A report's symbol files and their
-    parsing share `maxBytes` (`symbolicate`'s `sharing`, which the worker gives it, so a test sets it small) and the
+    parsing share `maxBytes` (`symbolicate`'s `sharing`, which the worker gives it, as the upload
+    gives `identify` its own, so a test sets it small) and the
     steps of one file as large as all of them: files
     past `maxBytes` together leave the report `raw(tooMuchWork)`, by their sizes and before one is read, and a file parsed once the
     others spent the rest names no frame, so a report naming many large files costs no more than one budget. A file
@@ -1940,8 +1941,8 @@ What the server or an SDK needs is taken in this order:
     target), `Reports` (an exit record's crash, hang or kill; the ANR dump's main thread;
     a MetricKit diagnostic's crashed thread), `Symbolicate` (pure, given the symbol files' bytes), the worker, which
     logs how many frames had a symbol file and still got no name (so a reader's gap shows in production) and names
-    each file that was there and could not be read, with why (`unreadable_files`), and each with names past their own
-    budget (`refused_names`), and the `event` tool. Depends on 2, 3, 10. Tests: recorded tombstones, ANR dumps and the iPhone payload; a tombstone
+    each file that was there and could not be read, with why (`unreadable_files`), and each with names past what is
+    read of one, by length, nesting, what they print or their own budget (`refused_names`), and the `event` tool. Depends on 2, 3, 10. Tests: recorded tombstones, ANR dumps and the iPhone payload; a tombstone
     holding a group; `aReportLeftWaitingByAStopIsSymbolicatedAtStart`, `aLateSymbolFileLeavesStoredReportsAlone`,
     `anEventIsItsBodyBesideItsFrames`, `aReportWaitsWhileTheDatabaseFailsAndIsReadOnceItAnswers`.
 12. **Grouping and counts.** `Grouping`, `Keep`, the counts and debug ids in the worker's transaction, crashed sessions,

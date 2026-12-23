@@ -152,10 +152,10 @@ public let stepsPerLookup = 2
 public let stepsPerJSONDecoded = 96
 
 /// What one mangled name may spend. Of the names recorded under server/testdata, the 1,000 of Swift's spend at most 6,151
-/// steps and 395 KB, 2 steps and 128 bytes a byte of the largest. A Swift name's cost grows with its length, so one of the
-/// 8 KiB the demanglers take needs 16,000 steps and 1 MiB at that rate. The 29,766 of C++'s spend at most 2,873 steps
-/// and 13 KB. A C++ name's cost grows with the parts its substitutions name again and not with its length, so no rate
-/// carries over to a longer one: it may take 91 times the steps of the costliest recorded.
+/// steps and 395 KB, 2 steps and 128 bytes a byte of the largest: at that rate one of the 8 KiB the demanglers take would
+/// spend 16,000 steps and 1 MiB. The 29,766 of C++'s spend at most 2,873 steps and 13 KB, and a name may take 91 times
+/// the steps of the costliest. Neither language's cost is bounded by a name's length: a repeat count or a substitution
+/// names a part again in a few bytes, so a crafted name of either passes these, a Swift one the bytes first.
 let stepsPerName = 1 << 18
 let bytesPerName = 4 << 20
 

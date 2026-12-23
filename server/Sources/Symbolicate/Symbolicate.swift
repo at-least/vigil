@@ -103,8 +103,7 @@ public func symbolicate(
     throw .tooMuchWork
   }
   var parsed = ParsedFiles(
-    files: files, sharing: sharing,
-    shared: WorkBudget(bytes: sharing - held, steps: WorkBudget(reading: held).stepsLimit),
+    files: files, held: held, sharing: sharing,
     lookups: WorkBudget(bytes: budget.bytesLimit, steps: budget.stepsLimit))
   let isJava = report.exceptions.flatMap(\.frames).contains {
     if case .java = $0 { true } else { false }
@@ -154,11 +153,13 @@ private struct ParsedFiles {
 
   // lookup: a symbol file's bytes, found by its id
   let files: [DebugID: [UInt8]]
-  /// The bytes the files and what is made of them may hold together.
+  /// The bytes the files and what is made of them may hold together, and the steps their parsing may take together: those
+  /// of a file as large as all of them.
   let sharing: Int
-  /// What the files' parsing may still spend together: the bytes `sharing` leaves beside the files, and the steps of a
-  /// file as large as all of them.
-  var shared: WorkBudget
+  let sharedSteps: Int
+  /// The bytes the files and what is made of those parsed hold, and the steps their parsing took.
+  private var held: Int
+  private var taken = 0
   /// What looking up the report's frames may still spend, in all its files.
   var lookups: WorkBudget
   // lookup: a parsed native file, found by its id
@@ -177,10 +178,11 @@ private struct ParsedFiles {
   }
 
   // lookup: a symbol file's bytes, found by its id
-  init(files: [DebugID: [UInt8]], sharing: Int, shared: WorkBudget, lookups: WorkBudget) {
+  init(files: [DebugID: [UInt8]], held: Int, sharing: Int, lookups: WorkBudget) {
     self.files = files
+    self.held = held
     self.sharing = sharing
-    self.shared = shared
+    sharedSteps = WorkBudget(reading: held).stepsLimit
     self.lookups = lookups
   }
 
@@ -219,17 +221,13 @@ private struct ParsedFiles {
       return .notUploaded
     }
     let own = WorkBudget(reading: bytes.count)
-    let left = (
-      bytes: shared.bytesLimit - shared.bytesSpent, steps: shared.stepsLimit - shared.stepsSpent
-    )
     var budget = WorkBudget(
-      bytes: min(own.bytesLimit, left.bytes), steps: min(own.stepsLimit, left.steps))
+      bytes: min(own.bytesLimit, sharing - held), steps: min(own.stepsLimit, sharedSteps - taken))
     let file: File<Parsed>
-    // what the others may not hold: what was made of this one, and nothing where it was refused
-    let held: Int
     do throws(SymbolFileError) {
       file = .read(try read(bytes, &budget))
-      held = budget.bytesSpent
+      // what the others may not hold; of a file that is refused, nothing is
+      held += budget.bytesSpent
     } catch {
       let (why, reason): (Unreadable, String) =
         switch error {
@@ -243,26 +241,25 @@ private struct ParsedFiles {
         }
       unreadable.append(UnreadableFile(file: id, reason: reason))
       file = .unreadable(why)
-      held = 0
     }
-    shared = WorkBudget(
-      bytes: left.bytes - held, steps: left.steps - budget.stepsSpent)
+    taken += budget.stepsSpent
     return file
   }
 
-  /// Which bound the parse of a file of `count` bytes passed: the one its size gives it, all that a report's symbol files
-  /// share, or what the others left of that.
+  /// Which bound the parse of a file of `count` bytes passed: the one its size gives it, or what the report's other symbol
+  /// files leave of what all share, said with how much of it is theirs, so that a file too large by itself is told from
+  /// files too large together.
   private func whatItPassed(_ spent: TooMuchWork, own: WorkBudget, count: Int) -> String {
     let ownLimit = spent.resource == .bytes ? own.bytesLimit : own.stepsLimit
     if spent.limit == ownLimit {
       return spent.description
     }
-    if spent.resource == .bytes && spent.limit == sharing - count {
-      return
-        "this file, with what is made of it, holds more than the \(sharing) bytes that a report's symbol files may"
+    return switch spent.resource {
+    case .bytes:
+      "this file's \(count) bytes and what is made of them pass the \(sharing) bytes a report's symbol files share, of which the others hold \(held - count)"
+    case .steps:
+      "reading this file's \(count) bytes passes the \(sharedSteps) steps a report's symbol files share, of which the others took \(taken)"
     }
-    return
-      "reading it takes more than \(spent.limit) \(spent.resource.rawValue), what the report's symbol files left of what they share"
   }
 
   /// Counts a name of the file that was refused, once. The look for it reads its bytes, for which the lookup drew steps.
