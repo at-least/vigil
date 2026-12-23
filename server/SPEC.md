@@ -168,8 +168,9 @@ the switch, so version 1 is edited in place until then. Every command closes the
 
 SQLite is enough because sampling bounds what is written: a service's rows a day grow with its rate and its problems,
 not with its traffic, and its rate is lowered where they grow past what a day should hold (5.5, the status's
-`rowsPastBudget`). Every query an agent's tool runs reads an index over (service, time) first, so its cost is the
-window's rows, never the table's.
+`rowsPastBudget`). The reads that `eachQueryReadsItsRowsThroughAnIndex` lists, of the agents' queries, of a deploy's
+look and of the daily pass, each seek what grows with a service's days in an index by what they ask (a service, a group,
+a name, a trace, a time), so their cost is those rows and never the table's.
 
 - `projects(id, slug UNIQUE)`, `ingest_keys(key, project_id, kind, created_at)` (`kind` `app` or `server`; `key list` names the newest of each),
   `api_tokens(name, hash, scope, created_at)`

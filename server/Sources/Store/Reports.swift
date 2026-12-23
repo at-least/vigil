@@ -103,20 +103,23 @@ extension ReadTx {
   public func keptUngroupedReports(project: ProjectID, limit: Int) throws -> [(
     id: ReportID, symbolication: Symbolication
   )] {
-    try db.rows(
-      """
-      SELECT id, symbolication FROM reports
-      WHERE service_id IN (\(sql: servicesOf(project))) AND group_id IS NULL
-      AND blob_key IS NOT NULL AND json_type(symbolication, '$.done') IS NOT NULL
-      ORDER BY id DESC LIMIT \(limit)
-      """
-    ).map { row in
+    try db.rows(keptUngroupedReportsQuery(project: project, limit: limit)).map { row in
       (
         try row.raw("id"),
         try row.json("symbolication")
       )
     }
   }
+}
+
+/// The read of `ReadTx.keptUngroupedReports`.
+func keptUngroupedReportsQuery(project: ProjectID, limit: Int) -> SQL {
+  """
+  SELECT id, symbolication FROM reports
+  WHERE service_id IN (\(sql: servicesOf(project))) AND group_id IS NULL
+  AND blob_key IS NOT NULL AND json_type(symbolication, '$.done') IS NOT NULL
+  ORDER BY id DESC LIMIT \(limit)
+  """
 }
 
 extension WriteTx {

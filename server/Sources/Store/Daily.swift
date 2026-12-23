@@ -35,6 +35,26 @@ let isYetToJudge: SQL = """
 /// before it is in no window, and no verdict judges it.
 let firstMinuteJudged: SQL = "deploys.at / 60000000"
 
+/// The read of the groups of `ReadTx.unnamedGroupWeeks`, in the transaction the daily pass opens findings in. The groups
+/// with events in the week are read first, and by themselves, and the findings once for all of them.
+func unnamedGroupsQuery(project: ProjectID, minutes: ClosedRange<Int64>) -> SQL {
+  """
+  WITH week AS MATERIALIZED (SELECT group_id, SUM(count) AS events FROM error_minutes
+  WHERE release_id IN (SELECT id FROM releases WHERE service_id IN (\(sql: servicesOf(project))))
+  AND minute BETWEEN \(minutes.lowerBound) AND \(minutes.upperBound) GROUP BY group_id)
+  SELECT groups.id, groups.service_id, groups.outcome, week.events,
+  EXISTS (SELECT 1 FROM error_minutes JOIN deploys ON deploys.release_id = error_minutes.release_id
+  WHERE error_minutes.group_id = groups.id AND deploys.previous_id IS NOT NULL
+  AND error_minutes.minute >= \(sql: firstMinuteJudged)
+  AND (\(sql: isYetToJudge) OR (groups.first_release_id = deploys.release_id
+  AND json_extract(deploys.verification, '$.watching') IS NOT NULL))) AS judged
+  FROM week JOIN groups ON groups.id = week.group_id
+  WHERE groups.id NOT IN (SELECT json_extract(subject, '$.group.id') FROM findings
+  WHERE json_extract(subject, '$.group.id') IS NOT NULL)
+  ORDER BY groups.id
+  """
+}
+
 extension ReadTx {
   /// The project's groups no finding named with events in the minutes from `fromMinute` to `toMinute`, by id.
   public func unnamedGroupWeeks(project: ProjectID, fromMinute: Int64, toMinute: Int64) throws
@@ -43,20 +63,7 @@ extension ReadTx {
     // lookup: a service's exposure of the week, one read for all its groups
     var unitsOf: [ServiceID: Counted] = [:]
     return try db.rows(
-      """
-      SELECT groups.id, groups.service_id, groups.outcome, (SELECT SUM(count) FROM error_minutes WHERE group_id = groups.id
-      AND minute BETWEEN \(fromMinute) AND \(toMinute)) AS events,
-      EXISTS (SELECT 1 FROM error_minutes JOIN deploys ON deploys.release_id = error_minutes.release_id
-      WHERE error_minutes.group_id = groups.id AND deploys.previous_id IS NOT NULL
-      AND error_minutes.minute >= \(sql: firstMinuteJudged)
-      AND (\(sql: isYetToJudge) OR (groups.first_release_id = deploys.release_id
-      AND json_extract(deploys.verification, '$.watching') IS NOT NULL))) AS judged
-      FROM groups WHERE groups.service_id IN (\(sql: servicesOf(project))) AND NOT EXISTS (SELECT 1 FROM findings
-      WHERE json_extract(findings.subject, '$.group.id') = groups.id)
-      AND EXISTS (SELECT 1 FROM error_minutes WHERE group_id = groups.id
-      AND minute BETWEEN \(fromMinute) AND \(toMinute))
-      ORDER BY groups.id
-      """
+      unnamedGroupsQuery(project: project, minutes: fromMinute...toMinute)
     ).map { row in
       let service: ServiceID = try row.raw("service_id")
       let read =

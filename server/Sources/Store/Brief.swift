@@ -116,17 +116,7 @@ extension ReadTx {
   public func unsymbolicatedBefore(_ release: ReleaseID) throws
     -> [(version: String, build: String, lacked: [DebugID], errors: Int)]
   {
-    try db.rows(
-      """
-      SELECT releases.version, releases.build, unsymbolicated_minutes.missing,
-      SUM(unsymbolicated_minutes.count) AS errors FROM unsymbolicated_minutes
-      JOIN releases ON releases.id = unsymbolicated_minutes.release_id
-      WHERE releases.service_id = (SELECT service_id FROM releases WHERE id = \(release.rawValue))
-      AND releases.id < \(release.rawValue)
-      GROUP BY releases.id, unsymbolicated_minutes.missing
-      ORDER BY releases.id, unsymbolicated_minutes.missing
-      """
-    ).map {
+    try db.rows(unsymbolicatedBeforeQuery(release)).map {
       (
         version: try $0["version"], build: try $0["build"],
         lacked: try $0.json("missing"), errors: try $0["errors"]
@@ -181,18 +171,12 @@ extension ReadTx {
 
   /// The group's first read report and its newest `newest`, oldest first.
   public func sampleReports(of group: GroupID, newest: Int) throws -> [BriefReport] {
-    let read: SQL = """
-      SELECT reports.id, reports.received_at, reports.logged_at, releases.version, releases.build,
-      reports.instance, reports.trace_id, reports.symbolication, reports.launch,
-      reports.blob_key IS NOT NULL AS body_kept FROM reports JOIN releases ON releases.id = reports.release_id
-      WHERE reports.group_id = \(group.rawValue) AND json_extract(reports.symbolication, '$.done') IS NOT NULL
-      """
-    let rows =
-      try db.rows("\(sql: read) ORDER BY reports.id LIMIT 1")
-      + db.rows("\(sql: read) ORDER BY reports.id DESC LIMIT \(newest)")
+    let read = sampleReportsQueries(of: group, newest: newest)
+    let rows = try db.rows(read.first) + db.rows(read.newest)
     var seen: [ReportID] = []
     var reports: [BriefReport] = []
-    for row in try rows.sorted(by: { try ($0["id"] as Int64) < ($1["id"] as Int64) }) {
+    // the first, then the newest as they were read, the last first
+    for row in rows.prefix(1) + rows.dropFirst().reversed() {
       let id: ReportID = try row.raw("id")
       guard !seen.contains(id),
         case .done(let resolved) = try row.json("symbolication") as Symbolication
@@ -210,4 +194,32 @@ extension ReadTx {
     }
     return reports
   }
+}
+
+/// The read of `ReadTx.unsymbolicatedBefore`.
+func unsymbolicatedBeforeQuery(_ release: ReleaseID) -> SQL {
+  """
+  SELECT releases.version, releases.build, unsymbolicated_minutes.missing,
+  SUM(unsymbolicated_minutes.count) AS errors FROM unsymbolicated_minutes
+  JOIN releases ON releases.id = unsymbolicated_minutes.release_id
+  WHERE releases.service_id = (SELECT service_id FROM releases WHERE id = \(release.rawValue))
+  AND releases.id < \(release.rawValue)
+  GROUP BY releases.id, unsymbolicated_minutes.missing
+  ORDER BY releases.id, unsymbolicated_minutes.missing
+  """
+}
+
+/// The reads of `ReadTx.sampleReports`, each in the order of the index by group and arrival, so that of a group's reports,
+/// each with its JSON, those answered are read and no other.
+func sampleReportsQueries(of group: GroupID, newest: Int) -> (first: SQL, newest: SQL) {
+  let read: SQL = """
+    SELECT reports.id, reports.received_at, reports.logged_at, releases.version, releases.build,
+    reports.instance, reports.trace_id, reports.symbolication, reports.launch,
+    reports.blob_key IS NOT NULL AS body_kept FROM reports JOIN releases ON releases.id = reports.release_id
+    WHERE reports.group_id = \(group.rawValue) AND json_extract(reports.symbolication, '$.done') IS NOT NULL
+    """
+  return (
+    first: "\(sql: read) ORDER BY reports.received_at, reports.id LIMIT 1",
+    newest: "\(sql: read) ORDER BY reports.received_at DESC, reports.id DESC LIMIT \(newest)"
+  )
 }

@@ -131,32 +131,7 @@ extension ReadTx {
     deploy: DeployID, release: ReleaseID, before: ClosedRange<Int64>, after: ClosedRange<Int64>
   ) throws -> [GroupWindowCount] {
     try db.rows(
-      """
-      SELECT groups.id, groups.first_release_id = \(release.rawValue) AS is_new,
-      COALESCE((SELECT json_extract(findings.state, '$.verified.byDeploy') < \(deploy.rawValue)
-      AND json_extract(findings.subject, '$.group.rule') <> 'errorRate'
-      -- nor a logged error's, whose fix leaves a rate as error_rate's does
-      AND groups.outcome <> \(Outcome.loggedError.rawValue)
-      -- the build holds the fix that was verified: an old build that never did brings no return
-      AND EXISTS (SELECT 1 FROM releases, json_each(releases.commits) AS registered
-      WHERE releases.id = \(release.rawValue)
-      AND registered.value = (SELECT json_extract(entry, '$.moved._0.fixed.commit')
-      FROM finding_log WHERE finding_id = findings.id
-      AND json_extract(entry, '$.moved._0.fixed.commit') IS NOT NULL ORDER BY id DESC LIMIT 1))
-      FROM findings
-      WHERE json_extract(findings.subject, '$.group.id') = groups.id
-      -- not a finding this deploy's own regression stands for (whoever opened it): the group's state before it
-      AND COALESCE(json_extract(findings.evidence, '$.regression.deploy'), 0) <> \(deploy.rawValue)
-      ORDER BY findings.id DESC LIMIT 1), 0) AS was_verified,
-      (SELECT COALESCE(SUM(count), 0) FROM error_minutes WHERE group_id = groups.id
-      AND release_id <> \(release.rawValue)
-      AND minute BETWEEN \(before.lowerBound) AND \(before.upperBound)) AS before,
-      SUM(error_minutes.count) AS after FROM error_minutes
-      JOIN groups ON groups.id = error_minutes.group_id
-      WHERE error_minutes.release_id = \(release.rawValue)
-      AND error_minutes.minute BETWEEN \(after.lowerBound) AND \(after.upperBound) GROUP BY groups.id
-      ORDER BY groups.id
-      """
+      groupWindowCountsQuery(deploy: deploy, release: release, before: before, after: after)
     ).map {
       GroupWindowCount(
         group: try $0.raw("id"), isNew: try $0["is_new"], wasVerified: try $0["was_verified"],
@@ -256,4 +231,36 @@ extension WriteTx {
       """)
     return FindingID(rawValue: id)
   }
+}
+
+/// The read of `ReadTx.groupWindowCounts`.
+func groupWindowCountsQuery(
+  deploy: DeployID, release: ReleaseID, before: ClosedRange<Int64>, after: ClosedRange<Int64>
+) -> SQL {
+  """
+  SELECT groups.id, groups.first_release_id = \(release.rawValue) AS is_new,
+  COALESCE((SELECT json_extract(findings.state, '$.verified.byDeploy') < \(deploy.rawValue)
+  AND json_extract(findings.subject, '$.group.rule') <> 'errorRate'
+  -- nor a logged error's, whose fix leaves a rate as error_rate's does
+  AND groups.outcome <> \(Outcome.loggedError.rawValue)
+  -- the build holds the fix that was verified: an old build that never did brings no return
+  AND EXISTS (SELECT 1 FROM releases, json_each(releases.commits) AS registered
+  WHERE releases.id = \(release.rawValue)
+  AND registered.value = (SELECT json_extract(entry, '$.moved._0.fixed.commit')
+  FROM finding_log WHERE finding_id = findings.id
+  AND json_extract(entry, '$.moved._0.fixed.commit') IS NOT NULL ORDER BY id DESC LIMIT 1))
+  FROM findings
+  WHERE json_extract(findings.subject, '$.group.id') = groups.id
+  -- not a finding this deploy's own regression stands for (whoever opened it): the group's state before it
+  AND COALESCE(json_extract(findings.evidence, '$.regression.deploy'), 0) <> \(deploy.rawValue)
+  ORDER BY findings.id DESC LIMIT 1), 0) AS was_verified,
+  (SELECT COALESCE(SUM(count), 0) FROM error_minutes WHERE group_id = groups.id
+  AND release_id <> \(release.rawValue)
+  AND minute BETWEEN \(before.lowerBound) AND \(before.upperBound)) AS before,
+  SUM(error_minutes.count) AS after FROM error_minutes
+  JOIN groups ON groups.id = error_minutes.group_id
+  WHERE error_minutes.release_id = \(release.rawValue)
+  AND error_minutes.minute BETWEEN \(after.lowerBound) AND \(after.upperBound) GROUP BY groups.id
+  ORDER BY groups.id
+  """
 }

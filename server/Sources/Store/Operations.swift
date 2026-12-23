@@ -243,7 +243,8 @@ func unnamedOperationsQuery(project: ProjectID, minutes: ClosedRange<Int64>) thr
   """
   WITH week AS MATERIALIZED (SELECT service_id, name FROM operation_minutes
   WHERE service_id IN (\(sql: servicesOf(project)))
-  AND name IN (SELECT name FROM operation_names UNION SELECT \(otherOperations))
+  AND name IN (SELECT name FROM operation_names WHERE service_id IN (\(sql: servicesOf(project)))
+  UNION SELECT \(otherOperations))
   AND minute BETWEEN \(minutes.lowerBound) AND \(minutes.upperBound)
   GROUP BY service_id, name HAVING SUM(problems) > 0)
   SELECT service_id, name,

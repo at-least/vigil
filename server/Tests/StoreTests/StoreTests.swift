@@ -703,8 +703,9 @@ let launch = ReportLaunch(
     ])
 }
 
-/// Every read of an agent's queries that can meet many rows seeks them in an index of SPEC section 4 by what it was
-/// asked: its table's step in SQLite's plan names the index and each column the seek holds to.
+/// The reads here, of the agents' queries, of a deploy's look and of the daily pass, seek the rows that grow with a
+/// service's days in an index of SPEC section 4 by what each was asked: the table's step in SQLite's plan names the index
+/// and each column the seek holds to. A read is one of them only where it is in this list.
 @Test func eachQueryReadsItsRowsThroughAnIndex() async throws {
   let (store, _) = try await makeStore()
   let window = Window(from: now, to: now.adding(3_600_000_000), keptFrom: nil)
@@ -756,6 +757,7 @@ let launch = ReportLaunch(
     }
   }
   let ofExposure = "exposure_minutes USING INDEX sqlite_autoindex_exposure_minutes_1"
+  let sampled = sampleReportsQueries(of: group, newest: 2)
   let cases: [(query: SQL, seeks: [String])] =
     [
       (
@@ -836,6 +838,33 @@ let launch = ReportLaunch(
       (isPastTheOperationNamesQuery(service: shop, minutes: kept), [ofOperation]),
       (try unnamedOperationsQuery(project: project, minutes: kept), [ofOperation]),
       (
+        unnamedGroupsQuery(project: project, minutes: kept),
+        [
+          "error_minutes USING INDEX error_minutes_by_time (release_id=? AND minute>? AND minute<?)",
+          "error_minutes USING COVERING INDEX sqlite_autoindex_error_minutes_1 (group_id=?)",
+        ]
+      ),
+      (sampled.first, ["reports USING INDEX reports_by_group (group_id=?)"]),
+      (sampled.newest, ["reports USING INDEX reports_by_group (group_id=?)"]),
+      (
+        unsymbolicatedBeforeQuery(one),
+        [
+          "unsymbolicated_minutes USING INDEX sqlite_autoindex_unsymbolicated_minutes_1 (release_id=?)"
+        ]
+      ),
+      (
+        keptUngroupedReportsQuery(project: project, limit: 10),
+        ["reports USING INDEX reports_by_group (group_id=?)"]
+      ),
+      (
+        groupWindowCountsQuery(
+          deploy: DeployID(rawValue: 1), release: one, before: kept, after: kept),
+        [
+          "error_minutes USING INDEX error_minutes_by_time (release_id=? AND minute>? AND minute<?)",
+          "error_minutes USING INDEX sqlite_autoindex_error_minutes_1 (group_id=?)",
+        ]
+      ),
+      (
         newestPastTheOperationNamesQuery(service: shop),
         ["operations USING INDEX operations_by_name (service_id=? AND name=?)"]
       ),
@@ -878,6 +907,35 @@ let launch = ReportLaunch(
   let minutes = steps.lastIndex { $0.contains(" operation_minutes ") }
   #expect(plan.first == "TEXT MATERIALIZE week", "\(plan)")
   #expect(try #require(minutes) < #require(list), "\(plan)")
+  // the names of the project's services, not of every project's
+  let names = plan.filter { $0.contains(" operation_names ") }
+  #expect(names.count == 1, "\(plan)")
+  #expect(names.first?.hasSuffix("(service_id=?)") == true, "\(plan)")
+}
+
+/// Of the groups too, whose week's list may be of thousands: the findings are read once for them all.
+@Test func theDailyPassReadsTheFindingsOnceForTheWeeksGroups() async throws {
+  let (store, _) = try await makeStore()
+  let query = unnamedGroupsQuery(project: project, minutes: 0...10_080)
+  let plan = try await store.storedValues(["detail"], "EXPLAIN QUERY PLAN \(sql: query)")
+    .flatMap { $0 }
+  #expect(plan.first == "TEXT MATERIALIZE week", "\(plan)")
+  let findings = try #require(plan.firstIndex { $0.contains(" findings") }, "\(plan)")
+  // a list SQLite makes once, where a correlated subquery is run for each group
+  #expect(plan[findings - 1].hasPrefix("TEXT LIST SUBQUERY"), "\(plan)")
+  #expect(plan[..<findings].contains("TEXT SCAN week"), "\(plan)")
+}
+
+/// A brief reads three of a group's reports, which may be a million, each with its JSON: the index gives their order.
+@Test func aGroupsSampleReportsAreReadInTheIndexsOrder() async throws {
+  let (store, _) = try await makeStore()
+  let read = sampleReportsQueries(of: GroupID(rawValue: 1), newest: 2)
+  for query in [read.first, read.newest] {
+    let plan = try await store.storedValues(["detail"], "EXPLAIN QUERY PLAN \(sql: query)")
+      .flatMap { $0 }
+    let sorts = plan.contains { $0.contains("TEMP B-TREE") }
+    #expect(!sorts, "\(plan)")
+  }
 }
 
 @Test func aGroupsReportsAreFoundThroughAnIndex() async throws {
@@ -1409,6 +1467,39 @@ final class QueryEnd: Sendable {
   #expect(windows.first?.origins.map(\.before) == [runs(1, 1, failed: 1), runs(2, 20, failed: 1)])
   #expect(windows.first?.origins.map(\.after) == expected)
   #expect(seen == expected)
+}
+
+/// Two services may run an operation of one name, and a finding is of one of them.
+@Test func aFindingOfAnotherServicesOperationHidesNothingAtTheDailyPass() async throws {
+  let (store, _) = try await makeStore()
+  let (named, unnamed) = try await store.write { tx in
+    _ = try tx.insertProject(slug: "a")
+    let services = try ["ios", "android"].map {
+      try tx.ensureService(project: project, name: $0).id
+    }
+    for service in services {
+      let release = try tx.release(service: service, version: "1", build: "1", debugIDs: [])
+      let name = try tx.operationName("pay", service: service)
+      try tx.countOperation(
+        CountedOperation(
+          name: name, durationMicroseconds: 100_000, failed: true, overBudget: false, weight: nil,
+          origin: service), service: service, release: release, at: now)
+    }
+    func weeks() throws -> [ServiceID] {
+      try tx.read.unnamedOperationWeeks(
+        project: project, fromMinute: now.minute, toMinute: now.minute
+      ).map(\.service)
+    }
+    let before = try weeks()
+    _ = try tx.openUntracked(
+      project: project,
+      Untracked(
+        subject: .operation(service: services[0], name: "pay"), events: 1, exposure: .whole(1),
+        from: now, to: now), by: "vigil", at: now)
+    return (before == services, try weeks() == [services[1]])
+  }
+  #expect(named, "each has a week no finding names")
+  #expect(unnamed, "the other's alone, once one has a finding")
 }
 
 /// The daily pass leaves a problem to the deploy that has yet to judge it. One that holds its verdict back for a fix
