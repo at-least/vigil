@@ -1622,7 +1622,7 @@ What the server or an SDK needs is taken in this order:
    checks/ alone): both sides' types and calls are generated from one schema, sdk/swift/Schema/v1 of the apps and
    sdk/swift/Schema/server-v1 of the servers, so neither side's code can drift from the other's, and what it generates
    is plain Codable and kotlinx.serialization, which rules 1 and 2 take.
-6. SQLite is the owner's OneSQLite (github.com/at-least/OneSQLite, at an exact tag): SQLite's own interface is C, and OneSQLite holds
+6. SQLite is the owner's OneSQLite (github.com/at-least/one-sqlite, at an exact tag): SQLite's own interface is C, and OneSQLite holds
    by the compiler what this server asks of storage (no statement outside a transaction, no `await` while the writer is
    held, no value joined into a SQL literal as text; its one way round, `SQL(trusted:)`, the gate refuses), stops a read at its time limit, and carries SQLite itself, so the binary
    runs the one its tests ran, whatever the box's Debian holds.

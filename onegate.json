@@ -76,7 +76,7 @@
             "-I",
             "server/.build/debug/Modules",
             "-Xcc",
-            "-fmodule-map-file=server/.build/checkouts/OneSQLite/Sources/CSQLite/include/module.modulemap",
+            "-fmodule-map-file=server/.build/checkouts/one-sqlite/Sources/CSQLite/include/module.modulemap",
             "server/testdata/plants/await-in-store-write.swift"
           ],
           "fix": "mend the plant, as it has to build without PLANT"
@@ -92,7 +92,7 @@
             "-I",
             "server/.build/debug/Modules",
             "-Xcc",
-            "-fmodule-map-file=server/.build/checkouts/OneSQLite/Sources/CSQLite/include/module.modulemap",
+            "-fmodule-map-file=server/.build/checkouts/one-sqlite/Sources/CSQLite/include/module.modulemap",
             "server/testdata/plants/await-in-store-write.swift",
             "-D",
             "PLANT"

@@ -19,7 +19,7 @@ public enum Role {
   /// The packages server/Package.swift takes by URL, those server/SPEC.md section 10 lists that a stage has added so
   /// far: a stage that first needs another of that list adds its URL here.
   public static let serverPackages: Set<String> = [
-    "https://github.com/facebook/zstd.git", "https://github.com/at-least/OneSQLite.git",
+    "https://github.com/facebook/zstd.git", "https://github.com/at-least/one-sqlite.git",
     "https://github.com/hummingbird-project/hummingbird.git",
     "https://github.com/apple/swift-nio.git",
     "https://github.com/apple/swift-http-types.git",

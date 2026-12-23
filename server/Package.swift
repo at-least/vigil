@@ -28,7 +28,7 @@ let package = Package(
     // VigilServer, the servers' SDK, which TracedServer runs and the acceptance tests send by
     .package(path: "../sdk/swift-server"),
     // the owner's SQLite package, which carries SQLite itself; only Store and its tests import it
-    .package(url: "https://github.com/at-least/OneSQLite.git", exact: "0.15.0"),
+    .package(url: "https://github.com/at-least/one-sqlite.git", exact: "0.16.0"),
     // Swift has no official HTTP server library; Hummingbird 2 on SwiftNIO, and only the HTTP target imports it
     .package(url: "https://github.com/hummingbird-project/hummingbird.git", exact: "2.29.0"),
     // the base of Hummingbird and AsyncHTTPClient, named for its types HTTP reads (a body past its limit, the bound
@@ -67,12 +67,12 @@ let package = Package(
       name: "Store",
       dependencies: [
         "Domain", .product(name: "VigilWire", package: "swift"),
-        .product(name: "OneSQLite", package: "OneSQLite"),
+        .product(name: "OneSQLite", package: "one-sqlite"),
       ],
       swiftSettings: strict),
     .testTarget(
       name: "StoreTests",
-      dependencies: ["Store", "Domain", .product(name: "OneSQLite", package: "OneSQLite")],
+      dependencies: ["Store", "Domain", .product(name: "OneSQLite", package: "one-sqlite")],
       swiftSettings: strict),
     .target(name: "Blobs", dependencies: ["Domain"], swiftSettings: strict),
     .testTarget(name: "BlobsTests", dependencies: ["Blobs", "Domain"], swiftSettings: strict),
