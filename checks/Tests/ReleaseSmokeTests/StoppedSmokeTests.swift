@@ -71,7 +71,8 @@ private let hangsLater = """
       let path = try #require(ProcessInfo.processInfo.environment["PATH"])
       unsafe setenv("PATH", "\(folder.path):\(path)", 1)
       let box = try Box(container: "/nonexistent/vigil", packages: [], secondsToAnswer: 1)
-      let refused = #expect(throws: Refused.self) { try box.askTheServerToEnd() }
+      let errors = folder.appending(path: "stderr").path
+      let refused = #expect(throws: Refused.self) { try box.askTheServerToEnd(errors: errors) }
       print("refused: \(refused?.description ?? "")")
       box.killTheServer()
       box.remove()
@@ -80,6 +81,7 @@ private let hangsLater = """
   }
   let said = String(decoding: try #require(ended).standardOutputContent, as: UTF8.self)
   let lines = said.split(separator: "\n").map(String.init)
+  #expect(lines.contains("The server wrote no errors"), "\(said)")
   let name = try #require(lines.first { $0.hasPrefix("name: ") }?.dropFirst("name: ".count))
   #expect(
     lines.filter { $0.hasPrefix("refused: ") || $0.hasPrefix("release-smoke: ") } == [
@@ -90,6 +92,105 @@ private let hangsLater = """
       "release-smoke: the container \(name) may be left: once Docker answers, remove it with `docker rm -f \(name)`: "
         + "Docker did not answer within 1 s, and had said: waiting for the daemon",
     ], "\(said)")
+}
+
+/// Runs `script` as a server in a box of this machine, whose number is `pid` or, with none given, its own, and gives what
+/// its stop is refused with. The server is looked at once it wrote a line to its errors, and where `hasEnded` once it
+/// ended too.
+private func refusalOfTheStop(ofA script: String, pid: String = "$$", hasEnded: Bool) throws
+  -> String?
+{
+  try withFolder { folder in
+    let errors = folder.appending(path: "stderr").path
+    let server = try Running(
+      ["sh", "-c", "echo \(pid) >\(folder.path)/pid; \(script)"], output: .ofThisProcess,
+      errors: .file(errors))
+    let limit = ContinuousClock.now + .seconds(10)
+    while true {
+      let end = try server.howItEnded()
+      let said = try String(contentsOfFile: errors, encoding: .utf8)
+      if said.hasSuffix("\n"), !hasEnded || end != nil { break }
+      guard ContinuousClock.now < limit else { throw Refused("the server said '\(said)'") }
+      usleep(1_000)
+    }
+    do {
+      try stop(server, in: Box(here: "/nonexistent/vigil", data: folder.path), errors: errors)
+      return nil
+    } catch let refused as Refused {
+      return refused.description
+    }
+  }
+}
+
+/// One that ended with 0 before it was asked to end did not stop by the signal, whatever it ended with.
+@Test func aServerThatEndedByItselfIsRefused() throws {
+  let refused = try refusalOfTheStop(ofA: "echo the last words >&2; exit 0", hasEnded: true)
+  #expect(
+    refused == """
+      serve ended by itself with exit status 0, before it was sent SIGTERM
+      The end of the server's errors:
+      the last words
+      """)
+}
+
+/// The command that sends SIGTERM ends otherwise than with 0, as in a container whose server is gone: no end of the
+/// server's is waited for, which would be told as one after a SIGTERM.
+@Test func aSignalThatIsNotSentIsRefusedAtOnce() throws {
+  let began = ContinuousClock.now
+  // no process has this number, which is above the largest of either system
+  let refused = try #require(
+    try refusalOfTheStop(
+      ofA: "echo the last words >&2; exec sleep 600", pid: "99999999", hasEnded: false))
+  #expect(ContinuousClock.now - began < .seconds(5))
+  let lines = refused.split(separator: "\n")
+  #expect(
+    lines.first?.hasPrefix(
+      "the server was not sent SIGTERM: the command that sends it ended with exit status 1: ")
+      == true,
+    "\(refused)")
+  #expect(lines.first?.contains("o such process") == true, "\(refused)")
+  #expect(
+    lines.suffix(2) == ["The end of the server's errors:", "the last words"], "\(refused)")
+}
+
+@Test func aServerThatEndsWithZeroBySIGTERMIsNotRefused() throws {
+  let refused = try refusalOfTheStop(
+    ofA: "trap 'exit 0' TERM; echo ready >&2; while :; do sleep 0.05; done", hasEnded: false)
+  #expect(refused == nil)
+}
+
+/// A Docker that makes a container, and answers its removal with an error.
+private let refusesTheRemoval = """
+  #!/bin/sh
+  case "$*" in
+  "rm "*) echo "permission denied" >&2; exit 1 ;;
+  esac
+
+  """
+
+/// Docker answered here, so that what it said is what is to be mended, before the container is removed by hand.
+@Test func aRemovalThatDockerRefusesSaysWhatItSaid() async throws {
+  let ended = await #expect(
+    processExitsWith: .success, observing: [\.standardOutputContent]
+  ) {
+    try withFolder { folder in
+      let docker = folder.appending(path: "docker").path
+      try Data(refusesTheRemoval.utf8).write(to: URL(fileURLWithPath: docker))
+      try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: docker)
+      let path = try #require(ProcessInfo.processInfo.environment["PATH"])
+      unsafe setenv("PATH", "\(folder.path):\(path)", 1)
+      try Box(container: "/nonexistent/vigil", packages: []).remove()
+    }
+  }
+  let said = String(decoding: try #require(ended).standardOutputContent, as: UTF8.self)
+  let lines = said.split(separator: "\n").filter { $0.hasPrefix("release-smoke: ") }
+  #expect(lines.count == 1, "\(said)")
+  for words in [
+    " may be left: once what docker says here is mended, remove it with `docker rm -f vigil-release-smoke-",
+    ": docker rm ended with exit status 1: permission denied",
+  ] {
+    #expect(lines.first?.contains(words) == true, "\(said)")
+  }
 }
 
 /// Without Docker nothing was made, and the error says what is missing.
@@ -105,7 +206,7 @@ private let hangsLater = """
   let lines = said.split(separator: "\n").filter { $0.hasPrefix("release-smoke: ") }
   #expect(lines.count == 1, "\(said)")
   for words in [
-    " may be left: once Docker answers, remove it with `docker rm -f vigil-release-smoke-",
+    " may be left: once docker can be started, remove it with `docker rm -f vigil-release-smoke-",
     "no folder of the PATH holds docker (/nonexistent): install it",
   ] {
     #expect(lines.first?.contains(words) == true, "\(said)")

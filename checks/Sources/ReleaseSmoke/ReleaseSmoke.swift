@@ -117,6 +117,8 @@ struct Box {
 
   func remove() {
     guard let container else { return }
+    // what is mended before the command that removes it can do so
+    let first: String
     let why: String
     do {
       let (end, said) = try attempt(
@@ -124,30 +126,39 @@ struct Box {
         atASignal: .runsAsCleanup)
       switch end {
       case .exited(0): return
-      case .stopped: why = noAnswer + (said.isEmpty ? "" : ", and had said: \(said)")
-      case .exited, .signaled: why = "docker rm ended with \(end): \(said)"
+      case .stopped:
+        first = "once Docker answers"
+        why = noAnswer(having: said)
+      case .exited, .signaled:
+        first = "once what docker says here is mended"
+        why = "docker rm ended with \(end): \(said)"
       }
     } catch {
       // `docker run` may have failed before it made one, as where Docker is missing
+      first = "once docker can be started"
       why = "\(error)"
     }
     print(
-      "release-smoke: the container \(container) may be left: once Docker answers, remove it with "
+      "release-smoke: the container \(container) may be left: \(first), remove it with "
         + "`docker rm -f \(container)`: \(why)")
   }
 
-  /// Asks the server to end, as a part of the work, and answers what the command said where it did not send the signal,
-  /// nil where it did. One that hangs is refused at once: the signal may never have been sent, and a server that ended
-  /// all the same was not seen to end by it.
-  func askTheServerToEnd() throws -> String? {
+  /// Asks the server to end, as a part of the work. Refused at once where the command that sends the signal does not end
+  /// with 0, with what it said and the end of the server's own errors, at the path `errors`: the signal may never have
+  /// been sent, as where the server is gone already, and an end of the server's is then not seen to be by it.
+  func askTheServerToEnd(errors: String) throws {
     let (end, said) = try signalServer("TERM", atASignal: .endsAsWork)
     switch end {
-    case .exited(0): return nil
-    case .exited, .signaled: return "\(end): \(said)"
+    case .exited(0): return
+    case .exited, .signaled:
+      throw Refused(
+        "the server was not sent SIGTERM: the command that sends it ended with \(end): \(said)\n\(theErrors(at: errors))"
+      )
     case .stopped:
       throw Refused(
-        "the server was not seen to stop on SIGTERM: \(noAnswer), when the command that sends it was run. "
-          + "\(container == nil ? "Run" : "Once Docker answers, run") ReleaseSmoke again")
+        "the server was not seen to stop on SIGTERM: \(noAnswer(having: said)), when the command that sends it was run. "
+          + "\(container == nil ? "Run" : "Once Docker answers, run") ReleaseSmoke again\n\(theErrors(at: errors))"
+      )
     }
   }
 
@@ -160,7 +171,7 @@ struct Box {
       switch end {
       // otherwise than with 0 too, as where the server is gone already
       case .exited: return
-      case .stopped: why = noAnswer
+      case .stopped: why = noAnswer(having: said)
       case .signaled: why = "\(end): \(said)"
       }
     } catch {
@@ -172,9 +183,10 @@ struct Box {
           ?? ""))
   }
 
-  /// What did not answer where a program ran past its bound.
-  private var noAnswer: String {
+  /// What did not answer where a program ran past its bound, having `said` something or nothing.
+  private func noAnswer(having said: String) -> String {
     "\(container == nil ? "the shell" : "Docker") did not answer within \(secondsToAnswer) s"
+      + (said.isEmpty ? "" : ", and had said: \(said)")
   }
 
   /// Sends `signal` to the server by the pid serve's shell wrote: in a container the program run here is docker exec,
@@ -243,21 +255,35 @@ func smoke(_ box: Box, version: String, journal: Journal, errors: String) throws
     box.killTheServer()
     throw error
   }
-  // refused where it hangs, the server is given up unwaited, which ends it here, and a container goes with its removal
-  let notSent = try box.askTheServerToEnd()
+  try stop(server, in: box, errors: errors)
+  try refuseErrors(inJournal: journal.text)
+}
+
+/// Asks the server to end by SIGTERM, and refuses one that does not end with 0 by it within 10 s. Where this refuses
+/// before the server's end is seen, the server is given up unwaited, which ends one that runs here, and a container's
+/// goes with the container's removal.
+func stop(_ server: consuming Running, in box: Box, errors: String) throws {
+  // looked for before the signal: one that ended here takes the signal all the same until its end is taken
+  if let end = try server.howItEnded() {
+    throw Refused(
+      "serve ended by itself with \(end), before it was sent SIGTERM\n\(theErrors(at: errors))")
+  }
+  try box.askTheServerToEnd(errors: errors)
   switch try server.wait(upTo: 10) {
   case .ended(let end):
     guard end == .exited(0) else {
-      throw Refused("serve ended with \(end) after SIGTERM, not 0: \(tail(errors))")
+      throw Refused("serve ended with \(end) after SIGTERM, not 0\n\(theErrors(at: errors))")
     }
   case .running:
     box.killTheServer()
-    throw Refused(
-      "serve did not end within 10 s of SIGTERM"
-        + (notSent.map { ", which was not sent: the command that sends it ended with \($0)" } ?? "")
-    )
+    throw Refused("serve did not end within 10 s of SIGTERM\n\(theErrors(at: errors))")
   }
-  try refuseErrors(inJournal: journal.text)
+}
+
+/// The end of what the server wrote to its standard error, the file at `path`, as a refusal gives it.
+private func theErrors(at path: String) -> String {
+  let end = tail(path)
+  return end.isEmpty ? "The server wrote no errors" : "The end of the server's errors:\n\(end)"
 }
 
 /// The last lines of the file at `path`.
