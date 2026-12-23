@@ -283,6 +283,7 @@ private final class Checker: SyntaxVisitor {
     {
       refuseEnvironment(node, "ProcessInfo.processInfo.environment")
     }
+    refuseANamesBudget(node)
     if node.base == nil {
       return .visitChildren
     }
@@ -395,8 +396,36 @@ private final class Checker: SyntaxVisitor {
     }
   }
 
+  /// In a reader or a demangler: a budget it makes for itself rather than takes from its caller.
+  func refuseOwnBudget(_ node: FunctionCallExprSyntax) {
+    let takes = Role.budgetedReaders.union(Role.demanglers).subtracting(Role.budgetGivers)
+    if isSource, takes.contains(file.target), constructedType(node) == "WorkBudget" {
+      refuse(
+        node,
+        "\(file.target) takes its WorkBudget from its caller, whose entry sizes it by the input: take a "
+          + "`budget: inout WorkBudget` parameter")
+    }
+  }
+
+  /// In a reader or a demangler: a name's budget taken by itself, whose steps no one's budget is drawn for.
+  func refuseANamesBudget(_ node: MemberAccessExprSyntax) {
+    guard isSource, node.declName.baseName.text == "ofAName" else { return }
+    if Role.demanglers.contains(file.target) {
+      refuse(
+        node,
+        "\(file.target) takes a name's WorkBudget from its caller: take a `budget: inout WorkBudget` parameter"
+      )
+    } else if Role.budgetedReaders.contains(file.target) {
+      refuse(
+        node,
+        "a budget from `ofAName` is drawn from no other, so a file of many costly names is bounded by none: read the "
+          + "name in `try budget.readingAName { own in … }`, which draws its steps from the caller's `budget`"
+      )
+    }
+  }
+
   /// In a budgeted reader: a closure that iterates input as a loop does, unless its statement says why its bound needs
-  /// no draw, and a budget the reader makes for itself rather than takes from its caller.
+  /// no draw.
   func refuseUnbudgetedCall(_ node: FunctionCallExprSyntax, called: String?) {
     guard isSource, Role.budgetedReaders.contains(file.target) else { return }
     let isMethod = node.calledExpression.is(MemberAccessExprSyntax.self)
@@ -409,12 +438,6 @@ private final class Checker: SyntaxVisitor {
         "\(called) iterates input without drawing from the reader's WorkBudget: write a for loop that opens with "
           + "`try budget.step()`, or put `\(boundedMarker)<why its bound is a constant or already drawn>` on the "
           + "line before its statement")
-    }
-    if constructedType(node) == "WorkBudget", !Role.budgetGivers.contains(file.target) {
-      refuse(
-        node,
-        "\(file.target) takes its WorkBudget from its caller, whose entry sizes it by the input: take a "
-          + "`budget: inout WorkBudget` parameter")
     }
   }
 
@@ -474,6 +497,7 @@ private final class Checker: SyntaxVisitor {
           + "value in it as \\(value) and a part kept apart as \\(sql: part)")
     }
     refuseUnbudgetedCall(node, called: called)
+    refuseOwnBudget(node)
     let isFree = node.calledExpression.is(DeclReferenceExprSyntax.self)
     if isDecision, isFree, let called, cClockCalls.contains(called) {
       refuseClock(node, "\(called)(…)")

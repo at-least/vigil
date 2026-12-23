@@ -17,6 +17,8 @@ public enum Role {
   /// The readers that make a WorkBudget rather than take their caller's: Symbolicate gives each symbol file it parses
   /// one of the file's size.
   public static let budgetGivers: Set<String> = ["Symbolicate"]
+  /// The readers of one mangled name, each within the name's own budget, which `readingAName` gives.
+  public static let demanglers: Set<String> = ["CxxDemangle", "SwiftDemangle"]
   /// The packages server/Package.swift takes by URL, those server/SPEC.md section 10 lists that a stage has added so
   /// far: a stage that first needs another of that list adds its URL here.
   public static let serverPackages: Set<String> = [

@@ -445,6 +445,19 @@ func places(
     places("var budget = WorkBudget(bytes: .max, steps: .max)", target: "DebugInfo") == ["1:14"])
   #expect(places("var budget = WorkBudget(reading: 8)", target: "Tombstone") == ["1:14"])
   #expect(places("var budget = WorkBudget(reading: 8)", target: "Symbolicate") == [])
+  #expect(places("var budget = WorkBudget(reading: 8)", target: "SwiftDemangle") == ["1:14"])
+}
+
+/// A name's budget is given by `readingAName`, which draws the name's steps from who asks, so one taken by itself is
+/// refused, spelled with its type or not; what is no reader, as ReaderFuzz, may take one.
+@Test func aNamesBudgetIsTakenByItselfInNoReader() {
+  for target in ["DebugInfo", "Symbolicate", "CxxDemangle", "SwiftDemangle"] {
+    #expect(places("var own = WorkBudget.ofAName", target: target) == ["1:11"], "\(target)")
+    #expect(places("var own: WorkBudget = .ofAName", target: target) == ["1:23"], "\(target)")
+  }
+  #expect(places("var own = WorkBudget.ofAName", target: "ReaderFuzz") == [])
+  #expect(
+    places("let name = try budget.readingAName { own in read(&own) }", target: "DebugInfo") == [])
 }
 
 @Test func aDrawInANestedLoopOrClosureIsNotTheLoops() {
