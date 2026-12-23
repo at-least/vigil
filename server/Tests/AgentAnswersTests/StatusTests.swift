@@ -283,7 +283,8 @@ private func evidence(
 
 /// The unsymbolicated errors of a week outlast the gap their files were: once none is missing the setup brief says
 /// nothing of them, so the line names no brief and says when it goes. A file that was there and could not be read is no
-/// gap, and leaves each later crash unread too, so where there is one the line names the report that says why.
+/// gap, and may leave later crashes unread too until that is mended, so where there is one the line names the report that
+/// says why.
 @Test func unsymbolicatedErrorsNameTheReportThatSaysWhyAFileCouldNotBeRead() {
   let files = (1...5).map { DebugID(kind: .elf, id: "file\($0)") }
   func line(awaiting gaps: [DebugID], unreadable: ReportID? = nil) -> String {
@@ -317,8 +318,9 @@ private func evidence(
   let goes = ". These errors stay unread, and this line goes at 2026-12-17T21:59:00Z"
   #expect(settled.hasSuffix(missing + goes), "\(settled)")
   let unreadable =
-    ". A file that was there could not be read, and leaves its release's later crashes unread too: vigil event --id 7, "
-    + "the newest error it left unread, says why (does_not_parse, has_no_slice_of_its_id or past_its_budget)"
+    ". A file that was there could not be read, and until that is mended it may leave its release's later crashes unread "
+    + "too: vigil event --id 7, the newest error it left unread, says why (does_not_parse, has_no_slice_of_its_id or "
+    + "past_its_budget)"
   let there = line(awaiting: [], unreadable: ReportID(rawValue: 7))
   #expect(there.hasSuffix(missing + unreadable + goes), "\(there)")
   // of files still missing beside one that could not be read, the line leads to both

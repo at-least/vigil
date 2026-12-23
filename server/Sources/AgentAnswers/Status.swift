@@ -403,9 +403,9 @@ private struct StandingLine {
           : ", \(unread.awaited.count) still missing: vigil brief --id \(setupPrefix)\(place.project) lists them, "
             + "each with its step, as many as a brief holds")
         + (unread.newestUnreadable.map {
-          ". A file that was there could not be read, and leaves its release's later crashes unread too: vigil event "
-            + "--id \($0.rawValue), the newest error it left unread, says why (does_not_parse, has_no_slice_of_its_id "
-            + "or past_its_budget)"
+          ". A file that was there could not be read, and until that is mended it may leave its release's later crashes "
+            + "unread too: vigil event --id \($0.rawValue), the newest error it left unread, says why (does_not_parse, "
+            + "has_no_slice_of_its_id or past_its_budget)"
         } ?? "")
         + (unread.awaited.isEmpty
           ? ". These errors stay unread, and this line goes at \(shown(unread.endsAt))" : "")
