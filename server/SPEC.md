@@ -1476,7 +1476,9 @@ Each was met in the Go server this one replaces or in the Swift ports, but 16, w
   `anAndroidAppsCrashesAreBriefedWithTheirFrames`, run when `ANDROID_HOME` is set. VigilHarness's `withEmulator` starts
   the emulator and an adb server for the run alone, ends both when the test passed or failed, and fails the test where a
   process of them is left alive or holds a file open for writing outside the run's folder; its comment says
-  why the adb server is not shared. So runs on one machine share no device. The emulator takes the first pair of ports it
+  why the adb server is not shared. No adb command of a run starts a second server where the run's own has ended, as the
+  `adb reverse` the app reaches the server by ended with it: the test then fails, and the failure names that end. So
+  runs on one machine share no device. The emulator takes the first pair of ports it
   finds free: the test holds the pair it would take first and expects another; where another process holds that pair,
   the test says so on standard error and does not check which pair the emulator took. Of the emulators its adb server
   lists it expects its own alone. The test builds the e2e app's release with the SDK, runs

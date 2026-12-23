@@ -59,6 +59,11 @@
     }
   }
 
+  private let isAdbThere =
+    ProcessInfo.processInfo.environment["ANDROID_HOME"].map {
+      FileManager.default.isExecutableFile(atPath: "\($0)/platform-tools/adb")
+    } ?? false
+
   /// Runs `body` with a stand-in for the emulator's script, whose Android has booted at once, and one for adb, whose
   /// server is a sleep. The script holds `outside`.emulator open for writing and the server `outside`.adb, and the script
   /// is killed 2 s after `ending` is there, as a booted emulator takes that long to end once asked.
@@ -107,6 +112,88 @@
         environment: ["PATH=/usr/bin:/bin", "OUTSIDE=\(outside.path)", "ENDING=\(ending.path)"]
       ) { _ in try await body(ending) }
     }
+  }
+
+  /// Runs `body` with adb itself, but for its answer that Android has booted where `hasBooted`, and a stand-in for the
+  /// emulator's script, which first runs adb with the words `first` and then runs `adb devices` over and over, as an
+  /// emulator runs adb commands of its own, with a line in `calls` after each.
+  private func withAdb(
+    hasBooted: Bool, first: String,
+    _ body: (_ emulator: Emulator, _ calls: URL) async throws -> Void
+  ) async throws {
+    let android = try #require(ProcessInfo.processInfo.environment["ANDROID_HOME"])
+    try await withFolder { folder in
+      let sdk = folder.appending(path: "sdk")
+      let script = folder.appending(path: "emulator.sh")
+      let calls = folder.appending(path: "calls")
+      try writeProgram(
+        """
+        #!/bin/sh
+        case "$*" in
+          \(hasBooted ? "*getprop*) echo 1 ;;" : "")
+          *) exec "\(android)/platform-tools/adb" "$@" ;;
+        esac
+        """, to: sdk.appending(path: "platform-tools/adb"))
+      try writeProgram(
+        """
+        #!/bin/sh
+        "$ANDROID_HOME/platform-tools/adb" \(first)
+        mkdir -p "$1/avd/running"
+        echo port.serial=5554 >"$1/avd/running/pid_$$.ini"
+        while :; do
+          "$ANDROID_HOME/platform-tools/adb" devices
+          echo called >>"$CALLS"
+          sleep 0.05
+        done
+        """, to: script)
+      try await withEmulator(
+        script, sdk: sdk.path, environment: ["PATH=/usr/bin:/bin", "CALLS=\(calls.path)"]
+      ) { emulator in try await body(emulator, calls) }
+    }
+  }
+
+  /// A server started in place of the run's own, by the emulator's adb calls or the test's, has no `adb reverse` of the
+  /// test's, and one the test started also lists other emulators than the run's.
+  @Test(.enabled(if: isAdbThere, "ANDROID_HOME names no Android SDK with adb"))
+  func whereTheRunsAdbServerHasEndedNoOtherIsStartedAndTheFailureSaysSo() async throws {
+    let refusal = await #expect(throws: HarnessError.self) {
+      try await withAdb(hasBooted: true, first: "version") { emulator, calls in
+        /// adb as a test's body runs it, which has none of the run's variables.
+        func adb(_ words: [String]) throws -> (end: ChildEnd, text: String) {
+          try run(
+            emulator.adb[0], emulator.adb.dropFirst() + words, environment: ["PATH=/usr/bin:/bin"],
+            in: calls.deletingLastPathComponent())
+        }
+        func count() throws -> Int {
+          try String(contentsOf: calls, encoding: .utf8).split(separator: "\n").count
+        }
+        #expect(try adb(["devices"]).end == .exited(0), "the run's adb server runs")
+        #expect(try adb(["kill-server"]).end == .exited(0))
+        // of two calls of the emulator's that end from now on, the second began after the server's end
+        let before = try count()
+        let hasCalled = try await becomesTrue { try count() >= before + 2 }
+        #expect(hasCalled, "the emulator's adb calls ended")
+        let asked = try adb(["devices"])
+        #expect(asked.end == .exited(1), "an adb server answered: \(asked.text)")
+        throw HarnessError(description: "adb devices: \(asked.end)")
+      }
+    }
+    let said = refusal?.description ?? ""
+    for words in [
+      "while the test ran, the run's adb server had ended", "adb server killed by remote request",
+      "What the test then failed with: adb devices: exited(1)",
+    ] {
+      #expect(said.contains(words), "\(said)")
+    }
+  }
+
+  @Test(.enabled(if: isAdbThere, "ANDROID_HOME names no Android SDK with adb"))
+  func anAdbServerThatEndsBeforeAndroidHasBootedIsNamedAtOnce() async throws {
+    let refusal = await #expect(throws: HarnessError.self) {
+      try await withAdb(hasBooted: false, first: "kill-server") { _, _ in }
+    }
+    let said = refusal?.description ?? ""
+    #expect(said.contains("before Android had booted, the run's adb server had ended"), "\(said)")
   }
 
   /// The refusal holds the emulator's end, the error the test threw and the file the adb server holds outside the run's

@@ -5,7 +5,8 @@
   public struct Emulator: Sendable {
     /// `emulator-<console port>`, as adb names it.
     public let serial: String
-    /// The words of an adb command to this emulator, by the run's own adb server; the command's own words follow.
+    /// The words of an adb command to this emulator, by the run's own adb server; the command's own words follow. Where
+    /// that server has ended the command fails: it starts no other.
     public let adb: [String]
   }
 
@@ -31,7 +32,10 @@
   /// run takes another pair and another folder.
   ///
   /// Each run has an adb server of its own too, at a port of its own. One shared by the machine's runs ends with the run that
-  /// started it, and a device's `adb reverse`, by which the app reaches the test's server, ends with the adb server.
+  /// started it, and a device's `adb reverse`, by which the app reaches the test's server, ends with the adb server. So no
+  /// client of the run's starts another where that one has ended, `body`'s, the emulator's own and this function's alike:
+  /// it would lack what `body` had set up, and one that `body` started would lack the variables given here and list other
+  /// emulators than the run's. A `body` that throws once the server has ended fails by a refusal that says so.
   public func withEmulator<T>(
     _ script: URL, sdk: String, environment: [String],
     _ body: (Emulator) async throws -> T
@@ -51,12 +55,17 @@
       // adb looks for emulators from 5555 up to this port, and so at none: the run's own tells it of itself, and
       // another run's is no device of this one's
       ("ADB_LOCAL_TRANSPORT_MAX_PORT", "5553"),
+      // the emulator runs adb commands of its own, most of them once Android has booted
+      ("ANDROID_ADB_SERVER_ADDRESS", clientsHost),
     ]
     let variables =
       environment.filter { variable in !own.contains { variable.hasPrefix("\($0.0)=") } }
       + own.map { "\($0.0)=\($0.1)" }
-    let adb = ["\(sdk)/platform-tools/adb", "-P", "\(adbPort)"]
-    try startAdbServer(adb, port: adbPort, environment: variables, in: folder)
+    let program = "\(sdk)/platform-tools/adb"
+    let adb = [program, "-H", clientsHost, "-P", "\(adbPort)"]
+    try startAdbServer(
+      [program, "-H", "localhost", "-P", "\(adbPort)"], port: adbPort, environment: variables,
+      in: folder)
     let written = ["emulator.out", "emulator.err"].map { folder.appending(path: $0) }
     let result: Result<T, any Error>
     var outside: Result<[String], any Error> = .success([])
@@ -67,7 +76,10 @@
       do {
         let emulator = try await booted(
           child, adb: adb, environment: variables, in: folder, written: written)
-        result = await whileItRuns(child, written: written) { try await body(emulator) }
+        result = await whileItRuns(
+          child, written: written,
+          adbServersEnd: { endOfAdbServer(adb, environment: variables, in: folder) },
+          { try await body(emulator) })
       } catch {
         result = .failure(error)
       }
@@ -77,8 +89,7 @@
       result = .failure(error)
     }
     var faults: [String] = []
-    // it answers 0 where none runs. A server that a client started anew after the run's own ended has no folder in its
-    // environment, so the look below does not see it: this ends whichever answers at the port
+    // it answers 0 where none runs
     do {
       let ending = try run(
         "/usr/bin/timeout", [adbLimit] + adb + ["kill-server"], environment: variables, in: folder)
@@ -144,14 +155,23 @@
     return try result.get()
   }
 
-  /// Runs `body`, and where it threw and `child`, the emulator, has ended, answers a failure that says so, with the
-  /// body's own error after it: that one names only a device adb did not find. Where `body` returned all the same, the
-  /// emulator's end is said on standard error alone.
+  /// Runs `body`, and where it threw and `child`, the emulator, or the run's adb server has ended, answers a failure that
+  /// says so, with the body's own error after it: that one names only a device or a server adb did not find. Where `body`
+  /// returned all the same, the end is said on standard error alone.
   private func whileItRuns<T>(
-    _ child: Child, written: [URL], _ body: () async throws -> T
+    _ child: Child, written: [URL], adbServersEnd: () -> String?, _ body: () async throws -> T
   ) async -> Result<T, any Error> {
     do {
       let answer = try await body()
+      if let end = adbServersEnd() {
+        FileHandle.standardError.write(
+          Data(
+            """
+            withEmulator: when the test's body returned, \(end)
+            The body threw nothing, so this fails no test.
+
+            """.utf8))
+      }
       if !child.isRunning, let end = await child.end {
         FileHandle.standardError.write(
           Data(
@@ -164,18 +184,28 @@
       return .success(answer)
     } catch {
       let failure = error
+      // each thing the test ran on that had ended
+      var ends: [String] = []
+      if let end = adbServersEnd() { ends.append("while the test ran, \(end)") }
       // adb misses the device before the emulator's end is known here, by a second or two where it was asked to end: so
-      // a body that throws while its emulator runs on is answered only after `waitedBeforeGivingUp`
-      let hasEnded = (try? await becomesTrue { !child.isRunning }) ?? !child.isRunning
-      guard hasEnded, let end = await child.end else { return .failure(failure) }
+      // a body that throws while its emulator runs on is answered only after `waitedBeforeGivingUp`, but where the adb
+      // server's end says why already
+      let hasEnded =
+        ends.isEmpty
+        ? (try? await becomesTrue { !child.isRunning }) ?? !child.isRunning : !child.isRunning
+      if hasEnded, let end = await child.end {
+        ends.append(
+          """
+          the emulator ended while the test ran: found \(end); wanted it running until the test had ended; fix: \
+          \(whyItEnded)
+          \(whatWasWritten(to: written))
+          """)
+      }
+      guard !ends.isEmpty else { return .failure(failure) }
       return .failure(
         HarnessError(
-          description: """
-            the emulator ended while the test ran: found \(end); wanted it running until the test had ended; fix: \
-            \(whyItEnded)
-            \(whatWasWritten(to: written))
-            What the test then failed with: \(failure)
-            """))
+          description: (ends + ["What the test then failed with: \(failure)"])
+            .joined(separator: "\n")))
     }
   }
 
@@ -184,6 +214,39 @@
     what it wrote, below, says why. A signaled(\(SIGKILL)) with no word of why there is most likely \
     the kernel's, at the memory limit of the session or the container the test runs in: give it more, or run less beside it.
     """
+
+  /// What the run's adb server is called by in every command but the one that starts it. adb takes a server at
+  /// `localhost`, or at no host named, for one of its own, and starts another where none answers; one at an address it
+  /// takes for another machine's, and fails with "cannot start server on remote host".
+  private let clientsHost = "127.0.0.1"
+
+  /// That the run's adb server has ended, where it has: nil while it answers. No client of the run's starts another, so
+  /// one that answers is the one that withEmulator started.
+  private func endOfAdbServer(
+    _ adb: [String], environment: [String], in folder: URL
+  ) -> String? {
+    let command = (adb + ["devices"]).joined(separator: " ")
+    let asked: (end: ChildEnd, text: String)
+    do {
+      asked = try run(
+        "/usr/bin/timeout", [adbLimit] + adb + ["devices"], environment: environment, in: folder)
+    } catch {
+      return """
+        whether the run's adb server had ended is not known: \(command), run by /usr/bin/timeout: found \(error); \
+        wanted it run and its output read; fix: of the error not known, look at what it names
+        """
+    }
+    guard asked.end != .exited(0) else { return nil }
+    return """
+      the run's adb server had ended, and with it each `adb reverse`, by which the app reaches the test's server: \
+      \(command): found \(asked.end) and "\(asked.text)"; wanted exit 0, by the server that ran since before the \
+      emulator; fix: what it wrote, below, says why. "killed by remote request" is a client's kill-server, or a client \
+      of another version of adb, which "callchain" names with what ran it: have it name another port. Nothing there of an \
+      end is a signal's: the kernel's at a memory limit (`journalctl -k`), or a kill by pid or name. exited(124) is \
+      timeout's, after \(adbLimit) s: the server runs and does not answer, so look at the machine's load
+      \(whatWasWritten(to: [folder.appending(path: "adb.\(getuid()).log")]))
+      """
+  }
 
   /// Starts the run's adb server, and refuses a port at which one answered already: another's, which its owner ends.
   private func startAdbServer(
@@ -220,6 +283,9 @@
             one that no run needs.
             \(whatWasWritten(to: written))
             """)
+      }
+      if let end = endOfAdbServer(adb, environment: environment, in: folder) {
+        throw HarnessError(description: "before Android had booted, \(end)")
       }
       if let port = try consolePort(in: folder) {
         let serial = "emulator-\(port)"
