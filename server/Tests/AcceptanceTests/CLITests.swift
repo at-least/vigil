@@ -44,6 +44,8 @@ import VigilHarness
       (["tool-calls", "--help"], "USAGE: vigil-admin tool-calls"),
       (["version", "--help"], "USAGE: vigil version"),
       (["--help"], "USAGE: vigil <subcommand>"),
+      ([], "USAGE: vigil <subcommand>"),
+      (["help"], "USAGE: vigil <subcommand>"),
     ]
     for (arguments, usage) in helps {
       let help = try await server.run(arguments)

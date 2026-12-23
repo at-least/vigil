@@ -661,8 +661,12 @@ private let adminSource = RepositoryFile(
     struct KeyCommand: AsyncParsableCommand {
       static let configuration = CommandConfiguration(
         commandName: "key", subcommands: [Create.self, List.self])
-      struct Create: AsyncParsableCommand {}
-      struct List: AsyncParsableCommand {}
+      struct Create: AsyncParsableCommand {
+        static let configuration = CommandConfiguration(commandName: "create")
+      }
+      struct List: AsyncParsableCommand {
+        static let configuration = CommandConfiguration(commandName: "list")
+      }
     }
     struct ServiceCommand: AsyncParsableCommand {
       static let configuration = CommandConfiguration(
@@ -674,7 +678,9 @@ private let adminSource = RepositoryFile(
     struct TokenCommand: AsyncParsableCommand {
       static let configuration = CommandConfiguration(
         commandName: "token", subcommands: [Create.self])
-      struct Create: AsyncParsableCommand {}
+      struct Create: AsyncParsableCommand {
+        static let configuration = CommandConfiguration(commandName: "create")
+      }
     }
     """)
 
@@ -691,7 +697,7 @@ private let adminSource = RepositoryFile(
     places(routes, "  /// `vigil init\n  /// ` or vigil\n  /// init") == [
       "\(routes):1", "\(routes):2",
     ])
-  #expect(places(routes, "  run vigil\n  key create shop") == ["\(routes):1"])
+  #expect(places(routes, "\"\"\"\n  run vigil\n  key create shop\n  \"\"\"") == ["\(routes):2"])
   #expect(places("DESIGN.md", "Its key is made by `vigil\nkey create`.") == ["DESIGN.md:1"])
   #expect(places("DESIGN.md", "on the box vigil runs vigil key create") == ["DESIGN.md:1"])
   #expect(places("scripts/a.sh", "# what vigil\n# init makes") == ["scripts/a.sh:1"])
@@ -705,6 +711,50 @@ private let adminSource = RepositoryFile(
   #expect(adminCommands([]).map(\.place) == [adminSource.path])
 }
 
+/// A command whose name is not known is one no text is read for, so the check says it.
+@Test func anAdminCommandWhoseNameIsNotKnownIsRefused() {
+  func findings(_ old: String, _ new: String) -> [Finding] {
+    let source = adminSource.text.replacing(old, with: new)
+    #expect(source != adminSource.text, "\(old)")
+    return adminCommands([
+      RepositoryFile(path: adminSource.path, text: source),
+      RepositoryFile(path: "README.md", text: "vigil init"),
+    ])
+  }
+  let box =
+    "names `vigil init`: write `vigil-admin init`, by which an admin command is run on the box with the service's "
+    + "settings and user"
+  let readme = Finding(place: "README.md:1", message: box)
+  // one that is declared in another file
+  #expect(
+    findings("struct KeyCommand", "struct Other") == [
+      Finding(
+        place: "\(adminSource.path):4",
+        message:
+          "VigilAdmin lists KeyCommand.self, and the check of how texts name an admin command finds no struct KeyCommand "
+          + "in this file: declare it here, or have adminCommands in checks/Sources/GateChecks/AdminCommands.swift read the "
+          + "file it is in too"), readme,
+    ])
+  // one that the library names by its type, and one nested in another
+  #expect(
+    findings("commandName: \"token\", ", "") == [
+      Finding(
+        place: "\(adminSource.path):26",
+        message:
+          "TokenCommand has no commandName that is one string literal, so neither VigilAdmin.takes nor the check of how "
+          + "texts name an admin command knows how it is typed: write commandName: \"<the word it is typed by>\" in its "
+          + "CommandConfiguration"), readme,
+    ])
+  #expect(
+    findings("commandName: \"list\"", "").map(\.place) == ["\(adminSource.path):15", "README.md:1"])
+  // a list that is no list of types
+  #expect(
+    findings("[Create.self, List.self]", "keyCommands").map(\.message) == [
+      "KeyCommand lists keyCommands, and the check of how texts name an admin command reads a list of types alone: write "
+        + "each command there as <its type>.self", box,
+    ])
+}
+
 @Test func aTextThatNamesNoAdminCommandOfTheBinaryIsSound() {
   for (path, text) in [
     ("RUNBOOK.md", "run vigil-admin key list shop, then `vigil fix --id 7`"),
@@ -716,6 +766,11 @@ private let adminSource = RepositoryFile(
       "server/Sources/Store/Store.swift", "  /// What a call says to vigil\n  init(path: String) {}"
     ),
     ("sdk/A.kt", "    /** vigil\n     */\n    init {"),
+    // a longer word that begins as a command
+    ("DESIGN.md", "vigil initTracing, vigil init_db and vigil key create-all"),
+    // code above code
+    ("server/Sources/Store/Store.swift", "  let sdk = vigil\n  init(path: String) {}"),
+    ("scripts/a.sh", "run vigil\ninit now"),
     // a literal that ends, and a comment after code, above code
     ("server/Sources/Store/Store.swift", "  let name = \"vigil\"\n  init(path: String) {}"),
     (

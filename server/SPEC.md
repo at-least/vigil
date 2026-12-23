@@ -1554,9 +1554,10 @@ Each was met in the Go server this one replaces or in the Swift ports, but 16, w
   - The servers' SDK shows a server the types of its set-up alone (`serverSDKTypes`): its spans and its handler are given
     as swift-distributed-tracing's and swift-log's.
   - An admin command is named `vigil-admin`, as it is run on the box (5.5), in the documents and in what the Swift, the
-    Kotlin and the shell scripts say, but for the harness, which runs the binary itself. The commands are read from
-    `VigilAdmin` (server/Sources/vigil/Admin.swift), the root the binary parses them under, so their own usage says
-    `vigil-admin` too. A file of another kind is not read.
+    Kotlin and the shell scripts say. Not read are the harness, which runs the binary itself, checks/, the testdata
+    folders, THIRD_PARTY_NOTICES.md and a file of another kind. The commands are read from `VigilAdmin`
+    (server/Sources/vigil/Admin.swift), the root the binary parses them under, so their own usage says `vigil-admin` too;
+    each it lists is declared in that file and says its `commandName`.
   - A value two languages or two programs must each write is one in all of them, read in its own unit: the table
     `sharedValues` of checks/Sources/GateChecks/SharedValues.swift names each with what breaks when one differs. The
     lines an SDK writes of its own (`vigil.queue status=full`) have the same words in both of the apps', and each of the
