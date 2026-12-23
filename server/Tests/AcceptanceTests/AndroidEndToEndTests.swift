@@ -13,14 +13,13 @@
   /// 30 s: the next launch sends what Android recorded, and its `am start -S` stops the app first. The record is the
   /// wait, not the process's name alone: a process Android has started but not yet named for its app is none to
   /// `pidof`, and the next launch then stopped it before it crashed, a death that is no crash and makes no group.
-  private func waitForTheCrash(adb: String, serial: String, _ crashes: Int) async throws {
+  private func waitForTheCrash(adb: [String], _ crashes: Int) async throws {
     var records = ""
     for _ in 0..<60 {
-      records = try command([
-        adb, "-s", serial, "shell", "dumpsys", "activity", "exit-info", package,
-      ])
+      records = try command(
+        adb + ["shell", "dumpsys", "activity", "exit-info", package])
       // pidof exits 1 when no process has the name
-      let running = try outcome([adb, "-s", serial, "shell", "pidof", package])
+      let running = try outcome(adb + ["shell", "pidof", package])
       if records.components(separatedBy: "(APP CRASH(").count - 1 == crashes,
         running.end == .exited(1)
       {
@@ -35,10 +34,10 @@
 
   /// Waits until the app's SDK says in logcat that it kept the settings it asked for, at most 30 s: the server's
   /// `settings: answered` comes before the app has them, and the next launch's `am start -S` would end it without.
-  private func waitForTheKeptSettings(adb: String, serial: String) async throws {
+  private func waitForTheKeptSettings(adb: [String]) async throws {
     var said = ""
     for _ in 0..<60 {
-      said = try command([adb, "-s", serial, "logcat", "-d", "-s", "System.err:W"])
+      said = try command(adb + ["logcat", "-d", "-s", "System.err:W"])
       if said.contains("vigil kept the settings it asked for") { return }
       try await Task.sleep(for: .milliseconds(500))
     }
@@ -46,6 +45,49 @@
       description:
         "30 s after the first launch \(package) has not said it kept its settings; its System.err:\n\(said)"
     )
+  }
+
+  /// Has Android make the app's activity anew in its running process, as a configuration change does, by turning the
+  /// night mode on, and waits until the app's onCreate has returned once more in that process, at most 30 s. A freshly
+  /// booted Android changes its configuration by itself for some seconds, so without this an app that cannot be made
+  /// anew would fail only in the runs that meet one.
+  private func recreateTheActivity(adb: [String]) async throws {
+    // the pid of the process that wrote each: the app's own writes it once onCreate has returned, and Android's
+    // wm_relaunch_activity comes before the app is asked to
+    func creations() throws -> [Substring] {
+      try command(
+        adb + ["logcat", "-d", "-v", "threadtime", "-b", "events", "-s", "wm_on_create_called"]
+      ).split(separator: "\n").filter { $0.contains("\(package).MainActivity") }
+        .map { $0.split(separator: " ")[2] }
+    }
+    let before = try creations()
+    // `am start -W` returned once the launch's activity was drawn, so its line is there
+    let process = try #require(
+      before.last,
+      """
+      found no line wm_on_create_called of \(package).MainActivity in Android's events after its first launch; wanted \
+      one, which its process writes once onCreate has returned; fix: have onCreate return
+      """)
+    let made = before.count { $0 == process }
+    try command(adb + ["shell", "cmd", "uimode", "night", "yes"])
+    for _ in 0..<60 {
+      if try creations().count(where: { $0 == process }) > made { return }
+      try await Task.sleep(for: .milliseconds(500))
+    }
+    let relaunches = try command(adb + ["logcat", "-d", "-b", "events"]).split(separator: "\n")
+      .filter { $0.contains(package) && $0.contains("wm_relaunch") }
+    throw HarnessError(
+      description: """
+        30 s after the night mode was turned on, onCreate of \(package).MainActivity has not returned once more in the \
+        process \(process): found \(made) lines wm_on_create_called of it in Android's events, as before; wanted one \
+        more; fix: where Android asked the app to, by a line wm_relaunch below, have onCreate return when it runs again \
+        in one process: the crash log below holds what it threw. Where there is no such line the fix is not known: look \
+        at whether `cmd uimode night yes` changed the mode.
+        Android's lines wm_relaunch of the app:
+        \(relaunches.joined(separator: "\n"))
+        Android's crash log:
+        \(try command(adb + ["logcat", "-d", "-b", "crash"]))
+        """)
   }
 
   /// Waits until the project has `count` groups, every report read, for 180 rounds of a second: the SDK sends on its 30 s
@@ -66,23 +108,48 @@
 
   /// What tells a run's launches apart, for a count that is not the expected one: the journal's line of each batch
   /// stored (a `"session":true` is a launch's start) and each report read, ActivityManager's lines of the app's process
-  /// starts and deaths since the install, where a start `for top-activity` is Android's own relaunch and `for
+  /// starts and deaths, where a start `for top-activity` is Android's own relaunch and `for
   /// next-top-activity` the test's, and Android's exit record of each process, with its reason as it is now.
-  private func launchesSeen(_ server: Server, adb: String, serial: String) throws -> String {
+  private func launchesSeen(_ server: Server, adb: [String]) throws -> String {
     let stored = try server.journal().filter {
       $0.contains("\"ingest: ") || $0.contains("\"worker: ")
     }
-    let processes = try command([adb, "-s", serial, "logcat", "-d", "-s", "ActivityManager:I"])
+    let processes = try command(adb + ["logcat", "-d", "-s", "ActivityManager:I"])
       .split(separator: "\n").map(String.init).filter { line in
         line.contains(package)
           && ["Start proc", "has died", "Killing", "Force stopping"].contains { line.contains($0) }
       }
-    let records = try command([
-      adb, "-s", serial, "shell", "dumpsys", "activity", "exit-info", package,
-    ]).split(separator: "\n").map(String.init).filter {
+    let records = try command(
+      adb + ["shell", "dumpsys", "activity", "exit-info", package]
+    ).split(separator: "\n").map(String.init).filter {
       $0.contains("pid=") || $0.contains("reason=")
     }
     return (stored + processes + records).joined(separator: "\n")
+  }
+
+  /// Listens on each of `ports` of 127.0.0.1 that nothing listens on yet, and answers the sockets: all of them are then
+  /// held, by this process or by another.
+  private func holdPorts(_ ports: [UInt16]) -> [Int32] {
+    ports.compactMap { port in
+      let listener = socket(AF_INET, Int32(SOCK_STREAM.rawValue), 0)
+      // a port no process holds any more, whose last connection the kernel still keeps, can be listened on
+      var isReused: Int32 = 1
+      unsafe setsockopt(
+        listener, SOL_SOCKET, SO_REUSEADDR, &isReused, socklen_t(MemoryLayout<Int32>.size))
+      var address = sockaddr_in()
+      address.sin_family = sa_family_t(AF_INET)
+      address.sin_addr.s_addr = unsafe inet_addr("127.0.0.1")
+      address.sin_port = port.bigEndian
+      let isListening = withUnsafePointer(to: &address) { pointer in
+        unsafe pointer.withMemoryRebound(to: sockaddr.self, capacity: 1) { target in
+          unsafe bind(listener, target, socklen_t(MemoryLayout<sockaddr_in>.size)) == 0
+            && listen(listener, 1) == 0
+        }
+      }
+      if isListening { return listener }
+      close(listener)
+      return nil
+    }
   }
 
   /// A release build of the e2e app, as an app ships one (the SDK, R8, an NDK library), run on the emulator: its
@@ -94,15 +161,37 @@
   @Test(.enabled(if: androidHome != nil, "ANDROID_HOME names no Android SDK"))
   func anAndroidAppsCrashesAreBriefedWithTheirFrames() async throws {
     guard let androidHome else { return }
-    // the machine has one emulator and one install of the e2e app: two runs at once read each other's crashes
-    try await withMachineLock("emulator", holder: checkout.path) {
-      let adb = "\(androidHome)/platform-tools/adb"
+    // the pair of ports an emulator takes first is held, so this run's has to find another. What listens on 5555 is also
+    // what an adb server that looks for emulators lists as one, emulator-5554
+    let taken = holdPorts([5554, 5555])
+    defer { for descriptor in taken { close(descriptor) } }
+    if taken.count != 2 {
+      FileHandle.standardError.write(
+        Data(
+          """
+          anAndroidAppsCrashesAreBriefedWithTheirFrames: this test could not listen on both 5554 and 5555, as another \
+          process holds one (`ss -ltnp`), so it does not check that its emulator takes another pair: where it does, that is \
+          because of that process
+
+          """.utf8))
+    }
+    try await withEmulator(
+      checkout.appending(path: "e2e/android/emulator.sh"), sdk: androidHome,
+      environment: ProcessInfo.processInfo.environment.map { "\($0.key)=\($0.value)" }
+    ) { emulator in
+      // where another process held the pair, it may have ended since, and this run's emulator taken it
+      if taken.count == 2 {
+        #expect(emulator.serial != "emulator-5554", "this test holds 5554 and 5555")
+      }
+      let adb = emulator.adb
+      // `-s` before devices changes nothing: every device of the server is listed, a phone on USB too
+      let emulators = try command(adb + ["devices"]).split(separator: "\n")
+        .filter { $0.hasPrefix("emulator-") }
+      #expect(
+        emulators == ["\(emulator.serial)\tdevice"],
+        "the run's adb server lists its own emulator alone")
       let app = checkout.appending(path: "e2e/android")
-      guard
-        let serial = try command(["./emulator.sh"], in: app).split(separator: "\n").last.map(
-          String.init)
-      else { throw HarnessError(description: "e2e/android/emulator.sh printed no serial") }
-      let abi = try command([adb, "-s", serial, "shell", "getprop", "ro.product.cpu.abi"])
+      let abi = try command(adb + ["shell", "getprop", "ro.product.cpu.abi"])
         .trimmingCharacters(in: .whitespacesAndNewlines)
       try command(["./gradlew", "-q", "-Pabi=\(abi)", "assembleRelease"], in: app)
       let apk = app.appending(path: "app/build/outputs/apk/release/app-release.apk")
@@ -131,25 +220,16 @@
             #expect(try await sendRecords(server, key: key, start).status == 200)
           }
 
-          // a new install: Android forgets an uninstalled app's exit records, so the run reads this build's alone
-          _ = try outcome([adb, "-s", serial, "uninstall", package])
-          try command([adb, "-s", serial, "install", apk.path])
-          // launchesSeen reads this run's lines alone
-          try command([adb, "-s", serial, "logcat", "-c"])
+          try command(adb + ["install", apk.path])
           guard let serverPort = server.url.port else {
             throw HarnessError(description: "the harness server's URL \(server.url) names no port")
           }
           let port = "tcp:\(serverPort)"
-          try command([adb, "-s", serial, "reverse", port, port])
-          defer {
-            // the app goes first: a connection to a removed reverse aborts adb's server
-            _ = try? outcome([adb, "-s", serial, "shell", "am", "force-stop", package])
-            _ = try? outcome([adb, "-s", serial, "reverse", "--remove", port])
-          }
+          try command(adb + ["reverse", port, port])
           func launch(_ extra: [String] = []) throws {
             try command(
-              [
-                adb, "-s", serial, "shell", "am", "start", "-W", "-S", "-n",
+              adb + [
+                "shell", "am", "start", "-W", "-S", "-n",
                 "\(package)/.MainActivity",
                 "--es", "vigil", "http://127.0.0.1:\(serverPort)", "--es", "key", key,
               ] + extra)
@@ -157,10 +237,11 @@
           // the install's first launch has no settings: it asks for them, counts no session, and its logged error
           // goes alone; the launches after it are sampled at the rate 1 vigil answers
           try launch()
-          try await waitForTheKeptSettings(adb: adb, serial: serial)
+          try await waitForTheKeptSettings(adb: adb)
+          try await recreateTheActivity(adb: adb)
           for (crashes, crash) in zip(1..., ["jvm", "native"]) {
             try launch(["--es", "crash", crash])
-            try await waitForTheCrash(adb: adb, serial: serial, crashes)
+            try await waitForTheCrash(adb: adb, crashes)
           }
           // this launch logs an error inside an operation, and reads the two deaths from Android and sends them at
           // once; its tick sends the logged error, and its lines with the operation, as the launch is sampled (the
@@ -181,12 +262,12 @@
           } catch let error as HarnessError {
             throw HarnessError(
               description:
-                "\(error.description)\n\(try launchesSeen(server, adb: adb, serial: serial))")
+                "\(error.description)\n\(try launchesSeen(server, adb: adb))")
           }
           // the three launches after the first, sampled, sent their starts: with the baseline's four sessions and
           // 1.0's two, nine; each crash went under the launch it ended, sampled, so two of them crashed
           let counted = try await sessions(server, token: agent, "android")
-          let seen = counted == (9, 2) ? "" : try launchesSeen(server, adb: adb, serial: serial)
+          let seen = counted == (9, 2) ? "" : try launchesSeen(server, adb: adb)
           #expect(counted == (9, 2), "\(seen)")
           return agent
         }
@@ -198,11 +279,12 @@
           let findings = rows.filter { $0.kind == "finding" }
           let rules = findings.map { $0.rule ?? "" }
           #expect(gaps.isEmpty, "a setup gap is left: \(rows)")
-          #expect(rules == ["newError", "newError", "newError"], "\(rows)")
           var briefs = ""
           for finding in findings {
             briefs += try await brief(server, token: agent, finding.id)
           }
+          // the briefs name what a finding beside the three is of, which its row does not
+          #expect(rules == ["newError", "newError", "newError"], "\(rows)\n\(briefs)")
           // CartLoader.load, which R8 renamed and inlined, retraced by the uploaded mapping
           #expect(
             briefs.contains("app.vigil.e2e.CartLoader.load (CartLoader.java:8)"), "\(briefs)")

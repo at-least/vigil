@@ -1461,12 +1461,16 @@ Each was met in the Go server this one replaces or in the Swift ports, but 16, w
   of e2e/android's Gradle build, and opens a launch as `Vigil.start` does, but for Android's `Context`, which no JVM
   has. Two operations each make a request to a `TracedServer`, which answers one and fails the other: the app's
   operation, the server's spans under it and the server's lines are read back as one trace, of each.
-- **Android end to end** on Linux, on an emulator (API 34, e2e/android, started by its emulator.sh), AcceptanceTests'
-  `anAndroidAppsCrashesAreBriefedWithTheirFrames`, run when `ANDROID_HOME` is set, one run at a time on a machine
-  (VigilHarness's `withMachineLock`, an flock whose file names its holder: checkouts are tested in
-  parallel on one machine, and two runs on the one emulator read each other's crashes): it builds the e2e app's release
-  with the SDK, runs `release.sh` (mapping, native libraries, registration with the APK's version and build) against a
-  harness server, deploys that release by the emulator's install beside two of the test's after a baseline, crashes
+- **Android end to end** on Linux, on an emulator of the run's own (API 34, e2e/android/emulator.sh), AcceptanceTests'
+  `anAndroidAppsCrashesAreBriefedWithTheirFrames`, run when `ANDROID_HOME` is set. VigilHarness's `withEmulator` starts
+  the emulator and an adb server for the run alone, ends both when the test passed or failed, and fails the test where a
+  process of them is left alive or holds a file open for writing outside the run's folder; its comment says
+  why the adb server is not shared. So runs on one machine share no device. The emulator takes the first pair of ports it
+  finds free: the test holds the pair it would take first and expects another; where another process holds that pair,
+  the test says so on standard error and does not check which pair the emulator took. Of the emulators its adb server
+  lists it expects its own alone. The test builds the e2e app's release with the SDK, runs
+  `release.sh` (mapping, native libraries, registration with the APK's version and build) against a harness server,
+  deploys that release by the emulator's install beside two of the test's after a baseline, crashes
   Java and native code, relaunches, which logs an error from a class R8 renamed, and asserts through the CLI, an hour
   later by the clock lever, that each crash's and the logged error's new_error brief names the retraced and
   symbolicated frames, the logged error's past the SDK's own, and that the project has no setup gap. Its three launches
@@ -1508,8 +1512,9 @@ Each was met in the Go server this one replaces or in the Swift ports, but 16, w
   before it judges anything, with a planted case of each rule. checks/ and the server are built with SwiftPM's native
   build system (the Swift SDK and the servers' SDK with the default one, as an app and a user's server build them), deprecated but rebuilding an edit in seconds
   where the default one's planning alone takes about 10. The server's tests are a step for each system, as each builds
-  and runs some that the other does not, so a pass names the tests it left. One run holds the machine at a time, a
-  second waiting and saying so, as two checkouts' runs would share its cores and its one Android emulator.
+  and runs some that the other does not, so a pass names the tests it left. Of the runs that share a home's
+  `~/.cache/onegate/locks`, one holds the machine at a time, a second waiting and saying so, as two checkouts' runs
+  would share its cores. Runs with a home each, that folder not shared, do not wait for each other.
 - **The repository's checks** are checks/'s too, run with those of section 7 over the files git lists (those it has
   and, but for the first check, those not yet added and not ignored), each with a planted case in its tests and a
   refusal when it reads too little:
