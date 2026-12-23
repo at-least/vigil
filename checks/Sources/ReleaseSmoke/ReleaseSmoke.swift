@@ -236,7 +236,8 @@ private func askEverything(
   let asked = try attempt(
     box.words(
       "VIGIL_URL=http://127.0.0.1:\(port) VIGIL_TOKEN=\(secret) \(box.program) status"))
-  guard asked.end == .exited(0), asked.text.contains(#""lines":"#) else {
+  // an answer's first line is its tool's name
+  guard asked.end == .exited(0), asked.text.hasPrefix("status\n") else {
     throw Refused(
       "vigil status, the binary's own HTTP client, answered \(asked.end): \(asked.text)")
   }
