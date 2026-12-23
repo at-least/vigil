@@ -10,3 +10,44 @@ public func shown(_ time: Timestamp) -> String {
   guard milliseconds > 0 else { return whole }
   return whole.dropLast() + "." + String(String(1_000 + milliseconds).dropFirst()) + "Z"
 }
+
+/// The time `text` writes as `shown` does; nil for any other form, a day alone or an offset from UTC among them.
+public func time(shown text: String) -> Timestamp? {
+  var whole = text
+  var milliseconds: Int64 = 0
+  if let point = text.firstIndex(of: ".") {
+    let fraction = text[text.index(after: point)...]
+    guard fraction.utf8.count == 4, fraction.last == "Z", let given = Int64(fraction.dropLast())
+    else { return nil }
+    milliseconds = given
+    whole = text[..<point] + "Z"
+  }
+  guard let date = try? Date.ISO8601FormatStyle().parse(whole) else { return nil }
+  let time = Timestamp(
+    clampingMilliseconds: Int64(date.timeIntervalSince1970) * 1_000 + milliseconds)
+  // what the parser takes and `shown` does not write is another form
+  return shown(time) == text ? time : nil
+}
+
+/// The time a query reads, whole milliseconds as `shown` writes them, both ends among them.
+public struct Window: Equatable, Sendable {
+  public var from: Timestamp
+  public var to: Timestamp
+  /// Where the kept data starts, when the window reaches before it.
+  public var keptFrom: Timestamp?
+
+  public init(from: Timestamp, to: Timestamp, keptFrom: Timestamp?) {
+    self.from = from
+    self.to = to
+    self.keptFrom = keptFrom
+  }
+
+  /// The first time of the window any row is kept of.
+  public var first: Timestamp { max(from, keptFrom ?? from) }
+  /// The last microsecond of its last millisecond: what arrived within it is shown at it.
+  public var last: Timestamp { to.adding(999) }
+  /// The minutes it touches, by which counts are kept.
+  public var minutes: ClosedRange<Int64> { first.minute...max(first, last).minute }
+  /// The hours it touches, by which installs are kept.
+  public var hours: ClosedRange<Int64> { first.hour...max(first, last).hour }
+}

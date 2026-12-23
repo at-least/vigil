@@ -1,7 +1,7 @@
 import Blobs
 import Budget
 public import Domain
-public import Foundation
+import Foundation
 import Grouping
 import Keep
 import Reports
@@ -155,14 +155,5 @@ extension Service {
       try tx.dropBodyAndContext(of: report.id)
     }
     return !keeps
-  }
-
-  /// The report and its body, nil once the body is no longer kept.
-  public func report(_ id: ReportID) async throws(QueryRefusal) -> (StoredReport, body: Data?)? {
-    guard let report = try await query({ tx in try tx.report(id) }) else {
-      return nil
-    }
-    guard let key = report.blobKey else { return (report, nil) }
-    return (report, try body(key))
   }
 }

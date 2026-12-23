@@ -178,7 +178,7 @@ func status(_ server: Server, token: String) async throws -> ReadStatus {
   try await withServer { server in
     let agent = [(name: "Authorization", value: "Bearer \(try await createToken(server, "a"))")]
     for (path, headers, status) in [
-      ("/health", [], 200), ("/api/v1/projects", agent, 200), ("/api/v1/projects", [], 401),
+      ("/health", [], 200), ("/api/v1/status", agent, 200), ("/api/v1/status", [], 401),
       ("/nothing", [], 404),
     ] {
       let get = try await server.send(.get, path, headers: headers)

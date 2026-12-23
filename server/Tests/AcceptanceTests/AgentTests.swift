@@ -110,19 +110,11 @@ func newErrors(
     try await withServer(in: folder, clockOffsetSeconds: 2 * hourSeconds) { server in
       try await waitForTheStartPasses(server)
       try await must(server, token: agent, ["note", "--id", "1", "--text", acting])
-      struct Groups: Decodable {
-        struct Row: Decodable {
-          var id: Int64
-        }
-        var rows: [Row]
-      }
-      let listed = try await verb(server, token: agent, ["groups", "--project", "shop"])
-      let group = try #require(
-        try JSONDecoder().decode(Groups.self, from: Data(listed.stdout.utf8)).rows.first?.id)
+      let group = try #require(try await groups(server, token: agent).first?.id)
+      let ofShop = ["--project", "shop", "--service", "android"]
       for tool in [
-        ["findings", "--all"], ["groups", "--project", "shop"],
-        ["events", "--project", "shop", "--group", "\(group)"], ["event", "--id", "1"],
-        ["deploys", "--project", "shop"], ["brief", "--id", "1"], ["status"],
+        ["findings", "--all"], ["groups"] + ofShop, ["groups"] + ofShop + ["--group", "\(group)"],
+        ["event", "--id", "1"], ["brief", "--id", "1"], ["status"],
       ] {
         let run = try await verb(server, token: agent, tool)
         #expect(run.end == .exited(0), "\(tool): \(run.stderr) \(run.stdout)")
@@ -134,28 +126,13 @@ func newErrors(
     }
   }
   for (surface, answer) in shown {
-    // a JSON answer is read as its reader decodes it, so an escape counts as the character it names
-    let json = try? JSONSerialization.jsonObject(with: Data(answer.utf8))
-    let text = json.map { strings(in: $0).joined(separator: "\n") } ?? answer
-    let found = text.unicodeScalars.filter { scalars.contains($0) }.map(\.value)
+    let found = answer.unicodeScalars.filter { scalars.contains($0) }.map(\.value)
     #expect(found == [], "\(surface)")
-    if ["findings --all, dismissed", "groups --project shop"].contains(surface) {
+    if ["findings --all, dismissed", "event --id 1"].contains(surface) {
       // the text beside them stands, and what a client wrote as six plain characters is no escape
-      #expect(text.contains("gnp.exe"), "\(surface): \(text)")
-      #expect(text.contains("\\u001b"), "\(surface): \(text)")
+      #expect(answer.contains("gnp.exe"), "\(surface): \(answer)")
+      #expect(answer.contains(#"\\u001b"#), "\(surface): \(answer)")
     }
-  }
-}
-
-/// Every string of a decoded JSON value, its objects' keys among them.
-private func strings(in json: Any) -> [String] {
-  switch json {
-  case let text as String: [text]
-  case let array as [Any]: array.flatMap(strings)
-  // lookup: JSONSerialization's own object
-  case let object as [String: Any]:
-    object.keys.sorted().flatMap { [$0] + strings(in: object[$0] as Any) }
-  default: []
   }
 }
 

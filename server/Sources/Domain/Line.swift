@@ -22,7 +22,7 @@ public struct Line: Equatable, Sendable {
 
 /// The SDKs' four severities, in rising order. A line of another word is no line the server keeps: ingest counts it
 /// unreadable.
-public enum Severity: String, Equatable, Sendable, Codable, Comparable {
+public enum Severity: String, Equatable, Sendable, Codable, Comparable, CaseIterable {
   case info, warn, error, fatal
 
   private var rank: Int {

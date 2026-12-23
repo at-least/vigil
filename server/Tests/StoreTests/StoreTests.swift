@@ -317,8 +317,8 @@ let launch = ReportLaunch(
 }
 
 /// A line and an operation keep what ingest gave them, each in its own column: the trace that joins them, the
-/// attributes as JSON, the weight ingest set, whether the install was sampled. The trace reads (stage 26) and the
-/// operations' windows (stage 24) read these.
+/// attributes as JSON, the weight ingest set, whether the install was sampled. `ReadTx.trace` and the
+/// operations' windows read these.
 @Test func aLineAndAnOperationAreStoredAsIngestGaveThem() async throws {
   let (store, _) = try await makeStore()
   let span = SpanRef(
@@ -482,6 +482,12 @@ let launch = ReportLaunch(
 
 @Test func aGroupsInstallsAreExactUpToTheirCapAnHour() async throws {
   let (store, _) = try await makeStore()
+  @Sendable func report(_ index: Int, _ release: ReleaseID) -> WaitingReport {
+    WaitingReport(
+      id: ReportID(rawValue: Int64(index + 1)), projectID: project, serviceID: service,
+      releaseID: release, instance: "i\(index)", receivedAt: now, kind: .androidExit,
+      blobKey: "r\(index)", counts: true, launch: launch, attempts: 0)
+  }
   let counted = try await store.write { tx in
     _ = try tx.insertProject(slug: "a")
     _ = try tx.ensureService(project: project, name: "ios")
@@ -491,27 +497,28 @@ let launch = ReportLaunch(
     #expect(
       try tx.group(
         service: service, fingerprint: "f", title: "t", outcome: .crash, release: release) == group)
-    return try (0...installsPerHour).map { index in
-      let report = WaitingReport(
-        id: ReportID(rawValue: Int64(index + 1)), projectID: project, serviceID: service,
-        releaseID: release,
-        instance: "i\(index)", receivedAt: now, kind: .androidExit, blobKey: "r\(index)",
-        counts: true, launch: launch, attempts: 0)
-      return try tx.countError(report, in: group)
-    }
+    return try (0...installsPerHour).map { try tx.countError(report($0, release), in: group) }
   }
   #expect(counted == Array(1...installsPerHour + 1))
   let installs = try await store.read { tx in
-    try tx.groupInstalls(GroupID(rawValue: 1), fromHour: 0, toHour: .max)
+    try tx.groupInstalls(GroupID(rawValue: 1), hours: 0...Int64.max)
   }
   #expect(installs == GroupInstalls(installs: installsPerHour, isAtLeast: true))
+  // a release's cap is its own: the next one's install is kept in an hour whose cap the first reached
+  let ofNext = try await store.write { tx in
+    let next = try tx.release(service: service, version: "2", build: "2", debugIDs: [])
+    _ = try tx.countError(report(0, next), in: GroupID(rawValue: 1))
+    return try tx.read.groupInstalls(
+      GroupID(rawValue: 1), hours: now.hour...now.hour, release: next)
+  }
+  #expect(ofNext == GroupInstalls(installs: 1, isAtLeast: false))
   let shares = try await store.storedValues(
     ["dimension", "value", "count"],
     "SELECT dimension, value, count FROM group_shares ORDER BY dimension")
   #expect(
     shares == [
-      ["TEXT device_model", "TEXT Pixel 8", "INTEGER \(installsPerHour + 1)"],
-      ["TEXT os_version", "TEXT 14", "INTEGER \(installsPerHour + 1)"],
+      ["TEXT device_model", "TEXT Pixel 8", "INTEGER \(installsPerHour + 2)"],
+      ["TEXT os_version", "TEXT 14", "INTEGER \(installsPerHour + 2)"],
     ])
 }
 
@@ -662,20 +669,69 @@ let launch = ReportLaunch(
     ])
 }
 
-/// The logs tool's and the brief's reads of lines search the index over (service, time) first (SPEC section 4).
-@Test func linesAreFoundThroughTheirServicesTimeIndex() async throws {
+/// Every read of an agent's queries that can meet many rows seeks them in an index of SPEC section 4 by what it was
+/// asked: its table's step in SQLite's plan names the index and each column the seek holds to.
+@Test func eachQueryReadsItsRowsThroughAnIndex() async throws {
   let (store, _) = try await makeStore()
-  for query in [
-    linesQuery(project: project, instance: nil, from: now, to: now.adding(10), skip: 0, limit: 10),
-    linesQuery(project: project, instance: "a", from: now, to: now.adding(10), skip: 0, limit: 10),
-    lastLinesQuery(project: project, instance: "a", from: now, to: now.adding(10), limit: 10),
-  ] {
+  let window = Window(from: now, to: now.adding(3_600_000_000), keptFrom: nil)
+  let shop = ServiceID(rawValue: 1)
+  func lines(_ severities: [Severity]?) -> SQL {
+    linePageQuery(
+      service: shop,
+      LineFilter(
+        severities: severities, instance: "a", attribute: Attribute(key: "k", value: "v"), text: "x"
+      ),
+      window: window, skip: 0, limit: 10)
+  }
+  let trace = traceQueries(service: shop, "0a")
+  let cases: [(query: SQL, seeks: [String])] = [
+    (
+      groupsQuery(service: shop, window: window, skip: 0, limit: 10),
+      ["error_minutes USING INDEX error_minutes_by_time (release_id=? AND minute>? AND minute<?)"]
+    ),
+    (
+      groupEventsQuery(GroupID(rawValue: 1), window: window, skip: 0, limit: 10),
+      ["reports USING INDEX reports_by_group (group_id=? AND received_at>? AND received_at<?)"]
+    ),
+    (
+      operationNamesQuery(service: shop, window: window, skip: 0, limit: 10),
+      [
+        "operation_minutes USING INDEX sqlite_autoindex_operation_minutes_1 (service_id=? AND name=? AND minute>? AND minute<?)"
+      ]
+    ),
+    (
+      problemReasonsQuery(service: shop, name: "checkout", window: window, limit: 10),
+      [
+        "operations USING INDEX operations_problems (service_id=? AND name=? AND release_id=? AND received_at>? AND received_at<?)"
+      ]
+    ),
+    (lines(nil), ["lines USING INDEX lines_by_time (service_id=? AND at>? AND at<?)"]),
+    (
+      lines([.warn, .error]),
+      Array(
+        repeating:
+          "lines USING INDEX lines_by_severity (service_id=? AND severity=? AND at>? AND at<?)",
+        count: 2)
+    ),
+    (
+      trace.operations, ["operations USING INDEX operations_by_trace (trace_id=? AND service_id=?)"]
+    ),
+    (trace.lines, ["lines USING INDEX lines_by_trace (trace_id=? AND service_id=?)"]),
+    (trace.errors, ["reports USING INDEX reports_by_trace (trace_id=? AND service_id=?)"]),
+    (
+      lastLinesQuery(project: project, instance: "a", from: now, to: now.adding(10), limit: 10),
+      ["lines USING INDEX lines_by_time (service_id=? AND at>? AND at<?)"]
+    ),
+  ]
+  for (query, seeks) in cases {
     let plan = try await store.storedValues(["detail"], "EXPLAIN QUERY PLAN \(sql: query)")
-    #expect(
-      plan.flatMap { $0 }.contains {
-        $0.contains("USING INDEX lines_by_time (service_id=? AND at>? AND at<?)")
-      },
-      "\(plan)")
+      .flatMap { $0 }
+    let table = try #require(seeks.first?.prefix { $0 != " " })
+    // a row a seek found is then read by its id
+    let steps = plan.filter {
+      $0.contains(" \(table) ") && !$0.hasSuffix("USING INTEGER PRIMARY KEY (rowid=?)")
+    }
+    #expect(steps.map { $0.replacing("TEXT SEARCH ", with: "") } == seeks, "\(plan)")
   }
 }
 
@@ -1008,27 +1064,6 @@ final class QueryEnd: Sendable {
   }
   // the reopening deploy logs its recurrence where it reopens, which settles it then
   #expect(settled == [true, false, false])
-}
-
-/// An error no group holds is listed for the project only when its sender was in production: a debug launch's is
-/// judged by nothing, so its missing files are no one's to upload.
-@Test func aDebugErrorThatJoinedNoGroupIsNotListedAmongTheUngrouped() async throws {
-  let (store, _) = try await makeStore()
-  let read = Symbolication.done(Resolved(outcome: .crash, unreadTrace: nil, exceptions: []))
-  let listed = try await store.write { tx in
-    _ = try tx.insertProject(slug: "a")
-    _ = try tx.ensureService(project: project, name: "ios")
-    let release = try tx.release(service: service, version: "1", build: "1", debugIDs: [])
-    for (key, counts) in [("production", true), ("debug", false)] {
-      let id = try tx.insertReport(
-        service: service, release: release, instance: key, at: now, kind: .androidExit,
-        dedupeKey: key, loggedAt: nil, blobKey: "reports/\(key)", counts: counts, launch: launch)
-      try tx.setSymbolication(read, of: try #require(id))
-    }
-    return try tx.read.ungroupedErrors(
-      project: project, from: now, to: now, beforeID: nil, limit: 10)
-  }
-  #expect(listed.map(\.event.instance) == ["production"])
 }
 
 /// A debug launch's report, still waiting for the worker, holds no production deploy's verdict back: it counts toward
@@ -1427,4 +1462,145 @@ final class QueryEnd: Sendable {
   let plan = try await store.storedValues(["detail"], "EXPLAIN QUERY PLAN \(sql: query)")
   #expect(
     plan.flatMap { $0 }.contains { $0.contains("INDEX findings_open (project_id=?)") }, "\(plan)")
+}
+
+/// A page past the first goes on in the order the first began: the names by their problems, then by their runs.
+@Test func aServicesOperationsAreThoseWithMostProblemsThenMostRunsPageByPage() async throws {
+  let (store, _) = try await makeStore()
+  let window = Window(from: now, to: now, keptFrom: nil)
+  try await store.write { tx in
+    _ = try tx.insertProject(slug: "a")
+    _ = try tx.ensureService(project: project, name: "ios")
+    let release = try tx.release(service: service, version: "1", build: "1", debugIDs: [])
+    for (name, runs, failed) in [("browse", 9, 0), ("add", 3, 0), ("pay", 2, 2), ("log in", 5, 1)] {
+      #expect(try tx.operationName(name, service: service) == name)
+      for run in 0..<runs {
+        try tx.countOperation(
+          CountedOperation(
+            name: name, durationMicroseconds: 1_000, failed: run < failed, overBudget: false,
+            weight: Estimated(weight: 1), origin: service),
+          service: service, release: release, at: now)
+      }
+    }
+  }
+  let pages = try await store.read { tx in
+    try [0, 3].map {
+      try tx.operationNames(service: service, window: window, skip: $0, limit: 3)
+    }
+  }
+  #expect(pages.map(\.names) == [["pay", "log in", "browse"], ["add"]])
+  #expect(pages.map(\.among) == [4, 4])
+}
+
+@Test func aServicesGroupsAreThoseWithMostEventsPageByPage() async throws {
+  let (store, _) = try await makeStore()
+  let window = Window(from: now, to: now, keptFrom: nil)
+  try await store.write { tx in
+    _ = try tx.insertProject(slug: "a")
+    _ = try tx.ensureService(project: project, name: "ios")
+    let release = try tx.release(service: service, version: "1", build: "1", debugIDs: [])
+    for (title, events) in [("one", 1), ("three", 3), ("two", 2)] {
+      let group = try tx.group(
+        service: service, fingerprint: title, title: title, outcome: .crash, release: release)
+      for index in 0..<events {
+        _ = try tx.countError(
+          WaitingReport(
+            id: ReportID(rawValue: Int64(index + 1)), projectID: project, serviceID: service,
+            releaseID: release, instance: "i", receivedAt: now, kind: .androidExit,
+            blobKey: "r\(index)", counts: true, launch: launch, attempts: 0), in: group)
+      }
+    }
+  }
+  let pages = try await store.read { tx in
+    try [0, 2].map {
+      try tx.groups(service: service, window: window, releases: 1, skip: $0, limit: 2)
+    }
+  }
+  #expect(pages.map { $0.groups.map(\.title) } == [["three", "two"], ["one"]])
+  #expect(pages.map(\.among) == [3, 3])
+}
+
+private func storedOperation(_ trace: String, span: Int, reason: String?) -> StoredOperationInput {
+  StoredOperationInput(
+    name: "pay", span: SpanRef(traceID: trace, spanID: "\(span)"), parentSpanID: nil,
+    startedAt: now, durationMicroseconds: 1_000, outcome: .failed, reason: reason, attributes: [],
+    count: 1, weight: Estimated(weight: 1), sampled: true, origin: service, isRoot: true,
+    counts: true, isProblem: true)
+}
+
+/// Why it failed is counted most first, each reason with the trace of the problem that arrived last of it.
+@Test func anOperationsReasonsAreMostFirstEachWithItsNewestTrace() async throws {
+  let (store, _) = try await makeStore()
+  let window = Window(from: now, to: now, keptFrom: nil)
+  let reasons = try await store.write { tx in
+    _ = try tx.insertProject(slug: "a")
+    _ = try tx.ensureService(project: project, name: "ios")
+    let release = try tx.release(service: service, version: "1", build: "1", debugIDs: [])
+    for (index, reason) in ["http 500", "timeout", "timeout"].enumerated() {
+      _ = try tx.insertOperation(
+        storedOperation("t\(index)", span: index, reason: reason), service: service,
+        release: release, instance: "i", receivedAt: now)
+    }
+    return try tx.read.problemReasons(service: service, name: "pay", window: window, limit: 5)
+  }
+  #expect(reasons.map(\.reason) == ["timeout", "http 500"])
+  #expect(reasons.map(\.kept) == [2, 1])
+  #expect(reasons.map(\.newestTraceID) == ["t2", "t0"])
+}
+
+/// A client names its trace's id, so another project's may be the same and any number of rows stand under one: a trace is
+/// read in the services asked for, in each the first to arrive, and says that there are more.
+@Test func aTraceIsReadInItsServicesUpToItsBoundInEach() async throws {
+  let (store, _) = try await makeStore()
+  try await store.write { tx in
+    for (slug, rows) in [("a", 1), ("b", maxTraceRows + 1)] {
+      let project = try #require(try tx.insertProject(slug: slug))
+      let service = try tx.ensureService(project: project, name: "ios").id
+      let release = try tx.release(service: service, version: "1", build: "1", debugIDs: [])
+      for index in 0..<rows {
+        _ = try tx.insertOperation(
+          storedOperation("0a", span: index, reason: slug), service: service, release: release,
+          instance: "i", receivedAt: now)
+      }
+    }
+  }
+  let (one, other, both) = try await store.read { tx in
+    let services = [ServiceID(rawValue: 1), ServiceID(rawValue: 2)]
+    return (
+      try tx.trace("0a", services: [services[0]]), try tx.trace("0a", services: [services[1]]),
+      try tx.trace("0a", services: services)
+    )
+  }
+  #expect(one.operations.map(\.reason) == ["a"])
+  #expect(!one.hasMore)
+  #expect(other.operations.map(\.spanID) == (0..<maxTraceRows).map(String.init))
+  #expect(other.hasMore)
+  #expect(both.operations.count == maxTraceRows + 1)
+  #expect(both.hasMore)
+}
+
+/// How many lines were left out at a page's first time counts those the page's filter takes alone, or the page after it
+/// would leave out lines no page showed.
+@Test func aPagesSkippedLinesAreThoseOfItsFilter() async throws {
+  let (store, _) = try await makeStore()
+  let window = Window(from: now, to: now.adding(1_000_000), keptFrom: nil)
+  let pages = try await store.write { tx in
+    _ = try tx.insertProject(slug: "a")
+    _ = try tx.ensureService(project: project, name: "ios")
+    let release = try tx.release(service: service, version: "1", build: "1", debugIDs: [])
+    for (severity, message) in [
+      (Severity.info, "a"), (.warn, "b"), (.error, "c"), (.info, "d"), (.warn, "e"),
+    ] {
+      try tx.insertLine(
+        Line(at: now, severity: severity, message: message), weight: Estimated(weight: 1),
+        contextOf: nil, service: service, release: release, instance: "i", receivedAt: now)
+    }
+    return try [nil, [Severity.warn, .error]].map {
+      try tx.read.linePage(
+        service: service, LineFilter(severities: $0, instance: nil, attribute: nil, text: nil),
+        window: window, skip: 2, limit: 1)
+    }
+  }
+  #expect(pages.map(\.skippedAtItsFirst) == [2, 2])
+  #expect(pages.map { $0.lines.map(\.message) } == [["c", "d"], ["e"]])
 }

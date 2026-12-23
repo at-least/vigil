@@ -36,9 +36,10 @@ public struct Answer: Sendable {
   /// Adds a table of `rows`, left out whole when there is none. `sentence` is the server's own words, which run to the
   /// line's end after the last column. `isCut` says that more rows follow the given ones. Where not every row is shown,
   /// `cut` words it for the head line, given how many are, and `next` is the call that reads on, the answer's last line.
+  /// `keeping` of its first rows are cut only once no other table has a row left to cut.
   public mutating func add<Row>(
     _ name: String, _ rows: [Row], _ columns: [Column<Row>],
-    sentence: (name: String, words: (Row) -> String)? = nil, isCut: Bool = false,
+    sentence: (name: String, words: (Row) -> String)? = nil, isCut: Bool = false, keeping: Int = 0,
     cut: @escaping @Sendable (Int) -> String, next: (@Sendable (Int) -> String)? = nil
   ) {
     guard !rows.isEmpty else { return }
@@ -60,7 +61,7 @@ public struct Answer: Sendable {
     tables.append(
       WrittenTable(
         fields: "\(name): " + names.joined(separator: " "), rows: written, isCut: isCut,
-        cut: { oneLine(cut($0)) }, next: following))
+        kept: min(keeping, written.count), cut: { oneLine(cut($0)) }, next: following))
   }
 
   /// The answer as it is sent: its head line whole, and of the tables, in their order, the first rows that fit in
@@ -83,15 +84,17 @@ public struct Answer: Sendable {
           separator: "\n"))
     }
     // the last table's last rows go first: each goes whole, and what was cut is said again of what is left
-    for table in tables.indices.reversed() {
-      while shown[table] > 0 {
-        let excess = written().utf8.count - maxBytes
-        guard excess > 0 else { return written() }
-        // as many rows as hold the excess, one at least
-        var freed = 0
-        while shown[table] > 0, freed < excess {
-          shown[table] -= 1
-          freed += tables[table].rows[shown[table]].utf8.count + 1
+    for kept in [tables.map(\.kept), tables.map { _ in 0 }] {
+      for table in tables.indices.reversed() {
+        while shown[table] > kept[table] {
+          let excess = written().utf8.count - maxBytes
+          guard excess > 0 else { return written() }
+          // as many rows as hold the excess, one at least
+          var freed = 0
+          while shown[table] > kept[table], freed < excess {
+            shown[table] -= 1
+            freed += tables[table].rows[shown[table]].utf8.count + 1
+          }
         }
       }
     }
@@ -99,11 +102,35 @@ public struct Answer: Sendable {
   }
 }
 
+/// The answer of as many of a page's `count` first rows as `maxAnswerBytes` hold with the tables that name what those rows
+/// share, one at least: tables of what every row shares would push each row out, and the page's next call would be the
+/// same one again.
+func fitting(_ count: Int, _ answer: (Int) -> Answer) -> String {
+  func whole(_ rows: Int) -> String? {
+    let text = answer(rows).text(atMost: .max)
+    return text.utf8.count <= maxAnswerBytes ? text : nil
+  }
+  if let text = whole(count) { return text }
+  var fits = 1
+  var isPast = count
+  while isPast - fits > 1 {
+    let middle = (fits + isPast) / 2
+    if whole(middle) == nil {
+      isPast = middle
+    } else {
+      fits = middle
+    }
+  }
+  return answer(fits).text(atMost: maxAnswerBytes)
+}
+
 /// A table as written, before the answer's bound.
 private struct WrittenTable: Sendable {
   var fields: String
   var rows: [String]
   var isCut: Bool
+  /// How many of its first rows go last.
+  var kept: Int
   var cut: @Sendable (Int) -> String
   var next: (@Sendable (Int) -> String)?
 }
@@ -152,14 +179,16 @@ public struct Column<Row> {
     }
   }
 
-  /// A client's attributes, each `"key"="value"`, a comma between two, those past `maxBytes` counted.
+  /// A client's attributes, each `"key"="value"`, a comma between two, a value at most `maxValueBytes` of itself, and
+  /// those past `maxBytes` counted.
   public static func untrusted(
-    _ name: String, attributes: @escaping (Row) -> [Attribute], atMost maxBytes: Int
+    _ name: String, attributes: @escaping (Row) -> [Attribute], atMost maxBytes: Int,
+    eachAtMost maxValueBytes: Int = maxFieldBytes
   ) -> Column {
     Column(name: name, isUntrusted: true) { row in
       list(
         attributes(row).map {
-          quoted($0.key, atMost: maxFieldBytes) + "=" + quoted($0.value, atMost: maxFieldBytes)
+          quoted($0.key, atMost: maxFieldBytes) + "=" + quoted($0.value, atMost: maxValueBytes)
         }, atMost: maxBytes)
     }
   }

@@ -112,38 +112,6 @@ func sendRecords(_ server: Server, key: String, _ body: Data, gzipped: Bool = fa
     .post, "/" + API.SendRecords.path, headers: headers, body: gzipped ? try gzip(body) : body)
 }
 
-/// A tool's answer as the API writes it.
-struct Answer: Decodable {
-  struct About: Decodable {
-    var noData: Bool
-    var fromMs: Int64?
-    var toMs: Int64?
-    var partialFromMs: Int64?
-
-    enum CodingKeys: String, CodingKey {
-      case noData = "no_data"
-      case fromMs = "from_ms"
-      case toMs = "to_ms"
-      case partialFromMs = "partial_from_ms"
-    }
-  }
-  struct Row: Decodable {
-    var severity: String?
-    var untrustedMessage: String?
-
-    enum CodingKeys: String, CodingKey {
-      case severity
-      case untrustedMessage = "untrusted_message"
-    }
-  }
-  var about: About
-  var rows: [Row]
-}
-
-func answer(_ text: String) throws -> Answer {
-  try JSONDecoder().decode(Answer.self, from: Data(text.utf8))
-}
-
 /// MCP's tools/call, answering the result's text and isError.
 func mcpCall(_ server: Server, token: String, _ arguments: String) async throws -> (
   text: String, isError: Bool

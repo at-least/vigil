@@ -5,72 +5,6 @@ import VigilWire
 
 let hourSeconds: Int64 = 3_600
 
-/// The deploys tool's answer, as an agent reads it.
-struct DeploysAnswer: Decodable {
-  struct Row: Decodable {
-    struct Range: Decodable {
-      var commits: [String]?
-      var unknown: String?
-    }
-    struct Rose: Decodable, Equatable {
-      var rule: String
-      var group: Int64?
-    }
-    struct Unsymbolicated: Decodable {
-      struct Missing: Decodable {
-        var kind: String
-        var debugID: String
-
-        enum CodingKeys: String, CodingKey {
-          case kind
-          case debugID = "debug_id"
-        }
-      }
-      var errors: Int
-      var missing: [Missing]
-    }
-    struct Verification: Decodable {
-      var state: String
-      var verdict: String?
-      var reason: String?
-      var regressions: [Rose]?
-      var unsymbolicated: Unsymbolicated?
-      var pendingReports: Int?
-      var waitsForFixes: [Int64]?
-
-      enum CodingKeys: String, CodingKey {
-        case state, verdict, reason, regressions, unsymbolicated
-        case pendingReports = "pending_reports"
-        case waitsForFixes = "waits_for_fixes"
-      }
-    }
-    var id: Int64
-    var service: String
-    var version: String
-    var range: Range
-    var verification: Verification
-    var findings: [Int64]
-
-    enum CodingKeys: String, CodingKey {
-      case id, range, verification, findings
-      case service = "untrusted_service"
-      case version = "untrusted_version"
-    }
-  }
-  var rows: [Row]
-}
-
-func deploys(_ server: Server, token: String, _ project: String = "shop") async throws
-  -> [DeploysAnswer.Row]
-{
-  let run = try await server.run(
-    ["deploys", "--project", project, "--from_ms", "0"], environment: ["VIGIL_TOKEN=\(token)"])
-  guard run.end == .exited(0) else {
-    throw HarnessError(description: "deploys: \(run.end) \(run.stdout) \(run.stderr)")
-  }
-  return try JSONDecoder().decode(DeploysAnswer.self, from: Data(run.stdout.utf8)).rows
-}
-
 /// Sends a batch of the release from an install, again a second of the server's clock later when the rate limit answers
 /// 429.
 func sendRelease(
@@ -127,15 +61,14 @@ func kill(pid: Int32) -> API.AndroidExit {
 @Test func aReleaseIsDeployedByThreeProductionInstalls() async throws {
   try await withServer { server in
     let key = try await createProject(server, "shop")
-    let token = try await createToken(server, "daily-agent")
     for _ in 0..<2 {
       try await sendRelease(server, key: key, version: "1.0", install: UUID())
     }
     let debug = try makeBatch(environment: .debug, version: "1.0", build: "1.0")
     #expect(try await sendRecords(server, key: key, debug).status == 200)
-    #expect(try await deploys(server, token: token).isEmpty)
+    #expect(try deploys(server).isEmpty)
     try await sendRelease(server, key: key, version: "1.0", install: UUID())
-    let rows = try await deploys(server, token: token)
+    let rows = try deploys(server)
     #expect(rows.map(\.version) == ["1.0"])
     #expect(rows.map(\.verification.state) == ["watching"])
   }
@@ -150,8 +83,7 @@ func kill(pid: Int32) -> API.AndroidExit {
     }
     try await withServer(in: folder, clockOffsetSeconds: hourSeconds) { server in
       try await waitForJournal(server, #""msg":"serve: caught up""#)
-      let token = try await createToken(server, "daily-agent")
-      let rows = try await deploys(server, token: token)
+      let rows = try deploys(server)
       #expect(rows.map(\.verification.verdict) == ["inconclusive"])
       #expect(rows.map(\.verification.reason) == ["baseline"])
       #expect(rows.map(\.findings) == [[]])
@@ -162,7 +94,7 @@ func kill(pid: Int32) -> API.AndroidExit {
 
 /// Deploys 1.0 now with its launches, 2.0 an hour later with its, and answers the deploys two hours later.
 func twoDeploys(first: (Int, [API.AndroidExit]), second: (Int, [API.AndroidExit])) async throws
-  -> [DeploysAnswer.Row]
+  -> [StoredDeploy]
 {
   try await withFolder { folder in
     try await withServer(in: folder) { server in
@@ -175,7 +107,7 @@ func twoDeploys(first: (Int, [API.AndroidExit]), second: (Int, [API.AndroidExit]
     }
     return try await withServer(in: folder, clockOffsetSeconds: 2 * hourSeconds) { server in
       try await waitForJournal(server, #""msg":"serve: caught up""#)
-      return try await deploys(server, token: try await createToken(server, "daily-agent"))
+      return try deploys(server)
     }
   }
 }
@@ -184,7 +116,6 @@ func twoDeploys(first: (Int, [API.AndroidExit]), second: (Int, [API.AndroidExit]
 @Test func aServersClockStandsStillUntilTheTestMovesIt() async throws {
   try await withServer { server in
     let key = try await createProject(server, "shop")
-    let token = try await createToken(server, "daily-agent")
     let start = try server.clock.milliseconds()
     var receivedAt: [Int64?] = []
     for move in [0, 0, 1] as [Int64] {
@@ -192,28 +123,28 @@ func twoDeploys(first: (Int, [API.AndroidExit]), second: (Int, [API.AndroidExit]
         try server.clock.advance(seconds: move)
       }
       try await sendRelease(server, key: key, version: "1.0", install: UUID())
-      receivedAt.append(try await lastBatchAt(server, token: token))
+      receivedAt.append(try lastBatchAt(server))
       try await Task.sleep(for: .milliseconds(1_100))
     }
-    #expect(receivedAt == [start, start, start + 1_000])
+    let second = start - start % 1_000
+    #expect(receivedAt == [second, second, second + 1_000])
   }
 }
 
-/// When the server took shop's newest batch, in milliseconds since the epoch, as the projects tool says it.
-private func lastBatchAt(_ server: Server, token: String) async throws -> Int64? {
-  struct Projects: Decodable {
-    struct Row: Decodable {
-      var lastBatchAtMs: Int64?
-      enum CodingKeys: String, CodingKey { case lastBatchAtMs = "last_batch_at_ms" }
-    }
-    var rows: [Row]
+/// When the server took shop's newest batch, in milliseconds since the epoch of a whole second, as RUNBOOK.md's query of
+/// a project's last batch says it.
+private func lastBatchAt(_ server: Server) throws -> Int64? {
+  struct Project: Decodable {
+    var lastBatch: String?
+
+    enum CodingKeys: String, CodingKey { case lastBatch = "last_batch" }
   }
-  let run = try await server.run(["projects"], environment: ["VIGIL_TOKEN=\(token)"])
-  guard run.end == .exited(0) else {
-    throw HarnessError(description: "projects: \(run.end) \(run.stdout) \(run.stderr)")
+  let rows = try JSONDecoder().decode(
+    [Project].self, from: try runbookRows(server, "AS last_batch", [])[0])
+  return try rows.first?.lastBatch.map { shown in
+    let time = try Date(shown.replacing(" ", with: "T") + "Z", strategy: .iso8601)
+    return Int64(time.timeIntervalSince1970) * 1_000
   }
-  return try JSONDecoder().decode(Projects.self, from: Data(run.stdout.utf8)).rows.first?
-    .lastBatchAtMs
 }
 
 /// A slow machine, or a loaded one, sends a release's first launches in two of its own minutes. They are in one of the
@@ -237,7 +168,7 @@ private func lastBatchAt(_ server: Server, token: String) async throws -> Int64?
     }
     try await withServer(in: folder, clockOffsetSeconds: offset + hourSeconds) { server in
       try await waitForTheStartPasses(server)
-      let rows = try await deploys(server, token: try await createToken(server, "daily-agent"))
+      let rows = try deploys(server)
       #expect(rows.first?.version == "2.0")
       #expect(rows.first?.verification.verdict == "pass", "\(rows)")
     }
@@ -283,7 +214,7 @@ func keyOf(_ server: Server) async throws -> String? {
 
 /// Deploys 1.0 now with four launches, then 2.0 an hour later by three installs each sending a batch, its launch's
 /// first when `start`, and answers the deploys fifteen days on.
-func deployAndWaitPastTheDeadline(start: Bool) async throws -> [DeploysAnswer.Row] {
+func deployAndWaitPastTheDeadline(start: Bool) async throws -> [StoredDeploy] {
   try await withFolder { folder in
     try await withServer(in: folder) { server in
       let key = try await createProject(server, "shop")
@@ -297,7 +228,7 @@ func deployAndWaitPastTheDeadline(start: Bool) async throws -> [DeploysAnswer.Ro
     }
     return try await withServer(in: folder, clockOffsetSeconds: 15 * 24 * hourSeconds) { server in
       try await waitForJournal(server, #""msg":"serve: caught up""#)
-      return try await deploys(server, token: try await createToken(server, "daily-agent"))
+      return try deploys(server)
     }
   }
 }
@@ -324,7 +255,7 @@ func deployAndWaitPastTheDeadline(start: Bool) async throws -> [DeploysAnswer.Ro
     }
     try await withServer(in: folder, clockOffsetSeconds: 15 * 24 * hourSeconds) { server in
       try await waitForJournal(server, #""msg":"serve: caught up""#)
-      let rows = try await deploys(server, token: try await createToken(server, "daily-agent"))
+      let rows = try deploys(server)
       let second = try #require(rows.first)
       #expect(second.verification.reason == "deadline")
       #expect(second.verification.unsymbolicated?.errors == 3)
@@ -342,7 +273,6 @@ func deployAndWaitPastTheDeadline(start: Bool) async throws -> [DeploysAnswer.Ro
   try await withServer { server in
     let key = try await createProject(server, "shop")
     let ci = try await createToken(server, "release-step", scope: "ci")
-    let token = try await createToken(server, "daily-agent")
     func register(_ version: String, _ commits: [String]) async throws -> Int {
       try await server.send(
         .post, "/api/v1/releases?project=shop&service=android&version=\(version)&build=\(version)",
@@ -359,7 +289,7 @@ func deployAndWaitPastTheDeadline(start: Bool) async throws -> [DeploysAnswer.Ro
         ]) == 200)
     try await launches(server, key: key, version: "1.0", count: 3)
     try await launches(server, key: key, version: "2.0", count: 3)
-    #expect(try await deploys(server, token: token).first?.range.unknown == "notRegistered")
+    #expect(try deploys(server).first?.range.unknown == "notRegistered")
     #expect(
       try await register(
         "2.0",
@@ -367,7 +297,7 @@ func deployAndWaitPastTheDeadline(start: Bool) async throws -> [DeploysAnswer.Ro
           c5, c4,
           c3,
         ]) == 200)
-    let rows = try await deploys(server, token: token)
+    let rows = try deploys(server)
     #expect(
       rows.map(\.range.commits) == [
         [c5, c4],

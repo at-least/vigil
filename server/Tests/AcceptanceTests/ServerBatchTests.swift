@@ -78,7 +78,7 @@ private func settings(_ server: Server, key: String, process: API.ServerProcess)
     #expect(output.settings.origins.map(\.service) == ["shop-api"])
     #expect(output.settings.origins.map(\.rates) == [[1]])
 
-    let rows = try await deploys(server, token: token)
+    let rows = try deploys(server)
     #expect(rows.map(\.service) == ["shop-api"])
     #expect(rows.map(\.version) == [c1])
     try await waitForJournal(server, #""msg":"ingest: stored""#)
@@ -93,7 +93,7 @@ private func settings(_ server: Server, key: String, process: API.ServerProcess)
 
     let asked = try await settings(server, key: key, process: process(version: c2))
     #expect(asked.status == 200, "\(String(decoding: asked.body, as: UTF8.self))")
-    #expect(try await deploys(server, token: token).count == 2)
+    #expect(try deploys(server).count == 2)
     // the second was never registered, which is the setup's one gap, with the step that fills it
     let setup = try await brief(server, token: token, "setup-shop")
     #expect(
@@ -157,6 +157,75 @@ private func settings(_ server: Server, key: String, process: API.ServerProcess)
   }
 }
 
+/// An app's failed request and what the server did for it, sent by each in a batch of its own, read back as one tree:
+/// the server's root stands under the app's operation, whichever arrived first, and another project's trace of the same
+/// id is not in it.
+@Test func aTraceIsItsOperationsAsATreeAcrossServices() async throws {
+  try await withServer { server in
+    let appKey = try await createProject(server, "shop")
+    let key = try await createServerKey(server, "shop")
+    let otherKey = try await createProject(server, "bank")
+    let agent = try await createToken(server, "daily-agent")
+    // what `operation` sends its spans in
+    let trace = "4bf92f3577b34da6a3ce929d0e0e4736"
+    func span(_ id: String, in parent: API.SpanParent, _ name: String, after: Int64) -> API.Span {
+      API.Span(
+        spanID: id, parent: parent, name: name, start: at(runStartMilliseconds - 5_000 + after),
+        durationMicroseconds: 80_000, outcome: .failed, reason: "no stock", isPastBudget: false,
+        attributes: [])
+    }
+    let part = API.TracePart(
+      traceID: trace, origin: "android", sampledAt: 1,
+      spans: [
+        span(
+          "00f067aa0ba902b7", in: .remote(API.ParentSpan(spanID: "0000000000000001")),
+          "POST /orders", after: 20),
+        span(
+          "00f067aa0ba902b8", in: .local(API.ParentSpan(spanID: "00f067aa0ba902b7")),
+          "stock.reserve", after: 30),
+      ],
+      lines: [
+        API.SpanLine(
+          spanID: "00f067aa0ba902b8", line: line("no stock of 7", severity: .error),
+          errorSite: API.ServerSite(
+            fileID: "Shop/Orders.swift", function: "place(_:)", line: 41))
+      ])
+    // the app's service is known before its trace's part comes: the server's part names it as its origin
+    try await launches(server, key: appKey, version: "1.0", count: 1)
+    #expect(try await send(server, key: key, [.trace(part)], process: process()).status == 200)
+    let app = try failedCheckout(span: 1, version: "1.0")
+    #expect(try await sendRecords(server, key: appKey, app).status == 200)
+    let others = try makeBatch(operations: [operation("transfer", span: 1)])
+    #expect(try await sendRecords(server, key: otherKey, others).status == 200)
+    try await waitForTheWorker(server)
+
+    let read = try await lines(
+      server, token: agent, ["trace", "--project", "shop", "--id", trace])
+    let services = try read.records("instances").map { try $0.value("service") }
+    let operations = try read.records("operations").map { row in
+      let place = try row.value("i").flatMap { Int($0) } ?? 0
+      return [
+        try row.value("n"), try row.value("parent"), try row.value("at_ms"),
+        try row.value("outcome"), services[place - 1], try row.value("name"),
+        try row.value("reason"),
+      ].map { $0 ?? "-" }.joined(separator: " ")
+    }
+    #expect(
+      operations == [
+        "1 - 0 failed android checkout http 500", "2 1 20 failed shop-api POST /orders no stock",
+        "3 2 30 failed shop-api stock.reserve no stock",
+      ])
+    // the line stands with the operation it was written in, and the error with its group's next call
+    let written = try read.records("lines").map { [try $0.value("n"), try $0.value("message")] }
+    #expect(written == [["3", "no stock of 7"]])
+    let errors = try read.records("errors").map { [try $0.value("event"), try $0.value("group")] }
+    #expect(errors == [["1", "1"]])
+    let ofBank = try await lines(
+      server, token: agent, ["trace", "--project", "bank", "--id", trace])
+    #expect(try ofBank.records("operations").values("name") == ["transfer"])
+  }
+}
+
 /// A flood with the key any app binary holds shuts out no server of the project.
 @Test func anAppsBurstLeavesTheServersTheirOwnRate() async throws {
   // the server's clock stands still, so every call is of one second
@@ -214,7 +283,6 @@ private func settings(_ server: Server, key: String, process: API.ServerProcess)
     },
     { server in try await roots(server, c2, 2, error: "no stock") },
     { server in
-      let environment = ["VIGIL_TOKEN=\(await credentials.agent)"]
       try await roots(server, c3, 1)
       try await waitForJournal(server, #""after_root_operations_sampled":2"#)
       let judged = try server.journal().first {
@@ -223,23 +291,15 @@ private func settings(_ server: Server, key: String, process: API.ServerProcess)
       let verdict = try #require(judged)
       #expect(verdict.contains(#""before_root_operations_sampled":3"#), "\(verdict)")
       #expect(verdict.contains(#""holds_a_whole_day":false"#), "\(verdict)")
-      let deploys = try await server.run(
-        ["deploys", "--project", "shop"], environment: environment)
-      let timeline = try await server.run(
-        ["timeline", "--project", "shop"], environment: environment)
       let brief = try await brief(server, token: await credentials.agent, "1")
-      #expect(deploys.stdout.contains(#""root_operations_sampled":2"#), "\(deploys.stdout)")
-      #expect(
-        deploys.stdout.contains(#""root_operations_sampled_to_pass":1000"#), "\(deploys.stdout)")
-      #expect(deploys.stdout.contains(#""holds_a_whole_day":false"#), "\(deploys.stdout)")
-      #expect(timeline.stdout.contains(#""root_operations_sampled":3"#), "\(timeline.stdout)")
+      #expect(try exposure(server, kind: "server").map(\.sampled) == [3, 2, 1])
       #expect(
         brief.contains(
           "2.0 root operations (2 sampled) after it, against 3.0 root operations (3 sampled) of the"
         ),
         "\(brief)")
       #expect(brief.contains("judged no rate, duration or volume of an operation"), "\(brief)")
-      for text in [verdict, deploys.stdout, timeline.stdout, brief] {
+      for text in [verdict, brief] {
         #expect(!text.contains("session"), "\(text)")
         #expect(!text.contains("crashed"), "\(text)")
       }
@@ -350,7 +410,7 @@ func aServersVolumeIsJudgedOnADayItsReleaseServed(byTheFirst: Int, isWhole: Bool
       rest.runs = byTheFirst
       try await ran(server, key: key, c1, [rest])
     }
-    #expect(try await deploys(server, token: agent).count == 2)
+    #expect(try deploys(server).count == 2)
     // the second release's window, a day from its first record, has ended
     try server.clock.advance(seconds: 25 * hourSeconds)
     let judged = #""after_root_operations_sampled":1000"#

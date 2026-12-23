@@ -84,19 +84,17 @@
       try command(["xcrun", "simctl", "terminate", device, "app.vigil.e2e"])
       let stored = try server.journal().contains { $0.contains(operationStored) }
       #expect(stored, "the sampled launch's operation was stored")
-      let run = try await server.run(
-        ["logs", "--project", "ios"], environment: ["VIGIL_TOKEN=\(agent)"])
-      let messages = try answer(run.stdout).rows.compactMap(\.untrustedMessage)
+      let messages = try await messages(server, token: agent, "ios", service: "ios")
       #expect(messages.contains("e2e cart.load_fail reason=offline"), "\(messages)")
       let launched = messages.filter { $0.hasPrefix("e2e launched install=") }
       #expect(!launched.isEmpty, "\(messages)")
       try await waitForTheWorker(server)
-      let counted = try await sessions(server, token: agent, "ios")
+      let counted = try sessions(server, "ios")
       #expect(counted == (1, 0), "a Release build's launch is production's")
       // the error it logged is a group of its site, and crashed no session
-      let groups = try await ask(server, token: agent, ["groups", "--project", "ios"]).rows
+      let groups = try await groups(server, token: agent, "ios", service: "ios")
       #expect(
-        groups.map(\.untrustedTitle) == [
+        groups.map(\.title) == [
           "VigilE2E/E2EApp.swift init(): e2e cart.load_fail reason=offline"
         ], "\(groups)")
       #expect(groups.map(\.outcome) == ["loggedError"])

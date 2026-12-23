@@ -3,57 +3,6 @@ import Testing
 import VigilHarness
 import VigilWire
 
-/// The event tool's answer, as an agent reads it.
-struct EventAnswer: Decodable {
-  struct Event: Decodable {
-    struct Exception: Decodable {
-      var type: String
-      var untrustedMessage: String?
-      var frames: [Frame]
-
-      enum CodingKeys: String, CodingKey {
-        case frames
-        case type = "untrusted_type"
-        case untrustedMessage = "untrusted_message"
-      }
-    }
-    struct Frame: Decodable {
-      var function: String?
-      var file: String?
-      var line: Int?
-      var naming: String
-
-      enum CodingKeys: String, CodingKey {
-        case line, naming
-        case function = "untrusted_function"
-        case file = "untrusted_file"
-      }
-    }
-    var id: Int64
-    var symbolication: String
-    var unresolved: String?
-    var outcome: String?
-    var exceptions: [Exception]?
-    var untrustedBody: String?
-    var truncated: Bool
-
-    enum CodingKeys: String, CodingKey {
-      case id, symbolication, unresolved, outcome, exceptions, truncated
-      case untrustedBody = "untrusted_body"
-    }
-  }
-  var event: Event
-}
-
-func event(_ server: Server, token: String, _ id: Int64) async throws -> EventAnswer.Event {
-  let run = try await server.run(
-    ["event", "--id", String(id)], environment: ["VIGIL_TOKEN=\(token)"])
-  guard run.end == .exited(0) else {
-    throw HarnessError(description: "event \(id): \(run.end) \(run.stdout) \(run.stderr)")
-  }
-  return try JSONDecoder().decode(EventAnswer.self, from: Data(run.stdout.utf8)).event
-}
-
 /// Waits until the worker has read every stored report. The last one's journal line comes after its read is stored, so a
 /// test that reads the line waits for it (`waitForJournal`).
 func waitForTheWorker(_ server: Server) async throws {
@@ -120,7 +69,7 @@ let mxProbe = "3aa44474-dc71-3f3c-aded-94c8db9fbbbb"
       #expect(read.count == reports, "\(read)")
       let token = try await createToken(server, "daily-agent")
       for id in 1...reports {
-        #expect(try await event(server, token: token, Int64(id)).symbolication == "done")
+        #expect(try await event(server, token: token, Int64(id)).isRead)
       }
     }
   }
@@ -145,11 +94,11 @@ let mxProbe = "3aa44474-dc71-3f3c-aded-94c8db9fbbbb"
         == 200)
     try await waitForTheWorker(server)
     let before = try await event(server, token: token, 1)
-    #expect(before.exceptions?.first?.frames.first?.naming == "noSymbolFile")
-    #expect(before.exceptions?.first?.frames.first?.function == nil)
+    #expect(before.lacked.first == "\(libcrasher) missing")
+    #expect(before.frames.first?.contains("write_through_null") == false)
     let after = try await event(server, token: token, 2)
-    #expect(after.exceptions?.first?.frames.first?.naming == "named")
-    #expect(after.exceptions?.first?.frames.first?.function == "write_through_null")
+    #expect(after.frames.first?.contains(" write_through_null") == true, "\(after.frames)")
+    #expect(after.lacked.first == .some(nil))
   }
 }
 
@@ -171,23 +120,33 @@ let mxProbe = "3aa44474-dc71-3f3c-aded-94c8db9fbbbb"
     #expect(try await sendRecords(server, key: key, batch).status == 200)
     try await waitForTheWorker(server)
     let crash = try await event(server, token: token, 1)
-    #expect(crash.untrustedBody == payload)
-    #expect(crash.truncated == (payload.utf8.count > 32 << 10))
     #expect(crash.outcome == "crash")
-    let thrown = try #require(crash.exceptions?.first)
-    #expect(thrown.type == "EXC_BAD_ACCESS")
-    #expect(thrown.untrustedMessage == "SIGSEGV")
-    #expect(thrown.frames.first?.function == "writeThroughNull()")
-    #expect(thrown.frames.first?.file?.hasSuffix("main.swift") == true)
-    #expect(thrown.frames.first?.line == 17)
+    #expect(crash.types == ["EXC_BAD_ACCESS"])
+    let thrown = try #require(crash.answer.records("exceptions").first)
+    #expect(try thrown.value("message") == "SIGSEGV")
+    let frame = try #require(crash.frames.first)
+    #expect(frame.contains(" writeThroughNull() ("), "\(frame)")
+    #expect(frame.hasSuffix("main.swift:17)"), "\(frame)")
     try await waitForJournal(server, #""msg":"worker: symbolicated","named":3"#)
-    // every text the client sent or a symbol file named is a field named untrusted_…
-    let raw = try await server.run(
-      ["event", "--id", "1"], environment: ["VIGIL_TOKEN=\(token)"])
-    for key in ["type", "function", "file", "binary", "version", "build", "class", "method"] {
-      #expect(!raw.stdout.contains("\"\(key)\":"), "\(key)")
+    // the parts of the answer and those of the calls it names, end to end, are the body
+    var body = try #require(crash.body)
+    var next = crash.answer.next.first
+    while let call = next {
+      let page = try await lines(
+        server, token: token, call.split(separator: " ").dropFirst().map(String.init))
+      #expect(page.records("frames").isEmpty, "a later page holds parts alone")
+      body += try page.records("body").map { try $0.value("text") ?? "" }.joined()
+      next = page.next.first
     }
-    #expect(raw.stdout.contains(#""untrusted_function":"writeThroughNull()""#))
+    #expect(body == payload)
+    // what the client sent or a symbol file named is marked so
+    #expect(
+      crash.answer.tables.map(\.fields) == [
+        ["e", "type(untrusted)", "message(untrusted)"],
+        ["f", "kind", "debug_id(untrusted)", "state"],
+        ["e", "f", "frame(untrusted)"],
+        ["part", "text(untrusted)"],
+      ])
   }
 }
 
@@ -209,11 +168,15 @@ let mxProbe = "3aa44474-dc71-3f3c-aded-94c8db9fbbbb"
         makeBatch(exits: [try nativeCrash(pid: 7), javaCrash(pid: 8, message: "x")])
       ).status == 200)
     try await waitForTheWorker(server)
-    #expect(try await event(server, token: token, 1).symbolication == "failed")
-    #expect(try await event(server, token: token, 2).symbolication == "done")
+    let failed = try await event(server, token: token, 1).answer.head
+    #expect(
+      failed.contains(
+        "; not read: an unstripped ELF library of its release could not be read 1 times"),
+      "\(failed)")
+    #expect(try await event(server, token: token, 2).isRead)
     try await waitForJournal(server, #""msg":"worker: failed""#)
-    let failed = try server.journal().filter { $0.contains(#""msg":"worker: failed""#) }
-    let others = failed.filter { !$0.contains(libcrasher) }
+    let journaled = try server.journal().filter { $0.contains(#""msg":"worker: failed""#) }
+    let others = journaled.filter { !$0.contains(libcrasher) }
     #expect(others.isEmpty, "\(others)")
   }
 }
@@ -235,8 +198,10 @@ let mxProbe = "3aa44474-dc71-3f3c-aded-94c8db9fbbbb"
       try await waitForTheWorker(server)
       let token = try await createToken(server, "daily-agent")
       let read = try await event(server, token: token, 1)
-      #expect(read.symbolication == "raw")
-      #expect(read.unresolved == "bodyMissing")
+      #expect(
+        read.answer.head.contains("; not read, and never will be: bodyMissing"),
+        "\(read.answer.head)")
+      #expect(read.body == nil)
     }
   }
 }
@@ -251,8 +216,13 @@ let mxProbe = "3aa44474-dc71-3f3c-aded-94c8db9fbbbb"
       + String(repeating: "Caused by: java.lang.Error: y\n\tat a.B.c(B.kt:1)\n", count: 20)
     try await send(server, key: key, [exitRecord(reason: 4, pid: 1, javaStackTrace: stack)])
     let crash = try await event(server, token: token, 1)
-    #expect(crash.exceptions?.count == 16)
-    #expect(crash.exceptions?.first?.untrustedMessage?.utf8.count ?? 0 <= 4 << 10)
-    #expect(crash.truncated)
+    #expect(crash.types.count == 8)
+    #expect(
+      crash.answer.head.contains(
+        "; cut: 8 of 21 exceptions shown, each cause after what it caused; the body has all; cut: 8 of 21 frames shown"
+      ),
+      "\(crash.answer.head)")
+    let message = try #require(crash.answer.tables.first?.records.first?.last)
+    #expect(message.hasSuffix("\"+4976_bytes"), "\(message.suffix(40))")
   }
 }

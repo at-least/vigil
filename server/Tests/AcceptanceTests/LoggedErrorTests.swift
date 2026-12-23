@@ -30,22 +30,21 @@ func loggedError(_ message: String, line: Int) -> API.LoggedError {
     try await withServer(in: folder, clockOffsetSeconds: 2 * hourSeconds) { server in
       try await waitForJournal(server, #""msg":"serve: caught up""#)
       let token = try await createToken(server, "daily-agent")
-      let second = try #require(try await deploys(server, token: token).first)
+      let second = try #require(try deploys(server).first)
       #expect(second.version == "2.0")
       #expect(second.findings == [1])
-      let groups = try await ask(server, token: token, ["groups", "--project", "shop"]).rows
+      let groups = try await groups(server, token: token)
       #expect(groups.map(\.outcome) == ["loggedError"])
       #expect(groups.map(\.events) == [2])
       #expect(
-        groups.map(\.untrustedTitle) == ["Shop/Checkout.swift pay(for:): order 41 failed"])
+        groups.map(\.title) == ["Shop/Checkout.swift pay(for:): order 41 failed"])
       let group = try #require(groups.first?.id)
-      let events = try await ask(
-        server, token: token, ["events", "--project", "shop", "--group", String(group)]
-      ).rows
-      #expect(events.map(\.outcome) == ["loggedError", "loggedError"])
+      let listed = try await reports(server, token: token, group: group).records("events")
+      #expect(try listed.values("event") == ["2", "1"])
+      #expect(try await event(server, token: token, 1).outcome == "loggedError")
       let text = try await brief(server, token: token, "1")
       #expect(text.contains("at pay(for:) (Shop/Checkout.swift:12)"), "\(text)")
-      #expect(try await sessions(server, token: token) == (8, 0))
+      #expect(try sessions(server) == (8, 0))
     }
   }
 }

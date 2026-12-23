@@ -53,23 +53,11 @@ struct StoredTrace {
 
 /// A trace of the server's first project, or of `project`, by its id there.
 func storedTrace(_ server: Server, _ traceID: String, project: Int = 1) throws -> StoredTrace {
-  let query = try runbookQueries().first { $0.contains("o.trace_id = ") }
-  let statements = try #require(query).replacing("?", with: "\(project)")
-    .replacing("<trace id>", with: traceID).split(separator: ";\n")
-    .map(String.init)
-  // the operations, then the lines
-  guard statements.count == 2 else {
-    throw HarnessError(
-      description: "RUNBOOK.md's query of a trace is no two statements: \(statements)")
-  }
-  func rows<Row: Decodable>(_ statement: String) throws -> [Row] {
-    let answer = try command([
-      "sqlite3", "-bail", "-json", server.folder.appending(path: "vigil.db").path, statement,
-    ])
-    // no row is no text, and no array of none
-    return answer.isEmpty ? [] : try JSONDecoder().decode([Row].self, from: Data(answer.utf8))
-  }
-  return StoredTrace(operations: try rows(statements[0]), lines: try rows(statements[1]))
+  let rows = try runbookRows(
+    server, "o.trace_id = ", [("?", "\(project)"), ("<trace id>", traceID)])
+  return StoredTrace(
+    operations: try JSONDecoder().decode([StoredTrace.Operation].self, from: rows[0]),
+    lines: try JSONDecoder().decode([StoredTrace.Line].self, from: rows[1]))
 }
 
 /// Runs `body` as a process of `service` with the servers' SDK, once it holds its settings: until then it samples nothing,
@@ -297,7 +285,7 @@ private func makeService(_ server: Server, key: String, _ service: String, rate:
     #expect(operations == 2)
     let token = try await createToken(server, "daily-agent")
     let logs = try await server.run(
-      ["logs", "--project", "shop"], environment: ["VIGIL_TOKEN=\(token)"])
+      ["logs", "--project", "shop", "--service", "shop-api"], environment: ["VIGIL_TOKEN=\(token)"])
     #expect(logs.stdout.contains("cart.read items=3"), "\(logs.stdout) \(logs.stderr)")
     #expect(!logs.stdout.contains("SendServerRecords"), "\(logs.stdout)")
   }
@@ -386,7 +374,8 @@ private func makeService(_ server: Server, key: String, _ service: String, rate:
       }
       // the error it logged is a group's, by its site
       let groups = try await server.run(
-        ["groups", "--project", "shop"], environment: ["VIGIL_TOKEN=\(agent)"])
+        ["groups", "--project", "shop", "--service", "shop-api"],
+        environment: ["VIGIL_TOKEN=\(agent)"])
       #expect(groups.stdout.contains("orders.place_fail reason=no_stock"), "\(groups.stdout)")
     }
   }

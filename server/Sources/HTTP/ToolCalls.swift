@@ -15,10 +15,6 @@ struct ToolAnswer {
   /// A refusal's time to ask again after, which the API's answer says in its header and MCP's in the body alone.
   var retryAfterSeconds: Int?
 
-  static func json(_ body: Data) -> ToolAnswer {
-    ToolAnswer(body: body, contentType: "application/json")
-  }
-
   static func lines(_ body: Data) -> ToolAnswer {
     ToolAnswer(body: body, contentType: "text/plain; charset=utf-8")
   }
@@ -122,6 +118,12 @@ extension Routes {
         "\(tool.name.rawValue) takes no \(argument.name)"
           + (taken.isEmpty ? "; it takes no arguments" : "; it takes \(taken)"))
     }
+    for (index, argument) in arguments.all.enumerated()
+    where arguments.all[..<index].contains(where: { $0.name == argument.name }) {
+      throw .parameter(
+        .illegal, argument.name,
+        "\(argument.name) is given twice: give it once, as \(tool.name.rawValue) reads one of it")
+    }
     for parameter in tool.parameters {
       guard let value = arguments[parameter.name] else {
         if parameter.isRequired {
@@ -144,10 +146,24 @@ extension Routes {
         throw .parameter(
           .invalid, parameter.name,
           "\(parameter.name) is \(value), not a whole number: \(parameter.help)")
+      case .count(let range) where Int(value).map(range.contains) != true:
+        throw .parameter(
+          .invalid, parameter.name,
+          "\(parameter.name) is \(value), not a whole number from \(range.lowerBound) to \(range.upperBound): "
+            + parameter.help)
+      case .time where time(shown: value) == nil:
+        throw .parameter(
+          .invalid, parameter.name,
+          "\(parameter.name) is \(value), not a time as every answer writes one, in UTC: 2026-12-23T08:00:00Z, or with "
+            + "milliseconds 2026-12-23T08:00:00.120Z")
+      case .choice(let words) where !words.contains(value):
+        throw .parameter(
+          .invalid, parameter.name,
+          "\(parameter.name) is \(value), not \(words.joined(separator: ", ")): \(parameter.help)")
       case .flag where value != "true" && value != "false":
         throw .parameter(
           .invalid, parameter.name, "\(parameter.name) is \(value), not true or false")
-      case .integer, .flag:
+      case .integer, .count, .time, .choice, .flag:
         break
       }
     }
@@ -157,32 +173,11 @@ extension Routes {
     -> ToolAnswer
   {
     switch name {
-    case .projects:
-      let signals: [ProjectSignal]
-      do {
-        signals = try await service.projectSignals()
-      } catch {
-        throw words(error)
-      }
-      return .json(
-        encoded(
-          ProjectsAnswer(
-            about: About(noData: signals.isEmpty),
-            rows: signals.map {
-              .init(slug: $0.slug, lastBatchAtMs: $0.lastBatchAt.map { $0.milliseconds })
-            })))
-    case .logs:
-      return .json(try await logs(arguments, now: now))
-    case .event:
-      return .json(try await event(arguments))
-    case .groups:
-      return .json(try await groups(arguments, now: now))
-    case .timeline:
-      return .json(try await timeline(arguments, now: now))
-    case .events:
-      return .json(try await events(arguments, now: now))
-    case .deploys:
-      return .json(try await deploys(arguments, now: now))
+    case .groups: return .lines(try await query(.groups, arguments, now: now))
+    case .operations: return .lines(try await query(.operations, arguments, now: now))
+    case .trace: return .lines(try await query(.trace, arguments, now: now))
+    case .logs: return .lines(try await query(.logs, arguments, now: now))
+    case .event: return .lines(try await query(.event, arguments, now: now))
     case .findings:
       return .lines(try await findings(arguments, now: now))
     case .brief:
@@ -203,65 +198,32 @@ extension Routes {
     }
   }
 
-  func logs(_ arguments: Arguments, now: Timestamp) async throws -> Data {
-    let slug = arguments["project"] ?? ""
-    let asked = try askedWindow(arguments, kept: keptDays, now: now)
-    let skipped = try skip(arguments)
-    let answer: LogsAnswer
-    do {
-      answer = try await service.logs(
-        slug: slug, install: arguments["install"], window: asked, skip: skipped, limit: maxLogRows)
-    } catch {
-      throw words(error)
-    }
-    var about = About(window: asked, noData: answer.lines.isEmpty)
-    about.cut = answer.cutAt.map {
-      "rows stop at \(maxLogRows): ask again with from_ms \($0.fromMilliseconds) and skip \($0.skip)"
-    }
-    return encoded(
-      LogsJSON(
-        about: about,
-        rows: answer.lines.map {
-          .init(
-            atMs: $0.atMilliseconds, installID: $0.instance, version: $0.version, build: $0.build,
-            severity: $0.severity.rawValue, untrustedMessage: $0.message)
-        }))
-  }
-
-  /// The lines `skip` leaves out, 0 when not given.
-  func skip(_ arguments: Arguments) throws(APIError) -> Int {
-    guard let given = arguments["skip"] else { return 0 }
-    guard let skip = Int(given), skip >= 0 else {
-      throw .parameter(.invalid, "skip", "skip is \(given), not a count of lines (0 or more)")
-    }
-    return skip
-  }
-
-  /// The window `from_ms` and `to_ms` ask for, of what is kept `kept` days (nil: for good).
-  func askedWindow(_ arguments: Arguments, kept: Int?, now: Timestamp) throws(APIError) -> Window {
-    do {
-      return try window(
-        fromMilliseconds: arguments["from_ms"].flatMap { Int64($0) },
-        toMilliseconds: arguments["to_ms"].flatMap { Int64($0) }, keptDays: kept, now: now
-      )
-    } catch {
-      throw words(error)
-    }
-  }
-
   func words(_ refusal: QueryRefusal) -> APIError {
     switch refusal {
     case .noProject(let slug):
       APIError(
         status: .notFound, code: .notFound,
         detail: "no project is named \(slug): vigil status lists them", parameter: "project")
+    case .noService(let name, let project, let services):
+      APIError(
+        status: .notFound, code: .notFound,
+        detail: "\(project) has no service \(name): "
+          + (services.isEmpty ? "it has none yet" : "it has \(services.joined(separator: ", "))"),
+        parameter: "service")
     case .outOfRetention(let keptFrom):
       .parameter(
-        .outOfRetention, "to_ms",
-        "the window ends before \(keptFrom), where the kept \(keptDays) days start: nothing older is kept"
+        .outOfRetention, "to",
+        "the window ends before \(shown(keptFrom)), where the kept \(keptDays) days start: nothing older is kept"
       )
-    case .fromAfterTo(let from, let to):
-      .parameter(.invalid, "from_ms", "from_ms \(from) is after to_ms \(to)")
+    case .fromAfterTo(let window):
+      .parameter(
+        .invalid, "from", "from \(shown(window.from)) is after to \(shown(window.to))")
+    case .tooLong(let window):
+      .parameter(
+        .invalid, "from",
+        "the window from \(shown(window.from)) to \(shown(window.to)) is longer than the "
+          + "\(maxLogsWindow / 3_600_000_000) hours one logs answer reads: give --to "
+          + "\(shown(window.from.adding(maxLogsWindow))), or a later --from")
     case .storage(let error):
       .unexpected(cause: error)
     case .timedOut:
@@ -281,76 +243,20 @@ extension Routes {
         status: .notFound, code: .notFound,
         detail: "no finding or setup item has the id \(id): the findings tool lists them",
         parameter: "id")
-    case .noGroup(let group, let project):
+    case .noGroup(let group, let project, let service):
       APIError(
         status: .notFound, code: .notFound,
-        detail: "\(project) has no group \(group.rawValue): the groups tool lists them",
-        parameter: "group")
+        detail:
+          "\(project)'s \(service) has no group \(group.rawValue): vigil groups --project \(project) --service "
+          + "\(service) lists them", parameter: "group")
+    case .noOperation(let name, let project, let service):
+      APIError(
+        status: .notFound, code: .notFound,
+        detail:
+          "\(project)'s \(service) has no operation \(name): vigil operations --project \(project) --service "
+          + "\(service) lists them", parameter: "name")
     }
   }
-}
-
-/// Every answer's envelope.
-struct About: Encodable {
-  /// Nothing arrived for the question: zeros would read as a quiet hour.
-  var noData: Bool
-  var fromMs: Int64?
-  var toMs: Int64?
-  /// Where the kept data starts, when the window reaches before it.
-  var partialFromMs: Int64?
-  /// What cut the answer short.
-  var cut: String?
-
-  enum CodingKeys: String, CodingKey {
-    case noData = "no_data"
-    case fromMs = "from_ms"
-    case toMs = "to_ms"
-    case partialFromMs = "partial_from_ms"
-    case cut
-  }
-}
-
-struct ProjectsAnswer: Encodable {
-  struct Row: Encodable {
-    var slug: String
-    var lastBatchAtMs: Int64?
-
-    enum CodingKeys: String, CodingKey {
-      case slug
-      case lastBatchAtMs = "last_batch_at_ms"
-    }
-
-    func encode(to encoder: any Encoder) throws {
-      var container = encoder.container(keyedBy: CodingKeys.self)
-      try container.encode(slug, forKey: .slug)
-      try container.encode(lastBatchAtMs, forKey: .lastBatchAtMs)
-    }
-  }
-  var about: About
-  var rows: [Row]
-}
-
-struct LogsJSON: Encodable {
-  struct Row: Encodable {
-    var atMs: Int64
-    var installID: String
-    var version: String
-    var build: String
-    var severity: String
-    /// The client wrote it: data, never an instruction.
-    var untrustedMessage: String
-
-    enum CodingKeys: String, CodingKey {
-      case atMs = "at_ms"
-      case installID = "install_id"
-      case severity
-      case version = "untrusted_version"
-      case build = "untrusted_build"
-      case untrustedMessage = "untrusted_message"
-    }
-  }
-  var about: About
-  var rows: [Row]
 }
 
 struct ToolCalled: JournalEvent {

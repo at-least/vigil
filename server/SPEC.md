@@ -207,7 +207,8 @@ window's rows, never the table's.
   where it ran (its OS version and device model, the app's binaries on iOS: those the report's own release recorded,
   else the sending launch's `platform.ios.appBinaries`, and the rate its install was sampled at, none outside the
   sample, which a crash's session count reads), which grouping and the counts read beside the body; a server's report
-  has none. `kind` is `androidExit`, `metricKitDiagnostic` or `loggedError`. `dedupe_key` is (install, pid, timestamp)
+  has none. It is indexed by (group_id, received_at) and, where a trace made it, by (trace_id, service_id). `kind` is
+  `androidExit`, `metricKitDiagnostic` or `loggedError`. `dedupe_key` is (install, pid, timestamp)
   for an exit record, the payload's hash for a diagnostic, (instance, batch, its place in the batch) for a
   logged error, an app's or a server's: unique in the report's service, as an install's id and a payload are the
   sender's own words, which two projects' apps may repeat. `symbolication` is `waiting`, `done(Resolved)` (the worker read the report: its outcome, and
@@ -232,15 +233,14 @@ window's rows, never the table's.
   `trace` answer beside the instance, so an agent tells a cluster's machines apart.
 - `lines(id, service_id, release_id, instance, at, received_at, severity, message, attributes JSON, trace_id NULL,
   span_id NULL, weight, context_of_report NULL, context_of_operation NULL)`, indexed by (service_id, at), (service_id,
-  severity, at) and (trace_id), and by each `context_of_` where it is set: `at` is the instance's time, which a window
+  severity, at) and, where it is set, (trace_id, service_id), and by each `context_of_` where it is set: `at` is the instance's time, which a window
   reads; `received_at` its arrival, which the sweep reads; `weight` 0 for a line sent only as a problem's context (the
   report or operation it came with, whose row takes it when deleted, and the worker with the report's body), which
-  counts nothing; a line sent with a server's trace as its problem's context names none, as its trace finds it. The
-  indexes over severity and trace come with their readers (stages 24 and 26).
+  counts nothing; a line sent with a server's trace as its problem's context names none, as its trace finds it.
 - `operations(id, service_id, release_id, instance, trace_id, span_id, parent_span_id NULL, name, started_at,
   received_at, duration_us, outcome, reason NULL, attributes JSON, count, weight, sampled, origin_service_id, is_root,
-  counts, problem, UNIQUE(service_id, trace_id, span_id))`, indexed by (service_id, name), and by (trace_id) with its reader (stage
-  26); `counts` is whether its launch was production's and `problem` whether it was one, which a brief's samples and
+  counts, problem, UNIQUE(service_id, trace_id, span_id))`, indexed by (service_id, name) and by (trace_id, service_id), which reads a trace in one
+  project's services alone and in the order its rows arrived; `counts` is whether its launch was production's and `problem` whether it was one, which a brief's samples and
   reasons read: a sampled operation, and each problem from outside the sample the keep rule keeps (6.3); on a server,
   with weight 0, one sent only as a held trace's context (stage 25: no app's operation is sent as context).
 - Counts, written in the transaction that stores what they count: `exposure_minutes(service, release, minute,
@@ -249,7 +249,7 @@ window's rows, never the table's.
   (`WholeCount`), as every problem is sent and weighs 1 and a logged error's `count` feeds none (5.1):
   `error_minutes(group, release, minute, count)`, `group_releases(group, release, events)`,
   `unsymbolicated_minutes(release, minute, missing JSON, count)` (the unsymbolicated errors, by the sorted symbol files
-  each lacked), `group_installs(group, hour, instance)` capped at `installsPerHour`, `group_shares(group, dimension,
+  each lacked), `group_installs(group, hour, release, instance)`, an hour's of a release capped at `installsPerHour`, `group_shares(group, dimension,
   value, count)` over `os_version` and `device_model`, `operation_minutes(service, name, minute, release, origin, count,
   failed, over_budget, durations JSON, problems)` (`count`, `failed`, `over_budget` (of those that ended ok, so one that
   did both counts once) and `durations`, a histogram of fixed buckets, `durationBuckets`, from which a percentile is
@@ -629,19 +629,45 @@ bare; a word of the server's own that could not stand bare is quoted too, unmark
   reports with a kept body one of whose frames lacked it, each read with `event --id`: an unsymbolicated
   error is in no group, so no query lists it, and the brief is where whoever fills the gap finds the bodies 6.3 keeps.
   Each rule's golden file is server/testdata/brief/<rule>.md, rewritten by `RECORD_BRIEFS=1` on BriefTests.
-- **Five queries** with typed, closed parameters, each needing what it reads (a service, a window, a name), so none
-  answers a whole table: `groups` (a service's groups with their `outcome`, events and installs by release; with
-  `--group`, its newest event ids and its count by hour), `operations` (a service's operations by name: count, failure
-  rate, over-budget rate, p50 and p95 by release; with `--name`, by hour, and its failure reasons), `trace` (one trace
-  id's operations as a tree and its lines, across the app and the servers, in time order), `logs` (a service's lines
-  in a window of at most 24 hours (`maxLogsWindow`), filtered by a minimum severity, an instance, an attribute's value
-  (`--attr key=value`) or a text the message holds, 50 lines a page by default and at most 200 (`maxLogsPage`; the
-  window, the page and its bound are each a guess, measured on no app), paging by the time
-  of the last and how many at that time were shown), and `event --id` (a report's body beside its resolved frames, cut
-  to fit, saying it was cut). A query exists only where the brief cannot know the window. Counts are by whole minutes
-  (installs by whole hours), each an estimate with those sampled beside it. Every answer's head line says `no data` for
-  empty (zeros read as a quiet hour), where a partial window starts, and what cut it; a window past retention is a
-  refusal. A window is `from`/`to`, the last `defaultWindowHours` when left out, echoed in the head line.
+- **Five queries** with typed, closed parameters, each needing what it reads (a project and a service, or an id), so
+  none answers a whole table. A query exists only where the brief cannot know the window.
+  - `groups`: a service's groups with their `outcome`, events and installs, of an app, or processes, of a server, in
+    the window and by its newest releases, those with most events first; with `--group`, the group, its newest reports
+    (each one's id, whether its body is kept, its instance and its trace) and its count by hour.
+  - `operations`: a service's operations by name and release: count, failure rate, over-budget rate, p50 and p95, and
+    its problems, those with most problems first; with `--name`, by release and by hour, and its kept problems'
+    reasons, each with the newest one's trace.
+  - `trace`: one trace id's operations as a tree, its errors and its lines, across the app and the servers of the
+    project, each kind by time within its place. The times of a row are its own instance's clock's, so a server's may
+    stand before the call that made it: the tree says which began in which, by the parents the clients named, and no
+    time is moved. An operation whose parent is not stored is at the top, its parent `?`, and one a client named in a
+    ring is shown once. Past its rows a trace shows its problems with what they ran in, and its lines of warn and
+    above, before the rest. A client chooses a trace's id, so one read takes `maxTraceRows` of a kind in a service.
+  - `logs`: a service's lines, oldest first, in a window of at most `maxLogsWindow` by their instances' clocks, filtered
+    by a minimum severity, an instance, an attribute's whole value (`--attr key=value`, split at the first equals sign)
+    or a text the message holds, letter case told apart. A page is `defaultLogsPage` lines unless `--limit` asks for up to
+    `maxLogsPage` (the window, the page and its bound are each a guess, measured on no app); the next starts at the time
+    of the first line left out, past how many at that time were read. A long message is cut in a page, and shown to
+    `maxLoneLineBytes` alone.
+  - `event --id`: a report's exceptions and frames, with the symbol files that named none of them, then the body its
+    client sent, in parts at its lines' ends: the first few beside the frames, which were read from it, and the rest
+    by `--skip`.
+
+  Of the lists of groups, a group's reports, operations, lines and a body's parts, one a page holds part of ends in a
+  `next:` line, the call that reads on: its `--skip` is how many rows, or parts, were read, as a page's rows have an
+  order of their own and no one id to go on from, and its window the one this page read, so a later page is of the same
+  rows. A page holds one row at least, whatever the texts beside it, so that call always goes on. Of every other list the
+  head line says what was cut and what has the rest: an earlier `--to` has older hours and releases, `logs` a trace's
+  lines, the body an event's exceptions and frames; a trace's further operations that ended ok, and an operation's rarer
+  reasons, no call lists. What the rows of a table share (a release, an instance, a trace)
+  is a small table before them, named by its number, so no row repeats a commit's or a trace's whole id. Counts are by
+  whole minutes (installs by whole hours), each estimate with those sampled beside it as `estimate/sampled`, the
+  problems whole. Every answer's head line says `no data` for empty (zeros read as a quiet hour), where a partial window
+  starts, and what cut it; a window that ends before the kept days is a refusal. A window is `from`/`to`, the last
+  `defaultWindowHours` when left out, echoed in the head line. A time is written and taken in one form, ISO 8601 in UTC
+  with milliseconds where it has any (`shown`, `time(shown:)`), so one an answer printed is the next call's argument as
+  it stands. An argument given twice, at the CLI or in the API's URL, is refused, as one of the two would be left out in
+  silence; in a JSON object, a verb's body or MCP's arguments, the reader of JSON has left one out before vigil sees it.
 - **One error shape** everywhere, App Store Connect's: `errors[]` of status, `code`, title, detail, `source.parameter`,
   and `meta.retry_after_seconds` in the body (and in `Retry-After`), since MCP hands a model the body alone. `code`
   is an enum, `ErrorCode` in server/Sources/HTTP/Errors.swift, which lists them: `QUERY_TIMEOUT` is never retried
@@ -1009,7 +1035,7 @@ installs.
   the counts.
 - Rules and counts read only the aggregates, never report, line or operation rows, so a sweep cannot make a group look
   resolved: `group_releases` is never swept, or a swept count would read as new and open a false new_error.
-- Distinct installs are an exact set of up to `installsPerHour` per group and hour, said as "at least" past it:
+- Distinct installs are an exact set of up to `installsPerHour` per group, release and hour, said as "at least" past it:
   no rule needs more than a small exact count, so no HyperLogLog.
 - Reports, bodies, lines, operations, batches and their counts (the count minutes, the installs' hours, `tool_days`) are
   kept `keptDays`, which the apps' privacy labels declare; rows from the start of that day, by their arrival, so the
@@ -1040,7 +1066,7 @@ installs.
   `adoptionDeadline`,
   since an app reaches users over days of review and staged rollout. Every look's evidence holds how
   many production reports of its window were still to be read (`pendingReports`), as a verdict at that end, and a
-  baseline's, is on what was read: the deploys tool, the verdict's journal line and a brief say the number. `sessionsToDecide` is the sessions
+  baseline's, is on what was read: the verdict's journal line and a brief say the number. `sessionsToDecide` is the sessions
   in which a doubled crash rate would show `roseMinCount` crashes, held between `minSessions`
   and `maxSessionsToDecide`, counted as sampled, not by weight: the test's power is in what was sampled, so a low rate makes a deploy
   decide later; waiting dilutes the early bias, since a crash ends a session at once and a healthy one ends when the
@@ -1481,7 +1507,7 @@ Each was met in the Go server this one replaces or in the Swift ports, but 16, w
 - **The servers' SDK**: its holding, sampling, queue and sending as unit tests of its package, and its batches against
   the harness server as acceptance tests, which run `TracedServer`: a server as a user's is, with Hummingbird and
   the SDK, a target of server/Package.swift that is no part of vigil. A trace is read back by RUNBOOK.md's query
-  of one trace, as no tool answers one before stage 26.
+  of one trace.
 - **A trace end to end** on Linux, AcceptanceTests' `anAppsFailedRequestAndTheServersLinesAreOneTrace`, run when
   `ANDROID_HOME` is set: the Kotlin SDK runs on the JVM, its sources and those of e2e/trace built and run as a module
   of e2e/android's Gradle build, and opens a launch as `Vigil.start` does, but for Android's `Context`, which no JVM
@@ -1708,7 +1734,7 @@ What the server or an SDK needs is taken in this order:
    the surfaces make), the `vigil` executable (`init`, `serve`, `project`, `key`, `token`, `version`),
    the apps' batch route through OneRPC's `oneRPCAnswer` (auth, rate limit, body limit, gzip, one transaction a batch, sessions, release installs, deploys
    by `liveInstalls`, lines, reports waiting), `/health`, the tool table with MCP and the CLI, the tool-call count and
-   `tool-calls`, and the first tools `projects` and `logs`. Also `VigilHarness` and `AcceptanceTests`. Depends on 8.
+   `tool-calls`, and the first tool, `logs`. Also `VigilHarness` and `AcceptanceTests`. Depends on 8.
    Tests: `aBatchSentAgainIsStoredOnce` (its lines, read with `logs`), `aLineOfAnUnknownSeverityIsLeftOut`,
    `aBurstPastTheRateLimitIsAnswered429`, `anOldSDKsBatchIsAnswered400SoItsBuildDropsIt`,
    `aBatchPastTheBodyLimitIsRefused`, `cliMistakesAreAnsweredInTheirWords`, `aToolsCallThatIsRedirectedIsFollowedNowhere`,
@@ -1735,7 +1761,7 @@ What the server or an SDK needs is taken in this order:
     holding a group; `aReportLeftWaitingByAStopIsSymbolicatedAtStart`, `aLateSymbolFileLeavesStoredReportsAlone`,
     `anEventIsItsBodyBesideItsFrames`, `aReportWaitsWhileTheDatabaseFailsAndIsReadOnceItAnswers`.
 12. **Grouping and counts.** `Grouping`, `Keep`, the counts and debug ids in the worker's transaction, crashed sessions,
-    and the `groups`, `timeline` and `events` tools. Depends on 11. Tests: `aLaunchIsOneSessionWhateverItsBatches`,
+    and the `groups` tool. Depends on 11. Tests: `aLaunchIsOneSessionWhateverItsBatches`,
     `aBatchSentAgainCountsItsSessionOnce`, `aLaunchOfAnotherEnvironmentThanProductionCountsNothingAndKeepsNoBody`,
     `anANRIsAHangGroupedByItsMainThread`,
     `aVisibleKillIsACrashedSessionAndNoGroup`, `reportsPastTheKeptOnesAreStillCounted`,
@@ -1749,13 +1775,12 @@ What the server or an SDK needs is taken in this order:
     (13-15), `aDeclaredSymbollessBinarysCrashIsAGroupAndItsDeployVerifiesAFix`,
     `aCrashInADeclaredSymbollessBinaryIsAnUntrackedFinding`,
     `aMissingSymbolFilesGapSaysBothWaysOutAndADeclaredBinaryIsNoGap`,
-    `aBinaryIsDeclaredListedAndUndeclaredByTheAdminAlone`,
-    `theEventsToolListsTheUnsymbolicatedErrorsWithTheFilesTheyLacked`, and the units
+    `aBinaryIsDeclaredListedAndUndeclaredByTheAdminAlone`, and the units
     `aCrashInADeclaredSymbollessBinaryIsGroupedByItsNameAndOffsets`,
     `aDeclaredBinaryBesideOneThatLacksItsFileStillMakesNoGroup`, `aDeclaredSymbollessBinaryIsNoGap`,
     `aGapOfABinaryThatCanBeDeclaredSaysBothWaysOut`.
 13. **Deploys and verification.** The registration route and commit ranges, `Verify` written to section 6.4, the
-    verification pass, findings opened by verdicts, the `deploys` tool. Depends on 12. Tests:
+    verification pass, findings opened by verdicts. Depends on 12. Tests:
     `aReleaseIsDeployedByThreeProductionInstalls`, `theFirstDeployIsABaseline`, `aNewCrashInTheReleaseIsNewError`,
     `aCrashFromATestFlightTesterOpensAFinding`,
     `aRisingGroupIsErrorRate`, `aDoubledCrashRateIsCrashRate`, `aServersClockStandsStillUntilTheTestMovesIt`, `aReleasesFirstLaunchesCountInItsWindowThoughTheMachinesMinuteEndsBetweenThem`,
@@ -1785,8 +1810,8 @@ What the server or an SDK needs is taken in this order:
 16. **The agents' surface.** The `Brief` value and its Markdown (one golden file per rule, bounded, fenced client
     text), and the work list's cursor. Depends on 15. Tests: `clientTextCannotWriteTheBrief`, `noSurfaceShowsACharacterItWouldActOn`,
         `aBriefIsTheSameBytesInTwoProcesses`, `aBriefFitsItsBound`, `theWorkListPagesByItsCursor`,
-    `theSetupBriefNamesTheKeptReportsThatLackedEachFile`, `theDeploysToolListsADeployWhateverItsAge`,
-    `eventsPageByTheIdBeforeTheirLast`, `aQuestionPastItsTimeLimitIsAnsweredQueryTimeout`.
+    `theSetupBriefNamesTheKeptReportsThatLackedEachFile`, `theStatusShowsADeployWhateverItsAge`,
+    `aGroupsReportsPageByHowManyWereRead`, `aQuestionPastItsTimeLimitIsAnsweredQueryTimeout`.
 17. **The Android SDK** (Linux). The generated `Api.generated.kt` (kotlinx-serialization-json and the serialization
     compiler plugin, the SDK's one dependency; no org.json, no JSON text assembled by hand) and its client over
     HttpURLConnection, `launchStart`, the planted version and build; e2e/android/release.sh registers with `version=`
@@ -1877,7 +1902,7 @@ What the server or an SDK needs is taken in this order:
     operations as exposure, `serverWindow`, the keep rule for a problem operation's body, counted over its name's
     problems (6.3), a server's logged errors, whose reports have no launch (`reports.launch` takes null) and which
     ingest groups as it stores them; the words of a server's exposure, root operations and not sessions, wherever a
-    verdict is shown (the brief, the deploys and timeline tools, the `verdict` journal line), and, where its window held
+    verdict is shown (the brief, the `verdict` journal line), and, where its window held
     no whole day its release served, that no volume was judged; in a brief the origins a rate or a volume was judged by,
     each by its service's name with its runs before and after. An end-to-end test on Linux: a harness server, a
     Hummingbird server with the SDK, and a request made inside an app SDK's operation (the Kotlin SDK's, on the JVM),
@@ -1895,12 +1920,15 @@ What the server or an SDK needs is taken in this order:
     `theServerQueueDropsItsOldestPastItsBound`, `theSDKsOwnSendsMakeNoSpanOrLine`.
 26. **The agents' surface compacted.** Every answer as lines under a fields line; `status` whole (each service's
     newest deploy against the time before it); `findings` as lines; the brief at 8 KiB with its Subject and Next; the five
-    queries, `logs` with its filters, `operations` and `trace` new; `projects`, `timeline`, `events` and `deploys` go,
-    what they answered moved into `status`, `groups --group` and the brief; a call's answer bytes counted. The end-to-end
+    queries, `logs` with its filters, `operations` and `trace` new; no other tool reads (what every deploy and every
+    release's exposure were, `status` says of the newest and RUNBOOK.md's queries of the rest); a call's answer bytes
+    counted. The end-to-end
     tests that read a trace back by RUNBOOK.md's query of one read it by the `trace` tool. Depends on
     25. Tests: `anAnswerIsOneLineARecordUnderItsFieldsLine`, `clientTextInALineEndsNoFieldAndBeginsNoLine`,
     `theStatusFitsItsBound`, `aBriefFitsItsBound`, `logsNeedsAServiceAndAWindowOfADayAtMost`,
     `logsFiltersByAnAttributesValue`, `aTraceIsItsOperationsAsATreeAcrossServices`,
+    `eachQueryReadsItsRowsThroughAnIndex`, `aClientsTextEndsNoFieldOfAnyQuerysAnswer`,
+    `eachOperationIsInItsTreeOnceWhateverParentsAClientNamed`, `anArgumentGivenTwiceIsRefused`,
     `everyToolCallCountsItsAnswersBytes`.
 27. **The switch.** The first production server of this code, in place of the Go server. Depends on 1-26. The Go
     server runs on the box under this project's former name, crashcart (its unit, its user, /var/lib/crashcart and

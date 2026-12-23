@@ -35,17 +35,6 @@ public struct APIToken: Equatable, Sendable {
   }
 }
 
-public struct ProjectSignal: Equatable, Sendable {
-  public var slug: String
-  /// When its newest batch arrived, if one has.
-  public var lastBatchAt: Timestamp?
-
-  public init(slug: String, lastBatchAt: Timestamp?) {
-    self.slug = slug
-    self.lastBatchAt = lastBatchAt
-  }
-}
-
 /// Rows batches wrote, apart by whether a lower rate would have left them out.
 public struct RowsWritten: Equatable, Sendable {
   /// Every one: a problem's with its context, and a process's own lines, come whatever the rate.
@@ -123,107 +112,13 @@ public struct GroupHour: Equatable, Sendable {
   }
 }
 
-/// An hour's exposure of a project's services of one kind.
-public struct ExposureHour: Equatable, Sendable {
-  public var hour: Int64
-  public var kind: ServiceKind
-  public var exposure: Exposure
-
-  public init(hour: Int64, kind: ServiceKind, exposure: Exposure) {
-    self.hour = hour
-    self.kind = kind
-    self.exposure = exposure
-  }
-}
-
 public struct GroupInstalls: Equatable, Sendable, Codable {
   public var installs: Int
-  /// An hour held `installsPerHour`, so there were at least `installs`.
+  /// An hour of a release held `installsPerHour`, so there were at least `installs`.
   public var isAtLeast: Bool
 
   public init(installs: Int, isAtLeast: Bool) {
     self.installs = installs
     self.isAtLeast = isAtLeast
-  }
-}
-
-public struct GroupEvent: Equatable, Sendable {
-  public var id: ReportID
-  public var receivedAt: Timestamp
-  public var version: String
-  public var build: String
-  public var instance: String
-  public var bodyKept: Bool
-  /// Its group's outcome, or what the worker read of an error that joined no group: crash, hang or loggedError.
-  public var outcome: Outcome
-
-  public init(
-    id: ReportID, receivedAt: Timestamp, version: String, build: String, instance: String,
-    bodyKept: Bool, outcome: Outcome
-  ) {
-    self.id = id
-    self.receivedAt = receivedAt
-    self.version = version
-    self.build = build
-    self.instance = instance
-    self.bodyKept = bodyKept
-    self.outcome = outcome
-  }
-}
-
-/// A report as the event tool reads it.
-public struct StoredReport: Equatable, Sendable {
-  public var id: ReportID
-  public var project: String
-  public var version: String
-  public var build: String
-  public var instance: String
-  public var receivedAt: Timestamp
-  public var kind: ReportKind
-  /// Nil once the body is deleted.
-  public var blobKey: String?
-  public var symbolication: Symbolication
-
-  public init(
-    id: ReportID, project: String, version: String, build: String, instance: String,
-    receivedAt: Timestamp, kind: ReportKind, blobKey: String?, symbolication: Symbolication
-  ) {
-    self.id = id
-    self.project = project
-    self.version = version
-    self.build = build
-    self.instance = instance
-    self.receivedAt = receivedAt
-    self.kind = kind
-    self.blobKey = blobKey
-    self.symbolication = symbolication
-  }
-}
-
-/// A deploy as the deploys tool reads it.
-public struct DeployRow: Equatable, Sendable {
-  public var id: DeployID
-  /// Its release's service's name.
-  public var service: String
-  public var version: String
-  public var build: String
-  public var at: Timestamp
-  public var range: CommitRange
-  public var verification: Verification
-  /// The findings its verdict opened, by id.
-  public var findings: [FindingID]
-
-  public init(
-    id: DeployID, service: String, version: String, build: String, at: Timestamp,
-    range: CommitRange, verification: Verification, findings: [FindingID]
-  ) {
-    self.id = id
-    self.service = service
-    self.version = version
-    self.build = build
-    self.at = at
-    self.range = range
-    self.verification = verification
-    self.findings = findings
   }
 }

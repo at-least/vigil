@@ -109,7 +109,6 @@ import VigilWire
   try await withServer { server in
     let key = try await createProject(server, "shop")
     let ci = try await createToken(server, "release-step", scope: "ci")
-    let token = try await createToken(server, "daily-agent")
     let ios = API.Platform.ios(executableUUID: UUID(), appBinaries: ["Shop"])
     try await registerRelease(server, ci: ci, "1.0", [c1])
     try await registerRelease(server, ci: ci, "2.0", [c2, c1])
@@ -118,7 +117,7 @@ import VigilWire
     try await launches(server, key: key, version: "1.0", count: 4)
     try await launches(server, key: key, version: "1.0", count: 4, platform: ios)
     try await launches(server, key: key, version: "2.0", count: 4)
-    let rows = try await deploys(server, token: token).sorted { $0.id < $1.id }
+    let rows = try deploys(server).sorted { $0.id < $1.id }
     #expect(rows.map(\.service) == ["android", "ios", "android"])
     // each service's first deploy is a baseline (no deploy before it), the iOS one though the Android one came first
     #expect(rows.map(\.range.unknown) == ["baseline", "baseline", nil])

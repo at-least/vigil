@@ -61,12 +61,7 @@ func answeredSettings(_ response: Response) throws -> API.Settings {
     // the refused batch stored nothing, its id included: sent again at a rate held, it is stored
     #expect(try await sendRecords(server, key: key, try refused(at: 1)).status == 200)
     let token = try await createToken(server, "daily-agent")
-    let ran = try await server.run(
-      ["logs", "--project", "shop", "--from_ms", String(runStartMilliseconds - 10_000)],
-      environment: ["VIGIL_TOKEN=\(token)"])
-    #expect(
-      try answer(ran.stdout).rows.compactMap(\.untrustedMessage) == ["sent at a rate never held"],
-      "\(ran.stdout)")
+    #expect(try await messages(server, token: token) == ["sent at a rate never held"])
 
     let set = try await server.run(["service", "set", "shop", "android", "--rate", "0.3"])
     #expect(set.end == .exited(0), "\(set.stderr)")
@@ -102,14 +97,9 @@ func answeredSettings(_ response: Response) throws -> API.Settings {
       #expect(try await sendRecords(server, key: key, batch).status == 200)
     }
     try await waitForTheWorker(server)
-    let rows = try await ask(server, token: token, ["timeline", "--project", "shop"]).rows
     // the first launch at 1, then one at a quarter
-    #expect(rows.compactMap(\.sessionsSampled).reduce(0, +) == 2, "\(rows)")
-    #expect(rows.compactMap(\.sessions).reduce(0, +) == 5, "\(rows)")
-    #expect(rows.compactMap(\.crashedSampled).reduce(0, +) == 1, "\(rows)")
-    #expect(rows.compactMap(\.crashed).reduce(0, +) == 4, "\(rows)")
-    let groups = try await ask(server, token: token, ["groups", "--project", "shop"]).rows
-    #expect(groups.compactMap(\.events).reduce(0, +) == 2, "\(groups)")
+    #expect(try exposure(server) == [Exposure(units: 5, sampled: 2, crashed: 4, crashedSampled: 1)])
+    #expect(try await groups(server, token: token).map(\.events) == [2])
   }
 }
 
@@ -197,12 +187,8 @@ func answeredSettings(_ response: Response) throws -> API.Settings {
       sampled: false)
     #expect(try await sendRecords(server, key: key, failedAgain).status == 200)
     try await waitForTheWorker(server)
-    let ran = try await server.run(
-      ["logs", "--project", "shop", "--from_ms", String(runStartMilliseconds - 10_000)],
-      environment: ["VIGIL_TOKEN=\(token)"])
-    let messages = try answer(ran.stdout).rows.compactMap(\.untrustedMessage)
     #expect(
-      messages == ["production opened the cart", "production slow answer", "tapped pay"],
-      "\(ran.stdout)")
+      try await messages(server, token: token)
+        == ["production opened the cart", "production slow answer", "tapped pay"])
   }
 }

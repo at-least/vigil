@@ -75,7 +75,7 @@ public func unsettledFixWords(_ unsettled: [UnsettledFix], project: String) -> S
     sentences.append(
       "\(deploys(pending.map(\.0))) held the commit, but decided with reports still to be read "
         + "(\(listed(pending.map { String($0.1) }))), any of which may be of the error it fixed: one read since is an event "
-        + "of its group, which vigil events lists, and while reads fail vigil status has a reportsFailed line."
+        + "of its group, which vigil groups --group lists, and while reads fail vigil status has a reportsFailed line."
     )
   }
   let few = unsettled.compactMap { one -> (DeployID, units: String, words: String)? in

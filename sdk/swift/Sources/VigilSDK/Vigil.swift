@@ -196,8 +196,8 @@ public enum Vigil: Sendable {
     return (id, exists)
   }
 
-  /// What `vigil logs --install` reads this install's lines by, and
-  /// each line's `install_id` in its answer; a crash's event is of the same install.
+  /// What `vigil logs --instance` reads this install's lines by, and every answer names it by: a
+  /// crash's event is of the same instance.
   public static var installID: String {
     switch started.withLock({ $0 }) {
     case .recording(let recorder): recorder.installID

@@ -21,12 +21,11 @@ import VigilWire
       let output = try JSONDecoder().decode(API.SendRecords.Output.self, from: answer.body)
       #expect(output.batchID == batchID.uuidString.lowercased())
     }
-    let logs = try await server.run(
-      ["logs", "--project", "shop"], environment: ["VIGIL_TOKEN=\(token)"])
-    #expect(logs.end == .exited(0))
-    let rows = try answer(logs.stdout).rows
-    #expect(rows.map(\.untrustedMessage) == ["cart is empty", "checkout failed"])
-    #expect(rows.map(\.severity) == ["warn", "error"])
+    let rows = try await lines(
+      server, token: token, ["logs", "--project", "shop", "--service", "android"]
+    ).records("lines")
+    #expect(try rows.values("message") == ["cart is empty", "checkout failed"])
+    #expect(try rows.values("severity") == ["warn", "error"])
     let journal = try server.journal()
     let stored = journal.filter { $0.contains(#""msg":"ingest: stored""#) }
     let storedAlready = journal.filter { $0.contains(#""msg":"ingest: already stored""#) }
@@ -45,9 +44,7 @@ import VigilWire
     ])
     let response = try await sendRecords(server, key: key, batch)
     #expect(response.status == 200)
-    let logs = try await server.run(
-      ["logs", "--project", "shop"], environment: ["VIGIL_TOKEN=\(token)"])
-    #expect(try answer(logs.stdout).rows.map(\.untrustedMessage) == ["kept"])
+    #expect(try await messages(server, token: token) == ["kept"])
     let unreadable = try server.journal().filter { $0.contains(#""unreadable":1"#) }
     #expect(!unreadable.isEmpty)
   }

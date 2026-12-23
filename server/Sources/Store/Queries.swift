@@ -21,28 +21,6 @@ extension StoredLine {
   }
 }
 
-/// The condition on lines of a project's services, or of one of its instances, at [from, to].
-private func linesWhere(project: ProjectID, instance: String?, from: Timestamp, to: Timestamp)
-  -> SQL
-{
-  """
-  lines.service_id IN (\(sql: servicesOf(project))) AND lines.at BETWEEN \(from.rawValue) AND \(to.rawValue)
-  AND (\(instance) IS NULL OR lines.instance = \(instance))
-  """
-}
-
-/// The read of `ReadTx.lines`.
-func linesQuery(
-  project: ProjectID, instance: String?, from: Timestamp, to: Timestamp, skip: Int, limit: Int
-) -> SQL {
-  """
-  SELECT lines.at, lines.instance, releases.version, releases.build, lines.severity, lines.message
-  FROM lines JOIN releases ON releases.id = lines.release_id
-  WHERE \(sql: linesWhere(project: project, instance: instance, from: from, to: to))
-  ORDER BY lines.at, lines.id LIMIT \(limit) OFFSET \(skip)
-  """
-}
-
 /// The read of `ReadTx.lastLines`, newest first.
 func lastLinesQuery(
   project: ProjectID, instance: String, from: Timestamp, to: Timestamp, limit: Int
@@ -50,15 +28,10 @@ func lastLinesQuery(
   """
   SELECT lines.at, lines.instance, releases.version, releases.build, lines.severity, lines.message
   FROM lines JOIN releases ON releases.id = lines.release_id
-  WHERE \(sql: linesWhere(project: project, instance: instance, from: from, to: to))
+  WHERE lines.service_id IN (\(sql: servicesOf(project))) AND lines.instance = \(instance)
+  AND lines.at BETWEEN \(from.rawValue) AND \(to.rawValue)
   ORDER BY lines.at DESC, lines.id DESC LIMIT \(limit)
   """
-}
-
-extension ProjectSignal {
-  init(row: SQLiteRow) throws {
-    self.init(slug: try row["slug"], lastBatchAt: try row.rawIfAny("last_batch_at"))
-  }
 }
 
 extension ToolCallCount {
@@ -70,28 +43,6 @@ extension ToolCallCount {
 }
 
 extension ReadTx {
-  /// The lines of a project, or of one instance, at [from, to], by time, then arrival, so a line that arrives later
-  /// sorts after every one before it at its time and a page's skip still counts the same lines: past the first
-  /// `skip`, at most `limit`.
-  public func lines(
-    project: ProjectID, instance: String?, from: Timestamp, to: Timestamp, skip: Int, limit: Int
-  ) throws -> [StoredLine] {
-    try db.rows(
-      linesQuery(
-        project: project, instance: instance, from: from, to: to, skip: skip, limit: limit)
-    ).map(StoredLine.init(row:))
-  }
-
-  /// How many lines of a project, or of one instance, are at [from, to].
-  public func lineCount(project: ProjectID, instance: String?, from: Timestamp, to: Timestamp)
-    throws -> Int
-  {
-    try db.value(
-      """
-      SELECT COUNT(*) FROM lines WHERE \(sql: linesWhere(project: project, instance: instance, from: from, to: to))
-      """) ?? 0
-  }
-
   /// An instance's last `limit` lines at [from, to], oldest first.
   public func lastLines(
     project: ProjectID, instance: String, from: Timestamp, to: Timestamp, limit: Int
@@ -99,17 +50,6 @@ extension ReadTx {
     try db.rows(
       lastLinesQuery(project: project, instance: instance, from: from, to: to, limit: limit)
     ).map(StoredLine.init(row:)).reversed()
-  }
-
-  /// Every project with its newest batch's time, by slug.
-  public func projectSignals() throws -> [ProjectSignal] {
-    try db.rows(
-      """
-      SELECT projects.slug, MAX(batches.received_at) AS last_batch_at FROM projects
-      LEFT JOIN batches ON batches.project_id = projects.id GROUP BY projects.id
-      ORDER BY projects.slug
-      """
-    ).map(ProjectSignal.init(row:))
   }
 
   /// Each tool's calls by token from `firstDay` on with their answers' bytes, by tool and token.

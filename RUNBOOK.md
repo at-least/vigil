@@ -417,9 +417,9 @@ SELECT name, scope, datetime(created_at/1000000,'unixepoch') FROM api_tokens;
 3. What was counted, by release of one service (`?` the service's id):
 
 ```sql
-SELECT r.version, r.build, sum(s.units_estimated), sum(s.units_sampled), sum(s.crashed_estimated),
-  sum(s.crashed_sampled), datetime(min(s.minute)*60,'unixepoch'),
-  datetime(max(s.minute)*60,'unixepoch')
+SELECT r.version, r.build, sum(s.units_estimated) AS units, sum(s.units_sampled) AS units_sampled,
+  sum(s.crashed_estimated) AS crashed, sum(s.crashed_sampled) AS crashed_sampled,
+  datetime(min(s.minute)*60,'unixepoch') AS first, datetime(max(s.minute)*60,'unixepoch') AS last
 FROM exposure_minutes s JOIN releases r ON r.id = s.release_id WHERE s.service_id = ? GROUP BY r.id;
 ```
 
@@ -431,15 +431,17 @@ SELECT r.version, r.build, count(*) FROM release_installs i JOIN releases r ON r
 WHERE r.service_id = ? GROUP BY r.id;
 ```
 
-5. Why a deploy got its verdict, or when its next look is, and its commit range (`verification` holds
+5. Every deploy of a project, as `vigil status` has each service's newest alone: why it got its verdict, or when its
+   next look is, its commit range and the findings its looks opened (`verification` holds
    `decided.verdict` and `decided.evidence`: service, before, after, regressions, unitsToDecide, unsymbolicated, pendingReports); the
    journal's `verdict` line says the same:
 
 ```sql
-SELECT d.id, r.version, r.build, datetime(d.at/1000000,'unixepoch'), d.previous_id, d.range,
-  datetime(json_extract(d.verification,'$.watching.nextLookAt')/1000000,'unixepoch') AS next_look, d.verification
-FROM deploys d JOIN releases r ON r.id = d.release_id
-WHERE r.service_id IN (SELECT id FROM services WHERE project_id = ?) ORDER BY d.id;
+SELECT d.id, s.name AS service, r.version, r.build, datetime(d.at/1000000,'unixepoch') AS at, d.previous_id, d.range,
+  datetime(json_extract(d.verification,'$.watching.nextLookAt')/1000000,'unixepoch') AS next_look, d.verification,
+  (SELECT json_group_array(finding_id) FROM finding_log WHERE json_extract(entry,'$.opened.deploy') = d.id) AS findings
+FROM deploys d JOIN releases r ON r.id = d.release_id JOIN services s ON s.id = r.service_id
+WHERE s.project_id = ? ORDER BY d.id;
 ```
 
 6. What CI registered:
@@ -536,5 +538,7 @@ holds `untrackedPerProject` open).
 vigil runs no agent and keeps no schedule: the developer opens a Claude Code session, and its agent pulls
 `vigil status` (each service's newest deploy beside the time before it with its open findings, and what only the server
 knows: reports stuck, a service silent or never deployed, a fix no deploy settled, a release step's gaps), then `vigil
-findings`, each finding's brief, and the verbs. A finding no agent took
-waits in the work list until one does.
+findings`, each finding's brief, and the verbs. What a brief lacks is read further by the queries, each answer naming
+the calls that go on from it: `vigil groups`, `operations`, `logs` of a service, `trace` of one request across the app
+and the servers, `event` of one report. What an answer does not say of the past (every deploy, every release's exposure)
+the queries above read here. A finding no agent took waits in the work list until one does.

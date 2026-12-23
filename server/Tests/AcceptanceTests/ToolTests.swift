@@ -23,22 +23,24 @@ import VigilWire
         Data("{}".utf8),
         415, "UNSUPPORTED_MEDIA_TYPE"
       ),
-      (.get, "/api/v1/projects", [], nil, 401, "NOT_AUTHORIZED"),
-      (.get, "/api/v1/projects", bearer(ci), nil, 403, "FORBIDDEN_ERROR"),
-      (.post, "/api/v1/projects", bearer(agent), nil, 405, "METHOD_NOT_ALLOWED"),
+      (.get, "/api/v1/status", [], nil, 401, "NOT_AUTHORIZED"),
+      (.get, "/api/v1/status", bearer(ci), nil, 403, "FORBIDDEN_ERROR"),
+      (.post, "/api/v1/status", bearer(agent), nil, 405, "METHOD_NOT_ALLOWED"),
       (
         .get, "/api/v1/logs?project=shop&color=red", bearer(agent), nil, 400,
         "PARAMETER_ERROR.ILLEGAL"
       ),
       (
-        .get, "/api/v1/logs?project=shop&from_ms=soon", bearer(agent), nil, 400,
+        .get, "/api/v1/logs?project=shop&service=android&from=soon", bearer(agent), nil, 400,
         "PARAMETER_ERROR.INVALID"
       ),
       (
-        .get, "/api/v1/logs?project=shop&to_ms=1000", bearer(agent), nil, 400,
+        .get,
+        "/api/v1/logs?project=shop&service=android&from=1970-01-01T00:00:00Z&to=1970-01-01T00:00:01Z",
+        bearer(agent), nil, 400,
         "PARAMETER_ERROR.OUT_OF_RETENTION"
       ),
-      (.get, "/api/v1/logs?project=nosuch", bearer(agent), nil, 404, "NOT_FOUND"),
+      (.get, "/api/v1/logs?project=nosuch&service=android", bearer(agent), nil, 404, "NOT_FOUND"),
       (.post, "/mcp", [], Data("{}".utf8), 401, "NOT_AUTHORIZED"),
       (.get, "/api/v1/symbols?project=shop", bearer(ci), nil, 405, "METHOD_NOT_ALLOWED"),
       (.post, "/api/v1/symbols?project=shop", [], Data(), 401, "NOT_AUTHORIZED"),
@@ -67,12 +69,14 @@ import VigilWire
   try await withServer { server in
     let token = try await createToken(server, "daily-agent")
     let http = try await server.send(
-      .get, "/api/v1/logs", headers: [(name: "Authorization", value: "Bearer \(token)")])
+      .get, "/api/v1/logs?service=android",
+      headers: [(name: "Authorization", value: "Bearer \(token)")])
     #expect(http.status == 400)
-    let cli = try await server.run(["logs"], environment: ["VIGIL_TOKEN=\(token)"])
+    let cli = try await server.run(
+      ["logs", "--service", "android"], environment: ["VIGIL_TOKEN=\(token)"])
     #expect(cli.end == .exited(2))
     let mcp = try await mcpCall(
-      server, token: token, #"{"name":"logs","arguments":{"project":"  "}}"#)
+      server, token: token, #"{"name":"logs","arguments":{"project":"  ","service":"android"}}"#)
     #expect(mcp.isError)
     for body in [http.body, Data(cli.stdout.utf8), Data(mcp.text.utf8)] {
       let refusal = try errors(body)
@@ -85,19 +89,15 @@ import VigilWire
 
 @Test func mcpKeepsNumbersAsWritten() async throws {
   try await withServer { server in
-    _ = try await createProject(server, "shop")
     let token = try await createToken(server, "daily-agent")
+    // a Double holds no 2^53 + 1
     let call = try await mcpCall(
-      server, token: token,
-      #"{"name":"logs","arguments":{"project":"shop","from_ms":1000000,"to_ms":9007199254740993}}"#)
-    #expect(!call.isError, "\(call.text)")
-    #expect(call.text.contains(#""from_ms":1000000,"#))
-    #expect(call.text.contains(#""to_ms":9007199254740993}"#))
-    let about = try answer(call.text).about
-    #expect(about.fromMs == 1_000_000)
-    #expect(about.toMs == 9_007_199_254_740_993)
-    #expect(about.noData)
-    #expect(about.partialFromMs != nil)
+      server, token: token, #"{"name":"event","arguments":{"id":9007199254740993}}"#)
+    #expect(call.isError)
+    let refusal = try errors(Data(call.text.utf8))
+    #expect(refusal.map(\.code) == ["NOT_FOUND"])
+    #expect(
+      refusal.first?.detail.hasPrefix("no event has the id 9007199254740993") == true, "\(refusal)")
   }
 }
 
@@ -107,22 +107,21 @@ import VigilWire
     let cli = try await createToken(server, "cli-agent")
     let mcp = try await createToken(server, "mcp-agent")
     #expect(
-      try await server.run(["projects"], environment: ["VIGIL_TOKEN=\(cli)"]).end == .exited(0))
+      try await server.run(["status"], environment: ["VIGIL_TOKEN=\(cli)"]).end == .exited(0))
     #expect(
       try await server.run(["logs"], environment: ["VIGIL_TOKEN=\(cli)"]).end == .exited(2))
     let call = try await mcpCall(
       server, token: mcp, #"{"name":"logs","arguments":{"project":"shop"}}"#)
-    #expect(!call.isError)
+    #expect(call.isError)
     let counts = try await server.run(["tool-calls"])
     #expect(counts.end == .exited(0))
     let lines = counts.stdout.split(separator: "\n")
     let calls = lines.map { $0.prefix { $0 != "," } }
     #expect(
       calls == [
-        "brief  0 calls", "deploys  0 calls", "dismiss  0 calls", "event  0 calls",
-        "events  0 calls",
-        "findings  0 calls", "fix  0 calls", "groups  0 calls", "logs  2 calls", "note  0 calls",
-        "projects  1 call", "reopen  0 calls", "status  0 calls", "timeline  0 calls",
+        "brief  0 calls", "dismiss  0 calls", "event  0 calls", "findings  0 calls",
+        "fix  0 calls", "groups  0 calls", "logs  2 calls", "note  0 calls",
+        "operations  0 calls", "reopen  0 calls", "status  1 call", "trace  0 calls",
       ])
     let logs = lines.first { $0.hasPrefix("logs") }
     #expect(logs?.contains("(cli-agent 1 call, ") == true, "\(counts.stdout)")
@@ -166,36 +165,44 @@ import VigilWire
   }
 }
 
+/// Every line a logs call and the calls its answers name read, each page's messages, following `next` to its end.
+private func pages(_ server: Server, token: String, _ arguments: [String]) async throws
+  -> [[String]]
+{
+  var pages: [[String]] = []
+  var given = arguments
+  while pages.count < 20 {
+    let page = try await lines(server, token: token, ["logs"] + given)
+    pages.append(try page.records("lines").map { try $0.value("message") ?? "" })
+    guard let next = page.next.first else { return pages }
+    let more = "the same call with "
+    guard next.hasPrefix(more) else { throw HarnessError(description: next) }
+    // each argument it names in the place of the one given before
+    var words = next.dropFirst(more.count).split(separator: " ").map(String.init)
+    var changed = arguments
+    while words.count > 1 {
+      let (name, value) = (words.removeFirst(), words.removeFirst())
+      if let place = changed.firstIndex(of: name) {
+        changed[place + 1] = value
+      } else {
+        changed += [name, value]
+      }
+    }
+    given = changed
+  }
+  throw HarnessError(description: "logs names a next page without end: \(pages)")
+}
+
 @Test func logsPageWithoutRepeatingLinesOfOneMillisecond() async throws {
   try await withServer { server in
     let key = try await createProject(server, "shop")
     let token = try await createToken(server, "daily-agent")
-    let at = runStartMilliseconds - 1_000
-    let lines = (0..<600).map { log(at, .info, "\($0)") }
-    #expect(try await sendRecords(server, key: key, makeBatch(logs: lines)).status == 200)
-    struct Page: Decodable {
-      struct About: Decodable { var cut: String? }
-      struct Row: Decodable {
-        var untrustedMessage: String
-        enum CodingKeys: String, CodingKey { case untrustedMessage = "untrusted_message" }
-      }
-      var about: About
-      var rows: [Row]
-    }
-    let first = try await server.run(
-      ["logs", "--project", "shop"], environment: ["VIGIL_TOKEN=\(token)"])
-    let page = try JSONDecoder().decode(Page.self, from: Data(first.stdout.utf8))
-    #expect(page.rows.count == 500)
-    #expect(
-      page.about.cut?.hasSuffix("ask again with from_ms \(at) and skip 500") == true,
-      "\(page.about)")
-    let second = try await server.run(
-      ["logs", "--project", "shop", "--from_ms", String(at), "--skip", "500"],
-      environment: ["VIGIL_TOKEN=\(token)"])
-    let next = try JSONDecoder().decode(Page.self, from: Data(second.stdout.utf8))
-    #expect(next.about.cut == nil)
-    let messages = (page.rows + next.rows).map(\.untrustedMessage)
-    #expect(messages == (0..<600).map(String.init))
+    let sent = (0..<120).map { log(runStartMilliseconds - 1_000, .info, "\($0)") }
+    #expect(try await sendRecords(server, key: key, makeBatch(logs: sent)).status == 200)
+    let read = try await pages(
+      server, token: token, ["--project", "shop", "--service", "android"])
+    #expect(read.map(\.count) == [50, 50, 20])
+    #expect(Array(read.joined()) == (0..<120).map(String.init))
   }
 }
 
@@ -207,37 +214,19 @@ import VigilWire
     let token = try await createToken(server, "daily-agent")
     let early = runStartMilliseconds - 2_000
     let late = runStartMilliseconds - 1_000
-    let lines =
-      (0..<300).map { log(early, .info, "\($0)") } + (300..<1_200).map { log(late, .info, "\($0)") }
+    let sent =
+      (0..<30).map { log(early, .info, "\($0)") } + (30..<140).map { log(late, .info, "\($0)") }
     let install = UUID()
     #expect(
-      try await sendRecords(server, key: key, makeBatch(logs: lines, install: install)).status
+      try await sendRecords(server, key: key, makeBatch(logs: sent, install: install)).status
         == 200)
     let others = (0..<100).map { log(early, .info, "another install's \($0)") }
     #expect(try await sendRecords(server, key: key, makeBatch(logs: others)).status == 200)
-    struct Page: Decodable {
-      struct About: Decodable { var cut: String? }
-      struct Row: Decodable {
-        var untrustedMessage: String
-        enum CodingKeys: String, CodingKey { case untrustedMessage = "untrusted_message" }
-      }
-      var about: About
-      var rows: [Row]
-    }
-    func page(_ arguments: [String]) async throws -> Page {
-      let ran = try await server.run(
-        ["logs", "--project", "shop", "--install", install.uuidString.lowercased()] + arguments,
-        environment: ["VIGIL_TOKEN=\(token)"])
-      return try JSONDecoder().decode(Page.self, from: Data(ran.stdout.utf8))
-    }
-    let first = try await page(["--from_ms", String(early)])
-    #expect(first.about.cut?.hasSuffix("ask again with from_ms \(late) and skip 200") == true)
-    let second = try await page(["--from_ms", String(late), "--skip", "200"])
-    #expect(second.about.cut?.hasSuffix("ask again with from_ms \(late) and skip 700") == true)
-    let third = try await page(["--from_ms", String(late), "--skip", "700"])
-    #expect(third.about.cut == nil)
-    let messages = (first.rows + second.rows + third.rows).map(\.untrustedMessage)
-    #expect(messages == (0..<1_200).map(String.init))
+    let read = try await pages(
+      server, token: token,
+      ["--project", "shop", "--service", "android", "--instance", install.uuidString.lowercased()])
+    #expect(read.map(\.count) == [50, 50, 40])
+    #expect(Array(read.joined()) == (0..<140).map(String.init))
   }
 }
 

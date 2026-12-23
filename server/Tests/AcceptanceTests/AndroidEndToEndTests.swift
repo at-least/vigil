@@ -94,9 +94,7 @@
   /// tick.
   private func waitForGroups(_ server: Server, token: String, _ count: Int) async throws {
     for _ in 0..<180 {
-      let run = try await server.run(
-        ["groups", "--project", "android"], environment: ["VIGIL_TOKEN=\(token)"])
-      if run.end == .exited(0), try answer(run.stdout).rows.count >= count {
+      if try await groups(server, token: token, "android").count >= count {
         try await waitForTheWorker(server)
         return
       }
@@ -266,7 +264,7 @@
           }
           // the three launches after the first, sampled, sent their starts: with the baseline's four sessions and
           // 1.0's two, nine; each crash went under the launch it ended, sampled, so two of them crashed
-          let counted = try await sessions(server, token: agent, "android")
+          let counted = try sessions(server, "android")
           let seen = counted == (9, 2) ? "" : try launchesSeen(server, adb: adb)
           #expect(counted == (9, 2), "\(seen)")
           return agent

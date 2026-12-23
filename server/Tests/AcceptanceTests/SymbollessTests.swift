@@ -39,7 +39,7 @@ func declareVendorBinary(_ server: Server) async throws {
         { server in
           let agent = await credentials.agent
           states.append(try await state(server, token: agent, "1"))
-          let third = try await deploys(server, token: agent).first { $0.version == "3.0" }
+          let third = try deploys(server).first { $0.version == "3.0" }
           states.append(third?.verification.verdict)
           unsymbolicated.append(third?.verification.unsymbolicated?.errors)
           try await registerRelease(server, ci: await credentials.ci, "4.0", [ca, c9])
@@ -53,10 +53,9 @@ func declareVendorBinary(_ server: Server) async throws {
         { server in
           let agent = await credentials.agent
           states.append(try await state(server, token: agent, "1"))
-          let fourth = try await deploys(server, token: agent).first { $0.version == "4.0" }
+          let fourth = try deploys(server).first { $0.version == "4.0" }
           unsymbolicated.append(fourth?.verification.unsymbolicated?.errors)
-          titles = try await ask(server, token: agent, ["groups", "--project", "shop"]).rows
-            .compactMap(\.untrustedTitle)
+          titles = try await groups(server, token: agent).map(\.title)
           // the vendor's crash is a finding of its own, by the binary's name and offsets
           states.append(try await state(server, token: agent, "2"))
           let found = try await brief(server, token: agent, "2")
@@ -193,70 +192,5 @@ func declareVendorBinary(_ server: Server) async throws {
     try await waitForJournal(server, #""msg":"worker: symbolicated""#, count: 2)
     #expect(try await groupEvents(server, token: agent) == ["1:1"])
     #expect(try await work(server, token: agent).map(\.id).contains("setup-shop"))
-  }
-}
-
-/// The events tool's answer for unsymbolicated errors, as an agent reads it.
-struct UnsymbolicatedRows: Decodable {
-  struct Row: Decodable {
-    struct Lacked: Decodable, Equatable {
-      var kind: String
-      var debugID: String
-
-      enum CodingKeys: String, CodingKey {
-        case kind
-        case debugID = "debug_id"
-      }
-    }
-    var id: Int64
-    var bodyKept: Bool
-    var outcome: String
-    var lacked: [Lacked]
-
-    enum CodingKeys: String, CodingKey {
-      case id, outcome, lacked
-      case bodyKept = "body_kept"
-    }
-  }
-  var rows: [Row]
-}
-
-@Test func theEventsToolListsTheUnsymbolicatedErrorsWithTheFilesTheyLacked() async throws {
-  try await withServer { server in
-    let key = try await createProject(server, "shop")
-    let agent = try await createToken(server, "daily-agent")
-    // a kill, a named crash and four crashes in a library without its file: only the four are listed
-    try await launches(
-      server, key: key, version: "1.0", count: 9,
-      exits: [exitRecord(reason: 3, pid: 50), javaCrash(pid: 51, message: "x", method: "save")]
-        + (try (1...4).map { try nativeCrash(pid: $0) }))
-    try await waitForJournal(server, #""msg":"worker: symbolicated""#, count: 6)
-    let run = try await verb(
-      server, token: agent, ["events", "--project", "shop", "--unsymbolicated"])
-    #expect(run.end == .exited(0), "\(run.stdout)")
-    let listed = try JSONDecoder().decode(UnsymbolicatedRows.self, from: Data(run.stdout.utf8))
-    #expect(listed.rows.map(\.id) == [6, 5, 4, 3])
-    // a release's first three keep their bodies
-    #expect(listed.rows.map(\.bodyKept) == [false, true, true, true])
-    #expect(listed.rows.map(\.outcome) == ["crash", "crash", "crash", "crash"])
-    #expect(
-      listed.rows.map(\.lacked)
-        == Array(repeating: [.init(kind: "elf", debugID: libcrasher)], count: 4))
-    let event = try await verb(server, token: agent, ["event", "--id", "5"])
-    #expect(event.stdout.contains("noSymbolFile"), "\(event.stdout)")
-    let older = try await verb(
-      server, token: agent, ["events", "--project", "shop", "--unsymbolicated", "--before_id", "4"])
-    #expect(
-      try JSONDecoder().decode(UnsymbolicatedRows.self, from: Data(older.stdout.utf8)).rows
-        .map(\.id) == [3])
-    for (arguments, words) in [
-      (["--unsymbolicated", "--group", "1"], "takes a group or unsymbolicated, not both"),
-      ([], "group is required"),
-    ] {
-      let refused = try await verb(
-        server, token: agent, ["events", "--project", "shop"] + arguments)
-      #expect(refused.end == .exited(2))
-      #expect(refused.stdout.contains(words), "\(refused.stdout)")
-    }
   }
 }

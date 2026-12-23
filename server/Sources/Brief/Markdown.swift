@@ -298,7 +298,7 @@ func markdown(_ brief: Brief, _ trim: Trim) -> String {
     : gapsText(brief.gaps, project: brief.project, lacking: [], shown: trim.gaps)
   if !cuts.isEmpty {
     out +=
-      "\nCut to fit \(maxBriefBytes) bytes; the event, events and logs tools read the rest:\n\n"
+      "\nCut to fit \(maxBriefBytes) bytes; `vigil groups`, `vigil operations` and `vigil logs` read further:\n\n"
     out += cuts.map { "- \($0)\n" }.joined()
   }
 

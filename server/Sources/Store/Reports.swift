@@ -83,17 +83,17 @@ extension ReadTx {
     guard
       let row = try db.row(
         """
-        SELECT reports.id, projects.slug, releases.version, releases.build, reports.instance,
-        reports.received_at, reports.kind, reports.blob_key, reports.symbolication FROM reports
+        SELECT reports.id, projects.slug, services.name AS service, releases.version, releases.build, reports.instance,
+        reports.received_at, reports.logged_at, reports.trace_id, reports.group_id, reports.kind, reports.blob_key, reports.symbolication FROM reports
         JOIN services ON services.id = reports.service_id JOIN projects ON projects.id = services.project_id
         JOIN releases ON releases.id = reports.release_id WHERE reports.id = \(id.rawValue)
         """)
     else { return nil }
     return StoredReport(
-      id: try row.raw("id"), project: try row["slug"], version: try row["version"],
-      build: try row["build"],
-      instance: try row["instance"], receivedAt: try row.raw("received_at"),
-      kind: try row.raw("kind"),
+      id: try row.raw("id"), project: try row["slug"], service: try row["service"],
+      version: try row["version"], build: try row["build"], instance: try row["instance"],
+      receivedAt: try row.raw("received_at"), loggedAt: try row.rawIfAny("logged_at"),
+      traceID: try row["trace_id"], group: try row.rawIfAny("group_id"), kind: try row.raw("kind"),
       blobKey: try row["blob_key"],
       symbolication: try row.json("symbolication"))
   }

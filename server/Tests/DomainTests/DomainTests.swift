@@ -279,3 +279,23 @@ let at = Timestamp(rawValue: 1_765_400_000_000_000)
     #expect(Double(terms) < 10 * mean.squareRoot(), "\(count)")
   }
 }
+
+/// A time an answer wrote is the next call's argument as it stands, and no other form is taken for another time.
+@Test func aTimeIsReadInTheFormAnAnswerWritesAlone() {
+  let whole = Timestamp(rawValue: 1_797_940_800_000_000)
+  for milliseconds: Int64 in [0, 1, 120, 999] {
+    let time = whole.adding(milliseconds * 1_000)
+    #expect(Domain.time(shown: shown(time)) == time)
+  }
+  #expect(shown(whole.adding(120_000)) == "2026-12-22T12:00:00.120Z")
+  let before = Timestamp(rawValue: -1_000)
+  #expect(time(shown: shown(before)) == before, "\(shown(before))")
+  for other in [
+    "", "now", "2026-12-22", "2026-12-22T12:00:00", "2026-12-22T12:00:00+08:00",
+    "2026-12-22T12:00:00.1Z", "2026-12-22T12:00:00.000Z", "2026-12-22T12:00:00.-12Z",
+    "2026-12-22T12:00:00.9223372036854775807Z", "2026-13-22T12:00:00Z", "2026-02-30T12:00:00Z",
+    " 2026-12-22T12:00:00Z", "2026-12-22T12:00:00.120Z.120Z", "1797940800000",
+  ] {
+    #expect(time(shown: other) == nil, "\(other)")
+  }
+}

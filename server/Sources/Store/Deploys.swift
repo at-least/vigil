@@ -188,34 +188,6 @@ extension ReadTx {
       previousCommits: try commits(try row["previous_commits"]))
   }
 
-  /// The project's deploys made in [from, to] and each service's newest one, newest first, at most `limit`.
-  public func deploys(project: ProjectID, from: Timestamp, to: Timestamp, limit: Int) throws
-    -> [DeployRow]
-  {
-    try db.rows(
-      """
-      SELECT deploys.id, services.name AS service, releases.version, releases.build, deploys.at, deploys.range,
-      deploys.verification, (SELECT json_group_array(id) FROM (SELECT finding_id AS id FROM finding_log
-      WHERE json_extract(entry, '$.opened.deploy') = deploys.id ORDER BY finding_id))
-      AS findings FROM deploys JOIN releases ON releases.id = deploys.release_id
-      JOIN services ON services.id = releases.service_id
-      WHERE services.project_id = \(project.rawValue)
-      AND (deploys.at BETWEEN \(from.rawValue) AND \(to.rawValue) OR deploys.id =
-      (SELECT max(newest.id) FROM deploys AS newest JOIN releases AS of_newest
-      ON of_newest.id = newest.release_id WHERE of_newest.service_id = releases.service_id))
-      ORDER BY deploys.at DESC, deploys.id DESC LIMIT \(limit)
-      """
-    ).map { row in
-      DeployRow(
-        id: try row.raw("id"), service: try row["service"], version: try row["version"],
-        build: try row["build"],
-        at: try row.raw("at"),
-        range: try row.json("range"),
-        verification: try row.json("verification"),
-        findings: try row.json("findings"))
-    }
-  }
-
   private func commits(_ stored: String?) throws -> [CommitSHA]? {
     try stored.map { try decoded([CommitSHA].self, $0) }
   }

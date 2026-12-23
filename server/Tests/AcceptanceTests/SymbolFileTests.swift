@@ -116,9 +116,9 @@ struct Uploaded: Decodable, Equatable {
       try await sendRecords(server, key: key, makeBatch(exits: [try nativeCrash(pid: 7)])).status
         == 200)
     try await waitForTheWorker(server)
-    let frame = try #require(
-      try await event(server, token: token, 1).exceptions?.first?.frames.first)
-    #expect(frame.naming == "named")
-    #expect(frame.function == "write_through_null")
+    let read = try await event(server, token: token, 1)
+    let frame = try #require(read.frames.first)
+    #expect(read.lacked.first == .some(nil))
+    #expect(frame.contains(" write_through_null"), "\(frame)")
   }
 }

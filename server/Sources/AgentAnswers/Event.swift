@@ -1,0 +1,200 @@
+public import Domain
+public import Foundation
+
+/// What an `event` answer holds at most, each a guess, measured on no app.
+public let maxEventExceptions = 8
+public let maxEventFrames = 40
+public let maxEventMessageBytes = 1 << 10
+/// The parts of a body its report's answer begins it with: the frames and the messages were read from it.
+public let maxEventBodyParts = 4
+/// The most bytes of one frame: a tombstone names its binary by its whole path.
+let maxFrameBytes = 300
+/// The most bytes of one part.
+let maxBodyPartBytes = 1 << 10
+
+/// What `event` answers: a report's frames as its symbol files named them, then the body its client sent, in parts. A
+/// later page, past `skipped` parts, holds parts alone.
+public struct EventAnswer: Sendable {
+  public var report: StoredReport
+  /// Nil once it is no longer kept.
+  public var body: Data?
+  public var skipped: Int
+
+  public init(report: StoredReport, body: Data?, skipped: Int) {
+    self.report = report
+    self.body = body
+    self.skipped = skipped
+  }
+
+  public var text: String {
+    let id = report.id.rawValue
+    var answer = Answer(
+      "event",
+      [
+        .own("id", String(id)), .own("project", report.project), .own("service", report.service),
+        .untrusted("release", releaseText(version: report.version, build: report.build)),
+        .own("kind", report.kind.rawValue), .own("arrived", shown(report.receivedAt)),
+      ] + (report.loggedAt.map { [.own("logged", shown($0))] } ?? [])
+        + [.own("instance", report.instance), .own("trace", report.traceID)]
+        + (skipped > 0 ? [.own("skip", String(skipped))] : []))
+    if skipped == 0 {
+      addReading(to: &answer)
+    }
+    let parts = body.map { bodyParts(String(decoding: $0, as: UTF8.self)) } ?? []
+    if body == nil {
+      answer.remark("its body is no longer kept")
+    } else if skipped >= parts.count {
+      answer.remark("no data past the parts of its body skipped")
+    }
+    let page = Array(
+      parts.enumerated().dropFirst(skipped).prefix(skipped == 0 ? maxEventBodyParts : parts.count))
+    let skipped = skipped
+    answer.add(
+      "body", page,
+      [
+        .own("part") { String($0.offset + 1) },
+        .untrusted("text", atMost: maxBodyPartBytes) { $0.element },
+      ], isCut: skipped + page.count < parts.count, keeping: 1
+    ) {
+      "\($0) of the \(parts.count) parts of its body shown"
+        + (skipped > 0 ? " past those skipped" : "")
+    } next: {
+      "vigil event --id \(id) --skip \(skipped + $0)"
+    }
+    return answer.text(atMost: maxAnswerBytes)
+  }
+
+  /// What the server read of the report, or why it read nothing.
+  private func addReading(to answer: inout Answer) {
+    switch report.symbolication {
+    case .waiting:
+      answer.remark("not read yet: ask again in a minute for its frames")
+    case .raw(let reason):
+      answer.remark("not read, and never will be: \(reason.rawValue)")
+    case .failed(let failed):
+      let file =
+        switch failed.file {
+        case .body: "its body"
+        case .symbolFile(let id): "\(id.kind.words) of its release"
+        }
+      answer.remark(
+        "not read: \(file) could not be read \(failed.attempts) times, and is tried again at "
+          + "\(shown(failed.nextTryAt)); the server's journal has why")
+    case .done(let resolved):
+      answer.remark("read as \(resolved.outcome.rawValue)")
+      if let group = report.group {
+        answer.remark(
+          "vigil groups --project \(report.project) --service \(report.service) --group \(group.rawValue) has its group"
+        )
+      }
+      if let unread = resolved.unreadTrace {
+        answer.remark("its trace gave no frame: \(unread.rawValue)")
+      }
+      let exceptions = Array(resolved.exceptions.prefix(maxEventExceptions).enumerated())
+      let count = resolved.exceptions.count
+      answer.add(
+        "exceptions", exceptions,
+        [
+          .own("e") { String($0.offset + 1) }, .untrusted("type") { $0.element.type },
+          .untrusted("message", atMost: maxEventMessageBytes) { $0.element.message },
+        ], isCut: exceptions.count < count
+      ) { "\($0) of \(count) exceptions shown, each cause after what it caused; the body has all" }
+      let frames = exceptions.flatMap { place, thrown in
+        thrown.frames.prefix(maxEventFrames).map { (exception: place + 1, frame: $0) }
+      }
+      let all = resolved.exceptions.reduce(0) { $0 + $1.frames.count }
+      var files: [LackedFile] = []
+      for file in frames.compactMap({ lackedFile(of: $0.frame) }) where !files.contains(file) {
+        files.append(file)
+      }
+      let lacked = files
+      answer.add(
+        "symbol_files", Array(lacked.enumerated()),
+        [
+          .own("f") { String($0.offset + 1) }, .own("kind") { $0.element.id.kind.rawValue },
+          .untrusted("debug_id") { $0.element.id.id }, .own("state") { $0.element.state.rawValue },
+        ]
+      ) { "\($0) of \(lacked.count) symbol files that named no frame shown" }
+      answer.add(
+        "frames", frames,
+        [
+          .own("e") { String($0.exception) },
+          .own("f") {
+            lackedFile(of: $0.frame).flatMap { lacked.firstIndex(of: $0) }.map { String($0 + 1) }
+          },
+          .untrusted("frame", atMost: maxFrameBytes) { frameText($0.frame) },
+        ], isCut: frames.count < all
+      ) { "\($0) of \(all) frames shown, the innermost first; the body has all as they were sent" }
+    }
+  }
+}
+
+/// A body in parts of at most `maxBodyPartBytes`, each ended at a line's end where it holds one.
+func bodyParts(_ body: String) -> [String] {
+  var parts: [String] = []
+  var part = String.UnicodeScalarView()
+  var bytes = 0
+  // the part's scalars and bytes up to its last line's end
+  var ended = (scalars: 0, bytes: 0)
+  var count = 0
+  for scalar in body.unicodeScalars {
+    let width = scalar.utf8.count
+    if bytes + width > maxBodyPartBytes {
+      let whole = ended.scalars > 0 ? ended : (scalars: count, bytes: bytes)
+      parts.append(String(String.UnicodeScalarView(part.prefix(whole.scalars))))
+      part = String.UnicodeScalarView(part.dropFirst(whole.scalars))
+      (count, bytes, ended) = (count - whole.scalars, bytes - whole.bytes, (0, 0))
+    }
+    part.append(scalar)
+    count += 1
+    bytes += width
+    if scalar == "\n" {
+      ended = (count, bytes)
+    }
+  }
+  if !part.isEmpty {
+    parts.append(String(part))
+  }
+  return parts
+}
+
+/// A symbol file that did not name a frame it should have.
+struct LackedFile: Equatable {
+  enum State: String {
+    case missing
+    case doesNotParse = "does_not_parse"
+    /// It is there, and is the wrong one or has nothing at the frame.
+    case namesNothingHere = "names_nothing_here"
+  }
+  var id: DebugID
+  var state: State
+}
+
+/// The symbol file that left the frame as its client sent it; nil where one named it or it needs none.
+func lackedFile(of frame: Frame) -> LackedFile? {
+  switch frame.naming {
+  case .asSent, .named: nil
+  case .unnamed(let id): LackedFile(id: id, state: .namesNothingHere)
+  case .unreadable(let id): LackedFile(id: id, state: .doesNotParse)
+  case .noSymbolFile(let id): LackedFile(id: id, state: .missing)
+  }
+}
+
+/// A frame as every answer writes it, by the names its symbol file gave it where one did.
+public func frameText(_ frame: Frame) -> String {
+  func place(_ file: String?, _ line: Int64?) -> String {
+    guard let file else { return "" }
+    return " (\(file)" + (line.map { ":\($0)" } ?? "") + ")"
+  }
+  switch frame {
+  case .java(let java):
+    // R8 names every file by its mapping's whole id, which the frame's symbol file is named by already
+    let file = java.file.map { $0.hasPrefix("r8-map-id-") ? "r8" : $0 }
+    return "\(java.className).\(java.method)" + place(file, java.line.map(Int64.init))
+  case .native(let native):
+    return "\(native.binary) +0x\(String(native.offset, radix: 16))"
+      + (native.function.map { " " + $0 } ?? "") + place(native.file, native.line.map(Int64.init))
+  case .source(let source):
+    return "\(source.function)" + place(source.fileID, Int64(source.line))
+  }
+}

@@ -11,13 +11,9 @@ import VigilWire
     exit.releaseVersion = "1.3.0"
     exit.releaseBuild = "200"
     try await send(server, key: key, [exit])
-    let group = try #require(
-      try await ask(server, token: token, ["groups", "--project", "shop"]).rows.first?.id)
-    let run = try await server.run(
-      ["events", "--project", "shop", "--group", String(group)],
-      environment: ["VIGIL_TOKEN=\(token)"])
-    #expect(run.stdout.contains(#""untrusted_build":"200""#), "\(run.stdout)")
-    #expect(run.stdout.contains(#""untrusted_version":"1.3.0""#), "\(run.stdout)")
+    let group = try #require(try await groups(server, token: token).first?.id)
+    let listed = try await reports(server, token: token, group: group)
+    #expect(try listed.records("releases").values("release") == ["1.3.0 (200)"])
   }
 }
 
@@ -44,7 +40,7 @@ import VigilWire
       #expect(try await sendRecords(server, key: key, batch).status == 200)
     }
     try await waitForTheWorker(server)
-    let groups = try await ask(server, token: token, ["groups", "--project", "probe"]).rows
+    let groups = try await groups(server, token: token, "probe", service: "ios")
     #expect(groups.map(\.events) == [2])
   }
 }
@@ -56,11 +52,7 @@ import VigilWire
     for pid in Int32(1)...11 {
       try await send(server, key: key, [javaCrash(pid: pid, message: "x")])
     }
-    let groups = try await ask(server, token: token, ["groups", "--project", "shop"])
-    let run = try await server.run(
-      ["groups", "--project", "shop"], environment: ["VIGIL_TOKEN=\(token)"])
-    #expect(groups.rows.map(\.installs) == [10])
-    #expect(run.stdout.contains(#""installs_at_least":true"#), "\(run.stdout)")
+    #expect(try await groups(server, token: token).map(\.seen) == [">=10"])
   }
 }
 
@@ -76,10 +68,8 @@ import VigilWire
       reason: 4, pid: 1,
       javaStackTrace: "java.lang.IllegalStateException: x\n\tat a.b.c(r8-map-id-\(anrMapID):1)\n")
     try await send(server, key: key, [crash])
-    let frame = try #require(
-      try await event(server, token: token, 1).exceptions?.first?.frames.first)
-    #expect(frame.naming == "named")
-    #expect(frame.file == "Cart.java")
-    #expect(frame.line == 42)
+    #expect(
+      try await event(server, token: token, 1).frames.first
+        == "com.example.Cart.load (Cart.java:42)")
   }
 }

@@ -25,7 +25,8 @@ import VigilHarness
       #expect(run.stderr.contains(words), "\(arguments): \(run.stderr)")
     }
     let unknown = try await server.run(
-      ["logs", "--project", "nosuch"], environment: ["VIGIL_TOKEN=\(token)"])
+      ["logs", "--project", "nosuch", "--service", "android"], environment: ["VIGIL_TOKEN=\(token)"]
+    )
     #expect(unknown.end == .exited(2))
     #expect(
       try errors(Data(unknown.stdout.utf8)).map(\.detail) == [
@@ -61,10 +62,10 @@ import VigilHarness
     #expect(!list.stdout.contains(secret))
     let journaled = try server.journal().filter { $0.contains(secret) }
     #expect(journaled.isEmpty)
-    let projects = try await server.run(["projects"], environment: ["VIGIL_TOKEN=\(secret)"])
-    #expect(projects.end == .exited(0))
+    let asked = try await server.run(["status"], environment: ["VIGIL_TOKEN=\(secret)"])
+    #expect(asked.end == .exited(0))
     #expect(try await server.run(["token", "revoke", "daily-agent"]).end == .exited(0))
-    let revoked = try await server.run(["projects"], environment: ["VIGIL_TOKEN=\(secret)"])
+    let revoked = try await server.run(["status"], environment: ["VIGIL_TOKEN=\(secret)"])
     #expect(revoked.end == .exited(2))
     #expect(try errors(Data(revoked.stdout.utf8)).map(\.code) == ["NOT_AUTHORIZED"])
   }

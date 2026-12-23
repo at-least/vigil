@@ -1,0 +1,99 @@
+import Foundation
+import VigilHarness
+
+/// A time of the epoch's milliseconds as an argument takes it and an answer writes it.
+func shownTime(_ milliseconds: Int64) -> String {
+  let whole = at(milliseconds - milliseconds % 1_000).formatted(.iso8601)
+  guard milliseconds % 1_000 > 0 else { return whole }
+  return whole.dropLast() + "." + String(String(1_000 + milliseconds % 1_000).dropFirst()) + "Z"
+}
+
+/// What the head line of an answer with no row says.
+let noData = "; no data"
+
+/// A row of the groups tool.
+struct ListedGroup: Equatable {
+  var id: Int64
+  var outcome: String
+  var events: Int
+  /// How many installs or processes, `>=10` where an hour's cap was reached.
+  var seen: String
+  var title: String
+}
+
+/// A service's groups in the last day, or since `from`.
+func groups(
+  _ server: Server, token: String, _ project: String = "shop", service: String = "android",
+  from: Int64? = nil
+) async throws -> [ListedGroup] {
+  let answer = try await lines(
+    server, token: token,
+    ["groups", "--project", project, "--service", service]
+      + (from.map { ["--from", shownTime($0)] } ?? []))
+  return try answer.records("groups").map { row in
+    let seen = row.table.fields.contains("installs") ? "installs" : "processes"
+    guard let id = try row.value("id").flatMap({ Int64($0) }),
+      let events = try row.value("events").flatMap({ Int($0) })
+    else { throw HarnessError(description: "a group with no id or no events: \(row.values)") }
+    return ListedGroup(
+      id: id, outcome: try row.value("outcome") ?? "", events: events,
+      seen: try row.value(seen) ?? "", title: try row.value("title") ?? "")
+  }
+}
+
+/// The reports `groups --group` lists of a group of shop's app, `more` arguments given.
+func reports(
+  _ server: Server, token: String, group: Int64, _ more: [String] = []
+) async throws -> Lines {
+  try await lines(
+    server, token: token,
+    ["groups", "--project", "shop", "--service", "android", "--group", "\(group)"] + more)
+}
+
+/// The messages of the lines a service wrote in the last day, or since `from`, oldest first.
+func messages(
+  _ server: Server, token: String, _ project: String = "shop", service: String = "android",
+  from: Int64? = nil
+) async throws -> [String] {
+  let answer = try await lines(
+    server, token: token,
+    ["logs", "--project", project, "--service", service]
+      + (from.map { ["--from", shownTime($0)] } ?? []))
+  return try answer.records("lines").map { try $0.value("message") ?? "" }
+}
+
+/// What the event tool answers of a report.
+struct ReadEvent {
+  var answer: Lines
+  /// `crash`, `hang` or `loggedError`; nil of a report not read.
+  var outcome: String?
+  var types: [String]
+  /// Each frame's text, those of a cause after those of what it caused.
+  var frames: [String]
+  /// Of each frame the symbol file that did not name it, as `<debug id> <state>`; nil where one did or none is needed.
+  var lacked: [String?]
+  /// The first parts of its body, joined; nil when it is no longer kept.
+  var body: String?
+
+  /// Whether its symbol files were looked up and its frames read.
+  var isRead: Bool { outcome != nil }
+}
+
+func event(_ server: Server, token: String, _ id: Int64) async throws -> ReadEvent {
+  let answer = try await lines(server, token: token, ["event", "--id", "\(id)"])
+  let outcome = answer.head.components(separatedBy: "; read as ").dropFirst().first.map {
+    String($0.prefix { $0 != ";" })
+  }
+  let files = try answer.records("symbol_files").map {
+    "\(try $0.value("debug_id") ?? "") \(try $0.value("state") ?? "")"
+  }
+  let parts = try answer.records("body").map { try $0.value("text") ?? "" }
+  return ReadEvent(
+    answer: answer, outcome: outcome,
+    types: try answer.records("exceptions").map { try $0.value("type") ?? "" },
+    frames: try answer.records("frames").map { try $0.value("frame") ?? "" },
+    lacked: try answer.records("frames").map { row in
+      try row.value("f").flatMap { Int($0) }.map { files[$0 - 1] }
+    },
+    body: answer.head.contains("; its body is no longer kept") ? nil : parts.joined())
+}

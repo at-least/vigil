@@ -79,19 +79,6 @@ extension Service {
     }
     return commits
   }
-
-  /// The project's deploys made in the window and its newest one whenever it was made, newest first, at most
-  /// `limit`: the live deploy is in every answer, as the findings name it at any age.
-  public func deploys(slug: String, window: Window, limit: Int) async throws(QueryRefusal)
-    -> [DeployRow]
-  {
-    try await query { tx in
-      guard let project = try tx.project(slug: slug) else {
-        throw QueryRefusal.noProject(slug: slug)
-      }
-      return try tx.deploys(project: project.id, from: window.keptFrom, to: window.to, limit: limit)
-    }
-  }
 }
 
 private func lookAt(_ deploy: DueDeploy, now: Timestamp, tx: WriteTx) throws -> LookedAt {

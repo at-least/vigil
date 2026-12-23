@@ -467,7 +467,7 @@ extension Service {
     try await service.store.storedRows("reports", ["trace_id"]) == [["TEXT t-1"], ["NULL"]])
   // no launch said an OS version or a device model
   #expect(try await service.store.storedRows("group_shares", ["value"]).isEmpty)
-  let stored = try await service.report(ReportID(rawValue: 1))
+  let stored = try await service.event(ReportID(rawValue: 1), skip: 0)
   #expect(
     try JSONDecoder().decode(LoggedError.self, from: try #require(stored?.body)).message
       == "no stock of 7")
@@ -814,24 +814,6 @@ extension Service {
 private func ingest(_ plan: IngestPlan, by service: Service) async throws -> IngestOutcome {
   let (outcome, _) = try await service.ingest(plan, project: shop, now: now)
   return outcome
-}
-
-/// A session and a root operation are no one sum: an hour with both has a row of each.
-@Test func anHoursSessionsAndRootOperationsAreApart() async throws {
-  let (service, app, _) = try await makeService()
-  try await service.store.write { tx in
-    let release = try tx.release(service: app, version: "1", build: "1", debugIDs: [])
-    for _ in 1...3 {
-      try tx.countUnit(service: app, release: release, at: now, weight: Estimated(weight: 1))
-    }
-  }
-  _ = try await service.send(
-    batch(parts: [part("t-1", sampledAt: quarter, spans: [span("t-1", "1")])]))
-  let hours = try await service.store.read { tx in
-    try tx.exposureHours(project: shop, fromMinute: now.minute, toMinute: now.minute)
-  }
-  #expect(hours.map(\.kind) == [.app, .server])
-  #expect(hours.map(\.exposure.units.sampled.records) == [3, 1])
 }
 
 /// A server's rows are counted under the service whose rate sampled the trace that made them, apart from those a lower

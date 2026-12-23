@@ -97,6 +97,11 @@ func parse(_ arguments: [String], for tool: Tool) -> Result<Arguments, Mistake> 
       return .failure(Mistake(words: "--\(name) takes a value"))
     }
   }
+  // a verb's body is a JSON object, which would hold one of the two in silence
+  for (index, argument) in parsed.enumerated()
+  where parsed[..<index].contains(where: { $0.name == argument.name }) {
+    return .failure(Mistake(words: "--\(argument.name) is given twice: give it once"))
+  }
   return .success(Arguments(parsed))
 }
 
@@ -113,8 +118,15 @@ func usage(of tool: Tool) -> String {
   lines.append("")
   lines.append(tool.description)
   for parameter in tool.parameters {
+    let taken =
+      switch parameter.kind {
+      case .choice(let words): " (one of \(words.joined(separator: ", ")))"
+      case .count(let range): " (\(range.lowerBound) to \(range.upperBound))"
+      case .text, .integer, .time, .flag: ""
+      }
     lines.append(
-      "  --\(parameter.name)  \(parameter.help)\(parameter.isRequired ? " (required)" : "")")
+      "  --\(parameter.name)  \(parameter.help)\(taken)\(parameter.isRequired ? " (required)" : "")"
+    )
   }
   return lines.joined(separator: "\n")
 }

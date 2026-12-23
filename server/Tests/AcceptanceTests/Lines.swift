@@ -140,3 +140,10 @@ func lines(_ server: Server, token: String, _ arguments: [String]) async throws 
   }
   return try Lines(run.stdout)
 }
+
+extension [Lines.Record] {
+  /// Each record's value of `field`, nil for `-`.
+  func values(_ field: String) throws -> [String?] {
+    try map { try $0.value(field) }
+  }
+}

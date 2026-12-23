@@ -65,8 +65,8 @@ extension ReadTx {
       return GroupWeek(
         group: try row.raw("id"), events: try row["events"],
         installs: try groupInstalls(
-          try row.raw("id"), fromHour: fromMinute.floorDivided(by: 60),
-          toHour: toMinute.floorDivided(by: 60)),
+          try row.raw("id"),
+          hours: fromMinute.floorDivided(by: 60)...toMinute.floorDivided(by: 60)),
         units: read,
         outcome: try row.raw("outcome"), isJudgedByAWatchingDeploy: try row["judged"])
     }

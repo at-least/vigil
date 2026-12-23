@@ -202,12 +202,10 @@ func fixTimeline(
       let findings = try await work(server, token: agent).filter { $0.kind == .finding }
       #expect(findings.map(\.rule) == ["newError"])
       #expect(try await groupsOf(server, token: agent, findings) == ["1:1"])
-      let deployed = try await deploys(server, token: agent).first { $0.version == "2.0" }
+      let deployed = try deploys(server).first { $0.version == "2.0" }
       #expect(deployed?.findings == [1])
-      let kept = try await ask(
-        server, token: agent, ["events", "--project", "shop", "--group", "1", "--from_ms", "0"]
-      ).rows.map(\.bodyKept)
-      #expect(kept == [true])
+      let kept = try await reports(server, token: agent, group: 1).records("events")
+      #expect(try kept.values("body") == ["kept"])
     },
   ])
 }
@@ -242,7 +240,7 @@ func fixTimeline(
     { _ in },
     { server in
       seen.append(try await state(server, token: await credentials.agent, "1"))
-      let baseline = try await deploys(server, token: await credentials.agent).first {
+      let baseline = try deploys(server).first {
         $0.version == "1.0"
       }
       #expect(baseline?.findings == [])
@@ -272,7 +270,7 @@ func fixTimeline(
       { server, credentials in
         await returned.set(try await work(server, token: await credentials.agent))
         await fifth.set(
-          try await deploys(server, token: await credentials.agent).first { $0.version == "5.0" })
+          try deploys(server).first { $0.version == "5.0" })
       },
     ])
   let rows = await returned.rows
@@ -333,11 +331,11 @@ actor WorkRows {
 /// 3.0 quiet, 4.0 rising over 3.0 but not over the dismissed rate, 5.0 rising over both, then `more`; answers finding
 /// 4's state before each release after 1.0 and after the last step, and 4.0's deploy.
 func dismissedRate(more: [(Server, Credentials) async throws -> Void] = []) async throws -> (
-  [String?], DeploysAnswer.Row?
+  [String?], StoredDeploy?
 ) {
   let credentials = Credentials()
   var seen: [String?] = []
-  var fourth: DeploysAnswer.Row?
+  var fourth: StoredDeploy?
   try await hourly(
     [
       { server in
@@ -362,7 +360,7 @@ func dismissedRate(more: [(Server, Credentials) async throws -> Void] = []) asyn
       { server in
         let agent = await credentials.agent
         seen.append(try await state(server, token: agent, "4"))
-        fourth = try await deploys(server, token: agent).first { $0.version == "4.0" }
+        fourth = try deploys(server).first { $0.version == "4.0" }
       },
     ] + more.map { step in { server in try await step(server, credentials) } } + [
       { server in seen.append(try await state(server, token: await credentials.agent, "4")) }
@@ -450,7 +448,7 @@ func rateRelease(
     { server, credentials in try await rateRelease(server, credentials, "7.0", 30) },
     { server, credentials in
       await seventh.set(
-        try await deploys(server, token: await credentials.agent).first { $0.version == "7.0" })
+        try deploys(server).first { $0.version == "7.0" })
     },
   ])
   #expect(seen.last == "dismissed")
@@ -461,14 +459,14 @@ func rateRelease(
 }
 
 actor DeployRows {
-  var row: DeploysAnswer.Row?
-  var second: DeploysAnswer.Row?
+  var row: StoredDeploy?
+  var second: StoredDeploy?
 
-  func set(_ row: DeploysAnswer.Row?) {
+  func set(_ row: StoredDeploy?) {
     self.row = row
   }
 
-  func setSecond(_ row: DeploysAnswer.Row?) {
+  func setSecond(_ row: StoredDeploy?) {
     second = row
   }
 }
@@ -625,7 +623,7 @@ actor DeployRows {
 }
 
 /// A deploy that opened a finding still settled it after another deploy's rate reopened it: its later looks log no
-/// recurrence of the finding it opened itself, and the deploys tool lists the finding under it, as the brief says.
+/// recurrence of the finding it opened itself, and the deploy's row holds the finding, as the brief says.
 @Test func aWatchingDeployLogsNoRecurrenceOfTheFindingItOpened() async throws {
   let credentials = Credentials()
   var brief = ""
@@ -657,7 +655,7 @@ actor DeployRows {
     { _ in },
     { server in
       brief = try await verb(server, token: await credentials.agent, ["brief", "--id", "1"]).stdout
-      for row in try await deploys(server, token: await credentials.agent) {
+      for row in try deploys(server) {
         opened[row.version] = row.findings
       }
     },

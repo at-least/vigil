@@ -279,6 +279,6 @@ public struct Regression: Equatable, Sendable, Codable {
   }
 }
 
-/// Distinct installs are an exact set of up to this many per group and hour, said as "at least" past it: no threshold
+/// Distinct installs are an exact set of up to this many per group, release and hour, said as "at least" past it: no threshold
 /// needs more.
 public let installsPerHour = 10

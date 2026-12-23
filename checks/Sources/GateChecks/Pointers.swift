@@ -9,11 +9,7 @@ let pointerRoots = [
 typealias Unbuilt = (pointer: String, stage: String)
 
 /// What server/SPEC.md names of a stage not built yet: each leaves the list in the stage that makes it.
-let notYetBuilt: [Unbuilt] = [
-  ("aTraceIsItsOperationsAsATreeAcrossServices", "stage 26, the agents' surface compacted"),
-  ("logsFiltersByAnAttributesValue", "stage 26, the agents' surface compacted"),
-  ("logsNeedsAServiceAndAWindowOfADayAtMost", "stage 26, the agents' surface compacted"),
-]
+let notYetBuilt: [Unbuilt] = []
 
 /// The texts the check must read, one of each kind: a kind that is skipped names anything it likes.
 let pointerTextsRead = [

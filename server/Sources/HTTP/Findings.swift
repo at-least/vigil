@@ -62,8 +62,7 @@ extension Routes {
         try await service.reopen(
           id, reason: arguments["reason"] ?? "", by: token, now: now, answering: answer)
       }
-    case .projects, .logs, .event, .groups, .timeline, .events, .deploys, .findings, .brief,
-      .status:
+    case .status, .findings, .brief, .groups, .operations, .trace, .logs, .event:
       fatalError("the tool \(name.rawValue) was run as a verb on a finding, which it is not")
     }
   }
@@ -101,15 +100,5 @@ extension Routes {
     case .dismissalOfADismissedFinding:
       "the finding is dismissed already: reopen it first to dismiss it with other words"
     }
-  }
-}
-
-/// A finding's subject as the deploys tool names it: its rule, and its group or its operation's name unless it is a
-/// service's crash rate.
-func named(_ subject: FindingSubject) -> (rule: String, group: Int64?, operation: String?) {
-  switch subject {
-  case .group(let group, let rule): (rule.rawValue, group.rawValue, nil)
-  case .operation(_, let name, let rule): (rule.rawValue, nil, name)
-  case .crashRate: ("crashRate", nil, nil)
   }
 }

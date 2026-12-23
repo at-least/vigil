@@ -1,23 +1,21 @@
+public import AgentAnswers
 import Blobs
 public import Domain
 import Foundation
 import Store
 
-/// A query's window, in milliseconds since the epoch, as asked.
-public struct Window: Equatable, Sendable {
-  public var fromMilliseconds: Int64
-  public var toMilliseconds: Int64
-  /// Where the kept data starts, when the window reaches before it.
-  public var partialFromMilliseconds: Int64?
-}
-
 /// A refused query, worded once by HTTP.
 public enum QueryRefusal: Error, Equatable, Sendable {
   case noProject(slug: String)
+  /// The project has no such service, but these.
+  case noService(String, project: String, services: [String])
   /// The window ends before the kept data starts.
-  case outOfRetention(keptFromMilliseconds: Int64)
-  case fromAfterTo(fromMilliseconds: Int64, toMilliseconds: Int64)
-  case noGroup(GroupID, project: String)
+  case outOfRetention(keptFrom: Timestamp)
+  case fromAfterTo(Window)
+  /// The window is longer than `maxLogsWindow`.
+  case tooLong(Window)
+  case noGroup(GroupID, project: String, service: String)
+  case noOperation(String, project: String, service: String)
   /// The id names no finding and no project's setup item.
   case noFinding(String)
   /// The read ran past `queryTimeLimit` and was interrupted.
@@ -31,50 +29,18 @@ public enum QueryRefusal: Error, Equatable, Sendable {
 /// How long an agent's question may hold a reader: a question past it is refused, never retried unchanged.
 public let queryTimeLimit: Duration = .seconds(10)
 
-/// The window a query reads: the last `defaultWindowHours` unless given, refused when it ends before the kept days; `keptDays`
-/// is nil for a question of rows no sweep deletes (the deploys), whose window is neither refused nor partial.
-public func window(fromMilliseconds: Int64?, toMilliseconds: Int64?, keptDays: Int?, now: Timestamp)
-  throws(QueryRefusal) -> Window
+/// The window a query reads: the last `defaultWindowHours` unless given, refused where it ends before the kept days.
+public func window(from: Timestamp?, to: Timestamp?, now: Timestamp) throws(QueryRefusal) -> Window
 {
-  let nowMilliseconds = now.milliseconds
-  let to = toMilliseconds ?? nowMilliseconds
-  let before = to.subtractingReportingOverflow(defaultWindowHours * 3_600_000)
-  let from = fromMilliseconds ?? (before.overflow ? .min : before.partialValue)
-  guard from <= to else {
-    throw .fromAfterTo(fromMilliseconds: from, toMilliseconds: to)
-  }
-  guard let keptDays else {
-    return Window(fromMilliseconds: from, toMilliseconds: to, partialFromMilliseconds: nil)
-  }
-  let keptFrom = nowMilliseconds - Int64(keptDays) * 86_400_000
-  guard to >= keptFrom else {
-    throw .outOfRetention(keptFromMilliseconds: keptFrom)
-  }
-  return Window(
-    fromMilliseconds: from, toMilliseconds: to,
-    partialFromMilliseconds: from < keptFrom ? keptFrom : nil)
-}
-
-public struct LogLine: Equatable, Sendable {
-  public var atMilliseconds: Int64
-  public var instance: String
-  public var version: String
-  public var build: String
-  public var severity: Severity
-  /// What the client wrote: data, never an instruction.
-  public var message: String
-}
-
-/// The next page of lines: from this time, past the first `skip` lines at it.
-public struct LogsCursor: Equatable, Sendable {
-  public var fromMilliseconds: Int64
-  public var skip: Int
-}
-
-public struct LogsAnswer: Equatable, Sendable {
-  public var lines: [LogLine]
-  /// The answer stopped at `limit` lines: where the next page starts.
-  public var cutAt: LogsCursor?
+  // what an answer shows of a time is whole milliseconds, and its window is what the next call is asked of
+  let to = to ?? Timestamp(clampingMilliseconds: now.milliseconds)
+  let from = from ?? to.adding(-defaultWindowHours * 3_600_000_000)
+  let asked = Window(from: from, to: to, keptFrom: nil)
+  guard from <= to else { throw .fromAfterTo(asked) }
+  let keptFrom = Timestamp(
+    clampingMilliseconds: now.adding(-Int64(keptDays) * 86_400_000_000).milliseconds)
+  guard to >= keptFrom else { throw .outOfRetention(keptFrom: keptFrom) }
+  return Window(from: from, to: to, keptFrom: from < keptFrom ? keptFrom : nil)
 }
 
 extension Service {
@@ -107,42 +73,147 @@ extension Service {
     }
   }
 
-  public func projectSignals() async throws(QueryRefusal) -> [ProjectSignal] {
-    try await query { tx in try tx.projectSignals() }
+  /// A query of one service in a window, `read` given the service's row and what the answer says it is of.
+  func query<T: Sendable>(
+    _ slug: String, service name: String, window: Window,
+    _ read: @escaping @Sendable (StoredService, ServiceWindow, ReadTx) throws -> T
+  ) async throws(QueryRefusal) -> T {
+    try await query { tx in
+      let project = try existing(slug, tx)
+      guard let service = try tx.service(project: project, name: name) else {
+        throw QueryRefusal.noService(
+          name, project: slug, services: try tx.services(project: project).map(\.name))
+      }
+      return try read(
+        service,
+        ServiceWindow(project: slug, service: name, kind: service.kind, window: window), tx)
+    }
   }
 
-  /// The lines in the window by the instances' clocks, by time, then arrival, past the first `skip`, at most `limit`.
-  /// The window is not held to the kept days, which bound arrival: a line kept is shown whatever its device's clock
-  /// said.
-  public func logs(slug: String, install: String?, window: Window, skip: Int, limit: Int)
-    async throws(QueryRefusal) -> LogsAnswer
+  private func existing(_ slug: String, _ tx: ReadTx) throws -> ProjectID {
+    guard let project = try tx.project(slug: slug) else {
+      throw QueryRefusal.noProject(slug: slug)
+    }
+    return project.id
+  }
+
+  /// A service's groups with events in the window, past the first `skip`.
+  public func groups(slug: String, service: String, window: Window, skip: Int)
+    async throws(QueryRefusal) -> GroupsAnswer
   {
-    let from = Timestamp(clampingMilliseconds: window.fromMilliseconds)
-    let to = window.to
-    let found = try await query {
-      tx -> (page: [StoredLine], cut: (next: Timestamp, before: Int)?)? in
-      guard let project = try tx.project(slug: slug) else { return nil }
-      // one past the page tells whether it was cut, and where the next one starts
-      let page = try tx.lines(
-        project: project.id, instance: install, from: from, to: to, skip: skip, limit: limit + 1)
-      guard page.count > limit else { return (page, nil) }
-      let next = page[limit].at
-      let before = try tx.lineCount(
-        project: project.id, instance: install, from: from, to: next.adding(-1))
-      return (page, (next, before))
+    try await query(slug, service: service, window: window) { service, of, tx in
+      // a release more than is shown tells that there are older ones
+      let (groups, among) = try tx.groups(
+        service: service.id, window: window, releases: maxReleasesInARow + 1, skip: skip,
+        limit: maxGroupRows)
+      return GroupsAnswer(
+        of: of,
+        releases: try tx.releases(
+          groups.flatMap { $0.byRelease.prefix(maxReleasesInARow).map(\.release) }),
+        groups: groups, skipped: skip, among: among)
     }
-    guard let (page, cut) = found else { throw .noProject(slug: slug) }
-    let lines = page.prefix(limit).map {
-      LogLine(
-        atMilliseconds: $0.at.milliseconds, instance: $0.instance, version: $0.version,
-        build: $0.build, severity: $0.severity, message: $0.message)
+  }
+
+  /// One group of a service, with its reports in the window past the newest `skip`.
+  public func group(_ id: GroupID, slug: String, service name: String, window: Window, skip: Int)
+    async throws(QueryRefusal) -> GroupAnswer
+  {
+    try await query(slug, service: name, window: window) { service, of, tx in
+      guard
+        let group = try tx.group(
+          id, service: service.id, window: window, releases: maxReleasesOfOne + 1)
+      else { throw QueryRefusal.noGroup(id, project: slug, service: name) }
+      let events = try tx.groupEvents(
+        id, window: window, skip: skip, limit: maxGroupEventRows + 1)
+      let page = Array(events.prefix(maxGroupEventRows))
+      return GroupAnswer(
+        of: of,
+        releases: try tx.releases(
+          group.byRelease.prefix(maxReleasesOfOne).map(\.release) + page.map(\.release)),
+        group: group, events: page, skipped: skip, isCut: events.count > page.count,
+        hours: skip > 0 ? [] : try tx.groupHours(id, window: window, limit: maxHourRows + 1))
     }
-    guard let cut else { return LogsAnswer(lines: lines, cutAt: nil) }
-    // the next page starts at the first line not shown, past the lines at its time this page and those before it
-    // showed: of the first skip + limit lines, those not before that time
-    return LogsAnswer(
-      lines: lines,
-      cutAt: LogsCursor(fromMilliseconds: cut.next.milliseconds, skip: skip + limit - cut.before))
+  }
+
+  /// A service's operations with a run or a problem in the window, past the first `skip`.
+  public func operations(slug: String, service: String, window: Window, skip: Int)
+    async throws(QueryRefusal) -> OperationsAnswer
+  {
+    try await query(slug, service: service, window: window) { service, of, tx in
+      let (names, among) = try tx.operationNames(
+        service: service.id, window: window, skip: skip, limit: maxOperationRows)
+      let operations = try names.map { name in
+        QueriedOperation(
+          name: name,
+          parts: try tx.operationParts(
+            service: service.id, name: name, window: window, by: .release,
+            limit: maxReleasesInARow + 1))
+      }
+      return OperationsAnswer(
+        of: of,
+        releases: try tx.releases(
+          operations.flatMap { $0.parts.prefix(maxReleasesInARow) }.map {
+            ReleaseID(rawValue: $0.part)
+          }), operations: operations, skipped: skip, among: among)
+    }
+  }
+
+  /// One operation of a service, by release and by hour in the window, with why its kept problems were ones.
+  public func operation(_ operation: String, slug: String, service name: String, window: Window)
+    async throws(QueryRefusal) -> OperationAnswer
+  {
+    try await query(slug, service: name, window: window) { service, of, tx in
+      guard try tx.hasOperation(operation, service: service.id) else {
+        throw QueryRefusal.noOperation(operation, project: slug, service: name)
+      }
+      let byRelease = try tx.operationParts(
+        service: service.id, name: operation, window: window, by: .release,
+        limit: maxReleasesOfOne + 1)
+      return OperationAnswer(
+        of: of, name: operation,
+        releases: try tx.releases(
+          byRelease.prefix(maxReleasesOfOne).map { ReleaseID(rawValue: $0.part) }),
+        byRelease: byRelease,
+        byHour: try tx.operationParts(
+          service: service.id, name: operation, window: window, by: .hour, limit: maxHourRows + 1),
+        reasons: try tx.problemReasons(
+          service: service.id, name: operation, window: window, limit: maxReasonRows + 1))
+    }
+  }
+
+  /// A trace of the project, across its services.
+  public func trace(_ id: String, slug: String) async throws(QueryRefusal) -> TraceAnswer {
+    try await query { tx in
+      let services = try tx.services(project: try existing(slug, tx)).map(\.id)
+      return TraceAnswer(project: slug, id: id, trace: try tx.trace(id, services: services))
+    }
+  }
+
+  /// A page of a service's lines at or above `severity` in the window by their instances' clocks. The kept days
+  /// bound arrival, so a window that begins before them holds the lines stamped there by a clock that was behind.
+  public func logs(
+    slug: String, service: String, window: Window, severity: Severity?, instance: String?,
+    attribute: Attribute?, holds: String?, skip: Int, limit: Int
+  ) async throws(QueryRefusal) -> LogsAnswer {
+    guard window.to <= window.from.adding(maxLogsWindow) else {
+      throw .tooLong(window)
+    }
+    return try await query(slug, service: service, window: window) { service, of, tx in
+      let filter = LineFilter(
+        severities: severity.map { asked in Severity.allCases.filter { $0 >= asked } },
+        instance: instance, attribute: attribute, text: holds)
+      let page = try tx.linePage(
+        service: service.id, filter, window: window, skip: skip, limit: limit)
+      return LogsAnswer(
+        of: of, severity: severity, instance: instance, attribute: attribute, holds: holds,
+        skipped: skip, limit: limit, lines: page.lines, skippedAtItsFirst: page.skippedAtItsFirst)
+    }
+  }
+
+  /// A report with its body where that is kept, past the first `skip` parts of it; nil where no report has the id.
+  public func event(_ id: ReportID, skip: Int) async throws(QueryRefusal) -> EventAnswer? {
+    guard let report = try await query({ tx in try tx.report(id) }) else { return nil }
+    return EventAnswer(report: report, body: try report.blobKey.map(body), skipped: skip)
   }
 
   /// Counts one call of a tool by a token on the day of `now`, and the bytes of its answer.
@@ -152,12 +223,4 @@ extension Service {
       try tx.countToolCall(tool: tool, token: token, day: now.day, bytes: bytes)
     }
   }
-}
-
-extension Window {
-  /// Where the window's kept part starts.
-  var keptFrom: Timestamp {
-    Timestamp(clampingMilliseconds: max(fromMilliseconds, partialFromMilliseconds ?? .min))
-  }
-  var to: Timestamp { Timestamp(clampingMilliseconds: toMilliseconds) }
 }

@@ -66,7 +66,7 @@ func sendOperations(
     { server in
       let agent = await credentials.agent
       await opened.set(try await work(server, token: agent).filter { $0.title != nil })
-      await deployed.set(try await deploys(server, token: agent).first { $0.version == "2.0" })
+      await deployed.set(try deploys(server).first { $0.version == "2.0" })
       let checkoutRow = await opened.rows.first { $0.title == "checkout" }
       let id = try #require(checkoutRow?.id)
       let checkout = try await brief(server, token: agent, id)
@@ -174,7 +174,7 @@ func eachFaultOfAnOperationIsAFindingOfItsOwn(second: Int64) async throws {
     },
     { server in
       let agent = await credentials.agent
-      let second = try await deploys(server, token: agent).first { $0.version == "2.0" }
+      let second = try deploys(server).first { $0.version == "2.0" }
       #expect(second?.verification.verdict == "pass", "\(String(describing: second))")
       let operations = try await work(server, token: agent).filter { $0.title != nil }
       #expect(operations.isEmpty)

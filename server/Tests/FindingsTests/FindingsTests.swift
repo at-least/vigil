@@ -720,7 +720,7 @@ func decidedDeploy(
       == "Deploys 3 and 9 held the commit, but their windows held unsymbolicated errors, any of which may be the error it "
       + "fixed: vigil brief --id setup-shop names the missing symbol files. Deploy 8 held the commit, but decided "
       + "with reports still to be read (3), any of which may be of the error it fixed: one read since is an event of "
-      + "its group, which vigil events lists, and while reads fail vigil status has a reportsFailed line. Deploy 4 "
+      + "its group, which vigil groups --group lists, and while reads fail vigil status has a reportsFailed line. Deploy 4 "
       + "held the commit, but "
       + "decided on too few sessions to judge this fix on (60 of 100). Deploys 5 and 6 were "
       + "registered with the "

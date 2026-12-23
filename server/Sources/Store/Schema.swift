@@ -153,6 +153,9 @@ let schema: [SQL] = [
   CREATE INDEX "reports_by_group" ON "reports"("group_id", "received_at")
   """,
   """
+  CREATE INDEX "reports_by_trace" ON "reports"("trace_id", "service_id") WHERE "trace_id" IS NOT NULL
+  """,
+  """
   CREATE TABLE "exposure_minutes" (
     "service_id" INTEGER NOT NULL REFERENCES "services"("id") ON DELETE CASCADE,
     "release_id" INTEGER NOT NULL REFERENCES "releases"("id") ON DELETE CASCADE,
@@ -198,8 +201,9 @@ let schema: [SQL] = [
   CREATE TABLE "group_installs" (
     "group_id" INTEGER NOT NULL REFERENCES "groups"("id") ON DELETE CASCADE,
     "hour" INTEGER NOT NULL,
+    "release_id" INTEGER NOT NULL REFERENCES "releases"("id") ON DELETE CASCADE,
     "instance" TEXT NOT NULL,
-    PRIMARY KEY ("group_id", "hour", "instance")
+    PRIMARY KEY ("group_id", "hour", "release_id", "instance")
   )
   """,
   """
@@ -243,6 +247,9 @@ let schema: [SQL] = [
   // a brief reads a name's samples and its failures' reasons
   """
   CREATE INDEX "operations_by_name" ON "operations"("service_id", "name")
+  """,
+  """
+  CREATE INDEX "operations_by_trace" ON "operations"("trace_id", "service_id")
   """,
   // the keep rule counts a name's problems of a release and an hour, for each from outside the sample
   """
@@ -294,6 +301,13 @@ let schema: [SQL] = [
   """,
   """
   CREATE INDEX "lines_by_time" ON "lines"("service_id", "at")
+  """,
+  // a service's few errors are read past its many lines of no fault
+  """
+  CREATE INDEX "lines_by_severity" ON "lines"("service_id", "severity", "at")
+  """,
+  """
+  CREATE INDEX "lines_by_trace" ON "lines"("trace_id", "service_id") WHERE "trace_id" IS NOT NULL
   """,
   // a report's context lines go with its body (`dropBodyAndContext`), and with the report or operation itself
   """

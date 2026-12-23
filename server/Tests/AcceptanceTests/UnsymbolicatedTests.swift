@@ -19,8 +19,8 @@ func cartMapping(_ mapID: String) -> Data {
 
 /// Each group of the shop as `<id>:<events>`, over every kept day.
 func groupEvents(_ server: Server, token: String) async throws -> [String] {
-  try await ask(server, token: token, ["groups", "--project", "shop", "--from_ms", "0"]).rows.map {
-    "\($0.id ?? 0):\($0.events ?? 0)"
+  try await groups(server, token: token, from: runStartMilliseconds - 86_400_000).map {
+    "\($0.id):\($0.events)"
   }
 }
 
@@ -164,12 +164,12 @@ func twoReleases(_ credentials: Credentials, exits: @escaping () throws -> [API.
         2 * hourSeconds,
         { server in
           let agent = await credentials.agent
-          await seen.set(try await deploys(server, token: agent).first { $0.version == "2.0" })
+          await seen.set(try deploys(server).first { $0.version == "2.0" })
           // the crash still ends its session crashed, and its body is kept for whoever reads the release
-          crashed = try await sessions(server, token: agent).1
+          crashed = try sessions(server).1
           let report = try await event(server, token: agent, 1)
-          kept = [report.symbolication, report.exceptions?.first?.frames.first?.naming]
-          kept.append(report.untrustedBody == nil ? "no body" : "body")
+          kept = [report.outcome, report.frames.first, report.lacked.first ?? nil]
+          kept.append(report.body == nil ? "no body" : "body")
         }
       )
     ])
@@ -177,11 +177,11 @@ func twoReleases(_ credentials: Credentials, exits: @escaping () throws -> [API.
   #expect(second.verification.verdict == "inconclusive")
   #expect(second.verification.reason == "unsymbolicated")
   #expect(second.verification.unsymbolicated?.errors == 1)
-  #expect(second.verification.unsymbolicated?.missing.map(\.debugID) == [otherMapID])
+  #expect(second.verification.unsymbolicated?.missing.map(\.id) == [otherMapID])
   #expect(second.verification.unsymbolicated?.missing.map(\.kind) == ["r8Mapping"])
   #expect(second.findings == [])
   #expect(crashed == 1)
-  #expect(kept == ["done", "noSymbolFile", "body"])
+  #expect(kept == ["crash", "a.b.c (r8:1)", "\(otherMapID) missing", "body"])
 }
 
 @Test func aCrashWithNoFrameOfTheAppsOwnIsGroupedAndItsDeployCanPass() async throws {
@@ -217,7 +217,7 @@ func twoReleases(_ credentials: Credentials, exits: @escaping () throws -> [API.
         { server in
           let agent = await credentials.agent
           groups = try await groupEvents(server, token: agent)
-          await seen.set(try await deploys(server, token: agent).first { $0.version == "2.0" })
+          await seen.set(try deploys(server).first { $0.version == "2.0" })
         }
       ),
     ])
@@ -250,7 +250,7 @@ func platformCrash(_ number: Int, version: String, build: String? = nil) throws 
         2 * hourSeconds,
         { server in
           let agent = await credentials.agent
-          await seen.set(try await deploys(server, token: agent).first { $0.version == "2.0" })
+          await seen.set(try deploys(server).first { $0.version == "2.0" })
           findings = try await findingStates(server, token: agent)
         }
       )
@@ -279,7 +279,7 @@ func platformCrash(_ number: Int, version: String, build: String? = nil) throws 
         { server in
           let agent = await credentials.agent
           states.append(try await state(server, token: agent, "1"))
-          let third = try await deploys(server, token: agent).first { $0.version == "3.0" }
+          let third = try deploys(server).first { $0.version == "3.0" }
           states.append(third?.verification.verdict)
           try await registerRelease(server, ci: await credentials.ci, "4.0", [ca, c9])
           try await launches(server, key: await credentials.key, version: "4.0", count: 250)
@@ -308,9 +308,10 @@ func platformCrash(_ number: Int, version: String, build: String? = nil) throws 
         .status == 200)
     try await send(server, key: key, diagnostics: [try platformCrash(2, version: "1.4.0")])
     #expect(try await groupEvents(server, token: agent) == ["1:2"])
-    let frames = try await event(server, token: agent, 2).exceptions?.first?.frames
-    let named = frames?.map(\.naming).filter { $0 != "noSymbolFile" }
-    #expect(named == [])
+    let lacked = try await event(server, token: agent, 2).lacked
+    #expect(!lacked.isEmpty)
+    let present = lacked.filter { $0?.hasSuffix(" missing") != true }
+    #expect(present == [])
   }
 }
 
@@ -333,9 +334,8 @@ func platformCrash(_ number: Int, version: String, build: String? = nil) throws 
       #expect(try await sendRecords(server, key: key, batch).status == 200)
     }
     try await waitForTheWorker(server)
-    let groups = try await ask(
-      server, token: agent, ["groups", "--project", "probe", "--from_ms", "0"])
-    #expect(groups.rows.map(\.events) == [2])
+    let groups = try await groups(server, token: agent, "probe", service: "ios")
+    #expect(groups.map(\.events) == [2])
   }
 }
 
@@ -347,10 +347,10 @@ func platformCrash(_ number: Int, version: String, build: String? = nil) throws 
     try await send(server, key: key, (1...5).map { obfuscatedCrash(pid: $0, mapID: otherMapID) })
     var kept: [Bool] = []
     for id in 1...5 {
-      kept.append(try await event(server, token: agent, Int64(id)).untrustedBody != nil)
+      kept.append(try await event(server, token: agent, Int64(id)).body != nil)
     }
     #expect(kept == [true, true, true, false, false])
-    #expect(try await sessions(server, token: agent).1 == 5)
+    #expect(try sessions(server).1 == 5)
   }
 }
 

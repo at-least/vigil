@@ -83,9 +83,10 @@ extension WriteTx {
       """)
     try db.execute(
       """
-      INSERT INTO group_installs (group_id, hour, instance) SELECT \(group.rawValue), \(now.hour), \(instance)
+      INSERT INTO group_installs (group_id, hour, release_id, instance)
+      SELECT \(group.rawValue), \(now.hour), \(release.rawValue), \(instance)
       WHERE (SELECT COUNT(*) FROM group_installs WHERE group_id = \(group.rawValue)
-      AND hour = \(now.hour)) < \(installsPerHour)
+      AND hour = \(now.hour) AND release_id = \(release.rawValue)) < \(installsPerHour)
       ON CONFLICT DO NOTHING
       """)
     let shares = launch.map { [("os_version", $0.osVersion), ("device_model", $0.deviceModel)] }

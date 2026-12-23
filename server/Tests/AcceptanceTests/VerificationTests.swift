@@ -98,7 +98,7 @@ func findingOneOfTwo(
         { server in
           let agent = await credentials.agent
           await listed.set(try await listedFindings(server, token: agent))
-          let rows = try await deploys(server, token: agent)
+          let rows = try deploys(server)
           await seen.set(rows.first { $0.version == "5.0" })
           await seen.setSecond(rows.first { $0.version == "2.0" })
         }
@@ -134,7 +134,7 @@ func findingOneOfTwo(
         4 * hourSeconds,
         { server in
           states.append(try await state(server, token: await credentials.agent, "1"))
-          let rows = try await deploys(server, token: await credentials.agent)
+          let rows = try deploys(server)
           states.append(rows.first { $0.version == "2.1" }?.verification.state)
         }
       ),
@@ -169,7 +169,7 @@ func findingOneOfTwo(
         16 * 24 * hourSeconds,
         { server in
           let agent = await credentials.agent
-          let rows = try await deploys(server, token: agent)
+          let rows = try deploys(server)
           let third = rows.first { $0.version == "3.0" }?.verification
           seen.append(third?.state)
           seen.append(third?.pendingReports.map(String.init))
@@ -194,7 +194,7 @@ func findingOneOfTwo(
   }
   func look(_ server: Server) async throws {
     let agent = await credentials.agent
-    let third = try await deploys(server, token: agent).first { $0.version == "3.0" }
+    let third = try deploys(server).first { $0.version == "3.0" }
     await seen.add(
       "\(third?.verification.state ?? "none") \(try await groupEvents(server, token: agent)) "
         + "\(try await findingStates(server, token: agent))")
@@ -292,7 +292,7 @@ func findingOneOfTwo(
       2 * hourSeconds,
       { server in
         // the crash is unread, so 2.0's 104 sessions decide nothing yet
-        let rows = try await deploys(server, token: await credentials.agent)
+        let rows = try deploys(server)
         seen.append(rows.first { $0.version == "2.0" }?.verification.state)
         try FileManager.default.setAttributes(
           [.posixPermissions: 0o644], ofItemAtPath: try #require(await folder.url).path)
@@ -302,7 +302,7 @@ func findingOneOfTwo(
     (
       4 * hourSeconds,
       { server in
-        let rows = try await deploys(server, token: await credentials.agent)
+        let rows = try deploys(server)
         let second = rows.first { $0.version == "2.0" }
         seen.append(second?.verification.verdict)
         seen.append(second?.findings.map(String.init).joined(separator: ","))
@@ -349,7 +349,7 @@ func findingOneOfTwo(
     (
       (14 * 24 + 2) * hourSeconds,
       { server in
-        let rows = try await deploys(server, token: await credentials.agent)
+        let rows = try deploys(server)
         let second = rows.first { $0.version == "2.0" }?.verification
         seen.append(second?.verdict)
         seen.append(second?.pendingReports.map(String.init))
@@ -483,7 +483,7 @@ actor Folder {
     (
       18 * daySeconds,
       { server in
-        let rows = try await deploys(server, token: await credentials.agent)
+        let rows = try deploys(server)
         states.append(rows.first { $0.version == "3.0" }?.verification.state)
         states.append(try await state(server, token: await credentials.agent, "1"))
       }
@@ -546,16 +546,14 @@ func logRelease(
     },
     { server, credentials in
       // too few to decide 3.0 are no fix's to wait for
-      let agent = await credentials.agent
-      let third = try await deploys(server, token: agent).first { $0.version == "3.0" }
+      let third = try deploys(server).first { $0.version == "3.0" }
       #expect(third?.verification.state == "watching")
       #expect(third?.verification.waitsForFixes == nil)
       try await logRelease(server, credentials, "3.0", [], logged: 0, count: 50)
     },
     { server, credentials in
       // 100 sessions would decide 3.0, and 365 show that the error is gone: its verdict waits, and says for which fix
-      let agent = await credentials.agent
-      let third = try await deploys(server, token: agent).first { $0.version == "3.0" }
+      let third = try deploys(server).first { $0.version == "3.0" }
       #expect(third?.verification.state == "watching")
       #expect(third?.verification.waitsForFixes == [1])
       try await logRelease(server, credentials, "3.0", [], logged: 1, count: 700)
@@ -620,7 +618,7 @@ func logRelease(
       (
         16 * 24 * hourSeconds,
         { server in
-          let rows = try await deploys(server, token: await credentials.agent)
+          let rows = try deploys(server)
           states.append(rows.first { $0.version == "3.0" }?.verification.reason)
           states.append(try await state(server, token: await credentials.agent, "1"))
         }

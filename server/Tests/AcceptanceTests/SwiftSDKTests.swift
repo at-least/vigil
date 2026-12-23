@@ -112,14 +112,14 @@
       device.recorder.log(.warn, "cart.load_fail reason=offline", site: site)
       device.recorder.log(.info, "a / slash and ü", site: site)
       try await device.sendAll()
-      let run = try await server.run(
-        ["logs", "--project", "shop"], environment: ["VIGIL_TOKEN=\(token)"])
-      let rows = try answer(run.stdout).rows
+      let rows = try await lines(
+        server, token: token, ["logs", "--project", "shop", "--service", "ios"]
+      ).records("lines")
       #expect(
-        rows.compactMap(\.untrustedMessage).sorted() == [
+        try rows.values("message").compactMap(\.self).sorted() == [
           "a / slash and ü", "cart.load_fail reason=offline",
         ])
-      #expect(rows.compactMap(\.severity).sorted() == ["info", "warn"])
+      #expect(try rows.values("severity").compactMap(\.self).sorted() == ["info", "warn"])
     }
   }
 
@@ -157,7 +157,7 @@
       try await withServer(in: folder, clockOffsetSeconds: 2 * hourSeconds) { server in
         try await waitForJournal(server, #""msg":"serve: caught up""#)
         let token = try await createToken(server, "daily-agent")
-        let release = try #require(try await deploys(server, token: token).first)
+        let release = try #require(try deploys(server).first)
         #expect(release.version == "1.0")
         let finding = try #require(release.findings.first)
         let text = try await brief(server, token: token, String(finding))

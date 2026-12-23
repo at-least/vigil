@@ -45,7 +45,7 @@ public object Vigil {
     @Volatile private var otherProcess: String? = null
 
     /**
-     * The id `vigil logs --install` reads this install's lines by; a crash's event is of the same
+     * The id `vigil logs --instance` reads this install's lines by; a crash's event is of the same
      * install.
      */
     public val installId: String

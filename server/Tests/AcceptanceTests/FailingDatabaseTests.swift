@@ -140,12 +140,12 @@ private func lever(in folder: URL) -> (file: URL, setting: String) {
       let agent = try await createToken(server, "daily-agent")
       try Data("writes".utf8).write(to: lever.file)
       let answered = try await server.send(
-        .get, "/api/v1/projects", headers: [(name: "Authorization", value: "Bearer \(agent)")])
+        .get, "/api/v1/status", headers: [(name: "Authorization", value: "Bearer \(agent)")])
       #expect(answered.status == 200, "\(String(decoding: answered.body, as: UTF8.self))")
       let lines = try server.journal().filter { $0.contains(#""msg":"api: unexpected""#) }
       #expect(lines.count == 1, "\(lines)")
       #expect(lines.first?.contains(#""error":"not counted"#) == true, "\(lines)")
-      #expect(lines.first?.contains(#""path":"/api/v1/projects""#) == true, "\(lines)")
+      #expect(lines.first?.contains(#""path":"/api/v1/status""#) == true, "\(lines)")
     }
   }
 }
@@ -297,7 +297,8 @@ func aStopIsNoFailureInTheJournal(freeWrites: Int, inWorker: Bool) async throws 
       let agent = try await createToken(server, "daily-agent")
       try Data("crowded".utf8).write(to: lever.file)
       let busy = try await server.run(
-        ["groups", "--project", "shop"], environment: ["VIGIL_TOKEN=\(agent)"])
+        ["groups", "--project", "shop", "--service", "android"],
+        environment: ["VIGIL_TOKEN=\(agent)"])
       #expect(busy.end == .exited(1))
       let refusal = try #require(try errors(Data(busy.stdout.utf8)).first, "\(busy.stdout)")
       #expect(refusal.status == "503")
@@ -307,7 +308,7 @@ func aStopIsNoFailureInTheJournal(freeWrites: Int, inWorker: Bool) async throws 
       #expect(busy.stdout.contains(#""retry_after_seconds":10"#), "\(busy.stdout)")
       // the API's answer says when in its header too, as ingest's 429 does
       let byAPI = try await server.send(
-        .get, "/api/v1/groups?project=shop",
+        .get, "/api/v1/groups?project=shop&service=android",
         headers: [(name: "Authorization", value: "Bearer \(agent)")])
       #expect(byAPI.status == 503)
       #expect(byAPI.header("Retry-After") == "10", "\(byAPI.headers)")
@@ -319,11 +320,14 @@ func aStopIsNoFailureInTheJournal(freeWrites: Int, inWorker: Bool) async throws 
   try await withFolder { folder in
     let lever = lever(in: folder)
     try await withServer(in: folder, environment: [lever.setting]) { server in
-      _ = try await createProject(server, "shop")
+      let key = try await createProject(server, "shop")
+      // a service is made by its first batch
+      #expect(try await sendRecords(server, key: key, makeBatch(start: true)).status == 200)
       let agent = try await createToken(server, "daily-agent")
       try Data("late".utf8).write(to: lever.file)
       let late = try await server.run(
-        ["groups", "--project", "shop"], environment: ["VIGIL_TOKEN=\(agent)"])
+        ["groups", "--project", "shop", "--service", "android"],
+        environment: ["VIGIL_TOKEN=\(agent)"])
       // the server's, not the call's: asking again unchanged takes as long
       #expect(late.end == .exited(1))
       let refusal = try #require(try errors(Data(late.stdout.utf8)).first, "\(late.stdout)")
@@ -331,7 +335,8 @@ func aStopIsNoFailureInTheJournal(freeWrites: Int, inWorker: Bool) async throws 
       #expect(refusal.code == "QUERY_TIMEOUT")
       #expect(refusal.detail.contains("shorter window"), "\(refusal.detail)")
       let byMCP = try await mcpCall(
-        server, token: agent, #"{"name":"groups","arguments":{"project":"shop"}}"#)
+        server, token: agent,
+        #"{"name":"groups","arguments":{"project":"shop","service":"android"}}"#)
       #expect(byMCP.isError)
       #expect(byMCP.text.contains("QUERY_TIMEOUT"), "\(byMCP.text)")
       let counted = try server.journal().filter {
@@ -342,7 +347,8 @@ func aStopIsNoFailureInTheJournal(freeWrites: Int, inWorker: Bool) async throws 
       #expect(try await server.send(.get, "/health").status == 200)
       try FileManager.default.removeItem(at: lever.file)
       let asked = try await server.run(
-        ["groups", "--project", "shop"], environment: ["VIGIL_TOKEN=\(agent)"])
+        ["groups", "--project", "shop", "--service", "android"],
+        environment: ["VIGIL_TOKEN=\(agent)"])
       #expect(asked.end == .exited(0), "\(asked.stdout)")
     }
   }

@@ -48,7 +48,7 @@ public struct Untracked: Equatable, Sendable, Codable {
   public var to: Timestamp
 
   public enum Subject: Equatable, Sendable, Codable {
-    /// With its distinct installs in the hours of [from, to], exact up to `installsPerHour` an hour.
+    /// With its distinct installs in the hours of [from, to], exact up to `installsPerHour` of a release an hour.
     case group(GroupID, installs: GroupInstalls)
     case operation(service: ServiceID, name: String)
   }
