@@ -64,8 +64,8 @@ extension Settings {
     guard files.fileExists(atPath: folder) else {
       throw Mistake(
         words:
-          "DATABASE_PATH is \(path), whose directory does not exist: mkdir -p \(folder), owned by the user "
-          + "vigil runs as")
+          "DATABASE_PATH is \(path), whose directory does not exist: make it as root, with the user and the group "
+          + "vigil runs as: `install -d -o <user> -g <group> -m 0750 \(folder)`")
     }
     try requireWritableFolder(of: path)
     let place = blobPlace(beside: path)
@@ -155,8 +155,8 @@ extension Settings {
       return
         "vigil cannot look at \(place) (\(errorWords(failure))), as the user it runs as may not enter a directory on "
         + "the way (`namei -l \(place)`, as root, shows each with its owner and mode): chown that directory to that "
-        + "user where it is vigil's alone, or give a path that user can reach; `vigil-admin` runs a command by hand "
-        + "as that user"
+        + "user (chmod u+rwx) where it is vigil's alone, or give a path that user can reach; `vigil-admin` runs a "
+        + "command by hand as that user"
     case ENAMETOOLONG:
       return "vigil cannot look at \(place) (\(errorWords(failure))): give another path"
     default: return unreadable(place, failure)

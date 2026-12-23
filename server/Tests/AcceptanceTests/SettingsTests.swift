@@ -136,14 +136,15 @@ import VigilServer
         ["DATABASE_PATH=\(locked.path)/vigil.db"],
         [
           "DATABASE_PATH is \(locked.path)/vigil.db", "cannot look at \(locked.path)/vigil.db",
-          "Permission denied", "`namei -l \(locked.path)/vigil.db`", "chown that directory",
+          "Permission denied", "`namei -l \(locked.path)/vigil.db`",
+          "chown that directory to that user (chmod u+rwx) where it is vigil's alone",
         ]
       ),
       (
         ["BLOB_DIR=\(locked.path)/blobs"],
         [
           "BLOB_DIR is \(locked.path)/blobs", "cannot look at \(locked.path)/blobs",
-          "chown that directory",
+          "chown that directory to that user (chmod u+rwx)",
         ]
       ),
       (
@@ -327,7 +328,10 @@ import VigilServer
     let new = folder.appending(path: "second/vigil.db").path
     let noFolder = try await server.run(["init"], environment: ["DATABASE_PATH=\(new)"])
     #expect(noFolder.end == .exited(2), "\(noFolder.stderr)")
-    #expect(noFolder.stderr.contains("mkdir -p \(folder.path)/second"), "\(noFolder.stderr)")
+    // the user and the group too, as vigil cannot write a directory that root makes for itself
+    #expect(
+      noFolder.stderr.contains("`install -d -o <user> -g <group> -m 0750 \(folder.path)/second`"),
+      "\(noFolder.stderr)")
     try files.createDirectory(
       at: folder.appending(path: "second"), withIntermediateDirectories: false)
     let shut = folder.appending(path: "shut")
@@ -362,7 +366,7 @@ import VigilServer
   }
 }
 
-/// What stands at a path or on the way to it is named with its own fix: `mkdir -p` of a file's path fails, and a device
+/// What stands at a path or on the way to it is named with its own fix: `install -d` of a file's path fails, and a device
 /// is not moved away.
 @Test func initNamesWhatStandsWhereTheDatabaseIsWanted() async throws {
   try await withServer { server in
@@ -395,15 +399,18 @@ import VigilServer
     let cases: [(path: String, words: [String], wrongFix: String)] = [
       ("/dev/null", ["a device is there", "give the path of a file on disk"], "move it away"),
       (pipe, ["a pipe is there", "give the path of a file on disk"], "move it away"),
-      ("\(file)/vigil.db", ["a file stands at \(file), where a directory is wanted"], "mkdir"),
-      ("\(file)/deep/vigil.db", ["a file stands at \(file), where a directory is wanted"], "mkdir"),
+      ("\(file)/vigil.db", ["a file stands at \(file), where a directory is wanted"], "install -d"),
+      (
+        "\(file)/deep/vigil.db", ["a file stands at \(file), where a directory is wanted"],
+        "install -d"
+      ),
       (loop, ["a link to \(loop), which leads round in a circle", "`rm \(loop)`"], "fileExists"),
       (
         "\(loop)/vigil.db", ["a link to \(loop), which leads round in a circle", "`rm \(loop)`"],
-        "mkdir"
+        "install -d"
       ),
       (astray, ["a link to \(gone), which leads to nothing", missing], "mend what"),
-      ("\(astray)/vigil.db", ["a link to \(gone), which leads to nothing", missing], "mkdir"),
+      ("\(astray)/vigil.db", ["a link to \(gone), which leads to nothing", missing], "install -d"),
       (
         through,
         ["a link to \(file)/deeper, which leads through something that is no directory", missing],
@@ -412,15 +419,17 @@ import VigilServer
       (long, ["File name too long", "give another path"], "look at the filesystem"),
       (
         "\(folder.path)/not-made/", ["a directory's path", "\(folder.path)/not-made/vigil.db"],
-        "mkdir"
+        "install -d"
       ),
       ("\(file)/", ["a directory's path", "\(file)/vigil.db"], "folder must exist"),
       (
         "\(locked)/vigil.db", ["cannot look at \(locked)/vigil.db", "chown that directory"],
         "run the command as"
       ),
-      (file, ["already holds a file", "if it is vigil's"], "mkdir"),
-      ("\(shut)/vigil.db", ["give a path in a directory the user vigil runs as owns"], "mkdir"),
+      (file, ["already holds a file", "if it is vigil's"], "install -d"),
+      (
+        "\(shut)/vigil.db", ["give a path in a directory the user vigil runs as owns"], "install -d"
+      ),
     ]
     for (path, words, wrongFix) in cases {
       let run = try await server.run(["init"], environment: ["DATABASE_PATH=\(path)"])
