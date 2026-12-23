@@ -367,11 +367,11 @@ import VigilServer
 }
 
 /// The file of a database was moved, and its log or its journal was not: a new database at the path would delete them, and
-/// the last writes they may hold.
+/// the last writes they may hold. The folder's name is one that a shell reads otherwise than it stands.
 @Test(arguments: [["-wal"], ["-journal"], ["-wal", "-journal"]])
 func initRefusesAPathWhereADatabaseLeftItsLogOrItsJournal(left: [String]) async throws {
   try await withServer { server in
-    let folder = server.folder.appending(path: "moved")
+    let folder = server.folder.appending(path: "the $HOME's moved")
     let files = FileManager.default
     try files.createDirectory(at: folder, withIntermediateDirectories: false)
     let path = folder.appending(path: "vigil.db").path
@@ -385,7 +385,9 @@ func initRefusesAPathWhereADatabaseLeftItsLogOrItsJournal(left: [String]) async 
     let names = left.map { "vigil.db\($0)" }.sorted()
     for part in [
       "vigil: DATABASE_PATH is \(path), where no database is, but beside it",
-      paths.joined(separator: " and "), "may hold the last writes", "then run `vigil-admin init`",
+      paths.joined(separator: " and "), "may hold the last writes",
+      "in a shell of the user vigil runs as (`runuser -u <user> -- sh`, as root) and not in root's",
+      "then run `vigil-admin init`",
     ] {
       #expect(refused.stderr.contains(part), "lacks \(part): \(refused.stderr)")
     }
@@ -397,7 +399,7 @@ func initRefusesAPathWhereADatabaseLeftItsLogOrItsJournal(left: [String]) async 
     }
 
     // the fix as it is written puts them away, and init then makes the database
-    let fix = try #require(refused.stderr.firstMatch(of: /as root: `(.+?)`; then run/)?.1)
+    let fix = try #require(refused.stderr.firstMatch(of: /away: `(.+?)`, in a shell of/)?.1)
     let ran = try run(
       "/bin/sh", ["-c", String(fix)], environment: ["PATH=/usr/bin:/bin"], in: folder)
     #expect(ran.end == .exited(0), "\(ran.text)")
@@ -407,6 +409,49 @@ func initRefusesAPathWhereADatabaseLeftItsLogOrItsJournal(left: [String]) async 
     #expect(try files.contentsOfDirectory(atPath: away).sorted() == names)
     let made = try await server.run(["init"], environment: settings)
     #expect(made.end == .exited(0), "\(made.stderr)")
+  }
+}
+
+/// A refusal's command is run as it is written, so a path that a shell would take apart is quoted in it.
+@Test func theCommandsOfARefusalHoldAPathWithASpace() async throws {
+  try await withServer { server in
+    let folder = server.folder
+    let files = FileManager.default
+    let loop = folder.appending(path: "a loop").path
+    try files.createSymbolicLink(atPath: loop, withDestinationPath: loop)
+    let astray = folder.appending(path: "gone astray").path
+    try files.createSymbolicLink(atPath: astray, withDestinationPath: "\(folder.path)/gone")
+    let locked = folder.appending(path: "a locked one").path
+    try files.createDirectory(atPath: locked, withIntermediateDirectories: false)
+    try files.setAttributes([.posixPermissions: 0o000], ofItemAtPath: locked)
+    defer { try? files.setAttributes([.posixPermissions: 0o755], ofItemAtPath: locked) }
+    let missing = "\(folder.path)/not made"
+
+    for (path, command) in [
+      (loop, "rm '\(loop)'"), (astray, "rm '\(astray)'"),
+      ("\(locked)/vigil.db", "namei -l '\(locked)/vigil.db'"),
+      ("\(missing)/vigil.db", "install -d -o <user> -g <group> -m 0750 '\(missing)'"),
+    ] {
+      let refused = try await server.run(["init"], environment: ["DATABASE_PATH=\(path)"])
+      #expect(refused.end == .exited(2), "\(path): \(refused.stderr)")
+      #expect(refused.stderr.contains("`\(command)`"), "lacks \(command): \(refused.stderr)")
+    }
+    for link in [loop, astray] {
+      let ran = try run(
+        "/bin/sh", ["-c", "rm '\(link)'"], environment: ["PATH=/usr/bin:/bin"], in: folder)
+      #expect(ran.end == .exited(0), "\(ran.text)")
+      #expect(throws: (any Error).self) { try files.destinationOfSymbolicLink(atPath: link) }
+    }
+    let made = "\(folder.path)/new.db"
+    let settings = ["DATABASE_PATH=\(made)", "BLOB_DIR=\(folder.path)/its blobs"]
+    #expect(try await server.run(["init"], environment: settings).end == .exited(0))
+    try files.removeItem(atPath: "\(folder.path)/its blobs")
+    let refused = try await server.run(["token", "list"], environment: settings)
+    #expect(refused.end == .exited(2), "\(refused.stderr)")
+    #expect(
+      refused.stderr.contains(
+        "`install -d -o <user> -g <group> -m 0750 '\(folder.path)/its blobs'`"),
+      "\(refused.stderr)")
   }
 }
 

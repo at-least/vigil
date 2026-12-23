@@ -40,8 +40,8 @@ extension Settings {
         words:
           "\(place.setting), which does not exist, while the database does: give the directory `vigil-admin init` made "
           + "with the database, or, where that one is gone, make an empty one as root, with the user and the group vigil "
-          + "runs as: `install -d -o <user> -g <group> -m 0750 \(place.root.path)`; no command makes it beside a "
-          + "database that is there, so a path written wrong is not taken for an empty blob directory"
+          + "runs as: `install -d -o <user> -g <group> -m 0750 \(shellWord(place.root.path))`; no command makes "
+          + "it beside a database that is there, so a path written wrong is not taken for an empty blob directory"
       )
     }
     let blobs = try writableBlobs(place)
@@ -65,7 +65,7 @@ extension Settings {
       throw Mistake(
         words:
           "DATABASE_PATH is \(path), whose directory does not exist: make it as root, with the user and the group "
-          + "vigil runs as: `install -d -o <user> -g <group> -m 0750 \(folder)`")
+          + "vigil runs as: `install -d -o <user> -g <group> -m 0750 \(shellWord(folder))`")
     }
     try requireWritableFolder(of: path)
     try refuseWhatADatabaseLeft(at: path)
@@ -131,15 +131,18 @@ extension Settings {
       return unsafe lstat(file, &found) == 0
     }
     guard !left.isEmpty else { return }
-    let away = "\(URL(filePath: path).deletingLastPathComponent().path)/left-$(date +%Y%m%dT%H%M%S)"
+    let folder = shellWord(URL(filePath: path).deletingLastPathComponent().path)
+    let them = left.count == 1 ? "it" : "them"
     throw Mistake(
       words:
         "DATABASE_PATH is \(path), where no database is, but beside it \(left.count == 1 ? "stands" : "stand") "
         + "\(left.joined(separator: " and ")), which may hold the last writes of the database that was there and which a "
-        + "new one would delete: where that database's file was moved, move \(left.count == 1 ? "it" : "them") beside "
-        + "that file, under its name, or else put \(left.count == 1 ? "it" : "them") away, as root: "
-        + "`left=\(away); mkdir \"$left\" && mv \(left.joined(separator: " ")) \"$left\"/`; then run "
-        + "`vigil-admin init`")
+        + "new one would delete: where that database's file was moved, move \(them) beside "
+        + "that file, under its name, or else put \(them) away: "
+        + "`left=\(folder)/left-$(date +%Y%m%dT%H%M%S); mkdir \"$left\" && mv "
+        + "\(left.map(shellWord).joined(separator: " ")) \"$left\"/`, in a shell of the user vigil runs as "
+        + "(`runuser -u <user> -- sh`, as root) and not in root's, which would write through a path that this user could "
+        + "have made a link of; then run `vigil-admin init`")
   }
 
   private func refuseObstacle(at place: (root: URL, setting: String)) throws {
@@ -174,8 +177,8 @@ extension Settings {
     case EACCES:
       return
         "vigil cannot look at \(place) (\(errorWords(failure))), as the user it runs as may not enter a directory on "
-        + "the way (`namei -l \(place)`, as root, shows each with its owner and mode): chown that directory to that "
-        + "user (chmod u+rwx) where it is vigil's alone, or give a path that user can reach; `vigil-admin` runs a "
+        + "the way (`namei -l \(shellWord(place))`, as root, shows each with its owner and mode): chown that "
+        + "directory to that user (chmod u+rwx) where it is vigil's alone, or give a path that user can reach; `vigil-admin` runs a "
         + "command by hand as that user"
     case ENAMETOOLONG:
       return "vigil cannot look at \(place) (\(errorWords(failure))): give another path"
@@ -204,13 +207,13 @@ extension Settings {
     }
     guard failure != ELOOP else {
       return
-        "\(link), which leads round in a circle: take it away (`rm \(place)`) or give another path"
+        "\(link), which leads round in a circle: take it away (`rm \(shellWord(place))`) or give another path"
     }
     // no `rm` alone: what it led to may be on a disk that is not mounted, and `init` would then start an empty database
     return
       "\(link), which leads \(failure == ENOENT ? "to nothing" : "through something that is no directory"): give the "
       + "path it was to lead to, or put back what stood there (is its disk mounted?), or, where the link itself is "
-      + "wrong, take it away (`rm \(place)`)"
+      + "wrong, take it away (`rm \(shellWord(place))`)"
   }
 
   /// What a refusal calls what was found where it is not wanted: anything but a directory.
@@ -381,6 +384,13 @@ extension Settings {
         "\(place.setting), which another `vigil serve` runs on: `pgrep -af 'vigil serve'` names it; stop it, or give "
         + "this one a DATABASE_PATH and a BLOB_DIR of its own")
   }
+}
+
+/// `path` as a shell reads it back in a command of a refusal: as it stands where it holds nothing a shell takes for more
+/// than a letter, and else in single quotes.
+private func shellWord(_ path: String) -> String {
+  if path.wholeMatch(of: /[A-Za-z0-9_@%+=:,.\/-]+/) != nil { return path }
+  return "'\(path.replacing("'", with: #"'\''"#))'"
 }
 
 /// The clock, read at the entry point: the machine's, or the instant a test's `CLOCK_FILE` holds.
