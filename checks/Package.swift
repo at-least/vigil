@@ -24,7 +24,7 @@ let package = Package(
     // the release that parses the Swift of the toolchain the gate runs (6.4)
     .package(url: "https://github.com/swiftlang/swift-syntax.git", exact: "604.0.0"),
     // writes both sides of the SDKs' API from one schema
-    .package(url: "https://github.com/at-least/OneRPC.git", exact: "0.23.2"),
+    .package(url: "https://github.com/at-least/one-rpc.git", exact: "0.23.3"),
     // starts the programs they run, and ends each with all it started
     .package(url: "https://github.com/at-least/ProcessRunner.git", exact: "0.5.1"),
   ],
@@ -52,11 +52,11 @@ let package = Package(
       name: "RunGateChecks", dependencies: ["GateChecks", processRunner], swiftSettings: strict),
     .testTarget(name: "GateChecksTests", dependencies: ["GateChecks"], swiftSettings: strict),
     .executableTarget(
-      name: "GenerateAPI", dependencies: [.product(name: "OneRPC", package: "OneRPC")],
+      name: "GenerateAPI", dependencies: [.product(name: "OneRPC", package: "one-rpc")],
       swiftSettings: strict),
     .testTarget(
       name: "GenerateAPITests",
-      dependencies: ["GenerateAPI", .product(name: "OneRPC", package: "OneRPC")],
+      dependencies: ["GenerateAPI", .product(name: "OneRPC", package: "one-rpc")],
       swiftSettings: strict),
   ]
 )

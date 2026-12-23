@@ -1618,7 +1618,7 @@ What the server or an SDK needs is taken in this order:
 4. A coder or decoder of a standard format (JSON, protobuf, zlib, zstd) is never written by hand, but for one: the
    Tombstone target reads protobuf's wire format itself, for the dozen fields of `tombstone.proto` it reads and the
    messages `keptTombstone` walks, since a package and its generated code for them would be most of the target.
-5. The API between the SDKs and the server is the owner's OneRPC (github.com/at-least/OneRPC, at an exact tag, in
+5. The API between the SDKs and the server is the owner's OneRPC (github.com/at-least/one-rpc, at an exact tag, in
    checks/ alone): both sides' types and calls are generated from one schema, sdk/swift/Schema/v1 of the apps and
    sdk/swift/Schema/server-v1 of the servers, so neither side's code can drift from the other's, and what it generates
    is plain Codable and kotlinx.serialization, which rules 1 and 2 take.

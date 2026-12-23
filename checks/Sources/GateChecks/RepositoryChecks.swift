@@ -749,7 +749,7 @@ func serverSDKPins(_ files: [RepositoryFile]) -> [Finding] {
 /// The packages checks/, the gate's own package, takes, kept from the server's build by being a package of its own:
 /// swift-syntax for its checks, OneRPC for GenerateAPI, and ProcessRunner, which starts and ends the programs they run.
 let gatePackages = [
-  "https://github.com/swiftlang/swift-syntax.git", "https://github.com/at-least/OneRPC.git",
+  "https://github.com/swiftlang/swift-syntax.git", "https://github.com/at-least/one-rpc.git",
   "https://github.com/at-least/ProcessRunner.git",
 ]
 
