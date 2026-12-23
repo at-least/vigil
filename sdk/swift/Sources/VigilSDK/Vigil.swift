@@ -107,9 +107,10 @@ public enum Vigil: Sendable {
         },
         sender: HTTPSender(url: url, key: key, session: URLSession(configuration: .ephemeral)),
         now: { Date() },
-        // since boot, sleep included: an operation the user waited on through it took that long, and a failed send's
-        // backoff passes in it
-        elapsedMs: { Int64(clock_gettime_nsec_np(CLOCK_MONOTONIC) / 1_000_000) }, say: systemLog
+        // goes on while the device sleeps: an operation the user waited on through it took that long, and a failed
+        // send's backoff passes in it. RAW, which time adjustments do not touch: man
+        // clock_gettime_nsec_np says so of it, and not of CLOCK_MONOTONIC
+        elapsedMs: { Int64(clock_gettime_nsec_np(CLOCK_MONOTONIC_RAW) / 1_000_000) }, say: systemLog
       )
       let subscriber = MetricKitSubscriber(recorder: opened)
       MXMetricManager.shared.add(subscriber)
