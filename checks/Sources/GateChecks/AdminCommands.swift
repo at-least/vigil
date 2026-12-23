@@ -62,13 +62,15 @@ private func isOneText(_ gap: Substring, after before: Substring, in file: Repos
   guard lines.count == 2 else {
     return lines.count == 1 && gap.allSatisfy { $0 == " " || $0 == "\t" }
   }
+  // in Swift # begins a macro or a condition
+  let marks = file.fileExtension == ".sh" ? ["#"] : ["//", "*", "/*"]
   let isComment = { (line: Substring) in
     let words = line.drop { $0 == " " || $0 == "\t" }
-    return ["//", "*", "/*", "#"].contains { words.hasPrefix($0) }
+    return marks.contains { words.hasPrefix($0) }
   }
   if file.fileExtension == ".md" { return gap.allSatisfy(\.isWhitespace) }
   let line = before[(before.lastIndex(of: "\n").map(before.index(after:)) ?? before.startIndex)...]
-  let endsInComment = isComment(line) || [" // ", " # "].contains { line.contains($0) }
+  let endsInComment = isComment(line) || line.contains(" \(marks[0]) ")
   guard endsInComment == isComment(lines[1]) else { return false }
   // Swift's and Kotlin's literal of several lines, which is open after an odd number of its quotes
   let quotes = before.split(separator: "\n").filter { !isComment($0) }
@@ -114,12 +116,15 @@ private func commands(
         return nil
       }
       guard let name = declared.name else {
+        let texts = "the check of how texts name an admin command"
+        // takes compares the commands of the root alone
+        let unknown =
+          type == root ? "neither \(root).takes nor \(texts) knows" : "\(texts) does not know"
         unread.append(
           finding(
             adminCommandsPath, declared.line,
-            "\(found) has no commandName that is one string literal, so neither \(root).takes nor the check of how texts "
-              + "name an admin command knows how it is typed: write commandName: \"<the word it is typed by>\" in its "
-              + "CommandConfiguration"))
+            "\(found) has no commandName that is one string literal, so \(unknown) how it is typed: write commandName: "
+              + "\"<the word it is typed by>\" in its CommandConfiguration"))
         return nil
       }
       return (name, found)

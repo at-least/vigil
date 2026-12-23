@@ -721,6 +721,9 @@ private let adminSource = RepositoryFile(
       RepositoryFile(path: "README.md", text: "vigil init"),
     ])
   }
+  // a line that begins with a macro is code, and what it opens is a literal
+  #expect(
+    places(routes, "#expect(text == \"\"\"\n  run vigil\n  init\n  \"\"\")") == ["\(routes):2"])
   let box =
     "names `vigil init`: write `vigil-admin init`, by which an admin command is run on the box with the service's "
     + "settings and user"
@@ -746,7 +749,14 @@ private let adminSource = RepositoryFile(
           + "CommandConfiguration"), readme,
     ])
   #expect(
-    findings("commandName: \"list\"", "").map(\.place) == ["\(adminSource.path):15", "README.md:1"])
+    findings("commandName: \"list\"", "") == [
+      Finding(
+        place: "\(adminSource.path):15",
+        message:
+          "KeyCommand.List has no commandName that is one string literal, so the check of how texts name an admin command "
+          + "does not know how it is typed: write commandName: \"<the word it is typed by>\" in its "
+          + "CommandConfiguration"), readme,
+    ])
   // a list that is no list of types
   #expect(
     findings("[Create.self, List.self]", "keyCommands").map(\.message) == [
@@ -793,6 +803,10 @@ private let adminSource = RepositoryFile(
         .package(url: "\(gatePackages[1])", revision: "4d522d9"),
         .package(url: "\(gatePackages[2])", exact: "0.1.0"),
       ]
+    (
+      "server/Sources/Store/Store.swift",
+      "#expect(text == \"\"\"\n  a\n  \"\"\")\nlet sdk = vigil\ninit(path: String) {}"
+    ),
     )
     """
   #expect(gateDependencies([RepositoryFile(path: path, text: manifest)]) == [])
