@@ -130,6 +130,23 @@ import VigilWire
     try keepingNone.trim(beingSent: nil) == LogQueue.Dropped(lines: 0, payloads: 1, starts: 1))
 }
 
+/// The queue an app runs with has a bound, of several batches at their limit: a fifth such batch deletes the oldest.
+@Test(.ownFolder) func anAppsQueueKeepsFourBatchesAtTheirLimit() throws {
+  let dir = try temporaryDirectory()
+  let names = (1...5).map { "176540000000\($0)-0001-1-0-0-\(UUID().uuidString.lowercased()).batch" }
+  for name in names {
+    let file = dir.appending(path: name)
+    try Data().write(to: file)
+    // a hole of the size, as a trim reads names and sizes alone
+    let handle = try FileHandle(forWritingTo: file)
+    try handle.truncate(atOffset: UInt64(batchLimitBytes))
+    try handle.close()
+  }
+  let queue = LogQueue(dir: dir)
+  #expect(try queue.trim(beingSent: nil) == LogQueue.Dropped(lines: 1, payloads: 0, starts: 0))
+  #expect(try files(in: dir, endingIn: ".batch") == Array(names.dropFirst()))
+}
+
 /// A batch file this queue did not name (an older SDK's) is trimmed as a log batch of nothing, never trapping the app.
 @Test(.ownFolder) func aBatchNameThisQueueDidNotWriteIsTrimmedWithoutTrapping() throws {
   let dir = try temporaryDirectory()
