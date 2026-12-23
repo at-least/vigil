@@ -15,9 +15,12 @@ public enum StoreError: Error, Equatable, Sendable {
   case failingByLever(path: String)
   /// No file is at the path a database is opened at.
   case noFile
+  /// The file at the path is missing or empty, and the log (`-wal`) of the database that was there, which may hold its last
+  /// writes, stands at `log`: beside the target, where a link is at the path. Nothing was touched.
+  case logWithoutDatabase(log: String)
   /// Something is at the path a new database is made at.
   case fileExists
-  /// The file at the path is not SQLite's, or is empty.
+  /// The file at the path is not SQLite's, or is empty with no log beside it.
   case notADatabase
   /// The database is of another schema than this code's: 0 of a file vigil did not make.
   case otherSchema(version: Int)

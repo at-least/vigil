@@ -124,7 +124,10 @@ journalctl -u vigil -o cat | tail
 vigil-admin's run makes /var/lib/vigil (0750), as the unit does; `init` makes the SQLite file there (0640),
 its schema, and blobs/. No other command makes them: every command that opens the database refuses a
 `DATABASE_PATH` where no database is, or a `BLOB_DIR` that does not exist, so a path written wrong in vigil.env
-never starts an empty database. The journal of a first start, each line one JSON object:
+never starts an empty database. Every command, `init` too, refuses a path where a database left its -wal or its -journal
+and its file is missing, or, but for `init`, which takes no path with a file, emptied beside the -wal: it leaves them as
+they are, and says how they are put back or away.
+The journal of a first start, each line one JSON object:
 
 ```
 {"batches":0,"days":0,"level":"info","lines":0,"minutes":0,"msg":"sweep","operations":0,"reports":0,"time":"2026-12-11T10:18:29.172Z"}
@@ -225,9 +228,9 @@ cp /opt/vigil/bin/vigil /root/vigil-$v.bin
 - The schema is version 1 (`PRAGMA user_version`), edited in place until the switch (server/SPEC.md section 10, stage
   27): until then an upgrade that changes it starts on a new database: the old file and the -wal, -shm and -journal
   beside it moved to a folder of their own, by Restore's first commands, then `vigil-admin init`, which refuses while a
-  -wal or a -journal is left there. After the switch the first schema change brings version 2 and the step that upgrades
-  a database to it, not written yet. A binary refuses a database of a version it does not know, so going back needs both
-  the database copy and the old binary.
+  -wal or a -journal that holds anything is left there. After the switch the first schema change brings version 2 and
+  the step that upgrades a database to it, not written yet. A binary refuses a database of a version it does not know,
+  so going back needs both the database copy and the old binary.
 
 Then `systemctl stop vigil`, Install's step 2 (and 3 when the unit changed), `systemctl start vigil`, and
 the deploy check.

@@ -1177,6 +1177,91 @@ final class QueryEnd: Sendable {
   }
 }
 
+#if os(Linux)
+  /// The memory that SQLite shares beside the log takes 32 KiB, which a file of this process may not have, as on a full disk:
+  /// the first write fails, and the close leaves the log, here one of no bytes.
+  @Test func aFirstWriteThatFailsLeavesNoLog() async throws {
+    try await withFolder { folder in
+      let path = folder.appending(path: "vigil.db").path
+      await #expect(processExitsWith: .success) { [path = path as String] in
+        signal(SIGXFSZ, SIG_IGN)
+        var limit = rlimit(rlim_cur: 28_000, rlim_max: 28_000)
+        try #require(unsafe setrlimit(__rlimit_resource_t(RLIMIT_FSIZE.rawValue), &limit) == 0)
+        await #expect(throws: SQLiteError.self) { try await Store.make(at: path) }
+      }
+      let left = try FileManager.default.contentsOfDirectory(atPath: folder.path)
+      for file in ["vigil.db", "vigil.db-wal"] {
+        #expect(!left.contains(file), "\(left)")
+      }
+      try await Store.make(at: path)
+      try await withStore(at: path) { _ in }
+    }
+  }
+#endif
+
+/// A folder at the path is what cannot be deleted. A log deleted before its file could leave one that opens as if whole.
+@Test func theLogOfADatabaseHalfMadeStaysWhereItsFileDoes() async throws {
+  try await withFolder { folder in
+    let path = folder.appending(path: "vigil.db").path
+    let files = FileManager.default
+    try files.createDirectory(atPath: path, withIntermediateDirectories: false)
+    try Data("the log".utf8).write(to: URL(filePath: path + "-wal"))
+    Store.deleteHalfMade(at: path)
+    #expect(files.fileExists(atPath: path + "-wal"))
+    try files.removeItem(atPath: path)
+    Store.deleteHalfMade(at: path)
+    #expect(!files.fileExists(atPath: path + "-wal"))
+  }
+}
+
+/// What a database leaves at its path beside its log.
+enum LeftOfADatabase: CaseIterable {
+  case nothing, anEmptiedFile, aLinkToAMissingFile
+}
+
+/// The last writes of a database whose file was lost are in its log alone.
+@Test(arguments: LeftOfADatabase.allCases)
+func aLogWithoutItsDatabaseIsRefusedAndKept(_ left: LeftOfADatabase) async throws {
+  try await withStore { store, path in
+    _ = try await store.write { tx in try tx.insertProject(slug: "a") }
+    let writes = try Data(contentsOf: URL(filePath: path + "-wal"))
+    #expect(!writes.isEmpty)
+    let folder = URL(filePath: path).deletingLastPathComponent()
+    let lost = folder.appending(path: "lost.db").path
+    let file = left == .aLinkToAMissingFile ? folder.appending(path: "target.db").path : lost
+    switch left {
+    case .nothing: break
+    case .anEmptiedFile: try Data().write(to: URL(filePath: lost))
+    case .aLinkToAMissingFile:
+      try FileManager.default.createSymbolicLink(atPath: lost, withDestinationPath: file)
+    }
+    try writes.write(to: URL(filePath: file + "-wal"))
+    func names() throws -> [String] {
+      try FileManager.default.contentsOfDirectory(atPath: folder.path).sorted()
+    }
+    let before = try names()
+
+    // SQLite names the log by its folder's own path, which leads through no link, as macOS's temporary folder does
+    guard let real = unsafe realpath(folder.path, nil) else { throw Planted() }
+    defer { unsafe free(real) }
+    let log =
+      unsafe String(cString: real) + "/" + URL(filePath: file).lastPathComponent + "-wal"
+    for _ in 1...2 {
+      await #expect(throws: StoreError.logWithoutDatabase(log: log)) {
+        try await Store.make(at: lost)
+      }
+      await #expect(throws: StoreError.logWithoutDatabase(log: log)) {
+        _ = try await Store(path: lost)
+      }
+    }
+    #expect(try names() == before)
+    #expect(try Data(contentsOf: URL(filePath: file + "-wal")) == writes)
+    if left == .anEmptiedFile {
+      #expect(try Data(contentsOf: URL(filePath: lost)).isEmpty)
+    }
+  }
+}
+
 @Test func makingADatabaseWhereOneIsTouchesNothing() async throws {
   try await withStore { store, path in
     _ = try await store.write { tx in try tx.insertProject(slug: "a") }

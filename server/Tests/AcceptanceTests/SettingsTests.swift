@@ -391,6 +391,14 @@ func initRefusesAPathWhereADatabaseLeftItsLogOrItsJournal(left: [String]) async 
     ] {
       #expect(refused.stderr.contains(part), "lacks \(part): \(refused.stderr)")
     }
+    // a database in WAL has no journal, so the one there is never put beside its file, and the log may be
+    for (part, isSaid) in [
+      ("file was moved, move \(path)-journal to another folder", left.contains("-journal")),
+      ("or move \(path)-wal beside it", left.contains("-wal")),
+      ("or move \(path)-journal beside it", false),
+    ] {
+      #expect(refused.stderr.contains(part) == isSaid, "\(part): \(refused.stderr)")
+    }
     // nothing was made, nor taken away
     let there = try files.contentsOfDirectory(atPath: folder.path).sorted()
     #expect(there == names)
@@ -407,6 +415,125 @@ func initRefusesAPathWhereADatabaseLeftItsLogOrItsJournal(left: [String]) async 
     #expect(folders.count == 1, "\(folders)")
     let away = "\(folder.path)/\(try #require(folders.first))"
     #expect(try files.contentsOfDirectory(atPath: away).sorted() == names)
+    let made = try await server.run(["init"], environment: settings)
+    #expect(made.end == .exited(0), "\(made.stderr)")
+  }
+}
+
+/// A log or a journal of no bytes holds no write.
+@Test func initTakesAPathWithAnEmptyLogAndAnEmptyJournal() async throws {
+  try await withServer { server in
+    let path = server.folder.appending(path: "new.db").path
+    for ending in ["-wal", "-journal"] {
+      try Data().write(to: URL(filePath: path + ending))
+    }
+    let made = try await server.run(["init"], environment: ["DATABASE_PATH=\(path)"])
+    #expect(made.end == .exited(0), "\(made.stderr)")
+  }
+}
+
+/// A folder there holds no write, but keeps SQLite from making its own file.
+@Test(arguments: ["-wal", "-journal"])
+func initRefusesAFolderAtTheLogsOrTheJournalsPathBeforeItMakesAnything(_ ending: String)
+  async throws
+{
+  try await withServer { server in
+    let folder = server.folder.appending(path: "new")
+    let path = folder.appending(path: "vigil.db").path
+    try FileManager.default.createDirectory(
+      atPath: path + ending, withIntermediateDirectories: true)
+    let refused = try await server.run(
+      ["init"], environment: ["DATABASE_PATH=\(path)", "BLOB_DIR="])
+    #expect(refused.end == .exited(2), "\(refused.stderr)")
+    #expect(refused.stderr.contains("beside it stands \(path)\(ending)"), "\(refused.stderr)")
+    let there = try FileManager.default.contentsOfDirectory(atPath: folder.path)
+    #expect(there == ["vigil.db\(ending)"])
+  }
+}
+
+/// `init` says of a file that it is there, emptied or not, and the way it gives moves the log with the file.
+@Test func initLeavesAnEmptiedFileAndItsLog() async throws {
+  try await withServer { server in
+    let path = server.folder.appending(path: "emptied.db").path
+    try Data().write(to: URL(filePath: path))
+    try Data("the last writes".utf8).write(to: URL(filePath: path + "-wal"))
+    let refused = try await server.run(["init"], environment: ["DATABASE_PATH=\(path)"])
+    #expect(refused.end == .exited(2), "\(refused.stderr)")
+    #expect(refused.stderr.contains("which already holds a file"), "\(refused.stderr)")
+    #expect(refused.stderr.contains("and with it the -wal"), "\(refused.stderr)")
+    #expect(try Data(contentsOf: URL(filePath: path)).isEmpty)
+    #expect(try Data(contentsOf: URL(filePath: path + "-wal")) == Data("the last writes".utf8))
+  }
+}
+
+/// What stands at DATABASE_PATH once the database's file is lost.
+enum LostDatabase: CaseIterable {
+  case nothing, anEmptiedFile, aLinkToAnEmptiedFile, aLinkToAMissingFile
+  var isALink: Bool { self == .aLinkToAnEmptiedFile || self == .aLinkToAMissingFile }
+  var isEmptied: Bool { self == .anEmptiedFile || self == .aLinkToAnEmptiedFile }
+}
+
+/// `serve` and the other commands say of a log whose file is lost what `init` says, and never that `init` makes a database
+/// there: its last writes would be lost.
+@Test(arguments: LostDatabase.allCases, [false, true])
+func everyCommandRefusesALogWithoutItsDatabaseAndKeepsIt(
+  _ lost: LostDatabase, besideAJournal: Bool
+) async throws {
+  try await withServer { server in
+    let folder = server.folder.appending(path: "lost")
+    let files = FileManager.default
+    try files.createDirectory(at: folder, withIntermediateDirectories: false)
+    let path = folder.appending(path: "vigil.db").path
+    let name = lost.isALink ? "target.db" : "vigil.db"
+    let file = folder.appending(path: name).path
+    if lost.isEmptied {
+      try Data().write(to: URL(filePath: file))
+    }
+    if lost.isALink {
+      try files.createSymbolicLink(atPath: path, withDestinationPath: file)
+    }
+    try Data("the last writes".utf8).write(to: URL(filePath: file + "-wal"))
+    if besideAJournal {
+      try Data("a journal".utf8).write(to: URL(filePath: file + "-journal"))
+    }
+    let before = try files.contentsOfDirectory(atPath: folder.path).sorted()
+
+    let settings = ["DATABASE_PATH=\(path)"]
+    var said = ""
+    for command in [["serve"], ["project", "create", "android"], ["token", "list"]] {
+      let refused = try await server.run(command, environment: settings)
+      said = refused.stderr
+      #expect(refused.end == .exited(2), "\(command): \(said)")
+      let start =
+        "vigil: DATABASE_PATH is \(path), where "
+        + (lost.isEmptied ? "an empty file and no database is" : "no database is")
+        + ", but beside it \(besideAJournal ? "stand" : "stands") "
+      #expect(said.hasPrefix(start), "\(command): \(said)")
+      for part in [
+        "/lost/\(name)-\(besideAJournal ? "journal" : "wal"), which may hold the last writes",
+        // the stop frees a file that was deleted
+        "before it is stopped", "`systemctl stop vigil`", "A copy or a backup is another file",
+        "then leave that shell and run `vigil-admin init` as root",
+      ] {
+        #expect(said.contains(part), "\(command) lacks \(part): \(said)")
+      }
+      #expect(!said.contains("`vigil-admin init` makes one"), "\(command): \(said)")
+      let saysWhereANewOneIs = said.contains("as the link there is moved too")
+      #expect(saysWhereANewOneIs == lost.isALink, "\(command): \(said)")
+      #expect(try files.contentsOfDirectory(atPath: folder.path).sorted() == before)
+      let log = try Data(contentsOf: URL(filePath: file + "-wal"))
+      #expect(log == Data("the last writes".utf8), "\(command)")
+    }
+
+    // the fix as it is written puts away all that stands there, and `init` then makes the database
+    let fix = try #require(said.firstMatch(of: /away: `(.+?)`, in a shell of/)?.1)
+    let ran = try run(
+      "/bin/sh", ["-c", String(fix)], environment: ["PATH=/usr/bin:/bin"], in: folder)
+    #expect(ran.end == .exited(0), "\(ran.text)")
+    let folders = try files.contentsOfDirectory(atPath: folder.path)
+    #expect(folders.count == 1, "\(folders)")
+    let away = "\(folder.path)/\(try #require(folders.first))"
+    #expect(try files.contentsOfDirectory(atPath: away).sorted() == before)
     let made = try await server.run(["init"], environment: settings)
     #expect(made.end == .exited(0), "\(made.stderr)")
   }
