@@ -631,7 +631,7 @@ internal data class OperationBudget(
 /** The service's settings, which `service set` writes: the SDK samples, logs and times by them. */
 @Serializable
 internal data class Settings(
-    /** The share of installs that send what is no problem, in (0, 1]. */
+    /** The share of installs that send what is no problem, from 0.000001 (one in a million) to 1. */
     @SerialName("rate") @Serializable(with = OneRPCDoubleSerializer::class) public val rate: Double,
     /** A line at or above it is a logged error. */
     @SerialName("threshold") public val threshold: LogSeverity,
