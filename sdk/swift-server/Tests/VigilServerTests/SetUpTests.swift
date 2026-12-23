@@ -106,6 +106,36 @@ private func configuration(
   }
 }
 
+/// Runs `Vigil.run` to `url` as a server does that ends with a problem vigil cannot be sent: the stop says on standard
+/// error what is lost, before `run` returns.
+private func runToALoss(url: String) async throws {
+  try await Vigil.run(configuration(url: url)) { vigil in
+    let span = vigil.tracer.startSpan("GET /cart", context: .topLevel)
+    span.setStatus(SpanStatus(code: .error, message: "no stock"))
+    span.end()
+  }
+}
+
+/// The collector of the server's log has died: a line to a pipe with no reader raises SIGPIPE, which ends a process that
+/// takes it as it began. The name does not resolve, so a send to it fails before swift-nio makes a socket, at which it
+/// would have a process on Linux ignore the signal, once. A server that made one before, and set the signal back to its
+/// default, is not helped by that.
+@Test(arguments: ["http://nohost.invalid", "http://127.0.0.1:1"], [false, true])
+func aServerGoesOnWhenStandardErrorsReaderIsGone(url: String, madeASocketBefore: Bool) async {
+  await #expect(processExitsWith: .exitCode(7)) { [url, madeASocketBefore] in
+    if madeASocketBefore {
+      try await runToALoss(url: "http://127.0.0.1:1")
+    }
+    signal(SIGPIPE, SIG_DFL)
+    var ends: [Int32] = [0, 0]
+    guard unsafe pipe(&ends) == 0, dup2(ends[1], STDERR_FILENO) == STDERR_FILENO else { exit(1) }
+    close(ends[0])
+    close(ends[1])
+    try await runToALoss(url: url)
+    exit(7)
+  }
+}
+
 /// What the sender says of a failed send is a line on standard error, so it holds nothing of the request's headers.
 @Test func aFailedSendIsSaidWithoutTheKey() async throws {
   let client = HTTPClient(
