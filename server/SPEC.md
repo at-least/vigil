@@ -715,9 +715,11 @@ never be traced, sent and traced again. An `app` key is refused for a server bat
 app's, as any app binary holds an app key and one forged record would make a service or deploy a release.
 
 - **A line** is each logger call at its handler's level or above: its time, its level read into the four severities
-  (`trace`, `debug`, `info` and `notice` info, `warning` warn, `error` error, `critical` fatal; swift-log's `notice`
-  is a normal event worth noting, not a warning), its message, its metadata as attributes (the logger's label is none), and
-  the trace and span the call was made in. One at or above the threshold is also a logged error, its site the call's `file`, `function` and
+  (`trace`, `debug`, `info` and `notice` info, `warning` warn, `error` error, `critical` fatal; swift-log's `notice` is
+  a normal event worth noting, not a warning), its message, its metadata as attributes (the logger's label is none), the
+  server's own words and sent as they are but for one key: `hb.request.path`, under which Hummingbird's
+  `LogRequestsMiddleware` writes the whole URI of each request, is cut as a span's `url.path` is, and the trace and span
+  the call was made in. One at or above the threshold is also a logged error, its site the call's `file`, `function` and
   `line`; a server's event is one occurrence, so `error_rate` reads occurrences over roots.
 - **A span** is an operation: its name, its outcome (failed when its status is an error or its
   `http.response.status_code` is 500 or more, as a handler that returns a 5xx answer sets no error status; else ok), the
@@ -729,7 +731,7 @@ app's, as any app binary holds an app key and one forged record would make a ser
   out takes none of the places of `maxAttributes`. They are known by name, by one table
   (sdk/swift-server/Sources/VigilServer/Request.swift): OpenTelemetry's names, present and older, and the headers in
   which a standard, a proxy or a content network documents that it writes the caller. Hummingbird writes older names,
-  and one it changes is met by `noStoredSpanHoldsARequestsQueryOrItsCallersAddress`, which reads the values. The other
+  and one it changes is met by `nothingStoredHoldsARequestsQueryOrItsCallersAddress`, which reads the values. The other
   end of a call the server makes is no caller, nor is the broker a consumer's span has there, and its address is sent. A
   span with no parent, or whose parent came from another process in a request's `traceparent`, is a root, its parent
   marked on the wire as of this process or of another, and the roots are the server's exposure: a request an app's
@@ -1913,7 +1915,7 @@ What the server or an SDK needs is taken in this order:
     `aServersVolumeIsJudgedOnADayItsReleaseServed`, `aServersFixesAreVerifiedByTheNextWholeDay`,
     `theServerQueueDropsItsOldestPastItsBound`, `theSDKsOwnSendsMakeNoSpanOrLine`,
     `aRequestIsSentWithoutItsQueryAndItsCallersAddress`, `aCallIsSentWithoutItsQuery`,
-    `noStoredSpanHoldsARequestsQueryOrItsCallersAddress`,
+    `nothingStoredHoldsARequestsQueryOrItsCallersAddress`,
     `aRequestIsNamedByItsMethodAndItsRoute`, `aRequestsOperationIsStoredUnderItsMethodAndItsRoute`,
     `anAppThatTakesThisRepositoryPinsItAlone`, `aServerThatForgotTheTraitIsToldTheLineToWrite`.
 26. **The agents' surface compacted.** Every answer as lines under a fields line; `status` whole (each service's

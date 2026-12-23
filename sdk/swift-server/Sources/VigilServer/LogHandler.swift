@@ -39,7 +39,8 @@ struct VigilLogHandler: LogHandler {
       line: API.ServerLine(
         at: Date(), severity: severity(of: event.level),
         message: cutBytes(event.message.description, to: maxMessageBytes),
-        attributes: attributes(of: pairs.map { ($0.key, $0.value.description) })),
+        attributes: attributes(
+          of: pairs.map { ($0.key, sentValue(ofMetadata: $0.value, under: $0.key)) })),
       site: API.ServerSite(
         fileID: event.file, function: event.function, line: Int(clamping: event.line)),
       span: ServiceContext.current?.localSpan)

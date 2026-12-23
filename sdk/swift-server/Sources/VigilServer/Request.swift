@@ -1,3 +1,4 @@
+import Logging
 import Tracing
 
 // What of a request is sent, and the name it is counted under. The attributes' names are OpenTelemetry's: those of its
@@ -13,11 +14,15 @@ private enum Sending {
   case upToPath
 }
 
+/// What Hummingbird's `LogRequestsMiddleware` writes a request's whole URI under, its query with it, into the metadata of
+/// a line for each request.
+let loggedURIKey = "hb.request.path"
+
 private let attributeSendings: [String: Sending] = {
   var table: [String: Sending] = [
     "url.query": .leftOut, "url.fragment": .leftOut,
     "url.full": .upToPath, "url.original": .upToPath, "url.path": .upToPath,
-    "http.url": .upToPath, "http.target": .upToPath,
+    "http.url": .upToPath, "http.target": .upToPath, loggedURIKey: .upToPath,
     // the caller's, whatever span they stand on; an address is a part of one or its host's name too
     "client.address": .leftOut, "client.port": .leftOut, "client.prefix": .leftOut,
     "client.mac.address": .leftOut, "client.socket.address": .leftOut,
@@ -109,6 +114,13 @@ extension SpanAttributes {
     forEach { pairs.append(($0, $1)) }
     return pairs
   }
+}
+
+/// What is sent of a line's metadata under `key`: the server's own words as they are, whatever the key, but for the URI
+/// that Hummingbird logs, which the table has as it has a span's.
+func sentValue(ofMetadata value: Logger.Metadata.Value, under key: String) -> String {
+  guard key == loggedURIKey, attributeSendings[key] == .upToPath else { return value.description }
+  return upToPath(value.description)
 }
 
 /// A header sent more than once is an array.

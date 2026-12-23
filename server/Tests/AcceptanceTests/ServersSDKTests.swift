@@ -303,9 +303,9 @@ private func makeService(_ server: Server, key: String, _ service: String, rate:
   }
 }
 
-/// Read by the values themselves, so that an attribute Hummingbird gives another name is met here: the SDK leaves out by
-/// name what it knows.
-@Test func noStoredSpanHoldsARequestsQueryOrItsCallersAddress() async throws {
+/// Read by the values themselves, in the spans and in the lines, so that an attribute or a line's key that Hummingbird
+/// gives another name is met here: the SDK leaves out by name what it knows.
+@Test func nothingStoredHoldsARequestsQueryOrItsCallersAddress() async throws {
   try await withServerOnTheMachinesClock { server in
     _ = try await createProject(server, "shop")
     let key = try await createServerKey(server, "shop")
@@ -320,13 +320,21 @@ private func makeService(_ server: Server, key: String, _ service: String, rate:
     #expect(port != "0", "\(caller)")
     let stored = try command([
       "sqlite3", "-bail", server.folder.appending(path: "vigil.db").path,
-      "SELECT attributes FROM operations ORDER BY id",
+      """
+      SELECT attributes FROM operations UNION ALL
+      SELECT 'line ' || message || attributes FROM lines WHERE message = 'Request'
+      """,
     ])
-    let ofTheRequest = stored.split(separator: "\n").first { $0.contains("/caller") }
+    let ofTheRequest = stored.split(separator: "\n").first {
+      $0.contains("/caller") && !$0.hasPrefix("line ")
+    }
     let asked = try #require(ofTheRequest)
     for kept in ["url.path", "shop-app/3", "http.request.method", "GET", "200"] {
       #expect(asked.contains(kept), "\(kept) in \(asked)")
     }
+    let ofItsLine = stored.split(separator: "\n").first { $0.hasPrefix("line ") }
+    let line = try #require(ofItsLine, "Hummingbird's line of the request")
+    #expect(line.contains("/caller"), "\(line)")
     for left in ["coupon", "k3yword", "127.0.0.1", port] {
       #expect(!stored.contains(left), "\(left) in \(stored)")
     }

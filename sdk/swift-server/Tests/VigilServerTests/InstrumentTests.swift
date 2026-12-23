@@ -58,6 +58,27 @@ private func makeLogger(_ recorder: Recorder, level: Logger.Level = .trace) -> L
   #expect(sent.line.attributes.map(\.key) == attributes.keys.sorted())
 }
 
+private struct URI: CustomStringConvertible, Sendable {
+  var description: String { "/orders?coupon=k3yword" }
+}
+
+/// As Hummingbird's `LogRequestsMiddleware` writes a line for each request. What the server itself writes is its own, also
+/// under a name that a span's attribute would be left out by.
+@Test func aRequestsLoggedURIIsSentUpToItsPathAndEveryOtherKeyAsItIs() throws {
+  let recorder = makeRecorder(settings(rate: 1), draw: 0)
+  let own: Logger.Metadata = [
+    "hb.request.method": "GET", "url.query": "a=b", "client.address": "east", "url.path": "/a?b",
+    "note": "why?#1", "hb.request.headers": "accept: a?b",
+  ]
+  makeLogger(recorder).info(
+    "Request", metadata: own.merging(["hb.request.path": .stringConvertible(URI())]) { $1 })
+  let line = try #require(recorder.sent().loose.first).line
+  var wanted = own.mapValues(\.description)
+  wanted["hb.request.path"] = "/orders"
+  #expect(
+    Dictionary(uniqueKeysWithValues: line.attributes.map { ($0.key, $0.value) }) == wanted)
+}
+
 /// What a caller sends may be of any length.
 @Test func aLineAndASpanAreCutToTheirBounds() throws {
   let recorder = makeRecorder(settings(rate: 1), draw: 0)

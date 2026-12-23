@@ -119,8 +119,9 @@ server/Sources/TracedServer/Main.swift is a whole one, with Hummingbird, which v
 - Of a call the server makes, the server called, its port and the URL up to its query are sent, and with them a secret
   that stands in the path. The path of a request, the words of an error and the name a span is given are sent as they
   are: no user's data stands in them.
-- A message's changing values stand in its metadata, not in its text, and no user's data in either; a span's name is a
-  fixed word or a route's pattern (`/items/{id}`, as Hummingbird's middleware names one), as each name is counted apart.
+- A message's changing values stand in its metadata, not in its text, and no user's data in either, as both are sent as
+  they are, but for the path that `LogRequestsMiddleware` logs, which goes without its query; a span's name is a fixed
+  word or a route's pattern (`/items/{id}`, as Hummingbird's middleware names one), as each name is counted apart.
 - A request's operation is named by its method and its route's pattern, `GET /items/{id}`: the SDK puts the method
   before the name the framework gives, unless that says it already. Each method that IANA registers for HTTP makes an
   operation of its own of a route; any other is `HTTP` there, as a caller can make one up (`PURGE /x` is `HTTP /x`). A

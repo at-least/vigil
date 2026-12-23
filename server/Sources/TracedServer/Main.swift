@@ -39,8 +39,9 @@ struct TracedServer {
           ServiceContext.current ?? .topLevel, into: &tracestate, using: Tracestate())
         return tracestate
       }
-      // the caller as the middleware puts it on the request's span: its address, then its port
-      router.get("/caller") { _, context in
+      // the caller as the middleware puts it on the request's span: its address, then its port. This route's requests
+      // alone are logged by Hummingbird too, so that the tests of the others count the server's own lines
+      router.group().add(middleware: LogRequestsMiddleware(.info)).get("/caller") { _, context in
         let caller = context.remoteAddress
         return "\(caller?.ipAddress ?? "none") \(caller?.port ?? 0)"
       }
