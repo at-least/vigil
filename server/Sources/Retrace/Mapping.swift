@@ -388,8 +388,10 @@ private func r8Header(_ cursor: inout Cursor, decoder: JSONDecoder, budget: inou
   guard let json = cursor.text(until: isNewline) else {
     return nil
   }
-  // what the decoder holds is let go with this call; what is kept of the header is drawn where it is kept
-  try budget.checkRoom(for: json.count, times: bytesPerJSONByteDecoded)
+  // what is kept of the header is drawn where it is kept
+  let decoding = json.count * bytesPerJSONByteDecoded
+  try budget.allocate(decoding)
+  defer { budget.letGo(decoding) }
   guard let header = try? decoder.decode(R8Header.self, from: Data(json))
   else {
     return nil

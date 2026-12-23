@@ -102,3 +102,14 @@ import Testing
     _ = try Mapping(parsing: bytes, budget: &budget)
   }
 }
+
+/// The header's line is copied while it is looked at, and given back whether an id is found in it or not.
+@Test func theLineOfAMapIDIsGivenBackOnceItIsRead() throws {
+  let comment = "# " + String(repeating: "c", count: 10_000) + "\n"
+  for end in ["# pg_map_id: 5cb7\n", "com.example.Main -> a:\n"] {
+    var budget = WorkBudget(bytes: 11_000, steps: 1 << 20)
+    let id = try MapID(mapping: Array((comment + comment + end).utf8), budget: &budget)
+    #expect(id?.rawValue == (end.hasPrefix("#") ? "5cb7" : nil))
+    #expect(budget.bytesSpent == (id?.rawValue.utf8.count ?? 0))
+  }
+}

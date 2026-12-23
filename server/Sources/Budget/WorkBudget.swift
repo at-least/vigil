@@ -40,14 +40,6 @@ public struct WorkBudget: Sendable {
     bytesSpent -= count
   }
 
-  /// Refuses `count * factor` bytes where they are more than is left, and draws nothing: what is let go before the next
-  /// draw is asked for by this.
-  public func checkRoom(for count: Int, times factor: Int = 1) throws(TooMuchWork) {
-    guard count >= 0, saturating(0, plus: count, times: factor) <= bytesLimit - bytesSpent else {
-      throw TooMuchWork(resource: .bytes, limit: bytesLimit)
-    }
-  }
-
   /// Draws `count` steps, and one at least: a turn of a loop, or a scan of `count` bytes. A count that comes to 0
   /// still draws, so a loop that opens with a draw ends whatever its counts are.
   public mutating func step(_ count: Int = 1) throws(TooMuchWork) {

@@ -19,9 +19,11 @@ public struct MapID: RawRepresentable, Hashable, Sendable {
     while !rest.isEmpty {
       try budget.step()
       let end = rest.firstIndex(of: UInt8(ascii: "\n")) ?? rest.endIndex
-      try budget.step(rest.distance(from: rest.startIndex, to: end))
+      let count = rest.distance(from: rest.startIndex, to: end)
+      try budget.step(count)
       // a line may be the whole file: copied once, for as long as it is looked at
-      try budget.checkRoom(for: rest.distance(from: rest.startIndex, to: end))
+      try budget.allocate(count)
+      defer { budget.letGo(count) }
       let line = trimmingWhitespace(ArraySlice(rest[..<end]))
       guard line.first == UInt8(ascii: "#") else {
         return nil
