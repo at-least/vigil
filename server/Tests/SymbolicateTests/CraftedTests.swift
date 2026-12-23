@@ -169,6 +169,47 @@ private func javaCrash(frames: [String]) throws -> SentReport {
     })
 }
 
+/// A report whose two frames each lie in a library of their own, `craftedLibrary` and then `another`.
+private let another = DebugID(kind: .elf, id: String(repeating: "0a", count: 20))
+private func crashInTwoLibraries() throws -> SentReport {
+  var report = try crash(at: [0x10, 0x10])
+  guard case .native(var second) = report.exceptions[0].frames[1] else {
+    throw Unresolved.notAnExitRecord
+  }
+  second.debugID = another
+  report.exceptions[0].frames[1] = .native(second)
+  return report
+}
+
+/// The parse of a library of 20,000 functions holds some 12 MB at its most, and the table it leaves 5 MB: two of a
+/// report's share what the two tables take and one parse, and not two parses.
+@Test func aParsedFileLeavesTheOthersAllButWhatItsTableHolds() throws {
+  let library = Crafted.elfFunctions(named: (0..<20_000).map { "a_function_\(100_000 + $0)" })
+  let report = try crashInTwoLibraries()
+  func read(allowing parsing: Int) throws -> SymbolicatedReport {
+    var budget = WorkBudget(reading: 0)
+    return try symbolicate(
+      report, files: [craftedLibrary: library, another: library], budget: &budget,
+      sharing: 2 * library.count + parsing)
+  }
+  #expect(try read(allowing: 6 << 20).unreadableFiles.map(\.file) == [craftedLibrary, another])
+  let both = try read(allowing: 18 << 20)
+  #expect(both.unreadableFiles == [])
+  #expect(Namings(both.resolved).named == 2)
+}
+
+/// A file that ran out of the report's bytes holds none of them, so the next is read.
+@Test func aRefusedFileLeavesTheOthersItsBytes() throws {
+  let dense = Crafted.elfSharedLineProgram(units: 1, rows: 1_000_000)
+  let library = Crafted.elfFunctions(named: ["first"])
+  var budget = WorkBudget(reading: 0)
+  let read = try symbolicate(
+    try crashInTwoLibraries(), files: [craftedLibrary: dense, another: library], budget: &budget,
+    sharing: dense.count + library.count + 8 << 20)
+  #expect(read.unreadableFiles.map(\.file) == [craftedLibrary])
+  #expect(nativeFrames(read.resolved).map(\.function) == [nil, "first"])
+}
+
 /// The files the acceptance tests upload and send, which take nothing of the server's package but what a user has.
 @Test func theCraftedFixturesAreWhatTheCodeMakes() throws {
   let name = Crafted.cxxNameOfSharedClosures(levels: 28)

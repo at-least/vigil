@@ -40,6 +40,12 @@ struct LocationMap {
   private let slots: [Slot]
   private let callLocations: [SourceLocation]
 
+  /// What the map holds beside the bytes of the names and paths in it.
+  var held: Int {
+    starts.count * MemoryLayout<UInt32>.stride + slots.count * MemoryLayout<Slot>.stride
+      + callLocations.count * inArray(SourceLocation.self)
+  }
+
   /// The addresses alone are sorted, and each one's slot taken out in their order.
   init(_ writer: Writer, budget: inout WorkBudget) throws(ParseError) {
     let count = writer.slots.count
@@ -92,6 +98,8 @@ struct LocationMap {
     private var callLocationIndex: [SourceLocation: Int] = [:]
     // lookup: read by address, and its addresses sorted before it is kept
     fileprivate var slots: [UInt32: Slot] = [:]
+    /// What the names of the functions added hold, a name that is a symbol's among them.
+    private(set) var heldByNames = 0
 
     /// Draws what a new address takes in the table.
     private mutating func set(_ slot: Slot, at address: UInt32, budget: inout WorkBudget)
@@ -138,6 +146,7 @@ struct LocationMap {
         }
         let record = FunctionRecord(
           name: f.name, entryAddress: isInline ? nil : UInt32(f.address), language: f.language)
+        heldByNames += inString(f.name?.utf8.count ?? 0)
 
         // stable: equal starts keep their order
         var ranges = 0

@@ -154,7 +154,8 @@ private struct ParsedFiles {
     return file
   }
 
-  /// Parses the file of `id` within a budget of its size, no more than the files still share.
+  /// Parses the file of `id` within a budget of its size, no more than the files still share. What it holds once it is
+  /// parsed is what the others may not, and the steps of its parse are spent, read or refused.
   private mutating func parse<Parsed>(
     _ id: DebugID, _ read: ([UInt8], inout WorkBudget) throws(SymbolFileError) -> Parsed
   ) -> File<Parsed> {
@@ -168,8 +169,11 @@ private struct ParsedFiles {
     var budget = WorkBudget(
       bytes: min(own.bytesLimit, left.bytes), steps: min(own.stepsLimit, left.steps))
     let file: File<Parsed>
+    // what the others may not hold: what was made of this one, and nothing where it was refused
+    let held: Int
     do throws(SymbolFileError) {
       file = .read(try read(bytes, &budget))
+      held = budget.bytesSpent
     } catch {
       let reason =
         switch error {
@@ -183,9 +187,10 @@ private struct ParsedFiles {
         }
       unreadable.append(UnreadableFile(file: id, reason: reason))
       file = .unreadable
+      held = 0
     }
     shared = WorkBudget(
-      bytes: left.bytes - budget.bytesSpent, steps: left.steps - budget.stepsSpent)
+      bytes: left.bytes - held, steps: left.steps - budget.stepsSpent)
     return file
   }
 

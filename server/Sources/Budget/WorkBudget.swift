@@ -1,7 +1,8 @@
 /// What a reader may spend on input from outside: the bytes it holds of what it reads and makes of it (a section's copy,
 /// a decoded name, a row of a table) and the steps of its loops. Each reader entry takes one, and every loop over input
 /// draws from it, so a crafted input is refused once it costs more than an input of its size needs, rather than
-/// aborting or stalling the process.
+/// aborting or stalling the process. A list or a table is drawn at the largest it is as it grows (`inArray`, `inTable`),
+/// so the bytes drawn are those held or a little more.
 public struct WorkBudget: Sendable {
   public let bytesLimit: Int
   public let stepsLimit: Int
@@ -97,17 +98,17 @@ public struct TooMuchWork: Error, Equatable, Sendable, CustomStringConvertible {
 /// What any input may spend, whatever its size: the work a reader does once, and a small report's lookups.
 public let baseBytes = 64 << 20
 public let baseSteps = 16 << 20
-/// What each byte read may spend beyond the base. The native fixtures under server/testdata hold at most 11.1
+/// What each byte read may spend beyond the base. The native fixtures under server/testdata hold at most 6.1
 /// bytes and take 2.3 steps a byte (a dSYM of a small Swift app); this package's own test build, 156 MB with its debug
-/// info, holds 1,040 MiB at its most, 7 bytes a byte, where the process grew by 860. An R8 mapping of 66 MB, the size of the
+/// info, draws 644 MiB at its most, 4.3 bytes a byte, where the process grew by as much, and the table it leaves 151. An R8 mapping of 66 MB, the size of the
 /// largest seen of a real app, was synthesized to be read once: 32,540 classes and 390,480 methods, their names,
 /// arguments, lines and headers as R8 writes them, spend 3.7 bytes and 1.6 steps a byte, 230 of the 1,071 MiB and 105
 /// million of the 545 million steps it has.
 public let bytesPerByteRead = 16
 public let stepsPerByteRead = 8
 /// The most any input may hold, whatever its size, and a report's symbol files with what is made of them: the server's
-/// worker and upload must fit beside each other in a few GiB. A native file at 11 bytes a byte passes it past some 125
-/// MB, and one as this package's past some 200 MB; a mapping at 3.7 past some 340 MB.
+/// worker and upload must fit beside each other in a few GiB. A native file at 6.1 bytes a byte passes it past some
+/// 225 MB, and one as this package's past some 300 MB; a mapping at 3.7 past some 340 MB.
 public let maxBytes = 1_536 << 20
 
 /// What an array holds for one element: twice its size, as it grows by doubling.

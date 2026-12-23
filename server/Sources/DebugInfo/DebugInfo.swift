@@ -18,26 +18,37 @@ public enum SymbolFileError: Error, Equatable, Sendable, CustomStringConvertible
 
 public struct SymbolFile: Sendable {
   let object: Object
+  /// What was drawn for the object, which the table made of it lets go.
+  private let held: Int
 
   /// `debugID` ("xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx", lower case) picks a universal file's slice; else it is unused.
   public init(_ data: [UInt8], debugID: String, budget: inout WorkBudget) throws(SymbolFileError) {
+    let before = budget.bytesSpent
     object = try Object(data, debugID: debugID, budget: &budget)
+    held = budget.bytesSpent - before
   }
 
   public var hasDebugInfo: Bool { object.hasDebugInfo }
 
-  /// Reads the whole debug info, the costly step of a file.
-  public func makeTable(budget: inout WorkBudget) throws(SymbolFileError) -> SymbolTable {
+  /// Reads the whole debug info, the costly step of a file. `budget` is the one the file was read with: the file and
+  /// all that was made to read it end here, so what was drawn of it is given back and what the table holds is drawn.
+  public consuming func makeTable(budget: inout WorkBudget) throws(SymbolFileError) -> SymbolTable {
     do throws(ParseError) {
+      let before = budget.bytesSpent - held
       var writer = LocationMap.Writer()
-      try object.functions(budget: &budget) { (function, budget) throws(ParseError) in
+      let heldByPaths = try object.functions(budget: &budget) {
+        (function, budget) throws(ParseError) in
         try writer.add(function, budget: &budget)
       }
       for symbol in object.symbols {
         try budget.draw()
         try writer.add(symbol, budget: &budget)
       }
-      return SymbolTable(arch: object.arch, map: try LocationMap(writer, budget: &budget))
+      let map = try LocationMap(writer, budget: &budget)
+      budget.letGo(budget.bytesSpent - before)
+      try budget.draw(
+        bytes: map.held + writer.heldByNames + heldByPaths + object.heldBySymbolNames)
+      return SymbolTable(arch: object.arch, map: map)
     } catch {
       throw error.symbolFileError
     }

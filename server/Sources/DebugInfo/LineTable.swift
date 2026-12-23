@@ -69,9 +69,11 @@ struct LineTable {
       over: section, named: "line", from: header.programStart, to: header.programEnd)
     let (entries, files) = try lineEntries(of: program, header: header, budget: &budget)
     var paths: [String?] = []
+    var heldByPaths = 0
     for file in files {
       try budget.draw(steps: 1 + (file?.utf8.count ?? 0))
       try budget.draw(bytes: inArray(String?.self))
+      heldByPaths += inString(file?.utf8.count ?? 0)
       paths.append(file.map(lineFilePath).flatMap { $0.isEmpty ? nil : $0 })
     }
     sequences = try sequencesOfRows(
@@ -85,7 +87,11 @@ struct LineTable {
     }
     self.endsSoFar = endsSoFar
     self.files = paths
+    self.heldByPaths = heldByPaths
   }
+
+  /// What the files' paths hold, which the lines of functions name once the table is gone.
+  let heldByPaths: Int
 
   /// What was drawn for the rows alone.
   var heldByRows: Int {

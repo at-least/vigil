@@ -222,7 +222,7 @@ func whatIsMadeOfAFileIsDrawnAsBytesHeld(_ dense: Dense) {
   var budget = WorkBudget(reading: unit.count)
   var spent: [Int] = []
   var trees = 0
-  try dwarfFunctions(
+  _ = try dwarfFunctions(
     DWARF(sections, budget: &budget), symbols: [], loadAddress: 0, isRelocatable: true,
     budget: &budget
   ) { function, budget in
@@ -244,7 +244,7 @@ func whatIsMadeOfAFileIsDrawnAsBytesHeld(_ dense: Dense) {
   let unit = [4, 0, 0, 0, 0, 0, 8] + [1] + types + [0]
   sections.info = littleEndian(UInt32(unit.count)) + unit
   var budget = WorkBudget(reading: unit.count)
-  try dwarfFunctions(
+  _ = try dwarfFunctions(
     DWARF(sections, budget: &budget), symbols: [], loadAddress: 0, isRelocatable: true,
     budget: &budget
   ) { _, _ in }
