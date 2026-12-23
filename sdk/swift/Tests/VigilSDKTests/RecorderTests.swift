@@ -259,6 +259,66 @@ private struct Recording {
   #expect(recording.sender.sent.count == 2, "a stored batch is deleted")
 }
 
+/// Two MetricKit payloads handed over at once, each under the cap and together past it, both arrive: nothing is
+/// deleted before a send that may take it.
+@Test(.ownFolder) func payloadsPastTheCapTogetherAllArriveWhereVigilAnswers() async throws {
+  let recording = Recording()
+  let recorder = try recording.recorder(cap: 4_096)
+  recorder.start()
+  await recorder.settle()
+  let payloads = ["crash", "hang"].map { $0 + String(repeating: "x", count: 2_500) }
+  recorder.report(diagnostics: payloads.map { Data($0.utf8) })
+  await recorder.settle()
+  // a trim's line would go with the next tick
+  await recorder.tickNow()
+  let sent = recording.sender.sent
+  #expect(sent.flatMap(\.payloads) == payloads)
+  #expect(sent.flatMap(\.messages) == [], "no line says that a batch was dropped")
+}
+
+/// While vigil cannot be reached the queue is held to its cap, as the send fails and at each tick of its backoff: log
+/// batches go first, then the others oldest first, and a line says what went.
+@Test(.ownFolder) func aQueuePastTheCapIsTrimmedWhileVigilCannotBeReached() async throws {
+  let dir = try temporaryDirectory()
+  let recording = Recording()
+  let sender = HeldSender()
+  let recorder = try recording.recorder(dir: dir, cap: 4_096, heldBy: sender)
+  let left = { try sealed(LogQueue(dir: dir)).map { $0.payloads + $0.messages } }
+  let said = {
+    String(decoding: try Data(contentsOf: dir.appending(path: "current.items")), as: UTF8.self)
+  }
+  recorder.start()
+  let ask = try await sender.next()
+  // two payloads and the start fit the cap, and no line beside them
+  let padding = String(repeating: "x", count: 1_400)
+  recorder.log(.info, "nav login", site: site)
+  recorder.report(diagnostics: [Data("crash\(padding)".utf8), Data("hang\(padding)".utf8)])
+  recorder.log(.info, "nav home", site: site)
+  await recorder.tickWrites()
+  #expect(
+    try left() == [[], ["crash\(padding)"], ["hang\(padding)"], ["nav login"], ["nav home"]],
+    "past the cap while the send is under way")
+  ask.answer(.later("offline"))
+  await recorder.settle()
+  #expect(
+    try left() == [[], ["crash\(padding)"], ["hang\(padding)"]], "trimmed as the send failed")
+  var line = try said()
+  #expect(
+    line.contains("vigil.queue status=full dropped_lines=2 dropped_payloads=0 dropped_starts=0"),
+    "\(line)")
+
+  // two payloads more inside the backoff, whose tick seals that line too
+  recorder.report(diagnostics: [Data("disk\(padding)".utf8), Data("cpu\(padding)".utf8)])
+  await recorder.settle()
+  #expect(
+    try left() == [["disk\(padding)"], ["cpu\(padding)"]], "trimmed at a tick of the backoff")
+  line = try said()
+  #expect(
+    line.contains("vigil.queue status=full dropped_lines=1 dropped_payloads=2 dropped_starts=1"),
+    "\(line)")
+  #expect(sender.count == 1, "nothing is sent inside the backoff")
+}
+
 /// Each MetricKit payload is sent as Apple wrote it, a batch of its own under the launch that received it.
 @Test(.ownFolder) func aMetricKitPayloadIsSentUnchangedInABatchOfItsOwn() async throws {
   let recording = Recording()

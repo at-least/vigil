@@ -54,7 +54,7 @@ final class Recorder: Sendable {
 
   /// Opens the queue and, for a sampled launch, seals its first batch, `launchStart` true, whatever else the launch
   /// does (vigil counts a session by it), and ticks at once: an app that dies before the first timer tick still sends,
-  /// and a queue that launches dying young left past the cap is trimmed. A launch outside the sample counts no session.
+  /// and a queue that launches dying young left past the cap is sent, or trimmed where vigil cannot be reached. A launch outside the sample counts no session.
   func start() {
     let at = now()
     queue.async {
@@ -206,11 +206,14 @@ final class Recorder: Sendable {
   }
 
   /// Makes what is pending batches and sends what is queued. While a send is under way the tick leaves the sending to
-  /// it: it sends what this tick sealed once it is answered.
+  /// it: it sends what this tick sealed once it is answered. While a failure's backoff waits the tick trims the queue.
   private func tick(_ recording: inout Recording) throws {
     try recording.sealPending()
     guard recording.sending == nil else { return }
-    try recording.trim()
+    if recording.backsOff {
+      try recording.trim()
+      return
+    }
     guard let first = try recording.nextCall() else { return }
     recording.sending = Task {
       var next: Call? = first
@@ -402,7 +405,12 @@ private struct Recording {
     }
   }
 
-  /// Deletes the batches past the cap and says what went. Never while a send is under way: the file being sent is
+  /// Whether a failure's backoff waits: nothing is sent until it ends.
+  var backsOff: Bool { now() < nextSendAt }
+
+  /// Deletes the batches past the cap and says what went, while vigil cannot take them: after a send that failed, and
+  /// at each tick of its backoff. Never before a send, which may take them all (MetricKit can hand over two payloads
+  /// that pass the cap together, and hands each over once), and never while one is under way: the file being sent is
   /// deleted by its answer alone.
   mutating func trim() throws {
     let dropped = try items.trim()
@@ -418,7 +426,7 @@ private struct Recording {
   /// read from the disk at each call, so one sealed while a send was under way goes after it. nil while a failure's
   /// backoff waits, and once nothing is left, which ends the streak of failures.
   mutating func nextCall() throws -> Call? {
-    guard now() >= nextSendAt else { return nil }
+    guard !backsOff else { return nil }
     if settingsDue {
       return .ask(
         API.GetSettings.Input(
@@ -462,18 +470,19 @@ private struct Recording {
         try append(.warn, "vigil.send status=refused reason=\(reason)", at: now())
       }
     case (_, .later(let reason)):
-      later(reason)
+      try later(reason)
     }
   }
 
-  /// vigil could not be reached: said once a streak, and sent again after a backoff.
-  private mutating func later(_ reason: String) {
+  /// vigil could not be reached: said once a streak, and sent again after a backoff, the queue trimmed meanwhile.
+  private mutating func later(_ reason: String) throws {
     if failures == 0 {
       say("vigil could not send, will retry: \(reason)")
     }
     failures += 1
     let backoff = Recorder.tickInterval * Double(1 << min(failures - 1, Self.backoffSteps))
     nextSendAt = now().addingTimeInterval(min(Self.maxBackoff, backoff))
+    try trim()
   }
 
   /// Keeps `settings` for the next launch, answered now to the running launch's release.

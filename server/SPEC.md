@@ -373,12 +373,14 @@ Every batch goes to `POST /v1/SendRecords`, and the settings come from `POST /v1
 ingest key as `Authorization: Bearer`, answered 200 and the batch's `batchID` with the settings, or a status and the error
 shape, where 400 alone tells the SDK to drop the batch. Android sends gzipped (`java.util.zip`); iOS sends plain, as
 Foundation has deflate and not the gzip frame. A batch is sealed on the device as the JSON it sends, and the
-SDK deletes its oldest batches past the cap, so no batch is too large for ever: the Swift SDK before each send, the
-Android SDK while vigil cannot take them (a send failed, or waits out its backoff), so a launch's large exit
-records all go when it can. The Swift SDK awaits vigil's answer beside the queue that writes: a line, an operation's
-begin and end and a MetricKit payload that come while a send is under way are on the disk before its answer (hazard 17),
-and a batch sealed meanwhile goes after it without waiting for the next tick. The Android SDK writes and sends on one
-thread, so what comes while a send is under way waits in memory for its answer. The SDKs' cap and
+SDK deletes the oldest of the batches that pass the cap together only while vigil cannot take them: after a send that
+failed, and each time it would send while the backoff waits. Never before a send, so what passes the cap together (a
+launch's large exit records, two MetricKit payloads, a week's lines) all goes when vigil can take it. What the Swift
+SDK writes while a send is under way may so pass the cap until vigil has taken it or a send fails. The Swift SDK
+awaits vigil's answer beside the queue that writes: a line, an operation's begin and end and a MetricKit payload that
+come while a send is under way are on the disk before its answer (hazard 17), and a batch sealed meanwhile goes after
+it without waiting for the next tick. The Android SDK writes and sends on one thread, so what comes while a send is
+under way waits in memory for its answer. The SDKs' cap and
 ingest's body limit are one number (`batchLimitBytes` in VigilWire), on the body as sent and as inflated; a
 body past it is answered 400, since it will never fit, and the SDK drops it. The Swift SDK seals lines at `maxLinesPerBatch`, or sooner
 before they pass half the limit, so long lines make more batches instead of one past it; a batch that would still pass

@@ -50,7 +50,9 @@ final class LogQueue {
   private var pendingBytes = 0
   private var sealedCount = 0
 
-  /// `cap` is the most bytes the sealed batches take together, and the most one batch may take.
+  /// `cap` is the most bytes one batch may take, and the most the sealed batches take together once a `trim` ran. The
+  /// recorder trims only while vigil cannot take them, so what is queued as a send begins, and what the launch
+  /// writes during one, may pass the cap until vigil has taken it or a send fails.
   init(dir: URL, cap: Int = batchLimitBytes) {
     self.dir = dir
     self.cap = cap
