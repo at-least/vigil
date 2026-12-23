@@ -12,18 +12,24 @@ extension Server {
   public func statusOfPost(
     _ path: String, declaringBytes length: Int, headers: [(name: String, value: String)]
   ) throws -> Int {
+    try status(
+      ofHead: "POST \(path) HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Length: \(length)\r\n"
+        + headers.map { "\($0.name): \($0.value)\r\n" }.joined() + "\r\n")
+  }
+
+  /// Sends a request's head as it is written, the blank line that ends it too, and answers the status: what a client of
+  /// this language refuses to send, as a path that is not ASCII, a stranger's may.
+  public func status(ofHead head: String) throws -> Int {
     guard let port = url.port else {
       throw HarnessError(description: "\(url.absoluteString) names no port")
     }
-    return try postedHeadStatus(toPort: port, path, declaringBytes: length, headers: headers)
+    return try statusAnswered(toHead: Array(head.utf8), byPort: port)
   }
 }
 
 // a free function: inside Server, `send` is its own method and not the C library's
-private func postedHeadStatus(
-  toPort port: Int, _ path: String, declaringBytes length: Int,
-  headers: [(name: String, value: String)]
-) throws -> Int {
+private func statusAnswered(toHead head: [UInt8], byPort port: Int) throws -> Int {
+  let asked = String(decoding: head.prefix(80), as: UTF8.self)
   #if canImport(Glibc)
     let stream = Int32(SOCK_STREAM.rawValue)
   #else
@@ -50,9 +56,6 @@ private func postedHeadStatus(
   var bound = timeval(tv_sec: 20, tv_usec: 0)
   unsafe setsockopt(
     connection, SOL_SOCKET, SO_RCVTIMEO, &bound, socklen_t(MemoryLayout<timeval>.size))
-  let head = Array(
-    ("POST \(path) HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Length: \(length)\r\n"
-      + headers.map { "\($0.name): \($0.value)\r\n" }.joined() + "\r\n").utf8)
   guard head.withUnsafeBytes({ unsafe send(connection, $0.baseAddress, $0.count, 0) }) == head.count
   else {
     throw HarnessError(description: "the request's head was not sent")
@@ -62,14 +65,14 @@ private func postedHeadStatus(
   while !received.contains(UInt8(ascii: "\n")) {
     let count = unsafe recv(connection, &buffer, buffer.count, 0)
     guard count > 0 else {
-      throw HarnessError(description: "no answer to a POST \(path) declaring \(length) bytes")
+      throw HarnessError(description: "no answer to the head \(asked)")
     }
     received += buffer[..<count]
   }
   // "HTTP/1.1 400 Bad Request"
   let words = String(decoding: received, as: UTF8.self).split(separator: " ")
   guard words.count > 1, let status = Int(words[1]) else {
-    throw HarnessError(description: "no status in the answer to POST \(path)")
+    throw HarnessError(description: "no status in the answer to the head \(asked)")
   }
   return status
 }

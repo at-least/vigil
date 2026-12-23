@@ -201,6 +201,21 @@ func stacksRetraceAsR8RetraceDoes(name: String) throws {
   }
 }
 
+/// JSON's decoder reads UTF-16 too, whose marks nothing here cuts, and R8 writes UTF-8 alone.
+@Test func aHeaderInUTF16IsNoHeader() throws {
+  let header =
+    #"{"id":"com.android.tools.r8.rewriteFrame","conditions":["throws(Ljava/lang/NullPointerException;)"],"#
+    + #""actions":["removeInnerFrames(1)"]}"#
+  let method = Array("com.example.Main -> a:\n    1:1:void main():7:7 -> a\n# ".utf8)
+  for (encoding, removes) in [(String.Encoding.utf8, true), (.utf16LittleEndian, false)] {
+    let mapping = try parse(method + Array(try #require(header.data(using: encoding))))
+    let frames = try remapAll(
+      [ObfuscatedFrame(className: "a", method: "a", line: 1)],
+      thrown: "java.lang.NullPointerException", using: [mapping])
+    #expect((frames == [.known([])]) == removes, "\(encoding)")
+  }
+}
+
 @Test func rewriteCountsPastIntMaxRemoveEveryFrame() throws {
   let header =
     #"# {"id":"com.android.tools.r8.rewriteFrame","conditions":["throws(Ljava/lang/NullPointerException;)"],"#

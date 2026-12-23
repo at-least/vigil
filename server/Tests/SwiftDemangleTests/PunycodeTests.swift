@@ -36,3 +36,14 @@ func decodePunycodeUTF8Fails(input: [UInt8]) {
     try decodePunycodeUTF8(letters + Array("_".utf8) + letters.prefix(1_000), budget: &budget)
   }
 }
+
+/// 100 times U+0301 after an x, of which the most a name keeps in a row stand (MarkRuns), as the printer compares it with
+/// the names of the standard library's types.
+@Test func aNamesRunOfCombiningMarksIsCut() throws {
+  let identifier = "x_xbb" + String(repeating: "a", count: 99)
+  var budget = WorkBudget.ofAName
+  let decoded = try decodePunycodeUTF8(Array(identifier.utf8), budget: &budget)
+  #expect(decoded == Array(("x" + String(repeating: "\u{301}", count: 100)).utf8))
+  let name = try demangle("$s4main00\(identifier.utf8.count)\(identifier)yyF", options: .init())
+  #expect(name == "main.x" + String(repeating: "\u{301}", count: 30) + "() -> ()")
+}

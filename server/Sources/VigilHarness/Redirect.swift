@@ -131,5 +131,5 @@ public func withRedirectingAddress<T>(
   defer { address.stop() }
   try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
   return try await body(
-    Server(url: address.url, folder: folder, standingClock: nil), { address.taken })
+    Server(url: address.url, folder: folder, standingClock: nil, serving: nil), { address.taken })
 }

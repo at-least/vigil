@@ -45,8 +45,7 @@ public struct SentNativeFrame: Equatable, Sendable {
   public var function: String?
 }
 
-/// Reads a stored report's body: the exit record or the logged error as ingest kept it, or the MetricKit payload as
-/// Apple wrote it.
+/// Reads a stored report's body, the exit record, the logged error or the MetricKit payload, as ingest kept it.
 public func read(_ kind: ReportKind, body: Data, budget: inout WorkBudget) throws(Unresolved)
   -> SentReport
 {

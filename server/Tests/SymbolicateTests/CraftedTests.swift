@@ -156,6 +156,19 @@ private func javaCrash(frames: [String]) throws -> SentReport {
   #expect(refused.why == "takes more work than a name's budget")
 }
 
+/// A symbol's name is a String that tables and sets hash, so its run of combining marks is cut as it is read (MarkRuns).
+@Test func aSymbolsRunOfCombiningMarksIsCut() throws {
+  func named(_ marks: Int) -> String { "next" + String(repeating: "\u{301}", count: marks) }
+  var budget = WorkBudget(reading: 0)
+  let read = try symbolicate(
+    try crash(at: [0x10]), files: [craftedLibrary: Crafted.elfFunctions(named: [named(31)])],
+    budget: &budget, sharing: allThereIs)
+  let functions = read.resolved.exceptions.flatMap(\.frames).map { frame -> String? in
+    if case .native(let native) = frame { native.function } else { nil }
+  }
+  #expect(functions == [named(30)])
+}
+
 /// Each of a library's functions has a name past its budget: the frames whose names the report's lookups still held are
 /// given raw, the next leaves the file unreadable, and the report is answered whole.
 @Test func aLibraryWhoseLookupsPassTheReportsBudgetIsUnreadableFromThere() throws {

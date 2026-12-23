@@ -49,7 +49,7 @@ public func withServer(
   }
   let clock = ServerClock(folder: folder)
   try clock.set(offsetSeconds: 0)
-  let server = Server(url: url, folder: folder, standingClock: clock)
+  let server = Server(url: url, folder: folder, standingClock: clock, serving: nil)
   try await server.installIfNew()
   func start(output: String) throws -> Child {
     try Child(

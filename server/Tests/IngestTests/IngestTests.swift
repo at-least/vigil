@@ -133,7 +133,7 @@ extension API.SendRecords.Input {
 }
 
 /// A native crash's tombstone is stored without the process's logcat tail, which debuggerd writes into it and vigil
-/// does not keep; an ANR's text dump is stored as it came.
+/// does not keep; an ANR's text dump is stored whole.
 @Test func aNativeCrashsTombstoneIsStoredWithoutTheProcesssLogs() throws {
   var batch = androidBatch()
   // a tombstone of a tid and a logcat tail (log_buffers, 18: a buffer's name, 1, and a message, 2, whose text is 7)

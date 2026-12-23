@@ -3,6 +3,7 @@ import Domain
 import Foundation
 import Hummingbird
 import Journal
+import MarkRuns
 import NIOCore
 import Service
 import Symbolicate
@@ -12,7 +13,7 @@ let symbolFileLimitBytes = 500 << 20
 
 extension Routes {
   func uploadSymbolFile(_ request: Request) async throws -> Response {
-    guard let slug = request.uri.queryParameters["project"].map(String.init), !slug.isEmpty else {
+    guard let slug = request.parameter("project"), !slug.isEmpty else {
       throw APIError.parameter(
         .required, "project",
         "project is required: the slug of the project the symbol file's app is (vigil-admin project create)"
@@ -46,6 +47,8 @@ extension Routes {
     } catch {
       throw APIError(status: .badRequest, code: .invalid, detail: error.description)
     }
+    // a mapping is text whole; a native file's strings lie at offsets, and are cut where DebugInfo reads one
+    if ids.contains(where: { $0.kind == .r8Mapping }) { cutLongMarkRuns(inText: &bytes) }
     do {
       try await service.storeSymbolFile(bytes, ids: ids, project: project.id, now: clock())
     } catch is ProjectDeleted {

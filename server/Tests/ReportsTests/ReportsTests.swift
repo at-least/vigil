@@ -202,6 +202,11 @@ let stack = """
     try readReport(.metricKitDiagnostic, body: Data("[1]".utf8))
   }
   #expect(try readReport(.metricKitDiagnostic, body: Data("{}".utf8)).outcome == .other)
+  // which its decoder reads, and whose marks nothing cut
+  let utf16 = try #require("{}".data(using: .utf16LittleEndian))
+  #expect(throws: Unresolved.notAMetricKitPayload) {
+    try readReport(.metricKitDiagnostic, body: utf16)
+  }
 }
 
 /// A crash diagnostic whose attributed thread is `depth` frames, each the one before's only subFrame.

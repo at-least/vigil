@@ -140,7 +140,7 @@ extension Routes {
         + "meta.retry_after_seconds", retryAfterSeconds: 1)
   }
 
-  /// The body, inflated when gzipped, at most `batchLimitBytes` either way.
+  /// The body's JSON, inflated when gzipped, at most `batchLimitBytes` either way.
   func readBatch(_ request: Request) async throws -> Data {
     let tooLarge = APIError(
       status: .badRequest, code: .invalid,
@@ -153,18 +153,22 @@ extension Routes {
     } catch is NIOTooManyBytesError {
       throw tooLarge
     }
-    switch request.headers[.contentEncoding]?.lowercased() {
-    case nil, "identity":
-      return Data(bytes)
-    case "gzip":
+    switch request.headers[.contentEncoding] {
+    case nil:
+      return try decodableJSON(Data(bytes))
+    case let encoding? where isWord("identity", encoding):
+      return try decodableJSON(Data(bytes))
+    case let encoding? where isWord("gzip", encoding):
+      let inflated: [UInt8]
       do {
-        return Data(try gunzip(bytes, limit: batchLimitBytes))
+        inflated = try gunzip(bytes, limit: batchLimitBytes)
       } catch .pastLimit {
         throw tooLarge
       } catch .notGzip(let detail) {
         throw APIError(
           status: .badRequest, code: .invalid, detail: "the body is not gzip: \(detail)")
       }
+      return try decodableJSON(Data(inflated))
     case let other?:
       throw APIError(
         status: .unsupportedMediaType, code: .unsupportedMediaType,

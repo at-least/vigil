@@ -2,6 +2,7 @@ import Budget
 import Crypto
 public import Domain
 public import Foundation
+import MarkRuns
 import Reports
 public import VigilWire
 
@@ -116,7 +117,8 @@ public struct PlannedReport: Equatable, Sendable {
   public var release: ReleaseName
   /// Unique in its service: an exit record is (install, pid, time); a diagnostic is its payload's SHA-256.
   public var dedupeKey: String
-  /// The body to store: the exit record as the server keeps it, the diagnostic's payload as Apple wrote it.
+  /// The body to store: the exit record as the server keeps it, the diagnostic's payload as Apple wrote it, but
+  /// for its long runs of combining marks.
   public var body: Data
   /// A logged error's own time, the client's: its install's lines are read back from it. Nil for a platform's report,
   /// which a later launch sends and whose lines are read back from its arrival.
@@ -531,9 +533,12 @@ private struct DiagnosticPayload: Decodable {
 }
 
 private func planDiagnostic(_ payloadJSON: String, launchRelease: ReleaseName) -> PlannedReport {
-  let body = Data(payloadJSON.utf8)
+  // JSON written in the batch's: a mark it wrote as an escape is none in the batch
+  let body = withoutLongMarkRuns(inJSON: Data(payloadJSON.utf8))
   // a payload whose fields cannot be read is still stored: the worker reports what it cannot read
-  let named = (try? JSONDecoder().decode(DiagnosticPayload.self, from: body))?.release
+  let named =
+    isUTF8(json: body)
+    ? (try? JSONDecoder().decode(DiagnosticPayload.self, from: body))?.release : nil
   let digest = lowercaseHex(SHA256.hash(data: body))
   return PlannedReport(
     kind: .metricKitDiagnostic, release: named ?? launchRelease, dedupeKey: "diagnostic:\(digest)",

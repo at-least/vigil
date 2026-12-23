@@ -129,7 +129,8 @@ extension Routes {
   func mcp(_ request: Request, token: APIToken) async throws -> Response {
     let body: Data
     do {
-      body = Data(try await request.body.collect(upTo: 1 << 20).readableBytesView)
+      body = try decodableJSON(
+        Data(try await request.body.collect(upTo: 1 << 20).readableBytesView))
     } catch is NIOTooManyBytesError {
       throw APIError(status: .badRequest, code: .invalid, detail: "an MCP request is at most 1 MiB")
     }

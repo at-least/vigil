@@ -40,6 +40,15 @@ public struct Server: Sendable {
   public let folder: URL
   /// The clock every vigil process of this server reads, nil when that is the machine's.
   let standingClock: ServerClock?
+  /// The process that serves; nil before it is started.
+  let serving: Child?
+
+  /// The processor's time the server's process has taken, to the second on Linux, which neither the machine's other work
+  /// nor a wait adds to.
+  public func processorTime() throws -> Duration {
+    guard let serving else { throw HarnessError(description: "no serve was started") }
+    return try serving.processorTime()
+  }
 
   /// The clock every vigil process of this server reads, for the test to read and move: refused on a server that
   /// runs on the machine's.
@@ -199,7 +208,7 @@ private func withServer<T>(
   _ body: (Server) async throws -> T
 ) async throws -> T {
   let unbound = Server(
-    url: URL(filePath: "/"), folder: folder, standingClock: standingClock)
+    url: URL(filePath: "/"), folder: folder, standingClock: standingClock, serving: nil)
   try await unbound.installIfNew()
   let serving = try unbound.start(
     ["serve"], environment: unbound.environment + ["LISTEN_ADDR=127.0.0.1:0"] + environment,
@@ -212,7 +221,7 @@ private func withServer<T>(
       throw HarnessError(description: "port \(port) makes no URL")
     }
     let result = try await body(
-      Server(url: url, folder: folder, standingClock: standingClock))
+      Server(url: url, folder: folder, standingClock: standingClock, serving: serving))
     await serving.stop()
     return result
   } catch {

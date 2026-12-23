@@ -451,6 +451,18 @@ same refusal.
   400 too, OneRPC's, which names the field; a body that is wrong as a whole, or that holds a fraction or a number past
   Int64 in an integer field, whose place Foundation's decoder does not give, has no field to name, and its answer no
   `source`.
+- **A run of combining marks is cut, not refused.** Swift compares and hashes a String that is not ASCII by its
+  canonical order, which costs the square of the longest run of marks in it, so MarkRuns takes what is past
+  `maxMarksInARow` out of each run before a caller's text is a String that anything compares: a crash whose message
+  holds such a run is kept. What is text whole is cut as it comes in, before it is stored: the JSON of every route's
+  body once inflated, a server's batch, a tool's call and MCP's among them (`decodableJSON(_:)` in HTTP, whether a mark
+  stands as itself or as an escape); in a batch, the MetricKit payload, whose JSON stands in the batch's as a text, and
+  an ANR's text, which stands as base64; a query's value once percent-decoded; an uploaded R8 mapping and a
+  registration's lines. A tombstone and a native symbol file are stored with what they hold, and each of their strings
+  is cut every time it is read (Tombstone's `WireField.string`, DebugInfo's `string(decoding:budget:)`), as are a
+  mapping's JSON headers and the names SwiftDemangle makes of punycode. A URL holds none, as NIO's parser refuses one that is not ASCII, and a header is
+  read by its bytes, before any key is known. JSON in UTF-16 or UTF-32, which Foundation's decoder takes and the cut does
+  not read, is refused.
 - **The answer** to a stored batch, now or before, is 200 with its `batchID` and the settings. An SDK takes nothing
   else for stored: a 200 without the `batchID` is the answer of something in front of vigil (Caddy gives an empty
   one where no route matches), which stored nothing, and the batch waits as after a 5xx. Deleting it would lose every
@@ -485,7 +497,8 @@ same refusal.
 - A time is OneRPC's, `Date` in Swift and `Instant` in Kotlin, the milliseconds since the epoch on the wire (`at`).
   A time outside the years OneRPC takes is its 400, which names the field in `source` too, so the SDK drops the batch.
   `Timestamp` (Int64 microseconds) holds every time inside them.
-- `payloadJSON` keeps MetricKit's bytes exactly as Apple wrote them; the server decodes only the fields it reads. A
+- `payloadJSON` keeps MetricKit's bytes exactly as Apple wrote them; the server stores them so but for a long run of
+  combining marks, and decodes only the fields it reads. A
   payload names its own app version and build, which are its release, whichever launch sent it.
 - `traceBase64` is the exit record's trace stream as Android wrote it; only the server decodes a tombstone, so
   neither SDK carries a protobuf library. A native crash's tombstone carries more than its crash: debuggerd writes in
@@ -496,7 +509,7 @@ same refusal.
   and the abort message. A field a later Android writes is left out until it is read and named there, and a signal,
   thread or threads entry that is no message is left out whole, so a tombstone the worker reads is never kept with any
   of them. A native crash's trace that is no tombstone is not stored at all, the record saying why
-  (`trace_left_out`), since it may hold the same. An ANR's text dump, every thread's stack, is kept as it came.
+  (`trace_left_out`), since it may hold the same. An ANR's text dump, every thread's stack, is kept but for its long runs of combining marks.
 - Once the API is frozen (stage 27), a released method takes no field more, a `T?` neither, and none is renamed or
   retyped (`generate` refuses each): a new kind of record is a case of its enum, and any other change a method of
   another name, as a release sends what it was built with for years.
@@ -1535,7 +1548,7 @@ Each was met in the Go server this one replaces or in the Swift ports, but 16, w
    swift-format's NeverForceUnwrap in the gate.
 5. **A decision woven into I/O.** The decision targets (`Ingest`, `Verify`, `Findings`, `Keep`, `Setup`, `Grouping`,
    `Brief`, `AgentAnswers`, `Domain`, `VigilWire`, `VigilServerWire`, and the readers: `Budget`, `Retrace`, `DebugInfo`,
-   `SwiftDemangle`, `CxxDemangle`, `Tombstone`, `Reports`, `Symbolicate`) depend on no OneSQLite, Hummingbird,
+   `SwiftDemangle`, `CxxDemangle`, `Tombstone`, `Reports`, `Symbolicate`, `MarkRuns`) depend on no OneSQLite, Hummingbird,
    AsyncHTTPClient, Store, Blobs, Outbound or networking; no target but `HTTP`, and `TracedServer`, which stands for a
    user's server (section 8), imports Hummingbird, none but `Outbound` AsyncHTTPClient, none but `HTTP` and `Outbound`
    NIO, but for the NIOCore of `TracedServer`, and none but `TracedServer` and `AcceptanceTests` VigilServer and
@@ -1577,7 +1590,7 @@ Each was met in the Go server this one replaces or in the Swift ports, but 16, w
     without recursion), a tombstone's reader, which descends only into the messages it reads, so its depth is tombstone.proto's. A tree's release is not one `deinit` frame
     per level: CxxDemangle stores its tree in an arena (one array addressed by index), and SwiftDemangle's value nodes
     hand their children to a loop as they go. The readers run on the cooperative pool (8 MiB a thread on Linux, the
-    stack limit's default); SwiftDemangle and CxxDemangle are built optimized in every configuration, since an
+    stack limit's default); SwiftDemangle and CxxDemangle are built optimized in every configuration (as MarkRuns is, for its time), since an
     unoptimized printer's frame is tens of kilobytes: the stack a test measures is the server's. A MetricKit payload's
     frames nest as JSON, which Foundation's JSONDecoder refuses past 512 levels: a crashed thread deeper than 253
     frames leaves its payload `raw(notAMetricKitPayload)`, and no coder of JSON is written here. A tombstone's

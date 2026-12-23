@@ -147,6 +147,21 @@ final class Child: Sendable {
     state.withLock { $0.ended == nil }
   }
 
+  /// As `ps` says it, `[[days-]hours:]minutes:seconds`, with hundredths on macOS alone.
+  func processorTime() throws -> Duration {
+    let ran = try run(
+      "/bin/ps", ["-o", "time=", "-p", "\(pid)"], environment: [],
+      in: FileManager.default.temporaryDirectory)
+    let words = ran.text.trimmingCharacters(in: .whitespacesAndNewlines)
+    let parts = words.split { $0 == ":" || $0 == "-" }.map { Double($0) }
+    let units: [Double] = [1, 60, 3_600, 86_400]
+    guard ran.end == .exited(0), (2...4).contains(parts.count), parts.allSatisfy({ $0 != nil })
+    else {
+      throw HarnessError(description: "ps of pid \(pid): \(ran.end) \(words)")
+    }
+    return .seconds(zip(parts.reversed(), units).reduce(0) { $0 + ($1.0 ?? 0) * $1.1 })
+  }
+
   /// How it ended; nil when the waiting task was cancelled first.
   var end: ChildEnd? {
     get async {
