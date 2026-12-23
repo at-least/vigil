@@ -9,27 +9,34 @@
 
   private let package = "app.vigil.e2e"
 
-  /// Waits until Android's exit records of the e2e app name `crashes` crashes and no process of the app runs, at most
-  /// 30 s: the next launch sends what Android recorded, and its `am start -S` stops the app first. The record is the
-  /// wait, not the process's name alone: a process Android has started but not yet named for its app is none to
-  /// `pidof`, and the next launch then stopped it before it crashed, a death that is no crash and makes no group.
+  /// Waits until Android's exit records of the e2e app name `crashes` crashes and its activity manager holds no process
+  /// of the app, at most 30 s: the next launch sends what Android recorded, and its `am start -S` stops the app first.
+  /// A stop writes itself as the reason into the record of each process the activity manager still holds, a crash's too,
+  /// and it holds one from before the process is named, which `pidof` does not find yet, until some time after its end,
+  /// when `pidof` finds it no more.
   private func waitForTheCrash(adb: [String], _ crashes: Int) async throws {
     var records = ""
+    var held: [Substring] = []
     for _ in 0..<60 {
       records = try command(
         adb + ["shell", "dumpsys", "activity", "exit-info", package])
-      // pidof exits 1 when no process has the name
-      let running = try outcome(adb + ["shell", "pidof", package])
-      if records.components(separatedBy: "(APP CRASH(").count - 1 == crashes,
-        running.end == .exited(1)
-      {
+      held = try command(adb + ["shell", "dumpsys", "activity", "processes", package])
+        .split(separator: "\n").filter {
+          $0.contains("ProcessRecord{") && $0.contains(":\(package)/")
+        }
+      if records.components(separatedBy: "(APP CRASH(").count - 1 == crashes, held.isEmpty {
         return
       }
       try await Task.sleep(for: .milliseconds(500))
     }
     throw HarnessError(
-      description:
-        "30 s after the launch Android records no \(crashes) crashes of \(package):\n\(records)")
+      description: """
+        30 s after the launch: found the exit records of \(package) below and \(held.count) processes of it that Android's \
+        activity manager holds; wanted \(crashes) crashes, APP CRASH, and none held; fix: a crash that is missing was \
+        recorded with another reason, below, or its process still runs
+        \(held.joined(separator: "\n"))
+        \(records)
+        """)
   }
 
   /// Waits until the app's SDK says in logcat that it kept the settings it asked for, at most 30 s: the server's

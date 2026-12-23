@@ -1490,8 +1490,9 @@ Each was met in the Go server this one replaces or in the Swift ports, but 16, w
   are three sessions: the e2e app finishes its activity before it crashes in native code, so Android starts no
   process of its own after the crash (5.1; without it one native crash in ten to twenty was followed by a fourth
   launch, and a tenth session when that process lived to write its start), and the test launches again only once
-  Android's exit records name the crash, since `pidof` finds no process Android has started and not yet named, and
-  the next launch's stop then came before the crash. A count that is not the expected one, or a group that never
+  Android's exit records name the crash and its activity manager holds no process of the app: the next launch's stop
+  comes before the crash of a process that is started and not yet named, and writes itself over the crash in the record
+  of one that has ended and is still held, and `pidof` finds neither. A count that is not the expected one, or a group that never
   comes, prints each stored batch's journal line, the activity manager's lines of the app's process starts and
   deaths, and the exit records.
 - **iOS on a Mac**: a simulator gets no MetricKit, so the Mac runs `swift test` of the SDK, and AcceptanceTests'
