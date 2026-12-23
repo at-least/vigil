@@ -251,7 +251,7 @@ window's rows, never the table's.
   `unsymbolicated_minutes(release, minute, missing JSON, count)` (the unsymbolicated errors, by the sorted symbol files
   each lacked), `group_installs(group, hour, release, instance)`, an hour's of a release capped at `installsPerHour`, `group_shares(group, dimension,
   value, count)` over `os_version` and `device_model`, `operation_minutes(service, name, minute, release, origin, count,
-  failed, over_budget, durations JSON, problems)` (`count`, `failed`, `over_budget` (of those that ended ok, so one that
+  failed, over_budget, durations JSON, problems)`, kept in its key's order (`WITHOUT ROWID`), as every read adds up a name's minutes (`count`, `failed`, `over_budget` (of those that ended ok, so one that
   did both counts once) and `durations`, a histogram of fixed buckets, `durationBuckets`, from which a percentile is
   read, over the sampled operations alone, the rate rules' population, one row an origin (6.3); in the histogram every
   sampled one weighs 1/rate, a problem too, as it is one of the sample there; `problems` every failed or over-budget one
@@ -732,7 +732,11 @@ no quote.
   unchanged, `BUSY` is retried after its time. Its privacy thresholds and noise are not
   taken: they would hide what debugging needs.
 - Agent reads run on the pool's read-only connections, each interrupted past `queryTimeLimit` and answered
-  `QUERY_TIMEOUT` (504; the CLI exits 1, as the call was no mistake); a reader in WAL mode never waits on the writer,
+  `QUERY_TIMEOUT` (504; the CLI exits 1, as the call was no mistake), which names the arguments that would have read
+  less: the last quarter of the window it asked, one operation, one project, lines of warn and above. Of a
+  service that stores `rowsPerDayBudget` rows a day no call passes it, measured on a database of `keptDays` such days:
+  the longest, a list of operations over all of them, adds up each minute's durations of each operation it lists, which
+  it reads side by side as `operation_minutes` is kept in its key's order (4). A reader in WAL mode never waits on the writer,
   so a read answers `BUSY` (503, with when to ask again) only when other reads held every reader for that whole time and it
   never ran (the lever's `crowded`). The interrupt is held on a Store of the test's own, and the answer through the entry
   points by `DATABASE_FAILS_WHILE`'s `late` (5.5), since a read that really runs that long is no test.
@@ -1695,7 +1699,7 @@ Each was met in the Go server this one replaces or in the Swift ports, but 16, w
 
 ## 10. Build order
 
-Stages 1 to 25 are built; 26 to 28 are not. Each stage is gated (`onegate test`) and committed alone. A stage names the
+Stages 1 to 26 are built; 27 and 28 are not. Each stage is gated (`onegate test`) and committed alone. A stage names the
 tests that hold it; an acceptance test is seen failing on a planted mutation before its commit. The server's
 dependencies are these and no other (held by the gate's manifest check, whose list a stage adds a package's URL to),
 each added by the stage that first needs it: zstd's own SwiftPM package (3), swift-syntax (6, in checks/ alone), OneRPC
@@ -1990,7 +1994,10 @@ What the server or an SDK needs is taken in this order:
     `logsFiltersByAnAttributesValue`, `aTraceIsItsOperationsAsATreeAcrossServices`,
     `eachQueryReadsItsRowsThroughAnIndex`, `aClientsTextEndsNoFieldOfAnyQuerysAnswer`,
     `eachOperationIsInItsTreeOnceWhateverParentsAClientNamed`, `anArgumentGivenTwiceIsRefused`,
-    `everyToolCallCountsItsAnswersBytes`.
+    `everyToolCallCountsItsAnswersBytes`, `noAnswerBringsBackAnArgumentWholeOrBare`,
+    `noSurfaceShowsACharacterItWouldActOn`, `howAnAnswerIsReadIsSaidOverMCPAndByTheCLIsHelp`,
+    `aToolsDescriptionIsTwoSentencesAtMost`, `aWindowOfCountsLeftOutEndsAtTheLastWholeMinute`,
+    `aPageAfterTheLastFindingSaysThatNoneFollowsIt`, `aDebugLaunchsRowsAreMarkedInLogsAndTrace`.
 27. **The switch.** The first production server of this code, in place of the Go server. Depends on 1-26. The Go
     server runs on the box under this project's former name, crashcart (its unit, its user, /var/lib/crashcart and
     its domain): vigil's names differ, so the switch stops and disables the Go server's unit and moves none of its

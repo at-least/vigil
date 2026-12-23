@@ -66,8 +66,33 @@ extension Routes {
         return event.text
       }
     } catch let refusal as QueryRefusal {
-      throw words(refusal)
+      throw words(refusal, narrower: narrower(name, arguments, now: now))
     }
+  }
+
+  /// What reads less than the query as it was asked: the last quarter of its window, and what leaves out most of its rows.
+  private func narrower(_ name: QueryName, _ arguments: Arguments, now: Timestamp) -> [String] {
+    let clock: WindowClock
+    var narrower: [String] = []
+    switch name {
+    case .trace, .event: return []
+    case .groups: clock = .servers
+    case .operations:
+      clock = .servers
+      if arguments["name"] == nil {
+        narrower.append("--name <an operation's name>, which reads that one alone")
+      }
+    case .logs:
+      clock = .instances
+      if arguments["severity"] == nil {
+        narrower.append("--severity warn, which reads the lines at or above it alone")
+      }
+    }
+    // a window that was refused is worded by its own refusal
+    guard let window = try? askedWindow(arguments, now: now, by: clock) else { return narrower }
+    let quarter = (window.to.rawValue - window.from.rawValue) / 4
+    let from = Timestamp(clampingMilliseconds: window.to.adding(-quarter).milliseconds)
+    return ["--from \(shown(from)), the last quarter of its window"] + narrower
   }
 
   /// The window `from` and `to` ask for, each checked by the tool table to be a time.

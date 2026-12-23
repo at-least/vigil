@@ -201,21 +201,23 @@ extension Routes {
       do {
         return .markdown(try await service.brief(arguments["id"] ?? ""))
       } catch {
-        throw words(error)
+        throw words(error, narrower: [])
       }
     case .fix, .note, .dismiss, .reopen:
       return .lines(try await verb(name, arguments, token: token, now: now))
     case .status:
+      let slug = arguments["project"]
       do {
-        let slug = arguments["project"]
         return .lines(statusText(try await service.status(slug: slug, now: now), of: slug))
       } catch {
-        throw words(error)
+        throw words(
+          error, narrower: slug == nil ? ["--project <slug>, which reads that project alone"] : [])
       }
     }
   }
 
-  func words(_ refusal: QueryRefusal) -> APIError {
+  /// `narrower` is what a call read past the time limit may be asked with to read less, each an argument with its value.
+  func words(_ refusal: QueryRefusal, narrower: [String]) -> APIError {
     switch refusal {
     case .noProject(let slug):
       APIError(
@@ -250,8 +252,10 @@ extension Routes {
       APIError(
         status: .gatewayTimeout, code: .queryTimeout,
         detail:
-          "the question took past \(queryTimeLimit) and was stopped: ask it of a shorter window, or of one project where "
-          + "it takes none, as asking it again unchanged takes as long")
+          "the question took past \(queryTimeLimit) and was stopped, and asking it again unchanged takes as long: "
+          + (narrower.isEmpty
+            ? "no argument of it reads less"
+            : "ask it with \(narrower.joined(separator: ", or with "))"))
     case .neverRan:
       APIError(
         status: .serviceUnavailable, code: .busy,

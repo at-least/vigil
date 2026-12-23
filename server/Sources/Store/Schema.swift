@@ -265,7 +265,8 @@ let schema: [SQL] = [
   )
   """,
   // `count`, `failed`, `over_budget` (of those that ended ok) and `durations` (weight by `durationBuckets`' index) are
-  // the sampled operations' alone; `problems` is every problem, from outside the sample too
+  // the sampled operations' alone; `problems` is every problem, from outside the sample too. The rows are kept in the
+  // key's order, as every read adds up a name's minutes in a window: beside a rowid each would be a page of its own
   """
   CREATE TABLE "operation_minutes" (
     "service_id" INTEGER NOT NULL REFERENCES "services"("id") ON DELETE CASCADE,
@@ -279,7 +280,7 @@ let schema: [SQL] = [
     "durations" JSONTEXT NOT NULL,
     "problems" INTEGER NOT NULL,
     PRIMARY KEY ("service_id", "name", "minute", "release_id", "origin_service_id")
-  )
+  ) WITHOUT ROWID
   """,
   """
   CREATE TABLE "lines" (

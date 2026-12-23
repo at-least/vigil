@@ -166,7 +166,7 @@ extension Service {
   // three sampled and one problem from outside it; its context is counted nowhere
   #expect(
     try await service.store.storedRows(
-      "operation_minutes", ["count", "failed", "over_budget", "problems"])
+      "operation_minutes", ["count", "failed", "over_budget", "problems"], by: "name")
       == [["INTEGER 3", "INTEGER 1", "INTEGER 0", "INTEGER 2"]])
 }
 
@@ -262,7 +262,7 @@ extension Service {
   #expect(again.roots == 0)
   #expect(try await service.exposure() == [["INTEGER 1", "REAL 4.0"]])
   #expect(
-    try await service.store.storedRows("operation_minutes", ["count"])
+    try await service.store.storedRows("operation_minutes", ["count"], by: "name")
       == [["INTEGER 1"]])
 }
 
@@ -278,7 +278,7 @@ extension Service {
   #expect(sent.deploy == nil)
   #expect(try await service.exposure().isEmpty)
   #expect(
-    try await service.store.storedRows("operation_minutes", ["name"]).isEmpty)
+    try await service.store.storedRows("operation_minutes", ["name"], by: "name").isEmpty)
 }
 
 @Test func aServersReleaseIsADeployAtItsFirstRecord() async throws {
@@ -678,7 +678,9 @@ extension Service {
   try await send("b-1", 1...4)
   try await send("b-2", 4...4)
   #expect(
-    try await service.store.storedRows("operation_minutes", ["problems"]) == [["INTEGER 5"]])
+    try await service.store.storedRows("operation_minutes", ["problems"], by: "name") == [
+      ["INTEGER 5"]
+    ])
 }
 
 /// A batch is stored once a project, so another project's key may send the same: each has its own report.
@@ -708,7 +710,7 @@ extension Service {
     try await service.exposure()
       == [["INTEGER 1", "REAL 1.0"], ["INTEGER 1", "REAL 1.0"]])
   #expect(
-    try await service.store.storedRows("operation_minutes", ["problems"])
+    try await service.store.storedRows("operation_minutes", ["problems"], by: "name")
       == [["INTEGER 4"], ["INTEGER 4"]])
   #expect(
     try await service.reports() == [["body", "INTEGER 1"], ["body", "INTEGER 2"]])
@@ -808,7 +810,9 @@ extension Service {
   // one in the sample is stored whatever its outcome
   #expect(try await sent(5, sampled: true).operations == 1)
   #expect(
-    try await service.store.storedRows("operation_minutes", ["problems"]) == [["INTEGER 5"]])
+    try await service.store.storedRows("operation_minutes", ["problems"], by: "name") == [
+      ["INTEGER 5"]
+    ])
 }
 
 private func ingest(_ plan: IngestPlan, by service: Service) async throws -> IngestOutcome {

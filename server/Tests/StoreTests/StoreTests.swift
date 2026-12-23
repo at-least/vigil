@@ -694,7 +694,7 @@ let launch = ReportLaunch(
   let ofInstalls =
     "group_installs USING COVERING INDEX sqlite_autoindex_group_installs_1 (group_id=? AND hour>? AND hour<?)"
   let ofOperation =
-    "operation_minutes USING INDEX sqlite_autoindex_operation_minutes_1 (service_id=? AND name=? AND minute>? AND minute<?)"
+    "operation_minutes USING PRIMARY KEY (service_id=? AND name=? AND minute>? AND minute<?)"
   let installs = groupInstallsQueries(group, hours: window.hours, release: nil)
   let ofItsRelease = groupInstallsQueries(
     group, hours: window.hours, release: ReleaseID(rawValue: 1))
@@ -753,7 +753,7 @@ let launch = ReportLaunch(
     (
       operationNamesQuery(service: shop, window: window, skip: 0, limit: 10),
       [
-        "operation_minutes USING INDEX sqlite_autoindex_operation_minutes_1 (service_id=? AND name=? AND minute>? AND minute<?)"
+        "operation_minutes USING PRIMARY KEY (service_id=? AND name=? AND minute>? AND minute<?)"
       ]
     ),
     (

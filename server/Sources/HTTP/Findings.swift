@@ -15,7 +15,7 @@ extension Routes {
         now: now
       ).text
     } catch {
-      throw words(error)
+      throw words(error, narrower: [])
     }
   }
 

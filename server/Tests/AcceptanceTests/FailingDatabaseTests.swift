@@ -333,7 +333,36 @@ func aStopIsNoFailureInTheJournal(freeWrites: Int, inWorker: Bool) async throws 
       let refusal = try #require(try errors(Data(late.stdout.utf8)).first, "\(late.stdout)")
       #expect(refusal.status == "504")
       #expect(refusal.code == "QUERY_TIMEOUT")
-      #expect(refusal.detail.contains("shorter window"), "\(refusal.detail)")
+      // each call is told what of its own arguments reads less
+      let hour: Int64 = 3_600_000
+      let end = runStartMilliseconds - 3 * 24 * hour
+      func before(_ hours: Int64) -> String { shownTime(end - hours * hour) }
+      let to = before(0)
+      let ofShop = ["--project", "shop", "--service", "android"]
+      for (arguments, words) in [
+        (
+          ["groups"] + ofShop + ["--from", before(192), "--to", to],
+          "takes as long: ask it with --from \(before(48)), the last quarter of its window"
+        ),
+        (
+          ["operations"] + ofShop + ["--from", before(192), "--to", to],
+          "--from \(before(48)), the last quarter of its window, or with --name <an operation's name>, which"
+        ),
+        (
+          ["operations"] + ofShop + ["--to", to, "--name", "checkout"],
+          "takes as long: ask it with --from \(before(6)), the last quarter of its window"
+        ),
+        (
+          ["logs"] + ofShop + ["--to", to, "--text", "cart"],
+          "--from \(before(6)), the last quarter of its window, or with --severity warn, which"
+        ),
+        (["status"], "ask it with --project <slug>, which reads that project alone"),
+        (["findings"], "takes as long: no argument of it reads less"),
+      ] {
+        let late = try await server.run(arguments, environment: ["VIGIL_TOKEN=\(agent)"])
+        let detail = try errors(Data(late.stdout.utf8)).first?.detail ?? late.stdout
+        #expect(detail.contains(words), "\(arguments): \(detail)")
+      }
       let byMCP = try await mcpCall(
         server, token: agent,
         #"{"name":"groups","arguments":{"project":"shop","service":"android"}}"#)
@@ -342,7 +371,7 @@ func aStopIsNoFailureInTheJournal(freeWrites: Int, inWorker: Bool) async throws 
       let counted = try server.journal().filter {
         $0.contains(#""msg":"tool""#) && $0.contains(#""outcome":"QUERY_TIMEOUT""#)
       }
-      #expect(counted.count == 2, "\(counted)")
+      #expect(counted.count == 8, "\(counted)")
       // what no limit times (ingest, the passes) goes on
       #expect(try await server.send(.get, "/health").status == 200)
       try FileManager.default.removeItem(at: lever.file)
