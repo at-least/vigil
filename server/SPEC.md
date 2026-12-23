@@ -1544,7 +1544,7 @@ Each was met in the Go server this one replaces or in the Swift ports, but 16, w
     frame with which kind of reason left it unread (`Unreadable`), and the journal says what was found. A report's symbol files and their
     parsing share `maxBytes` (`symbolicate`'s `sharing`, which the worker gives it, so a test sets it small) and the
     steps of one file as large as all of them: files
-    past `maxBytes` together leave the report `raw(tooMuchWork)`, and a file parsed once the
+    past `maxBytes` together leave the report `raw(tooMuchWork)`, by their sizes and before one is read, and a file parsed once the
     others spent the rest names no frame, so a report naming many large files costs no more than one budget. A file
     that was read holds of it what its table or its mapping does, all that was made to read it being let go
     (`SymbolTable(reading:)`), and one that was refused holds nothing; the steps of either are spent. An upload

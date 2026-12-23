@@ -40,7 +40,7 @@ extension Service {
     }
     let step: WorkerStep
     do {
-      let body = try readFile(.body, waiting.blobKey)
+      let body = try readFile(.body, waiting.blobKey, blobs.read)
       var budget = WorkBudget(reading: body.count)
       let sent = try Reports.read(waiting.kind, body: body, budget: &budget)
       // a platform's binary is never answered by an upload: a file of its id, uploaded by mistake, names no frame, so
@@ -54,14 +54,17 @@ extension Service {
       }
       // the bytes the report's symbol files and their parsing share, which symbolicate holds
       let sharing = maxBytes
+      // asked of them all before one is read, as files that pass it together are not to be held to find that out
+      var held = 0
+      for file in stored {
+        held += try readFile(.symbolFile(file.debugID), file.blobKey, blobs.size(of:))
+      }
+      guard held <= sharing else { throw Unresolved.tooMuchWork }
       // lookup: a symbol file's bytes, found by its id
       var files: [DebugID: [UInt8]] = [:]
-      var held = 0
-      // a file past `sharing` already leaves the report tooMuchWork: the files after it are not read
-      for file in stored where held <= sharing {
-        let bytes = [UInt8](try readFile(.symbolFile(file.debugID), file.blobKey))
-        held += bytes.count
-        files[file.debugID] = bytes
+      for file in stored {
+        files[file.debugID] = try readFile(
+          .symbolFile(file.debugID), file.blobKey, blobs.readBytes)
       }
       step = .symbolicated(
         waiting.id, try symbolicate(sent, files: files, budget: &budget, sharing: sharing))
@@ -108,9 +111,12 @@ extension Service {
     }
   }
 
-  private func readFile(_ file: ReportFile, _ key: String) throws(FileUnread) -> Data {
+  /// What `read` gives of a file of a report's, an error of it said to be that file's.
+  private func readFile<Answer>(
+    _ file: ReportFile, _ key: String, _ read: (BlobKey) throws -> Answer
+  ) throws(FileUnread) -> Answer {
     do {
-      return try blobs.read(BlobKey(rawValue: key))
+      return try read(BlobKey(rawValue: key))
     } catch {
       throw FileUnread(file: file, cause: String(describing: error))
     }

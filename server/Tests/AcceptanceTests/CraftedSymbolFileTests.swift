@@ -10,11 +10,12 @@ private let heldNoLongerThan: Duration = .seconds(15)
 private struct ReadLine: Decodable {
   var msg: String
   var report: Int64?
+  var reason: String?
   var unreadableFiles: [String]?
   var refusedNames: [String]?
 
   enum CodingKeys: String, CodingKey {
-    case msg, report
+    case msg, report, reason
     case unreadableFiles = "unreadable_files"
     case refusedNames = "refused_names"
   }
@@ -162,4 +163,27 @@ private func whyPastItsBudget(_ line: ReadLine) throws -> Substring {
     ) != nil, "\(why)")
   #expect(came.reads == ["worker: symbolicated 1", "worker: symbolicated 2"])
   #expect(came.readsSinceTheRestart == ["worker: symbolicated 3"])
+}
+
+/// Files that together are past what a report's may hold leave it unread by their sizes: none is read, which the size of
+/// this one, of 1 TiB, would not let end.
+@Test func symbolFilesPastWhatAReportsMayHoldAreNotRead() async throws {
+  try await withServer { server in
+    let shop = try await createProject(server, "shop")
+    let ci = try await createToken(server, "release-step", scope: "ci")
+    let upload = try await uploadSymbolFile(
+      server, ci: ci, project: "shop", mapping("A -> a:\n    void m() -> a\n"))
+    try #require(upload.status == 200)
+    // the disk holds none of the bytes the file is made longer by
+    let stored = try FileHandle(
+      forWritingTo: server.folder.appending(path: "blobs/symbols/1/r8Mapping/\(mapID)"))
+    try stored.truncate(atOffset: 1 << 40)
+    try stored.close()
+
+    try await send(server, key: shop, [obfuscatedCrash(pid: 1)])
+    try await send(server, key: shop, [javaCrash(pid: 2, message: "x")])
+    let reads = try reads(server)
+    #expect(said(reads) == ["worker: not read 1", "worker: symbolicated 2"])
+    #expect(reads.first?.reason == "tooMuchWork")
+  }
 }

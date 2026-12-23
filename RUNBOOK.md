@@ -42,8 +42,12 @@ some 200 MiB while it is read, the file itself counted, and one with a native fi
 is made of them, and as much again for each symbol file being uploaded, its body counted; uploads sent at once are not
 bounded in number, so a release step sends its files one after another. A box with less serves until a file needs it. Then Linux kills
 vigil, and `journalctl -u vigil` has systemd's `Failed with result 'oom-kill'`; systemd starts it again after 2 s, and it
-reads the same report again, as nothing of it was stored, until systemd gives up (`Start request repeated too quickly`).
-Give the box more memory or swap, then `systemctl reset-failed vigil && systemctl start vigil`.
+reads the same report again, as nothing of it was stored. Where the starts come close enough together
+(`StartLimitBurst` of them in `StartLimitIntervalSec`, deploy/vigil.service), systemd gives up (`Start request repeated too
+quickly`) and vigil stays down. Where a read takes longer than that before it is killed, vigil is started again without
+end: the journal has `oom-kill` again and again and no `worker:` line of that report between them, `systemctl show vigil -p
+NRestarts` counts up, and `status` says reports are waiting. Either way give the box more memory or swap, then
+`systemctl reset-failed vigil && systemctl restart vigil`.
 
 On the box, as root, once: the service's user, and the folders of the binary and the settings, both root's.
 

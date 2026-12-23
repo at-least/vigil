@@ -85,6 +85,11 @@ public struct HoldFailed: Error {
   public var errno: Int32
 }
 
+/// The system gave no size for a file that is there.
+public struct NoSize: Error {
+  public var path: String
+}
+
 /// The files under `BLOB_DIR`.
 public struct Blobs: Sendable {
   public let root: URL
@@ -162,6 +167,28 @@ public struct Blobs: Sendable {
 
   public func read(_ key: BlobKey) throws -> Data {
     try Data(contentsOf: url(of: key))
+  }
+
+  /// The size of a body, for who decides by it before a byte of the body is read.
+  public func size(of key: BlobKey) throws -> Int {
+    let path = url(of: key).path
+    guard let size = try FileManager.default.attributesOfItem(atPath: path)[.size] as? Int else {
+      throw NoSize(path: path)
+    }
+    return size
+  }
+
+  /// A body as an array, held once: read a part at a time into one array of its size, never whole beside a copy of it.
+  public func readBytes(_ key: BlobKey) throws -> [UInt8] {
+    let size = try size(of: key)
+    let file = try FileHandle(forReadingFrom: url(of: key))
+    defer { try? file.close() }
+    var bytes: [UInt8] = []
+    bytes.reserveCapacity(size)
+    while let part = try file.read(upToCount: 1 << 20), !part.isEmpty {
+      bytes.append(contentsOf: part)
+    }
+    return bytes
   }
 
   public func exists(_ key: BlobKey) -> Bool {

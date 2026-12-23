@@ -35,15 +35,31 @@ import VigilHarness
     try blobs.write(Data("first".utf8), to: key)
     try blobs.write(Data("second, longer".utf8), to: key)
     #expect(try blobs.read(key) == Data("second, longer".utf8))
+    #expect(try blobs.readBytes(key) == Array("second, longer".utf8))
+    #expect(try blobs.size(of: key) == 14)
     let folder = blobs.url(of: key).deletingLastPathComponent().path
     #expect(try FileManager.default.contentsOfDirectory(atPath: folder) == ["b1"])
+  }
+}
+
+/// Longer than a part it is read by, and no whole number of them.
+@Test func aLongBodyIsReadWholeInItsParts() async throws {
+  try await withFolder { root in
+    let blobs = Blobs(root: root)
+    let key = BlobKey(rawValue: "symbols/1/elf/long")
+    let body = (0..<(5 << 19 + 7)).map { UInt8(truncatingIfNeeded: $0 &* 31 >> 3) }
+    try blobs.write(body, to: key)
+    #expect(try blobs.readBytes(key) == body)
   }
 }
 
 @Test func aMissingBodyThrows() async throws {
   try await withFolder { root in
     let blobs = Blobs(root: root)
-    #expect(throws: (any Error).self) { try blobs.read(BlobKey(rawValue: "reports/none")) }
+    let key = BlobKey(rawValue: "reports/none")
+    #expect(throws: (any Error).self) { try blobs.read(key) }
+    #expect(throws: (any Error).self) { try blobs.readBytes(key) }
+    #expect(throws: (any Error).self) { try blobs.size(of: key) }
   }
 }
 
