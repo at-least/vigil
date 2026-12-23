@@ -52,10 +52,11 @@ func adminCommands(_ files: [RepositoryFile]) -> [Finding] {
 
 /// Whether the words on both sides of `gap` are one text: on one line, or in two literals that are joined, or parted by a
 /// line's end that a document, a comment or a literal of several lines goes on over. A comment's last word and the code
-/// under it are two.
+/// under it are two, also where the comment stands after code.
 private func isOneText(_ gap: Substring, after before: Substring, in file: RepositoryFile) -> Bool {
   let lines = gap.split(separator: "\n", omittingEmptySubsequences: false)
-  if gap.contains("\"") { return true }
+  // the end of one and the start of the next: a single quote only ends a literal, and what is under it is code
+  if gap.contains("\"") { return gap.count { $0 == "\"" } == 2 }
   guard lines.count == 2 else {
     return lines.count == 1 && gap.allSatisfy { $0 == " " || $0 == "\t" }
   }
@@ -65,7 +66,8 @@ private func isOneText(_ gap: Substring, after before: Substring, in file: Repos
   }
   if file.fileExtension == ".md" { return gap.allSatisfy(\.isWhitespace) }
   let line = before[(before.lastIndex(of: "\n").map(before.index(after:)) ?? before.startIndex)...]
-  return isComment(line) == isComment(lines[1])
+  let endsInComment = isComment(line) || [" // ", " # "].contains { line.contains($0) }
+  return endsInComment == isComment(lines[1])
 }
 
 /// A command as it is typed, with those under it.

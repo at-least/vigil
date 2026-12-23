@@ -585,6 +585,8 @@ private let adminSource = RepositoryFile(
   #expect(places("DESIGN.md", "Its key is made by `vigil\nkey create`.") == ["DESIGN.md:1"])
   #expect(places("DESIGN.md", "on the box vigil runs vigil key create") == ["DESIGN.md:1"])
   #expect(places("scripts/a.sh", "# what vigil\n# init makes") == ["scripts/a.sh:1"])
+  // a comment that begins after code and goes on under it
+  #expect(places(routes, "start()  // run vigil\n  // init first") == ["\(routes):1"])
   #expect(places("server/Sources/VigilHarness/Harness.swift", "/// Runs `vigil init`") == [])
   #expect(
     adminCommands([adminSource, RepositoryFile(path: "README.md", text: "vigil token create ci")])
@@ -604,6 +606,12 @@ private let adminSource = RepositoryFile(
       "server/Sources/Store/Store.swift", "  /// What a call says to vigil\n  init(path: String) {}"
     ),
     ("sdk/A.kt", "    /** vigil\n     */\n    init {"),
+    // a literal that ends, and a comment after code, above code
+    ("server/Sources/Store/Store.swift", "  let name = \"vigil\"\n  init(path: String) {}"),
+    (
+      "server/Sources/Store/Store.swift",
+      "  let port = 1  // what is said to vigil\n  init(path: String) {}"
+    ),
   ] {
     let found = adminCommands([adminSource, RepositoryFile(path: path, text: text)])
     #expect(found == [], "\(text)")
