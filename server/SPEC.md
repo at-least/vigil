@@ -215,7 +215,9 @@ them all again.
   else the sending launch's `platform.ios.appBinaries`, and the rate its install was sampled at, none outside the
   sample, which a crash's session count reads), which grouping and the counts read beside the body; a server's report
   has none. It is indexed by (group_id, received_at), where a trace made it by (trace_id, service_id), and by service
-  where the worker read it, it joined no group and its body is kept, which a setup item's brief reads (5.3). `kind` is
+  where the worker read it, it joined no group and its body is kept, which a setup item's brief alone reads (5.3), and
+  once more by service where, of those, a frame's symbol file was there and could not be read, which `status` alone
+  reads (5.3). `kind` is
   `androidExit`, `metricKitDiagnostic` or `loggedError`. `dedupe_key` is (install, pid, timestamp)
   for an exit record, the payload's hash for a diagnostic, (instance, batch, its place in the batch) for a
   logged error, an app's or a server's: unique in the report's service, as an install's id and a payload are the

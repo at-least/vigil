@@ -140,14 +140,19 @@ func keptUngroupedReportsQuery(service: ServiceID, limit: Int) -> SQL {
   """
 }
 
-/// The read of `ReadTx.newestReportOfAnUnreadableFile`. A key of the stored JSON is a name of Domain's alone, and what an
-/// app sent is a value of it, so only a frame's naming has this one.
+/// A row of `reports` that `ReadTx.newestReportOfAnUnreadableFile` reads, as the partial index over them says it:
+/// `Naming.unreadable` as `storedJSON` writes it. A key of the stored JSON is a name of Domain's alone, and what an app sent
+/// is a value of it, whose quotes are escaped, so only a frame's naming has these bytes. The index is asked as a
+/// report is written, so the read parses no report's JSON, which of a crafted one is 5 MB.
+let hasAnUnreadableFile: SQL = """
+  group_id IS NULL AND blob_key IS NOT NULL AND instr(symbolication, '"unreadable":{') > 0
+  """
+
+/// The read of `ReadTx.newestReportOfAnUnreadableFile`.
 func newestReportOfAnUnreadableFileQuery(service: ServiceID, since minute: Int64) -> SQL {
   """
-  SELECT id FROM reports WHERE service_id = \(service.rawValue) AND \(sql: isKeptUngrouped)
-  AND received_at >= \(minute * 60_000_000)
-  AND EXISTS (SELECT 1 FROM json_tree(reports.symbolication) WHERE key = 'unreadable')
-  ORDER BY id DESC LIMIT 1
+  SELECT id FROM reports WHERE service_id = \(service.rawValue) AND \(sql: hasAnUnreadableFile)
+  AND received_at >= \(minute * 60_000_000) ORDER BY id DESC LIMIT 1
   """
 }
 

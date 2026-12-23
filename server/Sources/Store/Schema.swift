@@ -157,6 +157,11 @@ let schema: [SQL] = [
   """
   CREATE INDEX "reports_ungrouped" ON "reports"("service_id") WHERE \(sql: isKeptUngrouped)
   """,
+  // the status asks for a service's newest whose symbol file could not be read, of which there mostly is none, so the
+  // index holds those alone and no other report's JSON is read to find that out
+  """
+  CREATE INDEX "reports_unreadable" ON "reports"("service_id") WHERE \(sql: hasAnUnreadableFile)
+  """,
   """
   CREATE INDEX "reports_by_trace" ON "reports"("trace_id", "service_id") WHERE "trace_id" IS NOT NULL
   """,

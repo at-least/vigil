@@ -762,10 +762,11 @@ let launch = ReportLaunch(
 
 /// The reads here, of the agents' queries, of a deploy's look and of the daily pass, seek the rows that grow with a
 /// service's days in an index of SPEC section 4 by what each was asked: the table's step in SQLite's plan names the index
-/// and each column the seek holds to. A read is one of them only where it is in this list. Of four, each table's step is
+/// and each column the seek holds to. A read is one of them only where it is in this list. Of five, each table's step is
 /// held: of a look's read of its groups (`groupWindowCountsQuery`), of the daily pass's of the operations and of the
 /// groups no finding names (`unnamedOperationsQuery`, `unnamedGroupsQuery`), each of which goes through the findings in
-/// one list for all it asks of, and of the reports in no group (`keptUngroupedReportsQuery`).
+/// one list for all it asks of, and of the two of the reports in no group (`keptUngroupedReportsQuery`,
+/// `newestReportOfAnUnreadableFileQuery`).
 @Test func eachQueryReadsItsRowsThroughAnIndex() async throws {
   try await withStore { store, _ in
     let window = Window(from: now, to: now.adding(3_600_000_000), keptFrom: nil)
@@ -956,10 +957,7 @@ let launch = ReportLaunch(
       ),
       (
         newestReportOfAnUnreadableFileQuery(service: shop, since: 1),
-        [
-          "SEARCH reports USING INDEX reports_ungrouped (service_id=?)",
-          "SCAN json_tree EXISTS VIRTUAL TABLE INDEX 1:",
-        ]
+        ["SEARCH reports USING INDEX reports_unreadable (service_id=?)"]
       ),
       (
         groupWindowCountsQuery(
@@ -1058,7 +1056,7 @@ let launch = ReportLaunch(
 }
 
 /// `status` leads to it, so it is one whose frame says that its file could not be read: not one whose file was missing,
-/// whatever words an app sent with it, nor one from before the errors it tells of.
+/// whatever words an app sent with it, the stored JSON's own among them, nor one from before the errors it tells of.
 @Test func theNewestReportOfAnUnreadableFileIsFoundByItsFramesNaming() async throws {
   try await withStore { store, _ in
     let found = try await store.write { tx -> (all: [Int64?], ids: [Int64]) in
@@ -1067,14 +1065,15 @@ let launch = ReportLaunch(
       let release = try tx.release(service: service, version: "1", build: "1", debugIDs: [])
       let file = DebugID(kind: .elf, id: "c0ffee")
       func add(_ naming: Naming, minute: Int64) throws -> Int64 {
+        let words = #""unreadable":{"_0":1}"#
         let frame = NativeFrame(
-          binary: "unreadable", offset: 1, function: "{\"unreadable\":1}", file: nil, line: nil,
+          binary: "unreadable", offset: 1, function: words, file: "{\(words)}", line: nil,
           naming: naming)
         let read = Symbolication.done(
           Resolved(
             outcome: .crash, unreadTrace: nil,
             exceptions: [
-              Thrown(type: "unreadable", message: "unreadable", frames: [.native(frame)])
+              Thrown(type: "unreadable", message: words, frames: [.native(frame)])
             ]))
         return try tx.db.insert(
           """
