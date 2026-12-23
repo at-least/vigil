@@ -596,6 +596,33 @@ let launch = ReportLaunch(
   #expect(kept == 1)
 }
 
+/// A brief names a sample's body where one is kept, so each sample says whether its own is.
+@Test func aBriefsSampleSaysWhetherItsBodyIsKept() async throws {
+  let (store, _) = try await makeStore()
+  try await store.write { tx in
+    _ = try tx.insertProject(slug: "a")
+    _ = try tx.ensureService(project: project, name: "ios")
+    let release = try tx.release(service: service, version: "1", build: "1", debugIDs: [])
+    let group = try tx.group(
+      service: service, fingerprint: "f", title: "t", outcome: .crash, release: release)
+    for id: Int64 in [1, 2] {
+      _ = try tx.insertReport(
+        service: service, release: release, instance: "i1", at: now, kind: .androidExit,
+        dedupeKey: "k\(id)", loggedAt: nil, blobKey: "reports/\(id)", counts: true, launch: launch)
+      try tx.setSymbolication(
+        .done(Resolved(outcome: .crash, unreadTrace: nil, exceptions: [])),
+        of: ReportID(rawValue: id))
+      try tx.db.execute("UPDATE reports SET group_id = \(group.rawValue) WHERE id = \(id)")
+    }
+    try tx.dropBodyAndContext(of: ReportID(rawValue: 2))
+  }
+  let samples = try await store.read { tx in
+    try tx.sampleReports(of: GroupID(rawValue: 1), newest: 2)
+  }
+  #expect(samples.map(\.id.rawValue) == [1, 2])
+  #expect(samples.map(\.isBodyKept) == [true, false])
+}
+
 @Test func aFailedReadIsSkippedUntilItIsDue() async throws {
   let (store, _) = try await makeStore()
   let failed = FailedRead(

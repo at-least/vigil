@@ -11,7 +11,8 @@ public enum QueryRefusal: Error, Equatable, Sendable {
   case noService(String, project: String, services: [String])
   /// The window ends before the kept data starts.
   case outOfRetention(keptFrom: Timestamp)
-  case fromAfterTo(Window)
+  /// `isToLeftOut` of one whose end the call did not name, so its refusal says where that is.
+  case fromAfterTo(Window, isToLeftOut: Bool)
   /// The window is longer than `maxLogsWindow`.
   case tooLong(Window)
   case noGroup(GroupID, project: String, service: String)
@@ -55,8 +56,12 @@ public func window(
         Timestamp(clampingMilliseconds: now.milliseconds)
       )
     }
-  let (from, to) = (from ?? asked.from, asked.to)
-  guard from <= to else { throw .fromAfterTo(Window(from: from, to: to, keptFrom: nil)) }
+  let start = from ?? asked.from
+  guard start <= asked.to else {
+    throw .fromAfterTo(
+      Window(from: start, to: asked.to, keptFrom: nil), isToLeftOut: to == nil)
+  }
+  let (from, to) = (start, asked.to)
   let keptFrom = Timestamp(
     clampingMilliseconds: now.adding(-Int64(keptDays) * 86_400_000_000).milliseconds)
   guard to >= keptFrom || clock == .instances else { throw .outOfRetention(keptFrom: keptFrom) }

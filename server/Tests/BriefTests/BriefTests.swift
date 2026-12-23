@@ -48,7 +48,8 @@ func crash(_ message: String) -> Resolved {
 
 func sample(_ id: Int64, _ minutes: Int64) -> Sample {
   Sample(
-    of: .report(ReportID(rawValue: id), loggedAt: nil, crash("cart \(id) is gone")),
+    of: .report(
+      ReportID(rawValue: id), loggedAt: nil, isBodyKept: true, crash("cart \(id) is gone")),
     receivedAt: time(minutes), release: release,
     instance: "0f8e2c1a-1111-4222-8333-944455556666", trace: nil,
     lines: .ofItsInstance([
@@ -573,7 +574,7 @@ private func golden(_ name: String, recording markdown: String) throws -> String
     samples: (0..<3).map { index in
       Sample(
         of: .report(
-          ReportID(rawValue: Int64(index)), loggedAt: nil,
+          ReportID(rawValue: Int64(index)), loggedAt: nil, isBodyKept: true,
           Resolved(
             outcome: .crash, unreadTrace: nil,
             exceptions: Array(
@@ -891,7 +892,7 @@ let untrackedWeek = Untracked(
     ], hasMore: false)
   let ofReport = Sample(
     of: .report(
-      ReportID(rawValue: 9), loggedAt: at,
+      ReportID(rawValue: 9), loggedAt: at, isBodyKept: true,
       Resolved(
         outcome: .crash, unreadTrace: nil,
         exceptions: [
@@ -951,7 +952,7 @@ let untrackedWeek = Untracked(
     crash.exceptions = crash.exceptions.map {
       Thrown(type: wide, message: wide, frames: Array(repeating: frame, count: $0.frames.count + 9))
     }
-    one.of = .report(ReportID(rawValue: id), loggedAt: nil, crash)
+    one.of = .report(ReportID(rawValue: id), loggedAt: nil, isBodyKept: true, crash)
     one.lines = .ofItsInstance(
       Array(
         repeating: SampleLine(at: at, severity: "info", message: wide), count: sampleLines))
@@ -1062,7 +1063,7 @@ func operationBrief(sampling sample: Sample) -> Brief {
 @Test func aReportsSymbolFilesAreAllListed() {
   var one = sample(41, 30)
   one.of = .report(
-    ReportID(rawValue: 41), loggedAt: nil,
+    ReportID(rawValue: 41), loggedAt: nil, isBodyKept: true,
     Resolved(
       outcome: .crash, unreadTrace: nil,
       exceptions: [
@@ -1153,6 +1154,21 @@ func operationBrief(sampling sample: Sample) -> Brief {
     let markdown = render(
       groupBrief(.newError, opening: .untracked(untrackedWeek, since: nil), state: state))
     #expect(markdown.contains("\nRead further:\n\n- `vigil groups ") == isOpen, "\(markdown)")
+  }
+}
+
+/// What `event` would answer is known here: a report past those the keep rule keeps the body of has none to read.
+@Test func nextNamesTheNewestSamplesBodyOnlyWhereItIsKept() {
+  for (isBodyKept, has) in [(true, ", and its body"), (false, "; its body is no longer kept")] {
+    var newest = sample(57, 55)
+    newest.of = .report(
+      ReportID(rawValue: 57), loggedAt: nil, isBodyKept: isBodyKept, crash("cart 57 is gone"))
+    var brief = groupBrief(.newError, opening: .untracked(untrackedWeek, since: nil))
+    brief.samples = [sample(41, 30), newest]
+    let markdown = nextText(brief, floor)
+    #expect(
+      markdown.contains("- `vigil event --id 57`: the newest sample's every frame\(has)\n"),
+      "\(markdown)")
   }
 }
 
@@ -1254,7 +1270,7 @@ func operationBrief(sampling sample: Sample) -> Brief {
   }
   var one = sample(57, 55)
   one.of = .report(
-    ReportID(rawValue: 57), loggedAt: nil,
+    ReportID(rawValue: 57), loggedAt: nil, isBodyKept: true,
     Resolved(
       outcome: .crash, unreadTrace: nil,
       exceptions: [
@@ -1287,7 +1303,7 @@ func operationBrief(sampling sample: Sample) -> Brief {
   let wide = String(repeating: "w", count: 400)
   var one = sample(57, 55)
   one.of = .report(
-    ReportID(rawValue: 57), loggedAt: nil,
+    ReportID(rawValue: 57), loggedAt: nil, isBodyKept: true,
     Resolved(
       outcome: .crash, unreadTrace: nil,
       exceptions: Array(

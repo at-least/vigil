@@ -237,9 +237,13 @@ extension Routes {
         .outOfRetention, "to",
         "the window ends before \(shown(keptFrom)), where the kept \(keptDays) days start: nothing older is kept"
       )
-    case .fromAfterTo(let window):
+    case .fromAfterTo(let window, let isToLeftOut):
       .parameter(
-        .invalid, "from", "from \(shown(window.from)) is after to \(shown(window.to))")
+        .invalid, "from",
+        "from \(shown(window.from)) is after "
+          + (isToLeftOut
+            ? "\(shown(window.to)), where the window ends as to was left out: give an earlier --from"
+            : "to \(shown(window.to))"))
     case .tooLong(let window):
       .parameter(
         .invalid, "from",

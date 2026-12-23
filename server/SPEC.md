@@ -653,8 +653,8 @@ no quote.
     cut where it has not.
   - Next: what the finding's state asks for and, of an open one, the queries that read further, each with the arguments
     that name this finding's: its group's (of a crash rate, the group with most crashes) or its operation's since what
-    opened it, and its newest sample's `event`, `trace` and `logs`. A finding that is fixed waits for a deploy, and a
-    verified or dismissed one for nothing, so neither names any.
+    opened it, and its newest sample's `event` (which says whether the sample's body is still kept), `trace` and `logs`.
+    A finding that is fixed waits for a deploy, and a verified or dismissed one for nothing, so neither names any.
 
   The brief tool answers it as the body (`text/markdown`), which MCP hands the model and the CLI prints; its refusals keep
   the one error shape. Every text a client or an agent wrote (titles, messages, frames, versions, devices, debug ids,
@@ -720,7 +720,9 @@ no quote.
   problems whole. Every answer's head line says `no data` for empty (zeros read as a quiet hour), where a partial window
   starts, and what cut it; a window that ends before the kept days is a refusal, but of `logs`, whose times are not
   the server's. A window is `from`/`to`, the last `defaultWindowHours` when left out, echoed in the head line; that of
-  the counts then ends with the last whole minute, as the one still filling would order a list anew between its pages. A time is written and taken in one form, ISO 8601 in UTC
+  the counts then ends with the last whole minute, as the one still filling would order a list anew between its pages,
+  so a `from` in the filling minute is refused, and the refusal says where the window ends. A time is written and taken
+  in one form, ISO 8601 in UTC
   with milliseconds where it has any (`shown`, `time(shown:)`), so one an answer printed is the next call's argument as
   it stands. An argument given twice, at the CLI or in the API's URL, is refused, as one of the two would be left out in
   silence; in a JSON object, a verb's body or MCP's arguments, the reader of JSON has left one out before vigil sees it.
@@ -734,8 +736,9 @@ no quote.
 - Agent reads run on the pool's read-only connections, each interrupted past `queryTimeLimit` and answered
   `QUERY_TIMEOUT` (504; the CLI exits 1, as the call was no mistake), which names the arguments that would have read
   less: the last quarter of the window it asked, one operation, one project, lines of warn and above. Of a
-  service that stores `rowsPerDayBudget` rows a day no call passes it, measured on a database of `keptDays` such days:
-  the longest, a list of operations over all of them, adds up each minute's durations of each operation it lists, which
+  service that stores `rowsPerDayBudget` rows a day no call passes it, measured on a database of `keptDays` such days
+  whose service ran each of `maxOperationNames` names in every minute, for itself and for a service that calls it: the
+  longest, a list of operations over all of them, adds up each minute's durations of each operation it lists, which
   it reads side by side as `operation_minutes` is kept in its key's order (4). A reader in WAL mode never waits on the writer,
   so a read answers `BUSY` (503, with when to ask again) only when other reads held every reader for that whole time and it
   never ran (the lever's `crowded`). The interrupt is held on a Store of the test's own, and the answer through the entry

@@ -116,7 +116,8 @@ private func finding(_ id: FindingID, _ tx: ReadTx) throws -> Brief? {
       samples.append(
         try read(
           Sample(
-            of: .report(report.id, loggedAt: report.loggedAt, report.resolved),
+            of: .report(
+              report.id, loggedAt: report.loggedAt, isBodyKept: report.isBodyKept, report.resolved),
             receivedAt: report.receivedAt, release: release, instance: report.instance, trace: nil,
             lines: .ofItsInstance([])), traceID: report.traceID, span: nil))
     }

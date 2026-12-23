@@ -190,6 +190,11 @@ private func refusal(_ server: Server, token: String, _ arguments: [String]) asy
           + ["--from", "2026-12-23T08:00:00.120Z", "--to", "2026-12-23T08:00:00Z"], "from",
         "from 2026-12-23T08:00:00.120Z is after to 2026-12-23T08:00:00Z"
       ),
+      // no `to` was given, so the refusal names none
+      (
+        ["groups"] + ofShop + ["--from", "2126-01-01T00:00:00Z"], "from",
+        "where the window ends as to was left out: give an earlier --from"
+      ),
     ] as [([String], String, String)] {
       let refused = try await refusal(server, token: agent, arguments)
       #expect(refused.parameter == parameter, "\(arguments)")
@@ -265,6 +270,10 @@ private func refusal(_ server: Server, token: String, _ arguments: [String]) asy
     let pay = try await lines(
       server, token: agent, ["operations"] + ofShop + ["--name", "pay"] + wholeRun)
     #expect(try pay.records("problems").values("reason") == ["http 500"])
+    // a space at its ends is the name's own
+    let padded = try await refusal(
+      server, token: agent, ["operations"] + ofShop + ["--name", " pay "] + wholeRun)
+    #expect(padded.words.contains("has no operation \" pay \""), "\(padded.words)")
     #expect(try pay.records("problems").values("kept") == ["3"])
     #expect(try pay.records("by_hour").values("runs/sampled") == ["3/3"])
     #expect(try await messages(server, token: agent, "bank") == ["transfer line"])

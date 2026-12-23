@@ -27,3 +27,18 @@ private let minute = Timestamp(rawValue: 1_797_940_800_000_000)
   #expect(read.from == now.adding(-day))
   #expect(read.to == now)
 }
+
+/// A window that starts in the minute still filling holds no whole one, so it is refused, and as one whose end the call
+/// did not name: the refusal says where that end is, and not that a `to` was given.
+@Test func aWindowFromTheMinuteStillFillingIsRefusedByTheEndItLeftOut() {
+  let now = minute.adding(30_000_000)
+  let end = minute.adding(-1_000)
+  #expect(
+    throws: QueryRefusal.fromAfterTo(
+      Window(from: minute, to: end, keptFrom: nil), isToLeftOut: true)
+  ) { try window(from: minute, to: nil, now: now, by: .servers) }
+  #expect(
+    throws: QueryRefusal.fromAfterTo(
+      Window(from: minute, to: end, keptFrom: nil), isToLeftOut: false)
+  ) { try window(from: minute, to: end, now: now, by: .servers) }
+}

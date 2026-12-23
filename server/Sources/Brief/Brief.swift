@@ -311,8 +311,8 @@ public enum SampleLines: Equatable, Sendable {
 public struct Sample: Equatable, Sendable {
   public enum Of: Equatable, Sendable {
     /// `loggedAt` is a logged error's own time, by its install's clock, which its lines end at; nil for a platform's
-    /// report, whose lines end at its arrival.
-    case report(ReportID, loggedAt: Timestamp?, Resolved)
+    /// report, whose lines end at its arrival. `isBodyKept` is false of one the keep rule kept no body of, or no longer.
+    case report(ReportID, loggedAt: Timestamp?, isBodyKept: Bool, Resolved)
     /// Its instance's lines end when it ended, by the instance's clock.
     case operation(OperationRun)
   }
@@ -330,7 +330,7 @@ public struct Sample: Equatable, Sendable {
   /// later launch sends it; an operation's end.
   public var linesUntil: Timestamp {
     switch of {
-    case .report(_, let loggedAt, _): loggedAt ?? receivedAt
+    case .report(_, let loggedAt, _, _): loggedAt ?? receivedAt
     case .operation(let run): run.startedAt.adding(run.durationMicroseconds)
     }
   }

@@ -38,6 +38,7 @@ public struct BriefReport: Equatable, Sendable {
   public var instance: String
   /// Nil of one made in no trace, as a platform's is.
   public var traceID: String?
+  public var isBodyKept: Bool
   public var resolved: Resolved
 }
 
@@ -180,7 +181,8 @@ extension ReadTx {
   public func sampleReports(of group: GroupID, newest: Int) throws -> [BriefReport] {
     let read: SQL = """
       SELECT reports.id, reports.received_at, reports.logged_at, releases.version, releases.build,
-      reports.instance, reports.trace_id, reports.symbolication FROM reports JOIN releases ON releases.id = reports.release_id
+      reports.instance, reports.trace_id, reports.symbolication,
+      reports.blob_key IS NOT NULL AS body_kept FROM reports JOIN releases ON releases.id = reports.release_id
       WHERE reports.group_id = \(group.rawValue) AND json_extract(reports.symbolication, '$.done') IS NOT NULL
       """
     let rows =
@@ -199,7 +201,8 @@ extension ReadTx {
           id: id, receivedAt: try row.raw("received_at"), loggedAt: try row.rawIfAny("logged_at"),
           version: try row["version"],
           build: try row["build"],
-          instance: try row["instance"], traceID: try row["trace_id"], resolved: resolved))
+          instance: try row["instance"], traceID: try row["trace_id"],
+          isBodyKept: try row["body_kept"], resolved: resolved))
     }
     return reports
   }

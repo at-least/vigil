@@ -573,7 +573,7 @@ func sampleText(_ sample: Sample, of brief: Brief, _ trim: Trim, _ cuts: inout [
   let instance = brief.kind.instance
   let (subject, time): (String, String)
   switch sample.of {
-  case .report(let id, let loggedAt, _):
+  case .report(let id, let loggedAt, _, _):
     subject = "report \(id.rawValue)"
     time = loggedAt.map { "logged \(shown($0)) by its \(instance)'s clock, " } ?? ""
   case .operation(let run):
@@ -584,7 +584,7 @@ func sampleText(_ sample: Sample, of brief: Brief, _ trim: Trim, _ cuts: inout [
     "### \(subject.prefix(1).uppercased() + subject.dropFirst()), \(time)arrived \(shown(sample.receivedAt)), "
     + "\(instance) \(sample.instance.prefix(36))\n\n"
   switch sample.of {
-  case .report(let id, _, let resolved):
+  case .report(let id, _, _, let resolved):
     let (shown, text) = reportText(resolved, of: sample.release, trim)
     out += "Its release, then each exception, innermost frame first:\n\n"
     out += fenced(text)
@@ -630,7 +630,7 @@ func linesText(
   case .ofItsInstance(let all):
     let end =
       switch sample.of {
-      case .report(_, loggedAt: nil, _): "it arrived"
+      case .report(_, loggedAt: nil, _, _): "it arrived"
       case .report: "it was logged"
       case .operation: "it ended"
       }
@@ -768,9 +768,13 @@ func readFurtherText(_ brief: Brief) -> String {
     )
   }
   if let newest = brief.samples.last {
-    if case .report(let report, _, _) = newest.of {
+    if case .report(let report, _, let isBodyKept, _) = newest.of {
       calls.append(
-        ("vigil event --id \(report.rawValue)", "the newest sample's every frame, and its body"))
+        (
+          "vigil event --id \(report.rawValue)",
+          "the newest sample's every frame"
+            + (isBodyKept ? ", and its body" : "; its body is no longer kept")
+        ))
     }
     if let trace = newest.trace {
       calls.append(
