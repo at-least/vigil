@@ -402,4 +402,202 @@
       #expect(try batches(in: box.state.appending(path: "vigil.db")) == 3)
     }
   }
+
+  // MARK: - A log without its database
+
+  enum Loss: CaseIterable {
+    case fileDeleted, fileAndLogDeleted
+    /// The file and the log moved to one folder, which is then there or deleted.
+    case bothMoved, bothMovedAndDeleted
+    /// The log put aside by the command that vigil's refusal prints, once the file was deleted.
+    case fileDeletedAndLogPutAside
+
+    /// The commands that lose the file, given in vigil's folder.
+    var commands: String {
+      switch self {
+      case .fileDeleted: "rm vigil.db"
+      case .fileAndLogDeleted: "rm vigil.db vigil.db-wal"
+      case .bothMoved: "mkdir away; mv vigil.db vigil.db-wal away"
+      case .bothMovedAndDeleted: "mkdir away; mv vigil.db vigil.db-wal away; rm -r away"
+      case .fileDeletedAndLogPutAside: "rm vigil.db; mkdir left; mv vigil.db-wal left"
+      }
+    }
+  }
+
+  /// Gives the block of the lost database while batches go on to be sent, and answers what it did and how many were
+  /// answered 200 meanwhile.
+  private func holdWhileSending(to server: Server, key: String, box: Box) async throws -> (
+    held: (end: ChildEnd, text: String), answered: Int
+  ) {
+    let sending = Task { await sendUntilTheEnd(to: server, key: key) }
+    // the client asks a server that has ended again until its time is up, so the last one is not waited for
+    defer { sending.cancel() }
+    let held = try box.give(hold)
+    sending.cancel()
+    return (held, await sending.value)
+  }
+
+  /// Makes one file of what is held, by what the block printed, and puts it back; answers how many batches it holds.
+  private func putBackWhatIsHeld(_ held: String, box: Box) throws -> Int {
+    let lines = held.split(separator: "\n").filter { $0.hasPrefix("from=") }
+    let line = try #require(lines.last, "\(held)")
+    let copied = try box.give(upgrade, firstLine: String(line))
+    let version = try version(ofTheCopyIn: copied.text)
+    let away = try box.give(putAway)
+    let back = try box.give(putBack, firstLine: "v=\(version)")
+    guard back.text.contains("restored: ") else {
+      throw HarnessError(description: "not restored:\n\(away.text)\n\(back.text)")
+    }
+    return try batches(in: box.state.appending(path: "vigil.db"))
+  }
+
+  /// Every batch that vigil answered 200 until its end is in what goes back, and what was held is let go once vigil runs
+  /// on that.
+  @Test(arguments: Loss.allCases)
+  func whatVigilAnsweredOutlivesItsLostFile(_ loss: Loss) async throws {
+    try await withBox { server, box, key in
+      try await send(5, to: server, key: key)
+      try command(["bash", "-c", loss.commands], in: box.state)
+      try await send(5, to: server, key: key)
+      let (held, answered) = try await holdWhileSending(to: server, key: key, box: box)
+      #expect(held.end == .exited(0), "\(held.text)")
+      let kept = try putBackWhatIsHeld(held.text, box: box)
+      #expect(kept >= 10 + answered)
+
+      try await withServer(in: box.state) { restored in
+        try box.setUnit(try restored.processID)
+        let later = try box.give(hold)
+        #expect(later.end == .exited(1), "\(later.text)")
+        let letGo = try #require(later.text.firstMatch(of: /let go by: (.+)/), "\(later.text)")
+        #expect(try box.run(String(letGo.1)).end == .exited(0))
+        #expect(try box.holders() == [try restored.processID])
+        try await send(1, to: restored, key: key)
+      }
+    }
+  }
+
+  /// The section is begun again from its first line, in a new shell each time: where the stop failed, and once all is
+  /// copied.
+  @Test func theBlockOfALostDatabaseGoesOnWithWhatItHolds() async throws {
+    try await withBox { server, box, key in
+      try await send(5, to: server, key: key)
+      try FileManager.default.removeItem(at: box.state.appending(path: "vigil.db"))
+      try box.setFailing("stop")
+      let failed = try box.give(hold)
+      #expect(failed.end == .exited(1), "\(failed.text)")
+      #expect(failed.text.contains("give this block again"), "\(failed.text)")
+      try box.setFailing("")
+      try await send(5, to: server, key: key)
+      let (held, answered) = try await holdWhileSending(to: server, key: key, box: box)
+      #expect(held.end == .exited(0), "\(held.text)")
+      let again = try box.give(hold)
+      #expect(again.text == held.text)
+      #expect(try box.holders().count == 1)
+      #expect(try putBackWhatIsHeld(again.text, box: box) >= 10 + answered)
+    }
+  }
+
+  /// A vigil that was just started has a log with nothing in it, by which nothing tells that it is one: what vigil writes
+  /// there after it was taken hold of is kept too.
+  @Test func aLogThatIsStillEmptyIsHeld() async throws {
+    try await withBox { first, box, key in
+      try await send(5, to: first, key: key)
+      _ = try box.run(try box.changed("systemctl stop vigil"))
+      try await withServer(in: box.state) { server in
+        try box.setUnit(try server.processID)
+        try FileManager.default.removeItem(at: box.state.appending(path: "vigil.db"))
+        try box.setFailing("stop")
+        let failed = try box.give(hold)
+        #expect(failed.end == .exited(1), "\(failed.text)")
+        try box.setFailing("")
+        try await send(5, to: server, key: key)
+        let held = try box.give(hold)
+        #expect(try putBackWhatIsHeld(held.text, box: box) == 10)
+      }
+    }
+  }
+
+  /// A second vigil that was started by hand on the same file is named, and what it answered until its own end is held.
+  @Test func aSecondVigilOnTheLostDatabaseIsNamed() async throws {
+    try await withBox { server, box, key in
+      let other = box.state.appending(path: "second")
+      try FileManager.default.createDirectory(at: other, withIntermediateDirectories: false)
+      let same = "DATABASE_PATH=\(box.state.path)/vigil.db"
+      try await withServer(in: other, environment: [same]) { second in
+        let number = try second.processID
+        try await send(5, to: server, key: key)
+        try FileManager.default.removeItem(at: box.state.appending(path: "vigil.db"))
+        try await send(5, to: second, key: key)
+        let first = try box.give(hold)
+        #expect(first.end == .exited(1), "\(first.text)")
+        #expect(first.text.contains("\n\(number) "), "\(first.text)")
+        try await send(5, to: second, key: key)
+        try command(["bash", "-c", "kill \(number); tail --pid=\(number) -f /dev/null"])
+        let held = try box.give(hold)
+        #expect(held.end == .exited(0), "\(held.text)")
+        #expect(try putBackWhatIsHeld(held.text, box: box) == 15)
+      }
+    }
+  }
+
+  /// Where the unit does not run, the block says so, and holds the vigil whose number its first line has.
+  @Test func aVigilThatIsNotTheUnitsIsHeldByItsNumber() async throws {
+    try await withBox { server, box, key in
+      let number = try server.processID
+      try box.setUnit(0)
+      try await send(5, to: server, key: key)
+      try FileManager.default.removeItem(at: box.state.appending(path: "vigil.db"))
+      let first = try box.give(hold)
+      #expect(first.end == .exited(1), "\(first.text)")
+      #expect(first.text.contains("\n\(number) "), "\(first.text)")
+      let second = try box.give(hold, firstLine: "pid=\(number)")
+      #expect(second.text.contains("\n\(number) "), "\(second.text)")
+      try command(["bash", "-c", "kill \(number); tail --pid=\(number) -f /dev/null"])
+      let held = try box.give(hold)
+      #expect(try putBackWhatIsHeld(held.text, box: box) == 5)
+    }
+  }
+
+  enum Emptying: CaseIterable {
+    case emptied, emptiedAndDeleted
+    /// Emptied, and written again from the log by a vigil that ran on, so that it begins as a database does.
+    case emptiedAndWrittenAgain
+  }
+
+  /// What was in an emptied file is gone, and vigil may write its log into the file, at its end too: no copy is made of
+  /// either, the next step that is printed is an earlier copy, and the log is kept.
+  @Test(arguments: Emptying.allCases)
+  func anEmptiedDatabaseIsNoCopyAndItsLogIsKept(_ emptying: Emptying) async throws {
+    try await withBox { server, box, key in
+      try await send(5, to: server, key: key)
+      let file = box.state.appending(path: "vigil.db")
+      try command([
+        "dd", "if=\(file.path)", "of=\(box.state.path)/first-page", "bs=4096", "count=1",
+      ])
+      try command(["truncate", "-s", "0", file.path])
+      switch emptying {
+      case .emptied: break
+      case .emptiedAndDeleted: try FileManager.default.removeItem(at: file)
+      case .emptiedAndWrittenAgain:
+        // the first page as it was, which is what makes the rest pass for a database
+        try command([
+          "dd", "if=\(box.state.path)/first-page", "of=\(file.path)", "conv=notrunc",
+        ])
+      }
+      let held = try box.give(hold)
+      var last = held
+      if let line = held.text.split(separator: "\n").last(where: { $0.hasPrefix("from=") }) {
+        last = try box.give(upgrade, firstLine: String(line))
+      }
+      #expect(last.end == .exited(1), "\(last.text)")
+      #expect(last.text.contains("Restore puts an earlier copy"), "\(last.text)")
+      let left = try box.copies()
+      let copies = left.filter { $0.hasSuffix(".db") }
+      #expect(copies.isEmpty, "\(left)")
+      let folders = left.filter { $0.hasPrefix("vigil-held-") }
+      let folder = try #require(folders.first)
+      let log = try Data(contentsOf: box.root.appending(path: "\(folder)/log-before-the-stop"))
+      #expect(log.starts(with: [0x37, 0x7F, 0x06]))
+    }
+  }
 #endif

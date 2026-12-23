@@ -396,153 +396,120 @@ v=<version>-<time>
 
 ## A log without its database
 
-A command refuses vigil.db as missing or emptied, or the block of Upgrade or of Backup stops for that, and
-`pgrep -af 'vigil serve'` names a vigil that still runs. Until that is looked into, nothing stops or restarts it: a
-deleted file lives as long as a process holds it open, and is gone with the last. Nor is `sqlite3` given vigil.db's path
-by any command but this runbook's own, which look first whether the file is there and holds anything (`test -s`):
-beside a file that is missing or empty, SQLite deletes the log, vigil.db-wal, at the first statement that reads the
-database, a `SELECT` or a `VACUUM INTO` too, and leaves an empty vigil.db; `VACUUM INTO` then writes a copy with nothing
-in it and ends as if it had gone well. `-readonly` keeps the log beside a missing file alone, as it cannot open that, and
-not beside an empty one. Where `sqlite3` was given it already, all below holds as well: vigil holds the log that was
+A command refuses vigil.db as missing or emptied, or a block of this runbook sends you here. Nothing stops or restarts
+vigil then but the block below, nor is the box restarted: a deleted file lives as long as a process holds it open, and is
+gone with the last. Nor is `sqlite3` given vigil.db's path by any command but this runbook's own, which look first whether
+the file is there and holds anything (`test -s`): beside a file that is missing or empty, SQLite deletes the log,
+vigil.db-wal, at the first statement that reads the database, a `SELECT` or a `VACUUM INTO` too, and beside an empty one
+with `-readonly` as well. Where `sqlite3` was given it already, nothing below changes: vigil holds the log that was
 deleted as it holds the file.
 
 The paths here are step 4's; where `DATABASE_PATH` is another, or a link, the refusal names the file and the log. As root,
-all of it in one shell of bash, first for each number that pgrep names:
+in a shell of bash:
 
 ```
-pid=<the number>
-ls -l "/proc/$pid/fd"
+pid=$(systemctl show --property=MainPID --value vigil)
+(
+  set -euo pipefail
+  umask 077
+  trap 'echo "not done: once what is said above is mended, give this block again, which goes on with what is held" >&2' ERR
+  holder=$(find /proc/[0-9]*/fd -lname '/root/vigil-held-*/holder' 2> /dev/null | cut -d/ -f3 | sort -un || true)
+  if [ -z "$holder" ]; then
+    [ "$pid" != 0 ] || {
+      echo "vigil's unit does not run. Where a line below is a vigil that runs, give this block again with its number in the" >&2
+      echo "first line, pid=<number>. Where none is, nothing holds the file, and what a command of vigil refused with says what" >&2
+      echo "is done" >&2
+      pgrep -af 'vigil serve' >&2 || true
+      exit 1
+    }
+    grep -qzx 'DATABASE_PATH=/var/lib/vigil/vigil.db' "/proc/$pid/environ" || {
+      echo "nothing was done: $pid was not started on /var/lib/vigil/vigil.db, and is left alone" >&2
+      exit 1
+    }
+    held=$(mktemp -d "/root/vigil-held-$(date +%Y%m%dT%H%M%S)-XXXXXX")
+    # every file that vigil has open, but those that SQLite makes for a moment's use
+    holder=$(
+      for fd in "/proc/$pid/fd/"*; do
+        case $(readlink "$fd") in
+          */etilqs_*) ;;
+          /*) [ ! -f "$fd" ] || exec {n}< "$fd" ;;
+        esac
+      done
+      nohup sleep infinity > "$held/holder" 2>&1 < /dev/null &
+      echo $!
+    )
+  fi
+  held=$(dirname "$(readlink "/proc/$holder/fd/1")")
+  # which is the database and which the log is told by how each begins: the path of one that was moved or deleted is another
+  identify() {
+    file='' log=''
+    for fd in "/proc/$holder/fd/"*; do
+      case $([ ! -f "$fd" ] || head -c 16 "$fd" | od -An -v -tx1 | tr -d ' \n') in
+        53514c69746520666f726d6174203300) file=$fd ;;
+        377f0682* | 377f0683*) log=$fd ;;
+      esac
+    done
+  }
+  users() {
+    # taken before find starts, which has the files open too
+    local running=(/proc/[0-9]*/fd)
+    find -L "${running[@]}" -maxdepth 1 \( -samefile "${file:-$log}" -o -samefile "${log:-$file}" \) 2> /dev/null |
+      cut -d/ -f3 | sort -un | grep -vx "$holder" || true
+  }
+  identify
+  [ "$file$log" ] || {
+    kill "$holder"
+    echo "nothing was stopped: neither a database nor a log is among the files that vigil has open" >&2
+    exit 1
+  }
+  runs=$(systemctl show --property=MainPID --value vigil)
+  [ "$runs" = 0 ] || users | grep -x "$runs" > /dev/null || {
+    echo "nothing was done: vigil runs, and not on the files that are held. Where it runs on what Restore put there, they are" >&2
+    echo "let go by: kill $holder; runuser -u vigil -- rm -rf /var/lib/vigil/held" >&2
+    exit 1
+  }
+  # an emptied file may be written from the log as vigil ends
+  if [ "$log" ] && [ ! -e "$held/log-before-the-stop" ]; then
+    cp "$log" "$held/log.unchecked"
+    mv "$held/log.unchecked" "$held/log-before-the-stop"
+  fi
+  systemctl stop vigil
+  others=$(users)
+  [ -z "$others" ] || {
+    echo "these still have the held files open: end each, by kill <number>, then give this block again:" >&2
+    for each in $others; do echo "$each $(tr '\0' ' ' < "/proc/$each/cmdline")" >&2; done
+    exit 1
+  }
+  identify
+  cp "${file:-/dev/null}" "$held/vigil.db"
+  cp "${log:-/dev/null}" "$held/vigil.db-wal"
+  cmp "${file:-/dev/null}" "$held/vigil.db"
+  cmp "${log:-/dev/null}" "$held/vigil.db-wal"
+  [ "$file" ] || {
+    echo "vigil.db was emptied, and what was not in its log is gone: Restore puts an earlier copy there. The log is kept in" >&2
+    echo "$held, where what came after that copy is read by hand" >&2
+    exit 1
+  }
+  tar -C "$held" -cf - vigil.db vigil.db-wal | runuser -u vigil -- bash -c \
+    'rm -rf /var/lib/vigil/held && mkdir /var/lib/vigil/held && tar -C /var/lib/vigil/held -xf -'
+  echo "held by $holder, and copied to $held. Upgrade's block makes one file of the copies: give it with this first line:"
+  echo "from=/var/lib/vigil/held/vigil.db"
+)
 ```
 
-One of the numbers there leads to `/var/lib/vigil/vigil.db-wal`, with `(deleted)` after it or not: this is the log, and
-its number is `<m>` below. This vigil runs on the database that the log belongs to. Where none does, this prints the
-path that it was started with:
+- Before it stops anything, it has a `sleep` hold every file that vigil has open, which outlives vigil and this shell:
+  whatever deletes, moves or empties a path afterwards, what vigil answered until its end is there. It may be given again
+  at any time, in any shell, and goes on with what is held. What it says last is what comes next.
+- Where Upgrade's block then ends with `copied:`, that is a copy like every other, of all that was held, and goes back by
+  Restore. Where it ends with a refusal, the two files are no whole database, as where vigil.db was emptied and vigil wrote
+  a part of it again: Restore puts an earlier copy there, and what came after that copy is read by hand in
+  /root/vigil-held-….
+- Once vigil runs on what Restore put there, this block, given again, says how what is held is let go. A file that was
+  moved is left where it lies: it lacks what was in the log, and is no copy to go back to.
 
-```
-grep -z '^DATABASE_PATH=' "/proc/$pid/environ" | tr '\0' '\n'
-```
-
-Where that is another than /var/lib/vigil/vigil.db, it runs on another database (it was started by hand on one of its own,
-or `DATABASE_PATH` was changed since): it is left alone, and its file is never put beside this log, by which SQLite would
-cut it and put this database's pages into it, with no error, and then delete the log.
-
-Where it is /var/lib/vigil/vigil.db, and one number leads to a vigil.db-wal in another folder, or two lead to `/`, the
-file and its log were moved together, and a stop loses nothing: every vigil that holds them is stopped, and both are moved
-back to /var/lib/vigil, by `mv -T` each, before vigil is started. For a number that leads to `/`,
-`find -H / -samefile "/proc/$pid/fd/<number>" 2> /dev/null` names the file, while vigil runs.
-
-Where no vigil holds the log, nothing below is done, and the refusal of a command (`vigil-admin token list`) says the
-rest.
-
-More than one may hold it: `serve` keeps a second vigil from its `BLOB_DIR`, not from its database, so one started with
-another `BLOB_DIR` runs on the same file. `pid` is any one of them.
-
-The database's own file is, of the numbers that lead to `/var/lib/vigil/vigil.db`, to another file or to `/`, with
-`(deleted)` after it or not, the one by which `head -c 15 "/proc/$pid/fd/<n>"` prints `SQLite format 3`: this is `<n>`
-below. Where the one of vigil.db prints nothing, the file was emptied, and this section's last part is done in place of
-the next.
-
-**The file is whole: it was deleted or moved, and vigil writes on to it.** `ls` shows its number leading to a path that
-ends in `(deleted)`, to another path, or to `/` alone, a place that vigil does not see. What lies on another disk is a
-copy that lacks what vigil wrote since. The file and its log are held, vigil is stopped, and both are copied:
-
-```
-kept=/root/vigil-kept-$(date +%Y%m%dT%H%M%S); mkdir "$kept"
-held=; exec 9< "/proc/$pid/fd/<n>" 8< "/proc/$pid/fd/<m>"
-[ "$(head -c 15 /proc/$$/fd/9)" = 'SQLite format 3' ] &&
-  [[ "$(readlink /proc/$$/fd/8)" = /var/lib/vigil/vigil.db-wal* ]] && held=yes; echo "held: $held"
-[ "$held" ] && [ -z "$holder" ] && { nohup sleep infinity > /dev/null 2>&1 & holder=$!; }
-[ "$held" ] && systemctl stop vigil
-[ "$held" ] && ! find /proc/[0-9]*/fd -lname '/var/lib/vigil/vigil.db-wal*' -perm -u=w 2> /dev/null | grep . &&
-  cp /proc/$$/fd/9 "$kept/vigil.db" && cp /proc/$$/fd/8 "$kept/vigil.db-wal" && ls -l "$kept"
-```
-
-- This shell and a `sleep` it leaves behind hold the file and the log too, so both outlive vigil, whatever deletes or
-  moves them. Where `held:` has no `yes`, a number is wrong, and no line after it does anything: the block is given again
-  with the right ones.
-- Nothing below is done until both copies are listed. Where paths `/proc/<number>/fd/…` are printed in their place, that
-  process still writes to the log: a vigil that is not the unit's (`systemctl show --property=MainPID --value vigil`
-  prints another number) is stopped by `kill <its number>`. Then, or once what else failed is mended (a full disk), the
-  last command, from `[ "$held" ] && ! find` on, is given again alone.
-- The whole block may be given again too, in the same shell, before Restore's `mv` below: its `exec` then finds no such
-  file, the shell holds on to the two it has, and the copies go to a new folder.
-- The copies are made after the stop, so what vigil answered until its end is in them.
-
-Where the session is lost, a new shell of root's finds the `sleep` that holds both, the number whose 8 leads to a
-vigil.db-wal; where none is printed, vigil was not stopped, and the section is begun again:
-
-```
-for each in $(pgrep -x sleep); do ls -l "/proc/$each/fd/8" "/proc/$each/fd/9" 2> /dev/null; done
-```
-
-That `sleep` is not killed before it is known whether a vigil still runs on the file that it holds:
-
-```
-holder=<the number of that sleep>
-for each in $(pgrep -x vigil); do for fd in "/proc/$each/fd/"*; do
-  [ "$fd" -ef "/proc/$holder/fd/9" ] && { echo "$each still runs on the held file"; break; }
-done; done
-```
-
-Each that it names was never stopped, and is stopped as above, the unit's by `systemctl stop vigil`. Where it names none
-and `systemctl is-active vigil` says `active`, vigil was started on the copies already: only the `sleep` is left to end, by
-`kill "$holder"`, and nothing below is done, as it would take away what vigil stored since. Else what follows is done in
-this shell, after the copies are made once more, from that `sleep`, wherever the log lies now:
-
-```
-kept=/root/vigil-kept-$(date +%Y%m%dT%H%M%S); mkdir "$kept"
-! find /proc/[0-9]*/fd -lname '/var/lib/vigil/vigil.db-wal*' -perm -u=w 2> /dev/null | grep . &&
-  cp "/proc/$holder/fd/9" "$kept/vigil.db" && cp "/proc/$holder/fd/8" "$kept/vigil.db-wal" && ls -l "$kept"
-```
-
-A path that it prints in place of the copies is a vigil that still writes: it is stopped, and the last command is given
-again.
-
-The two copies are one database: the log fits this copy of the file and no other, and the file without it may lack the
-last writes. They go back together, under names that fit. First Restore's first
-block, then what follows, which installs nothing where it prints a path.
-
-```
-! ls -d /var/lib/vigil/vigil.db* 2> /dev/null | grep . &&
-  install -T -o vigil -g vigil -m 0640 "$kept/vigil.db" /var/lib/vigil/vigil.db &&
-  install -T -o vigil -g vigil -m 0640 "$kept/vigil.db-wal" /var/lib/vigil/vigil.db-wal &&
-  systemctl start vigil
-curl -fsS http://127.0.0.1:9003/health
-```
-
-Where a step fails, vigil is not started, and `$kept` still holds both. Once vigil runs on them, `kill "$holder"; holder=;
-exec 9<&- 8<&-` lets the old file and its log go. A file that was moved is left where it lies, without what is in the
-log: it is no copy to go back to.
-
-**The file is empty: it was emptied in place, or before it was deleted.** What was not in the log is gone. The log is
-held, and copied before the stop, as vigil may write it into the emptied file as it ends, and delete it:
-
-```
-kept=/root/vigil-kept-$(date +%Y%m%dT%H%M%S); mkdir "$kept"
-exec 8< "/proc/$pid/fd/<m>"
-[[ "$(readlink /proc/$$/fd/8)" = /var/lib/vigil/vigil.db-wal* ]] &&
-  cp /proc/$$/fd/8 "$kept/vigil.db-wal" && ls -l "$kept" && systemctl stop vigil
-```
-
-Another vigil that holds the log is stopped too. Then, in the same shell, the log is copied as it was at the end, with
-what vigil answered since the first copy:
-
-```
-cp /proc/$$/fd/8 "$kept/vigil.db-wal-at-the-end" && ls -l "$kept" && exec 8<&-
-```
-
-What the stop leaves at vigil.db's path is made of the log alone:
-nothing, for a deleted file, or a file still empty, or no database, or a damaged one, or one that opens. vigil is never
-started on it, not where it opens either. Restore moves it away and puts a copy or a backup there; the kept logs fit
-neither, and are for reading by hand what came after it.
-
-*Tried on Linux with the release binary: the file deleted, moved and emptied, each with its log there and with the log
-deleted by `sqlite3` (3.46.1; what it does to a log was seen of 3.53.4 too); the file moved together with its log; two
-vigils on one database; the block with a wrong number, and given twice; a new shell, before vigil's stop, before
-Restore's `mv`, after it, and once vigil runs on the copies; a full disk at the `mv`; and a vigil in a mount namespace of
-its own, whose file was deleted and moved out of what it sees. Not on the box, nor with systemd's own stop, the unit's own namespace, or
-a user `vigil` beside root: `/proc` shows a unit's files by the paths of its namespace, which should be those above
-where the unit is deploy/vigil.service's.*
+The tests run the blocks of Upgrade, Restore, Backup and this section on Linux (AcceptanceTests' RunbookBlockTests), with
+stand-ins for `systemctl`, `runuser`, `curl` and the owners of `install`. What nobody ran: the box, systemd's own stop, the
+unit's own mount namespace, and root beside a user `vigil`.
 
 ## Backup
 
