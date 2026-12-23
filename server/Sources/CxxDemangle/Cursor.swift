@@ -4,6 +4,8 @@
 struct Cursor {
   private let bytes: [UInt8]
   private let end: Int
+  /// Where the digits that end the bytes begin; `end` where the last byte is none.
+  private let endingDigits: Int
   private(set) var position: Int
 
   init(_ bytes: [UInt8], from start: Int, to end: Int) {
@@ -12,6 +14,12 @@ struct Cursor {
     }
     self.bytes = bytes
     self.end = end
+    // no more turns than the name has bytes, once a name
+    var digits = end
+    while digits > start, isDigit(Unicode.Scalar(bytes[digits - 1])) {
+      digits -= 1
+    }
+    endingDigits = digits
     position = start
   }
 
@@ -143,10 +151,9 @@ struct Cursor {
   mutating func skipDiscriminator() throws(DemangleError) {
     if peek() != "_" {
       // clang can emit a discriminator at the end of the name with no underscore.
-      for i in 0..<remaining where !isDigit(peek(ahead: i)) {
-        return
+      if position >= endingDigits {
+        advance(remaining)
       }
-      advance(remaining)
       return
     }
     let start = position

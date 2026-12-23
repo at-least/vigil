@@ -24,6 +24,24 @@ public enum Crafted {
     return "_Z1fIJEEvZ\(name)E1x"
   }
 
+  /// A C++ name of a function whose one template argument is the character A written with `digits` leading zeros, and
+  /// whose return type names it `uses` times in a char array's initializer, 2 bytes each: read for each, the literal is
+  /// `digits` * `uses` digits.
+  public static func cxxNameOfASharedLongLiteral(digits: Int, uses: Int) -> String {
+    "_Z1fILc" + String(repeating: "0", count: digits) + "65EEvDTtlA\(uses)_c"
+      + String(repeating: "T_", count: uses) + "EE"
+  }
+
+  /// A C++ name of `locals` local names, each in the function of the one before, all of which end where `digits` digits
+  /// follow, which are the next name's length and no discriminator; they lie in the template arguments of `casts` cast
+  /// operators, each of which reads what is in it twice.
+  public static func cxxNameOfLocalNamesBeforeDigits(locals: Int, digits: Int, casts: Int) -> String
+  {
+    "_ZTVN1ACI1" + String(repeating: "N1AcvT_I", count: casts)
+      + String(repeating: "Z1fE", count: locals) + "1x" + String(repeating: "0", count: digits)
+      + "1y" + String(repeating: "EE", count: casts) + "E"
+  }
+
   /// A Swift name of a tuple of `runs` times 2,047 elements, 6 bytes a run, taken as a function's parameters, whose
   /// labels are taken off the tuple one by one.
   public static func swiftNameOfRepeatedParameters(runs: Int) -> String {

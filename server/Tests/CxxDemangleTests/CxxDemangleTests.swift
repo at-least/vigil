@@ -405,6 +405,25 @@ private func demangleWithin(_ name: String) async -> Result<String, DemangleErro
     await demangleWithin(Crafted.cxxNameOfSharedEmptyPacks(levels: 30)) == .failure(.tooLarge))
 }
 
+/// A literal's text is read once for each place that names it, leading zeros and all.
+@Test func aNameWhoseLongLiteralIsReadForEachUseIsRefused() {
+  #expect(
+    demangled(Crafted.cxxNameOfASharedLongLiteral(digits: 1, uses: 2))
+      == .success("void f<(char)065>(decltype (\"AA\"))"))
+  #expect(
+    demangled(Crafted.cxxNameOfASharedLongLiteral(digits: 4_000, uses: 1_900))
+      == .failure(.tooLarge))
+}
+
+/// Digits right after a local name are its discriminator where they end the name, as clang writes one without its
+/// underscore, and else are left for what follows, here the next template argument's length.
+@Test func digitsAfterALocalNameAreItsDiscriminatorOnlyAtTheNamesEnd() {
+  #expect(demangled("_ZZ1fvE1x") == .success("f()::x"))
+  #expect(demangled("_ZZ1fvE1x12") == .success("f()::x"))
+  #expect(demangled("_Z1gIZ1fvE1x01yEvv") == .success("void g<f()::x, y>()"))
+  #expect(demangled("_ZZ1fvE1x01y") == .success("f()::x(y)"))
+}
+
 /// A cast's template arguments with no second set after them are read again by the prefix, the nodes of the first
 /// reading kept: each level reads the one inside it twice, about 6 * 2^levels nodes.
 private func castArgumentsReadTwice(_ levels: Int) -> String {

@@ -1108,6 +1108,8 @@ private struct Printer {
       guard case .literal(_, let value, false) = nodes[e] else {
         return false
       }
+      // its text is read whole, and its zeros are as many as the name has bytes
+      try budget.draw(steps: value.utf8.count)
       guard let value = Int(value), (0...255).contains(value) else {
         return false
       }

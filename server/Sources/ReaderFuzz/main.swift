@@ -267,6 +267,13 @@ func crafted() -> [Input] {
       kind: .cxxNames, name: "cxx-name-of-shared-empty-packs",
       bytes: Array(Crafted.cxxNameOfSharedEmptyPacks(levels: 60).utf8)),
     Input(
+      kind: .cxxNames, name: "cxx-name-of-a-shared-long-literal",
+      bytes: Array(Crafted.cxxNameOfASharedLongLiteral(digits: 4_000, uses: 1_900).utf8)),
+    Input(
+      kind: .cxxNames, name: "cxx-name-of-local-names-before-digits",
+      bytes: Array(
+        Crafted.cxxNameOfLocalNamesBeforeDigits(locals: 100, digits: 6_000, casts: 6).utf8)),
+    Input(
       kind: .swiftNames, name: "swift-name-of-repeated-parameters",
       bytes: Array(Crafted.swiftNameOfRepeatedParameters(runs: 1_000).utf8)),
   ]
