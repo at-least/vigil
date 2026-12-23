@@ -112,6 +112,15 @@ func storage(_ name: String) -> UnsafeRawPointer? {
   #expect(budget.bytesSpent < 200_000)
 }
 
+/// 100 relocation sections of 1,001 relocations each, the first of which names no symbol.
+@Test func aRelocationIsDrawnForWhatReadingItCosts() {
+  let bytes = Crafted.elfRelocations(count: 100, symbols: 1_000)
+  var budget = WorkBudget(reading: bytes.count)
+  // .debug_info holds no unit, so the DWARF is malformed once the relocations are applied
+  #expect(throws: SymbolFileError.self) { try readTable(bytes, budget: &budget) }
+  #expect(budget.stepsSpent >= 100 * 1_001 * stepsPerRelocation)
+}
+
 /// Relocation sections over the symbol table's bytes make work the square of the file's size: the budget is what a file's
 /// bytes give it, without the base that lets a small file's square pass.
 @Test func relocationsSharingTheirBytesAreRefused() {

@@ -18,7 +18,8 @@ import Tombstone
 import VigilWire
 
 /// One input may take this much processor time: a spent budget of the largest fixture takes well under it in a debug
-/// build. The clock's time would also count what other programs of a busy machine run meanwhile; an input that waits
+/// build. A crafted input is as small as shows its fault, a second or two in a debug build of a quiet machine, as the same
+/// work takes several times the processor time on a busy one. The clock's time would also count what other programs of a busy machine run meanwhile; an input that waits
 /// for ever is ended by the gate's bound of the whole run.
 let secondsPerInput: Double = 20
 /// The process may grow this far: a budget's bytes, and room for what the readers keep beside them.
@@ -251,7 +252,7 @@ func crafted() -> [Input] {
       bytes: Crafted.elfCompressedRelocations(count: 1, claim: 240_000_000)),
     Input(
       kind: .symbolFile, name: "elf-relocations",
-      bytes: Crafted.elfRelocations(count: 3_000, symbols: 3_000)),
+      bytes: Crafted.elfRelocations(count: 500, symbols: 1_000)),
     Input(
       kind: .symbolFile, name: "elf-compressed-relocations",
       bytes: Crafted.elfCompressedRelocations(count: 500, claim: 2_400_000)),

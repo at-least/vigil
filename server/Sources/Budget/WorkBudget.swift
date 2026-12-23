@@ -154,6 +154,9 @@ public let stepsPerEntry = 8
 /// Reading a string, an offset or an address that an attribute names by where it lies in another section.
 public let stepsPerLookup = 2
 /// Decoding a header of a mapping as JSON, however short it is.
+/// Reading a relocation of a section and applying it: many sections of them may lie over the same bytes, so a file may be
+/// full of them, and at one step each took 16 ns, near three times a step of a file full of inlined calls on that machine.
+public let stepsPerRelocation = 2
 public let stepsPerJSONDecoded = 96
 
 /// What one mangled name may spend. Of the names recorded under server/testdata, the 1,000 of Swift's spend at most 6,151

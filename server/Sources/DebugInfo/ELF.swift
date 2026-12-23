@@ -645,7 +645,7 @@ struct ELFFile {
     }
     var r = ByteCursor(relocations, order: order, name: "ELF relocations")
     while r.remaining > 0 {
-      try budget.draw()
+      try budget.draw(steps: stepsPerRelocation)
       let offset: UInt64
       let symbolNumber: UInt64
       let type: UInt64

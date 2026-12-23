@@ -1628,7 +1628,7 @@ Each was met in the Go server this one replaces or in the Swift ports, but 16, w
   reader takes its `WorkBudget` from its caller, none but Symbolicate (which gives each symbol file one of its size)
   making one. The check sees that a turn draws and not how much: a turn that does more than read a few bytes draws for it (the depth of
     the heap that orders a function's inlined calls, `stepsPerEntry` for an entry of the DWARF and again for finding it by
-    its offset, `stepsPerLookup`, `stepsPerJSONDecoded`, the bytes of names that are sorted), so that a step takes some
+    its offset, `stepsPerLookup`, `stepsPerRelocation`, `stepsPerJSONDecoded`, the bytes of names that are sorted), so that a step takes some
     10 ns of a release build, as it was measured to in the crafted files; `ReaderFuzz`'s bound of an input's time
     alone is held. Iteration by another closure (`map`, `filter`) or by recursion is held by the crafted inputs' tests
     and by `ReaderFuzz`, an executable target the gate runs after the tests: the crafted inputs, then 5 s of random mutations of server/testdata's fixtures (a bit, a byte, a large integer, an inflated
