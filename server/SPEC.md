@@ -958,8 +958,9 @@ app's, as any app binary holds an app key and one forged record would make a ser
   the operation name and its origin, with how many more came, which ingest adds to the counts of the minute it takes the
   batch in, as it counts every record (`error_minutes`, `group_releases`, `operation_minutes`' `problems`) and stores no
   row for (a site's first message goes with its count, which titles a group that no error sent whole has made): a
-  server's loop would otherwise send every request whole, and its counts stay whole. An error logged in no span is under
-  the same cap of its site, and past it counted the same. A sampled trace is sent whole whatever the cap, as
+  server's loop would otherwise send every request whole, and its counts stay whole. An error logged in no span and
+  outside the sample is under the same cap of its site, and past it counted the same; a sampled one is sent whatever the
+  cap, as a sampled trace is. A sampled trace is sent whole whatever the cap, as
   `failure_rate`'s population is the sampled traces and a cap on them would bias it. A trace held past `maxHeldTrace`,
   or of `maxHeldRecords` records or `maxHeldBytes` bytes (guesses, measured on no server), is sent or left on what it
   holds; what follows keeps its sampling, and a later part that holds a problem is sent all the same. A line written in no span is sent when it is a
