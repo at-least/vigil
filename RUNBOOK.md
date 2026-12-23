@@ -237,7 +237,9 @@ cp /opt/vigil/bin/vigil /root/vigil-$v.bin
 - `VACUUM INTO` copies one consistent snapshot of the live WAL database in a single read transaction while vigil
   keeps writing; the CLI's `.backup` starts over each time another connection writes, which ingest does all the time.
 - Going back needs no copy of blobs/: a body is written under a new key and never changed, so a file the restored
-  database does not name is swept with its day.
+  database does not name is swept with its day. A row that it does name may lack its file, as vigil may have deleted that
+  since: the body of a report that waited when the copy was made, was read after and is not kept, the bodies of a day it
+  swept. Backup says what vigil does with such a row.
 - The schema is version 1 (`PRAGMA user_version`), edited in place until the switch (server/SPEC.md section 10, stage
   27): until then an upgrade that changes it starts on a new database: the old file and the -wal, -shm and -journal
   beside it moved to a folder of their own, by Restore's first commands, then `vigil-admin init`, which refuses while a
