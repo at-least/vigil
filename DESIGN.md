@@ -112,9 +112,10 @@ server/Sources/TracedServer/Main.swift is a whole one, with Hummingbird, which v
   function: String = #function, line: UInt = #line` and passes them on.
 - Of a request its span sends the path, the user agent, the method, the status and the sizes, as the middleware records
   them. Its query string and its caller's address and port are left out whatever records them on a span, by name:
-  OpenTelemetry's attributes of them, and the headers that proxies and content networks write a caller's address in, both
-  listed in sdk/swift-server/Sources/VigilServer/Request.swift; so is a database's connection string, for the password in
-  it. Of a URL under one of the names listed there, the headers `referer` and `location` among them, the query, the
+  OpenTelemetry's attributes of them, and the headers that proxies and content networks write a caller's address in,
+  both listed in sdk/swift-server/Sources/VigilServer/Request.swift; so are the connection strings of a database and of
+  a broker, for the password in them, and an answer's `link`, `refresh` and `hx-location`, which hold a URL among other
+  things. Of a URL under one of the names listed there, the headers `referer` and `location` among them, the query, the
   fragment and a user and password before the host are cut. An attribute of any other name is sent as it is, a URL with
   its query too, and so is any other header the server has its middleware record, `cookie` and `authorization` among
   them. Each header it has `LogRequestsMiddleware` write is sent whole, `x-forwarded-for` and `referer` too.

@@ -18,9 +18,8 @@ private let attributeSendings: [String: Sending] = {
     "url.query": .leftOut, "url.fragment": .leftOut,
     "url.full": .throughPath, "url.original": .throughPath, "url.path": .throughPath,
     "http.url": .throughPath, "http.target": .throughPath,
-    "messaging.url": .throughPath,
-    // how a database is connected to, a password with it, and often no URL that could be cut
-    "db.connection_string": .leftOut, "db.url": .leftOut,
+    // how a database or a broker is connected to, a password with it, and often no one URL that could be cut
+    "db.connection_string": .leftOut, "db.url": .leftOut, "messaging.url": .leftOut,
     // the caller's, whatever span they stand on: a part of an address (`prefix`) and its host's name (`domain`, `name`)
     // count as the address, here and below
     "client.address": .leftOut, "client.port": .leftOut, "client.prefix": .leftOut,
@@ -45,7 +44,7 @@ private let attributeSendings: [String: Sending] = {
   ]
   for (prefixes, headers, sending) in [
     (requests, callerHeaders, Sending.leftOut), (requests, requestURLHeaders, .throughPath),
-    (answers, answerURLHeaders, .throughPath),
+    (answers, answerURLHeaders, .throughPath), (answers, answerHeadersWithAURLInside, .leftOut),
   ] {
     for prefix in prefixes {
       for header in headers {
@@ -76,13 +75,15 @@ private let callerHeaders = [
   "ali-cdn-real-ip",  // Alibaba Cloud
   "eo-connecting-ip",  // Tencent's EdgeOne
   "client-ip",  // Azure App Service
+  "x-original-for",  // ASP.NET Core's forwarded-headers middleware
   "x-azure-clientip", "x-azure-socketip",  // Azure Front Door
   "x-appengine-user-ip",  // App Engine
   "do-connecting-ip",  // DigitalOcean
   "fly-client-ip",  // Fly.io
   "x-nf-client-connection-ip",  // Netlify
   "x-vercel-forwarded-for",  // Vercel
-  // no document of a writer's was found of these: proxies are set up to write them, and each name says what it holds
+  // no document of a writer's was found of these: proxies are set up to write them, and each name says what it holds, but
+  // for `x-forwarded`, a variant of `forwarded`
   "x-client-ip", "proxy-client-ip", "forwarded-for", "x-forwarded", "x-forwarded-client-ip",
   "x-real-port", "x-remote-ip", "x-remote-addr", "x-originating-ip",
 ]
@@ -103,13 +104,21 @@ private let requestURLHeaders = [
 /// The same of an answer: a redirect, or the URL a page is told to show, repeats the query it was asked with.
 private let answerURLHeaders = [
   "location", "content-location",  // RFC 9110
-  "hx-location", "hx-push-url", "hx-redirect", "hx-replace-url",  // htmx
+  "hx-push-url", "hx-redirect", "hx-replace-url",  // htmx
+]
+
+/// An answer's headers that hold such a URL among other things, so that no cut finds its query and its password.
+private let answerHeadersWithAURLInside = [
+  "link",  // RFC 8288: `</orders?page=2>; rel="next"`
+  "refresh",  // HTML: `5; url=/orders?page=2`
+  "hx-location",  // htmx: a path, or a JSON object with `path`, `values` and `headers`
 ]
 
 extension SpanAttributes {
   /// What is sent of a span's attributes, whoever put them there: all but a request's query string and its caller's
-  /// address and port, which are its user's data, and a database's connection string, for its password. A URL is cut after
-  /// its path and loses the user and password it names.
+  /// address and port, which are its user's data, the connection string of a database or a broker, for its password, and
+  /// an answer's headers that hold a URL among other things. A URL under one of the table's names is cut after its path
+  /// and loses the user and password it names; under any other name it is sent as it is.
   func sentPairs(ofKind kind: SpanKind) -> [(key: String, value: String)] {
     // a consumer's other end is the broker, as the conventions have a messaging span's
     let isOfACallMade = kind == .client || kind == .producer || kind == .consumer

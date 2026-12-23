@@ -62,6 +62,7 @@ func aCallersAddressIsNotSentUnderAnyOfItsNames(_ name: String) throws {
   "cf-connecting-ip",
   "cf-connecting-ipv6", "cf-pseudo-ipv4", "cloudfront-viewer-address", "fastly-client-ip",
   "incap-client-ip", "x-sucuri-clientip", "ali-cdn-real-ip", "eo-connecting-ip", "client-ip",
+  "x-original-for",
   "x-azure-clientip", "x-azure-socketip", "x-appengine-user-ip", "do-connecting-ip",
   "fly-client-ip", "x-nf-client-connection-ip", "x-vercel-forwarded-for",
   "x-client-ip", "proxy-client-ip", "forwarded-for", "x-forwarded", "x-forwarded-client-ip",
@@ -106,7 +107,7 @@ func theAddressOfAServerCalledIsSentAndACallersIsNot(_ name: String) throws {
 }
 
 @Test(arguments: [
-  "url.full", "url.original", "url.path", "http.url", "http.target", "messaging.url",
+  "url.full", "url.original", "url.path", "http.url", "http.target",
   "http.request.header.referer", "http.request.header.hx-current-url",
   "http.request.header.hx_current_url", "http.request.header.x-original-url",
   "http.request.header.x-original-uri", "http.request.header.x-forwarded-uri",
@@ -115,8 +116,8 @@ func theAddressOfAServerCalledIsSentAndACallersIsNot(_ name: String) throws {
   "http.request.header.x-original-path",
   "http.response.header.location", "http.response.header.content-location",
   "http.response.header.content_location",
-  "http.response.header.hx-location", "http.response.header.hx-push-url",
-  "http.response.header.hx-redirect", "http.response.header.hx-replace-url",
+  "http.response.header.hx-push-url", "http.response.header.hx-redirect",
+  "http.response.header.hx-replace-url",
   "rpc.request.header.referer", "rpc.response.header.location", "rpc.response.metadata.location",
   "rpc.grpc.response.metadata.location", "rpc.connect_rpc.response.metadata.location",
 ])
@@ -155,13 +156,43 @@ func aURLIsCutAfterItsPath(_ name: String) throws {
   }
 }
 
-/// It may hold a password, and has no form that one could be cut out of.
-@Test(arguments: ["db.connection_string", "db.url"])
-func aDatabasesConnectionStringIsNotSent(_ name: String) throws {
+/// It may hold a password, and has no one form that a password could be cut out of.
+@Test(arguments: ["db.connection_string", "db.url", "messaging.url"])
+func aConnectionStringIsNotSent(_ name: String) throws {
+  for kind in spanKinds {
+    for string in [
+      "Server=db;User=ann;Password=k3yword", "mysql://ann:k3yword@db.example:3306",
+      // a list of brokers
+      "failover:(tcp://ann:k3yword@a.example:61616,tcp://ann:k3yword@b.example:61616)",
+    ] {
+      #expect(
+        try sent([name: .string(string), "server.address": "db"], ofKind: kind) == [
+          "server.address": "db"
+        ],
+        "\(kind): \(string)")
+    }
+  }
+}
+
+/// Each holds a URL among other things, which repeats the request's query.
+@Test(
+  arguments: [
+    "http.response.header.", "rpc.response.header.", "rpc.response.metadata.",
+    "rpc.grpc.response.metadata.", "rpc.connect_rpc.response.metadata.",
+  ],
+  [
+    ("hx-location", #"{"path":"/orders","values":{"coupon":"k3yword"}}"#),
+    ("hx-location", #"{"path":"https://ann:k3yword@shop.example/a"}"#),
+    ("hx_location", "/orders?coupon=k3yword"),
+    ("link", #"</orders?coupon=k3yword&page=2>; rel="next""#),
+    ("refresh", "5; url=/orders?coupon=k3yword"),
+  ])
+func anAnswersHeaderWithAURLInsideIsNotSent(
+  _ prefix: String, _ header: (name: String, value: String)
+) throws {
   for kind in spanKinds {
     #expect(
-      try sent([name: "Server=db;User=ann;Password=k3yword", "db.system": "mssql"], ofKind: kind)
-        == ["db.system": "mssql"])
+      try sent([prefix + header.name: .string(header.value)], ofKind: kind).isEmpty, "\(kind)")
   }
 }
 
