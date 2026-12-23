@@ -65,8 +65,9 @@
     } ?? false
 
   /// Runs `body` with a stand-in for the emulator's script, whose Android has booted at once, and one for adb, whose
-  /// server is a sleep and whose `adb devices` ends with `devicesEnd`. The script holds `outside`.emulator open for writing and the server `outside`.adb, and the script
-  /// is killed 2 s after `ending` is there, as a booted emulator takes that long to end once asked.
+  /// server is a sleep and whose `adb devices` ends with `devicesEnd`. The script holds `outside`.emulator
+  /// open for writing and the server `outside`.adb, and the script is killed 2 s after `ending` is there, as a booted
+  /// emulator takes that long to end once asked.
   private func withStandIn(
     devicesEnd: Int = 0, _ body: (_ ending: URL) async throws -> Void
   ) async throws {
@@ -117,10 +118,11 @@
 
   /// Runs `body` with adb itself, but for the commands `standIns` answers, cases of a shell's `case`, and a stand-in for the
   /// emulator's script, which first runs adb with the words `first` and then runs `adb devices` over and over, as an
-  /// emulator runs adb commands of its own, with a line in `calls` after each, its exit status.
+  /// emulator runs adb commands of its own, with a line in `calls` after each, its exit status. `calls` is a link to a file
+  /// in the run's folder, as withEmulator refuses one that it finds held open for writing outside.
   private func withAdb(
     standIns: String, first: String, environment: [String] = [],
-    bootLimit: Duration = .seconds(600),
+    bootLimit: Duration = .seconds(60),
     _ body: (_ emulator: Emulator, _ calls: URL) async throws -> Void
   ) async throws {
     let android = try #require(ProcessInfo.processInfo.environment["ANDROID_HOME"])
@@ -139,13 +141,14 @@
       try writeProgram(
         """
         #!/bin/sh
-        : >"$CALLS"
+        : >"$1/calls"
+        ln -s "$1/calls" "$CALLS"
         "$ANDROID_HOME/platform-tools/adb" \(first)
         mkdir -p "$1/avd/running"
         echo port.serial=5554 >"$1/avd/running/pid_$$.ini"
         while :; do
           "$ANDROID_HOME/platform-tools/adb" devices
-          echo "$?" >>"$CALLS"
+          echo "$?" >>"$1/calls"
           sleep 0.05
         done
         """, to: script)
@@ -192,12 +195,12 @@
     }
   }
 
-  /// At once: far sooner than the 600 s an emulator may take to boot.
+  /// At once: in far less than the time the emulator may take to boot.
   @Test(
     .enabled(if: isAdbThere, "ANDROID_HOME names no Android SDK with adb"), .timeLimit(.minutes(2)))
   func anAdbServerThatEndsBeforeAndroidHasBootedIsNamedAtOnce() async throws {
     let refusal = await #expect(throws: HarnessError.self) {
-      try await withAdb(standIns: "", first: "kill-server") { _, _ in }
+      try await withAdb(standIns: "", first: "kill-server", bootLimit: .seconds(600)) { _, _ in }
     }
     let said = refusal?.description ?? ""
     #expect(said.contains("before Android had booted, the run's adb server had ended"), "\(said)")
@@ -233,7 +236,8 @@
     }
   }
 
-  /// The stand-in answers the harness's first look, which alone names the server's host, with timeout's 124.
+  /// The stand-in answers the first of the harness's looks, which alone name the server's host, with timeout's 124. The
+  /// limit leaves far more time than the second look needs.
   @Test(.enabled(if: isAdbThere, "ANDROID_HOME names no Android SDK with adb"))
   func anAdbServerThatAnsweredSinceIsNotNamedAtTheBootsLimit() async throws {
     let refusal = await #expect(throws: HarnessError.self) {
@@ -242,11 +246,11 @@
           "-H "*devices)
             [ -e "$TMPDIR/asked" ] || { : >"$TMPDIR/asked"; exit 124; } ;;
           *getprop*) echo 0 ;;
-          """, first: "version", bootLimit: .seconds(5)
+          """, first: "version", bootLimit: .seconds(20)
       ) { _, _ in }
     }
     let said = refusal?.description ?? ""
-    #expect(said.contains("Android did not boot in the emulator within 5.0 seconds"), "\(said)")
+    #expect(said.contains("Android did not boot in the emulator within 20.0 seconds"), "\(said)")
     #expect(!said.contains("adb server"), "\(said)")
   }
 
