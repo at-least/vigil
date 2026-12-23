@@ -670,8 +670,9 @@ no quote.
     that name this finding's and what its answer has of it: its group's (of a crash rate, the group with most crashes)
     or its operation's since what opened it, and its newest sample's `event` (which says whether the sample's body is
     still kept), `trace` and `logs`. A finding that is fixed waits for a deploy, and names those that held the commit
-    and settled nothing, each with its release; a verified or dismissed one waits for nothing. None of them names a
-    query.
+    and settled nothing, with their releases while the brief has room, the newest first to stay, and says there how many
+    it gives or that it gives none, and where the Verdict shows one of those deploys, that it leaves its release to that.
+    A verified or dismissed one waits for nothing. None of them names a query.
 
   The brief tool answers it as the body (`text/markdown`), which MCP hands the model and the CLI prints; its refusals
   keep the one error shape. Every text a client or an agent wrote (titles, messages, frames, versions, devices, debug
@@ -683,8 +684,8 @@ no quote.
   asked for where Subject cannot show it as it is stored.
 
   A list shows `maxBriefListRows` at most (a guess, measured on no app), of releases the newest. To fit, the rendering
-  keeps fewer samples (the newest last), frames, operations (the sample's own first), lines, notes and gaps in steps
-  down to a floor every list and text of which is cut by count and bytes; the step before it still shows the newest
+  keeps fewer samples (the newest last), frames, operations (the sample's own first), lines, notes, gaps and releases
+  of the deploys Next names in steps down to a floor every list and text of which is cut by count and bytes; the step before it still shows the newest
   sample. An exception's frames are cut to the innermost, where it happened, whoever's it is, then to those known as the
   app's own, then to the innermost of the others, each run of those left out counted where it stood: a platform's stack
   holds a dozen frames of the system between the app's two ends. Known as the app's is a frame of its source, one a
