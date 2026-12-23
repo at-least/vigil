@@ -38,6 +38,7 @@ extension Service {
     let symbolless = try await store.read { tx in
       try tx.symbollessBinaries(project: waiting.projectID).map(\.name)
     }
+    let appBinaries = AppBinaries(waiting.launch.appBinaries)
     let step: WorkerStep
     do {
       let body = try readFile(.body, waiting.blobKey, blobs.read)
@@ -46,7 +47,7 @@ extension Service {
       // a platform's binary is never answered by an upload: a file of its id, uploaded by mistake, names no frame, so
       // a frame of the platform's is the same in every report; so is a declared symbol-less binary's
       let ids = debugIDs(of: sent) {
-        isAppOwn(binary: $0, appBinaries: waiting.launch.appBinaries)
+        isAppOwn(binary: $0, appBinaries: appBinaries)
           && !symbolless.contains(binaryName($0))
       }
       let stored = try await store.read { tx in
@@ -82,7 +83,10 @@ extension Service {
     let read = step
     let (written, bodyGone) = try await store.write { tx -> (WorkerStep, Bool) in
       guard try tx.read.hasReport(waiting.id) else { return (.deleted(waiting.id), false) }
-      return (read, try record(read, of: waiting, symbolless: symbolless, tx: tx))
+      return (
+        read,
+        try record(read, of: waiting, appBinaries: appBinaries, symbolless: symbolless, tx: tx)
+      )
     }
     if bodyGone {
       // the body's day goes with the sweep, so a file left here costs nothing and stops no later report
@@ -93,12 +97,14 @@ extension Service {
 
   /// Stores what was read of the report, answering whether its body goes.
   private func record(
-    _ step: WorkerStep, of waiting: WaitingReport, symbolless: [String], tx: WriteTx
+    _ step: WorkerStep, of waiting: WaitingReport, appBinaries: AppBinaries, symbolless: [String],
+    tx: WriteTx
   ) throws -> Bool {
     switch step {
     case .symbolicated(let id, let read):
       try tx.setSymbolication(.done(read.resolved), of: id)
-      return try settle(waiting, read.resolved, symbolless: symbolless, tx: tx)
+      return try settle(
+        waiting, read.resolved, appBinaries: appBinaries, symbolless: symbolless, tx: tx)
     case .unresolved(let id, let reason):
       try tx.setSymbolication(.raw(reason), of: id)
       try tx.dropBodyAndContext(of: id)
@@ -124,14 +130,14 @@ extension Service {
 
   /// Answers whether the report's body goes.
   private func settle(
-    _ report: WaitingReport, _ resolved: Resolved, symbolless: [String], tx: WriteTx
+    _ report: WaitingReport, _ resolved: Resolved, appBinaries: AppBinaries, symbolless: [String],
+    tx: WriteTx
   ) throws -> Bool {
     guard report.counts else {
       try tx.dropBodyAndContext(of: report.id)
       return true
     }
-    let ids = appDebugIDs(
-      of: resolved, appBinaries: report.launch.appBinaries, symbolless: symbolless)
+    let ids = appDebugIDs(of: resolved, appBinaries: appBinaries, symbolless: symbolless)
     if !ids.isEmpty {
       try tx.addDebugIDs(ids, to: report.releaseID)
     }
@@ -140,14 +146,16 @@ extension Service {
       try tx.countCrashedSession(report, weight: Estimated(sampledAt: rate))
     }
     let keeps: Bool
-    switch grouped(resolved, appBinaries: report.launch.appBinaries, symbolless: symbolless) {
+    switch grouped(resolved, appBinaries: appBinaries, symbolless: symbolless) {
     case .noError:
       keeps = false
     case .unsymbolicated(let missing):
       keeps = keepsBody(
-        reportsInRelease: try tx.countUnsymbolicated(report, missing: missing),
+        reportsInRelease: try tx.countUnsymbolicated(
+          report, missing: missing, enough: keepFirstPerRelease + 1),
         keptThisHour: try tx.read.keptUnsymbolicatedBodies(
-          of: report.releaseID, inHourOf: report.receivedAt) - 1)
+          of: report.releaseID, inHourOf: report.receivedAt, besides: report.id,
+          enough: keepPerHour))
     case .group(let key):
       let group = try tx.group(
         service: report.serviceID, fingerprint: key.fingerprint, title: key.title,
@@ -156,7 +164,7 @@ extension Service {
       keeps = keepsBody(
         reportsInRelease: reportsInRelease,
         keptThisHour: try tx.read.keptBodies(
-          of: group, inHourOf: report.receivedAt, enough: keepPerHour + 1) - 1)
+          of: group, inHourOf: report.receivedAt, besides: report.id, enough: keepPerHour))
     }
     if !keeps {
       try tx.dropBodyAndContext(of: report.id)

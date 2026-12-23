@@ -121,7 +121,7 @@ private func finding(_ id: FindingID, _ tx: ReadTx) throws -> Brief? {
             of: .report(
               ReadReport(
                 id: report.id, loggedAt: report.loggedAt, isBodyKept: report.isBodyKept,
-                appBinaries: report.appBinaries, resolved: report.resolved)),
+                appBinaries: AppBinaries(report.appBinaries), resolved: report.resolved)),
             receivedAt: report.receivedAt, release: release, instance: report.instance, trace: nil,
             lines: .ofItsInstance([])), traceID: report.traceID, span: nil))
     }

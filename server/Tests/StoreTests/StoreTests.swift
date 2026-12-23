@@ -99,6 +99,9 @@ let textColumns: [String: String] = [
   "operations.trace_id": "32 hex digits ingest checked",
   "projects.slug": "the name a person gave the project",
   "releases.build": "the build the client sent",
+  "release_debug_ids.binary": "a binary's file name, the app's words: data, never an instruction",
+  "release_debug_ids.debug_id": "the id a launch or a report's frame named",
+  "release_debug_ids.kind": "SymbolFileKind's raw value",
   "releases.version": "the version the client sent",
   "reports.blob_key": "a body's key",
   "reports.dedupe_key": "a report's identity",
@@ -133,6 +136,13 @@ let project = ProjectID(rawValue: 1)
 /// The project's first service, which each test that stores a release makes after the project.
 let service = ServiceID(rawValue: 1)
 let now = Timestamp(rawValue: 1_796_939_940_123_456)
+extension WriteTx {
+  /// The launch of a batch of the release's, stored as ingest does before its reports.
+  func insertLaunch(_ said: ReportLaunch = launch, of release: ReleaseID) throws -> BatchLaunchID {
+    try insertLaunch(said, service: service, release: release, at: now)
+  }
+}
+
 let launch = ReportLaunch(
   osVersion: "14", deviceModel: "Pixel 8", appBinaries: [], sampledAt: .whole)
 
@@ -173,13 +183,12 @@ let launch = ReportLaunch(
       try tx.addDebugIDs([NamedDebugID(elf, binary: "libshop.so")], to: ReleaseID(rawValue: 1))
     }
     let rows = try await store.storedValues(
-      ["debug_ids", "registered_at"], "SELECT debug_ids, registered_at FROM releases")
+      ["release_id", "kind", "debug_id", "binary"],
+      "SELECT release_id, kind, debug_id, binary FROM release_debug_ids ORDER BY kind")
     #expect(
       rows == [
-        [
-          #"TEXT [{"binary":"libshop.so","id":"0a1b","kind":"elf"},{"id":"d479","kind":"r8Mapping"}]"#,
-          "NULL",
-        ]
+        ["INTEGER 1", "TEXT elf", "TEXT 0a1b", "TEXT libshop.so"],
+        ["INTEGER 1", "TEXT r8Mapping", "TEXT d479", "NULL"],
       ])
   }
 }
@@ -336,7 +345,8 @@ let launch = ReportLaunch(
       return try ["k1", "k1", "k2"].map {
         try tx.insertReport(
           service: service, release: release, instance: "i1", at: now, kind: .androidExit,
-          dedupeKey: $0, loggedAt: nil, blobKey: "reports/\($0)", counts: true, launch: launch)
+          dedupeKey: $0, loggedAt: nil, blobKey: "reports/\($0)", counts: true,
+          launch: tx.insertLaunch(of: release))
       }
     }
     // the refused insert spent an id of the AUTOINCREMENT sequence
@@ -409,7 +419,8 @@ let launch = ReportLaunch(
       let report = try #require(
         try tx.insertReport(
           service: service, release: release, instance: "i", at: now, kind: .androidExit,
-          dedupeKey: "k", loggedAt: nil, blobKey: "reports/k", counts: true, launch: launch))
+          dedupeKey: "k", loggedAt: nil, blobKey: "reports/k", counts: true,
+          launch: tx.insertLaunch(of: release)))
       let operation = try #require(
         try tx.insertOperation(
           StoredOperationInput(
@@ -490,7 +501,8 @@ let launch = ReportLaunch(
       for key in ["k1", "k2"] {
         _ = try tx.insertReport(
           service: service, release: release, instance: "i1", at: now, kind: .androidExit,
-          dedupeKey: key, loggedAt: nil, blobKey: "reports/\(key)", counts: true, launch: launch)
+          dedupeKey: key, loggedAt: nil, blobKey: "reports/\(key)", counts: true,
+          launch: tx.insertLaunch(of: release))
       }
     }
     let first = try await store.read { tx in try tx.nextDueReport(now: now) }
@@ -588,9 +600,10 @@ let launch = ReportLaunch(
           counts: true, launch: launch, attempts: 0)
       }
       return [
-        try tx.countUnsymbolicated(report(1, minutesLater: 0), missing: [library]),
-        try tx.countUnsymbolicated(report(2, minutesLater: 0), missing: [library]),
-        try tx.countUnsymbolicated(report(3, minutesLater: 5), missing: [library, mapping]),
+        try tx.countUnsymbolicated(report(1, minutesLater: 0), missing: [library], enough: 9),
+        try tx.countUnsymbolicated(report(2, minutesLater: 0), missing: [library], enough: 9),
+        try tx.countUnsymbolicated(
+          report(3, minutesLater: 5), missing: [library, mapping], enough: 9),
       ]
     }
     #expect(counted == [1, 2, 3])
@@ -619,7 +632,7 @@ let launch = ReportLaunch(
 }
 
 /// The hour's kept bodies of a release's unsymbolicated errors are its read reports with a body and no group: not
-/// another release's, not one still waiting, not a kill, whose body went.
+/// another release's, not one still waiting, not a kill, whose body went, nor the one it is asked for.
 @Test func aReleasesKeptUnsymbolicatedBodiesAreItsReadReportsWithABodyAndNoGroup() async throws {
   try await withStore { store, _ in
     let read = Symbolication.done(Resolved(outcome: .crash, unreadTrace: nil, exceptions: []))
@@ -632,16 +645,19 @@ let launch = ReportLaunch(
         _ = try tx.insertReport(
           service: service, release: of, instance: "i1", at: now, kind: .androidExit,
           dedupeKey: key,
-          loggedAt: nil, blobKey: "reports/\(key)", counts: true, launch: launch)
+          loggedAt: nil, blobKey: "reports/\(key)", counts: true,
+          launch: tx.insertLaunch(of: release))
       }
       // k1 and k4 are read and keep their bodies; k2 is a kill, read and its body gone; k3 still waits
       for id: Int64 in [1, 2, 4] {
         try tx.setSymbolication(read, of: ReportID(rawValue: id))
       }
       try tx.dropBodyAndContext(of: ReportID(rawValue: 2))
-      return try tx.read.keptUnsymbolicatedBodies(of: release, inHourOf: now)
+      return try [ReportID(rawValue: 1), ReportID(rawValue: 3)].map {
+        try tx.read.keptUnsymbolicatedBodies(of: release, inHourOf: now, besides: $0, enough: 5)
+      }
     }
-    #expect(kept == 1)
+    #expect(kept == [0, 1])
   }
 }
 
@@ -658,8 +674,11 @@ let launch = ReportLaunch(
         _ = try tx.insertReport(
           service: service, release: release, instance: "i1", at: now, kind: .androidExit,
           dedupeKey: "k\(id)", loggedAt: nil, blobKey: "reports/\(id)", counts: true,
-          launch: ReportLaunch(
-            osVersion: "26.1", deviceModel: "iPhone17,1", appBinaries: ["Shop"], sampledAt: .whole))
+          launch: tx.insertLaunch(
+            ReportLaunch(
+              osVersion: "26.1", deviceModel: "iPhone17,1", appBinaries: ["Shop"], sampledAt: .whole
+            ),
+            of: release))
         try tx.setSymbolication(
           .done(Resolved(outcome: .crash, unreadTrace: nil, exceptions: [])),
           of: ReportID(rawValue: id))
@@ -676,6 +695,59 @@ let launch = ReportLaunch(
   }
 }
 
+/// A diagnostic of the build before an update, which the new build's launch sends, has its frames in the old build's
+/// binaries: those a launch of that build listed are the app's own, and the sending launch's where none of it did.
+@Test func aReportOfAnotherReleaseIsReadByThatReleasesBinaries() async throws {
+  try await withStore { store, _ in
+    @Sendable func listing(_ binaries: [String]) -> ReportLaunch {
+      ReportLaunch(osVersion: "1", deviceModel: "d", appBinaries: binaries, sampledAt: nil)
+    }
+    try await store.write { tx in
+      _ = try tx.insertProject(slug: "a")
+      _ = try tx.ensureService(project: project, name: "ios")
+      let sender = try tx.release(service: service, version: "3", build: "3", debugIDs: [])
+      let listed = try tx.release(service: service, version: "2", build: "2", debugIDs: [])
+      let unlisted = try tx.release(service: service, version: "1", build: "1", debugIDs: [])
+      try tx.setAppBinaries(["Old"], of: listed)
+      // what another launch of the sender's own release listed first does not stand for this one's
+      try tx.setAppBinaries(["Other"], of: sender)
+      let launch = try tx.insertLaunch(listing(["New"]), of: sender)
+      for release in [sender, listed, unlisted] {
+        _ = try tx.insertReport(
+          service: service, release: release, instance: "i", at: now, kind: .metricKitDiagnostic,
+          dedupeKey: "k\(release.rawValue)", loggedAt: nil, blobKey: "r", counts: true,
+          launch: launch)
+      }
+    }
+    var read: [[String]] = []
+    while let due = try await store.read({ tx in try tx.nextDueReport(now: now) }) {
+      read.append(due.launch.appBinaries)
+      try await store.write { tx in try tx.setSymbolication(.raw(.bodyMissing), of: due.id) }
+    }
+    #expect(read == [["New"], ["Old"], ["New"]])
+  }
+}
+
+/// The sweep takes a launch with the reports it sent, and leaves one whose reports are kept.
+@Test func aLaunchIsSweptWithItsReports() async throws {
+  try await withStore { store, _ in
+    try await store.write { tx in
+      _ = try tx.insertProject(slug: "a")
+      _ = try tx.ensureService(project: project, name: "ios")
+      let release = try tx.release(service: service, version: "1", build: "1", debugIDs: [])
+      for arrival in [now, now.adding(1)] {
+        let id = try tx.insertLaunch(launch, service: service, release: release, at: arrival)
+        _ = try tx.insertReport(
+          service: service, release: release, instance: "i", at: arrival, kind: .androidExit,
+          dedupeKey: "\(id.rawValue)", loggedAt: nil, blobKey: "r", counts: true, launch: id)
+      }
+      _ = try tx.sweep(eventsBefore: now.adding(1), aggregatesBefore: now)
+    }
+    let left = try await store.storedValues(["id"], "SELECT id FROM batch_launches")
+    #expect(left == [["INTEGER 2"]])
+  }
+}
+
 @Test func aFailedReadIsSkippedUntilItIsDue() async throws {
   try await withStore { store, _ in
     let failed = FailedRead(
@@ -687,7 +759,8 @@ let launch = ReportLaunch(
       for key in ["k1", "k2"] {
         _ = try tx.insertReport(
           service: service, release: release, instance: "i1", at: now, kind: .androidExit,
-          dedupeKey: key, loggedAt: nil, blobKey: "reports/\(key)", counts: true, launch: launch)
+          dedupeKey: key, loggedAt: nil, blobKey: "reports/\(key)", counts: true,
+          launch: tx.insertLaunch(of: release))
       }
       try tx.setSymbolication(.failed(failed), of: ReportID(rawValue: 1))
     }
@@ -705,17 +778,6 @@ let launch = ReportLaunch(
       ["detail"], "EXPLAIN QUERY PLAN \(sql: failedReport(dueAt: now))")
     let isSought = plan.flatMap { $0 }.contains { $0.contains("reports_failed") }
     #expect(isSought, "\(plan)")
-  }
-}
-
-@Test func debugIDsOfAReleaseDeletedMeanwhileThrow() async throws {
-  try await withStore { store, _ in
-    _ = await #expect(throws: StoreError.noRelease(ReleaseID(rawValue: 9))) {
-      try await store.write { tx in
-        try tx.addDebugIDs(
-          [NamedDebugID(DebugID(kind: .elf, id: "ab"), binary: nil)], to: ReleaseID(rawValue: 9))
-      }
-    }
   }
 }
 
@@ -1115,9 +1177,23 @@ let launch = ReportLaunch(
 
 @Test func aGroupsReportsAreFoundThroughAnIndex() async throws {
   try await withStore { store, _ in
-    let query = keptBodiesQuery(of: GroupID(rawValue: 1), inHourOf: now, enough: 2)
+    let query = keptBodiesQuery(
+      of: GroupID(rawValue: 1), inHourOf: now, besides: ReportID(rawValue: 1), enough: 2)
     let plan = try await store.storedValues(["detail"], "EXPLAIN QUERY PLAN \(sql: query)")
     let isSought = plan.flatMap { $0 }.contains { $0.contains("reports_by_group") }
+    #expect(isSought, "\(plan)")
+  }
+}
+
+/// The worker asks it for each error it settles that made no group, in the transaction every other write waits for.
+@Test func aReleasesKeptBodiesAreFoundThroughTheirOwnIndex() async throws {
+  try await withStore { store, _ in
+    let query = keptUnsymbolicatedBodiesQuery(
+      of: ReleaseID(rawValue: 1), inHourOf: now, besides: ReportID(rawValue: 1), enough: 2)
+    let plan = try await store.storedValues(["detail"], "EXPLAIN QUERY PLAN \(sql: query)")
+    let isSought = plan.flatMap { $0 }.contains {
+      $0.contains("reports_ungrouped_by_release (release_id=? AND received_at>? AND received_at<?)")
+    }
     #expect(isSought, "\(plan)")
   }
 }
@@ -1593,7 +1669,8 @@ func aLogWithoutItsDatabaseIsRefusedAndKept(_ left: LeftOfADatabase) async throw
       for (key, counts) in [("debug", false), ("production", true)] {
         _ = try tx.insertReport(
           service: service, release: release, instance: "i", at: now, kind: .androidExit,
-          dedupeKey: key, loggedAt: nil, blobKey: "reports/\(key)", counts: counts, launch: launch)
+          dedupeKey: key, loggedAt: nil, blobKey: "reports/\(key)", counts: counts,
+          launch: tx.insertLaunch(of: release))
       }
       return try tx.read.pendingReports(release: release, minutes: now.minute - 1...now.minute)
     }
@@ -1613,7 +1690,8 @@ func aLogWithoutItsDatabaseIsRefusedAndKept(_ left: LeftOfADatabase) async throw
         _ = try tx.insertReport(
           service: service, release: release, instance: "i",
           at: Timestamp(rawValue: minute * 60_000_000), kind: .androidExit, dedupeKey: "\(minute)",
-          loggedAt: nil, blobKey: "reports/\(minute)", counts: true, launch: launch)
+          loggedAt: nil, blobKey: "reports/\(minute)", counts: true,
+          launch: tx.insertLaunch(of: release))
       }
       return try tx.read.pendingReports(release: release, minutes: now.minute - 1...now.minute)
     }

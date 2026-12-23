@@ -14,6 +14,7 @@ public struct WaitingReport: Equatable, Sendable {
   public var blobKey: String
   /// Whether its sender was in production: no other report counts toward sessions, groups and rules.
   public var counts: Bool
+  /// Its batch's, with the binaries its frames are told by (`reportLaunch`).
   public var launch: ReportLaunch
   /// The reads of it that failed so far.
   public var attempts: Int
@@ -26,7 +27,7 @@ extension WaitingReport {
       serviceID: try row.raw("service_id"), releaseID: try row.raw("release_id"),
       instance: try row["instance"], receivedAt: try row.raw("received_at"),
       kind: try row.raw("kind"),
-      blobKey: try row["blob_key"], counts: try row["counts"], launch: try row.json("launch"),
+      blobKey: try row["blob_key"], counts: try row["counts"], launch: try reportLaunch(row),
       attempts: try row["attempts"])
   }
 }
@@ -36,9 +37,27 @@ public struct StoredSymbolFile: Equatable, Sendable {
   public var blobKey: String
 }
 
+/// What `reportLaunch` reads of a row of `reports`.
+let reportLaunchColumns: SQL = """
+  (SELECT launch FROM batch_launches WHERE batch_launches.id = reports.launch_id) AS launch,
+  (SELECT app_binaries FROM releases WHERE releases.id = reports.release_id AND releases.id <>
+  (SELECT release_id FROM batch_launches WHERE batch_launches.id = reports.launch_id)) AS own_app_binaries
+  """
+
+/// What the launch of the report's batch said of where it ran. A report of another release than its launch's, as a
+/// diagnostic of the build before an update is, has its frames in that build's binaries: they are the app's own in place of
+/// the launch's, where a launch of that build listed them.
+func reportLaunch(_ row: SQLiteRow) throws -> ReportLaunch {
+  var launch: ReportLaunch = try row.json("launch")
+  if let own: [String] = try row.jsonIfAny("own_app_binaries") {
+    launch.appBinaries = own
+  }
+  return launch
+}
+
 private let waitingReportColumns: SQL = """
   id, (SELECT project_id FROM services WHERE services.id = reports.service_id) AS project_id, service_id,
-  release_id, instance, received_at, kind, blob_key, counts, launch,
+  release_id, instance, received_at, kind, blob_key, counts, \(sql: reportLaunchColumns),
   COALESCE(\(sql: failedAttempts), 0) AS attempts
   """
 

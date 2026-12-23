@@ -5,7 +5,6 @@ import OneSQLite
 /// A row a write needs is gone (another process, `project delete`, removed it since it was read), or a read took too
 /// long.
 public enum StoreError: Error, Equatable, Sendable {
-  case noRelease(ReleaseID)
   case noDeploy(DeployID)
   /// A read ran past its time limit and was interrupted.
   case timedOut(Duration)
@@ -115,9 +114,12 @@ extension WriteTx {
   }
 
   /// Counts an error that made no group for its release, with the symbol files it lacked, sorted; answers the
-  /// release's unsymbolicated errors still counted, this one among them: those of the kept days, as the sweep takes
-  /// these minutes with the others, so a release keeps three more bodies after each (no rule reads this count).
-  public func countUnsymbolicated(_ report: WaitingReport, missing: [DebugID]) throws -> Int {
+  /// release's unsymbolicated errors still counted, this one among them, those past `enough` left uncounted: those of
+  /// the kept days, as the sweep takes these minutes with the others, so a release keeps three more bodies after each
+  /// (no rule reads this count).
+  public func countUnsymbolicated(_ report: WaitingReport, missing: [DebugID], enough: Int) throws
+    -> Int
+  {
     try db.execute(
       """
       INSERT INTO unsymbolicated_minutes (release_id, minute, missing, count)
@@ -126,7 +128,8 @@ extension WriteTx {
       """)
     return try db.value(
       """
-      SELECT SUM(count) FROM unsymbolicated_minutes WHERE release_id = \(report.releaseID.rawValue)
+      SELECT SUM(count) FROM (SELECT count FROM unsymbolicated_minutes
+      WHERE release_id = \(report.releaseID.rawValue) LIMIT \(enough))
       """) ?? 0
   }
 
@@ -154,24 +157,12 @@ extension WriteTx {
   /// Adds debug ids of the app's own to the release, those it held kept; an id held without its binary's name takes
   /// the name a later report gives it.
   public func addDebugIDs(_ ids: [NamedDebugID], to release: ReleaseID) throws {
-    guard
-      let stored: String = try db.value(
-        "SELECT debug_ids FROM releases WHERE id = \(release.rawValue)")
-    else { throw StoreError.noRelease(release) }
-    let held = try decoded([NamedDebugID].self, stored)
-    var all = held
-    for id in ids.sorted() {
-      if let index = all.firstIndex(where: { $0.debugID == id.debugID }) {
-        all[index].binary = all[index].binary ?? id.binary
-      } else {
-        all.append(id)
-      }
-    }
-    all.sort()
-    if all != held {
+    for id in ids {
       try db.execute(
         """
-        UPDATE releases SET debug_ids = \(try storedJSON(all)) WHERE id = \(release.rawValue)
+        INSERT INTO release_debug_ids (release_id, kind, debug_id, binary)
+        VALUES (\(release.rawValue), \(id.kind.rawValue), \(id.id), \(id.binary))
+        ON CONFLICT DO UPDATE SET binary = excluded.binary WHERE binary IS NULL AND excluded.binary IS NOT NULL
         """)
     }
   }
@@ -216,23 +207,22 @@ extension ReadTx {
     return last.map { (Unsymbolicated(errors: errors, missing: missing.sorted()), $0) }
   }
 
-  /// The release's unsymbolicated errors that arrived in `time`'s hour and keep their bodies: the read reports of an
-  /// error that have a body and no group.
-  public func keptUnsymbolicatedBodies(of release: ReleaseID, inHourOf time: Timestamp) throws
-    -> Int
-  {
-    let start = time.hour * 3_600_000_000
-    return try db.value(
-      """
-      SELECT COUNT(*) FROM reports WHERE group_id IS NULL AND received_at >= \(start)
-      AND received_at < \(start + 3_600_000_000) AND release_id = \(release.rawValue) AND blob_key IS NOT NULL
-      AND json_extract(symbolication, '$.done') IS NOT NULL
-      """) ?? 0
+  /// The release's unsymbolicated errors but `report` that arrived in `time`'s hour and keep their bodies, those past
+  /// `enough` left uncounted: the read reports of an error that have a body and no group.
+  public func keptUnsymbolicatedBodies(
+    of release: ReleaseID, inHourOf time: Timestamp, besides report: ReportID, enough: Int
+  ) throws -> Int {
+    try db.value(
+      keptUnsymbolicatedBodiesQuery(
+        of: release, inHourOf: time, besides: report, enough: enough)) ?? 0
   }
 
-  /// The group's reports that arrived in `time`'s hour and keep their bodies, those past `enough` left uncounted.
-  public func keptBodies(of group: GroupID, inHourOf time: Timestamp, enough: Int) throws -> Int {
-    try db.value(keptBodiesQuery(of: group, inHourOf: time, enough: enough)) ?? 0
+  /// The group's reports that arrived in `time`'s hour and keep their bodies, those past `enough` left uncounted, as is
+  /// `report`, the one asked for when it is in the group already.
+  public func keptBodies(
+    of group: GroupID, inHourOf time: Timestamp, besides report: ReportID?, enough: Int
+  ) throws -> Int {
+    try db.value(keptBodiesQuery(of: group, inHourOf: time, besides: report, enough: enough)) ?? 0
   }
 }
 
@@ -246,12 +236,28 @@ func unsymbolicatedQuery(service: ServiceID, minutes: ClosedRange<Int64>) -> SQL
   """
 }
 
-/// The read of `ReadTx.keptBodies`. It ends at `enough`, as a server's ingest asks it for each error of a loop while it
-/// holds the writer: the hour's first bodies are the kept ones, so it reads few rows past them.
-func keptBodiesQuery(of group: GroupID, inHourOf time: Timestamp, enough: Int) -> SQL {
+/// The read of `ReadTx.keptUnsymbolicatedBodies`, through an index that holds the kept ones alone.
+func keptUnsymbolicatedBodiesQuery(
+  of release: ReleaseID, inHourOf time: Timestamp, besides report: ReportID, enough: Int
+) -> SQL {
+  let start = time.hour * 3_600_000_000
+  return """
+    SELECT COUNT(*) FROM (SELECT 1 FROM reports WHERE release_id = \(release.rawValue) AND received_at >= \(start)
+    AND received_at < \(start + 3_600_000_000) AND \(sql: isKeptUngrouped) AND id <> \(report.rawValue)
+    LIMIT \(enough))
+    """
+}
+
+/// The read of `ReadTx.keptBodies`. It ends at `enough`, as it is asked for each error of a loop while the writer is held:
+/// the hour's first bodies are the kept ones, so it reads few rows past them. The report it is asked for is left out: it is
+/// in the group already and has its body still, so to reach it the read would pass every one of the hour that lost its own.
+func keptBodiesQuery(
+  of group: GroupID, inHourOf time: Timestamp, besides report: ReportID?, enough: Int
+) -> SQL {
   let start = time.hour * 3_600_000_000
   return """
     SELECT COUNT(*) FROM (SELECT 1 FROM reports WHERE group_id = \(group.rawValue) AND blob_key IS NOT NULL
-    AND received_at >= \(start) AND received_at < \(start + 3_600_000_000) LIMIT \(enough))
+    AND received_at >= \(start) AND received_at < \(start + 3_600_000_000) AND id IS NOT \(report?.rawValue)
+    LIMIT \(enough))
     """
 }

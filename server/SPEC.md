@@ -187,15 +187,16 @@ them all again.
   no install that asked before both. A replaced rate stays in the row past that time, as a deploy's volume is judged by
   those held when its window began (`leastRate`), however late its look; every reader goes by the time. Nothing drops
   one, so the list grows by one entry at each change of the rate, and the journal's `service: set` line prints it whole.
-- `releases(id, service_id, version, build, registered_at NULL, commits JSON NULL, debug_ids JSON, app_binaries JSON
-  NULL)`, `UNIQUE(service_id, version, build)`; a server's release has no build, kept as `''`. `debug_ids` holds every
-  debug id of the app's own the release named, with its kind and, when a report's frame said it, its binary's file name
-  (`binaryName`, which a declaration of a symbol-less binary takes): the launch's (the iOS executable's UUID, the R8 map
-  id) and those its reports' frames named in the app's own binaries (an embedded framework listed in
-  `platform.ios.appBinaries`, an NDK library inside the APK, under `/data/app/`). System libraries are never the app's:
-  a report names a dozen beside its own, and no upload can answer them. `app_binaries JSON NULL` is the binaries a
-  production launch of the release listed (`platform.ios.appBinaries`), recorded once: a diagnostic of the release is
-  grouped by them whichever build's launch sends it.
+- `releases(id, service_id, version, build, registered_at NULL, commits JSON NULL, app_binaries JSON NULL)`,
+  `UNIQUE(service_id, version, build)`; a server's release has no build, kept as `''`. `app_binaries` is the binaries a
+  production launch of the release listed (`platform.ios.appBinaries`, kept as `batch_launches` keeps them), recorded once: a
+  diagnostic of the release is grouped by them whichever build's launch sends it.
+- `release_debug_ids(release_id, kind, debug_id, binary NULL)`, primary key (release_id, kind, debug_id): every debug id
+  of the app's own a release named: the launch's (the iOS executable's UUID, the R8 map id) and those its reports' frames
+  named in the app's own binaries (an embedded framework listed in `platform.ios.appBinaries`, an NDK library inside the
+  APK, under `/data/app/`), with the binary's file name (`binaryName`, which a declaration of a symbol-less binary takes)
+  when a report's frame said it. System libraries are never the app's: a report names a dozen beside its own, and no
+  upload can answer them. Each has a row, as each report may name more, and a list would be written anew for every one.
 - `release_installs(release_id, install)`: an app release's first `liveInstalls` production installs, the rule's whole
   need, so it holds no more rows a release and is never swept (it has no time to sweep by, and the last of those installs
   added again after a sweep would deploy a release twice). `install` is the first 8 bytes of the SHA-256 of the
@@ -206,19 +207,24 @@ them all again.
   Evidence)`.
 - `batches(project_id, batch_id, received_at)`, primary key (project_id, batch_id): a batch, an app's or a server's, is
   stored once.
+- `batch_launches(id, service_id, release_id, received_at, launch JSON)`: what the launch of an app's batch that sent reports
+  said of where it ran, stored once for the batch, however many reports it holds: its OS version and device model, its app's
+  own binaries on iOS and the rate its install was sampled at (none outside the sample, which a crash's session count
+  reads). A caller writes them as long as a batch is, so what is kept of them is bounded (`maxAppBinaries` names, the
+  first listed, none longer than `maxBinaryNameBytes`; each text cut to `maxDeviceTextBytes`), and the batch is stored
+  all the same: a frame in a binary left out is read as the platform's are, and the journal's `ingest: stored` counts
+  what was left out. It is swept with its reports.
 - `reports(id, service_id, release_id, instance, received_at, kind, dedupe_key, logged_at NULL, trace_id NULL,
-  blob_key NULL, symbolication JSON, next_try_at NULL, group_id NULL, counts, launch JSON NULL, UNIQUE(service_id, dedupe_key))`. `logged_at` is a
+  blob_key NULL, symbolication JSON, next_try_at NULL, group_id NULL, counts, launch_id NULL, UNIQUE(service_id, dedupe_key))`. `logged_at` is a
   logged error's own time, the instance's, which a brief's sample reads its instance's lines back from (5.3); a
   platform's report has none. `counts` is whether its sender was in production, an app's launch or a server's process:
-  no other report counts toward sessions, groups and rules (6.1). `launch` is what the app's launch that sent it said of
-  where it ran (its OS version and device model, the app's binaries on iOS: those the report's own release recorded,
-  else the sending launch's `platform.ios.appBinaries`, and the rate its install was sampled at, none outside the
-  sample, which a crash's session count reads), which grouping and the counts read beside the body; a server's report
-  has none. It is indexed by id where it waits and, in an index of its own, where `next_try_at` is set, the two that the
-  queue is read by; by (group_id, received_at), where a trace made it by (trace_id, service_id), and by service
-  where the worker read it, it joined no group and its body is kept, which a setup item's brief alone reads (5.3), and
-  once more by service where, of those, a frame's symbol file was there and could not be read, which `status` alone
-  reads (5.3). `kind` is
+  no other report counts toward sessions, groups and rules (6.1). `launch_id` is the launch that sent it, which
+  grouping and the counts read beside the body; where the report is of another release than that launch, the binaries its
+  own release recorded stand for the launch's, if it recorded any (`reportLaunch`). A server's report has none. It is
+  indexed by id where it waits and, in an index of its own, where `next_try_at` is set, the two that the queue is read by; by (group_id, received_at), where a trace made it by (trace_id, service_id), and by service
+  where the worker read it, it joined no group and its body is kept, which a setup item's brief alone reads (5.3); those
+  same reports by (release_id, received_at), which the keep rule counts (6.3), and once more by service where a frame's
+  symbol file was there and could not be read, which `status` alone reads (5.3); and by its launch, for the sweep. `kind` is
   `androidExit`, `metricKitDiagnostic` or `loggedError`. `dedupe_key` is (install, pid, timestamp)
   for an exit record, the payload's hash for a diagnostic, (instance, batch, its place in the batch) for a
   logged error, an app's or a server's: unique in the report's service, as an install's id and a payload are the
@@ -1122,7 +1128,7 @@ none).
   another wire type than `tombstone.proto` gives it; a string it reads that is no UTF-8 and a group (proto3 has none,
   and debuggerd writes none) are no tombstone. `keptTombstone` copies what it keeps as it came. Innermost frame first everywhere. A Java stack or an ANR
   dump is read up to `maxFramesPerException` frames an exception (the JVM's MaxJavaStackTraceDepth) and `maxCauses` causes, and only a cause's
-  first `... N more` copies frames, so what a report allocates grows with its bytes and no faster.
+  first `... N more` copies frames, those of one trace `copiedBytesPerByte` times its bytes at the most, so what a report allocates grows with its bytes and no faster.
 - The worker reads the symbol files of the app's own binaries alone (a Java frame's mapping; a native frame's
   binary the app ships, as grouping tells it): a file uploaded under the id of a platform's binary names no frame, so
   a platform's frame is its binary and offset, or the unwinder's name, in every report.
@@ -1238,7 +1244,7 @@ installs.
   resolved: `group_releases` is never swept, or a swept count would read as new and open a false new_error.
 - Distinct installs are an exact set of up to `installsPerHour` per group, release and hour, said as at least that many
   past it (section 4): no rule needs more than a small exact count, so no HyperLogLog.
-- Reports, bodies, lines, operations, batches and their counts (the count minutes, the installs' hours, `service_days`,
+- Reports, their launches, bodies, lines, operations, batches and their counts (the count minutes, the installs' hours, `service_days`,
   `tool_days`) are kept `keptDays`; rows from the start of that day, by their arrival, so the sweep deletes their rows,
   then each older day's directory of bodies (`<kind>/<project>/YYYY/MM/DD`, walked as the directories that exist), and a
   month's or a year's directory it emptied. The sweep never deletes a minute an undecided verification still reads
@@ -2199,7 +2205,7 @@ What the server or an SDK needs is taken in this order:
     server batches, whose key's kind the path tells before the body is read: services of kind `server`, their instances'
     hosts, a release a deploy at its first production record or settings call, the registration's `service=`, root
     operations as exposure, `serverWindow`, the keep rule for a problem operation's body, counted over its name's
-    problems (6.3), a server's logged errors, whose reports have no launch (`reports.launch` takes null) and which
+    problems (6.3), a server's logged errors, whose reports have no launch (`reports.launch_id` takes null) and which
     ingest groups as it stores them; the words of a server's exposure, root operations and not sessions, wherever a
     verdict is shown (the brief, the `verdict` journal line), and, where its window held
     no whole day its release served, that no volume was judged; in a brief the origins a rate or a volume was judged by,

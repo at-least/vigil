@@ -71,8 +71,8 @@ extension WriteTx {
       rawValue: try held
         ?? db.insert(
           """
-          INSERT INTO releases (service_id, version, build, debug_ids)
-          VALUES (\(service.rawValue), \(version), \(build), \(try storedJSON([NamedDebugID]())))
+          INSERT INTO releases (service_id, version, build)
+          VALUES (\(service.rawValue), \(version), \(build))
           """))
     try addDebugIDs(debugIDs.map { NamedDebugID($0, binary: nil) }, to: id)
     return id
@@ -204,20 +204,32 @@ extension WriteTx {
     return id.map(OperationID.init(rawValue:))
   }
 
+  /// Stores the launch of a batch of the release that sends reports, which each of them names.
+  public func insertLaunch(
+    _ launch: ReportLaunch, service: ServiceID, release: ReleaseID, at now: Timestamp
+  ) throws -> BatchLaunchID {
+    BatchLaunchID(
+      rawValue: try db.insert(
+        """
+        INSERT INTO batch_launches (service_id, release_id, received_at, launch)
+        VALUES (\(service.rawValue), \(release.rawValue), \(now.rawValue), \(try storedJSON(launch)))
+        """))
+  }
+
   /// Stores a report waiting for the worker, answering its id, or nil when its dedupe key is stored already of its service.
   /// `loggedAt` is a logged error's own time, the client's. `counts` is `WaitingReport.counts`.
   public func insertReport(
     service: ServiceID, release: ReleaseID, instance: String, at now: Timestamp, kind: ReportKind,
     dedupeKey: String, loggedAt: Timestamp?, blobKey: String, counts: Bool,
-    launch: ReportLaunch
+    launch: BatchLaunchID
   ) throws -> ReportID? {
     let id: Int64? = try db.value(
       """
       INSERT INTO reports (service_id, release_id, instance, received_at, kind, dedupe_key,
-      logged_at, blob_key, symbolication, counts, launch)
+      logged_at, blob_key, symbolication, counts, launch_id)
       VALUES (\(service.rawValue), \(release.rawValue), \(instance), \(now.rawValue), \(kind.rawValue),
       \(dedupeKey), \(loggedAt?.rawValue), \(blobKey), \(sql: waitingLiteral), \(counts),
-      \(try storedJSON(launch)))
+      \(launch.rawValue))
       ON CONFLICT (service_id, dedupe_key) DO NOTHING RETURNING id
       """)
     return id.map(ReportID.init(rawValue:))
@@ -297,13 +309,6 @@ public struct StoredOperationInput: Equatable, Sendable {
 }
 
 extension ReadTx {
-  /// The binaries a launch of the release listed as the app's own, nil when none of its launches has.
-  public func appBinaries(of release: ReleaseID) throws -> [String]? {
-    try db.value("SELECT app_binaries FROM releases WHERE id = \(release.rawValue)").map {
-      try decoded([String].self, $0)
-    }
-  }
-
   /// Whether the release was deployed.
   public func isDeployed(_ release: ReleaseID) throws -> Bool {
     try db.value("SELECT EXISTS (SELECT 1 FROM deploys WHERE release_id = \(release.rawValue))")

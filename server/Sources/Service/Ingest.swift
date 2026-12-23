@@ -78,11 +78,14 @@ extension Service {
           stored.deploy = try tx.countInstall(plan.instance, of: release, at: now)
         }
         var reportIDs: [ReportID?] = []
-        for report in plan.reports {
-          reportIDs.append(
-            try storeReport(
-              report, of: plan, service: service, release: release, project: project, now: now,
-              tx: tx, blobs: blobs))
+        if !plan.reports.isEmpty {
+          let launch = try tx.insertLaunch(plan.launch, service: service, release: release, at: now)
+          for report in plan.reports {
+            reportIDs.append(
+              try storeReport(
+                report, of: plan, launch: launch, service: service, release: release,
+                project: project, now: now, tx: tx, blobs: blobs))
+          }
         }
         stored.reports = reportIDs.count { $0 != nil }
         stored.duplicateReports = reportIDs.count - stored.reports
@@ -233,8 +236,8 @@ extension ReadTx {
 
 /// Stores a report and writes its body, answering its id, or nil when its dedupe key was stored before.
 private func storeReport(
-  _ report: PlannedReport, of plan: IngestPlan, service: ServiceID, release: ReleaseID,
-  project: ProjectID, now: Timestamp, tx: WriteTx, blobs: Blobs
+  _ report: PlannedReport, of plan: IngestPlan, launch: BatchLaunchID, service: ServiceID,
+  release: ReleaseID, project: ProjectID, now: Timestamp, tx: WriteTx, blobs: Blobs
 ) throws -> ReportID? {
   let reportRelease =
     report.release == plan.release
@@ -242,11 +245,6 @@ private func storeReport(
     : try tx.release(
       service: service, version: report.release.version, build: report.release.build,
       debugIDs: [])
-  // a diagnostic of an earlier build, sent by this one's launch: its frames are in that build's binaries
-  var launch = plan.launch
-  if reportRelease != release, let own = try tx.read.appBinaries(of: reportRelease) {
-    launch.appBinaries = own
-  }
   let key = BlobKey.dated(
     .reports, project: project, at: now, name: UUID().uuidString.lowercased())
   guard

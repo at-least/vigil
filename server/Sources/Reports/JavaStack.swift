@@ -5,9 +5,15 @@ import Foundation
 /// The most causes read of one exception.
 let maxCauses = 64
 
+/// The most bytes of frames that the `... N more` lines of a trace copy, for each byte of it: each cause may copy all that
+/// the one before it did, so a crafted trace of one long frame would be 64 of them. A real one copies its first frames once
+/// for each cause, of which it has a few.
+let copiedBytesPerByte = 8
+
 /// printStackTrace's text: the exception thrown, then each cause, nearest first, each cause's frames written out in
 /// full. A suppressed exception, indented under the one it was suppressed by, is no part of the chain.
-/// Draws a step for each line's bytes, which its patterns read.
+/// Draws a step for each line's bytes, which its patterns read, and for each frame copied. Past `copiedBytesPerByte` no
+/// more is copied, and a cause has the frames of its own lines.
 func readStackTrace(_ text: String, budget: inout WorkBudget) throws(TooMuchWork)
   -> [SentException]
 {
@@ -18,6 +24,7 @@ func readStackTrace(_ text: String, budget: inout WorkBudget) throws(TooMuchWork
   var inFrames = false
   // only the first `... N more` of an exception is printStackTrace's: a second would copy the frames again
   var tookMore = false
+  var mayCopy = text.utf8.count * copiedBytesPerByte
   for line in lines(text) {
     try budget.step(1 + line.utf8.count)
     if !chain.isEmpty, let match = line.wholeMatch(of: frameLine) {
@@ -30,7 +37,12 @@ func readStackTrace(_ text: String, budget: inout WorkBudget) throws(TooMuchWork
       let count = Int(match.1), count <= chain[chain.count - 2].frames.count
     {
       let room = maxFramesPerException - chain[chain.count - 1].frames.count
-      chain[chain.count - 1].frames += chain[chain.count - 2].frames.suffix(count).prefix(room)
+      for frame in chain[chain.count - 2].frames.suffix(count).prefix(room) {
+        try budget.step()
+        mayCopy -= lineBytes(frame)
+        guard mayCopy >= 0 else { break }
+        chain[chain.count - 1].frames.append(frame)
+      }
       tookMore = true
     } else if line.hasPrefix("Caused by: ") {
       guard chain.count <= maxCauses else { break }
@@ -48,6 +60,13 @@ func readStackTrace(_ text: String, budget: inout WorkBudget) throws(TooMuchWork
     }
   }
   return chain
+}
+
+/// The bytes of the line that a trace writes a Java frame in, its line number left out.
+private func lineBytes(_ frame: SentFrame) -> Int {
+  guard case .java(let java) = frame else { return 0 }
+  return "\tat .()\n".utf8.count + java.className.utf8.count + java.method.utf8.count
+    + (java.file?.utf8.count ?? 0)
 }
 
 /// An ANR's thread dump: its subject and the main thread's Java frames; nil for text with no main thread.

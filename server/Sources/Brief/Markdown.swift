@@ -492,7 +492,7 @@ func releaseText(_ release: ReleaseName) -> String {
 /// Whether a frame is known to be the app's own: written in its source, named or tried by a symbol file, which an app
 /// uploads of its own binaries alone, of a binary its iOS app listed, or inside its APK. A Java frame of an app whose
 /// release names no R8 mapping looks like a platform's, and is not known.
-func isKnownAsTheApps(_ frame: Frame, appBinaries: [String]) -> Bool {
+func isKnownAsTheApps(_ frame: Frame, appBinaries: AppBinaries) -> Bool {
   switch (frame, frame.naming) {
   case (.source, _), (_, .named), (_, .unnamed), (_, .unreadable): true
   case (.native(let native), .asSent), (.native(let native), .noSymbolFile):
@@ -505,7 +505,7 @@ func isKnownAsTheApps(_ frame: Frame, appBinaries: [String]) -> Bool {
 /// Which of an exception's frames are shown where it has more than `limit`: the innermost, where it happened, whoever's it
 /// is, then those known as the app's before the others, each kind from the innermost; in the order they stand in the
 /// stack.
-func shownFrames(_ frames: [Frame], limit: Int, appBinaries: [String]) -> [Int] {
+func shownFrames(_ frames: [Frame], limit: Int, appBinaries: AppBinaries) -> [Int] {
   let further = frames.indices.dropFirst()
   let own = further.filter { isKnownAsTheApps(frames[$0], appBinaries: appBinaries) }
   let others = further.filter { !isKnownAsTheApps(frames[$0], appBinaries: appBinaries) }
@@ -970,14 +970,8 @@ func fenced(_ text: String) -> String {
 /// The first `bytes` UTF-8 bytes at most of `text`, whole characters, and on a line of its own how many were left out.
 func cut(_ text: String, to bytes: Int) -> String {
   guard text.utf8.count > bytes else { return text }
-  var kept = String.UnicodeScalarView()
-  var count = 0
-  for scalar in text.unicodeScalars {
-    guard count + scalar.utf8.count <= bytes else { break }
-    kept.append(scalar)
-    count += scalar.utf8.count
-  }
-  return "\(String(kept))\n(\(text.utf8.count - count) more bytes)"
+  let kept = beginning(of: text, atMost: bytes)
+  return "\(kept)\n(\(text.utf8.count - kept.utf8.count) more bytes)"
 }
 
 /// A name a brief quotes: a version, a device, a debug id.

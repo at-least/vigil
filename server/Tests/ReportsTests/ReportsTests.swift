@@ -88,6 +88,15 @@ let stack = """
     "java.lang.Error: x\n"
     + String(repeating: "\tat a.B.c(B.kt:1)\n", count: maxFramesPerException + 5)
   #expect(try readStackTrace(deep, budget: &budget).map(\.frames.count) == [maxFramesPerException])
+  // each cause copies the frame of the one before it, until the copies are as many times the trace as they may be
+  let name = String(repeating: "a", count: 10_000)
+  let copying =
+    "java.lang.Error: x\n\tat \(name).b()\n"
+    + String(repeating: "Caused by: java.lang.Error: y\n\t... 1 more\n", count: maxCauses)
+  let copied = try readStackTrace(copying, budget: &budget).map(\.frames.count)
+  #expect(copied.count == maxCauses + 1)
+  #expect(
+    copied.reduce(0, +) == 1 + copying.utf8.count * copiedBytesPerByte / (name.utf8.count + 9))
   let long =
     "java.lang.Error: x\n"
     + String(repeating: "Caused by: java.lang.Error: y\n", count: maxCauses + 5)

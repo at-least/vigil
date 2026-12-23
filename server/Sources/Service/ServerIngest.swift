@@ -65,8 +65,12 @@ extension Service {
         return (.alreadyStored, answer)
       }
       let (release, deploy) = try tx.recordProcess(plan.process, of: held.id, at: now)
+      // lookup: asked for by the name of a part's origin
+      let byName = Dictionary(uniqueKeysWithValues: services.map { ($0.name, $0) })
       var write = ServerBatchWrite(
-        tx: tx, blobs: blobs, project: project, service: held, services: services, release: release,
+        tx: tx, blobs: blobs, project: project, service: held,
+        services: byName,
+        release: release,
         process: plan.process, now: now,
         stored: StoredServerBatch(
           lines: 0, operations: 0, reports: 0, counted: 0, pastKeep: 0, roots: 0, notHeld: 0,
@@ -180,30 +184,26 @@ private struct ServerBatchWrite {
   let blobs: Blobs
   let project: ProjectID
   let service: StoredService
-  let services: [StoredService]
+  // lookup: asked for by the name of a part's origin
+  let services: [String: StoredService]
   let release: ReleaseID
   let process: PlannedProcess
   let now: Timestamp
   var stored: StoredServerBatch
   /// The rows written, by the service whose rate sampled them.
-  private(set) var written: [(origin: ServiceID, rows: RowsWritten)] = []
+  // lookup: by the origin's id, each one row of service_days
+  private(set) var written: [ServiceID: RowsWritten] = [:]
 
   /// Adds rows of `origin`'s, those sampled at `rate`, nil of those that come whatever it is.
   mutating func addRows(_ rows: Int, sampledAt rate: SamplingRate?, origin: ServiceID) {
-    let place =
-      written.firstIndex { $0.origin == origin }
-      ?? {
-        written.append((origin, .none))
-        return written.count - 1
-      }()
-    written[place].rows.add(rows, sampledAt: rate)
+    written[origin, default: .none].add(rows, sampledAt: rate)
   }
 
   /// A part in the sample is stored whole. One outside it is stored whole while the keep rule keeps one of its problems,
   /// which the rest is the context of, and else its problems are counted alone.
   mutating func store(_ part: PlannedPart) throws {
     // looked up and never made: a server's batch would else make an app's service
-    let origin = services.first { $0.name == part.origin }
+    let origin = services[part.origin]
     guard
       let taken = take(part.sampledAt, by: origin?.settings, holdsAProblem: part.holdsAProblem)
     else { return }
@@ -276,7 +276,7 @@ private struct ServerBatchWrite {
     case .operation(let name, let origin):
       try tx.countProblems(
         problems.count, of: try tx.operationName(name, service: service.id),
-        origin: services.first { $0.name == origin }?.id ?? service.id, service: service.id,
+        origin: services[origin]?.id ?? service.id, service: service.id,
         release: release, at: now)
     }
   }
@@ -318,7 +318,8 @@ private struct ServerBatchWrite {
         1, in: found, release: release, instance: process.instance, launch: nil, at: now)
       keeps = keepsBody(
         reportsInRelease: inRelease,
-        keptThisHour: try tx.read.keptBodies(of: found, inHourOf: now, enough: keepPerHour))
+        keptThisHour: try tx.read.keptBodies(
+          of: found, inHourOf: now, besides: nil, enough: keepPerHour))
     }
     let key = BlobKey.dated(
       .reports, project: project, at: now, name: UUID().uuidString.lowercased())

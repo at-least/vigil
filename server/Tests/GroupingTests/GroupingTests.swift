@@ -13,7 +13,8 @@ func native(_ binary: String, _ function: String?, offset: UInt64 = 1, line: UIn
 }
 
 /// The key of a report that makes a group, nil for any other.
-func groupKey(of resolved: Resolved, appBinaries: [String], symbolless: [String] = []) -> GroupKey?
+func groupKey(of resolved: Resolved, appBinaries: AppBinaries, symbolless: [String] = [])
+  -> GroupKey?
 {
   guard case .group(let key) = grouped(resolved, appBinaries: appBinaries, symbolless: symbolless)
   else { return nil }
@@ -33,7 +34,7 @@ func crash(_ type: String, _ message: String?, _ frames: [Frame], outcome: Outco
 }
 
 @Test func anIOSCrashIsGroupedByItsAppsOwnFrames() throws {
-  let app = ["Shop", "ShopKit.framework"]
+  let app: AppBinaries = ["Shop", "ShopKit.framework"]
   let a = crash(
     "EXC_BAD_ACCESS", "SIGSEGV",
     [native("libsystem_kernel.dylib", nil, offset: 7), native("Shop", "load()", line: 12)])

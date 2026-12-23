@@ -226,7 +226,8 @@ It answers 200 and `{"batchID":"<the batch's>","settings":{…}}`; a 200 without
 written `T?` there. Then:
 
 ```sql
-SELECT id, kind, symbolication, counts, launch FROM reports WHERE instance = 'dec0de00-0000-4000-8000-000000000001';
+SELECT r.id, r.kind, r.symbolication, r.counts, l.launch FROM reports r JOIN batch_launches l ON l.id = r.launch_id
+WHERE r.instance = 'dec0de00-0000-4000-8000-000000000001';
 ```
 
 ```
@@ -550,7 +551,11 @@ compares them with the server's events.
 **info**: what was stored and decided.
 
 - `ingest: stored` (`project`, `batch`, `lines`, `operations`, `past_keep`, `reports`, `duplicate_reports`, `unreadable`,
-  `session`, `deploy`?): an app's batch; `deploy` when it made one. `past_keep` counts the problem operations from
+  `app_binaries_left_out`, `device_texts_cut`, `session`, `deploy`?): an app's batch; `deploy` when it made one.
+  `app_binaries_left_out` counts the names its launch listed past what one is kept with (`maxAppBinaries` and
+  `maxBinaryNameBytes`), whose frames are read as the platform's are, and `device_texts_cut` how many of its OS version
+  and device model were cut to `maxDeviceTextBytes`: 0 of both is what an app's own launch has, unless it embeds more
+  frameworks than that or its device says itself in hundreds of bytes. `past_keep` counts the problem operations from
   outside the sample that the keep rule (server/SPEC.md 6.3) counts and stores no row of.
 - `ingest: stored` (`project`, `service`, `batch`, `lines`, `operations`, `reports`, `counted`, `past_keep`, `roots`,
   `rate_not_held`, `left_out`, `unreadable`, `deploy`?): a server's batch; `reports` its logged errors, `counted` the
@@ -698,7 +703,9 @@ WHERE s.project_id = ? ORDER BY d.id;
 
 ```sql
 SELECT service_id, version, build, datetime(registered_at/1000000,'unixepoch'), json_array_length(commits),
-  json_extract(commits,'$[0]') AS newest, debug_ids
+  json_extract(commits,'$[0]') AS newest,
+  (SELECT json_group_array(kind || ' ' || debug_id || ' ' || COALESCE(binary, '')) FROM release_debug_ids
+  WHERE release_id = releases.id) AS debug_ids
 FROM releases WHERE service_id IN (SELECT id FROM services WHERE project_id = ?);
 ```
 
