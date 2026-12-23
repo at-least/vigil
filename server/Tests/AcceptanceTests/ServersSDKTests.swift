@@ -303,6 +303,36 @@ private func makeService(_ server: Server, key: String, _ service: String, rate:
   }
 }
 
+/// Read by the values themselves, so that an attribute Hummingbird gives another name is met here: the SDK leaves out by
+/// name what it knows.
+@Test func noStoredSpanHoldsARequestsQueryOrItsCallersAddress() async throws {
+  try await withServerOnTheMachinesClock { server in
+    _ = try await createProject(server, "shop")
+    let key = try await createServerKey(server, "shop")
+    let caller = try await server.withTracedServer(service: "shop-api", key: key) { address in
+      let answer = try await request(
+        .get, "/caller?coupon=k3yword", of: address,
+        headers: [(name: "User-Agent", value: "shop-app/3")])
+      return String(decoding: answer.body, as: UTF8.self).split(separator: " ").map(String.init)
+    }
+    #expect(caller.first == "127.0.0.1", "the server's framework knew its caller: \(caller)")
+    let port = try #require(caller.last)
+    #expect(port != "0", "\(caller)")
+    let stored = try command([
+      "sqlite3", "-bail", server.folder.appending(path: "vigil.db").path,
+      "SELECT attributes FROM operations ORDER BY id",
+    ])
+    let ofTheRequest = stored.split(separator: "\n").first { $0.contains("/caller") }
+    let asked = try #require(ofTheRequest)
+    for kept in ["url.path", "shop-app/3", "http.request.method", "GET", "200"] {
+      #expect(asked.contains(kept), "\(kept) in \(asked)")
+    }
+    for left in ["coupon", "k3yword", "127.0.0.1", port] {
+      #expect(!stored.contains(left), "\(left) in \(stored)")
+    }
+  }
+}
+
 #if os(Linux)
   /// Standard error is where the SDK says what vigil cannot be told, at a failed send and at a stop that loses a problem:
   /// one that takes no line stops neither the server nor its stop.

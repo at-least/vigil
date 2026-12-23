@@ -72,13 +72,15 @@ None of these can be redesigned; the design takes them as they are.
   the tag android-14.0.0_r1) that the Tombstone reader reads, named where it reads them; none of the file is copied.
 - **The Swift server ecosystem's APIs**: swift-log's `LogHandler`, which every logger call reaches with its level,
   message, metadata and its call's `file` (`#fileID` form), `function` and `line`; and swift-distributed-tracing's
-  `Tracer` and `Instrument` (`InstrumentationSystem.bootstrap`), whose spans Hummingbird's `TracingMiddleware` and
-  other libraries on that API start with no code of the server's: a route's span is named by its route's template
-  (`/items/{id}`, seen with Hummingbird 2.29.0), carries `http.response.status_code`, and is set to an error status
-  when the handler throws, not when it returns a 5xx answer. Its `Instrument` sees a request's headers, so the
-  incoming `traceparent` and `tracestate` are read there. The W3C Trace Context's `traceparent` is a version, a
-  16-byte trace id, an 8-byte parent span id and flags whose lowest bit says sampled; its `tracestate` is a list of
-  `key=value` entries, each vendor's under a key of its own.
+  `Tracer` and `Instrument` (`InstrumentationSystem.bootstrap`), whose spans Hummingbird's `TracingMiddleware` and other
+  libraries on that API start with no code of the server's: a route's span is named by its route's template
+  (`/items/{id}`, seen with Hummingbird 2.29.0), carries `http.response.status_code`, and is set to an error status when
+  the handler throws, not when it returns a 5xx answer. It carries the request's query too (`url.query`), and, where the
+  server's request context holds it, the caller's address and port (`net.sock.peer.addr`, `net.sock.peer.port`), which
+  the SDK sends none of (5.4). Its `Instrument` sees a request's headers, so the incoming `traceparent` and `tracestate`
+  are read there. The W3C Trace Context's `traceparent` is a version, a 16-byte trace id, an 8-byte parent span id and
+  flags whose lowest bit says sampled; its `tracestate` is a list of `key=value` entries, each vendor's under a key of
+  its own.
 - **The reader**: an agent in a Claude Code session, through MCP or the CLI. Every tool's description is in every
   session's context, and every byte of an answer is tokens it reads: a tool and an answer each cost every session that
   meets them.
@@ -719,11 +721,18 @@ app's, as any app binary holds an app key and one forged record would make a ser
 - **A span** is an operation: its name, its outcome (failed when its status is an error or its
   `http.response.status_code` is 500 or more, as a handler that returns a 5xx answer sets no error status; else ok), the
   reason of a failed one (its status's message; else the words of the error recorded in it, as `withSpan` records what
-  its body threw and sets a status of no message; else that status code), its duration, attributes, trace, span and parent. A span with no parent, or whose parent came from another
-  process in a request's `traceparent`, is a root, its parent marked on the wire as of this process or of another, and
-  the roots are the server's exposure: a request an app's operation made is a root of the server it reached, so exposure
-  does not shrink as an app wraps more of its requests, and it is decided where the span is made, as the app's side of
-  the trace may come later or never.
+  its body threw and sets a status of no message; else that status code), its duration, attributes, trace, span and
+  parent. Its attributes leave without a request's query string and its caller's address and port, which are a user's
+  data, whoever put them on the span and whatever the server's set-up says; a URL or a path goes up to its query; and
+  what is left out takes none of the places of `maxAttributes`. They are known by name, OpenTelemetry's present and
+  older names and the headers a proxy writes the caller in (sdk/swift-server/Sources/VigilServer/Request.swift):
+  Hummingbird writes the older ones, and a name it changes is met by
+  `noStoredSpanHoldsARequestsQueryOrItsCallersAddress`, which reads the values. The other end of a call the server makes
+  is no caller, and its address is sent. A span with no parent, or whose parent came from another process in a request's
+  `traceparent`, is a root, its parent marked on the wire as of this process or of another, and the roots are the
+  server's exposure: a request an app's operation made is a root of the server it reached, so exposure does not shrink
+  as an app wraps more of its requests, and it is decided where the span is made, as the app's side of the trace may
+  come later or never.
 - **Sampling** is decided once, where a trace begins, and followed at the rate it was made at by every service the trace
   reaches: nothing samples twice. A trace an app began comes with the app's decision, the `traceparent`'s sampled flag
   and vigil's own `tracestate` entry, `vigil=s:<service>;r:<rate>` (the app's service and its rate as a decimal
@@ -1306,11 +1315,12 @@ Each was met in the Go server this one replaces or in the Swift ports, but 16, w
    `SwiftDemangle`, `CxxDemangle`, `Tombstone`, `Reports`, `Symbolicate`) depend on no OneSQLite, Hummingbird,
    AsyncHTTPClient, Store, Blobs, Outbound or networking; no target but `HTTP`, and `TracedServer`, which stands for a
    user's server (section 8), imports Hummingbird, none but `Outbound` AsyncHTTPClient, none but `HTTP` and `Outbound`
-   NIO, and none but `TracedServer` and `AcceptanceTests` VigilServer and swift-distributed-tracing, which are a user's
-   server's. Held by the gate: its import check (a target imports one of the package's targets, or a product
-   server/Package.swift names, only as its own direct dependency; OneSQLite only in Store, Hummingbird only
-   in HTTP and TracedServer, HTTPTypes only in HTTP, AsyncHTTPClient only in Outbound, NIO only in HTTP and Outbound, each also in its target's
-   own tests; VigilServer and each module that has swift-distributed-tracing's API (`tracingModules`) only in
+   NIO, but for the NIOCore of `TracedServer`, and none but `TracedServer` and `AcceptanceTests` VigilServer and
+   swift-distributed-tracing, which are a user's server's. Held by the gate: its import check (a target imports one of
+   the package's targets, or a product server/Package.swift names, only as its own direct dependency; OneSQLite only in
+   Store, Hummingbird only in HTTP and TracedServer, HTTPTypes only in HTTP, AsyncHTTPClient only in Outbound, NIO only
+   in HTTP and Outbound, and NIOCore in TracedServer too, each also in its target's own tests; VigilServer and each
+   module that has swift-distributed-tracing's API (`tracingModules`) only in
    TracedServer and AcceptanceTests; no `@_exported` import, which would hand a module past the check; `import
    FoundationNetworking` nowhere), and its manifest check, which reads server/Package.swift as `swift package
    dump-package` gives it and refuses such a dependency, direct or not, and any of TracedServer's that is not in
@@ -1614,8 +1624,9 @@ dependencies are these and no other (held by the gate's manifest check, whose li
 each added by the stage that first needs it: zstd's own SwiftPM package (3), swift-syntax (6, in checks/ alone), OneRPC
 (7, in checks/ alone, which generates the API's code), OneSQLite (8), swift-collections (where an ordered accumulator is
 first written), Hummingbird 2, swift-http-types and swift-nio (named for the types of Hummingbird's and
-AsyncHTTPClient's answers that HTTP and Outbound read), swift-argument-parser and swift-crypto (SHA-256 of a token and a
-diagnostic; Apple's, already built for AsyncHTTPClient) (9), AsyncHTTPClient (9, in Outbound); zlib is the system's (3);
+AsyncHTTPClient's answers that HTTP and Outbound read, and for the address of a caller in TracedServer),
+swift-argument-parser and swift-crypto (SHA-256 of a token and a diagnostic; Apple's, already built for
+AsyncHTTPClient) (9), AsyncHTTPClient (9, in Outbound); zlib is the system's (3);
 swift-log, the language's own logging API, through which Hummingbird and NIO log, in Journal, HTTP, the executable's
 entry and `TracedServer`, which logs as a user's server does, alone; and swift-distributed-tracing (25), in the
 end-to-end tests of the servers' SDK alone: `AcceptanceTests` and `TracedServer`, the one target beside HTTP that takes
@@ -1892,6 +1903,7 @@ What the server or an SDK needs is taken in this order:
     `aFlagWithoutVigilsEntryIsDecidedByTheServer`, `aServersOperationsAreJudgedByOriginAndSummed`,
     `aServersVolumeIsJudgedOnADayItsReleaseServed`, `aServersFixesAreVerifiedByTheNextWholeDay`,
     `theServerQueueDropsItsOldestPastItsBound`, `theSDKsOwnSendsMakeNoSpanOrLine`,
+    `aRequestIsSentWithoutItsQueryAndItsCallersAddress`, `noStoredSpanHoldsARequestsQueryOrItsCallersAddress`,
     `anAppThatTakesThisRepositoryPinsItAlone`, `aServerThatForgotTheTraitIsToldTheLineToWrite`.
 26. **The agents' surface compacted.** Every answer as lines under a fields line; `status` whole (each service's
     newest deploy against the one before); `findings` as lines; the brief at 8 KiB with its Subject and Next; the five

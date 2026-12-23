@@ -10,7 +10,7 @@ let manifest = Manifest(targets: [
     name: "HTTP", type: .regular, dependencies: [.product("Hummingbird"), .product("NIOCore")]),
   Target(
     name: "TracedServer", type: .executable,
-    dependencies: [.product("Hummingbird"), .product("Tracing")]),
+    dependencies: [.product("Hummingbird"), .product("NIOCore"), .product("Tracing")]),
   Target(
     name: "Outbound", type: .regular,
     dependencies: [.product("AsyncHTTPClient"), .product("NIOCore")]),
@@ -148,7 +148,8 @@ func places(
   #expect(places("import Hummingbird\nimport NIOCore", target: "HTTP") == [])
   #expect(places("import AsyncHTTPClient\nimport NIOCore", target: "Outbound") == [])
   #expect(places("import HTTPTypes", target: "Outbound") == ["1:1"])
-  #expect(places("import Hummingbird\nimport Tracing", target: "TracedServer") == [])
+  #expect(
+    places("import Hummingbird\nimport NIOCore\nimport Tracing", target: "TracedServer") == [])
   #expect(places("import Tracing\nimport VigilServer", target: "Service") == ["1:1", "2:1"])
   // each module that has swift-distributed-tracing's API, the one that exports `Instrumentation` whole among them
   #expect(
@@ -167,13 +168,13 @@ func places(
 /// TracedServer both.
 @Test func whatTheTracedServerMayNotImportIsRefusedByItsOwnRule() {
   // a library's, and targets of vigil's own
-  for module in ["NIOCore", "Domain", "HTTP"] {
+  for module in ["NIOPosix", "Domain", "HTTP"] {
     let traced = SourceFile(
       path: "server/Sources/TracedServer/Main.swift", target: "TracedServer", isTest: false,
       text: "import Foundation\nimport \(module)")
     #expect(
       check(traced, in: manifest, at: "server/Package.swift").map(\.message) == [
-        "TracedServer imports \(module): TracedServer takes only Hummingbird and Logging and Tracing and VigilServer, as "
+        "TracedServer imports \(module): TracedServer takes only Hummingbird and Logging and NIOCore and Tracing and VigilServer, as "
           + "the user's server it stands for does, and is no part of vigil: remove the other"
       ])
   }

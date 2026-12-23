@@ -110,5 +110,10 @@ server/Sources/TracedServer/Main.swift is a whole one, with Hummingbird, which v
   the rate, as an app's errors are: a caller's mistake (a 400, a 404) is logged below the service's threshold. An
   error's group is the site of its logger call, so a helper that logs for others takes `file: String = #fileID,
   function: String = #function, line: UInt = #line` and passes them on.
+- Of a request its span sends the path, the user agent, the method, the status and the sizes, as the middleware records
+  them. Its query string and its caller's address and port are never sent, whatever records them on a span: the server
+  sets nothing for that. The path is sent as it is, and so are the words of an error a span records or fails with and
+  the name it is given: a user's data has no place in them, nor in an attribute the server's own code or a recorded
+  header puts on a span under another name.
 - A message's changing values stand in its metadata, not in its text, and no user's data in either; a span's name is a
   fixed word or a route's pattern (`/items/{id}`, as Hummingbird's middleware names one), as each name is counted apart.

@@ -39,7 +39,8 @@ func messages(_ targets: [Target]) -> [String] {
     Target(
       name: "TracedServer", type: .executable,
       dependencies: [
-        .product("Hummingbird"), .product("Logging"), .product("Tracing"), .product("VigilServer"),
+        .product("Hummingbird"), .product("Logging"), .product("NIOCore"), .product("Tracing"),
+        .product("VigilServer"),
       ]),
     Target(
       name: "Outbound", type: .regular,
@@ -95,16 +96,16 @@ private let usersServers =
 /// It stands for a user's server, so it is no part of vigil, and what such a server takes of a library is its product.
 @Test func theTracedServerTakesWhatAUsersServerDoesAlone() {
   let taken = [
-    Target(name: "TracedServer", type: .executable, dependencies: [.product("NIOCore")]),
+    Target(name: "TracedServer", type: .executable, dependencies: [.product("NIOPosix")]),
     Target(name: "TracedServer", type: .executable, dependencies: [.byName("Service")]),
     Target(name: "TracedServer", type: .executable, dependencies: [.product("HTTPTypes")]),
   ]
   let alone =
-    "TracedServer takes only Hummingbird and Logging and Tracing and VigilServer, as the user's server it stands for "
+    "TracedServer takes only Hummingbird and Logging and NIOCore and Tracing and VigilServer, as the user's server it stands for "
     + "does, and is no part of vigil: remove the other"
   #expect(
     messages(taken) == [
-      "remove \"NIOCore\" from TracedServer's dependencies in Package.swift: " + alone,
+      "remove \"NIOPosix\" from TracedServer's dependencies in Package.swift: " + alone,
       "remove \"Service\" from TracedServer's dependencies in Package.swift: " + alone,
       "remove \"HTTPTypes\" from TracedServer's dependencies in Package.swift: " + alone,
     ])

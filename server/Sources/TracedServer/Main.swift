@@ -1,6 +1,7 @@
 import Foundation
 import Hummingbird
 import Logging
+import NIOCore
 import Tracing
 import VigilServer
 
@@ -26,7 +27,7 @@ struct TracedServer {
         ])
       }
       InstrumentationSystem.bootstrap(vigil.tracer)
-      let router = Router()
+      let router = Router(context: RequestOfACaller.self)
       router.add(middleware: TracingMiddleware())
       // what a request of this server's would carry on: none until it holds its settings
       router.get("/tracestate") { _, _ in
@@ -34,6 +35,11 @@ struct TracedServer {
         InstrumentationSystem.instrument.inject(
           ServiceContext.current ?? .topLevel, into: &tracestate, using: Tracestate())
         return tracestate
+      }
+      // the caller as the middleware puts it on the request's span: its address, then its port
+      router.get("/caller") { _, context in
+        let caller = context.remoteAddress
+        return "\(caller?.ipAddress ?? "none") \(caller?.port ?? 0)"
       }
       router.get("/cart") { _, context in
         context.logger.info("cart.read items=3")
@@ -57,6 +63,18 @@ struct TracedServer {
       // a SIGTERM ends it, and the run around it sends what is left
       try await app.runService()
     }
+  }
+}
+
+/// A request with its caller's address, which Hummingbird's middleware puts on the request's span where the context holds
+/// one: the SDK sends none of it, which a test of vigil's asks here.
+private struct RequestOfACaller: RemoteAddressRequestContext {
+  var coreContext: CoreRequestContextStorage
+  let remoteAddress: SocketAddress?
+
+  init(source: Source) {
+    coreContext = .init(source: source)
+    remoteAddress = source.channel.remoteAddress
   }
 }
 
