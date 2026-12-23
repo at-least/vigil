@@ -55,59 +55,65 @@ public enum AfterDismissal: Equatable, Sendable {
 /// dismissed for its failures of a week reopens when their rate rises.
 public func afterDismissal(of dismissed: FindingEvidence, regression: Regression) -> AfterDismissal
 {
+  let found: Regression
   switch dismissed {
-  case .regression(let found, _):
-    switch found.subject {
-    case .crashRate:
-      return .openAnew
-    case .group(_, .errorRate):
-      // the rate it was dismissed at, over this window's estimated sessions
-      let expected = Expected<Estimated>(count: Double(found.after))
-        .rescaled(from: found.exposure.estimated, to: regression.exposure.estimated)
-      return rose(WholeCount(problems: regression.after), expected: expected) ? .reopen : .note
-    case .group:
-      return isRateRise(regression) ? .reopen : .note
-    case .operation(_, _, let rule):
-      return isPast(found, regression, rule: rule) ? .reopen : .note
-    }
-  case .untracked:
-    return isRateRise(regression) ? .reopen : .note
+  case .regression(let its, _): found = its
+  case .untracked: return isRateRise(regression) ? .reopen : .note
+  }
+  let isPast: Bool
+  switch (found, regression) {
+  case (.crashRate, _):
+    return .openAnew
+  case (.newError, _), (.errorReturned, _):
+    isPast = isRateRise(regression)
+  case (.errorRate(_, let level), _):
+    guard let (events, over) = groupEvents(of: regression) else { return .openAnew }
+    // the rate it was dismissed at, over this window's estimated units
+    isPast = rose(events, expected: Expected(level.after).rescaled(from: level.over, to: over))
+  case (.failureRate(_, _, let level), .failureRate(_, let risen, let origins)):
+    // each origin past its own, as their shares of the runs, and their rates, move between windows
+    let expected = origins.map { expectedFailures(of: level, { $0.after.runs }, in: $0.after) }
+    isPast = rose(risen.after, expected: expected.reduce(Expected(count: 0), +))
+  case (.duration(_, _, let level, _), .duration(_, _, let p95, _)):
+    isPast = isSlower(p95, than: level)
+  case (.volume(_, _, let level, _, let levelOver), .volume(_, _, let runs, _, let sessions)):
+    isPast = fell(runs, expected: Expected(level).rescaled(from: levelOver, to: sessions))
+  case (.dailyVolume(_, _, _, _, let level), .dailyVolume(_, _, _, _, let days)):
+    isPast = isPastTheLevel(level, days)
+  case (.failureRate, _), (.duration, _), (.volume, _), (.dailyVolume, _):
+    // no look pairs these: the store's `latestFinding` seeks one fault of one subject, and a service is an app or a
+    // server for good, so its volumes are all of one case
+    return .openAnew
+  }
+  return isPast ? .reopen : .note
+}
+
+/// A group's events in the look and the units they were counted over, nil of a rule of no group.
+private func groupEvents(of regression: Regression) -> (events: WholeCount, over: Estimated)? {
+  switch regression {
+  case .newError(_, let events, let over), .errorReturned(_, _, let events, let over):
+    (events, over)
+  case .errorRate(_, let risen): (risen.after, risen.over)
+  case .crashRate, .failureRate, .duration, .volume, .dailyVolume: nil
   }
 }
 
-/// Whether `regression` moved past the level `found` was dismissed at, by the test of the rule both are of; of a rule by
-/// origin, each origin past its own, as their shares of the runs, and their rates, move between windows.
-private func isPast(_ found: Regression, _ regression: Regression, rule: OperationRule) -> Bool {
-  let now = regression.basis.origins.map(\.after)
-  switch rule {
-  case .failureRate, .untracked:
-    let level = now.map { expectedFailures(of: found.basis.origins, { $0.after.runs }, in: $0) }
-    return rose(
-      Sampled(records: regression.after), expected: level.reduce(Expected(count: 0), +))
-  case .duration:
-    return isSlower(Int64(regression.after), than: Int64(found.after))
-  case .volume:
-    if case .days(let origins) = found.basis {
-      // an origin that ran in neither of this look's days has no row in them: it ran none of its level
-      let stopped = origins.map(\.after).filter { level in
-        !now.contains { $0.origin == level.origin }
-      }.map { OriginSeen(origin: $0.origin, runs: .none, leastRate: $0.leastRate) }
-      let day = dayCompared(origins, { $0.after.runs }, in: now + stopped)
-      return fell(day.seen, expected: day.expected)
-    }
-    return fell(
-      Sampled(records: regression.after),
-      expected: Expected<Sampled>(count: Double(found.after))
-        .rescaled(from: found.exposure.sampled, to: regression.exposure.sampled))
-  }
+/// Whether a server's runs of a day fell under those of the day the volume was dismissed at, by origin.
+private func isPastTheLevel(_ level: [OriginWindow], _ days: [OriginWindow]) -> Bool {
+  let now = days.map(\.after)
+  // an origin that ran in neither of this look's days has no row in them: it ran none of its level
+  let stopped = level.map(\.after).filter { seen in
+    !now.contains { $0.origin == seen.origin }
+  }.map { OriginSeen(origin: $0.origin, runs: .none, leastRate: $0.leastRate) }
+  let day = dayCompared(level, { $0.after.runs }, in: now + stopped)
+  return fell(day.seen, expected: day.expected)
 }
 
-/// Whether a deploy's verdict found a rate risen, or an operation changed: no look finds an untracked one.
+/// Whether a deploy's verdict found a rate risen, or an operation changed.
 private func isRateRise(_ regression: Regression) -> Bool {
-  switch regression.subject {
-  case .group(_, let rule): rule == .errorRate
-  case .operation: true
-  case .crashRate: false
+  switch regression {
+  case .errorRate, .failureRate, .duration, .volume, .dailyVolume: true
+  case .newError, .errorReturned, .crashRate: false
   }
 }
 

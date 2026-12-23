@@ -301,13 +301,11 @@ func regressions(_ look: Look) -> [Regression] {
     group(7, wasVerified: true, before: 2, after: 3),
   ]
   let found = [
-    Regression(
-      subject: .group(id: GroupID(rawValue: 5), rule: .newError), before: 0, after: 1, expected: 0,
-      unsmoothed: 0,
-      exposure: .whole(10), basis: .exposure),
-    Regression(
-      subject: .group(id: GroupID(rawValue: 7), rule: .errorReturned), before: 2, after: 3,
-      expected: 0, unsmoothed: 0, exposure: .whole(10), basis: .exposure),
+    Regression.newError(
+      group: GroupID(rawValue: 5), events: WholeCount(problems: 1), over: Estimated(weight: 10)),
+    .errorReturned(
+      group: GroupID(rawValue: 7), before: WholeCount(problems: 2), events: WholeCount(problems: 3),
+      over: Estimated(weight: 10)),
   ]
   let waiting = look(
     isBaseline: false, deployedAt: deployedAt, now: at(hours: 1),
@@ -619,24 +617,33 @@ func operationRules(_ window: OperationWindow, sessions: Int = 1_000) -> [Operat
   #expect(operationRules(window) == [])
 }
 
+/// What `failureRate` found of an operation, nil where it found nothing.
+func risenFailures(_ operation: OperationWindow) -> Risen<Sampled>? {
+  if case .failureRate(_, let risen, _) = failureRate(operation, service: service) {
+    risen
+  } else {
+    nil
+  }
+}
+
 /// A client's first day, or the deploy that begins to follow the apps' `vigil=` entries: runs of an origin with none before
 /// are predicted by the operation's share, so they hide no rise of the others'.
 @Test func aNewOriginIsPredictedByTheOperationsShare() throws {
   let app = ServiceID(rawValue: 2)
-  func found(own: Int, ownFailed: Int, app appRuns: Int, appFailed: Int) -> Regression? {
-    failureRate(
+  func found(own: Int, ownFailed: Int, app appRuns: Int, appFailed: Int) -> Risen<Sampled>? {
+    risenFailures(
       byOrigin(
         "GET /cart",
         [
           (service, counts(1_000, failed: 4), counts(own, failed: ownFailed)),
           (app, .none, counts(appRuns, failed: appFailed)),
         ], before: counts(1_000, failed: 4),
-        after: counts(own + appRuns, failed: ownFailed + appFailed)), service: service)
+        after: counts(own + appRuns, failed: ownFailed + appFailed)))
   }
   let risen = try #require(found(own: 1_000, ownFailed: 40, app: 100, appFailed: 0))
   // 4 of 1,000 over 1,100 runs, and with one failure more among those before
-  #expect(abs(risen.unsmoothed - 4.4) < 1e-9)
-  #expect(abs(risen.expected - 5.5) < 1e-9)
+  #expect(abs(risen.unsmoothed.count - 4.4) < 1e-9)
+  #expect(abs(risen.expected.count - 5.5) < 1e-9)
   // the client's own runs are held to that share too
   #expect(found(own: 1_000, ownFailed: 4, app: 100, appFailed: 20) != nil)
   #expect(found(own: 1_000, ownFailed: 4, app: 100, appFailed: 3) == nil)
@@ -649,8 +656,8 @@ func operationRules(_ window: OperationWindow, sessions: Int = 1_000) -> [Operat
 /// fewer runs than `runsDrawnFromTheWhole` were sampled before, is found risen though each of its runs fails as often as
 /// it did. One with more is not.
 @Test func anOriginOfAFewRunsBeforeThatAlwaysFailedMoreReadsAsARise() throws {
-  func found(before: (Int, failed: Int), after: (Int, failed: Int)) -> Regression? {
-    failureRate(
+  func found(before: (Int, failed: Int), after: (Int, failed: Int)) -> Risen<Sampled>? {
+    risenFailures(
       byOrigin(
         "GET /cart",
         [
@@ -660,43 +667,57 @@ func operationRules(_ window: OperationWindow, sessions: Int = 1_000) -> [Operat
             counts(after.0, failed: after.failed)
           ),
         ], before: counts(1_000 + before.0, failed: 4 + before.failed),
-        after: counts(1_000 + after.0, failed: 4 + after.failed)), service: service)
+        after: counts(1_000 + after.0, failed: 4 + after.failed)))
   }
   // 1 run in 5 fails on both sides, and its rate went from 0.01 to 1
   let rateRaised = try #require(found(before: (5, failed: 1), after: (500, failed: 100)))
-  #expect(abs(rateRaised.expected - 40.5) < 0.05)
-  #expect(rateRaised.after == 104)
+  #expect(abs(rateRaised.expected.count - 40.5) < 0.05)
+  #expect(rateRaised.after == Sampled(records: 104))
   // no rate changed, and it ran more: 5 in 9 fail on both sides
   let ranMore = try #require(found(before: (9, failed: 5), after: (1_000, failed: 556)))
-  #expect(abs(ranMore.expected - 273.9) < 0.05)
-  #expect(ranMore.after == 560)
+  #expect(abs(ranMore.expected.count - 273.9) < 0.05)
+  #expect(ranMore.after == Sampled(records: 560))
   #expect(found(before: (20, failed: 4), after: (500, failed: 100)) == nil)
 }
 
 /// The 1 added to the operation's count before is in what a rise is found against and not in the rate before itself; and
 /// an origin with ten runs before, of which none failed, predicts half the operation's share and not none.
-@Test func aRegressionHoldsTheRateBeforeWithoutWhatItsRuleAdded() throws {
+@Test func aRegressionHoldsTheRateBeforeWithoutWhatItsRuleAdded() {
   let window = byOrigin(
     "GET /cart",
     [
       (service, counts(1_000, failed: 10), counts(1_000, failed: 10)),
       (ServiceID(rawValue: 2), counts(10), counts(1_000, failed: 240)),
     ], before: counts(1_010, failed: 10), after: counts(2_000, failed: 250))
-  let found = try #require(failureRate(window, service: service))
+  guard case .failureRate(_, let found, let origins) = failureRate(window, service: service) else {
+    Issue.record("no failure rate is found of 250 failures of 2,000 runs where 10 of 1,010 failed")
+    return
+  }
   // 10.0 of the first, its 10 of 1,000 drawn toward 10 of 1,010, and 4.95 of the second, half of 10 of 1,010
-  #expect(abs(found.unsmoothed - 14.9495) < 1e-4)
+  #expect(abs(found.unsmoothed.count - 14.9495) < 1e-4)
   // and 1 of 1,010 over the 2,000
-  #expect(abs(found.expected - 16.9297) < 1e-4)
+  #expect(abs(found.expected.count - 16.9297) < 1e-4)
   // by which its fix is judged
-  #expect(found.basis == .origins(window.origins))
-  let crashes = try #require(crashRate(windows(before: (1_000, 10), after: (2_000, 100))).first)
-  #expect(crashes.expected == 22)
-  #expect(crashes.unsmoothed == 20)
+  #expect(origins == window.origins)
+  #expect(
+    crashRate(windows(before: (1_000, 10), after: (2_000, 100))) == [
+      .crashRate(
+        service: service,
+        risen: Risen(
+          before: Sampled(records: 10), after: Sampled(records: 100), expected: Expected(count: 22),
+          unsmoothed: Expected(count: 20), over: Sampled(records: 2_000)))
+    ])
   let events = windows(
     before: (1_000, 0), after: (2_000, 0), groups: [group(1, before: 10, after: 100)])
-  let rate = try #require(errorRates(events).first)
-  #expect(rate.expected == 22)
-  #expect(rate.unsmoothed == 20)
+  #expect(
+    errorRates(events) == [
+      .errorRate(
+        group: GroupID(rawValue: 1),
+        risen: Risen(
+          before: WholeCount(problems: 10), after: WholeCount(problems: 100),
+          expected: Expected(count: 22), unsmoothed: Expected(count: 20),
+          over: Estimated(weight: 2_000)))
+    ])
 }
 
 /// A server's runs are compared by the day, each origin's at the rate it is sampled at now, and only over a whole day:
@@ -717,11 +738,19 @@ func operationRules(_ window: OperationWindow, sessions: Int = 1_000) -> [Operat
     ]
     return operationRegressions(windows, of: .server).first
   }
-  let fallen = try #require(found([(app, counts(100), counts(10))]))
-  #expect(fallen.subject == .operation(service: service, name: "GET /cart", rule: .volume))
-  #expect((fallen.before, fallen.after) == (100, 10))
-  #expect(fallen.expected == 100)
-  #expect(fallen.basis.origins.map(\.after.origin) == [app])
+  func seen(_ found: Regression?) -> Sampled? {
+    if case .dailyVolume(_, _, let after, _, _) = found { after } else { nil }
+  }
+  let runs = { (count: Int) in OriginRuns(count: .whole(count), failed: .zero) }
+  #expect(
+    found([(app, counts(100), counts(10))])
+      == .dailyVolume(
+        operation: OperationName(service: service, name: "GET /cart"),
+        before: Sampled(records: 100), after: Sampled(records: 10), expected: Expected(count: 100),
+        days: [
+          OriginWindow(
+            before: runs(100), after: OriginSeen(origin: app, runs: runs(10), leastRate: .whole))
+        ]))
   #expect(found([(app, counts(100), counts(90))]) == nil)
   // a window the next deploy cut, or a release rolled back
   #expect(found([(app, counts(100), counts(10))], holdsAWholeDay: false) == nil)
@@ -732,17 +761,20 @@ func operationRules(_ window: OperationWindow, sessions: Int = 1_000) -> [Operat
   // nor is a raised one: the one record of a hundredth stands for a hundred runs, and shows one
   let one = OperationCounts(
     count: Counted(sampled: Sampled(records: 1), estimated: Estimated(weight: 100)),
-    failed: .zero, problems: WholeCount(problems: 0), durations: DurationHistogram())
+    failed: .zero, problems: .zero, durations: DurationHistogram())
   #expect(found([(app, one, counts(20))]) == nil)
   // a new app's runs hide no fall of the server's own
   #expect(
-    found([(service, counts(100), counts(10)), (app, .none, counts(400))], after: 410)?.after == 10)
+    seen(found([(service, counts(100), counts(10)), (app, .none, counts(400))], after: 410))
+      == Sampled(records: 10))
   // nor do those of one that had a run before
   #expect(
-    found([(service, counts(100), counts(10)), (app, counts(1), counts(400))], after: 410)?.after
-      == 11)
+    seen(found([(service, counts(100), counts(10)), (app, counts(1), counts(400))], after: 410))
+      == Sampled(records: 11))
   // a rate raised in the days before hides none: some processes may still send at a tenth, and both days are read at it
-  #expect(found([(app, counts(1_000), counts(200))], after: 200, leastRate: tenth)?.after == 20)
+  #expect(
+    seen(found([(app, counts(1_000), counts(200))], after: 200, leastRate: tenth))
+      == Sampled(records: 20))
   // where a day back at the level before, a little under it, would not show the return, none is found
   #expect(found([(app, counts(40), .none)]) != nil)
   #expect(found([(app, counts(39), .none)]) == nil)

@@ -105,7 +105,7 @@ public struct OperationCounts: Equatable, Sendable {
   }
 
   public static let none = OperationCounts(
-    count: .whole(0), failed: .zero, problems: WholeCount(problems: 0),
+    count: .whole(0), failed: .zero, problems: .zero,
     durations: DurationHistogram())
 }
 

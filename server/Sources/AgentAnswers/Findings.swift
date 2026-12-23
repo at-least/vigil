@@ -186,20 +186,29 @@ func rateWords(_ evidence: FindingEvidence) -> String? {
     let over = week.exposure.estimated.weight
     return over > 0 ? percent(Double(week.events) / over, ofProblems: week.events) : nil
   case .regression(let found, _):
-    func rate(over: Double) -> String? {
-      guard over > 0 else { return nil }
-      return percent(found.unsmoothed / over, ofProblems: found.before) + ">"
-        + percent(Double(found.after) / over, ofProblems: found.after)
+    func rate<Count: RateCount>(
+      _ opened: Count, over: Count.Population, before: Count, predicting: Expected<Count.Population>
+    ) -> String? {
+      guard over.amount > 0 else { return nil }
+      return percent(predicting.count / over.amount, ofProblems: before.number) + ">"
+        + percent(Double(opened.number) / over.amount, ofProblems: opened.number)
     }
-    switch found.subject {
-    case .group:
-      return rate(over: found.exposure.estimated.weight)
-    case .crashRate, .operation(_, _, .failureRate), .operation(_, _, .untracked):
-      return rate(over: found.exposure.sampled.amount)
-    case .operation(_, _, .duration):
-      return "\(shownMilliseconds(Int64(found.before)))>\(shownMilliseconds(Int64(found.after)))"
-    case .operation(_, _, .volume):
-      return "\(Int(holding: found.expected))>\(found.after)_runs"
+    func rate<Count: RateCount>(_ risen: Risen<Count>) -> String? {
+      rate(risen.after, over: risen.over, before: risen.before, predicting: risen.unsmoothed)
+    }
+    switch found {
+    case .newError(_, let events, let over):
+      return rate(events, over: over, before: .zero, predicting: Expected(count: 0))
+    case .errorReturned(_, let before, let events, let over):
+      return rate(events, over: over, before: before, predicting: Expected(count: 0))
+    case .errorRate(_, let risen):
+      return rate(risen)
+    case .crashRate(_, let risen), .failureRate(_, let risen, _):
+      return rate(risen)
+    case .duration(_, let p95Before, let p95After, _):
+      return "\(shownMilliseconds(p95Before))>\(shownMilliseconds(p95After))"
+    case .volume(_, _, let after, let expected, _), .dailyVolume(_, _, let after, let expected, _):
+      return "\(Int(holding: expected.count))>\(after.records)_runs"
     }
   }
 }

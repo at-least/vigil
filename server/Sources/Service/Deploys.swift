@@ -231,10 +231,10 @@ private func broughtFixes(
       seen.operation = try tx.read.operationCounts(
         service: service, name: name, release: deploy.releaseID, minutes: after)
       seen.holdsAWholeDay = holdsAWholeDay
-      if case .regression(let found, _) = finding.evidence, !found.basis.origins.isEmpty {
+      if case .regression(let found, _) = finding.evidence, !found.origins.isEmpty {
         seen.origins = try tx.read.operationOrigins(
           service: service, name: name, release: deploy.releaseID, minutes: after,
-          origins: found.basis.origins.map(\.after.origin))
+          origins: found.origins.map(\.after.origin))
       }
     case .crashRate: break
     }

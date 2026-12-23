@@ -5,14 +5,34 @@ import Testing
 private let now = Timestamp(rawValue: 1_796_939_940_000_000)
 private let ios = ServiceID(rawValue: 1)
 
-private func evidence(
-  _ subject: FindingSubject, before: Int, after: Int, expected: Double, unsmoothed: Double,
-  over exposure: Counted
-) -> FindingEvidence {
-  .regression(
-    Regression(
-      subject: subject, before: before, after: after, expected: expected, unsmoothed: unsmoothed,
-      exposure: exposure, basis: .exposure), deploy: DeployID(rawValue: 2))
+private let group = GroupID(rawValue: 3)
+private let pay = OperationName(service: ios, name: "pay")
+
+/// The evidence of a finding that deploy 2 opened.
+private func opened(_ found: Regression) -> FindingEvidence {
+  .regression(found, deploy: DeployID(rawValue: 2))
+}
+
+private func newError(over units: Double) -> FindingEvidence {
+  opened(
+    .newError(group: group, events: WholeCount(problems: 12), over: Estimated(weight: units)))
+}
+
+/// Of 100 sampled.
+private func rise(
+  before: Int, after: Int, expected: Double, unsmoothed: Double
+) -> Risen<Sampled> {
+  Risen(
+    before: Sampled(records: before), after: Sampled(records: after),
+    expected: Expected(count: expected), unsmoothed: Expected(count: unsmoothed),
+    over: Sampled(records: 100))
+}
+
+private func volume(expected: Double) -> FindingEvidence {
+  opened(
+    .volume(
+      operation: pay, before: Sampled(records: 310), after: Sampled(records: 4),
+      expected: Expected(count: expected), sessions: Sampled(records: 100)))
 }
 
 private func finding(
@@ -35,35 +55,27 @@ private func answer(
 /// Each rule's rate is over what the rule counts: a group's events over the sessions they stand for, a crash rate and an
 /// operation's failures over those sampled, a duration and a volume their two values.
 @Test func aFindingIsOneLineWithTheRateItWasOpenedAt() {
-  let sampled = Counted(sampled: Sampled(records: 100), estimated: Estimated(weight: 400))
-  func operation(_ rule: OperationRule) -> FindingSubject {
-    .operation(service: ios, name: "pay", rule: rule)
-  }
   let rows = [
-    finding(
-      1,
-      evidence(
-        .group(id: GroupID(rawValue: 3), rule: .newError), before: 0, after: 12, expected: 0,
-        unsmoothed: 0, over: sampled), title: "cart is gone"),
+    finding(1, newError(over: 400), title: "cart is gone"),
     finding(
       2,
-      evidence(
-        .crashRate(service: ios), before: 2, after: 10, expected: 3, unsmoothed: 2, over: sampled)),
+      opened(
+        .crashRate(
+          service: ios, risen: rise(before: 2, after: 10, expected: 3, unsmoothed: 2)))),
     finding(
       3,
-      evidence(
-        operation(.failureRate), before: 1, after: 25, expected: 2, unsmoothed: 1, over: sampled),
-      title: "pay"),
+      opened(
+        .failureRate(
+          operation: pay, risen: rise(before: 1, after: 25, expected: 2, unsmoothed: 1),
+          origins: [])), title: "pay"),
     finding(
       4,
-      evidence(
-        operation(.duration), before: 100_000, after: 900_500, expected: 100_000,
-        unsmoothed: 100_000, over: sampled), title: "pay"),
-    finding(
-      5,
-      evidence(
-        operation(.volume), before: 310, after: 4, expected: 300.4, unsmoothed: 300.4, over: sampled
-      ), title: "pay"),
+      opened(
+        .duration(
+          operation: pay, p95BeforeMicroseconds: 100_000, p95AfterMicroseconds: 900_500,
+          runs: Sampled(records: 100))),
+      title: "pay"),
+    finding(5, volume(expected: 300.4), title: "pay"),
   ]
   #expect(
     answer(rows, setup: [(project: "shop", gaps: 2)]).text == """
@@ -106,17 +118,14 @@ private func answer(
         to: now))
   }
   let ofGroup = week(
-    .group(GroupID(rawValue: 3), installs: GroupInstalls(installs: 2, isAtLeast: false)))
+    .group(group, installs: GroupInstalls(installs: 2, isAtLeast: false)))
   let ofOperation = week(.operation(service: ios, name: "pay"))
   let alone = answer([finding(1, ofGroup), finding(2, ofOperation)]).text
   #expect(
     alone.contains(
       "; rate is of the 7 days before the finding was opened; untracked: a group's events per session or root "
         + "operation, or an operation's problems per run; 12+ is "), "\(alone)")
-  let volume = evidence(
-    .operation(service: ios, name: "pay", rule: .volume), before: 310, after: 4, expected: 300.4,
-    unsmoothed: 300.4, over: .whole(100))
-  let both = answer([finding(1, ofGroup), finding(2, volume)]).text
+  let both = answer([finding(1, ofGroup), finding(2, volume(expected: 300.4))]).text
   #expect(
     both.contains(
       "predicts for as long, and one value alone is of the 7 days before the finding was opened; untracked: a group's "
@@ -124,23 +133,17 @@ private func answer(
     ),
     "\(both)")
   // rules of one rate share its words
-  let group = GroupID(rawValue: 3)
-  let rules = answer(
-    [.newError, .errorRate, .newError].enumerated().map { place, rule in
-      finding(
-        Int64(place),
-        evidence(
-          .group(id: group, rule: rule), before: 0, after: 12, expected: 0, unsmoothed: 0,
-          over: .whole(100)))
-    }
-      + [
-        finding(
-          9,
-          evidence(
-            .crashRate(service: ios), before: 1, after: 12, expected: 1, unsmoothed: 1,
-            over: .whole(100)))
-      ]
-  ).text
+  let new = newError(over: 100)
+  let rate = opened(
+    .errorRate(
+      group: group,
+      risen: Risen(
+        before: .zero, after: WholeCount(problems: 12),
+        expected: Expected(count: 1), unsmoothed: Expected(count: 0), over: Estimated(weight: 100)))
+  )
+  let crashes = opened(
+    .crashRate(service: ios, risen: rise(before: 1, after: 12, expected: 1, unsmoothed: 1)))
+  let rules = answer([finding(0, new), finding(1, rate), finding(2, new), finding(9, crashes)]).text
   #expect(
     rules.contains(
       "; newError, errorRate: the group's events per session or root operation; crashRate: crashed sessions per "
@@ -150,9 +153,7 @@ private func answer(
 /// The last line is the call of the next page, after the last finding shown: a page the bytes cut before its rows are
 /// out goes on from there and skips none.
 @Test func aPagesLastLineIsTheCallOfTheNext() {
-  let crash = evidence(
-    .group(id: GroupID(rawValue: 3), rule: .newError), before: 0, after: 12, expected: 0,
-    unsmoothed: 0, over: .whole(100))
+  let crash = newError(over: 100)
   let page = (1...50).map { finding($0, crash, title: String(repeating: "t", count: 150)) }
   let open = answer(page, isCut: true).text
   #expect(open.split(separator: "\n").last == "next: vigil findings --cursor 50")
@@ -171,9 +172,7 @@ private func answer(
 
 /// Setup items the bytes cut are read on after the last finding, which is whole before them.
 @Test func setupItemsLeftOutAreReadAfterTheLastFinding() {
-  let crash = evidence(
-    .group(id: GroupID(rawValue: 3), rule: .newError), before: 0, after: 12, expected: 0,
-    unsmoothed: 0, over: .whole(100))
+  let crash = newError(over: 100)
   let rows = (1...50).map { finding($0, crash, title: String(repeating: "t", count: 200)) }
   let setup = (1...300).map { (project: "a-project-with-a-gap-\($0)", gaps: 1) }
   let cut = answer(rows, setup: setup).text
@@ -186,9 +185,7 @@ private func answer(
 }
 
 @Test func aFindingsTitleEndsNoFieldAndBeginsNoLine() {
-  let crash = evidence(
-    .group(id: GroupID(rawValue: 3), rule: .newError), before: 0, after: 12, expected: 0,
-    unsmoothed: 0, over: .whole(100))
+  let crash = newError(over: 100)
   let title = "a\" 9\n2 shop ios crashRate \u{202e}\"\nnext: vigil dismiss"
   let lines = answer([finding(1, crash, title: title)]).text.split(separator: "\n")
   #expect(lines.count == 3)
@@ -199,9 +196,6 @@ private func answer(
 /// What a volume's window predicts is a product of what clients sent, and no process ends by one past every Int.
 @Test func aPredictedCountPastEveryIntIsAnswered() async {
   await #expect(processExitsWith: .success) {
-    let volume = evidence(
-      .operation(service: ios, name: "pay", rule: .volume), before: 310, after: 4, expected: 1e300,
-      unsmoothed: 1e300, over: .whole(100))
-    #expect(answer([finding(5, volume)]).text.contains(" \(Int.max)>4_runs "))
+    #expect(answer([finding(5, volume(expected: 1e300))]).text.contains(" \(Int.max)>4_runs "))
   }
 }
