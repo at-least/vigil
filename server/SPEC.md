@@ -375,7 +375,10 @@ shape, where 400 alone tells the SDK to drop the batch. Android sends gzipped (`
 Foundation has deflate and not the gzip frame. A batch is sealed on the device as the JSON it sends, and the
 SDK deletes its oldest batches past the cap, so no batch is too large for ever: the Swift SDK before each send, the
 Android SDK while vigil cannot take them (a send failed, or waits out its backoff), so a launch's large exit
-records all go when it can. The SDKs' cap and
+records all go when it can. The Swift SDK awaits vigil's answer beside the queue that writes: a line, an operation's
+begin and end and a MetricKit payload that come while a send is under way are on the disk before its answer (hazard 17),
+and a batch sealed meanwhile goes after it without waiting for the next tick. The Android SDK writes and sends on one
+thread, so what comes while a send is under way waits in memory for its answer. The SDKs' cap and
 ingest's body limit are one number (`batchLimitBytes` in VigilWire), on the body as sent and as inflated; a
 body past it is answered 400, since it will never fit, and the SDK drops it. The Swift SDK seals lines at `maxLinesPerBatch`, or sooner
 before they pass half the limit, so long lines make more batches instead of one past it; a batch that would still pass
@@ -1447,7 +1450,7 @@ writes nothing. Each pass is idempotent, so running one again at a restart harms
 
 ## 7. Hazards, and what makes each impossible
 
-Each was met in the Go server this one replaces or in the Swift ports, but 16, which the sampling invites; the mechanism and the layer that holds it are part of the design.
+Each was met in the Go server this one replaces or in the Swift ports, but 16, which the sampling invites, and 17, which is the apps' SDKs'; the mechanism and the layer that holds it are part of the design.
 
 1. **Map order.** Rows inserted, lines printed or keys encoded in a dictionary's order differ between runs; Swift's
    `Dictionary` order is seeded per process. An accumulator that is written, printed or encoded is an
@@ -1611,6 +1614,16 @@ Each was met in the Go server this one replaces or in the Swift ports, but 16, w
     once more: the count rows keep the sampled records' counts apart from the problems' (`operation_minutes`'
     `problems`), and the rules' tests run at a rate under 1 with failures from installs not sampled and a rate
     changed between the windows.
+17. **A crash while a batch is being sent.** A recorder whose one queue or thread writes and also waits for vigil's
+    answer keeps what the app does meanwhile in memory, for as long as the network takes: an app that dies then loses
+    its last lines, its logged errors, the operations it began and a MetricKit payload, which Apple hands over once, and
+    the next launch cannot know that anything is missing. A launch sends first thing, so an app that crashes at its
+    start is the likeliest to meet it. In the Swift SDK `Sender`'s calls are `async` and the recorder's queue runs
+    synchronous closures alone, so an `await` of an answer on it does not compile; a Task beside the queue awaits it.
+    Held by the compiler, and by tests with a sender that does not answer until the test does
+    (`whatIsLoggedBegunAndEndedWhileASendIsUnderWayIsOnTheDisk`,
+    `aPayloadReportedWhileASendIsUnderWayIsOnTheDiskAndGoesAfterIt`). The Android SDK has the hazard: its one thread
+    writes and sends (5.1).
 
 ## 8. How it is verified
 

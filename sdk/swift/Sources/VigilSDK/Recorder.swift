@@ -2,8 +2,10 @@ import Foundation
 import Synchronization
 import VigilWire
 
-/// One launch's items, kept on the device and sent in batches. `log` returns at once; the one serial queue writes,
-/// seals and sends, in the order it was asked.
+/// One launch's items, kept on the device and sent in batches. `log` returns at once; the one serial queue writes and
+/// seals, in the order it was asked. A send never holds that queue: a Task beside it awaits vigil's answer, one call at
+/// a time, and gives each answer to the queue, so what the app logs, begins or ends and what MetricKit hands over while
+/// a send is under way is on the disk before the answer.
 ///
 /// A disk failure (iOS reports "No space left on device" from the field) stops the recorder for the rest of the
 /// launch and is said once through `say` (the system log): the app it runs in must not fail over its logging.
@@ -26,7 +28,8 @@ final class Recorder: Sendable {
   private let now: @Sendable () -> Date
   private let elapsedMs: @Sendable () -> Int64
   private let queue = DispatchQueue(label: "vigil")
-  /// Locked on `queue` alone, so no caller waits for it: a tick holds it while a batch is sent.
+  private let sender: any Sender
+  /// Locked on `queue` alone, so no caller waits for it.
   private let recording: Mutex<Recording>
 
   init(
@@ -37,14 +40,15 @@ final class Recorder: Sendable {
   ) {
     installID = launch.installID
     self.launch = launch
+    self.sender = sender
     self.budgets = budgets
     self.tickInterval = tickInterval
     self.now = now
     self.elapsedMs = elapsedMs
     recording = Mutex(
       Recording(
-        dir: dir, items: LogQueue(dir: dir, cap: cap), launch: launch, sender: sender, now: now,
-        say: say, budgets: budgets,
+        dir: dir, items: LogQueue(dir: dir, cap: cap), launch: launch, now: now, say: say,
+        budgets: budgets,
         settingsDue: kept?.due(version: launch.version, build: launch.build, now: now()) ?? true))
   }
 
@@ -58,7 +62,7 @@ final class Recorder: Sendable {
         let timer = DispatchSource.makeTimerSource(queue: self.queue)
         timer.schedule(
           deadline: .now() + self.tickInterval, repeating: self.tickInterval)
-        timer.setEventHandler { self.run { try $0.tick() } }
+        timer.setEventHandler { self.run { try self.tick(&$0) } }
         timer.resume()
         $0.timer = timer
         let (unreadable, tooLarge) = try $0.items.open(launch: $0.launch)
@@ -71,7 +75,7 @@ final class Recorder: Sendable {
           try $0.append(
             .warn, "vigil.queue status=unreadable dropped_lines=\(unreadable)", at: at)
         }
-        try $0.tick()
+        try self.tick(&$0)
       }
     }
   }
@@ -169,26 +173,90 @@ final class Recorder: Sendable {
             .warn, "vigil.queue status=too_large dropped_payload_bytes=\(payload.count)",
             at: $0.now())
         }
-        try $0.tick()
+        try self.tick(&$0)
       }
     }
   }
 
-  /// Waits until the recorder's queue has done what was asked of it before, for tests.
-  @available(*, noasync)
-  func settle() {
-    queue.sync {}
+  /// Waits until the recorder's queue has done what was asked of it before, for tests: a send may still be under way.
+  func settleWrites() async {
+    await withCheckedContinuation { settled in queue.async { settled.resume() } }
   }
 
-  /// Runs a tick on the recorder's queue and waits for it, for tests: the tick's sends block it, as `Sender.send` says.
-  @available(*, noasync)
-  func tickNow() {
-    queue.sync { run { try $0.tick() } }
+  /// Waits until the recorder's queue has done what was asked of it before and no send is under way, for tests.
+  func settle() async {
+    let sending = await withCheckedContinuation { read in
+      queue.async { read.resume(returning: self.recording.withLock { $0.sending }) }
+    }
+    await sending?.value
+    // the queue's work that took the last answer has ended too, and holds the recorder no more
+    await settleWrites()
   }
 
-  private func run(_ work: @Sendable (inout Recording) throws -> Void) {
+  /// Asks for a tick, as the timer does, and waits for its writes alone, for tests that hold a send.
+  func tickWrites() async {
+    queue.async { self.run { try self.tick(&$0) } }
+    await settleWrites()
+  }
+
+  /// Runs a tick and waits until what it sends is answered, for tests.
+  func tickNow() async {
+    await tickWrites()
+    await settle()
+  }
+
+  /// Makes what is pending batches and sends what is queued. While a send is under way the tick leaves the sending to
+  /// it: it sends what this tick sealed once it is answered.
+  private func tick(_ recording: inout Recording) throws {
+    try recording.sealPending()
+    guard recording.sending == nil else { return }
+    try recording.trim()
+    guard let first = try recording.nextCall() else { return }
+    recording.sending = Task {
+      var next: Call? = first
+      while let call = next {
+        next = await self.takeOnQueue(await call.answer(of: self.sender), to: call)
+      }
+    }
+  }
+
+  /// Gives vigil's `answer` to `call` to the recorder's queue, and answers the call to make after it: nil once nothing
+  /// is left to send, a failure's backoff waits or the recorder stopped.
+  private func takeOnQueue(_ answer: Sent, to call: Call) async -> Call? {
+    await withCheckedContinuation { read in
+      queue.async {
+        let next = self.run { recording -> Call? in
+          try recording.take(answer, to: call)
+          let next = try recording.nextCall()
+          if next == nil {
+            recording.sending = nil
+          }
+          return next
+        }
+        read.resume(returning: next ?? nil)
+      }
+    }
+  }
+
+  /// Does `work` on what the queue records, and answers what it did: nil where the recorder has stopped, or stops by it.
+  @discardableResult
+  private func run<Done: Sendable>(_ work: @Sendable (inout Recording) throws -> Done) -> Done? {
     dispatchPrecondition(condition: .onQueue(queue))
-    recording.withLock { $0.run(work) }
+    return recording.withLock { $0.run(work) }
+  }
+}
+
+/// A call of the API, which the recorder makes one at a time.
+private enum Call: Sendable {
+  case ask(API.GetSettings.Input)
+  /// The batch `file` holds: its answer alone deletes the file.
+  case send(API.SendRecords.Input, file: URL)
+
+  func answer(of sender: any Sender) async -> Sent {
+    switch self {
+    case .ask(let call): await sender.ask(call)
+    case .send(let batch, _): await sender.send(batch)
+    }
   }
 }
 
@@ -204,7 +272,7 @@ private struct Held {
   var count: Int
 }
 
-/// What the recorder's queue writes, seals and sends, and how its sending goes.
+/// What the recorder's queue writes and seals, and how its sending goes.
 private struct Recording {
   private static let maxBackoff: TimeInterval = 30 * 60
   private static let backoffSteps = 6
@@ -212,7 +280,6 @@ private struct Recording {
   let dir: URL
   let items: LogQueue
   let launch: API.Launch
-  let sender: any Sender
   let now: @Sendable () -> Date
   let say: @Sendable (String) -> Void
   let budgets: [String: Int64]?
@@ -222,6 +289,8 @@ private struct Recording {
   var timer: (any DispatchSourceTimer)?
   /// Whether the queue opened: from then on `operations.running` holds this launch's operations alone.
   var opened = false
+  /// The send under way, nil while there is none. One the recorder stopped under stays, and ends with its answer.
+  var sending: Task<Void, Never>?
   var failures = 0
   var nextSendAt = Date.distantPast
   var stopped = false
@@ -238,25 +307,25 @@ private struct Recording {
   var running: [Begun] = []
 
   init(
-    dir: URL, items: LogQueue, launch: API.Launch, sender: any Sender,
-    now: @escaping @Sendable () -> Date, say: @escaping @Sendable (String) -> Void,
+    dir: URL, items: LogQueue, launch: API.Launch, now: @escaping @Sendable () -> Date,
+    say: @escaping @Sendable (String) -> Void,
     budgets: [String: Int64]?, settingsDue: Bool
   ) {
     self.dir = dir
     self.items = items
     self.launch = launch
-    self.sender = sender
     self.now = now
     self.say = say
     self.budgets = budgets
     self.settingsDue = settingsDue
   }
 
-  /// Does the work unless a failure stopped the launch's recording, which the work's own failure does.
-  mutating func run(_ work: (inout Recording) throws -> Void) {
-    guard !stopped else { return }
+  /// Does the work, and answers what it did, unless a failure stopped the launch's recording, which the work's own
+  /// failure does: nil then.
+  mutating func run<Done>(_ work: (inout Recording) throws -> Done) -> Done? {
+    guard !stopped else { return nil }
     do {
-      try work(&self)
+      return try work(&self)
     } catch {
       stopped = true
       say("vigil stopped recording: \(error)")
@@ -270,6 +339,7 @@ private struct Recording {
       // its handler keep the recorder
       timer?.cancel()
       timer = nil
+      return nil
     }
   }
 
@@ -320,8 +390,9 @@ private struct Recording {
     }
   }
 
-  mutating func tick() throws {
-    // each held problem a batch, with the times its site or name came in the launch so far
+  /// Makes each held problem a batch, with the times its site or name came in the launch so far, and the pending lines
+  /// and operations one.
+  mutating func sealPending() throws {
     for problem in held {
       try items.release(problem.file, count: problem.count)
     }
@@ -329,6 +400,11 @@ private struct Recording {
     if items.pendingRecords > 0 {
       try sayTooLarge(try items.seal())
     }
+  }
+
+  /// Deletes the batches past the cap and says what went. Never while a send is under way: the file being sent is
+  /// deleted by its answer alone.
+  mutating func trim() throws {
     let dropped = try items.trim()
     if !dropped.isEmpty {
       try append(
@@ -336,60 +412,58 @@ private struct Recording {
         "vigil.queue status=full dropped_lines=\(dropped.lines) dropped_payloads=\(dropped.payloads) "
           + "dropped_starts=\(dropped.starts)", at: now())
     }
-    try send()
   }
 
-  /// Asks for the settings where the launch is due to, then sends the batches queued, oldest first, unless a
-  /// failure's backoff waits. An answer's settings are kept for the next launch when the batch answered is of the
-  /// running launch's release: kept under an older release (a batch a launch before left), they would have the next
-  /// launch ask again. A batch vigil refuses is said once a launch for each reason.
-  private mutating func send() throws {
-    guard now() >= nextSendAt else { return }
+  /// The call to make now: for the settings where the launch is due to ask for them, then of the oldest batch queued,
+  /// read from the disk at each call, so one sealed while a send was under way goes after it. nil while a failure's
+  /// backoff waits, and once nothing is left, which ends the streak of failures.
+  mutating func nextCall() throws -> Call? {
+    guard now() >= nextSendAt else { return nil }
     if settingsDue {
-      switch sender.ask(
+      return .ask(
         API.GetSettings.Input(
           installID: launch.installID, version: launch.version, build: launch.build,
           environment: launch.environment, platform: launch.platform))
-      {
-      case .stored(let settings):
-        try keep(settings)
-        settingsDue = false
-      case .refused(let reason):
-        // asked again at the next launch: this one's batches still go
-        settingsDue = false
-        try append(.warn, "vigil.settings status=refused reason=\(reason)", at: now())
-      case .later(let reason):
-        later(reason)
-        return
-      }
     }
-    for file in try items.batches() {
+    while let file = try items.batches().first {
+      if let batch = try items.read(file) {
+        return .send(batch, file: file)
+      }
       // a file that holds no batch this SDK reads is deleted as vigil would refuse it, said each time: it is no batch
       // of this launch, so its line is never refused in turn
-      guard let batch = try items.read(file) else {
-        try FileManager.default.removeItem(at: file)
-        try append(
-          .warn, "vigil.send status=refused reason=the file holds no batch this SDK reads",
-          at: now())
-        continue
-      }
-      switch sender.send(batch) {
-      case .stored(let settings):
-        try FileManager.default.removeItem(at: file)
-        if batch.launch.version == launch.version && batch.launch.build == launch.build {
-          try keep(settings)
-        }
-      case .refused(let reason):
-        try FileManager.default.removeItem(at: file)
-        if refusalsSaid.insert(reason).inserted {
-          try append(.warn, "vigil.send status=refused reason=\(reason)", at: now())
-        }
-      case .later(let reason):
-        later(reason)
-        return
-      }
+      try FileManager.default.removeItem(at: file)
+      try append(
+        .warn, "vigil.send status=refused reason=the file holds no batch this SDK reads", at: now())
     }
     failures = 0
+    return nil
+  }
+
+  /// Takes vigil's `answer` to `call`. Its settings are kept for the next launch when the batch answered is of the
+  /// running launch's release: kept under an older release (a batch a launch before left), they would have the next
+  /// launch ask again. A batch vigil refuses is said once a launch for each reason.
+  mutating func take(_ answer: Sent, to call: Call) throws {
+    switch (call, answer) {
+    case (.ask, .stored(let settings)):
+      try keep(settings)
+      settingsDue = false
+    case (.ask, .refused(let reason)):
+      // asked again at the next launch: this one's batches still go
+      settingsDue = false
+      try append(.warn, "vigil.settings status=refused reason=\(reason)", at: now())
+    case (.send(let batch, let file), .stored(let settings)):
+      try FileManager.default.removeItem(at: file)
+      if batch.launch.version == launch.version && batch.launch.build == launch.build {
+        try keep(settings)
+      }
+    case (.send(_, let file), .refused(let reason)):
+      try FileManager.default.removeItem(at: file)
+      if refusalsSaid.insert(reason).inserted {
+        try append(.warn, "vigil.send status=refused reason=\(reason)", at: now())
+      }
+    case (_, .later(let reason)):
+      later(reason)
+    }
   }
 
   /// vigil could not be reached: said once a streak, and sent again after a backoff.

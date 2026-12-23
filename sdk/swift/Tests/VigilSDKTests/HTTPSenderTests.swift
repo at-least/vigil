@@ -96,8 +96,8 @@ private final class StubProtocol: URLProtocol {
   }
 
   /// The API's batch method as ingest reads it: plain JSON, the ingest key as a bearer.
-  @Test func aStoredBatchIsPostedWholeAsPlainJSONWithTheBearerKey() throws {
-    #expect(try sender().send(batch) == storedAtOne)
+  @Test func aStoredBatchIsPostedWholeAsPlainJSONWithTheBearerKey() async throws {
+    #expect(try await sender().send(batch) == storedAtOne)
     let request = try #require(StubProtocol.request)
     #expect(request.url?.absoluteString == "https://vigil.example.com/v1/SendRecords")
     #expect(request.httpMethod == "POST")
@@ -109,7 +109,7 @@ private final class StubProtocol: URLProtocol {
 
   /// A settings call names the install's release and is answered with the service's settings, which the next launch
   /// samples by.
-  @Test func aSettingsCallIsAnsweredWithTheServicesSettings() throws {
+  @Test func aSettingsCallIsAnsweredWithTheServicesSettings() async throws {
     StubProtocol.answer = (
       200,
       #"{"settings":{"rate":0.25,"threshold":"warn","budgets":[{"operation":"checkout","milliseconds":800}]}}"#
@@ -119,7 +119,7 @@ private final class StubProtocol: URLProtocol {
       installID: named.installID, version: named.version, build: named.build,
       environment: named.environment, platform: named.platform)
     #expect(
-      try sender().ask(call)
+      try await sender().ask(call)
         == .stored(
           settings(
             rate: 0.25, threshold: .warn,
@@ -128,40 +128,40 @@ private final class StubProtocol: URLProtocol {
     #expect(request.url?.absoluteString == "https://vigil.example.com/v1/GetSettings")
     #expect(try JSONDecoder().decode(API.GetSettings.Input.self, from: StubProtocol.body) == call)
     StubProtocol.answer = (400, refusal(400, "no such release"))
-    #expect(try sender().ask(call) == .refused("no such release"))
+    #expect(try await sender().ask(call) == .refused("no such release"))
   }
 
-  @Test func a400IsRefusedWithVigilsDetail() throws {
+  @Test func a400IsRefusedWithVigilsDetail() async throws {
     StubProtocol.answer = (400, refusal(400, "the body is no batch"))
-    #expect(try sender().send(batch) == .refused("the body is no batch"))
+    #expect(try await sender().send(batch) == .refused("the body is no batch"))
   }
 
   /// Only a 400 says the batch itself is wrong; a wrong key or a busy vigil must not cost the device its lines.
-  @Test func everyOtherStatusIsLater() throws {
+  @Test func everyOtherStatusIsLater() async throws {
     StubProtocol.answer = (503, refusal(503, "ingest is behind"))
-    #expect(try sender().send(batch) == .later("http 503: ingest is behind"))
+    #expect(try await sender().send(batch) == .later("http 503: ingest is behind"))
     StubProtocol.answer = (429, refusal(429, "rate limited"))
-    #expect(try sender().send(batch) == .later("http 429: rate limited"))
+    #expect(try await sender().send(batch) == .later("http 429: rate limited"))
     StubProtocol.answer = (401, refusal(401, "unknown ingest key"))
-    #expect(try sender().send(batch) == .later("http 401: unknown ingest key"))
+    #expect(try await sender().send(batch) == .later("http 401: unknown ingest key"))
   }
 
   /// `sendRecords` encodes a sealed batch again: its bytes must be the file's, or a batch the cap let through could
   /// pass it as sent, and the queue measures the cap by the client's encoding (keys sorted, a `/` written bare, which a
   /// line with a path shows).
-  @Test(.ownFolder) func aSealedBatchIsSentAsTheBytesItWasSealedAs() throws {
+  @Test(.ownFolder) func aSealedBatchIsSentAsTheBytesItWasSealedAs() async throws {
     let queue = LogQueue(dir: try temporaryDirectory())
     _ = try queue.open(launch: launch("2.2"))
     _ = try queue.append(line("player.select path=/music/a"))
     _ = try queue.seal()
     let file = try #require(try queue.batches().first)
-    #expect(try sender().send(#require(try queue.read(file))) == storedAtOne)
+    #expect(try await sender().send(#require(try queue.read(file))) == storedAtOne)
     #expect(StubProtocol.body == (try Data(contentsOf: file)))
   }
 
   /// A 200 of something in front of vigil (Caddy's empty one where no route matches) stored nothing: the batch
   /// stays on the device.
-  @Test func a200ThatIsNotVigilsAnswerIsLater() throws {
+  @Test func a200ThatIsNotVigilsAnswerIsLater() async throws {
     let long = String(repeating: "x", count: 300)
     // a batchID alone is no answer of a vigil this SDK speaks to, which answers settings too
     let noSettings = #"{"batchID":"0b6f3a5e-6c1d-4e5f-9a7b-2c3d4e5f6a7b"}"#
@@ -170,35 +170,36 @@ private final class StubProtocol: URLProtocol {
       (noSettings, noSettings),
     ] {
       StubProtocol.answer = (200, body)
-      #expect(try sender().send(batch) == .later("http 200: not vigil's answer: \(said)"))
+      #expect(try await sender().send(batch) == .later("http 200: not vigil's answer: \(said)"))
     }
   }
 
   /// A 400 that is no error body is refused with its text, cut short, and one that names no error with no detail.
-  @Test func a400ThatNamesNoErrorIsRefused() throws {
+  @Test func a400ThatNamesNoErrorIsRefused() async throws {
     StubProtocol.answer = (400, "<html>" + String(repeating: "x", count: 300))
-    #expect(try sender().send(batch) == .refused("<html>" + String(repeating: "x", count: 194)))
+    #expect(
+      try await sender().send(batch) == .refused("<html>" + String(repeating: "x", count: 194)))
     StubProtocol.answer = (400, #"{"errors":[]}"#)
-    #expect(try sender().send(batch) == .refused("no detail"))
+    #expect(try await sender().send(batch) == .refused("no detail"))
   }
 
   /// No later try could write it either, so the recorder drops it, with a line that names the field.
-  @Test func aBatchJSONCannotHoldIsRefusedWithItsFieldAndWhy() throws {
+  @Test func aBatchJSONCannotHoldIsRefusedWithItsFieldAndWhy() async throws {
     var unwritable = batch
     unwritable.records = [.line(line("nav login", at: Date(timeIntervalSince1970: .infinity)))]
     #expect(
-      try sender().send(unwritable)
+      try await sender().send(unwritable)
         == .refused("records[0].line.at: a time outside the years -9999 to 9999"))
   }
 
-  @Test func aProxysErrorPageIsLaterAndSaidAsItIs() throws {
+  @Test func aProxysErrorPageIsLaterAndSaidAsItIs() async throws {
     StubProtocol.answer = (502, "<html>Bad Gateway</html>")
-    #expect(try sender().send(batch) == .later("http 502: <html>Bad Gateway</html>"))
+    #expect(try await sender().send(batch) == .later("http 502: <html>Bad Gateway</html>"))
   }
 
-  @Test func aRequestTheNetworkFailsIsLater() throws {
+  @Test func aRequestTheNetworkFailsIsLater() async throws {
     StubProtocol.failure = URLError(.notConnectedToInternet)
-    guard case .later(let reason) = try sender().send(batch) else {
+    guard case .later(let reason) = try await sender().send(batch) else {
       Issue.record("a batch that never reached vigil is kept for later")
       return
     }
