@@ -307,7 +307,8 @@
     let clock = ContinuousClock()
     let deadline = clock.now + bootLimit
     var seen = "no console port written under its folder's avd/running"
-    // Android is asked through the adb server
+    // Android is asked through the adb server, so at the limit the words of the last look at it, where it got no answer,
+    // are why Android is not known to have booted
     var lastLook = AdbServer.answers
     while clock.now < deadline {
       if !child.isRunning, let end = await child.end {
@@ -322,7 +323,7 @@
             """)
       }
       lastLook = look(atServerOf: adb, environment: environment, in: folder)
-      // one that is slow to answer is asked again, as Android is
+      // the one that ended is never started again; one that is slow to answer is asked again, as Android is
       if case .ended(let words) = lastLook {
         throw HarnessError(description: "before Android had booted, \(words)")
       }

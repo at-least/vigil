@@ -111,12 +111,17 @@ server/Sources/TracedServer/Main.swift is a whole one, with Hummingbird, which v
   error's group is the site of its logger call, so a helper that logs for others takes `file: String = #fileID,
   function: String = #function, line: UInt = #line` and passes them on.
 - Of a request its span sends the path, the user agent, the method, the status and the sizes, as the middleware records
-  them. Its query string and its caller's address and port are never sent, whatever records them on a span: the server
-  sets nothing for that. The path is sent as it is, and so are the words of an error a span records or fails with and
-  the name it is given: a user's data has no place in them, nor in an attribute the server's own code or a recorded
-  header puts on a span under another name.
+  them. Its query string and its caller's address and port are left out whatever records them on a span, by name:
+  OpenTelemetry's attributes of them, and the headers that proxies and content networks document for a caller's address,
+  both listed in sdk/swift-server/Sources/VigilServer/Request.swift. A URL, the `referer` header's too, goes up to its
+  path. Every other attribute is sent as it is, so a header the server has its middleware record is too, `cookie` and
+  `authorization` among them, and so is each one it asks `LogRequestsMiddleware` to write.
+- Of a call the server makes, the server called, its port and the URL up to its query are sent, and with them a secret
+  that stands in the path. The path of a request, the words of an error and the name a span is given are sent as they
+  are: no user's data stands in them.
 - A message's changing values stand in its metadata, not in its text, and no user's data in either; a span's name is a
   fixed word or a route's pattern (`/items/{id}`, as Hummingbird's middleware names one), as each name is counted apart.
-- A request's operation is named by its method and its route's pattern, `GET /items/{id}`: the SDK puts the method before
-  the name the framework gives, unless that says it already. Each method of a route is an operation of its own, and a
-  time budget names it whole: `vigil-admin service set <project> <service> --budget "GET /items/{id}=200"`.
+- A request's operation is named by its method and its route's pattern, `GET /items/{id}`: the SDK puts the method
+  before the name the framework gives, unless that says it already. Each method that IANA registers for HTTP makes an
+  operation of its own of a route; any other is `HTTP` there, as a caller can make one up (`PURGE /x` is `HTTP /x`). A
+  time budget names the operation whole: `vigil-admin service set <project> <service> --budget "GET /items/{id}=200"`.

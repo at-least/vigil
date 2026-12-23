@@ -6,7 +6,9 @@ import Tracing
 import VigilServer
 
 /// A server as a user's is, set up as DESIGN.md says: Hummingbird, its spans and log lines vigil's by the servers' SDK. The
-/// acceptance tests run it beside vigil.
+/// acceptance tests run it beside vigil. Two things of it are for those tests alone, and a server needs neither: the
+/// context `RequestOfACaller`, by which Hummingbird records each caller's address, in whose place `Router()` does, and the
+/// routes that answer what a test reads, `/caller` and `/tracestate`.
 @main
 struct TracedServer {
   static func main() async throws {
@@ -27,6 +29,7 @@ struct TracedServer {
         ])
       }
       InstrumentationSystem.bootstrap(vigil.tracer)
+      // a server of its own writes Router()
       let router = Router(context: RequestOfACaller.self)
       router.add(middleware: TracingMiddleware())
       // what a request of this server's would carry on: none until it holds its settings
