@@ -97,10 +97,26 @@ func storage(_ name: String) -> UnsafeRawPointer? {
   #expect(budget.bytesSpent < 3 * 12_000_000)
 }
 
-/// Relocation sections over the symbol table's bytes make work the square of the file's size.
-@Test func relocationsSharingTheirBytesAreRefused() {
-  let bytes = Crafted.elfRelocations(count: 6_000, symbols: 6_000)
+/// 100 relocation sections over the bytes of a symbol table of 24 KB: each one's copy is let go once it is applied, and
+/// so is the table of the symbols.
+@Test func whatRelocatesASectionIsGivenBack() {
+  let bytes = Crafted.elfRelocations(count: 100, symbols: 1_000)
   var budget = WorkBudget(reading: bytes.count)
+  // .debug_info holds no unit, so the DWARF is malformed once the relocations are applied
+  #expect {
+    try readTable(bytes, budget: &budget)
+  } throws: { error in
+    if case .malformed = error as? SymbolFileError { true } else { false }
+  }
+  // each section's header, and the symbols, whose name is empty
+  #expect(budget.bytesSpent < 200_000)
+}
+
+/// Relocation sections over the symbol table's bytes make work the square of the file's size: the budget is what a file's
+/// bytes give it, without the base that lets a small file's square pass.
+@Test func relocationsSharingTheirBytesAreRefused() {
+  let bytes = Crafted.elfRelocations(count: 2_000, symbols: 2_000)
+  var budget = WorkBudget(bytes: maxBytes, steps: stepsPerByteRead * bytes.count)
   #expect {
     try readTable(bytes, budget: &budget)
   } throws: { error in
@@ -170,13 +186,14 @@ func whatIsMadeOfAFileIsDrawnAsBytesHeld(_ dense: Dense) {
   #expect(throws: Never.self) { try readTable(bytes, budget: &own) }
 }
 
-/// What sorts the symbols is let go before the next step draws, so a file is held to what it holds at once.
+/// The copies of the symbol and string tables, and what sorts the symbols, are let go before the next step draws, so a
+/// file is held to what it holds at once.
 @Test func whatIsHeldNoLongerIsGivenBack() throws {
   let bytes = Dense.symbols.file
   var budget = WorkBudget(reading: bytes.count)
   let count = try SymbolFile(bytes, debugID: "", budget: &budget).object.symbols.count
-  // the symbol and string tables' copies, the names and the symbols
-  let kept = 2 * bytes.count + count * (inArray(Symbol.self) + bytesPerObject + 32)
+  // the symbols and their names, and beside them the file's few sections
+  let kept = count * (inArray(Symbol.self) + inString("a_function_100000".utf8.count)) + 4_096
   #expect(budget.bytesSpent < kept)
 
   var small = WorkBudget(bytes: 100, steps: 100)

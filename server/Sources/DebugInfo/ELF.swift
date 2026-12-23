@@ -178,11 +178,12 @@ struct ELFFile {
       throw ParseError("invalid ELF shstrndx")
     }
 
+    let programTable = try Self.table(
+      bytes, at: programsOffset, count: programCount, entrySize: programEntrySize, budget: &budget)
     loadAddress = try Self.loadAddress(
-      try Self.table(
-        bytes, at: programsOffset, count: programCount, entrySize: programEntrySize,
-        budget: &budget),
-      count: programCount, entrySize: programEntrySize, order: order, is64: is64, budget: &budget)
+      programTable, count: programCount, entrySize: programEntrySize, order: order, is64: is64,
+      budget: &budget)
+    budget.letGo(programTable.count)
 
     if sectionCount > 0 && sectionEntrySize < (is64 ? 64 : 40) {
       throw ParseError("invalid ELF shentsize")
@@ -220,13 +221,14 @@ struct ELFFile {
       try budget.draw(bytes: inArray(Section.self) + inArray(Int.self))
       sections.append(section)
     }
+    budget.letGo(sectionTable.count)
     if sectionCount > 0 && namesIndex != 0 {
       let names = sections[namesIndex]
       guard names.type == SectionType.stringTable else {
         throw ParseError("invalid ELF section name string table type")
       }
-      var table = StringTable(
-        try Self.data(of: names, in: bytes, budget: &budget)[...], unterminated: .refused)
+      let nameTable = try Self.data(of: names, in: bytes, budget: &budget)
+      var table = StringTable(nameTable[...], unterminated: .refused)
       for i in sections.indices {
         try budget.draw()
         guard let name = try table.string(at: nameOffsets[i], budget: &budget) else {
@@ -234,7 +236,10 @@ struct ELFFile {
         }
         sections[i].name = name
       }
+      table.letGo(budget: &budget)
+      budget.letGo(nameTable.count)
     }
+    budget.letGo(nameOffsets.count * inArray(Int.self))
     // each section is held to the bound, and so are they together, as the DWARF sections are held at once
     // bounded: a turn a section, each drawn when the section headers were read
     let inflated = sections.reduce(UInt64(0)) { total, section in
@@ -360,6 +365,7 @@ struct ELFFile {
     return data
   }
 
+  /// The section's bytes, copied or inflated: who drops them gives back their count.
   func data(of section: Section, budget: inout WorkBudget) throws(ParseError) -> [UInt8] {
     try Self.data(of: section, in: bytes, budget: &budget)
   }
@@ -444,14 +450,13 @@ struct ELFFile {
           "read ELF symbols: cannot load string table section: section has invalid string table link"
         )
       }
-      var strings: StringTable
+      let names: [UInt8]
       do throws(ParseError) {
-        strings = StringTable(
-          try self.data(of: sections[Int(table.link)], budget: &budget)[...],
-          unterminated: .refused)
+        names = try self.data(of: sections[Int(table.link)], budget: &budget)
       } catch {
         throw error.within("read ELF symbols: cannot load string table section")
       }
+      var strings = StringTable(names[...], unterminated: .refused)
       // the first entry is all zeros
       var r = ByteCursor(data, order: order, name: "ELF symbol table", from: entrySize)
       while r.remaining > 0 {
@@ -492,6 +497,7 @@ struct ELFFile {
             size: size, isExternal: info >> 4 != 0))
       }
       strings.letGo(budget: &budget)
+      budget.letGo(data.count + names.count)
     }
     return out
   }
@@ -533,13 +539,14 @@ struct ELFFile {
             table = try relocationSymbols(budget: &budget)
             symbols = table
           }
-          try applyRelocations(
-            &data, try self.data(of: sections[relocations], budget: &budget), symbols: table,
-            budget: &budget)
+          let entries = try self.data(of: sections[relocations], budget: &budget)
+          try applyRelocations(&data, entries, symbols: table, budget: &budget)
+          budget.letGo(entries.count)
         }
       }
       dwarf.store(data, as: name)
     }
+    budget.letGo((symbols?.count ?? 0) * MemoryLayout<RelocationSymbol>.stride)
     return dwarf
   }
 
@@ -560,7 +567,7 @@ struct ELFFile {
     let sectionIndex: UInt16
   }
 
-  /// Every symbol but the first, which is all zeros.
+  /// Every symbol but the first, which is all zeros. The caller gives them back.
   private func relocationSymbols(budget: inout WorkBudget) throws(ParseError)
     -> [RelocationSymbol]
   {
@@ -574,8 +581,9 @@ struct ELFFile {
         "length of symbol section is not a multiple of \(is64 ? "Sym64Size" : "Sym32Size")")
     }
     var out: [RelocationSymbol] = []
-    try budget.draw(bytes: data.count / entrySize * MemoryLayout<RelocationSymbol>.stride)
-    out.reserveCapacity(data.count / entrySize)
+    let count = max(0, data.count / entrySize - 1)
+    try budget.draw(bytes: count * MemoryLayout<RelocationSymbol>.stride)
+    out.reserveCapacity(count)
     var r = ByteCursor(
       data, order: order, name: "ELF symbol table", from: min(entrySize, data.count))
     while r.remaining > 0 {
@@ -596,6 +604,7 @@ struct ELFFile {
         out.append(RelocationSymbol(value: value, sectionIndex: sectionIndex))
       }
     }
+    budget.letGo(data.count)
     return out
   }
 
