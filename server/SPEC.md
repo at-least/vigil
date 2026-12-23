@@ -1243,8 +1243,9 @@ installs.
   window holding the group's first crash, opens nothing, and the return's own finding does not turn the group into
   error_rate's at the verdict. The deploy's release must also have registered the verified fix's commit: an old build
   deployed after the fix never held it, and its crashes are the error the fix removed, not a return.
-- A deploy whose look fails is journaled (`verify: failed`), looked at again an hour later, and the pass goes on to
-  the next. A failure of the database ends the pass (`verify: stopped`), and the next second's looks again.
+- A deploy whose look fails is journaled (`verify: failed`), looked at again an hour later, still waiting for the fixes
+  the look before named (`waitsFor`), and the pass goes on to the next. A failure of the database ends the pass
+  (`verify: stopped`), and the next second's looks again.
 - A deploy's range is computed when it is made, and again when its release or the previous deploy's release is
   registered; a release never deployed has no range.
 - `rose(count, expected)`: count ≥ `roseMinCount`, count ≥ `roseRatio` × expected, and the Poisson tail P(X ≥ count |

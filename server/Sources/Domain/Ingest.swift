@@ -115,7 +115,7 @@ public enum UnknownRange: String, Sendable, Codable, CaseIterable {
 /// The window after a deploy: watched until it decides, then its verdict on what the window held.
 public enum Verification: Equatable, Sendable, Codable {
   /// `waitsFor` are the fixes its verdict is held back for, its sessions otherwise enough (`isWorthWaitingFor`).
-  case watching(nextLookAt: Timestamp, waitsFor: [FindingID] = [])
+  case watching(nextLookAt: Timestamp, waitsFor: [FindingID])
   case decided(verdict: Verdict, evidence: Evidence)
 }
 

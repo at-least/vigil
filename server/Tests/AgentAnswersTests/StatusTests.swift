@@ -14,7 +14,7 @@ private func side(_ sessions: Int, crashed: Int = 0, errors: Int = 0, failed: Do
 }
 
 private func deploy(
-  version: String = "2.0", _ verification: Verification = .watching(nextLookAt: now),
+  version: String = "2.0", _ verification: Verification = .watching(nextLookAt: now, waitsFor: []),
   previousWithin: Timestamp? = nil,
   before: ComparedDeploy.Side = side(1_000, crashed: 5, errors: 10),
   after: ComparedDeploy.Side = side(400, crashed: 40, errors: 100),
@@ -233,7 +233,7 @@ private func evidence(
   }
   let lacked = Unsymbolicated(errors: 3, missing: [DebugID(kind: .elf, id: "c0ffee")])
   let why: [(Verification, String)] = [
-    (.watching(nextLookAt: now), "watching", "next look 2026-12-10T21:59:00Z"),
+    (.watching(nextLookAt: now, waitsFor: []), "watching", "next look 2026-12-10T21:59:00Z"),
     (
       .watching(nextLookAt: now, waitsFor: [FindingID(rawValue: 4), FindingID(rawValue: 7)]),
       "watching",

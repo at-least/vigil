@@ -46,9 +46,7 @@ extension Service {
       } catch {
         outcomes.append(.failed(deploy, String(describing: error)))
         // looked at again with the next hour's, not each second
-        try await store.write { tx in
-          try tx.setVerification(.watching(nextLookAt: now.adding(lookEvery)), of: deploy)
-        }
+        try await store.write { tx in try tx.setNextLook(now.adding(lookEvery), of: deploy) }
       }
     }
     return outcomes

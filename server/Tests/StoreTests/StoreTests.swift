@@ -241,7 +241,7 @@ let launch = ReportLaunch(
           _ = try tx.insertDeploy(
             of: try tx.release(service: service, version: version, build: "", debugIDs: []), at: at,
             range: .unknown(reason: .notRegistered),
-            verification: .watching(nextLookAt: at.adding(3_600_000_000)))
+            verification: .watching(nextLookAt: at.adding(3_600_000_000), waitsFor: []))
         }
         return (
           try tx.read.dueDeploys(now: later).map { try tx.read.dueDeploy($0) },
@@ -268,10 +268,10 @@ let launch = ReportLaunch(
       let second = try tx.release(service: service, version: "2", build: "2", debugIDs: [])
       _ = try tx.insertDeploy(
         of: first, at: now, range: .unknown(reason: .baseline),
-        verification: .watching(nextLookAt: now))
+        verification: .watching(nextLookAt: now, waitsFor: []))
       _ = try tx.insertDeploy(
         of: second, at: now, range: .known(commits: [CommitSHA(rawValue: "4c17")]),
-        verification: .watching(nextLookAt: now))
+        verification: .watching(nextLookAt: now, waitsFor: []))
     }
     let rows = try await store.storedValues(
       ["id", "release_id", "at", "previous_id", "range", "verification"],
@@ -1407,7 +1407,7 @@ final class QueryEnd: Sendable {
       }
       let deploy = try tx.insertDeploy(
         of: release, at: now, range: .unknown(reason: .baseline),
-        verification: .watching(nextLookAt: now))
+        verification: .watching(nextLookAt: now, waitsFor: []))
       return try tx.read.crashGroups(ofReleaseOf: deploy, limit: 10).map(\.title)
     }
     #expect(listed == ["crash", "hang"])
@@ -1586,7 +1586,7 @@ final class QueryEnd: Sendable {
         try tx.insertDeploy(
           of: try tx.release(service: service, version: "\(minute)", build: "", debugIDs: []),
           at: now.adding(minute * 60_000_000), range: .unknown(reason: .notRegistered),
-          verification: .watching(nextLookAt: now))
+          verification: .watching(nextLookAt: now, waitsFor: []))
       }
       return try made.map { try tx.read.dueDeploy($0).watched.replacedAt }
     }
@@ -1697,10 +1697,10 @@ final class QueryEnd: Sendable {
       let second = try tx.release(service: service, version: "2", build: "2", debugIDs: [])
       _ = try tx.insertDeploy(
         of: first, at: now, range: .unknown(reason: .baseline),
-        verification: .watching(nextLookAt: now))
+        verification: .watching(nextLookAt: now, waitsFor: []))
       _ = try tx.insertDeploy(
         of: second, at: now, range: .unknown(reason: .notRegistered),
-        verification: .watching(nextLookAt: now))
+        verification: .watching(nextLookAt: now, waitsFor: []))
       let group = try tx.group(
         service: service, fingerprint: "f", title: "t", outcome: .crash, release: first)
       let new = try tx.group(
@@ -1754,7 +1754,7 @@ final class QueryEnd: Sendable {
       // what came before its deploy's minute is in none of its windows, so no verdict is left to judge it
       try tx.db.execute("UPDATE deploys SET at = \(now.adding(60_000_000).rawValue) WHERE id = 2")
       #expect(try held()["group 2"] == false)
-      try tx.setVerification(.watching(nextLookAt: now), of: DeployID(rawValue: 2))
+      try tx.setVerification(.watching(nextLookAt: now, waitsFor: []), of: DeployID(rawValue: 2))
       let heldByTheWait = try held().filter(\.value).keys.sorted()
       #expect(heldByTheWait.isEmpty)
       // nor is one judged by a deploy that has decided
@@ -1834,7 +1834,7 @@ final class QueryEnd: Sendable {
         releases.append(release)
         _ = try tx.insertDeploy(
           of: release, at: now, range: .unknown(reason: .notRegistered),
-          verification: .watching(nextLookAt: now))
+          verification: .watching(nextLookAt: now, waitsFor: []))
         let group = try tx.group(
           service: service, fingerprint: version, title: "t", outcome: .crash, release: release)
         for (minute, count) in [(-1, 3), (0, 40), (9, 500)] as [(Int64, Int)] {

@@ -704,7 +704,7 @@ func decidedDeploy(
         9, registered: 2, looked: 4, sessions: .whole(280), unsymbolicated: 4, pendingReports: 3),
       FixDeploy(
         deploy: DeployID(rawValue: 7), registeredAt: hours(9),
-        verification: .watching(nextLookAt: hours(10))),
+        verification: .watching(nextLookAt: hours(10), waitsFor: [])),
     ], rule: .anyEvent, declaredAt: hours(1))
   #expect(
     unsettled == [

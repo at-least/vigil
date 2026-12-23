@@ -1060,7 +1060,7 @@ private func ingest(_ plan: IngestPlan, by service: Service) async throws -> Ing
         let release = try tx.release(service: id, version: "1", build: "", debugIDs: [])
         _ = try tx.insertDeploy(
           of: release, at: now, range: .unknown(reason: .baseline),
-          verification: .watching(nextLookAt: now))
+          verification: .watching(nextLookAt: now, waitsFor: []))
         for name in 1...maxOperationNames {
           _ = try tx.operationName("op\(name)", service: id)
         }
@@ -1083,7 +1083,7 @@ private func ingest(_ plan: IngestPlan, by service: Service) async throws -> Ing
           let release = try tx.release(service: id, version: version, build: "", debugIDs: [])
           _ = try tx.insertDeploy(
             of: release, at: at, range: .unknown(reason: .baseline),
-            verification: .watching(nextLookAt: at))
+            verification: .watching(nextLookAt: at, waitsFor: []))
         }
       }
     }
