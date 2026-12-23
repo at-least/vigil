@@ -60,7 +60,7 @@ func regressions(_ look: Look) -> [Regression] {
   for (k, lambda) in [(3, 7.5), (8, 7.5), (20, 7.5), (90, 100), (101, 100), (130, 100)] {
     #expect(abs(poissonTail(k, lambda) - summed(k, lambda)) <= 1e-12, "\(k) of \(lambda)")
   }
-  // a billion events, as a count record may say, summed over their spread and not one by one
+  // a billion events, as a count record may say, none of which is summed
   #expect(abs(poissonTail(1_000_000_000, 1e9) - 0.5) <= 1e-4)
 }
 

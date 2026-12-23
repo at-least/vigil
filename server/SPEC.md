@@ -1263,7 +1263,7 @@ installs.
   expected) < `roseP`. `fell(count, expected)`: expected ≥ `fellMinExpected`, count ≤ expected / 2, and P(X ≤ count
   | expected) < 0.001 (the least and the half are guesses, measured on no app). `count` and `expected` are of one population, the
   rule's (6.3). A look asks such chances inside its write, those of a fix's fall sixty times over: a tail is summed term
-  by term up to `maxSummedVariance`, and past it answered at once, so no count holds the database.
+  by term up to `maxSummedVariance`, and past it is the normal chance, asked at once, so no count holds the database.
 - The rules, each opening a finding at a look, never at ingest: new_error and error_returned at the first look that
   sees them (above), the rates at the verdict (a rate opened on its first event would carry a count of 1, and a fix is
   judged against the window's counts). A group's rules read a logged error's group as a crash's: it is new, rises and is
