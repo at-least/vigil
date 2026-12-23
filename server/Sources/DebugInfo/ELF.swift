@@ -220,6 +220,7 @@ struct ELFFile {
         section.compression = try Self.compression(
           bytes, at: offset, size: size, order: order, is64: is64)
       }
+      try budget.draw(bytes: inArray(Section.self) + inArray(Int.self))
       sections.append(section)
     }
     if sectionCount > 0 && namesIndex != 0 {
@@ -487,11 +488,13 @@ struct ELFFile {
         guard let name = try strings.string(at: nameOffset, budget: &budget) else {
           throw ParseError("read ELF symbols: a symbol's name lies outside the string table")
         }
+        try budget.draw(bytes: inArray(Symbol.self))
         out.append(
           Symbol(
             name: name, nameKey: Int(table.link) << 32 | nameOffset, address: value - loadAddress,
             size: size, isExternal: info >> 4 != 0))
       }
+      strings.letGo(budget: &budget)
     }
     return out
   }
@@ -505,11 +508,13 @@ struct ELFFile {
     for (i, section) in sections.enumerated() {
       try budget.draw()
       if let name = dwarfName(of: section) {
+        try budget.draw(bytes: inString(name.utf8.count) + inTable(String.self, Int.self))
         lastOfName[name] = i
       }
       if section.type == SectionType.relocationsWithAddends
         || section.type == SectionType.relocations
       {
+        try budget.draw(bytes: inTable(Int.self, [Int].self) + bytesPerObject + inArray(Int.self))
         relocationsOf[Int(section.info), default: []].append(i)
       }
     }

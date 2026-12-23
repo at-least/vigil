@@ -25,7 +25,8 @@ func storage(_ name: String) -> UnsafeRawPointer? {
     let symbols = try SymbolFile(bytes, debugID: "", budget: &budget).object.symbols
     #expect(symbols.count == 100_000)
     unsafe #expect(storage(symbols[0].name) == storage(symbols[99_999].name))
-    #expect(budget.bytesSpent < 4 * bytes.count)
+    // the file's tables and the symbols made of them
+    #expect(budget.bytesSpent < 10 * bytes.count)
   }
 }
 
@@ -98,8 +99,51 @@ func storage(_ name: String) -> UnsafeRawPointer? {
     } throws: { error in
       if case .malformed = error as? SymbolFileError { true } else { false }
     }
-    #expect(budget.bytesSpent < 2 * 8_000_000)
+    // the copy, and what is kept of each section's header
+    #expect(budget.bytesSpent < 3 * 8_000_000)
   }
+}
+
+/// What a reader makes of a file outgrows its bytes: a line's row takes one byte of it, a unit 24 and a symbol some 60.
+enum Dense: CaseIterable, Sendable {
+  case rows, units, symbols
+
+  var file: [UInt8] {
+    switch self {
+    case .rows: Crafted.elfSharedLineProgram(units: 1, rows: 100_000)
+    case .units: Crafted.elfSharedLineProgram(units: 20_000, rows: 1)
+    case .symbols: Crafted.elfFunctions(named: (0..<20_000).map { "a_function_\(100_000 + $0)" })
+    }
+  }
+}
+
+/// Within a budget of twice their bytes and more, which holds the file's sections and none of what is made of them.
+@Test(arguments: Dense.allCases)
+func whatIsMadeOfAFileIsDrawnAsBytesHeld(_ dense: Dense) {
+  let bytes = dense.file
+  let limit = 3 * bytes.count
+  var budget = WorkBudget(bytes: limit, steps: .max)
+  #expect(throws: SymbolFileError.tooMuchWork(TooMuchWork(resource: .bytes, limit: limit))) {
+    try readTable(bytes, budget: &budget)
+  }
+  var own = WorkBudget(reading: bytes.count)
+  #expect(throws: Never.self) { try readTable(bytes, budget: &own) }
+}
+
+/// What sorts the symbols is let go before the next step draws, so a file is held to what it holds at once.
+@Test func whatIsHeldNoLongerIsGivenBack() throws {
+  let bytes = Dense.symbols.file
+  var budget = WorkBudget(reading: bytes.count)
+  let count = try SymbolFile(bytes, debugID: "", budget: &budget).object.symbols.count
+  // the symbol and string tables' copies, the names and the symbols
+  let kept = 2 * bytes.count + count * (inArray(Symbol.self) + bytesPerObject + 32)
+  #expect(budget.bytesSpent < kept)
+
+  var small = WorkBudget(bytes: 100, steps: 100)
+  try small.allocate(80)
+  small.letGo(50)
+  try small.allocate(70)
+  #expect(small.bytesSpent == 100)
 }
 
 @Test func aLEB128PastItsBoundIsRefused() {

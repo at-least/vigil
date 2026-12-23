@@ -109,9 +109,10 @@ struct Object {
     guard hasDebugInfo else {
       return []
     }
+    let sections: DWARFSections
     let dwarf: DWARF
     do throws(ParseError) {
-      let sections =
+      sections =
         switch container {
         case .machO(let file): try file.dwarfSections(budget: &budget)
         case .elf(let file): try file.dwarfSections(budget: &budget)
@@ -120,18 +121,26 @@ struct Object {
     } catch {
       throw error.within("read DWARF")
     }
-    return try dwarfFunctions(
+    let functions = try dwarfFunctions(
       dwarf, symbols: symbols, loadAddress: loadAddress, isRelocatable: isRelocatable,
       budget: &budget)
+    budget.letGo(sections.held)
+    return functions
   }
 }
 
 /// The symbols in naming order: of several symbols on one body, llvm-symbolizer and atos name an external one before a
 /// local one, then the least name in bytes. Each name's string is ranked once, so a name many symbols share is not
-/// compared again for each of them.
+/// compared again for each of them. The answer is held in place of `symbols`, which were drawn, and what sorts them is
+/// let go.
 private func sortedSymbols(_ symbols: [Symbol], budget: inout WorkBudget) throws(ParseError)
   -> [Symbol]
 {
+  let sorting =
+    symbols.count
+    * (inTable(Int.self, Int.self) + inArray((key: Int, name: String).self)
+      + inArray((symbol: Symbol, rank: Int).self) + inSort((symbol: Symbol, rank: Int).self))
+  try budget.draw(bytes: sorting)
   // lookup: a name's rank, found by where it lies
   var rankOf: [Int: Int] = [:]
   var distinct: [(key: Int, name: String)] = []
@@ -160,13 +169,16 @@ private func sortedSymbols(_ symbols: [Symbol], budget: inout WorkBudget) throws
     ranked.append((symbol, rank))
   }
   try budget.draw(steps: comparisons(sorting: symbols.count))
-  return ranked.sorted {
+  let sorted = ranked.sorted {
     ($0.symbol.address, $0.symbol.isExternal ? 0 : 1, $0.rank)
       < ($1.symbol.address, $1.symbol.isExternal ? 0 : 1, $1.rank)
   }.map(\.symbol)
+  budget.letGo(sorting)
+  return sorted
 }
 
-private func comparisons(sorting count: Int) -> Int {
+/// The steps of a sort.
+func comparisons(sorting count: Int) -> Int {
   count * max(1, Int.bitWidth - count.leadingZeroBitCount)
 }
 
@@ -310,6 +322,7 @@ struct SymbolMap {
     for symbol in symbols {
       try budget.draw()
       if starts.last?.address != symbol.address {
+        try budget.draw(bytes: inArray((address: UInt64, name: String).self))
         starts.append((symbol.address, symbol.name))
       }
     }

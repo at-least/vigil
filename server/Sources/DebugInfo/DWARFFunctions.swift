@@ -45,6 +45,9 @@ func dwarfFunctions(
           throw error.within("read DWARF line program")
         }
         if let lines {
+          try budget.draw(
+            bytes: inTable(LineTable.Key.self, Int.self)
+              + inArray((lines: LineTable, language: Language).self))
           tableIndex[key] = tables.count
           tables.append((lines, language))
         }
@@ -55,7 +58,13 @@ func dwarfFunctions(
         in: &entries, language: language, lines: lines, seenRanges: &seenRanges, budget: &budget)
     }
   }
-  return functions + (try reader.symbolFunctions(tables, besides: functions, budget: &budget))
+  functions += try reader.symbolFunctions(tables, besides: functions, budget: &budget)
+  // the tables end here: what a function keeps of a row is its own, but for the file's name
+  for (lines, _) in tables {
+    try budget.draw()
+    budget.letGo(lines.heldByRows)
+  }
+  return functions
 }
 
 private func unitLanguages(_ dwarf: DWARF, budget: inout WorkBudget) throws(ParseError)
@@ -65,6 +74,7 @@ private func unitLanguages(_ dwarf: DWARF, budget: inout WorkBudget) throws(Pars
   for unit in dwarf.units {
     try budget.draw()
     var entries = dwarf.entries(of: unit)
+    try budget.draw(bytes: inArray(Language?.self))
     languages.append(
       try firstEntry(&entries, budget: &budget)?.constant(.language).map(Language.init(dwarf:)))
   }
@@ -108,7 +118,23 @@ private struct OpenEntry {
 
   let kind: Kind
   let entryDepth: Int
+
+  /// What it holds while it is open; its builders are drawn as they are made and let go as they are built.
+  var held: Int {
+    switch kind {
+    case .inlined(let inlined, _, _):
+      inArray(OpenEntry.self) + inlined.ranges.count * inArray(AddressRange.self)
+    case .function, .noCode: inArray(OpenEntry.self)
+    }
+  }
 }
+
+private let bytesPerBuilder = inArray((range: AddressRange, builder: FunctionBuilder).self)
+/// A function made of a symbol, and what sorts it.
+private let bytesPerMade =
+  2
+  * inArray(
+    (range: AddressRange, name: String, language: Language, rows: ArraySlice<LineTable.Row>).self)
 
 private struct FunctionReader {
   let dwarf: DWARF
@@ -128,22 +154,31 @@ private struct FunctionReader {
     var out: [FunctionTree] = []
     var open: [OpenEntry] = []
     var builders: [(range: AddressRange, builder: FunctionBuilder)] = []
+    func push(_ entry: OpenEntry) throws(ParseError) {
+      try budget.draw(bytes: entry.held)
+      open.append(entry)
+    }
     func close(_ entry: OpenEntry) throws(ParseError) {
+      budget.letGo(entry.held)
       switch entry.kind {
       case .function(let range, _):
+        var held = range.count * bytesPerBuilder
         for i in range {
           try budget.draw()
           if let lines {
             for row in lines.rows(in: builders[i].range) {
               try budget.draw()
-              builders[i].builder.addLine(
+              try builders[i].builder.addLine(
                 LineInfo(
-                  address: relative(row.address), size: row.size, file: row.file, line: row.line))
+                  address: relative(row.address), size: row.size, file: row.file, line: row.line),
+                budget: &budget)
             }
           }
           out.append(try builders[i].builder.build(budget: &budget))
+          held += builders[i].builder.held
         }
         builders.removeLast(range.count)
+        budget.letGo(held)
       case .inlined(let inlined, let owner, let language):
         guard case .function(let range, _) = open[owner].kind else {
           fatalError("the open DWARF entry that owns an inlined call is no function")
@@ -154,11 +189,11 @@ private struct FunctionReader {
           if i == range.upperBound || callRange.begin < builders[i].range.begin {
             continue
           }
-          builders[i].builder.addInlinee(
+          try builders[i].builder.addInlinee(
             Inlinee(
               depth: inlined.depth, name: inlined.name, language: language,
               address: relative(callRange.begin), size: callRange.end - callRange.begin,
-              callFile: inlined.callFile, callLine: inlined.callLine))
+              callFile: inlined.callFile, callLine: inlined.callLine), budget: &budget)
         }
       case .noCode:
         break
@@ -189,12 +224,12 @@ private struct FunctionReader {
           e, unitLanguage: language, seenRanges: &seenRanges, budget: &budget)
         if let made = function.builders {
           builders += made
-          open.append(
+          try push(
             OpenEntry(
               kind: .function(builders: first..<builders.count, language: function.language),
               entryDepth: entryDepth))
         } else {
-          open.append(OpenEntry(kind: .noCode, entryDepth: entryDepth))
+          try push(OpenEntry(kind: .noCode, entryDepth: entryDepth))
         }
       } else if e.tag == .inlinedSubroutine, let parent = open.last {
         let owner: Int
@@ -209,7 +244,7 @@ private struct FunctionReader {
           owner = parentOwner
           parentLanguage = language
         }
-        open.append(
+        try push(
           try inlinedSubroutine(
             e, depth: open.count - (owner + 1), owner: owner, parentLanguage: parentLanguage,
             lines: lines, entryDepth: entryDepth, budget: &budget))
@@ -240,6 +275,9 @@ private struct FunctionReader {
     builders: [(range: AddressRange, builder: FunctionBuilder)]?, language: Language
   ) {
     let (ranges, _, _) = try codeRanges(e, budget: &budget)
+    try budget.draw(
+      bytes: ranges.count
+        * (inTable([UInt64].self, Void.self) + bytesPerObject + inArray(UInt64.self)))
     // the same function in two units (link-time deduplication) is kept once
     let kept = ranges.filter {
       seenRanges.insert([relative($0.begin), $0.end &- $0.begin]).inserted
@@ -253,6 +291,7 @@ private struct FunctionReader {
     if name == nil {
       name = try functionName(e, budget: &budget)
     }
+    try budget.draw(bytes: kept.count * bytesPerBuilder)
     let builders = kept.map {
       (
         range: $0,
@@ -353,6 +392,7 @@ private struct FunctionReader {
     )
   }
 
+  /// What the lists it is made of take is let go; `ranges` are few but in a crafted file, and drawn by who keeps them.
   private func codeRanges(_ e: Entry, budget: inout WorkBudget) throws(ParseError) -> (
     ranges: [AddressRange], callFile: Int64?, callLine: UInt64?
   ) {
@@ -367,6 +407,7 @@ private struct FunctionReader {
     default: break
     }
     var ranges: [AddressRange] = []
+    let held = budget.bytesSpent
     if e.has(.ranges) {
       do throws(ParseError) {
         ranges = try dwarf.rangeList(of: e, budget: &budget).filter {
@@ -388,6 +429,9 @@ private struct FunctionReader {
         ranges.append(AddressRange(begin: low, end: high))
       }
     }
+    try budget.draw(
+      bytes: ranges.count * (2 * inSort(AddressRange.self) + inArray(AddressRange.self)))
+    try budget.draw(steps: comparisons(sorting: ranges.count))
     var merged: [AddressRange] = []
     for range in ranges.filter({ $0.end > $0.begin }).sorted(by: {
       ($0.begin, $0.end) < ($1.begin, $1.end)
@@ -399,6 +443,7 @@ private struct FunctionReader {
         merged.append(range)
       }
     }
+    budget.letGo(budget.bytesSpent - held)
     return (merged, callFile, callLine)
   }
 
@@ -411,6 +456,9 @@ private struct FunctionReader {
     guard !isRelocatable else {
       return []
     }
+    try budget.draw(
+      bytes: functions.count * (2 * inSort(AddressRange.self) + inArray(UInt64.self)))
+    try budget.draw(steps: comparisons(sorting: functions.count))
     let covered = functions.map {
       AddressRange(begin: $0.nodes[FunctionTree.root].address, end: $0.nodes[FunctionTree.root].end)
     }.sorted { $0.begin < $1.begin }
@@ -437,11 +485,13 @@ private struct FunctionReader {
             next < covered.count ? min(symbol.range.end, covered[next].begin) : symbol.range.end
           let rows = sequence.rows(
             in: AddressRange(begin: symbol.range.begin &+ loadAddress, end: end &+ loadAddress))
+          try budget.draw(bytes: bytesPerMade)
           made.append(
             (AddressRange(begin: symbol.range.begin, end: end), symbol.name, language, rows))
         }
       }
     }
+    try budget.draw(steps: comparisons(sorting: made.count))
     made.sort { $0.range.begin < $1.range.begin }
     var out: [FunctionTree] = []
     var madeEnd: UInt64 = 0
@@ -455,10 +505,12 @@ private struct FunctionReader {
         size: function.range.end - function.range.begin)
       for row in function.rows {
         try budget.draw()
-        builder.addLine(
-          LineInfo(address: relative(row.address), size: row.size, file: row.file, line: row.line))
+        try builder.addLine(
+          LineInfo(address: relative(row.address), size: row.size, file: row.file, line: row.line),
+          budget: &budget)
       }
       out.append(try builder.build(budget: &budget))
+      budget.letGo(builder.held)
       madeEnd = function.range.end
     }
     return out

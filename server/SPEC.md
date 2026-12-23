@@ -1531,11 +1531,11 @@ Each was met in the Go server this one replaces or in the Swift ports, but 16, w
     rather than aborting or stalling the worker or the upload. Every reader entry they call (`SymbolFile`, `makeTable`,
     a table's `locations`, `SymbolFile.slices`, `Mapping(parsing:)`, `MapID(mapping:)`, `readTombstone`, `keptTombstone`, `Reports.read`, `Reports.kept`,
     `symbolicate`, `identify`, and `Remapper`, a mapping's lookups) takes a `WorkBudget` (the `Budget` target) of the
-    bytes it allocates for what it reads (a section's copy, an inflated section, a decoded name) and the steps of its
+    bytes it holds of what it reads and makes of it (a section's copy, a decoded name, a row of a table; what it holds no
+    longer it gives back, `letGo`) and the steps of its
     loops: `WorkBudget(reading:)` gives `baseBytes` and `baseSteps`, and `bytesPerByteRead` and
-    `stepsPerByteRead` for each byte read, and never more bytes than `maxBytes` (an upload at `symbolFileLimitBytes`
-    needs about 900 MiB), where the fixtures spend at most 1.8 bytes and 0.4 steps a byte and a 66 MB mapping 3.7 bytes
-    and 1.6 steps. A spent budget throws `TooMuchWork`: the upload answers 400 (`UploadRefusal.tooMuchWork`); a symbol file the
+    `stepsPerByteRead` for each byte read, and never more bytes than `maxBytes`; what real files take of them, and how large a file
+    they leave readable, stands beside those numbers. A spent budget throws `TooMuchWork`: the upload answers 400 (`UploadRefusal.tooMuchWork`); a symbol file the
     worker parses, within a budget of its own size, names no frame (`unreadable`), and one that parsed names none from
     the frame on whose lookup passes the budget that the lookups of the report share, one of the body's size; a report whose body costs more than
     such a budget is `raw(tooMuchWork)`. Either way the report is stored, so no later pass reads it again, and the

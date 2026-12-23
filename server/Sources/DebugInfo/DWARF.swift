@@ -22,6 +22,12 @@ struct DWARFSections {
       ("str_offsets", \.strOffsets), ("rnglists", \.rngLists),
     ]
 
+  /// What was drawn for the sections kept.
+  var held: Int {
+    // bounded: the nine sections kept
+    Self.kept.reduce(0) { $0 + (self[keyPath: $1.data]?.count ?? 0) }
+  }
+
   /// Keeps `data` where `name` is a section's that is read, and drops any other's.
   mutating func store(_ data: [UInt8], as name: String) {
     guard let section = Self.kept.first(where: { $0.name == name }) else { return }
@@ -308,6 +314,7 @@ struct DWARF {
         abbreviations = try abbreviationTable(
           sections.abbrev ?? [], at: abbreviationOffset, order: order,
           bytesLeft: &abbreviationBytesLeft, budget: &budget)
+        try budget.draw(bytes: inTable(UInt64.self, AbbreviationTable.self))
         abbreviationTables[abbreviationOffset] = abbreviations
       }
       if version < 5 {
@@ -335,6 +342,7 @@ struct DWARF {
         unit.bases = try rootBases(
           of: unit, info: info, sections: sections, order: order, budget: &budget)
       }
+      try budget.draw(bytes: inArray(Unit.self))
       units.append(unit)
     }
     return units
@@ -392,8 +400,10 @@ struct DWARF {
         }
         let encoding: AttributeSpec.Encoding =
           form == .implicitConst ? .implicitConstant(try r.readSLEB128()) : .form(form)
+        try budget.draw(bytes: inArray(AttributeSpec.self))
         attributes.append(AttributeSpec(name: AttributeName(code: name), encoding: encoding))
       }
+      try budget.draw(bytes: inTable(UInt64.self, Abbreviation.self) + bytesPerObject)
       table[id] = Abbreviation(tag: tag, hasChildren: hasChildren, attributes: attributes)
     }
   }
@@ -733,6 +743,10 @@ extension DWARF {
     var out: [AddressRange] = []
     var base = base
     var r = cursor(over: section, named: "ranges", from: offset)
+    func add(_ range: AddressRange) throws(ParseError) {
+      try budget.draw(bytes: inArray(AddressRange.self))
+      out.append(range)
+    }
     let baseSelection = UInt64.max >> ((8 - UInt64(truncatingIfNeeded: addressSize)) &* 8)
     while r.remaining > 0 {
       try budget.draw()
@@ -744,7 +758,7 @@ extension DWARF {
       if low == baseSelection {
         base = high
       } else {
-        out.append(AddressRange(begin: base &+ low, end: base &+ high))
+        try add(AddressRange(begin: base &+ low, end: base &+ high))
       }
     }
     return out
@@ -761,6 +775,10 @@ extension DWARF {
     var out: [AddressRange] = []
     var base = base
     var r = cursor(over: section, named: "rnglists", from: Int(offset))
+    func add(_ range: AddressRange) throws(ParseError) {
+      try budget.draw(bytes: inArray(AddressRange.self))
+      out.append(range)
+    }
     func indexed() throws(ParseError) -> UInt64 {
       try address(at: try r.readULEB128(), base: addressBase, size: addressSize)
     }
@@ -773,21 +791,21 @@ extension DWARF {
         base = try indexed()
       case .startxEndx:
         let start = try indexed()
-        out.append(AddressRange(begin: start, end: try indexed()))
+        try add(AddressRange(begin: start, end: try indexed()))
       case .startxLength:
         let start = try indexed()
-        out.append(AddressRange(begin: start, end: start &+ (try r.readULEB128())))
+        try add(AddressRange(begin: start, end: start &+ (try r.readULEB128())))
       case .offsetPair:
         let first = try r.readULEB128()
-        out.append(AddressRange(begin: base &+ first, end: base &+ (try r.readULEB128())))
+        try add(AddressRange(begin: base &+ first, end: base &+ (try r.readULEB128())))
       case .baseAddress:
         base = try r.readAddress(size: addressSize)
       case .startEnd:
         let start = try r.readAddress(size: addressSize)
-        out.append(AddressRange(begin: start, end: try r.readAddress(size: addressSize)))
+        try add(AddressRange(begin: start, end: try r.readAddress(size: addressSize)))
       case .startLength:
         let start = try r.readAddress(size: addressSize)
-        out.append(AddressRange(begin: start, end: start &+ (try r.readULEB128())))
+        try add(AddressRange(begin: start, end: start &+ (try r.readULEB128())))
       case nil:
         // an unknown kind is passed over, not refused
         break

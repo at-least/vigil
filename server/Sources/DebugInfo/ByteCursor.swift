@@ -181,7 +181,7 @@ struct ByteCursor {
     guard let nul = bytes[offset..<end].firstIndex(of: 0) else {
       throw error("underflow")
     }
-    try budget.draw(bytes: nul - offset)
+    try budget.draw(bytes: inString(nul - offset))
     let text = String(decoding: bytes[offset..<nul], as: UTF8.self)
     offset = nul + 1
     return text
@@ -207,6 +207,11 @@ struct StringTable {
     self.unterminated = unterminated
   }
 
+  /// The strings stay with who took them.
+  consuming func letGo(budget: inout WorkBudget) {
+    budget.letGo(decoded.count * inTable(Int.self, String.self))
+  }
+
   /// The string at `start`, counted from the table's start; nil past the table, or with no NUL where that is refused.
   /// Draws the bytes scanned and copied of each string decoded.
   mutating func string(at start: Int, budget: inout WorkBudget) throws(ParseError) -> String? {
@@ -223,11 +228,16 @@ struct StringTable {
       return nil
     }
     let end = nul ?? bytes.endIndex
-    try budget.draw(bytes: end - first)
+    try budget.draw(bytes: inString(end - first) + inTable(Int.self, String.self))
     let text = String(decoding: bytes[first..<end], as: UTF8.self)
     decoded[start] = text
     return text
   }
+}
+
+/// What a string of `count` bytes holds: up to 15 bytes lie in the string itself, and are drawn as they are scanned.
+func inString(_ count: Int) -> Int {
+  count > 15 ? bytesPerObject + count : count
 }
 
 func fixedString(_ bytes: ArraySlice<UInt8>) -> String {

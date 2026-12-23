@@ -56,14 +56,3 @@ struct Names: Sendable {
     return ids[Key(name)]
   }
 }
-
-/// What an array holds for one element: twice its size, as it grows by doubling.
-func inArray<Element>(_: Element.Type) -> Int {
-  2 * MemoryLayout<Element>.stride
-}
-
-/// What a dictionary holds for one entry: three times its size, as it grows by doubling and is at most three quarters
-/// full.
-func inTable<Key, Value>(_: Key.Type, _: Value.Type) -> Int {
-  3 * (MemoryLayout<Key>.stride + MemoryLayout<Value>.stride)
-}

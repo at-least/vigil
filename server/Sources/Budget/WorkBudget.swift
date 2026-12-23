@@ -1,10 +1,11 @@
-/// What a reader may spend on input from outside: the bytes it allocates for what it reads (a section's copy, an
-/// inflated section, a decoded name) and the steps of its loops. Each reader entry takes one, and every loop over input
+/// What a reader may spend on input from outside: the bytes it holds of what it reads and makes of it (a section's copy,
+/// a decoded name, a row of a table) and the steps of its loops. Each reader entry takes one, and every loop over input
 /// draws from it, so a crafted input is refused once it costs more than an input of its size needs, rather than
 /// aborting or stalling the process.
 public struct WorkBudget: Sendable {
   public let bytesLimit: Int
   public let stepsLimit: Int
+  /// What was drawn and not let go.
   public private(set) var bytesSpent = 0
   public private(set) var stepsSpent = 0
 
@@ -27,6 +28,15 @@ public struct WorkBudget: Sendable {
       throw TooMuchWork(resource: .bytes, limit: bytesLimit)
     }
     bytesSpent += count
+  }
+
+  /// Gives back `count` bytes drawn for what is held no longer. The steps are never given back, so what is made and let
+  /// go over and over is refused by them.
+  public mutating func letGo(_ count: Int) {
+    guard count >= 0 && count <= bytesSpent else {
+      fatalError("more bytes let go than were drawn")
+    }
+    bytesSpent -= count
   }
 
   /// Refuses `count * factor` bytes where they are more than is left, and draws nothing: what is let go before the next
@@ -87,16 +97,37 @@ public struct TooMuchWork: Error, Equatable, Sendable, CustomStringConvertible {
 /// What any input may spend, whatever its size: the work a reader does once, and a small report's lookups.
 public let baseBytes = 64 << 20
 public let baseSteps = 16 << 20
-/// What each byte read may spend beyond the base. The fixtures under server/testdata spend at most 1.8 bytes and 0.4
-/// steps a byte; a compressed debug section inflates to several times its bytes. An R8 mapping of 66 MB, the size of the
+/// What each byte read may spend beyond the base. The native fixtures under server/testdata hold at most 11.1
+/// bytes and take 1.3 steps a byte (a dSYM of a small Swift app); this package's own test build, 156 MB with its debug
+/// info, holds 1,040 MiB at its most, 7 bytes a byte, where the process grew by 860. An R8 mapping of 66 MB, the size of the
 /// largest seen of a real app, was synthesized to be read once: 32,540 classes and 390,480 methods, their names,
 /// arguments, lines and headers as R8 writes them, spend 3.7 bytes and 1.6 steps a byte, 230 of the 1,071 MiB and 105
 /// million of the 545 million steps it has.
 public let bytesPerByteRead = 16
 public let stepsPerByteRead = 8
-/// The most any input may allocate, whatever its size: a 500 MiB upload at 1.8 bytes a byte needs 900 MiB, and the
-/// server's worker and upload must fit beside each other in a few GiB.
+/// The most any input may hold, whatever its size, and a report's symbol files with what is made of them: the server's
+/// worker and upload must fit beside each other in a few GiB. A native file at 11 bytes a byte passes it past some 125
+/// MB, and one as this package's past some 200 MB; a mapping at 3.7 past some 340 MB.
 public let maxBytes = 1_536 << 20
+
+/// What an array holds for one element: twice its size, as it grows by doubling.
+public func inArray<Element>(_: Element.Type) -> Int {
+  2 * MemoryLayout<Element>.stride
+}
+
+/// What sorting an array into a new one holds for one element: the new array's, and half of one the sort merges with.
+public func inSort<Element>(_: Element.Type) -> Int {
+  MemoryLayout<Element>.stride + (MemoryLayout<Element>.stride + 1) / 2
+}
+
+/// What a dictionary holds for one entry: three times its size, as it grows by doubling and is at most three quarters
+/// full.
+public func inTable<Key, Value>(_: Key.Type, _: Value.Type) -> Int {
+  3 * (MemoryLayout<Key>.stride + MemoryLayout<Value>.stride)
+}
+
+/// What a string or an array holds on the heap beside its elements.
+public let bytesPerObject = 32
 
 /// What JSONDecoder holds at its most for each byte of the JSON it decodes: measured on 10 MB of one header of a mapping,
 /// 28 bytes where it is an object of numbers, 25 an array of them, 15 an array of arrays or of strings.

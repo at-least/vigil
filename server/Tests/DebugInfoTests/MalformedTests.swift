@@ -180,7 +180,8 @@ private let lineHeader: [UInt8] =
 @Test func aFunctionThatEndsPast4GiBCutsNoOther() throws {
   var budget = WorkBudget(reading: 1_000)
   var first = FunctionBuilder(name: "first", language: .c, address: 0, size: 0x100)
-  first.addLine(LineInfo(address: 0, size: 0x100, file: "a.c", line: 1))
+  try first.addLine(
+    LineInfo(address: 0, size: 0x100, file: "a.c", line: 1), budget: &budget)
   // ends at 0x1_0000_0010
   let long = FunctionBuilder(name: "long", language: .c, address: 0x1000, size: 0xffff_f010)
   let map = try LocationMap(
@@ -216,17 +217,18 @@ private let lineHeader: [UInt8] =
 
 @Test func deeplyInlinedCallsAreBuiltAndLookedUpWithoutRecursing() throws {
   let depth = 100_000
+  var budget = WorkBudget(bytes: maxBytes, steps: .max)
   var builder = FunctionBuilder(
     name: "f", language: .c, address: 0x1000, size: UInt64(2 * depth + 2))
   // each call starts a byte after its caller and ends a byte before it
   for d in 0..<depth {
-    builder.addInlinee(
+    try builder.addInlinee(
       Inlinee(
         depth: d, name: "g\(d)", language: .c, address: 0x1001 + UInt64(d),
-        size: UInt64(2 * (depth - d)), callFile: "a.c", callLine: UInt64(d)))
+        size: UInt64(2 * (depth - d)), callFile: "a.c", callLine: UInt64(d)), budget: &budget)
   }
-  builder.addLine(LineInfo(address: 0x1000 + UInt64(depth), size: 1, file: "a.c", line: 1))
-  var budget = WorkBudget(reading: depth)
+  try builder.addLine(
+    LineInfo(address: 0x1000 + UInt64(depth), size: 1, file: "a.c", line: 1), budget: &budget)
   let map = try LocationMap(
     functions: [try builder.build(budget: &budget)], symbols: [], budget: &budget)
   let names = try map.locations(at: 0x1000 + UInt64(depth), budget: &budget).map(\.function.name)

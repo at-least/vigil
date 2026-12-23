@@ -71,17 +71,26 @@ struct LineTable {
     var paths: [String?] = []
     for file in files {
       try budget.draw(steps: 1 + (file?.utf8.count ?? 0))
+      try budget.draw(bytes: inArray(String?.self))
       paths.append(file.map(lineFilePath).flatMap { $0.isEmpty ? nil : $0 })
     }
     sequences = try sequencesOfRows(
       entries, files: paths, isRelocatable: isRelocatable, budget: &budget)
+    budget.letGo(entries.count * inArray(LineEntry.self))
     var endsSoFar: [UInt64] = []
     for sequence in sequences {
       try budget.draw()
+      try budget.draw(bytes: inArray(UInt64.self))
       endsSoFar.append(max(endsSoFar.last ?? 0, sequence.end))
     }
     self.endsSoFar = endsSoFar
     self.files = paths
+  }
+
+  /// What was drawn for the rows alone.
+  var heldByRows: Int {
+    // bounded: a turn a sequence, each drawn as it was made
+    sequences.reduce(0) { $0 + $1.rows.count } * inArray(Row.self)
   }
 
   /// The rows of the first sequence by start that ends after `range.begin`, if it starts before `range.end`.
@@ -129,6 +138,7 @@ private func sequencesOfRows(
     if entry.endsSequence {
       if let first = rows.first {
         let end = address < previousAddress ? previousAddress &+ 1 : address
+        try budget.draw(bytes: inArray(LineTable.Sequence.self) + bytesPerObject)
         sequences.append(LineTable.Sequence(start: first.address, end: end, rows: rows))
         rows = []
       }
@@ -141,19 +151,26 @@ private func sequencesOfRows(
         rows[rows.count - 1].file = file
         rows[rows.count - 1].line = line
       } else {
+        try budget.draw(bytes: inArray(LineTable.Row.self))
         rows.append(LineTable.Row(address: address, file: file, line: line))
       }
       previousAddress = address
     }
   }
   if let first = rows.first {
+    try budget.draw(bytes: inArray(LineTable.Sequence.self) + bytesPerObject)
     sequences.append(
       LineTable.Sequence(start: first.address, end: previousAddress &+ 1, rows: rows))
   }
+  let sorting = sequences.count * 2 * inSort((offset: Int, element: LineTable.Sequence).self)
+  try budget.draw(bytes: sorting)
+  try budget.draw(steps: comparisons(sorting: sequences.count))
   // stable: equal starts keep their order
-  return sequences.enumerated().sorted {
+  let sorted = sequences.enumerated().sorted {
     ($0.element.start, $0.offset) < ($1.element.start, $1.offset)
   }.map(\.element)
+  budget.letGo(sorting)
+  return sorted
 }
 
 /// Undoes the join for a name like "<compiler-generated>" (Swift, directory "/"); the line program does not keep the
@@ -262,6 +279,7 @@ private struct LineTableHeader {
       var names: [String?] = [nil]
       while let file = try readFileEntry(&r, directories: directories, budget: &budget) {
         try budget.draw()
+        try budget.draw(bytes: inArray(String?.self))
         names.append(file)
       }
       files = names
@@ -301,6 +319,7 @@ private struct LineTableHeader {
       if directory.isEmpty {
         return directories
       }
+      try budget.draw(bytes: inArray(String.self))
       directories.append(
         isAbsolute(directory) ? directory : try joinDWARFPath(compDir, directory, budget: &budget))
     }
@@ -463,7 +482,7 @@ private enum LineContentType: UInt64 {
   case directoryIndex = 2
 }
 
-/// The rows, and the files with those DW_LNE_define_file adds.
+/// The rows, each drawn, and the files with those DW_LNE_define_file adds.
 private func lineEntries(of program: ByteCursor, header: LineTableHeader, budget: inout WorkBudget)
   throws(ParseError) -> ([LineEntry], [String?])
 {
@@ -472,6 +491,10 @@ private func lineEntries(of program: ByteCursor, header: LineTableHeader, budget
   var fileIndex = 1
   var state = LineEntry(file: files.count > 1 ? 1 : nil)
   var rows: [LineEntry] = []
+  func addRow() throws(ParseError) {
+    try budget.draw(bytes: inArray(LineEntry.self))
+    rows.append(state)
+  }
   func advance(_ operations: Int) {
     let opIndex = state.opIndex &+ operations
     state.address &+= UInt64(
@@ -490,7 +513,7 @@ private func lineEntries(of program: ByteCursor, header: LineTableHeader, budget
       let adjusted = opcode - header.opcodeBase
       advance(adjusted / header.lineRange)
       state.line &+= header.lineBase + adjusted % header.lineRange
-      rows.append(state)
+      try addRow()
       continue
     }
     if opcode == 0 {
@@ -499,7 +522,7 @@ private func lineEntries(of program: ByteCursor, header: LineTableHeader, budget
       switch ExtendedOpcode(rawValue: try r.readUInt8()) {
       case .endSequence:
         state.endsSequence = true
-        rows.append(state)
+        try addRow()
         state = LineEntry()
         selectFile(1)
       case .setAddress:
@@ -513,6 +536,7 @@ private func lineEntries(of program: ByteCursor, header: LineTableHeader, budget
             "decoding dwarf section line at offset 0x\(String(start, radix: 16)): malformed DW_LNE_define_file operation"
           )
         }
+        try budget.draw(bytes: inArray(String?.self))
         files.append(file)
         selectFile(fileIndex)
       case .setDiscriminator:
@@ -525,7 +549,7 @@ private func lineEntries(of program: ByteCursor, header: LineTableHeader, budget
     }
     switch StandardOpcode(rawValue: opcode) {
     case .copy:
-      rows.append(state)
+      try addRow()
     case .advancePC:
       advance(Int(truncatingIfNeeded: try r.readULEB128()))
     case .advanceLine:
@@ -562,7 +586,7 @@ private func joinDWARFPath(_ dirname: String, _ filename: String, budget: inout 
   if dirname.isEmpty {
     return filename
   }
-  try budget.draw(bytes: dirname.utf8.count + 1 + filename.utf8.count)
+  try budget.draw(bytes: inString(dirname.utf8.count + 1 + filename.utf8.count))
   let (drive, directory) = splitDrive(Array(dirname.utf8))
   if drive.isEmpty {
     return string(

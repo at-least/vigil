@@ -54,20 +54,28 @@ struct FunctionTree {
   }
 
   static let root = 0
+  /// A node, its two lists' own, and its place in its caller's and among the open ones.
+  private static let bytesPerNode =
+    inArray(Node.self) + 2 * bytesPerObject + 2 * inArray(Int.self)
 
   /// `nodes[root]` is the function; every other node is a call inlined into it.
   private(set) var nodes: [Node]
 
-  fileprivate init(_ function: Node) {
+  fileprivate init(_ function: Node, budget: inout WorkBudget) throws(ParseError) {
+    try budget.draw(bytes: Self.bytesPerNode + inArray(FunctionTree.self))
     nodes = [function]
   }
 
-  fileprivate mutating func add(_ node: Node) -> Int {
+  fileprivate mutating func add(_ node: Node, budget: inout WorkBudget) throws(ParseError) -> Int {
+    try budget.draw(bytes: Self.bytesPerNode)
     nodes.append(node)
     return nodes.count - 1
   }
 
-  fileprivate mutating func appendLine(_ line: LineInfo, to node: Int) {
+  fileprivate mutating func appendLine(
+    _ line: LineInfo, to node: Int, budget: inout WorkBudget
+  ) throws(ParseError) {
+    try budget.draw(bytes: inArray(LineInfo.self))
     nodes[node].lines.append(line)
   }
 
@@ -111,34 +119,49 @@ struct FunctionBuilder {
     self.size = size
   }
 
+  /// What is drawn for each line: the line, and the two arrays that sort it.
+  private static let bytesPerLine =
+    inArray(LineInfo.self) + inSort((offset: Int, element: LineInfo).self)
+    + MemoryLayout<LineInfo>.stride
+  /// What is drawn for each inlinee: the heap's, and its copy's that is emptied.
+  private static let bytesPerInlinee = 2 * inArray(Inlinee.self)
+
+  /// What was drawn for the lines and the inlinees: who lets the builder go gives it back.
+  var held: Int { lines.count * Self.bytesPerLine + inlinees.count * Self.bytesPerInlinee }
+
   /// One starting before the function is left out.
-  mutating func addInlinee(_ inlinee: Inlinee) {
+  mutating func addInlinee(_ inlinee: Inlinee, budget: inout WorkBudget) throws(ParseError) {
     guard inlinee.address >= address else {
       return
     }
+    try budget.draw(bytes: Self.bytesPerInlinee)
     inlinees.push(inlinee)
   }
 
   /// One starting before the function is left out.
-  mutating func addLine(_ line: LineInfo) {
+  mutating func addLine(_ line: LineInfo, budget: inout WorkBudget) throws(ParseError) {
     guard line.address >= address else {
       return
     }
+    try budget.draw(bytes: Self.bytesPerLine)
     lines.append(line)
   }
 
   /// Each line goes to the innermost call covering it, split where a call starts or ends inside it.
   func build(budget: inout WorkBudget) throws(ParseError) -> FunctionTree {
     let inlinees = try properlyNested(self.inlinees, budget: &budget)
+    try budget.draw(steps: comparisons(sorting: self.lines.count))
     // stable: equal addresses keep their order
     var lines = self.lines.enumerated().sorted {
       ($0.element.address, $0.offset) < ($1.element.address, $1.offset)
     }.map(\.element)[...]
 
-    var tree = FunctionTree(
-      FunctionTree.Node(address: address, size: size, name: name, language: language))
+    var tree = try FunctionTree(
+      FunctionTree.Node(address: address, size: size, name: name, language: language),
+      budget: &budget)
     let outerEnd = saturatingAdd(address, size)
     var open = [FunctionTree.root]
+    // each node's place in its caller's list, and in `open`, is drawn with the node
     func close() {
       let node = open.removeLast()
       tree.appendInlinee(node, to: open[open.count - 1])
@@ -165,16 +188,16 @@ struct FunctionBuilder {
         if inlinee.address >= outerEnd {
           break
         }
-        tree.appendLine(
+        try tree.appendLine(
           LineInfo(
             address: inlinee.address, size: inlinee.size, file: inlinee.callFile,
             line: inlinee.callLine),
-          to: open[open.count - 1])
+          to: open[open.count - 1], budget: &budget)
         open.append(
-          tree.add(
+          try tree.add(
             FunctionTree.Node(
               address: inlinee.address, size: inlinee.size, name: inlinee.name,
-              language: inlinee.language)))
+              language: inlinee.language), budget: &budget))
         next.removeFirst()
         continue
       }
@@ -196,21 +219,25 @@ struct FunctionBuilder {
           rest.address = split
           rest.size = lineEnd - split
           line.size = split - line.address
-          tree.appendLine(line, to: open[open.count - 1])
+          try tree.appendLine(line, to: open[open.count - 1], budget: &budget)
           lines[lines.startIndex] = rest
           continue
         }
       }
-      tree.appendLine(line, to: open[open.count - 1])
+      try tree.appendLine(line, to: open[open.count - 1], budget: &budget)
       lines.removeFirst()
     }
     while open.count > 1 {
       try budget.draw()
       close()
     }
+    budget.letGo(inlinees.count * bytesPerNested)
     return tree
   }
 }
+
+/// What `properlyNested` draws for each inlinee it answers, its end among the open ones' included: the caller lets it go.
+private let bytesPerNested = inArray(Inlinee.self) + inArray(UInt64.self)
 
 /// Drops or trims an inlinee that overlaps its earlier sibling or reaches past its caller.
 private func properlyNested(_ heap: InlineeHeap, budget: inout WorkBudget) throws(ParseError)
@@ -254,6 +281,7 @@ private func properlyNested(_ heap: InlineeHeap, budget: inout WorkBudget) throw
         end = callerEnd
       }
     }
+    try budget.draw(bytes: bytesPerNested)
     result.append(inlinee)
     endStack.append(end)
   }
@@ -263,6 +291,8 @@ private func properlyNested(_ heap: InlineeHeap, budget: inout WorkBudget) throw
 /// Its exact sift order decides the order in which inlinees that compare equal pop, which the answers depend on.
 private struct InlineeHeap {
   private var items: [Inlinee] = []
+
+  var count: Int { items.count }
 
   private static func isOrderedBefore(_ a: Inlinee, _ b: Inlinee) -> Bool { !a.precedes(b) }
 

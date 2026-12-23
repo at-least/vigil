@@ -143,6 +143,8 @@ struct MachOFile {
       case LoadCommand.segment, LoadCommand.segment64:
         let (segment, segmentSections) = try Self.segment(
           &r, is64: command == LoadCommand.segment64, fileSize: bytes.count, budget: &budget)
+        try budget.draw(
+          bytes: inArray(Segment.self) + segmentSections.count * inArray(Section.self))
         segments.append(segment)
         sections += segmentSections
       case LoadCommand.uuid where size >= 24 && uuid == nil:
@@ -209,6 +211,7 @@ struct MachOFile {
       let relocationsOffset = try r.readUInt32()
       let relocationCount = try r.readUInt32()
       try r.skip(is64 ? 16 : 12)
+      try budget.draw(bytes: inArray(Section.self) + 2 * inString(16))
       sections.append(section)
       // an object file's relocations lie past its segment's sections, so it is the file that bounds them
       guard
@@ -272,6 +275,7 @@ struct MachOFile {
         SymbolEntry(
           name: name, nameOffset: nameOffset, type: type, section: section, value: value))
     }
+    strings.letGo(budget: &budget)
     return symbols
   }
 
@@ -306,6 +310,7 @@ struct MachOFile {
       else {
         continue
       }
+      try budget.draw(bytes: inArray(Symbol.self))
       out.append(
         Symbol(
           name: entry.name, nameKey: entry.nameOffset, address: entry.value - vmaddr, size: nil,
@@ -329,6 +334,7 @@ struct MachOFile {
     for (i, section) in self.sections.enumerated() {
       try budget.draw()
       if let (name, _) = Self.dwarfName(of: section) {
+        try budget.draw(bytes: inString(name.utf8.count) + inTable(String.self, Int.self))
         lastOfName[name] = i
       }
     }

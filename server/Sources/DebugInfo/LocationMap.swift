@@ -48,8 +48,13 @@ struct LocationMap {
     }
     for symbol in symbols {
       try budget.draw()
-      writer.add(symbol)
+      try writer.add(symbol, budget: &budget)
     }
+    try budget.draw(
+      bytes: writer.slots.count
+        * (inSort((key: UInt32, value: Slot).self) + MemoryLayout<UInt32>.stride
+          + MemoryLayout<Slot>.stride))
+    try budget.draw(steps: comparisons(sorting: writer.slots.count))
     let sorted = writer.slots.sorted { $0.key < $1.key }
     starts = sorted.map(\.key)
     slots = sorted.map(\.value)
@@ -88,18 +93,33 @@ struct LocationMap {
     // lookup: read by address, and sorted by address before it is kept
     var slots: [UInt32: Slot] = [:]
 
-    /// The end of a range counts as vacant.
-    mutating func insertIfVacant(_ location: SourceLocation, at address: UInt32) {
-      switch slots[address] {
-      case .location: break
-      case .end, nil: slots[address] = .location(location)
+    /// Draws what a new address takes in the table.
+    private mutating func set(_ slot: Slot, at address: UInt32, budget: inout WorkBudget)
+      throws(ParseError)
+    {
+      if slots.updateValue(slot, forKey: address) == nil {
+        try budget.draw(bytes: inTable(UInt32.self, Slot.self))
       }
     }
 
-    mutating func indexOfCallLocation(_ location: SourceLocation) -> Int {
+    /// The end of a range counts as vacant.
+    private mutating func insertIfVacant(
+      _ location: SourceLocation, at address: UInt32, budget: inout WorkBudget
+    ) throws(ParseError) {
+      switch slots[address] {
+      case .location: break
+      case .end, nil: try set(.location(location), at: address, budget: &budget)
+      }
+    }
+
+    private mutating func indexOfCallLocation(
+      _ location: SourceLocation, budget: inout WorkBudget
+    ) throws(ParseError) -> Int {
       if let i = callLocationIndex[location] {
         return i
       }
+      try budget.draw(
+        bytes: inArray(SourceLocation.self) + inTable(SourceLocation.self, Int.self))
       callLocations.append(location)
       callLocationIndex[location] = callLocations.count - 1
       return callLocations.count - 1
@@ -118,6 +138,16 @@ struct LocationMap {
           name: f.name, entryAddress: isInline ? nil : UInt32(f.address), language: f.language)
 
         // stable: equal starts keep their order
+        var ranges = 0
+        for inlinee in f.inlinees {
+          try budget.draw()
+          ranges += tree.nodes[inlinee].lines.count
+        }
+        let sorting =
+          ranges
+          * (inSort((offset: Int, element: (UInt32, UInt32)).self) + inArray((UInt32, UInt32).self))
+        try budget.draw(bytes: sorting)
+        try budget.draw(steps: comparisons(sorting: ranges))
         let inlineeRanges = f.inlinees.flatMap { tree.nodes[$0].lines.map(lineBoundaries) }
           .enumerated().sorted {
             ($0.element.start, $0.offset) < ($1.element.start, $1.offset)
@@ -145,17 +175,18 @@ struct LocationMap {
           while address < end {
             try budget.draw()
             if inlineeIndex == inlineeRanges.count || inlineeRanges[inlineeIndex].start > address {
-              slots[address] = .location(location)
+              try set(.location(location), at: address, budget: &budget)
             }
             if inlineeIndex < inlineeRanges.count, inlineeRanges[inlineeIndex].start < end {
               // a call site is found by its whole location, hashed with its function's name and file
               try budget.draw(
                 steps: 1 + (location.function.name?.utf8.count ?? 0)
                   + (location.file?.utf8.count ?? 0))
+              try budget.draw(bytes: inArray(CallSite.self))
               callees.append(
                 CallSite(
                   address: inlineeRanges[inlineeIndex].start,
-                  location: indexOfCallLocation(location)))
+                  location: try indexOfCallLocation(location, budget: &budget)))
               address = inlineeRanges[inlineeIndex].end
               inlineeIndex += 1
             } else {
@@ -170,40 +201,42 @@ struct LocationMap {
             lineIndex += 1
           }
         }
+        budget.letGo(sorting)
         if let entryAddress = record.entryAddress {
-          insertIfVacant(
+          try insertIfVacant(
             SourceLocation(file: nil, line: nil, function: record, inlinedInto: nil),
-            at: entryAddress)
+            at: entryAddress, budget: &budget)
         }
         if !callees.isEmpty {
           for inlinee in f.inlinees.reversed() {
             try budget.draw()
+            try budget.draw(bytes: inArray((node: Int, calls: [CallSite]).self))
             pending.append((inlinee, callees))
           }
         }
         if f.end <= UInt32.max, slots[UInt32(f.end)] == nil {
-          slots[UInt32(f.end)] = .end
+          try set(.end, at: UInt32(f.end), budget: &budget)
         }
       }
     }
 
-    mutating func add(_ symbol: Symbol) {
+    mutating func add(_ symbol: Symbol, budget: inout WorkBudget) throws(ParseError) {
       guard symbol.address <= UInt32.max else {
         return
       }
       let address = UInt32(symbol.address)
-      insertIfVacant(
+      try insertIfVacant(
         SourceLocation(
           file: nil, line: nil,
           function: FunctionRecord(name: symbol.name, entryAddress: address, language: .unknown),
           inlinedInto: nil),
-        at: address)
+        at: address, budget: &budget)
       guard let size = symbol.size, size > 0 else {
         return
       }
       let (end, overflow) = symbol.address.addingReportingOverflow(size)
       if !overflow, end <= UInt32.max, slots[UInt32(end)] == nil {
-        slots[UInt32(end)] = .end
+        try set(.end, at: UInt32(end), budget: &budget)
       }
     }
   }
