@@ -988,7 +988,8 @@ one, `ingest: old format refused`, `api: refused` with the `token`'s name once i
 named, `verdict`, `untracked`, `sweep`; `serve: caught up` once the start's passes ran), so a run can be explained from
 the journal. Every line on stdout is JSON with `time` (UTC to the millisecond, `2026-12-11T07:27:18.123Z`, so the lines
 of one second keep their order), `level` and `msg`; a line the journal does not take (a full disk, a reader gone) is
-dropped, and serve ignores SIGPIPE, so no write of a line ends the server: the server's own lines are typed events
+dropped, and serve ignores SIGPIPE, so no write of a line ends the server; one line is written at a time, stderr's among
+them, so none is cut by another task's: the server's own lines are typed events
 written by `journal(_:)`, each a `JournalEvent` whose type says its level, so none is written without one: `error` for a
 failure of the server's or of what it depends on (a 500, a pass the database stopped, a read that failed), `warning` for
 what a person should look at (`serve: test levers set` at a start with a test's lever set, a pass running long),
