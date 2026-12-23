@@ -116,10 +116,11 @@ public let maxBytes = 1_536 << 20
 /// The most steps any input may take, whatever its size, and a report's symbol files together, so that crafted ones
 /// hold the worker half a minute at the most however large they are: in a release build the files crafted to make a
 /// step dear took 1 to 12 ns for each, and 26 ns in a mapping of nothing but short class lines, which passes `maxBytes`
-/// first. So does one file at any rate above. A report's files together may come to the steps first, as a file that was
-/// read gives back the bytes of its reading and none of its steps: at 4.1 steps a byte from some 520 MB together, at
-/// 2.8 from some 760 MB, where what their tables hold leaves them room for so much. Three of that release build, 1,324
-/// million steps, are read in one report, in 10 s.
+/// first. So does one file at any rate above, and so do the files of a report together that a release build wrote: four
+/// of 107 MB at 3.3 steps a byte, three of 165 MB at 2.7, and those at 4.1 from some 480 MB together, as each leaves
+/// 239 MiB of table. A file that was read gives back the bytes of its reading and none of its steps, so files together
+/// come to the steps first only where their tables hold little: at 4.1 steps a byte from some 520 MB, at 2.8 from some
+/// 760 MB. Three of the release build at 4.1, 1,324 million steps, are read in one report, in 10 s.
 public let maxSteps = 1 << 31
 
 /// What an array holds for one element: twice its size, as it grows by doubling.
@@ -153,10 +154,10 @@ public let bytesPerJSONByteDecoded = 32
 public let stepsPerEntry = 8
 /// Reading a string, an offset or an address that an attribute names by where it lies in another section.
 public let stepsPerLookup = 2
-/// Decoding a header of a mapping as JSON, however short it is.
 /// Reading a relocation of a section and applying it: many sections of them may lie over the same bytes, so a file may be
 /// full of them, and at one step each took 16 ns, near three times a step of a file full of inlined calls on that machine.
 public let stepsPerRelocation = 2
+/// Decoding a header of a mapping as JSON, however short it is.
 public let stepsPerJSONDecoded = 96
 
 /// What one mangled name may spend. Of the names recorded under server/testdata, the 1,000 of Swift's spend at most 6,151

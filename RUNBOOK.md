@@ -584,14 +584,15 @@ compares them with the server's events.
       number is `maxBytes` (server/Sources/Budget/WorkBudget.swift), which says beside it how large a file it lets be
       read. Where `the others hold` little of it, this file is too large by itself, and only a raised `maxBytes` lets
       it be read; where they hold much, the report's files are too large together, and each may be read in a report
-      that names it alone. Raising `maxBytes` costs as much memory for the worker's read, and as much again for an
-      upload's beside it.
+      that names it alone. A release build's files come to this bound before the steps: by those measured, together from
+      some 430 MB, and one alone from some 225 MB where it takes the most memory for its size, or 300 MB. Raising
+      `maxBytes` costs as much memory for the worker's read, and as much again for an upload's beside it.
     - `passes the` number of `steps a report's symbol files share`: the file is right where the build wrote it, and `the
       others took` says how much of the steps was theirs. The number is what one file as large as all of them may take,
       `maxSteps` (beside `maxBytes`) at the most, and grows with the files where it is less. Where `the others took` much,
       the report's files take too many together, and each may be read in a report that names it alone; where they took
-      little, this file takes them by itself, which no build's file was measured to. `maxSteps` says beside it from what
-      size together a release build's files come to it. Raising it lets a crafted file hold the worker as much longer.
+      little, this file takes them by itself, which no build's file was measured to. `maxSteps` says beside it when a
+      report's files come to it before `maxBytes`. Raising it lets a crafted file hold the worker as much longer.
     - `more than an input of its size needs`: no build tool makes such a file, or a real one costs more than the numbers
       beside `maxBytes` were measured to: where the file is the build's own, measure it before they are raised.
     - `looking up the report's frames`: the report's frames took more, and not the file, which is right where the build

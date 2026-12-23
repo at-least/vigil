@@ -1589,8 +1589,9 @@ Each was met in the Go server this one replaces or in the Swift ports, but 16, w
     longer it gives back, `letGo`) and the steps of its
     loops: `WorkBudget(reading:)` gives `baseBytes` and `baseSteps`, and `bytesPerByteRead` and
     `stepsPerByteRead` for each byte read, and never more bytes than `maxBytes` nor more steps than `maxSteps`; what real files take of them, and how large a file
-    they leave readable, stands beside those numbers. One file at the rates measured passes `maxBytes` first; a report's
-    files together may come to `maxSteps` first, as the steps of one that was read stay spent. A spent budget throws `TooMuchWork`: the upload answers 400,
+    they leave readable, stands beside those numbers. One file at the rates measured passes `maxBytes` first, and so do a
+    report's files together: these come to `maxSteps` first only where their tables hold little, as the steps of one that
+    was read stay spent. A spent budget throws `TooMuchWork`: the upload answers 400,
     and tells a file that passed the bound its size gives (`UploadRefusal.tooMuchWork`) from one too large for what the
     server may hold (`tooLarge`), which uploading it again does not mend; a symbol file the
     worker parses, within a budget of its own size, names no frame (`unreadable`), and one that parsed names none from
