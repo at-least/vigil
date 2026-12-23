@@ -411,8 +411,8 @@ private struct StandingLine {
           "vigil-admin service set \(place.project) \(past.origin) --rate \(roundedDown($0)) would have held them, where "
             + "its rate now is \(past.rate.rawValue)"
         }
-          ?? "no rate holds them, as \(past.otherRows) are problems with their context, a process's own lines or other "
-          + "services' traces, which come whatever the rate of \(past.origin)")
+          ?? "no rate holds them, as \(past.otherRows) are reports, problems from outside the sample, a process's own "
+          + "lines or other services' traces, which come whatever the rate of \(past.origin)")
     case .unsettledFix(let place, let finding, let commit, let declaredAt, let unsettled):
       name = "unsettledFix"
       self.place = place

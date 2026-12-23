@@ -817,8 +817,9 @@ private func ingest(_ plan: IngestPlan, by service: Service) async throws -> Ing
 }
 
 /// A server's rows are counted under the service whose rate sampled the trace that made them, apart from those a lower
-/// rate would not leave out: a trace that holds a problem, and the process's own lines. A counted problem is no row, and
-/// a batch sent again adds none.
+/// rate would not leave out: an error's report, what came from outside the sample, and the process's own lines. A
+/// problem's trace in the sample would be left out with it past the keep rule. A counted problem is no row, and a batch
+/// sent again adds none.
 @Test func aBatchsRowsAreCountedByTheOriginOfTheirTrace() async throws {
   let (service, _, server) = try await makeService()
   let sent = batch(
@@ -829,6 +830,8 @@ private func ingest(_ plan: IngestPlan, by service: Service) async throws -> Ing
       part(
         "t-3", origin: "ios", sampledAt: half,
         spans: [span("t-3", "3"), span("t-3", "4", isRoot: false)], lines: [line("three")]),
+      part("t-4", sampledAt: quarter, spans: [span("t-4", "5", failed: true)]),
+      part("t-5", sampledAt: nil, spans: [span("t-5", "6", failed: true)]),
     ],
     loose: [
       PlannedLooseLine(line: line("four"), sampledAt: quarter, before: []),
@@ -840,44 +843,47 @@ private func ingest(_ plan: IngestPlan, by service: Service) async throws -> Ing
   _ = try await service.send(sent)
   _ = try await service.ingest(sent, project: shop, now: now)
   let days = try await service.store.read { tx in try tx.rowsByDay(of: server, from: now.day) }
-  // the server's: three of the sample (t-1's span and line, four), and t-2's span, line and report, five with its
-  // report and the line before it, and six
-  let own = RowsWritten(all: 10, sampled: 3, whole: 12)
+  // the server's of the sample: t-1's span and line, t-2's span and line, four, and t-4's span; the others: t-2's
+  // report, five with its report and the line before it, t-5's span, and six
+  let own = RowsWritten(all: 12, sampled: 6, whole: 24)
   #expect(
     days == [
       DayOfRows(
         day: now.day,
         origins: [
-          .init(service: "ios", rate: half, rows: RowsWritten(all: 3, sampled: 3, whole: 6)),
           .init(service: "shop-api", rate: quarter, rows: own),
+          .init(service: "ios", rate: half, rows: RowsWritten(all: 3, sampled: 3, whole: 6)),
         ])
     ])
 }
 
-/// An app's rows a lower rate would leave out are its sampled install's lines and operations: a problem and its context
-/// come from any install.
-@Test func anAppsRowsAreCountedApartFromItsProblems() async throws {
+/// An app's rows a lower rate would leave out are its sampled install's lines and operations, a problem's too: past the
+/// keep rule one from outside the sample is no row. A report and the lines beside it come from any install.
+@Test func anAppsRowsAreCountedApartFromItsReports() async throws {
   let (service, app, _) = try await makeService()
+  let release = ReleaseName(version: "1", build: "1")
+  func beside(_ context: ContextTarget?) -> PlannedLine {
+    PlannedLine(line: line("beside").line, contextOf: context, weight: Estimated(weight: 0))
+  }
   func plan(_ id: String, sampled: Bool) -> IngestPlan {
     IngestPlan(
-      batchID: id, instance: "i-1", service: .ios, release: ReleaseName(version: "1", build: "1"),
+      batchID: id, instance: "i-1", service: .ios, release: release,
       counts: true, startsSession: false, sampled: sampled, rate: half, debugIDs: [],
-      lines: [
-        PlannedLine(
-          line: line("before").line, contextOf: .operation(0), weight: Estimated(weight: 0))
-      ]
-        + (sampled
-          ? [PlannedLine(line: line("own").line, contextOf: nil, weight: Estimated(weight: 2))]
-          : []),
+      lines: [beside(.operation(0)), beside(.report(0))] + (sampled ? [beside(nil)] : []),
       operations: [span("t-1", "\(id)1", name: "pay", failed: true).operation]
         + (sampled ? [span("t-1", "\(id)2", name: "pay").operation] : []),
-      reports: [], unreadable: 0,
+      reports: [
+        PlannedReport(
+          kind: .loggedError, release: release, dedupeKey: id, body: Data("{}".utf8), loggedAt: nil)
+      ], unreadable: 0,
       launch: ReportLaunch(osVersion: "18", deviceModel: "iPhone", appBinaries: [], sampledAt: nil))
   }
   _ = try await ingest(plan("a", sampled: true), by: service)
   _ = try await ingest(plan("b", sampled: false), by: service)
   let days = try await service.store.read { tx in try tx.rowsByDay(of: app, from: now.day) }
-  #expect(days.first?.origins.map(\.rows) == [RowsWritten(all: 6, sampled: 2, whole: 4)])
+  // of the sample: both operations, the line beside the first and the launch's own; then a report and its line of each,
+  // and the operation from outside the sample with its line
+  #expect(days.first?.origins.map(\.rows) == [RowsWritten(all: 10, sampled: 4, whole: 8)])
 }
 
 /// The rows ingest counted are what the status line is read from.

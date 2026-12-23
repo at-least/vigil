@@ -86,7 +86,8 @@ extension Service {
         }
         stored.reports = reportIDs.count { $0 != nil }
         stored.duplicateReports = reportIDs.count - stored.reports
-        // a report, a problem and its context come whatever the rate
+        // a report comes whatever the rate, and the lines beside it; the rest of a launch in the sample would be left out
+        // with it, past the keep rule, though it is a problem
         var written = RowsWritten.none
         written.add(stored.reports, sampledAt: nil)
         let sampledAt = plan.sampled ? plan.rate : nil
@@ -124,7 +125,7 @@ extension Service {
               service: service, release: release, instance: plan.instance, receivedAt: now)
           operationIDs.append(id)
           if id != nil {
-            written.add(1, sampledAt: problem ? nil : sampledAt)
+            written.add(1, sampledAt: sampledAt)
           }
           if !keeps, !isStored {
             stored.pastKeep += 1
@@ -159,7 +160,8 @@ extension Service {
             release: release, instance: plan.instance,
             receivedAt: now)
           stored.lines += 1
-          written.add(1, sampledAt: context == nil ? sampledAt : nil)
+          let isOfReport = if case .report = context { true } else { false }
+          written.add(1, sampledAt: isOfReport ? nil : sampledAt)
         }
         try tx.countRows(written, of: service, origin: service, at: now)
         return (.stored(stored), settings)

@@ -260,8 +260,11 @@ window's rows, never the table's.
   those places, one left without a count by the sweep giving up its own. `error_minutes` is indexed by (release, minute)
   too, as `status` reads a day of a service's errors and the table's key begins with the group.
 - `service_days(service, day, origin, rows, sampled, whole)`: the rows a day's batches of the service wrote, by the
-  service whose rate sampled them, written with them: `sampled` those a lower rate would have left out (a problem comes
-  with its context whatever the rate, and so do a process's own lines) and `whole` how many those would have been at a
+  service whose rate sampled them, written with them, once a batch for each such service: `sampled` those a lower rate
+  would have left out, which is what came with an install or a trace in the sample but its reports: a problem operation
+  and the context of one come from outside it only while the keep rule keeps them (6.3), a few of a name, where a
+  report's row and the lines beside it, what did come from outside the sample and a process's own lines come whatever
+  the rate; and `whole` how many those would have been at a
   rate of 1, so what `rowsPastBudget` advises (5.3) holds though the rate was changed since. A line's row holds no
   origin and no rate, so both are counted when it is stored.
 - `findings(id, project_id, subject JSON, state JSON, opened_at, evidence JSON)`, the open ones indexed by project_id, `evidence` a `FindingEvidence`

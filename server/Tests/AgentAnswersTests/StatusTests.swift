@@ -184,7 +184,10 @@ func aClientsTextInTheStatusEndsNoFieldAndBeginsNoLine(crafted: String) throws {
       "vigil-admin service set shop ios --rate 0.12 would have held them, where its rate now is 0.25"
     ),
     (past(0.001_99), "vigil-admin service set shop ios --rate 0.0019 would have held them"),
-    (past(nil), "no rate holds them, as 1100000 are problems with their context,"),
+    (
+      past(nil),
+      "no rate holds them, as 1100000 are reports, problems from outside the sample, a process's own"
+    ),
     (
       .unsettledFix(
         StatusPlace(project: "shop", service: nil), finding: FindingID(rawValue: 4),
