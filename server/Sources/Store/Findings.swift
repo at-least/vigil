@@ -59,6 +59,15 @@ func isOf(_ subject: FindingSubject) throws -> SQL {
   }
 }
 
+/// The read of `ReadTx.latestFinding`, which a look makes for each of its regressions, in the transaction it moves findings
+/// in: a group's is sought in the index over the groups, an operation's or a crash rate's goes through the findings.
+func latestFindingQuery(project: ProjectID, subject: FindingSubject) throws -> SQL {
+  """
+  SELECT \(sql: findingColumns) FROM findings WHERE project_id = \(project.rawValue)
+  AND \(sql: try isOf(subject)) ORDER BY id DESC LIMIT 1
+  """
+}
+
 extension ReadTx {
   public func finding(_ id: FindingID) throws -> StoredFinding? {
     try db.row("SELECT \(sql: findingColumns) FROM findings WHERE id = \(id.rawValue)").map(
@@ -67,12 +76,8 @@ extension ReadTx {
 
   /// The project's newest finding of the subject.
   public func latestFinding(project: ProjectID, subject: FindingSubject) throws -> StoredFinding? {
-    try db.row(
-      """
-      SELECT \(sql: findingColumns) FROM findings WHERE project_id = \(project.rawValue)
-      AND \(sql: try isOf(subject)) ORDER BY id DESC LIMIT 1
-      """
-    ).map(StoredFinding.init(row:))
+    try db.row(try latestFindingQuery(project: project, subject: subject)).map(
+      StoredFinding.init(row:))
   }
 
   /// Whether `deploy`'s looks opened `finding` or logged its recurrence.

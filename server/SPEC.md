@@ -170,9 +170,11 @@ SQLite is enough because sampling bounds what is written: a service's rows a day
 not with its traffic, and its rate is lowered where they grow past what a day should hold (5.5, the status's
 `rowsPastBudget`). The reads that `eachQueryReadsItsRowsThroughAnIndex` lists, of the agents' queries, of a deploy's
 look and of the daily pass, each seek what grows with a service's days in an index by what they ask (a service, a group,
-a name, a trace, a time), so their cost is those rows and never the table's. The findings, of which there is one a fault
-and not one an event, have no index by subject: a look's read of its groups, and the daily pass's of the week's groups
-and operations, go through all of them once each, however many groups or names they ask of.
+a name, a trace, a time), so their cost is those rows and never the table's. The findings, of which a fault has a few and
+an event none, are gone through whole where a read asks of many groups or names: once for all the groups of a look, and
+once for the groups and once for the operations of each project in the daily pass. A look then asks for the newest finding
+of each regression's subject: a group's it seeks in an index, and for an operation's or a crash rate's it goes through
+them all again.
 
 - `projects(id, slug UNIQUE)`, `ingest_keys(key, project_id, kind, created_at)` (`kind` `app` or `server`; `key list` names the newest of each),
   `api_tokens(name, hash, scope, created_at)`
@@ -277,8 +279,8 @@ and operations, go through all of them once each, however many groups or names t
   as the SDKs sample it at the same rate. `whole` is how many `sampled` would have been at a rate of 1, which gives what
   each other rate would have left of them, so the rate `rowsPastBudget` advises (5.3) holds though the rate was changed
   since. A line's row holds no origin and no rate, so both are counted when it is stored.
-- `findings(id, project_id, subject JSON, state JSON, opened_at, evidence JSON)`, the open ones indexed by project_id
-  and the fixed ones by id, `evidence` a `FindingEvidence` (the deploy whose look opened it with the regression it found
+- `findings(id, project_id, subject JSON, state JSON, opened_at, evidence JSON)`, the open ones indexed by project_id,
+  the fixed ones by id and a group's by the group's id, `evidence` a `FindingEvidence` (the deploy whose look opened it with the regression it found
   and the rate it found, or the untracked subject's week), and `finding_log(id, finding_id, at, author, entry JSON)`,
   indexed by finding_id: one log, so who moved a finding with which words is one read.
 - `symbol_files(project_id, debug_id, kind, blob_key, uploaded_at)`, primary key (project_id, kind, debug_id)

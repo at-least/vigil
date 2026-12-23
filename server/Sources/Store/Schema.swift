@@ -342,6 +342,11 @@ let schema: [SQL] = [
   """
   CREATE INDEX "findings_fixed" ON "findings"("id") WHERE \(sql: isFixed)
   """,
+  // a look asks for the newest finding of each group it finds a regression of, inside its write, beside every finding
+  // ever closed
+  """
+  CREATE INDEX "findings_by_group" ON "findings"(json_extract("subject", '$.group.id'))
+  """,
   """
   CREATE TABLE "finding_log" (
     "id" INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -351,7 +356,8 @@ let schema: [SQL] = [
     "entry" JSONTEXT NOT NULL
   )
   """,
-  // a look reads the log of each group's verified finding, and a brief its finding's own
+  // a look reads the log of each group's verified finding, and of the newest finding of each of its regressions
+  // (`hasSettled`), and a brief its finding's own
   """
   CREATE INDEX "finding_log_by_finding" ON "finding_log"("finding_id")
   """,

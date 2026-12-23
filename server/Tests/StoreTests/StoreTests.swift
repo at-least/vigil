@@ -762,9 +762,10 @@ let launch = ReportLaunch(
 
 /// The reads here, of the agents' queries, of a deploy's look and of the daily pass, seek the rows that grow with a
 /// service's days in an index of SPEC section 4 by what each was asked: the table's step in SQLite's plan names the index
-/// and each column the seek holds to. A read is one of them only where it is in this list. Of the reads that the daily pass
-/// and a look make inside their write, and of the reports in no group, each table's step is held: the findings are read in
-/// a list that is made once, and not again for each group or name.
+/// and each column the seek holds to. A read is one of them only where it is in this list. Of four, each table's step is
+/// held: of a look's read of its groups (`groupWindowCountsQuery`), of the daily pass's of the operations and of the
+/// groups no finding names (`unnamedOperationsQuery`, `unnamedGroupsQuery`), each of which goes through the findings in
+/// one list for all it asks of, and of the reports in no group (`keptUngroupedReportsQuery`).
 @Test func eachQueryReadsItsRowsThroughAnIndex() async throws {
   try await withStore { store, _ in
     let window = Window(from: now, to: now.adding(3_600_000_000), keptFrom: nil)
@@ -921,6 +922,10 @@ let launch = ReportLaunch(
         // no finding is sought: the index holds those that are fixed alone, and each of them is read
         (fixedFindingsQuery(service: nil), ["findings USING INDEX findings_fixed"]),
         (fixedFindingsQuery(service: shop), ["findings USING INDEX findings_fixed"]),
+        (
+          try latestFindingQuery(project: project, subject: .group(id: group, rule: .newError)),
+          ["findings USING INDEX findings_by_group (<expr>=?)"]
+        ),
       ] + compared + samples
     for (query, seeks) in cases {
       let plan = try await store.storedValues(["detail"], "EXPLAIN QUERY PLAN \(sql: query)")
@@ -955,7 +960,7 @@ let launch = ReportLaunch(
         [
           "MATERIALIZE", ofWindow, "SCAN met", ofGroups,
           "LIST", "SEARCH findings USING INTEGER PRIMARY KEY (rowid=?)",
-          "LIST", "SCAN findings",
+          "LIST", "SCAN findings USING INDEX findings_by_group",
           "LIST", "SEARCH releases USING INTEGER PRIMARY KEY (rowid=?)",
           "SCAN registered VIRTUAL TABLE INDEX 1:",
           "CORRELATED", "SEARCH finding_log USING INDEX finding_log_by_finding (finding_id=?)",
@@ -979,7 +984,8 @@ let launch = ReportLaunch(
         [
           "MATERIALIZE", ofWindow, "LIST",
           "SEARCH releases USING COVERING INDEX sqlite_autoindex_releases_1 (service_id=?)",
-          "LIST", ofServices, "SCAN week", ofGroups, "LIST", "SCAN findings",
+          "LIST", ofServices, "SCAN week", ofGroups,
+          "LIST", "SCAN findings USING COVERING INDEX findings_by_group",
           "CORRELATED",
           "SEARCH error_minutes USING COVERING INDEX sqlite_autoindex_error_minutes_1 (group_id=?)",
           ofDeploys,
@@ -1044,11 +1050,13 @@ let launch = ReportLaunch(
   }
 }
 
-/// A brief reads three of a group's reports, which may be a million, each with its JSON: the index gives their order.
-@Test func aGroupsSampleReportsAreReadInTheIndexsOrder() async throws {
+/// A brief reads three of a group's reports, or a setup item's a few of a service's in no group, of what may be a million,
+/// each with its JSON: the index gives their order, and none is sorted.
+@Test func theReportsABriefReadsAreReadInTheirIndexsOrder() async throws {
   try await withStore { store, _ in
     let read = sampleReportsQueries(of: GroupID(rawValue: 1), newest: 2)
-    for query in [read.first, read.newest] {
+    let ungrouped = keptUngroupedReportsQuery(service: ServiceID(rawValue: 1), limit: 10)
+    for query in [read.first, read.newest, ungrouped] {
       let plan = try await store.storedValues(["detail"], "EXPLAIN QUERY PLAN \(sql: query)")
         .flatMap { $0 }
       let sorts = plan.contains { $0.contains("TEMP B-TREE") }
@@ -1204,7 +1212,7 @@ final class QueryEnd: Sendable {
   }
 }
 
-/// error_returned reads the newest finding of a group: verified, not by error_rate, whose fix leaves the group's
+/// error_returned reads the newest finding of each group: verified, not by error_rate, whose fix leaves the group's
 /// background rate, and by a fix the release's own registered commits hold.
 @Test func aGroupIsReturnedOnlyWhileItsNewestFindingIsAVerifiedError() async throws {
   try await withStore { store, _ in
@@ -1214,21 +1222,24 @@ final class QueryEnd: Sendable {
       unitsToDecide: Sampled(records: 100), regressions: [], unsymbolicated: .none,
       pendingReports: 0)
     let fix = CommitSHA(rawValue: "c9c9c9c9c9c9c9c9c9c9c9c9c9c9c9c9c9c9c9c9")
-    func returned(_ rules: [(GroupRule, FindingState)], registered: [CommitSHA] = [fix])
-      async throws -> Bool
-    {
+    // the look's groups, each as `<id> <whether it was verified>`, where these findings are the only ones, oldest first
+    func groups(
+      _ findings: [(group: Int64, rule: GroupRule, state: FindingState)],
+      registered: [CommitSHA] = [fix]
+    ) async throws -> [String] {
       try await store.write { tx in
         try tx.db.execute("DELETE FROM findings")
         try tx.db.execute(
           "UPDATE releases SET commits = \(try storedJSON(registered)) WHERE id = 2")
-        for (rule, state) in rules {
+        for (group, rule, state) in findings {
           let finding = try tx.openFinding(
             project: project,
             regression: Regression(
-              subject: .group(id: GroupID(rawValue: 1), rule: rule), before: 0, after: 1,
+              subject: .group(id: GroupID(rawValue: group), rule: rule), before: 0, after: 1,
               expected: 0, unsmoothed: 0, exposure: .whole(4), basis: .exposure),
             deploy: DeployID(rawValue: 1),
             verdict: evidence, by: "vigil", at: now)
+          if state == .open { continue }
           try tx.move(
             finding, to: .fixed(commit: fix, declaredAt: now, by: TokenName(rawValue: "a")),
             by: "a", at: now)
@@ -1237,7 +1248,7 @@ final class QueryEnd: Sendable {
         return try tx.read.groupWindowCounts(
           deploy: DeployID(rawValue: 2), release: ReleaseID(rawValue: 2),
           before: 0...10, after: 11...20
-        ).first?.wasVerified ?? false
+        ).map { "\($0.group.rawValue) \($0.wasVerified)" }
       }
     }
     try await store.write { tx in
@@ -1245,20 +1256,34 @@ final class QueryEnd: Sendable {
       _ = try tx.ensureService(project: project, name: "ios")
       let first = try tx.release(service: service, version: "1", build: "1", debugIDs: [])
       let second = try tx.release(service: service, version: "2", build: "2", debugIDs: [])
-      let group = try tx.group(
-        service: service, fingerprint: "f", title: "t", outcome: .crash, release: first)
-      try tx.db.execute(
-        """
-        INSERT INTO error_minutes (group_id, release_id, minute, count)
-        VALUES (\(group.rawValue), \(second.rawValue), 15, 1)
-        """)
+      for fingerprint in ["f", "g"] {
+        let group = try tx.group(
+          service: service, fingerprint: fingerprint, title: "t", outcome: .crash, release: first)
+        try tx.db.execute(
+          """
+          INSERT INTO error_minutes (group_id, release_id, minute, count)
+          VALUES (\(group.rawValue), \(second.rawValue), 15, 1)
+          """)
+      }
     }
     let verified = FindingState.verified(byDeploy: DeployID(rawValue: 1), at: now)
     let dismissed = FindingState.dismissed(reason: "x", by: TokenName(rawValue: "a"), at: now)
-    #expect(try await returned([(.newError, verified)]))
-    #expect(!(try await returned([(.newError, verified)], registered: [])))
-    #expect(!(try await returned([(.errorRate, verified)])))
-    #expect(!(try await returned([(.newError, verified), (.errorReturned, dismissed)])))
+    #expect(try await groups([(1, .newError, verified)]) == ["1 true", "2 false"])
+    #expect(
+      try await groups([(1, .newError, verified)], registered: []) == ["1 false", "2 false"])
+    #expect(try await groups([(1, .errorRate, verified)]) == ["1 false", "2 false"])
+    #expect(
+      try await groups([(1, .newError, verified), (1, .errorReturned, dismissed)])
+        == ["1 false", "2 false"])
+    // the newest of all is another group's, whichever of the two is verified
+    #expect(
+      try await groups([(1, .newError, verified), (2, .newError, .open)]) == ["1 true", "2 false"])
+    #expect(
+      try await groups([(1, .newError, .open), (2, .newError, verified)]) == ["1 false", "2 true"])
+    #expect(
+      try await groups([
+        (1, .newError, verified), (2, .newError, verified), (2, .errorReturned, .open),
+      ]) == ["1 true", "2 false"])
   }
 }
 
