@@ -46,6 +46,20 @@ extension WatchedDeploy {
   }
 }
 
+/// The ids of the service's releases but `release`.
+func otherReleases(of service: ServiceID, than release: ReleaseID) -> SQL {
+  "SELECT id FROM releases WHERE service_id = \(service.rawValue) AND id <> \(release.rawValue)"
+}
+
+/// The sums of the exposure of `releases`, the ids or the query of them, in the minutes: both name the service, which
+/// the key of `exposure_minutes` begins with.
+func exposureQuery(service: ServiceID, releases: SQL, minutes: ClosedRange<Int64>) -> SQL {
+  """
+  SELECT \(sql: exposureSums) FROM exposure_minutes WHERE service_id = \(service.rawValue)
+  AND release_id IN (\(sql: releases)) AND minute BETWEEN \(minutes.lowerBound) AND \(minutes.upperBound)
+  """
+}
+
 extension ReadTx {
   /// The deploys still watching whose next look is due at `now`, by id.
   public func dueDeploys(now: Timestamp) throws -> [DeployID] {
@@ -80,11 +94,8 @@ extension ReadTx {
   public func exposures(
     service: ServiceID, release: ReleaseID, before: ClosedRange<Int64>, after: ClosedRange<Int64>
   ) throws -> (before: Exposure, after: Exposure) {
-    func exposure(where condition: SQL) throws -> Exposure {
-      let row = try db.row(
-        """
-        SELECT \(sql: exposureSums) FROM exposure_minutes WHERE \(sql: condition)
-        """)
+    func exposure(of releases: SQL, in minutes: ClosedRange<Int64>) throws -> Exposure {
+      let row = try db.row(exposureQuery(service: service, releases: releases, minutes: minutes))
       guard let row else {
         fatalError(
           "the sums of a release's exposure answered no row, where an aggregate with no GROUP BY answers one"
@@ -93,15 +104,8 @@ extension ReadTx {
       return try Exposure(sums: row)
     }
     return (
-      try exposure(
-        where: """
-          service_id = \(service.rawValue) AND release_id <> \(release.rawValue)
-          AND minute BETWEEN \(before.lowerBound) AND \(before.upperBound)
-          """),
-      try exposure(
-        where: """
-          release_id = \(release.rawValue) AND minute BETWEEN \(after.lowerBound) AND \(after.upperBound)
-          """)
+      try exposure(of: otherReleases(of: service, than: release), in: before),
+      try exposure(of: "\(release.rawValue)", in: after)
     )
   }
 

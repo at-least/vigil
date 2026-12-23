@@ -559,14 +559,20 @@ bare; a word of the server's own that could not stand bare is quoted too, unmark
   rule, and the server's own status. The two sides are the last of the deploy's window and as many minutes just before
   the deploy, `comparedWindow` of each at most (`comparedMinutes`; a guess, measured on no app): an app's whole window is
   weeks of every operation's minutes, read at each session's start. The verdict is of the whole window, and the head line
-  says so. Two sides are written `before>after`. An operation's
+  says so. Two sides are written `before>after`, `none` for one that held nothing to count, and errors of a side where no
+  session or root was sampled, which have no rate, as their count. A deploy is shown whatever its age, but its counts go
+  after `keptDays`: once a minute of the time before it is older, nothing is compared, `not_kept` stands in place of the
+  sides and the head line says why. Where the time before holds the service's previous deploy too, the row says when that
+  was, as that side is of no one steady release. An operation's
   move is weighed by the square root of its runs (`movedMost`), so one failure of a rare one is no larger than a tenth of
   a busy one's, and a p95 moved where a rule would call it slower (`isSlower`), either way. One call reads the operations of
-  services while their names are within `maxComparedNames`, and says of how many services it read none: every service's
+  services while their names are within `maxComparedNames`; of the others the row says `unread`, and the head line of how many: every service's
   would run past `queryTimeLimit`, which answers nothing. The server's own status is what no finding holds, so no agent has
   it as work, decided from values by `standingStatus` (the `Findings` target) and each worded once: `reportsWaiting`
   (reports waiting longer than `backlogStaleAfter`), `reportsFailed` (reports whose read failed), `unsymbolicated`
-  (a service's unsymbolicated errors of the last `untrackedWeek`, with the files they lacked, 6.5), `noSignal` (nothing ever
+  (a service's unsymbolicated errors of the last `untrackedWeek`, with how many files they lacked and the first
+  `maxNamedFiles` of them, those still a gap first; it names the setup item's brief while that lists one of them, and once
+  none is missing says that these errors stay unread and when the line goes, 6.5), `noSignal` (nothing ever
   arrived for a service, or for a project that has none), `staleSignal` (nothing for `signalStaleAfter`), `noDeploy` (a service sends, and no
   release of it became a deploy), `unsettledFix` (a fix no deploy settled, 6.5), `setupGap` (a release step's gaps, by
   the setup item's id),
@@ -575,7 +581,8 @@ bare; a word of the server's own that could not stand bare is quoted too, unmark
   rate that would have kept it under, of the origin whose traces made most of its rows: a server's rows from an app's
   traces are lowered by the app's rate, not its own), the newer of today and yesterday, and none once the rate that
   origin has now would have held it. At most `maxStatusBytes` (a guess, measured on no app): the projects with the most to say are one line each until the rest fit,
-  naming `status --project <slug>`, which answers that project whole, under the bound of every query's answer.
+  naming `status --project <slug>`, which answers that project whole, under the bound of every query's answer. Of more
+  projects than have a line each the head line says how many are not shown, and that no call lists them.
 - **Work**: `findings [--all] [--cursor <id>]` begins with one line saying how many status lines stand, read with
   `status` and never repeated here, as a session calls both, and lists what an agent can start
   now: open findings, and each project's setup item while it has a gap; one line a finding (id, project, service,

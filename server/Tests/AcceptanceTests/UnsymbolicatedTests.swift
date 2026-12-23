@@ -383,11 +383,26 @@ func platformCrash(_ number: Int, version: String, build: String? = nil) throws 
       #expect(after.map(\.service) == ["android"])
       let words = try #require(after.first?.words)
       #expect(
-        words.hasPrefix("in no group and no finding: 1 error of 7 days, lacking 1 symbol file"))
+        words.hasPrefix(
+          "in no group and no finding: 1 error of 7 days, which lacked 1 symbol file, 1 still missing: "
+        ))
+      #expect(after.first?.names == "elf \(libcrasher)")
       #expect(words.contains("vigil brief --id setup-shop"))
       #expect(try await gapsNamed(server, token: agent, "shop").contains(libcrasher))
       // it is no group and no finding: the setup item is the only work
       #expect(try await work(server, token: agent, all: true).map(\.id) == ["setup-shop"])
+      // once the file is there nothing is missing, and the error it would have named stays unread
+      let ci = try await createToken(server, "release-step", scope: "ci")
+      let uploaded = try await uploadSymbolFile(
+        server, ci: ci, project: "shop", fixture("symbolicate/libcrasher.so"))
+      #expect(uploaded.status == 200)
+      let settled = try await status(server, token: agent).standing.filter {
+        $0.line == "unsymbolicated"
+      }
+      let line = try #require(settled.first)
+      #expect(line.words.contains("none is missing now, "), "\(line.words)")
+      #expect(!line.words.contains("vigil brief"), "\(line.words)")
+      #expect(try await !brief(server, token: agent, "setup-shop").contains(libcrasher))
     }
     try await withServer(in: folder, clockOffsetSeconds: 8 * daySeconds) { server in
       try await waitForTheStartPasses(server)

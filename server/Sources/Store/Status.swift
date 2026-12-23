@@ -22,6 +22,8 @@ public struct NewestDeploy: Equatable, Sendable {
   public var version: String
   public var build: String
   public var watched: WatchedDeploy
+  /// When the service's deploy before it was, nil of its first.
+  public var previousAt: Timestamp?
   public var verification: Verification
 }
 
@@ -35,6 +37,7 @@ extension ReadTx {
     try db.row(
       """
       SELECT deploys.id, deploys.release_id, releases.version, releases.build, deploys.verification,
+      (SELECT previous.at FROM deploys AS previous WHERE previous.id = deploys.previous_id) AS previous_at,
       \(sql: watchedColumns) FROM deploys JOIN releases ON releases.id = deploys.release_id
       JOIN services ON services.id = releases.service_id WHERE deploys.id = (SELECT MAX(made.id)
       FROM releases AS of JOIN deploys AS made ON made.release_id = of.id WHERE of.service_id = \(service.rawValue))
@@ -43,6 +46,7 @@ extension ReadTx {
       NewestDeploy(
         id: try row.raw("id"), release: try row.raw("release_id"), version: try row["version"],
         build: try row["build"], watched: try WatchedDeploy(row: row),
+        previousAt: (try row["previous_at"] as Int64?).map(Timestamp.init(rawValue:)),
         verification: try row.json("verification"))
     }
   }
@@ -57,9 +61,7 @@ extension ReadTx {
     }
     return (
       try events(
-        """
-        SELECT id FROM releases WHERE service_id = \(service.rawValue) AND id <> \(release.rawValue)
-        """, before), try events("\(release.rawValue)", after)
+        otherReleases(of: service, than: release), before), try events("\(release.rawValue)", after)
     )
   }
 

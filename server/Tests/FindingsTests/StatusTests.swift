@@ -18,7 +18,7 @@ private func sending(
     services: [
       ServiceFacts(
         name: "ios", lastBatchAt: now.adding(-secondsAgo * 1_000_000), hasDeploy: hasDeploy,
-        unsymbolicatedWeek: .none, newestPastTheNames: nil, rowsByDay: [])
+        unsymbolicatedWeek: nil, newestPastTheNames: nil, rowsByDay: [])
     ], fixes: fixes, setupGaps: setupGaps)
 }
 
@@ -135,18 +135,25 @@ private func rows(_ sampled: Int, at rate: SamplingRate, others: Int = 0) -> Row
 }
 
 @Test func oneUnsymbolicatedErrorOfTheWeekIsAStatusLine() {
-  let library = DebugID(kind: .elf, id: "c0ffee")
-  func lines(errors: Int) -> [StatusLine] {
+  let (library, mapping) = (
+    DebugID(kind: .elf, id: "c0ffee"), DebugID(kind: .r8Mapping, id: "5cb7")
+  )
+  let week = UnsymbolicatedWeek(
+    Unsymbolicated(errors: 1, missing: [library, mapping]), lastMinute: now.minute, gaps: [mapping])
+  func lines(_ week: UnsymbolicatedWeek?) -> [StatusLine] {
     var project = sending("shop")
-    project.services[0].unsymbolicatedWeek = Unsymbolicated(
-      errors: errors, missing: errors > 0 ? [library] : [])
+    project.services[0].unsymbolicatedWeek = week
     return standingStatus(backlog: quiet, projects: [project], now: now)
   }
-  #expect(lines(errors: 0) == [])
+  #expect(lines(nil) == [])
+  #expect(lines(week) == [.unsymbolicated(ios, week)])
+  // a file is awaited while the release step owes it, whatever the errors lacked
+  #expect(week.awaited == [mapping])
+  #expect(week.settled == [library])
+  // the minute is counted while any of it is within the week
   #expect(
-    lines(errors: 1) == [
-      .unsymbolicated(ios, Unsymbolicated(errors: 1, missing: [library]))
-    ])
+    week.endsAt
+      == Timestamp(rawValue: (now.minute + 1) * 60_000_000).adding(untrackedWeek))
 }
 
 @Test func aFixNoDeploySettledInAWeekIsAStatusLineWhileNoneThatHoldsItWatches() {

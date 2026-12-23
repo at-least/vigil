@@ -48,21 +48,41 @@ public let maxNewestNames = 3
 /// A guess, measured on no app.
 public let rowsPerDayBudget = 1_000_000
 
+/// A service's unsymbolicated errors of the last `untrackedWeek`.
+public struct UnsymbolicatedWeek: Equatable, Sendable {
+  public var errors: Int
+  /// The symbol files they lacked that are still a gap of the release step, sorted.
+  public var awaited: [DebugID]
+  /// Those that are none any more: uploaded since, though perhaps not one that can be read, or their binary declared
+  /// symbol-less.
+  public var settled: [DebugID]
+  /// When the newest of them is as old as `untrackedWeek`.
+  public var endsAt: Timestamp
+
+  /// The errors of `week`, the newest in `lastMinute`, where the release step's gaps still name `gaps`.
+  public init(_ week: Unsymbolicated, lastMinute: Int64, gaps: [DebugID]) {
+    errors = week.errors
+    awaited = week.missing.filter(gaps.contains)
+    settled = week.missing.filter { !gaps.contains($0) }
+    endsAt = Timestamp(rawValue: (lastMinute + 1) * 60_000_000).adding(untrackedWeek)
+  }
+}
+
 /// What a service's status lines are read from.
 public struct ServiceFacts: Sendable {
   public var name: String
   /// When its newest batch arrived, if one has.
   public var lastBatchAt: Timestamp?
   public var hasDeploy: Bool
-  /// Its unsymbolicated errors of the last `untrackedWeek`, with the symbol files they lacked.
-  public var unsymbolicatedWeek: Unsymbolicated
+  /// Its unsymbolicated errors of the last `untrackedWeek`, nil of none.
+  public var unsymbolicatedWeek: UnsymbolicatedWeek?
   /// Of a service past `maxOperationNames` in that time, the newest names counted together.
   public var newestPastTheNames: [String]?
   /// The rows of today and yesterday, the newest day first.
   public var rowsByDay: [DayOfRows]
 
   public init(
-    name: String, lastBatchAt: Timestamp?, hasDeploy: Bool, unsymbolicatedWeek: Unsymbolicated,
+    name: String, lastBatchAt: Timestamp?, hasDeploy: Bool, unsymbolicatedWeek: UnsymbolicatedWeek?,
     newestPastTheNames: [String]?, rowsByDay: [DayOfRows]
   ) {
     self.name = name
@@ -142,7 +162,7 @@ public enum StatusLine: Equatable, Sendable {
   /// The service sends, and no release of it became a deploy: nothing of it is verified.
   case noDeploy(StatusPlace)
   /// A service's errors of the last week that joined no group, any of them: each is a crash no finding can name.
-  case unsymbolicated(StatusPlace, Unsymbolicated)
+  case unsymbolicated(StatusPlace, UnsymbolicatedWeek)
   /// The service has more operation names than `maxOperationNames`: those past them, `newest` the last to arrive, are
   /// counted together as `otherOperations`.
   case tooManyOperationNames(StatusPlace, newest: [String])
@@ -214,8 +234,8 @@ private func standing(_ service: ServiceFacts, at place: StatusPlace, now: Times
   if !service.hasDeploy {
     lines.append(.noDeploy(place))
   }
-  if service.unsymbolicatedWeek.errors > 0 {
-    lines.append(.unsymbolicated(place, service.unsymbolicatedWeek))
+  if let week = service.unsymbolicatedWeek {
+    lines.append(.unsymbolicated(place, week))
   }
   if let newest = service.newestPastTheNames {
     lines.append(.tooManyOperationNames(place, newest: newest))

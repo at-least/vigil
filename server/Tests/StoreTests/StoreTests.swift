@@ -684,7 +684,19 @@ let launch = ReportLaunch(
       window: window, skip: 0, limit: 10)
   }
   let trace = traceQueries(service: shop, "0a")
+  let kept = now.minute - 1_440...now.minute
+  let ofExposure = "exposure_minutes USING INDEX sqlite_autoindex_exposure_minutes_1"
   let cases: [(query: SQL, seeks: [String])] = [
+    (
+      exposureQuery(
+        service: shop, releases: otherReleases(of: shop, than: ReleaseID(rawValue: 1)),
+        minutes: kept),
+      ["\(ofExposure) (service_id=? AND release_id=? AND minute>? AND minute<?)"]
+    ),
+    (
+      exposureQuery(service: shop, releases: "1", minutes: kept),
+      ["\(ofExposure) (service_id=? AND release_id=? AND minute>? AND minute<?)"]
+    ),
     (
       groupsQuery(service: shop, window: window, skip: 0, limit: 10),
       ["error_minutes USING INDEX error_minutes_by_time (release_id=? AND minute>? AND minute<?)"]

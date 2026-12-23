@@ -27,13 +27,20 @@ import VigilWire
       try await launches(server, key: key, version: "1.0", count: 4)
       return try await createToken(server, "daily-agent")
     }
-    // past the kept days: the deploy's row is never swept, and the findings still name it
-    try await withServer(in: folder, clockOffsetSeconds: 34 * 24 * hourSeconds) { server in
-      try await waitForTheStartPasses(server)
-      #expect(try deploys(server).map(\.version) == ["1.0"])
-      let rows = try await lines(server, token: agent, ["status"]).records("services")
-      let releases = try rows.map { try $0.value("release") }
-      #expect(releases == ["1.0 (1.0)"])
+    // the deploy's row is never swept, and the findings still name it: past the kept days it is shown, and compared with
+    // nothing once a part of the day before it is swept
+    for (hours, isKept) in [(28 * 24, true), (29 * 24 + 12, false), (34 * 24, false)] {
+      try await withServer(in: folder, clockOffsetSeconds: Int64(hours) * hourSeconds) { server in
+        try await waitForTheStartPasses(server)
+        #expect(try deploys(server).map(\.version) == ["1.0"])
+        let status = try await lines(server, token: agent, ["status"])
+        let row = try #require(status.records("services").first)
+        #expect(try row.value("release") == "1.0 (1.0)")
+        #expect(
+          try row.value("sessions_or_roots/sampled") == (isKept ? "none>none" : "not_kept"),
+          "\(hours) hours")
+        #expect(status.head.contains("not_kept: ") == !isKept, "\(status.head)")
+      }
     }
   }
 }

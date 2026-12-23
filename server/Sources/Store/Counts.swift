@@ -189,13 +189,14 @@ extension ReadTx {
     return Unsymbolicated(errors: errors, missing: missing.sorted())
   }
 
-  /// The unsymbolicated errors of every release of the service in the minutes, with every symbol file they lacked.
+  /// The unsymbolicated errors of every release of the service in the minutes, with every symbol file they lacked, and
+  /// the minute of the newest; nil where there is none.
   public func unsymbolicated(service: ServiceID, minutes: ClosedRange<Int64>) throws
-    -> Unsymbolicated
+    -> (errors: Unsymbolicated, lastMinute: Int64)?
   {
     let rows = try db.rows(
       """
-      SELECT missing, SUM(count) AS errors FROM unsymbolicated_minutes
+      SELECT missing, SUM(count) AS errors, MAX(minute) AS last FROM unsymbolicated_minutes
       JOIN releases ON releases.id = unsymbolicated_minutes.release_id
       WHERE releases.service_id = \(service.rawValue)
       AND minute BETWEEN \(minutes.lowerBound) AND \(minutes.upperBound) GROUP BY missing ORDER BY missing
@@ -203,11 +204,13 @@ extension ReadTx {
     // lookup: stored sorted below
     var missing: Set<DebugID> = []
     var errors = 0
+    var last: Int64?
     for row in rows {
       missing.formUnion(try row.json("missing") as [DebugID])
       errors += try row["errors"] as Int
+      last = max(last ?? .min, try row["last"])
     }
-    return Unsymbolicated(errors: errors, missing: missing.sorted())
+    return last.map { (Unsymbolicated(errors: errors, missing: missing.sorted()), $0) }
   }
 
   /// The release's unsymbolicated errors that arrived in `time`'s hour and keep their bodies: the read reports of an

@@ -932,5 +932,29 @@ private func ingest(_ plan: IngestPlan, by service: Service) async throws -> Ing
   }
   let status = try await service.status(slug: nil, now: now)
   let deploys = status.projects.flatMap(\.services).compactMap(\.newest)
-  #expect(deploys.map(\.areOperationsRead) == [true, true, true, true, false])
+  #expect(deploys.map(\.comparison?.areOperationsRead) == [true, true, true, true, false])
+}
+
+/// The time before a deploy holds the one before it where the two are within the hours compared, and then only.
+@Test func theStatusSaysThatTheTimeBeforeHoldsAnotherDeploy() async throws {
+  let (service, _, _) = try await makeService()
+  let hour: Int64 = 3_600_000_000
+  try await service.store.write { tx in
+    for (name, hoursApart) in [("near", 1), ("far", 30)] {
+      let id = try tx.ensureService(project: shop, name: name).id
+      for (version, at) in [("1", now), ("2", now.adding(Int64(hoursApart) * hour))] {
+        let release = try tx.release(service: id, version: version, build: "", debugIDs: [])
+        _ = try tx.insertDeploy(
+          of: release, at: at, range: .unknown(reason: .baseline),
+          verification: .watching(nextLookAt: at))
+      }
+    }
+  }
+  // two hours after the newest of each, so as many before it are compared
+  func previous(_ name: String, hours: Int64) async throws -> Timestamp? {
+    let status = try await service.status(slug: nil, now: now.adding(hours * hour))
+    return status.projects.flatMap(\.services).first { $0.name == name }?.newest?.previousWithin
+  }
+  #expect(try await previous("near", hours: 3) == now)
+  #expect(try await previous("far", hours: 32) == nil)
 }

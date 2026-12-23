@@ -46,7 +46,7 @@ public struct ServiceStatus: Sendable {
   }
 }
 
-/// A deploy beside the time before it.
+/// A deploy, beside the time before it where that is kept.
 public struct ComparedDeploy: Sendable {
   /// What a side of the deploy held: the service's other releases before it, its own after.
   public struct Side: Sendable {
@@ -61,30 +61,41 @@ public struct ComparedDeploy: Sendable {
       self.failed = failed
     }
   }
+  public struct Comparison: Sendable {
+    public var before: Side
+    public var after: Side
+    public var moved: [MovedOperation]
+    /// Its operations were read: of services past what one answer reads, `failed` and `moved` say nothing.
+    public var areOperationsRead: Bool
+
+    public init(before: Side, after: Side, moved: [MovedOperation], areOperationsRead: Bool) {
+      self.before = before
+      self.after = after
+      self.moved = moved
+      self.areOperationsRead = areOperationsRead
+    }
+  }
   public var id: DeployID
   public var version: String
   public var build: String
   public var at: Timestamp
+  /// When the deploy before it was, where the time compared with holds it.
+  public var previousWithin: Timestamp?
   public var verification: Verification
-  public var before: Side
-  public var after: Side
-  public var moved: [MovedOperation]
-  /// Its operations were read: of services past what one answer reads, `failed` and `moved` say nothing.
-  public var areOperationsRead: Bool
+  /// Nil where the counts of the time before it are no longer kept, or not all of them.
+  public var comparison: Comparison?
 
   public init(
-    id: DeployID, version: String, build: String, at: Timestamp, verification: Verification,
-    before: Side, after: Side, moved: [MovedOperation], areOperationsRead: Bool
+    id: DeployID, version: String, build: String, at: Timestamp, previousWithin: Timestamp?,
+    verification: Verification, comparison: Comparison?
   ) {
     self.id = id
     self.version = version
     self.build = build
     self.at = at
+    self.previousWithin = previousWithin
     self.verification = verification
-    self.before = before
-    self.after = after
-    self.moved = moved
-    self.areOperationsRead = areOperationsRead
+    self.comparison = comparison
   }
 }
 
@@ -119,19 +130,25 @@ private func statusAnswer(_ status: ServerStatus, asked: String?, shortened: [St
   if status.projects.isEmpty {
     answer.remark("no data: no project exists, and vigil-admin project create <slug> makes one")
   }
-  if services.contains(where: { $0.1.newest != nil }) {
+  if services.contains(where: { $0.1.newest?.comparison != nil }) {
     answer.remark(
       "a>b: b is the last of its newest deploy's window, \(comparedHours) hours at most, and a as long just before the "
         + "deploy, where the verdict is of the whole window; 40/10 is an estimate of 40 from 10 sampled"
     )
   }
-  let unread = services.filter { $0.1.newest?.areOperationsRead == false }.count
+  let unkept = services.filter { $0.1.newest.map { $0.comparison == nil } ?? false }.count
+  if unkept > 0 {
+    answer.remark(
+      "not_kept: the time before the newest deploy of \(counted(unkept, "service")) is older than the counts kept, so "
+        + "nothing is compared")
+  }
+  let unread = services.filter { $0.1.newest?.comparison?.areOperationsRead == false }.count
   if unread > 0 {
     answer.remark(
-      "too many operations to read at once: those of \(counted(unread, "service")) are not compared"
+      "unread: too many operations to read at once, so those of \(counted(unread, "service")) are not compared"
         + (asked == nil ? ", and vigil status --project <project> reads one project's" : ""))
   }
-  let more = "vigil status --project <project>"
+  // of every project these are never cut, as a project past the bound is a line of its own instead
   let unshown = ", and no call answers the rest"
   answer.add(
     "standing", lines.map(StandingLine.init),
@@ -141,8 +158,7 @@ private func statusAnswer(_ status: ServerStatus, asked: String?, shortened: [St
       .untrusted("names", each: { $0.names }, atMost: maxFieldBytes),
     ], sentence: (name: "what", words: { $0.words })
   ) {
-    "\($0) of \(lines.count) standing lines shown"
-      + (asked == nil ? ": \(more) has a project's" : "")
+    "\($0) of \(lines.count) standing lines shown" + unshown
   }
   answer.add(
     "services", services,
@@ -166,9 +182,17 @@ private func statusAnswer(_ status: ServerStatus, asked: String?, shortened: [St
           }
       },
       .own("errors_per_session_or_root") {
-        sides($0.1.newest) { share(Double($0.errors.problems), of: $0.exposure.units) }
+        sides($0.1.newest) { side in
+          let errors = side.errors.problems
+          // none sampled has no rate, and its errors came all the same
+          return share(Double(errors), of: side.exposure.units)
+            ?? (errors > 0 ? "\(errors)_errors" : nil)
+        }
       },
-      .own("failed_or_over_budget") { sides($0.1.newest) { $0.failed.map(percent) } },
+      .own("failed_or_over_budget") { service in
+        service.1.newest?.comparison?.areOperationsRead == false
+          ? "unread" : sides(service.1.newest) { $0.failed.map(percent) }
+      },
       .own("open_findings") {
         $0.1.open.isEmpty ? nil : ruleCounts($0.1.open)
       },
@@ -176,33 +200,36 @@ private func statusAnswer(_ status: ServerStatus, asked: String?, shortened: [St
     sentence: (
       name: "verdict_why",
       words: { service in
-        service.1.newest.map { verdictWords($0.verification, project: service.0) } ?? "-"
+        service.1.newest.map { deployWords($0, project: service.0) } ?? "-"
       }
     )
-  ) {
-    "\($0) of \(services.count) services shown"
-      + (asked == nil ? ": \(more) has a project's" : unshown)
-  }
+  ) { "\($0) of \(services.count) services shown" + unshown }
   let moved = services.flatMap { service in
-    (service.1.newest?.moved ?? []).map { (project: service.0, service: service.1.name, $0) }
+    (service.1.newest?.comparison?.moved ?? []).map {
+      (project: service.0, service: service.1.name, $0)
+    }
   }
   answer.add(
     "moved_most", moved,
     [
       .own("project") { $0.project }, .own("service") { $0.service },
       .untrusted("operation") { $0.2.name },
-      .own("runs/sampled") { "\(shown($0.2.before.runs))>\(shown($0.2.after.runs))" },
+      .own("runs/sampled") { moved in
+        sides(
+          moved.2.before.failed.map { _ in shown(moved.2.before.runs) }, shown(moved.2.after.runs))
+      },
       .own("failed_or_over_budget") {
-        "\($0.2.before.failed.map(percent) ?? "-")>\($0.2.after.failed.map(percent) ?? "-")"
+        sides($0.2.before.failed.map(percent), $0.2.after.failed.map(percent))
       },
       .own("p95") {
-        "\($0.2.before.p95.map(shownMilliseconds) ?? "-")>\($0.2.after.p95.map(shownMilliseconds) ?? "-")"
+        sides($0.2.before.p95.map(shownMilliseconds), $0.2.after.p95.map(shownMilliseconds))
       },
     ]
-  ) { "\($0) of \(moved.count) moved operations shown" + (asked == nil ? "" : unshown) }
+  ) { "\($0) of \(moved.count) moved operations shown" + unshown }
   let short = status.projects.filter { shortened.contains($0.slug) }
   if !short.isEmpty {
-    answer.remark("a project of the projects table is read whole by \(more)")
+    answer.remark(
+      "a project of the projects table is read whole by vigil status --project <project>")
   }
   answer.add(
     "projects", short,
@@ -213,18 +240,22 @@ private func statusAnswer(_ status: ServerStatus, asked: String?, shortened: [St
       },
       .own("standing") { project in String(status.lines.count { $0.project == project.slug }) },
     ]
-  ) { "\($0) of \(short.count) such projects shown, by their slugs" }
+  ) { "\($0) of \(short.count) such projects shown, by their slugs, and no call lists the others" }
   return answer
 }
 
 private var comparedHours: Int64 { comparedWindow / 3_600_000_000 }
 
-/// `a>b`, a value of the side before and of the side after, `-` for none; nil where neither has one.
+/// The deploy's value on both sides, `not_kept` where the time before it is not; nil of a service with no deploy.
 private func sides(_ deploy: ComparedDeploy?, _ value: (ComparedDeploy.Side) -> String?) -> String?
 {
   guard let deploy else { return nil }
-  let (before, after) = (value(deploy.before), value(deploy.after))
-  return before == nil && after == nil ? nil : "\(before ?? "-")>\(after ?? "-")"
+  return deploy.comparison.map { sides(value($0.before), value($0.after)) } ?? "not_kept"
+}
+
+/// `a>b`, `none` for a side that held nothing to count.
+private func sides(_ before: String?, _ after: String?) -> String {
+  "\(before ?? "none")>\(after ?? "none")"
 }
 
 private func share(_ count: Double, of units: Counted) -> String? {
@@ -239,6 +270,14 @@ func verdictWord(_ verification: Verification) -> String {
   case .decided(.regressed, _): "regressed"
   case .decided(.inconclusive, _): "inconclusive"
   }
+}
+
+/// What a deploy's verdict rests on, and that the time compared with holds another deploy of the service.
+private func deployWords(_ deploy: ComparedDeploy, project: String) -> String {
+  let verdict = verdictWords(deploy.verification, project: project)
+  guard let previous = deploy.previousWithin, deploy.comparison != nil else { return verdict }
+  let both = "a holds the deploy before it too, at \(shown(previous))"
+  return verdict == "-" ? both : "\(verdict); \(both)"
 }
 
 /// When a deploy is looked at next, or why its verdict is what it is and what it could not see; `-` for nothing to add.
@@ -280,7 +319,7 @@ func verdictWords(_ verification: Verification, project: String) -> String {
   return words.isEmpty ? "-" : words.joined(separator: "; ")
 }
 
-/// How many of each rule, by its first: `crashRate:1,newError:2`.
+/// How many of each rule.
 private func byRule(_ subjects: [FindingSubject]) -> String {
   var counts: [(rule: String, count: Int)] = []
   for rule in subjects.map(ruleWord) {
@@ -293,15 +332,19 @@ private func byRule(_ subjects: [FindingSubject]) -> String {
   return ruleCounts(counts)
 }
 
-/// `crashRate:1,newError:2`.
+/// `crashRate:1,newError:2`, by the rules' names wherever a line counts them.
 private func ruleCounts(_ counts: [(rule: String, count: Int)]) -> String {
-  counts.map { "\($0.rule):\($0.count)" }.joined(separator: ",")
+  counts.sorted { $0.rule < $1.rule }.map { "\($0.rule):\($0.count)" }.joined(separator: ",")
 }
 
 /// A release as every answer names it: an app's version with its build, a server's version alone.
 func releaseText(version: String, build: String) -> String {
   build.isEmpty ? version : "\(version) (\(build))"
 }
+
+/// The symbol files a line of unsymbolicated errors names, those still missing first, as a status is short: a guess,
+/// measured on no app.
+let maxNamedFiles = 3
 
 /// A status line in the one wording of each: its name, its place, the client's names it holds, and what it means with
 /// what mends it.
@@ -340,10 +383,17 @@ private struct StandingLine {
     case .unsymbolicated(let place, let unread):
       name = "unsymbolicated"
       self.place = place
+      let files = unread.awaited + unread.settled
+      names = files.prefix(maxNamedFiles).map { "\($0.kind.rawValue) \($0.id)" }
       words =
-        "in no group and no finding: \(counted(unread.errors, "error")) of \(untrackedWeek / 86_400_000_000) days, "
-        + "lacking \(counted(unread.missing.count, "symbol file")): vigil brief --id \(setupPrefix)\(place.project) lists "
-        + "each with its step"
+        "in no group and no finding: \(counted(unread.errors, "error")) of \(untrackedWeek / 86_400_000_000) days, which "
+        + "lacked \(counted(files.count, "symbol file"))"
+        + (files.count > maxNamedFiles ? ", the first \(maxNamedFiles) named" : "")
+        + (unread.awaited.isEmpty
+          ? ": none is missing now, as each was uploaded or its binary declared symbol-less since; these errors stay "
+            + "unread, and this line goes at \(shown(unread.endsAt))"
+          : ", \(unread.awaited.count) still missing: vigil brief --id \(setupPrefix)\(place.project) lists each with its "
+            + "step")
     case .tooManyOperationNames(let place, let newest):
       name = "tooManyOperationNames"
       self.place = place

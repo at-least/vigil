@@ -2,6 +2,7 @@ public import AgentAnswers
 public import Domain
 import Findings
 import Foundation
+import Setup
 import Store
 import Verify
 
@@ -11,21 +12,25 @@ extension Service {
   public func status(slug: String?, now: Timestamp) async throws(QueryRefusal) -> ServerStatus {
     try await query { tx in
       let projects = try tx.projects().filter { slug == nil || $0.slug == slug }
+        .map { try withNewestDeploys($0, tx) }
       if let slug, projects.isEmpty {
         throw QueryRefusal.noProject(slug: slug)
       }
+      let keptFrom = sweepBounds(now: now, watching: try tx.watchingDeploys()).aggregatesBefore
+        .minute
       var namesLeft = maxComparedNames
       return ServerStatus(
         lines: try standingLines(tx, of: projects, now: now),
-        projects: try projects.map { project in
+        projects: try projects.map { project, services in
           let open = try tx.openFindings(project: project.id)
           return ProjectStatus(
             slug: project.slug,
-            services: try tx.services(project: project.id).map { service in
+            services: try services.map { service, newest in
               ServiceStatus(
                 name: service.name, kind: service.kind,
-                newest: try tx.newestDeploy(of: service.id).map {
-                  try compared($0, of: service.id, namesLeft: &namesLeft, tx, now: now)
+                newest: try newest.map {
+                  try compared(
+                    $0, of: service.id, keptFrom: keptFrom, namesLeft: &namesLeft, tx, now: now)
                 },
                 open: open.filter { $0.service == service.id }.map { ($0.rule, $0.count) })
             })
@@ -34,22 +39,45 @@ extension Service {
   }
 }
 
+/// A project with its services by name, each with its newest deploy where it has one.
+typealias DeployedProject = (
+  project: Project, services: [(service: StoredService, newest: NewestDeploy?)]
+)
+
+func withNewestDeploys(_ project: Project, _ tx: ReadTx) throws -> DeployedProject {
+  (
+    project,
+    try tx.services(project: project.id).map { ($0, try tx.newestDeploy(of: $0.id)) }
+  )
+}
+
 /// The operation names one status reads the windows of: past them a service's operations are not compared, and the
 /// answer says so, where one of many services would else run past `queryTimeLimit` and answer nothing. A guess: a name
 /// with a run each minute of both days takes some milliseconds.
 let maxComparedNames = 4 * maxOperationNames
 
-/// The deploy beside the time before it, its operations read only while their names are within `namesLeft`, which they
-/// are taken from.
+/// The deploy beside the time before it, where the counts of both are kept, as they are from the minute `keptFrom` on: a
+/// day of which a part is swept is no day to compare with. Its operations are read only while their names are within
+/// `namesLeft`, which they are taken from.
 private func compared(
-  _ deploy: NewestDeploy, of service: ServiceID, namesLeft: inout Int, _ tx: ReadTx, now: Timestamp
+  _ deploy: NewestDeploy, of service: ServiceID, keptFrom: Int64, namesLeft: inout Int,
+  _ tx: ReadTx, now: Timestamp
 ) throws -> ComparedDeploy {
+  let minutes = deploy.watched.comparedMinutes(at: now)
+  func compared(_ comparison: ComparedDeploy.Comparison?) -> ComparedDeploy {
+    ComparedDeploy(
+      id: deploy.id, version: deploy.version, build: deploy.build, at: deploy.watched.at,
+      previousWithin: deploy.previousAt.flatMap {
+        minutes.before.contains($0.minute) ? $0 : nil
+      }, verification: deploy.verification, comparison: comparison)
+  }
+  // the time before begins first
+  guard minutes.before.lowerBound >= keptFrom else { return compared(nil) }
   let names = try tx.operationNameCount(of: service)
   let areOperationsRead = names <= namesLeft
   if areOperationsRead {
     namesLeft -= names
   }
-  let minutes = deploy.watched.comparedMinutes(at: now)
   let exposures = try tx.exposures(
     service: service, release: deploy.release, before: minutes.before, after: minutes.after)
   let errors = try tx.errorEvents(
@@ -58,30 +86,35 @@ private func compared(
     areOperationsRead
     ? try tx.operationWindows(
       service: service, release: deploy.release, before: minutes.before, after: minutes.after) : []
-  return ComparedDeploy(
-    id: deploy.id, version: deploy.version, build: deploy.build, at: deploy.watched.at,
-    verification: deploy.verification,
-    before: .init(
-      exposure: exposures.before, errors: errors.before,
-      failed: failureShare(of: operations.flatMap { $0.origins.map(\.before) })),
-    after: .init(
-      exposure: exposures.after, errors: errors.after,
-      failed: failureShare(of: operations.flatMap { $0.origins.map(\.after.runs) })),
-    moved: movedMost(operations, limit: maxMovedOperations), areOperationsRead: areOperationsRead)
+  return compared(
+    ComparedDeploy.Comparison(
+      before: .init(
+        exposure: exposures.before, errors: errors.before,
+        failed: failureShare(of: operations.flatMap { $0.origins.map(\.before) })),
+      after: .init(
+        exposure: exposures.after, errors: errors.after,
+        failed: failureShare(of: operations.flatMap { $0.origins.map(\.after.runs) })),
+      moved: movedMost(operations, limit: maxMovedOperations), areOperationsRead: areOperationsRead)
+  )
 }
 
 /// The status lines of the server and of `projects` that stand now, read in `tx`.
-func standingLines(_ tx: ReadTx, of projects: [Project], now: Timestamp) throws -> [StatusLine] {
+func standingLines(_ tx: ReadTx, of projects: [DeployedProject], now: Timestamp) throws
+  -> [StatusLine]
+{
   let fixed = try tx.fixedFindings()
   let week = now.adding(-untrackedWeek).minute...now.minute
-  let facts = try projects.map { project in
-    ProjectFacts(
+  let facts = try projects.map { project, services in
+    let gaps = try setupGaps(of: project.id, tx)
+    return ProjectFacts(
       slug: project.slug,
-      services: try tx.services(project: project.id).map { service in
+      services: try services.map { service, newest in
         ServiceFacts(
-          name: service.name, lastBatchAt: service.lastBatchAt,
-          hasDeploy: try tx.newestDeploy(of: service.id) != nil,
-          unsymbolicatedWeek: try tx.unsymbolicated(service: service.id, minutes: week),
+          name: service.name, lastBatchAt: service.lastBatchAt, hasDeploy: newest != nil,
+          unsymbolicatedWeek: try tx.unsymbolicated(service: service.id, minutes: week).map {
+            UnsymbolicatedWeek(
+              $0.errors, lastMinute: $0.lastMinute, gaps: missingFiles(gaps, of: service.name))
+          },
           newestPastTheNames: try tx.newestPastTheOperationNames(
             of: service.id, minutes: week, limit: maxNewestNames),
           rowsByDay: try tx.rowsByDay(of: service.id, from: now.day - 1))
@@ -91,10 +124,17 @@ func standingLines(_ tx: ReadTx, of projects: [Project], now: Timestamp) throws 
           finding: $0.id, rule: fixRule(of: $0.evidence, outcome: $0.groupOutcome),
           commit: $0.commit, declaredAt: $0.declaredAt, deploys: $0.deploys)
       },
-      setupGaps: try setupGaps(of: project.id, tx).count)
+      setupGaps: gaps.count)
   }
   return standingStatus(
     backlog: Backlog(
       waiting: try tx.waitingReports(), oldestWaitingAt: try tx.oldestWaitingReport(),
       failed: try tx.failedReports()), projects: facts, now: now)
+}
+
+/// The symbol files a release step of the service still owes.
+private func missingFiles(_ gaps: [Gap], of service: String) -> [DebugID] {
+  gaps.compactMap { gap in
+    if case .noSymbolFile(service, _, _, let file, _) = gap { file } else { nil }
+  }
 }
