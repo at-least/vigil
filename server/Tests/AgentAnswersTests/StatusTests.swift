@@ -175,7 +175,7 @@ func aClientsTextInTheStatusEndsNoFieldAndBeginsNoLine(crafted: String) throws {
     (
       .unsymbolicated(place, week),
       #"unsymbolicated shop api "elf c0ffee" in no group and no finding: 2 errors of 7 days, which lacked 1 symbol "#
-        + "file, 1 still missing: vigil brief --id setup-shop lists each with its step"
+        + "file, 1 still missing: vigil brief --id setup-shop lists them, each with its step, as many as a brief holds"
     ),
     (.tooManyOperationNames(place, newest: ["GET /a/1", "b"]), #"api "GET /a/1","b" past 200 "#),
     // rounded down, as the rows are to stay under
@@ -294,8 +294,8 @@ private func evidence(
     line(awaiting: [files[4]])
       == #"unsymbolicated shop api "elf file5","elf file1","elf file2" in no group and no finding: 7 errors of 7 days, "#
       + "which lacked 5 symbol files, the first of them named, those still missing first, 1 still missing: vigil brief "
-      + "--id setup-shop lists each with "
-      + "its step")
+      + "--id setup-shop lists them, each with its step, "
+      + "as many as a brief holds")
   let settled = line(awaiting: [])
   #expect(!settled.contains("vigil brief"), "\(settled)")
   #expect(

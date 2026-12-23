@@ -890,8 +890,8 @@ private func ingest(_ plan: IngestPlan, by service: Service) async throws -> Ing
   #expect(days.first?.origins.map(\.rows) == [RowsWritten(all: 10, sampled: 4, whole: 8)])
 }
 
-/// No rate leaves a debug build's rows out, an app's or a server's: they are stored whatever the sample.
-@Test func aDebugBuildsRowsAreCountedOutsideTheSample() async throws {
+/// The SDKs sample a debug build at the service's rate as they do production, so a lower one leaves its rows out too.
+@Test func aDebugBuildsRowsInTheSampleAreCountedAsSampled() async throws {
   let (service, app, server) = try await makeService()
   _ = try await ingest(
     IngestPlan(
@@ -914,7 +914,7 @@ private func ingest(_ plan: IngestPlan, by service: Service) async throws -> Ing
   }
   #expect(
     days.flatMap(\.origins).map(\.rows) == [
-      RowsWritten(all: 2, sampled: 0, whole: 0), RowsWritten(all: 3, sampled: 0, whole: 0),
+      RowsWritten(all: 2, sampled: 2, whole: 4), RowsWritten(all: 3, sampled: 3, whole: 12),
     ])
 }
 
@@ -950,6 +950,52 @@ private func ingest(_ plan: IngestPlan, by service: Service) async throws -> Ing
   let day: Int64 = 86_400_000_000
   #expect(try await lines(at: now.adding(day)) == past)
   #expect(try await lines(at: now.adding(2 * day)) == [])
+}
+
+/// An iOS app's frame whose symbol file is missing is known as the app's by the binaries its report listed, so the brief
+/// of its finding shows it where it leaves the system's out.
+@Test func aBriefShowsAnAppsFrameAmongMoreOfTheSystemsThanItHolds() async throws {
+  let (service, app, _) = try await makeService()
+  let frames = (0..<40).map { place in
+    Frame.native(
+      NativeFrame(
+        binary: place == 35 ? "Shop" : "UIKitCore", offset: UInt64(place), function: nil, file: nil,
+        line: nil, naming: .noSymbolFile(DebugID(kind: .machO, id: "3aa44474"))))
+  }
+  let listed = ReportLaunch(
+    osVersion: "26.1", deviceModel: "iPhone17,1", appBinaries: ["Shop"], sampledAt: .whole)
+  try await service.store.write { tx in
+    let release = try tx.release(service: app, version: "1", build: "1", debugIDs: [])
+    let group = try tx.group(
+      service: app, fingerprint: "f", title: "t", outcome: .crash, release: release)
+    let id = try #require(
+      try tx.insertReport(
+        service: app, release: release, instance: "i-1", at: now, kind: .metricKitDiagnostic,
+        dedupeKey: "k", loggedAt: nil, blobKey: "r", counts: true, launch: listed))
+    try tx.setSymbolication(
+      .done(
+        Resolved(
+          outcome: .crash, unreadTrace: nil,
+          exceptions: [
+            Thrown(
+              type: "SIGABRT", message: nil,
+              frames: frames)
+          ])), of: id)
+    _ = try tx.countError(
+      WaitingReport(
+        id: id, projectID: shop, serviceID: app, releaseID: release, instance: "i-1",
+        receivedAt: now, kind: .metricKitDiagnostic, blobKey: "r", counts: true, launch: listed,
+        attempts: 0), in: group)
+    _ = try tx.openUntracked(
+      project: shop,
+      Untracked(
+        subject: .group(group, installs: GroupInstalls(installs: 1, isAtLeast: false)), events: 1,
+        exposure: .whole(1),
+        from: now.adding(-untrackedWeek), to: now), by: "vigil", at: now)
+  }
+  let brief = try await service.brief("1")
+  #expect(brief.contains("\n  \"Shop +0x23\""), "\(brief)")
+  #expect(!brief.contains("\"UIKitCore +0x22\""), "\(brief)")
 }
 
 /// A server of many services answers its status all the same: past the names one call reads, a service's operations are

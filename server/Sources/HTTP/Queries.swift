@@ -93,14 +93,16 @@ extension Routes {
     return event.text
   }
 
-  /// What reads less than the query as it was asked: the last quarter of its window, and what leaves out most of its rows.
-  /// A skip counts the rows of the call it was given with, so none goes with a call that reads others.
+  /// What reads less than the query as it was asked: the last quarter of what is kept of its window, and what leaves out
+  /// most of its rows. A skip counts the rows of the call it was given with, so none goes with a call that reads others.
   private func narrower(_ name: WindowedQuery, _ arguments: Arguments, than window: Window)
     -> [String]
   {
-    let quarter = (window.to.rawValue - window.from.rawValue) / 4
+    let quarter = (window.to.rawValue - window.first.rawValue) / 4
     let from = Timestamp(clampingMilliseconds: window.to.adding(-quarter).milliseconds)
-    var narrower = ["--from \(shown(from)), the last quarter of its window"]
+    var narrower = [
+      "--from \(shown(from)), the last quarter of its window\(window.keptFrom == nil ? "" : "'s kept days")"
+    ]
     switch name {
     case .groups: break
     case .operations:
@@ -112,10 +114,7 @@ extension Routes {
         narrower.append("--severity warn, which reads the lines at or above it alone")
       }
     }
-    if arguments["skip"] != nil {
-      narrower[narrower.count - 1] += ", without --skip"
-    }
-    return narrower
+    return arguments["skip"] == nil ? narrower : narrower.map { "\($0), without --skip" }
   }
 
   /// The least severity asked for, a word the tool table takes; nil of a call for every line.

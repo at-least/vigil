@@ -185,8 +185,7 @@ private struct ServerBatchWrite {
   /// The rows written, by the service whose rate sampled them.
   private(set) var written: [(origin: ServiceID, rows: RowsWritten)] = []
 
-  /// Adds rows of `origin`'s, those sampled at `rate`, nil of those that come whatever it is, as a debug process's all
-  /// do: no count could keep them by a rule.
+  /// Adds rows of `origin`'s, those sampled at `rate`, nil of those that come whatever it is.
   mutating func addRows(_ rows: Int, sampledAt rate: SamplingRate?, origin: ServiceID) {
     let place =
       written.firstIndex { $0.origin == origin }
@@ -194,7 +193,7 @@ private struct ServerBatchWrite {
         written.append((origin, .none))
         return written.count - 1
       }()
-    written[place].rows.add(rows, sampledAt: process.counts ? rate : nil)
+    written[place].rows.add(rows, sampledAt: rate)
   }
 
   /// A part in the sample is stored whole. One outside it is stored whole while the keep rule keeps one of its problems,

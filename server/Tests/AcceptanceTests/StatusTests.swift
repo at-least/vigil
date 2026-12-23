@@ -59,7 +59,8 @@ func status(_ server: Server, token: String) async throws -> ReadStatus {
     #expect(deployed.map(\.line) == ["setupGap"])
     #expect(
       deployed.first?.words
-        == "1 gap of the release steps: vigil brief --id setup-shop lists each with its step")
+        == "1 gap of the release steps: vigil brief --id setup-shop lists them, each with its step, "
+        + "as many as a brief holds")
   }
 }
 

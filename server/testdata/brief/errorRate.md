@@ -113,5 +113,5 @@ Find the cause in the samples and the suspect commits, fix it, and once the fix 
 Read further:
 
 - `vigil groups --project shop --service android --from 2025-12-10T20:53:20Z --group 3`: its reports and its count by hour
-- `vigil event --id 57`: the newest sample's every frame, and its body
+- `vigil event --id 57`: the newest sample's frames, as many as its 16 KiB hold, and its body, which has the rest
 - `vigil logs --project shop --service android --instance 0f8e2c1a-1111-4222-8333-944455556666 --from 2025-12-10T21:38:20Z --to 2025-12-10T21:49:20Z`: the newest sample's install's lines, to a minute past it

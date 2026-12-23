@@ -264,9 +264,9 @@ window's rows, never the table's.
   came with an install or a trace in the sample. A report's row and the lines beside it are not among them, nor are a
   process's own lines, which come whatever the rate, nor a problem operation from outside the sample with its context,
   which come only while the keep rule keeps them (6.3). A lower rate leaves out its share of `sampled`, but for the few
-  problems an hour of each name that the keep rule then keeps from outside. Of a debug build none is, as its rows are
-  stored whatever the sample (6.3). `whole` is how many `sampled` would have been at a rate of 1, which gives what each
-  other rate would have left of them, so the rate `rowsPastBudget` advises (5.3) holds though the rate was changed
+  problems an hour of each name that the keep rule then keeps from outside. A debug build's are counted as any other's,
+  as the SDKs sample it at the same rate. `whole` is how many `sampled` would have been at a rate of 1, which gives what
+  each other rate would have left of them, so the rate `rowsPastBudget` advises (5.3) holds though the rate was changed
   since. A line's row holds no origin and no rate, so both are counted when it is stored.
 - `findings(id, project_id, subject JSON, state JSON, opened_at, evidence JSON)`, the open ones indexed by project_id
   and the fixed ones by id, `evidence` a `FindingEvidence` (the deploy whose look opened it with the regression it found
@@ -653,8 +653,9 @@ no quote.
   - Missing: the release step's gaps of the releases the brief names, and each thing the brief leaves out, with how many
     of how many are shown and, where another answer has the rest, the call or, where Next or the sample gives its
     arguments, its tool.
-  - Notes: the log, a deploy's look with that deploy's release where the Verdict shows another's. A note is answered
-    here alone, so it is whole while the brief has room, and says how many bytes were cut where it has not.
+  - Notes: the log, a deploy's look, and the deploy that verified a fix, with that deploy's release where the Verdict
+    shows another's. A note is answered here alone, so it is whole while the brief has room, and says how many bytes
+    were cut where it has not.
   - Next: what the finding's state asks for and, of an open one, the queries that read further, each with the arguments
     that name this finding's and what its answer has of it: its group's (of a crash rate, the group with most crashes)
     or its operation's since what opened it, and its newest sample's `event` (which says whether the sample's body is
@@ -748,14 +749,14 @@ no quote.
   hide what debugging needs.
 - Agent reads run on the pool's read-only connections, each interrupted past `queryTimeLimit` and answered
   `QUERY_TIMEOUT` (504; the CLI exits 1, as the call was no mistake), which names the arguments that would have read
-  less: the last quarter of the window it asked, one operation, one project, lines of warn and above. Of a service that
-  stores `rowsPerDayBudget` rows a day no call passes it, measured on a database of `keptDays` such days whose service
-  ran each of `maxOperationNames` names in every minute, for itself and for a service that calls it: the longest, a list
-  of operations over all of them, adds up each minute's durations of each operation it lists, which it reads side by
-  side as `operation_minutes` is kept in its key's order (4). A reader in WAL mode never waits on the writer, so a read
-  answers `BUSY` (503, with when to ask again) only when other reads held every reader for that whole time and it never
-  ran (the lever's `crowded`). The interrupt is held on a Store of the test's own, and the answer through the entry
-  points by `DATABASE_FAILS_WHILE`'s `late` (5.5), since a read that really runs that long is no test.
+  less: the last quarter of what is kept of the window it asked, one operation, one project, lines of warn and above. Of
+  a service that stores `rowsPerDayBudget` rows a day no call passes it, measured on a database of `keptDays` such days
+  whose service ran each of `maxOperationNames` names in every minute, for itself and for a service that calls it: the
+  longest, a list of operations over all of them, adds up each minute's durations of each operation it lists, which it
+  reads side by side as `operation_minutes` is kept in its key's order (4). A reader in WAL mode never waits on the
+  writer, so a read answers `BUSY` (503, with when to ask again) only when other reads held every reader for that whole
+  time and it never ran (the lever's `crowded`). The interrupt is held on a Store of the test's own, and the answer
+  through the entry points by `DATABASE_FAILS_WHILE`'s `late` (5.5), since a read that really runs that long is no test.
 - **Every tool call is counted**, refused ones too: a journal line (tool, token, duration, outcome, the answer's
   bytes) and a `tool_days` count, in the call's own transaction for a verb that writes, and in one of its own after a
   query, whose read runs on the read-only pool. `vigil-admin tool-calls` prints each tool's calls and bytes over

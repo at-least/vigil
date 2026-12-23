@@ -227,7 +227,7 @@ private func finding(_ id: FindingID, _ tx: ReadTx) throws -> Brief? {
 
 private func deployNamed(by entry: FindingLogEntry) -> DeployID? {
   switch entry {
-  case .opened(_, let deploy), .recurred(_, let deploy): deploy
+  case .opened(_, let deploy), .recurred(_, let deploy), .moved(.verified(let deploy, _)): deploy
   case .openedUntracked, .note, .moved: nil
   }
 }

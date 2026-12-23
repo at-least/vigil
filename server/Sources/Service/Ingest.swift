@@ -90,8 +90,7 @@ extension Service {
         // with it, past the keep rule, though it is a problem
         var written = RowsWritten.none
         written.add(stored.reports, sampledAt: nil)
-        // a debug build's rows are stored whatever the sample, as no count could keep them by a rule
-        let sampledAt = plan.sampled && plan.counts ? plan.rate : nil
+        let sampledAt = plan.sampled ? plan.rate : nil
         var operationIDs: [OperationID?] = []
         for operation in plan.operations {
           let budget = settings.budget(of: operation.name)

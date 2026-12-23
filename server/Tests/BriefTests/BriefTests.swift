@@ -1194,14 +1194,17 @@ func operationBrief(sampling sample: Sample) -> Brief {
 
 /// What `event` would answer is known here: a report past those the keep rule keeps the body of has none to read.
 @Test func nextNamesTheNewestSamplesBodyOnlyWhereItIsKept() {
-  for (isBodyKept, has) in [(true, ", and its body"), (false, "; its body is no longer kept")] {
+  for (isBodyKept, has) in [
+    (true, ", and its body, which has the rest"), (false, "; its body is no longer kept"),
+  ] {
     var newest = sample(57, 55)
     newest.of = .report(read(57, loggedAt: nil, isBodyKept: isBodyKept, crash("cart 57 is gone")))
     var brief = groupBrief(.newError, opening: .untracked(untrackedWeek, since: nil))
     brief.samples = [sample(41, 30), newest]
     let markdown = nextText(brief, floor)
     #expect(
-      markdown.contains("- `vigil event --id 57`: the newest sample's every frame\(has)\n"),
+      markdown.contains(
+        "- `vigil event --id 57`: the newest sample's frames, as many as its 16 KiB hold\(has)\n"),
       "\(markdown)")
   }
 }
@@ -1276,6 +1279,14 @@ func operationBrief(sampling sample: Sample) -> Brief {
     noteText(line, floor, inVerdict: deploy.id)
       == head + "; its release:\n\n```untrusted\n\"2.0\" (\"212\")\n```\n")
   #expect(noteText(line, floor, inVerdict: DeployID(rawValue: 5)) == head + ".\n")
+  // the deploy that settled a fix is another than the look's
+  let verified = LoggedEntry(
+    at: time(60), author: "vigil",
+    entry: .moved(.verified(byDeploy: DeployID(rawValue: 6), at: time(60))), release: release)
+  #expect(
+    noteText(verified, floor, inVerdict: DeployID(rawValue: 5))
+      == "- \(shown(time(60))) vigil: moved to verified by deploy 6; its release:\n\n```untrusted\n\"2.0\" (\"212\")\n```\n"
+  )
 }
 
 /// Each list a brief cuts says how many it holds and, where another answer has the rest, the call.
@@ -1297,7 +1308,8 @@ func operationBrief(sampling sample: Sample) -> Brief {
   #expect(
     crashes.contains(
       "\n- crashes by group: the first 1 of 43 shown; `vigil groups --project shop --service android --from \(from)` "
-        + "lists every group with events since, those of logged errors too\n"), "\(crashes)")
+        + "lists every group with events since that are within the 30 days kept, those of logged errors too\n"
+    ), "\(crashes)")
 
   var ofOperation = operationBrief(
     .failureRate, before: 4, after: 30, expected: 3.1, runs: 480, samples: [])
@@ -1378,8 +1390,9 @@ func operationBrief(sampling sample: Sample) -> Brief {
     ), "\(markdown)")
   #expect(
     markdown.contains(
-      "\n- report 57: 12 of its 17 frames shown, the innermost of each exception and those known as the app's own "
-        + "first; `vigil event --id 57` has the others\n"), "\(markdown)")
+      "\n- report 57: 12 of its 17 frames shown, the innermost of each exception shown and those known as the "
+        + "app's own first; `vigil event --id 57` has the others, as many as its 16 KiB hold, and its body the rest\n"
+    ), "\(markdown)")
 }
 
 /// Four causes of long frames beside long notes: the newest sample is kept, short, before it is left out.
@@ -1434,11 +1447,8 @@ func operationBrief(sampling sample: Sample) -> Brief {
 /// alone, and no longer once that is gone.
 @Test(arguments: [
   (frames: maxEventFrames, causes: maxEventExceptions, of: nil as String?),
-  (maxEventFrames + 1, 1, "the innermost 40 of each exception, as many as its 16 KiB hold"),
-  (
-    1, maxEventExceptions + 1,
-    "the innermost 40 of each of its first 8 exceptions, as many as its 16 KiB hold"
-  ),
+  (maxEventFrames + 1, 1, "the innermost 40 of each exception"),
+  (1, maxEventExceptions + 1, "the innermost 40 of each of its first 8 exceptions"),
 ]) func eventIsSaidToShowTheFramesItDoes(_ shape: (frames: Int, causes: Int, of: String?)) {
   let frame = Frame.source(SourceFrame(fileID: "Shop/Cart.swift", function: "save()", line: 1))
   for isBodyKept in [true, false] {
@@ -1455,21 +1465,15 @@ func operationBrief(sampling sample: Sample) -> Brief {
     var brief = groupBrief(.newError, opening: .untracked(untrackedWeek, since: nil))
     brief.samples = [one]
     let markdown = render(brief)
-    let (inCuts, inNext) =
-      if let part = shape.of {
-        (
-          "`vigil event --id 57` has \(part)" + (isBodyKept ? ", and its body the rest\n" : "\n"),
-          "- `vigil event --id 57`: of the newest sample's frames \(part)"
-            + (isBodyKept
-              ? ", and its body, which has the rest\n" : "; its body is no longer kept\n")
-        )
-      } else {
-        (
-          "`vigil event --id 57` has the others\n",
-          "- `vigil event --id 57`: the newest sample's every frame"
-            + (isBodyKept ? ", and its body\n" : "; its body is no longer kept\n")
-        )
-      }
+    let holds = ", as many as its 16 KiB hold"
+    let inCuts =
+      "`vigil event --id 57` has \(shape.of ?? "the others")\(holds)"
+      + (isBodyKept ? ", and its body the rest\n" : "\n")
+    let inNext =
+      "- `vigil event --id 57`: "
+      + (shape.of.map { "of the newest sample's frames \($0)" } ?? "the newest sample's frames")
+      + holds
+      + (isBodyKept ? ", and its body, which has the rest\n" : "; its body is no longer kept\n")
     #expect(markdown.contains(inCuts), "\(inCuts): \(markdown)")
     #expect(markdown.contains(inNext), "\(inNext): \(markdown)")
   }

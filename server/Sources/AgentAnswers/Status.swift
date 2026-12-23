@@ -399,8 +399,8 @@ private struct StandingLine {
         + (unread.awaited.isEmpty
           ? ": none is missing now, as each was uploaded or its binary declared symbol-less since; these errors stay "
             + "unread, and this line goes at \(shown(unread.endsAt))"
-          : ", \(unread.awaited.count) still missing: vigil brief --id \(setupPrefix)\(place.project) lists each with its "
-            + "step")
+          : ", \(unread.awaited.count) still missing: vigil brief --id \(setupPrefix)\(place.project) lists them, "
+            + "each with its step, as many as a brief holds")
     case .tooManyOperationNames(let place, let newest):
       name = "tooManyOperationNames"
       self.place = place
@@ -432,7 +432,7 @@ private struct StandingLine {
       self.place = place
       words =
         "\(counted(gaps, "gap")) of the release steps: vigil brief --id \(setupPrefix)\(place.project) "
-        + "lists each with its step"
+        + "lists them, each with its step, as many as a brief holds"
     }
   }
 }

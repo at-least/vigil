@@ -466,6 +466,11 @@ func aServersVolumeIsJudgedOnADayItsReleaseServed(byTheFirst: Int, isWhole: Bool
     for finding in found {
       #expect(
         try await state(server, token: agent, finding.id) == "verified", "\(finding.rule ?? "")")
+      let markdown = try await brief(server, token: agent, finding.id)
+      #expect(
+        markdown.contains(
+          "moved to verified by deploy 3; its release:\n\n```untrusted\n\"\(c9)\"\n"),
+        "\(markdown)")
     }
   }
 }

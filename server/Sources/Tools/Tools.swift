@@ -38,7 +38,8 @@ public struct Parameter: Sendable {
     switch kind {
     case .choice(let words): " (one of \(words.joined(separator: ", ")))"
     case .count(let range): " (\(range.lowerBound) to \(range.upperBound))"
-    case .text, .prose, .integer, .time, .flag: ""
+    case .flag: " (true or false)"
+    case .text, .prose, .integer, .time: ""
     }
   }
 }
@@ -241,7 +242,8 @@ private func window(endsBy end: String) -> [Parameter] {
         "the window's start, as 2026-12-23T08:00:00Z; \(defaultWindowHours) hours before its end when left out",
       kind: .time, isRequired: false),
     Parameter(
-      name: "to", help: "the window's end; \(end) when left out", kind: .time, isRequired: false),
+      name: "to", help: "the window's end, as 2026-12-23T08:00:00Z; \(end) when left out",
+      kind: .time, isRequired: false),
   ]
 }
 private let skip = Parameter(

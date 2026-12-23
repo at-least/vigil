@@ -276,7 +276,7 @@ func markdown(_ brief: Brief, _ trim: Trim) -> String {
     if let (shown, count) = cutOf(brief.crashesByGroup, trim) {
       cuts.append(
         "crashes by group: the first \(shown) of \(count) shown; `\(windowCall("groups", brief))` lists every group "
-          + "with events since, those of logged errors too"
+          + "with events since that are within the \(keptDays) days kept, those of logged errors too"
       )
     }
   }
@@ -623,11 +623,10 @@ func sampleText(_ sample: Sample, of brief: Brief, _ trim: Trim, _ cuts: inout [
     let count = report.resolved.exceptions.reduce(0) { $0 + $1.frames.count }
     if shown < count {
       cuts.append(
-        "\(subject): \(shown) of its \(count) frames shown, the innermost of each exception and those known as the app's "
-          + "own first; `vigil event --id \(report.id.rawValue)` has "
-          + (framesOfEvent(report.resolved).map {
-            $0 + (report.isBodyKept ? ", and its body the rest" : "")
-          } ?? "the others"))
+        "\(subject): \(shown) of its \(count) frames shown, the innermost of each exception shown and those known as "
+          + "the app's own first; `vigil event --id \(report.id.rawValue)` has "
+          + (framesOfEvent(report.resolved) ?? "the others") + eventHolds
+          + (report.isBodyKept ? ", and its body the rest" : ""))
     }
   case .operation(let run):
     out += "Its release, outcome, duration and attributes:\n\n"
@@ -657,7 +656,10 @@ func sampleText(_ sample: Sample, of brief: Brief, _ trim: Trim, _ cuts: inout [
   return out + linesText(sample, subject, instance: instance, trim, &cuts)
 }
 
-/// Which frames of a report `event` answers, nil where it answers every one.
+/// What bounds the frames `event` answers beside their number: their text may be long.
+let eventHolds = ", as many as its \(maxAnswerBytes >> 10) KiB hold"
+
+/// Which frames of a report `event` answers where the report has more than it answers of any, else nil.
 func framesOfEvent(_ resolved: Resolved) -> String? {
   let isPastExceptions = resolved.exceptions.count > maxEventExceptions
   guard
@@ -665,7 +667,6 @@ func framesOfEvent(_ resolved: Resolved) -> String? {
   else { return nil }
   return "the innermost \(maxEventFrames) of each "
     + (isPastExceptions ? "of its first \(maxEventExceptions) exceptions" : "exception")
-    + ", as many as its \(maxAnswerBytes >> 10) KiB hold"
 }
 
 /// The lines beside a sample, its instance's last or its trace's.
@@ -740,7 +741,7 @@ func gapsText(_ gaps: [Gap], project: String, lacking: [Lacking], shown: Int) ->
 /// `inVerdict` is the deploy the Verdict shows with its release: an entry of another gives its own.
 func noteText(_ line: LoggedEntry, _ trim: Trim, inVerdict: DeployID?) -> String {
   let head = "- \(shown(line.at)) \(line.author): "
-  func ended(_ deploy: DeployID) -> String {
+  func ended(_ deploy: DeployID?) -> String {
     guard deploy != inVerdict, let release = line.release else { return ".\n" }
     return "; its release:\n\n" + fenced(releaseText(release))
   }
@@ -752,7 +753,8 @@ func noteText(_ line: LoggedEntry, _ trim: Trim, inVerdict: DeployID?) -> String
   case .note(let text):
     return head + "a note:\n\n" + fenced(cut(text, to: trim.noteBytes))
   case .moved(let state):
-    return head + "moved to \(stateWord(state)).\n"
+    let deploy: DeployID? = if case .verified(let deploy, _) = state { deploy } else { nil }
+    return head + "moved to \(stateWord(state))" + ended(deploy)
   case .recurred(let evidence, let deploy):
     return head
       + "recurred: deploy \(deploy.rawValue)'s look at \(shown(evidence.lookedAt)) saw its subject again"
@@ -821,14 +823,13 @@ func readFurtherText(_ brief: Brief) -> String {
   }
   if let newest = brief.samples.last {
     if case .report(let report) = newest.of {
-      let part = framesOfEvent(report.resolved)
       calls.append(
         (
           "vigil event --id \(report.id.rawValue)",
-          (part.map { "of the newest sample's frames \($0)" } ?? "the newest sample's every frame")
+          (framesOfEvent(report.resolved).map { "of the newest sample's frames \($0)" }
+            ?? "the newest sample's frames") + eventHolds
             + (report.isBodyKept
-              ? ", and its body" + (part == nil ? "" : ", which has the rest")
-              : "; its body is no longer kept")
+              ? ", and its body, which has the rest" : "; its body is no longer kept")
         ))
     }
     if let trace = newest.trace {
