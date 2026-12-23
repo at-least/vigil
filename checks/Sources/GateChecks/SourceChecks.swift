@@ -399,12 +399,34 @@ private final class Checker: SyntaxVisitor {
   /// In a reader or a demangler: a budget it makes for itself rather than takes from its caller.
   func refuseOwnBudget(_ node: FunctionCallExprSyntax) {
     let takes = Role.budgetedReaders.union(Role.demanglers).subtracting(Role.budgetGivers)
-    if isSource, takes.contains(file.target), constructedType(node) == "WorkBudget" {
+    guard isSource, takes.contains(file.target) else { return }
+    let type = constructedType(node)
+    let label = node.arguments.first?.label?.text
+    // the type of a `.init(…)` is said elsewhere: by a parameter, a result or a variable's declaration
+    let isInferred = type == nil && node.calledExpression.trimmedDescription == ".init"
+    if type == "WorkBudget" || (isInferred && label.map(Role.budgetLabels.contains) == true) {
       refuse(
         node,
         "\(file.target) takes its WorkBudget from its caller, whose entry sizes it by the input: take a "
           + "`budget: inout WorkBudget` parameter")
     }
+  }
+
+  /// In Budget: an initializer of WorkBudget whose first label `refuseOwnBudget` does not know.
+  override func visit(_ node: InitializerDeclSyntax) -> SyntaxVisitorContinueKind {
+    guard isSource, file.target == Role.budget else { return .visitChildren }
+    let type = node.parent?.parent?.parent?.parent
+    let isBudgets =
+      type?.as(StructDeclSyntax.self)?.name.text == "WorkBudget"
+      || type?.as(ExtensionDeclSyntax.self)?.extendedType.trimmedDescription == "WorkBudget"
+    let label = node.signature.parameterClause.parameters.first?.firstName.text ?? "no argument"
+    if isBudgets, !Role.budgetLabels.contains(label) {
+      refuse(
+        node,
+        "a reader that makes a budget by `.init(\(label): …)` would not be refused: add \"\(label)\" to "
+          + "Role.budgetLabels in checks/Sources/GateChecks/Roles.swift")
+    }
+    return .visitChildren
   }
 
   /// In a reader or a demangler: a name's budget taken by itself, whose steps no one's budget is drawn for.

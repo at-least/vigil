@@ -448,6 +448,39 @@ func places(
   #expect(places("var budget = WorkBudget(reading: 8)", target: "SwiftDemangle") == ["1:14"])
 }
 
+/// A budget made where its type is said elsewhere is one of the reader's own too, whichever way it is given on.
+@Test func aBudgetMadeWithoutItsTypeIsTheReadersOwnToo() {
+  let forms = [
+    ("let tree = Tree(budget: .init(bytes: .max, steps: .max))", "1:25"),
+    ("func own(_ n: Int) -> WorkBudget {\n  return .init(reading: n)\n}", "2:10"),
+    ("func own(_ n: Int) -> WorkBudget {\n  .init(readingHeld: n, sharing: n)\n}", "2:3"),
+    ("budget = .init(reading: 8)", "1:10"),
+    ("func read(budget: WorkBudget = .init(reading: 8)) {}", "1:32"),
+    ("let budget: WorkBudget = .init(reading: 8)", "1:26"),
+    ("let budget = WorkBudget.init(reading: 8)", "1:14"),
+  ]
+  for (text, place) in forms {
+    for target in ["DebugInfo", "Retrace", "CxxDemangle", "SwiftDemangle"] {
+      #expect(places(text, target: target) == [place], "\(target): \(text)")
+    }
+    #expect(places(text, target: "Symbolicate") == [], "\(text)")
+  }
+  // another type's, by its label or by the type beside it
+  #expect(places("entry = .init(offset: 8)", target: "DebugInfo") == [])
+  #expect(places("let entry: Entry = .init(reading: 8)", target: "DebugInfo") == [])
+}
+
+@Test func aBudgetsInitializerIsKnownByItsFirstLabel() {
+  func budget(_ initializer: String) -> [String] {
+    places("struct WorkBudget {\n  \(initializer) {}\n}", target: "Budget")
+      + places("extension WorkBudget {\n  \(initializer) {}\n}", target: "Budget")
+  }
+  #expect(budget("init(reading count: Int)") == [])
+  #expect(budget("init(ofSteps steps: Int)") == ["2:3", "2:3"])
+  #expect(budget("init()") == ["2:3", "2:3"])
+  #expect(places("struct TooMuchWork {\n  init(limit: Int) {}\n}", target: "Budget") == [])
+}
+
 /// A name's budget is given by `readingAName`, which draws the name's steps from who asks, so one taken by itself is
 /// refused, spelled with its type or not; what is no reader, as ReaderFuzz, may take one.
 @Test func aNamesBudgetIsTakenByItselfInNoReader() {
