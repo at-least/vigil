@@ -1655,7 +1655,9 @@ Each was met in the Go server this one replaces or in the Swift ports, but 16, w
     and a budget made there by `.init(…)` as one made by its type's name.
 11. **A refusal worded in an internal term.** Errors are typed (`throws(IngestRefusal)`, `throws(UploadRefusal)`,
     `throws(Refusal)`, `throws(QueryRefusal)`, `throws(AdminRefusal)`, a storage failure a case of the last two), and
-    one switch maps each case to its words, beside its status in the surface's `words`; an upload's words are
+    for each type one switch maps each case to its words. It is the surface's `words`, beside the status where the surface
+    is HTTP, but for three: an `IngestRefusal`'s is `APIError.init`, with the status too; a `Refusal`'s `words` gives the
+    words alone, as its one status stands in the switch over the `VerbRefusal` that holds it; an upload's words are
     `UploadRefusal`'s own `description`, which a test asks without a server, and each of its refusals is a 400. Held by
     the compiler's exhaustiveness.
 12. **Untyped text in the journal.** A line whose keys no compiler checks cannot be queried by the runbook. Held by a
