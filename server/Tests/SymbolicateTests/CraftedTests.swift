@@ -80,6 +80,23 @@ private func javaCrash(frames: [String]) throws -> SentReport {
   #expect(read.unreadableFiles.first?.reason.hasPrefix("malformed symbol file: ") == true)
 }
 
+/// An ELF file quotes the name of a section it refuses, here one of a megabyte: the reason is cut, whole characters alone.
+@Test func aReasonThatQuotesTheFileIsCutForTheJournal() throws {
+  var budget = WorkBudget(reading: 0)
+  let library = Crafted.elfLibraryOfALongRefusedSectionName(length: 1_000_000)
+  let read = try symbolicate(
+    try crash(at: [0x10]), files: [craftedLibrary: library], budget: &budget, sharing: maxBytes)
+  let reason = try #require(read.unreadableFiles.first?.reason)
+  #expect(reason.hasPrefix("malformed symbol file: "), "\(reason)")
+  #expect(reason.hasSuffix("AAA…"), "\(reason)")
+  #expect(reason.utf8.count == maxReasonBytes)
+
+  let wide = UnreadableFile(file: craftedLibrary, reason: String(repeating: "é", count: 101))
+  #expect(wide.reason == String(repeating: "é", count: 98) + "…")
+  let whole = String(repeating: "é", count: 100)
+  #expect(UnreadableFile(file: craftedLibrary, reason: whole).reason == whole)
+}
+
 /// A mapping whose parse passes its budget is unreadable, with which of the two it passed and the limit.
 @Test func aFilePastItsBudgetIsSaidWithTheBudgetItPassed() throws {
   let mapping = Crafted.mappingOfBlankLines(lines: 10_000, mapID: craftedID)

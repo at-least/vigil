@@ -217,6 +217,19 @@ public enum Crafted {
       sections, data: [UInt8](repeating: 0, count: 64 + 24) + symbols, type: 1)
   }
 
+  /// An ELF library whose symbol table, compressed in a way no reader takes, has a name of `length` bytes: what refuses it
+  /// quotes the name.
+  public static func elfLibraryOfALongRefusedSectionName(length: Int) -> [UInt8] {
+    // the compression's type, which is none of zlib's and zstd's, then its size and alignment
+    let table = le32(9) + le32(0) + le64(24) + le64(1)
+    return elf(
+      [
+        ElfSection(
+          name: String(repeating: "A", count: length), type: 2, flags: 0x800, offset: 0,
+          size: table.count)
+      ], data: table)
+  }
+
   /// An ELF library whose `count` sections are all `.debug_<name>` over one region of `size` bytes.
   public static func elfDuplicateDebugSections(count: Int, size: Int, name: String = "line")
     -> [UInt8]

@@ -32,14 +32,37 @@ public struct SymbolicatedReport: Equatable, Sendable {
 
 /// A symbol file that was there and could not be read, or whose lookups took more than they may.
 public struct UnreadableFile: Equatable, Sendable {
-  public var file: DebugID
-  /// In words, as the journal says it.
-  public var reason: String
+  public let file: DebugID
+  /// In words, as the journal says it, of at most `maxReasonBytes`.
+  public let reason: String
 
   public init(file: DebugID, reason: String) {
     self.file = file
-    self.reason = reason
+    self.reason = cutForTheJournal(reason)
   }
+}
+
+/// A reason quotes names of the file, which may have megabytes in a crafted one, and journald splits a line past
+/// 48 KiB, which is no JSON then.
+let maxReasonBytes = 200
+
+/// `text` in at most `maxReasonBytes`, cut before a character that passes them, with "…" where it is cut.
+private func cutForTheJournal(_ text: String) -> String {
+  guard text.utf8.count > maxReasonBytes else {
+    return text
+  }
+  let ellipsis = "…"
+  var cut = String.UnicodeScalarView()
+  var bytes = ellipsis.utf8.count
+  // bounded: at most maxReasonBytes
+  for scalar in text.unicodeScalars {
+    bytes += scalar.utf8.count
+    guard bytes <= maxReasonBytes else {
+      break
+    }
+    cut.append(scalar)
+  }
+  return String(cut) + ellipsis
 }
 
 /// Names a report's frames with the bytes of the symbol files of `debugIDs(of:isAppOwn:)` that were uploaded; each file is
