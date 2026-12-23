@@ -41,7 +41,7 @@ extension Routes {
       bytes.append(contentsOf: part.readableBytesView)
     }
     let ids: [DebugID]
-    var budget = WorkBudget(reading: bytes.count)
+    var budget = WorkBudget(readingHeld: bytes.count)
     do {
       ids = try identify(bytes, budget: &budget)
     } catch {

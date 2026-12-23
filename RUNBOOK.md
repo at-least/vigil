@@ -35,6 +35,16 @@ debian/packages.txt says why each package is there: the run section is what the 
 check holds the binary to it), the server section what this runbook's commands use. Swift's runtime is inside the
 binary.
 
+Memory: 4 GiB free for vigil, beside what the box's other services take, read a crash and an upload at once whatever
+their sizes. A symbol file is read whole for each report that names it, and let go with it. A report with a mapping of 66 MB takes
+some 200 MiB while it is read, the file itself counted, and one with a native file of 156 MB some 800 MiB. The most is
+`maxBytes` (server/Sources/Budget/WorkBudget.swift), 1.5 GiB, for the files of the one report read at a time with what
+is made of them, and as much again for each symbol file being uploaded, its body counted; uploads sent at once are not
+bounded in number, so a release step sends its files one after another. A box with less serves until a file needs it. Then Linux kills
+vigil, and `journalctl -u vigil` has systemd's `Failed with result 'oom-kill'`; systemd starts it again after 2 s, and it
+reads the same report again, as nothing of it was stored, until systemd gives up (`Start request repeated too quickly`).
+Give the box more memory or swap, then `systemctl reset-failed vigil && systemctl start vigil`.
+
 On the box, as root, once: the service's user, and the folders of the binary and the settings, both root's.
 
 ```

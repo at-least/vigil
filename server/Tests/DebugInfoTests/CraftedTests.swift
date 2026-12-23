@@ -292,6 +292,10 @@ func symbolsSharingANameAreSortedWithoutComparingItForEach() throws {
   #expect(WorkBudget(reading: 1 << 20).bytesLimit == baseBytes + bytesPerByteRead << 20)
   #expect(WorkBudget(reading: 500 << 20).bytesLimit == maxBytes)
   #expect(WorkBudget(reading: .max).stepsLimit == .max)
+  // a body held beside its reading takes its own bytes of the most there are
+  #expect(WorkBudget(readingHeld: 1 << 20).bytesLimit == WorkBudget(reading: 1 << 20).bytesLimit)
+  #expect(WorkBudget(readingHeld: 500 << 20).bytesLimit == maxBytes - 500 << 20)
+  #expect(WorkBudget(readingHeld: maxBytes + 1).bytesLimit == 0)
 }
 
 /// 100,000 sections share one 2 MB name that starts as a debug section's: a copy of it for each would draw its

@@ -23,6 +23,14 @@ public struct WorkBudget: Sendable {
       steps: saturating(baseSteps, plus: count, times: stepsPerByteRead))
   }
 
+  /// The budget of reading `count` bytes that are held while they are read, as an upload's body is: they and what is made
+  /// of them hold no more than `maxBytes` together.
+  public init(readingHeld count: Int) {
+    let reading = WorkBudget(reading: count)
+    self.init(
+      bytes: min(reading.bytesLimit, max(0, maxBytes - count)), steps: reading.stepsLimit)
+  }
+
   /// Draws `count` bytes before they are allocated.
   public mutating func allocate(_ count: Int) throws(TooMuchWork) {
     guard count >= 0, count <= bytesLimit - bytesSpent else {

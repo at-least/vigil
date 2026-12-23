@@ -124,7 +124,7 @@ func exitBody(javaStackTrace: String) -> Data? {
 func read(_ input: Input) {
   switch input.kind {
   case .symbolFile:
-    var upload = WorkBudget(reading: input.bytes.count)
+    var upload = WorkBudget(readingHeld: input.bytes.count)
     _ = try? identify(input.bytes, budget: &upload)
     var budget = WorkBudget(reading: input.bytes.count)
     // a universal file is read for its first slice
@@ -138,7 +138,7 @@ func read(_ input: Input) {
       _ = try? table.locations(ofCallReturningTo: offset, budget: &lookups)
     }
   case .mapping:
-    var upload = WorkBudget(reading: input.bytes.count)
+    var upload = WorkBudget(readingHeld: input.bytes.count)
     _ = try? identify(input.bytes, budget: &upload)
     var budget = WorkBudget(reading: input.bytes.count)
     guard let mapping = try? Mapping(parsing: input.bytes, budget: &budget) else { return }
