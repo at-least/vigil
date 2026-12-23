@@ -9,9 +9,9 @@
     else {
       throw HarnessError(
         description: """
-          VIGIL_SIMULATOR names no simulator to run the app in. `onegate test` on macOS gives one; to run this \
+          VIGIL_SIMULATOR names no simulator to run the app in. `one-gate test` on macOS gives one; to run this \
           test alone, from the repository's root:
-          onegate simulator "iPhone 17 Pro" newest -- env VIGIL_SIMULATOR={udid} swift test --package-path server \
+          one-gate simulator "iPhone 17 Pro" newest -- env VIGIL_SIMULATOR={udid} swift test --package-path server \
           --build-system native --filter theIOSAppsReleaseStepAndLaunchReachTheServer
           """)
     }

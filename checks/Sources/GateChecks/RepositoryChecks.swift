@@ -756,7 +756,7 @@ private struct ResolvedPackages: Decodable {
 
 /// The servers' SDK asks for its packages by their floors, so SwiftPM resolves its own tests to whatever is newest on the
 /// day: each package the server's build has too is pinned as there, or one run of the gate would test the SDK on two sets
-/// of versions, its unit tests and the root's build, which takes these pins (onegate.json, `root-build`), on one and the
+/// of versions, its unit tests and the root's build, which takes these pins (one-gate.json, `root-build`), on one and the
 /// acceptance tests on the other.
 func serverSDKPins(_ files: [RepositoryFile]) -> [Finding] {
   let sdk = "sdk/swift-server/Package.resolved"

@@ -1800,7 +1800,7 @@ Each was met in the Go server this one replaces or in the Swift ports, but 16, w
   dSYM's DWARF uploaded, the release registered) against a harness server on the Mac, installs it on the simulator
   `VIGIL_SIMULATOR` names, launches it, and reads its lines back, the error it logged as a group of its `#fileID` and
   `#function` that crashed no session, and no setup gap. The gate's `tests-on-macos` step makes that simulator for the
-  run and deletes it after (onegate.json's `simulator`); run by hand with none, the test fails with the command that
+  run and deletes it after (one-gate.json's `simulator`); run by hand with none, the test fails with the command that
   gives it one; the recorded iPhone payload goes through the SDK's subscriber path in
   `aMetricKitCrashSentByTheSwiftSDKIsBriefedWithItsFrames`. A person checks a real device's crash after each SDK
   release, and its payload is recorded as new testdata.
@@ -1817,8 +1817,8 @@ Each was met in the Go server this one replaces or in the Swift ports, but 16, w
   step runs it before the binary is copied. Neither is part of the gate: the release build takes 20 s when nothing
   changed, 1.5 to 2 minutes after a change to a base module and 3 to 4 from nothing, so a break only the release
   configuration shows is found by ReleaseSmoke, not at a commit's gate.
-- **The gate** is onegate.json, run by OneGate's command (github.com/at-least/OneGate): `onegate test` before each
-  commit, the test steps that have not passed for the files they read; `onegate test --all` every step. Its checks and
+- **The gate** is one-gate.json, run by OneGate's command (github.com/at-least/one-gate): `one-gate test` before each
+  commit, the test steps that have not passed for the files they read; `one-gate test --all` every step. Its checks and
   steps, with what each runs and reads, are that file's, after OneGate's standard, which leaves the repository no
   configuration of its own. What a check needs a program for is Swift, which a compiler checks, where a shell script
   would run on past a mistake: the package checks/, its own so the server never links swift-syntax, its tests run
@@ -1871,7 +1871,7 @@ Each was met in the Go server this one replaces or in the Swift ports, but 16, w
   - No document gives the value of a constant of the server or the SDKs beside its name: the code alone says it.
   - RUNBOOK.md lists each journal line with its level and fields as the `JournalEvent` types have them, and the
     settings, the port and the unit's values as the binary and deploy/vigil.service do.
-  - The hazards of section 7 are numbered from 1, each number once and in order, as the sources and onegate.json name a
+  - The hazards of section 7 are numbered from 1, each number once and in order, as the sources and one-gate.json name a
     hazard by its number.
   - Texts point at what exists: in the root's documents, this file, scripts/, deploy/
     and the whole-line comments of the root Package.swift and of the Swift under server/, sdk/swift and sdk/swift-server, a path under one of the repository's folders is a
@@ -1911,7 +1911,7 @@ Each was met in the Go server this one replaces or in the Swift ports, but 16, w
 
 ## 10. Build order
 
-Stages 1 to 26 are built; 27 and 28 are not. Each stage is gated (`onegate test`) and committed alone. A stage names the
+Stages 1 to 26 are built; 27 and 28 are not. Each stage is gated (`one-gate test`) and committed alone. A stage names the
 tests that hold it; an acceptance test is seen failing on a planted mutation before its commit. The server's
 dependencies are these and no other (held by the gate's manifest check, whose list a stage adds a package's URL to),
 each added by the stage that first needs it: zstd's own SwiftPM package (3), swift-syntax (6, in checks/ alone), OneRPC

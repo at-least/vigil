@@ -112,7 +112,7 @@ func sdkFloor(_ package: String) -> SharedValue {
 }
 
 private let ndk = #"ndk(?:Version = '|=|/|;)([\d.]+)"#
-private let dockerfile = "onegate.Dockerfile"
+private let dockerfile = "one-gate.Dockerfile"
 
 /// Every value written in more than one place that no compiler compares.
 let sharedValues: [SharedValue] =
@@ -346,10 +346,10 @@ let sharedValues: [SharedValue] =
       what: "the simulator the iOS end-to-end test runs in",
       why: "the command the test prints would run it on another device than the gate does",
       places: [
-        text("onegate.json", #""simulator": "([^"]+)""#),
+        text("one-gate.json", #""simulator": "([^"]+)""#),
         text(
           "server/Tests/AcceptanceTests/IOSEndToEndTests.swift",
-          #"onegate simulator "([^"]+)" newest"#),
+          #"one-gate simulator "([^"]+)" newest"#),
       ]),
   ]
   + [

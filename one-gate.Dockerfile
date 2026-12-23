@@ -1,4 +1,4 @@
-# What vigil's Linux gate runs in (OneGate's `onegate test --all`): Debian 13, as boss and the box are, with Swift.
+# What vigil's Linux gate runs in (OneGate's `one-gate test --all`): Debian 13, as boss and the box are, with Swift.
 FROM swift:6.4.3-trixie
 
 # in this order: what OneGate fetches its pinned tools with; what the server's build links and its tests run (zlib's
@@ -35,4 +35,4 @@ RUN set -eu; \
     chmod -R a+rwX "$ANDROID_HOME"
 
 # the emulator runs under KVM
-LABEL onegate.devices="/dev/kvm"
+LABEL one-gate.devices="/dev/kvm"

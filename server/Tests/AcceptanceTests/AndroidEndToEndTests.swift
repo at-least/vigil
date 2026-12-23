@@ -4,7 +4,7 @@
   import Foundation
   import Testing
 
-  /// The Android SDK: the test runs where the environment names it, as `onegate test` and the Kotlin gate need.
+  /// The Android SDK: the test runs where the environment names it, as `one-gate test` and the Kotlin gate need.
   private let androidHome = ProcessInfo.processInfo.environment["ANDROID_HOME"]
 
   private let package = "app.vigil.e2e"

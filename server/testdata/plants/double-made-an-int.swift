@@ -1,4 +1,4 @@
-// The gate (onegate.json) typechecks this file against the built Domain, once as it is and once with -D PLANT, and expects
+// The gate (one-gate.json) typechecks this file against the built Domain, once as it is and once with -D PLANT, and expects
 // each conversion of the plant to be refused.
 import Domain
 

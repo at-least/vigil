@@ -66,14 +66,14 @@ could leave a command there for the next `sudo -u vigil` or `runuser -u vigil`, 
 The builder is Debian 13 as the box is: the binary takes the builder's glibc, so it is built on no other system.
 
 ```
-onegate test --all
+one-gate test --all
 # builds bin/vigil-linux-amd64, starts it once here and once alone in bare Debian 13
 swift run --package-path checks --build-system native ReleaseSmoke --in-debian
 scp bin/vigil-linux-amd64 root@vigil.example.com:/opt/vigil/bin/vigil.new
 ssh root@vigil.example.com 'chown root:root /opt/vigil/bin/vigil.new && chmod 0755 /opt/vigil/bin/vigil.new && mv /opt/vigil/bin/vigil.new /opt/vigil/bin/vigil'
 ```
 
-- `ReleaseSmoke --in-debian` is required before the copy: `onegate test` builds the debug configuration alone. It refuses a
+- `ReleaseSmoke --in-debian` is required before the copy: `one-gate test` builds the debug configuration alone. It refuses a
   binary that loads a library of a package step 1 does not install, needs a glibc newer than Debian 13's, or whose
   `vigil version` is not the checkout's commit.
 - The binary and its folder stay root's, as root runs it at each upgrade: were they the service's user's, whoever took

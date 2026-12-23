@@ -35,13 +35,13 @@ dependencies {
 kotlin {
     // every public declaration says it is public and its type: an app calls only what was written to be called
     explicitApi()
-    // `onegate test` makes every warning an error by OneGate's init script; an app compiles these sources
+    // `one-gate test` makes every warning an error by OneGate's init script; an app compiles these sources
     // too (a source dependency, or e2e/android's module), and a warning a later Kotlin or AGP adds must
     // not fail its build.
 }
 
-// `onegate test` runs gradlew -q, which names no failed test by itself; a run by hand as the gate runs it is
-// `onegate gradle sdk/android testDebugUnitTest`
+// `one-gate test` runs gradlew -q, which names no failed test by itself; a run by hand as the gate runs it is
+// `one-gate gradle sdk/android testDebugUnitTest`
 tasks.withType(Test).configureEach {
     testLogging {
         quiet {

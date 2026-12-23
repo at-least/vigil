@@ -74,34 +74,34 @@ parts its build order has not reached yet.
 
 ## Running it
 
-`onegate test --all` is the whole gate: it runs every step its system can, and a
-run that passes names those it left to the other system, Linux or macOS. `onegate` is
-OneGate's command (github.com/at-least/OneGate, whose README installs it), which
-runs what onegate.json says. What it needs:
+`one-gate test --all` is the whole gate: it runs every step its system can, and a
+run that passes names those it left to the other system, Linux or macOS. `one-gate` is
+OneGate's command (github.com/at-least/one-gate, whose README installs it), which
+runs what one-gate.json says. What it needs:
 
-- On Linux, `onegate test --all` runs in a container made from onegate.Dockerfile
+- On Linux, `one-gate test --all` runs in a container made from one-gate.Dockerfile
   for the run, which installs every package and tool the steps run (Swift, the
   JDK, the Android SDK with its NDK, emulator and system image) and is given
-  the machine's KVM for the emulator; `onegate test` runs the same steps on the
+  the machine's KVM for the emulator; `one-gate test` runs the same steps on the
   machine, which needs what that file installs. Their first build fetches the
   server's packages, ktfmt and detekt, so they need the network.
 - On macOS: Xcode, and xcodegen for the iOS app's end-to-end test.
 
-onegate.json has the checks and the steps in their order; `onegate test <part>` runs one
-part, and `onegate test --step <part>/<step>` one step. The rules no compiler holds
+one-gate.json has the checks and the steps in their order; `one-gate test <part>` runs one
+part, and `one-gate test --step <part>/<step>` one step. The rules no compiler holds
 (server/SPEC.md sections 7 and 8) are the package checks/. The gate stops at the first
 format, build or rule check that fails; a failing test lets the other tests run, and
 the last line names every step that failed.
 
-A pass is recorded for the tree of the files and the machine's system: `onegate test --all`
-on a tree that already passed says so and runs nothing. `onegate test`, before each
+A pass is recorded for the tree of the files and the machine's system: `one-gate test --all`
+on a tree that already passed says so and runs nothing. `one-gate test`, before each
 commit, runs every check and only the test steps that have not passed for the files
-they read, and records no pass of the tree. At a push to main Linux's `onegate test --all`
+they read, and records no pass of the tree. At a push to main Linux's `one-gate test --all`
 runs on GitHub's machine (.github/workflows/gate.yml) and macOS's on a Mac of the
-maintainer's (`onegate test-main`); by hand it runs before a release. `onegate passed`
+maintainer's (`one-gate test-main`); by hand it runs before a release. `one-gate passed`
 says whether a commit passed on both systems, from the notes those runs push on it.
 
-`onegate format` rewrites the layout of the Swift and, on Linux, the Kotlin.
+`one-gate format` rewrites the layout of the Swift and, on Linux, the Kotlin.
 The programs of checks/ run from the repository's root:
 
 - `swift run --package-path checks --build-system native GenerateAPI` writes the
