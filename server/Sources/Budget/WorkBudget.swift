@@ -101,9 +101,9 @@ public let baseSteps = 16 << 20
 /// What each byte read may spend beyond the base. The native fixtures under server/testdata hold at most 6.1
 /// bytes and take 2.3 steps a byte (a dSYM of a small Swift app); this package's own test build, 156 MB with its debug
 /// info, draws 644 MiB at its most, 4.3 bytes a byte, where the process grew by as much, and the table it leaves 151.
-/// An R8 mapping of 66 MB, the size of the largest seen of a real app, was synthesized to be read once: 32,540 classes
-/// and 390,480 methods, their names, arguments, lines and headers as R8 writes them, spend 3.5 bytes and 1.6 steps a
-/// byte, 223 of the 1,071 MiB, where the process grew by 141, and 104 million of the 545 million steps it has.
+/// An R8 mapping of 66 MB, synthesized as R8 writes one and no real app's, was read once: its 32,540 classes and
+/// 390,480 methods, with their names, arguments, lines and headers, spend 3.5 bytes and 1.6 steps a byte, 223 of the
+/// 1,071 MiB, where the process grew by 141, and 104 million of the 545 million steps it has.
 public let bytesPerByteRead = 16
 public let stepsPerByteRead = 8
 /// The most any input may hold, whatever its size, and a report's symbol files with what is made of them: the server's
