@@ -296,8 +296,8 @@ and operations are rows. A row names its body by `blob_key`. A body is written t
 key, so a crash never leaves a short body that reads as whole, and the file, the folder it is renamed in and each folder
 this write makes for it are flushed to the disk (`Blobs.write`) before the transaction of its row commits, which SQLite
 flushes too (`synchronous` stands at its default, FULL), so a power loss takes nothing that was answered 2xx, but where a
-kill came between the making of a folder and its flush: the next write finds the folder there and does not flush it, so
-until the system writes it by itself a power loss takes it with what it holds; a write that fails
+kill came between the making of a folder and its flush, or that flush failed: the next write finds the folder there and
+does not flush it, so until the system writes it by itself a power loss takes it with what it holds; a write that fails
 deletes its temporary file (a full disk would stay full of a large upload that never got its name), and `serve` deletes at its start those a kill left
 under `symbols/` (`serve: interrupted uploads deleted`), where nothing else deletes; it holds a lock of `BLOB_DIR` until it ends,
 and a second `serve` there is refused, as it would delete the first's uploads in flight; a dated body's goes with its
@@ -1196,7 +1196,7 @@ installs.
 - Rules and counts read only the aggregates, never report, line or operation rows, so a sweep cannot make a group look
   resolved: `group_releases` is never swept, or a swept count would read as new and open a false new_error.
 - Distinct installs are an exact set of up to `installsPerHour` per group, release and hour, said as at least that many
-  past it (section 3): no rule needs more than a small exact count, so no HyperLogLog.
+  past it (section 4): no rule needs more than a small exact count, so no HyperLogLog.
 - Reports, bodies, lines, operations, batches and their counts (the count minutes, the installs' hours, `service_days`,
   `tool_days`) are kept `keptDays`; rows from the start of that day, by their arrival, so the sweep deletes their rows,
   then each older day's directory of bodies (`<kind>/<project>/YYYY/MM/DD`, walked as the directories that exist), and a
@@ -1654,7 +1654,7 @@ Each was met in the Go server this one replaces or in the Swift ports, but 16, w
     A `SamplingRate` is `SamplingRate.least` at the lowest, wherever it comes from (`service set`, a batch, a stored
     row), so a record's weight is bounded where it is read, and so is each sum of weights. SQLite fails a sum that
     passes an Int64, and the pass that asked it with it: a row a caller's own number is added to stays at
-    `maxStoredCount` (section 3).
+    `maxStoredCount` (section 4).
     An acceptance test sends each number of the two schemas, whose fields it reads, at the ends of what its field holds,
     then a look, a daily pass and every query read what was stored.
 

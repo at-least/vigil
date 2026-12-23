@@ -419,11 +419,12 @@ restore, vigil does this with such a row:
 - `systemctl stop` (SIGTERM): nothing. serve exits 0 within a second, or once the write under way has ended
   (the daily sweep's is the longest); reports still waiting are read at the next
   start.
-- A kill -9, a power loss, a watchdog kill: nothing that was answered 2xx. A batch, its session, its counts and its
-  reports are one transaction, and a waiting report is read at the next start. What can stay behind is a body file
-  whose transaction never committed, which its day's sweep deletes, a whole symbol file whose upload was not answered,
-  which the same upload sent again replaces, and the temporary file of one cut midway, which the next start deletes
-  (`serve: interrupted uploads deleted`).
+- A kill -9, a power loss, a watchdog kill: nothing that was answered 2xx, but for a power loss soon after a kill that
+  came between the making of a folder and its flush, or after a flush of it that failed (server/SPEC.md, section 4). A
+  batch, its session, its counts and its reports are one transaction, and a waiting report is read at the next start.
+  What can stay behind is a body file whose transaction never committed, which its day's sweep deletes, a whole symbol
+  file whose upload was not answered, which the same upload sent again replaces, and the temporary file of one cut
+  midway, which the next start deletes (`serve: interrupted uploads deleted`).
 - A `project delete` killed, or stopped by a file or the database: the project, its rows and its keys are there, and
   some or all of its files may be gone. The same command run again ends it.
 - A full disk: ingest answers 500 (the SDK keeps its batch and sends it again), reads go on, and with
@@ -497,9 +498,9 @@ compares them with the server's events.
   second, `answered` the calls since the line before. Expected for months after an app moved to `SendRecords`, and
   nothing to fix on the box.
 - `api: refused` (`method`, `path`, `status`, `code`, `detail`, `project`?, `token`?): an agent's or CI's call
-  refused; `token` once it was read, `project` when the request named one. A release step's missing part that was sent
-  and refused is one of these lines, or an `api: unexpected` one where the server failed; with neither, it was never
-  sent.
+  refused; `token` once it was read, `project` when the request named one. A release step's missing part that vigil
+  refused is one of these lines, or an `api: unexpected` one where the server failed; with neither, it never reached
+  vigil: it was not sent, or a proxy in front of vigil answered it (a 413: Install, step 4).
 
 **info**: what was stored and decided.
 
@@ -538,9 +539,9 @@ compares them with the server's events.
 - `verify: pass` (`looked`): the looks a tick made.
 - `untracked` (`project`, `finding`, `group`?, `operation`?): one for each finding the daily pass opened, of a group or
   of an operation's name.
-- `sweep` (`reports`, `operations`, `lines`, `batches`, `minutes`, `days`): what the daily pass deleted, `days` of them days
-  of bodies; once a day. Where a day's folder cannot be deleted the pass runs again each hour, and each writes a `sweep`
-  before its `daily: stopped`, whose `days` counts those that pass deleted before the one it could not.
+- `sweep` (`reports`, `operations`, `lines`, `batches`, `minutes`, `days`): what the daily pass deleted, once a day: rows,
+  and `days`, how many days' folders of bodies. Where a day's folder cannot be deleted the pass runs again each hour, and
+  each writes a `sweep`, its `days` those it deleted before that one, and then `daily: stopped`.
 - `tool` (`tool`, `token`, `duration_ms`, `outcome`, `bytes`): a tool call of an agent; `outcome` is ok or the error
   code, and `bytes` the answer's, a refusal's too.
 - `binary: declared` (`project`, `binary`, `reason`?): serve saw `vigil-admin binary declare`.

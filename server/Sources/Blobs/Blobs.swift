@@ -119,8 +119,8 @@ private func flush(folder: URL) throws {
   guard fsync(descriptor) == 0 else { throw FlushFailed(path: folder.path, errno: errno) }
 }
 
-/// Held while a folder is made, so a write that finds one of this process's finds it flushed. One whose maker was killed
-/// before its flush is found unflushed, until the system writes it by itself.
+/// Held while a folder is made, so a write that finds one of this process's finds it flushed, but where that flush threw.
+/// That one, and one whose maker was killed before its flush, is found unflushed, until the system writes it by itself.
 private let folderMaking = Mutex(())
 
 /// Makes the folder and each on the way to it that is not there, flushing the one that holds each.
