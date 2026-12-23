@@ -207,6 +207,20 @@ private func repository() -> [RepositoryFile] {
       == true)
 }
 
+/// The refusal of a hazard's number gives a search that finds each text naming the hazard, among others too, and not one
+/// whose number only holds this one.
+@Test func theSearchForAHazardsTextsFindsItAmongOthers() throws {
+  let text = "## 7. Hazards\n1. **A hazard.** One.\n5. **A hazard.** Another."
+  let message = try #require(
+    hazardNumbers([RepositoryFile(path: "server/SPEC.md", text: text)]).first?.message)
+  let pattern = try #require(message.firstMatch(of: #/`git grep -iE '(.+?)'`/#)?.output.1)
+  let search = try Regex(String(pattern)).ignoresCase()
+  func finds(_ text: String) -> Bool { text.contains(search) }
+  #expect(finds("Hazard 5 of server/SPEC.md"))
+  #expect(finds("section 7 (hazards 2 and 5)"))
+  #expect(!finds("section 7 (hazards 2 and 15)"))
+}
+
 /// Two hazards of one number come of a merge with no conflict, each side having added the next one.
 @Test func aHazardNumberedTwiceOrOutOfOrderIsRefused() {
   func places(_ numbers: [Int], heading: String = "## 7. Hazards") -> [String] {

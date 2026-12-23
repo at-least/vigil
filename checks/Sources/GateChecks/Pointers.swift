@@ -38,7 +38,8 @@ func hazardNumbers(_ files: [RepositoryFile]) -> [Finding] {
         finding(
           specPath, line,
           "numbers this hazard \(number), want \(wanted), the next after the one before it: write \(wanted), and in "
-            + "each text that means this hazard too (`git grep -i 'hazard \(number)'` lists them)"))
+            + "each text that means this hazard too (`git grep -iE 'hazards?\\b.*\\b\(number)\\b'` lists them)"
+        ))
     }
     wanted += 1
   }
