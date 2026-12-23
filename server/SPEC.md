@@ -941,9 +941,11 @@ and ingest samples by, 6.3: no tool sets them, as they change what every later r
 manifest hands the build's `VIGIL_VERSION` to the one C target, `CVersion`, as a macro, and any other build says `dev`), `help`.
 Built with swift-argument-parser; a mistake is answered in the command's own words with exit 2, and an unknown project
 is named. A setting a command cannot work with is refused before it does anything, exit 2, in words that name the
-setting, its value and the fix, never a library's error alone: a `DATABASE_PATH` whose directory does not exist or
-cannot be written, that is a directory, a file the user cannot write, no database or no file at all (but for
-`init`); a `BLOB_DIR` that does not exist (but for `init`, which makes it) or takes no file (every command writes and
+setting, its value and the fix, never a library's error alone; what stands at `DATABASE_PATH` or on the way to
+it is named before any right to it, since the fix of a right is wrong for a device: a `DATABASE_PATH` whose directory does not exist or
+cannot be written, that is a directory, a device, a pipe or a socket, a link that leads to nothing, a path through
+something that is no directory, a file the user cannot write, no database or no file at all (but for
+`init`); a `BLOB_DIR` that does not exist (but for `init`, which makes it with a new database) or takes no file (every command writes and
 deletes one file there, so a batch never meets it first as a 500), or that `serve` cannot lock or another `serve`
 holds; a `LISTEN_ADDR` that is not `<host>:<port>` split at its last colon (an IPv6 host stands in brackets), whose port is
 past 65535, where another process listens or whose host is none of the machine's (HTTP hands the entry a
