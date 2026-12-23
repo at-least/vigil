@@ -15,7 +15,7 @@ import vigil.sdk.api.SendRecords
 /** Launches over one directory, each of which may end before its recorder's first tick. */
 class LaunchTest {
     /** The test's own folder, deleted with all it holds at its end, passed or failed. */
-    @get:Rule val folder = TemporaryFolder()
+    @get:Rule val folder: TemporaryFolder = TemporaryFolder.builder().assureDeletion().build()
 
     private val dir: File
         get() = folder.root

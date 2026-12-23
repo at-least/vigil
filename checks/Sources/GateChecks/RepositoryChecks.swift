@@ -842,38 +842,90 @@ func gateDependencies(_ files: [RepositoryFile]) -> [Finding] {
 
 // MARK: - The tests' folders
 
-/// The one file under a Tests/ folder that may name the temporary folder: it holds the trait its package's tests have
-/// their folders by. The other packages' ways are in sources of theirs, which the tests take.
-private let swiftSDKTestSupport = "sdk/swift/Tests/VigilSDKTests/Support.swift"
+/// A package's tests, and the one way that each of them has a folder of its own.
+private struct TestsOfAPackage: Sendable {
+  /// What the path of each of its tests begins with.
+  var place: String
+  /// The names by which a test takes the temporary folder itself, or makes something there.
+  var names: [String]
+  /// The one file of `place` that may take it, as it gives the others their folders; nil where that is none of the tests'.
+  var givesTheFolders: String?
+  /// The mend as the text to write, in the test target of a name.
+  var mend: @Sendable (_ target: String) -> String
+}
+
+private let swiftNames = [".temporaryDirectory", "NSTemporaryDirectory", "mkdtemp"]
+private let kotlinNames = [
+  "createTempDirectory", "createTempFile", "createTempDir(", "java.io.tmpdir",
+  // JUnit's rule made so says nothing of a folder it could not delete
+  "TemporaryFolder()",
+]
+
+private let kotlinRule: @Sendable (String) -> String = { _ in
+  "`import org.junit.Rule`, `import org.junit.rules.TemporaryFolder`, in the class "
+    + "`@get:Rule val folder: TemporaryFolder = TemporaryFolder.builder().assureDeletion().build()`, and `folder.root` in the test"
+}
+
+private let testsOfThePackages = [
+  TestsOfAPackage(
+    place: "server/Tests/", names: swiftNames,
+    mend: {
+      "`import VigilHarness`, `try await withFolder { folder in … }` in the test, and \"VigilHarness\" among the "
+        + "dependencies of \($0) in server/Package.swift"
+    }),
+  TestsOfAPackage(
+    place: "checks/Tests/", names: swiftNames,
+    mend: {
+      "`import TestFolder`, `try withFolder { folder in … }` in the test, and \"TestFolder\" among the dependencies of "
+        + "\($0) in checks/Package.swift"
+    }),
+  TestsOfAPackage(
+    place: "sdk/swift/Tests/", names: swiftNames,
+    givesTheFolders: "sdk/swift/Tests/VigilSDKTests/Support.swift",
+    mend: { _ in
+      "`@Test(.ownFolder)` before the test's `func` and `let folder = try temporaryDirectory()` in it, both of the "
+        + "target's own Support.swift"
+    }),
+  // its tests make no file yet, and it can depend on neither of the packages that have a `withFolder`
+  TestsOfAPackage(
+    place: "sdk/swift-server/Tests/", names: swiftNames,
+    givesTheFolders: "sdk/swift-server/Tests/VigilServerTests/TestFolder.swift",
+    mend: { _ in
+      "`try withFolder { folder in … }` in the test, and, where the package has none yet, that function in "
+        + "sdk/swift-server/Tests/VigilServerTests/TestFolder.swift, the one file there that may take the temporary "
+        + "folder: a copy of checks/Sources/TestFolder/TestFolder.swift without its two `public`"
+    }),
+  TestsOfAPackage(place: "sdk/android/src/test/", names: kotlinNames, mend: kotlinRule),
+  TestsOfAPackage(place: "e2e/trace/", names: kotlinNames, mend: kotlinRule),
+]
 
 /// A test that makes a file or a folder in the temporary folder by itself leaves it there where it fails, or always, and
-/// each run adds to it: a folder of the test's own is deleted at its end, by one function a package.
+/// each run adds to it: a folder of the test's own is deleted at its end, by one way a package. It goes by the names of
+/// `swiftNames` and `kotlinNames` alone.
 func testFolders(_ files: [RepositoryFile]) -> [Finding] {
-  files.flatMap { file -> [Finding] in
-    let names: [String]
-    let way: String
-    switch file.fileExtension {
-    case ".swift" where file.path.contains("/Tests/") && file.path != swiftSDKTestSupport:
-      names = [".temporaryDirectory", "NSTemporaryDirectory"]
-      way =
-        if file.path.hasPrefix("sdk/swift/") {
-          "@Test(.ownFolder) and temporaryDirectory()"
-        } else if file.path.hasPrefix("checks/") {
-          "TestFolder's withFolder { folder in … }"
-        } else {
-          "VigilHarness's withFolder { folder in … }"
-        }
-    case ".kt" where file.path.contains("/src/test/") || file.path.hasPrefix("e2e/trace/"):
-      names = ["createTempDirectory", "createTempFile", "java.io.tmpdir"]
-      way = "JUnit's `@get:Rule val folder = TemporaryFolder()`"
-    default: return []
+  testsOfThePackages.flatMap { tests -> [Finding] in
+    let read = files.filter {
+      $0.path.hasPrefix(tests.place) && [".swift", ".kt"].contains($0.fileExtension)
     }
-    return names.flatMap { name in
-      file.bytes.offsets(of: name).map {
-        finding(
-          file.path, file.bytes.line(of: $0),
-          "\(name) in a test, whose files stay in the temporary folder after it: make them in a folder of the test's own, "
-            + "deleted at its end, by \(way)")
+    guard !read.isEmpty else {
+      return [
+        Finding(
+          place: tests.place,
+          message:
+            "holds no test among the files read, so the check of the tests' folders reads too little: run RunGateChecks "
+            + "from the repository's root, or correct testsOfThePackages in "
+            + "checks/Sources/GateChecks/RepositoryChecks.swift if the tests moved")
+      ]
+    }
+    return read.filter { $0.path != tests.givesTheFolders }.flatMap { file in
+      let target = file.path.dropFirst(tests.place.count).prefix { $0 != "/" }
+      return tests.names.flatMap { name in
+        file.bytes.offsets(of: name).map {
+          finding(
+            file.path, file.bytes.line(of: $0),
+            "\(name) in a test, whose files may stay in the temporary folder after it: make them in a folder of the test's "
+              + "own, deleted at its end. Write \(tests.mend(String(target)))")
+        }
       }
     }
   }

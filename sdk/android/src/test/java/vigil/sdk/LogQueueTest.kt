@@ -17,7 +17,7 @@ import vigil.sdk.api.LoggedError
 
 class LogQueueTest {
     /** The test's own folder, deleted with all it holds at its end, passed or failed. */
-    @get:Rule val folder = TemporaryFolder()
+    @get:Rule val folder: TemporaryFolder = TemporaryFolder.builder().assureDeletion().build()
 
     private val dir: File
         get() = folder.root

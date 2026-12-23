@@ -1622,18 +1622,19 @@ Each was met in the Go server this one replaces or in the Swift ports, but 16, w
   run's database. Every process of a test's folder reads the test's own clock
   (`ServerClock`), which stands still until the test moves it, so no test rests on how long its steps take; a test that
   reads back lines a real device stamped, as the iOS app's does, runs its server on the machine's
-  (`withServerOnTheMachinesClock`). At most `testsAtOnce` of them hold a folder, and so run servers, at once
-  (`withFolder`); the rest wait. The gate's import and manifest checks keep them from Store, Blobs, OneSQLite or a
-  decision target. They are written from this file.
+  (`withServerOnTheMachinesClock`). At most `testsAtOnce` of the server's tests hold a folder at once (`withFolder`),
+  these with their servers and the unit tests that write files alike; the rest wait. The gate's import and manifest checks
+  keep AcceptanceTests from Store, Blobs, OneSQLite or a decision target. They are written from this file.
 - **Each acceptance test is seen failing** on a planted mutation of the code that decides it, before its stage is
   committed.
 - **Unit tests** of the decision targets take values and no database. `Store` tests and `Service`'s, which hold what a
   call writes, write a SQLite file of their own. The readers' tests read the recorded answers of the platforms' tools
   under server/testdata.
 - **A test's files**: a test of any package that writes one makes it in a folder of its own, deleted at the test's end,
-  passed or failed, and closes a store and ends an SDK's recorder before that. The server's take the folder by VigilHarness's `withFolder`, checks/'s
-  by TestFolder's, the Swift SDK's by the trait `.ownFolder`, which its `temporaryDirectory()` asks for, and the Kotlin
-  ones by JUnit's `TemporaryFolder` rule. The repository's checks refuse a test that takes the temporary folder itself.
+  passed or failed, and closes a store and ends an SDK's recorder before that. The server's take the folder by
+  VigilHarness's `withFolder`, checks/'s by TestFolder's, the Swift SDK's by the trait `.ownFolder`, which its
+  `temporaryDirectory()` asks for, and the Kotlin ones by JUnit's `TemporaryFolder` rule with `assureDeletion()`. A folder
+  that cannot be deleted fails the test. The repository's checks refuse a test that takes the temporary folder itself.
 - **The API**: GenerateAPITests holds the generated files to the schemas of sdk/swift/Schema, and OneRPC's own tests
   hold its wire format on Linux's and Apple's Foundation and in Kotlin; `Ingest.plan`'s unit tests hold what ingest
   refuses, skips and counts; AcceptanceTests on macOS (the SDK is Apple's alone) runs the Swift SDK's real queue and
@@ -1713,8 +1714,10 @@ Each was met in the Go server this one replaces or in the Swift ports, but 16, w
   - No text marks whose decision a sentence is, with a date or without: a test named for the behavior holds it, and
     the sentence keeps its reason. Read in the documents, the sources (Kotlin, Swift), the scripts, the workflow and Gradle files, and deploy's units.
   - A symbol file has one name in every text and identifier.
-  - No Swift or Kotlin test takes the system's temporary folder itself, as what it makes there stays after it. The Swift
-    SDK's tests' Support.swift alone does, to make each test the folder that is deleted at its end.
+  - No Swift or Kotlin test takes the system's temporary folder itself, as what it makes there stays after it. The check
+    goes by the names it lists (`swiftNames`, `kotlinNames` in checks/Sources/GateChecks/RepositoryChecks.swift), so a
+    way to it by another name is not seen. In each of the two Swift SDKs' tests the one file that gives a test its folder
+    may take it.
   - A Swift file whose first line ends `(THIRD_PARTY_NOTICES.md).` is named in THIRD_PARTY_NOTICES.md, by its path,
     a `{A,B}.swift` list or its folder's `*.swift`.
   - No file under a testdata folder holds a home directory's path with an account's name; `shared` stands for one.

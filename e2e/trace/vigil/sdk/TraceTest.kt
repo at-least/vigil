@@ -19,7 +19,7 @@ import vigil.sdk.api.SendRecords
  */
 class TraceTest {
     /** The test's own folder, deleted with all it holds at its end, passed or failed. */
-    @get:Rule val folder = TemporaryFolder()
+    @get:Rule val folder: TemporaryFolder = TemporaryFolder.builder().assureDeletion().build()
 
     @Test
     fun anOperationsRequestsCarryItsTrace() {
@@ -90,7 +90,7 @@ class TraceTest {
                 )
             return work(app).also { app.tickNow() }
         } finally {
-            executor.shutdownNow()
+            endAll(listOf(executor))
         }
     }
 

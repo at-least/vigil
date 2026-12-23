@@ -14,20 +14,26 @@ private func readerFuzz(seed: [String], environment: [String]) throws -> (
     environment: environment, in: server)
 }
 
-@Test func aFuzzRunSaysItsSeedAndWhereItsInputIsBeforeItReadsAny() throws {
-  let ran = try readerFuzz(seed: ["7"], environment: ["SWIFT_DETERMINISTIC_HASHING=1"])
-  let lines = ran.text.split(separator: "\n")
-  let first = try #require(lines.first)
-  let input = try #require(
-    first.wholeMatch(of: /ReaderFuzz: seed 7, .+; the input being read is (\/.+)/)?.1, "\(first)")
-  #if os(Linux)
-    #expect(first.contains("its address space held to 4096 MiB"))
-  #endif
-  let folder = URL(filePath: String(input)).deletingLastPathComponent()
-  #expect(FileManager.default.fileExists(atPath: folder.path))
-  try FileManager.default.removeItem(at: folder)
-  #expect(lines.last?.hasPrefix("ReaderFuzz: no fixture ") == true, "\(ran.text)")
-  #expect(ran.end == .exited(1))
+@Test func aFuzzRunSaysItsSeedAndWhereItsInputIsBeforeItReadsAny() async throws {
+  // a run that ends early leaves the folder of its input, whose place it says
+  try await withFolder { folder in
+    let ran = try readerFuzz(
+      seed: ["7"], environment: ["SWIFT_DETERMINISTIC_HASHING=1", "TMPDIR=\(folder.path)"])
+    let lines = ran.text.split(separator: "\n")
+    let first = try #require(lines.first)
+    let input = try #require(
+      first.wholeMatch(of: /ReaderFuzz: seed 7, .+; the input being read is (\/.+)/)?.1, "\(first)")
+    #if os(Linux)
+      #expect(first.contains("its address space held to 4096 MiB"))
+    #endif
+    let ofTheInput = URL(filePath: String(input)).deletingLastPathComponent()
+    #expect(FileManager.default.fileExists(atPath: ofTheInput.path))
+    #expect(
+      ofTheInput.deletingLastPathComponent().resolvingSymlinksInPath().path
+        == folder.resolvingSymlinksInPath().path)
+    #expect(lines.last?.hasPrefix("ReaderFuzz: no fixture ") == true, "\(ran.text)")
+    #expect(ran.end == .exited(1))
+  }
 }
 
 @Test func aFuzzRunWhoseHashingIsNotFixedIsRefused() throws {

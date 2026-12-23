@@ -828,30 +828,95 @@ private let adminSource = RepositoryFile(
   #expect(gateDependencies([]).map(\.place) == [path])
 }
 
-@Test func aTestThatMakesItsOwnPlaceInTheTemporaryFolderIsRefused() {
-  let swift = "import Foundation\nlet path = FileManager.default.temporary" + "Directory"
-  let kotlin = "val dir = Files." + "createTempDirectory(\"vigil\")"
-  let findings = testFolders([
+/// One file of tests for each package, by its path, of these texts.
+private func tests(swift: String, kotlin: String) -> [RepositoryFile] {
+  [
     RepositoryFile(path: "server/Tests/StoreTests/StoreTests.swift", text: swift),
     RepositoryFile(path: "checks/Tests/ATests/A.swift", text: swift),
     RepositoryFile(path: "sdk/swift/Tests/VigilSDKTests/LogQueueTests.swift", text: swift),
+    RepositoryFile(path: "sdk/swift-server/Tests/VigilServerTests/QueueTests.swift", text: swift),
     RepositoryFile(path: "sdk/android/src/test/java/vigil/sdk/ATest.kt", text: kotlin),
     RepositoryFile(path: "e2e/trace/vigil/sdk/TraceTest.kt", text: kotlin),
-    // the packages' one way each, and what is no test
-    RepositoryFile(path: "sdk/swift/Tests/VigilSDKTests/Support.swift", text: swift),
-    RepositoryFile(path: "server/Sources/VigilHarness/Harness.swift", text: swift),
-    RepositoryFile(
-      path: "sdk/swift/Tests/VigilSDKTests/A.swift", text: "let dir = try temporaryDirectory()"),
-  ])
+  ]
+}
+
+@Test func aTestThatMakesItsOwnPlaceInTheTemporaryFolderIsRefused() {
+  // each name in two parts, as this file is a test too
+  let (swift, kotlin) = (".temporary" + "Directory", "createTemp" + "Directory")
+  let findings = testFolders(
+    tests(
+      swift: "import Foundation\nlet path = FileManager.default\(swift)",
+      kotlin: "val dir = Files.\(kotlin)(\"vigil\")") + [
+        // the packages' one way each, and what is no test
+        RepositoryFile(
+          path: "sdk/swift/Tests/VigilSDKTests/Support.swift", text: "FileManager.default\(swift)"),
+        RepositoryFile(
+          path: "sdk/swift-server/Tests/VigilServerTests/TestFolder.swift",
+          text: "FileManager.default\(swift)"),
+        RepositoryFile(
+          path: "server/Sources/VigilHarness/Harness.swift", text: "FileManager.default\(swift)"),
+        RepositoryFile(
+          path: "sdk/swift/Tests/VigilSDKTests/A.swift", text: "let dir = try temporaryDirectory()"),
+      ])
+  func said(_ place: String, _ name: String, _ mend: String) -> Finding {
+    Finding(
+      place: place,
+      message:
+        "\(name) in a test, whose files may stay in the temporary folder after it: make them in a folder of the "
+        + "test's own, deleted at its end. Write \(mend)")
+  }
+  let ofJUnit =
+    "`import org.junit.Rule`, `import org.junit.rules.TemporaryFolder`, in the class `@get:Rule val folder: TemporaryFolder = "
+    + "TemporaryFolder.builder().assureDeletion().build()`, and `folder.root` in the test"
   #expect(
-    findings.map(\.place) == [
-      "server/Tests/StoreTests/StoreTests.swift:2", "checks/Tests/ATests/A.swift:2",
-      "sdk/swift/Tests/VigilSDKTests/LogQueueTests.swift:2",
-      "sdk/android/src/test/java/vigil/sdk/ATest.kt:1", "e2e/trace/vigil/sdk/TraceTest.kt:1",
+    findings == [
+      said(
+        "server/Tests/StoreTests/StoreTests.swift:2", swift,
+        "`import VigilHarness`, `try await withFolder { folder in … }` in the test, and \"VigilHarness\" among the "
+          + "dependencies of StoreTests in server/Package.swift"),
+      said(
+        "checks/Tests/ATests/A.swift:2", swift,
+        "`import TestFolder`, `try withFolder { folder in … }` in the test, and \"TestFolder\" among the dependencies "
+          + "of ATests in checks/Package.swift"),
+      said(
+        "sdk/swift/Tests/VigilSDKTests/LogQueueTests.swift:2", swift,
+        "`@Test(.ownFolder)` before the test's `func` and `let folder = try temporaryDirectory()` in it, both of the "
+          + "target's own Support.swift"),
+      said(
+        "sdk/swift-server/Tests/VigilServerTests/QueueTests.swift:2", swift,
+        "`try withFolder { folder in … }` in the test, and, where the package has none yet, that function in "
+          + "sdk/swift-server/Tests/VigilServerTests/TestFolder.swift, the one file there that may take the temporary "
+          + "folder: a copy of checks/Sources/TestFolder/TestFolder.swift without its two `public`"),
+      said("sdk/android/src/test/java/vigil/sdk/ATest.kt:1", kotlin, ofJUnit),
+      said("e2e/trace/vigil/sdk/TraceTest.kt:1", kotlin, ofJUnit),
     ])
-  #expect(
-    findings.first?.message == ".temporary"
-      + "Directory in a test, whose files stay in the temporary folder after it: "
-      + "make them in a folder of the test's own, deleted at its end, by VigilHarness's withFolder { folder in … }"
-  )
+}
+
+@Test func eachNameOfTheTemporaryFolderIsRefused() {
+  for name in [".temporary" + "Directory", "NSTemporary" + "Directory", "mkd" + "temp"] {
+    let places = testFolders(tests(swift: name, kotlin: "")).map(\.place)
+    #expect(places.count == 4, "\(name): \(places)")
+  }
+  for name in [
+    "createTemp" + "Directory", "createTemp" + "File", "createTemp" + "Dir(", "java.io.tmp" + "dir",
+    "TemporaryFolder" + "()",
+  ] {
+    let places = testFolders(tests(swift: "", kotlin: name)).map(\.place)
+    #expect(places.count == 2, "\(name): \(places)")
+  }
+}
+
+@Test func theCheckOfTheTestsFoldersSaysWhichTestsItDidNotRead() {
+  let all = tests(swift: "", kotlin: "")
+  #expect(testFolders(all) == [])
+  let places = [
+    "server/Tests/", "checks/Tests/", "sdk/swift/Tests/", "sdk/swift-server/Tests/",
+    "sdk/android/src/test/", "e2e/trace/",
+  ]
+  #expect(testFolders([]).map(\.place) == places)
+  for (index, place) in places.enumerated() {
+    var others = all
+    others.remove(at: index)
+    #expect(testFolders(others).map(\.place) == [place])
+  }
 }
