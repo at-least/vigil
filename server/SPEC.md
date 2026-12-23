@@ -1637,6 +1637,8 @@ Each was met in the Go server this one replaces or in the Swift ports, but 16, w
     row), so a record's weight is bounded where it is read, and so is each sum of weights. SQLite fails a sum that
     passes an Int64, and the pass that asked it with it: a row a caller's own number is added to stays at
     `maxStoredCount` (section 3).
+    An acceptance test sends each number of the two schemas, whose fields it reads, at the ends of what its field holds,
+    then a look, a daily pass and every query read what was stored.
 
 ## 8. How it is verified
 

@@ -1,0 +1,252 @@
+import Foundation
+import Testing
+import VigilHarness
+import VigilWire
+
+/// A number of a batch, as the schema names it.
+struct SentNumber: Hashable, Comparable {
+  /// Its type and name, as `LogLine.at`.
+  var field: String
+  /// The schema's type of it: `Int`, `Int64`, `Double` or `Date`.
+  var type: String
+
+  static func < (a: SentNumber, b: SentNumber) -> Bool { a.field < b.field }
+
+  /// What is sent of it: 0, the ends of what its field holds, and what lies just inside or past what it means. An Int64's
+  /// end is a time's too: a body holds a time as a number.
+  var values: [String] {
+    let whole = ["0", "1", "-1", "2147483648", String(Int64.min), String(Int64.max)]
+    return switch type {
+    // the first and the last millisecond of the years the API takes
+    case "Date": whole + ["-377705116800000", "253402300799999"]
+    case "Double": ["0", "1e-300", "0.0000009", "0.000001", "1", "-1", "1.7976931348623157e308"]
+    default: whole
+    }
+  }
+}
+
+/// Batches that hold a number each, by the number, of a schema's.
+struct NumberSample {
+  /// The number of the schema.
+  var field: String
+  /// A new batch that holds the number once by its key: each call's records are others.
+  var batch: (_ index: Int) throws -> Data
+
+  var key: String { field.split(separator: ".").last.map(String.init) ?? field }
+
+  /// A batch with `value` where it holds the number.
+  func batch(_ index: Int, holding value: String) throws -> Data {
+    let text = String(decoding: try batch(index), as: UTF8.self)
+    let place = try Regex("\"\(key)\":-?[0-9][-+0-9.eE]*")
+    guard text.matches(of: place).count == 1 else {
+      throw HarnessError(description: "\(field): one place of \(key) is wanted in \(text)")
+    }
+    return Data(text.replacing(place, with: "\"\(key)\":\(value)").utf8)
+  }
+}
+
+/// Every number a caller may send by a schema's methods, read off the schema: each field, of a type an `Input` leads to,
+/// whose own type is neither a text, a Bool nor one the schema declares.
+func sentNumbers(ofSchema folder: String) throws -> [SentNumber] {
+  let text = try String(
+    contentsOf: checkout.appending(path: "sdk/swift/Schema/\(folder)/Batches.swift"),
+    encoding: .utf8)
+  var members: [String: [(name: String, type: String)]] = [:]
+  var owner = ""
+  for line in text.split(separator: "\n") {
+    if let declared = line.firstMatch(of: /^\s*(?:struct|enum) (\w+)/) {
+      owner = String(declared.1)
+      // each method's own is another, and all are one's to start from
+      members[owner, default: []] += []
+    } else if let field = line.firstMatch(of: /^\s+var (\w+): \[?(\w+)\??\]?\??$/) {
+      members[owner]?.append((String(field.1), String(field.2)))
+    } else if let one = line.firstMatch(of: /^\s+case (\w+)\((\w+)\)$/) {
+      members[owner]?.append((String(one.1), String(one.2)))
+    } else if line.firstMatch(of: /^\s+var\s/) != nil {
+      throw HarnessError(description: "\(folder): a field this test cannot read: \(line)")
+    }
+  }
+  var numbers: Set<SentNumber> = []
+  var reached: Set<String> = ["Input"]
+  var next = ["Input"]
+  while let type = next.popLast() {
+    for member in members[type] ?? [] {
+      if members[member.type] != nil {
+        if reached.insert(member.type).inserted { next.append(member.type) }
+      } else if !["String", "Bool"].contains(member.type) {
+        numbers.insert(SentNumber(field: "\(type).\(member.name)", type: member.type))
+      }
+    }
+  }
+  return numbers.sorted()
+}
+
+/// A batch of each number an app sends.
+private func appSamples() -> [NumberSample] {
+  func sample(_ field: String, _ batch: @escaping (Int) throws -> Data) -> NumberSample {
+    NumberSample(field: field, batch: batch)
+  }
+  func exit(_ field: String) -> NumberSample {
+    sample(field) { try makeBatch(exits: [javaCrash(pid: Int32($0 + 1), message: "x")]) }
+  }
+  func logged(_ field: String, _ site: API.LogSite) -> NumberSample {
+    sample(field) { index in
+      try makeBatch(logged: [
+        API.LoggedError(
+          at: at(runStartMilliseconds + Int64(index)), severity: .error, message: "no stock",
+          count: 1, site: site)
+      ])
+    }
+  }
+  let swift = API.LogSite.swift(
+    API.SwiftSite(fileID: "Shop/Cart.swift", function: "load()", line: 7))
+  let jvm = API.LogSite.jvm(
+    API.JVMSite(frames: [
+      API.JVMFrame(className: "app.shop.Cart", method: "load", file: "Cart.kt", line: 8)
+    ]))
+  let run = { (index: Int) in try makeBatch(operations: [operation(span: index + 1)]) }
+  return [
+    sample("Launch.rate") { _ in try makeBatch(start: true) },
+    sample("LogLine.at") { _ in try makeBatch(logs: [log(0, .info, "a")]) },
+    sample("LogLine.contextOf") {
+      try makeBatch(
+        logs: [log(0, .info, "a", contextOf: 1)],
+        operations: [operation(span: 100 + $0, outcome: .failed, reason: "http 500")],
+        sampled: false)
+    },
+    sample("Operation.start", run), sample("Operation.durationMs", run),
+    sample("Operation.count", run),
+    logged("LoggedError.at", swift), logged("LoggedError.count", swift),
+    logged("SwiftSite.line", swift), logged("JVMFrame.line", jvm),
+    exit("AndroidExit.reason"), exit("AndroidExit.status"), exit("AndroidExit.importance"),
+    exit("AndroidExit.pssKB"), exit("AndroidExit.rssKB"), exit("AndroidExit.at"),
+    exit("AndroidExit.pid"),
+  ]
+}
+
+/// Whatever number a client or a server's SDK sends, at the ends of what its field holds, is stored or refused by the
+/// name of its field, and nothing that reads it later ends the server: a look, a daily pass and every answer. The fields
+/// are read off the two schemas, so one added to them fails here until a batch holds it.
+@Test func everyNumberSentIsStoredOrRefusedByItsFieldAndEndsNothing() async throws {
+  let schemas = [("v1", appSamples()), ("server-v1", serverSamples())]
+  for (schema, samples) in schemas {
+    let sampled = Set(samples.map(\.field)).sorted()
+    #expect(sampled == (try sentNumbers(ofSchema: schema).map(\.field)), "\(schema)")
+  }
+  let credentials = Credentials()
+  try await withFolder { folder in
+    try await withServer(in: folder) { server in
+      let appKey = try await createProject(server, "shop")
+      let serverKey = try await createServerKey(server, "shop")
+      await credentials.set(
+        key: appKey, ci: "", agent: try await createToken(server, "daily-agent"))
+      // what the samples are sent of is each service's second release, so it is compared with a first
+      for version in ["1.3.0", "1.4.0"] {
+        try await launches(server, key: appKey, version: version, count: 4)
+      }
+      func send(_ body: Data, _ schema: String) async throws -> Response {
+        let (path, key) =
+          schema == "v1" ? (API.SendRecords.path, appKey) : (sendServerRecordsPath, serverKey)
+        return try await server.send(
+          .post, "/" + path, headers: [(name: "Authorization", value: "Bearer \(key)")], body: body)
+      }
+      for sample in serverSamples() {
+        let first = String(decoding: try sample.batch(0), as: UTF8.self).replacing(c1, with: c2)
+        #expect(try await send(Data(first.utf8), "server-v1").status == 200, "\(sample.field)")
+      }
+      var index = 0
+      for (schema, samples) in schemas {
+        let numbers = try sentNumbers(ofSchema: schema)
+        for sample in samples {
+          // the clock stands, and a project may call so many times a second
+          try server.clock.advance(seconds: 1)
+          for value in numbers.first(where: { $0.field == sample.field })?.values ?? [] {
+            index += 1
+            let answer = try await send(try sample.batch(index, holding: value), schema)
+            guard answer.status != 200 else { continue }
+            let words =
+              "\(sample.field) of \(value): \(String(decoding: answer.body, as: UTF8.self))"
+            #expect(answer.status == 400, "\(words)")
+            let named = try errors(answer.body).first?.source?.parameter.split(separator: ".").last
+            #expect(named.map(String.init) == sample.key, "\(words)")
+          }
+        }
+      }
+      try await waitForTheWorker(server)
+      try await askEverything(server, token: await credentials.agent)
+    }
+    // the first releases' deploys are decided, then the server's second, and at last the app's, its first day swept
+    for hours in [2, 30, 24 * 40] as [Int64] {
+      try await withServer(in: folder, clockOffsetSeconds: hours * hourSeconds) { server in
+        try await waitForTheStartPasses(server)
+        try await askEverything(server, token: await credentials.agent)
+        let stopped = try server.journal().filter {
+          $0.contains(#": stopped""#) || $0.contains(#": failed""#)
+        }
+        #expect(stopped.isEmpty, "\(hours) h: \(stopped)")
+        let isDecided = try server.journal().contains { $0.contains(#""msg":"verdict""#) }
+        #expect(isDecided, "\(hours) h")
+      }
+    }
+  }
+}
+
+/// Asks each query of an agent, of each service, and each finding's brief.
+private func askEverything(_ server: Server, token: String) async throws {
+  try await must(server, token: token, ["status"])
+  for finding in try await work(server, token: token, all: true) {
+    try await must(server, token: token, ["brief", "--id", finding.id])
+  }
+  try await must(
+    server, token: token,
+    ["trace", "--project", "shop", "--id", "4bf92f3577b34da6a3ce929d0e0e4736"])
+  for service in ["android", "shop-api"] {
+    let asked = ["--project", "shop", "--service", service]
+    try await must(server, token: token, ["operations"] + asked + wholeRun)
+    let groups = try await lines(server, token: token, ["groups"] + asked + wholeRun)
+    for group in try groups.records("groups").values("id").compactMap(\.self) {
+      let events = try await lines(
+        server, token: token, ["groups", "--group", group] + asked + wholeRun)
+      for event in try events.records("events").values("event").compactMap(\.self) {
+        try await must(server, token: token, ["event", "--id", event])
+      }
+    }
+    // the days the numbers sent as times are in: the first the API takes is before any a call can name
+    for day in ["1970-01-01", "9999-12-31"] {
+      let window = ["--from", "\(day)T00:00:00Z", "--to", "\(day)T23:59:59Z"]
+      try await must(server, token: token, ["logs"] + asked + window)
+    }
+  }
+}
+
+/// Whatever number or time a call gives a query, it is answered or refused, and the server answers the next.
+@Test func everyNumberOfACallIsAnsweredOrRefused() async throws {
+  try await withServer { server in
+    let key = try await createProject(server, "shop")
+    let agent = try await createToken(server, "daily-agent")
+    try await launches(server, key: key, version: "1.0", count: 1, exits: [crashG(1)])
+    let whole = ["-9223372036854775808", "-1", "0", "9223372036854775807", "9223372036854775808"]
+    // the years a time is read in, whose ends lie further apart than an Int64 of microseconds
+    let times = ["0000-01-01T00:00:00Z", "0001-01-03T00:00:00Z", "294247-01-10T04:00:54Z"]
+    let service = ["--project", "shop", "--service", "android"]
+    var calls: [[String]] = []
+    for value in whole {
+      calls += [["event", "--id", value], ["event", "--id", "1", "--skip", value]]
+      calls += [["findings", "--cursor", value], ["groups", "--group", value] + service]
+      calls += ["groups", "operations", "logs"].map { [$0, "--skip", value] + service }
+      calls += [["logs", "--limit", value] + service, ["brief", "--id", value]]
+    }
+    for name in ["groups", "operations", "logs"] {
+      for from in times {
+        calls += [[name, "--from", from] + service, [name, "--to", from] + service]
+        calls += times.map { [name, "--from", from, "--to", $0] + service }
+      }
+    }
+    for call in calls {
+      let run = try await verb(server, token: agent, call)
+      #expect([.exited(0), .exited(2)].contains(run.end), "\(call): \(run.end) \(run.stderr)")
+      #expect(!run.stderr.contains(#""status":"5"#), "\(call): \(run.stderr)")
+    }
+    try await must(server, token: agent, ["status"])
+  }
+}
