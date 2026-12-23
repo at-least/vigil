@@ -139,7 +139,8 @@ private func rows(_ sampled: Int, at rate: SamplingRate, others: Int = 0) -> Row
     DebugID(kind: .elf, id: "c0ffee"), DebugID(kind: .r8Mapping, id: "5cb7")
   )
   let week = UnsymbolicatedWeek(
-    Unsymbolicated(errors: 1, missing: [library, mapping]), lastMinute: now.minute, gaps: [mapping])
+    Unsymbolicated(errors: 1, missing: [library, mapping]), lastMinute: now.minute,
+    newest: ReportID(rawValue: 7), gaps: [mapping])
   func lines(_ week: UnsymbolicatedWeek?) -> [StatusLine] {
     var project = sending("shop")
     project.services[0].unsymbolicatedWeek = week
@@ -150,6 +151,7 @@ private func rows(_ sampled: Int, at rate: SamplingRate, others: Int = 0) -> Row
   // a file is awaited while the release step owes it, whatever the errors lacked
   #expect(week.awaited == [mapping])
   #expect(week.settled == [library])
+  #expect(week.newest == ReportID(rawValue: 7))
   // the minute is counted while any of it is within the week
   #expect(
     week.endsAt

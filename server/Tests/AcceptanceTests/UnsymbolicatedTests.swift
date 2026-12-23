@@ -402,6 +402,7 @@ func platformCrash(_ number: Int, version: String, build: String? = nil) throws 
       let line = try #require(settled.first)
       #expect(line.words.contains("none is missing now, "), "\(line.words)")
       #expect(!line.words.contains("vigil brief"), "\(line.words)")
+      #expect(line.words.contains(": vigil event --id 1, the newest error, "), "\(line.words)")
       #expect(try await !brief(server, token: agent, "setup-shop").contains(libcrasher))
     }
     try await withServer(in: folder, clockOffsetSeconds: 8 * daySeconds) { server in
@@ -410,6 +411,28 @@ func platformCrash(_ number: Int, version: String, build: String? = nil) throws 
       let later = try await status(server, token: agent).standing.map(\.line)
       #expect(!later.contains("unsymbolicated"), "\(later)")
     }
+  }
+}
+
+/// A file that was there and could not be read is no gap of the release step, and its uploader was told nothing: `status`
+/// names the newest error it left unread, whose `event` says why.
+@Test func statusLeadsToWhyAnUploadedFileNamedNothing() async throws {
+  try await withServer { server in
+    let key = try await createProject(server, "shop")
+    let agent = try await createToken(server, "daily-agent")
+    let ci = try await createToken(server, "release-step", scope: "ci")
+    // lines each looked past to the end of all of them: more steps than a mapping of its size may take
+    let costly = mappingNamed(
+      otherMapID, "A -> a:\n    void m() -> a\n" + String(repeating: " \n", count: 1_000_000))
+    let uploaded = try await uploadSymbolFile(server, ci: ci, project: "shop", costly)
+    try #require(uploaded.status == 200)
+    try await send(server, key: key, (1...2).map { obfuscatedCrash(pid: $0, mapID: otherMapID) })
+    let standing = try await status(server, token: agent).standing
+    let unsymbolicated = standing.first { $0.line == "unsymbolicated" }
+    let line = try #require(unsymbolicated)
+    #expect(line.words.contains(": vigil event --id 2, the newest error, "), "\(line.words)")
+    #expect(
+      try await event(server, token: agent, 2).lacked == ["\(otherMapID) past_its_budget"])
   }
 }
 

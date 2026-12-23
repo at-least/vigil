@@ -114,6 +114,11 @@ extension ReadTx {
       ($0.id, try $0.row.json("symbolication"))
     }
   }
+
+  /// The service's newest report the worker read that joined no group and kept its body.
+  public func newestKeptUngroupedReport(service: ServiceID) throws -> ReportID? {
+    try db.row(keptUngroupedReportsQuery(service: service, limit: 1)).map { try $0.raw("id") }
+  }
 }
 
 /// A row of `reports` that `ReadTx.keptUngroupedReports` reads, as the partial index over them says it. The JSON is asked
@@ -122,7 +127,7 @@ let isKeptUngrouped: SQL = """
   group_id IS NULL AND blob_key IS NOT NULL AND json_type(symbolication, '$.done') IS NOT NULL
   """
 
-/// The read of `ReadTx.keptUngroupedReports` for one service.
+/// The read of `ReadTx.keptUngroupedReports` for one service, and of its newest.
 func keptUngroupedReportsQuery(service: ServiceID, limit: Int) -> SQL {
   """
   SELECT id, symbolication FROM reports WHERE service_id = \(service.rawValue) AND \(sql: isKeptUngrouped)
