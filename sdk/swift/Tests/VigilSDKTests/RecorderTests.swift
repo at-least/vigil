@@ -53,22 +53,32 @@ extension String {
   fileprivate var shortened: String { replacing(" \(filler)", with: "") }
 }
 
-/// A test that ends while a recorder of its own sends, its timer running: the recorder has stopped before the folder
-/// goes, and the answer that comes after writes nothing.
+/// A test that ends while a recorder of its own sends, its timer running: the folder stands until the recorder has
+/// stopped, and the answer that comes after writes nothing.
 @Test(arguments: [false, true]) func aTestsFolderGoesOnceItsRecordersHaveEnded(isFailing: Bool)
   async throws
 {
   let sender = HeldSender()
   let made = Mutex<(recorder: Recorder, folder: URL, ask: HeldSender.Held)?>(nil)
   let said = Said()
+  // whether the folder stood for as long as the stop took, which its line, said on the recorder's queue, draws out: a
+  // folder deleted before the stop, or without waiting for its end, is gone within it
+  let stoodThroughTheStop = Mutex<Bool?>(nil)
   let test = try #require(Test.current)
   do {
     try await OwnFolder().provideScope(for: test, testCase: Test.Case.current) {
       let folder = try #require(OwnFolder.current).folder
+      let stands: @Sendable () -> Bool = { FileManager.default.fileExists(atPath: folder.path) }
       let recorder = endedBeforeItsFolderGoes(
         Recorder(
           dir: try temporaryDirectory(), launch: launch("2.2"), sender: sender,
-          now: { Date(timeIntervalSince1970: 1000) }, elapsedMs: { 0 }, say: { said.append($0) },
+          now: { Date(timeIntervalSince1970: 1000) }, elapsedMs: { 0 },
+          say: { line in
+            let end = ContinuousClock.now + .milliseconds(500)
+            while stands(), ContinuousClock.now < end { Thread.sleep(forTimeInterval: 0.005) }
+            stoodThroughTheStop.withLock { $0 = stands() }
+            said.append(line)
+          },
           kept: nil, budgets: nil, tickInterval: 0.05))
       recorder.start()
       let ask = try await sender.next()
@@ -86,6 +96,8 @@ extension String {
   #expect(!FileManager.default.fileExists(atPath: folder.path), "the answer made the folder again")
   // the stop at the test's end alone: a recorder still at work would have said that its folder is gone
   #expect(said.lines == ["vigil stopped recording: the test ended"])
+  let stood = stoodThroughTheStop.withLock { $0 }
+  #expect(stood == true, "the folder went before the recorder had stopped")
   #expect(sender.count == 1)
 }
 
