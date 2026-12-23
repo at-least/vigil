@@ -432,7 +432,7 @@ func symbolsSharingANameAreSortedWithoutComparingItForEach() throws {
 }
 
 /// An id is kept as text, each byte of it once a string of its own.
-@Test func aBuildIDLongerThanAnyLinkerWritesIsRefused() throws {
+@Test func aBuildIDLongerThanAnyHashIsRefusedWithItsFix() throws {
   for (length, isRead) in [(20, true), (64, true), (65, false)] {
     let bytes = Crafted.elfOfALongBuildID(length: length)
     var budget = WorkBudget(reading: bytes.count)
@@ -442,7 +442,10 @@ func symbolsSharingANameAreSortedWithoutComparingItForEach() throws {
       #expect(slices?.first?.debugID == String(repeating: "eb", count: length))
     } catch {
       #expect(!isRead, "\(length): \(error)")
-      #expect("\(error)".contains("a GNU build id of \(length) bytes"), "\(error)")
+      #expect(
+        "\(error)".hasSuffix(
+          "a GNU build id of \(length) bytes, past the 64 read: link it with --build-id=sha1"),
+        "\(error)")
     }
   }
 }
