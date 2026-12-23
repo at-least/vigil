@@ -114,11 +114,11 @@
     }
   }
 
-  /// Runs `body` with adb itself, but for its answer that Android has booted where `hasBooted`, and a stand-in for the
+  /// Runs `body` with adb itself, but for the commands `standIns` answers, cases of a shell's `case`, and a stand-in for the
   /// emulator's script, which first runs adb with the words `first` and then runs `adb devices` over and over, as an
   /// emulator runs adb commands of its own, with a line in `calls` after each.
   private func withAdb(
-    hasBooted: Bool, first: String,
+    standIns: String, first: String,
     _ body: (_ emulator: Emulator, _ calls: URL) async throws -> Void
   ) async throws {
     let android = try #require(ProcessInfo.processInfo.environment["ANDROID_HOME"])
@@ -130,13 +130,14 @@
         """
         #!/bin/sh
         case "$*" in
-          \(hasBooted ? "*getprop*) echo 1 ;;" : "")
+          \(standIns)
           *) exec "\(android)/platform-tools/adb" "$@" ;;
         esac
         """, to: sdk.appending(path: "platform-tools/adb"))
       try writeProgram(
         """
         #!/bin/sh
+        : >"$CALLS"
         "$ANDROID_HOME/platform-tools/adb" \(first)
         mkdir -p "$1/avd/running"
         echo port.serial=5554 >"$1/avd/running/pid_$$.ini"
@@ -157,7 +158,7 @@
   @Test(.enabled(if: isAdbThere, "ANDROID_HOME names no Android SDK with adb"))
   func whereTheRunsAdbServerHasEndedNoOtherIsStartedAndTheFailureSaysSo() async throws {
     let refusal = await #expect(throws: HarnessError.self) {
-      try await withAdb(hasBooted: true, first: "version") { emulator, calls in
+      try await withAdb(standIns: "*getprop*) echo 1 ;;", first: "version") { emulator, calls in
         /// adb as a test's body runs it, which has none of the run's variables.
         func adb(_ words: [String]) throws -> (end: ChildEnd, text: String) {
           try run(
@@ -190,10 +191,20 @@
   @Test(.enabled(if: isAdbThere, "ANDROID_HOME names no Android SDK with adb"))
   func anAdbServerThatEndsBeforeAndroidHasBootedIsNamedAtOnce() async throws {
     let refusal = await #expect(throws: HarnessError.self) {
-      try await withAdb(hasBooted: false, first: "kill-server") { _, _ in }
+      try await withAdb(standIns: "", first: "kill-server") { _, _ in }
     }
     let said = refusal?.description ?? ""
     #expect(said.contains("before Android had booted, the run's adb server had ended"), "\(said)")
+  }
+
+  /// 124 is timeout's, of an adb that ran past its time: the server may answer the next.
+  @Test(.enabled(if: isAdbThere, "ANDROID_HOME names no Android SDK with adb"))
+  func anAdbServerThatIsSlowToAnswerEndsNoBoot() async throws {
+    try await withAdb(
+      standIns: "*devices) exit 124 ;; *getprop*) echo 1 ;;", first: "version"
+    ) { emulator, _ in
+      #expect(emulator.serial == "emulator-5554")
+    }
   }
 
   /// The refusal holds the emulator's end, the error the test threw and the file the adb server holds outside the run's
