@@ -267,3 +267,16 @@ private func part(_ part: Int64, problems: Int = 1, isSampled: Bool = true) -> O
     #expect(cut.contains(words), "\(words): \(cut.prefix(900))")
   }
 }
+
+/// A rate is over the few sampled of a service whose problems all come, so it may be any size, and an estimate is a sum of
+/// weights: neither ends the process that answers.
+@Test func aRateAndAnEstimatePastEveryIntAreAnswered() async {
+  #expect(percent(920_001_000_000_000) == "92000100000000000%")
+  #expect(percent(0.1234) == "12%")
+  await #expect(processExitsWith: .success) {
+    #expect(percent(1e18).hasSuffix("%"))
+    #expect(percent(.infinity).hasSuffix("%"))
+    let count = Counted(sampled: Sampled(records: 1), estimated: Estimated(weight: 1e19))
+    #expect(shown(count) == "\(Int.max)/1")
+  }
+}

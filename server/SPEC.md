@@ -1623,6 +1623,14 @@ Each was met in the Go server this one replaces or in the Swift ports, but 16, w
     `problems`), and the rules' tests run at a rate under 1 with failures from installs not sampled and a rate
     changed between the windows.
 
+17. **A number from outside that an Int has no room for.** Swift ends the process where a Double that an Int cannot hold is
+    made one, and a weight, a rate and an expectation are Doubles reckoned from what a caller sent. `Int(holding:)`
+    (Domain) is the one way: the nearest whole number, held at the Int's ends. Held by the compiler: Domain has
+    initializers of the spelling of Swift's own for a Double, deprecated, which stand before Swift's in each file that
+    imports Domain, and the package builds with warnings as errors; and by a check of the gate that plants such
+    conversions. A file that does not import Domain is not held: none of those under Sources but the harness's has a
+    Double to convert.
+
 ## 8. How it is verified
 
 - **Acceptance tests** are the `AcceptanceTests` target, whose only dependencies are `VigilHarness` (starts the built

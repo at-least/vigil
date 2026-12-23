@@ -396,7 +396,7 @@ private func shellWord(_ path: String) -> String {
 /// The clock, read at the entry point: the machine's, or the instant a test's `CLOCK_FILE` holds.
 func now() -> Timestamp {
   guard let path = entrySettings.clockFile else {
-    return Timestamp(rawValue: Int64(Date().timeIntervalSince1970 * 1_000_000))
+    return Timestamp(rawValue: Int64(holding: Date().timeIntervalSince1970 * 1_000_000))
   }
   do {
     return try instant(inClockFile: path)

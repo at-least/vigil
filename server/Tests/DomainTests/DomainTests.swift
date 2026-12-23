@@ -151,7 +151,7 @@ let at = Timestamp(rawValue: 1_765_400_000_000_000)
   durations.add(Estimated(weight: 90), toBucket: durationBucket(of: 100_000))
   durations.add(Estimated(weight: 10), toBucket: durationBucket(of: 1_000_000))
   // 50 of the 90 in (89.13, 100] ms
-  #expect(durations.percentile(0.5) == 89_130 + Int64((10_870.0 * 50 / 90).rounded()))
+  #expect(durations.percentile(0.5) == 89_130 + Int64(holding: 10_870.0 * 50 / 90))
   // 5 of the 10 in (891.3, 1,000] ms
   #expect(durations.percentile(0.95) == 945_650)
   #expect(durations.percentile(1) == 1_000_000)
@@ -210,7 +210,8 @@ let at = Timestamp(rawValue: 1_765_400_000_000_000)
   #expect(predictedRunsThatShowAReturn(from: 0, of: 1_000) == 40)
   let runs = predictedRunsThatShowAReturn(from: 17, of: 35)
   func shows(_ runs: Double) -> Bool {
-    binomialAtMost(17, of: 17 + Int(runs - runs.squareRoot()), odds: 35 / runs) < 0.01
+    binomialAtMost(
+      17, of: 17 + Int(holding: (runs - runs.squareRoot()).rounded(.down)), odds: 35 / runs) < 0.01
   }
   #expect(runs > 40)
   #expect(shows(runs))
@@ -266,6 +267,24 @@ let at = Timestamp(rawValue: 1_765_400_000_000_000)
     #expect(day.expected.count == 40, "at \(rate.rawValue)")
     #expect(day.seen.records == 20, "at \(rate.rawValue)")
     #expect(day.unchanged.count == 20, "at \(rate.rawValue)")
+  }
+}
+
+/// A weight is one over a rate a caller gave, and no process ends by one that is past every Int.
+@Test func aWeightPastEveryIntEndsNoProcess() async {
+  await #expect(processExitsWith: .success) {
+    var durations = DurationHistogram()
+    durations.add(Estimated(weight: .infinity), toBucket: 1)
+    #expect(durations.percentile(0.95) != nil)
+
+    let runs = OriginRuns(
+      count: Counted(sampled: Sampled(records: 40), estimated: Estimated(weight: .infinity)),
+      failed: .zero)
+    let origin = OriginWindow(
+      before: runs, after: OriginSeen(origin: ServiceID(rawValue: 1), runs: runs, leastRate: .whole)
+    )
+    let day = dayCompared([origin], { $0.before }, in: [origin.after])
+    #expect(day.seen.records == 0)
   }
 }
 

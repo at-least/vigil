@@ -325,7 +325,9 @@ private func runsThatTellAP95(before: Int, opened: Int) -> Sampled {
 /// The longest p95 a fix leaves: no slower than its rule allows, and nearer the one before than the one opened at, as a
 /// ratio.
 private func fixedP95(before: Int, opened: Int) -> Int64 {
-  Int64(min(slowerRatio * Double(before), (Double(before) * Double(opened)).squareRoot()))
+  Int64(
+    holding: min(slowerRatio * Double(before), (Double(before) * Double(opened)).squareRoot())
+      .rounded(.down))
 }
 
 /// The window after against the rule's rate, nil of a rule that is judged by none.
@@ -445,9 +447,9 @@ func exposureLacking(
   }
 }
 
-/// An exposure as a sentence says it: whole, and held where a weight no rate gives would be past an Int.
+/// An exposure as a sentence says it: whole.
 private func said(_ amount: Double) -> Int {
-  Int(min(amount.rounded(.up), Double(Int32.max)))
+  Int(holding: amount.rounded(.up))
 }
 
 /// Whether a deploy's verdict is worth holding back for the fix of a finding it holds: not for one its verdict would
@@ -503,7 +505,7 @@ public func terms(of rule: FixRule) -> FixTerms {
   case .duration(let before, let opened):
     .duration(
       atMost: fixedP95(before: before, opened: opened),
-      past: Int64(slowerRatio * Double(before)),
+      past: Int64(holding: (slowerRatio * Double(before)).rounded(.down)),
       over: runsThatTellAP95(before: before, opened: opened).records)
   case .volume(let before, _, .wholeDay): .dailyVolume(runs: before.count)
   case .volume(let before, let opened, .sessions(let over)):

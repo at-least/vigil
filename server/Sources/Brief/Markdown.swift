@@ -1048,6 +1048,6 @@ func originsText(_ operation: OperationFacts, by found: Regression, rows: Int) -
 /// One decimal, the same in every locale.
 func tenths(_ value: Double) -> String {
   guard value.isFinite, abs(value) < 1e15 else { return "\(value)" }
-  let scaled = Int64((value * 10).rounded())
+  let scaled = Int64(holding: value * 10)
   return (scaled < 0 ? "-" : "") + "\(scaled.magnitude / 10).\(scaled.magnitude % 10)"
 }

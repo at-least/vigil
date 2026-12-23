@@ -315,6 +315,5 @@ public func sessionsToDecide(before: Exposure) -> Sampled {
   guard before.units.sampled >= minSessions else { return minSessions }
   let rate = smoothedRate(crashed: before.crashed.sampled, of: before.units.sampled)
   let sessions = (Double(roseMinCount) / (roseRatio * rate)).rounded(.up)
-  let held = Int(min(sessions, Double(maxSessionsToDecide.records)))
-  return min(max(minSessions, Sampled(records: held)), maxSessionsToDecide)
+  return min(max(minSessions, Sampled(records: Int(holding: sessions))), maxSessionsToDecide)
 }

@@ -802,7 +802,7 @@ func operationRules(_ window: OperationWindow, sessions: Int = 1_000) -> [Operat
 /// the sessions a verdict waits for take ten times as many launches at a tenth.
 @Test func aLowerRateDecidesLaterAndOpensNothingFalse() {
   func window(sessions: Int, failedOf1000: Int, rate: Double) -> (Exposure, OperationCounts) {
-    func sampled(_ whole: Int) -> Int { Int((Double(whole) * rate).rounded()) }
+    func sampled(_ whole: Int) -> Int { Int(holding: Double(whole) * rate) }
     let runs = sessions
     let failed = runs * failedOf1000 / 1_000
     var seen = counts(sampled(runs), failed: sampled(failed), weight: 1 / rate)

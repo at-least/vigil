@@ -24,7 +24,7 @@ public func time(shown text: String) -> Timestamp? {
   }
   guard let date = try? Date.ISO8601FormatStyle().parse(whole) else { return nil }
   let time = Timestamp(
-    clampingMilliseconds: Int64(date.timeIntervalSince1970) * 1_000 + milliseconds)
+    clampingMilliseconds: Int64(holding: date.timeIntervalSince1970) * 1_000 + milliseconds)
   // what the parser takes and `shown` does not write is another form
   return shown(time) == text ? time : nil
 }

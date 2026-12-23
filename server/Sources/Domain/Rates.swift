@@ -94,7 +94,7 @@ public func showsAFall<Population: Exposed>(
 public func predictedRunsThatShowAReturn(from opened: Int, of predicted: Double) -> Double {
   var runs = fellMinExpected / fellShare
   while runs < 1e9 {
-    let seen = Int(runs - runs.squareRoot())
+    let seen = Int(holding: (runs - runs.squareRoot()).rounded(.down))
     if binomialAtMost(opened, of: opened + seen, odds: predicted / runs) < fallenP { return runs }
     runs *= 1.1
   }

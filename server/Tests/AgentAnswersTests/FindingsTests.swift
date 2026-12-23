@@ -195,3 +195,13 @@ private func answer(
   #expect(
     lines.last?.hasSuffix(#" "a\" 9\n2 shop ios crashRate ?\"\nnext: vigil dismiss""#) == true)
 }
+
+/// What a volume's window predicts is a product of what clients sent, and no process ends by one past every Int.
+@Test func aPredictedCountPastEveryIntIsAnswered() async {
+  await #expect(processExitsWith: .success) {
+    let volume = evidence(
+      .operation(service: ios, name: "pay", rule: .volume), before: 310, after: 4, expected: 1e300,
+      unsmoothed: 1e300, over: .whole(100))
+    #expect(answer([finding(5, volume)]).text.contains(" \(Int.max)>4_runs "))
+  }
+}

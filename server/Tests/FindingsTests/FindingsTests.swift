@@ -50,7 +50,7 @@ func oneOrigin(
   _ subject: FindingSubject, before: Int, after: Int, expected: Double, _ exposure: Counted
 ) -> RegressionBasis {
   guard case .operation(let service, _, .failureRate) = subject else { return .exposure }
-  let ran = expected > 0 ? Int(exposure.sampled.amount * Double(before + 1) / expected) : 0
+  let ran = expected > 0 ? Int(holding: exposure.sampled.amount * Double(before + 1) / expected) : 0
   return .origins([
     OriginWindow(
       before: ran == 0
@@ -295,7 +295,7 @@ let loggedErrorsGroup = FindingSubject.group(id: group, rule: .newError)
         units: counted(sampled: 100, estimated: 1e20), crashed: counted(sampled: 0, estimated: 0)
       ), of: .server,
       subject: SubjectSeen())
-      == .tooFewUnits(of: .server, have: Int(Int32.max), need: Int(Int32.max)))
+      == .tooFewUnits(of: .server, have: .max, need: .max))
 }
 
 @Test func aRateThatDidNotFallIsARecurrence() {
@@ -1142,4 +1142,19 @@ func day(_ sampled: Int, weight: Double, origin: Int64 = 1, leastRate: Double? =
   #expect(judged(found, before) == .verified)
   #expect(judged(found, [before[0]] + after.dropFirst()) == .recurred)
   #expect(judged(found, after) == .recurred)
+}
+
+/// The terms of a fix are read off evidence that holds what clients counted, and no process ends by one near the largest
+/// Int.
+@Test func theTermsOfALargeCountAreHeldAtAnInt() async {
+  await #expect(processExitsWith: .success) {
+    #expect(
+      terms(of: .duration(p95Before: .max, opened: .max))
+        == .duration(atMost: .max, past: .max, over: minOperationsToTellAP95.records))
+    #expect(
+      terms(
+        of: .volume(
+          before: Expected(count: 1e-300), opened: 1, over: .sessions(Sampled(records: .max))))
+        != .gone)
+  }
 }

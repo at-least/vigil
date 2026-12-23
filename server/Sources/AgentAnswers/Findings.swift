@@ -196,7 +196,7 @@ func rateWords(_ evidence: FindingEvidence) -> String? {
     case .operation(_, _, .duration):
       return "\(shownMilliseconds(Int64(found.before)))>\(shownMilliseconds(Int64(found.after)))"
     case .operation(_, _, .volume):
-      return "\(Int(found.expected.rounded()))>\(found.after)_runs"
+      return "\(Int(holding: found.expected))>\(found.after)_runs"
     }
   }
 }
