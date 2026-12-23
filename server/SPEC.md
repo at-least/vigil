@@ -936,7 +936,8 @@ the blob directory, once, at install, and refuses a `DATABASE_PATH` that holds a
 so a path written wrong is refused and never served as an empty database), `serve`, `project create|delete
 <slug>` (delete takes its rows, files and keys; a project's and a token's name is a lower-case letter, then lower-case
 letters, digits and hyphens, at most `maxNameLength`, `isName`, since it stands bare in a URL's query, in `setup-<slug>` and in the
-commands the brief and `project create` print), `key create [--kind app|server]|list|revoke` (`app` unless named; `list` prints how to send with the
+commands the brief and `project create` print; no token is named `vigil`, the author of what vigil itself writes in a
+finding's log), `key create [--kind app|server]|list|revoke` (`app` unless named; `list` prints how to send with the
 newest key of each kind: an app's start calls with theirs, and a server's beside the `Vigil.Configuration` that reads it from the environment), `token create <name> [--scope ci|agent]|list|revoke` (a token is shown once), `binary declare <project> <name> --reason
 <text>|list <project>|undeclare <project> <name>` (a symbol-less binary, 6.2: the name is the binary's file name as
 the setup gap shows it, `isBinaryName`: ASCII letters, digits and `._+-`; the reason holds `maxVerbTextBytes`; no

@@ -12,6 +12,8 @@ public enum AdminRefusal: Error, Equatable, Sendable {
   case noToken(name: String)
   /// What was given to name a new project or token is no name (Domain's `isName`).
   case notAName(String)
+  /// A token was to be named as the author of what vigil itself writes in a finding's log.
+  case vigilsOwnName
   /// What was given to name a binary is no file name (Domain's `isBinaryName`).
   case notABinaryName(String)
   case binaryDeclared(project: String, name: String)
@@ -224,6 +226,7 @@ extension Service {
   {
     try await admin {
       guard isName(name.rawValue) else { throw AdminRefusal.notAName(name.rawValue) }
+      guard name.rawValue != vigil else { throw AdminRefusal.vigilsOwnName }
       let secret = makeSecret()
       let hash = tokenHash(secret)
       guard

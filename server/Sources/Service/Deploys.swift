@@ -245,7 +245,8 @@ private func judge(
   try tx.move(finding.id, to: state, by: vigil, at: now)
 }
 
-/// The author of what vigil itself writes in a finding's log.
+/// The author of what vigil itself writes in a finding's log, where an agent's entry has its token's name: no token is
+/// named so.
 let vigil = "vigil"
 
 /// A deploy's range from what its release and the previous deploy's registered.

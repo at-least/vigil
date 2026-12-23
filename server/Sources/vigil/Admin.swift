@@ -446,6 +446,11 @@ func words(_ refusal: AdminRefusal) -> Mistake {
         "\(withoutActingCharacters(given)) is no name for a project or a token: a name is lower-case "
         + "letters, digits and hyphens, a letter first, \(maxNameLength) characters at most (shop-ios)"
     )
+  case .vigilsOwnName:
+    Mistake(
+      words:
+        "vigil is no name for a token: it is the author of what vigil itself writes in a finding's log, and an agent's "
+        + "words there would read as vigil's: give another name (daily-agent, shop-ci)")
   case .notABinaryName(let given):
     Mistake(
       words:

@@ -138,7 +138,7 @@ never starts an empty database. The journal of a first start, each line one JSON
 
 `vigil-admin <command>` (as root) runs the CLI with the service's settings and user; `vigil-admin help`
 lists the commands. A project's and a token's name is a lower-case letter, then lower-case letters, digits and
-hyphens, at most `maxNameLength`.
+hyphens, at most `maxNameLength`; no token is named `vigil`, the author of what vigil itself writes in a finding's log.
 
 ```
 vigil-admin project create shop                   # prints its app key, the SDKs' calls, CI's two curl calls and a server's deploy step's
