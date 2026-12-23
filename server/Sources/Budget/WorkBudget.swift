@@ -16,11 +16,11 @@ public struct WorkBudget: Sendable {
   }
 
   /// The budget of reading `count` bytes: what the largest inputs seen need for each of their bytes, with room, and
-  /// never more bytes than `maxBytes`.
+  /// never more bytes than `maxBytes` nor more steps than `maxSteps`.
   public init(reading count: Int) {
     self.init(
       bytes: min(maxBytes, saturating(baseBytes, plus: count, times: bytesPerByteRead)),
-      steps: saturating(baseSteps, plus: count, times: stepsPerByteRead))
+      steps: min(maxSteps, saturating(baseSteps, plus: count, times: stepsPerByteRead)))
   }
 
   /// The budget of reading `count` bytes that are held while they are read, as an upload's body is: they and what is made
@@ -99,17 +99,23 @@ public struct TooMuchWork: Error, Equatable, Sendable, CustomStringConvertible {
 public let baseBytes = 64 << 20
 public let baseSteps = 16 << 20
 /// What each byte read may spend beyond the base. The native fixtures under server/testdata hold at most 6.1
-/// bytes and take 2.3 steps a byte (a dSYM of a small Swift app); this package's own test build, 156 MB with its debug
-/// info, draws 644 MiB at its most, 4.3 bytes a byte, where the process grew by as much, and the table it leaves 151.
-/// An R8 mapping of 66 MB, synthesized as R8 writes one and no real app's, was read once: its 32,540 classes and
-/// 390,480 methods, with their names, arguments, lines and headers, spend 3.5 bytes and 1.6 steps a byte, 223 of the
-/// 1,071 MiB, where the process grew by 141, and 104 million of the 545 million steps it has.
+/// bytes and take 2.8 steps a byte (a dSYM of a small Swift app); this package's own test build, 156 MB with its debug
+/// info, takes 1.4 steps a byte, 211 of the 1,074 million it has, and draws 644 MiB at its most, 4.3 bytes a byte, where
+/// the process grew by as much, and the table it leaves 151. An R8 mapping of 65 MB, synthesized as R8 writes one and no
+/// real app's, was read once: its 32,540 classes and 390,480 methods, with their names, arguments, lines and headers,
+/// spend 3.1 bytes and 1.8 steps a byte, 191 of the 1,062 MiB, where the process grew by 130, and 119 million of the 540
+/// million steps it has.
 public let bytesPerByteRead = 16
 public let stepsPerByteRead = 8
 /// The most any input may hold, whatever its size, and a report's symbol files with what is made of them: the server's
 /// worker and upload must fit beside each other in a few GiB. A native file at 6.1 bytes a byte passes it past some
-/// 225 MB, and one as this package's past some 300 MB; a mapping at 3.5 past some 350 MB.
+/// 225 MB, and one as this package's past some 300 MB; a mapping at 3.1 past some 390 MB.
 public let maxBytes = 1_536 << 20
+/// The most steps any input may take, whatever its size, and a report's symbol files together, so that a crafted file ends
+/// in seconds however large it is: in a release build the files crafted to make a step dear took 1 to 12 ns for each, and
+/// 26 ns in a mapping of nothing but short class lines, which passes `maxBytes` first. So does a file at the rates
+/// above.
+public let maxSteps = 1 << 30
 
 /// What an array holds for one element: twice its size, as it grows by doubling.
 public func inArray<Element>(_: Element.Type) -> Int {
@@ -133,6 +139,17 @@ public let bytesPerObject = 32
 /// What JSONDecoder holds at its most for each byte of the JSON it decodes: measured on 10 MB of one header of a mapping,
 /// 28 bytes where it is an object of numbers, 25 an array of them, 15 an array of arrays or of strings.
 public let bytesPerJSONByteDecoded = 32
+
+// What a turn of a loop does once, whatever its input's bytes are, and that costs a processor as much as many turns over
+// bytes: each is so many steps that a file full of it takes no more time a step than the others, some 10 ns.
+
+/// Reading a debug entry, beside its attributes: a look in the abbreviations, and a list made. Finding one by its offset
+/// takes as much again.
+public let stepsPerEntry = 8
+/// Reading a string, an offset or an address that an attribute names by where it lies in another section.
+public let stepsPerLookup = 2
+/// Decoding a header of a mapping as JSON, however short it is.
+public let stepsPerJSONDecoded = 96
 
 /// What one mangled name may spend. Of the names recorded under server/testdata, the 1,000 of Swift's spend at most 6,151
 /// steps and 395 KB, 2 steps and 128 bytes a byte of the largest. A Swift name's cost grows with its length, so one of the

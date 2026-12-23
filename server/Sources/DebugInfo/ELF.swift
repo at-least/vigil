@@ -51,6 +51,8 @@ private enum RelocationType {
 private let programTypeLoad: UInt32 = 1
 /// NT_GNU_BUILD_ID
 private let gnuBuildIDNote: UInt32 = 3
+/// Linkers write 8, 16 or 20 bytes; an id is kept as hex, which holds many times its bytes as it is made.
+let maxBuildIDBytes = 64
 private let symbolTypeFunction: UInt8 = 2
 /// SHN_LORESERVE: a section index at or past it names no section.
 private let reservedSectionIndexes: UInt16 = 0xff00
@@ -240,7 +242,8 @@ struct ELFFile {
       budget.letGo(nameTable.count)
     }
     budget.letGo(nameOffsets.count * inArray(Int.self))
-    // each section is held to the bound, and so are they together, as the DWARF sections are held at once
+    // all the file's together, those that are not read among them, as many sections may claim the same few compressed
+    // bytes, and each that is read is inflated anew; what is held at once is drawn as it is inflated
     // bounded: a turn a section, each drawn when the section headers were read
     let inflated = sections.reduce(UInt64(0)) { total, section in
       guard case .supported(_, let size, _) = section.compression else { return total }
@@ -414,6 +417,10 @@ struct ELFFile {
         let description = try notes.readBytes(descriptionSize)
         try notes.skip(min(notes.remaining, (4 - descriptionSize % 4) % 4))
         if type == gnuBuildIDNote && name.elementsEqual("GNU\0".utf8) {
+          guard description.count <= maxBuildIDBytes else {
+            throw notes.error(
+              "a GNU build id of \(description.count) bytes, past the \(maxBuildIDBytes) read")
+          }
           return Array(description)
         }
       }

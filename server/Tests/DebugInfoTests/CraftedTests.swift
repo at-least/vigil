@@ -329,11 +329,104 @@ func symbolsSharingANameAreSortedWithoutComparingItForEach() throws {
   #expect(symbols.last?.name.utf8.count == 99_999)
 }
 
+/// 1,024 calls inlined one after another: what a push or a pop moves in the heap that orders them is its depth, 10 at
+/// its fullest.
+@Test func anInlinedCallIsDrawnForTheDepthItMovesInTheHeap() throws {
+  var builder = FunctionBuilder(name: "f", language: .c, address: 0, size: 4_096)
+  var budget = WorkBudget(reading: 1 << 20)
+  var depths = 0
+  for i in 0..<1_024 {
+    depths += Int.bitWidth - i.leadingZeroBitCount
+    try builder.addInlinee(
+      Inlinee(depth: 0, name: nil, language: .c, address: UInt64(4 * i), size: 4),
+      budget: &budget)
+  }
+  #expect(budget.stepsSpent >= depths)
+  let added = budget.stepsSpent
+  #expect(try builder.build(budget: &budget).nodes.count == 1_025)
+  #expect(budget.stepsSpent - added >= 2 * depths)
+}
+
+/// Each of 1,000 calls of two attributes walks a chain of 32 entries for its language and again for its name.
+@Test func findingAnEntryIsDrawnForMoreThanItsAttributes() throws {
+  let bytes = Crafted.elfInlinedCallsOfAChain(calls: 1_000, hops: 32)
+  var budget = WorkBudget(reading: bytes.count)
+  try readTable(bytes, budget: &budget)
+  // found, then read
+  #expect(budget.stepsSpent >= 1_000 * 2 * 32 * 2 * stepsPerEntry)
+}
+
+/// 1,000 entries that each name the one empty string of the string section.
+@Test func aStringNamedByItsOffsetIsDrawnForFindingIt() throws {
+  // DW_TAG_compile_unit with children, then DW_TAG_variable: DW_AT_producer (strp)
+  let abbreviations: [[UInt8]] = [[1, 0x11, 1, 0, 0], [2, 0x34, 0, 0x25, 0x0e, 0, 0], [0]]
+  var sections = DWARFSections()
+  sections.abbrev = Array(abbreviations.joined())
+  sections.str = [0]
+  let variables = [[UInt8]](repeating: [2, 0, 0, 0, 0], count: 1_000).joined()
+  let unit = [4, 0, 0, 0, 0, 0, 8] + [1] + variables + [0]
+  sections.info = littleEndian(UInt32(unit.count)) + unit
+  var budget = WorkBudget(reading: unit.count)
+  _ = try dwarfFunctions(
+    DWARF(sections, budget: &budget), symbols: [], loadAddress: 0, isRelocatable: true,
+    budget: &budget
+  ) { _, _ in }
+  #expect(budget.stepsSpent >= 1_000 * (stepsPerEntry + 1 + stepsPerLookup))
+}
+
+/// 2,000 names of which any two begin alike for as long as the shorter is: their bytes are drawn as they are scanned, and
+/// again as they are compared.
+@Test func namesThatBeginAlikeAreDrawnAsTheyAreSorted() throws {
+  let count = 2_000
+  let bytes = Crafted.elfSymbolNamesOfOneBeginning(count: count)
+  var budget = WorkBudget(reading: bytes.count)
+  let symbols = try SymbolFile(bytes, debugID: "", budget: &budget).object.symbols
+  #expect(symbols.map(\.name.utf8.count) == Array(1...count))
+  #expect(budget.stepsSpent >= 2 * symbols.reduce(0) { $0 + $1.name.utf8.count })
+}
+
+/// A path is put together through copies of its bytes: they are drawn while it is made, and given back.
+@Test func aPathIsDrawnForTheCopiesItIsMadeThrough() throws {
+  let length = 1_000_000
+  let bytes = Crafted.elfFileOfALongDirectory(length: length)
+  // the section, the directory's name in it and the file's path are held together
+  let limit = 7 * length / 2
+  var small = WorkBudget(bytes: limit, steps: .max)
+  #expect(throws: SymbolFileError.tooMuchWork(TooMuchWork(resource: .bytes, limit: limit))) {
+    try readTable(bytes, budget: &small)
+  }
+  var budget = WorkBudget(reading: bytes.count)
+  try readTable(bytes, budget: &budget)
+  #expect(budget.bytesSpent < limit)
+}
+
+/// An id is kept as text, each byte of it once a string of its own.
+@Test func aBuildIDLongerThanAnyLinkerWritesIsRefused() throws {
+  for (length, isRead) in [(20, true), (64, true), (65, false)] {
+    let bytes = Crafted.elfOfALongBuildID(length: length)
+    var budget = WorkBudget(reading: bytes.count)
+    do {
+      let slices = try SymbolFile.slices(of: bytes, budget: &budget)
+      #expect(isRead, "an id of \(length) bytes was read")
+      #expect(slices?.first?.debugID == String(repeating: "eb", count: length))
+    } catch {
+      #expect(!isRead, "\(length): \(error)")
+      #expect("\(error)".contains("a GNU build id of \(length) bytes"), "\(error)")
+    }
+  }
+}
+
+@Test func anInputsStepsAreBoundWhateverItsSize() {
+  #expect(WorkBudget(reading: 0).stepsLimit == baseSteps)
+  #expect(WorkBudget(reading: 1 << 20).stepsLimit == baseSteps + stepsPerByteRead << 20)
+  #expect(WorkBudget(reading: 500 << 20).stepsLimit == maxSteps)
+  #expect(WorkBudget(reading: .max).stepsLimit == maxSteps)
+}
+
 @Test func anInputsBytesAreBoundWhateverItsSize() {
   #expect(WorkBudget(reading: 0).bytesLimit == baseBytes)
   #expect(WorkBudget(reading: 1 << 20).bytesLimit == baseBytes + bytesPerByteRead << 20)
   #expect(WorkBudget(reading: 500 << 20).bytesLimit == maxBytes)
-  #expect(WorkBudget(reading: .max).stepsLimit == .max)
   // a body held beside its reading takes its own bytes of the most there are
   #expect(WorkBudget(readingHeld: 1 << 20).bytesLimit == WorkBudget(reading: 1 << 20).bytesLimit)
   #expect(WorkBudget(readingHeld: 500 << 20).bytesLimit == maxBytes - 500 << 20)

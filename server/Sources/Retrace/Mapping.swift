@@ -391,6 +391,7 @@ private func r8Header(_ cursor: inout Cursor, decoder: JSONDecoder, budget: inou
   // what is kept of the header is drawn where it is kept
   let decoding = json.count * bytesPerJSONByteDecoded
   try budget.allocate(decoding)
+  try budget.step(stepsPerJSONDecoded)
   defer { budget.letGo(decoding) }
   guard let header = try? decoder.decode(R8Header.self, from: Data(json))
   else {

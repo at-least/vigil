@@ -1536,7 +1536,7 @@ Each was met in the Go server this one replaces or in the Swift ports, but 16, w
     bytes it holds of what it reads and makes of it (a section's copy, a decoded name, a row of a table; what it holds no
     longer it gives back, `letGo`) and the steps of its
     loops: `WorkBudget(reading:)` gives `baseBytes` and `baseSteps`, and `bytesPerByteRead` and
-    `stepsPerByteRead` for each byte read, and never more bytes than `maxBytes`; what real files take of them, and how large a file
+    `stepsPerByteRead` for each byte read, and never more bytes than `maxBytes` nor more steps than `maxSteps`; what real files take of them, and how large a file
     they leave readable, stands beside those numbers. A spent budget throws `TooMuchWork`: the upload answers 400 (`UploadRefusal.tooMuchWork`); a symbol file the
     worker parses, within a budget of its own size, names no frame (`unreadable`), and one that parsed names none from
     the frame on whose lookup passes the budget that the lookups of the report share, one of the body's size; a report whose body costs more than
@@ -1561,7 +1561,7 @@ Each was met in the Go server this one replaces or in the Swift ports, but 16, w
     each drawn with its names' bytes before they are made and the file guessed of a class made once for its frames. A number from outside is checked before
     arithmetic or a subscript uses it: a universal Mach-O's slices are at most `maxUniversalSlices` and apart, an ELF's compressed
     sections inflate to `maxInflatedSectionBytes` together, units read `.debug_abbrev` once, a LEB128 is at most `maxLEB128Bytes`, CxxDemangle
-    prints at most `maxOutputBytes`, one obfuscated frame retraces to at most `maxFramesPerFrame` and an exception keeps at most
+    prints at most `maxOutputBytes`, a GNU build id is at most `maxBuildIDBytes`, one obfuscated frame retraces to at most `maxFramesPerFrame` and an exception keeps at most
     `maxFramesPerException` frames. Held by a test of each bound, and of each input once crafted to abort or
     hang a reader (`CraftedInputs`, which the readers' tests build), and by the gate: a swift-syntax check refuses a
     `for`, `while` or `repeat` loop in DebugInfo, Retrace, Reports, Symbolicate or the Tombstone reader whose body does
@@ -1573,7 +1573,10 @@ Each was met in the Go server this one replaces or in the Swift ports, but 16, w
     0 as it runs (a variable, an empty line) still draws one step, as `step` draws one at least; a `forEach`, a `reduce` or a
   `sequence(…)` in those readers stands only with the marker before its statement, as each iterates like a loop; and a
   reader takes its `WorkBudget` from its caller, none but Symbolicate (which gives each symbol file one of its size)
-  making one. Iteration by another closure (`map`, `filter`) or by recursion is held by
+  making one. The check sees that a turn draws and not how much: a turn that does more than read a few bytes draws for it (the depth of
+    the heap that orders a function's inlined calls, `stepsPerEntry` for an entry of the DWARF and again for finding it by
+    its offset, `stepsPerLookup`, `stepsPerJSONDecoded`, the bytes of names that are sorted), and the crafted files hold that a step stays some
+    10 ns of a release build. Iteration by another closure (`map`, `filter`) or by recursion is held by
     the crafted inputs' tests and by `ReaderFuzz`, an executable target the gate runs after the tests: the crafted
     inputs, then 5 s of random mutations of server/testdata's fixtures (a bit, a byte, a large integer, an inflated
     LEB128, a cut, a repeated run), each through the entries the worker and the upload call (a mapping also through

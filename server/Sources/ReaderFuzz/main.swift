@@ -231,6 +231,21 @@ func crafted() -> [Input] {
       kind: .symbolFile, name: "elf-origins-of-many-attributes",
       bytes: Crafted.elfOriginsOfManyAttributes(count: 1_000_000)),
     Input(
+      kind: .symbolFile, name: "elf-overlapping-inlined-calls",
+      bytes: Crafted.elfOverlappingInlinedCalls(lengths: Array(1...20_000))),
+    Input(
+      kind: .symbolFile, name: "elf-inlined-calls-of-a-chain",
+      bytes: Crafted.elfInlinedCallsOfAChain(calls: 100_000, hops: 32)),
+    Input(
+      kind: .symbolFile, name: "elf-symbol-names-of-one-beginning",
+      bytes: Crafted.elfSymbolNamesOfOneBeginning(count: 5_000)),
+    Input(
+      kind: .symbolFile, name: "elf-of-a-long-build-id",
+      bytes: Crafted.elfOfALongBuildID(length: 20_000_000)),
+    Input(
+      kind: .symbolFile, name: "elf-file-of-a-long-directory",
+      bytes: Crafted.elfFileOfALongDirectory(length: 5_000_000)),
+    Input(
       kind: .symbolFile, name: "elf-compressed-symtab",
       bytes: Crafted.elfCompressedRelocations(count: 1, claim: 240_000_000)),
     Input(
@@ -257,6 +272,9 @@ func crafted() -> [Input] {
     Input(
       kind: .mapping, name: "mapping-of-a-long-name-and-methods",
       bytes: Crafted.mappingOfLongNameAndMethods(length: 500_000, methods: 20_000, mapID: mapID)),
+    Input(
+      kind: .mapping, name: "mapping-of-empty-headers",
+      bytes: Crafted.mappingOfEmptyHeaders(count: 200_000, mapID: mapID)),
     Input(
       kind: .mapping, name: "mapping-of-blank-lines",
       bytes: Crafted.mappingOfBlankLines(lines: 20_000, mapID: mapID)),

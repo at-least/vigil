@@ -139,6 +139,7 @@ struct FunctionBuilder {
       return
     }
     try budget.draw(bytes: Self.bytesPerInlinee)
+    try budget.draw(steps: inlinees.depth)
     inlinees.push(inlinee)
   }
 
@@ -251,7 +252,8 @@ private func properlyNested(_ heap: InlineeHeap, budget: inout WorkBudget) throw
   var result: [Inlinee] = []
   var endStack: [UInt64] = []
   while var inlinee = heap.pop() {
-    try budget.draw()
+    // what moves in the heap with the pop, and with a push after it
+    try budget.draw(steps: 2 * heap.depth)
     let depth = inlinee.depth
     let start = inlinee.address
     let (sum, overflow) = start.addingReportingOverflow(inlinee.size)
@@ -298,6 +300,9 @@ private struct InlineeHeap {
 
   var count: Int { items.count }
 
+  /// How many of its items a push or a pop may move: who pushes or pops draws as many steps.
+  var depth: Int { max(1, Int.bitWidth - items.count.leadingZeroBitCount) }
+
   private static func isOrderedBefore(_ a: Inlinee, _ b: Inlinee) -> Bool { !a.precedes(b) }
 
   mutating func push(_ inlinee: Inlinee) {
@@ -308,7 +313,7 @@ private struct InlineeHeap {
   private mutating func siftUp(from position: Int) {
     var pos = position
     let element = items[pos]
-    // bounded: the heap's depth, a push or pop being drawn by its caller
+    // bounded: the heap's depth, drawn by who pushes or pops
     while pos > 0 {
       let parent = (pos - 1) / 2
       if Self.isOrderedBefore(element, items[parent]) {
@@ -336,7 +341,7 @@ private struct InlineeHeap {
     var pos = 0
     let element = items[pos]
     var child = 1
-    // bounded: the heap's depth, a pop being drawn by its caller
+    // bounded: the heap's depth, drawn by who pops
     while end >= 2, child <= end - 2 {
       if Self.isOrderedBefore(items[child], items[child + 1]) {
         child += 1

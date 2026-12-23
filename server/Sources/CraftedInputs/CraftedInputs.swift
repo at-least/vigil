@@ -196,6 +196,48 @@ public enum Crafted {
       ], data: [UInt8](repeating: 0, count: 16) + symbols + strings)
   }
 
+  /// An ELF library of `count` function symbols at one address, whose names are the ends of one string of as many letters,
+  /// one of each length: any two begin alike for as long as the shorter is.
+  public static func elfSymbolNamesOfOneBeginning(count: Int) -> [UInt8] {
+    var symbols = [UInt8](repeating: 0, count: 24)
+    for i in 0..<count {
+      symbols += le32(i) + [0x12, 0] + le16(1) + le64(0x10) + le64(4)
+    }
+    let strings = [UInt8](repeating: UInt8(ascii: "A"), count: count) + [0]
+    return elf(
+      [
+        ElfSection(name: ".text", type: 1, flags: 0x6, offset: 0, size: 16),
+        ElfSection(name: ".symtab", type: 2, offset: 16, size: symbols.count, link: 3, info: 1),
+        ElfSection(name: ".strtab", type: 3, offset: 16 + symbols.count, size: strings.count),
+      ], data: [UInt8](repeating: 0, count: 16) + symbols + strings)
+  }
+
+  /// An ELF library whose first note is a GNU build id of `length` bytes.
+  public static func elfOfALongBuildID(length: Int) -> [UInt8] {
+    let note =
+      le32(4) + le32(length) + le32(3) + Array("GNU".utf8) + [0]
+      + [UInt8](repeating: 0xeb, count: length)
+    return elf(
+      [
+        ElfSection(name: ".note.gnu.build-id", type: 7, flags: 2, offset: 0, size: note.count),
+        ElfSection(name: ".debug_info", type: 1, offset: 0, size: 16),
+      ], data: note)
+  }
+
+  /// An ELF library whose line program has one file, in a directory with a name of `length` bytes.
+  public static func elfFileOfALongDirectory(length: Int) -> [UInt8] {
+    // version 4: minimum instruction length 1, maximum operations 1, default_is_stmt, line base -5, line range 14,
+    // opcode base 13 and its 12 lengths, one include directory, one file in it
+    let header: [UInt8] =
+      [1, 1, 1, 0xfb, 14, 13] + [0, 1, 1, 1, 1, 0, 0, 0, 1, 0, 0, 1] + [UInt8(ascii: "/")]
+      + [UInt8](repeating: UInt8(ascii: "d"), count: length - 1) + [0, 0] + Array("a.c".utf8)
+      + [0, 1, 0, 0] + [0]
+    let line = le16(4) + le32(header.count) + header
+    return elfOfOneUnit(
+      rootAttributes: (specs: [0x10, 0x17], values: le32(0)), abbreviations: [],
+      children: { _ in [] }, line: le32(line.count) + line)
+  }
+
   /// An ELF object of `symbols` symbols whose `.debug_info` has `count` relocation sections, all over the bytes of the
   /// symbol table.
   public static func elfRelocations(count: Int, symbols: Int) -> [UInt8] {
@@ -381,20 +423,21 @@ public enum Crafted {
       }, ranges: le64(0x10) + le64(0x20) + le64(0) + le64(0))
   }
 
-  /// An ELF library of one DWARF 4 unit: its root, of abbreviation 1 and at address 0x10, then `children`, which are given
-  /// the offset of the first of them. Each of `abbreviations`, from 2 on, is its tag, whether it has children and its
-  /// attributes.
+  /// An ELF library of one DWARF 4 unit: its root, of abbreviation 1, at address 0x10 and with `rootAttributes`, then
+  /// `children`, which are given the offset of the first of them. Each of `abbreviations`, from 2 on, is its tag, whether
+  /// it has children and its attributes.
   private static func elfOfOneUnit(
-    abbreviations: [[UInt8]], children: (Int) -> [UInt8], strings: [UInt8] = [],
-    ranges: [UInt8] = [], padding: Int = 0
+    rootAttributes: (specs: [UInt8], values: [UInt8]) = ([], []), abbreviations: [[UInt8]],
+    children: (Int) -> [UInt8], strings: [UInt8] = [], ranges: [UInt8] = [], line: [UInt8] = [],
+    padding: Int = 0
   ) -> [UInt8] {
-    var abbrev: [UInt8] = [1, 0x11, 1, 0x11, 0x01, 0, 0]
+    var abbrev: [UInt8] = [1, 0x11, 1, 0x11, 0x01] + rootAttributes.specs + [0, 0]
     for (i, abbreviation) in abbreviations.enumerated() {
       abbrev += [UInt8(i + 2)] + abbreviation + [0, 0]
     }
     abbrev += [0]
     let header = le16(4) + le32(0) + [8]
-    let root = [1] + le64(0x10)
+    let root = [1] + le64(0x10) + rootAttributes.values
     let body = header + root + children(4 + header.count + root.count) + [0]
     let info = le32(body.count) + body
     var data = info
@@ -402,6 +445,7 @@ public enum Crafted {
     sections.append(ElfSection(name: ".debug_info", type: 1, offset: 0, size: info.count))
     for (name, bytes) in [
       (".debug_abbrev", abbrev), (".debug_str", strings), (".debug_ranges", ranges),
+      (".debug_line", line),
     ] where !bytes.isEmpty {
       sections.append(ElfSection(name: name, type: 1, offset: data.count, size: bytes.count))
       data += bytes
@@ -442,6 +486,13 @@ public enum Crafted {
   public static func mappingOfBlankLines(lines: Int, mapID: String) -> [UInt8] {
     Array("# pg_map_id: \(mapID)\nA -> a:\n    void m() -> a\n".utf8)
       + Array(String(repeating: " \n", count: lines).utf8)
+  }
+
+  /// An R8 mapping (`# pg_map_id: mapID`) of one class and `count` headers after it, of the 3 bytes and a newline that a
+  /// decoder of JSON is made for.
+  public static func mappingOfEmptyHeaders(count: Int, mapID: String) -> [UInt8] {
+    Array("# pg_map_id: \(mapID)\nA -> a:\n".utf8)
+      + Array(String(repeating: "#{}\n", count: count).utf8)
   }
 
   /// An R8 mapping (`# pg_map_id: mapID`) of `classes` classes with `members` members each.

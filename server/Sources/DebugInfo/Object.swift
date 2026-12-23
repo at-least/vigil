@@ -2,6 +2,12 @@
 
 public import Budget
 
+#if canImport(Glibc)
+  import Glibc
+#elseif canImport(Darwin)
+  import Darwin
+#endif
+
 struct Symbol {
   var name: String
   /// Where the name lies in the file: symbols of one key name one string.
@@ -155,8 +161,9 @@ private func sortedSymbols(_ symbols: [Symbol], budget: inout WorkBudget) throws
       heldByNames += inString(symbol.name.utf8.count)
     }
   }
-  try budget.draw(steps: comparisons(sorting: distinct.count))
-  distinct.sort { $0.name.utf8.lexicographicallyPrecedes($1.name.utf8) }
+  // the names of a crafted file begin alike for as long as they are, so a comparison may read them whole
+  try budget.draw(steps: comparisons(sorting: distinct.count) + heldByNames)
+  distinct.sort { precedes($0.name, $1.name) }
   var rank = 0
   for (i, entry) in distinct.enumerated() {
     try budget.draw()
@@ -180,6 +187,20 @@ private func sortedSymbols(_ symbols: [Symbol], budget: inout WorkBudget) throws
   }.map(\.symbol)
   budget.letGo(sorting)
   return (sorted, heldByNames)
+}
+
+/// Whether `a` is before `b` by their bytes, which are compared a run at a time and not one by one.
+private func precedes(_ a: String, _ b: String) -> Bool {
+  var (a, b) = (a, b)
+  return a.withUTF8 { a in
+    b.withUTF8 { b in
+      guard let first = a.baseAddress, let second = b.baseAddress else {
+        return a.count < b.count
+      }
+      let order = unsafe memcmp(first, second, min(a.count, b.count))
+      return order == 0 ? a.count < b.count : order < 0
+    }
+  }
 }
 
 /// The steps of a sort.
@@ -337,13 +358,16 @@ struct SymbolMap {
     self.starts = starts
   }
 
-  func symbols(in range: AddressRange) -> [(range: AddressRange, name: String)] {
+  /// The numbers of the symbols that start in `range`.
+  func symbols(in range: AddressRange) -> Range<Int> {
     let first = starts.partitioningIndex { $0.address >= range.begin }
-    let inRange = starts[first...].prefix { $0.address < range.end }
-    return inRange.indices.map { i in
-      let end = i + 1 < starts.count ? min(starts[i + 1].address, range.end) : range.end
-      return (AddressRange(begin: starts[i].address, end: end), starts[i].name)
-    }
+    return first..<max(first, starts.partitioningIndex { $0.address >= range.end })
+  }
+
+  /// The symbol of a number, which ends where the next one starts, and at `end` at the latest.
+  func symbol(_ i: Int, endingBy end: UInt64) -> (range: AddressRange, name: String) {
+    let next = i + 1 < starts.count ? min(starts[i + 1].address, end) : end
+    return (AddressRange(begin: starts[i].address, end: next), starts[i].name)
   }
 
   func name(at address: UInt64) -> String? {

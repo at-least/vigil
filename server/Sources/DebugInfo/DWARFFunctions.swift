@@ -530,8 +530,9 @@ private struct FunctionReader {
       for sequence in lines.sequences {
         try budget.draw()
         let offsets = AddressRange(begin: relative(sequence.start), end: relative(sequence.end))
-        for symbol in symbols.symbols(in: offsets) {
+        for i in symbols.symbols(in: offsets) {
           try budget.draw()
+          let symbol = symbols.symbol(i, endingBy: offsets.end)
           let next = covered.partitioningIndex { $0.begin > symbol.range.begin }
           if next > 0 && coveredEnd[next - 1] > symbol.range.begin {
             continue

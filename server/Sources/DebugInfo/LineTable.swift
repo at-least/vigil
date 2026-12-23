@@ -62,11 +62,12 @@ struct LineTable {
     guard key.offset <= section.count else {
       throw ParseError("AttrStmtList value out of range")
     }
-    var r = dwarf.cursor(over: section, named: "line", from: Int(key.offset))
+    var r = dwarf.cursor(over: section, name: "decoding dwarf section line", from: Int(key.offset))
     let header = try LineTableHeader.read(
       &r, dwarf: dwarf, compDir: key.compDir, unitAddressSize: key.addressSize, budget: &budget)
     let program = dwarf.cursor(
-      over: section, named: "line", from: header.programStart, to: header.programEnd)
+      over: section, name: "decoding dwarf section line", from: header.programStart,
+      to: header.programEnd)
     let (entries, files) = try lineEntries(of: program, header: header, budget: &budget)
     var paths: [String?] = []
     var heldByPaths = 0
@@ -404,7 +405,7 @@ private struct LineTableHeader {
         let isStrp = formCode == Form.strp.rawValue
         var strings = dwarf.cursor(
           over: isStrp ? dwarf.sections.str : dwarf.sections.lineStr,
-          named: isStrp ? "str" : "line_str")
+          name: isStrp ? "decoding dwarf section str" : "decoding dwarf section line_str")
         guard offset <= Int.max else {
           throw r.error("strp/line_strp offset out of range")
         }
@@ -585,14 +586,17 @@ private func isAbsolute(_ path: String) -> Bool {
   return rest.first == UInt8(ascii: "/") || rest.first == UInt8(ascii: "\\")
 }
 
-/// `dirname` may be a DOS path; a Unix one is joined and cleaned. Draws the joined path's bytes.
+/// `dirname` may be a DOS path; a Unix one is joined and cleaned. Draws the joined path's bytes, and those of the copies
+/// it is made through while it is made.
 private func joinDWARFPath(_ dirname: String, _ filename: String, budget: inout WorkBudget)
   throws(ParseError) -> String
 {
   if dirname.isEmpty {
     return filename
   }
-  try budget.draw(bytes: inString(dirname.utf8.count + 1 + filename.utf8.count))
+  let count = dirname.utf8.count + 1 + filename.utf8.count
+  try budget.draw(bytes: inString(count) + 2 * count)
+  defer { budget.letGo(2 * count) }
   let (drive, directory) = splitDrive(Array(dirname.utf8))
   if drive.isEmpty {
     return string(

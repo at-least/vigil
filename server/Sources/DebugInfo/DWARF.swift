@@ -270,11 +270,11 @@ struct DWARF {
     }
   }
 
-  func cursor(over section: [UInt8]?, named name: String, from start: Int = 0, to end: Int? = nil)
+  func cursor(over section: [UInt8]?, name: StaticString, from start: Int = 0, to end: Int? = nil)
     -> ByteCursor
   {
     ByteCursor(
-      section ?? [], order: order, name: "decoding dwarf section \(name)", from: start, to: end)
+      section ?? [], order: order, name: name, from: start, to: end)
   }
 
   /// A 64-bit length past the section is refused here, as it may be past Int too; a 32-bit one by what reads to it.
@@ -459,14 +459,17 @@ struct DWARF {
     EntryCursor(
       decoder: EntryDecoder(sections: sections, order: order, unit: unit, bases: unit.bases),
       cursor: cursor(
-        over: info, named: "info", from: unit.entries.lowerBound, to: unit.entries.upperBound))
+        over: info, name: "decoding dwarf section info", from: unit.entries.lowerBound,
+        to: unit.entries.upperBound))
   }
 
-  /// The entry an attribute refers to, which the caller lets go; nil where the reference lands on a null entry.
+  /// The entry an attribute refers to, which the caller lets go; nil where the reference lands on a null entry. Draws
+  /// what finding it takes beside reading it, as each of a file's calls may walk a chain of references.
   func entry(at offset: UInt64, budget: inout WorkBudget) throws(ParseError) -> Entry? {
-    let hex = String(offset, radix: 16)
+    try budget.draw(steps: stepsPerEntry)
+    func named() -> String { "0x\(String(offset, radix: 16))" }
     guard let i = unitIndex(containing: offset) else {
-      throw ParseError("read DWARF entry at 0x\(hex): offset out of range")
+      throw ParseError("read DWARF entry at \(named()): offset out of range")
     }
     var entries = entries(of: units[i])
     do throws(ParseError) {
@@ -474,10 +477,10 @@ struct DWARF {
       switch try entries.next(budget: &budget) {
       case .entry(let entry): return entry
       case .endOfChildren: return nil
-      case nil: throw ParseError("no DWARF entry at 0x\(hex)")
+      case nil: throw ParseError("no DWARF entry at \(named())")
       }
     } catch {
-      throw error.within("read DWARF entry at 0x\(hex)")
+      throw error.within("read DWARF entry at \(named())")
     }
   }
 
@@ -534,6 +537,7 @@ private struct EntryDecoder {
     if id == 0 {
       return .endOfChildren
     }
+    try budget.draw(steps: stepsPerEntry)
     guard let abbreviation = unit.abbreviations[id] else {
       throw r.error("unknown abbreviation table index")
     }
@@ -579,6 +583,7 @@ private struct EntryDecoder {
       guard let bases else {
         return .unread
       }
+      try budget.draw(steps: stepsPerLookup)
       return .address(
         try DWARF.address(
           in: sections.addr, order: order, at: index, base: bases.address, size: unit.addressSize))
@@ -634,13 +639,16 @@ private struct EntryDecoder {
     case .strp:
       return .string(
         try string(
-          in: sections.str, named: "str", at: try r.readOffset(unit.offsetWidth), budget: &budget))
+          in: sections.str, name: "decoding dwarf section str",
+          at: try r.readOffset(unit.offsetWidth), budget: &budget))
     case .lineStrp:
       let offset = try r.readOffset(unit.offsetWidth)
       guard let lineStr = sections.lineStr, !lineStr.isEmpty else {
         throw r.error("DW_FORM_line_strp with no .debug_line_str section")
       }
-      return .string(try string(in: lineStr, named: "line_str", at: offset, budget: &budget))
+      return .string(
+        try string(
+          in: lineStr, name: "decoding dwarf section line_str", at: offset, budget: &budget))
     case .strx, .strx1, .strx2, .strx3, .strx4:
       let index = try readIndex(form, &r)
       guard let strOffsets = sections.strOffsets, !strOffsets.isEmpty else {
@@ -650,9 +658,11 @@ private struct EntryDecoder {
         return .unread
       }
       let offset = try offset(
-        in: strOffsets, named: "str_offsets", for: "DW_FORM_strx",
-        at: bases.stringOffsets &+ index &* UInt64(unit.offsetWidth.byteCount), r)
-      return .string(try string(in: sections.str, named: "str", at: offset, budget: &budget))
+        in: strOffsets, name: "decoding dwarf section str_offsets", for: "DW_FORM_strx",
+        at: bases.stringOffsets &+ index &* UInt64(unit.offsetWidth.byteCount), r, budget: &budget)
+      return .string(
+        try string(
+          in: sections.str, name: "decoding dwarf section str", at: offset, budget: &budget))
     case .secOffset, .gnuRefAlt, .gnuStrpAlt:
       return .sectionOffset(try r.readOffset(unit.offsetWidth))
     case .strpSup:
@@ -673,8 +683,8 @@ private struct EntryDecoder {
         return .unread
       }
       let offset = try offset(
-        in: sections.rngLists, named: "rnglists", for: "DW_FORM_rnglistx",
-        at: bases.rangeLists &+ index &* UInt64(unit.offsetWidth.byteCount), r)
+        in: sections.rngLists, name: "decoding dwarf section rnglists", for: "DW_FORM_rnglistx",
+        at: bases.rangeLists &+ index &* UInt64(unit.offsetWidth.byteCount), r, budget: &budget)
       return .rangeListOffset(bases.rangeLists &+ offset)
     case .indirect, .implicitConst:
       fatalError(
@@ -696,21 +706,23 @@ private struct EntryDecoder {
 
   /// The offset an index table (.debug_str_offsets, .debug_rnglists) holds at `position`.
   private func offset(
-    in section: [UInt8]?, named name: String, for form: String, at position: UInt64,
-    _ r: ByteCursor
+    in section: [UInt8]?, name: StaticString, for form: String, at position: UInt64,
+    _ r: ByteCursor, budget: inout WorkBudget
   ) throws(ParseError) -> UInt64 {
+    try budget.draw(steps: stepsPerLookup)
     guard position <= Int.max else {
       throw r.error("\(form) offset out of range")
     }
-    var table = ByteCursor(section ?? [], order: order, name: "decoding dwarf section \(name)")
+    var table = ByteCursor(section ?? [], order: order, name: name)
     try table.skip(Int(position))
     return try table.readOffset(unit.offsetWidth)
   }
 
   private func string(
-    in section: [UInt8]?, named name: String, at offset: UInt64, budget: inout WorkBudget
+    in section: [UInt8]?, name: StaticString, at offset: UInt64, budget: inout WorkBudget
   ) throws(ParseError) -> String {
-    var r = ByteCursor(section ?? [], order: order, name: "decoding dwarf section \(name)")
+    try budget.draw(steps: stepsPerLookup)
+    var r = ByteCursor(section ?? [], order: order, name: name)
     guard offset <= Int.max else {
       throw r.error("DW_FORM_strp/line_strp offset out of range")
     }
@@ -765,7 +777,7 @@ extension DWARF {
   ) throws(ParseError) -> [AddressRange] {
     var out: [AddressRange] = []
     var base = base
-    var r = cursor(over: section, named: "ranges", from: offset)
+    var r = cursor(over: section, name: "decoding dwarf section ranges", from: offset)
     func add(_ range: AddressRange) throws(ParseError) {
       try budget.draw(bytes: inArray(AddressRange.self))
       out.append(range)
@@ -797,7 +809,7 @@ extension DWARF {
     }
     var out: [AddressRange] = []
     var base = base
-    var r = cursor(over: section, named: "rnglists", from: Int(offset))
+    var r = cursor(over: section, name: "decoding dwarf section rnglists", from: Int(offset))
     func add(_ range: AddressRange) throws(ParseError) {
       try budget.draw(bytes: inArray(AddressRange.self))
       out.append(range)

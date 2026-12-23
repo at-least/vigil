@@ -69,11 +69,15 @@ enum OffsetWidth {
 struct ByteCursor {
   let bytes: [UInt8]
   let order: ByteOrder
-  let name: String
+  /// What its errors say it reads: written out in the code, as a cursor is made for every string and every entry an
+  /// offset names.
+  let name: StaticString
   private(set) var offset: Int
   let end: Int
 
-  init(_ bytes: [UInt8], order: ByteOrder, name: String, from start: Int = 0, to end: Int? = nil) {
+  init(
+    _ bytes: [UInt8], order: ByteOrder, name: StaticString, from start: Int = 0, to end: Int? = nil
+  ) {
     self.bytes = bytes
     self.order = order
     self.name = name
