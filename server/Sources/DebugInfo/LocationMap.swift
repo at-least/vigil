@@ -40,15 +40,23 @@ struct LocationMap {
   private let slots: [Slot]
   private let callLocations: [SourceLocation]
 
+  /// The addresses alone are sorted, and each one's slot taken out in their order.
   init(_ writer: Writer, budget: inout WorkBudget) throws(ParseError) {
-    try budget.draw(
-      bytes: writer.slots.count
-        * (inSort((key: UInt32, value: Slot).self) + MemoryLayout<UInt32>.stride
-          + MemoryLayout<Slot>.stride))
-    try budget.draw(steps: comparisons(sorting: writer.slots.count))
-    let sorted = writer.slots.sorted { $0.key < $1.key }
-    starts = sorted.map(\.key)
-    slots = sorted.map(\.value)
+    let count = writer.slots.count
+    try budget.draw(bytes: count * inSort(UInt32.self))
+    try budget.draw(steps: comparisons(sorting: count))
+    starts = writer.slots.keys.sorted()
+    try budget.draw(bytes: count * MemoryLayout<Slot>.stride)
+    var slots: [Slot] = []
+    slots.reserveCapacity(count)
+    for start in starts {
+      try budget.draw()
+      guard let slot = writer.slots[start] else {
+        fatalError("an address of the map has no slot, though the addresses are the slots' own")
+      }
+      slots.append(slot)
+    }
+    self.slots = slots
     callLocations = writer.callLocations
   }
 

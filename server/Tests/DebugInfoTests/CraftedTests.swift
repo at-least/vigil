@@ -233,6 +233,22 @@ func whatIsMadeOfAFileIsDrawnAsBytesHeld(_ dense: Dense) {
   #expect(try #require(spent.last) - #require(spent.first) < trees / 2)
 }
 
+/// The addresses alone are sorted, so finishing a map holds the map and little beside it: 80 bytes an address, 68 of them
+/// the map's own.
+@Test func anAddressMapIsFinishedWithinWhatItHolds() throws {
+  var budget = WorkBudget(reading: 10_000_000)
+  var writer = LocationMap.Writer()
+  let count = 10_000
+  for i in 0..<count {
+    try writer.add(
+      Symbol(name: "f", nameKey: 0, address: UInt64(i), size: nil, isExternal: true),
+      budget: &budget)
+  }
+  let added = budget.bytesSpent
+  _ = try LocationMap(writer, budget: &budget)
+  #expect(budget.bytesSpent - added < 80 * count)
+}
+
 @Test func aLEB128PastItsBoundIsRefused() {
   let padded = [UInt8](repeating: 0x80, count: maxLEB128Bytes - 1) + [0x01]
   var accepted = ByteCursor(padded, order: .little, name: "test")
