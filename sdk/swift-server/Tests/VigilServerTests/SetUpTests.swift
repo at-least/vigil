@@ -86,7 +86,8 @@ private func configuration(
 }
 
 /// A process has one tracer, which the server may have set up before it calls `run`: its own, or that of a `run` still
-/// going, as here. AsyncHTTPClient takes it where it is told of none, and each send would be a span of the server's.
+/// going, for which a recorder of the test's stands here. AsyncHTTPClient takes it where it is told of none, and each send
+/// would be a span of the server's.
 @Test func theSDKTracesNoSendWhereTheProcessHasATracer() async {
   await #expect(processExitsWith: .success) {
     let recorder = makeRecorder(settings(rate: 1))

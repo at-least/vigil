@@ -151,7 +151,7 @@ private let unsampled = settings(rate: 0.000_001)
   #expect(recorder.sent().parts.count == 1, "a minute begun anew")
 }
 
-/// Whose operation failed is the app's to be told by, whichever server ran it.
+/// A failure is counted for the service whose trace it is, the app here, whichever server ran the operation.
 @Test func aCountOfAnAppsFailuresNamesTheApp() {
   let recorder = makeRecorder(
     settings(rate: 1, origins: [API.OriginRates(service: "android", rates: [0.25])]))
