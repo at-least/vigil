@@ -5,6 +5,8 @@ import VigilServerWire
 
 @testable import VigilServer
 
+private let spanKinds: [SpanKind] = [.server, .client, .producer, .consumer, .internal]
+
 /// What is sent of a span of `kind` that `attributes` were put on.
 private func sent(
   _ attributes: SpanAttributes, ofKind kind: SpanKind = .server
@@ -97,18 +99,23 @@ func aHeaderAProxyWritesTheCallerInIsNotSent(_ header: String) throws {
 }
 
 @Test(arguments: [
-  "url.full", "url.original", "url.path", "http.url", "http.target",
+  "url.full", "url.original", "url.path", "http.url", "http.target", "messaging.url",
   "http.request.header.referer", "http.request.header.hx-current-url",
   "http.request.header.hx_current_url", "http.request.header.x-original-url",
   "http.request.header.x-original-uri", "http.request.header.x-forwarded-uri",
-  "http.request.header.x-envoy-original-path",
+  "http.request.header.x-envoy-original-path", "http.request.header.x-rewrite-url",
+  "http.request.header.x-waws-unencoded-url", "http.request.header.x-forwarded-path",
+  "http.request.header.x-original-path",
   "http.response.header.location", "http.response.header.content-location",
+  "http.response.header.hx-location", "http.response.header.hx-push-url",
+  "http.response.header.hx-redirect", "http.response.header.hx-replace-url",
   "rpc.request.header.referer", "rpc.response.header.location", "rpc.response.metadata.location",
   "rpc.grpc.response.metadata.location", "rpc.connect_rpc.response.metadata.location",
 ])
 func aURLIsCutAfterItsPath(_ name: String) throws {
   let page = "https://shop.example/orders"
   #expect(try sent([name: "\(page)?coupon=k3yword#top"]) == [name: page])
+  #expect(try sent([name: "https://ann:k3yword@shop.example/orders"]) == [name: page])
   #expect(try sent([name: "/orders"]) == [name: "/orders"])
   let url = try #require(URL(string: "\(page)?coupon=k3yword"))
   #expect(try sent([name: .stringConvertible(url)]) == [name: page])
@@ -137,6 +144,16 @@ func aURLIsCutAfterItsPath(_ name: String) throws {
   ] {
     let sent = throughPath(url)
     #expect(sent.unicodeScalars.elementsEqual(wanted.unicodeScalars), "\(url): \(sent)")
+  }
+}
+
+/// It may hold a password, and has no form that one could be cut out of.
+@Test(arguments: ["db.connection_string", "db.url"])
+func aDatabasesConnectionStringIsNotSent(_ name: String) throws {
+  for kind in spanKinds {
+    #expect(
+      try sent([name: "Server=db;User=ann;Password=k3yword", "db.system": "mssql"], ofKind: kind)
+        == ["db.system": "mssql"])
   }
 }
 

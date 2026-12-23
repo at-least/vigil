@@ -9,7 +9,7 @@ private enum Sending {
   case leftOut
   /// The address or port of the other end of the span's connection: the caller, but on a span of a call this server makes.
   case leftOutUnlessCalled
-  /// A URL or its path, which may carry the query, a fragment, and a user with a password.
+  /// A URL or its path, which may carry a query, a fragment, and a user with a password.
   case throughPath
 }
 
@@ -18,6 +18,9 @@ private let attributeSendings: [String: Sending] = {
     "url.query": .leftOut, "url.fragment": .leftOut,
     "url.full": .throughPath, "url.original": .throughPath, "url.path": .throughPath,
     "http.url": .throughPath, "http.target": .throughPath,
+    "messaging.url": .throughPath,
+    // how a database is connected to, a password with it, and often no URL that could be cut
+    "db.connection_string": .leftOut, "db.url": .leftOut,
     // the caller's, whatever span they stand on; an address is a part of one or its host's name too
     "client.address": .leftOut, "client.port": .leftOut, "client.prefix": .leftOut,
     "client.mac.address": .leftOut, "client.socket.address": .leftOut,
@@ -90,14 +93,22 @@ private let requestURLHeaders = [
   "x-original-url", "x-original-uri",  // nginx and its ingress
   "x-forwarded-uri",  // Traefik, Caddy
   "x-envoy-original-path",  // Envoy
+  "x-rewrite-url",  // Helicon's ISAPI_Rewrite
+  "x-waws-unencoded-url",  // Azure App Service
+  // no document of a writer's was found of these, and each name says what it holds
+  "x-forwarded-path", "x-original-path",
 ]
 
-/// The same of an answer, RFC 9110's: a redirect repeats the query it was asked with.
-private let answerURLHeaders = ["location", "content-location"]
+/// The same of an answer: a redirect, or the URL a page is told to show, repeats the query it was asked with.
+private let answerURLHeaders = [
+  "location", "content-location",  // RFC 9110
+  "hx-location", "hx-push-url", "hx-redirect", "hx-replace-url",  // htmx
+]
 
 extension SpanAttributes {
   /// What is sent of a span's attributes, whoever put them there: all but a request's query string and its caller's
-  /// address and port, which are its user's data. A URL is cut after its path and loses the user and password it names.
+  /// address and port, which are its user's data, and a database's connection string, for its password. A URL is cut after
+  /// its path and loses the user and password it names.
   func sentPairs(ofKind kind: SpanKind) -> [(key: String, value: String)] {
     // a consumer's other end is the broker, as the conventions have a messaging span's
     let isOfACallMade = kind == .client || kind == .producer || kind == .consumer
