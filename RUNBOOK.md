@@ -314,8 +314,8 @@ as-vigil
   swept. Backup says what vigil does with such a row.
 - The schema is version 1 (`PRAGMA user_version`), edited in place until the switch (server/SPEC.md section 10, stage
   27): until then an upgrade that changes it starts on a new database: the old file and the -wal, -shm and -journal
-  beside it moved to a folder of their own, by Restore's first commands, then `vigil-admin init`, which refuses while a
-  -wal or a -journal that holds anything is left there. After the switch the first schema change brings version 2 and
+  beside it put away by Restore's first block, then `vigil-admin init`, which refuses while a -wal or a -journal that
+  holds anything is left there. After the switch the first schema change brings version 2 and
   the step that upgrades a database to it, not written yet. A binary refuses a database of a version it does not know,
   so going back needs both the database copy and the old binary.
 
@@ -324,31 +324,75 @@ and the deploy check.
 
 ## Restore (going back)
 
-What arrived after the copy is lost. Where vigil.db is missing or empty, "A log without its database" comes first: a vigil
-that still runs may hold the only whole database, which its stop loses. As root:
+What arrived after the copy is lost. As root, in a shell of bash, first what stands at vigil.db's path is put away:
 
 ```
-systemctl stop vigil
-replaced=/root/vigil-replaced-$(date +%Y%m%dT%H%M%S)
-mkdir "$replaced"
-mv /var/lib/vigil/vigil.db* "$replaced"/
-! ls -d /var/lib/vigil/vigil.db* 2> /dev/null | grep . &&
-  install -T -o vigil -g vigil -m 0640 /root/vigil-predeploy-<version>-<time>.db /var/lib/vigil/vigil.db &&
-  install -o root -g root -m 0755 /root/vigil-<version>-<time>.bin /opt/vigil/bin/vigil &&
+(
+  set -euo pipefail
+  trap 'echo "not put away: once what is said above is mended, give this block again" >&2' ERR
+  runs=$(systemctl show --property=MainPID --value vigil)
+  [ "$runs" = 0 ] || {
+    [ -s /var/lib/vigil/vigil.db ] &&
+      [ "$(find -L "/proc/$runs/fd" -maxdepth 1 -samefile /var/lib/vigil/vigil.db 2> /dev/null)" ]
+  } || {
+    echo "vigil runs, and its file is not at /var/lib/vigil/vigil.db any more, or was emptied: its stop may lose the only" >&2
+    echo "whole database, so stop nothing and go to \"A log without its database\"" >&2
+    exit 1
+  }
+  systemctl stop vigil
+  runuser -u vigil -- bash -s << 'as-vigil'
+set -euo pipefail
+shopt -s nullglob
+there=(/var/lib/vigil/vigil.db*)
+[ "${#there[@]}" -gt 0 ] || { echo "nothing stands at vigil.db's path: the next block puts the copy there"; exit; }
+folder=$(mktemp -d "/var/lib/vigil/replaced-$(date +%Y%m%dT%H%M%S)-XXXXXX")
+mv -t "$folder" -- "${there[@]}"
+echo "put away in $folder: ${there[*]##*/}. The next block puts the copy there"
+as-vigil
+)
+```
+
+Then the copy is put there, and the binary that was copied with it:
+
+```
+v=<version>-<time>
+(
+  set -euo pipefail
+  trap 'echo "not restored: once what is said above is mended, give this block again" >&2' ERR
+  copy=/root/vigil-predeploy-$v.db
+  binary=/root/vigil-$v.bin
+  [ -s "$copy" ] && [ -s "$binary" ] || {
+    echo "nothing was done, as $copy or $binary is missing or empty. Give this block again, its" >&2
+    echo "first line with the <version>-<time> of a copy that is there:" >&2
+    ls /root/vigil-*.db /root/vigil-*.bin >&2 || true
+    exit 1
+  }
+  there=$(find /var/lib/vigil -maxdepth 1 -name 'vigil.db*')
+  [ -z "$there" ] && [ "$(systemctl show --property=MainPID --value vigil)" = 0 ] || {
+    echo "nothing was done, as vigil runs or something stands at vigil.db's path: the block before this one comes first" >&2
+    exit 1
+  }
+  install -o root -g root -m 0755 $binary /opt/vigil/bin/vigil
+  install -T -o vigil -g vigil -m 0640 $copy /var/lib/vigil/restored
+  mv -T /var/lib/vigil/restored /var/lib/vigil/vigil.db
   systemctl start vigil
-curl -fsS http://127.0.0.1:9003/health
+  curl -fsS http://127.0.0.1:9003/health
+  echo "restored: vigil runs on $copy"
+)
 ```
 
-- `mv` takes vigil.db and the -wal, -shm and -journal that stand beside it, and none of them is deleted: the log may
-  hold the last writes, and it fits only the very file it was written beside. Left beside the copy, its pages would be
-  read into the copy.
-- Where a path is printed, `mv` failed, as on a full disk, and nothing is installed over the database that is still
-  there: the `mv` is given again once that is mended, then the command after it.
-- With `-T` the copy is written at vigil.db's own path, and a link that stands there is replaced: without it, a link to
-  a folder has root put the copy into that folder.
-- To go back to the replaced database, move the files of its folder back together.
+- Either block may be given again at any time, in any shell: the first moves what it finds to a new folder each time, on
+  the same disk, and the second puts nothing over a file. So the first one, given after the second, puts the copy away, and
+  the database that it replaced stays in the folder it was put in.
+- vigil.db is put away with the -wal, -shm and -journal that stand beside it: the log may hold the last writes, and it fits
+  only the very file it was written beside. Left beside the copy, its pages would be read into the copy.
+- With `-T` a link that stands at the path is replaced: without it, a link to a folder has root put the copy into that
+  folder.
+- To go back to a replaced database, the first block is given, then the files of its folder are moved back together, by
+  `runuser -u vigil -- sh -c 'mv -t /var/lib/vigil /var/lib/vigil/replaced-<time>-<letters>/vigil.db*'`, and vigil is
+  started.
 
-*Tried on Linux with the release binary and a copy that Upgrade's block made: not on the box, nor with systemd's stop.*
+*What nobody ran: the box, systemd's own stop, and root beside a user `vigil`.*
 
 ## A log without its database
 
@@ -455,9 +499,8 @@ A path that it prints in place of the copies is a vigil that still writes: it is
 again.
 
 The two copies are one database: the log fits this copy of the file and no other, and the file without it may lack the
-last writes. They go back together, under names that fit. First Restore's `replaced=`, `mkdir` and `mv` lines, whose `mv`
-finds no file where none is left, then what follows, which installs nothing where it prints a path: the `mv` failed, as on
-a full disk, and is given again once that is mended.
+last writes. They go back together, under names that fit. First Restore's first
+block, then what follows, which installs nothing where it prints a path.
 
 ```
 ! ls -d /var/lib/vigil/vigil.db* 2> /dev/null | grep . &&
@@ -520,15 +563,12 @@ database, and the binary that reads it. Once it said `copied:`, as root, in a sh
 )
 ```
 
-The archive that belongs to a copy is the first one made after it.
-
-Restore onto a stopped vigil, once Restore's first commands have moved vigil.db and the -wal, -shm and -journal beside it
-to a folder of their own. As root:
+The archive that belongs to a copy is the first one made after it. The two go back by Restore's first block, then this
+command, which may be given again where it fails, and then Restore's second block, which starts vigil: a report whose file
+is not there by then is never read.
 
 ```
-! ls -d /var/lib/vigil/vigil.db* 2> /dev/null | grep . &&
-  install -T -o vigil -g vigil -m 0640 /root/vigil-predeploy-<version>-<time>.db /var/lib/vigil/vigil.db &&
-  runuser -u vigil -- tar -C /var/lib/vigil -xzf - < /root/vigil-blobs-<time>.tar.gz
+runuser -u vigil -- tar -C /var/lib/vigil -xzf - < /root/vigil-blobs-<time>.tar.gz
 ```
 
 Root writes through no path which the service's user could have made a link of: `-T` replaces a link at vigil.db's path,

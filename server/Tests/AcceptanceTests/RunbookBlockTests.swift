@@ -309,4 +309,97 @@
       #expect(named.isEmpty, "\(left)")
     }
   }
+
+  // MARK: - Restore
+
+  enum RestoreFault: CaseIterable {
+    /// The version mistyped, so that no such file is there.
+    case noSuchCopy
+    /// The disk full at the binary, at the copy, or systemd refusing the start.
+    case binaryNotInstalled, copyNotInstalled, notStarted
+    /// Nothing fails, and both blocks are given again at once.
+    case givenTwice
+  }
+
+  /// Whatever fails, and what is typed next as the blocks print it, the database that was replaced keeps every row.
+  @Test(arguments: RestoreFault.allCases)
+  func theRunbooksRestoreKeepsWhatItReplaces(_ fault: RestoreFault) async throws {
+    try await withBox { server, box, key in
+      try await send(3, to: server, key: key)
+      let version = try version(ofTheCopyIn: try box.give(upgrade).text)
+      try await send(5, to: server, key: key)
+
+      let first = try box.give(putAway)
+      #expect(first.end == .exited(0), "\(first.text)")
+      switch fault {
+      case .noSuchCopy, .givenTwice: break
+      case .binaryNotInstalled: try box.setFailing("vigil")
+      case .copyNotInstalled: try box.setFailing("restored")
+      case .notStarted: try box.setFailing("start")
+      }
+      let line = "v=\(version)"
+      let faulty = try box.give(putBack, firstLine: fault == .noSuchCopy ? "v=1234abce" : line)
+      let isRefused = faulty.end != .exited(0)
+      #expect(isRefused == (fault != .givenTwice), "\(faulty.text)")
+      let saysAgain = faulty.text.lowercased().contains("give this block again")
+      #expect(saysAgain == isRefused, "\(faulty.text)")
+      try box.setFailing("")
+
+      // the first block again whatever happened, and then what is printed
+      let again = try box.give(putAway)
+      #expect(again.end == .exited(0), "\(again.text)")
+      let last = try box.give(putBack, firstLine: line)
+      #expect(last.text.contains("restored: "), "\(last.text)")
+      let onceMore = try box.give(putBack, firstLine: line)
+      #expect(onceMore.text.contains("nothing was done"), "\(onceMore.text)")
+
+      #expect(try batches(in: box.state.appending(path: "vigil.db")) == 3)
+      let replaced = try box.replaced()
+      let counts = try replaced.map { try batches(in: $0) }.sorted()
+      #expect(counts == (fault == .givenTwice || fault == .notStarted ? [3, 8] : [8]))
+      #expect(try box.asked().last == "start vigil")
+    }
+  }
+
+  /// A vigil whose file went from under it holds the only one, so Restore does not stop it.
+  @Test(arguments: [false, true])
+  func theRunbooksRestoreStopsNoVigilThatHoldsTheOnlyFile(isEmptied: Bool) async throws {
+    try await withBox { server, box, key in
+      let file = box.state.appending(path: "vigil.db")
+      if isEmptied {
+        try command(["truncate", "-s", "0", file.path])
+      } else {
+        try FileManager.default.removeItem(at: file)
+      }
+      let ran = try box.give(putAway)
+      #expect(ran.end == .exited(1), "\(ran.text)")
+      #expect(ran.text.contains("go to \"A log without its database\""), "\(ran.text)")
+      #expect(try box.asked() == [])
+      #expect(kill(try server.processID, 0) == 0)
+    }
+  }
+
+  // MARK: - Backup
+
+  @Test func theRunbooksBackupGoesBackWithItsFiles() async throws {
+    try await withBox { server, box, key in
+      try await send(3, to: server, key: key)
+      let blob = box.state.appending(path: "blobs/a-body")
+      try Data("a body".utf8).write(to: blob)
+      let version = try version(ofTheCopyIn: try box.give(upgrade).text)
+      let ran = try box.give(copyFiles)
+      #expect(ran.end == .exited(0), "\(ran.text)")
+      let archive = try #require(ran.text.firstMatch(of: /copied: \S*vigil-blobs-(\S+)\.tar\.gz/))
+
+      _ = try box.give(putAway)
+      try FileManager.default.removeItem(at: box.state.appending(path: "blobs"))
+      let text = try box.changed(try runbookBlock(unpackFiles.0, unpackFiles.1))
+      let unpacked = try box.run(text.replacing("<time>", with: archive.1))
+      #expect(unpacked.end == .exited(0), "\(unpacked.text)")
+      let last = try box.give(putBack, firstLine: "v=\(version)")
+      #expect(last.text.contains("restored: "), "\(last.text)")
+      #expect(try Data(contentsOf: blob) == Data("a body".utf8))
+      #expect(try batches(in: box.state.appending(path: "vigil.db")) == 3)
+    }
+  }
 #endif
