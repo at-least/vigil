@@ -959,10 +959,12 @@ setting, its value and the fix, never a library's error alone: a `DATABASE_PATH`
 cannot be written, that is a directory (as one that ends in `/` is), a device, a pipe or a socket, a link that leads to
 nothing or round in a circle, a path through something that is no directory or through a directory the user may not
 enter, a file the user cannot write, no database or no file at all (but for `init`, which refuses a file that is there,
-emptied or not); a `-wal` or a `-journal` that is more than an empty file at a path without its file, before `init` makes
-anything, and by the other commands such a `-wal` beside an emptied file too, as they may hold a database's last writes:
-OneSQLite refuses the log and leaves it, SQLite would delete the journal with a new database, and `leftByADatabase` alone
-says of both what they are and how they are put back or away; a `BLOB_DIR` that does not exist
+emptied or not); a `-wal` or a `-journal` that is more than an empty file beside a path where nothing stands, before
+`init` makes anything, or such a `-wal` beside the missing target of a link there (one beside the link itself is not
+spoken of, as the database may be whole on a disk that is not mounted), and by the other commands such a `-wal` beside
+an emptied file too, as they may hold a database's last writes: OneSQLite refuses the log and leaves it, SQLite would
+delete the journal with a new database, and `leftByADatabase` alone says of both what they are and how they are put back
+or away, and names RUNBOOK.md's section for a vigil that still runs on that database; a `BLOB_DIR` that does not exist
 (but for `init`, which makes it with a new database) or takes no file (every command writes and deletes one file there,
 so a batch never meets it first as a 500), or that `serve` cannot lock or another `serve` holds; a `LISTEN_ADDR` that is
 not `<host>:<port>` split at its last colon (an IPv6 host stands in brackets), whose port is past 65535, where another

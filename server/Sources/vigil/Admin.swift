@@ -130,9 +130,14 @@ extension Settings {
   /// moved. The package refuses such a log itself, and only once `init` has made the blob directory; a journal it does not
   /// refuse, and SQLite deletes it where a database is made.
   private func refuseWhatADatabaseLeft(at path: String) async throws {
-    let left = [path + "-wal", path + "-journal"].filter(holdsSomething)
-    guard left.isEmpty else { throw leftByADatabase(at: path, file: path, left) }
-    // where a link is at the path, the log stands beside the link's target, which the package finds; this open makes
+    var found = stat()
+    guard unsafe lstat(path, &found) == 0 else {
+      let left = [path + "-wal", path + "-journal"].filter(holdsSomething)
+      guard left.isEmpty else { throw leftByADatabase(at: path, file: path, left) }
+      return
+    }
+    // a link that leads to no file: its database's log stands beside the link's target, where the package looks, and one
+    // beside the link itself says nothing of a database that may be whole on a disk that is not mounted. This open makes
     // nothing, and what else it is refused for the caller says
     do {
       await (try await Store(path: path)).close()
@@ -148,37 +153,44 @@ extension Settings {
   }
 
   /// What is said of a database whose file was moved away alone, emptied or deleted: `left` is its log, its journal or
-  /// both, in this order, and `file` where its file belongs, which is a link's target where one is at `path`.
+  /// both, in this order, and `file` where its file belongs, which is a link's target where one is at `path`. What is done
+  /// while a vigil still runs on it is RUNBOOK.md's to say.
   private func leftByADatabase(at path: String, file: String, _ left: [String]) -> Mistake {
     let isEmptied = FileManager.default.fileExists(atPath: file)
     var found = stat()
     let isALink = unsafe lstat(path, &found) == 0 && found.st_mode & S_IFMT == S_IFLNK
     let folder = shellWord(URL(filePath: file).deletingLastPathComponent().path)
+    let all = left.joined(separator: " and ")
+    let them = left.count == 1 ? "it" : "them"
+    let whatIsThere = isEmptied ? "an empty file and no database is" : "no database is"
+    let place =
+      isALink
+      ? "a link to \(file), where \(whatIsThere), but beside \(file)"
+      : "where \(whatIsThere), but beside it"
+    let whatItsEndLoses =
+      isEmptied
+      ? "as it ends it may write the log into that empty file and then delete the log"
+      : "it may hold the only whole copy of that database, which is gone once it ends"
+    // vigil's database is in WAL, so a journal is not its own
+    let journalFirst =
+      left.last.flatMap { $0.hasSuffix("-journal") ? $0 : nil }.map {
+        "move \($0) to another folder, as by it SQLite could cut that file to nothing, and "
+      } ?? ""
+    let inPlace = isEmptied ? ", in place of the empty one" : ""
     // `init` makes no database through a link, and one made in its place may be on another disk than the link led to
     let putAway = (isEmptied ? [file] : []) + left + (isALink ? [path] : [])
     let whereANewOneIs =
       isALink
       ? ", at \(path) itself, as the link there is moved too (set DATABASE_PATH to \(file) first to have it there)"
       : ""
-    let all = left.joined(separator: " and ")
-    // vigil's database is in WAL, so a journal is not its own
-    let journalFirst =
-      left.last.flatMap { $0.hasSuffix("-journal") ? $0 : nil }.map {
-        "move \($0) to another folder, as by it SQLite could cut that file to nothing, and "
-      } ?? ""
-    let logToItsFile =
-      left[0].hasSuffix("-wal") ? ", or move \(left[0]) beside it, under its name" : ""
     return Mistake(
       words:
-        "DATABASE_PATH is \(path), where \(isEmptied ? "an empty file and no database is" : "no database is"), but "
-        + "beside it \(left.count == 1 ? "stands" : "stand") \(all), which may hold the last writes of the database "
-        + "that was there, so none is opened or made there. Where a vigil still runs on that database, copy \(all) to "
-        + "another folder before it is stopped, and with it the database's file where `ls -l /proc/<pid>/fd` marks that "
-        + "`(deleted)`, as the stop frees it (`cp /proc/<pid>/fd/<n> <folder>/vigil.db`), the vigil paused meanwhile "
-        + "(`kill -STOP <pid>`, and `kill -CONT <pid>` after); then stop it (`systemctl stop vigil`). Where the "
-        + "database's very file was moved, \(journalFirst)put that file back at \(file)\(logToItsFile). A copy or a "
-        + "backup is another file, which \(left[0]) would damage: for one, or for a new database, put "
-        + "\(putAway.count == 1 ? "it" : "them") away: "
+        "DATABASE_PATH is \(path), \(place) \(left.count == 1 ? "stands" : "stand") \(all), which may hold the last "
+        + "writes of the database that was there, so none is opened or made there. Look first whether a vigil still runs "
+        + "on that database (`pgrep -af 'vigil serve'`): \(whatItsEndLoses), so it is not stopped before what RUNBOOK.md's \"A log "
+        + "without its database\" says is done. Where the file that was last beside \(them) was moved within its disk, "
+        + "or while no vigil ran, \(journalFirst)put that file back at \(file)\(inPlace). For a new database, or for a copy or a backup of "
+        + "the old one, which \(all) would damage, put \(putAway.count == 1 ? "it" : "them") away: "
         + "`left=\(folder)/left-$(date +%Y%m%dT%H%M%S); mkdir \"$left\" && mv "
         + "\(putAway.map(shellWord).joined(separator: " ")) \"$left\"/`, in a shell of the user vigil runs as "
         + "(`runuser -u <user> -- sh`, as root) and not in root's, which would write through a path that this user could "

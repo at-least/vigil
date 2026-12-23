@@ -391,11 +391,12 @@ func initRefusesAPathWhereADatabaseLeftItsLogOrItsJournal(left: [String]) async 
     ] {
       #expect(refused.stderr.contains(part), "lacks \(part): \(refused.stderr)")
     }
-    // a database in WAL has no journal, so the one there is never put beside its file, and the log may be
+    // a database in WAL has no journal, so the one there is never left beside its file; and nothing is moved to where the
+    // file is now, which leaves DATABASE_PATH with no database
     for (part, isSaid) in [
-      ("file was moved, move \(path)-journal to another folder", left.contains("-journal")),
-      ("or move \(path)-wal beside it", left.contains("-wal")),
-      ("or move \(path)-journal beside it", false),
+      ("no vigil ran, move \(path)-journal to another folder", left.contains("-journal")),
+      ("put that file back at \(path)", true),
+      ("under its name", false),
     ] {
       #expect(refused.stderr.contains(part) == isSaid, "\(part): \(refused.stderr)")
     }
@@ -497,6 +498,8 @@ func everyCommandRefusesALogWithoutItsDatabaseAndKeepsIt(
       try Data("a journal".utf8).write(to: URL(filePath: file + "-journal"))
     }
     let before = try files.contentsOfDirectory(atPath: folder.path).sorted()
+    let whatIsThere = lost.isEmptied ? "an empty file and no database is" : "no database is"
+    let stands = besideAJournal ? "stand" : "stands"
 
     let settings = ["DATABASE_PATH=\(path)"]
     var said = ""
@@ -504,15 +507,19 @@ func everyCommandRefusesALogWithoutItsDatabaseAndKeepsIt(
       let refused = try await server.run(command, environment: settings)
       said = refused.stderr
       #expect(refused.end == .exited(2), "\(command): \(said)")
-      let start =
-        "vigil: DATABASE_PATH is \(path), where "
-        + (lost.isEmptied ? "an empty file and no database is" : "no database is")
-        + ", but beside it \(besideAJournal ? "stand" : "stands") "
+      let start = "vigil: DATABASE_PATH is \(path), " + (lost.isALink ? "a link to " : "where ")
       #expect(said.hasPrefix(start), "\(command): \(said)")
       for part in [
+        // of a link, the place is its target's, as the package names it: on macOS with /private before it
+        lost.isALink
+          ? "/lost/target.db, where \(whatIsThere), but beside "
+          : "where \(whatIsThere), but beside it \(stands) ",
         "/lost/\(name)-\(besideAJournal ? "journal" : "wal"), which may hold the last writes",
-        // the stop frees a file that was deleted
-        "before it is stopped", "`systemctl stop vigil`", "A copy or a backup is another file",
+        // its stop frees a file that was deleted, and may write the log into one that was emptied
+        "Look first whether a vigil still runs on that database (`pgrep -af 'vigil serve'`)",
+        lost.isEmptied
+          ? "write the log into that empty file" : "the only whole copy of that database",
+        "it is not stopped before what RUNBOOK.md's \"A log without its database\" says is done",
         "then leave that shell and run `vigil-admin init` as root",
       ] {
         #expect(said.contains(part), "\(command) lacks \(part): \(said)")
@@ -536,6 +543,33 @@ func everyCommandRefusesALogWithoutItsDatabaseAndKeepsIt(
     #expect(try files.contentsOfDirectory(atPath: away).sorted() == before)
     let made = try await server.run(["init"], environment: settings)
     #expect(made.end == .exited(0), "\(made.stderr)")
+  }
+}
+
+/// The database may be whole on a disk that is not mounted, so a log beside the link itself is no word of its loss: the
+/// refusal says where the link leads, and no way to a new database that takes the log away.
+@Test func aLinkToAMissingFileIsSaidToLeadNowhereWithALogBesideTheLink() async throws {
+  try await withServer { server in
+    let folder = server.folder.appending(path: "linked")
+    let files = FileManager.default
+    try files.createDirectory(at: folder, withIntermediateDirectories: false)
+    let path = folder.appending(path: "vigil.db").path
+    let target = "\(server.folder.path)/unmounted/vigil.db"
+    try files.createSymbolicLink(atPath: path, withDestinationPath: target)
+    for ending in ["-wal", "-journal"] {
+      try Data("an old one".utf8).write(to: URL(filePath: path + ending))
+    }
+    let before = try files.contentsOfDirectory(atPath: folder.path).sorted()
+    for command in [["init"], ["serve"], ["token", "list"]] {
+      let refused = try await server.run(
+        command, environment: ["DATABASE_PATH=\(path)", "BLOB_DIR="])
+      let said = refused.stderr
+      #expect(refused.end == .exited(2), "\(command): \(said)")
+      #expect(said.contains("at \(path) stands a link to \(target)"), "\(command): \(said)")
+      #expect(said.contains("is its disk mounted?"), "\(command): \(said)")
+      #expect(!said.contains("the last writes"), "\(command): \(said)")
+      #expect(try files.contentsOfDirectory(atPath: folder.path).sorted() == before)
+    }
   }
 }
 
