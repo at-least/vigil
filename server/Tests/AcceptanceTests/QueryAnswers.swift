@@ -24,7 +24,7 @@ struct ListedGroup: Equatable {
   var id: Int64
   var outcome: String
   var events: Int
-  /// How many installs or processes, `>=10` where an hour's cap was reached.
+  /// How many installs or processes, `10+` where an hour's cap was reached.
   var seen: String
   var title: String
 }

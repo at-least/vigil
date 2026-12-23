@@ -56,9 +56,9 @@ private func call(_ tool: String, _ of: ServiceWindow, _ more: String) -> String
     + "--to \(shown(of.window.to)) \(more)"
 }
 
-/// `12`, or `>=12` where an hour's cap was reached.
+/// `12`, or `12+` where an hour's cap was reached.
 private func shown(_ installs: GroupInstalls) -> String {
-  (installs.isAtLeast ? ">=" : "") + String(installs.installs)
+  atLeast(String(installs.installs), installs.isAtLeast)
 }
 
 private func groupColumns(of kind: ServiceKind, releases limit: Int) -> [Column<QueriedGroup>] {
@@ -111,6 +111,7 @@ public struct GroupsAnswer: Sendable {
     } else {
       answer.remark(
         "--group <id> has one's events, each read by vigil event, and its count by hour")
+      answer.remark(atLeastLegend)
     }
     answer.add(
       releases,
@@ -173,6 +174,9 @@ public struct GroupAnswer: Sendable {
       )
     } else {
       answer.remark("vigil event --id <event> reads one, its body where it is kept")
+    }
+    if skipped == 0 {
+      answer.remark(atLeastLegend)
     }
     let ofGroup = skipped == 0 ? group.byRelease.prefix(maxReleasesOfOne).map(\.release) : []
     answer.add(releases, of: ofGroup + shownEvents.map(\.release))
@@ -285,6 +289,7 @@ public struct OperationsAnswer: Sendable {
           : "no data past the operations skipped")
     } else {
       answer.remark(operationWords)
+      answer.remark(atLeastLegend)
       answer.remark("--name <name> has one by hour, with why it failed")
     }
     if shownOperations.contains(where: { $0.parts.count > maxReleasesInARow }) {
@@ -341,6 +346,7 @@ public struct OperationAnswer: Sendable {
         "no data: no run of the operation arrived in the window, and --from reaches back further")
     } else {
       answer.remark(operationWords)
+      answer.remark(atLeastLegend)
     }
     if !reasons.isEmpty {
       answer.remark(

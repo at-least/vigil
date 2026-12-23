@@ -194,23 +194,23 @@ private func settings(_ server: Server, key: String, process: API.ServerProcess)
       }
       let asked = ["--project", "shop", "--service", "shop-api"] + wholeRun
       let groups = try await lines(server, token: agent, ["groups"] + asked)
-      #expect(try groups.records("groups").values("events") == [">=1000000000"])
+      #expect(try groups.records("groups").values("events") == ["1000000000+"])
       #expect(
-        try groups.records("groups").values("events/processes@r") == [">=1000000000/1@1"])
+        try groups.records("groups").values("events/processes@r") == ["1000000000+/1@1"])
       let group = try await lines(server, token: agent, ["groups", "--group", "1"] + asked)
-      #expect(try group.records("hours").values("events") == [">=1000000000"])
+      #expect(try group.records("hours").values("events") == ["1000000000+"])
       let operations = try await lines(server, token: agent, ["operations"] + asked)
-      #expect(try operations.records("operations").values("problems") == [">=1000000000"])
+      #expect(try operations.records("operations").values("problems") == ["1000000000+"])
       let status = try await lines(server, token: agent, ["status"])
       #expect(
         try status.records("services").values("errors_per_session_or_root")
-          == ["none>>=100000000000%"])
+          == ["none>100000000000%+"])
     },
     { server in
       let agent = await credentials.agent
       let found = try await lines(server, token: agent, ["findings"])
       #expect(
-        try found.records("findings").values("rate") == [">=100000000000%", ">=100000000000%"])
+        try found.records("findings").values("rate") == ["100000000000%+", "100000000000%+"])
       let ofGroup = try await brief(server, token: agent, "1")
       #expect(ofGroup.contains(": at least 1000000000 events from 1 processes"), "\(ofGroup)")
       #expect(ofGroup.contains("\"\(c1)\": at least 1000000000\n"), "\(ofGroup)")

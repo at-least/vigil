@@ -67,7 +67,7 @@ private func answer(
   ]
   #expect(
     answer(rows, setup: [(project: "shop", gaps: 2)]).text == """
-      findings; no status line stands; rate a>b: b is what the deploy's look found after it, and a what the time before predicts for as long; newError: the group's events per session or root operation; crashRate: crashed sessions per sampled session; failureRate: the share of the operation's sampled runs that failed or passed their budget; duration: the operation's p95; volume: the operation's runs sampled
+      findings; no status line stands; rate a>b: b is what the deploy's look found after it, and a what the time before predicts for as long; newError: the group's events per session or root operation; crashRate: crashed sessions per sampled session; failureRate: the share of the operation's sampled runs that failed or passed their budget; duration: the operation's p95; volume: the operation's runs sampled; 12+ is at least 12, where a count stopped at the most it holds
       findings: id project service rule opened rate title(untrusted)
       1 shop ios newError 2026-12-10T21:59:00Z 0%>3% "cart is gone"
       2 shop ios crashRate 2026-12-10T21:59:00Z 2%>10% -
@@ -112,7 +112,7 @@ private func answer(
   #expect(
     alone.contains(
       "; rate is of the 7 days before the finding was opened; untracked: a group's events per session or root "
-        + "operation, or an operation's problems per run\n"), "\(alone)")
+        + "operation, or an operation's problems per run; 12+ is "), "\(alone)")
   let volume = evidence(
     .operation(service: ios, name: "pay", rule: .volume), before: 310, after: 4, expected: 300.4,
     unsmoothed: 300.4, over: .whole(100))
@@ -120,7 +120,7 @@ private func answer(
   #expect(
     both.contains(
       "predicts for as long, and one value alone is of the 7 days before the finding was opened; untracked: a group's "
-        + "events per session or root operation; volume: the operation's runs sampled\n"
+        + "events per session or root operation; volume: the operation's runs sampled; 12+ is "
     ),
     "\(both)")
   // rules of one rate share its words
@@ -144,7 +144,7 @@ private func answer(
   #expect(
     rules.contains(
       "; newError, errorRate: the group's events per session or root operation; crashRate: crashed sessions per "
-        + "sampled session\n"), "\(rules)")
+        + "sampled session; 12+ is "), "\(rules)")
 }
 
 /// The last line is the call of the next page, after the last finding shown: a page the bytes cut before its rows are

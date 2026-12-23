@@ -270,8 +270,9 @@ them all again.
   service's `maxOperationNames` is counted as `(other)`, 5.1), and `operation_names(service, name)`, the names that hold
   those places, one left without a count by the sweep giving up its own. A row's problems (`count`, `events`, `problems`)
   stay at `maxStoredCount`, so no sum of them passes an Int64, where SQLite's SUM fails; a count, or a rate of one, that
-  a row at the most may have cut (`isAtLeast`) is said as `>=` in an answer and as "at least" in a brief. `error_minutes` is indexed by (release, minute)
-  too, as `status` reads a day of a service's errors and the table's key begins with the group.
+  a row at the most may have cut (`isAtLeast`) is said with a `+` after it in an answer, `7%+`, and as "at least" in a
+  brief. `error_minutes` is indexed by (release, minute) too, as `status` reads a day of a service's
+  errors and the table's key begins with the group.
 - `service_days(service, day, origin, rows, sampled, whole)`: the rows a day's batches of the service wrote, by the
   service whose rate sampled them, written with them, once a batch for each such service. `sampled` counts those that
   came with an install or a trace in the sample. A report's row and the lines beside it are not among them, nor are a
@@ -592,11 +593,12 @@ no quote.
   the deploy, `comparedWindow` of each at most (`comparedMinutes`; a guess, measured on no app): an app's whole window
   is weeks of every operation's minutes, read at each session's start. The verdict is of the whole window, and the head
   line says so. Two sides are written `before>after`, `none` for one that held nothing to count, and errors of a side
-  where no session or root was sampled, which have no rate, as their count. A deploy is shown whatever its age, but its
-  counts go after `keptDays`: once a minute of the time before it is older, nothing is compared, `not_kept` stands in
-  place of the sides and the head line says why. Where the time before holds the service's previous deploy too, the row
-  says when that was, as that side is of no one steady release. An operation's move is weighed by the square root of its
-  runs (`movedMost`), so one failure of a rare one is no larger than a tenth of a busy one's, and a p95 moved where a
+  where no session or root was sampled, which have no rate, as their count. A `+` after a value, as in `none>7%+`, says
+  that it is at least that, as the head line does (`atLeastLegend`), and is no `>`, at which a reader parts the sides.
+  A deploy is shown whatever its age, but its counts go after `keptDays`: once a minute of the time before it is older,
+  nothing is compared, `not_kept` stands in place of the sides and the head line says why. Where the time before holds
+  the service's previous deploy too, the row says when that was, as that side is of no one steady release. An
+  operation's move is weighed by the square root of its runs (`movedMost`), so one failure of a rare one is no larger than a tenth of a busy one's, and a p95 moved where a
   rule would call it slower (`isSlower`), either way. One call reads the operations of services while their names are
   within `maxComparedNames`; of the others the row says `unread`, and the head line of how many: every service's would
   run past `queryTimeLimit`, which answers nothing. The server's own status is what no finding holds, so no agent has it
@@ -1178,8 +1180,8 @@ installs.
   the counts.
 - Rules and counts read only the aggregates, never report, line or operation rows, so a sweep cannot make a group look
   resolved: `group_releases` is never swept, or a swept count would read as new and open a false new_error.
-- Distinct installs are an exact set of up to `installsPerHour` per group, release and hour, said as "at least" past it:
-  no rule needs more than a small exact count, so no HyperLogLog.
+- Distinct installs are an exact set of up to `installsPerHour` per group, release and hour, said as at least that many
+  past it (section 3): no rule needs more than a small exact count, so no HyperLogLog.
 - Reports, bodies, lines, operations, batches and their counts (the count minutes, the installs' hours, `service_days`,
   `tool_days`) are kept `keptDays`, which the apps' privacy labels declare; rows from the start of that day, by their
   arrival, so the sweep deletes their rows, then each older day's directory of bodies (`<kind>/<project>/YYYY/MM/DD`,

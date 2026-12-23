@@ -74,6 +74,7 @@ public struct WorkAnswer: Sendable {
       }
     } else {
       answer.remark(rateLegend(findings.map(\.evidence)))
+      answer.remark(atLeastLegend)
     }
     var columns: [Column<Finding>] = [
       .own("id") { String($0.id.rawValue) }, .own("project") { $0.project },

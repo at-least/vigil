@@ -135,6 +135,7 @@ private func statusAnswer(_ status: ServerStatus, asked: String?, shortened: [St
       "a>b: b is the last of its newest deploy's window, \(comparedHours) hours at most, and a as long just before the "
         + "deploy, where the verdict is of the whole window; 40/10 is an estimate of 40 from 10 sampled"
     )
+    answer.remark(atLeastLegend)
   }
   let unkept = services.filter { $0.1.newest.map { $0.comparison == nil } ?? false }.count
   if unkept > 0 {

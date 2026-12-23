@@ -75,7 +75,7 @@ private func moved(_ name: String, isNew: Bool = false) throws -> [MovedOperatio
     ])
   #expect(
     text([.noDeploy(StatusPlace(project: "shop", service: "web"))], [shop]) == """
-      status; a>b: b is the last of its newest deploy's window, 24 hours at most, and a as long just before the deploy, where the verdict is of the whole window; 40/10 is an estimate of 40 from 10 sampled
+      status; a>b: b is the last of its newest deploy's window, 24 hours at most, and a as long just before the deploy, where the verdict is of the whole window; 40/10 is an estimate of 40 from 10 sampled; 12+ is at least 12, where a count stopped at the most it holds
       standing: line project service names(untrusted) what
       noDeploy shop web - it sends, and nothing of it is verified, as no release is a deploy: an app's is one at 3 production installs, a server's at its first production record or settings call
       services: project service release(untrusted) deployed verdict sessions_or_roots/sampled crashed errors_per_session_or_root failed_or_over_budget open_findings verdict_why
