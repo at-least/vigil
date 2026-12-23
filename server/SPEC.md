@@ -664,10 +664,10 @@ bare; a word of the server's own that could not stand bare is quoted too, unmark
     time is moved. An operation whose parent is not stored is at the top, its parent `?`, and one a client named in a
     ring is shown once. Past its rows a trace shows its problems with what they ran in, and its lines of warn and
     above, before the rest. A client chooses a trace's id, so one read takes `maxTraceRows` of a kind in a service.
-  - `logs`: a service's lines, oldest first, in a window of at most `maxLogsWindow` by their instances' clocks, however long before the kept
-    days, which bound a line's arrival by the server's; filtered
-    by a minimum severity, an instance, an attribute's whole value (`--attr key=value`, split at the first equals sign)
-    or a text the message holds, letter case told apart. A page is `defaultLogsPage` lines unless `--limit` asks for up to
+  - `logs`: a service's lines, oldest first, in a window of at most `maxLogsWindow` by their instances' clocks, which
+    may end before the kept days, as those bound a line's arrival by the server's; filtered by a minimum severity, an
+    instance, an attribute's whole value (`--attr key=value`, split at the first equals sign) or a text the message
+    holds, letter case told apart. A page is `defaultLogsPage` lines unless `--limit` asks for up to
     `maxLogsPage` (the window, the page and its bound are each a guess, measured on no app); the next starts at the time
     of the first line left out, past how many at that time were read. A long message is cut in a page, and shown to
     `maxLoneLineBytes` alone.
@@ -685,8 +685,8 @@ bare; a word of the server's own that could not stand bare is quoted too, unmark
   is a small table before them, named by its number, so no row repeats a commit's or a trace's whole id. Counts are by
   whole minutes (installs by whole hours), each estimate with those sampled beside it as `estimate/sampled`, the
   problems whole. Every answer's head line says `no data` for empty (zeros read as a quiet hour), where a partial window
-  starts, and what cut it; a window that ends before the kept days is a refusal. A window is `from`/`to`, the last
-  `defaultWindowHours` when left out, echoed in the head line. A time is written and taken in one form, ISO 8601 in UTC
+  starts, and what cut it; a window that ends before the kept days is a refusal, but of `logs`, whose times are not
+  the server's. A window is `from`/`to`, the last `defaultWindowHours` when left out, echoed in the head line. A time is written and taken in one form, ISO 8601 in UTC
   with milliseconds where it has any (`shown`, `time(shown:)`), so one an answer printed is the next call's argument as
   it stands. An argument given twice, at the CLI or in the API's URL, is refused, as one of the two would be left out in
   silence; in a JSON object, a verb's body or MCP's arguments, the reader of JSON has left one out before vigil sees it.
@@ -1528,13 +1528,13 @@ Each was met in the Go server this one replaces or in the Swift ports, but 16, w
   Swift.
 - **The servers' SDK**: its holding, sampling, queue and sending as unit tests of its package, and its batches against
   the harness server as acceptance tests, which run `TracedServer`: a server as a user's is, with Hummingbird and
-  the SDK, a target of server/Package.swift that is no part of vigil. A trace is read back by RUNBOOK.md's query
-  of one trace.
+  the SDK, a target of server/Package.swift that is no part of vigil. A trace is read back by the `trace` tool, and
+  how it was sampled, which no agent's answer says, by RUNBOOK.md's query of that.
 - **A trace end to end** on Linux, AcceptanceTests' `anAppsFailedRequestAndTheServersLinesAreOneTrace`, run when
   `ANDROID_HOME` is set: the Kotlin SDK runs on the JVM, its sources and those of e2e/trace built and run as a module
   of e2e/android's Gradle build, and opens a launch as `Vigil.start` does, but for Android's `Context`, which no JVM
   has. Two operations each make a request to a `TracedServer`, which answers one and fails the other: the app's
-  operation, the server's spans under it and the server's lines are read back as one trace, of each.
+  operation, the server's spans under it and the server's lines are read back as one trace by the `trace` tool, of each.
 - **Android end to end** on Linux, on an emulator of the run's own (API 34, e2e/android/emulator.sh), AcceptanceTests'
   `anAndroidAppsCrashesAreBriefedWithTheirFrames`, run when `ANDROID_HOME` is set. VigilHarness's `withEmulator` starts
   the emulator and an adb server for the run alone, ends both when the test passed or failed, and fails the test where a
@@ -1942,10 +1942,10 @@ What the server or an SDK needs is taken in this order:
     `theServerQueueDropsItsOldestPastItsBound`, `theSDKsOwnSendsMakeNoSpanOrLine`.
 26. **The agents' surface compacted.** Every answer as lines under a fields line; `status` whole (each service's
     newest deploy against the time before it); `findings` as lines; the brief at its bound with its Subject and
-    Next; the five queries, `logs` with its filters, `operations` and `trace` new; no other tool reads (what every deploy and every
-    release's exposure were, `status` says of the newest and RUNBOOK.md's queries of the rest); a call's answer bytes
-    counted. The end-to-end tests that read a trace back by RUNBOOK.md's query of one read it by the `trace` tool. Depends on
-    25. Tests: `anAnswerIsOneLineARecordUnderItsFieldsLine`, `clientTextInALineEndsNoFieldAndBeginsNoLine`,
+    Next; the five queries, `logs` with its filters, `operations` and `trace` new; no other tool reads (what every
+    deploy and every release's exposure were, `status` says of the newest and RUNBOOK.md's queries of the rest); a call's
+    answer bytes counted. The end-to-end tests that read a trace back read it by the `trace` tool. Depends on 25.
+    Tests: `anAnswerIsOneLineARecordUnderItsFieldsLine`, `clientTextInALineEndsNoFieldAndBeginsNoLine`,
     `theStatusFitsItsBound`, `aBriefFitsItsBound`, `aBriefsNextCallsReadItsFindingFurther`,
     `aServersSampleShowsItsTracesLinesAndNoOthers`, `anUntrackedFindingsBriefNamesTheDeployThatFoundItSince`,
     `aClientsTextBeginsNoLineAndEndsNoFieldOfAFencesList`, `logsReadsTheLinesOfAClockLongBehind`,

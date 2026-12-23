@@ -5,59 +5,74 @@ import VigilHarness
 import VigilServer
 import VigilServerWire
 
-/// A trace as vigil holds it, by RUNBOOK.md's query of one.
-struct StoredTrace {
-  struct Operation: Decodable, Equatable {
-    var service: String
-    var spanID: String
-    var parentSpanID: String?
-    var name: String
-    var outcome: String
+/// A trace of the project `shop` as an agent reads it, by the `trace` tool.
+struct ReadTrace {
+  struct Operation: Equatable {
+    /// The place in `operations`, from 1, of the one it began in: nil where it names none, `?` where that one is not
+    /// stored.
+    var parent: String?
+    var service: String?
+    var name: String?
+    var outcome: String?
     var reason: String?
-    var sampled: Int
-    var weight: Double
-    var origin: String
-
-    enum CodingKeys: String, CodingKey {
-      case service, name, outcome, reason, sampled, weight, origin
-      case spanID = "span_id"
-      case parentSpanID = "parent_span_id"
-    }
   }
 
-  struct Line: Decodable, Equatable {
-    var service: String
-    var spanID: String
-    var message: String
-    var weight: Double
-
-    enum CodingKeys: String, CodingKey {
-      case service, message, weight
-      case spanID = "span_id"
-    }
+  struct Line: Equatable {
+    var service: String?
+    /// The place of the operation it was logged in.
+    var operation: String?
+    var message: String?
   }
 
   var operations: [Operation]
   var lines: [Line]
-
-  /// The operation the trace begins at, the one begun in it, and so on: all of them, where each made one. Two may have
-  /// begun in one millisecond, which no order by time tells apart.
-  var chain: [Operation] {
-    var chain = operations.filter { $0.parentSpanID == nil }
-    while let next = operations.first(where: { $0.parentSpanID == chain.last?.spanID }) {
-      chain.append(next)
-    }
-    return chain
-  }
 }
 
-/// A trace of the server's first project, or of `project`, by its id there.
-func storedTrace(_ server: Server, _ traceID: String, project: Int = 1) throws -> StoredTrace {
-  let rows = try runbookRows(
-    server, "o.trace_id = ", [("?", "\(project)"), ("<trace id>", traceID)])
-  return StoredTrace(
-    operations: try JSONDecoder().decode([StoredTrace.Operation].self, from: rows[0]),
-    lines: try JSONDecoder().decode([StoredTrace.Line].self, from: rows[1]))
+func readTrace(_ server: Server, token: String, _ traceID: String) async throws -> ReadTrace {
+  let answer = try await lines(
+    server, token: token, ["trace", "--project", "shop", "--id", traceID])
+  let services = try answer.records("instances").values("service")
+  func service(_ row: Lines.Record) throws -> String? {
+    try row.value("i").flatMap { Int($0) }.flatMap { services[$0 - 1] }
+  }
+  return ReadTrace(
+    operations: try answer.records("operations").map { row in
+      ReadTrace.Operation(
+        parent: try row.value("parent"), service: try service(row),
+        name: try row.value("name"), outcome: try row.value("outcome"),
+        reason: try row.value("reason"))
+    },
+    lines: try answer.records("lines").map { row in
+      ReadTrace.Line(
+        service: try service(row), operation: try row.value("n"),
+        message: try row.value("message"))
+    })
+}
+
+/// How a trace was sampled, which no agent's answer says: RUNBOOK.md's query of one.
+struct TraceSampling {
+  struct Operation: Decodable {
+    var name: String
+    var sampled: Int
+    var weight: Double
+    var origin: String
+  }
+
+  struct Line: Decodable {
+    var weight: Double
+  }
+
+  /// By name.
+  var operations: [Operation]
+  var lines: [Line]
+}
+
+func traceSampling(_ server: Server, _ traceID: String) throws -> TraceSampling {
+  let rows = try runbookRows(server, "o.trace_id = ", [("?", "1"), ("<trace id>", traceID)])
+  return TraceSampling(
+    operations: try JSONDecoder().decode([TraceSampling.Operation].self, from: rows[0])
+      .sorted { $0.name < $1.name },
+    lines: try JSONDecoder().decode([TraceSampling.Line].self, from: rows[1]))
 }
 
 /// Runs `body` as a process of `service` with the servers' SDK, once it holds its settings: until then it samples nothing,
@@ -174,17 +189,18 @@ private func makeService(_ server: Server, key: String, _ service: String, rate:
         request.end()
       }
     }
-    #expect(try storedTrace(server, halfTrace(1)).operations.isEmpty)
-    #expect(
-      try storedTrace(server, halfTrace(2), project: 2).operations.isEmpty, "another project's")
-    let whole = try storedTrace(server, halfTrace(2)).operations
+    let agent = try await createToken(server, "daily-agent")
+    #expect(try await readTrace(server, token: agent, halfTrace(1)).operations.isEmpty)
+    let whole = try await readTrace(server, token: agent, halfTrace(2)).operations
     #expect(whole.map(\.name) == ["GET /cart", "SELECT cart"])
     #expect(whole.map(\.outcome) == ["ok", "failed"])
     #expect(whole.map(\.reason) == [nil, "no such table"])
+    // the caller is no service of the project's, and the query began in the request
+    #expect(whole.map(\.parent) == ["?", "1"])
     // the failure counts for itself, and the request it was in for nothing
-    #expect(whole.map(\.weight) == [0, 1])
-    #expect(whole.map(\.sampled) == [0, 0])
-    #expect(whole.last?.parentSpanID == whole.first?.spanID)
+    let sampling = try traceSampling(server, halfTrace(2)).operations
+    #expect(sampling.map(\.weight) == [0, 1])
+    #expect(sampling.map(\.sampled) == [0, 0])
   }
 }
 
@@ -208,15 +224,16 @@ private func makeService(_ server: Server, key: String, _ service: String, rate:
       }
     }
     // the first's own parent is the caller's, which is none of the project's
-    let sampled = try storedTrace(server, halfTrace(1)).operations.sorted { $0.name < $1.name }
+    let agent = try await createToken(server, "daily-agent")
+    let sampled = try await readTrace(server, token: agent, halfTrace(1)).operations
     #expect(sampled.map(\.name) == ["begun", "reached"])
     #expect(sampled.map(\.service) == ["shop-api", "billing"])
-    #expect(sampled.map(\.origin) == ["shop-api", "shop-api"])
-    #expect(sampled.map(\.weight) == [1.25, 1.25])
-    #expect(sampled.last?.parentSpanID == sampled.first?.spanID)
-    #expect(
-      try storedTrace(server, halfTrace(2)).operations.isEmpty,
-      "outside billing's sample, and so outside shop-api's")
+    #expect(sampled.map(\.parent) == ["?", "1"])
+    let sampling = try traceSampling(server, halfTrace(1)).operations
+    #expect(sampling.map(\.origin) == ["shop-api", "shop-api"])
+    #expect(sampling.map(\.weight) == [1.25, 1.25])
+    let other = try await readTrace(server, token: agent, halfTrace(2))
+    #expect(other.operations.isEmpty, "outside billing's sample, and so outside shop-api's")
   }
 }
 
@@ -258,7 +275,9 @@ private func makeService(_ server: Server, key: String, _ service: String, rate:
     for await _ in served {}
     running.cancel()
     await #expect(throws: CancellationError.self) { try await running.value }
-    #expect(try storedTrace(server, halfTrace(1)).operations.map(\.name) == ["GET /cart"])
+    let agent = try await createToken(server, "daily-agent")
+    let read = try await readTrace(server, token: agent, halfTrace(1))
+    #expect(read.operations.map(\.name) == ["GET /cart"])
   }
 }
 
@@ -348,30 +367,34 @@ private func makeService(_ server: Server, key: String, _ service: String, rate:
         .map(String.init)
       #expect(traces.count == 2)
 
-      let read = try storedTrace(server, try #require(traces.first))
-      #expect(read.chain.map(\.name) == ["GET /cart in the app", "/cart"])
-      #expect(read.chain.map(\.service) == ["android", "shop-api"])
-      #expect(read.chain.map(\.outcome) == ["ok", "ok"])
-      #expect(read.chain.map(\.weight) == [1.25, 1.25])
+      let (answered, unanswered) = (try #require(traces.first), try #require(traces.last))
+      let read = try await readTrace(server, token: agent, answered)
+      #expect(read.operations.map(\.name) == ["GET /cart in the app", "/cart"])
+      #expect(read.operations.map(\.service) == ["android", "shop-api"])
+      #expect(read.operations.map(\.outcome) == ["ok", "ok"])
+      #expect(read.operations.map(\.parent) == [nil, "1"])
       #expect(read.lines.map(\.message) == ["cart.read items=3"])
-      #expect(read.lines.map(\.weight) == [1.25])
 
-      let failed = try storedTrace(server, try #require(traces.last))
+      let failed = try await readTrace(server, token: agent, unanswered)
       #expect(
-        failed.chain.map(\.name) == ["POST /orders in the app", "/orders", "stock.reserve"])
-      #expect(failed.chain.map(\.service) == ["android", "shop-api", "shop-api"])
-      #expect(failed.chain.map(\.outcome) == ["failed", "failed", "failed"])
-      #expect(failed.chain.map(\.weight) == [1, 1, 1], "a problem stands for itself")
-      #expect(failed.chain.first?.reason == "http 500")
-      #expect(failed.lines.map(\.message) == ["orders.place_fail reason=no_stock"])
-      #expect(failed.lines.map(\.service) == ["shop-api"])
-      #expect(failed.lines.first?.spanID == failed.chain.last?.spanID)
+        failed.operations.map(\.name) == ["POST /orders in the app", "/orders", "stock.reserve"])
+      #expect(failed.operations.map(\.service) == ["android", "shop-api", "shop-api"])
+      #expect(failed.operations.map(\.outcome) == ["failed", "failed", "failed"])
+      #expect(failed.operations.first?.reason == "http 500")
+      #expect(failed.operations.map(\.parent) == [nil, "1", "2"])
+      #expect(
+        failed.lines == [
+          ReadTrace.Line(
+            service: "shop-api", operation: "3", message: "orders.place_fail reason=no_stock")
+        ])
 
-      for trace in [read, failed] {
-        #expect(Set(trace.operations.map(\.origin)) == ["android"])
-        #expect(Set(trace.operations.map(\.sampled)) == [1])
-        #expect(trace.chain.count == trace.operations.count)
-      }
+      let sampling = try [answered, unanswered].map { try traceSampling(server, $0) }
+      let weights = sampling.map { $0.operations.map(\.weight) }
+      #expect(weights == [[1.25, 1.25], [1, 1, 1]])
+      #expect(sampling[0].lines.map(\.weight) == [1.25], "a problem's own stands for itself")
+      let operations = sampling.flatMap(\.operations)
+      #expect(Set(operations.map(\.origin)) == ["android"])
+      #expect(Set(operations.map(\.sampled)) == [1])
       // the error it logged is a group's, by its site
       let groups = try await server.run(
         ["groups", "--project", "shop", "--service", "shop-api"],
