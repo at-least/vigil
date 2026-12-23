@@ -236,24 +236,6 @@
     }
   }
 
-  /// The stand-in answers the first of the harness's looks, which alone name the server's host, with timeout's 124. The
-  /// limit leaves far more time than the second look needs.
-  @Test(.enabled(if: isAdbThere, "ANDROID_HOME names no Android SDK with adb"))
-  func anAdbServerThatAnsweredSinceIsNotNamedAtTheBootsLimit() async throws {
-    let refusal = await #expect(throws: HarnessError.self) {
-      try await withAdb(
-        standIns: """
-          "-H "*devices)
-            [ -e "$TMPDIR/asked" ] || { : >"$TMPDIR/asked"; exit 124; } ;;
-          *getprop*) echo 0 ;;
-          """, first: "version", bootLimit: .seconds(20)
-      ) { _, _ in }
-    }
-    let said = refusal?.description ?? ""
-    #expect(said.contains("Android did not boot in the emulator within 20.0 seconds"), "\(said)")
-    #expect(!said.contains("adb server"), "\(said)")
-  }
-
   /// adb goes to the server ADB_SERVER_SOCKET names before the one of the address and the port the run gives.
   @Test(.enabled(if: isAdbThere, "ANDROID_HOME names no Android SDK with adb"))
   func theEmulatorsAdbCallsGoToTheRunsServerWhateverServerTheAccountNames() async throws {

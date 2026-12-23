@@ -307,8 +307,8 @@
     let clock = ContinuousClock()
     let deadline = clock.now + bootLimit
     var seen = "no console port written under its folder's avd/running"
-    // what the last look at the adb server found, where it got no answer: Android is asked through that server
-    var serverWords: String?
+    // Android is asked through the adb server
+    var lastLook = AdbServer.answers
     while clock.now < deadline {
       if !child.isRunning, let end = await child.end {
         throw HarnessError(
@@ -321,12 +321,10 @@
             \(whatWasWritten(to: written))
             """)
       }
-      switch look(atServerOf: adb, environment: environment, in: folder) {
-      case .answers: serverWords = nil
-      case .ended(let words):
-        throw HarnessError(description: "before Android had booted, \(words)")
+      lastLook = look(atServerOf: adb, environment: environment, in: folder)
       // one that is slow to answer is asked again, as Android is
-      case .notKnown(let words): serverWords = words
+      if case .ended(let words) = lastLook {
+        throw HarnessError(description: "before Android had booted, \(words)")
       }
       if let port = try consolePort(in: folder) {
         let serial = "emulator-\(port)"
@@ -347,7 +345,7 @@
       description: """
         Android did not boot in the emulator within \(bootLimit): found \(seen); wanted sys.boot_completed 1; fix: not \
         known, look at what it wrote and at the machine's load.
-        \(whatWasWritten(to: written))\(serverWords.map { "\nAt the last look at the adb server, \($0)" } ?? "")
+        \(whatWasWritten(to: written))\(lastLook.words.map { "\nAt the last look at the adb server, \($0)" } ?? "")
         """)
   }
 

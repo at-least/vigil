@@ -663,7 +663,7 @@ sends, as URLSession on Linux is FoundationNetworking, a separate implementation
 floor (`from:`), as a library that pins one version refuses every server that has another; the floor is the version
 server/Package.swift pins, on which the acceptance tests run the SDK, and its own tests and the root's build run on the
 server's versions too: the gate holds sdk/swift-server/Package.resolved to them, and builds the root on a copy of it.
-The root's own is not committed, as SwiftPM and Xcode delete it whenever they resolve that package with the trait off.
+The root's own is not committed (.gitignore says why).
 swift-nio is what AsyncHTTPClient is built on, so in every build that has it, and is named because a request's method
 and body are its types, whose members a file may read only of a module its target names (`MemberImportVisibility`).
 
@@ -1558,8 +1558,9 @@ Each was met in the Go server this one replaces or in the Swift ports, but 16, w
     as swift-distributed-tracing's and swift-log's.
   - An admin command is named `vigil-admin`, as it is run on the box (5.5), in the documents and in what the Swift, the
     Kotlin and the shell scripts say. Not read are the harness, which runs the binary itself, checks/, the testdata
-    folders, THIRD_PARTY_NOTICES.md and a file of another kind, nor a command broken over two lines in a shell script's
-    here-document or in a block comment whose lines begin with no `*`. The commands are read from `VigilAdmin`
+    folders, THIRD_PARTY_NOTICES.md and a file of another kind, nor a command broken over two lines in three places:
+    where a `\` ends the first, in a shell script outside its comments, its here-documents too, and in a block comment
+    whose lines begin with no `*`. The commands are read from `VigilAdmin`
     (server/Sources/vigil/Admin.swift), the root the binary parses them under, so their own usage says `vigil-admin`
     too; each it lists is declared in that file and says its `commandName`.
   - A value two languages or two programs must each write is one in all of them, read in its own unit: the table
