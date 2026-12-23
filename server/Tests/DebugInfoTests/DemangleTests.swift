@@ -5,7 +5,7 @@ import Testing
 @testable import DebugInfo
 
 /// Within a name's budget, as a symbol file's name is read.
-private func demangleFunction(_ name: String, language: Language) -> String? {
+private func demangleFunction(_ name: String, language: Language) -> Demangled {
   var budget = WorkBudget.ofAName
   return demangleFunction(name, language: language, budget: &budget)
 }
@@ -24,7 +24,12 @@ private func demangleFunction(_ name: String, language: Language) -> String? {
     let name = String(line[..<arrow.lowerBound])
     let want = String(line[arrow.upperBound...])
     compared += 1
-    let got = demangleFunction(name, language: .unknown) ?? name
+    let got =
+      switch demangleFunction(name, language: .unknown) {
+      case .name(let demangled): demangled
+      case .notMangled: name
+      case .refused(let why): "refused: \(why)"
+      }
     let differsByReturnType = got.contains("<") && want.hasSuffix(" " + got)
     if !differsByReturnType { #expect(got == want, "\(name)") }
   }
@@ -39,19 +44,48 @@ private func demangleFunction(_ name: String, language: Language) -> String? {
 func aRustNameIsNotDemangled(_ language: Language) {
   #expect(
     demangleFunction("_ZN4core3fmt5write17h0123456789abcdefE", language: language)
-      == "core::fmt::write::h0123456789abcdef")
-  #expect(demangleFunction("_RNvCs1234_7mycrate3foo", language: language) == nil)
+      == .name("core::fmt::write::h0123456789abcdef"))
+  #expect(demangleFunction("_RNvCs1234_7mycrate3foo", language: language) == .notMangled)
 }
 
-/// A name past its budget is given as the file holds it, and the names beside it are read.
+/// A name that does not parse is no mangled one, and is no refusal: only one past a bound is.
+@Test func aNamePastABoundIsRefusedWithWhyAndAnyOtherIsNot() {
+  #expect(demangleFunction("main", language: .unknown) == .notMangled)
+  #expect(demangleFunction("_Zfoo", language: .cpp) == .notMangled)
+  #expect(demangleFunction("$s!", language: .swift) == .notMangled)
+
+  let tooMuch = Demangled.refused(why: "takes more work than a name's budget")
+  let shared = Crafted.cxxNameOfSharedClosures(levels: 28)
+  #expect(demangleFunction(shared, language: .cpp) == tooMuch)
+  #expect(
+    demangleFunction(Crafted.swiftNameOfRepeatedParameters(runs: 1_000), language: .swift)
+      == tooMuch)
+  let long = String(repeating: "a", count: 9_000)
+  let tooLong = Demangled.refused(why: "longer than 8192 bytes")
+  #expect(demangleFunction("_Z9000\(long)v", language: .cpp) == tooLong)
+  #expect(demangleFunction("$s\(long)", language: .swift) == tooLong)
+  let printed = String(long.prefix(5_000))
+  #expect(
+    demangleFunction("_Z5000\(printed)v", language: .cpp)
+      == .refused(why: "prints past 4096 bytes"))
+}
+
+/// A name past its budget is given as the file holds it with why, and the names beside it are read.
 @Test func aNamePastItsBudgetIsGivenRawAndTheNextIsRead() throws {
   let costly = Crafted.cxxNameOfSharedClosures(levels: 28)
   let bytes = Crafted.elfFunctions(named: [costly, "_Z4nextv"])
   var budget = WorkBudget(reading: bytes.count)
   let table = try SymbolFile(bytes, debugID: "", budget: &budget).makeTable(budget: &budget)
 
-  #expect(try table.locations(at: 0x10, budget: &budget).map(\.function) == [costly])
-  #expect(try table.locations(at: 0x20, budget: &budget).map(\.function) == ["next()"])
+  #expect(
+    try table.locations(at: 0x10, budget: &budget) == [
+      Location(
+        function: costly, path: nil, line: nil, nameRefused: "takes more work than a name's budget")
+    ])
+  #expect(
+    try table.locations(at: 0x20, budget: &budget) == [
+      Location(function: "next()", path: nil, line: nil)
+    ])
 }
 
 /// Each name spends its own budget and no more, and all of them together the budget of who asks.

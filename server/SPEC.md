@@ -1583,8 +1583,9 @@ Each was met in the Go server this one replaces or in the Swift ports, but 16, w
     What a C++ or a Swift name costs does not follow from its length: a substitution names a part again, so a walk of a
     few nodes visits 2^depth of them, and a repeat count makes up to `maxRepeatCount` of one. Each name is therefore read within a budget
     of its own (`WorkBudget.ofAName`: `stepsPerName` and `bytesPerName`), from which every node made or pushed, every
-    visit of a walk and every list made anew is drawn; a name past it stands in its frame as the file holds it, and the
-    rest of the file is read. What the names of a report's frames take is drawn from the budget of the report's lookups as well. The
+    visit of a walk and every list made anew is drawn; a name past it stands in its frame as the file holds it, the
+    journal says so (`refused_names`), and the rest of the file is read. What the names of a report's frames take is drawn
+    from the budget of the report's lookups as well. The
     swift-syntax check of loops leaves the demanglers out, as what outgrows a name there is recursion, which it does not see.
 11. **A refusal worded in an internal term.** Errors are typed (`throws(IngestRefusal)`, `throws(UploadRefusal)`,
     `throws(Refusal)`, `throws(QueryRefusal)`, `throws(AdminRefusal)`, a storage failure a case of the last two), and one switch per surface maps each case to its status and words. Held by the compiler's
@@ -1929,8 +1930,8 @@ What the server or an SDK needs is taken in this order:
     target), `Reports` (an exit record's crash, hang or kill; the ANR dump's main thread;
     a MetricKit diagnostic's crashed thread), `Symbolicate` (pure, given the symbol files' bytes), the worker, which
     logs how many frames had a symbol file and still got no name (so a reader's gap shows in production) and names
-    each file that was there and could not be read, with why (`unreadable_files`), and the
-    `event` tool. Depends on 2, 3, 10. Tests: recorded tombstones, ANR dumps and the iPhone payload; a tombstone
+    each file that was there and could not be read, with why (`unreadable_files`), and each with names past their own
+    budget (`refused_names`), and the `event` tool. Depends on 2, 3, 10. Tests: recorded tombstones, ANR dumps and the iPhone payload; a tombstone
     holding a group; `aReportLeftWaitingByAStopIsSymbolicatedAtStart`, `aLateSymbolFileLeavesStoredReportsAlone`,
     `anEventIsItsBodyBesideItsFrames`, `aReportWaitsWhileTheDatabaseFailsAndIsReadOnceItAnswers`.
 12. **Grouping and counts.** `Grouping`, `Keep`, the counts and debug ids in the worker's transaction, crashed sessions,

@@ -11,10 +11,12 @@ private struct ReadLine: Decodable {
   var msg: String
   var report: Int64?
   var unreadableFiles: [String]?
+  var refusedNames: [String]?
 
   enum CodingKeys: String, CodingKey {
     case msg, report
     case unreadableFiles = "unreadable_files"
+    case refusedNames = "refused_names"
   }
 }
 
@@ -75,7 +77,8 @@ private func send(_ crash: (Int32) -> API.AndroidExit, naming file: Data) async 
 }
 
 /// A library whose first function has a C++ name of 400 bytes that a walk of its shared parts would visit 2^28 times: it
-/// is shown as the library holds it, cut as any long name is, and the library's other function by its name. The library
+/// is shown as the library holds it, cut as any long name is, and said in the journal's line with why; the library's
+/// other function is shown by its name. The library
 /// and the crash in it are held to the code that makes them by `theCraftedFixturesAreWhatTheCodeMakes`.
 @Test func aLibraryWhoseOneNameIsPastItsBudgetIsReadAndHoldsNoOtherReport() async throws {
   let library = try fixture("crafted/shared-closures.so")
@@ -89,6 +92,12 @@ private func send(_ crash: (Int32) -> API.AndroidExit, naming file: Data) async 
   let last = try #require(came.read.frames.last)
   #expect(last.contains("next()"))
   #expect(came.line.unreadableFiles == nil)
+  let refused = try #require(came.line.refusedNames)
+  #expect(refused.count == 1)
+  let said = try #require(refused.first)
+  let buildID = String(repeating: "eb", count: 20)
+  #expect(said.hasPrefix("elf \(buildID): 1, first _Z1fNUlvE_ENUlS_S_E_E"), "\(said)")
+  #expect(said.hasSuffix("…: takes more work than a name's budget"), "\(said)")
   #expect(came.symbolicated == [1, 2])
   #expect(came.symbolicatedSinceTheRestart == [3])
 }

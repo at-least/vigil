@@ -95,7 +95,7 @@ public struct SymbolTable: Sendable {
   }
 
   /// Draws a step for each byte of a name and of a path cleaned, and what demangling the name takes. A name past its own
-  /// budget is given as the file holds it, as one that does not demangle.
+  /// budget is given as the file holds it, as one that does not demangle, with why.
   private func demangled(_ locations: [SourceLocation], budget: inout WorkBudget)
     throws(TooMuchWork) -> [Location]
   {
@@ -103,14 +103,19 @@ public struct SymbolTable: Sendable {
     for location in locations {
       try budget.step(
         1 + (location.function.name?.utf8.count ?? 0) + (location.file?.utf8.count ?? 0))
-      var function = location.function.name
-      if let mangled = function {
+      var named = Location(
+        function: location.function.name, path: location.cleanedPath, line: location.line)
+      if let mangled = location.function.name {
         let demangled = try budget.readingAName { own in
           demangleFunction(mangled, language: location.function.language, budget: &own)
         }
-        function = demangled ?? mangled
+        switch demangled {
+        case .name(let name): named.function = name
+        case .notMangled: break
+        case .refused(let why): named.nameRefused = why
+        }
       }
-      out.append(Location(function: function, path: location.cleanedPath, line: location.line))
+      out.append(named)
     }
     return out
   }
@@ -141,17 +146,21 @@ extension SymbolTable {
 }
 
 public struct Location: Equatable, Sendable {
-  /// Demangled; the name as the file holds it where it does not demangle; nil where the debug info names none.
+  /// Demangled; the name as the file holds it where it does not demangle or was refused; nil where the debug info
+  /// names none.
   public var function: String?
   /// Nil where the file names none.
   public var path: String?
   /// Nil where no line row covers the address, only a function's or a symbol's start; 0 is the debug info's own value
   /// for code no source line is given for.
   public var line: UInt32?
+  /// Why `function` is a mangled name that was not read: it is past a bound of what is read of one name. Nil of any other.
+  public var nameRefused: String?
 
-  public init(function: String?, path: String?, line: UInt32?) {
+  public init(function: String?, path: String?, line: UInt32?, nameRefused: String? = nil) {
     self.function = function
     self.path = path
     self.line = line
+    self.nameRefused = nameRefused
   }
 }

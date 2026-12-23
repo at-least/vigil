@@ -25,16 +25,23 @@ public enum DemangleError: Error, Equatable, Sendable, CustomStringConvertible {
 
   public var description: String {
     switch self {
-    case .malformed(let name, let reason):
-      "swiftdemangle: malformed mangling: \(name.debugDescription): \(reason)"
-    case .tooLong(let name):
-      "swiftdemangle: mangled name too long: \(name.utf8.count) bytes, past \(maxNameBytes)"
-    case .tooDeep(let name):
-      "swiftdemangle: mangled name nests too deep: \(name.prefix(200).debugDescription)"
-    case .printsTooLong(let name):
-      "swiftdemangle: demangled name too long: \(name.debugDescription) prints to \(maxOutputBytes) bytes or more"
-    case .tooLarge(let name):
-      "swiftdemangle: mangled name takes more work than a name's budget: \(name.prefix(200).debugDescription)"
+    case .malformed(let name, _), .printsTooLong(let name):
+      "swiftdemangle: \(reason): \(name.debugDescription)"
+    case .tooLong:
+      "swiftdemangle: \(reason)"
+    case .tooDeep(let name), .tooLarge(let name):
+      "swiftdemangle: \(reason): \(name.prefix(200).debugDescription)"
+    }
+  }
+
+  /// Why, without the name.
+  public var reason: String {
+    switch self {
+    case .malformed(_, let reason): "malformed mangling: \(reason)"
+    case .tooLong: "longer than \(maxNameBytes) bytes"
+    case .tooDeep: "nests too deep"
+    case .printsTooLong: "prints to \(maxOutputBytes) bytes or more"
+    case .tooLarge: "takes more work than a name's budget"
     }
   }
 }

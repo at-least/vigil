@@ -21,16 +21,21 @@ func drain(_ service: Service) async {
     switch step {
     case nil:
       return
-    case .symbolicated(let id, let resolved, let unreadableFiles)?:
-      let namings = Namings(resolved)
+    case .symbolicated(let id, let read)?:
+      let namings = Namings(read.resolved)
       journal(
         Symbolicated(
-          report: id.rawValue, outcome: resolved.outcome.rawValue, named: namings.named,
+          report: id.rawValue, outcome: read.resolved.outcome.rawValue, named: namings.named,
           unnamed: namings.unnamed, unreadable: namings.unreadable,
-          noSymbolFile: namings.noSymbolFile, unreadTrace: resolved.unreadTrace?.rawValue,
-          unreadableFiles: unreadableFiles.isEmpty
+          noSymbolFile: namings.noSymbolFile, unreadTrace: read.resolved.unreadTrace?.rawValue,
+          unreadableFiles: read.unreadableFiles.isEmpty
             ? nil
-            : unreadableFiles.map { "\($0.file.kind.rawValue) \($0.file.id): \($0.reason)" }))
+            : read.unreadableFiles.map { "\($0.file.kind.rawValue) \($0.file.id): \($0.reason)" },
+          refusedNames: read.refusedNames.isEmpty
+            ? nil
+            : read.refusedNames.map {
+              "\($0.file.kind.rawValue) \($0.file.id): \($0.count), first \($0.first): \($0.why)"
+            }))
     case .unresolved(let id, let reason)?:
       journal(NotRead(report: id.rawValue, reason: reason.rawValue))
     case .deleted(let id)?:
@@ -61,12 +66,16 @@ struct Symbolicated: JournalEvent {
   var unreadTrace: String?
   /// The symbol files that were there and could not be read, each `<kind> <debug id>: <why>`.
   var unreadableFiles: [String]?
+  /// The symbol files with mangled names past what is read of one, each
+  /// `<kind> <debug id>: <how many>, first <the first's start>: <why>`.
+  var refusedNames: [String]?
 
   enum CodingKeys: String, CodingKey {
     case msg, report, outcome, named, unnamed, unreadable
     case noSymbolFile = "no_symbol_file"
     case unreadTrace = "unread_trace"
     case unreadableFiles = "unreadable_files"
+    case refusedNames = "refused_names"
   }
 }
 

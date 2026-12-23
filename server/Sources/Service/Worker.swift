@@ -10,8 +10,8 @@ public import Symbolicate
 
 /// What the worker did with one report.
 public enum WorkerStep: Equatable, Sendable {
-  /// The symbol files that could not be read are the journal's alone: the frames stored name them, and not why.
-  case symbolicated(ReportID, Resolved, unreadableFiles: [UnreadableFile])
+  /// Its `resolved` is stored; the rest is the journal's alone.
+  case symbolicated(ReportID, SymbolicatedReport)
   case unresolved(ReportID, Unresolved)
   /// A file it needs could not be read: `cause` is the error, for the journal.
   case failed(ReportID, FailedRead, cause: String)
@@ -63,9 +63,8 @@ extension Service {
         held += bytes.count
         files[file.debugID] = bytes
       }
-      let read = try symbolicate(sent, files: files, budget: &budget, sharing: sharing)
       step = .symbolicated(
-        waiting.id, read.resolved, unreadableFiles: read.unreadableFiles)
+        waiting.id, try symbolicate(sent, files: files, budget: &budget, sharing: sharing))
     } catch let unresolved as Unresolved {
       step = .unresolved(waiting.id, unresolved)
     } catch let unread as FileUnread {
@@ -94,9 +93,9 @@ extension Service {
     _ step: WorkerStep, of waiting: WaitingReport, symbolless: [String], tx: WriteTx
   ) throws -> Bool {
     switch step {
-    case .symbolicated(let id, let resolved, _):
-      try tx.setSymbolication(.done(resolved), of: id)
-      return try settle(waiting, resolved, symbolless: symbolless, tx: tx)
+    case .symbolicated(let id, let read):
+      try tx.setSymbolication(.done(read.resolved), of: id)
+      return try settle(waiting, read.resolved, symbolless: symbolless, tx: tx)
     case .unresolved(let id, let reason):
       try tx.setSymbolication(.raw(reason), of: id)
       try tx.dropBodyAndContext(of: id)

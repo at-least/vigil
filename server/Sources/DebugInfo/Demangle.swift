@@ -4,29 +4,33 @@ import Budget
 import CxxDemangle
 import SwiftDemangle
 
-/// Nil where the name does not demangle, or takes more than `budget`, its own; `.unknown` takes the language from the name's form.
-func demangleFunction(_ name: String, language: Language, budget: inout WorkBudget) -> String? {
+/// What a function's name as the file holds it says.
+enum Demangled: Equatable {
+  /// As a frame shows it: demangled, or as it stands where it needs none.
+  case name(String)
+  /// It is no mangled name that is read here.
+  case notMangled
+  /// It is a mangled name, or starts as one, past a bound of what is read; `why` is in words, without the name.
+  case refused(why: String)
+}
+
+/// Reads the name within `budget`, its own; `.unknown` takes the language from the name's form.
+func demangleFunction(_ name: String, language: Language, budget: inout WorkBudget) -> Demangled {
   if isMaybeMD5(name) {
-    return name
+    return .name(name)
   }
   switch language == .unknown ? detectLanguage(name) : language {
   case .objC:
-    return name
+    return .name(name)
   case .objCpp:
-    if isMaybeObjC(name) {
-      return name
-    }
-    if isMaybeCpp(name) {
-      return demangleCpp(name, budget: &budget)
-    }
-    return nil
+    return isMaybeObjC(name) ? .name(name) : demangleCpp(name, budget: &budget)
   case .cpp, .rust:
     // Rust's names are not demangled: one in its older mangling is a C++ name by its form and prints as one
     return demangleCpp(name, budget: &budget)
   case .swift:
-    return try? SwiftDemangle.demangle(name, options: .simplifiedUI, budget: &budget)
+    return demangleSwift(name, budget: &budget)
   case .unknown, .c, .d, .go:
-    return nil
+    return .notMangled
   }
 }
 
@@ -68,18 +72,37 @@ private func isHexDigit(_ c: UInt8) -> Bool {
   }
 }
 
-/// A longer demangling fails and the raw name is kept, as the tools' bounded demangler buffer does.
+/// A longer demangling is refused, as the tools' bounded demangler buffer does.
 private let maxCppDemangled = 4096
 
-private func demangleCpp(_ name: String, budget: inout WorkBudget) -> String? {
-  guard isMaybeCpp(name),
-    let demangled = try? CxxDemangle.demangle(
-      strippingHashSuffix(name), includingReturnType: false, budget: &budget),
-    demangled.utf8.count <= maxCppDemangled
-  else {
-    return nil
+private func demangleCpp(_ name: String, budget: inout WorkBudget) -> Demangled {
+  guard isMaybeCpp(name) else {
+    return .notMangled
   }
-  return demangled
+  do throws(CxxDemangle.DemangleError) {
+    let demangled = try CxxDemangle.demangle(
+      strippingHashSuffix(name), includingReturnType: false, budget: &budget)
+    guard demangled.utf8.count <= maxCppDemangled else {
+      return .refused(why: "prints past \(maxCppDemangled) bytes")
+    }
+    return .name(demangled)
+  } catch {
+    switch error {
+    case .notMangledName, .malformed: return .notMangled
+    case .tooLong, .printsTooLong, .tooDeep, .tooLarge: return .refused(why: error.description)
+    }
+  }
+}
+
+private func demangleSwift(_ name: String, budget: inout WorkBudget) -> Demangled {
+  do throws(SwiftDemangle.DemangleError) {
+    return .name(try SwiftDemangle.demangle(name, options: .simplifiedUI, budget: &budget))
+  } catch {
+    switch error {
+    case .malformed: return .notMangled
+    case .tooLong, .tooDeep, .printsTooLong, .tooLarge: return .refused(why: error.reason)
+    }
+  }
 }
 
 private func strippingHashSuffix(_ s: String) -> String {

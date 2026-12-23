@@ -106,7 +106,7 @@ private func javaCrash(frames: [String]) throws -> SentReport {
   let reason = try #require(read.unreadableFiles.first?.reason)
   #expect(reason.hasPrefix("malformed symbol file: "), "\(reason)")
   #expect(reason.hasSuffix("AAA…"), "\(reason)")
-  #expect(reason.utf8.count == maxReasonBytes)
+  #expect(reason.utf8.count == maxQuotedBytes)
 
   let wide = UnreadableFile(file: craftedLibrary, reason: String(repeating: "é", count: 101))
   #expect(wide.reason == String(repeating: "é", count: 98) + "…")
@@ -131,6 +131,26 @@ private func javaCrash(frames: [String]) throws -> SentReport {
           "past its budget: reading it takes more than \(steps) steps, more than an input of its size needs"
       )
     ])
+}
+
+/// Of a library with two names past their budget, one in two frames, the first is said, cut, with why and how many there
+/// are; the library is read, and a name that is no mangled one is none of them.
+@Test func theNamesOfAFileThatWereRefusedAreCountedAndTheFirstIsSaid() throws {
+  let costly = Crafted.cxxNameOfSharedClosures(levels: 28)
+  let library = Crafted.elfFunctions(
+    named: ["main", costly, Crafted.cxxNameOfSharedClosures(levels: 27), "_Z4nextv"])
+  var budget = WorkBudget(reading: 0)
+  let read = try symbolicate(
+    try crash(at: [0x10, 0x20, 0x30, 0x20, 0x40]), files: [craftedLibrary: library],
+    budget: &budget, sharing: maxBytes)
+  #expect(Namings(read.resolved).named == 5)
+  #expect(read.unreadableFiles == [])
+  let refused = try #require(read.refusedNames.first)
+  #expect(read.refusedNames.count == 1)
+  #expect(refused.file == craftedLibrary)
+  #expect(refused.count == 2)
+  #expect(refused.first == costly.prefix(maxQuotedBytes - 3) + "…")
+  #expect(refused.why == "takes more work than a name's budget")
 }
 
 /// Each of a library's functions has a name past its budget: the frames whose names the report's lookups still held are

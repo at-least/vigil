@@ -388,8 +388,8 @@ compares them with the server's events.
 - `releases: registered` (`project`, `service`, `version`, `build`, `commits`): CI's registration, with how many
   commits.
 - `worker: symbolicated` (`report`, `outcome`, `named`, `unnamed`, `unreadable`, `no_symbol_file`, `unread_trace`?,
-  `unreadable_files`?): a report read. `unread_trace` when a native crash's exit record gave no frames (why, a case of
-  `UnreadTrace` in server/Sources/Domain/Report.swift); `unreadable_files` each a kind and debug id of an uploaded file
+  `unreadable_files`?, `refused_names`?): a report read. `unread_trace` when a native crash's exit record gave no
+  frames (why, a case of `UnreadTrace` in server/Sources/Domain/Report.swift); `unreadable_files` each a kind and debug id of an uploaded file
   that names no frame, or none from some frame on, then a colon and why, cut with `…` where it is long. The report is stored
   and not read again, so what is done of it is for the reports after it; `event` and a brief say of each such file
   `does_not_parse`, `has_no_slice_of_its_id` or `past_its_budget`, which are these three in their order:
@@ -405,6 +405,12 @@ compares them with the server's events.
     or a real one costs more than the numbers beside `maxBytes` were measured to: measure it before they are raised.
     `looking up the report's frames` says that the report's frames, and not the file, took more: a report's lookups share
     one budget, and an exception's mappings are said together, as which of them spent it is not told.
+
+  `refused_names` each a kind and debug id of a file that was read, then how many of the mangled names the report's
+  frames asked of it were past what is read of one, the first of them, cut with `…` where it is long, and why. Their
+  frames show the name as the file holds it and count as `named`; the file is right and is not to be uploaded again. Of
+  a name that `takes more work than a name's budget`, `stepsPerName` in server/Sources/Budget/WorkBudget.swift is the
+  bound, with what the names it was measured on took beside it.
 - `worker: not read` (`report`, `reason`): a report that will not be read, and why.
 - `worker: deleted meanwhile` (`report`): its project was deleted, or the sweep took it, before its read.
 - `verify: found` (`deploy`, `findings`): a look opened findings before its verdict.

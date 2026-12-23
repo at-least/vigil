@@ -18,22 +18,43 @@ public func debugIDs(of report: SentReport, isAppOwn: (_ binary: String) -> Bool
   ).sorted()
 }
 
-/// What `symbolicate` answers: what is stored of the report, and for the journal the symbol files that could not be read.
+/// What `symbolicate` answers: what is stored of the report, and for the journal the symbol files that could not be
+/// read and the names in the others that were refused.
 public struct SymbolicatedReport: Equatable, Sendable {
   public var resolved: Resolved
   /// Each once, in the order the frames first named them.
   public var unreadableFiles: [UnreadableFile]
+  /// Each symbol file with such a name once, in their ids' order.
+  public var refusedNames: [RefusedNames]
 
-  public init(resolved: Resolved, unreadableFiles: [UnreadableFile]) {
+  public init(resolved: Resolved, unreadableFiles: [UnreadableFile], refusedNames: [RefusedNames]) {
     self.resolved = resolved
     self.unreadableFiles = unreadableFiles
+    self.refusedNames = refusedNames
+  }
+}
+
+/// The mangled names of a symbol file that a report's frames asked for and that were past what is read of one name: their
+/// frames show them as the file holds them.
+public struct RefusedNames: Equatable, Sendable {
+  public let file: DebugID
+  /// Each name once, however many frames have it.
+  public fileprivate(set) var count = 1
+  /// The first that was asked for, of at most `maxQuotedBytes`, and why, in words.
+  public let first: String
+  public let why: String
+
+  init(file: DebugID, first: String, why: String) {
+    self.file = file
+    self.first = cutForTheJournal(first)
+    self.why = why
   }
 }
 
 /// A symbol file that was there and could not be read, or whose lookups took more than they may.
 public struct UnreadableFile: Equatable, Sendable {
   public let file: DebugID
-  /// In words, as the journal says it, of at most `maxReasonBytes`.
+  /// In words, as the journal says it, of at most `maxQuotedBytes`.
   public let reason: String
 
   public init(file: DebugID, reason: String) {
@@ -42,22 +63,22 @@ public struct UnreadableFile: Equatable, Sendable {
   }
 }
 
-/// A reason quotes names of the file, which may have megabytes in a crafted one, and journald splits a line past
-/// 48 KiB, which is no JSON then.
-let maxReasonBytes = 200
+/// What the journal quotes of a symbol file, such as a name in a reason, may have megabytes in a crafted one, and
+/// journald splits a line past 48 KiB, which is no JSON then.
+let maxQuotedBytes = 200
 
-/// `text` in at most `maxReasonBytes`, cut before a character that passes them, with "…" where it is cut.
+/// `text` in at most `maxQuotedBytes`, cut before a character that passes them, with "…" where it is cut.
 private func cutForTheJournal(_ text: String) -> String {
-  guard text.utf8.count > maxReasonBytes else {
+  guard text.utf8.count > maxQuotedBytes else {
     return text
   }
   let ellipsis = "…"
   var cut = String.UnicodeScalarView()
   var bytes = ellipsis.utf8.count
-  // bounded: at most maxReasonBytes
+  // bounded: at most maxQuotedBytes
   for scalar in text.unicodeScalars {
     bytes += scalar.utf8.count
-    guard bytes <= maxReasonBytes else {
+    guard bytes <= maxQuotedBytes else {
       break
     }
     cut.append(scalar)
@@ -119,7 +140,7 @@ public func symbolicate(
   return SymbolicatedReport(
     resolved: Resolved(
       outcome: report.outcome, unreadTrace: report.unreadTrace, exceptions: exceptions),
-    unreadableFiles: parsed.unreadable)
+    unreadableFiles: parsed.unreadable, refusedNames: parsed.refusedNames)
 }
 
 /// Each symbol file, parsed when a frame first asks for it.
@@ -145,6 +166,15 @@ private struct ParsedFiles {
   // lookup: a parsed mapping, found by its id
   private var mappings: [DebugID: File<Mapping>] = [:]
   private(set) var unreadable: [UnreadableFile] = []
+  // lookup: what is said of a file's refused names, found by its id
+  private var refused: [DebugID: RefusedNames] = [:]
+  /// The names counted in `refused`, by their file.
+  // lookup: whether a name was counted already
+  private var counted: [DebugID: Set<String>] = [:]
+
+  var refusedNames: [RefusedNames] {
+    refused.values.sorted { $0.file < $1.file }
+  }
 
   // lookup: a symbol file's bytes, found by its id
   init(files: [DebugID: [UInt8]], sharing: Int, shared: WorkBudget, lookups: WorkBudget) {
@@ -235,6 +265,18 @@ private struct ParsedFiles {
       "reading it takes more than \(spent.limit) \(spent.resource.rawValue), what the report's symbol files left of what they share"
   }
 
+  /// Counts a name of the file that was refused, once. The look for it reads its bytes, for which the lookup drew steps.
+  mutating func count(refusedName name: String, why: String, in id: DebugID) {
+    guard counted[id, default: []].insert(name).inserted else {
+      return
+    }
+    if refused[id] == nil {
+      refused[id] = RefusedNames(file: id, first: name, why: why)
+    } else {
+      refused[id]?.count += 1
+    }
+  }
+
   /// Takes a file that parsed as unreadable from here on: looking frames up in it took more than the lookups may.
   mutating func refuse(_ id: DebugID, _ spent: TooMuchWork) {
     if case .read? = tables[id] {
@@ -284,6 +326,12 @@ private func named(_ frame: SentNativeFrame, files: inout ParsedFiles) -> [Frame
   } catch {
     files.refuse(id, error)
     return asSent(.unreadable(id, why: .pastItsBudget))
+  }
+  // bounded: a turn a location the lookup drew
+  for location in locations {
+    if let name = location.function, let why = location.nameRefused {
+      files.count(refusedName: name, why: why, in: id)
+    }
   }
   let named = locations.filter { $0.function != nil }
   guard !named.isEmpty else {
