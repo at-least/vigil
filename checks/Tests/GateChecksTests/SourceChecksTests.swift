@@ -359,12 +359,14 @@ func places(
     let count = queue.sync { recording.count }
     self.queue.sync(flags: .barrier) {}
     sync(folder)
+    queue.asyncAndWait { recording.end() }
+    queue.asyncAndWait(execute: trim)
     """
   func places(in path: String) -> [String] {
     swiftSDKWaits([RepositoryFile(path: path, text: text)]).map(\.place)
   }
   let recorder = "sdk/swift/Sources/VigilSDK/Recorder.swift"
-  let refused = ["7:3", "8:7", "10:16", "12:13", "13:1"].map { "\(recorder):\($0)" }
+  let refused = ["7:3", "8:7", "10:16", "12:13", "13:1", "15:1", "16:1"].map { "\(recorder):\($0)" }
   #expect(places(in: recorder) == refused)
   #expect(places(in: "sdk/swift/Tests/VigilSDKTests/RecorderTests.swift") == [])
 }

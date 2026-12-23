@@ -24,9 +24,9 @@ let package = Package(
     // the release that parses the Swift of the toolchain the gate runs (6.4)
     .package(url: "https://github.com/swiftlang/swift-syntax.git", exact: "604.0.0"),
     // writes both sides of the SDKs' API from one schema
-    .package(url: "https://github.com/at-least/one-rpc.git", exact: "0.23.5"),
+    .package(url: "https://github.com/at-least/one-rpc.git", exact: "0.23.6"),
     // starts the programs they run, and ends each with all it started
-    .package(url: "https://github.com/at-least/process-runner.git", exact: "0.8.0"),
+    .package(url: "https://github.com/at-least/process-runner.git", exact: "0.9.0"),
   ],
   targets: [
     // what is read of the release binary and its journal, from what the tools and the server print

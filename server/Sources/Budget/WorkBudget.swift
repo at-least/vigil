@@ -117,10 +117,10 @@ public let maxBytes = 1_536 << 20
 /// hold the worker half a minute at the most however large they are: in a release build the files crafted to make a
 /// step dear took 1 to 12 ns for each, and 26 ns in a mapping of nothing but short class lines, which passes `maxBytes`
 /// first. So does one file at any rate above, and so do the files of a report together that a release build wrote: four
-/// of 107 MB at 3.3 steps a byte, three of 165 MB at 2.7, and those at 4.1 from some 480 MB together, as each leaves
-/// 239 MiB of table. A file that was read gives back the bytes of its reading and none of its steps, so files together
-/// come to the steps first only where their tables hold little: at 4.1 steps a byte from some 520 MB, at 2.8 from some
-/// 760 MB. Three of the release build at 4.1, 1,324 million steps, are read in one report, in 10 s.
+/// of 107 MB at 3.3 steps a byte, three of 165 MB at 2.7, and those at 4.1 from some 480 MB together, as each 107.5 MB of
+/// them leave 239 MiB of table. A file that was read gives back the bytes of its reading and none of its steps, so files
+/// together come to the steps first only where their tables hold little: at 4.1 steps a byte from some 520 MB, at 2.8
+/// from some 760 MB. Three of the release build at 4.1, 1,324 million steps, are read in one report, in 10 s.
 public let maxSteps = 1 << 31
 
 /// What an array holds for one element: twice its size, as it grows by doubling.
@@ -155,8 +155,11 @@ public let stepsPerEntry = 8
 /// Reading a string, an offset or an address that an attribute names by where it lies in another section.
 public let stepsPerLookup = 2
 /// Reading a relocation of a section and applying it: many sections of them may lie over the same bytes, so a file may be
-/// full of them, and at one step each took 16 ns, near three times a step of a file full of inlined calls on that machine.
-public let stepsPerRelocation = 2
+/// full of them. In a release build, on an Intel Core Ultra 7 270K Plus under Linux with other work beside it, where a
+/// step of a file full of inlined calls took 6 ns, one that is applied took 17 ns where the symbols fit the processor's
+/// cache, 43 where each names one of a million symbols at random, and 90 where one of four million, as it then waits for
+/// the memory; one that names no symbol and is skipped took 13.
+public let stepsPerRelocation = 8
 /// Decoding a header of a mapping as JSON, however short it is.
 public let stepsPerJSONDecoded = 96
 

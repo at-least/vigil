@@ -73,10 +73,10 @@ private func blockingCall(_ node: FunctionCallExprSyntax) -> String? {
   return blockingCalls.contains(name) ? name : nil
 }
 
-/// Hazard 17 of server/SPEC.md, as far as a call's name shows it: a call of `blockingCalls`, or of a queue's `sync`,
-/// anywhere in the apps' Swift SDK. The compiler refuses an `await` on the recorder's queue, and not a semaphore waited
-/// for there, which a Task signals. Not known here, and so not refused, are the other calls that block:
-/// `pthread_cond_wait`, a lock, a read to a file's end.
+/// Hazard 17 of server/SPEC.md, as far as a call's name shows it: a call of `blockingCalls`, or of a queue's `sync` or
+/// `asyncAndWait`, anywhere in the apps' Swift SDK. The compiler refuses an `await` on the recorder's queue, and not a
+/// semaphore waited for there, which a Task signals. Not known here, and so not refused, are the other calls that
+/// block: `pthread_cond_wait`, a lock, a read to a file's end.
 func swiftSDKWaits(_ files: [RepositoryFile]) -> [Finding] {
   files.filter { $0.path.hasPrefix(swiftSDKFolder) && $0.fileExtension == ".swift" }.flatMap {
     let tree = Parser.parse(source: $0.text)
@@ -106,12 +106,13 @@ private final class BlockingCalls: SyntaxVisitor {
           + "for `async`, `await` it in a Task beside the queue and give the answer to the queue, as Recorder's "
           + "tick and takeOnQueue do; for a delay, take a timer on the queue or `Task.sleep`")
     } else if let member = node.calledExpression.as(MemberAccessExprSyntax.self),
-      member.base != nil, member.declName.baseName.text == "sync"
+      member.base != nil,
+      ["sync", "asyncAndWait"].contains(member.declName.baseName.text)
     {
       refuse(
         node,
-        "sync holds its caller's thread until the queue has done all it was given before, and nothing in the apps' SDK "
-          + "waits for another: the app's own thread would stand still through a trim's deletes, and on the "
+        "\(member.declName.baseName.text) holds its caller's thread until the queue has done all it was given "
+          + "before, and nothing in the apps' SDK waits for another: the app's own thread would stand still through a trim's deletes, and on the "
           + "recorder's queue itself it never ends. Give the queue the work with `async`; where its answer is "
           + "wanted, `await` it by `withCheckedContinuation`, as Recorder's takeOnQueue does")
     }

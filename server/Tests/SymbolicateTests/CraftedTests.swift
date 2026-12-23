@@ -300,8 +300,8 @@ private func crashInTwoLibraries() throws -> SentReport {
     ])
 }
 
-/// What three copies of a release build of this package's tests took, each of 107,520,032 bytes of debug sections and
-/// symbols: 441,460,991 steps.
+/// A release build of this package's tests, 107,520,032 bytes of debug sections and symbols, was measured to take
+/// 441,460,991 steps: a report whose files are three such builds has room for the three together.
 @Test func threeLargeReleaseBuildsAreWithinTheStepsAReportsFilesShare() {
   let steps = 3 * 441_460_991
   #expect(steps <= WorkBudget(reading: 3 * 107_520_032).stepsLimit)

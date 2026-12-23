@@ -234,11 +234,14 @@ public enum Crafted {
   }
 
   /// An ELF object of `symbols` symbols whose `.debug_info` has `count` relocation sections, all over the bytes of the
-  /// symbol table.
+  /// symbol table. The same 24 bytes are a symbol (its name, type and section, then its value and its size) and a
+  /// relocation (its offset, then its symbol's number with its type, and its addend), so each symbol but the first two is
+  /// a relocation that is applied: at offset 0, by symbol 1, as R_AARCH64_ABS64. Symbol 0 names no symbol as a
+  /// relocation, and symbol 1, alone in a section, lies past the section's end.
   public static func elfRelocations(count: Int, symbols: Int) -> [UInt8] {
     var table = [UInt8](repeating: 0, count: 24)
     for i in 0..<symbols {
-      table += le32(0) + [0x12, 0] + le16(1) + le64(i) + le64(4)
+      table += le32(0) + [0, 0] + le16(i == 0 ? 1 : 0) + le64(1 << 32 | 257) + le64(0)
     }
     var sections = [
       ElfSection(name: ".debug_info", type: 1, offset: 0, size: 64),

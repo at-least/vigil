@@ -214,7 +214,8 @@ them all again.
   where it ran (its OS version and device model, the app's binaries on iOS: those the report's own release recorded,
   else the sending launch's `platform.ios.appBinaries`, and the rate its install was sampled at, none outside the
   sample, which a crash's session count reads), which grouping and the counts read beside the body; a server's report
-  has none. It is indexed by (group_id, received_at), where a trace made it by (trace_id, service_id), and by service
+  has none. It is indexed by id where it waits and, in an index of its own, where `next_try_at` is set, the two that the
+  queue is read by; by (group_id, received_at), where a trace made it by (trace_id, service_id), and by service
   where the worker read it, it joined no group and its body is kept, which a setup item's brief alone reads (5.3), and
   once more by service where, of those, a frame's symbol file was there and could not be read, which `status` alone
   reads (5.3). `kind` is
@@ -250,8 +251,10 @@ them all again.
   counts nothing; a line sent with a server's trace as its problem's context names none, as its trace finds it.
 - `operations(id, service_id, release_id, instance, trace_id, span_id, parent_span_id NULL, name, started_at,
   received_at, duration_us, outcome, reason NULL, attributes JSON, count, weight, sampled, origin_service_id, is_root,
-  counts, problem, UNIQUE(service_id, trace_id, span_id))`, indexed by (service_id, name) and by (trace_id, service_id),
-  which reads a trace in one project's services alone and in the order its rows arrived; `counts` is whether its launch
+  counts, problem, UNIQUE(service_id, trace_id, span_id))`, indexed by (service_id, name), by (trace_id, service_id),
+  which reads a trace in one project's services alone and in the order its rows arrived, and, where `problem` and
+  `counts` are both set, by (service_id, name, release_id, received_at), which is read for the keep rule's count of an
+  hour's problems (6.3) and for the reasons that a brief and the `operations` tool give; `counts` is whether its launch
   was production's and `problem` whether it was one, which a brief's samples and reasons read and `trace` marks: a
   sampled operation, and each problem from outside the sample the keep rule keeps (6.3); on a server, with weight 0, one
   sent only as a held trace's context (stage 25: no app's operation is sent as context).
@@ -759,7 +762,8 @@ no quote.
     of the first line left out, past how many at that time were read. A long message is cut in a page, and shown to
     `maxLoneLineBytes` alone.
   - `event --id`: a report's exceptions and frames, with the symbol files that left a frame unnamed, those of the frames
-    shown first and then those of every other frame of the report, which give way to the frames where the answer has no
+    shown first and then those of every other frame of the report, of which the ones that could not be read stand before
+    the rest, as `status` sends its reader here for them, and which give way to the frames where the answer has no
     room; then the body its client sent, in parts at its lines' ends: the first few beside the frames, which were read
     from it, and the rest by `--skip`. What is cut of an event's exceptions and frames its body has; once that is no longer kept no call
     answers it, and the head line says so.
@@ -771,7 +775,8 @@ no quote.
   of what is stored as it is read, and a session that must have every group reads the pages again. A page holds one row
   at least, whatever the texts beside it, so that call always goes on. Of every other list the head line says what was
   cut and what has the rest: an earlier `--to` has older hours and releases, `logs` a trace's lines, the body an event's
-  exceptions and frames; a trace's further operations that ended ok, and an operation's rarer reasons, no call lists.
+  exceptions and frames; an event's further symbol files, a trace's further operations that ended ok, and an operation's
+  rarer reasons, no call lists.
   What the rows of a table share (a release, an instance, a trace) is a small table before them, named by its number, so
   no row repeats a commit's or a trace's whole id. Counts are by whole minutes (installs by whole hours), each estimate
   with those sampled beside it as `estimate/sampled`, the problems whole. Every answer's head line says `no data` for
@@ -1705,9 +1710,9 @@ Each was met in the Go server this one replaces or in the Swift ports, but 16, w
     start is the likeliest to meet it. In the Swift SDK `Sender`'s calls are `async` and the recorder's queue runs
     synchronous closures alone, so an `await` of an answer on it does not compile; a Task beside the queue awaits it.
     A wait that blocks the queue's thread does compile (a semaphore a Task signals, the hazard's own form): a
-    swift-syntax check refuses, anywhere in the Swift SDK's sources, a queue's `sync`, which would hold the app's own
-    thread through a trim and never end on the recorder's queue, and a call of hazard 3's, but for `Task.sleep`, which
-    blocks no thread. It goes by those names: another call that blocks (`pthread_cond_wait`, a lock, a read to a file's
+    swift-syntax check refuses, anywhere in the Swift SDK's sources, a queue's `sync` or `asyncAndWait`, either of
+    which would hold the app's own thread through a trim and never end on the recorder's queue, and a call of hazard
+    3's, but for `Task.sleep`, which blocks no thread. It goes by those names: another call that blocks (`pthread_cond_wait`, a lock, a read to a file's
     end) it does not know. Held by the compiler, by that check (`swiftSDKWaits`), and by tests with a sender that does not answer
     until the test does
     (`whatIsLoggedBegunAndEndedWhileASendIsUnderWayIsOnTheDisk`,
@@ -2228,8 +2233,9 @@ What the server or an SDK needs is taken in this order:
     files, and going back is starting it again; vigil takes over its domain and port, as the two never run at once.
     - Before it: no scheduled job tells the Go server by a check-in any more, so nothing goes silent at the switch. What
       tells instead is in force: the developer's own daily check of the backups, made from another machine than the one
-      they are taken on, which was seen to tell once; and servers in which a loop that failed ends the server, so that
-      systemd starts it again and its failure unit tells.
+      they are taken on, and a third machine's, the same day, that this check itself ran, both seen to tell, each by its
+      own message; and servers in which a loop that failed ends the server, so that systemd starts it again and its failure
+      unit tells.
     - The server starts on an empty database, by RUNBOOK.md's steps, on the developer's word to deploy; the two never
       run side by side. CI and agents take new keys and tokens, apps send only `SendRecords` from their next build,
       their release steps send `service=`, `version=` and `build=`, and the project's servers take `VigilServer`

@@ -18,8 +18,9 @@ import Tombstone
 import VigilWire
 
 /// One input may take this much processor time: a spent budget of the largest fixture takes well under it in a debug
-/// build. A crafted input is made as small as shows its fault and takes a second or two of it there, as the same work
-/// takes more processor time on a busy machine, which one near the bound would fail for. The clock's time would also
+/// build. A crafted input is made as small as shows its fault, but for the two that say beside them which test holds
+/// theirs, and takes a second or two of it there, as the same work takes more processor time on a busy machine, which one
+/// near the bound would fail for. The clock's time would also
 /// count what other programs of a busy machine run meanwhile; an input that waits for ever is ended by the gate's bound
 /// of the whole run.
 let secondsPerInput: Double = 20
@@ -251,6 +252,8 @@ func crafted() -> [Input] {
     Input(
       kind: .symbolFile, name: "elf-compressed-symtab",
       bytes: Crafted.elfCompressedRelocations(count: 1, claim: 240_000_000)),
+    // read whole within the base of its budget, whether or not a relocation is drawn: the test
+    // `relocationsSharingTheirBytesAreRefused` holds that it is
     Input(
       kind: .symbolFile, name: "elf-relocations",
       bytes: Crafted.elfRelocations(count: 500, symbols: 1_000)),
@@ -275,6 +278,8 @@ func crafted() -> [Input] {
     Input(
       kind: .mapping, name: "mapping-of-a-long-name-and-methods",
       bytes: Crafted.mappingOfLongNameAndMethods(length: 500_000, methods: 20_000, mapID: mapID)),
+    // read whole within its budget, whether or not a header's decoding is drawn: the test
+    // `aHeaderIsDrawnForItsDecodingHoweverShortItIs` holds that it is
     Input(
       kind: .mapping, name: "mapping-of-empty-headers",
       bytes: Crafted.mappingOfEmptyHeaders(count: 200_000, mapID: mapID)),

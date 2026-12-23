@@ -83,6 +83,17 @@ private func unreadable(_ id: String) -> Frame {
     past.contains(
       "state\n1 elf \"ebd9\" missing\n2 r8Mapping \"deep\" does_not_parse\nframes: "), "\(past)")
   #expect(past.contains("; cut: 40 of 41 frames shown"), "\(past)")
+  // those that could not be read stand before the missing, of the frames not shown alone, as the list is cut at its end
+  let many = event(
+    crash(
+      shown + (1...1_000).map { java(.noSymbolFile(DebugID(kind: .elf, id: "gone\($0)"))) }
+        + [java(.unnamed(mapping)), unreadable("deep")]))
+  #expect(
+    many.contains(
+      "state\n1 elf \"ebd9\" missing\n2 r8Mapping \"deep\" does_not_parse\n3 elf \"gone1\" missing\n"
+    ),
+    "\(many)")
+  #expect(!many.contains("\"gone1000\""), "\(many)")
   // the frames of an exception that is not shown
   let last = Thrown(type: "java.lang.Error", message: "x", frames: [unreadable("last")])
   let first = Thrown(type: "java.lang.Error", message: "x", frames: [java(.asSent)])
@@ -104,7 +115,10 @@ private func unreadable(_ id: String) -> Frame {
   #expect(rows.count { $0.contains("\"shown") } == 40)
   let files = rows.count { $0.contains("\"past") }
   #expect(files > 100, "\(answer)")
-  #expect(answer.contains("; cut: \(40 + files) of 1040 symbol files that named no frame shown"))
+  #expect(
+    answer.contains(
+      "; cut: \(40 + files) of 1040 symbol files that left a frame unnamed, those of the frames shown first; "
+        + "no call lists the rest"), "\(answer.prefix(400))")
   #expect(answer.contains("; cut: 1 of the 8 parts of its body shown"), "\(answer)")
   #expect(answer.hasSuffix("\nnext: vigil event --id 9 --skip 1"), "\(answer.suffix(80))")
 }

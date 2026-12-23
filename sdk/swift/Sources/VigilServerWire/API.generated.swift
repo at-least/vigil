@@ -1000,6 +1000,12 @@ public enum OneRPCWire: Sendable {
   /// each of them, and a server that counts it in microseconds, or takes its Date back to an Int64, has room for it.
   fileprivate static let times: ClosedRange<Int64> = -377_705_116_800_000...253_402_300_799_999
 
+  /// A time's milliseconds since 1970, to the nearest; nil for one outside times, or no number.
+  fileprivate static func milliseconds(of time: Date) -> Int64? {
+    Int64(exactly: (time.timeIntervalSince1970 * 1000).rounded())
+      .flatMap { times.contains($0) ? $0 : nil }
+  }
+
   /// What whyUnread says goes where a time does.
   private static let kindOfTime =
     "a time as the milliseconds since 1970, in the years -9999 to 9999"
@@ -1094,7 +1100,7 @@ public enum OneRPCWire: Sendable {
     }
   }
 
-  /// What whyUnwritten says of a Date outside times.
+  /// What is said of a field's Date that milliseconds(of:) gives nil for.
   fileprivate static let timeOutside = "a time outside the years -9999 to 9999"
 
   /// Why a value is not written as JSON.
@@ -1103,7 +1109,9 @@ public enum OneRPCWire: Sendable {
       return OneRPCMisfit(place: nil, problem: "not written, by \(unprinted(error))")
     }
     let problem =
-      if context.debugDescription == timeOutside {
+      // a schema's time is always a field's, so an error with no path is of none: PropertyListEncoder gives one for any
+      // Date that is the whole value, whatever its year
+      if !context.codingPath.isEmpty, let time = value as? Date, milliseconds(of: time) == nil {
         timeOutside
       } else if let number = value as? Double, !number.isFinite {
         "expected a number JSON can hold, found NaN or an infinity"
@@ -1211,11 +1219,9 @@ extension KeyedDecodingContainer {
 }
 
 extension KeyedEncodingContainer {
-  /// A time to its nearest millisecond; one outside OneRPCWire.times, or no number, is refused.
+  /// A time as OneRPCWire.milliseconds(of:) gives it, and refused where that is nil.
   fileprivate mutating func encode(time: Date, forKey key: Key) throws {
-    guard let milliseconds = Int64(exactly: (time.timeIntervalSince1970 * 1000).rounded()),
-      OneRPCWire.times.contains(milliseconds)
-    else {
+    guard let milliseconds = OneRPCWire.milliseconds(of: time) else {
       throw EncodingError.invalidValue(
         time, .init(codingPath: codingPath + [key], debugDescription: OneRPCWire.timeOutside)
       )

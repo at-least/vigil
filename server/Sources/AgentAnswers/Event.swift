@@ -106,15 +106,27 @@ public struct EventAnswer: Sendable {
       let all = resolved.exceptions.reduce(0) { $0 + $1.frames.count }
       let framesShown = frames.map(\.frame)
       // the other frames' files follow, as one of them may be why the report is in no group: they give way to the frames
-      // shown, and the body's later parts, which another call answers, to them
-      let lacked = lackedFiles(of: framesShown + resolved.exceptions.flatMap(\.frames))
+      // shown, and the body's later parts, which another call answers, to them. The last of them are cut first, so those
+      // that could not be read stand before the rest: `status` sends its reader here for them
+      let ofShown = lackedFiles(of: framesShown)
+      // lookup: the files that a frame shown left
+      let isOfShown = Set(ofShown)
+      let ofOthers = lackedFiles(of: resolved.exceptions.flatMap(\.frames)).filter {
+        !isOfShown.contains($0)
+      }
+      let lacked =
+        ofShown + ofOthers.filter(\.state.couldNotBeRead)
+        + ofOthers.filter { !$0.state.couldNotBeRead }
       answer.add(
         "symbol_files", Array(lacked.enumerated()),
         [
           .own("f") { String($0.offset + 1) }, .own("kind") { $0.element.id.kind.rawValue },
           .untrusted("debug_id") { $0.element.id.id }, .own("state") { $0.element.state.rawValue },
-        ], spare: lacked.count - lackedFiles(of: framesShown).count
-      ) { "\($0) of \(lacked.count) symbol files that named no frame shown" }
+        ], spare: ofOthers.count
+      ) {
+        "\($0) of \(lacked.count) symbol files that left a frame unnamed, those of the frames shown first; "
+          + "no call lists the rest"
+      }
       answer.add(
         "frames", frames,
         [
@@ -169,6 +181,14 @@ public struct LackedFile: Hashable, Sendable {
     case pastItsBudget = "past_its_budget"
     /// It is there, and is the wrong one or has nothing at the frame.
     case namesNothingHere = "names_nothing_here"
+
+    /// The file is there, and the server could not read it, or not to its end.
+    var couldNotBeRead: Bool {
+      switch self {
+      case .doesNotParse, .hasNoSliceOfItsID, .pastItsBudget: true
+      case .missing, .namesNothingHere: false
+      }
+    }
 
     /// The same in a sentence.
     public var words: String { rawValue.replacing("_", with: " ") }
