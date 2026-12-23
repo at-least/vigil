@@ -115,27 +115,39 @@ private func says(_ word: String, _ output: String) async throws -> Bool {
   }
 }
 
-/// Blocks the calling thread until `child` has ended, 5 s at most, and answers whether it has.
-private func blockUntilItsEnd(_ child: Child) -> Bool {
-  for _ in 0..<1_000 where child.isRunning { usleep(5_000) }
-  return !child.isRunning
+/// Blocks the calling thread until `child` has ended, 10 s at most, and answers whether it ran as the thread was taken, and
+/// whether it has ended.
+private func blockUntilItsEnd(_ child: Child) -> (ranAtFirst: Bool, hasEnded: Bool) {
+  let ranAtFirst = child.isRunning
+  for _ in 0..<2_000 where child.isRunning { usleep(5_000) }
+  return (ranAtFirst, !child.isRunning)
 }
 
 /// Tests that wait by blocking hold every thread of the tasks' pool. Here that is made so, from before the limit until the
-/// child has ended: the limit is counted elsewhere, or nothing kills the child while they hold it.
+/// child has ended: the limit is counted elsewhere, or nothing kills the child while they hold it. The pool has a thread
+/// for each processor, some of them held by other tests, so more blocking tasks than that are given to it while the child
+/// runs: one that began only once the child had ended waited for a thread all that time, and none was free.
 @Test func aChildIsKilledPastItsLimitWhileEveryThreadOfTheTasksIsHeld() async throws {
   try await withFolder { folder in
     let (child, output) = try await deafChild(in: folder)
-    async let stopped: Void = child.stop(killingAfter: .seconds(1))
+    // long enough for the other tests to give the threads up first
+    async let stopped: Void = child.stop(killingAfter: .seconds(3))
     try #require(try await says("asked", output), "the child was not asked to end")
-    let sawItsEnd = await withTaskGroup(of: Bool.self) { group in
-      for _ in 0..<2 * ProcessInfo.processInfo.activeProcessorCount {
+    let threads = ProcessInfo.processInfo.activeProcessorCount
+    var ranAsAllWereGiven = false
+    let blocked = await withTaskGroup(of: (ranAtFirst: Bool, hasEnded: Bool).self) { group in
+      for _ in 0..<2 * threads {
         group.addTask { blockUntilItsEnd(child) }
       }
-      return await group.reduce(into: [Bool]()) { $0.append($1) }
+      ranAsAllWereGiven = child.isRunning
+      return await group.reduce(into: []) { $0.append($1) }
     }
     await stopped
-    #expect(!sawItsEnd.contains(false), "\(sawItsEnd)")
+    let someWaitedForAThread = blocked.contains { !$0.ranAtFirst }
+    let sawItsEnd = blocked.allSatisfy(\.hasEnded)
+    #expect(ranAsAllWereGiven)
+    #expect(someWaitedForAThread, "\(blocked)")
+    #expect(sawItsEnd, "\(blocked)")
     #expect(await child.end == .signaled(SIGKILL))
   }
 }
