@@ -76,7 +76,8 @@ import VigilServer
         ["DATABASE_PATH=\(noDatabase.path)"],
         [
           "DATABASE_PATH is \(noDatabase.path)", "not a database vigil made",
-          "move it away and run `vigil-admin init`",
+          "to start on an empty one, move it to another folder, and with it the -wal and the -journal",
+          "then run `vigil-admin init`",
         ]
       ),
       (
@@ -96,7 +97,10 @@ import VigilServer
       ),
       (
         ["DATABASE_PATH=\(unmade.path)"],
-        ["DATABASE_PATH is \(unmade.path)", "not a database vigil made", "move it away"]
+        [
+          "DATABASE_PATH is \(unmade.path)", "not a database vigil made",
+          "with it the -wal and the -journal where they stand beside it, as they may hold a database's last writes",
+        ]
       ),
       (
         ["DATABASE_PATH=\(pipe.path)"],
@@ -350,6 +354,10 @@ import VigilServer
     #expect(again.end == .exited(2), "\(again.stderr)")
     #expect(
       again.stderr.contains("DATABASE_PATH is \(new), which already holds a file"),
+      "\(again.stderr)")
+    #expect(
+      again.stderr.contains(
+        "to start a new one, move it to another folder, and with it the -wal and the -journal"),
       "\(again.stderr)")
   }
 }

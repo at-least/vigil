@@ -58,7 +58,7 @@ extension Settings {
       throw Mistake(
         words:
           "DATABASE_PATH is \(path), which already holds a file: if it is vigil's database, serve and the other commands "
-          + "take it as it is; to start a new one, move it away and run `vigil-admin init` again")
+          + "take it as it is; to start a new one, \(startingANewOne)")
     }
     let folder = URL(filePath: path).deletingLastPathComponent().path
     guard files.fileExists(atPath: folder) else {
@@ -257,6 +257,13 @@ extension Settings {
         + byReadWritePaths)
   }
 
+  /// How a new database takes the place of the file at DATABASE_PATH. That may be a database whose file was emptied, with
+  /// its last writes in the log beside it, and `Store.make` deletes a log and a journal that stand at its path.
+  private var startingANewOne: String {
+    "move it to another folder, and with it the -wal and the -journal where they stand beside it, as they may hold a "
+      + "database's last writes and `init` deletes them there, then run `vigil-admin init`"
+  }
+
   /// Opens the database at `path`, and keeps it from others' reading.
   private func openStore(at path: String) async throws -> Store {
     let files = FileManager.default
@@ -278,8 +285,8 @@ extension Settings {
     } catch StoreError.notADatabase {
       throw Mistake(
         words:
-          "DATABASE_PATH is \(path), not a database vigil made: name vigil's own file, or move it away and run "
-          + "`vigil-admin init` to start on an empty one")
+          "DATABASE_PATH is \(path), not a database vigil made: name vigil's own file, or, to start on an empty "
+          + "one, \(startingANewOne)")
     } catch StoreError.otherSchema(let version) {
       throw Mistake(
         words:

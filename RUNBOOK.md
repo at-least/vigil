@@ -220,7 +220,8 @@ cp /opt/vigil/bin/vigil /root/vigil-$v.bin
 - Going back needs no copy of blobs/: a body is written under a new key and never changed, so a file the restored
   database does not name is swept with its day.
 - The schema is version 1 (`PRAGMA user_version`), edited in place until the switch (server/SPEC.md section 10, stage 27): until then an
-  upgrade that changes it starts on a new database: the old file moved away, then `vigil-admin init`. After the
+  upgrade that changes it starts on a new database: the old file and the -wal, -shm and -journal beside it moved to
+  a folder of their own, by Restore's first commands, then `vigil-admin init`, which deletes a log left there. After the
   switch the first schema change brings version 2 and the step that upgrades a database to it, not written yet. A
   binary refuses a database of a version it does not know, so going back needs both the database copy and the old
   binary.
@@ -234,12 +235,19 @@ What arrived after the copy is lost. As root:
 
 ```
 systemctl stop vigil
-rm -f /var/lib/vigil/vigil.db-wal /var/lib/vigil/vigil.db-shm
+replaced=/root/vigil-replaced-$(date +%Y%m%dT%H%M%S)
+mkdir "$replaced"
+mv /var/lib/vigil/vigil.db* "$replaced"/
 install -o vigil -g vigil -m 0640 /root/vigil-predeploy-<version>.db /var/lib/vigil/vigil.db
 install -o vigil -g vigil -m 0755 /root/vigil-<version>.bin /opt/vigil/bin/vigil
 systemctl start vigil
 curl -fsS http://127.0.0.1:9003/health
 ```
+
+- `mv` takes vigil.db and the -wal, -shm and -journal that stand beside it, and none of them is deleted: the log may
+  hold the last writes, and it fits only the very file it was written beside. Left beside the copy, its pages would be
+  read into the copy.
+- To go back to the replaced database, move the files of its folder back together.
 
 *Written from the procedure, not run on the box.*
 
@@ -253,8 +261,9 @@ sqlite3 -cmd '.timeout 30000' /var/lib/vigil/vigil.db "VACUUM INTO '/root/vigil-
 tar -C /var/lib/vigil -czf /root/vigil-blobs.tar.gz blobs
 ```
 
-Restore onto a stopped vigil: the copy as vigil.db (0640, no -wal or -shm beside it), blobs/ unpacked beside
-it, both owned by vigil. *Written from the procedure, not run on the box.*
+Restore onto a stopped vigil: vigil.db and the -wal, -shm and -journal beside it moved to a folder of their own, by
+Restore's first commands, then the copy as vigil.db (0640) and blobs/ unpacked beside it, both owned by vigil.
+*Written from the procedure, not run on the box.*
 
 ## What a stop and a kill lose
 
