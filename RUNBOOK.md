@@ -335,8 +335,8 @@ stop.*
 
 ## Backup
 
-The database first, then blobs/: a row is written after its file and deleted before it, so every file a row of the
-copy names is in the archive. As root:
+The database first, then blobs/: a row is written after its file, so every file that a row of the copy names was there
+when the copy was made. As root:
 
 ```
 sqlite3 -cmd '.timeout 30000' /var/lib/vigil/vigil.db "VACUUM INTO '/root/vigil-backup.db'"
@@ -353,6 +353,17 @@ runuser -u vigil -- tar -C /var/lib/vigil -xzf - < /root/vigil-blobs.tar.gz
 
 Root writes through no path which the service's user could have made a link of: `-T` replaces a link at vigil.db's path,
 and blobs/ is unpacked by that user, from what root's shell opens. What is unpacked is then that user's too.
+
+A row of the copy may name a file that is not in the archive, as vigil deleted it between the two commands: the body of
+a report it read then and does not keep, the bodies of a day it swept, the files of a deleted project. With vigil
+stopped for both commands there is none. After a restore, vigil does this with such a row:
+
+- A report that was not read yet when the database was copied: it is never read, and is in no group and no count. The
+  journal says `worker: not read`, with the reason `bodyMissing`.
+- A report that was read, and whose body was kept: its group and its counts stand. Only the `event` tool, which shows
+  the body, fails for it, with a 500 and `api: unexpected` in the journal.
+- A symbol file: a report that needs it waits and is tried again, each wait longer than the last (at most a day), with
+  `worker: failed` in the journal each time. Once the file is uploaded again, the next try reads the report.
 
 *Written from the procedure, not run on the box.*
 
