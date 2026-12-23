@@ -65,6 +65,11 @@ private func checkLibraries(of binary: String, packages: [String]) throws {
   }
 }
 
+/// The seconds a program that ends the server or removes the container may take, which hangs where Docker does. Docker
+/// does either within a few seconds, a loaded machine's too. After a closed terminal nobody sends the second signal that
+/// would end a cleanup, so this bound alone does.
+private let secondsToEndOrRemove = 60
+
 /// Where the binary runs: this machine, or a container.
 struct Box {
   /// The binary's path and its data folder's, as a shell in the box names them.
@@ -112,12 +117,28 @@ struct Box {
   func remove() {
     guard let container else { return }
     do {
-      _ = try answer(["docker", "rm", "-f", container], afterASignal: .startsAsCleanup)
+      _ = try answer(
+        ["docker", "rm", "-f", container], stoppingAfter: secondsToEndOrRemove,
+        atASignal: .runsAsCleanup)
     } catch {
       // `docker run` may have failed before it made one, as where Docker is missing
       print(
         "release-smoke: the container \(container) may be left, as it could not be removed: \(error)"
       )
+    }
+  }
+
+  /// Sends `signal` to the server by the pid serve's shell wrote: in a container the program run here is docker exec,
+  /// which passes no signal on.
+  func signalServer(_ signal: String, atASignal: AtASignal) throws {
+    let (end, _) = try attempt(
+      words("kill -\(signal) $(cat \(data)/pid)"), stoppingAfter: secondsToEndOrRemove,
+      atASignal: atASignal)
+    if case .stopped = end {
+      print(
+        "release-smoke: the server may still run"
+          + (container.map { " in the container \($0), which may be left" } ?? "")
+          + ", as the command that sends it SIG\(signal) ended with \(end)")
     }
   }
 
@@ -170,26 +191,21 @@ func smoke(_ box: Box, version: String, journal: Journal, errors: String) throws
   let server = try Running(
     box.words("umask 027; echo $$ >\(box.data)/pid; \(settings) exec \(box.program) serve"),
     output: .file(journal.path), errors: .file(errors))
-  // by the pid serve's shell wrote: in a container the program run here is docker exec, which passes no signal on
-  func kill(_ signal: String, afterASignal: AfterASignal) throws {
-    _ = try attempt(
-      box.words("kill -\(signal) $(cat \(box.data)/pid)"), afterASignal: afterASignal)
-  }
   do {
     try askEverything(box, settings: settings, version: version, journal: journal, errors: errors)
   } catch {
     // the server, given up unwaited as this throws, is waited for
-    try kill("KILL", afterASignal: .startsAsCleanup)
+    try box.signalServer("KILL", atASignal: .runsAsCleanup)
     throw error
   }
-  try kill("TERM", afterASignal: .isRefused)
+  try box.signalServer("TERM", atASignal: .endsAsWork)
   switch try server.wait(upTo: 10) {
   case .ended(let end):
     guard end == .exited(0) else {
       throw Refused("serve ended with \(end) after SIGTERM, not 0: \(tail(errors))")
     }
   case .running:
-    try kill("KILL", afterASignal: .startsAsCleanup)
+    try box.signalServer("KILL", atASignal: .runsAsCleanup)
     throw Refused("serve did not end within 10 s of SIGTERM")
   }
   try refuseErrors(inJournal: journal.text)

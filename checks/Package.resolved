@@ -1,5 +1,5 @@
 {
-  "originHash" : "497594619b82fc5e0886fe5eb6121e910c8857431195f4a7e648c110b802ec84",
+  "originHash" : "518ef3926fbea62afa4c05298d9b595bb645f76e4039b3d552bdbcac7de44967",
   "pins" : [
     {
       "identity" : "one-rpc",
@@ -15,8 +15,8 @@
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/at-least/process-runner.git",
       "state" : {
-        "revision" : "b6a5abd288386e6c8e12cd3d6a766a8704b86457",
-        "version" : "0.7.0"
+        "revision" : "b69d4a0dce4331d4dba6a1685b85c858b26c0e1b",
+        "version" : "0.8.0"
       }
     },
     {

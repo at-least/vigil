@@ -21,6 +21,9 @@ import ProcessRunner
       } else {
         try releaseSmoke(inDebian: true)
       }
+      // a signal that came as the container was removed stopped nothing: the command after this one, as the copy to the
+      // box, is not to run
+      try refuseIfInterrupted()
     } catch {
       print("ReleaseSmoke: \(error)")
       exit(1)
