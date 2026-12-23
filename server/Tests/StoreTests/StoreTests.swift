@@ -787,6 +787,13 @@ final class QueryEnd: Sendable {
   #expect(!FileManager.default.fileExists(atPath: path))
 }
 
+@Test func anEmptyFileIsNoDatabaseAndIsLeftAsItIs() async throws {
+  let path = FileManager.default.temporaryDirectory.appending(path: "\(UUID().uuidString).db").path
+  try Data().write(to: URL(filePath: path))
+  await #expect(throws: StoreError.notADatabase) { _ = try await Store(path: path) }
+  #expect(try Data(contentsOf: URL(filePath: path)).isEmpty)
+}
+
 @Test func aDatabaseOfAnotherSchemaIsRefused() async throws {
   let (store, path) = try await makeStore()
   _ = try await store.write { tx in try tx.db.execute("PRAGMA user_version = 2") }

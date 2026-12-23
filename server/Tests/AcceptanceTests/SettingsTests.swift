@@ -19,6 +19,8 @@ import VigilServer
       to: noDatabase)
     let unmade = folder.appending(path: "unmade.db")
     try Data().write(to: unmade)
+    let pipe = folder.appending(path: "pipe")
+    try #require(unsafe mkfifo(pipe.path, 0o600) == 0)
     let otherSchema = folder.appending(path: "other-schema.db")
     var database = try Data(contentsOf: folder.appending(path: "vigil.db"))
     // the low byte of PRAGMA user_version in SQLite's file header
@@ -63,6 +65,10 @@ import VigilServer
       (
         ["DATABASE_PATH=\(unmade.path)"],
         ["DATABASE_PATH is \(unmade.path)", "not a database vigil made", "move it away"]
+      ),
+      (
+        ["DATABASE_PATH=\(pipe.path)"],
+        ["DATABASE_PATH is \(pipe.path)", "a pipe is there", "give the path of a file on disk"]
       ),
       (
         ["DATABASE_PATH=\(otherSchema.path)"],

@@ -18,6 +18,8 @@ public final class Store: Sendable {
       database = try SQLiteDatabase(path: path, file: .mustExist)
     } catch .noFile {
       throw StoreError.noFile
+    } catch .emptyFile {
+      throw StoreError.notADatabase
     } catch .cannotOpen(_, let failure) where failure.isNotADatabase {
       throw StoreError.notADatabase
     }
