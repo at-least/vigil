@@ -1,5 +1,6 @@
 public import Domain
 public import Foundation
+import Synchronization
 
 /// Where a body lives, relative to `BLOB_DIR`.
 public struct BlobKey: RawRepresentable, Hashable, Sendable, Codable {
@@ -74,6 +75,12 @@ public enum DatedBody: String, Sendable, CaseIterable {
   case reports
 }
 
+/// A folder could not be flushed to the disk, so what was made or renamed in it may not outlast a power loss.
+public struct FlushFailed: Error {
+  public var path: String
+  public var errno: Int32
+}
+
 public struct RenameFailed: Error {
   public var path: String
   public var errno: Int32
@@ -90,16 +97,44 @@ public struct UnplacedBody: Sendable {
   let temporary: URL
   let target: URL
 
-  /// Renames the file over its key.
+  /// Renames the file over its key, and flushes the folder that holds the name, so a body placed outlasts a power loss.
   public func place() throws {
     guard unsafe rename(temporary.path, target.path) == 0 else {
       throw RenameFailed(path: target.path, errno: errno)
     }
+    try flush(folder: target.deletingLastPathComponent())
   }
 
   /// Deletes the file, where it was not placed: a full disk stays full while a body that never got its name lies there.
   public func discard() {
     try? FileManager.default.removeItem(at: temporary)
+  }
+}
+
+/// Flushes a folder to the disk: the names in it, which a file's own flush does not write.
+private func flush(folder: URL) throws {
+  let descriptor = unsafe open(folder.path, O_RDONLY | O_DIRECTORY | O_CLOEXEC)
+  guard descriptor >= 0 else { throw FlushFailed(path: folder.path, errno: errno) }
+  defer { close(descriptor) }
+  guard fsync(descriptor) == 0 else { throw FlushFailed(path: folder.path, errno: errno) }
+}
+
+/// Held while a folder is made, so a write that finds one finds it flushed.
+private let folderMaking = Mutex(())
+
+/// Makes the folder and each on the way to it that is not there, flushing the one that holds each.
+private func make(folder: URL) throws {
+  try folderMaking.withLock { _ in
+    var missing: [URL] = []
+    var place = folder
+    while !FileManager.default.fileExists(atPath: place.path) {
+      missing.append(place)
+      place = place.deletingLastPathComponent()
+    }
+    for folder in missing.reversed() {
+      try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
+      try flush(folder: folder.deletingLastPathComponent())
+    }
   }
 }
 
@@ -115,8 +150,13 @@ public struct Blobs: Sendable {
     root.appending(path: key.rawValue)
   }
 
-  /// Writes a temporary file, flushes it to the disk and renames it over the key, so a crash never leaves a short
-  /// body under it.
+  /// Makes the root, where it is not there.
+  public func makeRoot() throws {
+    try make(folder: root)
+  }
+
+  /// Writes a temporary file, flushes it to the disk, renames it over the key and flushes the folder, so a crash never
+  /// leaves a short body under it, and once this returns no power loss takes the body.
   public func write(_ bytes: some DataProtocol, to key: BlobKey) throws {
     let body = try writeBeside(key, bytes)
     do {
@@ -131,8 +171,7 @@ public struct Blobs: Sendable {
   /// until the body is placed there. The caller places it or discards it.
   public func writeBeside(_ key: BlobKey, _ bytes: some DataProtocol) throws -> UnplacedBody {
     let target = url(of: key)
-    try FileManager.default.createDirectory(
-      at: target.deletingLastPathComponent(), withIntermediateDirectories: true)
+    try make(folder: target.deletingLastPathComponent())
     let body = UnplacedBody(
       temporary: target.deletingLastPathComponent().appending(
         path: ".\(target.lastPathComponent).\(UUID().uuidString)"), target: target)

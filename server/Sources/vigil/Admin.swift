@@ -74,7 +74,7 @@ extension Settings {
       try refuseObstacle(at: place)
     }
     do {
-      try files.createDirectory(at: place.root, withIntermediateDirectories: true)
+      try Blobs(root: place.root).makeRoot()
     } catch {
       throw cannotWrite(place, error)
     }
