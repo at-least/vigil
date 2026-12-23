@@ -6,7 +6,7 @@ import VigilWire
 @testable import VigilSDK
 
 /// Gives a test a folder of its own, deleted at its end, passed or failed, which `temporaryDirectory()` makes its folders
-/// in, once each recorder the test made (`endedBeforeItsFolderGoes`) has ended: one still at work would lose a file it
+/// in, once each recorder the test made (`endedBeforeItsFolderGoes`) has stopped: one still at work would lose a file it
 /// deletes, or make its folder again.
 struct OwnFolder: TestTrait, TestScoping {
   @TaskLocal static var current: OwnFolder.Place?
@@ -18,11 +18,11 @@ struct OwnFolder: TestTrait, TestScoping {
     do {
       try await Self.$current.withValue(place) { try await function() }
     } catch {
-      place.endRecorders()
+      await place.endRecorders()
       try? FileManager.default.removeItem(at: place.folder)
       throw error
     }
-    place.endRecorders()
+    await place.endRecorders()
     try FileManager.default.removeItem(at: place.folder)
   }
 
@@ -45,12 +45,13 @@ struct OwnFolder: TestTrait, TestScoping {
       recorders.withLock { $0.append(Made(recorder: recorder)) }
     }
 
-    /// Stops each, which cancels its timer, and waits for what its queue was given. One that is gone has none left, as its
-    /// queue's work and its timer each hold it.
-    func endRecorders() {
+    /// Stops each, which cancels its timer, and waits for what its queue was given: a send still under way is not waited
+    /// for, as its answer does nothing once the recorder stopped. One that is gone has none left, as its queue's work and
+    /// its timer each hold it.
+    func endRecorders() async {
       let made = recorders.withLock { $0.compactMap(\.recorder) }
       for recorder in made { recorder.stop(TestEnded()) }
-      for recorder in made { recorder.settle() }
+      for recorder in made { await recorder.settleWrites() }
     }
   }
 }
@@ -70,7 +71,7 @@ func temporaryDirectory() throws -> URL {
   return dir
 }
 
-/// `recorder`, which has ended before the test's folder is deleted: every way a test makes a recorder gives it by this.
+/// `recorder`, which has stopped before the test's folder is deleted: every way a test makes a recorder gives it by this.
 func endedBeforeItsFolderGoes(_ recorder: Recorder) -> Recorder {
   if let own = OwnFolder.current {
     own.add(recorder)
@@ -141,6 +142,12 @@ extension API.SendRecords.Input {
   }
 }
 
+/// The names of the files in `dir` that end in `suffix`, in order.
+func files(in dir: URL, endingIn suffix: String) throws -> [String] {
+  try FileManager.default.contentsOfDirectory(atPath: dir.path).filter { $0.hasSuffix(suffix) }
+    .sorted()
+}
+
 func sealed(_ queue: LogQueue) throws -> [API.SendRecords.Input] {
   try queue.batches().map { try #require(try queue.read($0)) }
 }
@@ -170,8 +177,6 @@ final class FakeSender: Sender {
     case ask(API.GetSettings.Input)
   }
 
-  /// Signalled by each send, for a test that waits for one the recorder makes by itself.
-  let arrived = DispatchSemaphore(value: 0)
   private let keptCalls = Mutex<[Call]>([])
   private let keptAnswer = Mutex(storedAtOne)
   private let keptAskAnswer = Mutex(storedAtOne)
@@ -198,15 +203,70 @@ final class FakeSender: Sender {
     set { keptAskAnswer.withLock { $0 = newValue } }
   }
 
-  func send(_ batch: API.SendRecords.Input) -> Sent {
+  func send(_ batch: API.SendRecords.Input) async -> Sent {
     keptCalls.withLock { $0.append(.send(batch)) }
-    defer { arrived.signal() }
     return answer
   }
 
-  func ask(_ call: API.GetSettings.Input) -> Sent {
+  func ask(_ call: API.GetSettings.Input) async -> Sent {
     keptCalls.withLock { $0.append(.ask(call)) }
     return askAnswer
+  }
+}
+
+/// A sender that answers a call when the test does, so a test sees what the recorder does while a send is under way.
+final class HeldSender: Sender {
+  /// A call the recorder made and awaits the answer of.
+  struct Held: Sendable {
+    let call: FakeSender.Call
+    fileprivate let answers: AsyncStream<Sent>.Continuation
+
+    /// The batch the call sends, nil for a settings call.
+    var batch: API.SendRecords.Input? {
+      if case .send(let batch) = call { batch } else { nil }
+    }
+
+    func answer(_ sent: Sent) { answers.yield(sent) }
+  }
+
+  /// How long a call waits for the test's answer, and a test for the next call: none waits so long but where what the
+  /// one waits for never comes, and the test fails then instead of never ending. Under `Recorder.tickInterval`, as the
+  /// timer's first tick would send what the recorder failed to send without it.
+  private static let limit = Duration.seconds(10)
+  private let made = AsyncStream.makeStream(of: Held.self)
+  private let keptCount = Mutex(0)
+
+  /// How many calls the recorder made.
+  var count: Int { keptCount.withLock { $0 } }
+
+  /// The next call the recorder makes, or made and the test has not taken yet, waited for.
+  func next() async throws -> Held {
+    let limit = Task { [made] in
+      try await Task.sleep(for: Self.limit)
+      made.continuation.finish()
+    }
+    defer { limit.cancel() }
+    var calls = made.stream.makeAsyncIterator()
+    return try #require(await calls.next(), "the recorder made no call in \(Self.limit)")
+  }
+
+  func send(_ batch: API.SendRecords.Input) async -> Sent { await held(.send(batch)) }
+
+  func ask(_ call: API.GetSettings.Input) async -> Sent { await held(.ask(call)) }
+
+  private func held(_ call: FakeSender.Call) async -> Sent {
+    let (stream, answers) = AsyncStream.makeStream(of: Sent.self)
+    keptCount.withLock { $0 += 1 }
+    made.continuation.yield(Held(call: call, answers: answers))
+    let limit = Task {
+      try await Task.sleep(for: Self.limit)
+      answers.finish()
+    }
+    defer { limit.cancel() }
+    for await sent in stream { return sent }
+    Issue.record(
+      "the test answered no call in \(Self.limit), as what it waits for waits for one: \(call)")
+    return .later("the test did not answer")
   }
 }
 

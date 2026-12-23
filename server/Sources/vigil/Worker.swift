@@ -138,69 +138,76 @@ struct WorkerStopped: JournalEvent {
 }
 
 /// Looks at each deploy whose verification is due, and journals each verdict, each finding it opened and each look
-/// that failed.
+/// that failed as it comes, so what one look committed is said whatever ends the pass after it.
 func verify(_ service: Service) async {
-  let outcomes: [VerifyOutcome]
+  var looked = 0
   do {
-    outcomes = try await service.verifyDue(now: now())
+    try await service.verifyDue(now: now()) { outcome in
+      looked += 1
+      journal(outcome)
+    }
   } catch is CancellationError {
     return
   } catch {
     journal(VerifyStopped(error: String(describing: error)))
     return
   }
-  for outcome in outcomes {
-    switch outcome {
-    case .failed(let deploy, let error):
-      journal(VerifyFailed(deploy: deploy.rawValue, error: error))
-    case .looked(let one):
-      guard case .decide(let verdict, let evidence) = one.look else {
-        if !one.opened.isEmpty {
-          journal(FoundAtOnce(deploy: one.deploy.rawValue, findings: one.opened.map(\.rawValue)))
-        }
-        continue
-      }
-      journal(
-        VerdictLine(
-          deploy: one.deploy.rawValue, verdict: verdict,
-          before: evidence.before.units.sampled, after: evidence.after.units.sampled,
-          of: evidence.service,
-          regressions: evidence.regressions.count,
-          unsymbolicated: evidence.unsymbolicated.errors, pendingReports: evidence.pendingReports,
-          findings: one.opened.map(\.rawValue)))
-    }
-  }
-  if !outcomes.isEmpty {
-    journal(VerifyPass(looked: outcomes.count))
+  if looked > 0 {
+    journal(VerifyPass(looked: looked))
   }
 }
 
-/// Opens the untracked findings and sweeps, journaling each finding and what the sweep deleted; false when the
-/// database or the blob directory stopped it, or serve stops.
+private func journal(_ outcome: VerifyOutcome) {
+  switch outcome {
+  case .failed(let deploy, let error):
+    journal(VerifyFailed(deploy: deploy.rawValue, error: error))
+  case .looked(let one):
+    guard case .decide(let verdict, let evidence) = one.look else {
+      if !one.opened.isEmpty {
+        journal(FoundAtOnce(deploy: one.deploy.rawValue, findings: one.opened.map(\.rawValue)))
+      }
+      return
+    }
+    journal(
+      VerdictLine(
+        deploy: one.deploy.rawValue, verdict: verdict,
+        before: evidence.before.units.sampled, after: evidence.after.units.sampled,
+        of: evidence.service,
+        regressions: evidence.regressions.count,
+        unsymbolicated: evidence.unsymbolicated.errors, pendingReports: evidence.pendingReports,
+        findings: one.opened.map(\.rawValue)))
+  }
+}
+
+/// Opens the untracked findings and sweeps, journaling each finding and what the sweep deleted once it is so, whatever
+/// stops the pass after it; false when the database or the blob directory stopped it, or serve stops.
 func daily(_ service: Service) async -> Bool {
-  let outcome: DailyOutcome
   do {
-    outcome = try await service.dailyPass(now: now())
+    try await service.dailyPass(now: now()) { journal($0) }
   } catch is CancellationError {
     return false
   } catch {
     journal(DailyStopped(error: String(describing: error)))
     return false
   }
-  for opened in outcome.opened {
-    var line = UntrackedLine(project: opened.project, finding: opened.finding.rawValue)
-    switch opened.subject {
+  return true
+}
+
+private func journal(_ deed: DailyDeed) {
+  switch deed {
+  case .opened(let project, let finding, let subject):
+    var line = UntrackedLine(project: project, finding: finding.rawValue)
+    switch subject {
     case .group(let group, _): line.group = group.rawValue
     case .operation(_, let name): line.operation = name
     }
     journal(line)
+  case .swept(let swept, let days):
+    journal(
+      SweepLine(
+        reports: swept.reports, operations: swept.operations, lines: swept.lines,
+        batches: swept.batches, minutes: swept.minutes, days: days))
   }
-  journal(
-    SweepLine(
-      reports: outcome.swept.reports, operations: outcome.swept.operations,
-      lines: outcome.swept.lines, batches: outcome.swept.batches,
-      minutes: outcome.swept.minutes, days: outcome.days))
-  return true
 }
 
 struct UntrackedLine: JournalEvent {

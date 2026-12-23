@@ -7,14 +7,6 @@
 
   @testable import VigilSDK
 
-  /// `work` on a Dispatch thread, as the SDK's queue runs it: the SDK's sends block their thread until a Task answers,
-  /// and that Task may need the thread an async test would block.
-  private func offThePool<T: Sendable>(_ work: @escaping @Sendable () -> T) async -> T {
-    await withCheckedContinuation { done in
-      DispatchQueue.global().async { done.resume(returning: work()) }
-    }
-  }
-
   /// The Swift SDK's queue and sender as an app runs them, against a server: each install a folder of its own, and a
   /// clock of its own, which begins at the server's, so a 429's backoff is waited out without waiting.
   private final class Device: Sendable {
@@ -53,7 +45,7 @@
     /// Ticks until the device holds no batch, a second of the server's clock and past the longest backoff between ticks.
     func sendAll() async throws {
       for _ in 0..<20 {
-        await offThePool { [recorder] in recorder.tickNow() }
+        await recorder.tickNow()
         if try LogQueue(dir: folder).batches().isEmpty { return }
         clock.advance(31 * 60)
         try server.clock.advance(seconds: 1)
@@ -79,21 +71,21 @@
         url: server.url, key: key, session: URLSession(configuration: .ephemeral))
       let batch = try JSONDecoder().decode(
         API.SendRecords.Input.self, from: try makeBatch(start: true, platform: probe))
-      let stored = await offThePool { sender.send(batch) }
+      let stored = await sender.send(batch)
       guard case .stored = stored else {
         Issue.record("a batch the server stores is stored: \(stored)")
         return
       }
       var noID = batch
       noID.batchID = "batch-1"
-      guard case .refused(let reason) = await offThePool({ [noID] in sender.send(noID) }) else {
+      guard case .refused(let reason) = await sender.send(noID) else {
         Issue.record("a batch the server will never store is refused for good")
         return
       }
       #expect(reason.contains("batchID"), "\(reason)")
       let wrongKey = HTTPSender(
         url: server.url, key: "no-such-key", session: URLSession(configuration: .ephemeral))
-      guard case .later(let later) = await offThePool({ wrongKey.send(batch) }) else {
+      guard case .later(let later) = await wrongKey.send(batch) else {
         Issue.record("an unknown key keeps the batch for later")
         return
       }

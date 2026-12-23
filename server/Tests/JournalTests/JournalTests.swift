@@ -37,6 +37,39 @@ struct Stuck: JournalEvent {
   #expect(line == #"{"level":"error","msg":"worker: stopped","time":"1970-01-01T00:00:00.000Z"}"#)
 }
 
+/// Lines past what a pipe takes at once, from as many threads: none is written into another's midst. The reader begins
+/// once every writer has begun, so each of them waits for room with its line half written, or for its turn.
+@Test func linesWrittenAtOnceEachStayWhole() async throws {
+  let pipe = Pipe()
+  let letters = Array("abcdefgh".utf8)
+  let length = 300_000
+  let begun = DispatchSemaphore(value: 0)
+  for letter in letters {
+    Thread.detachNewThread {
+      begun.signal()
+      writeOrDrop(
+        Data(repeating: letter, count: length) + [UInt8(ascii: "\n")],
+        to: pipe.fileHandleForWriting)
+    }
+  }
+  let read = await withCheckedContinuation { continuation in
+    Thread.detachNewThread {
+      for _ in letters {
+        begun.wait()
+      }
+      var read = Data()
+      while read.count < letters.count * (length + 1) {
+        read += pipe.fileHandleForReading.availableData
+      }
+      continuation.resume(returning: read)
+    }
+  }
+  let lines = read.split(separator: UInt8(ascii: "\n"))
+  let whole = lines.filter { line in line.count == length && line.allSatisfy { $0 == line.first } }
+  #expect(whole.count == letters.count, "\(whole.count) of \(lines.count) lines are whole")
+  #expect(Set(whole.compactMap(\.first)).count == letters.count)
+}
+
 /// What a test's watcher saw, shared with the watcher's task.
 private actor Calls {
   var count = 0

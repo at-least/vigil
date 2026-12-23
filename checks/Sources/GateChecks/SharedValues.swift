@@ -513,7 +513,7 @@ private func number(_ expression: String, in text: String, depth: Int) -> Int? {
 // MARK: - The SDKs' own lines
 
 /// A line of an SDK's own that the other platform's words differ in, by its beginning: Android counts the batches past
-/// the cap and Swift what each held, as each seals another way (server/SPEC.md 5.1).
+/// a batch's limit and Swift what each held, as each seals another way (server/SPEC.md 5.1).
 private let platformsOwnLines = ["vigil.queue status=too_large"]
 
 /// Each `vigil.<what> status=…` line an SDK logs of itself is in the same words on both platforms, so one query reads

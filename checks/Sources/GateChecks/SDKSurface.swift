@@ -91,23 +91,28 @@ func serverSDKSurface(_ files: [RepositoryFile]) -> [Finding] {
   return others + missing
 }
 
-/// The Swift SDK's files whose cap's default is the one an app runs with: its tests give a cap of their own, so none
-/// fails when the default is another number.
-let swiftCapDefaults = [swiftSDKFolder + "LogQueue.swift", swiftSDKFolder + "Recorder.swift"]
+/// What the Swift SDK's files hold so that an app's queue has the limits `Limits.app` names, a batch's of them
+/// VigilWire's: the SDK's tests give limits of their own, so none fails when an app's batch is held to another number.
+let swiftBatchLimits = [
+  (
+    path: swiftSDKFolder + "LogQueue.swift", text: "static let app = Limits(batch: batchLimitBytes,"
+  ),
+  (path: swiftSDKFolder + "LogQueue.swift", text: "limits: Limits = .app"),
+  (path: swiftSDKFolder + "Recorder.swift", text: "limits: LogQueue.Limits = .app"),
+]
 
-/// An SDK seals no batch past ingest's limit, or every such batch is refused and its lines are lost: the Swift SDK caps
-/// at VigilWire's own constant, and the Android SDK's number is compared with it (`sharedValues`).
-func swiftCaps(_ files: [RepositoryFile]) -> [Finding] {
+/// An SDK seals no batch past ingest's limit, or every such batch is refused and its lines are lost: the Swift SDK holds
+/// one to VigilWire's own constant, and the Android SDK's number is compared with it (`sharedValues`).
+func swiftLimits(_ files: [RepositoryFile]) -> [Finding] {
   var findings: [Finding] = []
-  let capDefault = "cap: Int = batchLimitBytes"
-  for path in swiftCapDefaults
-  where files.first(where: { $0.path == path })?.text.contains(capDefault) != true {
+  for (path, text) in swiftBatchLimits
+  where files.first(where: { $0.path == path })?.text.contains(text) != true {
     findings.append(
       Finding(
         place: path,
         message:
-          "holds no `\(capDefault)`: cap the queue at VigilWire's number, which ingest refuses a batch past, or "
-          + "correct swiftCapDefaults in checks/Sources/GateChecks/SDKSurface.swift if it moved"
+          "holds no `\(text)`: hold an app's batches to VigilWire's number, which ingest refuses a batch past, or "
+          + "correct swiftBatchLimits in checks/Sources/GateChecks/SDKSurface.swift if it moved"
       ))
   }
   return findings

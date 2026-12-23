@@ -112,16 +112,10 @@ extension LoggedError {
   public var body: Data { encoded(self) }
 }
 
-/// The most problems the count records of one batch say together. It is far past what a process can meet in the minutes
-/// they count. It is also so few that no sum over the minutes kept passes an Int64, though a project sent nothing but such
-/// batches at the most calls it may: past an Int64, SQLite's SUM fails ("integer overflow"), and with it the daily pass of
-/// every project.
-///
-/// The bound does not hold for a group's events in one release (`group_releases`), which are kept as long as the release:
-/// more than a year of such batches would take them past an Int64. From then on each batch that counts one more of that
-/// group fails, and with it everything its process has to send. A brief that sums the group's events over its releases
-/// fails sooner.
-let maxCountedProblems = 1_000_000_000
+/// The most problems the count records of one batch say together: what a row of counts holds, as one record of more would
+/// be cut there. It is far past what a process can meet in the minutes they count. However many such batches come, a row
+/// stays at `maxStoredCount`, a group's events in one release among them, which are kept as long as the release.
+let maxCountedProblems = maxStoredCount
 
 /// A line written in no span.
 public struct PlannedLooseLine: Equatable, Sendable {

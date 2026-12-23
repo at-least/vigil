@@ -206,3 +206,16 @@ private func repository() -> [RepositoryFile] {
       "names no test in a `Tests:` list under `## 10. `")
       == true)
 }
+
+/// Two hazards of one number come of a merge with no conflict, each side having added the next one.
+@Test func aHazardNumberedTwiceOrOutOfOrderIsRefused() {
+  func places(_ numbers: [Int], heading: String = "## 7. Hazards") -> [String] {
+    let hazards = numbers.map { "\($0). **A hazard.** What it is." }.joined(separator: "\n")
+    let text = "## 6. Rules\n9. **No hazard.**\n\(heading)\n\(hazards)\n## 8. Tests\n1. **None.**"
+    return hazardNumbers([RepositoryFile(path: "server/SPEC.md", text: text)]).map(\.place)
+  }
+  #expect(places([1, 2, 3]) == [])
+  #expect(places([1, 2, 2]) == ["server/SPEC.md:6"])
+  #expect(places([1, 3]) == ["server/SPEC.md:5"])
+  #expect(places([1, 2], heading: "## 9. Hazards") == ["server/SPEC.md"])
+}

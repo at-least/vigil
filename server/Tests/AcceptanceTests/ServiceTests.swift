@@ -40,6 +40,10 @@ import VigilWire
       (["service", "set", "nope", "android", "--rate", "0.5"], "no project is named nope"),
       (["service", "set", "shop", "android", "--rate", "0"], "--rate"),
       (["service", "set", "shop", "android", "--rate", "1.5"], "--rate"),
+      (
+        ["service", "set", "shop", "android", "--rate", "1e-19"],
+        "traces that send what is no problem, from 0.000001 (one in a million) to 1"
+      ),
       (["service", "set", "shop", "android", "--threshold", "loud"], "--threshold"),
       (["service", "set", "shop", "android", "--budget", "checkout"], "--budget"),
       (["service", "set", "shop", "android", "--budget", "checkout=-1"], "--budget"),

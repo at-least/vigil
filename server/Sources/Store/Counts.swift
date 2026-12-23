@@ -15,9 +15,12 @@ public enum StoreError: Error, Equatable, Sendable {
   case failingByLever(path: String)
   /// No file is at the path a database is opened at.
   case noFile
+  /// The file at the path is missing or empty, and the log (`-wal`) of the database that was there, which may hold its last
+  /// writes, stands at `log`: beside the target, where a link is at the path. Nothing was touched.
+  case logWithoutDatabase(log: String)
   /// Something is at the path a new database is made at.
   case fileExists
-  /// The file at the path is not SQLite's, or is empty.
+  /// The file at the path is not SQLite's, or is empty with no log beside it.
   case notADatabase
   /// The database is of another schema than this code's: 0 of a file vigil did not make.
   case otherSchema(version: Int)
@@ -25,6 +28,12 @@ public enum StoreError: Error, Equatable, Sendable {
   case storedTwice(dedupeKey: String)
   /// A column holds no value of the type it stores.
   case unknownValue(column: String, type: String)
+}
+
+/// What an upsert sets the count `column` of problems to: the row's with what was to be inserted, `maxStoredCount` at the
+/// most.
+func added(to column: String) -> SQL {
+  "\(identifier: column) = MIN(\(identifier: column) + excluded.\(identifier: column), \(maxStoredCount))"
 }
 
 extension WriteTx {
@@ -73,13 +82,13 @@ extension WriteTx {
       """
       INSERT INTO error_minutes (group_id, release_id, minute, count)
       VALUES (\(group.rawValue), \(release.rawValue), \(now.minute), \(count))
-      ON CONFLICT DO UPDATE SET count = count + excluded.count
+      ON CONFLICT DO UPDATE SET \(sql: added(to: "count"))
       """)
     try db.execute(
       """
       INSERT INTO group_releases (group_id, release_id, events)
       VALUES (\(group.rawValue), \(release.rawValue), \(count))
-      ON CONFLICT DO UPDATE SET events = events + excluded.events
+      ON CONFLICT DO UPDATE SET \(sql: added(to: "events"))
       """)
     try db.execute(
       """
@@ -95,7 +104,7 @@ extension WriteTx {
         """
         INSERT INTO group_shares (group_id, dimension, value, count)
         VALUES (\(group.rawValue), \(dimension), \(value), \(count))
-        ON CONFLICT DO UPDATE SET count = count + excluded.count
+        ON CONFLICT DO UPDATE SET \(sql: added(to: "count"))
         """)
     }
     return try db.value(

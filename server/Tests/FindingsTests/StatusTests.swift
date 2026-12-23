@@ -171,7 +171,8 @@ private func rows(_ sampled: Int, at rate: SamplingRate, others: Int = 0) -> Row
         unitsToDecide: Sampled(records: 100), regressions: [],
         unsymbolicated: .none, pendingReports: 0)))
   let watching = FixDeploy(
-    deploy: DeployID(rawValue: 4), registeredAt: now, verification: .watching(nextLookAt: now))
+    deploy: DeployID(rawValue: 4), registeredAt: now,
+    verification: .watching(nextLookAt: now, waitsFor: []))
   func lines(declaredAt: Timestamp, _ deploys: [FixDeploy]) -> [StatusLine] {
     standingStatus(
       backlog: quiet,

@@ -1,5 +1,4 @@
 import Foundation
-import Synchronization
 import VigilWire
 
 /// What vigil said to a batch, or to a call for the settings.
@@ -14,14 +13,11 @@ enum Sent: Equatable {
 }
 
 protocol Sender: Sendable {
-  /// Sends `batch`, a sealed batch as LogQueue read it back, and answers what vigil said to it. It blocks its
-  /// thread until the answer, so an async caller, whose thread the answer's Task may need, cannot call it.
-  @available(*, noasync)
-  func send(_ batch: API.SendRecords.Input) -> Sent
+  /// Sends `batch`, a sealed batch as LogQueue read it back, and answers what vigil said to it.
+  func send(_ batch: API.SendRecords.Input) async -> Sent
 
-  /// Asks for the install's settings, naming the release it runs, and blocks its thread as `send` does.
-  @available(*, noasync)
-  func ask(_ call: API.GetSettings.Input) -> Sent
+  /// Asks for the install's settings, naming the release it runs.
+  func ask(_ call: API.GetSettings.Input) async -> Sent
 }
 
 /// Sends a batch with the API's `sendRecords`, and asks for the settings with its `getSettings`, over URLSession,
@@ -34,43 +30,27 @@ struct HTTPSender: Sender {
   /// The most of a reason a line carries: a proxy's page is said as it is, cut short.
   private static let maxReasonCharacters = 200
 
-  @available(*, noasync)
-  func send(_ batch: API.SendRecords.Input) -> Sent {
-    answer { (transport) async throws(Call) in try await transport.sendRecords(batch).settings }
+  func send(_ batch: API.SendRecords.Input) async -> Sent {
+    await answer { (transport) async throws(Call) in
+      try await transport.sendRecords(batch).settings
+    }
   }
 
-  @available(*, noasync)
-  func ask(_ call: API.GetSettings.Input) -> Sent {
-    answer { (transport) async throws(Call) in try await transport.getSettings(call).settings }
+  func ask(_ call: API.GetSettings.Input) async -> Sent {
+    await answer { (transport) async throws(Call) in
+      try await transport.getSettings(call).settings
+    }
   }
 
   /// What a call of the API throws.
   private typealias Call = OneRPCCallError<Transport.Failure>
 
-  /// What vigil said to `call`, waited for on this thread.
-  @available(*, noasync)
+  /// What vigil said to `call`.
   private func answer(
-    _ call: @escaping @Sendable (Transport) async throws(Call) -> API.Settings
-  ) -> Sent {
-    let transport = Transport(base: url, key: key, session: session)
-    // Recorder's queue waits for the answer: one call at a time, in order
-    let answer = Mutex(Sent.later("no answer"))
-    let done = DispatchSemaphore(value: 0)
-    Task {
-      let sent = await Self.sent(over: transport, call)
-      answer.withLock { $0 = sent }
-      done.signal()
-    }
-    done.wait()
-    return answer.withLock { $0 }
-  }
-
-  private static func sent(
-    over transport: Transport,
     _ call: @Sendable (Transport) async throws(Call) -> API.Settings
   ) async -> Sent {
     do {
-      return .stored(try await call(transport))
+      return .stored(try await call(Transport(base: url, key: key, session: session)))
     } catch {
       switch error {
       case .sendFailed(_, let failure):
@@ -80,10 +60,11 @@ struct HTTPSender: Sender {
         return .refused(why.description)
       case .refused(_, let status, let error):
         let detail = error.errors.first?.detail ?? ""
-        return answered(status, reason: detail.isEmpty ? "no detail" : detail)
+        return Self.answered(status, reason: detail.isEmpty ? "no detail" : detail)
       case .unreadableAnswer(_, let response, _):
         // a proxy's page is no error body, and its 200 no stored batch
-        return answered(response.status, reason: String(decoding: response.body, as: UTF8.self))
+        return Self.answered(
+          response.status, reason: String(decoding: response.body, as: UTF8.self))
       }
     }
   }

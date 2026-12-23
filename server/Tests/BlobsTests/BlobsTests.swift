@@ -84,7 +84,9 @@ import VigilHarness
     }
     try blobs.write(Data(), to: BlobKey(rawValue: "reports/1/notes/x"))
     try blobs.write(Data(), to: BlobKey(rawValue: "symbols/1/elf/abc"))
-    #expect(try blobs.deleteDays(before: monday.day) == 1)
+    var deleted = 0
+    try blobs.deleteDays(before: monday.day) { deleted += 1 }
+    #expect(deleted == 1)
     #expect(
       !blobs.exists(
         .dated(
@@ -141,7 +143,9 @@ import VigilHarness
           name: name
         ))
     }
-    #expect(try blobs.deleteDays(before: 20_059) == 3)
+    var deleted = 0
+    try blobs.deleteDays(before: 20_059) { deleted += 1 }
+    #expect(deleted == 3)
     let folder = blobs.root.appending(path: "reports/1")
     #expect(try FileManager.default.contentsOfDirectory(atPath: folder.path) == ["2024"])
     #expect(

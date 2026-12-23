@@ -42,13 +42,13 @@ private func rows(_ answer: String) -> [String] {
   #expect(
     answer == """
       groups project=shop service=ios \(asked); \
-      --group <id> has one's events, each read by vigil event, and its count by hour
+      --group <id> has one's events, each read by vigil event, and its count by hour; 12+ is at least 12, where a count stopped at the most it holds
       releases: r release(untrusted)
       5 "5.0 (5)"
       4 "4.0 (4)"
       3 "3.0 (3)"
       groups: id outcome events installs events/installs@r title(untrusted)
-      7 crash 12 >=10 3/2@5,3/2@4,3/2@3,older "cart is gone"
+      7 crash 12 10+ 3/2@5,3/2@4,3/2@3,older "cart is gone"
       """)
 }
 
@@ -142,11 +142,11 @@ private func rows(_ answer: String) -> [String] {
   #expect(
     answer(events: 2, isCut: false, skipped: 0) == """
       groups project=shop service=ios \(asked) group=7; \
-      vigil event --id <event> reads one, its body where it is kept
+      vigil event --id <event> reads one, its body where it is kept; 12+ is at least 12, where a count stopped at the most it holds
       releases: r release(untrusted)
       2 "2.0 (2)"
       group: id outcome events installs events/installs@r title(untrusted)
-      7 crash 12 >=10 3/2@2 "cart is gone"
+      7 crash 12 10+ 3/2@2 "cart is gone"
       events: event arrived r body instance trace
       90 2026-12-22T12:00:00.120Z 2 kept i-1 0a
       89 2026-12-22T12:00:00.120Z 2 gone i-1 -
@@ -192,6 +192,7 @@ private func part(_ part: Int64, problems: Int = 1, isSampled: Bool = true) -> O
       QueriedOperation(name: "pay", parts: [part(2, problems: 3, isSampled: false)]),
     ], skipped: 0
   ).text
+  #expect(answer.contains("; 12+ is at least 12, where a count stopped at the most it holds; "))
   let lines = rows(answer)
   #expect(
     lines[2] == "operations: r runs/sampled failed over_budget p50 p95 problems name(untrusted)")
@@ -249,6 +250,7 @@ private func part(_ part: Int64, problems: Int = 1, isSampled: Bool = true) -> O
   #expect(
     answer.contains("; vigil trace --project shop --id <newest_trace> reads the newest of a reason")
   )
+  #expect(answer.contains("; 12+ is at least 12, where a count stopped at the most it holds"))
   #expect(
     answer.contains(
       """
@@ -265,5 +267,18 @@ private func part(_ part: Int64, problems: Int = 1, isSampled: Bool = true) -> O
     "cut: the newest 168 hours with runs shown",
   ] {
     #expect(cut.contains(words), "\(words): \(cut.prefix(900))")
+  }
+}
+
+/// A rate is over the few sampled of a service whose problems all come, so it may be any size, and an estimate is a sum of
+/// weights: neither ends the process that answers.
+@Test func aRateAndAnEstimatePastEveryIntAreAnswered() async {
+  #expect(percent(920_001_000_000_000) == "92000100000000000%")
+  #expect(percent(0.1234) == "12%")
+  await #expect(processExitsWith: .success) {
+    #expect(percent(1e18).hasSuffix("%"))
+    #expect(percent(.infinity).hasSuffix("%"))
+    let count = Counted(sampled: Sampled(records: 1), estimated: Estimated(weight: 1e19))
+    #expect(shown(count) == "\(Int.max)/1")
   }
 }

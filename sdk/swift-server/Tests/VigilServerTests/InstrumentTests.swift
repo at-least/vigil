@@ -62,32 +62,85 @@ private struct URI: CustomStringConvertible, Sendable {
   var description: String { "/orders?coupon=k3yword" }
 }
 
-/// As Hummingbird's `LogRequestsMiddleware` writes a line for each request, and as a logger or a metadata provider that was
-/// given the URI would. What the server itself writes is its own, also under a name that a span's attribute would be left
-/// out by.
-@Test func aRequestsLoggedURIIsCutAfterItsPathAndEveryOtherKeyIsSentAsItIs() throws {
+/// The attributes of three lines that hold `own` and the one `key`: a call that names the key, one of a logger that holds
+/// it, and one of a logger whose metadata provider gives it.
+private func sent(
+  _ key: String, _ value: Logger.MetadataValue, beside own: Logger.Metadata
+) throws -> [(line: String, attributes: [String: String])] {
   let recorder = makeRecorder(settings(rate: 1), draw: 0)
-  let own: Logger.Metadata = [
-    "hb.request.method": "GET", "url.query": "a=b", "client.address": "east", "url.path": "/a?b",
-    "note": "why?#1", "hb.request.headers": "accept: a?b",
-  ]
-  let uri: Logger.Metadata = ["hb.request.path": .stringConvertible(URI())]
-  makeLogger(recorder).info("the call's", metadata: own.merging(uri) { $1 })
+  let given = [key: value]
+  makeLogger(recorder).info("the call's", metadata: own.merging(given) { $1 })
   var logger = makeLogger(recorder)
-  logger[metadataKey: "hb.request.path"] = uri["hb.request.path"]
+  logger[metadataKey: key] = value
   logger.info("the logger's", metadata: own)
   var handler = VigilLogHandler(recorder: recorder)
-  handler.metadataProvider = Logger.MetadataProvider { uri }
+  handler.metadataProvider = Logger.MetadataProvider { given }
   Logger(label: "shop") { _ in handler }.info("a provider's", metadata: own)
-
   let lines = recorder.sent().loose.map(\.line)
-  #expect(lines.map(\.message) == ["the call's", "the logger's", "a provider's"])
+  try #require(lines.map(\.message) == ["the call's", "the logger's", "a provider's"])
+  return lines.map { line in
+    (line.message, Dictionary(uniqueKeysWithValues: line.attributes.map { ($0.key, $0.value) }))
+  }
+}
+
+/// As Hummingbird's `LogRequestsMiddleware` writes a line for each request, and as a logger or a metadata provider that was
+/// given the URI would. What the server itself writes is its own, also under a name that a span's attribute would be left
+/// out by, or that a header is.
+@Test func aRequestsLoggedURIIsCutAfterItsPathAndEveryOtherKeyIsSentAsItIs() throws {
+  let own: Logger.Metadata = [
+    "hb.request.method": "GET", "url.query": "a=b", "client.address": "east", "url.path": "/a?b",
+    "note": "why?#1", "cookie": "oat", "headers": ["cookie": "oat"],
+    "http.request.header.cookie": "oat",
+  ]
   var wanted = own.mapValues(\.description)
   wanted["hb.request.path"] = "/orders"
-  for line in lines {
-    #expect(
-      Dictionary(uniqueKeysWithValues: line.attributes.map { ($0.key, $0.value) }) == wanted,
-      "\(line.message)")
+  for (line, attributes) in try sent("hb.request.path", .stringConvertible(URI()), beside: own) {
+    #expect(attributes == wanted, "\(line)")
+  }
+}
+
+/// As `LogRequestsMiddleware` writes the headers it is told to, their names in lower case, as another writer may spell them,
+/// and as swift-log's own dictionary. One other header is beside them, as a dictionary writes its keys in no order.
+@Test(arguments: [
+  "authorization", "cookie", "set-cookie", "Authorization", "Cookie", "Set-Cookie", "COOKIE",
+])
+func aRequestsLoggedHeadersAreSentWithoutThoseThatSignAUserIn(_ header: String) throws {
+  for (kept, value) in [
+    ("accept", "a?b"), ("x-forwarded-for", "192.0.2.4"), ("Referer", "https://shop.example/a?b"),
+  ] {
+    let headers = [header: "k3yword", kept: value]
+    for given in [
+      Logger.MetadataValue.stringConvertible(headers),
+      .dictionary(headers.mapValues { .string($0) }),
+    ] {
+      for (line, attributes) in try sent("hb.request.headers", given, beside: ["note": "why?"]) {
+        #expect(
+          attributes == ["note": "why?", "hb.request.headers": [kept: value].description],
+          "\(line): \(given)")
+      }
+    }
+  }
+}
+
+/// No name in it says which header a part of it is.
+@Test func aRequestsLoggedHeadersThatAreNoDictionaryAreNotSent() throws {
+  for given in [
+    Logger.MetadataValue.string("accept: a?b"), .array(["accept: a?b"]),
+    .stringConvertible(["cookie: k3yword"]), .stringConvertible(URI()),
+  ] {
+    for (line, attributes) in try sent("hb.request.headers", given, beside: ["note": "why?"]) {
+      #expect(attributes == ["note": "why?"], "\(line): \(given)")
+    }
+  }
+}
+
+/// The key left out sorts before those kept.
+@Test func headersLeftOutTakeNoPlaceOfWhatIsSent() throws {
+  let names = (0..<maxAttributes).map { "x\(100 + $0)" }
+  let own = Dictionary(
+    uniqueKeysWithValues: names.map { ($0, Logger.MetadataValue.string("kept")) })
+  for (line, attributes) in try sent("hb.request.headers", "cookie: k3yword", beside: own) {
+    #expect(attributes.keys.sorted() == names, "\(line)")
   }
 }
 

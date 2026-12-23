@@ -232,6 +232,51 @@ func aStopIsNoFailureInTheJournal(freeWrites: Int, inWorker: Bool) async throws 
   }
 }
 
+/// Where a stop finds the look of the one deploy due: its own write, the next after the daily pass's two, waits, or it
+/// failed and the write of its next look waits.
+@Test(arguments: [(freeWrites: 2, lookFails: false), (freeWrites: 3, lookFails: true)])
+func aStopInALookIsNoFailureInTheJournal(freeWrites: Int, lookFails: Bool) async throws {
+  let spilledBytes = 16 << 20
+  try await withFolder { folder in
+    try await withServer(in: folder) { server in
+      try await launches(
+        server, key: try await createProject(server, "shop"), version: "1.0", count: 4)
+      guard lookFails else { return }
+      // what a look writes before it is refused is more than SQLite keeps in memory, so the log's length shows it
+      try command([
+        "sqlite3", "-bail", server.folder.appending(path: "vigil.db").path,
+        """
+        CREATE TABLE spilled (bytes BLOB);
+        CREATE TRIGGER refused BEFORE UPDATE ON deploys
+        BEGIN
+          INSERT INTO spilled VALUES (zeroblob(\(spilledBytes)));
+          SELECT RAISE(ABORT, 'no look is written');
+        END
+        """,
+      ])
+    }
+    let lever = lever(in: folder)
+    try Data("held \(freeWrites)".utf8).write(to: lever.file)
+    try await withServer(
+      in: folder, clockOffsetSeconds: hourSeconds, environment: [lever.setting, "WORKER_OFF=1"]
+    ) { server in
+      try await waitForJournal(server, #""msg":"sweep""#)
+      if lookFails {
+        let log = server.folder.appending(path: "vigil.db-wal").path
+        let hasFailed = try await becomesTrue {
+          let size = try FileManager.default.attributesOfItem(atPath: log)[.size] as? Int
+          return size ?? 0 > spilledBytes / 2
+        }
+        #expect(hasFailed, "no look wrote to the log")
+      }
+      #expect(try await server.send(.get, "/nowhere").status == 404)
+    }
+    let journal = try String(contentsOf: folder.appending(path: "serve.out"), encoding: .utf8)
+      .split(separator: "\n").filter { $0.contains(#""msg":"verify"#) }
+    #expect(journal.isEmpty, "\(journal)")
+  }
+}
+
 @Test func theTestLeversSetAreAWarningAtStart() async throws {
   try await withFolder { folder in
     try await withServer(in: folder, environment: ["WORKER_OFF=1"]) { server in

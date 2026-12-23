@@ -1,3 +1,2 @@
-/// The most bytes a batch holds: the SDKs delete their oldest batches past it before sending, and ingest refuses a
-/// body past it.
+/// The most bytes a batch holds: ingest refuses a body past it, so an SDK writes none.
 public let batchLimitBytes = 5 << 20

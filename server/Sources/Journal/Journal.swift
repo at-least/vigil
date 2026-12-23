@@ -1,5 +1,6 @@
 import Foundation
 public import Logging
+import Synchronization
 import VigilWire
 
 /// How much a line asks of whoever reads the journal: a failure of the server's or of what it depends on is `error`,
@@ -134,14 +135,19 @@ private func write(_ line: some Encodable) {
   writeOrDrop(bytes, to: .standardOutput)
 }
 
-/// Writes `bytes`, or drops them where `handle` takes none (a full disk, a reader gone): the journal and stderr are the
+/// Held while a line is written. One for stdout and stderr, which systemd gives one socket.
+private let line = Mutex(())
+
+/// Writes `bytes` whole, no other task's line in their midst, or drops them where `handle` takes none (a full disk, a reader gone): the journal and stderr are the
 /// places a failure is said, so there is no place left to say this one, and it must not stop what the line was
 /// about. FileHandle's `write(_:)` traps on the same failure.
-private func writeOrDrop(_ bytes: Data, to handle: FileHandle) {
-  do {
-    try handle.write(contentsOf: bytes)
-  } catch {
-    // dropped, as the doc comment says
+func writeOrDrop(_ bytes: Data, to handle: FileHandle) {
+  line.withLock { _ in
+    do {
+      try handle.write(contentsOf: bytes)
+    } catch {
+      // dropped, as the doc comment says
+    }
   }
 }
 

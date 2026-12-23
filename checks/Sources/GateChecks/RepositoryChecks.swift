@@ -44,9 +44,9 @@ public struct RepositoryFile: Sendable {
 public func check(_ files: [RepositoryFile]) async -> [Finding] {
   let checks: [@Sendable ([RepositoryFile]) -> [Finding]] = [
     ownerMarks, otherSymbolFileNames, unnoticedPorts, accountsInFixtures, sentryInBuildFiles,
-    sdkDependencies, serverSDKPins, gateDependencies, sdkSurfaces, swiftCaps, sharedValueChecks,
+    sdkDependencies, serverSDKPins, gateDependencies, sdkSurfaces, swiftLimits, sharedValueChecks,
     constantsInDocuments, danglingPointers, runbook, serverSDKSurface, adminCommands,
-    testFolders,
+    testFolders, swiftSDKWaits, hazardNumbers,
   ]
   // side by side: one after another they took 1.6 s of the gate
   return await withTaskGroup(of: (Int, [Finding]).self) { group in

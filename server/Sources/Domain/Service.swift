@@ -62,13 +62,20 @@ public struct StoredService: Equatable, Sendable {
   }
 }
 
-/// A sampling rate: the share of a service's installs or traces that send what is no problem, in (0, 1].
+/// A sampling rate: the share of a service's installs or traces that send what is no problem, from `least` to 1.
 public struct SamplingRate: RawRepresentable, Hashable, Comparable, Sendable, Codable {
   public var rawValue: Double
 
-  /// Nil for a value outside (0, 1], NaN included.
+  /// The least rate a service samples at. A verdict needs `minSessions` sampled, which at this one are a hundred million
+  /// sessions, so a lower one would judge nothing. A record weighs one over its rate, so none weighs more than a million,
+  /// and no sum of weights comes near the end of a Double.
+  public static let least = 0.000_001
+  /// The rates there are, as a refusal and a command's help say them.
+  public static let rangeWords = "from 0.000001 (one in a million) to 1"
+
+  /// Nil for a value under `least` or past 1, NaN included.
   public init?(rawValue: Double) {
-    guard rawValue > 0, rawValue <= 1 else { return nil }
+    guard rawValue >= SamplingRate.least, rawValue <= 1 else { return nil }
     self.rawValue = rawValue
   }
 
@@ -89,7 +96,8 @@ public struct SamplingRate: RawRepresentable, Hashable, Comparable, Sendable, Co
     guard let rate = SamplingRate(rawValue: value) else {
       throw DecodingError.dataCorrupted(
         DecodingError.Context(
-          codingPath: decoder.codingPath, debugDescription: "\(value) is no rate in (0, 1]"))
+          codingPath: decoder.codingPath,
+          debugDescription: "\(value) is no rate \(SamplingRate.rangeWords)"))
     }
     self = rate
   }

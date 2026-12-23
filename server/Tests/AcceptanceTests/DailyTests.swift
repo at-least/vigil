@@ -48,6 +48,86 @@ func baselineCrashes(_ folder: URL, methods: [String]) async throws -> String {
   }
 }
 
+/// What a pass committed is journaled whatever ends it after that: a day of bodies that cannot be deleted stops the pass
+/// once its finding is opened, its rows are swept and the day before is deleted, and no later pass does those again.
+@Test func whatADailyPassDidIsJournaledThoughItStopsAfterIt() async throws {
+  try await withFolder { folder in
+    let agent = try await baselineCrashes(folder, methods: ["save"])
+    let files = FileManager.default
+    let days = folder.appending(path: "blobs/reports/1/2020/01")
+    for day in ["01", "02"] {
+      try files.createDirectory(
+        at: days.appending(path: "\(day)/10"), withIntermediateDirectories: true)
+    }
+    try Data().write(to: days.appending(path: "02/10/body"))
+    let held = days.appending(path: "02/10").path
+    try files.setAttributes([.posixPermissions: 0o555], ofItemAtPath: held)
+    defer { try? files.setAttributes([.posixPermissions: 0o755], ofItemAtPath: held) }
+    func lines(_ server: Server) throws -> [String] {
+      try server.journal().compactMap { line in
+        ["untracked", "sweep", "daily: stopped"].first { line.contains(#""msg":"\#($0)""#) }
+      }
+    }
+    try await withServer(in: folder, clockOffsetSeconds: 2 * hourSeconds) { server in
+      try await waitForTheStartPasses(server)
+      #expect(try lines(server) == ["untracked", "sweep", "daily: stopped"])
+      let sweep = try server.journal().first { $0.contains(#""msg":"sweep""#) }
+      #expect(sweep?.contains(#""days":1,"#) == true, "\(sweep ?? "-")")
+      #expect(try await listedFindings(server, token: agent).map(\.rule) == ["untracked"])
+    }
+    try files.setAttributes([.posixPermissions: 0o755], ofItemAtPath: held)
+    try await withServer(in: folder, clockOffsetSeconds: 3 * hourSeconds) { server in
+      try await waitForTheStartPasses(server)
+      #expect(try lines(server) == ["sweep"])
+      #expect(!files.fileExists(atPath: days.path))
+    }
+  }
+}
+
+/// The same of the looks: one that neither looks nor is put off ends the pass, and the verdict committed before it has
+/// its line. The one that ends it is not journaled as `verify: failed`, whose deploy is looked at again an hour later: as
+/// no next look of it is written, its deploy is due still, and the next tick looks again.
+@Test func aVerdictIsJournaledThoughALaterLookEndsThePass() async throws {
+  try await withFolder { folder in
+    try await withServer(in: folder) { server in
+      for (index, slug) in ["shop", "till"].enumerated() {
+        try await launches(
+          server, key: try await createProject(server, slug), version: "1.\(index)", count: 4)
+      }
+      // no look of the second deploy can write what it found, nor when to look next
+      try command([
+        "sqlite3", "-bail", server.folder.appending(path: "vigil.db").path,
+        """
+        CREATE TRIGGER decided BEFORE UPDATE ON deploys
+        WHEN OLD.id = 2 AND json_extract(NEW.verification, '$.watching') IS NULL
+        BEGIN SELECT RAISE(ABORT, 'no verdict is written'); END;
+        CREATE TRIGGER put_off BEFORE UPDATE ON deploys
+        WHEN OLD.id = 2 AND json_extract(NEW.verification, '$.watching') IS NOT NULL
+        BEGIN SELECT RAISE(ABORT, 'no next look is written'); END
+        """,
+      ])
+    }
+    // past the time an app's deploy is decided by whatever it had
+    try await withServer(in: folder, clockOffsetSeconds: 15 * daySeconds) { server in
+      try await waitForTheStartPasses(server)
+      let lines = try server.journal().compactMap { line in
+        ["verdict", "verify: failed", "verify: stopped", "verify: pass"].first {
+          line.contains(#""msg":"\#($0)""#)
+        }
+      }
+      #expect(lines.first == "verdict", "\(lines)")
+      let rest = Set(lines.dropFirst())
+      #expect(rest == ["verify: stopped"], "\(lines)")
+      // a pass that stops so each second names the deploy that stops it, and why
+      let first = try server.journal().first { $0.contains(#""msg":"verify: stopped""#) }
+      let stopped = try #require(first)
+      for part in ["deploy 2: ", "no verdict is written", "no next look is written"] {
+        #expect(stopped.contains(part), "\(part): \(stopped)")
+      }
+    }
+  }
+}
+
 @Test func untrackedKeepsThreeOpenPerProject() async throws {
   try await withFolder { folder in
     let agent = try await baselineCrashes(folder, methods: ["a", "b", "c", "d"])

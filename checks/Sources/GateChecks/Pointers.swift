@@ -21,6 +21,38 @@ let pointerTextsRead = [
 let specPath = "server/SPEC.md"
 private let thisFile = "checks/Sources/GateChecks/Pointers.swift"
 
+/// The hazards of server/SPEC.md's section 7 are numbered from 1, each number once and in order: two changes that each
+/// add the next one merge with no conflict, and a text that names a hazard by its number then names two.
+func hazardNumbers(_ files: [RepositoryFile]) -> [Finding] {
+  guard let spec = files.first(where: { $0.path == specPath }) else { return [] }
+  var findings: [Finding] = []
+  var wanted = 1
+  var isInTheHazards = false
+  for (line, text) in numberedLines(spec.text) {
+    if text.hasPrefix("## ") { isInTheHazards = text.hasPrefix("## 7. ") }
+    guard isInTheHazards, let number = text.firstMatch(of: #/^(\d+)\. \*\*/#)?.output.1 else {
+      continue
+    }
+    if number != "\(wanted)" {
+      findings.append(
+        finding(
+          specPath, line,
+          "numbers this hazard \(number), want \(wanted), the next after the one before it: write \(wanted), and in "
+            + "each text that means this hazard too (`git grep -i 'hazard \(number)'` lists them)"))
+    }
+    wanted += 1
+  }
+  if wanted == 1 {
+    findings.append(
+      Finding(
+        place: specPath,
+        message:
+          "holds no hazard under a heading `## 7. `, each begun as `1. **`, so their numbers are not read: correct "
+          + "hazardNumbers in \(thisFile) if they moved"))
+  }
+  return findings
+}
+
 /// The texts an agent reads point at what exists: in the root's documents, server/SPEC.md, the scripts, deploy/
 /// and the whole-line comments of the root Package.swift and of the Swift under server/, sdk/swift and sdk/swift-server, a path under one of the
 /// repository's folders is a file or folder git lists, and a document named in capitals (`DESIGN.md`) is one of the

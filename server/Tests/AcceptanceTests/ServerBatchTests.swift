@@ -157,6 +157,170 @@ private func settings(_ server: Server, key: String, process: API.ServerProcess)
   }
 }
 
+/// A row of counts stays at the most it holds, so no sum over them passes what SQLite adds up. An answer and a brief say
+/// such a count, and a rate of it, as at least that, and never as the number.
+@Test func aCountPastWhatARowHoldsIsSaidToBeAtLeastThat() async throws {
+  let credentials = Credentials()
+  func counted(_ subject: API.CountedSubject) -> [API.ServerRecord] {
+    [.counted(API.CountedProblems(of: subject, count: 1_000_000_000))]
+  }
+  try await hourly([
+    { server in
+      _ = try await createProject(server, "shop")
+      let key = try await createServerKey(server, "shop")
+      let agent = try await createToken(server, "daily-agent")
+      await credentials.set(key: key, ci: "", agent: agent)
+      let root = API.Span(
+        spanID: "00f067aa0ba902b7", parent: nil, name: "GET /orders",
+        start: at(runStartMilliseconds), durationMicroseconds: 1_500, outcome: .ok, reason: nil,
+        isPastBudget: false, attributes: [])
+      let trace = API.ServerRecord.trace(
+        API.TracePart(
+          traceID: "4bf92f3577b34da6a3ce929d0e0e4736", origin: "shop-api", sampledAt: 1,
+          spans: [root], lines: []))
+      let errors = API.CountedSubject.loggedError(
+        API.CountedError(
+          site: API.ServerSite(fileID: "Shop/Orders.swift", function: "place(_:)", line: 41),
+          severity: .error, message: "no stock"))
+      let failures = API.CountedSubject.operation(
+        API.CountedOperation(name: "GET /orders", origin: "shop-api"))
+      let process = process()
+      // twice in one minute, so the second finds a row that already holds the most
+      for records in [
+        [trace], counted(errors), counted(failures), counted(errors), counted(failures),
+      ] {
+        let sent = try await send(server, key: key, records, process: process)
+        #expect(sent.status == 200, "\(String(decoding: sent.body, as: UTF8.self))")
+      }
+      let asked = ["--project", "shop", "--service", "shop-api"] + wholeRun
+      let groups = try await lines(server, token: agent, ["groups"] + asked)
+      #expect(try groups.records("groups").values("events") == ["1000000000+"])
+      #expect(
+        try groups.records("groups").values("events/processes@r") == ["1000000000+/1@1"])
+      let group = try await lines(server, token: agent, ["groups", "--group", "1"] + asked)
+      #expect(try group.records("hours").values("events") == ["1000000000+"])
+      let operations = try await lines(server, token: agent, ["operations"] + asked)
+      #expect(try operations.records("operations").values("problems") == ["1000000000+"])
+      let status = try await lines(server, token: agent, ["status"])
+      #expect(
+        try status.records("services").values("errors_per_session_or_root")
+          == ["none>100000000000%+"])
+    },
+    { server in
+      let agent = await credentials.agent
+      let found = try await lines(server, token: agent, ["findings"])
+      #expect(
+        try found.records("findings").values("rate") == ["100000000000%+", "100000000000%+"])
+      let ofGroup = try await brief(server, token: agent, "1")
+      #expect(ofGroup.contains(": at least 1000000000 events from 1 processes"), "\(ofGroup)")
+      #expect(ofGroup.contains("\"\(c1)\": at least 1000000000\n"), "\(ofGroup)")
+      let ofOperation = try await brief(server, token: agent, "2")
+      #expect(ofOperation.contains(": at least 1000000000, in 1.0 runs"), "\(ofOperation)")
+      #expect(
+        ofOperation.contains("at least 1000000000 problems in all"), "\(ofOperation)")
+    },
+  ])
+}
+
+/// Every minute of a week and of a deploy's day holds the most a row does, trillions of problems together: a look that
+/// judges the fixes of both, a daily pass and each answer over them end within the time a write may hold the database,
+/// where chances summed term by term take longer than that.
+@Test func countsAtTheirBoundHoldNoLookPassOrAnswer() async throws {
+  let credentials = Credentials()
+  /// The most a row holds, of each count of the release whose `version` it is, in each of the minutes `from` that many
+  /// seconds after the test's start to `to`.
+  func fill(_ server: Server, _ version: String, from: Int64, to: Int64) throws {
+    let start = runStartMilliseconds / 1_000
+    let minutes =
+      "VALUES(\((start + from) / 60)) UNION ALL SELECT minute + 1 FROM minutes "
+      + "WHERE minute < \((start + to) / 60)"
+    try command([
+      "sqlite3", "-bail", server.folder.appending(path: "vigil.db").path,
+      """
+      PRAGMA busy_timeout = 10000;
+      BEGIN IMMEDIATE;
+      WITH RECURSIVE minutes(minute) AS (\(minutes))
+      INSERT INTO error_minutes (group_id, release_id, minute, count)
+      SELECT 1, releases.id, minute, 1000000000 FROM minutes, releases WHERE version = '\(version)'
+      ON CONFLICT DO UPDATE SET count = excluded.count;
+      WITH RECURSIVE minutes(minute) AS (\(minutes))
+      INSERT INTO operation_minutes (service_id, name, minute, release_id, origin_service_id, count, failed,
+      over_budget, durations, problems)
+      SELECT 1, 'GET /orders', minute, releases.id, 1, 0, 0, 0, '{}', 1000000000 FROM minutes, releases
+      WHERE version = '\(version)' ON CONFLICT DO UPDATE SET problems = excluded.problems;
+      COMMIT;
+      """,
+    ])
+  }
+  func counted(_ server: Server, _ version: String) async throws {
+    let errors = API.CountedSubject.loggedError(
+      API.CountedError(
+        site: API.ServerSite(fileID: "Shop/Orders.swift", function: "place(_:)", line: 41),
+        severity: .error, message: "no stock"))
+    let days = [OriginDay(origin: "shop-api", name: "GET /orders", runs: 1_000, failed: 0)]
+    try await ran(server, key: await credentials.key, version, days)
+    let sent = try await send(
+      server, key: await credentials.key,
+      [.counted(API.CountedProblems(of: errors, count: 1_000_000_000))],
+      process: process(version: version))
+    #expect(sent.status == 200, "\(String(decoding: sent.body, as: UTF8.self))")
+  }
+  /// The passes of a start at `offset`, then each answer.
+  func answers(in folder: URL, at offset: Int64, then: (Server) async throws -> Void) async throws {
+    try await withServer(in: folder, clockOffsetSeconds: offset) { server in
+      let agent = await credentials.agent
+      let started = ContinuousClock.now
+      try await waitForTheStartPasses(server)
+      for asked in [
+        ["status"], ["findings", "--all"], ["brief", "--id", "1"], ["brief", "--id", "2"],
+      ] {
+        try await must(server, token: agent, asked)
+      }
+      let took = ContinuousClock.now - started
+      #expect(took < .seconds(10), "\(offset) s after the start: \(took)")
+      for stopped in ["verify: failed", "verify: stopped", "daily: stopped"] {
+        let isStopped = try server.journal().contains { $0.contains(#""msg":"\#(stopped)""#) }
+        #expect(!isStopped, "\(stopped)")
+      }
+      try await then(server)
+    }
+  }
+  try await withFolder { folder in
+    try await withServer(in: folder) { server in
+      _ = try await createProject(server, "shop")
+      let key = try await createServerKey(server, "shop")
+      let agent = try await createToken(server, "daily-agent")
+      let ci = try await createToken(server, "deploy-step", scope: "ci")
+      await credentials.set(key: key, ci: ci, agent: agent)
+      try await counted(server, c1)
+      try fill(server, c1, from: -7 * daySeconds, to: hourSeconds)
+    }
+    try await answers(in: folder, at: hourSeconds) { server in
+      let agent = await credentials.agent
+      let found = try await lines(server, token: agent, ["findings"])
+      #expect(try found.records("findings").values("rule") == ["untracked", "untracked"])
+      for id in ["1", "2"] {
+        try await must(server, token: agent, ["fix", "--id", id, "--commit", c2])
+      }
+      let registered = try await server.send(
+        .post, "/api/v1/releases?project=shop&service=shop-api&version=\(c2)",
+        headers: [(name: "Authorization", value: "Bearer \(await credentials.ci)")],
+        body: Data(c2.utf8))
+      #expect(registered.status == 200)
+      try await counted(server, c2)
+      try fill(server, c2, from: hourSeconds, to: 27 * hourSeconds)
+    }
+    // a look within the deploy's day, and the one that decides
+    try await answers(in: folder, at: 3 * hourSeconds) { _ in }
+    try await answers(in: folder, at: 27 * hourSeconds) { server in
+      let judged = try server.journal().contains { $0.contains(#""msg":"verdict""#) }
+      #expect(judged)
+      let brief = try await brief(server, token: await credentials.agent, "1")
+      #expect(brief.contains("at least "), "\(brief)")
+    }
+  }
+}
+
 /// An app's failed request and what the server did for it, sent by each in a batch of its own, read back as one tree:
 /// the server's root stands under the app's operation, whichever arrived first, and another project's trace of the same
 /// id is not in it.

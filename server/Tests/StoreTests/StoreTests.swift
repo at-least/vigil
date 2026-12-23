@@ -241,7 +241,7 @@ let launch = ReportLaunch(
           _ = try tx.insertDeploy(
             of: try tx.release(service: service, version: version, build: "", debugIDs: []), at: at,
             range: .unknown(reason: .notRegistered),
-            verification: .watching(nextLookAt: at.adding(3_600_000_000)))
+            verification: .watching(nextLookAt: at.adding(3_600_000_000), waitsFor: []))
         }
         return (
           try tx.read.dueDeploys(now: later).map { try tx.read.dueDeploy($0) },
@@ -268,10 +268,10 @@ let launch = ReportLaunch(
       let second = try tx.release(service: service, version: "2", build: "2", debugIDs: [])
       _ = try tx.insertDeploy(
         of: first, at: now, range: .unknown(reason: .baseline),
-        verification: .watching(nextLookAt: now))
+        verification: .watching(nextLookAt: now, waitsFor: []))
       _ = try tx.insertDeploy(
         of: second, at: now, range: .known(commits: [CommitSHA(rawValue: "4c17")]),
-        verification: .watching(nextLookAt: now))
+        verification: .watching(nextLookAt: now, waitsFor: []))
     }
     let rows = try await store.storedValues(
       ["id", "release_id", "at", "previous_id", "range", "verification"],
@@ -1177,6 +1177,91 @@ final class QueryEnd: Sendable {
   }
 }
 
+#if os(Linux)
+  /// The memory that SQLite shares beside the log takes 32 KiB, which a file of this process may not have, as on a full disk:
+  /// the first write fails, and the close leaves the log, here one of no bytes.
+  @Test func aFirstWriteThatFailsLeavesNoLog() async throws {
+    try await withFolder { folder in
+      let path = folder.appending(path: "vigil.db").path
+      await #expect(processExitsWith: .success) { [path = path as String] in
+        signal(SIGXFSZ, SIG_IGN)
+        var limit = rlimit(rlim_cur: 28_000, rlim_max: 28_000)
+        try #require(unsafe setrlimit(__rlimit_resource_t(RLIMIT_FSIZE.rawValue), &limit) == 0)
+        await #expect(throws: SQLiteError.self) { try await Store.make(at: path) }
+      }
+      let left = try FileManager.default.contentsOfDirectory(atPath: folder.path)
+      for file in ["vigil.db", "vigil.db-wal"] {
+        #expect(!left.contains(file), "\(left)")
+      }
+      try await Store.make(at: path)
+      try await withStore(at: path) { _ in }
+    }
+  }
+#endif
+
+/// A folder at the path is what cannot be deleted. A log deleted before its file could leave one that opens as if whole.
+@Test func theLogOfADatabaseHalfMadeStaysWhereItsFileDoes() async throws {
+  try await withFolder { folder in
+    let path = folder.appending(path: "vigil.db").path
+    let files = FileManager.default
+    try files.createDirectory(atPath: path, withIntermediateDirectories: false)
+    try Data("the log".utf8).write(to: URL(filePath: path + "-wal"))
+    Store.deleteHalfMade(at: path)
+    #expect(files.fileExists(atPath: path + "-wal"))
+    try files.removeItem(atPath: path)
+    Store.deleteHalfMade(at: path)
+    #expect(!files.fileExists(atPath: path + "-wal"))
+  }
+}
+
+/// What a database leaves at its path beside its log.
+enum LeftOfADatabase: CaseIterable {
+  case nothing, anEmptiedFile, aLinkToAMissingFile
+}
+
+/// The last writes of a database whose file was lost are in its log alone.
+@Test(arguments: LeftOfADatabase.allCases)
+func aLogWithoutItsDatabaseIsRefusedAndKept(_ left: LeftOfADatabase) async throws {
+  try await withStore { store, path in
+    _ = try await store.write { tx in try tx.insertProject(slug: "a") }
+    let writes = try Data(contentsOf: URL(filePath: path + "-wal"))
+    #expect(!writes.isEmpty)
+    let folder = URL(filePath: path).deletingLastPathComponent()
+    let lost = folder.appending(path: "lost.db").path
+    let file = left == .aLinkToAMissingFile ? folder.appending(path: "target.db").path : lost
+    switch left {
+    case .nothing: break
+    case .anEmptiedFile: try Data().write(to: URL(filePath: lost))
+    case .aLinkToAMissingFile:
+      try FileManager.default.createSymbolicLink(atPath: lost, withDestinationPath: file)
+    }
+    try writes.write(to: URL(filePath: file + "-wal"))
+    func names() throws -> [String] {
+      try FileManager.default.contentsOfDirectory(atPath: folder.path).sorted()
+    }
+    let before = try names()
+
+    // SQLite names the log by its folder's own path, which leads through no link, as macOS's temporary folder does
+    guard let real = unsafe realpath(folder.path, nil) else { throw Planted() }
+    defer { unsafe free(real) }
+    let log =
+      unsafe String(cString: real) + "/" + URL(filePath: file).lastPathComponent + "-wal"
+    for _ in 1...2 {
+      await #expect(throws: StoreError.logWithoutDatabase(log: log)) {
+        try await Store.make(at: lost)
+      }
+      await #expect(throws: StoreError.logWithoutDatabase(log: log)) {
+        _ = try await Store(path: lost)
+      }
+    }
+    #expect(try names() == before)
+    #expect(try Data(contentsOf: URL(filePath: file + "-wal")) == writes)
+    if left == .anEmptiedFile {
+      #expect(try Data(contentsOf: URL(filePath: lost)).isEmpty)
+    }
+  }
+}
+
 @Test func makingADatabaseWhereOneIsTouchesNothing() async throws {
   try await withStore { store, path in
     _ = try await store.write { tx in try tx.insertProject(slug: "a") }
@@ -1407,7 +1492,7 @@ final class QueryEnd: Sendable {
       }
       let deploy = try tx.insertDeploy(
         of: release, at: now, range: .unknown(reason: .baseline),
-        verification: .watching(nextLookAt: now))
+        verification: .watching(nextLookAt: now, waitsFor: []))
       return try tx.read.crashGroups(ofReleaseOf: deploy, limit: 10).map(\.title)
     }
     #expect(listed == ["crash", "hang"])
@@ -1586,7 +1671,7 @@ final class QueryEnd: Sendable {
         try tx.insertDeploy(
           of: try tx.release(service: service, version: "\(minute)", build: "", debugIDs: []),
           at: now.adding(minute * 60_000_000), range: .unknown(reason: .notRegistered),
-          verification: .watching(nextLookAt: now))
+          verification: .watching(nextLookAt: now, waitsFor: []))
       }
       return try made.map { try tx.read.dueDeploy($0).watched.replacedAt }
     }
@@ -1697,10 +1782,10 @@ final class QueryEnd: Sendable {
       let second = try tx.release(service: service, version: "2", build: "2", debugIDs: [])
       _ = try tx.insertDeploy(
         of: first, at: now, range: .unknown(reason: .baseline),
-        verification: .watching(nextLookAt: now))
+        verification: .watching(nextLookAt: now, waitsFor: []))
       _ = try tx.insertDeploy(
         of: second, at: now, range: .unknown(reason: .notRegistered),
-        verification: .watching(nextLookAt: now))
+        verification: .watching(nextLookAt: now, waitsFor: []))
       let group = try tx.group(
         service: service, fingerprint: "f", title: "t", outcome: .crash, release: first)
       let new = try tx.group(
@@ -1754,7 +1839,7 @@ final class QueryEnd: Sendable {
       // what came before its deploy's minute is in none of its windows, so no verdict is left to judge it
       try tx.db.execute("UPDATE deploys SET at = \(now.adding(60_000_000).rawValue) WHERE id = 2")
       #expect(try held()["group 2"] == false)
-      try tx.setVerification(.watching(nextLookAt: now), of: DeployID(rawValue: 2))
+      try tx.setVerification(.watching(nextLookAt: now, waitsFor: []), of: DeployID(rawValue: 2))
       let heldByTheWait = try held().filter(\.value).keys.sorted()
       #expect(heldByTheWait.isEmpty)
       // nor is one judged by a deploy that has decided
@@ -1834,7 +1919,7 @@ final class QueryEnd: Sendable {
         releases.append(release)
         _ = try tx.insertDeploy(
           of: release, at: now, range: .unknown(reason: .notRegistered),
-          verification: .watching(nextLookAt: now))
+          verification: .watching(nextLookAt: now, waitsFor: []))
         let group = try tx.group(
           service: service, fingerprint: version, title: "t", outcome: .crash, release: release)
         for (minute, count) in [(-1, 3), (0, 40), (9, 500)] as [(Int64, Int)] {
@@ -1956,6 +2041,40 @@ final class QueryEnd: Sendable {
     let titles = pages.map { $0.rows.map(\.title) }
     #expect(titles == [["three", "two"], ["one"]])
     #expect(pages.map(\.count) == [3, 3])
+  }
+}
+
+/// What is added to a row that holds the most a stored count says leaves it there, whichever count it is.
+@Test func aStoredCountStaysAtTheMostARowHolds() async throws {
+  try await withStore { store, _ in
+    try await store.write { tx in
+      _ = try tx.insertProject(slug: "a")
+      _ = try tx.ensureService(project: project, name: "shop-api")
+      let release = try tx.release(service: service, version: "1", build: "", debugIDs: [])
+      let group = try tx.group(
+        service: service, fingerprint: "one", title: "one", outcome: .loggedError, release: release)
+      for (count, isHeld) in [(maxStoredCount - 1, false), (1, true), (maxStoredCount, true)] {
+        let events = try tx.countErrors(
+          count, in: group, release: release, instance: "i", launch: launch, at: now)
+        #expect((events == maxStoredCount) == isHeld, "\(count) more made \(events)")
+        try tx.countProblems(
+          count, of: "pay", origin: service, service: service, release: release, at: now)
+      }
+      try tx.countOperation(
+        CountedOperation(
+          name: "pay", durationMicroseconds: 1, failed: true, overBudget: false,
+          weight: Estimated(weight: 1), origin: service), service: service, release: release,
+        at: now)
+    }
+    let counts = try await store.read { tx in
+      try tx.db.rows(
+        """
+        SELECT count AS most FROM error_minutes UNION ALL SELECT events FROM group_releases
+        UNION ALL SELECT count FROM group_shares UNION ALL SELECT problems FROM operation_minutes
+        """
+      ).map { try $0["most"] as Int }
+    }
+    #expect(counts == Array(repeating: maxStoredCount, count: 5))
   }
 }
 

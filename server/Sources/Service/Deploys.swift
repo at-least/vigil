@@ -15,8 +15,19 @@ public struct LookedAt: Equatable, Sendable {
 /// What one due deploy's look did.
 public enum VerifyOutcome: Equatable, Sendable {
   case looked(LookedAt)
-  /// The look threw: its transaction wrote nothing, and the deploy is looked at again by the next pass.
+  /// The look threw: its transaction wrote nothing, and the deploy is looked at again an hour later, which is committed.
   case failed(DeployID, String)
+}
+
+/// A deploy's look failed, and so did the write of its next look: the deploy is due again at once.
+struct LookNotPutOff: Error, CustomStringConvertible {
+  var deploy: DeployID
+  var look: String
+  var write: String
+
+  var description: String {
+    "deploy \(deploy.rawValue): its look failed (\(look)), and so did the write of its next look (\(write))"
+  }
 }
 
 /// A registration refused, worded once by HTTP.
@@ -32,26 +43,33 @@ extension Service {
   /// Looks at each deploy whose verification is due at `now`, each in a write transaction of its own: sets its next
   /// look and opens the findings of the new and returned errors it sees, or decides it, settles each regression of
   /// its verdict with the findings of its subject, and judges the fixes it brought. A deploy whose look fails is
-  /// answered as failed and looked at again an hour later, and the next is looked at.
-  public func verifyDue(now: Timestamp) async throws -> [VerifyOutcome] {
-    let due = try await store.read { tx in try tx.dueDeploys(now: now) }
-    var outcomes: [VerifyOutcome] = []
-    for deploy in due {
+  /// looked at again an hour later, and the next is looked at. `did` is told each deploy's outcome once it is committed,
+  /// a failed look's next one too, so where a later one ends the pass, those before it are said all the same. A failed
+  /// look whose next one cannot be written ends the pass with a `LookNotPutOff`.
+  public func verifyDue(now: Timestamp, did: (VerifyOutcome) -> Void) async throws {
+    for deploy in try await store.read({ tx in try tx.dueDeploys(now: now) }) {
+      let outcome: VerifyOutcome
       do {
-        outcomes.append(
-          .looked(
-            try await store.write { tx in
-              try lookAt(try tx.read.dueDeploy(deploy), now: now, tx: tx)
-            }))
-      } catch {
-        outcomes.append(.failed(deploy, String(describing: error)))
-        // looked at again with the next hour's, not each second
-        try await store.write { tx in
-          try tx.setVerification(.watching(nextLookAt: now.adding(lookEvery)), of: deploy)
+        outcome = .looked(
+          try await store.write { tx in
+            try lookAt(try tx.read.dueDeploy(deploy), now: now, tx: tx)
+          })
+      } catch let stop as CancellationError {
+        throw stop
+      } catch let failure {
+        do {
+          // looked at again with the next hour's, not each second
+          try await store.write { tx in try tx.setNextLook(now.adding(lookEvery), of: deploy) }
+        } catch let stop as CancellationError {
+          throw stop
+        } catch {
+          throw LookNotPutOff(
+            deploy: deploy, look: String(describing: failure), write: String(describing: error))
         }
+        outcome = .failed(deploy, String(describing: failure))
       }
+      did(outcome)
     }
-    return outcomes
   }
 
   /// Registers a release's commits, newest first, and fills the ranges of its deploy and the one after it.
@@ -247,7 +265,8 @@ private func judge(
   try tx.move(finding.id, to: state, by: vigil, at: now)
 }
 
-/// The author of what vigil itself writes in a finding's log.
+/// The author of what vigil itself writes in a finding's log, where an agent's entry has its token's name: no token is
+/// named so.
 let vigil = "vigil"
 
 /// A deploy's range from what its release and the previous deploy's registered.

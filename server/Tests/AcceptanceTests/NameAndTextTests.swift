@@ -78,6 +78,24 @@ import VigilHarness
   }
 }
 
+/// What vigil writes in a finding's log is by `vigil`, so an agent's token of that name would write as vigil.
+@Test func aTokenIsNotNamedVigil() async throws {
+  try await withServer { server in
+    for scope in ["agent", "ci"] {
+      let token = try await server.run(["token", "create", "vigil", "--scope", scope])
+      #expect(token.end == .exited(2), "\(scope)")
+      #expect(token.stdout.isEmpty, "\(scope)")
+      #expect(
+        token.stderr.contains("vigil is no name for a token"), "\(scope): \(token.stderr)")
+      #expect(token.stderr.contains("give another name"), "\(scope): \(token.stderr)")
+    }
+    #expect(try await server.run(["token", "list"]).stdout.isEmpty)
+    // a project writes in no log
+    #expect(try await server.run(["project", "create", "vigil"]).end == .exited(0))
+    #expect(try await server.run(["token", "create", "vigil-agent"]).end == .exited(0))
+  }
+}
+
 @Test func aRefusalInTheJournalNamesItsProjectAndItsToken() async throws {
   try await withServer { server in
     let key = try await createProject(server, "shop")

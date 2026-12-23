@@ -410,7 +410,8 @@ public enum API: Sendable {
 
   /// The service's settings, which `service set` writes, and the rates a carried trace may name.
   public struct ServerSettings: Codable, Hashable, Sendable {
-    /// The share of the traces that begin at this service that send what is no problem, in (0, 1].
+    /// The share of the traces that begin at this service that send what is no problem, from 0.000001 (one in a
+    /// million) to 1.
     public var rate: Double
     /// A line at or above it is a logged error.
     public var threshold: ServerSeverity

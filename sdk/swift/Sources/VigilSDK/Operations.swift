@@ -67,7 +67,7 @@ func isProblem(_ operation: API.Operation, budgets: [String: Int64]?) -> Bool {
 /// The app's attributes, the first `maxAttributes` ordered by their keys' scalars as sent, unnormalized, as the Kotlin
 /// SDK orders them (a Swift dictionary gives its pairs in another order in each process, and String's `<` orders
 /// canonically equivalent keys alike), each key and value cut to the bytes vigil takes: a line or an operation stays
-/// far under a batch's cap.
+/// far under a batch's limit.
 func attributes(of pairs: [String: String]) -> [API.Attribute] {
   pairs.sorted { $0.key.unicodeScalars.lexicographicallyPrecedes($1.key.unicodeScalars) }
     .prefix(maxAttributes).map {

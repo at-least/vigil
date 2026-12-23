@@ -312,19 +312,27 @@ private func twoSDKs(
     ])
 }
 
-/// The Swift SDK's tests give a cap of their own, so none fails when the default an app runs with is another number.
-@Test func aSwiftQueueCappedAtAnotherNumberThanTheWiresIsRefused() {
-  func caps(recorder: String) -> [String] {
-    swiftCaps([
+/// The Swift SDK's tests give limits of their own, so none fails when an app's batch is held to another number.
+@Test func aSwiftBatchHeldToAnotherNumberThanTheWiresIsRefused() {
+  func places(
+    batch: String = "batchLimitBytes", recorder: String = "limits: LogQueue.Limits = .app"
+  ) -> [String] {
+    swiftLimits([
       RepositoryFile(
         path: "sdk/swift/Sources/VigilSDK/LogQueue.swift",
-        text: "init(dir: URL, cap: Int = batchLimitBytes) {"),
+        text:
+          "static let app = Limits(batch: \(batch), queue: 9)\ninit(dir: URL, limits: Limits = .app) {"
+      ),
       RepositoryFile(
         path: "sdk/swift/Sources/VigilSDK/Recorder.swift", text: "init(\(recorder)) {"),
     ]).map(\.place)
   }
-  #expect(caps(recorder: "cap: Int = batchLimitBytes") == [])
-  #expect(caps(recorder: "cap: Int = 1 << 20") == ["sdk/swift/Sources/VigilSDK/Recorder.swift"])
+  #expect(places() == [])
+  #expect(places(batch: "1 << 20") == ["sdk/swift/Sources/VigilSDK/LogQueue.swift"])
+  #expect(
+    places(recorder: "limits: LogQueue.Limits = LogQueue.Limits(batch: 1, queue: 4)") == [
+      "sdk/swift/Sources/VigilSDK/Recorder.swift"
+    ])
 }
 
 @Test func theCheckOfTheSurfaceSaysItReadsTooLittle() {

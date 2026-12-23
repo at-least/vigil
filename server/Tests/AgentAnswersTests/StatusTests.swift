@@ -14,7 +14,7 @@ private func side(_ sessions: Int, crashed: Int = 0, errors: Int = 0, failed: Do
 }
 
 private func deploy(
-  version: String = "2.0", _ verification: Verification = .watching(nextLookAt: now),
+  version: String = "2.0", _ verification: Verification = .watching(nextLookAt: now, waitsFor: []),
   previousWithin: Timestamp? = nil,
   before: ComparedDeploy.Side = side(1_000, crashed: 5, errors: 10),
   after: ComparedDeploy.Side = side(400, crashed: 40, errors: 100),
@@ -75,7 +75,7 @@ private func moved(_ name: String, isNew: Bool = false) throws -> [MovedOperatio
     ])
   #expect(
     text([.noDeploy(StatusPlace(project: "shop", service: "web"))], [shop]) == """
-      status; a>b: b is the last of its newest deploy's window, 24 hours at most, and a as long just before the deploy, where the verdict is of the whole window; 40/10 is an estimate of 40 from 10 sampled
+      status; a>b: b is the last of its newest deploy's window, 24 hours at most, and a as long just before the deploy, where the verdict is of the whole window; 40/10 is an estimate of 40 from 10 sampled; 12+ is at least 12, where a count stopped at the most it holds
       standing: line project service names(untrusted) what
       noDeploy shop web - it sends, and nothing of it is verified, as no release is a deploy: an app's is one at 3 production installs, a server's at its first production record or settings call
       services: project service release(untrusted) deployed verdict sessions_or_roots/sampled crashed errors_per_session_or_root failed_or_over_budget open_findings verdict_why
@@ -234,7 +234,7 @@ private func evidence(
   }
   let lacked = Unsymbolicated(errors: 3, missing: [DebugID(kind: .elf, id: "c0ffee")])
   let why: [(Verification, String)] = [
-    (.watching(nextLookAt: now), "watching", "next look 2026-12-10T21:59:00Z"),
+    (.watching(nextLookAt: now, waitsFor: []), "watching", "next look 2026-12-10T21:59:00Z"),
     (
       .watching(nextLookAt: now, waitsFor: [FindingID(rawValue: 4), FindingID(rawValue: 7)]),
       "watching",

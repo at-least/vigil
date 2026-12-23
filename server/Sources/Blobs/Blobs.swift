@@ -1,5 +1,6 @@
 public import Domain
 public import Foundation
+import Synchronization
 
 /// Where a body lives, relative to `BLOB_DIR`.
 public struct BlobKey: RawRepresentable, Hashable, Sendable, Codable {
@@ -29,7 +30,7 @@ public struct BlobKey: RawRepresentable, Hashable, Sendable, Codable {
   static let symbols = "symbols"
 
   /// Every folder that holds bodies of the project.
-  public static func folders(of project: ProjectID) -> [BlobKey] {
+  static func folders(of project: ProjectID) -> [BlobKey] {
     (DatedBody.allCases.map(\.rawValue) + [symbols]).map {
       BlobKey(rawValue: "\($0)/\(project.rawValue)")
     }
@@ -74,6 +75,12 @@ public enum DatedBody: String, Sendable, CaseIterable {
   case reports
 }
 
+/// A folder could not be flushed to the disk, so what was made or renamed in it may not outlast a power loss.
+public struct FlushFailed: Error {
+  public var path: String
+  public var errno: Int32
+}
+
 public struct RenameFailed: Error {
   public var path: String
   public var errno: Int32
@@ -90,6 +97,54 @@ public struct NoSize: Error {
   public var path: String
 }
 
+/// A body that is whole on the disk under a temporary name, and under its key once it is placed.
+public struct UnplacedBody: Sendable {
+  let temporary: URL
+  let target: URL
+
+  /// Renames the file over its key, and flushes the folder that holds the name, so a body placed outlasts a power loss,
+  /// but where a folder on the way to it was found unflushed (`folderMaking`).
+  public func place() throws {
+    guard unsafe rename(temporary.path, target.path) == 0 else {
+      throw RenameFailed(path: target.path, errno: errno)
+    }
+    try flush(folder: target.deletingLastPathComponent())
+  }
+
+  /// Deletes the file, where it was not placed: a full disk stays full while a body that never got its name lies there.
+  public func discard() {
+    try? FileManager.default.removeItem(at: temporary)
+  }
+}
+
+/// Flushes a folder to the disk: the names in it, which a file's own flush does not write.
+private func flush(folder: URL) throws {
+  let descriptor = unsafe open(folder.path, O_RDONLY | O_DIRECTORY | O_CLOEXEC)
+  guard descriptor >= 0 else { throw FlushFailed(path: folder.path, errno: errno) }
+  defer { close(descriptor) }
+  guard fsync(descriptor) == 0 else { throw FlushFailed(path: folder.path, errno: errno) }
+}
+
+/// Held while a folder is made, so a write that finds one of this process's finds it flushed, but where that flush threw.
+/// That one, and one whose maker was killed before its flush, is found unflushed, until the system writes it by itself.
+private let folderMaking = Mutex(())
+
+/// Makes the folder and each on the way to it that is not there, flushing the one that holds each.
+private func make(folder: URL) throws {
+  try folderMaking.withLock { _ in
+    var missing: [URL] = []
+    var place = folder
+    while !FileManager.default.fileExists(atPath: place.path) {
+      missing.append(place)
+      place = place.deletingLastPathComponent()
+    }
+    for folder in missing.reversed() {
+      try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
+      try flush(folder: folder.deletingLastPathComponent())
+    }
+  }
+}
+
 /// The files under `BLOB_DIR`.
 public struct Blobs: Sendable {
   public let root: URL
@@ -102,28 +157,50 @@ public struct Blobs: Sendable {
     root.appending(path: key.rawValue)
   }
 
-  /// Writes a temporary file, flushes it to the disk and renames it over the key, so a crash never leaves a short
-  /// body under it.
+  /// Makes the root, where it is not there.
+  public func makeRoot() throws {
+    try make(folder: root)
+  }
+
+  /// Writes a temporary file, flushes it to the disk, renames it over the key and flushes the folder, so a crash never
+  /// leaves a short body under it, and once this returns no power loss takes the body, but where a folder on the way to
+  /// it was found unflushed (`folderMaking`).
   public func write(_ bytes: some DataProtocol, to key: BlobKey) throws {
+    let body = try writeBeside(key, bytes)
+    do {
+      try body.place()
+    } catch {
+      body.discard()
+      throw error
+    }
+  }
+
+  /// Writes the body whole to a temporary file beside its key, flushed to the disk: what stands under the key stays
+  /// until the body is placed there. The caller places it or discards it.
+  public func writeBeside(_ key: BlobKey, _ bytes: some DataProtocol) throws -> UnplacedBody {
     let target = url(of: key)
-    try FileManager.default.createDirectory(
-      at: target.deletingLastPathComponent(), withIntermediateDirectories: true)
-    let temporary = target.deletingLastPathComponent().appending(
-      path: ".\(target.lastPathComponent).\(UUID().uuidString)")
-    try Data().write(to: temporary)
+    try make(folder: target.deletingLastPathComponent())
+    let body = UnplacedBody(
+      temporary: target.deletingLastPathComponent().appending(
+        path: ".\(target.lastPathComponent).\(UUID().uuidString)"), target: target)
+    try Data().write(to: body.temporary)
     do {
       // written from the caller's bytes as they are: a symbol file of 500 MiB is not copied into a Data first
-      let handle = try FileHandle(forWritingTo: temporary)
+      let handle = try FileHandle(forWritingTo: body.temporary)
       try handle.write(contentsOf: bytes)
       try handle.synchronize()
       try handle.close()
-      guard unsafe rename(temporary.path, target.path) == 0 else {
-        throw RenameFailed(path: target.path, errno: errno)
-      }
     } catch {
-      // a full disk stays full while a body that never got its name lies there
-      try? FileManager.default.removeItem(at: temporary)
+      body.discard()
       throw error
+    }
+    return body
+  }
+
+  /// Deletes every folder that holds bodies of the project.
+  public func deleteBodies(of project: ProjectID) throws {
+    for key in BlobKey.folders(of: project) where exists(key) {
+      try delete(key)
     }
   }
 
@@ -200,16 +277,16 @@ public struct Blobs: Sendable {
   }
 
   /// Deletes the dated bodies' directories (`<kind>/<project>/YYYY/MM/DD`) of the days before `day`, days since the
-  /// epoch in UTC, answering how many it deleted; a name that is no date is left alone.
-  public func deleteDays(before day: Int64) throws -> Int {
-    var deleted = 0
+  /// epoch in UTC, and calls `deleted` after each, so where one cannot be deleted those before it are known; a name that
+  /// is no date is left alone.
+  public func deleteDays(before day: Int64, deleted: () -> Void) throws {
     for kind in DatedBody.allCases {
       for project in try names(in: root.appending(path: kind.rawValue)) {
         let projectFolder = root.appending(path: "\(kind.rawValue)/\(project)")
         for year in try names(in: projectFolder) {
-          var deletedOfYear = 0
+          var deletedInYear = false
           for month in try names(in: projectFolder.appending(path: year)) {
-            var deletedOfMonth = 0
+            var deletedInMonth = false
             for date in try names(in: projectFolder.appending(path: "\(year)/\(month)")) {
               guard let y = Int64(year), let m = Int64(month), let d = Int64(date),
                 (1...12).contains(m), (1...31).contains(d), (0...9_999).contains(y),
@@ -217,21 +294,20 @@ public struct Blobs: Sendable {
               else { continue }
               try FileManager.default.removeItem(
                 at: projectFolder.appending(path: "\(year)/\(month)/\(date)"))
-              deletedOfMonth += 1
+              deleted()
+              deletedInMonth = true
             }
-            deleted += deletedOfMonth
-            deletedOfYear += deletedOfMonth
-            if deletedOfMonth > 0 {
+            if deletedInMonth {
               try removeIfEmpty(projectFolder.appending(path: "\(year)/\(month)"))
+              deletedInYear = true
             }
           }
-          if deletedOfYear > 0 {
+          if deletedInYear {
             try removeIfEmpty(projectFolder.appending(path: year))
           }
         }
       }
     }
-    return deleted
   }
 
   /// Removes a month's or a year's folder the sweep emptied, so the folders do not outnumber the days kept.

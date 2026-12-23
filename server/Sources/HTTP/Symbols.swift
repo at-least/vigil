@@ -46,7 +46,16 @@ extension Routes {
     } catch {
       throw APIError(status: .badRequest, code: .invalid, detail: error.description)
     }
-    try await service.storeSymbolFile(bytes, ids: ids, project: project.id, now: clock())
+    do {
+      try await service.storeSymbolFile(bytes, ids: ids, project: project.id, now: clock())
+    } catch is ProjectDeleted {
+      throw APIError(
+        status: .notFound, code: .notFound,
+        detail:
+          "\(slug) was deleted before its symbol file was stored, and nothing of the file is kept: where the project is "
+          + "wanted, vigil-admin project create \(slug) creates it, and the file is uploaded again",
+        parameter: "project")
+    }
     journal(SymbolFileStored(project: slug, symbolFiles: ids.map(StoredID.init)))
     return jsonResponse(.ok, encoded(SymbolFileAnswer(symbolFiles: ids.map(StoredID.init))))
   }

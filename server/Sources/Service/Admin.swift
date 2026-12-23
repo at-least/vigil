@@ -7,11 +7,16 @@ import Store
 public enum AdminRefusal: Error, Equatable, Sendable {
   case projectExists(slug: String)
   case noProject(slug: String)
+  /// A file or the database failed as the project was deleted: its rows and keys are there, and the same command run
+  /// again ends the deletion.
+  case projectNotDeleted(slug: String, String)
   case noKey(String)
   case tokenExists(name: String)
   case noToken(name: String)
   /// What was given to name a new project or token is no name (Domain's `isName`).
   case notAName(String)
+  /// A token was to be named as the author of what vigil itself writes in a finding's log.
+  case vigilsOwnName
   /// What was given to name a binary is no file name (Domain's `isBinaryName`).
   case notABinaryName(String)
   case binaryDeclared(project: String, name: String)
@@ -82,16 +87,23 @@ extension Service {
     }
   }
 
-  /// Deletes the project's rows, keys and files.
+  /// Deletes the project's files, rows and keys: the files first, so the project is there until the last of them is gone,
+  /// and a deletion that failed or was killed midway is ended by the same command run again.
   public func deleteProject(slug: String) async throws(AdminRefusal) {
     try await admin {
       let project = try await existing(slug)
-      try await store.write { tx in try tx.deleteProject(project.id) }
-      for key in BlobKey.folders(of: project.id) {
-        let folder = blobs.root.appending(path: key.rawValue)
-        if FileManager.default.fileExists(atPath: folder.path) {
-          try FileManager.default.removeItem(at: folder)
+      do {
+        // most of them before the transaction, which holds the writer
+        try blobs.deleteBodies(of: project.id)
+        let blobs = self.blobs
+        try await store.write { tx in
+          // and those that came since: an upload places its file in a write transaction, so after this one, where its
+          // project is gone, it places none
+          try blobs.deleteBodies(of: project.id)
+          try tx.deleteProject(project.id)
         }
+      } catch {
+        throw AdminRefusal.projectNotDeleted(slug: slug, String(describing: error))
       }
     }
   }
@@ -224,6 +236,7 @@ extension Service {
   {
     try await admin {
       guard isName(name.rawValue) else { throw AdminRefusal.notAName(name.rawValue) }
+      guard name.rawValue != vigil else { throw AdminRefusal.vigilsOwnName }
       let secret = makeSecret()
       let hash = tokenHash(secret)
       guard

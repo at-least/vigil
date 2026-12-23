@@ -50,7 +50,7 @@ extension Routes {
     do {
       _ = try await request.body.collect(upTo: batchLimitBytes)
     } catch {
-      // past the cap no SDK's queue passes, or cut off: the answer is the same
+      // past the limit every SDK holds a batch to, or cut off: the answer is the same
     }
     if let answered = await oldFormat.count(at: clock().rawValue / 1_000_000) {
       journal(OldFormatRefused(answered: answered))
@@ -145,8 +145,8 @@ extension Routes {
     let tooLarge = APIError(
       status: .badRequest, code: .invalid,
       detail:
-        "the batch is past the \(batchLimitBytes)-byte limit, which the SDKs' cap keeps every batch "
-        + "under; drop it")
+        "the batch is past the \(batchLimitBytes)-byte limit, which every SDK holds a batch to: "
+        + "drop it")
     let bytes: [UInt8]
     do {
       bytes = Array(try await request.body.collect(upTo: batchLimitBytes).readableBytesView)
@@ -287,7 +287,8 @@ extension APIError {
       )
     case .notARate(let parameter, let value):
       self = .parameter(
-        .invalid, parameter, "\(parameter) is \(value): a sampling rate is a fraction in (0, 1]")
+        .invalid, parameter,
+        "\(parameter) is \(value): a sampling rate is a fraction \(SamplingRate.rangeWords)")
     case .rateNotHeld(let parameter, let value):
       self = .parameter(
         .invalid, parameter,

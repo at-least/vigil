@@ -19,7 +19,7 @@ private let quarter = SamplingRate(rawValue: 0.25) ?? .whole
 
 /// Runs `body` with a project's app `ios`, its traces sampled at a half, and its server `shop-api`, at a quarter, over a
 /// database of the test's own, closed and then deleted with its folder when `body` returns or throws.
-private func withService<T>(
+func withService<T>(
   _ body: (Service, _ app: ServiceID, _ server: ServiceID) async throws -> T
 ) async throws -> T {
   try await withFolder { folder in
@@ -1060,7 +1060,7 @@ private func ingest(_ plan: IngestPlan, by service: Service) async throws -> Ing
         let release = try tx.release(service: id, version: "1", build: "", debugIDs: [])
         _ = try tx.insertDeploy(
           of: release, at: now, range: .unknown(reason: .baseline),
-          verification: .watching(nextLookAt: now))
+          verification: .watching(nextLookAt: now, waitsFor: []))
         for name in 1...maxOperationNames {
           _ = try tx.operationName("op\(name)", service: id)
         }
@@ -1069,6 +1069,36 @@ private func ingest(_ plan: IngestPlan, by service: Service) async throws -> Ing
     let status = try await service.status(slug: nil, now: now)
     let deploys = status.projects.flatMap(\.services).compactMap(\.newest)
     #expect(deploys.map(\.comparison?.areOperationsRead) == [true, true, true, true, false])
+  }
+}
+
+/// A symbol file whose row could not be written replaces nothing and leaves nothing.
+@Test func anUploadThatFailsKeepsTheFileItWouldHaveReplaced() async throws {
+  try await withFolder { folder in
+    let path = folder.appending(path: "vigil.db").path
+    let lever = folder.appending(path: "database-fails")
+    try await Store.make(at: path)
+    let blobs = Blobs(root: folder.appending(path: "blobs"))
+    let service = Service(
+      store: try await Store(path: path, failingWhileFileAt: lever.path), blobs: blobs)
+    let id = DebugID(kind: .elf, id: "abc")
+    let key = BlobKey.symbolFile(id, project: shop)
+    do {
+      _ = try await service.store.write { tx in try tx.insertProject(slug: "shop") }
+      try await service.storeSymbolFile([1], ids: [id], project: shop, now: now)
+      try Data("writes".utf8).write(to: lever)
+      await #expect(throws: StoreError.self) {
+        try await service.storeSymbolFile([2], ids: [id], project: shop, now: now)
+      }
+      #expect(try blobs.read(key) == Data([1]))
+      let names = try FileManager.default.contentsOfDirectory(
+        atPath: blobs.root.appending(path: key.rawValue).deletingLastPathComponent().path)
+      #expect(names == ["abc"])
+    } catch {
+      await service.close()
+      throw error
+    }
+    await service.close()
   }
 }
 
@@ -1083,7 +1113,7 @@ private func ingest(_ plan: IngestPlan, by service: Service) async throws -> Ing
           let release = try tx.release(service: id, version: version, build: "", debugIDs: [])
           _ = try tx.insertDeploy(
             of: release, at: at, range: .unknown(reason: .baseline),
-            verification: .watching(nextLookAt: at))
+            verification: .watching(nextLookAt: at, waitsFor: []))
         }
       }
     }

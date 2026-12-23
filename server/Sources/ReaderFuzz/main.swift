@@ -32,7 +32,8 @@ let maxResidentBytes = maxBytes + 512 << 20
 
 let arguments = Array(CommandLine.arguments.dropFirst())
 guard arguments.count == 2 || arguments.count == 3, let seconds = Double(arguments[0]),
-  let seed = arguments.count == 3 ? UInt64(arguments[2]) : UInt64(Date().timeIntervalSince1970)
+  let seed = arguments.count == 3
+    ? UInt64(arguments[2]) : UInt64(holding: Date().timeIntervalSince1970)
 else {
   fail("usage: ReaderFuzz <seconds> <testdata folder> [<seed>]")
 }
@@ -497,7 +498,7 @@ let watchdog = Thread {
     let (name, seconds) = running.current
     if seconds > secondsPerInput {
       fail(
-        "\(name) took more than \(Int(secondsPerInput)) s of processor time; the input is \(pending.path)"
+        "\(name) took more than \(Int(holding: secondsPerInput)) s of processor time; the input is \(pending.path)"
       )
     }
     if residentBytes() > maxResidentBytes {

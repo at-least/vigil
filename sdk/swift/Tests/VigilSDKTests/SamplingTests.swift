@@ -68,8 +68,8 @@ private final class Install: Sendable {
 
   /// Leaves `recorder` as a kill does, once its queue wrote what it was given: no tick, no end of what runs. Its timer
   /// next fires 30 s on, past the test.
-  func kill(_ recorder: Recorder) {
-    recorder.settle()
+  func kill(_ recorder: Recorder) async {
+    await recorder.settle()
   }
 
   /// Keeps settings as an answer to `version` at `answeredAt` would.
@@ -104,6 +104,15 @@ private final class Install: Sendable {
   }
 }
 
+/// Every install is in the sample at the rate 1, those too whose digest begins with the last prefixes, which a Double
+/// rounds up to 2^64: the first of them, and the last.
+@Test func noDigestFallsOutsideASampleOfAll() {
+  for lastBytes: [UInt8] in [[0xFC, 0x00], [0xFF, 0xFF]] {
+    let digest = [UInt8](repeating: 0xFF, count: 6) + lastBytes + [UInt8](repeating: 0, count: 24)
+    #expect(Sampling.fraction(ofDigest: digest) == 1.0.nextDown, "\(lastBytes)")
+  }
+}
+
 /// An operation's `tracestate` writes its launch's rate as both SDKs do: the shortest decimal that reads back as it,
 /// in plain digits, where Swift's own text writes `1e-05`.
 @Test func aRateIsWrittenInPlainDigitsInTheTracestate() throws {
@@ -117,12 +126,12 @@ private final class Install: Sendable {
 
 /// An install vigil has not answered yet sends its problems alone, with the lines before each, and asks for its
 /// settings, which the next launch samples by; no start, no line of itself.
-@Test(.ownFolder) func anInstallWithNoSettingsYetSendsItsProblemsAlone() throws {
+@Test(.ownFolder) func anInstallWithNoSettingsYetSendsItsProblemsAlone() async throws {
   let device = try Install()
   let first = device.launch()
   first.log(.info, "opened the cart", site: site)
   first.log(.error, "card declined", site: site)
-  first.tickNow()
+  await first.tickNow()
   #expect(device.sender.asked.map(\.version) == ["2.2"])
   let batches = device.sender.sent
   #expect(batches.map(\.launchStart) == [false], "one batch, no start")
@@ -137,7 +146,7 @@ private final class Install: Sendable {
   // vigil answered the rate 1: the next launch is sampled, and asks no more today
   let next = device.launch()
   next.log(.info, "opened the cart", site: site)
-  next.tickNow()
+  await next.tickNow()
   #expect(device.sender.asked.count == 1)
   let later = device.sender.sent.dropFirst()
   #expect(later.filter(\.launchStart).count == 1)
@@ -148,7 +157,7 @@ private final class Install: Sendable {
 
 /// An install outside the sample sends no line of itself and counts no session: each problem (a logged error, a
 /// MetricKit payload) goes with the last 50 lines the device kept, this launch's and the ones' before.
-@Test(.ownFolder) func anInstallNotSampledSendsItsProblemsWithTheirContextAlone() throws {
+@Test(.ownFolder) func anInstallNotSampledSendsItsProblemsWithTheirContextAlone() async throws {
   let device = try Install()
   try device.keep(rate: 0.5)
   device.sender.answer = .stored(settings(rate: 0.5))
@@ -156,11 +165,11 @@ private final class Install: Sendable {
   for n in 1...60 {
     first.log(.info, "line \(n)", site: site)
   }
-  first.tickNow()
+  await first.tickNow()
   first.log(.error, "card declined", site: site)
-  first.tickNow()
+  await first.tickNow()
   first.log(.info, "after the error", site: site)
-  first.tickNow()
+  await first.tickNow()
   let problem = try #require(device.sender.sent.first)
   #expect(device.sender.sent.count == 1)
   #expect(problem.launch.sampled == false)
@@ -175,7 +184,7 @@ private final class Install: Sendable {
   // the next launch's MetricKit payload, of the launch that crashed, goes with the lines the device kept
   let next = device.launch()
   next.report(diagnostics: [Data(#"{"crashDiagnostics":[]}"#.utf8)])
-  next.settle()
+  await next.settle()
   let crash = try #require(device.sender.sent.last)
   #expect(crash.payloads == [#"{"crashDiagnostics":[]}"#])
   #expect(crash.messages.suffix(2) == ["card declined", "after the error"])
@@ -185,29 +194,29 @@ private final class Install: Sendable {
 
 /// Every answer carries the settings, which the next launch samples by: a launch's sampling is fixed at its start. A
 /// launch asks for them when none were answered in a day or the last answer was another release's.
-@Test(.ownFolder) func theSettingsReachAnInstallInEveryAnswer() throws {
+@Test(.ownFolder) func theSettingsReachAnInstallInEveryAnswer() async throws {
   let device = try Install()
   try device.keep(rate: 1)
   let first = device.launch()
   device.sender.answer = .stored(settings(rate: 0.5, threshold: .warn))
   device.sender.askAnswer = device.sender.answer
   first.log(.info, "sampled", site: site)
-  first.tickNow()
+  await first.tickNow()
   #expect(device.sender.sent.map(\.launch.sampled) == [true, true], "sampled to its end")
   #expect(device.sender.asked == [])
 
   // sampled out at 0.5, with the threshold warn: its warn is a logged error
   let second = device.launch()
   second.log(.warn, "slow", site: site)
-  second.tickNow()
+  await second.tickNow()
   #expect(device.sender.asked == [])
   #expect(device.sender.sent.last?.launch.threshold == .warn)
   #expect(device.sender.sent.last?.loggedErrors.map(\.message) == ["slow"])
 
   device.clock.now += KeptSettings.maxAge + 1
-  device.launch().tickNow()
+  await device.launch().tickNow()
   #expect(device.sender.asked.count == 1)
-  device.launch("2.3").tickNow()
+  await device.launch("2.3").tickNow()
   #expect(device.sender.asked.map(\.version) == ["2.2", "2.3"])
   #expect(device.sender.sent.filter(\.launchStart).count == 1, "the first launch's start alone")
 }
@@ -215,7 +224,7 @@ private final class Install: Sendable {
 /// A launch samples by no settings vigil may no longer hold: answered more than two days ago, or in the clock's
 /// future, or kept in a file that cannot be read, they are none: the launch sends its problems alone, at no rate vigil
 /// checks, and asks again.
-@Test(.ownFolder) func settingsVigilMayNoLongerHoldAreNone() throws {
+@Test(.ownFolder) func settingsVigilMayNoLongerHoldAreNone() async throws {
   let device = try Install()
   let twoDays = KeptSettings.rateHeldFor
   let kept: [() throws -> Void] = [
@@ -227,34 +236,34 @@ private final class Install: Sendable {
     try keep()
     let recorder = device.launch()
     recorder.log(.warn, "slow", site: site)
-    recorder.tickNow()
+    await recorder.tickNow()
     #expect(device.sender.asked.count == index + 1, "launch \(index) asked")
     #expect(
       device.sender.sent.isEmpty, "launch \(index): no start, and a warn is no problem at error")
   }
   try device.keep(rate: 1, answeredAt: device.clock.now - twoDays)
-  device.launch().tickNow()
+  await device.launch().tickNow()
   #expect(device.sender.sent.map(\.launchStart) == [true], "settings of two days are still held")
 }
 
 /// A launch asks before it sends; vigil out of reach holds the batches back with the call, and a refusal of the call,
 /// said in a line, holds back none.
-@Test(.ownFolder) func aSettingsCallGoesFirstAndARefusalHoldsNoBatchBack() throws {
+@Test(.ownFolder) func aSettingsCallGoesFirstAndARefusalHoldsNoBatchBack() async throws {
   let device = try Install()
   // answered a day and a minute ago: due, and still held, so the launch is sampled
   try device.keep(rate: 1, answeredAt: device.clock.now - KeptSettings.maxAge - 60)
   device.sender.askAnswer = .later("offline")
   let first = device.launch()
-  first.settle()
+  await first.settle()
   #expect(device.sender.calls.count == 1)
   #expect(device.sender.sent.isEmpty)
   device.clock.now += 60 * 60
   device.sender.askAnswer = .refused("no such release")
   first.log(.info, "opened the app", site: site)
-  first.tickNow()
+  await first.tickNow()
   #expect(device.sender.asked.count == 2)
   #expect(device.sender.sent.count == 2, "the start and the line, after the call")
-  first.tickNow()
+  await first.tickNow()
   #expect(
     device.sender.sent.flatMap(\.messages) == [
       "opened the app", "vigil.settings status=refused reason=no such release",
@@ -268,38 +277,38 @@ private final class Install: Sendable {
 
 /// The ring keeps the lines a sampled launch sent too: a problem of the launch after, outside the sample, goes with
 /// them.
-@Test(.ownFolder) func theRingKeepsTheLinesASampledLaunchSent() throws {
+@Test(.ownFolder) func theRingKeepsTheLinesASampledLaunchSent() async throws {
   let device = try Install()
   try device.keep(rate: 1)
   device.sender.answer = .stored(settings(rate: 0.5))
   let sampled = device.launch()
   sampled.log(.info, "sampled line", site: site)
-  sampled.tickNow()
+  await sampled.tickNow()
   let outside = device.launch()
   outside.log(.error, "card declined", site: site)
-  outside.tickNow()
+  await outside.tickNow()
   #expect(device.sender.sent.last?.messages == ["sampled line", "card declined"])
 }
 
 /// A new install id, made for one that could not be read, samples by no settings the install before it kept: it asks
 /// vigil for its own, which tells vigil of the release it runs.
-@Test(.ownFolder) func aNewInstallIDAsksForItsOwnSettings() throws {
+@Test(.ownFolder) func aNewInstallIDAsksForItsOwnSettings() async throws {
   let device = try Install()
   try device.keep(rate: 1)
   try Data("not-a-uuid".utf8).write(to: device.dir.appending(path: "install_id"))
   device.sender.askAnswer = .later("offline")
-  device.launch().tickNow()
+  await device.launch().tickNow()
   #expect(device.sender.asked.count == 1)
   #expect(device.sender.sent.filter(\.launchStart).isEmpty, "no start: unsampled")
   // no answer came: the launch after it, the new id read back, still takes none
-  device.launch().tickNow()
+  await device.launch().tickNow()
   #expect(device.sender.asked.count == 2)
   #expect(device.sender.sent.filter(\.launchStart).isEmpty, "no start: unsampled")
 }
 
 /// Settings of the id before go whatever they are, a directory in their place too: the launch records, takes none of
 /// them, asks for its own and keeps the answer.
-@Test(.ownFolder) func theSettingsOfTheIDBeforeGoWhateverTheyAre() throws {
+@Test(.ownFolder) func theSettingsOfTheIDBeforeGoWhateverTheyAre() async throws {
   let device = try Install()
   let kept = device.dir.appending(path: "settings")
   try FileManager.default.createDirectory(at: kept, withIntermediateDirectories: true)
@@ -307,7 +316,7 @@ private final class Install: Sendable {
   try Data("not-a-uuid".utf8).write(to: device.dir.appending(path: "install_id"))
   let recorder = device.launch()
   recorder.log(.error, "card declined", site: site)
-  recorder.tickNow()
+  await recorder.tickNow()
   #expect(device.sender.asked.count == 1)
   #expect(device.sender.sent.flatMap(\.loggedErrors).map(\.message) == ["card declined"])
   #expect(KeptSettings.read(in: device.dir)?.settings.rate == 1)
@@ -316,7 +325,7 @@ private final class Install: Sendable {
 
 /// A line at or above the launch's threshold is a logged error; a threshold word this SDK does not know is error, so
 /// no info or warn line sends a report.
-@Test(.ownFolder) func aLineAtOrAboveTheThresholdTakesItsSite() throws {
+@Test(.ownFolder) func aLineAtOrAboveTheThresholdTakesItsSite() async throws {
   for (threshold, logged) in [
     (API.LogSeverity.warn, ["warn", "error", "fatal"]), (.error, ["error", "fatal"]),
     (API.LogSeverity(rawValue: "loud"), ["error", "fatal"]),
@@ -329,7 +338,7 @@ private final class Install: Sendable {
         severity, severity.rawValue,
         site: API.SwiftSite(fileID: "Shop/Pay.swift", function: "pay()", line: line))
     }
-    recorder.tickNow()
+    await recorder.tickNow()
     #expect(
       device.sender.sent.flatMap(\.loggedErrors).map(\.message) == logged,
       "at the threshold \(threshold.rawValue)")
@@ -338,7 +347,7 @@ private final class Install: Sendable {
 
 /// A sampled install sends its launch, its lines and every operation, ok or failed, in the launch's batches; each
 /// operation is one of a trace whose `traceparent` says sampled, with the rate vigil set in its `tracestate`.
-@Test(.ownFolder) func aSampledInstallSendsItsLaunchLinesAndOperations() throws {
+@Test(.ownFolder) func aSampledInstallSendsItsLaunchLinesAndOperations() async throws {
   let device = try Install()
   try device.keep(rate: 1)
   let recorder = device.launch()
@@ -349,7 +358,7 @@ private final class Install: Sendable {
   let sync = recorder.begin("sync", attributes: [:])
   sync.end(.failed(reason: "offline"))
   sync.end()
-  recorder.tickNow()
+  await recorder.tickNow()
   let batches = device.sender.sent
   #expect(batches.map(\.launchStart) == [true, false])
   let operations = batches.flatMap(\.operations)
@@ -369,7 +378,7 @@ private final class Install: Sendable {
 
 /// A line logged while an operation runs carries its trace and span: the operation begun last and not yet ended,
 /// whatever thread logs it; `operations.running` holds the ones running alone.
-@Test(.ownFolder) func anOperationsLinesAreInItsTrace() throws {
+@Test(.ownFolder) func anOperationsLinesAreInItsTrace() async throws {
   let device = try Install()
   try device.keep(rate: 1)
   let recorder = device.launch()
@@ -378,20 +387,20 @@ private final class Install: Sendable {
   let outer = recorder.begin("checkout", attributes: [:])
   recorder.log(.info, "in checkout", site: site)
   let inner = recorder.begin("pay", attributes: [:])
-  let logged = DispatchSemaphore(value: 0)
-  Thread {
-    recorder.log(.info, "in pay, from another thread", site: site)
-    logged.signal()
-  }.start()
-  logged.wait()
+  await withCheckedContinuation { logged in
+    Thread {
+      recorder.log(.info, "in pay, from another thread", site: site)
+      logged.resume()
+    }.start()
+  }
   inner.end()
   recorder.log(.info, "in checkout again", site: site)
-  recorder.settle()
+  await recorder.settle()
   let lines = String(decoding: try Data(contentsOf: running), as: UTF8.self).split(separator: "\n")
   #expect(lines.count == 1, "operations.running holds the ones running alone")
   outer.end()
   recorder.log(.info, "after", site: site)
-  recorder.tickNow()
+  await recorder.tickNow()
   #expect(!FileManager.default.fileExists(atPath: running.path))
   let operations = device.sender.sent.flatMap(\.operations)
   let spans = Dictionary(uniqueKeysWithValues: operations.map { ($0.name, $0.spanID) })
@@ -410,7 +419,7 @@ private final class Install: Sendable {
 /// An operation a killed launch never ended is a failure at the next start, under the launch that began it unless
 /// that one was sampled at another rate than the running launch, its duration to the last line that launch wrote:
 /// under a sampled launch as an operation, else as its problem, one a name with how many, with its context.
-@Test(.ownFolder) func anOperationNotEndedIsAFailureAtTheNextStart() throws {
+@Test(.ownFolder) func anOperationNotEndedIsAFailureAtTheNextStart() async throws {
   let device = try Install()
   let first = device.launch()
   _ = first.begin("checkout", attributes: [:])
@@ -418,12 +427,12 @@ private final class Install: Sendable {
   first.begin("sync", attributes: [:]).end()
   device.clock.now += 5
   first.log(.info, "still paying", site: site)
-  device.kill(first)
+  await device.kill(first)
 
   // the launch that began them was outside the sample: they go under it
   try device.keep(rate: 1)
   let second = device.launch()
-  second.tickNow()
+  await second.tickNow()
   let outside = try #require(device.sender.sent.first { !$0.operations.isEmpty })
   #expect(outside.launch.sampled == false)
   let notEnded = try #require(outside.operations.first)
@@ -435,12 +444,12 @@ private final class Install: Sendable {
   #expect(notEnded.durationMs == 5_000)
   #expect(outside.messages == ["still paying"])
 
-  // sampled at 1, as the next launch: under the launch that began it, a batch each, as together they could pass the cap
+  // sampled at 1, as the next launch: under the launch that began it, a batch each, as together they could pass a batch's limit
   _ = second.begin("pay", attributes: [:])
   _ = second.begin("sync", attributes: [:])
-  device.kill(second)
+  await device.kill(second)
   let third = device.launch()
-  third.tickNow()
+  await third.tickNow()
   #expect(
     device.sender.sent.filter { !$0.operations.isEmpty }.suffix(2).map { $0.operations.map(\.name) }
       == [
@@ -455,9 +464,9 @@ private final class Install: Sendable {
 
   // sampled at 1, the next at 0.9, which vigil may hold alone: the failure goes under the next
   _ = third.begin("upload", attributes: [:])
-  device.kill(third)
+  await device.kill(third)
   try device.keep(rate: 0.9)
-  device.launch().tickNow()
+  await device.launch().tickNow()
   let moved = try #require(device.sender.sent.last { !$0.operations.isEmpty })
   #expect(moved.operations.map(\.name) == ["upload"])
   #expect(moved.launch.sampled)
@@ -467,9 +476,9 @@ private final class Install: Sendable {
   // days old, so none and outside the sample: vigil may not hold that rate, so the failure goes under the next
   let fifth = device.launch()
   _ = fifth.begin("upload", attributes: [:])
-  device.kill(fifth)
+  await device.kill(fifth)
   device.clock.now += 3 * KeptSettings.maxAge
-  device.launch().tickNow()
+  await device.launch().tickNow()
   let stale = try #require(device.sender.sent.last { !$0.operations.isEmpty })
   #expect(stale.launch.sampled == false)
   #expect(stale.launch.rate == 1)
@@ -478,7 +487,9 @@ private final class Install: Sendable {
 /// An install outside the sample sends an operation's problem (a failure, or a run past its name's budget) once a
 /// launch for each name, at the tick, with the times it came, and its context; an operation that is none, nothing.
 /// Its trace says unsampled.
-@Test(.ownFolder) func anOperationsProblemOutsideTheSampleIsSentOnceALaunchWithItsCount() throws {
+@Test(.ownFolder) func anOperationsProblemOutsideTheSampleIsSentOnceALaunchWithItsCount()
+  async throws
+{
   let device = try Install()
   try device.keep(
     rate: 0.5,
@@ -500,9 +511,9 @@ private final class Install: Sendable {
   let slow = recorder.begin("upload", attributes: [:])
   device.clock.now += 0.101
   slow.end()
-  recorder.tickNow()
+  await recorder.tickNow()
   recorder.begin("checkout", attributes: [:]).end(.failed(reason: "declined"))
-  recorder.tickNow()
+  await recorder.tickNow()
   let problems = device.sender.sent.filter { !$0.operations.isEmpty }
   #expect(
     problems.flatMap(\.operations).map { "\($0.name) \($0.count)" } == [
@@ -526,14 +537,14 @@ private final class Install: Sendable {
 
 /// With no settings, an operation's `tracestate` is none: its rate is no rate vigil set. One named "" is not
 /// recorded, said in a line; a name and an attribute are cut to the bytes vigil takes, at a character's start.
-@Test(.ownFolder) func anOperationWithNoSettingsCarriesNoRate() throws {
+@Test(.ownFolder) func anOperationWithNoSettingsCarriesNoRate() async throws {
   let device = try Install()
   let recorder = device.launch()
   let operation = recorder.begin("checkout", attributes: [:])
   #expect(operation.tracestate == nil)
   recorder.begin("", attributes: [:]).end(.failed(reason: "x"))
   recorder.log(.error, "card declined", site: site)
-  recorder.tickNow()
+  await recorder.tickNow()
   #expect(
     device.sender.sent.flatMap(\.messages) == [
       "vigil.operation status=refused reason=empty_name", "card declined",
@@ -556,7 +567,7 @@ private final class Install: Sendable {
 /// What an operation holds is cut to what vigil takes (a name and a key to 128 bytes, a value and a reason to 1,024,
 /// its first 32 attributes), and an app that never ends one cannot grow what the SDK keeps of them: past 100 running,
 /// one more is not recorded, said in a line.
-@Test(.ownFolder) func anOperationIsCutToWhatVigilTakesAndItsRunningOnesAreBounded() throws {
+@Test(.ownFolder) func anOperationIsCutToWhatVigilTakesAndItsRunningOnesAreBounded() async throws {
   let device = try Install()
   try device.keep(rate: 1)
   let recorder = device.launch()
@@ -570,7 +581,7 @@ private final class Install: Sendable {
     _ = recorder.begin("leak", attributes: [:])
   }
   recorder.begin("one too many", attributes: [:]).end()
-  recorder.tickNow()
+  await recorder.tickNow()
   let cut = try #require(device.sender.sent.flatMap(\.operations).first)
   #expect(device.sender.sent.flatMap(\.operations).count == 1)
   #expect(cut.name.utf8.count == 128)
@@ -596,12 +607,12 @@ private final class Install: Sendable {
 
 /// A launch stopped by its disk before its queue opened leaves the operations the launch before never ended: the next
 /// launch records them.
-@Test(.ownFolder) func aLaunchStoppedBeforeItsQueueOpenedLeavesTheNotEndedToTheNext() throws {
+@Test(.ownFolder) func aLaunchStoppedBeforeItsQueueOpenedLeavesTheNotEndedToTheNext() async throws {
   let device = try Install()
   let first = device.launch()
   _ = first.begin("checkout", attributes: [:])
   first.log(.info, "paying", site: site)
-  device.kill(first)
+  await device.kill(first)
   // the next open seals the line into the ring first, which a directory in its place refuses
   let ring = device.dir.appending(path: "ring.lines")
   #expect(
@@ -609,10 +620,10 @@ private final class Install: Sendable {
     "the line is not in the ring before the next open")
   try FileManager.default.createDirectory(
     at: ring.appending(path: "in the way"), withIntermediateDirectories: true)
-  device.launch().settle()
+  await device.launch().settle()
   #expect(device.said.lines.contains { $0.hasPrefix("vigil stopped recording") })
   try FileManager.default.removeItem(at: ring)
-  device.launch().tickNow()
+  await device.launch().tickNow()
   #expect(
     device.sender.sent.flatMap(\.operations).map { "\($0.name) \($0.reason ?? "")" } == [
       "checkout not ended"
@@ -622,17 +633,17 @@ private final class Install: Sendable {
 /// The settings kept name the release they were answered to, and the next launch of another asks again. A batch a
 /// launch of the release before left is sent after the running launch asked: its answer is not kept under that
 /// release, or the next launch would ask once more.
-@Test(.ownFolder) func anOlderReleasesBatchLeavesTheSettingsKeptForTheRunningOne() throws {
+@Test(.ownFolder) func anOlderReleasesBatchLeavesTheSettingsKeptForTheRunningOne() async throws {
   let device = try Install()
   try device.keep(rate: 1, version: "2.1")
   let before = device.launch("2.1")
   before.log(.info, "opened the cart", site: site)
   // killed: its line is left, and its launch's start, to the next launch to send
-  device.kill(before)
+  await device.kill(before)
 
   // outside the sample, the launch of 2.2 sends no batch of its own whose answer is kept last
   try device.keep(rate: 0.001, version: "2.1")
-  device.launch("2.2").tickNow()
+  await device.launch("2.2").tickNow()
   #expect(device.sender.asked.map(\.version) == ["2.2"], "the launch of 2.2 asked")
   let versions = device.sender.sent.map(\.launch.version)
   #expect(versions.contains("2.1"), "the batches of 2.1 were sent after it asked")
