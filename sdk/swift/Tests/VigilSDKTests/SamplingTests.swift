@@ -104,6 +104,15 @@ private final class Install: Sendable {
   }
 }
 
+/// Every install is in the sample at the rate 1, those too whose digest begins with the last prefixes, which a Double
+/// rounds up to 2^64: the first of them, and the last.
+@Test func noDigestFallsOutsideASampleOfAll() {
+  for lastBytes: [UInt8] in [[0xFC, 0x00], [0xFF, 0xFF]] {
+    let digest = [UInt8](repeating: 0xFF, count: 6) + lastBytes + [UInt8](repeating: 0, count: 24)
+    #expect(Sampling.fraction(ofDigest: digest) == 1.0.nextDown, "\(lastBytes)")
+  }
+}
+
 /// An operation's `tracestate` writes its launch's rate as both SDKs do: the shortest decimal that reads back as it,
 /// in plain digits, where Swift's own text writes `1e-05`.
 @Test func aRateIsWrittenInPlainDigitsInTheTracestate() throws {
