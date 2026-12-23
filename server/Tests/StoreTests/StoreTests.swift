@@ -1959,6 +1959,40 @@ final class QueryEnd: Sendable {
   }
 }
 
+/// What is added to a row that holds the most a stored count says leaves it there, whichever count it is.
+@Test func aStoredCountStaysAtTheMostARowHolds() async throws {
+  try await withStore { store, _ in
+    try await store.write { tx in
+      _ = try tx.insertProject(slug: "a")
+      _ = try tx.ensureService(project: project, name: "shop-api")
+      let release = try tx.release(service: service, version: "1", build: "", debugIDs: [])
+      let group = try tx.group(
+        service: service, fingerprint: "one", title: "one", outcome: .loggedError, release: release)
+      for (count, isHeld) in [(maxStoredCount - 1, false), (1, true), (maxStoredCount, true)] {
+        let events = try tx.countErrors(
+          count, in: group, release: release, instance: "i", launch: launch, at: now)
+        #expect((events == maxStoredCount) == isHeld, "\(count) more made \(events)")
+        try tx.countProblems(
+          count, of: "pay", origin: service, service: service, release: release, at: now)
+      }
+      try tx.countOperation(
+        CountedOperation(
+          name: "pay", durationMicroseconds: 1, failed: true, overBudget: false,
+          weight: Estimated(weight: 1), origin: service), service: service, release: release,
+        at: now)
+    }
+    let counts = try await store.read { tx in
+      try tx.db.rows(
+        """
+        SELECT count AS most FROM error_minutes UNION ALL SELECT events FROM group_releases
+        UNION ALL SELECT count FROM group_shares UNION ALL SELECT problems FROM operation_minutes
+        """
+      ).map { try $0["most"] as Int }
+    }
+    #expect(counts == Array(repeating: maxStoredCount, count: 5))
+  }
+}
+
 private func storedOperation(_ trace: String, span: Int, reason: String?) -> StoredOperationInput {
   StoredOperationInput(
     name: "pay", span: SpanRef(traceID: trace, spanID: "\(span)"), parentSpanID: nil,

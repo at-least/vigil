@@ -65,12 +65,12 @@ private func groupColumns(of kind: ServiceKind, releases limit: Int) -> [Column<
   let instances = kind == .app ? "installs" : "processes"
   return [
     .own("id") { String($0.id.rawValue) }, .own("outcome") { $0.outcome.rawValue },
-    .own("events") { String($0.events) }, .own(instances) { shown($0.installs) },
+    .own("events") { shown(problems: $0.events) }, .own(instances) { shown($0.installs) },
     .own(
       "events/\(instances)@r",
       each: { group in
         group.byRelease.prefix(limit).map {
-          "\($0.events)/\(shown($0.installs))@\($0.release.rawValue)"
+          "\(shown(problems: $0.events))/\(shown($0.installs))@\($0.release.rawValue)"
         } + (group.byRelease.count > limit ? ["older"] : [])
       }, atMost: maxFieldBytes),
     .untrusted("title") { $0.title },
@@ -206,7 +206,7 @@ extension Answer {
       "hours", Array(hours.prefix(maxHourRows)),
       [
         .own("hour") { shown(Timestamp(rawValue: $0.hour * 3_600_000_000)) },
-        .own("events") { String($0.events) },
+        .own("events") { shown(problems: $0.events) },
       ], isCut: hours.count > maxHourRows
     ) { "the newest \($0) hours with events shown, and an earlier --to has those before" }
   }
@@ -245,7 +245,7 @@ private func operationColumns<Row>(_ part: @escaping (Row) -> OperationPart) -> 
     .own("failed") { share($0, \.failed) }, .own("over_budget") { share($0, \.overBudget) },
     .own("p50") { part($0).durations.percentile(0.5).map(shownMilliseconds) },
     .own("p95") { part($0).durations.percentile(0.95).map(shownMilliseconds) },
-    .own("problems") { String(part($0).problems.problems) },
+    .own("problems") { shown(problems: part($0).problems.problems) },
   ]
 }
 

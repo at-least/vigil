@@ -183,10 +183,12 @@ func rateWords(_ evidence: FindingEvidence) -> String? {
   switch evidence {
   case .untracked(let week):
     let over = week.exposure.estimated.weight
-    return over > 0 ? percent(Double(week.events) / over) : nil
+    return over > 0 ? percent(Double(week.events) / over, ofProblems: week.events) : nil
   case .regression(let found, _):
     func rate(over: Double) -> String? {
-      over > 0 ? "\(percent(found.unsmoothed / over))>\(percent(Double(found.after) / over))" : nil
+      guard over > 0 else { return nil }
+      return percent(found.unsmoothed / over, ofProblems: found.before) + ">"
+        + percent(Double(found.after) / over, ofProblems: found.after)
     }
     switch found.subject {
     case .group:

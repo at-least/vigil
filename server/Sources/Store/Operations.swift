@@ -91,7 +91,7 @@ extension WriteTx {
     let bucket = "$.\"\(durationBucket(of: operation.durationMicroseconds))\""
     let weight = operation.weight?.weight ?? 0
     let durations: SQL = isSampled ? "json_set('{}', \(bucket), \(weight))" : "'{}'"
-    let added: SQL =
+    let durationsAdded: SQL =
       isSampled
       ? """
       json_set(durations, \(bucket), COALESCE(json_extract(durations, \(bucket)), 0) + \(weight))
@@ -104,8 +104,8 @@ extension WriteTx {
       \(operation.origin.rawValue), \(isSampled ? 1 : 0), \(isSampled && operation.failed ? 1 : 0),
       \(isSampled && operation.overBudget && !operation.failed ? 1 : 0), \(sql: durations), \(isProblem ? 1 : 0))
       ON CONFLICT DO UPDATE SET count = count + excluded.count, failed = failed + excluded.failed,
-      over_budget = over_budget + excluded.over_budget, durations = \(sql: added),
-      problems = problems + excluded.problems
+      over_budget = over_budget + excluded.over_budget, durations = \(sql: durationsAdded),
+      \(sql: added(to: "problems"))
       """)
   }
 }
@@ -123,7 +123,7 @@ extension WriteTx {
       over_budget, durations, problems)
       VALUES (\(service.rawValue), \(name), \(now.minute), \(release.rawValue), \(origin.rawValue), 0, 0, 0,
       '{}', \(count))
-      ON CONFLICT DO UPDATE SET problems = problems + excluded.problems
+      ON CONFLICT DO UPDATE SET \(sql: added(to: "problems"))
       """)
   }
 }

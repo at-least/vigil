@@ -184,9 +184,11 @@ private func statusAnswer(_ status: ServerStatus, asked: String?, shortened: [St
       .own("errors_per_session_or_root") {
         sides($0.1.newest) { side in
           let errors = side.errors.problems
+          let units = side.exposure.units.estimated.weight
           // none sampled has no rate, and its errors came all the same
-          return share(Double(errors), of: side.exposure.units)
-            ?? (errors > 0 ? "\(errors)_errors" : nil)
+          return units > 0
+            ? percent(Double(errors) / units, ofProblems: errors)
+            : errors > 0 ? "\(shown(problems: errors))_errors" : nil
         }
       },
       .own("failed_or_over_budget") { service in

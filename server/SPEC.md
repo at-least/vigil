@@ -268,7 +268,9 @@ them all again.
   sampled one weighs 1/rate, a problem too, as it is one of the sample there; `problems` every failed or over-budget one
   however it came, a server's counted problems included (5.4), which `untracked` and the brief read; a name past the
   service's `maxOperationNames` is counted as `(other)`, 5.1), and `operation_names(service, name)`, the names that hold
-  those places, one left without a count by the sweep giving up its own. `error_minutes` is indexed by (release, minute)
+  those places, one left without a count by the sweep giving up its own. A row's problems (`count`, `events`, `problems`)
+  stay at `maxStoredCount`, so no sum of them passes an Int64, where SQLite's SUM fails; a count, or a rate of one, that
+  a row at the most may have cut (`isAtLeast`) is said as `>=` in an answer and as "at least" in a brief. `error_minutes` is indexed by (release, minute)
   too, as `status` reads a day of a service's errors and the table's key begins with the group.
 - `service_days(service, day, origin, rows, sampled, whole)`: the rows a day's batches of the service wrote, by the
   service whose rate sampled them, written with them, once a batch for each such service. `sampled` counts those that
@@ -1631,7 +1633,9 @@ Each was met in the Go server this one replaces or in the Swift ports, but 16, w
     conversions. A file that does not import Domain is not held: none of those under Sources but the harness's has a
     Double to convert.
     A `SamplingRate` is `SamplingRate.least` at the lowest, wherever it comes from (`service set`, a batch, a stored
-    row), so a record's weight is bounded where it is read, and so is each sum of weights.
+    row), so a record's weight is bounded where it is read, and so is each sum of weights. SQLite fails a sum that
+    passes an Int64, and the pass that asked it with it: a row a caller's own number is added to stays at
+    `maxStoredCount` (section 3).
 
 ## 8. How it is verified
 

@@ -664,7 +664,7 @@ private func golden(_ name: String, recording markdown: String) throws -> String
   untracked.opening = .untracked(
     week, since: Look(deploy: held, evidence: lacking, found: regression))
   let risen = render(untracked)
-  #expect(risen.utf8.count <= maxBriefBytes)
+  #expect(risen.utf8.count <= maxBriefBytes, "\(risen.utf8.count)")
   #expect(risen.hasSuffix(nextText(untracked, floor)))
   #expect(nextText(untracked, floor).contains("but the one the Verdict shows"))
   // and one no look found risen, though a thousand deploys' looks saw it again

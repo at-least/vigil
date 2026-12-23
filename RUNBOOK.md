@@ -511,7 +511,7 @@ WHERE json_type(symbolication,'$.raw') IS NOT NULL OR json_type(symbolication,'$
 SELECT kind, debug_id, datetime(uploaded_at/1000000,'unixepoch'), blob_key FROM symbol_files WHERE project_id = ?;
 ```
 
-11. Events counted against bodies kept:
+11. Events counted against bodies kept (a row's events stay at `maxStoredCount`, so that many may be more):
 
 ```sql
 SELECT g.id, substr(g.title,1,50), r.version, gr.events,

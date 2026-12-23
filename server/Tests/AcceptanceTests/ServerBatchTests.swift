@@ -157,6 +157,71 @@ private func settings(_ server: Server, key: String, process: API.ServerProcess)
   }
 }
 
+/// A row of counts stays at the most it holds, so no sum over them passes what SQLite adds up. An answer and a brief say
+/// such a count, and a rate of it, as at least that, and never as the number.
+@Test func aCountPastWhatARowHoldsIsSaidToBeAtLeastThat() async throws {
+  let credentials = Credentials()
+  func counted(_ subject: API.CountedSubject) -> [API.ServerRecord] {
+    [.counted(API.CountedProblems(of: subject, count: 1_000_000_000))]
+  }
+  try await hourly([
+    { server in
+      _ = try await createProject(server, "shop")
+      let key = try await createServerKey(server, "shop")
+      let agent = try await createToken(server, "daily-agent")
+      await credentials.set(key: key, ci: "", agent: agent)
+      let root = API.Span(
+        spanID: "00f067aa0ba902b7", parent: nil, name: "GET /orders",
+        start: at(runStartMilliseconds), durationMicroseconds: 1_500, outcome: .ok, reason: nil,
+        isPastBudget: false, attributes: [])
+      let trace = API.ServerRecord.trace(
+        API.TracePart(
+          traceID: "4bf92f3577b34da6a3ce929d0e0e4736", origin: "shop-api", sampledAt: 1,
+          spans: [root], lines: []))
+      let errors = API.CountedSubject.loggedError(
+        API.CountedError(
+          site: API.ServerSite(fileID: "Shop/Orders.swift", function: "place(_:)", line: 41),
+          severity: .error, message: "no stock"))
+      let failures = API.CountedSubject.operation(
+        API.CountedOperation(name: "GET /orders", origin: "shop-api"))
+      let process = process()
+      // twice in one minute, so the second finds a row that already holds the most
+      for records in [
+        [trace], counted(errors), counted(failures), counted(errors), counted(failures),
+      ] {
+        let sent = try await send(server, key: key, records, process: process)
+        #expect(sent.status == 200, "\(String(decoding: sent.body, as: UTF8.self))")
+      }
+      let asked = ["--project", "shop", "--service", "shop-api"] + wholeRun
+      let groups = try await lines(server, token: agent, ["groups"] + asked)
+      #expect(try groups.records("groups").values("events") == [">=1000000000"])
+      #expect(
+        try groups.records("groups").values("events/processes@r") == [">=1000000000/1@1"])
+      let group = try await lines(server, token: agent, ["groups", "--group", "1"] + asked)
+      #expect(try group.records("hours").values("events") == [">=1000000000"])
+      let operations = try await lines(server, token: agent, ["operations"] + asked)
+      #expect(try operations.records("operations").values("problems") == [">=1000000000"])
+      let status = try await lines(server, token: agent, ["status"])
+      #expect(
+        try status.records("services").values("errors_per_session_or_root")
+          == ["none>>=100000000000%"])
+    },
+    { server in
+      let agent = await credentials.agent
+      let found = try await lines(server, token: agent, ["findings"])
+      #expect(
+        try found.records("findings").values("rate") == [">=100000000000%", ">=100000000000%"])
+      let ofGroup = try await brief(server, token: agent, "1")
+      #expect(ofGroup.contains(": at least 1000000000 events from 1 processes"), "\(ofGroup)")
+      #expect(ofGroup.contains("\"\(c1)\": at least 1000000000\n"), "\(ofGroup)")
+      let ofOperation = try await brief(server, token: agent, "2")
+      #expect(ofOperation.contains(": at least 1000000000, in 1.0 runs"), "\(ofOperation)")
+      #expect(
+        ofOperation.contains("at least 1000000000 problems in all"), "\(ofOperation)")
+    },
+  ])
+}
+
 /// An app's failed request and what the server did for it, sent by each in a batch of its own, read back as one tree:
 /// the server's root stands under the app's operation, whichever arrived first, and another project's trace of the same
 /// id is not in it.

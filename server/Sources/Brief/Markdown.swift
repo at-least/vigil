@@ -46,7 +46,7 @@ let trims = [
 /// test of every field at its caps holds it).
 let floor = Trim(
   samples: 0, frames: 0, operations: 0, lines: 0, logEntries: 1, gaps: 0, commits: 3, releases: 0,
-  rows: 1, quotedBytes: 80, noteBytes: 400)
+  rows: 1, quotedBytes: 80, noteBytes: 380)
 
 /// The most bytes of a name a brief quotes: a version, a build, an OS version, a device, an attribute's key. A commit's
 /// whole id, which a server's version is, and an R8 mapping's debug id fit, each a SHA-256 in hex at most.
@@ -207,7 +207,7 @@ func markdown(_ brief: Brief, _ trim: Trim) -> String {
         "first release: " + releaseText(group.firstRelease),
       ]
         + group.byRelease.suffix(trim.rows).map {
-          "\(releaseText($0.release)): \($0.events)"
+          "\(releaseText($0.release)): \(problems($0.events))"
         })
         .joined(separator: "\n"))
     if !unreadBefore.isEmpty {
@@ -292,7 +292,7 @@ func markdown(_ brief: Brief, _ trim: Trim) -> String {
       ? "None.\n"
       : fenced(
         brief.ranOn.rows.prefix(trim.rows).map {
-          "\($0.dimension) \(name($0.value)): \($0.count)"
+          "\($0.dimension) \(name($0.value)): \(problems($0.count))"
         }
         .joined(separator: "\n"))
     if let (shown, count) = cutOf(brief.ranOn, trim) {
@@ -380,7 +380,8 @@ func subjectWords(_ subject: FindingSubject) -> String {
 /// What a look compared, in the rule's own unit.
 func foundText(_ found: Regression) -> String {
   let counts =
-    "\(found.after) after, \(found.before) before, \(tenths(found.expected)) expected"
+    "\(problems(found.after)) after, \(problems(found.before)) before, "
+    + "\(isAtLeast(found.before) ? "at least " : "")\(tenths(found.expected)) expected"
   switch found.subject {
   case .group(let group, let rule):
     return "\(rule.rawValue), group \(group.rawValue)'s events: \(counts)."
@@ -411,13 +412,13 @@ func untrackedText(_ week: Untracked, of kind: ServiceKind) -> String {
   case .group(let group, let installs):
     return
       "The daily pass found group \(group.rawValue), which no finding had named, with events from "
-      + "\(time): \(week.events) events from "
+      + "\(time): \(problems(week.events)) events from "
       + "\(installs.isAtLeast ? "at least " : "")\(installs.installs) "
       + (kind == .app ? "installs" : "processes") + ".\n"
   case .operation:
     return
       "The daily pass found an operation, named below, which no finding had named, with problems (failed, or past "
-      + "its time budget) from \(time): \(week.events), in \(tenths(week.exposure.estimated.weight)) runs "
+      + "its time budget) from \(time): \(problems(week.events)), in \(tenths(week.exposure.estimated.weight)) runs "
       + "(\(week.exposure.sampled.records) sampled).\n"
   }
 }
@@ -431,7 +432,7 @@ func operationText(_ operation: OperationFacts, _ trim: Trim) -> String {
     let runs =
       "\(releaseText(row.release)): \(tenths(counts.count.estimated.weight)) runs "
       + "(\(counts.count.sampled.records) sampled, \(counts.failed.records) of them problems), "
-      + "\(counts.problems.problems) problems in all"
+      + "\(problems(counts.problems.problems)) problems in all"
     guard let p50 = counts.durations.percentile(0.5), let p95 = counts.durations.percentile(0.95)
     else { return runs }
     return "\(runs), p50 \(shownMilliseconds(p50)), p95 \(shownMilliseconds(p95))"
@@ -477,7 +478,7 @@ func groupLines(_ lines: [GroupLine], _ trim: Trim) -> String {
   guard !lines.isEmpty else { return "None.\n" }
   return fenced(
     lines.prefix(trim.rows).map {
-      "group \($0.id.rawValue), \($0.events) events: \(quoted($0.title, atMost: trim.quotedBytes))"
+      "group \($0.id.rawValue), \(problems($0.events)) events: \(quoted($0.title, atMost: trim.quotedBytes))"
     }
     .joined(separator: "\n"))
 }
@@ -1043,6 +1044,11 @@ func originsText(_ operation: OperationFacts, by found: Regression, rows: Int) -
         .map {
           "\($0.service): \(runs($0.after)) after, \(runs($0.before)) before"
         }.joined(separator: "\n")) + "\n"
+}
+
+/// A count of problems: `12`, or `at least 1000000000` where a row may hold less than came (`isAtLeast`).
+func problems(_ count: Int) -> String {
+  (isAtLeast(count) ? "at least " : "") + String(count)
 }
 
 /// One decimal, the same in every locale.

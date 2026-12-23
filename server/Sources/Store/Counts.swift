@@ -27,6 +27,12 @@ public enum StoreError: Error, Equatable, Sendable {
   case unknownValue(column: String, type: String)
 }
 
+/// What an upsert sets the count `column` of problems to: the row's with what was to be inserted, `maxStoredCount` at the
+/// most.
+func added(to column: String) -> SQL {
+  "\(identifier: column) = MIN(\(identifier: column) + excluded.\(identifier: column), \(maxStoredCount))"
+}
+
 extension WriteTx {
   /// The group of the fingerprint, adding it with `release` as the release of its first production report.
   public func group(
@@ -73,13 +79,13 @@ extension WriteTx {
       """
       INSERT INTO error_minutes (group_id, release_id, minute, count)
       VALUES (\(group.rawValue), \(release.rawValue), \(now.minute), \(count))
-      ON CONFLICT DO UPDATE SET count = count + excluded.count
+      ON CONFLICT DO UPDATE SET \(sql: added(to: "count"))
       """)
     try db.execute(
       """
       INSERT INTO group_releases (group_id, release_id, events)
       VALUES (\(group.rawValue), \(release.rawValue), \(count))
-      ON CONFLICT DO UPDATE SET events = events + excluded.events
+      ON CONFLICT DO UPDATE SET \(sql: added(to: "events"))
       """)
     try db.execute(
       """
@@ -95,7 +101,7 @@ extension WriteTx {
         """
         INSERT INTO group_shares (group_id, dimension, value, count)
         VALUES (\(group.rawValue), \(dimension), \(value), \(count))
-        ON CONFLICT DO UPDATE SET count = count + excluded.count
+        ON CONFLICT DO UPDATE SET \(sql: added(to: "count"))
         """)
     }
     return try db.value(

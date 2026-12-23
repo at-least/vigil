@@ -11,6 +11,16 @@ func counted(_ count: Int, _ noun: String) -> String {
   "\(count) \(noun)\(count == 1 ? "" : "s")"
 }
 
+/// A count of problems: `12`, or `>=1000000000` where a row may hold less than came (`isAtLeast`).
+func shown(problems count: Int) -> String {
+  (isAtLeast(count) ? ">=" : "") + String(count)
+}
+
+/// `share`, a rate of `count` problems, as a percentage: `>=12%` where a row may hold less than came.
+func percent(_ share: Double, ofProblems count: Int) -> String {
+  (isAtLeast(count) ? ">=" : "") + percent(share)
+}
+
 /// A share or a rate as a percentage, with one digit past the point under 10 and two under 1.
 func percent(_ share: Double) -> String {
   let hundredths = (share * 10_000).rounded()

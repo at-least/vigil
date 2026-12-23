@@ -340,7 +340,7 @@ private func refusal(_ records: API.ServerRecord..., process: API.ServerProcess 
   #expect(
     refusal(counted(failures, 0))
       == .under(parameter: "records[0].counted.count", value: 0, least: 1))
-  // a stored sum past an Int64 is read by nothing again: the bound is of a batch, however many records say it
+  // a row holds no more than this, so a batch that says more is refused and not cut: however many records say it
   #expect(
     refusal(counted(failures, 1_000_000_001))
       == .over(
@@ -365,7 +365,7 @@ private func refusal(_ records: API.ServerRecord..., process: API.ServerProcess 
   var sum = Int64(maxCountedProblems)
   for factor in [callsPerProjectPerSecond, 86_400, keptDays + 1] {
     let (product, passes) = sum.multipliedReportingOverflow(by: Int64(factor))
-    #expect(!passes, "lower maxCountedProblems, or what was raised beside it")
+    #expect(!passes, "lower maxStoredCount, or what was raised beside it")
     sum = product
   }
 }
