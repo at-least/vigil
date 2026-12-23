@@ -36,7 +36,8 @@ public enum Unresolved: String, Error, Equatable, Sendable, Codable, CaseIterabl
   case notALoggedError
   /// The body's file is gone: nothing can read the report again.
   case bodyMissing
-  /// Reading the body, or naming its frames with its symbol files, took more work than a report of its size needs.
+  /// Reading the body took more work than a report of its size needs, or its symbol files together are larger than a
+  /// report's may be.
   case tooMuchWork
 }
 
@@ -200,7 +201,8 @@ public enum Naming: Equatable, Sendable, Codable {
   case named(by: DebugID)
   /// The symbol file was there and named nothing at the frame: a reader's gap, or the wrong file.
   case unnamed(DebugID)
-  /// The symbol file was there and does not parse.
+  /// The symbol file was there and could not be read, or took more work than it may, reading it or looking frames up in
+  /// it; the journal says which.
   case unreadable(DebugID)
   case noSymbolFile(DebugID)
 }

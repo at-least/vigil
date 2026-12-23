@@ -4,8 +4,9 @@ import Domain
 import Foundation
 import Reports
 import Retrace
-import Symbolicate
 import Testing
+
+@testable import Symbolicate
 
 let craftedID = String(repeating: "ab", count: 32)
 
@@ -47,4 +48,144 @@ private func processorTime(_ body: () throws -> Void) rethrows -> Duration {
     #expect(resolved.exceptions.count == 65)
   }
   #expect(whole < oneParse * 10, "\(whole) for the report, \(oneParse) for one parse")
+}
+
+private let craftedLibrary = DebugID(kind: .elf, id: Crafted.elfBuildID)
+private let craftedMapping = DebugID(kind: .r8Mapping, id: craftedID)
+
+private func crash(at offsets: [Int]) throws -> SentReport {
+  try readReport(
+    .androidExit,
+    body: exitBody(
+      reason: 5, trace: Crafted.tombstone(at: offsets, buildID: Crafted.elfBuildID)))
+}
+
+private func javaCrash(frames: [String]) throws -> SentReport {
+  try readReport(
+    .androidExit,
+    body: exitBody(
+      reason: 4,
+      javaStackTrace: "java.lang.Error: x\n"
+        + frames.map { "\tat \($0)(r8-map-id-\(craftedID):1)\n" }.joined()))
+}
+
+/// A file that does not parse is said once with its reason, however many frames name it.
+@Test func anUnreadableFileIsSaidOnceWithItsReason() throws {
+  var budget = WorkBudget(reading: 0)
+  let read = try symbolicate(
+    try crash(at: [0x10, 0x20]), files: [craftedLibrary: Array("no ELF".utf8)], budget: &budget,
+    sharing: maxBytes)
+  #expect(Namings(read.resolved).unreadable == 2)
+  #expect(read.unreadableFiles.map(\.file) == [craftedLibrary])
+  #expect(read.unreadableFiles.first?.reason.hasPrefix("malformed symbol file: ") == true)
+}
+
+/// A mapping whose parse passes its budget is unreadable, with which of the two it passed and the limit.
+@Test func aFilePastItsBudgetIsSaidWithTheBudgetItPassed() throws {
+  let mapping = Crafted.mappingOfBlankLines(lines: 10_000, mapID: craftedID)
+  let steps = WorkBudget(reading: mapping.count).stepsLimit
+  var budget = WorkBudget(reading: 0)
+  let read = try symbolicate(
+    try javaCrash(frames: ["a.a"]), files: [craftedMapping: mapping], budget: &budget,
+    sharing: maxBytes)
+  #expect(Namings(read.resolved).unreadable == 1)
+  #expect(
+    read.unreadableFiles == [
+      UnreadableFile(
+        file: craftedMapping,
+        reason:
+          "past its budget: reading it takes more than \(steps) steps, more than an input of its size needs"
+      )
+    ])
+}
+
+/// Each of a library's functions has a name past its budget: the frames whose names the report's lookups still held are
+/// given raw, the next leaves the file unreadable, and the report is answered whole.
+@Test func aLibraryWhoseLookupsPassTheReportsBudgetIsUnreadableFromThere() throws {
+  let costly = Crafted.cxxNameOfSharedClosures(levels: 28)
+  let library = Crafted.elfFunctions(named: [String](repeating: costly, count: 5))
+  let ofTwoNames = 5 * WorkBudget.ofAName.stepsLimit / 2
+  var budget = WorkBudget(bytes: 1 << 20, steps: ofTwoNames)
+  let read = try symbolicate(
+    try crash(at: [0x10, 0x20, 0x30, 0x40, 0x50]), files: [craftedLibrary: library],
+    budget: &budget, sharing: maxBytes)
+  let frames = nativeFrames(read.resolved)
+  #expect(frames.prefix(2).allSatisfy { $0.function == costly })
+  #expect(
+    frames.map(\.naming) == [.named(by: craftedLibrary), .named(by: craftedLibrary)]
+      + [Naming](repeating: .unreadable(craftedLibrary), count: 3))
+  #expect(
+    read.unreadableFiles == [
+      UnreadableFile(
+        file: craftedLibrary,
+        reason:
+          "past its budget: looking up the report's frames takes more than \(ofTwoNames) steps, more than a report of its size needs"
+      )
+    ])
+}
+
+/// A mapping whose one method becomes more than the report's lookups may hold is unreadable from the frame that asked, and
+/// what was named before stays.
+@Test func aMappingWhoseLookupsPassTheReportsBudgetIsUnreadableFromThere() throws {
+  let mapping =
+    Crafted.mappingOfLongName(length: 100_000, mapID: craftedID)
+    + Array("com.example.Cart -> b:\n    void load() -> c\n".utf8)
+  var budget = WorkBudget(bytes: 1 << 20, steps: 1 << 20)
+  let read = try symbolicate(
+    try javaCrash(frames: ["b.c", "a.a", "b.c"]), files: [craftedMapping: mapping], budget: &budget,
+    sharing: maxBytes)
+  let frames = read.resolved.exceptions.flatMap(\.frames)
+  #expect(
+    frames.map(\.naming) == [
+      .named(by: craftedMapping), .unreadable(craftedMapping), .unreadable(craftedMapping),
+    ])
+  #expect(
+    read.unreadableFiles.map(\.reason) == [
+      "past its budget: looking up the report's frames takes more than \(1 << 20) bytes, more than a report of its size needs"
+    ])
+}
+
+/// The files of one report share the steps of one file as large as all of them, so a report naming many small files, each
+/// built to spend a small file's budget, takes no longer than one.
+@Test func aReportsSymbolFilesShareTheStepsOfTheirParsing() throws {
+  let ids = (0..<6).map { String(repeating: "\($0)", count: 64) }
+  let report = try readReport(
+    .androidExit,
+    body: exitBody(
+      reason: 4,
+      javaStackTrace: "java.lang.Error: x\n"
+        + ids.map { "\tat a.a(r8-map-id-\($0):1)\n" }.joined()))
+  // each takes some 4 million steps of the 16 million a small file may
+  let files = Dictionary(
+    uniqueKeysWithValues: ids.map {
+      (DebugID(kind: .r8Mapping, id: $0), Crafted.mappingOfBlankLines(lines: 1_400, mapID: $0))
+    })
+  var budget = WorkBudget(reading: 0)
+  let read = try symbolicate(report, files: files, budget: &budget, sharing: maxBytes)
+  #expect(read.unreadableFiles.map(\.file.id) == Array(ids.suffix(2)))
+  #expect(
+    read.unreadableFiles.allSatisfy {
+      $0.reason.hasSuffix("steps, what the report's symbol files left of what they share")
+    })
+}
+
+/// The files the acceptance tests upload and send, which take nothing of the server's package but what a user has.
+@Test func theCraftedFixturesAreWhatTheCodeMakes() throws {
+  let name = Crafted.cxxNameOfSharedClosures(levels: 28)
+  let made = [
+    "shared-closures.so": Crafted.elfFunctions(named: [name, "_Z4nextv"]),
+    "shared-closures-tombstone.pb": Crafted.tombstone(
+      at: [0x10, 0x20], buildID: Crafted.elfBuildID),
+  ]
+  for (file, bytes) in made {
+    let held = testdata.appending(path: "crafted/\(file)")
+    guard (try? Data(contentsOf: held)) != Data(bytes) else {
+      continue
+    }
+    Issue.record(
+      """
+      \(held.path) is not what CraftedInputs makes. Where the change to CraftedInputs is meant, write it anew:
+      echo \(Data(bytes).base64EncodedString()) | base64 -d > \(held.path)
+      """)
+  }
 }

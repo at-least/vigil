@@ -19,7 +19,7 @@ func readReport(_ kind: ReportKind, body: Data) throws(Unresolved) -> SentReport
 /// `symbolicate` within a budget a small report has, as the worker reads it.
 func resolve(_ report: SentReport, files: [DebugID: [UInt8]]) throws(Unresolved) -> Resolved {
   var budget = WorkBudget(reading: 0)
-  return try symbolicate(report, files: files, budget: &budget, sharing: maxBytes)
+  return try symbolicate(report, files: files, budget: &budget, sharing: maxBytes).resolved
 }
 
 func diagnostic() throws -> SentReport {
@@ -63,15 +63,26 @@ func nativeFrames(_ resolved: Resolved) -> [NativeFrame] {
   let report = try readReport(
     .androidExit, body: exitBody(reason: 5, trace: read("android/tombstone.pb")))
   let library = try read("symbolicate/libcrasher.so")
-  func named(sharing: Int) throws -> Int {
+  func symbolicated(sharing: Int) throws -> (named: Int, unreadable: [UnreadableFile]) {
     var budget = WorkBudget(reading: 0)
-    let resolved = try symbolicate(
+    let read = try symbolicate(
       report, files: [crasher: library], budget: &budget, sharing: sharing)
-    return Namings(resolved).named
+    return (Namings(read.resolved).named, read.unreadableFiles)
   }
-  #expect(try named(sharing: maxBytes) == 2)
+  let whole = try symbolicated(sharing: maxBytes)
+  #expect(whole.named == 2)
+  #expect(whole.unreadable == [])
   // the file alone, with nothing left to parse it with
-  #expect(try named(sharing: library.count) == 0)
+  let alone = try symbolicated(sharing: library.count)
+  #expect(alone.named == 0)
+  #expect(
+    alone.unreadable == [
+      UnreadableFile(
+        file: crasher,
+        reason:
+          "past its budget: reading it takes more than 0 bytes, what the report's symbol files left of what they share"
+      )
+    ])
 }
 
 /// Symbol files that hold more bytes together than the report's allowance leave it tooMuchWork, as files past
@@ -88,9 +99,9 @@ func nativeFrames(_ resolved: Resolved) -> [NativeFrame] {
       report, files: files, budget: &budget, sharing: library.count + 9)
   }
   var within = WorkBudget(reading: 0)
-  let resolved = try symbolicate(
+  let read = try symbolicate(
     report, files: files, budget: &within, sharing: library.count + 10)
-  #expect(Namings(resolved).named == 0)
+  #expect(Namings(read.resolved).named == 0)
 }
 
 @Test func aFrameWhoseFileNamesNothingIsUnnamed() throws {
@@ -167,27 +178,4 @@ func nativeFrames(_ resolved: Resolved) -> [NativeFrame] {
   let report = try readReport(.androidExit, body: exitBody(reason: 4, javaStackTrace: stack))
   let resolved = try resolve(report, files: [DebugID(kind: .r8Mapping, id: id): mapping])
   #expect(resolved.exceptions.map(\.frames.count) == [maxFramesPerException])
-}
-
-@Test func theNamingsNameEachUnreadableFileOnce() {
-  let broken = DebugID(kind: .elf, id: "ab12")
-  let other = DebugID(kind: .r8Mapping, id: "cd34")
-  func frame(_ naming: Naming) -> Frame {
-    .native(
-      NativeFrame(
-        binary: "libshop.so", offset: 8, function: nil, file: nil, line: nil, naming: naming))
-  }
-  let resolved = Resolved(
-    outcome: .crash, unreadTrace: nil,
-    exceptions: [
-      Thrown(
-        type: "SIGSEGV", message: nil,
-        frames: [
-          frame(.unreadable(broken)), frame(.asSent), frame(.unreadable(other)),
-          frame(.unreadable(broken)),
-        ])
-    ])
-  let namings = Namings(resolved)
-  #expect(namings.unreadable == 3)
-  #expect(namings.unreadableFiles == [broken, other])
 }

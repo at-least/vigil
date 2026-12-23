@@ -6,11 +6,12 @@ import Grouping
 import Keep
 import Reports
 import Store
-import Symbolicate
+public import Symbolicate
 
 /// What the worker did with one report.
 public enum WorkerStep: Equatable, Sendable {
-  case symbolicated(ReportID, Resolved)
+  /// The symbol files that could not be read are the journal's alone: the frames stored name them, and not why.
+  case symbolicated(ReportID, Resolved, unreadableFiles: [UnreadableFile])
   case unresolved(ReportID, Unresolved)
   /// A file it needs could not be read: `cause` is the error, for the journal.
   case failed(ReportID, FailedRead, cause: String)
@@ -62,8 +63,9 @@ extension Service {
         held += bytes.count
         files[file.debugID] = bytes
       }
+      let read = try symbolicate(sent, files: files, budget: &budget, sharing: sharing)
       step = .symbolicated(
-        waiting.id, try symbolicate(sent, files: files, budget: &budget, sharing: sharing))
+        waiting.id, read.resolved, unreadableFiles: read.unreadableFiles)
     } catch let unresolved as Unresolved {
       step = .unresolved(waiting.id, unresolved)
     } catch let unread as FileUnread {
@@ -92,7 +94,7 @@ extension Service {
     _ step: WorkerStep, of waiting: WaitingReport, symbolless: [String], tx: WriteTx
   ) throws -> Bool {
     switch step {
-    case .symbolicated(let id, let resolved):
+    case .symbolicated(let id, let resolved, _):
       try tx.setSymbolication(.done(resolved), of: id)
       return try settle(waiting, resolved, symbolless: symbolless, tx: tx)
     case .unresolved(let id, let reason):

@@ -380,7 +380,12 @@ compares them with the server's events.
 - `worker: symbolicated` (`report`, `outcome`, `named`, `unnamed`, `unreadable`, `no_symbol_file`, `unread_trace`?,
   `unreadable_files`?): a report read. `unread_trace` when a native crash's exit record gave no frames (why, a case of
   `UnreadTrace` in server/Sources/Domain/Report.swift); `unreadable_files` each a kind and debug id of an uploaded file
-  that could not be parsed.
+  that names no frame, or none from some frame on, then a colon and why: `malformed symbol file` with what was found, `no
+  slice with the debug id`, or `past its budget` with what took more (reading the file, or looking the report's frames
+  up in it), the limit and whether it is of bytes or steps. A budget is shared: another
+  file of the same report may be the one that spent it, and an exception's mappings are said together, as which of them
+  spent the lookups' is not told. A file that passes it alone is no file a build tool makes, or is larger than the budget
+  is made for (`WorkBudget` in server/Sources/Budget). The report is stored and not read again.
 - `worker: not read` (`report`, `reason`): a report that will not be read, and why.
 - `worker: deleted meanwhile` (`report`): its project was deleted, or the sweep took it, before its read.
 - `verify: found` (`deploy`, `findings`): a look opened findings before its verdict.

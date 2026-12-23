@@ -30,21 +30,47 @@ public enum Crafted {
     "_T0ySi_" + String(repeating: "S2047i", count: runs) + "tcD"
   }
 
+  /// The GNU build id of every ELF file made here.
+  public static let elfBuildID = String(repeating: "eb", count: 20)
+
   /// An ELF library of a function of 4 bytes for each of `names`, the first at 0x10 and each 0x10 after the one before,
-  /// with no debug info but its symbols.
+  /// its debug info one unit that says nothing of them.
   public static func elfFunctions(named names: [String]) -> [UInt8] {
+    // DW_TAG_compile_unit, no children, no attributes
+    let abbrev: [UInt8] = [1, 0x11, 0, 0, 0, 0]
+    let unit = le32(8) + le16(4) + le32(0) + [8, 1]
     var strings: [UInt8] = [0]
     var symbols = [UInt8](repeating: 0, count: 24)
     for (i, name) in names.enumerated() {
       symbols += le32(strings.count) + [0x12, 0] + le16(1) + le64(0x10 * (i + 1)) + le64(4)
       strings += Array(name.utf8) + [0]
     }
+    let afterUnit = unit.count + abbrev.count
     return elf(
       [
-        ElfSection(name: ".text", type: 1, flags: 0x6, offset: 0, size: 16),
-        ElfSection(name: ".symtab", type: 2, offset: 16, size: symbols.count, link: 3, info: 1),
-        ElfSection(name: ".strtab", type: 3, offset: 16 + symbols.count, size: strings.count),
-      ], data: [UInt8](repeating: 0, count: 16) + symbols + strings)
+        ElfSection(name: ".text", type: 1, flags: 0x6, offset: 0, size: unit.count),
+        ElfSection(name: ".debug_info", type: 1, offset: 0, size: unit.count),
+        ElfSection(name: ".debug_abbrev", type: 1, offset: unit.count, size: abbrev.count),
+        ElfSection(
+          name: ".symtab", type: 2, offset: afterUnit, size: symbols.count, link: 5, info: 1),
+        ElfSection(
+          name: ".strtab", type: 3, offset: afterUnit + symbols.count, size: strings.count),
+      ], data: unit + abbrev + symbols + strings)
+  }
+
+  /// A tombstone whose crashing thread stands at each of `offsets` in turn, the first where it crashed, in a library of
+  /// the app's own of the build id `buildID`.
+  public static func tombstone(at offsets: [Int], buildID: String) -> [UInt8] {
+    var thread = Protobuf.varint(1, 7)
+    for offset in offsets {
+      thread += Protobuf.message(
+        4,
+        Protobuf.varint(1, UInt64(offset))
+          + Protobuf.message(6, Array("/data/app/shop/lib/arm64/libshop.so".utf8))
+          + Protobuf.message(8, Array(buildID.utf8)))
+    }
+    return Protobuf.varint(6, 7) + Protobuf.message(10, Protobuf.message(2, Array("SIGSEGV".utf8)))
+      + Protobuf.message(16, Protobuf.varint(1, 7) + Protobuf.message(2, thread))
   }
 
   /// A 64-bit arm64 dSYM whose `count` function symbols all name one string of `length` bytes.

@@ -1536,11 +1536,14 @@ Each was met in the Go server this one replaces or in the Swift ports, but 16, w
     `stepsPerByteRead` for each byte read, and never more bytes than `maxBytes` (an upload at `symbolFileLimitBytes`
     needs about 900 MiB), where the fixtures spend at most 1.8 bytes and 0.4 steps a byte and a 66 MB mapping 3.7 bytes
     and 1.6 steps. A spent budget throws `TooMuchWork`: the upload answers 400 (`UploadRefusal.tooMuchWork`); a symbol file the
-    worker parses, within a budget of its own size, names no frame (`unreadable`); a report whose body, or whose frames'
-    lookups, drawn from a budget of the body's size, cost more is `raw(tooMuchWork)`. A report's symbol files and their
-    parsing share `maxBytes` (`symbolicate`'s `sharing`, which the worker gives it, so a test sets it small): files
-    past it together leave the report `raw(tooMuchWork)`, and a file parsed once the
-    others spent the rest names no frame, so a report naming many large files holds no more than one budget. An upload
+    worker parses, within a budget of its own size, names no frame (`unreadable`), and one that parsed names none from
+    the frame on whose lookup passes the budget that the lookups of the report share, one of the body's size; a report whose body costs more than
+    such a budget is `raw(tooMuchWork)`. Either way the report is stored, so no later pass reads it again, and the
+    journal says why the file was not read. A report's symbol files and their
+    parsing share `maxBytes` (`symbolicate`'s `sharing`, which the worker gives it, so a test sets it small) and the
+    steps of one file as large as all of them: files
+    past `maxBytes` together leave the report `raw(tooMuchWork)`, and a file parsed once the
+    others spent the rest names no frame, so a report naming many large files costs no more than one budget. An upload
     is held once, its parts appended as they arrive. Work is shared rather than
     repeated: an ELF or Mach-O string table's string (a symbol's or a section's name) is decoded once however many names
     point at it, the symbols' sort ranks each name's string once, a section name longer than any DWARF section's is not
@@ -1577,7 +1580,7 @@ Each was met in the Go server this one replaces or in the Swift ports, but 16, w
     few nodes visits 2^depth of them, and a repeat count makes up to `maxRepeatCount` of one. Each name is therefore read within a budget
     of its own (`WorkBudget.ofAName`: `stepsPerName` and `bytesPerName`), from which every node made or pushed, every
     visit of a walk and every list made anew is drawn; a name past it stands in its frame as the file holds it, and the
-    rest of the file is read. What the names of a report's frames take is drawn from the report's budget as well. The
+    rest of the file is read. What the names of a report's frames take is drawn from the budget of the report's lookups as well. The
     swift-syntax check of loops leaves the demanglers out, as what outgrows a name there is recursion, which it does not see.
 11. **A refusal worded in an internal term.** Errors are typed (`throws(IngestRefusal)`, `throws(UploadRefusal)`,
     `throws(Refusal)`, `throws(QueryRefusal)`, `throws(AdminRefusal)`, a storage failure a case of the last two), and one switch per surface maps each case to its status and words. Held by the compiler's
@@ -1922,7 +1925,7 @@ What the server or an SDK needs is taken in this order:
     target), `Reports` (an exit record's crash, hang or kill; the ANR dump's main thread;
     a MetricKit diagnostic's crashed thread), `Symbolicate` (pure, given the symbol files' bytes), the worker, which
     logs how many frames had a symbol file and still got no name (so a reader's gap shows in production) and names
-    each file that was there and did not parse (`unreadable_files`, an upload to make again), and the
+    each file that was there and could not be read, with why (`unreadable_files`), and the
     `event` tool. Depends on 2, 3, 10. Tests: recorded tombstones, ANR dumps and the iPhone payload; a tombstone
     holding a group; `aReportLeftWaitingByAStopIsSymbolicatedAtStart`, `aLateSymbolFileLeavesStoredReportsAlone`,
     `anEventIsItsBodyBesideItsFrames`, `aReportWaitsWhileTheDatabaseFailsAndIsReadOnceItAnswers`.

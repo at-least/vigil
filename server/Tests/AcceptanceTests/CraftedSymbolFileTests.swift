@@ -1,0 +1,151 @@
+import Foundation
+import Testing
+import VigilHarness
+import VigilWire
+
+/// How long the worker may take over a report whose symbol file was built to hold it: it takes under a second, and one
+/// that is not bounded holds it for good.
+private let heldNoLongerThan: Duration = .seconds(15)
+
+private struct ReadLine: Decodable {
+  var msg: String
+  var report: Int64?
+  var unreadableFiles: [String]?
+
+  enum CodingKeys: String, CodingKey {
+    case msg, report
+    case unreadableFiles = "unreadable_files"
+  }
+}
+
+/// The journal's lines of the reports symbolicated, since `serve` started.
+private func symbolicated(_ server: Server) throws -> [ReadLine] {
+  try server.journal().map { try JSONDecoder().decode(ReadLine.self, from: Data($0.utf8)) }
+    .filter { $0.msg == "worker: symbolicated" }
+}
+
+/// What came of a report whose symbol file was built to hold the worker, and of the reports after it.
+private struct WhatCameOfIt {
+  var read: ReadEvent
+  var line: ReadLine
+  /// From its batch's send until the worker was done.
+  var took: Duration
+  /// The reports symbolicated once a second one, of another project, was sent, then those since the server was started
+  /// again on the same folder and a third was sent.
+  var symbolicated: [Int64?]
+  var symbolicatedSinceTheRestart: [Int64?]
+}
+
+/// Sends `crash`, whose frames name the uploaded `file`, then a report of another project, and starts the server again on
+/// what it stored for a third.
+private func send(_ crash: (Int32) -> API.AndroidExit, naming file: Data) async throws
+  -> WhatCameOfIt
+{
+  try await withFolder { folder in
+    var (shop, came) = try await withServer(in: folder) { server in
+      let shop = try await createProject(server, "shop")
+      let other = try await createProject(server, "other")
+      let ci = try await createToken(server, "release-step", scope: "ci")
+      let token = try await createToken(server, "daily-agent")
+      let upload = try await uploadSymbolFile(server, ci: ci, project: "shop", file)
+      try #require(upload.status == 200)
+
+      let clock = ContinuousClock()
+      let sent = clock.now
+      try await send(server, key: shop, [crash(1)])
+      let took = clock.now - sent
+      let read = try await event(server, token: token, 1)
+      let line = try #require(try symbolicated(server).first)
+
+      try await send(server, key: other, [javaCrash(pid: 2, message: "x")])
+      return (
+        shop,
+        WhatCameOfIt(
+          read: read, line: line, took: took,
+          symbolicated: try symbolicated(server).map(\.report), symbolicatedSinceTheRestart: [])
+      )
+    }
+    came.symbolicatedSinceTheRestart = try await withServer(in: folder) { server in
+      try await waitForTheStartPasses(server)
+      try await send(server, key: shop, [javaCrash(pid: 3, message: "x")])
+      return try symbolicated(server).map(\.report)
+    }
+    return came
+  }
+}
+
+/// A library whose first function has a C++ name of 400 bytes that a walk of its shared parts would visit 2^28 times: it
+/// is shown as the library holds it, cut as any long name is, and the library's other function by its name. The library
+/// and the crash in it are held to the code that makes them by `theCraftedFixturesAreWhatTheCodeMakes`.
+@Test func aLibraryWhoseOneNameIsPastItsBudgetIsReadAndHoldsNoOtherReport() async throws {
+  let library = try fixture("crafted/shared-closures.so")
+  let trace = try fixture("crafted/shared-closures-tombstone.pb")
+  func crash(pid: Int32) -> API.AndroidExit { exitRecord(reason: 5, pid: pid, trace: trace) }
+  let came = try await send(crash, naming: library)
+  #expect(came.took < heldNoLongerThan)
+  #expect(came.read.frames.count == 2)
+  let first = try #require(came.read.frames.first)
+  #expect(first.contains("_Z1fNUlvE_ENUlS_S_E_ENUlS0_S0_E_E"))
+  let last = try #require(came.read.frames.last)
+  #expect(last.contains("next()"))
+  #expect(came.line.unreadableFiles == nil)
+  #expect(came.symbolicated == [1, 2])
+  #expect(came.symbolicatedSinceTheRestart == [3])
+}
+
+private let mapID = String(repeating: "ab", count: 32)
+
+/// An R8 mapping of `mapID`'s build, of `records`.
+private func mapping(_ records: String) -> Data {
+  Data("# pg_map_id: \(mapID)\n\(records)".utf8)
+}
+
+/// A Java crash of one frame, at the first line of `a.a` in `mapID`'s build.
+private func obfuscatedCrash(pid: Int32) -> API.AndroidExit {
+  exitRecord(
+    reason: 4, pid: pid, javaStackTrace: "java.lang.Error: x\n\tat a.a(r8-map-id-\(mapID):1)\n")
+}
+
+/// Why the line says the mapping, the one file it names, was past its budget.
+private func whyPastItsBudget(_ line: ReadLine) throws -> Substring {
+  let files = try #require(line.unreadableFiles)
+  let start = "r8Mapping \(mapID): past its budget: "
+  try #require(files.count == 1)
+  try #require(files[0].hasPrefix(start), "\(files)")
+  return files[0].dropFirst(start.count)
+}
+
+/// A mapping of 2 MB whose one frame becomes 1,024 of 4 MB each: it is unreadable, with the budget it passed, and the
+/// report is stored.
+@Test func aMappingWhoseFramesPassTheBudgetIsUnreadableAndHoldsNoOtherReport() async throws {
+  let file = mapping(
+    String(repeating: "A", count: 2_000_000) + " -> a:\n    void m():1:1024 -> a\n")
+  let came = try await send(obfuscatedCrash, naming: file)
+  #expect(came.took < heldNoLongerThan)
+  #expect(came.read.isRead)
+  #expect(came.read.frames.count == 1)
+  let why = try whyPastItsBudget(came.line)
+  #expect(
+    why.wholeMatch(
+      of:
+        /looking up the report's frames takes more than \d+ bytes, more than a report of its size needs/
+    ) != nil, "\(why)")
+  #expect(came.symbolicated == [1, 2])
+  #expect(came.symbolicatedSinceTheRestart == [3])
+}
+
+/// A mapping whose parse is past its budget, of lines each looked past to the end of all of them: the same.
+@Test func aMappingWhoseParsePassesTheBudgetIsUnreadableAndHoldsNoOtherReport() async throws {
+  let file = mapping("A -> a:\n    void m() -> a\n" + String(repeating: " \n", count: 1_000_000))
+  let came = try await send(obfuscatedCrash, naming: file)
+  #expect(came.took < heldNoLongerThan)
+  #expect(came.read.isRead)
+  #expect(came.read.frames.count == 1)
+  let why = try whyPastItsBudget(came.line)
+  #expect(
+    why.wholeMatch(
+      of: /reading it takes more than \d+ steps, more than an input of its size needs/
+    ) != nil, "\(why)")
+  #expect(came.symbolicated == [1, 2])
+  #expect(came.symbolicatedSinceTheRestart == [3])
+}

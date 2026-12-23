@@ -161,7 +161,7 @@ func readServerError(_ logged: LoggedError, budget: WorkBudget? = nil) throws(Se
   let read: Resolved
   do throws(Unresolved) {
     let sent = try Reports.read(.loggedError, body: body, budget: &budget)
-    read = try symbolicate(sent, files: [:], budget: &budget, sharing: 0)
+    read = try symbolicate(sent, files: [:], budget: &budget, sharing: 0).resolved
   } catch {
     throw ServerErrorNotGrouped(site: logged.site, unread: error)
   }

@@ -18,21 +18,50 @@ public func debugIDs(of report: SentReport, isAppOwn: (_ binary: String) -> Bool
   ).sorted()
 }
 
+/// What `symbolicate` answers: what is stored of the report, and for the journal the symbol files that could not be read.
+public struct SymbolicatedReport: Equatable, Sendable {
+  public var resolved: Resolved
+  /// Each once, in the order the frames first named them.
+  public var unreadableFiles: [UnreadableFile]
+
+  public init(resolved: Resolved, unreadableFiles: [UnreadableFile]) {
+    self.resolved = resolved
+    self.unreadableFiles = unreadableFiles
+  }
+}
+
+/// A symbol file that was there and could not be read, or whose lookups took more than they may.
+public struct UnreadableFile: Equatable, Sendable {
+  public var file: DebugID
+  /// In words, as the journal says it.
+  public var reason: String
+
+  public init(file: DebugID, reason: String) {
+    self.file = file
+    self.reason = reason
+  }
+}
+
 /// Names a report's frames with the bytes of the symbol files of `debugIDs(of:isAppOwn:)` that were uploaded; each file is
 /// parsed here once for the report, within a budget of its own size that the report's files share, so the files' bytes
-/// and their parsing together stay within `sharing` (the server's is `maxBytes`): files past it together leave the
-/// report `tooMuchWork`, and one parsed once the others spent the rest names no frame. Looking the frames up draws from
-/// the report's `budget`.
+/// and their parsing together stay within `sharing` (the server's is `maxBytes`) and the steps of their parsing within
+/// those of one file as large as all: files past `sharing` together leave the report `tooMuchWork`, and one parsed once
+/// the others spent the rest is unreadable. Looking the frames up draws from one budget as large as the report's: a file
+/// whose lookups pass it is unreadable from that frame on, and what was named before stays. The report's `budget` is
+/// drawn for its frames alone.
 // lookup: a symbol file's bytes, found by its id
 public func symbolicate(
   _ report: SentReport, files: [DebugID: [UInt8]], budget: inout WorkBudget, sharing: Int
-) throws(Unresolved) -> Resolved {
+) throws(Unresolved) -> SymbolicatedReport {
   // bounded: a turn a symbol file, which the worker read whole
   let held = files.values.reduce(0) { $0 + $1.count }
   guard held <= sharing else {
     throw .tooMuchWork
   }
-  var parsed = ParsedFiles(files: files, shared: sharing - held)
+  var parsed = ParsedFiles(
+    files: files,
+    shared: WorkBudget(bytes: sharing - held, steps: WorkBudget(reading: held).stepsLimit),
+    lookups: WorkBudget(bytes: budget.bytesLimit, steps: budget.stepsLimit))
   let isJava = report.exceptions.flatMap(\.frames).contains {
     if case .java = $0 { true } else { false }
   }
@@ -56,8 +85,7 @@ public func symbolicate(
         case .source(let source):
           frames.append(.source(source))
         case .native(let native):
-          frames += try named(native, files: &parsed, budget: &budget).prefix(
-            maxFramesPerException - frames.count)
+          frames += named(native, files: &parsed).prefix(maxFramesPerException - frames.count)
         }
       }
       exceptions.append(Thrown(type: exception.type, message: exception.message, frames: frames))
@@ -65,48 +93,47 @@ public func symbolicate(
   } catch {
     throw .tooMuchWork
   }
-  return Resolved(outcome: report.outcome, unreadTrace: report.unreadTrace, exceptions: exceptions)
+  return SymbolicatedReport(
+    resolved: Resolved(
+      outcome: report.outcome, unreadTrace: report.unreadTrace, exceptions: exceptions),
+    unreadableFiles: parsed.unreadable)
 }
 
 /// Each symbol file, parsed when a frame first asks for it.
 private struct ParsedFiles {
   enum File<Parsed> {
     case notUploaded
+    /// `unreadable` says why.
     case unreadable
     case read(Parsed)
   }
 
   // lookup: a symbol file's bytes, found by its id
   let files: [DebugID: [UInt8]]
-  /// The bytes the files' parsing may still allocate together: what `maxBytes` leaves beside the files.
-  var shared: Int
+  /// What the files' parsing may still spend together: the bytes `sharing` leaves beside the files, and the steps of a
+  /// file as large as all of them.
+  var shared: WorkBudget
+  /// What looking up the report's frames may still spend, in all its files.
+  var lookups: WorkBudget
   // lookup: a parsed native file, found by its id
-  var tables: [DebugID: File<SymbolTable>] = [:]
+  private var tables: [DebugID: File<SymbolTable>] = [:]
   // lookup: a parsed mapping, found by its id
-  var mappings: [DebugID: File<Mapping>] = [:]
+  private var mappings: [DebugID: File<Mapping>] = [:]
+  private(set) var unreadable: [UnreadableFile] = []
 
-  /// A file of `count` bytes's budget, its bytes no more than the files still share.
-  func parseBudget(_ count: Int) -> WorkBudget {
-    let own = WorkBudget(reading: count)
-    return WorkBudget(bytes: min(own.bytesLimit, shared), steps: own.stepsLimit)
+  // lookup: a symbol file's bytes, found by its id
+  init(files: [DebugID: [UInt8]], shared: WorkBudget, lookups: WorkBudget) {
+    self.files = files
+    self.shared = shared
+    self.lookups = lookups
   }
 
   mutating func table(_ id: DebugID) -> File<SymbolTable> {
     if let file = tables[id] {
       return file
     }
-    let file: File<SymbolTable>
-    if let bytes = files[id] {
-      var budget = parseBudget(bytes.count)
-      do throws(SymbolFileError) {
-        file = .read(
-          try SymbolFile(bytes, debugID: id.id, budget: &budget).makeTable(budget: &budget))
-      } catch {
-        file = .unreadable
-      }
-      shared -= budget.bytesSpent
-    } else {
-      file = .notUploaded
+    let file = parse(id) { (bytes, budget) throws(SymbolFileError) in
+      try SymbolFile(bytes, debugID: id.id, budget: &budget).makeTable(budget: &budget)
     }
     tables[id] = file
     return file
@@ -116,20 +143,67 @@ private struct ParsedFiles {
     if let file = mappings[id] {
       return file
     }
-    let file: File<Mapping>
-    if let bytes = files[id] {
-      var budget = parseBudget(bytes.count)
+    let file = parse(id) { (bytes, budget) throws(SymbolFileError) in
       do throws(TooMuchWork) {
-        file = .read(try Mapping(parsing: bytes, budget: &budget))
+        return try Mapping(parsing: bytes, budget: &budget)
       } catch {
-        file = .unreadable
+        throw .tooMuchWork(error)
       }
-      shared -= budget.bytesSpent
-    } else {
-      file = .notUploaded
     }
     mappings[id] = file
     return file
+  }
+
+  /// Parses the file of `id` within a budget of its size, no more than the files still share.
+  private mutating func parse<Parsed>(
+    _ id: DebugID, _ read: ([UInt8], inout WorkBudget) throws(SymbolFileError) -> Parsed
+  ) -> File<Parsed> {
+    guard let bytes = files[id] else {
+      return .notUploaded
+    }
+    let own = WorkBudget(reading: bytes.count)
+    let left = (
+      bytes: shared.bytesLimit - shared.bytesSpent, steps: shared.stepsLimit - shared.stepsSpent
+    )
+    var budget = WorkBudget(
+      bytes: min(own.bytesLimit, left.bytes), steps: min(own.stepsLimit, left.steps))
+    let file: File<Parsed>
+    do throws(SymbolFileError) {
+      file = .read(try read(bytes, &budget))
+    } catch {
+      let reason =
+        switch error {
+        case .tooMuchWork(let spent):
+          switch spent.resource {
+          case .bytes where left.bytes < own.bytesLimit, .steps where left.steps < own.stepsLimit:
+            "past its budget: reading it takes more than \(spent.limit) \(spent.resource.rawValue), what the report's symbol files left of what they share"
+          case .bytes, .steps: "past its budget: \(spent)"
+          }
+        case .malformed, .noSlice: error.description
+        }
+      unreadable.append(UnreadableFile(file: id, reason: reason))
+      file = .unreadable
+    }
+    shared = WorkBudget(
+      bytes: left.bytes - budget.bytesSpent, steps: left.steps - budget.stepsSpent)
+    return file
+  }
+
+  /// Takes a file that parsed as unreadable from here on: looking frames up in it took more than the lookups may.
+  mutating func refuse(_ id: DebugID, _ spent: TooMuchWork) {
+    if case .read? = tables[id] {
+      tables[id] = .unreadable
+    } else if case .read? = mappings[id] {
+      mappings[id] = .unreadable
+    } else {
+      return
+    }
+    unreadable.append(
+      UnreadableFile(
+        file: id,
+        reason:
+          "past its budget: looking up the report's frames takes more than \(spent.limit) \(spent.resource.rawValue), more than a report of its size needs"
+      ))
   }
 }
 
@@ -137,9 +211,7 @@ private func r8(_ id: MapID) -> DebugID {
   DebugID(kind: .r8Mapping, id: id.rawValue)
 }
 
-private func named(_ frame: SentNativeFrame, files: inout ParsedFiles, budget: inout WorkBudget)
-  throws(TooMuchWork) -> [Frame]
-{
+private func named(_ frame: SentNativeFrame, files: inout ParsedFiles) -> [Frame] {
   func asSent(_ naming: Naming) -> [Frame] {
     [
       .native(
@@ -157,10 +229,16 @@ private func named(_ frame: SentNativeFrame, files: inout ParsedFiles, budget: i
   case .unreadable: return asSent(.unreadable(id))
   case .read(let read): table = read
   }
-  let locations =
-    frame.isReturnAddress
-    ? try table.locations(ofCallReturningTo: frame.offset, budget: &budget)
-    : try table.locations(at: frame.offset, budget: &budget)
+  let locations: [Location]
+  do throws(TooMuchWork) {
+    locations =
+      frame.isReturnAddress
+      ? try table.locations(ofCallReturningTo: frame.offset, budget: &files.lookups)
+      : try table.locations(at: frame.offset, budget: &files.lookups)
+  } catch {
+    files.refuse(id, error)
+    return asSent(.unreadable(id))
+  }
   let named = locations.filter { $0.function != nil }
   guard !named.isEmpty else {
     return asSent(.unnamed(id))
@@ -173,7 +251,8 @@ private func named(_ frame: SentNativeFrame, files: inout ParsedFiles, budget: i
   }
 }
 
-/// Each exception is remapped with the mappings its own frames name, in their ids' order.
+/// Each exception is remapped with the mappings its own frames name, in their ids' order. Where that takes more than the
+/// lookups may, those mappings are unreadable from that frame on, as which of them took it is not told.
 private func retraced(
   _ exception: SentException, files: inout ParsedFiles, budget: inout WorkBudget
 )
@@ -196,16 +275,36 @@ private func retraced(
       mappings.append(mapping)
     }
   }
-  var remapper = try Remapper(thrown: exception.type, using: mappings, budget: &budget)
+  var type = exception.type
+  var remapper: Remapper?
+  do throws(TooMuchWork) {
+    type = try originalClass(of: type, in: mappings, budget: &files.lookups) ?? type
+    remapper = try Remapper(thrown: exception.type, using: mappings, budget: &files.lookups)
+  } catch {
+    for id in ids {
+      try budget.step()
+      files.refuse(r8(id), error)
+    }
+  }
   var frames: [Frame] = []
   for frame in sent {
     try budget.step()
     guard frames.count < maxFramesPerException else {
       break
     }
-    let answer = try remapper.remap(
-      ObfuscatedFrame(className: frame.className, method: frame.method, line: frame.line),
-      budget: &budget)
+    var answer = Remapped.unknown
+    do throws(TooMuchWork) {
+      answer =
+        try remapper?.remap(
+          ObfuscatedFrame(className: frame.className, method: frame.method, line: frame.line),
+          budget: &files.lookups) ?? .unknown
+    } catch {
+      remapper = nil
+      for id in ids {
+        try budget.step()
+        files.refuse(r8(id), error)
+      }
+    }
     guard let id = frame.file.flatMap(MapID.init(sourceFile:)).map(r8) else {
       frames.append(.java(JavaFrame(frame, naming: .asSent)))
       continue
@@ -226,9 +325,7 @@ private func retraced(
       }
     }
   }
-  return Thrown(
-    type: try originalClass(of: exception.type, in: mappings, budget: &budget) ?? exception.type,
-    message: exception.message, frames: frames)
+  return Thrown(type: type, message: exception.message, frames: frames)
 }
 
 extension JavaFrame {
@@ -246,8 +343,6 @@ public struct Namings: Equatable, Sendable {
   public var unnamed = 0
   public var unreadable = 0
   public var noSymbolFile = 0
-  /// The symbol files that were there and did not parse, each once, in the frames' order.
-  public var unreadableFiles: [DebugID] = []
 
   public init(_ resolved: Resolved) {
     // bounded: the exceptions symbolicate drew, each keeping at most maxFramesPerException frames
@@ -256,11 +351,7 @@ public struct Namings: Equatable, Sendable {
       case .asSent: break
       case .named: named += 1
       case .unnamed: unnamed += 1
-      case .unreadable(let file):
-        unreadable += 1
-        if !unreadableFiles.contains(file) {
-          unreadableFiles.append(file)
-        }
+      case .unreadable: unreadable += 1
       case .noSymbolFile: noSymbolFile += 1
       }
     }

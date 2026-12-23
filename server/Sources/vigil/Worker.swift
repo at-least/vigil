@@ -21,15 +21,16 @@ func drain(_ service: Service) async {
     switch step {
     case nil:
       return
-    case .symbolicated(let id, let resolved)?:
+    case .symbolicated(let id, let resolved, let unreadableFiles)?:
       let namings = Namings(resolved)
       journal(
         Symbolicated(
           report: id.rawValue, outcome: resolved.outcome.rawValue, named: namings.named,
           unnamed: namings.unnamed, unreadable: namings.unreadable,
           noSymbolFile: namings.noSymbolFile, unreadTrace: resolved.unreadTrace?.rawValue,
-          unreadableFiles: namings.unreadableFiles.isEmpty
-            ? nil : namings.unreadableFiles.map { "\($0.kind.rawValue) \($0.id)" }))
+          unreadableFiles: unreadableFiles.isEmpty
+            ? nil
+            : unreadableFiles.map { "\($0.file.kind.rawValue) \($0.file.id): \($0.reason)" }))
     case .unresolved(let id, let reason)?:
       journal(NotRead(report: id.rawValue, reason: reason.rawValue))
     case .deleted(let id)?:
@@ -58,7 +59,7 @@ struct Symbolicated: JournalEvent {
   var unreadable: Int
   var noSymbolFile: Int
   var unreadTrace: String?
-  /// The symbol files that were there and did not parse, each `<kind> <debug id>`: uploads to make again.
+  /// The symbol files that were there and could not be read, each `<kind> <debug id>: <why>`.
   var unreadableFiles: [String]?
 
   enum CodingKeys: String, CodingKey {
