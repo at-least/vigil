@@ -1270,7 +1270,8 @@ installs.
   deployed after the fix never held it, and its crashes are the error the fix removed, not a return.
 - A deploy whose look fails is journaled (`verify: failed`), looked at again an hour later, still waiting for the fixes
   the look before named (`waitsFor`), and the pass goes on to the next. A failure of the database ends the pass
-  (`verify: stopped`), and the next second's looks again.
+  (`verify: stopped`), and the next second's looks again; so does a failed look whose next one cannot be written, in
+  that one line, whose error is a `LookNotPutOff`: the deploy, the look's error and the write's.
 - A deploy's range is computed when it is made, and again when its release or the previous deploy's release is
   registered; a release never deployed has no range.
 - `rose(count, expected)`: count ≥ `roseMinCount`, count ≥ `roseRatio` × expected, and the Poisson tail P(X ≥ count |

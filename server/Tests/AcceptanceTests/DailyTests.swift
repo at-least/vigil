@@ -97,8 +97,12 @@ func baselineCrashes(_ folder: URL, methods: [String]) async throws -> String {
       try command([
         "sqlite3", "-bail", server.folder.appending(path: "vigil.db").path,
         """
-        CREATE TRIGGER held BEFORE UPDATE ON deploys WHEN OLD.id = 2
-        BEGIN SELECT RAISE(ABORT, 'the second is held'); END
+        CREATE TRIGGER decided BEFORE UPDATE ON deploys
+        WHEN OLD.id = 2 AND json_extract(NEW.verification, '$.watching') IS NULL
+        BEGIN SELECT RAISE(ABORT, 'no verdict is written'); END;
+        CREATE TRIGGER put_off BEFORE UPDATE ON deploys
+        WHEN OLD.id = 2 AND json_extract(NEW.verification, '$.watching') IS NOT NULL
+        BEGIN SELECT RAISE(ABORT, 'no next look is written'); END
         """,
       ])
     }
@@ -113,6 +117,12 @@ func baselineCrashes(_ folder: URL, methods: [String]) async throws -> String {
       #expect(lines.first == "verdict", "\(lines)")
       let rest = Set(lines.dropFirst())
       #expect(rest == ["verify: stopped"], "\(lines)")
+      // a pass that stops so each second names the deploy that stops it, and why
+      let first = try server.journal().first { $0.contains(#""msg":"verify: stopped""#) }
+      let stopped = try #require(first)
+      for part in ["deploy 2: ", "no verdict is written", "no next look is written"] {
+        #expect(stopped.contains(part), "\(part): \(stopped)")
+      }
     }
   }
 }

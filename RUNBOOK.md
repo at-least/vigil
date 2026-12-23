@@ -469,7 +469,9 @@ compares them with the server's events.
   not be read; it is tried again by itself.
 - `worker: stopped` (`error`): the database failed under the worker; the report stays due.
 - `verify: failed` (`deploy`, `error`): one deploy's look failed and is made again an hour later.
-- `verify: stopped` (`error`): the database failed under that pass; the next tick runs it again. What the looks before it
+- `verify: stopped` (`error`): the database failed under that pass; the next tick runs it again. Where it is a deploy's
+  look that failed and the time of its next look could not be written either, `error` names the deploy and both errors,
+  the look's and the write's: a deploy whose row takes no write stops the pass so each second. What the looks before it
   opened or decided has its line (`verify: found`, `verdict`), and so has one that failed; a look that found nothing has
   none, and no `verify: pass` counts any of them.
 - `daily: stopped` (`error`): the database or the disk failed under the daily pass; it runs again an hour later. What it

@@ -19,6 +19,17 @@ public enum VerifyOutcome: Equatable, Sendable {
   case failed(DeployID, String)
 }
 
+/// A deploy's look failed, and so did the write of its next look: the deploy is due again at once.
+struct LookNotPutOff: Error, CustomStringConvertible {
+  var deploy: DeployID
+  var look: String
+  var write: String
+
+  var description: String {
+    "deploy \(deploy.rawValue): its look failed (\(look)), and so did the write of its next look (\(write))"
+  }
+}
+
 /// A registration refused, worded once by HTTP.
 public enum RegistrationRefusal: Error, Equatable, Sendable {
   case noProject(slug: String)
@@ -33,8 +44,8 @@ extension Service {
   /// look and opens the findings of the new and returned errors it sees, or decides it, settles each regression of
   /// its verdict with the findings of its subject, and judges the fixes it brought. A deploy whose look fails is
   /// looked at again an hour later, and the next is looked at. `did` is told each deploy's outcome once it is committed,
-  /// a failed look's next one too, so where a later one ends the pass, those before it are said all the same, and a
-  /// database that takes no write ends the pass and is said as no look's failure.
+  /// a failed look's next one too, so where a later one ends the pass, those before it are said all the same. A failed
+  /// look whose next one cannot be written ends the pass with a `LookNotPutOff`.
   public func verifyDue(now: Timestamp, did: (VerifyOutcome) -> Void) async throws {
     for deploy in try await store.read({ tx in try tx.dueDeploys(now: now) }) {
       let outcome: VerifyOutcome
@@ -45,10 +56,17 @@ extension Service {
           })
       } catch let stop as CancellationError {
         throw stop
-      } catch {
-        // looked at again with the next hour's, not each second
-        try await store.write { tx in try tx.setNextLook(now.adding(lookEvery), of: deploy) }
-        outcome = .failed(deploy, String(describing: error))
+      } catch let failure {
+        do {
+          // looked at again with the next hour's, not each second
+          try await store.write { tx in try tx.setNextLook(now.adding(lookEvery), of: deploy) }
+        } catch let stop as CancellationError {
+          throw stop
+        } catch {
+          throw LookNotPutOff(
+            deploy: deploy, look: String(describing: failure), write: String(describing: error))
+        }
+        outcome = .failed(deploy, String(describing: failure))
       }
       did(outcome)
     }
