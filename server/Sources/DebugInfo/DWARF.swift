@@ -626,7 +626,8 @@ private struct EntryDecoder {
       return .rangeListOffset(bases.rangeLists &+ offset)
     case .indirect, .implicitConst:
       fatalError(
-        "a DWARF value is read by the form \(form), which its entry was to resolve to the value's own"
+        "a DWARF value was to be read by the form \(form), which the reader of its entry replaces first: "
+          + "an implicit constant by its value, an indirect form by the form the data names"
       )
     }
   }

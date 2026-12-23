@@ -31,7 +31,8 @@ extension WriteTx {
       """)
     guard let held = try read.service(project: project, name: name) else {
       fatalError(
-        "the project \(project.rawValue) has no service \(name), just inserted in this transaction")
+        "the project \(project.rawValue) has no service \(name), which this transaction inserted or "
+          + "found held")
     }
     return held
   }

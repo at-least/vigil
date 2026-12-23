@@ -8,7 +8,7 @@ struct Cursor {
 
   init(_ bytes: [UInt8], from start: Int, to end: Int) {
     guard 0 <= start && start <= end && end <= bytes.count else {
-      fatalError("a cursor outside its bytes")
+      fatalError("a cursor from \(start) to \(end) outside its \(bytes.count) bytes")
     }
     self.bytes = bytes
     self.end = end
@@ -41,7 +41,9 @@ struct Cursor {
   }
 
   mutating func advance(_ n: Int = 1) {
-    guard remaining >= n else { fatalError("advance past the end of the name") }
+    guard remaining >= n else {
+      fatalError("advance by \(n) with \(remaining) bytes left of the name")
+    }
     position += n
   }
 

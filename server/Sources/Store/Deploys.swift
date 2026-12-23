@@ -87,7 +87,7 @@ extension ReadTx {
         """)
       guard let row else {
         fatalError(
-          "the sums of a release's exposure answered no row, where a query with no GROUP BY answers one"
+          "the sums of a release's exposure answered no row, where an aggregate with no GROUP BY answers one"
         )
       }
       return try Exposure(sums: row)
@@ -115,7 +115,7 @@ extension ReadTx {
         """)
     else {
       fatalError(
-        "the sums of a service's exposure answered no row, where a query with no GROUP BY answers one"
+        "the sums of a service's exposure answered no row, where an aggregate with no GROUP BY answers one"
       )
     }
     return try Exposure(sums: row).units

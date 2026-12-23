@@ -45,8 +45,8 @@ extension WriteTx {
         """)?.raw("id")
     else {
       fatalError(
-        "the service \(service.rawValue) has no group of the fingerprint \(fingerprint), just inserted in "
-          + "this transaction")
+        "the service \(service.rawValue) has no group of the fingerprint \(fingerprint), which this "
+          + "transaction inserted or found held")
     }
     return id
   }
