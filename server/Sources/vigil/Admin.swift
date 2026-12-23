@@ -142,7 +142,7 @@ extension Settings {
         + "`left=\(folder)/left-$(date +%Y%m%dT%H%M%S); mkdir \"$left\" && mv "
         + "\(left.map(shellWord).joined(separator: " ")) \"$left\"/`, in a shell of the user vigil runs as "
         + "(`runuser -u <user> -- sh`, as root) and not in root's, which would write through a path that this user could "
-        + "have made a link of; then run `vigil-admin init`")
+        + "have made a link of; then leave that shell and run `vigil-admin init` as root")
   }
 
   private func refuseObstacle(at place: (root: URL, setting: String)) throws {

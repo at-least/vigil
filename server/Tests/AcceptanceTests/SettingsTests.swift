@@ -387,7 +387,7 @@ func initRefusesAPathWhereADatabaseLeftItsLogOrItsJournal(left: [String]) async 
       "vigil: DATABASE_PATH is \(path), where no database is, but beside it",
       paths.joined(separator: " and "), "may hold the last writes",
       "in a shell of the user vigil runs as (`runuser -u <user> -- sh`, as root) and not in root's",
-      "then run `vigil-admin init`",
+      "then leave that shell and run `vigil-admin init` as root",
     ] {
       #expect(refused.stderr.contains(part), "lacks \(part): \(refused.stderr)")
     }
