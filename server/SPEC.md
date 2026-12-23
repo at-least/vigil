@@ -755,15 +755,16 @@ no quote.
   hide what debugging needs.
 - Agent reads run on the pool's read-only connections, each interrupted past `queryTimeLimit` and answered
   `QUERY_TIMEOUT` (504; the CLI exits 1, as the call was no mistake), which names the arguments that would have read
-  less: the last quarter of what is kept of the window it asked, one operation, one project, lines of warn and above. Of
-  a service that stores `rowsPerDayBudget` rows a day no call passes it, measured on a database of `keptDays` such days
-  whose service ran each of `maxOperationNames` names in every minute, for itself and for a service that calls it,
-  beside 1.5 million reports in 200 groups, 5,000 findings and traces of 12,000 operations: the longest, a list of
-  operations over all of them, adds up each minute's durations of each operation it lists, which it reads side by side
-  as `operation_minutes` is kept in its key's order (4). A reader in WAL mode never waits on the writer, so a read
-  answers `BUSY` (503, with when to ask again) only when other reads held every reader for that whole time and it never
-  ran (the lever's `crowded`). The interrupt is held on a Store of the test's own, and the answer through the entry
-  points by `DATABASE_FAILS_WHILE`'s `late` (5.5), since a read that really runs that long is no test.
+  less: the last quarter of the window it asked (of a window of counts from the first day kept, and of one that ends
+  later than now up to now), one operation, one project, lines of warn and above. Of a service that stores
+  `rowsPerDayBudget` rows a day no call passes it, measured on a database of `keptDays` such days whose service ran each
+  of `maxOperationNames` names in every minute, for itself and for a service that calls it, beside 1.5 million reports
+  in 200 groups, 5,000 findings and traces of 12,000 operations: the longest, a list of operations over all of them,
+  adds up each minute's durations of each operation it lists, which it reads side by side as `operation_minutes` is kept
+  in its key's order (4). A reader in WAL mode never waits on the writer, so a read answers `BUSY` (503, with when to
+  ask again) only when other reads held every reader for that whole time and it never ran (the lever's `crowded`). The
+  interrupt is held on a Store of the test's own, and the answer through the entry points by `DATABASE_FAILS_WHILE`'s
+  `late` (5.5), since a read that really runs that long is no test.
 - **Every tool call is counted**, refused ones too: a journal line (tool, token, duration, outcome, the answer's
   bytes) and a `tool_days` count, in the call's own transaction for a verb that writes, and in one of its own after a
   query, whose read runs on the read-only pool. `vigil-admin tool-calls` prints each tool's calls and bytes over

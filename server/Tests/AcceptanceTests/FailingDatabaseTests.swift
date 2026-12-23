@@ -371,6 +371,11 @@ func aStopIsNoFailureInTheJournal(freeWrites: Int, inWorker: Bool) async throws 
           ["groups"] + ofShop + ["--from", before(192), "--to", to, "--skip", "50"],
           "--from \(before(48)), the last quarter of its window, without --skip\n"
         ),
+        // lines are by their instances' clocks, which may stand long before the kept days
+        (
+          ["logs"] + ofShop + ["--from", before(24 * 200 + 8), "--to", before(24 * 200)],
+          "takes as long: ask it with --from \(before(24 * 200 + 2)), the last quarter of its window, or with --severity"
+        ),
         // a window that is refused says so, whatever the database does
         (
           ["logs"] + ofShop + ["--from", before(192), "--to", to, "--skip", "50"],
@@ -395,6 +400,21 @@ func aStopIsNoFailureInTheJournal(freeWrites: Int, inWorker: Bool) async throws 
         "\(quarter)")
       #expect(
         (before(27 * 24 / 4)..<before(27 * 24 / 4 - 1)).contains(String(narrowed.1)), "\(quarter)")
+      // of a window that ends hours from now, what came before now: a quarter of the 4 hours, and none of the 12 to come
+      let now = runStartMilliseconds
+      let today = try await server.run(
+        ["operations"] + ofShop
+          + [
+            "--from", shownTime(now - 4 * hour), "--to", shownTime(now + 12 * hour), "--name",
+            "checkout",
+          ],
+        environment: ["VIGIL_TOKEN=\(agent)"])
+      let ofToday = try #require(try errors(Data(today.stdout.utf8)).first, "\(today.stdout)")
+        .detail
+      let begun = try #require(
+        ofToday.firstMatch(of: /ask it with --from (\S+), the last quarter of its window$/),
+        "\(ofToday)")
+      #expect((shownTime(now - hour)..<shownTime(now)).contains(String(begun.1)), "\(ofToday)")
       let byMCP = try await mcpCall(
         server, token: agent,
         #"{"name":"groups","arguments":{"project":"shop","service":"android"}}"#)
@@ -403,7 +423,7 @@ func aStopIsNoFailureInTheJournal(freeWrites: Int, inWorker: Bool) async throws 
       let counted = try server.journal().filter {
         $0.contains(#""msg":"tool""#) && $0.contains(#""outcome":"QUERY_TIMEOUT""#)
       }
-      #expect(counted.count == 12, "\(counted)")
+      #expect(counted.count == 14, "\(counted)")
       // what no limit times (ingest, the passes) goes on
       #expect(try await server.send(.get, "/health").status == 200)
       try FileManager.default.removeItem(at: lever.file)

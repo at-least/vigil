@@ -42,7 +42,8 @@ public struct Window: Equatable, Sendable {
     self.keptFrom = keptFrom
   }
 
-  /// The first time of the window any row is kept of.
+  /// The first time of the window that is kept, by the server's clock, which counts and what arrived are kept by. Not of
+  /// lines by their own time: that is their instance's clock's, so one is kept from its arrival however old it is.
   public var first: Timestamp { max(from, keptFrom ?? from) }
   /// The last microsecond of its last millisecond: what arrived within it is shown at it.
   public var last: Timestamp { to.adding(999) }

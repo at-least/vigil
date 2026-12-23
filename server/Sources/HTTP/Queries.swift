@@ -22,7 +22,7 @@ extension Routes {
     do {
       return try await answer(name, arguments, in: window)
     } catch QueryRefusal.timedOut {
-      throw words(.timedOut, narrower: narrower(name, arguments, than: window))
+      throw words(.timedOut, narrower: narrower(name, arguments, than: window, now: now))
     } catch let refusal as QueryRefusal {
       throw words(refusal, narrower: [])
     }
@@ -93,15 +93,23 @@ extension Routes {
     return event.text
   }
 
-  /// What reads less than the query as it was asked: the last quarter of what is kept of its window, and what leaves out
-  /// most of its rows. A skip counts the rows of the call it was given with, so none goes with a call that reads others.
-  private func narrower(_ name: WindowedQuery, _ arguments: Arguments, than window: Window)
-    -> [String]
-  {
-    let quarter = (window.to.rawValue - window.first.rawValue) / 4
-    let from = Timestamp(clampingMilliseconds: window.to.adding(-quarter).milliseconds)
+  /// What reads less than the query as it was asked: the last quarter of its window, and what leaves out most of its rows.
+  /// Counts are read from the first kept time on, and lines from the window's own start, as their clocks may stand behind.
+  /// A window that has begun and ends later than now holds nothing past now, so its quarter is of what came before. A skip
+  /// counts the rows of the call it was given with, so none goes with a call that reads others.
+  private func narrower(
+    _ name: WindowedQuery, _ arguments: Arguments, than window: Window, now: Timestamp
+  ) -> [String] {
+    let (start, isCut) =
+      switch name {
+      case .groups, .operations: (window.first, window.keptFrom != nil)
+      case .logs: (window.from, false)
+      }
+    let end = start < now ? min(window.to, now) : window.to
+    let quarter = (end.rawValue - start.rawValue) / 4
+    let from = Timestamp(clampingMilliseconds: end.adding(-quarter).milliseconds)
     var narrower = [
-      "--from \(shown(from)), the last quarter of its window\(window.keptFrom == nil ? "" : "'s kept days")"
+      "--from \(shown(from)), the last quarter of its window\(isCut ? "'s kept days" : "")"
     ]
     switch name {
     case .groups: break
