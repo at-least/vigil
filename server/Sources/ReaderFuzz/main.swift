@@ -40,7 +40,11 @@ guard ProcessInfo.processInfo.environment["SWIFT_DETERMINISTIC_HASHING"] == "1" 
   )
 }
 let testdata = URL(filePath: arguments[1])
-let output = FileManager.default.temporaryDirectory.appending(
+// the one TMPDIR names, which Foundation does not follow on macOS
+let temporary =
+  ProcessInfo.processInfo.environment["TMPDIR"].map { URL(filePath: $0) }
+  ?? FileManager.default.temporaryDirectory
+let output = temporary.appending(
   path: "vigil-fuzz-\(seed)-\(UUID().uuidString)")
 do {
   try FileManager.default.createDirectory(at: output, withIntermediateDirectories: true)

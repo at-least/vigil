@@ -68,6 +68,10 @@ private final class SendsUntilItsFolderGoes: Sender {
   }
 
   func ask(_ call: API.GetSettings.Input) -> Sent { storedAtOne }
+
+  /// Waits for the first send: not in the test itself, as Apple's SDK refuses a semaphore's wait in async code, and with
+  /// a limit, as a recorder that stopped before it sends never.
+  func hasBegunToSend() -> Bool { sending.wait(timeout: .now() + 10) == .success }
 }
 
 /// A test that ends while a recorder of its own sends, its timer running: the folder stays until the recorder has
@@ -89,7 +93,7 @@ private final class SendsUntilItsFolderGoes: Sender {
           now: { Date(timeIntervalSince1970: 1000) }, elapsedMs: { 0 }, say: { said.append($0) },
           kept: nil, budgets: nil, tickInterval: 0.05))
       recorder.start()
-      sender.sending.wait()
+      try #require(sender.hasBegunToSend(), "the start's batch was not sent")
       if isFailing { throw CocoaError(.featureUnsupported) }
     }
     #expect(!isFailing)
@@ -103,7 +107,7 @@ private final class SendsUntilItsFolderGoes: Sender {
   #expect(!FileManager.default.fileExists(atPath: place.folder.path))
   // the stop at the test's end alone: the batch was deleted and the settings kept
   #expect(said.lines.count == 1, "\(said.lines)")
-  #expect(said.lines.first?.contains("\(CocoaError(.userCancelled))") == true, "\(said.lines)")
+  #expect(said.lines.first?.contains("the test ended") == true, "\(said.lines)")
 }
 
 /// A launch is a session: its first batch is `launchStart` and holds nothing else, and later batches are not.

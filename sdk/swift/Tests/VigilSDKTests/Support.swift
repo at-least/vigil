@@ -49,7 +49,7 @@ struct OwnFolder: TestTrait, TestScoping {
     /// queue's work and its timer each hold it.
     func endRecorders() {
       let made = recorders.withLock { $0.compactMap(\.recorder) }
-      for recorder in made { recorder.stop(CocoaError(.userCancelled)) }
+      for recorder in made { recorder.stop(TestEnded()) }
       for recorder in made { recorder.settle() }
     }
   }
@@ -222,4 +222,9 @@ final class Said: Sendable {
   private let keptLines = Mutex<[String]>([])
   var lines: [String] { keptLines.withLock { $0 } }
   func append(_ line: String) { keptLines.withLock { $0.append(line) } }
+}
+
+/// Why a recorder that a test made stops at the test's end, in words that are the same on each system.
+struct TestEnded: Error, CustomStringConvertible {
+  let description = "the test ended"
 }
