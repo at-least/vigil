@@ -36,9 +36,9 @@ check holds the binary to it), the server section what this runbook's commands u
 binary.
 
 Memory: 4 GiB free for vigil, beside what the box's other services take, read a crash and an upload at once whatever
-their sizes. A symbol file is read whole for each report that names it, and let go with it. A report with a mapping of 66 MB takes
-some 200 MiB while it is read, the file itself counted, and one with a native file of 156 MB some 800 MiB. The most is
-`maxBytes` (server/Sources/Budget/WorkBudget.swift), 1.5 GiB, for the files of the one report read at a time with what
+their sizes. A symbol file is read whole for each report that names it, and let go with it. A report with a mapping of
+65 MB takes some 200 MiB while it is read, the file itself counted, and one with a native file of 156 MB some 800 MiB.
+The most is `maxBytes` (server/Sources/Budget/WorkBudget.swift), 1.5 GiB, for the files of the one report read at a time with what
 is made of them, and as much again for each symbol file being uploaded, its body counted; uploads sent at once are not
 bounded in number, so a release step sends its files one after another. A box with less serves until a file needs it. Then Linux kills
 vigil, and `journalctl -u vigil` has systemd's `Failed with result 'oom-kill'`; systemd starts it again after 2 s, and it
@@ -568,22 +568,24 @@ compares them with the server's events.
   commits.
 - `worker: symbolicated` (`report`, `outcome`, `named`, `unnamed`, `unreadable`, `no_symbol_file`, `unread_trace`?,
   `unreadable_files`?, `more_unreadable_files`?, `refused_names`?, `more_refused_names`?): a report read. The two lists
-  hold the first `maxListedFiles` (server/Sources/vigil/Worker.swift) files each, and the `more_` counts how many are left
-  out; `event` has every file that could not be read. `unread_trace` when a native crash's exit record gave no
-  frames (why, a case of `UnreadTrace` in server/Sources/Domain/Report.swift); `unreadable_files` each a kind and debug id of an uploaded file
-  that names no frame, or none from some frame on, then a colon and why, cut with `…` where it is long. The report is stored
-  and not read again, so what is done of it is for the reports after it; `event` and a brief say of each such file
-  `does_not_parse`, `has_no_slice_of_its_id` or `past_its_budget`, which are these three in their order:
+  hold the first `maxListedFiles` (server/Sources/vigil/Worker.swift) files each, and the `more_` counts how many are
+  left out; `event` has those of the frames it shows, which it bounds too. `unread_trace` when a native crash's exit
+  record gave no frames (why, a case of `UnreadTrace` in server/Sources/Domain/Report.swift); `unreadable_files` each a
+  kind and debug id of an uploaded file that names no frame, or none from some frame on, then a colon and why, cut with
+  `…` where it is long. The report is stored and not read again, so what is done of it is for the reports after it;
+  `event` and a brief say of each such file `does_not_parse`, `has_no_slice_of_its_id` or `past_its_budget`, which are
+  these three in their order:
   - `malformed symbol file`, with what was found: the file is not what the build made. Upload the build's own again, from
     the release step (DESIGN.md).
   - `no slice with the debug id`: a universal file that holds no architecture of that id. Upload the file whose
     id it is.
   - `past its budget`: uploading the file again changes nothing. What passed is one of these:
-    - `pass the` number of `bytes a report's symbol files share`: the file is right. The number is `maxBytes`
-      (server/Sources/Budget/WorkBudget.swift), which says beside it how large a file it lets be read. Where `the others
-      hold` little of it, this file is too large by itself, and only a raised `maxBytes` lets it be read; where they hold
-      much, the report's files are too large together, and each may be read in a report that names it alone. Raising
-      `maxBytes` costs as much memory for the worker's read, and as much again for an upload's beside it.
+    - `pass the` number of `bytes a report's symbol files share`: the file is right where the build wrote it. The
+      number is `maxBytes` (server/Sources/Budget/WorkBudget.swift), which says beside it how large a file it lets be
+      read. Where `the others hold` little of it, this file is too large by itself, and only a raised `maxBytes` lets
+      it be read; where they hold much, the report's files are too large together, and each may be read in a report
+      that names it alone. Raising `maxBytes` costs as much memory for the worker's read, and as much again for an
+      upload's beside it.
     - `passes the` number of `steps a report's symbol files share`: the file is right where the build wrote it, and `the
       others took` says how much of the steps was theirs. The number is what one file as large as all of them may take,
       `maxSteps` (beside `maxBytes`) at the most, and grows with the files where it is less. Where `the others took` much,
@@ -592,14 +594,16 @@ compares them with the server's events.
       size together a release build's files come to it. Raising it lets a crafted file hold the worker as much longer.
     - `more than an input of its size needs`: no build tool makes such a file, or a real one costs more than the numbers
       beside `maxBytes` were measured to: where the file is the build's own, measure it before they are raised.
-    - `looking up the report's frames`: the report's frames took more, and not the file, which is right: a report's
-      lookups share one budget, and an exception's mappings are said together, as which of them spent it is not told.
+    - `looking up the report's frames`: the report's frames took more, and not the file, which is right where the build
+      wrote it: a report's lookups share one budget, and an exception's mappings are said together, as which of them
+      spent it is not told.
 
   `refused_names` each a kind and debug id of a file that was read, then how many of the mangled names the report's
   frames asked of it were past what is read of one, the first of them, cut with `…` where it is long, and why. Their
-  frames show the name as the file holds it and count as `named`; the file is right and is not to be uploaded again. Of
-  a name that `takes more work than a name's budget`, `stepsPerName` and `bytesPerName` in
-  server/Sources/Budget/WorkBudget.swift are the bounds, with what the names they were measured on took beside them.
+  frames show the name as the file holds it and count as `named`; uploading the file again changes nothing, and it is
+  right where the build wrote it. Of a name that `takes more work than a name's budget`, `stepsPerName` and
+  `bytesPerName` in server/Sources/Budget/WorkBudget.swift are the bounds, with what the names they were measured on
+  took beside them.
 - `worker: not read` (`report`, `reason`): a report that will not be read, and why.
 - `worker: deleted meanwhile` (`report`): its project was deleted, or the sweep took it, before its read.
 - `verify: found` (`deploy`, `findings`): a look opened findings before its verdict.

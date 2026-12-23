@@ -725,8 +725,8 @@ no quote.
   one not told apart. A native frame names its binary by its file's name, and `event` by the whole path. A symbol file
   that named no frame is numbered at its report's end, as many frames of a report lack the same one, with why in
   `event`'s words (`LackedFile.State`): it is missing, or it was uploaded and does not parse, holds no slice of its id,
-  is past its budget (it is right, and uploading it again changes nothing) or names nothing at the frame. `brief --id
-  setup-<slug>` lists the setup item's gaps with their steps (the words `Setup`'s `Gap.step` holds for `status` too)
+  is past its budget (uploading it again changes nothing: it is right where the build wrote it, and the journal says
+  which bound it passed) or names nothing at the frame. `brief --id setup-<slug>` lists the setup item's gaps with their steps (the words `Setup`'s `Gap.step` holds for `status` too)
   and, under a missing symbol file, the ids of the newest `maxLackingReports` reports with a kept body one of whose
   frames lacked it, each read with `event --id`: an unsymbolicated error is in no group, so no query lists it, and the
   brief is where whoever fills the gap finds the bodies 6.3 keeps. Each rule's golden file is
@@ -1091,7 +1091,7 @@ none).
 - A logged error is read as one exception: its type is its severity, its message the instance's, its frames its site,
   a Swift site (an app's or a server's) one frame that needs no symbol file and a JVM site's frames retraced as a
   Java stack's (a missing mapping leaves it unsymbolicated, as a crash's).
-- A symbol file is parsed once for a report, with no cache between reports: a mapping of 66 MB, synthesized as R8 writes
+- A symbol file is parsed once for a report, with no cache between reports: a mapping of 65 MB, synthesized as R8 writes
   one and no real app's, takes under a second in release. An obfuscated JVM
   stack is retraced by the map id its frames carry as their file name; an address in a Mach-O or ELF symbol file is
   named by DebugInfo; Swift and C++ names are demangled by SwiftDemangle and CxxDemangle; a tombstone is read by the
@@ -1628,10 +1628,10 @@ Each was met in the Go server this one replaces or in the Swift ports, but 16, w
   reader takes its `WorkBudget` from its caller, none but Symbolicate (which gives each symbol file one of its size)
   making one. The check sees that a turn draws and not how much: a turn that does more than read a few bytes draws for it (the depth of
     the heap that orders a function's inlined calls, `stepsPerEntry` for an entry of the DWARF and again for finding it by
-    its offset, `stepsPerLookup`, `stepsPerJSONDecoded`, the bytes of names that are sorted), and the crafted files hold that a step stays some
-    10 ns of a release build. Iteration by another closure (`map`, `filter`) or by recursion is held by
-    the crafted inputs' tests and by `ReaderFuzz`, an executable target the gate runs after the tests: the crafted
-    inputs, then 5 s of random mutations of server/testdata's fixtures (a bit, a byte, a large integer, an inflated
+    its offset, `stepsPerLookup`, `stepsPerJSONDecoded`, the bytes of names that are sorted), so that a step takes some
+    10 ns of a release build, as it was measured to in the crafted files; `ReaderFuzz`'s bound of an input's time
+    alone is held. Iteration by another closure (`map`, `filter`) or by recursion is held by the crafted inputs' tests
+    and by `ReaderFuzz`, an executable target the gate runs after the tests: the crafted inputs, then 5 s of random mutations of server/testdata's fixtures (a bit, a byte, a large integer, an inflated
     LEB128, a cut, a repeated run), each through the entries the worker and the upload call (a mapping also through
     `symbolicate`, with a report of 64 causes naming it), a new seed each run, with `SWIFT_DETERMINISTIC_HASHING` set so
     one repeats; its watchdog fails the gate when one input takes more than 20 s of processor time or the process grows past `maxBytes` and 512
@@ -1650,8 +1650,10 @@ Each was met in the Go server this one replaces or in the Swift ports, but 16, w
     alone, which draws the name's steps from who asks: the check refuses `WorkBudget.ofAName` in a reader or a demangler,
     and a budget made there by `.init(…)` as one made by its type's name.
 11. **A refusal worded in an internal term.** Errors are typed (`throws(IngestRefusal)`, `throws(UploadRefusal)`,
-    `throws(Refusal)`, `throws(QueryRefusal)`, `throws(AdminRefusal)`, a storage failure a case of the last two), and one switch per surface maps each case to its status and words. Held by the compiler's
-    exhaustiveness.
+    `throws(Refusal)`, `throws(QueryRefusal)`, `throws(AdminRefusal)`, a storage failure a case of the last two), and
+    one switch maps each case to its words, beside its status in the surface's `words`; an upload's words are
+    `UploadRefusal`'s own `description`, which a test asks without a server, and each of its refusals is a 400. Held by
+    the compiler's exhaustiveness.
 12. **Untyped text in the journal.** A line whose keys no compiler checks cannot be queried by the runbook. Held by a
     swift-syntax check refusing `import Logging` and `Logger(` outside Journal, HTTP, the executable's entry and
     TracedServer, which logs as a user's server does, and by an acceptance test that every line serve writes parses as

@@ -165,7 +165,8 @@ public struct LackedFile: Equatable, Sendable {
     case missing
     case doesNotParse = "does_not_parse"
     case hasNoSliceOfItsID = "has_no_slice_of_its_id"
-    /// It is right: uploading it again changes nothing.
+    /// Uploading it again changes nothing: it is right where the build wrote it, and the journal says which bound it
+    /// passed.
     case pastItsBudget = "past_its_budget"
     /// It is there, and is the wrong one or has nothing at the frame.
     case namesNothingHere = "names_nothing_here"

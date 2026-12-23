@@ -86,13 +86,13 @@ private func cutForTheJournal(_ text: String) -> String {
   return String(cut) + ellipsis
 }
 
-/// Names a report's frames with the bytes of the symbol files of `debugIDs(of:isAppOwn:)` that were uploaded; each file is
-/// parsed here once for the report, within a budget of its own size that the report's files share, so the files' bytes
-/// and their parsing together stay within the bytes of `sharing` and the steps of their parsing within its steps, and
-/// within those of one file as large as all (the server's are `maxBytes` and `maxSteps`): files past its bytes together
-/// leave the report `tooMuchWork`, and one parsed once the others spent the rest is unreadable. Looking the frames up draws from one budget as large as the report's: a file
-/// whose lookups pass it is unreadable from that frame on, and what was named before stays. The report's `budget` is
-/// drawn for its frames alone.
+/// Names a report's frames with the bytes of the symbol files of `debugIDs(of:isAppOwn:)` that were uploaded; each
+/// file is parsed here once for the report, within a budget of its own size that the report's files share, so the
+/// files' bytes and their parsing together stay within the bytes of `sharing` and the steps of their parsing within
+/// its steps, and within those of one file as large as all (the server's are `maxBytes` and `maxSteps`): files past
+/// its bytes together leave the report `tooMuchWork`, and one parsed once the others spent the rest is unreadable.
+/// Looking the frames up draws from one budget as large as the report's: a file whose lookups pass it is unreadable
+/// from that frame on, and what was named before stays. The report's `budget` is drawn for its frames alone.
 // lookup: a symbol file's bytes, found by its id
 public func symbolicate(
   _ report: SentReport, files: [DebugID: [UInt8]], budget: inout WorkBudget,

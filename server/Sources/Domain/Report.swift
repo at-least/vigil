@@ -213,8 +213,8 @@ public enum Unreadable: String, Equatable, Sendable, Codable, CaseIterable {
   case malformed
   /// A universal Mach-O file that holds no architecture of the id it was found by.
   case noSliceOfItsID
-  /// It is right, and reading it, or looking the report's frames up in it, takes more than it may: uploading it again
-  /// changes nothing.
+  /// Reading it, or looking the report's frames up in it, takes more than it may: uploading it again changes nothing. It
+  /// is right where the build wrote it, and the journal says which bound it passed.
   case pastItsBudget
 }
 /// What a report's launch said of where it ran: what grouping and the counts read beside the body.
