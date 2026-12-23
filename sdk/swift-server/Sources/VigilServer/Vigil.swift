@@ -56,10 +56,25 @@ public struct Vigil: Sendable {
   /// `stopTimeout`. It throws what `body` throws, and `SetUpRefusal` before it calls `body` where vigil would take
   /// nothing the process sends. What the SDK cannot do while it runs fails nothing of the server's: it is a line on
   /// standard error, or a `warn` line of its own in vigil.
+  ///
+  /// It changes how the process takes one signal, SIGPIPE, which a write to a pipe or a socket whose reader has gone
+  /// raises, and whose default is to end the process. On Linux the whole process ignores it from the call on, after `run`
+  /// has returned too, in place of what the server had set, so such a write fails with EPIPE: swift-nio does the same at
+  /// the first socket a process makes with it. A program the server starts begins with the signal ignored too, as
+  /// Foundation's `Process` does not set it back: one that counts on the signal to end it, as the first of a shell's pipe
+  /// does, meets a failed write instead. A server that sets the signal otherwise in `body` can be ended by a line or a
+  /// send of the SDK's. On macOS the process's signals stay as they are: at each line of its own the SDK turns the signal
+  /// off for the open file that standard error is then, so for standard output too where both are one pipe, and for each
+  /// program that shares it.
   public static func run<Result: Sendable>(
     _ configuration: Configuration, _ body: @Sendable (Vigil) async throws -> Result
   ) async throws -> Result {
     let process = try configuration.process()
+    #if !canImport(Darwin)
+      // here, as a send can fail, and be said on standard error, before swift-nio makes a socket; and at every call, as
+      // swift-nio does it once in a process, and the server may have set the signal back since
+      signal(SIGPIPE, SIG_IGN)
+    #endif
     let client = HTTPClient(
       eventLoopGroup: HTTPClient.defaultEventLoopGroup, configuration: clientConfiguration())
     let recorder = Recorder(service: configuration.service)
@@ -96,12 +111,18 @@ public struct Vigil: Sendable {
 
   static func clientConfiguration() -> HTTPClient.Configuration {
     var configuration = HTTPClient.Configuration()
-    // else the tracer the process has by now, where a server set its own up before this: with this SDK's, a send would be
-    // traced, sent and traced again
+    // else it takes the tracer the process has by now, and each send is a span of the server's: none where the server sets
+    // its tracer up in the body `run` is given, which runs after this, but one that was set up before `run`, or in the body
+    // of another `run`
     configuration.tracing.tracer = nil
     configuration.redirectConfiguration = .disallow
-    // a refused connection is the sender's to try again, after its own wait: else it is tried for all of `requestTimeout`
+    // a connection that is refused, or whose name does not resolve, is the sender's to try again, after its own wait: else
+    // it takes all of `requestTimeout`, and the sender is told that the time was over and not what refused it. By the first
+    // the client makes no new try of its own. The second is of macOS alone, whose client is Network.framework's and within
+    // one try waits for the network to change: AsyncHTTPClient recommends that wait, which serves a caller that does not
+    // try again by itself
     configuration.connectionPool.retryConnectionEstablishment = false
+    configuration.networkFrameworkWaitForConnectivity = false
     return configuration
   }
 }
@@ -133,12 +154,17 @@ extension Vigil.Configuration: CustomStringConvertible, CustomDebugStringConvert
 /// place the SDK can say anything, so nothing is left to say that in, and the server goes on. FileHandle's `write(_:)`
 /// stops the process on the same failure.
 ///
-/// Where standard error is a pipe whose reader has gone, the write raises SIGPIPE before it fails. On Linux the line is
-/// dropped all the same, as swift-nio has the whole process ignore the signal from its first socket on: the one the server
-/// listens on, or the first the SDK's client made. On macOS swift-nio turns the signal off for each of its sockets alone,
-/// so there it ends the process, as any write of the server's own to that pipe does, unless the server ignores it
-/// (`signal(SIGPIPE, SIG_IGN)`). The SDK does not: how a process takes its signals is the server's to set.
+/// Where standard error is a pipe whose reader has gone, the write fails too, and raises no SIGPIPE, which would end the
+/// server: on Linux `Vigil.run` has the process ignore the signal, and on macOS it is turned off for what standard error is
+/// at this line, as the server may have put another file in its place, and not for the process. Each is what swift-nio does
+/// for its sockets there.
 private func sayOnStandardError(_ line: String) {
+  #if canImport(Darwin)
+    // refused where standard error is closed, or a socket whose reader has gone: the line is dropped. By its number, as
+    // FileHandle's `fileDescriptor` ends the process where the server closed that handle: it raises an Objective-C
+    // exception, which Swift cannot catch
+    guard fcntl(STDERR_FILENO, F_SETNOSIGPIPE, 1) != -1 else { return }
+  #endif
   do {
     try FileHandle.standardError.write(contentsOf: Data("vigil: \(line)\n".utf8))
   } catch {

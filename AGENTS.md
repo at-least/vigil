@@ -21,6 +21,8 @@ What an agent runs by hand is done on boss, but for this, which is the mini's al
   simulator the gate makes for the run and deletes after it.
 - The Swift SDK: `on-mini one-gate test` builds the root `Package.swift`, which an app and a server take their SDKs by, and
   runs `sdk/swift`'s tests.
+- What the servers' SDK does on macOS, where it has code that Linux does not compile and sends by Network.framework:
+  `on-mini one-gate test` builds `sdk/swift-server` and runs its tests there, as `one-gate test` does on boss.
 - The reference answers of Apple's tools, which the server's `swift test` reads on any machine:
   `server/testdata/debuginfo/record-atos.sh` (atos; after a fixture is rebuilt or `record-llvm-symbolizer.sh` ran on
   boss) and `server/testdata/swiftdemangle/record-swift-demangle.sh` (swift-demangle; when the port moves to another

@@ -639,6 +639,74 @@ func aServersVolumeIsJudgedOnADayItsReleaseServed(byTheFirst: Int, isWhole: Bool
   }
 }
 
+/// A volume the second release brought down, found over its whole day and fixed by the commit c9, which the release of that
+/// name holds.
+private func fixedVolume(
+  _ server: Server, key: String, agent: String, from before: [OriginDay], to after: [OriginDay]
+) async throws -> String {
+  let ci = try await createToken(server, "deploy-step", scope: "ci")
+  try await ran(server, key: key, c1, before)
+  try server.clock.advance(seconds: 23 * hourSeconds)
+  try await ran(server, key: key, c2, after)
+  try server.clock.advance(seconds: 25 * hourSeconds)
+  let roots = after.reduce(0) { $0 + $1.runs }
+  try await waitForJournal(server, #""after_root_operations_sampled":\#(roots)"#)
+  let found = try await work(server, token: agent, all: true).filter { $0.rule != nil }
+  try #require(found.map(\.rule) == ["volume"])
+  let id = try #require(found.first).id
+  try await must(server, token: agent, ["fix", "--id", id, "--commit", c9])
+  let registered = try await server.send(
+    .post, "/api/v1/releases?project=shop&service=shop-api&version=\(c9)",
+    headers: [(name: "Authorization", value: "Bearer \(ci)")], body: Data(c9.utf8))
+  try #require(registered.status == 200, "\(String(decoding: registered.body, as: UTF8.self))")
+  return id
+}
+
+/// The release that holds the fix is replaced after three hours, in which the operation ran an eighth of its day's runs,
+/// as often as before: a fall if they are read as a day's, so they settle nothing.
+@Test func aServersVolumeFixIsNotJudgedOnAPartOfADay() async throws {
+  try await withServer { server in
+    _ = try await createProject(server, "shop")
+    let key = try await createServerKey(server, "shop")
+    let agent = try await createToken(server, "daily-agent")
+    let carts = OriginDay(origin: "shop-api", name: "GET /cart", runs: 1_000, failed: 0)
+    var orders = OriginDay(origin: "shop-api", name: "POST /orders", runs: 500, failed: 0)
+    let volume = try await fixedVolume(
+      server, key: key, agent: agent, from: [carts, orders], to: [carts])
+    orders.runs = 62
+    try await ran(server, key: key, c9, [carts, orders])
+    try server.clock.advance(seconds: 3 * hourSeconds)
+    try await ran(server, key: key, c3, [carts])
+    try await waitForJournal(server, #""after_root_operations_sampled":1062"#)
+    #expect(try await state(server, token: agent, volume) == "fixed")
+  }
+}
+
+/// The app that no longer runs the operation runs it no more after the fix either: it has no run in the window the fix is
+/// judged on, and its fall is seen there all the same.
+@Test func aServersVolumeFixIsJudgedOnAnOriginThatStillSendsNothing() async throws {
+  try await withServer { server in
+    let appKey = try await createProject(server, "shop")
+    let key = try await createServerKey(server, "shop")
+    let agent = try await createToken(server, "daily-agent")
+    try await launches(server, key: appKey, version: "219", count: 1)
+    var carts = OriginDay(origin: "shop-api", name: "GET /cart", runs: 1_000, failed: 0)
+    let orders = OriginDay(origin: "shop-api", name: "POST /orders", runs: 100, failed: 0)
+    let volume = try await fixedVolume(
+      server, key: key, agent: agent,
+      from: [
+        carts, orders, OriginDay(origin: "android", name: "POST /orders", runs: 500, failed: 0),
+      ],
+      to: [carts, orders])
+    // more than the day before, so that the journal's line of this verdict is told from that one's
+    carts.runs = 2_000
+    try await ran(server, key: key, c9, [carts, orders])
+    try server.clock.advance(seconds: 25 * hourSeconds)
+    try await waitForJournal(server, #""after_root_operations_sampled":2100"#)
+    #expect(try await state(server, token: agent, volume) == "open")
+  }
+}
+
 /// A trace an app began: what the server ran of it, which failed, and the lines written in it.
 private func failedOrder(_ traceID: String) -> API.ServerRecord {
   let root = "00f067aa0ba902b7"

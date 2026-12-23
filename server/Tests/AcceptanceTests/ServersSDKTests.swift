@@ -281,8 +281,9 @@ private func makeService(_ server: Server, key: String, _ service: String, rate:
   }
 }
 
-/// The process's tracer is this SDK's own, by which any client in it traces its requests: a send that was traced would be
-/// sent, and traced again.
+/// In a server set up as DESIGN.md says, whose logs and spans all go to this SDK: a send that made one would be followed by
+/// another send. The process has its tracer only after the SDK's client was made, so what keeps the sends out of a tracer
+/// set up before that is held by theSDKTracesNoSendWhereTheProcessHasATracer, in the SDK's own tests.
 @Test func theSDKsOwnSendsMakeNoSpanOrLine() async throws {
   try await withServerOnTheMachinesClock { server in
     _ = try await createProject(server, "shop")

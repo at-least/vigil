@@ -190,6 +190,9 @@ func aRequestsLoggedHeadersAreSentWithoutThoseThatSignAUserIn(_ header: String) 
   #expect(try ended { $0.recordError(NoStock()) }.outcome == .ok, "an error the server handled")
   #expect(try answered(499).outcome == .ok)
   #expect(try answered(500).outcome == .failed)
+  #expect(
+    try ended { $0.attributes["http.response.status_code"] = Int32(500) }.outcome == .failed,
+    "a library may give either integer")
   let failed = try answered(503)
   #expect(failed.outcome == .failed)
   #expect(failed.reason == "http 503")
@@ -230,11 +233,12 @@ func aRequestsLoggedHeadersAreSentWithoutThoseThatSignAUserIn(_ header: String) 
     static func < (a: Given, b: Given) -> Bool { a.nanosecondsSinceEpoch < b.nanosecondsSinceEpoch }
   }
   let start = Given(nanosecondsSinceEpoch: 1_765_400_000_000_000_000)
-  for (after, expected) in [(UInt64(2_000_000), Int64(2_000)), (0, 0)] {
+  // an hour, and a minute for what the machine takes between the calls
+  for (after, expected) in [(UInt64(3_600_000_000_000), Int64(3_600_000_000)), (0, 0)] {
     let past = tracer.startSpan("past", context: .topLevel, at: start)
     past.end(at: Given(nanosecondsSinceEpoch: start.nanosecondsSinceEpoch + after))
     let sent = try #require(recorder.sent().parts.first?.spans.first)
-    #expect(abs(sent.durationMicroseconds - expected) <= 100_000)
+    #expect(abs(sent.durationMicroseconds - expected) <= 60_000_000)
     #expect(sent.durationMicroseconds >= 0)
     #expect(sent.start == Date(timeIntervalSince1970: 1_765_400_000))
   }

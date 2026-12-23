@@ -830,7 +830,7 @@ so an app's Package.resolved pins vigil alone (`anAppThatTakesThisRepositoryPins
 trait would be told `no such module 'Logging'`, which names no trait. So `VigilServer` there depends on a target of one
 `#error`, `VigilServerTrait`, which SwiftPM compiles before it and which gives the line to write
 (`aServerThatForgotTheTraitIsToldTheLineToWrite`). The SDK's sources are built by two manifests, the root's and
-sdk/swift-server/Package.swift, as its tests run on Linux, which builds no `VigilSDK`; the gate holds their packages
+sdk/swift-server/Package.swift, as its tests run on Linux too, which builds no `VigilSDK`; the gate holds their packages
 equal. The second holds `VigilServerTrait` too, as `VigilServer`'s sources import it, and has its own trait `Server` on
 by default, as its packages are always taken. vigil's own server takes the second by its path, `TracedServer` with it:
 SwiftPM refuses two targets of one name in a graph, and the root's and sdk/swift's are named alike.
@@ -963,8 +963,9 @@ app's, as any app binary holds an app key and one forged record would make a ser
   the operation name and its origin, with how many more came, which ingest adds to the counts of the minute it takes the
   batch in, as it counts every record (`error_minutes`, `group_releases`, `operation_minutes`' `problems`) and stores no
   row for (a site's first message goes with its count, which titles a group that no error sent whole has made): a
-  server's loop would otherwise send every request whole, and its counts stay whole. An error logged in no span is under
-  the same cap of its site, and past it counted the same. A sampled trace is sent whole whatever the cap, as
+  server's loop would otherwise send every request whole, and its counts stay whole. An error logged in no span and
+  outside the sample is under the same cap of its site, and past it counted the same; a sampled one is sent whatever the
+  cap, as a sampled trace is. A sampled trace is sent whole whatever the cap, as
   `failure_rate`'s population is the sampled traces and a cap on them would bias it. A trace held past `maxHeldTrace`,
   or of `maxHeldRecords` records or `maxHeldBytes` bytes (guesses, measured on no server), is sent or left on what it
   holds; what follows keeps its sampling, and a later part that holds a problem is sent all the same. A line written in no span is sent when it is a
@@ -1829,7 +1830,9 @@ Each was met in the Go server this one replaces or in the Swift ports, but 16, w
   before it judges anything, with a planted case of each rule. checks/ and the server are built with SwiftPM's native
   build system (the Swift SDK and the servers' SDK with the default one, as an app and a user's server build them), deprecated but rebuilding an edit in seconds
   where the default one's planning alone takes about 10. The server's tests are a step for each system, as each builds
-  and runs some that the other does not, so a pass names the tests it left. Of the runs that share a home's
+  and runs some that the other does not, so a pass names the tests it left. The servers' SDK's own tests are one step, run
+  on both: a user's server runs on Linux and is built and tried on a Mac, where the SDK has code of its own and
+  AsyncHTTPClient another client under it. Of the runs that share a home's
   `~/.cache/onegate/locks`, one holds the machine at a time, a second waiting and saying so, as two checkouts' runs
   would share its cores. Runs with a home each, that folder not shared, do not wait for each other.
 - **The repository's checks** are checks/'s too, run with those of section 7 over the files git lists (those it has
@@ -2175,7 +2178,7 @@ What the server or an SDK needs is taken in this order:
     the windows), `aProblemFromOutsideTheSampleCountsInNoRate`, `operationNamesPastTheCapAreCountedAsOther`,
     `aPercentileIsReadFromTheHistogram`.
 25. **The servers' SDK.** `VigilServer` in sdk/swift-server, which takes
-    `serverSDKPackages` alone (the gate's dependency check holding it to that list, and its gate part on Linux) and which a
+    `serverSDKPackages` alone (the gate's dependency check holding it to that list, and its gate part on Linux and on macOS) and which a
     server takes by this repository's git URL with the trait `Server`, an app pinning none of those packages: its `LogHandler`, `Tracer` and `Instrument`, the held trace, sampling at the local root
     by a followed `vigil=` entry or the trace id, the per-minute cap on problem traces and its count records, the
     bounded in-memory queue and ring, and sends that make no record of their own. The servers' API (5.4). Ingest of

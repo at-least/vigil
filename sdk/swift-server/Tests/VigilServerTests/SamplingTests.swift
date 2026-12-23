@@ -107,6 +107,17 @@ import VigilServerWire
   span.end()
 }
 
+/// A request made in a span inside the server's own, as a query's is, carries what the caller's other vendors wrote.
+@Test func aCallersEntriesGoOnFromASpanInsideTheRequests() {
+  let tracer = VigilTracer(recorder: makeRecorder(settings(rate: 1)))
+  let headers = ["traceparent": "00-\(halfTrace)-00f067aa0ba902b7-00", "tracestate": "rojo=1"]
+  let request = tracer.startSpan("GET /cart", context: extracted(headers, by: tracer))
+  let query = tracer.startSpan("SELECT cart", context: request.context)
+  #expect(injected(query.context, by: tracer)["tracestate"] == "vigil=s:shop-api;r:1,rojo=1")
+  query.end()
+  request.end()
+}
+
 /// A caller may send as much as its own server takes, and every request made for it would carry it all.
 @Test func aCallersEntriesGoOnWithinTheRecommendationsBounds() throws {
   let tracer = VigilTracer(recorder: makeRecorder(settings(rate: 1)))
