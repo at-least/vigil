@@ -20,13 +20,20 @@ public struct MapID: RawRepresentable, Hashable, Sendable {
       try budget.step()
       let end = rest.firstIndex(of: UInt8(ascii: "\n")) ?? rest.endIndex
       try budget.step(rest.distance(from: rest.startIndex, to: end))
-      let text = String(decoding: rest[..<end], as: UTF8.self).trimmingWhitespace
-      guard text.hasPrefix("#") else {
+      // a line may be the whole file: copied once, for as long as it is looked at
+      try budget.checkRoom(for: rest.distance(from: rest.startIndex, to: end))
+      let line = trimmingWhitespace(ArraySlice(rest[..<end]))
+      guard line.first == UInt8(ascii: "#") else {
         return nil
       }
-      let key = "# pg_map_id:"
-      if text.hasPrefix(key) {
-        self.init(rawValue: String(text.dropFirst(key.count)).trimmingWhitespace)
+      let key = Array("# pg_map_id:".utf8)
+      if line.starts(with: key) {
+        let id = trimmingWhitespace(line.dropFirst(key.count))
+        guard id.allSatisfy(isLowerHex) else {
+          return nil
+        }
+        try budget.allocate(id.count)
+        self.init(rawValue: String(decoding: id, as: UTF8.self))
         return
       }
       rest = end == rest.endIndex ? rest[end...] : rest[rest.index(after: end)...]
@@ -49,9 +56,13 @@ private func isLowerHex(_ byte: UInt8) -> Bool {
     || (UInt8(ascii: "a")...UInt8(ascii: "f")).contains(byte)
 }
 
-extension String {
-  fileprivate var trimmingWhitespace: String {
-    let isSpace: (Character) -> Bool = { $0 == " " || $0 == "\t" || $0 == "\r" }
-    return String(drop(while: isSpace).reversed().drop(while: isSpace).reversed())
+private func trimmingWhitespace(_ line: ArraySlice<UInt8>) -> ArraySlice<UInt8> {
+  let isSpace = { (byte: UInt8) in
+    byte == UInt8(ascii: " ") || byte == UInt8(ascii: "\t") || byte == UInt8(ascii: "\r")
   }
+  let start = line.drop(while: isSpace)
+  guard let last = start.lastIndex(where: { !isSpace($0) }) else {
+    return []
+  }
+  return start[...last]
 }

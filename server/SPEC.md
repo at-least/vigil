@@ -1047,7 +1047,7 @@ none).
   a Swift site (an app's or a server's) one frame that needs no symbol file and a JVM site's frames retraced as a
   Java stack's (a missing mapping leaves it unsymbolicated, as a crash's).
 - A symbol file is parsed once for a report, with no cache between reports (measured under a second for a real 87 MB
-  mapping; a synthesized 75 MB one of long members takes 3.3 s in release). An obfuscated JVM
+  mapping; one of 66 MB, synthesized as R8 writes them, takes 1.5 s in release). An obfuscated JVM
   stack is retraced by the map id its frames carry as their file name; an address in a Mach-O or ELF symbol file is
   named by DebugInfo; Swift and C++ names are demangled by SwiftDemangle and CxxDemangle; a tombstone is read by the
   Tombstone target's own reader of protobuf's wire format, which reads the fields it uses (the tid, the signal, the
@@ -1534,8 +1534,8 @@ Each was met in the Go server this one replaces or in the Swift ports, but 16, w
     bytes it allocates for what it reads (a section's copy, an inflated section, a decoded name) and the steps of its
     loops: `WorkBudget(reading:)` gives `baseBytes` and `baseSteps`, and `bytesPerByteRead` and
     `stepsPerByteRead` for each byte read, and never more bytes than `maxBytes` (an upload at `symbolFileLimitBytes`
-    needs about 900 MiB), where the fixtures spend at most 1.8 bytes and 0.4 steps a byte and a 75 MB mapping 1.03
-    steps. A spent budget throws `TooMuchWork`: the upload answers 400 (`UploadRefusal.tooMuchWork`); a symbol file the
+    needs about 900 MiB), where the fixtures spend at most 1.8 bytes and 0.4 steps a byte and a 66 MB mapping 3.7 bytes
+    and 1.6 steps. A spent budget throws `TooMuchWork`: the upload answers 400 (`UploadRefusal.tooMuchWork`); a symbol file the
     worker parses, within a budget of its own size, names no frame (`unreadable`); a report whose body, or whose frames'
     lookups, drawn from a budget of the body's size, cost more is `raw(tooMuchWork)`. A report's symbol files and their
     parsing share `maxBytes` (`symbolicate`'s `sharing`, which the worker gives it, so a test sets it small): files
@@ -1546,8 +1546,10 @@ Each was met in the Go server this one replaces or in the Swift ports, but 16, w
     point at it, the symbols' sort ranks each name's string once, a section name longer than any DWARF section's is not
     copied, and a DWARF string's bytes are drawn at each decode; units that share a line program read it once, and a
     function's sequence is found by a binary search; an ELF's relocation symbols are read once, and of debug sections of
-    one name only the last is read; a tombstone's mappings are indexed once; a mapping is parsed once a report, and its
-    frames are remapped one at a time until an exception's frames are kept. A number from outside is checked before
+    one name only the last is read; a tombstone's mappings are indexed once; a mapping is parsed once a report, each of
+    its names is kept and hashed once and stands in a key as its number (`NameID`), so a class's long name costs the
+    same however many its methods are, and its frames are remapped one at a time until an exception's frames are kept,
+    each drawn with its names' bytes before they are made and the file guessed of a class made once for its frames. A number from outside is checked before
     arithmetic or a subscript uses it: a universal Mach-O's slices are at most `maxUniversalSlices` and apart, an ELF's compressed
     sections inflate to `maxInflatedSectionBytes` together, units read `.debug_abbrev` once, a LEB128 is at most `maxLEB128Bytes`, CxxDemangle
     prints at most `maxOutputBytes`, one obfuscated frame retraces to at most `maxFramesPerFrame` and an exception keeps at most

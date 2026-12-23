@@ -237,6 +237,32 @@ public enum Crafted {
     return Array(text.utf8)
   }
 
+  /// An R8 mapping (`# pg_map_id: mapID`) of one class `a` with a name of `length` bytes, whose method `a` stands for
+  /// 1,024 original lines: a frame of it becomes as many frames, each with the class's name and a file's made of it.
+  public static func mappingOfLongName(length: Int, mapID: String) -> [UInt8] {
+    Array("# pg_map_id: \(mapID)\n".utf8) + [UInt8](repeating: UInt8(ascii: "A"), count: length)
+      + Array(" -> a:\n    void m():1:1024 -> a\n".utf8)
+  }
+
+  /// An R8 mapping (`# pg_map_id: mapID`) of one class `a` with a name of `length` bytes and `methods` methods, each of
+  /// which is told apart by its class's name.
+  public static func mappingOfLongNameAndMethods(length: Int, methods: Int, mapID: String)
+    -> [UInt8]
+  {
+    var text = "# pg_map_id: \(mapID)\n" + String(repeating: "A", count: length) + " -> a:\n"
+    for i in 0..<methods {
+      text += " v m\(i)() -> a\n"
+    }
+    return Array(text.utf8)
+  }
+
+  /// An R8 mapping (`# pg_map_id: mapID`) of one class with one method and `lines` lines of white space after it, each of
+  /// which is looked past to its end for a record.
+  public static func mappingOfBlankLines(lines: Int, mapID: String) -> [UInt8] {
+    Array("# pg_map_id: \(mapID)\nA -> a:\n    void m() -> a\n".utf8)
+      + Array(String(repeating: " \n", count: lines).utf8)
+  }
+
   /// An R8 mapping (`# pg_map_id: mapID`) of `classes` classes with `members` members each.
   public static func largeMapping(classes: Int, members: Int, mapID: String) -> [UInt8] {
     var text = "# pg_map_id: \(mapID)\n"

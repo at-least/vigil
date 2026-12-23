@@ -6,131 +6,218 @@ import Foundation
 // Kept on purpose, as the upstream parser reads a file: an unreadable line is skipped, text after a class line's ':'
 // is the next record, and bytes are read, not Characters, so "\r\n" is two newlines.
 
-/// A name is its UTF-8 bytes, compared byte for byte as retrace compares Java strings: String's == would take a name
-/// written two Unicode ways for one name.
 public struct Mapping: Sendable {
-  var classes: ClassTable
+  var names = Names()
+  var classes: ClassTable = [:]
 
+  /// Keeps `data` for as long as the mapping is kept, as its names are parts of it. Draws a step for each byte scanned
+  /// or hashed, and the bytes of all it keeps beside `data`.
   public init(parsing data: some Collection<UInt8>, budget: inout WorkBudget) throws(TooMuchWork) {
-    classes = try Self.classes(
-      of: try entries(in: Cursor(rest: ArraySlice(data)), budget: &budget), budget: &budget)
+    var reading = MappingReading()
+    try reading.read(Cursor(rest: ArraySlice(data)), budget: &budget)
+    names = reading.names
+    classes = reading.classes
+  }
+}
+
+/// A mapping as its records are read in turn.
+private struct MappingReading {
+  var names = Names()
+  var classes: ClassTable = [:]
+  // lookup: read by original class name
+  private var classFacts: [NameID: ClassFacts] = [:]
+  /// Those of the methods a header says anything of.
+  // lookup: read by method key
+  private var methodFacts: [MethodKey: MethodFacts] = [:]
+  private var current: (obfuscated: NameID, original: NameID)?
+  /// The record an R8 header written right after it belongs to.
+  private var headed: Headed?
+
+  private enum Headed {
+    case `class`(original: NameID)
+    /// The last member of its obfuscated name in the current class.
+    case method(MethodKey, obfuscated: NameID)
   }
 
-  private static func classes(of entries: [Entry], budget: inout WorkBudget) throws(TooMuchWork)
-    -> ClassTable
-  {
-    var classes: ClassTable = [:]
-    // lookup: read by original class name
-    var classFacts: [[UInt8]: ClassFacts] = [:]
-    // lookup: read by method key
-    var methodFacts: [MethodKey: MethodFacts] = [:]
-    var current: (obfuscated: [UInt8], original: [UInt8])?
-    for entry in entries {
+  mutating func read(_ cursor: Cursor, budget: inout WorkBudget) throws(TooMuchWork) {
+    var cursor = cursor
+    let decoder = JSONDecoder()
+    while true {
       try budget.step()
-      switch entry.line {
+      cursor.skip(while: isNewline)
+      if cursor.rest.isEmpty {
+        break
+      }
+      var line = cursor
+      let record = try record(&line, decoder: decoder, budget: &budget)
+      // what a record that is none was scanned for as well, which may reach past its line
+      try budget.step(line.scanned)
+      guard let record else {
+        cursor.scanned = 0
+        cursor.skipLine()
+        continue
+      }
+      cursor = line
+      cursor.scanned = 0
+      switch record {
       case .class(let original, let obfuscated):
-        classes[obfuscated, default: MappedClass(original: original, sourceFile: nil, members: [:])]
-          .original = original
-        var facts = ClassFacts(sourceFile: nil, isSynthesized: false)
-        for header in entry.headers {
-          try budget.step()
-          switch header {
-          case .sourceFile(let fileName):
-            facts.sourceFile = Array(fileName.utf8)
-          case .synthesized:
-            facts.isSynthesized = true
-          case .other, .outline, .outlineCallsite, .rewriteFrame:
-            break
-          }
-        }
-        classFacts[original] = facts
-        current = (obfuscated, original)
+        try startClass(original: original, obfuscated: obfuscated, budget: &budget)
       case .method(let method):
-        guard let current else {
+        guard current != nil else {
           // a member before any class empties the whole mapping, as the upstream parser gives up there
-          return [:]
+          self = MappingReading()
+          return
         }
-        let key = MethodKey(
-          className: method.originalClass ?? current.original, name: method.name,
-          arguments: method.arguments)
-        var facts = methodFacts[key] ?? MethodFacts(isSynthesized: false, isOutline: false)
-        var member = Member(
-          key: key, originalClass: method.originalClass, minified: method.minified,
-          original: method.original, file: nil, isSynthesized: false, isOutline: false,
-          outlineCallsites: [:], rewriteRules: [])
-        for header in entry.headers {
-          try budget.step()
-          switch header {
-          case .synthesized:
-            facts.isSynthesized = true
-          case .outline:
-            facts.isOutline = true
-          case .rewriteFrame(let conditions, let actions):
-            if let rule = RewriteRule(conditions: conditions, actions: actions) {
-              member.rewriteRules.append(rule)
-            }
-          case .outlineCallsite(let positions):
-            // lookup: read by outline position
-            var lines: [Int: Int] = [:]
-            for (position, line) in positions {
-              try budget.step()
-              if let position = decimal(position.utf8) {
-                // wraps past Int.max, as the upstream's cast does, rather than dropping the position
-                lines[position] = Int(truncatingIfNeeded: line)
-              }
-            }
-            if !lines.isEmpty {
-              member.outlineCallsites = lines
-            }
-          case .other, .sourceFile:
-            break
-          }
-        }
-        methodFacts[key] = facts
-        classes[current.obfuscated]?.members[method.obfuscated, default: []].append(member)
+        try append(method, budget: &budget)
+      case .r8(let header):
+        try take(header, budget: &budget)
+      case .ignored:
+        headed = nil
       }
     }
+    try setFacts(budget: &budget)
+  }
 
-    // a member's file, synthesized and outline flags come from headers anywhere in the file, so they are set last
-    return classes.mapValues { mapped in
-      var mapped = mapped
-      mapped.sourceFile = classFacts[mapped.original]?.sourceFile
-      mapped.members = mapped.members.mapValues { members in
-        members.map { member in
-          var member = member
-          let classFacts = classFacts[member.key.className]
-          let facts = methodFacts[member.key]
-          member.file = classFacts?.sourceFile
-          member.isSynthesized =
-            (facts?.isSynthesized ?? false) || (classFacts?.isSynthesized ?? false)
-          member.isOutline = facts?.isOutline ?? false
-          return member
+  private mutating func startClass(
+    original: ArraySlice<UInt8>, obfuscated: ArraySlice<UInt8>, budget: inout WorkBudget
+  ) throws(TooMuchWork) {
+    try budget.allocate(
+      inTable(NameID.self, MappedClass.self) + inTable(NameID.self, ClassFacts.self))
+    let original = try names.add(original, budget: &budget)
+    let obfuscated = try names.add(obfuscated, budget: &budget)
+    classes[obfuscated, default: MappedClass(original: original, sourceFile: nil, members: [:])]
+      .original = original
+    classFacts[original] = ClassFacts(sourceFile: nil, isSynthesized: false)
+    current = (obfuscated, original)
+    headed = .class(original: original)
+  }
+
+  private mutating func append(_ method: MethodLine, budget: inout WorkBudget) throws(TooMuchWork) {
+    guard let current else {
+      fatalError("a method appended with no class before it")
+    }
+    // an array of one member, its header with it, is the most a member takes
+    try budget.allocate(32 + inArray(Member.self) + inTable(NameID.self, [Member].self))
+    let originalClass: NameID?
+    if let written = method.originalClass {
+      originalClass = try names.add(written, budget: &budget)
+    } else {
+      originalClass = nil
+    }
+    let key = MethodKey(
+      className: originalClass ?? current.original,
+      name: try names.add(method.name, budget: &budget),
+      arguments: try names.add(method.arguments, budget: &budget))
+    let obfuscated = try names.add(method.obfuscated, budget: &budget)
+    classes[current.obfuscated]?.members[obfuscated, default: []].append(
+      Member(
+        key: key, originalClass: originalClass, minified: method.minified,
+        original: method.original, file: nil, isSynthesized: false, isOutline: false,
+        outlineCallsites: [:], rewriteRules: []))
+    headed = .method(key, obfuscated: obfuscated)
+  }
+
+  private mutating func take(_ header: R8Header, budget: inout WorkBudget) throws(TooMuchWork) {
+    switch headed {
+    case nil:
+      return
+    case .class(let original):
+      switch header {
+      case .sourceFile(let fileName):
+        let bytes = Array(fileName.utf8)
+        try budget.allocate(bytes.count)
+        classFacts[original]?.sourceFile = try names.add(bytes[...], budget: &budget)
+      case .synthesized:
+        classFacts[original]?.isSynthesized = true
+      case .other, .outline, .outlineCallsite, .rewriteFrame:
+        break
+      }
+    case .method(let key, let obfuscated):
+      switch header {
+      case .synthesized:
+        try budget.allocate(inTable(MethodKey.self, MethodFacts.self))
+        methodFacts[key, default: MethodFacts()].isSynthesized = true
+      case .outline:
+        try budget.allocate(inTable(MethodKey.self, MethodFacts.self))
+        methodFacts[key, default: MethodFacts()].isOutline = true
+      case .rewriteFrame(let conditions, let actions):
+        if let rule = try RewriteRule(
+          conditions: conditions, actions: actions, names: &names, budget: &budget)
+        {
+          try budget.allocate(inArray(RewriteRule.self))
+          updateLastMember(of: obfuscated) { $0.rewriteRules.append(rule) }
+        }
+      case .outlineCallsite(let positions):
+        try budget.allocate(positions.count * inTable(Int.self, Int.self))
+        // lookup: read by outline position
+        var lines: [Int: Int] = [:]
+        for (position, line) in positions {
+          try budget.step(1 + position.utf8.count)
+          if let position = decimal(position.utf8) {
+            // wraps past Int.max, as the upstream's cast does, rather than dropping the position
+            lines[position] = Int(truncatingIfNeeded: line)
+          }
+        }
+        if !lines.isEmpty {
+          updateLastMember(of: obfuscated) { $0.outlineCallsites = lines }
+        }
+      case .other, .sourceFile:
+        break
+      }
+    }
+  }
+
+  private mutating func updateLastMember(of obfuscated: NameID, _ update: (inout Member) -> Void) {
+    guard let current, let c = classes.index(forKey: current.obfuscated),
+      let m = classes.values[c].members.index(forKey: obfuscated),
+      let last = classes.values[c].members.values[m].indices.last
+    else {
+      fatalError("a header of a method that was not appended")
+    }
+    update(&classes.values[c].members.values[m][last])
+  }
+
+  /// Sets each class's file and each member's file, synthesized and outline flags, in place: they come from headers
+  /// anywhere in the file, so they are set last.
+  private mutating func setFacts(budget: inout WorkBudget) throws(TooMuchWork) {
+    for c in classes.values.indices {
+      try budget.step()
+      classes.values[c].sourceFile = classFacts[classes.values[c].original]?.sourceFile
+      for m in classes.values[c].members.values.indices {
+        try budget.step()
+        for i in classes.values[c].members.values[m].indices {
+          try budget.step()
+          let key = classes.values[c].members.values[m][i].key
+          let (ofClass, ofMethod) = (classFacts[key.className], methodFacts[key])
+          classes.values[c].members.values[m][i].file = ofClass?.sourceFile
+          classes.values[c].members.values[m][i].isSynthesized =
+            (ofMethod?.isSynthesized ?? false) || (ofClass?.isSynthesized ?? false)
+          classes.values[c].members.values[m][i].isOutline = ofMethod?.isOutline ?? false
         }
       }
-      return mapped
     }
   }
 }
 
 // lookup: read by a frame's obfuscated class name
-typealias ClassTable = [[UInt8]: MappedClass]
+typealias ClassTable = [NameID: MappedClass]
 
 struct MappedClass: Sendable {
-  var original: [UInt8]
-  var sourceFile: [UInt8]?
+  var original: NameID
+  var sourceFile: NameID?
   /// Each name's members in file order.
   // lookup: read by a frame's obfuscated method name
-  var members: [[UInt8]: [Member]]
+  var members: [NameID: [Member]]
 }
 
 struct Member: Sendable {
   var key: MethodKey
   /// nil: the frame's own class.
-  var originalClass: [UInt8]?
+  var originalClass: NameID?
   var minified: MinifiedLines
   /// One line where the mapping gives one.
   var original: ClosedRange<Int>?
-  var file: [UInt8]?
+  var file: NameID?
   var isSynthesized: Bool
   var isOutline: Bool
   // lookup: read by outline position
@@ -152,25 +239,26 @@ enum MinifiedLines: Equatable, Sendable {
   }
 }
 
-struct MethodKey: Hashable, Sendable {
-  var className: [UInt8]
-  var name: [UInt8]
-  var arguments: [UInt8]
+/// Bitwise copyable, so no name's bytes can stand in it, which a class of many methods would hash for each of them.
+struct MethodKey: Hashable, BitwiseCopyable, Sendable {
+  var className: NameID
+  var name: NameID
+  var arguments: NameID
 }
 
 private struct MethodFacts {
-  var isSynthesized: Bool
-  var isOutline: Bool
+  var isSynthesized = false
+  var isOutline = false
 }
 
 private struct ClassFacts {
-  var sourceFile: [UInt8]?
+  var sourceFile: NameID?
   var isSynthesized: Bool
 }
 
 struct RewriteRule: Sendable {
   enum Condition: Sendable {
-    case throwsException(descriptor: [UInt8])
+    case throwsException(descriptor: NameID)
     /// Never matches.
     case unknown
   }
@@ -179,14 +267,19 @@ struct RewriteRule: Sendable {
   /// Actions other than removeInnerFrames are ignored.
   var framesRemoved: Int
 
-  init?(conditions: [String], actions: [String]) {
+  /// Nil for a rule that is malformed.
+  init?(
+    conditions: [String], actions: [String], names: inout Names, budget: inout WorkBudget
+  ) throws(TooMuchWork) {
     if conditions.isEmpty || actions.isEmpty {
       return nil
     }
     self.conditions = []
     framesRemoved = 0
-    // bounded: the header's own conditions, whose bytes entries(in:) drew
     for condition in conditions {
+      try budget.step()
+      // kept as the descriptor in it
+      try budget.allocate(inArray(Condition.self) + condition.utf8.count)
       let condition = Array(condition.trimmingCharacters(in: .whitespacesAndNewlines).utf8)[...]
       if condition.isEmpty {
         return nil
@@ -195,14 +288,15 @@ struct RewriteRule: Sendable {
         guard !descriptor.isEmpty else {
           return nil
         }
-        self.conditions.append(.throwsException(descriptor: Array(descriptor)))
+        self.conditions.append(
+          .throwsException(descriptor: try names.add(descriptor, budget: &budget)))
       } else if condition.starts(with: "throws(".utf8) {
         return nil
       } else {
         self.conditions.append(.unknown)
       }
     }
-    // bounded: the header's own actions, whose bytes entries(in:) drew
+    // bounded: the header's own actions, whose bytes were drawn as they were scanned
     for action in actions {
       let action = Array(action.trimmingCharacters(in: .whitespacesAndNewlines).utf8)[...]
       if action.isEmpty {
@@ -253,19 +347,8 @@ func decimal(_ digits: some Collection<UInt8>) -> Int? {
   return value
 }
 
-private struct Entry {
-  enum Line {
-    case `class`(original: [UInt8], obfuscated: [UInt8])
-    case method(MethodLine)
-  }
-
-  var line: Line
-  /// The R8 headers written right after it.
-  var headers: [R8Header]
-}
-
 private enum Record {
-  case `class`(original: [UInt8], obfuscated: [UInt8])
+  case `class`(original: ArraySlice<UInt8>, obfuscated: ArraySlice<UInt8>)
   case method(MethodLine)
   case r8(R8Header)
   /// A field or a comment: nothing retrace reads, but an R8 header after it belongs to neither.
@@ -273,60 +356,26 @@ private enum Record {
 }
 
 private struct MethodLine {
-  var name: [UInt8]
-  var obfuscated: [UInt8]
-  var originalClass: [UInt8]?
-  var arguments: [UInt8]
+  var name: ArraySlice<UInt8>
+  var obfuscated: ArraySlice<UInt8>
+  var originalClass: ArraySlice<UInt8>?
+  var arguments: ArraySlice<UInt8>
   var minified: MinifiedLines
   var original: ClosedRange<Int>?
 }
 
-/// Draws a step for each byte the records take.
-private func entries(in cursor: Cursor, budget: inout WorkBudget) throws(TooMuchWork) -> [Entry] {
-  var cursor = cursor
-  var entries: [Entry] = []
-  var takesHeaders = false
-  let decoder = JSONDecoder()
-  var drawnUpTo = cursor.rest.count
-  while true {
-    try budget.step(1 + drawnUpTo - cursor.rest.count)
-    drawnUpTo = cursor.rest.count
-    cursor.skip(while: isNewline)
-    if cursor.rest.isEmpty {
-      return entries
-    }
-    var line = cursor
-    guard let record = record(&line, decoder: decoder) else {
-      cursor.skipLine()
-      continue
-    }
-    cursor = line
-    switch record {
-    case .class(let original, let obfuscated):
-      entries.append(Entry(line: .class(original: original, obfuscated: obfuscated), headers: []))
-      takesHeaders = true
-    case .method(let method):
-      entries.append(Entry(line: .method(method), headers: []))
-      takesHeaders = true
-    case .r8(let header):
-      if takesHeaders {
-        entries[entries.count - 1].headers.append(header)
-      }
-    case .ignored:
-      takesHeaders = false
-    }
-  }
-}
-
-private func record(_ cursor: inout Cursor, decoder: JSONDecoder) -> Record? {
+private func record(_ cursor: inout Cursor, decoder: JSONDecoder, budget: inout WorkBudget)
+  throws(TooMuchWork) -> Record?
+{
   var comment = cursor
   comment.skip(while: isASCIISpace)
   if comment.skip("#") {
     comment.skip(while: isASCIISpace)
     cursor = comment
     return cursor.rest.first == UInt8(ascii: "{")
-      ? r8Header(&cursor, decoder: decoder) : header(&cursor)
+      ? try r8Header(&cursor, decoder: decoder, budget: &budget) : header(&cursor)
   }
+  cursor.scanned = comment.scanned
   if let first = cursor.rest.first, first == UInt8(ascii: " ") || first == UInt8(ascii: "\t") {
     return member(&cursor)
   }
@@ -343,9 +392,15 @@ private func header(_ cursor: inout Cursor) -> Record? {
   return .ignored
 }
 
-private func r8Header(_ cursor: inout Cursor, decoder: JSONDecoder) -> Record? {
-  guard let json = cursor.text(until: isNewline),
-    let header = try? decoder.decode(R8Header.self, from: Data(json))
+private func r8Header(_ cursor: inout Cursor, decoder: JSONDecoder, budget: inout WorkBudget)
+  throws(TooMuchWork) -> Record?
+{
+  guard let json = cursor.text(until: isNewline) else {
+    return nil
+  }
+  // what the decoder holds is let go with this call; what is kept of the header is drawn where it is kept
+  try budget.checkRoom(for: json.count, times: bytesPerJSONByteDecoded)
+  guard let header = try? decoder.decode(R8Header.self, from: Data(json))
   else {
     return nil
   }
@@ -407,8 +462,8 @@ private func member(_ cursor: inout Cursor) -> Record? {
   let dot = qualifiedName.lastIndex(of: UInt8(ascii: "."))
   return .method(
     MethodLine(
-      name: dot.map { Array(qualifiedName[($0 + 1)...]) } ?? qualifiedName, obfuscated: obfuscated,
-      originalClass: dot.map { Array(qualifiedName[..<$0]) }, arguments: arguments,
+      name: dot.map { qualifiedName[($0 + 1)...] } ?? qualifiedName, obfuscated: obfuscated,
+      originalClass: dot.map { qualifiedName[..<$0] }, arguments: arguments,
       minified: minified, original: original))
 }
 
@@ -437,9 +492,17 @@ private func isDigit(_ byte: UInt8) -> Bool {
 
 private struct Cursor {
   var rest: ArraySlice<UInt8>
+  /// The bytes looked at since the cursor's owner set it to 0, which the owner draws.
+  var scanned = 0
+
+  init(rest: ArraySlice<UInt8>) {
+    self.rest = rest
+  }
 
   mutating func skip(while predicate: (UInt8) -> Bool) {
-    rest = rest.drop(while: predicate)
+    let after = rest.drop(while: predicate)
+    scanned += rest.count - after.count
+    rest = after
   }
 
   mutating func skip(_ literal: String) -> Bool {
@@ -451,22 +514,26 @@ private struct Cursor {
   }
 
   mutating func skipLine() {
-    rest = rest.firstIndex(where: isNewline).map { rest[($0 + 1)...] } ?? rest[rest.endIndex...]
+    let after =
+      rest.firstIndex(where: isNewline).map { rest[($0 + 1)...] } ?? rest[rest.endIndex...]
+    scanned += rest.count - after.count
+    rest = after
   }
 
   /// The bytes up to the first `stop` or the end, if they are UTF-8.
-  mutating func text(until stop: (UInt8) -> Bool) -> [UInt8]? {
+  mutating func text(until stop: (UInt8) -> Bool) -> ArraySlice<UInt8>? {
     let end = rest.firstIndex(where: stop) ?? rest.endIndex
     let text = rest[..<end]
-    guard String(validating: text, as: UTF8.self) != nil else {
+    scanned += text.count
+    guard (try? UTF8Span(validating: text.span)) != nil else {
       return nil
     }
     rest = rest[end...]
-    return Array(text)
+    return text
   }
 
   /// As `text(until:)`, nil where a newline comes before `stop`.
-  mutating func textOnLine(until stop: (UInt8) -> Bool) -> [UInt8]? {
+  mutating func textOnLine(until stop: (UInt8) -> Bool) -> ArraySlice<UInt8>? {
     guard let text = text(until: { isNewline($0) || stop($0) }),
       !(rest.first.map(isNewline) ?? false)
     else {
@@ -477,6 +544,7 @@ private struct Cursor {
 
   mutating func number() -> Int? {
     let end = rest.firstIndex(where: { !isDigit($0) }) ?? rest.endIndex
+    scanned += end - rest.startIndex
     guard let value = decimal(rest[..<end]) else {
       return nil
     }

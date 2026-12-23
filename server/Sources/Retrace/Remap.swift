@@ -7,26 +7,31 @@ private let maxSpanExpansion = 65535
 /// The most frames one obfuscated frame becomes: a mapping of many members over a wide span would make billions.
 let maxFramesPerFrame = 1_024
 
-/// A line here may be 0 or below after an outline's callsite; only `OriginalFrame` drops such a line.
+/// A frame's names as a mapping knows them. A line here may be 0 or below after an outline's callsite; only
+/// `OriginalFrame` drops such a line.
 struct Lookup {
-  var className: [UInt8]
-  var method: [UInt8]
+  /// The obfuscated class, and once it is found the original one.
+  var className: NameID
+  /// Nil for a method the mapping has no name of.
+  var method: NameID?
   var line: Int?
 }
 
 struct MappedFrame {
-  var className: [UInt8]
-  var method: [UInt8]
-  var file: [UInt8]
+  var className: NameID
+  /// Nil: the method as the frame was sent, of which the mapping knows the class alone.
+  var method: NameID?
+  var file: SourceFile
   var line: Int?
   var isSynthesized: Bool
+}
 
-  var original: OriginalFrame {
-    OriginalFrame(
-      className: String(decoding: className, as: UTF8.self),
-      method: String(decoding: method, as: UTF8.self), file: String(decoding: file, as: UTF8.self),
-      line: line.flatMap { $0 > 0 ? $0 : nil })
-  }
+/// A frame's source file, by what it is made of: the frames of one class share it, and its name is made once.
+enum SourceFile: Hashable {
+  case written(NameID)
+  /// The outer class's name with the extension of `beside`, the file a header gives the frame's own class.
+  case guessed(of: NameID, beside: NameID?)
+  case outerClass(of: NameID)
 }
 
 enum Answer {
@@ -39,10 +44,10 @@ extension Mapping {
   /// `rewritingFor`: the thrown class's descriptor while rewrite rules apply; `outlinePosition`: what an outline frame
   /// leaves for the next frame. Draws a step for each member of the method's name, each of which it weighs.
   func remap(
-    _ frame: Lookup, rewritingFor thrownDescriptor: [UInt8]?, outlinePosition: inout Int?,
+    _ frame: Lookup, rewritingFor thrownDescriptor: NameID?, outlinePosition: inout Int?,
     budget: inout WorkBudget
   ) throws(TooMuchWork) -> Answer {
-    if classes[frame.className]?.members[frame.method]?.first?.isOutline == true {
+    if members(of: frame).first?.isOutline == true {
       outlinePosition = frame.line ?? 0
       return .outline
     }
@@ -56,33 +61,47 @@ extension Mapping {
     guard let mapped = classes[frame.className] else {
       return .unknown
     }
-    let members = mapped.members[frame.method] ?? []
+    let members = frame.method.flatMap { mapped.members[$0] } ?? []
     try budget.step(members.count)
     frame.className = mapped.original
     if members.isEmpty {
       return .known([mapped.classOnlyFrame(frame)])
     }
-    let covering = members.filter { $0.covers(frame.line ?? 0) }
-    let removed =
-      thrownDescriptor.map { thrown in
-        // bounded: the covering members' rewrite rules, each drawn when the mapping was parsed
-        covering.lazy.flatMap(\.rewriteRules).filter { $0.matches(thrown: thrown) }.reduce(0) {
-          let (sum, overflow) = $0.addingReportingOverflow($1.framesRemoved)
-          return overflow ? .max : sum
+    var isCovered = false
+    var removed = 0
+    for member in members {
+      try budget.step()
+      guard member.covers(frame.line ?? 0) else {
+        continue
+      }
+      isCovered = true
+      if let thrownDescriptor {
+        for rule in member.rewriteRules {
+          try budget.step(rule.conditions.count)
+          if rule.matches(thrown: thrownDescriptor) {
+            // saturates: a sum past Int.max removes every frame instead of trapping
+            let (sum, overflow) = removed.addingReportingOverflow(rule.framesRemoved)
+            removed = overflow ? .max : sum
+          }
         }
-      } ?? 0
+      }
+    }
     let frames = Array(
-      try mapped.frames(frame, members: members, budget: &budget).dropFirst(removed))
-    if frames.isEmpty && covering.isEmpty {
+      try mapped.frames(frame, members: members, names: names, budget: &budget).dropFirst(removed))
+    if frames.isEmpty && !isCovered {
       return .unknown
     }
     return .known(frames)
   }
 
+  private func members(of frame: Lookup) -> [Member] {
+    frame.method.flatMap { classes[frame.className]?.members[$0] } ?? []
+  }
+
   private func callsiteLine(of frame: Lookup, position: Int, budget: inout WorkBudget)
     throws(TooMuchWork) -> Int?
   {
-    for member in classes[frame.className]?.members[frame.method] ?? [] {
+    for member in members(of: frame) {
       try budget.step()
       if member.covers(frame.line ?? 0), let line = member.outlineCallsites[position] {
         return line
@@ -99,7 +118,7 @@ extension Member {
 }
 
 extension RewriteRule {
-  func matches(thrown descriptor: [UInt8]) -> Bool {
+  func matches(thrown descriptor: NameID) -> Bool {
     conditions.allSatisfy { condition in
       switch condition {
       case .throwsException(let thrown):
@@ -111,27 +130,60 @@ extension RewriteRule {
   }
 }
 
-func descriptor(ofClass className: [UInt8]) -> [UInt8] {
-  Array("L".utf8) + className.map { $0 == UInt8(ascii: ".") ? UInt8(ascii: "/") : $0 }
-    + Array(";".utf8)
+func descriptor(ofClass className: String) -> [UInt8] {
+  Array("L".utf8)
+    + className.utf8.map { $0 == UInt8(ascii: ".") ? UInt8(ascii: "/") : $0 } + Array(";".utf8)
 }
 
-private func dollarSegments(of className: [UInt8]) -> [ArraySlice<UInt8>] {
-  let simpleName =
-    className.lastIndex(of: UInt8(ascii: ".")).map { className[($0 + 1)...] } ?? className[...]
-  return simpleName.split(separator: UInt8(ascii: "$"), omittingEmptySubsequences: false)
-}
-
-private func outerClassName(of className: [UInt8]) -> [UInt8] {
-  dollarSegments(of: className).first.map(Array.init) ?? []
-}
-
-private func guessedSourceFile(of className: [UInt8], beside reference: [UInt8]?) -> [UInt8] {
-  let segments = dollarSegments(of: className)
-  let outer = segments.first.map(Array.init) ?? []
-  if let kotlin = segments.first(where: { $0.count > 2 && $0.reversed().starts(with: "tK".utf8) }) {
-    return Array(kotlin.dropLast(2)) + Array(".kt".utf8)
+extension Mapping {
+  /// The name of `file`, made anew. Draws its bytes, and a step for each byte of the names it is made of.
+  func name(of file: SourceFile, budget: inout WorkBudget) throws(TooMuchWork) -> String {
+    let made: [UInt8]
+    switch file {
+    case .written(let id):
+      try budget.step(names[id].count)
+      try budget.allocate(names[id].count)
+      made = Array(names[id])
+    case .outerClass(let className):
+      try budget.step(names[className].count)
+      try budget.allocate(names[className].count)
+      made = Array(outerClass(of: simpleName(of: names[className])))
+    case .guessed(let className, let reference):
+      let reference = reference.map { names[$0] }
+      let count = names[className].count + (reference?.count ?? 0)
+      try budget.step(count)
+      try budget.allocate(count + 5)
+      made = guessedSourceFile(of: names[className], beside: reference)
+    }
+    return String(decoding: made, as: UTF8.self)
   }
+}
+
+private func simpleName(of className: ArraySlice<UInt8>) -> ArraySlice<UInt8> {
+  className.lastIndex(of: UInt8(ascii: ".")).map { className[($0 + 1)...] } ?? className
+}
+
+private func outerClass(of simpleName: ArraySlice<UInt8>) -> ArraySlice<UInt8> {
+  simpleName.prefix { $0 != UInt8(ascii: "$") }
+}
+
+private func guessedSourceFile(
+  of className: ArraySlice<UInt8>, beside reference: ArraySlice<UInt8>?
+) -> [UInt8] {
+  let simpleName = simpleName(of: className)
+  var rest = simpleName
+  // bounded: the parts of a name whose bytes the caller drew
+  while true {
+    let segment = outerClass(of: rest)
+    if segment.count > 2 && segment.suffix(2).elementsEqual("Kt".utf8) {
+      return Array(segment.dropLast(2)) + Array(".kt".utf8)
+    }
+    guard segment.endIndex < rest.endIndex else {
+      break
+    }
+    rest = rest[(segment.endIndex + 1)...]
+  }
+  let outer = Array(outerClass(of: simpleName))
   if let reference, let dot = reference.lastIndex(of: UInt8(ascii: ".")) {
     return outer + reference[dot...]
   }
@@ -141,8 +193,8 @@ private func guessedSourceFile(of className: [UInt8], beside reference: [UInt8]?
 extension MappedClass {
   fileprivate func classOnlyFrame(_ frame: Lookup) -> MappedFrame {
     MappedFrame(
-      className: frame.className, method: frame.method,
-      file: guessedSourceFile(of: frame.className, beside: sourceFile), line: frame.line,
+      className: frame.className, method: nil,
+      file: .guessed(of: frame.className, beside: sourceFile), line: frame.line,
       isSynthesized: false)
   }
 
@@ -150,15 +202,17 @@ extension MappedClass {
     let className = member.originalClass ?? frame.className
     return MappedFrame(
       className: className, method: member.key.name,
-      file: guessedSourceFile(of: className, beside: sourceFile), line: line,
+      file: .guessed(of: className, beside: sourceFile), line: line,
       isSynthesized: member.isSynthesized)
   }
 
-  fileprivate func frames(_ frame: Lookup, members: [Member], budget: inout WorkBudget)
-    throws(TooMuchWork) -> [MappedFrame]
-  {
+  /// `names`: the mapping's, by which frames with no line are ordered.
+  fileprivate func frames(
+    _ frame: Lookup, members: [Member], names: Names, budget: inout WorkBudget
+  ) throws(TooMuchWork) -> [MappedFrame] {
     guard let line = frame.line, line != 0 else {
-      return try framesWithoutLine(frame, members: members, budget: &budget)
+      return try framesWithoutLine(
+        frame, members: members, names: names, budget: &budget)
     }
     let hasLineInfo = members.contains { $0.minified.lines != nil }
     var mapped: [MappedFrame] = []
@@ -167,8 +221,10 @@ extension MappedClass {
       guard mapped.count < maxFramesPerFrame else {
         break
       }
-      mapped += frames(frame, line: line, member: member, hasLineInfo: hasLineInfo)
-        .prefix(maxFramesPerFrame - mapped.count)
+      mapped += frames(
+        frame, line: line, member: member, hasLineInfo: hasLineInfo, names: names
+      )
+      .prefix(maxFramesPerFrame - mapped.count)
     }
     if mapped.isEmpty && hasLineInfo {
       // no entry covers the line: only the class is remapped
@@ -177,9 +233,9 @@ extension MappedClass {
     return mapped
   }
 
-  private func frames(_ frame: Lookup, line: Int, member: Member, hasLineInfo: Bool)
-    -> [MappedFrame]
-  {
+  private func frames(
+    _ frame: Lookup, line: Int, member: Member, hasLineInfo: Bool, names: Names
+  ) -> [MappedFrame] {
     guard let minified = member.minified.lines else {
       if hasLineInfo && line > 0 {
         return []
@@ -205,11 +261,11 @@ extension MappedClass {
       originalLine = original.lowerBound &+ line &- minified.lowerBound
     }
     let className = member.originalClass ?? frame.className
-    var file = guessedSourceFile(of: className, beside: sourceFile)
+    var file = SourceFile.guessed(of: className, beside: sourceFile)
     if let memberFile = member.file {
       file =
-        memberFile.elementsEqual("R8$$SyntheticClass".utf8)
-        ? outerClassName(of: className) : memberFile
+        names[memberFile].elementsEqual("R8$$SyntheticClass".utf8)
+        ? .outerClass(of: className) : .written(memberFile)
     }
     return [
       MappedFrame(
@@ -219,27 +275,53 @@ extension MappedClass {
   }
 
   /// At most `maxFramesPerFrame`, the first in the order retrace gives them.
-  private func framesWithoutLine(_ frame: Lookup, members: [Member], budget: inout WorkBudget)
-    throws(TooMuchWork) -> [MappedFrame]
-  {
-    let base = members.filter { $0.minified.lines == nil }
-    guard !base.isEmpty else {
+  private func framesWithoutLine(
+    _ frame: Lookup, members: [Member], names: Names, budget: inout WorkBudget
+  ) throws(TooMuchWork) -> [MappedFrame] {
+    var hasBase = false
+    var anyZeroHasRange = false
+    var unwritten = 0
+    var firstUnwritten: NameID?
+    var allUnwrittenSameName = true
+    var allUnwrittenHaveLines = true
+    for member in members {
+      try budget.step()
+      switch member.minified {
+      case .lines:
+        continue
+      case .zero:
+        anyZeroHasRange =
+          anyZeroHasRange || member.original.map { $0.lowerBound != $0.upperBound } == true
+      case .unwritten:
+        unwritten += 1
+        allUnwrittenSameName =
+          allUnwrittenSameName && member.key.name == firstUnwritten ?? member.key.name
+        firstUnwritten = firstUnwritten ?? member.key.name
+        allUnwrittenHaveLines = allUnwrittenHaveLines && member.original != nil
+      }
+      hasBase = true
+    }
+    guard hasBase else {
       // entries sharing the first minified range are one inlined chain; its outermost is the method this class
       // really has
       let chain = members.prefix { $0.minified == members.first?.minified }
       return chain.last.map { [memberFrame(frame, member: $0, line: nil)] } ?? []
     }
 
-    let anyZeroHasRange = base.contains { member in
-      member.minified == .zero && member.original.map { $0.lowerBound != $0.upperBound } == true
-    }
-    let unwritten = base.filter { $0.minified == .unwritten }
-    let allUnwrittenSameName = unwritten.allSatisfy { $0.key.name == unwritten.first?.key.name }
-
+    // what is sorted is made whole; the rest is cut as it is made
+    let isSorted = !allUnwrittenSameName && allUnwrittenHaveLines
     var frames: [MappedFrame] = []
     var unwrittenEmitted = false
-    for member in base {
+    for member in members {
       try budget.step()
+      guard isSorted || frames.count < maxFramesPerFrame else {
+        break
+      }
+      guard member.minified.lines == nil else {
+        continue
+      }
+      // the array's, and the two that sort it
+      try budget.allocate(3 * inArray(MappedFrame.self))
       let line = member.original?.lowerBound
       if member.minified == .zero {
         frames.append(memberFrame(frame, member: member, line: anyZeroHasRange ? nil : line))
@@ -247,14 +329,24 @@ extension MappedClass {
         frames.append(memberFrame(frame, member: member, line: nil))
       } else if !unwrittenEmitted {
         unwrittenEmitted = true
-        frames.append(memberFrame(frame, member: member, line: unwritten.count > 1 ? nil : line))
+        frames.append(memberFrame(frame, member: member, line: unwritten > 1 ? nil : line))
       }
     }
-    if !allUnwrittenSameName && unwritten.allSatisfy({ $0.original != nil }) {
-      // stable, and by bytes, as retrace orders
+    if isSorted {
+      // stable, and by bytes, as retrace orders; each name is compared once at each of the sort's log2 n levels
+      var bytes = 0
+      let levels = Int.bitWidth - frames.count.leadingZeroBitCount
+      for frame in frames {
+        try budget.step()
+        bytes += frame.method.map { names[$0].count } ?? 0
+      }
+      let (steps, overflow) = bytes.multipliedReportingOverflow(by: levels)
+      try budget.step(overflow ? .max : steps)
       frames = frames.enumerated().sorted { a, b in
-        a.element.method == b.element.method
-          ? a.offset < b.offset : a.element.method.lexicographicallyPrecedes(b.element.method)
+        guard let first = a.element.method, let second = b.element.method, first != second else {
+          return a.offset < b.offset
+        }
+        return names[first].lexicographicallyPrecedes(names[second])
       }.map(\.element)
     }
     return Array(frames.prefix(maxFramesPerFrame))

@@ -29,6 +29,14 @@ public struct WorkBudget: Sendable {
     bytesSpent += count
   }
 
+  /// Refuses `count * factor` bytes where they are more than is left, and draws nothing: what is let go before the next
+  /// draw is asked for by this.
+  public func checkRoom(for count: Int, times factor: Int = 1) throws(TooMuchWork) {
+    guard count >= 0, saturating(0, plus: count, times: factor) <= bytesLimit - bytesSpent else {
+      throw TooMuchWork(resource: .bytes, limit: bytesLimit)
+    }
+  }
+
   /// Draws `count` steps, and one at least: a turn of a loop, or a scan of `count` bytes. A count that comes to 0
   /// still draws, so a loop that opens with a draw ends whatever its counts are.
   public mutating func step(_ count: Int = 1) throws(TooMuchWork) {
@@ -80,13 +88,19 @@ public struct TooMuchWork: Error, Equatable, Sendable, CustomStringConvertible {
 public let baseBytes = 64 << 20
 public let baseSteps = 16 << 20
 /// What each byte read may spend beyond the base. The fixtures under server/testdata spend at most 1.8 bytes and 0.4
-/// steps a byte, and a synthesized 75 MB R8 mapping 1.03 steps; a compressed debug section inflates to several times
-/// its bytes.
+/// steps a byte; a compressed debug section inflates to several times its bytes. An R8 mapping of 66 MB, the size of the
+/// largest seen of a real app, was synthesized to be read once: 32,540 classes and 390,480 methods, their names,
+/// arguments, lines and headers as R8 writes them, spend 3.7 bytes and 1.6 steps a byte, 230 of the 1,071 MiB and 105
+/// million of the 545 million steps it has.
 public let bytesPerByteRead = 16
 public let stepsPerByteRead = 8
 /// The most any input may allocate, whatever its size: a 500 MiB upload at 1.8 bytes a byte needs 900 MiB, and the
 /// server's worker and upload must fit beside each other in a few GiB.
 public let maxBytes = 1_536 << 20
+
+/// What JSONDecoder holds at its most for each byte of the JSON it decodes: measured on 10 MB of one header of a mapping,
+/// 28 bytes where it is an object of numbers, 25 an array of them, 15 an array of arrays or of strings.
+public let bytesPerJSONByteDecoded = 32
 
 /// What one mangled name may spend. The names recorded under server/testdata (29,766 of C++'s and 1,000 of Swift's) spend
 /// at most 2,873 steps and 13 KB where they are C++'s, 5 steps a byte of the largest, and at most 6,151 steps and

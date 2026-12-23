@@ -243,6 +243,15 @@ func crafted() -> [Input] {
       kind: .mapping, name: "large-mapping",
       bytes: Crafted.largeMapping(classes: 5, members: 2_000, mapID: mapID)),
     Input(
+      kind: .mapping, name: "mapping-of-a-long-name",
+      bytes: Crafted.mappingOfLongName(length: 2_000_000, mapID: mapID)),
+    Input(
+      kind: .mapping, name: "mapping-of-a-long-name-and-methods",
+      bytes: Crafted.mappingOfLongNameAndMethods(length: 500_000, methods: 20_000, mapID: mapID)),
+    Input(
+      kind: .mapping, name: "mapping-of-blank-lines",
+      bytes: Crafted.mappingOfBlankLines(lines: 20_000, mapID: mapID)),
+    Input(
       kind: .tombstone, name: "tombstone-frames-mappings",
       bytes: Crafted.tombstone(frames: 20_000, mappings: 20_000)),
     Input(
