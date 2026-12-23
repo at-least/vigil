@@ -56,7 +56,7 @@ private let events = """
 
 private let catalog = """
   Caddy forwards to 127.0.0.1:9003 and SQLite /var/lib/vigil/vigil.db is the database.
-  install -o vigil -g vigil x; runuser -u vigil x; install -o root -g root x; sudo -u vigil x; /opt/vigil/bin/vigil version; init makes /var/lib/vigil (0750).
+  install -T -o vigil -g vigil x /var/lib/vigil/vigil.db; runuser -u vigil x; `install -d -o root -g root /opt/vigil/bin /etc/vigil`; cd /opt/vigil/bin && chown root:root new; sudo -u vigil x; /opt/vigil/bin/vigil version; init makes /var/lib/vigil (0750).
   ### 4. Settings: /etc/vigil/vigil.env (root, 0600)
   DATABASE_PATH and `LISTEN_ADDR` (default 127.0.0.1:9003) are set there, and QUERY_TIMEOUT is a code.
   {"level":"info","looked_at_ms":1,"msg":"verify: pass","time":"2026-12-11T10:18:29.172Z"}
@@ -209,8 +209,7 @@ private func changed(_ text: String, _ old: String, _ new: String) -> String {
   }
   // each place is read, so one right place hides no wrong one
   for (old, new, line) in [
-    ("SQLite /var/lib/vigil/", "SQLite /var/lib/other/", 1), ("-g vigil x", "-g root x", 2),
-    ("-o vigil -g vigil x", "-o root -g vigil x", 2),
+    ("SQLite /var/lib/vigil/", "SQLite /var/lib/other/", 1),
     ("runuser -u vigil", "runuser -u root", 2), ("sudo -u vigil", "sudo -u root", 2),
     ("bin/vigil version", "bin/other version", 2), ("(0750)", "(0700)", 2),
     ("useradd --system vigil", "useradd --system other", 19),
@@ -224,6 +223,50 @@ private func changed(_ text: String, _ old: String, _ new: String) -> String {
   )
   #expect(
     runbook(files(unit: changed(unit, "User=vigil", ""))).map(\.place) == ["deploy/vigil.service"])
+}
+
+/// The database given to root is one the service cannot write, and the binary given to the service's user is one that
+/// root runs at the next upgrade.
+@Test func aFileTheRunbookGivesToAnotherOwnerIsRefused() {
+  let database = "install -T -o vigil -g vigil x /var/lib/vigil/vigil.db"
+  let folders = "install -d -o root -g root /opt/vigil/bin /etc/vigil"
+  for (old, new, said) in [
+    (
+      database, "install -T -o root -g root x /var/lib/vigil/vigil.db",
+      ["write `-o vigil -g vigil`"]
+    ),
+    (
+      database, "install -T -o vigil -g root x /var/lib/vigil/vigil.db",
+      ["write `-o vigil -g vigil`"]
+    ),
+    (database, "install -T x /var/lib/vigil/vigil.db", ["to whoever runs it"]),
+    (database, "install -o vigil -g vigil x /var/lib/vigil/vigil.db", ["write `install -T`"]),
+    (database, database + "; chown root:root /var/lib/vigil/blobs", ["write `chown vigil:vigil`"]),
+    (
+      folders, "install -d -o vigil -g vigil /opt/vigil/bin /etc/vigil",
+      ["gives /opt/vigil/bin to vigil:vigil", "gives /etc/vigil to vigil:vigil"]
+    ),
+    (
+      folders, folders + "; install -o vigil -g vigil x /opt/vigil/bin/vigil",
+      ["write `-o root -g root`"]
+    ),
+    ("chown root:root new", "chown vigil:vigil new", ["gives /opt/vigil/bin/new to vigil:vigil"]),
+    ("chown root:root new", "chown root new", ["write `chown root:root`"]),
+    // whose it is to be cannot be told
+    ("cd /opt/vigil/bin && chown", "chown", ["`chown root:root new` writes new, and whose"]),
+    ("chown root:root new", "chown root:root /srv/new", ["writes /srv/new, and whose"]),
+    (folders, "install --owner=vigil x /opt/x; " + folders, ["the option --owner=vigil"]),
+  ] {
+    let findings = runbook(files(runbook: changed(catalog, old, new)))
+    #expect(findings.map(\.place) == said.map { _ in "RUNBOOK.md:2" }, "\(new): \(findings)")
+    for (finding, words) in zip(findings, said) {
+      #expect(finding.message.contains(words), "\(new): \(finding)")
+    }
+  }
+  // a folder no command writes in would be compared with nothing
+  let unread = runbook(files(runbook: changed(catalog, database, "")))
+  #expect(unread.map(\.place) == ["RUNBOOK.md"])
+  #expect(unread.first?.message.contains("writes under /var/lib/") == true, "\(unread)")
 }
 
 /// A line's name in a sentence goes stale when the line is renamed, as its entry in the catalog does.

@@ -20,6 +20,7 @@ func runbook(_ files: [RepositoryFile]) -> [Finding] {
   }
   return journalCatalog(runbook, files) + journalExamples(runbook, files)
     + journalMentions(files) + environmentNames(runbook, files) + unitValues(runbook, files)
+    + owners(runbook, files)
 }
 
 private func unread(_ path: String, _ what: String) -> Finding {
@@ -470,17 +471,10 @@ func environmentNames(_ runbook: RepositoryFile, _ files: [RepositoryFile]) -> [
 }
 
 /// What RUNBOOK.md writes of the unit: a setting, what of its value is written, and each way it is, a regex of one
-/// group. What it installs as root's own, the binary among it, is no account of the unit's.
+/// group. Whom the runbook's commands give a file to is `ownersShown`'s.
 private let unitValuesShown:
   [(setting: String, part: @Sendable (Substring) -> Substring, patterns: [String])] = [
-    (
-      "User", { $0 },
-      [
-        #"install -o (?!root -g root )(\w+) "#, #"runuser -u (\w+) "#, #"sudo -u (\w+) "#,
-        #"useradd .* (\w+)$"#,
-      ]
-    ),
-    ("Group", { $0 }, [#"install -o (?!root -g root )\w+ -g (\w+) "#]),
+    ("User", { $0 }, [#"runuser -u (\w+) "#, #"sudo -u (\w+) "#, #"useradd .* (\w+)$"#]),
     ("EnvironmentFile", { $0 }, [#"(/etc/[\w./-]+\.env)"#]),
     ("ExecStart", { $0.prefix { $0 != " " } }, [#"(/opt/[\w/]*/bin/\w+)"#]),
     ("StateDirectory", { $0 }, [#"/var/lib/(\w+)"#]),
@@ -497,8 +491,7 @@ func unitValues(_ runbook: RepositoryFile, _ files: [RepositoryFile]) -> [Findin
   var findings: [Finding] = []
   let lines = numberedLines(runbook.text)
   for (setting, part, patterns) in unitValuesShown {
-    let line = unit.split(separator: "\n").first { $0.hasPrefix("\(setting)=") }
-    guard let value = line.map({ part($0.dropFirst(setting.count + 1)) }) else {
+    guard let value = unitValue(setting, in: unit).map(part) else {
       findings.append(
         Finding(
           place: unitPath,
@@ -526,6 +519,148 @@ func unitValues(_ runbook: RepositoryFile, _ files: [RepositoryFile]) -> [Findin
             "shows \(one.value), and \(unitPath) sets \(setting)=\(value): write the unit's value"))
       }
     }
+  }
+  return findings
+}
+
+/// The value of the unit's first line of `setting`.
+private func unitValue(_ setting: String, in unit: String) -> Substring? {
+  unit.split(separator: "\n").first { $0.hasPrefix("\(setting)=") }?.dropFirst(setting.count + 1)
+}
+
+/// The folders the runbook's commands write in, and whose what they write there is: the service's own, or root's.
+private let ownersShown: [(folder: String, isTheServices: Bool)] = [
+  ("/var/lib/", true), ("/opt/", false), ("/etc/", false),
+]
+
+/// A command that gives a file or a folder to an owner.
+private struct Giving {
+  let line: Int
+  let command: String
+  /// `<user>:<group>`, nil where the command names none.
+  let owner: String?
+  /// Whole paths, but one that is relative where the line names no folder it is in.
+  let destinations: [String]
+  /// An `install` of a file that, with no `-T`, follows a link at its destination into the folder it leads to.
+  let followsALink: Bool
+}
+
+/// The options of `install` that take a value, and those that take none, which the runbook's commands are read with.
+private let installOptions = (ofAValue: ["-o", "-g", "-m"], ofNone: ["-d", "-T"])
+
+/// Each `install` and `chown` that names a destination, a command in a sentence among them, and a finding for each whose
+/// words this does not read.
+private func givings(in runbook: RepositoryFile) -> (read: [Giving], findings: [Finding]) {
+  var read: [Giving] = []
+  var findings: [Finding] = []
+  for line in numberedLines(runbook.text) {
+    var folder: String?
+    for command in line.text.split(whereSeparator: { ";&|'\"`()".contains($0) }) {
+      let words = command.split(whereSeparator: \.isWhitespace).map(String.init)
+      func whole(_ path: String) -> String {
+        path.hasPrefix("/") ? path : folder.map { "\($0)/\(path)" } ?? path
+      }
+      switch words.first {
+      case "cd": folder = words.dropFirst().first.map(whole)
+      case "chown":
+        let operands = words.dropFirst().filter { !$0.hasPrefix("-") }
+        guard operands.count > 1 else { continue }
+        read.append(
+          Giving(
+            line: line.number, command: words.joined(separator: " "), owner: operands.first,
+            destinations: operands.dropFirst().map(whole), followsALink: false))
+      // `install` alone is a word of a sentence too
+      case "install" where words.count > 1 && words[1].hasPrefix("-"):
+        var values: [String: String] = [:]
+        var flags: Set<String> = []
+        var operands: [String] = []
+        var rest = words.dropFirst()
+        var unread: String?
+        while let word = rest.popFirst() {
+          if installOptions.ofAValue.contains(word) {
+            values[word] = rest.popFirst()
+          } else if installOptions.ofNone.contains(word) {
+            flags.insert(word)
+          } else if word.hasPrefix("-") {
+            unread = word
+          } else {
+            operands.append(word)
+          }
+        }
+        if let unread {
+          findings.append(
+            finding(
+              runbookPath, line.number,
+              "`\(words.joined(separator: " "))` has the option \(unread), which this does not read: write it with "
+                + "\((installOptions.ofAValue + installOptions.ofNone).joined(separator: ", ")) alone, each by itself, "
+                + "or add it to installOptions in \(thisFile)"))
+          continue
+        }
+        guard let last = operands.last else { continue }
+        let user = values["-o"]
+        let group = values["-g"]
+        let owner = user.flatMap { user in group.map { "\(user):\($0)" } }
+        read.append(
+          Giving(
+            line: line.number, command: words.joined(separator: " "), owner: owner,
+            destinations: (flags.contains("-d") ? operands : [last]).map(whole),
+            followsALink: flags.isDisjoint(with: ["-d", "-T"])))
+      default: continue
+      }
+    }
+  }
+  return (read, findings)
+}
+
+/// What the runbook's commands write is given to whom its folder is for: under /var/lib/ to the unit's user and group,
+/// and elsewhere to root, who runs the binary at each upgrade, so that whoever took over the service's user is not root
+/// by it. A file is written under /var/lib/ with `-T`, as the service's user may have made a link at its path.
+func owners(_ runbook: RepositoryFile, _ files: [RepositoryFile]) -> [Finding] {
+  // a unit that is missing, or has no such line, is `unitValues`' finding
+  guard let unit = files.first(where: { $0.path == unitPath })?.text,
+    let user = unitValue("User", in: unit), let group = unitValue("Group", in: unit)
+  else { return [] }
+  var (read, findings) = givings(in: runbook)
+  var seen: Set<String> = []
+  for giving in read {
+    for destination in giving.destinations {
+      guard let place = ownersShown.first(where: { destination.hasPrefix($0.folder) }) else {
+        findings.append(
+          finding(
+            runbookPath, giving.line,
+            "`\(giving.command)` writes \(destination), and whose that is to be is not known: write the whole path, or "
+              + "`cd <folder> && ` before the command in its line, or add the folder to ownersShown in \(thisFile)"
+          ))
+        continue
+      }
+      seen.insert(place.folder)
+      let wanted = place.isTheServices ? "\(user):\(group)" : "root:root"
+      if giving.owner != wanted {
+        let names = wanted.split(separator: ":")
+        findings.append(
+          finding(
+            runbookPath, giving.line,
+            "`\(giving.command)` gives \(destination) to \(giving.owner ?? "whoever runs it"), and what is under "
+              + "\(place.folder) is \(place.isTheServices ? "the unit's user's and group's (\(unitPath))" : "root's"): "
+              + "write `\(giving.command.hasPrefix("chown") ? "chown \(wanted)" : "-o \(names[0]) -g \(names[1])")`"
+          ))
+      }
+      if place.isTheServices, giving.followsALink {
+        findings.append(
+          finding(
+            runbookPath, giving.line,
+            "`\(giving.command)` has root write \(destination) where \(user) may have made a link to a folder, which "
+              + "`install` then writes in: write `install -T`, which replaces the link"))
+      }
+    }
+  }
+  for (folder, _) in ownersShown where !seen.contains(folder) {
+    findings.append(
+      Finding(
+        place: runbookPath,
+        message:
+          "holds no `install` or `chown` that writes under \(folder), so whose that is is compared with nothing: "
+          + "correct ownersShown in \(thisFile) if the commands changed"))
   }
   return findings
 }

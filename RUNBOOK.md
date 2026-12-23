@@ -59,8 +59,7 @@ ssh root@vigil.example.com 'cd /opt/vigil/bin && chown root:root vigil.new && ch
   binary that loads a library of a package step 1 does not install, needs a glibc newer than Debian 13's, or whose
   `vigil version` is not the checkout's commit.
 - The binary and its folder stay root's, as root runs it at each upgrade: were they the service's user's, whoever took
-  over that user would be root by the next one. On a box where they still are, that user alone runs the binary and each
-  copy of it (`runuser -u <user> -- <binary> version`), until step 1's `install -d` and then this step made them root's.
+  over that user would be root by the next one.
 - Copy to `.new` and move it into place: Linux refuses to write a running executable, and scp fails with
   `dest open …: Failure`.
 - bin/vigil-linux-amd64.unstripped is the same build with its symbols: keep it on the builder, to name
@@ -242,7 +241,7 @@ systemctl stop vigil
 replaced=/root/vigil-replaced-$(date +%Y%m%dT%H%M%S)
 mkdir "$replaced"
 mv /var/lib/vigil/vigil.db* "$replaced"/
-install -o vigil -g vigil -m 0640 /root/vigil-predeploy-<version>.db /var/lib/vigil/vigil.db
+install -T -o vigil -g vigil -m 0640 /root/vigil-predeploy-<version>.db /var/lib/vigil/vigil.db
 install -o root -g root -m 0755 /root/vigil-<version>.bin /opt/vigil/bin/vigil
 systemctl start vigil
 curl -fsS http://127.0.0.1:9003/health
@@ -251,6 +250,8 @@ curl -fsS http://127.0.0.1:9003/health
 - `mv` takes vigil.db and the -wal, -shm and -journal that stand beside it, and none of them is deleted: the log may
   hold the last writes, and it fits only the very file it was written beside. Left beside the copy, its pages would be
   read into the copy.
+- With `-T` the copy is written at vigil.db's own path, and a link that stands there is replaced: without it, a link to
+  a folder has root put the copy into that folder.
 - To go back to the replaced database, move the files of its folder back together.
 
 *Written from the procedure, not run on the box.*
@@ -269,12 +270,12 @@ Restore onto a stopped vigil, once Restore's first commands have moved vigil.db 
 to a folder of their own. As root:
 
 ```
-install -o vigil -g vigil -m 0640 /root/vigil-backup.db /var/lib/vigil/vigil.db
+install -T -o vigil -g vigil -m 0640 /root/vigil-backup.db /var/lib/vigil/vigil.db
 runuser -u vigil -- tar -C /var/lib/vigil -xzf - < /root/vigil-blobs.tar.gz
 ```
 
-The service's user unpacks blobs/ from what root's shell opens, so that root writes through no path which that user could
-have made a link of, and what is unpacked is that user's.
+Root writes through no path which the service's user could have made a link of: `-T` replaces a link at vigil.db's path,
+and blobs/ is unpacked by that user, from what root's shell opens. What is unpacked is then that user's too.
 
 *Written from the procedure, not run on the box.*
 
