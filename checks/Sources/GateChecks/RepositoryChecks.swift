@@ -46,7 +46,7 @@ public func check(_ files: [RepositoryFile]) async -> [Finding] {
     ownerMarks, otherSymbolFileNames, unnoticedPorts, accountsInFixtures, sentryInBuildFiles,
     sdkDependencies, serverSDKPins, gateDependencies, sdkSurfaces, swiftLimits, sharedValueChecks,
     constantsInDocuments, danglingPointers, runbook, serverSDKSurface, adminCommands,
-    testFolders,
+    testFolders, swiftSDKWaits,
   ]
   // side by side: one after another they took 1.6 s of the gate
   return await withTaskGroup(of: (Int, [Finding]).self) { group in

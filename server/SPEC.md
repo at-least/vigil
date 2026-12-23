@@ -1478,7 +1478,8 @@ Each was met in the Go server this one replaces or in the Swift ports, but 16, w
    and expects the build to fail: the gate typechecks server/testdata/plants/await-in-store-write.swift
    against the built Store as it is and with `-D PLANT`, and expects the compiler to refuse the closure that holds the
    planted await as `Store.write`'s argument. A blocking wait
-   does compile (a semaphore's `wait`, `sleep`, `usleep`, `nanosleep`): a swift-syntax check refuses one inside a
+   does compile (a semaphore's `wait`, `sleep`, `usleep`, `nanosleep`; `Task.sleep` blocks no thread, and a Task the
+   closure starts holds no writer): a swift-syntax check refuses one inside a
    closure passed to a call named `write`, or inside a function handed a `WriteTx` or a member of `WriteTx` (in its
    declaration or an extension), which only run inside one.
 4. **A nil read as a value, a zero meaning none.** Optional for what may be absent, enums with associated values for
@@ -1628,7 +1629,10 @@ Each was met in the Go server this one replaces or in the Swift ports, but 16, w
     the next launch cannot know that anything is missing. A launch sends first thing, so an app that crashes at its
     start is the likeliest to meet it. In the Swift SDK `Sender`'s calls are `async` and the recorder's queue runs
     synchronous closures alone, so an `await` of an answer on it does not compile; a Task beside the queue awaits it.
-    Held by the compiler, and by tests with a sender that does not answer until the test does
+    A wait that blocks the queue's thread does compile (a semaphore a Task signals, the hazard's own form): a
+    swift-syntax check refuses a call of hazard 3's anywhere in the Swift SDK's sources, `Task.sleep` apart, which blocks
+    no thread. Held by the compiler, by that check (`swiftSDKWaits`), and by tests with a sender that does not answer
+    until the test does
     (`whatIsLoggedBegunAndEndedWhileASendIsUnderWayIsOnTheDisk`,
     `aPayloadReportedWhileASendIsUnderWayIsOnTheDiskAndGoesAfterIt`). The Android SDK has the hazard: its one thread
     writes and sends (5.1).

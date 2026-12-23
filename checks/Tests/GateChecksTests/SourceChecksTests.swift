@@ -1,5 +1,6 @@
-import GateChecks
 import Testing
+
+@testable import GateChecks
 
 let manifest = Manifest(targets: [
   Target(name: "Domain", type: .regular, dependencies: []),
@@ -304,6 +305,12 @@ func places(
     places("func settle(_ tx: WriteTx) throws {\n  usleep(10)\n}", target: "Service") == ["2:3"])
   #expect(places("func settle(_ tx: ReadTx) throws {\n  usleep(10)\n}", target: "Service") == [])
   #expect(places("semaphore.wait()", target: "Service") == [])
+  // a Task the closure starts is outside the transaction, and its sleep blocks no thread
+  #expect(
+    places(
+      "store.write { tx in\n  Task { try await Task.sleep(for: .seconds(1)) }\n}", target: "Service"
+    )
+      == [])
   let cases = """
     try await store.write { tx in
       switch look {
@@ -332,6 +339,37 @@ func places(
       == ["3:5"])
   #expect(
     places("extension ReadTx {\n  func settle() {\n    sleep(1)\n  }\n}", target: "Store") == [])
+}
+
+/// Hazard 17's own form, which compiles: the recorder's queue waits for a semaphore that a Task signals once vigil has
+/// answered.
+@Test func aBlockingWaitInTheAppsSDKIsRefused() {
+  let text = """
+    queue.async {
+      let answered = DispatchSemaphore(value: 0)
+      Task {
+        answer = await sender.send(batch)
+        answered.signal()
+      }
+      answered.wait()
+      _ = answered.wait(timeout: .now() + 1)
+    }
+    func pause() { usleep(10) }
+    func retry() async throws { try await Task.sleep(for: .seconds(1)) }
+    """
+  func places(in path: String) -> [String] {
+    swiftSDKWaits([RepositoryFile(path: path, text: text)]).map(\.place)
+  }
+  let recorder = "sdk/swift/Sources/VigilSDK/Recorder.swift"
+  #expect(places(in: recorder) == ["\(recorder):7:3", "\(recorder):8:7", "\(recorder):10:16"])
+  #expect(places(in: "sdk/swift/Tests/VigilSDKTests/RecorderTests.swift") == [])
+}
+
+/// The check is one of those the gate runs over the repository's files.
+@Test func theGateReadsTheAppsSDKForBlockingWaits() async {
+  let path = "sdk/swift/Sources/VigilSDK/Recorder.swift"
+  let findings = await check([RepositoryFile(path: path, text: "answered.wait()")])
+  #expect(findings.contains { $0.place == "\(path):1:1" })
 }
 
 @Test func swiftLogIsTheLibrariesAlone() {

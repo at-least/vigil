@@ -58,6 +58,59 @@ private let applePrefixes = ["objc_", "mach_", "NS"]
 /// Calls that block their thread until something else happens.
 private let blockingCalls: Set<String> = ["wait", "sleep", "usleep", "nanosleep"]
 
+/// The name of the call that blocks its thread, nil for any other call: `.wait(…)` with no base is an enum's case, as in
+/// `case .wait(let next):`, and `Task.sleep` suspends its task and blocks no thread.
+private func blockingCall(_ node: FunctionCallExprSyntax) -> String? {
+  let name: String
+  if let member = node.calledExpression.as(MemberAccessExprSyntax.self) {
+    guard let base = member.base, base.trimmedDescription != "Task" else { return nil }
+    name = member.declName.baseName.text
+  } else if let reference = node.calledExpression.as(DeclReferenceExprSyntax.self) {
+    name = reference.baseName.text
+  } else {
+    return nil
+  }
+  return blockingCalls.contains(name) ? name : nil
+}
+
+/// Hazard 17 of server/SPEC.md: a call that blocks its thread anywhere in the apps' Swift SDK. The compiler refuses an
+/// `await` on the recorder's queue, and not a semaphore waited for there, which a Task signals.
+func swiftSDKWaits(_ files: [RepositoryFile]) -> [Finding] {
+  files.filter { $0.path.hasPrefix(swiftSDKFolder) && $0.fileExtension == ".swift" }.flatMap {
+    let tree = Parser.parse(source: $0.text)
+    let waits = BlockingCalls(path: $0.path, tree: tree)
+    waits.walk(tree)
+    return waits.findings
+  }
+}
+
+private final class BlockingCalls: SyntaxVisitor {
+  let path: String
+  let converter: SourceLocationConverter
+  var findings: [Finding] = []
+
+  init(path: String, tree: SourceFileSyntax) {
+    self.path = path
+    converter = SourceLocationConverter(fileName: path, tree: tree)
+    super.init(viewMode: .all)
+  }
+
+  override func visit(_ node: FunctionCallExprSyntax) -> SyntaxVisitorContinueKind {
+    if let called = blockingCall(node) {
+      let location = node.startLocation(converter: converter)
+      findings.append(
+        Finding(
+          place: "\(path):\(location.line):\(location.column)",
+          message:
+            "\(called) blocks its thread, and nothing in the apps' SDK waits for another: on the recorder's queue it "
+            + "keeps what the app logs meanwhile off the disk, and an app that dies then loses it. Make what it waits "
+            + "for `async`, `await` it in a Task beside the queue and give the answer to the queue, as Recorder's "
+            + "tick and takeOnQueue do; for a delay, take a timer on the queue or `Task.sleep`"))
+    }
+    return .visitChildren
+  }
+}
+
 /// The C library's and Core Foundation's clock reads, which Foundation brings into Swift.
 private let cClockCalls: Set<String> = [
   "time", "clock_gettime", "gettimeofday", "clock", "mach_absolute_time", "mach_continuous_time",
@@ -457,13 +510,10 @@ private final class Checker: SyntaxVisitor {
     let called =
       node.calledExpression.as(MemberAccessExprSyntax.self)?.declName.baseName.text
       ?? node.calledExpression.as(DeclReferenceExprSyntax.self)?.baseName.text
-    // `.wait(…)` with no base is an enum's case, as in `case .wait(let next):`
-    let isCaseOfAnEnum =
-      node.calledExpression.as(MemberAccessExprSyntax.self).map { $0.base == nil } ?? false
-    if let called, blockingCalls.contains(called), !isCaseOfAnEnum, isInsideAWrite(node) {
+    if let blocking = blockingCall(node), isInsideAWrite(node) {
       refuse(
         node,
-        "\(called) blocks the thread inside a write transaction, holding the writer: wait before "
+        "\(blocking) blocks the thread inside a write transaction, holding the writer: wait before "
           + "store.write or after it")
     }
     if isSource, called == "SQL" || called == "init", node.arguments.first?.label?.text == "trusted"
