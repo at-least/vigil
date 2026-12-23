@@ -112,15 +112,17 @@ server/Sources/TracedServer/Main.swift is a whole one, with Hummingbird, which v
   function: String = #function, line: UInt = #line` and passes them on.
 - Of a request its span sends the path, the user agent, the method, the status and the sizes, as the middleware records
   them. Its query string and its caller's address and port are left out whatever records them on a span, by name:
-  OpenTelemetry's attributes of them, and the headers that proxies and content networks document for a caller's address,
-  both listed in sdk/swift-server/Sources/VigilServer/Request.swift. A URL, the `referer` header's too, goes up to its
-  path. Every other attribute is sent as it is, so a header the server has its middleware record is too, `cookie` and
-  `authorization` among them, and so is each one it asks `LogRequestsMiddleware` to write.
-- Of a call the server makes, the server called, its port and the URL up to its query are sent, and with them a secret
-  that stands in the path. The path of a request, the words of an error and the name a span is given are sent as they
-  are: no user's data stands in them.
+  OpenTelemetry's attributes of them, and the headers that proxies and content networks write a caller's address in, both
+  listed in sdk/swift-server/Sources/VigilServer/Request.swift; so is a database's connection string, for the password in
+  it. Of a URL under one of the names listed there, the headers `referer` and `location` among them, the query, the
+  fragment and a user and password before the host are cut. An attribute of any other name is sent as it is, a URL with
+  its query too, and so is any other header the server has its middleware record, `cookie` and `authorization` among
+  them. Each header it has `LogRequestsMiddleware` write is sent whole, `x-forwarded-for` and `referer` too.
+- Of a call the server makes, the server called, its port and the URL, cut after its path, are sent, and with them a
+  secret that stands in the path. The path of a request, the words of an error and the name a span is given are sent as
+  they are, so the server puts no user's data in them.
 - A message's changing values stand in its metadata, not in its text, and no user's data in either, as both are sent as
-  they are, but for the path that `LogRequestsMiddleware` logs, which goes without its query; a span's name is a fixed
+  they are, but for the URI that `LogRequestsMiddleware` logs, which is cut after its path; a span's name is a fixed
   word or a route's pattern (`/items/{id}`, as Hummingbird's middleware names one), as each name is counted apart.
 - A request's operation is named by its method and its route's pattern, `GET /items/{id}`: the SDK puts the method
   before the name the framework gives, unless that says it already. Each method that IANA registers for HTTP makes an
