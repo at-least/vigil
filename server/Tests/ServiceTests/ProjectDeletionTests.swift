@@ -34,10 +34,10 @@ private func symbolFiles(_ service: Service) throws -> [String] {
       store: try await Store(
         path: root.appending(path: "vigil.db").path, failingWhileFileAt: held.path),
       blobs: service.blobs)
-    let deletion = Task { try await command.deleteProject(slug: "shop") }
     // the project's folder goes last, after the file and its kind's folder: an upload before that could lose its own
     let folder = root.appending(path: "symbols/\(shop.rawValue)").path
     #expect(FileManager.default.fileExists(atPath: folder))
+    let deletion = Task { try await command.deleteProject(slug: "shop") }
     let isBetween = try await becomesTrue { !FileManager.default.fileExists(atPath: folder) }
     #expect(isBetween)
     try await service.storeSymbolFile([2], ids: [second], project: shop, now: now)
