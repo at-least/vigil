@@ -170,8 +170,9 @@ window's rows, never the table's.
 
 - `projects(id, slug UNIQUE)`, `ingest_keys(key, project_id, kind, created_at)` (`kind` `app` or `server`; `key list` names the newest of each),
   `api_tokens(name, hash, scope, created_at)`
-- `services(id, project_id, name, kind, settings JSON, UNIQUE(project_id, name))`: made by the first batch, settings
-  call or registration that names it, sampled at 1; `settings` is what `service set` wrote (6.3): the sampling rate, the log
+- `services(id, project_id, name, kind, settings JSON, last_batch_at NULL, UNIQUE(project_id, name))`: made by the first
+  batch, settings call or registration that names it, sampled at 1; `last_batch_at` is when its newest batch arrived,
+  which `noSignal` and `staleSignal` are said of (5.3); `settings` is what `service set` wrote (6.3): the sampling rate, the log
   threshold, each operation's time budget, and what an app's SDK is answered with; beside the rate, each rate it
   replaced with when (`replacedRates`), which ingest still takes for `rateHeldFor` after (an install asks for
   its settings once a day, and a batch sealed before may wait a day on its device), so two changes within that time
@@ -256,8 +257,14 @@ window's rows, never the table's.
   sampled one weighs 1/rate, a problem too, as it is one of the sample there; `problems` every failed or over-budget one
   however it came, a server's counted problems included (5.4), which `untracked` and the brief read; a name past the
   service's `maxOperationNames` is counted as `(other)`, 5.1), and `operation_names(service, name)`, the names that hold
-  those places, one left without a count by the sweep giving up its own.
-- `findings(id, project_id, subject JSON, state JSON, opened_at, evidence JSON)`, `evidence` a `FindingEvidence`
+  those places, one left without a count by the sweep giving up its own. `error_minutes` is indexed by (release, minute)
+  too, as `status` reads a day of a service's errors and the table's key begins with the group.
+- `service_days(service, day, origin, rows, sampled, whole)`: the rows a day's batches of the service wrote, by the
+  service whose rate sampled them, written with them: `sampled` those a lower rate would have left out (a problem comes
+  with its context whatever the rate, and so do a process's own lines) and `whole` how many those would have been at a
+  rate of 1, so what `rowsPastBudget` advises (5.3) holds though the rate was changed since. A line's row holds no
+  origin and no rate, so both are counted when it is stored.
+- `findings(id, project_id, subject JSON, state JSON, opened_at, evidence JSON)`, the open ones indexed by project_id, `evidence` a `FindingEvidence`
   (the deploy whose look opened it with the regression it found and the rate it found, or the untracked subject's
   week), and `finding_log(id, finding_id, at, author, entry JSON)`: one log, so who moved a finding with which words
   is one read.
@@ -546,24 +553,35 @@ bare; a word of the server's own that could not stand bare is quoted too, unmark
   call serves both. MCP keeps numbers as written (a whole number read as Int64, another through Decimal) and trims
   arguments. The CLI prints the answer's body, and exits 2 for a refusal the call caused (a 4xx), 1 for the server's
   or the network's. Each tool's description is one or two sentences, as every session holds them all.
-- **`status`**, the first call of a session: for each project and service, its newest deploy against the one before
-  (the verdict, the exposure, the crash rate of an app, the error and failure rates, the three operations whose rate
-  or p95 moved most, three being a guess, measured on no app), the open findings by rule, and the server's own status: what no finding holds, so no agent has
+- **`status`**, the first call of a session: for each project and service, its newest deploy against the time before it
+  (the verdict with why it is what it is, the exposure, the crash rate of an app, the error and failure rates, and the
+  `maxMovedOperations` operations whose failures or p95 moved most, a guess, measured on no app), the open findings by
+  rule, and the server's own status. The two sides are the last of the deploy's window and as many minutes just before
+  the deploy, `comparedWindow` of each at most (`comparedMinutes`; a guess, measured on no app): an app's whole window is
+  weeks of every operation's minutes, read at each session's start. The verdict is of the whole window, and the head line
+  says so. Two sides are written `before>after`. An operation's
+  move is weighed by the square root of its runs (`movedMost`), so one failure of a rare one is no larger than a tenth of
+  a busy one's, and a p95 moved where a rule would call it slower (`isSlower`), either way. One call reads the operations of
+  services while their names are within `maxComparedNames`, and says of how many services it read none: every service's
+  would run past `queryTimeLimit`, which answers nothing. The server's own status is what no finding holds, so no agent has
   it as work, decided from values by `standingStatus` (the `Findings` target) and each worded once: `reportsWaiting`
   (reports waiting longer than `backlogStaleAfter`), `reportsFailed` (reports whose read failed), `unsymbolicated`
   (a service's unsymbolicated errors of the last `untrackedWeek`, with the files they lacked, 6.5), `noSignal` (nothing ever
-  arrived for a service), `staleSignal` (nothing for `signalStaleAfter`), `noDeploy` (a service sends, and no
+  arrived for a service, or for a project that has none), `staleSignal` (nothing for `signalStaleAfter`), `noDeploy` (a service sends, and no
   release of it became a deploy), `unsettledFix` (a fix no deploy settled, 6.5), `setupGap` (a release step's gaps, by
   the setup item's id),
   `tooManyOperationNames` (a service past `maxOperationNames`, with its newest names counted as `(other)`) and
   `rowsPastBudget` (a service that stored more rows a day than `rowsPerDayBudget`, with the
   rate that would have kept it under, of the origin whose traces made most of its rows: a server's rows from an app's
-  traces are lowered by the app's rate, not its own). At most about 2 KiB (`maxStatusBytes`, a guess, measured on no app); a project past it is one line naming
-  `status --project`.
+  traces are lowered by the app's rate, not its own), the newer of today and yesterday, and none once the rate that
+  origin has now would have held it. At most `maxStatusBytes` (a guess, measured on no app): the projects with the most to say are one line each until the rest fit,
+  naming `status --project <slug>`, which answers that project whole, under the bound of every query's answer.
 - **Work**: `findings [--all] [--cursor <id>]` begins with one line saying how many status lines stand, read with
   `status` and never repeated here, as a session calls both, and lists what an agent can start
   now: open findings, and each project's setup item while it has a gap; one line a finding (id, project, service,
-  rule, subject's title, opened, the rate it was opened at). A page holds `maxWorkRows` findings by id; its last
+  rule, opened, its rate, its state with `--all`, subject's title); the rate is its evidence's, of the deploy's look it
+  stands for (6.5): what the time before predicted and what the look found, of what the rule counts over, or of a
+  duration and a volume the two values, and of the daily pass's week the one it found. A page holds `maxWorkRows` findings by id; its last
   line names the cursor of the next (the findings after that id), and the setup items come on the page that ends the
   findings. `brief --id`, `fix --id --commit` (refused for a commit a deployed
   release registered; the commit is required, a whole SHA, as MCP runs no git and a short one matches no registered
@@ -944,8 +962,8 @@ deploys a release, is a count row, never capped, swept with the rest after `kept
 installs.
 
 - **The rate** is a service's, set by `service set` (5.5): 1 for a new service, every install or trace sampled, until
-  its rows pass `rowsPerDayBudget` (1,000,000 rows a day, a guess, measured on no app: some hundreds of MB of
-  SQLite a day), when `status` says so with the rate that would have kept it under. Nothing lowers it by itself: a rate
+  its rows pass `rowsPerDayBudget` (a guess, measured on no app: so many rows are some hundreds of MB of SQLite a
+  day), when `status` says so with the rate that would have kept it under. Nothing lowers it by itself: a rate
   that moves on its own would make the window before and the window after differ in what was sampled, and a test's power with
   it. An app's settings reach an install within a day (5.1), a server's process within a day too (5.4); vigil
   never samples again at ingest, so a record's weight is the one it was sent with.
@@ -1876,7 +1894,7 @@ What the server or an SDK needs is taken in this order:
     `aServersVolumeIsJudgedOnADayItsReleaseServed`, `aServersFixesAreVerifiedByTheNextWholeDay`,
     `theServerQueueDropsItsOldestPastItsBound`, `theSDKsOwnSendsMakeNoSpanOrLine`.
 26. **The agents' surface compacted.** Every answer as lines under a fields line; `status` whole (each service's
-    newest deploy against the one before); `findings` as lines; the brief at 8 KiB with its Subject and Next; the five
+    newest deploy against the time before it); `findings` as lines; the brief at 8 KiB with its Subject and Next; the five
     queries, `logs` with its filters, `operations` and `trace` new; `projects`, `timeline`, `events` and `deploys` go,
     what they answered moved into `status`, `groups --group` and the brief; a call's answer bytes counted. The end-to-end
     tests that read a trace back by RUNBOOK.md's query of one read it by the `trace` tool. Depends on

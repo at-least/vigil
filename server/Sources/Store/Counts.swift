@@ -188,15 +188,15 @@ extension ReadTx {
     return Unsymbolicated(errors: errors, missing: missing.sorted())
   }
 
-  /// The unsymbolicated errors of every release of the project in the minutes, with every symbol file they lacked.
-  public func unsymbolicated(project: ProjectID, minutes: ClosedRange<Int64>) throws
+  /// The unsymbolicated errors of every release of the service in the minutes, with every symbol file they lacked.
+  public func unsymbolicated(service: ServiceID, minutes: ClosedRange<Int64>) throws
     -> Unsymbolicated
   {
     let rows = try db.rows(
       """
       SELECT missing, SUM(count) AS errors FROM unsymbolicated_minutes
       JOIN releases ON releases.id = unsymbolicated_minutes.release_id
-      WHERE releases.service_id IN (\(sql: servicesOf(project)))
+      WHERE releases.service_id = \(service.rawValue)
       AND minute BETWEEN \(minutes.lowerBound) AND \(minutes.upperBound) GROUP BY missing ORDER BY missing
       """)
     // lookup: stored sorted below

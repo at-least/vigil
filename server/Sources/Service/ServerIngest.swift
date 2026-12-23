@@ -60,7 +60,8 @@ extension Service {
       let held = try tx.ensureService(project: project, name: plan.process.service)
       let services = try tx.read.services(project: project)
       let answer = settingsAnswer(held.settings, services: services, now: now)
-      guard try tx.insertBatch(project: project, batchID: plan.batchID, at: now) else {
+      guard try tx.insertBatch(project: project, service: held.id, batchID: plan.batchID, at: now)
+      else {
         return (.alreadyStored, answer)
       }
       let (release, deploy) = try tx.recordProcess(plan.process, of: held.id, at: now)
@@ -82,6 +83,9 @@ extension Service {
       for line in plan.ownLines {
         try write.insert(line, weight: Estimated(weight: 1), contextOf: nil)
       }
+      try tx.countRows(
+        RowsWritten(all: plan.ownLines.count, sampled: 0, whole: 0), of: held.id, origin: held.id,
+        at: now)
       return (.stored(write.stored), answer)
     }
   }
@@ -178,6 +182,18 @@ private struct ServerBatchWrite {
   let now: Timestamp
   var stored: StoredServerBatch
 
+  private var rows: Int { stored.lines + stored.operations + stored.reports }
+
+  /// Counts the rows written since there were `before`, under `origin`, whose `rate` sampled them. What holds a problem
+  /// comes whatever the rate is, the rest of it as the problem's context.
+  private func countRows(
+    since before: Int, origin: ServiceID, sampledAt rate: SamplingRate?, holdsAProblem: Bool
+  ) throws {
+    var written = RowsWritten.none
+    written.add(rows - before, sampledAt: holdsAProblem ? nil : rate)
+    try tx.countRows(written, of: service.id, origin: origin, at: now)
+  }
+
   /// A part in the sample is stored whole. One outside it is stored whole while the keep rule keeps one of its problems,
   /// which the rest is the context of, and else its problems are counted alone.
   mutating func store(_ part: PlannedPart) throws {
@@ -187,6 +203,7 @@ private struct ServerBatchWrite {
       let taken = take(part.sampledAt, by: origin?.settings, holdsAProblem: part.holdsAProblem)
     else { return }
     let originID = origin?.id ?? service.id
+    let rowsBefore = rows
     let errors = try part.lines.compactMap(\.error).map { try store($0, trace: part.traceID) }
     // a debug process's problems are counted nowhere, so no count could keep them by a rule
     var keeps =
@@ -208,6 +225,9 @@ private struct ServerBatchWrite {
         line.line, weight: serverWeight(isProblem: line.error != nil, sampledAt: taken.sampledAt),
         contextOf: nil)
     }
+    try countRows(
+      since: rowsBefore, origin: originID, sampledAt: taken.sampledAt,
+      holdsAProblem: part.holdsAProblem)
   }
 
   mutating func store(_ loose: PlannedLooseLine) throws {
@@ -215,6 +235,7 @@ private struct ServerBatchWrite {
       let taken = take(
         loose.sampledAt, by: service.settings, holdsAProblem: loose.line.error != nil)
     else { return }
+    let rowsBefore = rows
     let error = try loose.line.error.map { try store($0, trace: nil) }
     // a debug process's error keeps no body, and its lines are stored whatever the rule, as no count could keep them by one
     if let error, error.keepsBody || !process.counts {
@@ -224,11 +245,15 @@ private struct ServerBatchWrite {
     }
     guard !process.counts || taken.sampledAt != nil || error?.keepsBody == true else {
       stored.pastKeep += 1
-      return
+      return try countRows(
+        since: rowsBefore, origin: service.id, sampledAt: nil, holdsAProblem: true)
     }
     try insert(
       loose.line.line, weight: serverWeight(isProblem: error != nil, sampledAt: taken.sampledAt),
       contextOf: nil)
+    try countRows(
+      since: rowsBefore, origin: service.id, sampledAt: taken.sampledAt, holdsAProblem: error != nil
+    )
   }
 
   /// Counts the problems past those its process sent whole. A debug process's count toward nothing.

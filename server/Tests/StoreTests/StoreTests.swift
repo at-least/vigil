@@ -117,12 +117,18 @@ let launch = ReportLaunch(
   let (store, _) = try await makeStore()
   let stored = try await store.write { tx in
     _ = try tx.insertProject(slug: "a")
+    _ = try tx.ensureService(project: project, name: "ios")
+    _ = try tx.ensureService(project: project, name: "api")
     return [
-      try tx.insertBatch(project: project, batchID: "b1", at: now),
-      try tx.insertBatch(project: project, batchID: "b1", at: now),
+      try tx.insertBatch(project: project, service: service, batchID: "b1", at: now),
+      try tx.insertBatch(project: project, service: service, batchID: "b1", at: now.adding(1)),
     ]
   }
   #expect(stored == [true, false])
+  // the service's newest batch is the stored one's, and no other service's
+  let services = try await store.read { tx in try tx.services(project: project) }
+  #expect(services.map(\.name) == ["api", "ios"])
+  #expect(services.map(\.lastBatchAt) == [nil, now])
 }
 
 @Test func aReleaseGathersItsDebugIDsAsSortedJSON() async throws {
@@ -420,7 +426,7 @@ let launch = ReportLaunch(
     _ = try tx.insertProject(slug: "a")
     _ = try tx.ensureService(project: project, name: "ios")
     try tx.insertIngestKey("k", project: project, kind: .app, at: now)
-    _ = try tx.insertBatch(project: project, batchID: "b", at: now)
+    _ = try tx.insertBatch(project: project, service: service, batchID: "b", at: now)
     _ = try tx.release(service: service, version: "1", build: "1", debugIDs: [])
     try tx.deleteProject(project)
   }
@@ -1305,12 +1311,120 @@ final class QueryEnd: Sendable {
     #expect(
       try tx.read.latestFinding(project: project, subject: failures)?.id == FindingID(rawValue: 2))
 
-    func past(from: Int64) throws -> [String] {
-      try tx.read.pastTheOperationNames(
-        project: project, fromMinute: from, toMinute: from + 9, limit: 3
-      ).map(\.service)
+    func past(from: Int64) throws -> [String]? {
+      try tx.read.newestPastTheOperationNames(of: service, minutes: from...from + 9, limit: 3)
     }
-    #expect(try past(from: now.minute) == ["ios"])
-    #expect(try past(from: now.minute + 1) == [])
+    #expect(try past(from: now.minute) != nil)
+    #expect(try past(from: now.minute + 1) == nil)
   }
+}
+
+/// A day's rows are apart by the service whose rate sampled them, the most sampled first, and go with the days the sweep
+/// takes.
+@Test func aServicesRowsAreCountedByDayAndOrigin() async throws {
+  let (store, _) = try await makeStore()
+  let day: Int64 = 86_400_000_000
+  @Sendable func rows(_ all: Int, sampled: Int = 0, whole: Double = 0) -> RowsWritten {
+    RowsWritten(all: all, sampled: sampled, whole: whole)
+  }
+  let days = try await store.write { tx in
+    _ = try tx.insertProject(slug: "a")
+    let api = try tx.ensureService(project: project, name: "api").id
+    let ios = try tx.ensureService(project: project, name: "ios").id
+    for (origin, written, time) in [
+      (api, rows(50, sampled: 3, whole: 6), now), (ios, rows(20, sampled: 20, whole: 80), now),
+      (api, rows(7, sampled: 2, whole: 2), now), (ios, rows(1), now.adding(-day)),
+      (api, .none, now.adding(-2 * day)),
+    ] {
+      try tx.countRows(written, of: api, origin: origin, at: time)
+    }
+    try tx.countRows(rows(100), of: ios, origin: ios, at: now)
+    let all = try tx.read.rowsByDay(of: api, from: now.day - 2)
+    let today = try tx.read.rowsByDay(of: api, from: now.day)
+    _ = try tx.sweep(eventsBefore: now, aggregatesBefore: now)
+    return [all, today, try tx.read.rowsByDay(of: api, from: now.day - 2)]
+  }
+  let today = DayOfRows(
+    day: now.day,
+    origins: [
+      .init(service: "ios", rate: .whole, rows: rows(20, sampled: 20, whole: 80)),
+      .init(service: "api", rate: .whole, rows: rows(57, sampled: 5, whole: 8)),
+    ])
+  let yesterday = DayOfRows(
+    day: now.day - 1, origins: [.init(service: "ios", rate: .whole, rows: rows(1))])
+  #expect(days == [[today, yesterday], [today], [today]])
+}
+
+/// What the status sets beside a service's newest deploy is that service's alone: the events of its other releases
+/// before, of the deployed one after, and its open findings.
+@Test func theStatusReadsOneServicesDeployErrorsAndFindings() async throws {
+  let (store, _) = try await makeStore()
+  try await store.write { tx in
+    _ = try tx.insertProject(slug: "a")
+    let api = try tx.ensureService(project: project, name: "api").id
+    let ios = try tx.ensureService(project: project, name: "ios").id
+    #expect(try tx.read.newestDeploy(of: ios) == nil)
+    var releases: [ReleaseID] = []
+    for (service, version) in [(ios, "1"), (ios, "2"), (api, "9")] {
+      let release = try tx.release(service: service, version: version, build: "", debugIDs: [])
+      releases.append(release)
+      _ = try tx.insertDeploy(
+        of: release, at: now, range: .unknown(reason: .notRegistered),
+        verification: .watching(nextLookAt: now))
+      let group = try tx.group(
+        service: service, fingerprint: version, title: "t", outcome: .crash, release: release)
+      for (minute, count) in [(-1, 3), (0, 40), (9, 500)] as [(Int64, Int)] {
+        try tx.db.execute(
+          """
+          INSERT INTO error_minutes (group_id, release_id, minute, count)
+          VALUES (\(group.rawValue), \(release.rawValue), \(now.minute + minute), \(count))
+          """)
+      }
+      _ = try tx.openFinding(
+        project: project,
+        regression: Regression(
+          subject: .group(id: group, rule: .newError), before: 0, after: 1, expected: 0,
+          unsmoothed: 0, exposure: .whole(4), basis: .exposure),
+        deploy: DeployID(rawValue: Int64(releases.count)),
+        verdict: Evidence(
+          service: .app, lookedAt: now, before: Exposure(units: .whole(0), crashed: .whole(0)),
+          after: Exposure(units: .whole(0), crashed: .whole(0)),
+          unitsToDecide: Sampled(records: 100), regressions: [], unsymbolicated: .none,
+          pendingReports: 0), by: "vigil", at: now)
+    }
+    let newest = try #require(try tx.read.newestDeploy(of: ios))
+    #expect(newest.version == "2")
+    #expect(newest.release == releases[1])
+    let events = try tx.read.errorEvents(
+      service: ios, release: releases[1], before: now.minute - 5...now.minute - 1,
+      after: now.minute...now.minute + 8)
+    #expect(events.before == WholeCount(problems: 3))
+    #expect(events.after == WholeCount(problems: 40))
+    let open = try tx.read.openFindings(project: project)
+    #expect(open.map(\.service) == [api, ios])
+    #expect(open.map(\.rule) == ["newError", "newError"])
+    #expect(open.map(\.count) == [1, 2])
+  }
+}
+
+/// The status reads a day of a service's errors by the release and the minute, or it would read every group's of every
+/// day kept.
+@Test func aServicesErrorsAreFoundByReleaseAndMinute() async throws {
+  let (store, _) = try await makeStore()
+  let query = errorEventsQuery(
+    of: "SELECT id FROM releases WHERE service_id = 1 AND id <> 1", in: 10...20)
+  let plan = try await store.storedValues(["detail"], "EXPLAIN QUERY PLAN \(sql: query)")
+  #expect(
+    plan.flatMap { $0 }.contains {
+      $0.contains("INDEX error_minutes_by_time (release_id=? AND minute>? AND minute<?)")
+    }, "\(plan)")
+}
+
+/// A project's open findings are read at each session's start, beside every project's ever closed.
+@Test func openFindingsAreFoundByTheirProject() async throws {
+  let (store, _) = try await makeStore()
+  let query = openFindingsQuery(project: project)
+  let plan = try await store.storedValues(["detail"], "EXPLAIN QUERY PLAN \(sql: query)")
+  #expect(
+    plan.flatMap { $0 }.contains { $0.contains("INDEX findings_open (project_id=?)") }, "\(plan)")
 }

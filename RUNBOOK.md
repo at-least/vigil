@@ -534,6 +534,7 @@ holds `untrackedPerProject` open).
 ## Agents
 
 vigil runs no agent and keeps no schedule: the developer opens a Claude Code session, and its agent pulls
-`vigil status` (what only the server knows: reports stuck, a project silent or never deployed, a fix no deploy
-settled, a release step's gaps), then `vigil findings`, each finding's brief, and the verbs. A finding no agent took
+`vigil status` (each service's newest deploy beside the time before it with its open findings, and what only the server
+knows: reports stuck, a service silent or never deployed, a fix no deploy settled, a release step's gaps), then `vigil
+findings`, each finding's brief, and the verbs. A finding no agent took
 waits in the work list until one does.

@@ -51,7 +51,8 @@ extension Service {
         let held = try tx.ensureService(project: project, name: plan.service.rawValue)
         let service = held.id
         let settings = held.settings
-        guard try tx.insertBatch(project: project, batchID: plan.batchID, at: now) else {
+        guard try tx.insertBatch(project: project, service: service, batchID: plan.batchID, at: now)
+        else {
           return (.alreadyStored, settings)
         }
         // an install outside the sample sends no record its rate weighs, so its rate is not checked
@@ -85,6 +86,10 @@ extension Service {
         }
         stored.reports = reportIDs.count { $0 != nil }
         stored.duplicateReports = reportIDs.count - stored.reports
+        // a report, a problem and its context come whatever the rate
+        var written = RowsWritten.none
+        written.add(stored.reports, sampledAt: nil)
+        let sampledAt = plan.sampled ? plan.rate : nil
         var operationIDs: [OperationID?] = []
         for operation in plan.operations {
           let budget = settings.budget(of: operation.name)
@@ -100,6 +105,7 @@ extension Service {
             try plan.sampled || !plan.counts
             || tx.read.keepsProblem(name, service: service, release: release, at: now)
           let isStored = try !keeps && tx.read.isStored(operation.span, of: held.id)
+          let problem = isProblem(operation, sampled: plan.sampled, budget: budget)
           let id =
             !keeps
             ? nil
@@ -114,9 +120,12 @@ extension Service {
                   of: operation, sampled: plan.sampled, rate: plan.rate,
                   budget: budget),
                 sampled: plan.sampled, origin: service, isRoot: true, counts: plan.counts,
-                isProblem: isProblem(operation, sampled: plan.sampled, budget: budget)),
+                isProblem: problem),
               service: service, release: release, instance: plan.instance, receivedAt: now)
           operationIDs.append(id)
+          if id != nil {
+            written.add(1, sampledAt: problem ? nil : sampledAt)
+          }
           if !keeps, !isStored {
             stored.pastKeep += 1
           }
@@ -150,7 +159,9 @@ extension Service {
             release: release, instance: plan.instance,
             receivedAt: now)
           stored.lines += 1
+          written.add(1, sampledAt: context == nil ? sampledAt : nil)
         }
+        try tx.countRows(written, of: service, origin: service, at: now)
         return (.stored(stored), settings)
       }
     } catch let refusal as IngestRefusal {

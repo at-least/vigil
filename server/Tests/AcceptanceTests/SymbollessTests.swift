@@ -21,7 +21,7 @@ func declareVendorBinary(_ server: Server) async throws {
   var states: [String?] = []
   var unsymbolicated: [Int?] = []
   var titles: [String] = []
-  var unsettled: [StatusAnswer.Line] = []
+  var unsettled: [StatusLine] = []
   try await timeline(
     findingOneOfTwo(credentials) { server in
       try await must(server, token: await credentials.agent, ["fix", "--id", "1", "--commit", c9])
@@ -64,7 +64,7 @@ func declareVendorBinary(_ server: Server) async throws {
           // 3.0's unread error lacked the same file: 4.0's commits are no suspects
           #expect(found.contains("It may be older than its first release"), "\(found)")
           #expect(found.contains("No commit of this deploy is a suspect yet"), "\(found)")
-          unsettled = try await status(server, token: agent).lines.filter {
+          unsettled = try await status(server, token: agent).standing.filter {
             $0.line == "unsettledFix"
           }
         }
@@ -90,7 +90,7 @@ func declareVendorBinary(_ server: Server) async throws {
       try await waitForTheStartPasses(server)
       let rows = try await listedFindings(server, token: agent)
       #expect(rows.map(\.rule) == ["untracked"])
-      let standing = try await status(server, token: agent).lines.map(\.line)
+      let standing = try await status(server, token: agent).standing.map(\.line)
       #expect(!standing.contains("unsymbolicated"), "\(standing)")
     }
   }
@@ -110,10 +110,9 @@ func declareVendorBinary(_ server: Server) async throws {
     let setup = try await brief(server, token: agent, "setup-shop")
     #expect(setup.contains("/api/v1/symbols?project=shop"), "\(setup)")
     #expect(setup.contains(command), "\(setup)")
-    let listed = try await work(server, token: agent).first { $0.id == "setup-shop" }
-    let item = try #require(listed)
-    #expect(item.gaps?.map(\.binary) == [vendorBinary])
-    #expect(item.gaps?.first?.step.contains(command) == true)
+    let listed = try await work(server, token: agent)
+    #expect(listed.map(\.id) == ["setup-shop"])
+    #expect(listed.map(\.gaps) == [1])
     let refused = try await verb(
       server, token: agent, ["dismiss", "--id", "setup-shop", "--reason", "a vendor's"])
     #expect(refused.end == .exited(2))
@@ -121,7 +120,7 @@ func declareVendorBinary(_ server: Server) async throws {
 
     try await declareVendorBinary(server)
     // the gap is computed when read: the release that named the id before the declaration has none now
-    let setupItems = try await work(server, token: agent).filter { $0.kind == "setup" }
+    let setupItems = try await work(server, token: agent).filter { $0.kind == .setup }
     #expect(setupItems.isEmpty)
     let none = try await verb(server, token: agent, ["brief", "--id", "setup-shop"])
     #expect(none.stdout.contains("None."), "\(none.stdout)")

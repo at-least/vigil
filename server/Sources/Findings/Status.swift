@@ -44,33 +44,87 @@ public struct FixFacts: Equatable, Sendable {
 /// The names past `maxOperationNames` a status line holds of a service.
 public let maxNewestNames = 3
 
-/// What a project's status lines are read from.
-public struct ProjectFacts: Sendable {
-  public var slug: String
+/// The rows a service may store a day before its status says so: past it a day's rows are some hundreds of MB of SQLite.
+/// A guess, measured on no app.
+public let rowsPerDayBudget = 1_000_000
+
+/// What a service's status lines are read from.
+public struct ServiceFacts: Sendable {
+  public var name: String
   /// When its newest batch arrived, if one has.
   public var lastBatchAt: Timestamp?
   public var hasDeploy: Bool
   /// Its unsymbolicated errors of the last `untrackedWeek`, with the symbol files they lacked.
   public var unsymbolicatedWeek: Unsymbolicated
-  /// Its services past `maxOperationNames` in that time, by name, each with the newest names counted together.
-  public var pastTheOperationNames: [(service: String, newest: [String])]
+  /// Of a service past `maxOperationNames` in that time, the newest names counted together.
+  public var newestPastTheNames: [String]?
+  /// The rows of today and yesterday, the newest day first.
+  public var rowsByDay: [DayOfRows]
+
+  public init(
+    name: String, lastBatchAt: Timestamp?, hasDeploy: Bool, unsymbolicatedWeek: Unsymbolicated,
+    newestPastTheNames: [String]?, rowsByDay: [DayOfRows]
+  ) {
+    self.name = name
+    self.lastBatchAt = lastBatchAt
+    self.hasDeploy = hasDeploy
+    self.unsymbolicatedWeek = unsymbolicatedWeek
+    self.newestPastTheNames = newestPastTheNames
+    self.rowsByDay = rowsByDay
+  }
+}
+
+/// What a project's status lines are read from.
+public struct ProjectFacts: Sendable {
+  public var slug: String
+  /// By name.
+  public var services: [ServiceFacts]
   /// Its fixed findings, by id.
   public var fixes: [FixFacts]
   /// How many gaps its release steps left, which its setup item lists.
   public var setupGaps: Int
 
-  public init(
-    slug: String, lastBatchAt: Timestamp?, hasDeploy: Bool, unsymbolicatedWeek: Unsymbolicated,
-    pastTheOperationNames: [(service: String, newest: [String])] = [], fixes: [FixFacts],
-    setupGaps: Int
-  ) {
+  public init(slug: String, services: [ServiceFacts], fixes: [FixFacts], setupGaps: Int) {
     self.slug = slug
-    self.lastBatchAt = lastBatchAt
-    self.hasDeploy = hasDeploy
-    self.unsymbolicatedWeek = unsymbolicatedWeek
-    self.pastTheOperationNames = pastTheOperationNames
+    self.services = services
     self.fixes = fixes
     self.setupGaps = setupGaps
+  }
+}
+
+/// A status line's place: a project's service, or the project itself.
+public struct StatusPlace: Equatable, Sendable {
+  public var project: String
+  public var service: String?
+
+  public init(project: String, service: String?) {
+    self.project = project
+    self.service = service
+  }
+}
+
+/// A day a service stored more rows than `rowsPerDayBudget`, and what would have kept it under.
+public struct RowsPastBudget: Equatable, Sendable {
+  public var day: Int64
+  public var rows: Int
+  /// The service whose rate sampled the most of them, and its rate now.
+  public var origin: String
+  public var rate: SamplingRate
+  /// The rows of the day that come whatever that rate is.
+  public var otherRows: Int
+  /// The rate of `origin` that would have kept the day under; nil where `otherRows` alone pass the budget.
+  public var rateToHold: SamplingRate?
+
+  public init(
+    day: Int64, rows: Int, origin: String, rate: SamplingRate, otherRows: Int,
+    rateToHold: SamplingRate?
+  ) {
+    self.day = day
+    self.rows = rows
+    self.origin = origin
+    self.rate = rate
+    self.otherRows = otherRows
+    self.rateToHold = rateToHold
   }
 }
 
@@ -81,26 +135,40 @@ public enum StatusLine: Equatable, Sendable {
   case reportsWaiting(Int, oldestAt: Timestamp)
   /// Reports whose read failed, each read again later.
   case reportsFailed(Int)
-  /// A project's errors of the last week that joined no group, any of them: each is a crash no finding can name.
-  case unsymbolicated(project: String, Unsymbolicated)
-  /// Nothing ever arrived for the project.
-  case noSignal(project: String)
-  /// Nothing arrived for the project since `lastAt`, past `signalStaleAfter`.
-  case staleSignal(project: String, lastAt: Timestamp)
-  /// The project sends, and no release of it became a deploy: nothing of it is verified.
-  case noDeploy(project: String)
+  /// Nothing ever arrived: for the service, or for a project that has none.
+  case noSignal(StatusPlace)
+  /// Nothing arrived for the service since `lastAt`, past `signalStaleAfter`.
+  case staleSignal(StatusPlace, lastAt: Timestamp)
+  /// The service sends, and no release of it became a deploy: nothing of it is verified.
+  case noDeploy(StatusPlace)
+  /// A service's errors of the last week that joined no group, any of them: each is a crash no finding can name.
+  case unsymbolicated(StatusPlace, Unsymbolicated)
+  /// The service has more operation names than `maxOperationNames`: those past them, `newest` the last to arrive, are
+  /// counted together as `otherOperations`.
+  case tooManyOperationNames(StatusPlace, newest: [String])
+  /// The service stored more rows a day than `rowsPerDayBudget`: the newest such day of today and yesterday.
+  case rowsPastBudget(StatusPlace, RowsPastBudget)
   /// A fix declared at `declaredAt`, past `fixStaleAfter`, that no deploy settled and none that could still watches:
   /// the decided deploys that held its commit, each with why it settled nothing.
   case unsettledFix(
-    project: String, finding: FindingID, commit: CommitSHA, declaredAt: Timestamp, [UnsettledFix])
-  /// A service of the project has more operation names than `maxOperationNames`: those past them, `newest` the last to
-  /// arrive, are counted together as `otherOperations`.
-  case tooManyOperationNames(project: String, service: String, newest: [String])
+    StatusPlace, finding: FindingID, commit: CommitSHA, declaredAt: Timestamp, [UnsettledFix])
   /// The project's release steps left `gaps`, which its setup item lists with their steps.
-  case setupGap(project: String, gaps: Int)
+  case setupGap(StatusPlace, gaps: Int)
+
+  /// The project it is of, nil of the server's own.
+  public var project: String? {
+    switch self {
+    case .reportsWaiting, .reportsFailed: nil
+    case .noSignal(let place), .staleSignal(let place, _), .noDeploy(let place),
+      .unsymbolicated(let place, _), .tooManyOperationNames(let place, _),
+      .rowsPastBudget(let place, _), .unsettledFix(let place, _, _, _, _), .setupGap(let place, _):
+      place.project
+    }
+  }
 }
 
-/// The status lines that stand now: the backlog of reports, then each project's, by slug, its fixes by finding id.
+/// The status lines that stand now: the backlog of reports, then each project's, by slug: its services' by name, its
+/// fixes by finding id, its setup.
 public func standingStatus(backlog: Backlog, projects: [ProjectFacts], now: Timestamp)
   -> [StatusLine]
 {
@@ -112,35 +180,63 @@ public func standingStatus(backlog: Backlog, projects: [ProjectFacts], now: Time
     lines.append(.reportsFailed(backlog.failed))
   }
   for project in projects {
-    if project.unsymbolicatedWeek.errors > 0 {
-      lines.append(.unsymbolicated(project: project.slug, project.unsymbolicatedWeek))
+    let whole = StatusPlace(project: project.slug, service: nil)
+    if project.services.isEmpty {
+      lines.append(.noSignal(whole))
     }
-    if let last = project.lastBatchAt {
-      if now >= last.adding(signalStaleAfter) {
-        lines.append(.staleSignal(project: project.slug, lastAt: last))
-      }
-      if !project.hasDeploy {
-        lines.append(.noDeploy(project: project.slug))
-      }
-    } else {
-      lines.append(.noSignal(project: project.slug))
+    for service in project.services {
+      lines += standing(
+        service, at: StatusPlace(project: project.slug, service: service.name), now: now)
     }
     for fix in project.fixes
     where !isFixWatched(fix.deploys) && now >= fix.declaredAt.adding(fixStaleAfter) {
       lines.append(
         .unsettledFix(
-          project: project.slug, finding: fix.finding, commit: fix.commit,
-          declaredAt: fix.declaredAt,
-          unsettledFix(
-            fix.deploys, rule: fix.rule, declaredAt: fix.declaredAt)))
-    }
-    for (service, newest) in project.pastTheOperationNames {
-      lines.append(
-        .tooManyOperationNames(project: project.slug, service: service, newest: newest))
+          whole, finding: fix.finding, commit: fix.commit, declaredAt: fix.declaredAt,
+          unsettledFix(fix.deploys, rule: fix.rule, declaredAt: fix.declaredAt)))
     }
     if project.setupGaps > 0 {
-      lines.append(.setupGap(project: project.slug, gaps: project.setupGaps))
+      lines.append(.setupGap(whole, gaps: project.setupGaps))
     }
   }
   return lines
+}
+
+private func standing(_ service: ServiceFacts, at place: StatusPlace, now: Timestamp)
+  -> [StatusLine]
+{
+  // one that never sent has nothing else to say
+  guard let last = service.lastBatchAt else { return [.noSignal(place)] }
+  var lines: [StatusLine] = []
+  if now >= last.adding(signalStaleAfter) {
+    lines.append(.staleSignal(place, lastAt: last))
+  }
+  if !service.hasDeploy {
+    lines.append(.noDeploy(place))
+  }
+  if service.unsymbolicatedWeek.errors > 0 {
+    lines.append(.unsymbolicated(place, service.unsymbolicatedWeek))
+  }
+  if let newest = service.newestPastTheNames {
+    lines.append(.tooManyOperationNames(place, newest: newest))
+  }
+  if let past = service.rowsByDay.lazy.compactMap(rowsPastBudget).first {
+    lines.append(.rowsPastBudget(place, past))
+  }
+  return lines
+}
+
+/// What a day's rows say where they pass `rowsPerDayBudget`: nil of a day within it, and of one the rate its origin has
+/// now would have held, as what mends it is done.
+func rowsPastBudget(_ day: DayOfRows) -> RowsPastBudget? {
+  let rows = day.origins.reduce(0) { $0 + $1.rows.all }
+  guard rows > rowsPerDayBudget, let most = day.origins.first else { return nil }
+  let others = rows - most.rows.sampled
+  let held =
+    most.rows.whole > 0
+    ? SamplingRate(rawValue: min(1, Double(rowsPerDayBudget - others) / most.rows.whole)) : nil
+  if let held, most.rate.rawValue <= held.rawValue { return nil }
+  return RowsPastBudget(
+    day: day.day, rows: rows, origin: most.service, rate: most.rate, otherRows: others,
+    rateToHold: held)
 }

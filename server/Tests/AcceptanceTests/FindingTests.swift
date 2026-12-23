@@ -3,61 +3,75 @@ import Testing
 import VigilHarness
 import VigilWire
 
-/// The findings tool's answer, as an agent reads it.
-struct WorkAnswer: Decodable {
-  struct Row: Decodable {
-    struct State: Decodable {
-      var name: String
-      /// A dismissal's words.
-      var reason: String?
+/// A line of the findings tool's answer: a finding, or a project's setup item.
+struct ListedWork {
+  enum Kind { case finding, setup }
+  var id: String
+  var kind: Kind
+  /// Of a finding.
+  var rule: String?
+  /// Its group's title or its operation's name, nil of a crash rate's.
+  var title: String?
+  var rate: String?
+  /// Where every finding was asked for.
+  var state: String?
+  /// Of a setup item.
+  var gaps: Int?
 
-      enum CodingKeys: String, CodingKey {
-        case name
-        case reason = "untrusted_reason"
+  /// The findings, then the setup items.
+  static func all(of answer: Lines) throws -> [ListedWork] {
+    try answer.records("findings").map { row in
+      let hasState = row.table.place(of: "state") != nil
+      return ListedWork(
+        id: try row.value("id") ?? "-", kind: .finding, rule: try row.value("rule"),
+        title: try row.value("title"), rate: try row.value("rate"),
+        state: hasState ? try row.value("state") : nil)
+    }
+      + answer.records("setup").map { row in
+        ListedWork(
+          id: try row.value("id") ?? "-", kind: .setup,
+          gaps: try row.value("gaps").flatMap(Int.init))
       }
-    }
-    struct Gap: Decodable {
-      var gap: String
-      var debugID: String?
-      var binary: String?
-      var step: String
-
-      enum CodingKeys: String, CodingKey {
-        case gap, step
-        case debugID = "debug_id"
-        case binary = "untrusted_binary"
-      }
-    }
-    var id: String
-    var kind: String
-    var rule: String?
-    var group: Int64?
-    var operation: String?
-    var state: State?
-    var gaps: [Gap]?
-
-    enum CodingKeys: String, CodingKey {
-      case id, kind, rule, group, state, gaps
-      case operation = "untrusted_operation"
-    }
   }
-  /// How many status lines stand: never the lines themselves.
-  var status: String
-  var rows: [Row]
 }
 
-func work(_ server: Server, token: String, all: Bool = false) async throws -> [WorkAnswer.Row] {
-  let run = try await server.run(
-    ["findings"] + (all ? ["--all"] : []), environment: ["VIGIL_TOKEN=\(token)"])
-  guard run.end == .exited(0) else {
-    throw HarnessError(description: "findings: \(run.end) \(run.stdout) \(run.stderr)")
-  }
-  return try JSONDecoder().decode(WorkAnswer.self, from: Data(run.stdout.utf8)).rows
+func work(_ server: Server, token: String, all: Bool = false) async throws -> [ListedWork] {
+  try ListedWork.all(
+    of: try await lines(server, token: token, ["findings"] + (all ? ["--all"] : [])))
 }
 
 /// A finding's state, through the work list.
 func state(_ server: Server, token: String, _ id: String) async throws -> String? {
-  try await work(server, token: token, all: true).first { $0.id == id }?.state?.name
+  try await work(server, token: token, all: true).first { $0.id == id }?.state
+}
+
+/// What crashG's group is titled.
+let titleOfG = "java.lang.IllegalStateException: x"
+
+/// The group a finding is of, which its brief's title names; nil of an operation's or a crash rate's.
+func groupOf(_ server: Server, token: String, _ finding: String) async throws -> Int64? {
+  let title = try await brief(server, token: token, finding).split(separator: "\n").first ?? ""
+  let words = title.split(separator: " ")
+  return words.dropLast().last == "group" ? words.last.flatMap { Int64($0) } : nil
+}
+
+/// The findings as `<id>:<group>`.
+func groupsOf(_ server: Server, token: String, _ findings: [ListedWork]) async throws -> [String] {
+  var groups: [String] = []
+  for finding in findings {
+    let group = try await groupOf(server, token: token, finding.id)
+    groups.append("\(finding.id):\(group.map(String.init) ?? "-")")
+  }
+  return groups
+}
+
+/// What a project's setup item names of each gap, by its brief: a missing symbol file's debug id, or the release that
+/// was never registered.
+func gapsNamed(_ server: Server, token: String, _ project: String) async throws -> [String] {
+  let text = try await brief(server, token: token, "setup-\(project)")
+  return text.components(separatedBy: "```untrusted\n").dropFirst().map { fence in
+    String(fence.prefix { $0 != "\n" })
+  }
 }
 
 /// Runs a verb, answering how it ended and its output.
@@ -185,9 +199,9 @@ func fixTimeline(
     },
     { server in
       let agent = await credentials.agent
-      let findings = try await work(server, token: agent).filter { $0.kind != "setup" }
+      let findings = try await work(server, token: agent).filter { $0.kind == .finding }
       #expect(findings.map(\.rule) == ["newError"])
-      #expect(findings.map(\.group) == [1])
+      #expect(try await groupsOf(server, token: agent, findings) == ["1:1"])
       let deployed = try await deploys(server, token: agent).first { $0.version == "2.0" }
       #expect(deployed?.findings == [1])
       let kept = try await ask(
@@ -264,16 +278,16 @@ func fixTimeline(
   let rows = await returned.rows
   #expect(rows.map(\.id) == ["2"])
   #expect(rows.first?.rule == "errorReturned")
-  #expect(rows.first?.group == 1)
+  #expect(rows.first?.title == titleOfG)
   // opened by the deploy it came back in
   let findings = await fifth.row?.findings
   #expect(findings == [2])
 }
 
 actor WorkRows {
-  var rows: [WorkAnswer.Row] = []
+  var rows: [ListedWork] = []
 
-  func set(_ rows: [WorkAnswer.Row]) {
+  func set(_ rows: [ListedWork]) {
     self.rows = rows
   }
 }
@@ -297,7 +311,7 @@ actor WorkRows {
       let listed = try await work(server, token: agent)
       #expect(listed.map(\.id) == ["1", "2", "setup-shop"])
       #expect(listed.compactMap(\.rule) == ["newError", "newError"])
-      #expect(listed.last?.gaps?.map(\.gap) == ["notRegistered", "notRegistered"])
+      #expect(listed.last?.gaps == 2)
       #expect(
         try await verb(server, token: agent, ["dismiss", "--id", "2", "--reason", "a tester"])
           .end
@@ -310,7 +324,7 @@ actor WorkRows {
       #expect(try await work(server, token: agent).map(\.id) == ["setup-shop"])
       let all = try await work(server, token: agent, all: true)
       #expect(all.map(\.id) == ["1", "2", "setup-shop"])
-      #expect(all.map(\.state?.name) == ["fixed", "dismissed", nil])
+      #expect(all.map(\.state) == ["fixed", "dismissed", nil])
     },
   ])
 }
@@ -523,10 +537,10 @@ actor DeployRows {
       try await sendRecords(server, key: key, makeBatch(exits: [try nativeCrash(pid: 7)])).status
         == 200)
     try await waitForTheWorker(server)
-    let gaps = try await work(server, token: agent).filter { $0.kind == "setup" }
+    let gaps = try await work(server, token: agent).filter { $0.kind == .setup }
     #expect(gaps.map(\.id) == ["setup-probe", "setup-shop"])
-    let debugIDs = gaps.map { $0.gaps?.compactMap(\.debugID) }
-    #expect(debugIDs == [[mxProbe], [libcrasher]])
+    #expect(try await gapsNamed(server, token: agent, "probe") == [mxProbe])
+    #expect(try await gapsNamed(server, token: agent, "shop") == [libcrasher])
     for (project, file) in [("probe", "ios/MXProbe.dwarf"), ("shop", "symbolicate/libcrasher.so")] {
       #expect(
         try await uploadSymbolFile(server, ci: ci, project: project, fixture(file)).status == 200)

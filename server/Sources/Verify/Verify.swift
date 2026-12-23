@@ -8,6 +8,9 @@ public let adoptionDeadline: Int64 = 14 * 86_400_000_000
 public let serverWindow: Int64 = 24 * 3_600_000_000
 /// The root operations sampled a server's verdict needs on each side. A guess, measured on no server.
 public let minRoots = Sampled(records: 1_000)
+/// The most of a deploy's window the status compares with as much before it, read at each call: a day's cycle of the
+/// traffic, where an app's whole window is `adoptionDeadline` of every operation's minutes. A guess, measured on no app.
+public let comparedWindow: Int64 = 24 * 3_600_000_000
 /// A verification looks this often until it decides.
 public let lookEvery: Int64 = 3_600_000_000
 
@@ -117,6 +120,17 @@ extension WatchedDeploy {
     let last = max(first, min(now, windowEnd).minute)
     let length = last - first + 1
     return (first - length...first - 1, first...last)
+  }
+
+  /// The minutes the status compares: the last of its window after at `now`, `comparedWindow` at most, and as many just
+  /// before the deploy.
+  public func comparedMinutes(at now: Timestamp) -> (
+    before: ClosedRange<Int64>, after: ClosedRange<Int64>
+  ) {
+    let after = windowMinutes(at: now).after
+    let length = min(Int64(after.count), comparedWindow.floorDivided(by: 60_000_000))
+    let last = after.upperBound
+    return (after.lowerBound - length...after.lowerBound - 1, last - length + 1...last)
   }
 
   /// The first minute any look of it reads: the window before of a look at its window's end.

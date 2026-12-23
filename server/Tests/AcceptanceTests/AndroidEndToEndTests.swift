@@ -275,8 +275,8 @@
         try await withServer(in: folder, clockOffsetSeconds: hourSeconds + 60) { server in
           try await waitForTheStartPasses(server)
           let rows = try await work(server, token: agent)
-          let gaps = rows.filter { $0.kind == "setup" }
-          let findings = rows.filter { $0.kind == "finding" }
+          let gaps = rows.filter { $0.kind == .setup }
+          let findings = rows.filter { $0.kind == .finding }
           let rules = findings.map { $0.rule ?? "" }
           #expect(gaps.isEmpty, "a setup gap is left: \(rows)")
           var briefs = ""

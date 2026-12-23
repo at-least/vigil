@@ -97,6 +97,10 @@ extension ReadTx {
     return GroupInstalls(installs: distinct, isAtLeast: perHour.contains(installsPerHour))
   }
 
+  public func groupTitle(_ group: GroupID) throws -> String? {
+    try db.value("SELECT title FROM groups WHERE id = \(group.rawValue)")
+  }
+
   public func hasGroup(_ group: GroupID, project: ProjectID) throws -> Bool {
     try db.value(
       """

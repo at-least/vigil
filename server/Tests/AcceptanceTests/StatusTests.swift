@@ -2,78 +2,64 @@ import Foundation
 import Testing
 import VigilHarness
 
-/// The status tool's answer, as an agent reads it.
-struct StatusAnswer: Decodable {
-  struct About: Decodable {
-    var noData: Bool
-
-    enum CodingKeys: String, CodingKey {
-      case noData = "no_data"
-    }
-  }
-  struct Line: Decodable {
-    struct Unsymbolicated: Decodable {
-      struct Missing: Decodable {
-        var kind: String
-        var debugID: String
-
-        enum CodingKeys: String, CodingKey {
-          case kind
-          case debugID = "debug_id"
-        }
-      }
-      var errors: Int
-      var missing: [Missing]
-    }
-    var line: String
-    var project: String?
-    var reports: Int?
-    var oldestAtMs: Int64?
-    var unsymbolicated: Unsymbolicated?
-    var finding: String?
-    var commit: String?
-    var gaps: Int?
-    var names: [String]?
-    var detail: String
-
-    enum CodingKeys: String, CodingKey {
-      case line, project, reports, unsymbolicated, finding, commit, gaps, detail
-      case oldestAtMs = "oldest_at_ms"
-      case names = "untrusted_names"
-    }
-  }
-  var about: About
-  var lines: [Line]
+/// A line of the status tool's `standing` table.
+struct StatusLine {
+  var line: String
+  var project: String?
+  var service: String?
+  var names: String?
+  /// What it means and what mends it.
+  var words: String
 }
 
-func status(_ server: Server, token: String) async throws -> StatusAnswer {
-  let run = try await server.run(["status"], environment: ["VIGIL_TOKEN=\(token)"])
-  guard run.end == .exited(0) else {
-    throw HarnessError(description: "status: \(run.end) \(run.stdout) \(run.stderr)")
+/// The status tool's answer, as an agent reads it.
+struct ReadStatus {
+  var answer: Lines
+  var standing: [StatusLine]
+
+  init(_ answer: Lines) throws {
+    self.answer = answer
+    standing = try answer.records("standing").map { row in
+      StatusLine(
+        line: try row.value("line") ?? "-", project: try row.value("project"),
+        service: try row.value("service"), names: try row.value("names"),
+        words: try row.value("what") ?? "-")
+    }
   }
-  return try JSONDecoder().decode(StatusAnswer.self, from: Data(run.stdout.utf8))
+
+  /// The service's line of the table of services.
+  func service(_ name: String) throws -> Lines.Record {
+    guard let row = try answer.records("services").first(where: { try $0.value("service") == name })
+    else { throw HarnessError(description: "no service \(name): \(answer.tables)") }
+    return row
+  }
+}
+
+func status(_ server: Server, token: String) async throws -> ReadStatus {
+  try ReadStatus(try await lines(server, token: token, ["status"]))
 }
 
 @Test func aProjectThatNeverSentAndOneWithNoDeployAreStatusLines() async throws {
   try await withServer { server in
     let agent = try await createToken(server, "daily-agent")
-    #expect(try await status(server, token: agent).about.noData)
+    #expect(try await status(server, token: agent).answer.head.contains("no data"))
     let key = try await createProject(server, "shop")
     let never = try await status(server, token: agent)
-    #expect(never.lines.map(\.line) == ["noSignal"])
-    #expect(never.lines.first?.project == "shop")
-    #expect(never.lines.first?.detail.contains("Nothing has arrived") == true)
+    #expect(never.standing.map(\.line) == ["noSignal"])
+    #expect(never.standing.first?.project == "shop")
+    #expect(never.standing.first?.words.contains("no batch ever arrived") == true)
     // two installs are no deploy: three production installs make one
     try await launches(server, key: key, version: "1.0", count: 2)
-    let undeployed = try await status(server, token: agent).lines
+    let undeployed = try await status(server, token: agent).standing
     #expect(undeployed.map(\.line) == ["noDeploy"])
-    #expect(undeployed.first?.detail.contains("3 production installs") == true)
+    #expect(undeployed.first?.words.contains("3 production installs") == true)
     try await launches(server, key: key, version: "1.0", count: 2)
     // deployed, and never registered: the release step's gap is the one line left
-    let deployed = try await status(server, token: agent).lines
+    let deployed = try await status(server, token: agent).standing
     #expect(deployed.map(\.line) == ["setupGap"])
-    #expect(deployed.first?.gaps == 1)
-    #expect(deployed.first?.detail.contains("vigil brief --id setup-shop") == true)
+    #expect(
+      deployed.first?.words
+        == "1 gap of the release steps: vigil brief --id setup-shop lists each with its step")
   }
 }
 
@@ -86,15 +72,15 @@ func status(_ server: Server, token: String) async throws -> StatusAnswer {
     #expect(byCI.end == .exited(2))
     #expect(try errors(Data(byCI.stdout.utf8)).first?.code == "FORBIDDEN_ERROR")
     let argued = try await server.send(
-      .get, "/api/v1/status?project=shop",
+      .get, "/api/v1/status?projects=shop",
       headers: [(name: "Authorization", value: "Bearer \(agent)")])
     #expect(argued.status == 400)
-    #expect(try errors(argued.body).first?.source?.parameter == "project")
+    #expect(try errors(argued.body).first?.source?.parameter == "projects")
     let byCLI = try await status(server, token: agent)
-    #expect(byCLI.lines.map(\.line) == ["noSignal"])
+    #expect(byCLI.standing.map(\.line) == ["noSignal"])
     let byMCP = try await mcpCall(server, token: agent, #"{"name":"status","arguments":{}}"#)
     #expect(!byMCP.isError)
-    #expect(byMCP.text.contains(#""line":"noSignal""#), "\(byMCP.text)")
+    #expect(byMCP.text.contains("\nnoSignal shop - - no batch"), "\(byMCP.text)")
   }
 }
 
@@ -104,27 +90,79 @@ func status(_ server: Server, token: String) async throws -> StatusAnswer {
     let agent = try await findingOne(folder)
     try await withServer(in: folder, clockOffsetSeconds: 28 * hourSeconds) { server in
       try await waitForTheStartPasses(server)
-      let lines = try await status(server, token: agent).lines
+      let standing = try await status(server, token: agent).standing
       // shop last sent 27 hours ago, and its releases were never registered
-      #expect(lines.map(\.line) == ["staleSignal", "setupGap"])
+      #expect(standing.map(\.line) == ["staleSignal", "setupGap"])
       let run = try await server.run(["findings"], environment: ["VIGIL_TOKEN=\(agent)"])
       #expect(run.end == .exited(0))
-      let work = try JSONDecoder().decode(WorkAnswer.self, from: Data(run.stdout.utf8))
-      #expect(work.status == "2 status lines stand: vigil status reads them.")
-      #expect(work.rows.map(\.id) == ["1", "setup-shop"])
-      for line in lines {
+      let found = try Lines(run.stdout)
+      #expect(
+        found.head.hasPrefix("findings; status lines that stand: 2, which vigil status reads"))
+      #expect(try ListedWork.all(of: found).map(\.id) == ["1", "setup-shop"])
+      for line in standing {
         #expect(!run.stdout.contains(line.line), "\(line.line): \(run.stdout)")
-        #expect(!run.stdout.contains(line.detail.prefix(40)), "\(line.line): \(run.stdout)")
+        #expect(!run.stdout.contains(line.words.prefix(40)), "\(line.line): \(run.stdout)")
       }
     }
     try await withServer(in: folder, clockOffsetSeconds: 28 * hourSeconds) { server in
       let key = try #require(try await keyOf(server))
       try await launches(server, key: key, version: "2.0", count: 1)
       let run = try await server.run(["findings"], environment: ["VIGIL_TOKEN=\(agent)"])
-      let work = try JSONDecoder().decode(WorkAnswer.self, from: Data(run.stdout.utf8))
-      #expect(work.status == "1 status line stands: vigil status reads it.")
+      #expect(
+        run.stdout.hasPrefix("findings; status lines that stand: 1, which vigil status reads"))
     }
   }
+}
+
+/// The first call of a session shows a deploy that broke something: beside the release before it, its sessions, crashes,
+/// errors and the operation whose failures rose, with the finding its look opened, under the names the next calls take.
+@Test func theStatusShowsWhatADeployBroke() async throws {
+  let credentials = Credentials()
+  try await hourly([
+    { server in
+      let key = try await createProject(server, "shop")
+      let agent = try await createToken(server, "daily-agent")
+      await credentials.set(key: key, ci: "", agent: agent)
+      try await rateRelease(server, credentials, "1.0", 0, kills: 4)
+      try await sendOperations(
+        server, key: key, version: "1.0",
+        runs("checkout", 300, firstSpan: 1) + runs("sync", 300, firstSpan: 1_001))
+    },
+    { server in
+      let key = await credentials.key
+      try await rateRelease(server, credentials, "2.0", 20)
+      try await sendOperations(
+        server, key: key, version: "2.0",
+        runs("checkout", 300, failed: 60, firstSpan: 10_001) + runs("sync", 300, firstSpan: 11_001))
+    },
+    { server in
+      let agent = await credentials.agent
+      let answer = try await status(server, token: agent)
+      let android = try answer.service("android")
+      #expect(try android.value("release") == "2.0 (2.0)")
+      #expect(try android.value("verdict") == "regressed")
+      #expect(try android.value("sessions_or_roots/sampled") == "100/100>100/100")
+      #expect(try android.value("crashed") == "4%>20%")
+      #expect(try android.value("errors_per_session_or_root") == "0%>20%")
+      #expect(try android.value("failed_or_over_budget") == "0%>10%")
+      #expect(try android.value("open_findings") == "crashRate:1,failureRate:1,newError:1")
+      let moved = answer.answer.records("moved_most")
+      let movedNames = try moved.map { try $0.value("operation") }
+      #expect(movedNames == ["checkout"])
+      let movedFailures = try moved.map { try $0.value("failed_or_over_budget") }
+      #expect(movedFailures == ["0%>20%"])
+      // a project is asked for by its slug, and one that is not there is refused by what lists them
+      let one = try await lines(server, token: agent, ["status", "--project", "shop"])
+      #expect(one.head.hasPrefix("status project=shop; "), "\(one.head)")
+      #expect(one.tables.map(\.records) == answer.answer.tables.map(\.records))
+      let unknown = try await verb(server, token: agent, ["status", "--project", "nosuch"])
+      #expect(unknown.end == .exited(2))
+      #expect(
+        try errors(Data(unknown.stdout.utf8)).map(\.detail) == [
+          "no project is named nosuch: vigil status lists them"
+        ])
+    },
+  ])
 }
 
 @Test func noPageIsServed() async throws {
@@ -181,24 +219,29 @@ func status(_ server: Server, token: String) async throws -> StatusAnswer {
       let sent = try await sendRecords(
         server, key: key, makeBatch(exits: [javaCrash(pid: 8, message: "cart is empty")]))
       #expect(sent.status == 200)
-      let failed = try await status(server, token: agent).lines.filter {
+      let failed = try await status(server, token: agent).standing.filter {
         $0.line.hasPrefix("reports")
       }
       #expect(failed.map(\.line) == ["reportsFailed"])
-      #expect(failed.first?.reports == 1)
+      #expect(failed.first?.words.hasPrefix("read failed: 1 report,") == true)
       return try server.clock.milliseconds()
     }
     try await withServer(
       in: folder, clockOffsetSeconds: 11 * 60, environment: ["WORKER_OFF=1"]
     ) { server in
-      let standing = try await status(server, token: agent).lines.filter {
+      let standing = try await status(server, token: agent).standing.filter {
         $0.line.hasPrefix("reports")
       }
       #expect(standing.map(\.line) == ["reportsWaiting", "reportsFailed"])
-      #expect(standing.first?.reports == 1)
-      #expect(standing.first?.oldestAtMs == receivedAt)
-      #expect(standing.first?.detail.contains("10 minutes") == true)
-      #expect(standing.last?.detail.contains("read again later") == true)
+      let words = try #require(standing.first?.words)
+      #expect(words.hasPrefix("unread: 1 report, the oldest since "), "\(words)")
+      let since = words.dropFirst("unread: 1 report, the oldest since ".count).prefix {
+        $0 != ","
+      }
+      let whole = Date.ISO8601FormatStyle(includingFractionalSeconds: since.contains("."))
+      let oldest = try whole.parse(String(since)).timeIntervalSince1970
+      #expect(Int64((oldest * 1_000).rounded()) == receivedAt, "\(words)")
+      #expect(standing.last?.words.contains("read again later") == true)
     }
   }
 }

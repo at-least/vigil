@@ -331,35 +331,31 @@ extension ReadTx {
     }
   }
 
-  /// The project's services with operations past `maxOperationNames` in the minutes, by name, each with at most `limit`
-  /// of the names that came last, newest first.
-  public func pastTheOperationNames(
-    project: ProjectID, fromMinute: Int64, toMinute: Int64, limit: Int
-  ) throws -> [(service: String, newest: [String])] {
-    try db.rows(
+  /// The names of the service's operations past `maxOperationNames` that came last, newest first, at most `limit`; nil
+  /// when none was past them in the minutes.
+  public func newestPastTheOperationNames(
+    of service: ServiceID, minutes: ClosedRange<Int64>, limit: Int
+  ) throws -> [String]? {
+    let isPast: Bool? = try db.value(
       """
-      SELECT id, name FROM services WHERE project_id = \(project.rawValue)
-      AND EXISTS (SELECT 1 FROM operation_minutes WHERE service_id = services.id
-      AND operation_minutes.name = \(otherOperations) AND minute BETWEEN \(fromMinute) AND \(toMinute))
-      ORDER BY name
+      SELECT EXISTS (SELECT 1 FROM operation_minutes WHERE service_id = \(service.rawValue)
+      AND name = \(otherOperations) AND minute BETWEEN \(minutes.lowerBound) AND \(minutes.upperBound))
+      """)
+    guard isPast == true else { return nil }
+    // one name may fill the newest rows, so they are read past the limit; the names are for a person to know them by
+    let recent = try db.rows(
       """
-    ).map { row in
-      let service: ServiceID = try row.raw("id")
-      // one name may fill the newest rows, so they are read past the limit; the names are for a person to know them by
-      let recent = try db.rows(
-        """
-        SELECT attributes FROM operations WHERE service_id = \(service.rawValue)
-        AND name = \(otherOperations) AND counts ORDER BY id DESC LIMIT 200
-        """
-      ).compactMap { row in
-        try (row.json("attributes") as [Attribute]).first { $0.key == ownNameAttribute }?.value
-      }
-      var newest: [String] = []
-      for name in recent where newest.count < limit && !newest.contains(name) {
-        newest.append(name)
-      }
-      return (try row["name"], newest)
+      SELECT attributes FROM operations WHERE service_id = \(service.rawValue)
+      AND name = \(otherOperations) AND counts ORDER BY id DESC LIMIT 200
+      """
+    ).compactMap { row in
+      try (row.json("attributes") as [Attribute]).first { $0.key == ownNameAttribute }?.value
     }
+    var newest: [String] = []
+    for name in recent where newest.count < limit && !newest.contains(name) {
+      newest.append(name)
+    }
+    return newest
   }
 
   /// The operation's counts by release, the newest release last, at most the `limit` newest.

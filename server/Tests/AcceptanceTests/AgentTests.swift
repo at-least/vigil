@@ -209,25 +209,15 @@ private func strings(in json: Any) -> [String] {
     let agent = try await newErrors(
       folder, exits: (0..<51).map { javaCrash(pid: Int32($0 + 1), message: "x", method: "m\($0)") })
     try await withServer(in: folder, clockOffsetSeconds: 2 * hourSeconds) { server in
-      struct Page: Decodable {
-        struct About: Decodable {
-          var cut: String?
-        }
-        var about: About
-        var rows: [WorkAnswer.Row]
-      }
-      func page(_ arguments: [String]) async throws -> Page {
-        let run = try await server.run(
-          ["findings"] + arguments, environment: ["VIGIL_TOKEN=\(agent)"])
-        return try JSONDecoder().decode(Page.self, from: Data(run.stdout.utf8))
-      }
-      let first = try await page([])
-      #expect(first.rows.map(\.id) == (1...50).map(String.init))
-      #expect(
-        first.about.cut?.contains("cursor 50") == true, "\(String(describing: first.about.cut))")
-      let second = try await page(["--cursor", "50"])
-      #expect(second.rows.map(\.id) == ["51", "setup-shop"])
-      #expect(second.about.cut == nil)
+      let first = try await lines(server, token: agent, ["findings"])
+      #expect(try ListedWork.all(of: first).map(\.id) == (1...50).map(String.init))
+      #expect(first.head.contains("cut: 50 findings shown"), "\(first.head)")
+      #expect(first.next == ["vigil findings --cursor 50"])
+      let second = try await lines(server, token: agent, ["findings", "--cursor", "50"])
+      #expect(try ListedWork.all(of: second).map(\.id) == ["51", "setup-shop"])
+      #expect(second.next.isEmpty)
+      let ofAll = try await lines(server, token: agent, ["findings", "--all"])
+      #expect(ofAll.next == ["vigil findings --all --cursor 50"])
       let refused = try await server.run(
         ["findings", "--cursor", "fifty"], environment: ["VIGIL_TOKEN=\(agent)"])
       #expect(try errors(Data(refused.stdout.utf8)).map(\.code) == ["PARAMETER_ERROR.INVALID"])

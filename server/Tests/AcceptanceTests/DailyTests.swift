@@ -6,8 +6,8 @@ import VigilWire
 let daySeconds: Int64 = 86_400
 
 /// The findings the work list holds, its setup items left out.
-func listedFindings(_ server: Server, token: String) async throws -> [WorkAnswer.Row] {
-  try await work(server, token: token).filter { $0.kind == "finding" }
+func listedFindings(_ server: Server, token: String) async throws -> [ListedWork] {
+  try await work(server, token: token).filter { $0.kind == .finding }
 }
 
 /// Waits until the start's passes ran.
@@ -40,9 +40,8 @@ func baselineCrashes(_ folder: URL, methods: [String]) async throws -> String {
     try await withServer(in: folder, clockOffsetSeconds: 2 * hourSeconds) { server in
       try await waitForTheStartPasses(server)
       let rows = try await listedFindings(server, token: agent)
-      #expect(rows.map(\.id) == ["1"])
       #expect(rows.map(\.rule) == ["untracked"])
-      #expect(rows.map(\.group) == [1])
+      #expect(try await groupsOf(server, token: agent, rows) == ["1:1"])
       let opened = try server.journal().filter { $0.contains(#""msg":"untracked""#) }
       #expect(!opened.isEmpty)
     }
@@ -55,8 +54,7 @@ func baselineCrashes(_ folder: URL, methods: [String]) async throws -> String {
     try await withServer(in: folder, clockOffsetSeconds: 2 * hourSeconds) { server in
       try await waitForTheStartPasses(server)
       let rows = try await listedFindings(server, token: agent)
-      #expect(rows.map(\.id) == ["1", "2", "3"])
-      #expect(rows.map(\.group) == [1, 2, 3])
+      #expect(try await groupsOf(server, token: agent, rows) == ["1:1", "2:2", "3:3"])
       let dismissed = try await verb(
         server, token: agent, ["dismiss", "--id", "2", "--reason", "a tester's device"])
       #expect(dismissed.end == .exited(0))
@@ -64,8 +62,7 @@ func baselineCrashes(_ folder: URL, methods: [String]) async throws -> String {
     try await withServer(in: folder, clockOffsetSeconds: 3 * hourSeconds) { server in
       try await waitForTheStartPasses(server)
       let rows = try await listedFindings(server, token: agent)
-      #expect(rows.map(\.id) == ["1", "3", "4"])
-      #expect(rows.map(\.group) == [1, 3, 4])
+      #expect(try await groupsOf(server, token: agent, rows) == ["1:1", "3:3", "4:4"])
     }
   }
 }
@@ -79,7 +76,7 @@ func baselineCrashes(_ folder: URL, methods: [String]) async throws -> String {
       try await waitForTheStartPasses(server)
       let rows = try await listedFindings(server, token: agent)
       #expect(rows.map(\.rule) == ["untracked"])
-      #expect(rows.map(\.group) == [1])
+      #expect(try await groupsOf(server, token: agent, rows) == ["1:1"])
     }
   }
 }
@@ -145,11 +142,10 @@ func findingOne(_ folder: URL) async throws -> String {
     try await withServer(in: folder, clockOffsetSeconds: 7 * daySeconds + 3 * hourSeconds) {
       server in
       let unsettled = try await unsettledFixes(server, token: agent)
-      #expect(unsettled.map(\.finding) == ["1"])
-      #expect(unsettled.first?.project == "shop")
-      #expect(unsettled.first?.commit == c9)
+      #expect(unsettled.map(\.project) == ["shop"])
+      let words = try #require(unsettled.first?.words)
+      #expect(words.hasPrefix("finding 1, declared fixed by \(c9.prefix(12)) at "), "\(words)")
       // no deploy's release holds the commit: the question is whether it shipped
-      let words = try #require(unsettled.first?.detail)
       #expect(words.contains("Was it merged and released?"), "\(words)")
       // it stays work of no one's: the work list lists open findings alone
       let listed = try await listedFindings(server, token: agent)
@@ -305,13 +301,15 @@ private func waitForWatchdog(_ notify: FakeNotifySocket, _ count: Int) async thr
 }
 
 /// The status tool's lines of the fixes no deploy settled.
-func unsettledFixes(_ server: Server, token: String) async throws -> [StatusAnswer.Line] {
-  try await status(server, token: token).lines.filter { $0.line == "unsettledFix" }
+func unsettledFixes(_ server: Server, token: String) async throws -> [StatusLine] {
+  try await status(server, token: token).standing.filter { $0.line == "unsettledFix" }
 }
 
 /// The findings whose fixes no deploy settled, by the status tool.
 func unsettledFindings(_ server: Server, _ credentials: Credentials) async throws -> [String] {
-  try await unsettledFixes(server, token: await credentials.agent).compactMap(\.finding)
+  try await unsettledFixes(server, token: await credentials.agent).compactMap {
+    $0.words.split(separator: ",").first.map { String($0.dropFirst("finding ".count)) }
+  }
 }
 
 @Test func aFixADeployBroughtButCouldNotSettleIsAStatusLine() async throws {
@@ -393,7 +391,7 @@ func unsettledFindings(_ server: Server, _ credentials: Credentials) async throw
       server in
       try await waitForTheStartPasses(server)
       let lines = try await unsettledFixes(server, token: await credentials.agent)
-      let line = try #require(lines.first?.detail)
+      let line = try #require(lines.first?.words)
       let brief = try await brief(server, token: await credentials.agent, "1")
       let held =
         "Deploys 3 and 4 held the commit, but their windows held unsymbolicated errors, any of which may be "

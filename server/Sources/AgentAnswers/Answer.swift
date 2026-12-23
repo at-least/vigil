@@ -34,12 +34,12 @@ public struct Answer: Sendable {
   }
 
   /// Adds a table of `rows`, left out whole when there is none. `sentence` is the server's own words, which run to the
-  /// line's end after the last column. `cut` words, for the head line, that the answer's bound left only so many of the
-  /// rows, and how the rest are read.
+  /// line's end after the last column. `isCut` says that more rows follow the given ones. Where not every row is shown,
+  /// `cut` words it for the head line, given how many are, and `next` is the call that reads on, the answer's last line.
   public mutating func add<Row>(
     _ name: String, _ rows: [Row], _ columns: [Column<Row>],
-    sentence: (name: String, words: (Row) -> String)? = nil,
-    cut: @escaping @Sendable (Int) -> String
+    sentence: (name: String, words: (Row) -> String)? = nil, isCut: Bool = false,
+    cut: @escaping @Sendable (Int) -> String, next: (@Sendable (Int) -> String)? = nil
   ) {
     guard !rows.isEmpty else { return }
     var names = columns.map { $0.isUntrusted ? "\($0.name)(untrusted)" : $0.name }
@@ -53,10 +53,14 @@ public struct Answer: Sendable {
       }
       return fields.joined(separator: " ")
     }
+    var following: (@Sendable (Int) -> String)?
+    if let next {
+      following = { oneLine(next($0)) }
+    }
     tables.append(
       WrittenTable(
-        fields: "\(name): " + names.joined(separator: " "), rows: written,
-        cut: { oneLine(cut($0)) }))
+        fields: "\(name): " + names.joined(separator: " "), rows: written, isCut: isCut,
+        cut: { oneLine(cut($0)) }, next: following))
   }
 
   /// The answer as it is sent: its head line whole, and of the tables, in their order, the first rows that fit in
@@ -64,14 +68,19 @@ public struct Answer: Sendable {
   public func text(atMost maxBytes: Int) -> String {
     var shown = tables.map(\.rows.count)
     func written() -> String {
-      let cuts = zip(tables, shown).compactMap { table, rows in
-        rows < table.rows.count ? "cut: " + table.cut(rows) : nil
+      let short = zip(tables, shown).filter { table, rows in
+        table.isCut || rows < table.rows.count
       }
+      let cuts = short.map { table, rows in "cut: " + table.cut(rows) }
+      // the first table cut is the one to read on in: the call after it leads to what a later one left out
+      let next = short.lazy.compactMap { table, rows in table.next.map { "next: " + $0(rows) } }
+        .prefix(1)
       let lines = zip(tables, shown).flatMap { table, rows in
         rows == 0 ? [] : [table.fields] + table.rows.prefix(rows)
       }
       return withoutActingCharacters(
-        ([([head] + remarks + cuts).joined(separator: "; ")] + lines).joined(separator: "\n"))
+        ([([head] + remarks + cuts).joined(separator: "; ")] + lines + next).joined(
+          separator: "\n"))
     }
     // the last table's last rows go first: each goes whole, and what was cut is said again of what is left
     for table in tables.indices.reversed() {
@@ -94,7 +103,9 @@ public struct Answer: Sendable {
 private struct WrittenTable: Sendable {
   var fields: String
   var rows: [String]
+  var isCut: Bool
   var cut: @Sendable (Int) -> String
+  var next: (@Sendable (Int) -> String)?
 }
 
 /// One thing a head line repeats, as `name=value`.

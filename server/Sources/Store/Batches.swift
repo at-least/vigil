@@ -9,14 +9,35 @@ func storedJSON(_ value: some Encodable) throws -> String {
 }
 
 extension WriteTx {
-  /// Stores a batch's id, or answers false when the project's batch is stored already.
-  public func insertBatch(project: ProjectID, batchID: String, at now: Timestamp) throws -> Bool {
-    try db.execute(
+  /// Stores the id of a batch of `service`, whose newest it then is, or answers false when the project's batch is stored
+  /// already.
+  public func insertBatch(
+    project: ProjectID, service: ServiceID, batchID: String, at now: Timestamp
+  ) throws -> Bool {
+    let inserted = try db.execute(
       """
       INSERT INTO batches (project_id, batch_id, received_at)
       VALUES (\(project.rawValue), \(batchID), \(now.rawValue))
       ON CONFLICT DO NOTHING
-      """) > 0
+      """)
+    guard inserted > 0 else { return false }
+    try db.execute(
+      "UPDATE services SET last_batch_at = \(now.rawValue) WHERE id = \(service.rawValue)")
+    return true
+  }
+
+  /// Counts the rows a batch of the service wrote, sampled at the rate of `origin`, on the day of `now`.
+  public func countRows(
+    _ rows: RowsWritten, of service: ServiceID, origin: ServiceID, at now: Timestamp
+  ) throws {
+    guard rows.all > 0 else { return }
+    try db.execute(
+      """
+      INSERT INTO service_days (service_id, day, origin_service_id, rows, sampled, whole)
+      VALUES (\(service.rawValue), \(now.day), \(origin.rawValue), \(rows.all), \(rows.sampled), \(rows.whole))
+      ON CONFLICT DO UPDATE SET rows = rows + excluded.rows, sampled = sampled + excluded.sampled,
+      whole = whole + excluded.whole
+      """)
   }
 
   /// The project's service of the name, with its settings, adding it with the initial ones: a service is made by the

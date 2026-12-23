@@ -1,32 +1,9 @@
+public import AgentAnswers
 public import Domain
 import Findings
 public import Foundation
-public import Setup
+import Setup
 import Store
-
-/// A project's setup item: `setup-<slug>`, listed while it has a gap.
-public struct SetupItem: Equatable, Sendable {
-  public var slug: String
-  public var gaps: [Gap]
-}
-
-public struct WorkList: Equatable, Sendable {
-  /// The findings, by id, each with its project's slug.
-  public var findings: [ListedFinding]
-  /// The projects with a gap, by slug: on the page that ends the findings.
-  public var setup: [SetupItem]
-  /// The page stopped at its limit: the next starts after this finding.
-  public var cutAfter: FindingID?
-  /// How many status lines stand, which the status tool answers.
-  public var statusLines: Int
-}
-
-public struct ListedFinding: Equatable, Sendable {
-  public var id: FindingID
-  public var project: String
-  public var subject: FindingSubject
-  public var state: FindingState
-}
 
 /// A verb refused, worded once by HTTP.
 public enum VerbRefusal: Error, Equatable, Sendable {
@@ -43,25 +20,32 @@ extension Service {
   /// or with `all` every finding beside the setup items: the findings after `after`, at most `limit`, and the setup
   /// items once no finding is left.
   public func workList(all: Bool, after: FindingID?, limit: Int, now: Timestamp)
-    async throws(QueryRefusal)
-    -> WorkList
+    async throws(QueryRefusal) -> WorkAnswer
   {
     try await query { tx in
-      let page = try tx.findings(all: all, after: after, limit: limit + 1).map { finding, project in
-        ListedFinding(
-          id: finding.id, project: project, subject: finding.subject, state: finding.state)
-      }
-      let statusLines = try readStatus(tx, now: now).count
-      guard page.count <= limit else {
-        let shown = Array(page.prefix(limit))
-        return WorkList(
-          findings: shown, setup: [], cutAfter: shown.last?.id, statusLines: statusLines)
-      }
-      let setup = try tx.projects().compactMap { project -> SetupItem? in
-        let gaps = try setupGaps(of: project.id, tx)
-        return gaps.isEmpty ? nil : SetupItem(slug: project.slug, gaps: gaps)
-      }
-      return WorkList(findings: page, setup: setup, cutAfter: nil, statusLines: statusLines)
+      let found = try tx.findings(all: all, after: after, limit: limit + 1)
+      let projects = try tx.projects()
+      let isCut = found.count > limit
+      return WorkAnswer(
+        isOfAll: all, statusLines: try standingLines(tx, of: projects, now: now).count,
+        findings: try found.prefix(limit).map { finding, project in
+          guard let service = try tx.serviceName(finding.serviceID) else {
+            throw QueryRefusal.storage(
+              "finding \(finding.id.rawValue) names no service \(finding.serviceID.rawValue)")
+          }
+          let title: String? =
+            switch finding.subject {
+            case .group(let group, _): try tx.groupTitle(group)
+            case .operation(_, let name, _): name
+            case .crashRate: nil
+            }
+          return WorkAnswer.Finding(
+            id: finding.id, project: project, service: service, evidence: finding.evidence,
+            state: finding.state, title: title, openedAt: finding.openedAt)
+        }, isCut: isCut,
+        setup: isCut
+          ? []
+          : try projects.map { ($0.slug, try setupGaps(of: $0.id, tx).count) }.filter { $0.1 > 0 })
     }
   }
 

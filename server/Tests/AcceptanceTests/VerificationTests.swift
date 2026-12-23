@@ -174,7 +174,7 @@ func findingOneOfTwo(
           seen.append(third?.state)
           seen.append(third?.pendingReports.map(String.init))
           seen.append(try await state(server, token: agent, "1"))
-          unsettled = try await unsettledFixes(server, token: agent).first?.detail
+          unsettled = try await unsettledFixes(server, token: agent).first?.words
         }
       )
     ])
@@ -410,13 +410,21 @@ actor Folder {
     (
       4 * hourSeconds,
       { server in
-        await listed.set(try await work(server, token: await credentials.agent, all: true))
+        let agent = await credentials.agent
+        var ofG: [ListedWork] = []
+        for finding in try await work(server, token: agent, all: true)
+        where finding.kind == .finding {
+          if try await groupOf(server, token: agent, finding.id) == 1 {
+            ofG.append(finding)
+          }
+        }
+        await listed.set(ofG)
       }
     ),
   ])
-  let rows = await listed.rows.filter { $0.kind == "finding" && $0.group == 1 }
+  let rows = await listed.rows
   #expect(rows.map(\.id) == ["4", "5"])
-  #expect(rows.map(\.state?.name) == ["verified", "open"])
+  #expect(rows.map(\.state) == ["verified", "open"])
   // a rate's fix leaves the group's usual rate, so its rise again is error_rate's, not error_returned's
   #expect(rows.map(\.rule) == ["errorRate", "errorRate"])
 }
@@ -488,7 +496,7 @@ actor Folder {
 /// error `logged` times in 100 sessions, finding 1, whose fix is c9. Answers the findings of the error at the end.
 func loggedErrorTimeline(
   logged: Int = 3, _ later: [(Server, Credentials) async throws -> Void]
-) async throws -> [WorkAnswer.Row] {
+) async throws -> [ListedWork] {
   let credentials = Credentials()
   let listed = WorkRows()
   let first: [(Server) async throws -> Void] = [
@@ -506,7 +514,7 @@ func loggedErrorTimeline(
       { server in
         await listed.set(
           try await work(server, token: await credentials.agent, all: true).filter {
-            $0.group == 1
+            $0.kind == .finding
           })
       }
     ])
@@ -558,7 +566,7 @@ func logRelease(
     },
     { server, credentials in
       let ofTheGroup = try await work(server, token: await credentials.agent).filter {
-        $0.group == 1
+        $0.kind == .finding
       }
       #expect(ofTheGroup.isEmpty)
       try await logRelease(server, credentials, "5.0", [cb, ca, c9], logged: 30)
@@ -566,7 +574,7 @@ func logRelease(
   ])
   #expect(rows.map(\.id) == ["1", "2"])
   #expect(rows.map(\.rule) == ["newError", "errorRate"])
-  #expect(rows.map(\.state?.name) == ["verified", "open"])
+  #expect(rows.map(\.state) == ["verified", "open"])
 }
 
 /// A release can be registered after its look opened a finding, and the commit it then names be the fix's: it held the
@@ -597,7 +605,7 @@ func logRelease(
       await states.set(try await work(server, token: await credentials.agent, all: true))
     },
   ])
-  #expect(await states.rows.first { $0.id == "1" }?.state?.name == "open")
+  #expect(await states.rows.first { $0.id == "1" }?.state == "open")
 }
 
 @Test func aFixIsNotVerifiedOnFewerThanMinSessions() async throws {
@@ -624,8 +632,8 @@ func logRelease(
 
 /// Each finding of the project as `<id>:<rule>:<state>`, through the work list.
 func findingStates(_ server: Server, token: String) async throws -> [String] {
-  try await work(server, token: token, all: true).filter { $0.kind == "finding" }.map {
-    "\($0.id):\($0.rule ?? "-"):\($0.state?.name ?? "-")"
+  try await work(server, token: token, all: true).filter { $0.kind == .finding }.map {
+    "\($0.id):\($0.rule ?? "-"):\($0.state ?? "-")"
   }
 }
 
@@ -868,7 +876,7 @@ func findingStates(_ server: Server, token: String) async throws -> [String] {
     (
       18 * daySeconds,
       { server in
-        unsettled = try await unsettledFixes(server, token: await credentials.agent).first?.detail
+        unsettled = try await unsettledFixes(server, token: await credentials.agent).first?.words
       }
     ),
   ])
@@ -892,5 +900,5 @@ func findingStates(_ server: Server, token: String) async throws -> [String] {
       },
     ])
   #expect(rows.map(\.rule) == ["newError", "errorRate"])
-  #expect(rows.map(\.state?.name) == ["verified", "open"])
+  #expect(rows.map(\.state) == ["verified", "open"])
 }

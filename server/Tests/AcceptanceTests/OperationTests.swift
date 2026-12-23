@@ -65,9 +65,9 @@ func sendOperations(
     },
     { server in
       let agent = await credentials.agent
-      await opened.set(try await work(server, token: agent).filter { $0.operation != nil })
+      await opened.set(try await work(server, token: agent).filter { $0.title != nil })
       await deployed.set(try await deploys(server, token: agent).first { $0.version == "2.0" })
-      let checkoutRow = await opened.rows.first { $0.operation == "checkout" }
+      let checkoutRow = await opened.rows.first { $0.title == "checkout" }
       let id = try #require(checkoutRow?.id)
       let checkout = try await brief(server, token: agent, id)
       #expect(
@@ -85,21 +85,21 @@ func sendOperations(
     { server in
       await closed.set(
         try await work(server, token: await credentials.agent, all: true).filter {
-          $0.operation != nil
+          $0.title != nil
         })
     },
   ])
   let found = await opened.rows
-  #expect(found.map(\.operation) == ["checkout", "share", "sync"])
+  #expect(found.map(\.title) == ["checkout", "share", "sync"])
   #expect(found.map(\.rule) == ["failureRate", "volume", "duration"])
   #expect(await deployed.row?.verification.verdict == "regressed")
   #expect(await closed.rows.map(\.id) == found.map(\.id))
-  #expect(await closed.rows.map(\.state?.name) == ["verified", "verified", "verified"])
+  #expect(await closed.rows.map(\.state) == ["verified", "verified", "verified"])
 }
 
 /// The findings of one operation, 300 runs a release of 100 ms: 2.0 fails 60 and takes `second`, and 3.0, which holds
 /// the fix of the failures alone, fails none and takes 900 ms.
-func fixedOfItsFailuresAlone(second: Int64) async throws -> [WorkAnswer.Row] {
+func fixedOfItsFailuresAlone(second: Int64) async throws -> [ListedWork] {
   let credentials = Credentials()
   let listed = WorkRows()
   func release(_ server: Server, _ version: String, _ commits: [String], failed: Int, slow: Int64)
@@ -131,7 +131,7 @@ func fixedOfItsFailuresAlone(second: Int64) async throws -> [WorkAnswer.Row] {
     { server in
       await listed.set(
         try await work(server, token: await credentials.agent, all: true).filter {
-          $0.operation == "checkout"
+          $0.title == "checkout"
         })
     },
   ])
@@ -144,7 +144,7 @@ func fixedOfItsFailuresAlone(second: Int64) async throws -> [WorkAnswer.Row] {
 func eachFaultOfAnOperationIsAFindingOfItsOwn(second: Int64) async throws {
   let rows = try await fixedOfItsFailuresAlone(second: second)
   #expect(rows.map(\.rule) == ["failureRate", "duration"])
-  #expect(rows.map(\.state?.name) == ["verified", "open"])
+  #expect(rows.map(\.state) == ["verified", "open"])
 }
 
 /// What installs outside the sample send is problems alone, so a rate that counted them would be all failures: 2.0's
@@ -176,13 +176,13 @@ func eachFaultOfAnOperationIsAFindingOfItsOwn(second: Int64) async throws {
       let agent = await credentials.agent
       let second = try await deploys(server, token: agent).first { $0.version == "2.0" }
       #expect(second?.verification.verdict == "pass", "\(String(describing: second))")
-      let operations = try await work(server, token: agent).filter { $0.operation != nil }
+      let operations = try await work(server, token: agent).filter { $0.title != nil }
       #expect(operations.isEmpty)
     },
     // the start's daily pass, the first since 2.0's verdict
     { server in
       let agent = await credentials.agent
-      let found = try await work(server, token: agent).filter { $0.operation != nil }
+      let found = try await work(server, token: agent).filter { $0.title != nil }
       #expect(found.map(\.rule) == ["untracked"])
       let id = try #require(found.first?.id)
       let text = try await brief(server, token: agent, id)
@@ -210,7 +210,7 @@ func eachFaultOfAnOperationIsAFindingOfItsOwn(second: Int64) async throws {
     { server in
       let found = try await listedFindings(server, token: await credentials.agent)
       #expect(found.map(\.rule) == ["untracked"])
-      #expect(found.map(\.operation) == ["checkout"])
+      #expect(found.map(\.title) == ["checkout"])
       let opened = try server.journal().filter { $0.contains(#""msg":"untracked""#) }
       #expect(opened.last?.contains(#""operation":"checkout""#) == true, "\(opened)")
       let key = await credentials.key
@@ -220,7 +220,7 @@ func eachFaultOfAnOperationIsAFindingOfItsOwn(second: Int64) async throws {
     },
     { server in
       let found = try await listedFindings(server, token: await credentials.agent)
-      #expect(found.map(\.operation) == ["checkout"])
+      #expect(found.map(\.title) == ["checkout"])
     },
   ])
 }
@@ -238,7 +238,7 @@ func eachFaultOfAnOperationIsAFindingOfItsOwn(second: Int64) async throws {
       try await sendOperations(
         server, key: key, version: "1.0", [operation("debug only", span: 900)], environment: .debug)
       try await sendOperations(server, key: key, version: "1.0", names)
-      let early = try await status(server, token: agent).lines.filter {
+      let early = try await status(server, token: agent).standing.filter {
         $0.line == "tooManyOperationNames"
       }
       #expect(early.isEmpty)
@@ -249,16 +249,16 @@ func eachFaultOfAnOperationIsAFindingOfItsOwn(second: Int64) async throws {
           operation("open 202", span: 202, outcome: .failed, reason: "x"),
           operation("open 1", span: 203, outcome: .failed, reason: "x"),
         ])
-      let line = try await status(server, token: agent).lines.first {
+      let line = try await status(server, token: agent).standing.first {
         $0.line == "tooManyOperationNames"
       }
-      #expect(line?.names == ["open 202", "open 201"])
+      #expect(line?.names == #""open 202","open 201""#)
       return agent
     }
     try await withServer(in: folder, clockOffsetSeconds: 2 * hourSeconds) { server in
       try await waitForTheStartPasses(server)
       let found = try await listedFindings(server, token: agent)
-      #expect(found.map(\.operation) == ["(other)", "open 1"])
+      #expect(found.map(\.title) == ["(other)", "open 1"])
       let text = try await brief(server, token: agent, try #require(found.first?.id))
       #expect(text.contains("vigil.operation: open 201"), "\(text)")
       #expect(text.contains(": 2, in 2.0 runs (2 sampled)."), "\(text)")

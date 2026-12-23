@@ -96,7 +96,7 @@ extension ReadTx {
 
 extension WriteTx {
   /// Deletes reports, operations, lines and batches that arrived before `eventsBefore`; the counts of the minutes before
-  /// `aggregatesBefore` (installs by its hour) and the tool calls of the days before its day. A body's file is left for
+  /// `aggregatesBefore` (installs by its hour) and the tool calls and the services' rows of the days before its day. A body's file is left for
   /// its day's directory to take.
   public func sweep(eventsBefore: Timestamp, aggregatesBefore: Timestamp) throws -> Swept {
     // lines first: a context line goes with its report or operation by cascade, which `execute` does not count
@@ -118,6 +118,7 @@ extension WriteTx {
       WHERE service_id = operation_names.service_id AND name = operation_names.name)
       """)
     try db.execute("DELETE FROM group_installs WHERE hour < \(aggregatesBefore.hour)")
+    try db.execute("DELETE FROM service_days WHERE day < \(aggregatesBefore.day)")
     try db.execute("DELETE FROM tool_days WHERE day < \(aggregatesBefore.day)")
     return Swept(
       reports: reports, operations: operations, lines: lines, batches: batches, minutes: minutes)

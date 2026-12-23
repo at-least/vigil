@@ -103,8 +103,8 @@ let package = Package(
     .target(
       name: "Service",
       dependencies: [
-        "Budget", "Store", "Blobs", "Ingest", "Reports", "Symbolicate", "Grouping", "Keep",
-        "Verify",
+        "AgentAnswers", "Budget", "Store", "Blobs", "Ingest", "Reports", "Symbolicate", "Grouping",
+        "Keep", "Verify",
         "Findings",
         "Setup", "Brief", "Domain",
         .product(name: "VigilWire", package: "swift"),
@@ -114,13 +114,18 @@ let package = Package(
     // the writes of a call over a database of the test's own, which no target under Service makes and no answer shows
     .testTarget(
       name: "ServiceTests",
-      dependencies: ["Service", "Store", "Blobs", "Ingest", "Reports", "Budget", "Domain"],
+      dependencies: [
+        "AgentAnswers", "Service", "Store", "Blobs", "Findings", "Ingest", "Reports", "Budget",
+        "Domain",
+      ],
       swiftSettings: strict),
     .target(name: "Tools", dependencies: ["Domain", "Findings"], swiftSettings: strict),
     // the lines an agents' tool answers, written from values
-    .target(name: "AgentAnswers", dependencies: ["Domain"], swiftSettings: strict),
+    .target(
+      name: "AgentAnswers", dependencies: ["Domain", "Findings", "Verify"], swiftSettings: strict),
     .testTarget(
-      name: "AgentAnswersTests", dependencies: ["AgentAnswers", "Domain"], swiftSettings: strict),
+      name: "AgentAnswersTests", dependencies: ["AgentAnswers", "Domain", "Findings"],
+      swiftSettings: strict),
     .target(
       name: "Journal",
       dependencies: [
@@ -132,7 +137,7 @@ let package = Package(
       name: "HTTP",
       dependencies: [
         "AgentAnswers", "Budget", "Service", "Ingest", "Symbolicate", "Setup", "Domain", "Tools",
-        "Journal", "Findings",
+        "Journal",
         "CZlib",
         .product(name: "Logging", package: "swift-log"),
         .product(name: "VigilWire", package: "swift"),

@@ -1,25 +1,111 @@
 import Domain
-import Findings
 import Testing
+
+@testable import Findings
 
 private let quiet = Backlog(waiting: 0, oldestWaitingAt: nil, failed: 0)
 
+private let ios = StatusPlace(project: "shop", service: "ios")
+private let shop = StatusPlace(project: "shop", service: nil)
+
+/// A project of the service `ios`, which sent `secondsAgo`.
 private func sending(
   _ slug: String, secondsAgo: Int64 = 60, hasDeploy: Bool = true, fixes: [FixFacts] = [],
   setupGaps: Int = 0
 ) -> ProjectFacts {
   ProjectFacts(
-    slug: slug, lastBatchAt: now.adding(-secondsAgo * 1_000_000), hasDeploy: hasDeploy,
-    unsymbolicatedWeek: .none, fixes: fixes, setupGaps: setupGaps)
+    slug: slug,
+    services: [
+      ServiceFacts(
+        name: "ios", lastBatchAt: now.adding(-secondsAgo * 1_000_000), hasDeploy: hasDeploy,
+        unsymbolicatedWeek: .none, newestPastTheNames: nil, rowsByDay: [])
+    ], fixes: fixes, setupGaps: setupGaps)
 }
 
 @Test func aServicePastTheOperationNamesIsAStatusLine() {
-  var shop = sending("shop")
-  shop.pastTheOperationNames = [(service: "ios", newest: ["GET /orders/17"])]
+  var project = sending("shop")
+  project.services[0].newestPastTheNames = ["GET /orders/17"]
   #expect(
-    standingStatus(backlog: quiet, projects: [shop], now: now) == [
-      .tooManyOperationNames(project: "shop", service: "ios", newest: ["GET /orders/17"])
+    standingStatus(backlog: quiet, projects: [project], now: now) == [
+      .tooManyOperationNames(ios, newest: ["GET /orders/17"])
     ])
+}
+
+/// Rows sampled at `rate`, beside `others` that come whatever it is.
+private func rows(_ sampled: Int, at rate: SamplingRate, others: Int = 0) -> RowsWritten {
+  var rows = RowsWritten.none
+  rows.add(sampled, sampledAt: rate)
+  rows.add(others, sampledAt: nil)
+  return rows
+}
+
+/// A server whose app sends it most of its traces lowers its rows by the app's rate, not its own, and by no rate those
+/// that come whatever it is.
+@Test func aDayPastTheRowsBudgetNamesTheRateOfTheOriginOfMostOfThem() throws {
+  let quarter = try #require(SamplingRate(rawValue: 0.25))
+  func past(_ origins: [DayOfRows.Origin]) -> RowsPastBudget? {
+    rowsPastBudget(DayOfRows(day: 20_000, origins: origins))
+  }
+  let own = DayOfRows.Origin(
+    service: "api", rate: .whole, rows: rows(100_000, at: .whole, others: 100_000))
+  #expect(
+    past([
+      .init(service: "ios", rate: quarter, rows: rows(rowsPerDayBudget - 200_000, at: quarter)),
+      own,
+    ]) == nil)
+  let app = DayOfRows.Origin(
+    service: "ios", rate: quarter, rows: rows(1_600_000, at: quarter, others: 400_000))
+  let found = try #require(past([app, own]))
+  #expect(found.rows == 2_200_000)
+  #expect(found.origin == "ios")
+  #expect(found.rate == quarter)
+  // what is not sampled of the app's, and the server's own
+  #expect(found.otherRows == 600_000)
+  // 400,000 of the app's sampled rows are left room for, a quarter of them
+  #expect(found.rateToHold == SamplingRate(rawValue: 0.0625))
+  // what no rate leaves out is past it alone
+  let problems = DayOfRows.Origin(
+    service: "ios", rate: .whole, rows: rows(10, at: .whole, others: rowsPerDayBudget))
+  #expect(try #require(past([problems])).rateToHold == nil)
+  let none = DayOfRows.Origin(
+    service: "ios", rate: .whole, rows: rows(0, at: .whole, others: rowsPerDayBudget + 1))
+  #expect(try #require(past([none])).rateToHold == nil)
+}
+
+/// The rate is changed at once and the day's rows stay: what they say is of the rate they were sampled at, so a rate that
+/// was lowered enough is not asked to be lowered again, and one not lowered enough is asked for the same rate.
+@Test func aDayPastTheRowsBudgetIsToldTillTheRateIsLowEnough() throws {
+  let tenth = try #require(SamplingRate(rawValue: 0.1))
+  let half = try #require(SamplingRate(rawValue: 0.5))
+  func toHold(now rate: SamplingRate) -> SamplingRate? {
+    rowsPastBudget(
+      DayOfRows(
+        day: 20_000,
+        origins: [
+          .init(service: "ios", rate: rate, rows: rows(4 * rowsPerDayBudget, at: .whole))
+        ]))?.rateToHold
+  }
+  #expect(toHold(now: .whole) == SamplingRate(rawValue: 0.25))
+  #expect(toHold(now: half) == SamplingRate(rawValue: 0.25))
+  #expect(toHold(now: tenth) == nil)
+}
+
+@Test func theNewestDayPastTheRowsBudgetIsTheOneLine() {
+  func day(_ day: Int64, _ count: Int) -> DayOfRows {
+    DayOfRows(
+      day: day, origins: [.init(service: "ios", rate: .whole, rows: rows(count, at: .whole))])
+  }
+  func days(_ days: [DayOfRows]) -> [Int64] {
+    var project = sending("shop")
+    project.services[0].rowsByDay = days
+    return standingStatus(backlog: quiet, projects: [project], now: now).compactMap {
+      if case .rowsPastBudget(ios, let past) = $0 { past.day } else { nil }
+    }
+  }
+  let (over, under) = (rowsPerDayBudget + 1, rowsPerDayBudget)
+  #expect(days([day(8, over), day(7, over)]) == [8])
+  #expect(days([day(8, under), day(7, over)]) == [7])
+  #expect(days([day(8, under), day(7, under)]) == [])
 }
 
 @Test func aProjectThatSendsAndWasDeployedHasNoStatusLine() {
@@ -44,21 +130,22 @@ private func sending(
   #expect(lines(secondsAgo: 24 * 3_600 - 1) == [])
   #expect(
     lines(secondsAgo: 24 * 3_600) == [
-      .staleSignal(project: "shop", lastAt: now.adding(-24 * 3_600_000_000))
+      .staleSignal(ios, lastAt: now.adding(-24 * 3_600_000_000))
     ])
 }
 
 @Test func oneUnsymbolicatedErrorOfTheWeekIsAStatusLine() {
   let library = DebugID(kind: .elf, id: "c0ffee")
   func lines(errors: Int) -> [StatusLine] {
-    var shop = sending("shop")
-    shop.unsymbolicatedWeek = Unsymbolicated(errors: errors, missing: errors > 0 ? [library] : [])
-    return standingStatus(backlog: quiet, projects: [shop], now: now)
+    var project = sending("shop")
+    project.services[0].unsymbolicatedWeek = Unsymbolicated(
+      errors: errors, missing: errors > 0 ? [library] : [])
+    return standingStatus(backlog: quiet, projects: [project], now: now)
   }
   #expect(lines(errors: 0) == [])
   #expect(
     lines(errors: 1) == [
-      .unsymbolicated(project: "shop", Unsymbolicated(errors: 1, missing: [library]))
+      .unsymbolicated(ios, Unsymbolicated(errors: 1, missing: [library]))
     ])
 }
 
@@ -94,29 +181,36 @@ private func sending(
   #expect(
     lines(declaredAt: declared, [decided]) == [
       .unsettledFix(
-        project: "shop", finding: FindingID(rawValue: 1), commit: commit, declaredAt: declared,
+        shop, finding: FindingID(rawValue: 1), commit: commit, declaredAt: declared,
         [UnsettledFix(deploy: DeployID(rawValue: 3), why: .decidedBefore)])
     ])
   #expect(lines(declaredAt: declared, [decided, watching]) == [])
 }
 
 @Test func theStatusLinesStandInOneOrderTheServersFirstThenEachProjects() {
+  let empty = ProjectFacts(slug: "empty", services: [], fixes: [], setupGaps: 0)
   let never = ProjectFacts(
-    slug: "new", lastBatchAt: nil, hasDeploy: false, unsymbolicatedWeek: .none, fixes: [],
-    setupGaps: 0)
+    slug: "new",
+    services: [
+      ServiceFacts(
+        name: "api", lastBatchAt: nil, hasDeploy: false, unsymbolicatedWeek: .none,
+        newestPastTheNames: nil, rowsByDay: [])
+    ], fixes: [], setupGaps: 0)
   let stale = FixFacts(
     finding: FindingID(rawValue: 2), rule: .anyEvent, commit: commit,
     declaredAt: Timestamp(rawValue: now.rawValue - 8 * 86_400_000_000), deploys: [])
   #expect(
     standingStatus(
       backlog: Backlog(waiting: 0, oldestWaitingAt: nil, failed: 2),
-      // a project nothing arrived for has no deploy either, and one line says so
-      projects: [never, sending("shop", hasDeploy: false, fixes: [stale], setupGaps: 2)], now: now)
+      // a service nothing arrived for has no deploy either, and one line says so
+      projects: [empty, never, sending("shop", hasDeploy: false, fixes: [stale], setupGaps: 2)],
+      now: now)
       == [
-        .reportsFailed(2), .noSignal(project: "new"), .noDeploy(project: "shop"),
+        .reportsFailed(2), .noSignal(StatusPlace(project: "empty", service: nil)),
+        .noSignal(StatusPlace(project: "new", service: "api")), .noDeploy(ios),
         .unsettledFix(
-          project: "shop", finding: FindingID(rawValue: 2), commit: commit,
+          shop, finding: FindingID(rawValue: 2), commit: commit,
           declaredAt: stale.declaredAt, []),
-        .setupGap(project: "shop", gaps: 2),
+        .setupGap(shop, gaps: 2),
       ])
 }

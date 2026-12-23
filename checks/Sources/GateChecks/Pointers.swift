@@ -13,7 +13,6 @@ let notYetBuilt: [Unbuilt] = [
   ("aTraceIsItsOperationsAsATreeAcrossServices", "stage 26, the agents' surface compacted"),
   ("logsFiltersByAnAttributesValue", "stage 26, the agents' surface compacted"),
   ("logsNeedsAServiceAndAWindowOfADayAtMost", "stage 26, the agents' surface compacted"),
-  ("theStatusFitsItsBound", "stage 26, the agents' surface compacted"),
 ]
 
 /// The texts the check must read, one of each kind: a kind that is skipped names anything it likes.

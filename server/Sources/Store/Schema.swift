@@ -42,7 +42,21 @@ let schema: [SQL] = [
     "name" TEXT NOT NULL,
     "kind" TEXT NOT NULL,
     "settings" JSONTEXT NOT NULL,
+    "last_batch_at" INTEGER,
     UNIQUE ("project_id", "name")
+  )
+  """,
+  // the rows a day's batches of the service wrote, by the service whose rate sampled them: `sampled` those a lower rate
+  // would have left out, `whole` how many those would have been at a rate of 1
+  """
+  CREATE TABLE "service_days" (
+    "service_id" INTEGER NOT NULL REFERENCES "services"("id") ON DELETE CASCADE,
+    "day" INTEGER NOT NULL,
+    "origin_service_id" INTEGER NOT NULL REFERENCES "services"("id") ON DELETE CASCADE,
+    "rows" INTEGER NOT NULL,
+    "sampled" INTEGER NOT NULL,
+    "whole" REAL NOT NULL,
+    PRIMARY KEY ("service_id", "day", "origin_service_id")
   )
   """,
   """
@@ -158,6 +172,10 @@ let schema: [SQL] = [
     "count" INTEGER NOT NULL,
     PRIMARY KEY ("group_id", "release_id", "minute")
   )
+  """,
+  // a window's errors of a service are read by its releases, as the table's key begins with the group
+  """
+  CREATE INDEX "error_minutes_by_time" ON "error_minutes"("release_id", "minute")
   """,
   """
   CREATE TABLE "unsymbolicated_minutes" (
@@ -294,6 +312,10 @@ let schema: [SQL] = [
     "opened_at" INTEGER NOT NULL,
     "evidence" JSONTEXT NOT NULL
   )
+  """,
+  // the status counts a project's open findings at each session's start, beside every one ever closed
+  """
+  CREATE INDEX "findings_open" ON "findings"("project_id") WHERE \(sql: isOpen)
   """,
   """
   CREATE TABLE "finding_log" (

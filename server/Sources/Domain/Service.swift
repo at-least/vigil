@@ -46,15 +46,19 @@ public struct StoredService: Equatable, Sendable {
   public var name: String
   public var kind: ServiceKind
   public var settings: ServiceSettings
+  /// When its newest batch arrived, nil of one that never sent: a registration or a settings call makes one too.
+  public var lastBatchAt: Timestamp?
 
   public init(
-    id: ServiceID, project: ProjectID, name: String, kind: ServiceKind, settings: ServiceSettings
+    id: ServiceID, project: ProjectID, name: String, kind: ServiceKind, settings: ServiceSettings,
+    lastBatchAt: Timestamp?
   ) {
     self.id = id
     self.project = project
     self.name = name
     self.kind = kind
     self.settings = settings
+    self.lastBatchAt = lastBatchAt
   }
 }
 

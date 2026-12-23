@@ -65,7 +65,7 @@ actor Seen {
         await seen.add("groups \(try await groupEvents(server, token: agent))")
         let listed = try await work(server, token: agent, all: true)
         await seen.add(
-          "work \(listed.map(\.id)) \(listed.first?.gaps?.compactMap(\.debugID) ?? [])")
+          "work \(listed.map(\.id)) \(try await gapsNamed(server, token: agent, "shop"))")
         guard
           try await uploadSymbolFile(
             server, ci: await credentials.ci, project: "shop",
@@ -371,26 +371,28 @@ func platformCrash(_ number: Int, version: String, build: String? = nil) throws 
       let key = try await createProject(server, "shop")
       let agent = try await createToken(server, "daily-agent")
       try await launches(server, key: key, version: "1.0", count: 4)
-      let before = try await status(server, token: agent).lines.map(\.line)
+      let before = try await status(server, token: agent).standing.map(\.line)
       #expect(!before.contains("unsymbolicated"), "\(before)")
       // a library whose file was never uploaded crashes once
       try await launches(
         server, key: key, version: "1.0", count: 1, exits: [try nativeCrash(pid: 1)])
-      let after = try await status(server, token: agent).lines.filter {
+      let after = try await status(server, token: agent).standing.filter {
         $0.line == "unsymbolicated"
       }
       #expect(after.map(\.project) == ["shop"])
-      #expect(after.first?.unsymbolicated?.errors == 1)
-      #expect(after.first?.unsymbolicated?.missing.map(\.kind) == ["elf"])
-      #expect(after.first?.unsymbolicated?.missing.map(\.debugID) == [libcrasher])
-      #expect(after.first?.detail.contains("vigil brief --id setup-shop") == true)
+      #expect(after.map(\.service) == ["android"])
+      let words = try #require(after.first?.words)
+      #expect(
+        words.hasPrefix("in no group and no finding: 1 error of 7 days, lacking 1 symbol file"))
+      #expect(words.contains("vigil brief --id setup-shop"))
+      #expect(try await gapsNamed(server, token: agent, "shop").contains(libcrasher))
       // it is no group and no finding: the setup item is the only work
       #expect(try await work(server, token: agent, all: true).map(\.id) == ["setup-shop"])
     }
     try await withServer(in: folder, clockOffsetSeconds: 8 * daySeconds) { server in
       try await waitForTheStartPasses(server)
       let agent = try await createToken(server, "later-agent")
-      let later = try await status(server, token: agent).lines.map(\.line)
+      let later = try await status(server, token: agent).standing.map(\.line)
       #expect(!later.contains("unsymbolicated"), "\(later)")
     }
   }
@@ -440,7 +442,7 @@ func platformCrash(_ number: Int, version: String, build: String? = nil) throws 
       3 * hourSeconds,
       { server in
         let agent = await credentials.agent
-        for row in try await work(server, token: agent, all: true) where row.kind == "finding" {
+        for row in try await work(server, token: agent, all: true) where row.kind == .finding {
           briefs.append(try await brief(server, token: agent, row.id))
         }
       }
@@ -471,6 +473,8 @@ func platformCrash(_ number: Int, version: String, build: String? = nil) throws 
     try await launches(server, key: key, version: "2.0", count: 4, exits: [exit])
     let listed = try await work(server, token: agent, all: true)
     #expect(listed.map(\.id) == ["setup-shop"])
-    #expect((listed.first?.gaps ?? []).compactMap(\.debugID) == [libcrasher])
+    // beside the release's registration, which never came
+    #expect(
+      try await gapsNamed(server, token: agent, "shop") == ["android 2.0 (2.0)", libcrasher])
   }
 }

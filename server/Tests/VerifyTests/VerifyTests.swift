@@ -332,6 +332,21 @@ func regressions(_ look: Look) -> [Regression] {
   #expect(before.upperBound + 1 == after.lowerBound)
 }
 
+/// The status reads the last day of a deploy's window and the day just before the deploy, however long it watches: a day
+/// before the days compared would be the deployed release's own.
+@Test func theStatusComparesADayOfEachSideAtMost() {
+  let hour = deployed.comparedMinutes(at: at(hours: 1))
+  #expect(hour.before == deployedAt.minute - 61...deployedAt.minute - 1)
+  #expect(hour.after == deployedAt.minute...deployedAt.minute + 60)
+  let week = deployed.comparedMinutes(at: at(hours: 24 * 7))
+  #expect(week.before == deployedAt.minute - 1_440...deployedAt.minute - 1)
+  let last = deployedAt.minute + 7 * 1_440
+  #expect(week.after == last - 1_439...last)
+  // past its window's end, that window's last day
+  let end = deployedAt.minute + 14 * 1_440
+  #expect(deployed.comparedMinutes(at: at(hours: 24 * 40)).after == end - 1_439...end)
+}
+
 @Test func aLateLookReadsNoFurtherBackThanOneAtTheDeadline() {
   let late = deployed.windowMinutes(at: at(hours: 24 * 40))
   let onTime = deployed.windowMinutes(at: at(hours: 24 * 14))

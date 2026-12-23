@@ -29,13 +29,14 @@ import VigilHarness
       let whole = try await verb(
         server, token: agent, ["note", "--id", "1", "--text", String(repeating: "b", count: limit)])
       #expect(whole.end == .exited(0), "\(whole.stdout) \(whole.stderr)")
-      // a reason at the limit is answered whole
+      // a reason at the limit is taken, and stands in the finding's log
       let reason = String(repeating: "d", count: limit)
       let dismissal = try await verb(
         server, token: agent, ["dismiss", "--id", "1", "--reason", reason])
       #expect(dismissal.stdout == "dismiss id=1 state=dismissed\n")
-      let dismissed = try await work(server, token: agent, all: true).first { $0.id == "1" }
-      #expect(dismissed?.state?.reason == reason)
+      let listed = try await work(server, token: agent, all: true).first { $0.id == "1" }
+      #expect(listed?.state == "dismissed")
+      #expect(try await brief(server, token: agent, "1").contains("dddddddd"))
       let reopened = try await server.send(
         .post, "/api/v1/findings/reopen",
         headers: [(name: "Authorization", value: "Bearer \(agent)")],

@@ -1,6 +1,8 @@
+import AgentAnswers
 import Blobs
 import Budget
 import Domain
+import Findings
 import Foundation
 import Reports
 import Testing
@@ -830,4 +832,123 @@ private func ingest(_ plan: IngestPlan, by service: Service) async throws -> Ing
   }
   #expect(hours.map(\.kind) == [.app, .server])
   #expect(hours.map(\.exposure.units.sampled.records) == [3, 1])
+}
+
+/// A server's rows are counted under the service whose rate sampled the trace that made them, apart from those a lower
+/// rate would not leave out: a trace that holds a problem, and the process's own lines. A counted problem is no row, and
+/// a batch sent again adds none.
+@Test func aBatchsRowsAreCountedByTheOriginOfTheirTrace() async throws {
+  let (service, _, server) = try await makeService()
+  let sent = batch(
+    parts: [
+      part("t-1", sampledAt: quarter, spans: [span("t-1", "1")], lines: [line("one")]),
+      part(
+        "t-2", sampledAt: quarter, spans: [span("t-2", "2")], lines: [line("two", isError: true)]),
+      part(
+        "t-3", origin: "ios", sampledAt: half,
+        spans: [span("t-3", "3"), span("t-3", "4", isRoot: false)], lines: [line("three")]),
+    ],
+    loose: [
+      PlannedLooseLine(line: line("four"), sampledAt: quarter, before: []),
+      PlannedLooseLine(line: line("five", isError: true), sampledAt: nil, before: [line("b").line]),
+    ],
+    counted: [
+      PlannedCount(subject: .operation("GET /orders", origin: "shop-api"), count: 7)
+    ], own: [line("six").line])
+  _ = try await service.send(sent)
+  _ = try await service.ingest(sent, project: shop, now: now)
+  let days = try await service.store.read { tx in try tx.rowsByDay(of: server, from: now.day) }
+  // the server's: three of the sample (t-1's span and line, four), and t-2's span, line and report, five with its
+  // report and the line before it, and six
+  let own = RowsWritten(all: 10, sampled: 3, whole: 12)
+  #expect(
+    days == [
+      DayOfRows(
+        day: now.day,
+        origins: [
+          .init(service: "ios", rate: half, rows: RowsWritten(all: 3, sampled: 3, whole: 6)),
+          .init(service: "shop-api", rate: quarter, rows: own),
+        ])
+    ])
+}
+
+/// An app's rows a lower rate would leave out are its sampled install's lines and operations: a problem and its context
+/// come from any install.
+@Test func anAppsRowsAreCountedApartFromItsProblems() async throws {
+  let (service, app, _) = try await makeService()
+  func plan(_ id: String, sampled: Bool) -> IngestPlan {
+    IngestPlan(
+      batchID: id, instance: "i-1", service: .ios, release: ReleaseName(version: "1", build: "1"),
+      counts: true, startsSession: false, sampled: sampled, rate: half, debugIDs: [],
+      lines: [
+        PlannedLine(
+          line: line("before").line, contextOf: .operation(0), weight: Estimated(weight: 0))
+      ]
+        + (sampled
+          ? [PlannedLine(line: line("own").line, contextOf: nil, weight: Estimated(weight: 2))]
+          : []),
+      operations: [span("t-1", "\(id)1", name: "pay", failed: true).operation]
+        + (sampled ? [span("t-1", "\(id)2", name: "pay").operation] : []),
+      reports: [], unreadable: 0,
+      launch: ReportLaunch(osVersion: "18", deviceModel: "iPhone", appBinaries: [], sampledAt: nil))
+  }
+  _ = try await ingest(plan("a", sampled: true), by: service)
+  _ = try await ingest(plan("b", sampled: false), by: service)
+  let days = try await service.store.read { tx in try tx.rowsByDay(of: app, from: now.day) }
+  #expect(days.first?.origins.map(\.rows) == [RowsWritten(all: 6, sampled: 2, whole: 4)])
+}
+
+/// The rows ingest counted are what the status line is read from.
+@Test func aServicePastItsRowsADayIsAStatusLine() async throws {
+  let (service, app, _) = try await makeService()
+  func lines(at time: Timestamp) async throws -> [StatusLine] {
+    try await service.status(slug: "shop", now: time).lines.filter {
+      if case .rowsPastBudget = $0 { true } else { false }
+    }
+  }
+  try await service.store.write { tx in
+    _ = try tx.insertBatch(project: shop, service: app, batchID: "b", at: now)
+    try tx.countRows(
+      RowsWritten(all: rowsPerDayBudget, sampled: rowsPerDayBudget, whole: 2e6), of: app,
+      origin: app, at: now)
+  }
+  #expect(try await lines(at: now) == [])
+  try await service.store.write { tx in
+    try tx.countRows(
+      RowsWritten(all: rowsPerDayBudget, sampled: rowsPerDayBudget, whole: 2e6), of: app,
+      origin: app, at: now)
+  }
+  let past = try await lines(at: now)
+  #expect(
+    past == [
+      .rowsPastBudget(
+        StatusPlace(project: "shop", service: "ios"),
+        RowsPastBudget(
+          day: now.day, rows: 2 * rowsPerDayBudget, origin: "ios", rate: half, otherRows: 0,
+          rateToHold: quarter))
+    ])
+  let day: Int64 = 86_400_000_000
+  #expect(try await lines(at: now.adding(day)) == past)
+  #expect(try await lines(at: now.adding(2 * day)) == [])
+}
+
+/// A server of many services answers its status all the same: past the names one call reads, a service's operations are
+/// not compared, and its answer says that they were not.
+@Test func theStatusReadsTheOperationsOfAsManyNamesAsItsTimeAllows() async throws {
+  let (service, _, _) = try await makeService()
+  try await service.store.write { tx in
+    for index in 1...5 {
+      let id = try tx.ensureService(project: shop, name: "s\(index)").id
+      let release = try tx.release(service: id, version: "1", build: "", debugIDs: [])
+      _ = try tx.insertDeploy(
+        of: release, at: now, range: .unknown(reason: .baseline),
+        verification: .watching(nextLookAt: now))
+      for name in 1...maxOperationNames {
+        _ = try tx.operationName("op\(name)", service: id)
+      }
+    }
+  }
+  let status = try await service.status(slug: nil, now: now)
+  let deploys = status.projects.flatMap(\.services).compactMap(\.newest)
+  #expect(deploys.map(\.areOperationsRead) == [true, true, true, true, false])
 }

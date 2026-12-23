@@ -23,6 +23,10 @@ struct ToolAnswer {
     ToolAnswer(body: body, contentType: "text/plain; charset=utf-8")
   }
 
+  static func lines(_ text: String) -> ToolAnswer {
+    .lines(Data(text.utf8))
+  }
+
   static func markdown(_ text: String) -> ToolAnswer {
     ToolAnswer(body: Data(text.utf8), contentType: "text/markdown; charset=utf-8")
   }
@@ -180,7 +184,7 @@ extension Routes {
     case .deploys:
       return .json(try await deploys(arguments, now: now))
     case .findings:
-      return .json(try await findings(arguments, now: now))
+      return .lines(try await findings(arguments, now: now))
     case .brief:
       do {
         return .markdown(try await service.brief(arguments["id"] ?? ""))
@@ -190,7 +194,12 @@ extension Routes {
     case .fix, .note, .dismiss, .reopen:
       return .lines(try await verb(name, arguments, token: token, now: now))
     case .status:
-      return .json(try await status(now: now))
+      do {
+        let slug = arguments["project"]
+        return .lines(statusText(try await service.status(slug: slug, now: now), of: slug))
+      } catch {
+        throw words(error)
+      }
     }
   }
 
@@ -245,7 +254,7 @@ extension Routes {
     case .noProject(let slug):
       APIError(
         status: .notFound, code: .notFound,
-        detail: "no project is named \(slug): the projects tool lists them", parameter: "project")
+        detail: "no project is named \(slug): vigil status lists them", parameter: "project")
     case .outOfRetention(let keptFrom):
       .parameter(
         .outOfRetention, "to_ms",
@@ -259,8 +268,8 @@ extension Routes {
       APIError(
         status: .gatewayTimeout, code: .queryTimeout,
         detail:
-          "the question took past \(queryTimeLimit) and was stopped: ask it of a shorter window, as asking it "
-          + "again unchanged takes as long")
+          "the question took past \(queryTimeLimit) and was stopped: ask it of a shorter window, or of one project where "
+          + "it takes none, as asking it again unchanged takes as long")
     case .neverRan:
       APIError(
         status: .serviceUnavailable, code: .busy,
