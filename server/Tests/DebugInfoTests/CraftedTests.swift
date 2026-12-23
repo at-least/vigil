@@ -265,7 +265,8 @@ func anEntryIsDrawnForItsStringsAndItsListAsTheyAreHeld(_ heavy: Heavy) throws {
       guard case .string(let text) = attribute.value else { return sum }
       return sum + text.utf8.count
     }
-    let holds = strings + entry.attributes.capacity * bytesPerAttribute
+    // not the list's capacity, which is all of the piece the allocator gave it: macOS's gives a larger one than was asked
+    let holds = strings + entry.attributes.count * bytesPerAttribute
     #expect(budget.bytesSpent - before >= holds)
     #expect(entry.held == budget.bytesSpent - before)
     most = max(most, holds)
