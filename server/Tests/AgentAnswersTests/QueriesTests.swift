@@ -250,6 +250,7 @@ private func part(_ part: Int64, problems: Int = 1, isSampled: Bool = true) -> O
   #expect(
     answer.contains("; vigil trace --project shop --id <newest_trace> reads the newest of a reason")
   )
+  #expect(answer.contains("; 12+ is at least 12, where a count stopped at the most it holds"))
   #expect(
     answer.contains(
       """

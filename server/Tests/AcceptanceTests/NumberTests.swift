@@ -60,7 +60,7 @@ func sentNumbers(in text: String) throws -> [SentNumber] {
   var members: [String: [(name: String, type: String)]] = [:]
   var owner = ""
   for line in text.split(separator: "\n") {
-    if let declared = line.firstMatch(of: /^\s*(?:struct|enum) (\w+)/) {
+    if let declared = line.firstMatch(of: /^\s*(?:struct|enum) (\w+)[^{}]*\{$/) {
       owner = String(declared.1)
       // each method's own is another, and all are one's to start from
       members[owner, default: []] += []
@@ -144,6 +144,7 @@ private func appSamples() -> [NumberSample] {
   for line in [
     "case many([Int])", "case at(time: Date)", "case both(Int, Int)", "case ok, count(Int)",
     "let count: Int", "var count = 0", "indirect case count(Int)",
+    "struct Day { var count: Int }",
   ] {
     let error = #expect(throws: HarnessError.self) { try sentNumbers(in: schema(line)) }
     #expect(error?.description.contains(line) == true, "\(line)")
@@ -216,13 +217,15 @@ private func appSamples() -> [NumberSample] {
         if hours == 2 {
           let status = try Lines(
             await answered(server, token: await credentials.agent, ["status"]))
+          // `-` is a service with none
           let exposures = try status.records("services").values("sessions_or_roots/sampled")
-          for exposure in exposures.compactMap(\.self) {
+            .compactMap(\.self)
+          for exposure in exposures {
             let after = exposure.split(separator: ">").last ?? ""
             let estimate = after.split(separator: "/").first.flatMap { Int($0) } ?? 0
             #expect(estimate >= 1_000_000, "\(exposure)")
           }
-          #expect(exposures.count == 2)
+          #expect(exposures.count == 2, "\(exposures)")
         }
         let stopped = try server.journal().filter {
           $0.contains(#": stopped""#) || $0.contains(#": failed""#)
