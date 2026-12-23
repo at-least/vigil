@@ -73,8 +73,10 @@ private func blockingCall(_ node: FunctionCallExprSyntax) -> String? {
   return blockingCalls.contains(name) ? name : nil
 }
 
-/// Hazard 17 of server/SPEC.md: a call that blocks its thread anywhere in the apps' Swift SDK. The compiler refuses an
-/// `await` on the recorder's queue, and not a semaphore waited for there, which a Task signals.
+/// Hazard 17 of server/SPEC.md, as far as a call's name shows it: a call of `blockingCalls`, or of a queue's `sync`,
+/// anywhere in the apps' Swift SDK. The compiler refuses an `await` on the recorder's queue, and not a semaphore waited
+/// for there, which a Task signals. Not known here, and so not refused, are the other calls that block:
+/// `pthread_cond_wait`, a lock, a read to a file's end.
 func swiftSDKWaits(_ files: [RepositoryFile]) -> [Finding] {
   files.filter { $0.path.hasPrefix(swiftSDKFolder) && $0.fileExtension == ".swift" }.flatMap {
     let tree = Parser.parse(source: $0.text)
@@ -97,17 +99,29 @@ private final class BlockingCalls: SyntaxVisitor {
 
   override func visit(_ node: FunctionCallExprSyntax) -> SyntaxVisitorContinueKind {
     if let called = blockingCall(node) {
-      let location = node.startLocation(converter: converter)
-      findings.append(
-        Finding(
-          place: "\(path):\(location.line):\(location.column)",
-          message:
-            "\(called) blocks its thread, and nothing in the apps' SDK waits for another: on the recorder's queue it "
-            + "keeps what the app logs meanwhile off the disk, and an app that dies then loses it. Make what it waits "
-            + "for `async`, `await` it in a Task beside the queue and give the answer to the queue, as Recorder's "
-            + "tick and takeOnQueue do; for a delay, take a timer on the queue or `Task.sleep`"))
+      refuse(
+        node,
+        "\(called) blocks its thread, and nothing in the apps' SDK waits for another: on the recorder's queue it "
+          + "keeps what the app logs meanwhile off the disk, and an app that dies then loses it. Make what it waits "
+          + "for `async`, `await` it in a Task beside the queue and give the answer to the queue, as Recorder's "
+          + "tick and takeOnQueue do; for a delay, take a timer on the queue or `Task.sleep`")
+    } else if let member = node.calledExpression.as(MemberAccessExprSyntax.self),
+      member.base != nil, member.declName.baseName.text == "sync"
+    {
+      refuse(
+        node,
+        "sync holds its caller's thread until the queue has done all it was given before, and nothing in the apps' SDK "
+          + "waits for another: the app's own thread would stand still through a trim's deletes, and on the "
+          + "recorder's queue itself it never ends. Give the queue the work with `async`; where its answer is "
+          + "wanted, `await` it by `withCheckedContinuation`, as Recorder's takeOnQueue does")
     }
     return .visitChildren
+  }
+
+  func refuse(_ node: FunctionCallExprSyntax, _ message: String) {
+    let location = node.startLocation(converter: converter)
+    findings.append(
+      Finding(place: "\(path):\(location.line):\(location.column)", message: message))
   }
 }
 
