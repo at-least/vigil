@@ -1,3 +1,4 @@
+import Dispatch
 public import Foundation
 import Synchronization
 
@@ -188,8 +189,9 @@ final class Child: Sendable {
 
   /// `stop`, with SIGKILL for a child that has not ended `limit` after SIGTERM, which is said on standard error.
   func stop(killingAfter limit: Duration) async {
-    let killing = Task {
-      try await Task.sleep(for: limit)
+    // counted on a queue of its own: a sleeping task goes on only once the tasks' pool has a thread free, and tests that
+    // block theirs hold every one
+    let killing = DispatchWorkItem { [self] in
       let isKilled = state.withLock { state in
         guard state.ended == nil else { return false }
         kill(pid, SIGKILL)
@@ -200,6 +202,8 @@ final class Child: Sendable {
           Data("pid \(pid) had not ended \(limit) after SIGTERM: sent it SIGKILL\n".utf8))
       }
     }
+    DispatchQueue(label: "vigil.harness.kill").asyncAfter(
+      deadline: .now() + .nanoseconds(Int(limit / .nanoseconds(1))), execute: killing)
     await stop()
     killing.cancel()
   }

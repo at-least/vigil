@@ -86,18 +86,56 @@ import Testing
   }
 }
 
-/// The child ends by itself after 20 s, far past the limit, so where nothing kills it the test fails at its end.
+/// A child that says `ready`, then `asked` at each SIGTERM, and ends by itself only after ten minutes, past any wait of a
+/// test for its kill.
+private func deafChild(in folder: URL) async throws -> (child: Child, output: String) {
+  let output = folder.appending(path: "deaf").path
+  let child = try Child(
+    "/bin/sh",
+    [
+      "-c",
+      "trap 'echo asked' TERM; echo ready; n=0; while [ $n -lt 6000 ]; do sleep 0.1; n=$((n+1)); done",
+    ],
+    environment: [], output: output + ".out", errorOutput: output + ".err")
+  try #require(
+    try await says("ready", output + ".out"),
+    "the child did not start within \(waitedBeforeGivingUp)")
+  return (child, output + ".out")
+}
+
+private func says(_ word: String, _ output: String) async throws -> Bool {
+  try await becomesTrue { try String(contentsOfFile: output, encoding: .utf8).contains(word) }
+}
+
 @Test func aChildThatDoesNotEndWhenAskedIsKilledPastItsLimit() async throws {
   try await withFolder { folder in
-    let output = folder.appending(path: "deaf").path
-    let child = try Child(
-      "/bin/sh", ["-c", "trap '' TERM; echo ready; exec sleep 20"],
-      environment: [], output: output + ".out", errorOutput: output + ".err")
-    let isReady = try await becomesTrue {
-      try String(contentsOfFile: output + ".out", encoding: .utf8).contains("ready")
-    }
-    try #require(isReady, "the child did not start within \(waitedBeforeGivingUp)")
+    let (child, _) = try await deafChild(in: folder)
     await child.stop(killingAfter: .milliseconds(300))
+    #expect(await child.end == .signaled(SIGKILL))
+  }
+}
+
+/// Blocks the calling thread until `child` has ended, 5 s at most, and answers whether it has.
+private func blockUntilItsEnd(_ child: Child) -> Bool {
+  for _ in 0..<1_000 where child.isRunning { usleep(5_000) }
+  return !child.isRunning
+}
+
+/// Tests that wait by blocking hold every thread of the tasks' pool. Here that is made so, from before the limit until the
+/// child has ended: the limit is counted elsewhere, or nothing kills the child while they hold it.
+@Test func aChildIsKilledPastItsLimitWhileEveryThreadOfTheTasksIsHeld() async throws {
+  try await withFolder { folder in
+    let (child, output) = try await deafChild(in: folder)
+    async let stopped: Void = child.stop(killingAfter: .seconds(1))
+    try #require(try await says("asked", output), "the child was not asked to end")
+    let sawItsEnd = await withTaskGroup(of: Bool.self) { group in
+      for _ in 0..<2 * ProcessInfo.processInfo.activeProcessorCount {
+        group.addTask { blockUntilItsEnd(child) }
+      }
+      return await group.reduce(into: [Bool]()) { $0.append($1) }
+    }
+    await stopped
+    #expect(!sawItsEnd.contains(false), "\(sawItsEnd)")
     #expect(await child.end == .signaled(SIGKILL))
   }
 }
