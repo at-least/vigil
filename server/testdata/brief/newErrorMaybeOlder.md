@@ -43,7 +43,11 @@ It may be older than its first release: errors of earlier releases were read wit
 
 ## Earlier findings
 
-- Finding 2: newError of group 3, verified by deploy 3.
+- Finding 2: newError of group 3, verified by deploy 3; its release:
+
+```untrusted
+"1.9" ("200")
+```
 
 ## What its events ran on
 

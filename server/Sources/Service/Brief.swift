@@ -197,7 +197,11 @@ private func finding(_ id: FindingID, _ tx: ReadTx) throws -> Brief? {
   }
   let earlier = try tx.earlierFindings(
     project: finding.projectID, subject: finding.subject, before: id, limit: maxBriefListRows
-  ).map { EarlierFinding(id: $0.id, subject: $0.subject, state: $0.state) }
+  ).map {
+    EarlierFinding(
+      id: $0.id, subject: $0.subject, state: $0.state,
+      release: try $0.state.verifiedBy.map { try existing($0).release })
+  }
   let gaps = try setupGaps(of: finding.projectID, tx).filter { gap in
     switch gap {
     case .notRegistered(let gapService, let version, let build),
@@ -222,13 +226,17 @@ private func finding(_ id: FindingID, _ tx: ReadTx) throws -> Brief? {
         at: line.at, author: line.author, entry: line.entry,
         release: try deployNamed(by: line.entry).map { try existing($0).release })
     },
-    fixTerms: terms(of: rule), unsettledFix: unsettled)
+    fixTerms: terms(of: rule), unsettledFix: unsettled,
+    unsettledReleases: try deploysNamed(unsettled, naming: maxBriefListRows).map {
+      DeployRelease(deploy: $0, release: try existing($0).release)
+    })
 }
 
 private func deployNamed(by entry: FindingLogEntry) -> DeployID? {
   switch entry {
-  case .opened(_, let deploy), .recurred(_, let deploy), .moved(.verified(let deploy, _)): deploy
-  case .openedUntracked, .note, .moved: nil
+  case .opened(_, let deploy), .recurred(_, let deploy): deploy
+  case .moved(let state): state.verifiedBy
+  case .openedUntracked, .note: nil
   }
 }
 

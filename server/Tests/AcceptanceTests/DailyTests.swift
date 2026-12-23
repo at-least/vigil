@@ -405,6 +405,10 @@ func unsettledFindings(_ server: Server, _ credentials: Credentials) async throw
         #expect(text.contains(held), "\(surface): \(text)")
         #expect(!text.contains("Was it merged and released?"), "\(surface): \(text)")
       }
+      #expect(
+        brief.contains(
+          "```untrusted\ndeploy 3: \"3.0\" (\"3.0\")\ndeploy 4: \"4.0\" (\"4.0\")\n```\n"),
+        "\(brief)")
     }
   }
 }

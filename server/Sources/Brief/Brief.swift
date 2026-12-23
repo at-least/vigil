@@ -34,6 +34,8 @@ public struct Brief: Equatable, Sendable {
   public var fixTerms: FixTerms
   /// Of a fixed finding: the decided deploys that held its commit and settled nothing.
   public var unsettledFix: [UnsettledFix]
+  /// The releases of those of them that Next names, as many as it names where there is room (`maxBriefListRows`).
+  public var unsettledReleases: [DeployRelease]
 
   public init(
     id: FindingID, project: String, service: String, kind: ServiceKind, subject: FindingSubject,
@@ -41,7 +43,7 @@ public struct Brief: Equatable, Sendable {
     operation: OperationFacts?, earlier: Listed<EarlierFinding>,
     crashesByGroup: Listed<GroupLine>, ranOn: Listed<Share>, samples: [Sample], gaps: [Gap],
     log: [LoggedEntry], fixTerms: FixTerms,
-    unsettledFix: [UnsettledFix]
+    unsettledFix: [UnsettledFix], unsettledReleases: [DeployRelease]
   ) {
     self.id = id
     self.project = project
@@ -61,6 +63,7 @@ public struct Brief: Equatable, Sendable {
     self.log = log
     self.fixTerms = fixTerms
     self.unsettledFix = unsettledFix
+    self.unsettledReleases = unsettledReleases
   }
 }
 
@@ -229,15 +232,29 @@ public struct GroupLine: Equatable, Sendable {
   }
 }
 
+/// A deploy with the release it is of: no other answer resolves an older deploy's number.
+public struct DeployRelease: Equatable, Sendable {
+  public var deploy: DeployID
+  public var release: ReleaseName
+
+  public init(deploy: DeployID, release: ReleaseName) {
+    self.deploy = deploy
+    self.release = release
+  }
+}
+
 public struct EarlierFinding: Equatable, Sendable {
   public var id: FindingID
   public var subject: FindingSubject
   public var state: FindingState
+  /// Of a verified one, the release of the deploy that verified it.
+  public var release: ReleaseName?
 
-  public init(id: FindingID, subject: FindingSubject, state: FindingState) {
+  public init(id: FindingID, subject: FindingSubject, state: FindingState, release: ReleaseName?) {
     self.id = id
     self.subject = subject
     self.state = state
+    self.release = release
   }
 }
 

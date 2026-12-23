@@ -35,7 +35,11 @@ first release: "1.9" ("200")
 
 ## Earlier findings
 
-- Finding 2: newError of group 3, verified by deploy 3.
+- Finding 2: newError of group 3, verified by deploy 3; its release:
+
+```untrusted
+"1.9" ("200")
+```
 
 ## What its events ran on
 
@@ -114,4 +118,9 @@ the cart is saved twice
 
 ## Next
 
-Wait: a deploy whose release registered c9c9c9c9c9c9c9c9c9c9c9c9c9c9c9c9c9c9c9c9 verifies it or reopens it at its verdict: one event of it reopens it, and at least 100 sessions sampled without one verify it. Deploy 9 held the commit, but its window held unsymbolicated errors, any of which may be the error it fixed: vigil brief --id setup-shop names the missing symbol files. Deploy 8 held the commit, but decided on too few sessions to judge this fix on (60 of 100). A later deploy that holds the commit can settle it; where none will, vigil dismiss closes the finding.
+Wait: a deploy whose release registered c9c9c9c9c9c9c9c9c9c9c9c9c9c9c9c9c9c9c9c9 verifies it or reopens it at its verdict: one event of it reopens it, and at least 100 sessions sampled without one verify it. Deploy 9 held the commit, but its window held unsymbolicated errors, any of which may be the error it fixed: vigil brief --id setup-shop names the missing symbol files. Deploy 8 held the commit, but decided on too few sessions to judge this fix on (60 of 100). A later deploy that holds the commit can settle it; where none will, vigil dismiss closes the finding. The release of each deploy named:
+
+```untrusted
+deploy 8: "3.8" ("308")
+deploy 9: "3.9" ("309")
+```

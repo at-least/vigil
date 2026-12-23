@@ -51,6 +51,21 @@ func listed(_ numbers: [String], naming: Int) -> String {
 /// A setup item's id is this and the project's slug.
 public let setupPrefix = "setup-"
 
+/// The deploys `unsettledFixWords` names: the first `naming` of each kind.
+public func deploysNamed(_ unsettled: [UnsettledFix], naming: Int) -> [DeployID] {
+  var named: [DeployID] = []
+  var seen: [(kind: UnsettledFix.Why, count: Int)] = []
+  for one in unsettled {
+    let kind = one.why.kind
+    let place = seen.firstIndex { $0.kind == kind } ?? seen.endIndex
+    if place == seen.endIndex { seen.append((kind, 0)) }
+    guard seen[place].count < naming else { continue }
+    seen[place].count += 1
+    named.append(one.deploy)
+  }
+  return named
+}
+
 /// Why no deploy settled a fix, in the one wording the status tool and the brief show: the deploys that held its
 /// commit, by what kept each from judging it; with none, the question whether the commit ever shipped.
 public func unsettledFixWords(

@@ -419,6 +419,12 @@ actor Folder {
           }
         }
         await listed.set(ofG)
+        let again = try await brief(server, token: agent, "5")
+        #expect(
+          again.contains(
+            "- Finding 4: errorRate of group 1, verified by deploy 3; its release:\n\n```untrusted\n\"3.0\" "
+          ),
+          "\(again)")
       }
     ),
   ])

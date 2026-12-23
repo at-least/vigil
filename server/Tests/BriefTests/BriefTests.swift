@@ -105,7 +105,7 @@ func groupBrief(
     earlier: [
       EarlierFinding(
         id: FindingID(rawValue: 2), subject: .group(id: group, rule: .newError),
-        state: .verified(byDeploy: DeployID(rawValue: 3), at: time(-600)))
+        state: .verified(byDeploy: DeployID(rawValue: 3), at: time(-600)), release: before)
     ],
     crashesByGroup: [],
     ranOn: [
@@ -131,7 +131,12 @@ func groupBrief(
     ] + log,
     fixTerms: rule == .errorRate
       ? .rate(.eventsOverExposure, perThousand: 8.36, over: 1_030) : .gone,
-    unsettledFix: unsettledFix)
+    unsettledFix: unsettledFix,
+    unsettledReleases: unsettledFix.map {
+      let build = "\(300 + $0.deploy.rawValue)"
+      return DeployRelease(
+        deploy: $0.deploy, release: ReleaseName(version: "3.\($0.deploy.rawValue)", build: build))
+    })
 }
 
 let traceID = "4bf92f3577b34da6a3ce929d0e0e4736"
@@ -225,14 +230,16 @@ func operationBrief(
       EarlierFinding(
         id: FindingID(rawValue: 2),
         subject: .operation(service: ServiceID(rawValue: 1), name: "checkout", rule: .duration),
-        state: .verified(byDeploy: DeployID(rawValue: 3), at: time(-600)))
+        state: .verified(byDeploy: DeployID(rawValue: 3), at: time(-600)),
+        release: ReleaseName(version: "1.9", build: "200"))
     ],
     crashesByGroup: [], ranOn: [], samples: samples, gaps: [],
     log: [
       LoggedEntry(
         at: time(60), author: "vigil", entry: .opened(evidence(found), deploy: deploy.id),
         release: release)
-    ], fixTerms: .rate(.problemsOverRuns, perThousand: 4.1, over: 1_212), unsettledFix: [])
+    ], fixTerms: .rate(.problemsOverRuns, perThousand: 4.1, over: 1_212), unsettledFix: [],
+    unsettledReleases: [])
 }
 
 /// A server's operation whose runs two apps' instances began, and its own, with what the rule finds of them: judged on a
@@ -375,6 +382,10 @@ let briefs: [(name: String, markdown: String)] = {
     declaredAt: time(90), by: agent)
   untrackedOperation.unsettledFix = [
     UnsettledFix(deploy: DeployID(rawValue: 8), why: .tooFewOperations)
+  ]
+  untrackedOperation.unsettledReleases = [
+    DeployRelease(
+      deploy: DeployID(rawValue: 8), release: ReleaseName(version: "3.8", build: "308"))
   ]
   return [
     (
@@ -581,7 +592,7 @@ private func golden(_ name: String, recording markdown: String) throws -> String
       (0..<1_000).map {
         EarlierFinding(
           id: FindingID(rawValue: Int64($0)), subject: .group(id: group, rule: .errorReturned),
-          state: .fixed(commit: sha, declaredAt: at, by: agent))
+          state: .verified(byDeploy: DeployID(rawValue: .max - 1), at: at), release: name)
       }),
     crashesByGroup: whole(
       (0..<1_000).map { GroupLine(id: GroupID(rawValue: Int64($0)), title: long, events: 1) }),
@@ -609,7 +620,8 @@ private func golden(_ name: String, recording markdown: String) throws -> String
     log: (0..<1_000).map {
       LoggedEntry(at: time(Int64($0)), author: agent.rawValue, entry: .note(long), release: nil)
     },
-    fixTerms: .rate(.crashesOverSessionsSampled, perThousand: 1e14, over: .max), unsettledFix: [])
+    fixTerms: .rate(.crashesOverSessionsSampled, perThousand: 1e14, over: .max), unsettledFix: [],
+    unsettledReleases: [])
   let dismissed = render(huge)
   #expect(dismissed.utf8.count <= maxBriefBytes)
   // an open one's Next names the calls that read on
@@ -632,6 +644,9 @@ private func golden(_ name: String, recording markdown: String) throws -> String
         .decidedBefore, .tooFewOperations, .noWholeDay, .tooFewRunsInItsDay,
         .tooCloseToTell,
       ][index % 8])
+  }
+  huge.unsettledReleases = deploysNamed(huge.unsettledFix, naming: maxBriefListRows).map {
+    DeployRelease(deploy: $0, release: name)
   }
   let fixed = render(huge)
   #expect(fixed.utf8.count <= maxBriefBytes)
@@ -700,7 +715,9 @@ func whole<Row>(_ rows: [Row]) -> Listed<Row> {
   let subject = FindingSubject.operation(
     service: ServiceID(rawValue: 1), name: hostile, rule: .failureRate)
   brief.subject = subject
-  brief.earlier = [EarlierFinding(id: FindingID(rawValue: 2), subject: subject, state: .open)]
+  brief.earlier = [
+    EarlierFinding(id: FindingID(rawValue: 2), subject: subject, state: .open, release: nil)
+  ]
   brief.operation?.name = hostile
   let markdown = render(brief)
   #expect(markdown.components(separatedBy: hostile).count == 2, "\(markdown)")
@@ -1287,6 +1304,54 @@ func operationBrief(sampling sample: Sample) -> Brief {
     noteText(verified, floor, inVerdict: DeployID(rawValue: 5))
       == "- \(shown(time(60))) vigil: moved to verified by deploy 6; its release:\n\n```untrusted\n\"2.0\" (\"212\")\n```\n"
   )
+}
+
+/// No answer resolves an older deploy's number, so a brief gives the release of each it names, but of the one its Verdict
+/// shows.
+@Test func eachDeployABriefNamesIsGivenItsRelease() {
+  let held = [
+    UnsettledFix(deploy: DeployID(rawValue: 8), why: .tooFewUnits(of: .app, have: 60, need: 100)),
+    UnsettledFix(deploy: DeployID(rawValue: 9), why: .tooFewUnits(of: .app, have: 61, need: 100)),
+    UnsettledFix(deploy: DeployID(rawValue: 10), why: .unsymbolicated(errors: 2)),
+    UnsettledFix(deploy: DeployID(rawValue: 11), why: .tooFewUnits(of: .app, have: 62, need: 100)),
+  ]
+  var brief = groupBrief(
+    .newError, opening: .untracked(untrackedWeek, since: nil),
+    state: .fixed(
+      commit: CommitSHA(rawValue: String(repeating: "c", count: 40)), declaredAt: time(90),
+      by: agent), unsettledFix: held)
+  var short = floor
+  short.releases = 2
+  let next = nextText(brief, short)
+  #expect(
+    next.hasSuffix(
+      " The release of each deploy named:\n\n```untrusted\ndeploy 8: \"3.8\" (\"308\")\n"
+        + "deploy 10: \"3.10\" (\"310\")\n```\n"), "one of each kind where one is listed: \(next)")
+  #expect(next.contains("Deploys 8 and 2 more held the commit"), "\(next)")
+  short.releases = 1
+  #expect(
+    nextText(brief, short).hasSuffix(
+      " The releases of the newest 1 of the 2 deploys named:\n\n```untrusted\ndeploy 10: \"3.10\" (\"310\")\n```\n"
+    ))
+  #expect(
+    nextText(brief, floor).hasSuffix(
+      " The release of no deploy named is shown, as a brief is short.\n"))
+  func earlier() -> String {
+    render(brief).components(separatedBy: "## Earlier findings\n\n")[1]
+      .components(separatedBy: "\n## ")[0]
+  }
+  let line = "- Finding 2: newError of group 3, verified by deploy 3"
+  #expect(earlier() == line + "; its release:\n\n```untrusted\n\"1.9\" (\"200\")\n```\n")
+  let evidence = evidence(
+    .init(
+      subject: brief.subject, before: 0, after: 1, expected: 0, unsmoothed: 0,
+      exposure: lookedOver, basis: .exposure))
+  var verdicts = deploy
+  verdicts.id = DeployID(rawValue: 3)
+  brief.opening = .untracked(
+    untrackedWeek,
+    since: Look(deploy: verdicts, evidence: evidence, found: evidence.regressions[0]))
+  #expect(earlier() == line + ".\n")
 }
 
 /// Each list a brief cuts says how many it holds and, where another answer has the rest, the call.

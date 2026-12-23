@@ -296,6 +296,16 @@ private func evidence(
       + "which lacked 5 symbol files, the first of them named, those still missing first, 1 still missing: vigil brief "
       + "--id setup-shop lists them, each with its step, "
       + "as many as a brief holds")
+  // some missing and some not, however few
+  let two = UnsymbolicatedWeek(
+    Unsymbolicated(errors: 7, missing: [files[0], files[1]]), lastMinute: now.minute - 1,
+    gaps: [files[1]])
+  let fewer = text([.unsymbolicated(StatusPlace(project: "shop", service: "api"), two)], [])
+  #expect(fewer.contains(#" "elf file2","elf file1" "#), "\(fewer)")
+  #expect(
+    fewer.contains("lacked 2 symbol files, those still missing first, 1 still missing: "),
+    "\(fewer)")
+  #expect(!line(awaiting: files).contains("those still missing first"), "all of them are missing")
   let settled = line(awaiting: [])
   #expect(!settled.contains("vigil brief"), "\(settled)")
   #expect(

@@ -392,10 +392,8 @@ private struct StandingLine {
       words =
         "in no group and no finding: \(counted(unread.errors, "error")) of \(untrackedWeek / 86_400_000_000) days, which "
         + "lacked \(counted(files.count, "symbol file"))"
-        + (files.count > maxNamedFiles
-          ? ", the first of them named"
-            + (unread.awaited.isEmpty ? "" : ", those still missing first")
-          : "")
+        + (files.count > maxNamedFiles ? ", the first of them named" : "")
+        + (unread.awaited.isEmpty || unread.settled.isEmpty ? "" : ", those still missing first")
         + (unread.awaited.isEmpty
           ? ": none is missing now, as each was uploaded or its binary declared symbol-less since; these errors stay "
             + "unread, and this line goes at \(shown(unread.endsAt))"

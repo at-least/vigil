@@ -14,6 +14,8 @@ struct Trim: Equatable {
   var logEntries: Int
   var gaps: Int
   var commits: Int
+  /// Of the deploys Next names as having settled nothing.
+  var releases: Int
   /// Of each list that has no number of its own.
   var rows: Int
   /// The most bytes of one text in a list: a title, a message, a frame, a line.
@@ -26,25 +28,25 @@ struct Trim: Equatable {
 let trims = [
   Trim(
     samples: maxSamples, frames: 12, operations: 12, lines: sampleLines, logEntries: 30, gaps: 10,
-    commits: 50, rows: maxBriefListRows, quotedBytes: 300, noteBytes: 4 << 10),
+    commits: 50, releases: 20, rows: maxBriefListRows, quotedBytes: 300, noteBytes: 4 << 10),
   Trim(
     samples: maxSamples, frames: 6, operations: 8, lines: 8, logEntries: 6, gaps: 3, commits: 20,
-    rows: 6, quotedBytes: 200, noteBytes: 1_000),
+    releases: 10, rows: 6, quotedBytes: 200, noteBytes: 1_000),
   Trim(
-    samples: 1, frames: 5, operations: 6, lines: 5, logEntries: 4, gaps: 2, commits: 10, rows: 4,
-    quotedBytes: 160, noteBytes: 500),
+    samples: 1, frames: 5, operations: 6, lines: 5, logEntries: 4, gaps: 2, commits: 10,
+    releases: 6, rows: 4, quotedBytes: 160, noteBytes: 500),
   // long causes beside long notes: the sample is what the finding is worked from, so it outlasts all but the newest note
   Trim(
-    samples: 1, frames: 2, operations: 3, lines: 2, logEntries: 2, gaps: 1, commits: 5, rows: 2,
-    quotedBytes: 80, noteBytes: 400),
+    samples: 1, frames: 2, operations: 3, lines: 2, logEntries: 2, gaps: 1, commits: 5, releases: 4,
+    rows: 2, quotedBytes: 80, noteBytes: 400),
   floor,
 ]
 
 /// What every brief keeps: each list it keeps is cut by count and each text by bytes, so it fits whatever the values (a
 /// test of every field at its caps holds it).
 let floor = Trim(
-  samples: 0, frames: 0, operations: 0, lines: 0, logEntries: 1, gaps: 0, commits: 3, rows: 1,
-  quotedBytes: 100, noteBytes: 500)
+  samples: 0, frames: 0, operations: 0, lines: 0, logEntries: 1, gaps: 0, commits: 3, releases: 0,
+  rows: 1, quotedBytes: 80, noteBytes: 400)
 
 /// The most bytes of a name a brief quotes: a version, a build, an OS version, a device, an attribute's key. A commit's
 /// whole id, which a server's version is, and an R8 mapping's debug id fit, each a SHA-256 in hex at most.
@@ -263,7 +265,9 @@ func markdown(_ brief: Brief, _ trim: Trim) -> String {
     out += "None.\n"
   } else {
     out += brief.earlier.rows.prefix(trim.rows).map {
-      "- Finding \($0.id.rawValue): \(subjectWords($0.subject)), \(stateWord($0.state)).\n"
+      "- Finding \($0.id.rawValue): \(subjectWords($0.subject)), \(stateWord($0.state))"
+        + sentenceEnd(
+          naming: $0.state.verifiedBy, of: $0.release, inVerdict: brief.opening.look?.deploy.id)
     }.joined()
   }
   if let (shown, count) = cutOf(brief.earlier, trim) {
@@ -738,12 +742,19 @@ func gapsText(_ gaps: [Gap], project: String, lacking: [Lacking], shown: Int) ->
   return out
 }
 
-/// `inVerdict` is the deploy the Verdict shows with its release: an entry of another gives its own.
+/// The end of a sentence whose last word is `deploy`: with its `release`, but where the Verdict shows that deploy, with its
+/// release, or none is named.
+private func sentenceEnd(naming deploy: DeployID?, of release: ReleaseName?, inVerdict: DeployID?)
+  -> String
+{
+  guard deploy != inVerdict, let release else { return ".\n" }
+  return "; its release:\n\n" + fenced(releaseText(release))
+}
+
 func noteText(_ line: LoggedEntry, _ trim: Trim, inVerdict: DeployID?) -> String {
   let head = "- \(shown(line.at)) \(line.author): "
   func ended(_ deploy: DeployID?) -> String {
-    guard deploy != inVerdict, let release = line.release else { return ".\n" }
-    return "; its release:\n\n" + fenced(releaseText(release))
+    sentenceEnd(naming: deploy, of: line.release, inVerdict: inVerdict)
   }
   switch line.entry {
   case .opened(_, let deploy):
@@ -753,8 +764,7 @@ func noteText(_ line: LoggedEntry, _ trim: Trim, inVerdict: DeployID?) -> String
   case .note(let text):
     return head + "a note:\n\n" + fenced(cut(text, to: trim.noteBytes))
   case .moved(let state):
-    let deploy: DeployID? = if case .verified(let deploy, _) = state { deploy } else { nil }
-    return head + "moved to \(stateWord(state))" + ended(deploy)
+    return head + "moved to \(stateWord(state))" + ended(state.verifiedBy)
   case .recurred(let evidence, let deploy):
     return head
       + "recurred: deploy \(deploy.rawValue)'s look at \(shown(evidence.lookedAt)) saw its subject again"
@@ -777,13 +787,33 @@ func nextText(_ brief: Brief, _ trim: Trim) -> String {
       + (brief.unsettledFix.isEmpty
         ? ""
         : " " + unsettledFixWords(brief.unsettledFix, project: brief.project, naming: trim.rows))
-      + "\n"
+      + releasesText(brief, trim)
   case .verified:
     return "Nothing: the fix shipped and held. A recurrence opens a new finding.\n"
   case .dismissed:
     return
       "Nothing, unless the dismissal was wrong: `vigil reopen --id \(id) --reason <why>`.\n"
   }
+}
+
+/// The releases of the deploys Next names as having settled nothing, but that of the deploy the Verdict shows.
+private func releasesText(_ brief: Brief, _ trim: Trim) -> String {
+  let named = deploysNamed(brief.unsettledFix, naming: trim.rows)
+  let releases = brief.unsettledReleases.filter {
+    named.contains($0.deploy) && $0.deploy != brief.opening.look?.deploy.id
+  }
+  guard !releases.isEmpty else { return "\n" }
+  let shown = releases.suffix(trim.releases)
+  guard !shown.isEmpty else {
+    return " The release of no deploy named is shown, as a brief is short.\n"
+  }
+  return
+    (shown.count == releases.count
+    ? " The release of each deploy named:\n\n"
+    : " The releases of the newest \(shown.count) of the \(releases.count) deploys named:\n\n")
+    + fenced(
+      shown.map { "deploy \($0.deploy.rawValue): \(releaseText($0.release))" }
+        .joined(separator: "\n"))
 }
 
 /// The queries that read further than the brief, each with the arguments that name this finding's: of its subject since

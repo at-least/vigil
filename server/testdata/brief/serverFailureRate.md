@@ -49,7 +49,11 @@ The reasons its kept failures gave, the most frequent first (a problem from outs
 
 ## Earlier findings
 
-- Finding 2: duration of an operation, verified by deploy 3.
+- Finding 2: duration of an operation, verified by deploy 3; its release:
+
+```untrusted
+"1.9" ("200")
+```
 
 ## Samples
 

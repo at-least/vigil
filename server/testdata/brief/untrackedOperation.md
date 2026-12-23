@@ -31,7 +31,11 @@ The reasons its kept failures gave, the most frequent first (a problem from outs
 
 ## Earlier findings
 
-- Finding 2: duration of an operation, verified by deploy 3.
+- Finding 2: duration of an operation, verified by deploy 3; its release:
+
+```untrusted
+"1.9" ("200")
+```
 
 ## Samples
 
@@ -69,4 +73,8 @@ No gap in the release step.
 
 ## Next
 
-Wait: a deploy whose release registered c9c9c9c9c9c9c9c9c9c9c9c9c9c9c9c9c9c9c9c9 verifies it or reopens it at its verdict: no problems in at least 1212 runs of the operation, estimated, at least 100 of them sampled, verify it, or at most 4.1 in 1,000 over enough more to show a fall, and more than that by more than chance reopen it. Deploy 8 held the commit, but decided on too few runs of its operation to judge this fix on, or on a window between what a fix leaves and what reopens it. A later deploy that holds the commit can settle it; where none will, vigil dismiss closes the finding.
+Wait: a deploy whose release registered c9c9c9c9c9c9c9c9c9c9c9c9c9c9c9c9c9c9c9c9 verifies it or reopens it at its verdict: no problems in at least 1212 runs of the operation, estimated, at least 100 of them sampled, verify it, or at most 4.1 in 1,000 over enough more to show a fall, and more than that by more than chance reopen it. Deploy 8 held the commit, but decided on too few runs of its operation to judge this fix on, or on a window between what a fix leaves and what reopens it. A later deploy that holds the commit can settle it; where none will, vigil dismiss closes the finding. The release of each deploy named:
+
+```untrusted
+deploy 8: "3.8" ("308")
+```

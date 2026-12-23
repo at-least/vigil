@@ -15,6 +15,11 @@ public enum FindingState: Equatable, Sendable, Codable {
   case fixed(commit: CommitSHA, declaredAt: Timestamp, by: TokenName)
   case verified(byDeploy: DeployID, at: Timestamp)
   case dismissed(reason: String, by: TokenName, at: Timestamp)
+
+  /// The deploy that verified the fix, nil in every other state.
+  public var verifiedBy: DeployID? {
+    if case .verified(let deploy, _) = self { deploy } else { nil }
+  }
 }
 
 /// What opened a finding.
@@ -116,6 +121,17 @@ public struct UnsettledFix: Equatable, Sendable, Codable {
     case tooCloseToTell
     /// Its verdict came before the fix was declared or its release registered the commit, so it judged no fix.
     case decidedBefore
+
+    /// Itself without its numbers, which every deploy it is said of together shares.
+    var kind: Why {
+      switch self {
+      case .unsymbolicated: .unsymbolicated(errors: 0)
+      case .pendingReports: .pendingReports(0)
+      case .tooFewUnits(let kind, _, _): .tooFewUnits(of: kind, have: 0, need: 0)
+      case .tooFewOperations, .noWholeDay, .tooFewRunsInItsDay, .tooCloseToTell, .decidedBefore:
+        self
+      }
+    }
   }
 
   public init(deploy: DeployID, why: Why) {

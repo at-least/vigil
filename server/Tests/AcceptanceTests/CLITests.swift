@@ -67,6 +67,26 @@ import VigilHarness
   }
 }
 
+/// A flag is a word alone here and a boolean of a request, and each says its own.
+@Test func aFlagTakesNoValueInTheCLIAndTrueOrFalseInARequest() async throws {
+  try await withServer { server in
+    let token = try await createToken(server, "daily-agent")
+    let help = try await server.run(["findings", "--help"])
+    #expect(
+      help.stdout.contains("\n  --all  every finding, whatever its state\n"), "\(help.stdout)")
+    let valued = try await server.run(
+      ["findings", "--all", "true"], environment: ["VIGIL_TOKEN=\(token)"])
+    #expect(valued.end == .exited(2))
+    #expect(valued.stderr.contains("\"true\" is not --<parameter>"), "\(valued.stderr)")
+    let empty = try await server.send(
+      .get, "/api/v1/findings?all=",
+      headers: [(name: "Authorization", value: "Bearer \(token)")])
+    #expect(
+      try errors(empty.body).first?.detail.hasSuffix("whatever its state (true or false)") == true,
+      "\(String(decoding: empty.body, as: UTF8.self))")
+  }
+}
+
 @Test func aToolsAddressIsTakenWithItsLastSlashAndRefusedWhereItIsNone() async throws {
   try await withServer { server in
     let token = "VIGIL_TOKEN=\(try await createToken(server, "daily-agent"))"

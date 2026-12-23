@@ -129,8 +129,10 @@ func usage(of tool: Tool) -> String {
   lines.append("")
   lines.append(tool.description)
   for parameter in tool.parameters {
+    // a flag takes no value here, and MCP's boolean two
+    let taken = parameter.kind == .flag ? "" : parameter.taken
     lines.append(
-      "  --\(parameter.name)  \(parameter.help)\(parameter.taken)\(parameter.isRequired ? " (required)" : "")"
+      "  --\(parameter.name)  \(parameter.help)\(taken)\(parameter.isRequired ? " (required)" : "")"
     )
   }
   return lines.joined(separator: "\n")
