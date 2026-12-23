@@ -30,7 +30,7 @@ let package = Package(
     // SwiftPM refuses two targets of one name in a graph
     .package(path: "../sdk/swift-server"),
     // the owner's SQLite package, which carries SQLite itself; only Store and its tests import it
-    .package(url: "https://github.com/at-least/one-sqlite.git", exact: "0.17.0"),
+    .package(url: "https://github.com/at-least/one-sqlite.git", exact: "0.18.0"),
     // Swift has no official HTTP server library; Hummingbird 2 on SwiftNIO, which the HTTP target imports, and
     // TracedServer, as a user's server does
     .package(url: "https://github.com/hummingbird-project/hummingbird.git", exact: "2.29.0"),
