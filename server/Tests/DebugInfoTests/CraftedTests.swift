@@ -126,6 +126,24 @@ func storage(_ name: String) -> UnsafeRawPointer? {
   }
 }
 
+/// A section of 8 MB that no code here reads, as the places of variables and the unwinding of a stack are, costs nothing.
+@Test(arguments: ["loc", "loclists", "names", "frame"])
+func aDebugSectionThatIsNotReadIsNotCopied(_ name: String) {
+  for bytes in [
+    Crafted.elfDuplicateDebugSections(count: 1, size: 8_000_000, name: name),
+    Crafted.machODuplicateDebugSections(count: 1, size: 8_000_000, name: name),
+  ] {
+    var budget = WorkBudget(reading: bytes.count)
+    // the region holds no unit: the DWARF is malformed once its sections are kept
+    #expect {
+      try readTable(bytes, budget: &budget)
+    } throws: { error in
+      if case .malformed = error as? SymbolFileError { true } else { false }
+    }
+    #expect(budget.bytesSpent < 100_000)
+  }
+}
+
 /// What a reader makes of a file outgrows its bytes: a line's row takes one byte of it, a unit 24 and a symbol some 60.
 enum Dense: CaseIterable, Sendable {
   case rows, units, symbols

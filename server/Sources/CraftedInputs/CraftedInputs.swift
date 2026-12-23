@@ -108,8 +108,10 @@ public enum Crafted {
     return bytes + [UInt8(ascii: "_")] + [UInt8](repeating: UInt8(ascii: "A"), count: length - 1)
   }
 
-  /// A Mach-O dSYM whose `count` sections are all `__debug_line` over one region of `size` bytes.
-  public static func machODuplicateDebugSections(count: Int, size: Int) -> [UInt8] {
+  /// A Mach-O dSYM whose `count` sections are all `__debug_<name>` over one region of `size` bytes.
+  public static func machODuplicateDebugSections(count: Int, size: Int, name: String = "line")
+    -> [UInt8]
+  {
     let uuid = [UInt8](repeating: 0x3a, count: 16)
     let uuidCommand = le32(0x1b) + le32(24) + uuid
     let commandsSize = 24 + 72 + 80 * (count + 1)
@@ -122,7 +124,7 @@ public enum Crafted {
       le32(0x19) + le32(72 + 80 * (count + 1)) + name16("__DWARF") + le64(0) + le64(0) + le64(0)
       + le64(0) + le32(0) + le32(0) + le32(count + 1) + le32(0) + section("__debug_info", size: 16)
     for _ in 0..<count {
-      segment += section("__debug_line", size: size)
+      segment += section("__debug_\(name)", size: size)
     }
     let header =
       le32(0xfeed_facf) + le32(0x0100_000c) + le32(0) + le32(10) + le32(2) + le32(commandsSize)
@@ -215,12 +217,15 @@ public enum Crafted {
       sections, data: [UInt8](repeating: 0, count: 64 + 24) + symbols, type: 1)
   }
 
-  /// An ELF library whose `count` sections are all `.debug_line` over one region of `size` bytes.
-  public static func elfDuplicateDebugSections(count: Int, size: Int) -> [UInt8] {
+  /// An ELF library whose `count` sections are all `.debug_<name>` over one region of `size` bytes.
+  public static func elfDuplicateDebugSections(count: Int, size: Int, name: String = "line")
+    -> [UInt8]
+  {
     elf(
       [ElfSection(name: ".debug_info", type: 1, offset: 0, size: 64)]
         + [ElfSection](
-          repeating: ElfSection(name: ".debug_line", type: 1, offset: 0, size: size), count: count),
+          repeating: ElfSection(name: ".debug_\(name)", type: 1, offset: 0, size: size),
+          count: count),
       data: [UInt8](repeating: 0, count: size))
   }
 

@@ -49,9 +49,6 @@ private enum RelocationType {
 }
 
 private let programTypeLoad: UInt32 = 1
-/// The longest name of a section DWARFSections keeps, compressed.
-private let maxDWARFSectionName =
-  ".zdebug_".utf8.count + (DWARFSections.kept.map(\.name.utf8.count).max() ?? 0)
 /// NT_GNU_BUILD_ID
 private let gnuBuildIDNote: UInt32 = 3
 private let symbolTypeFunction: UInt8 = 2
@@ -546,21 +543,16 @@ struct ELFFile {
     return dwarf
   }
 
-  /// The name after `.debug_` or `.zdebug_`; nil for any other section, and for a name longer than any DWARF
-  /// section's, which many sections of a crafted file may share.
+  /// The name after `.debug_` or `.zdebug_`; nil for a section that is not read.
   private func dwarfName(of section: Section) -> String? {
-    guard let name = section.name, name.utf8.count <= maxDWARFSectionName else {
+    guard let name = section.name?.utf8 else {
       return nil
     }
-    let prefixLength: Int
-    if name.utf8.starts(with: ".debug_".utf8) {
-      prefixLength = 7
-    } else if name.utf8.starts(with: ".zdebug_".utf8) {
-      prefixLength = 8
-    } else {
-      return nil
+    // bounded: the two ways a debug section's name begins
+    for prefix in [".debug_", ".zdebug_"] where name.starts(with: prefix.utf8) {
+      return DWARFSections.kept(named: name.dropFirst(prefix.utf8.count))
     }
-    return String(decoding: name.utf8.dropFirst(prefixLength), as: UTF8.self)
+    return nil
   }
 
   private struct RelocationSymbol {

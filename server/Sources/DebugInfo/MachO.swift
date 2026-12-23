@@ -319,11 +319,9 @@ struct MachOFile {
     return out
   }
 
-  /// Longer than the 16 bytes of a Mach-O section name.
+  /// Those of the sections read that are longer than the 16 bytes of a Mach-O section name.
   private static let truncatedDWARFNames = [
-    "__debug_str_offsets", "__zdebug_line_str", "__zdebug_loclists", "__zdebug_pubnames",
-    "__zdebug_pubtypes",
-    "__zdebug_rnglists", "__zdebug_str_offsets",
+    "__debug_str_offsets", "__zdebug_line_str", "__zdebug_rnglists", "__zdebug_str_offsets",
   ]
 
   /// A section compressed with zlib ("ZLIB" and its size) is refused: no toolchain in use writes one. Of sections of
@@ -358,7 +356,8 @@ struct MachOFile {
     return sections
   }
 
-  /// The name after `__debug_` or `__zdebug_`, and the section's whole name, untruncated; nil for another section.
+  /// The name after `__debug_` or `__zdebug_`, and the section's whole name, untruncated; nil for a section that
+  /// is not read.
   private static func dwarfName(of section: Section) -> (name: String, fullName: String)? {
     let prefixLength: Int
     if section.name.utf8.starts(with: "__debug_".utf8) {
@@ -371,7 +370,7 @@ struct MachOFile {
     let fullName =
       truncatedDWARFNames.first { section.name.utf8.elementsEqual($0.utf8.prefix(16)) }
       ?? section.name
-    return (String(decoding: fullName.utf8.dropFirst(prefixLength), as: UTF8.self), fullName)
+    return DWARFSections.kept(named: fullName.utf8.dropFirst(prefixLength)).map { ($0, fullName) }
   }
 }
 

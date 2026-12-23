@@ -2,7 +2,8 @@
 
 import Budget
 
-/// The debug sections by their name after the "debug_" prefix; a section the file lacks is nil.
+/// The debug sections that are read, by their name after the "debug_" prefix; a section the file lacks is nil. What
+/// describes variables, types by name or the unwinding of a stack is passed over, however large it is.
 struct DWARFSections {
   var abbrev: [UInt8]?
   var info: [UInt8]?
@@ -28,9 +29,18 @@ struct DWARFSections {
     Self.kept.reduce(0) { $0 + (self[keyPath: $1.data]?.count ?? 0) }
   }
 
-  /// Keeps `data` where `name` is a section's that is read, and drops any other's.
+  /// The name of a section kept, where `name` is one: asked before the section is copied or inflated, and with no copy
+  /// made of `name`, which may have megabytes in a crafted file.
+  static func kept(named name: some Collection<UInt8>) -> String? {
+    // bounded: the nine sections kept
+    kept.first { $0.name.utf8.elementsEqual(name) }?.name
+  }
+
+  /// Keeps `data` as the section of `name`, one that `kept(named:)` gave.
   mutating func store(_ data: [UInt8], as name: String) {
-    guard let section = Self.kept.first(where: { $0.name == name }) else { return }
+    guard let section = Self.kept.first(where: { $0.name == name }) else {
+      fatalError("the debug section \(name) was read, which is none of those kept")
+    }
     self[keyPath: section.data] = data
   }
 }
