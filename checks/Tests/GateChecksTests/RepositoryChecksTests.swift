@@ -327,55 +327,160 @@ private let sdkManifest = """
   )
   """
 
+/// The root's manifest: what an app takes, and the servers' SDK under its trait.
+private let rootManifest = """
+  let package = Package(
+    name: "VigilSDK",
+    products: [
+      .library(name: "VigilSDK", targets: ["VigilSDK"]),
+      .library(name: "VigilServer", targets: ["VigilServer"]),
+    ],
+    traits: [.trait(name: "Server"), .default(enabledTraits: [])],
+    dependencies: [
+      .package(url: "https://github.com/apple/swift-log.git", from: "1.18.0"),
+      .package(url: "https://github.com/apple/swift-distributed-tracing.git", from: "1.8.0"),
+      .package(url: "https://github.com/swift-server/async-http-client.git", from: "1.37.1"),
+      .package(url: "https://github.com/apple/swift-nio.git", from: "2.106.0"),
+    ],
+    targets: [
+      .target(name: "VigilWire", path: "sdk/swift/Sources/VigilWire"),
+      .target(name: "VigilSDK", dependencies: ["VigilWire"]),
+      .target(name: "VigilServerWire"),
+      .target(name: "VigilServerTrait"),
+      .target(
+        name: "VigilServer",
+        dependencies: [
+          "VigilServerTrait", "VigilServerWire",
+          .product(name: "Logging", package: "swift-log", condition: .when(traits: ["Server"])),
+          .product(
+            name: "NIOCore", package: "swift-nio",
+            condition: .when(traits: ["Server"])),
+        ]),
+    ]
+  )
+  """
+
+/// `rootManifest` with `old` replaced, which has to be there.
+private func root(_ old: String, with new: String) throws -> [Finding] {
+  try #require(rootManifest.contains(old))
+  return swiftSDKManifest(rootManifest.replacing(old, with: new), .root)
+}
+
+/// An app takes the root's package: a package outside the trait is one more in every app, and one more under it is one more
+/// in every server.
+@Test func theRootNamesTheServersSDKsPackagesUnderItsTraitAlone() throws {
+  #expect(swiftSDKManifest(rootManifest, .root) == [])
+  let condition =
+    "write condition: .when(traits: [\"Server\"]) in it, or every app that takes vigil's SDK resolves and pins "
+  let whenOn = ", condition: .when(traits: [\"Server\"])"
+  #expect(
+    try root("package: \"swift-log\"\(whenOn)", with: "package: \"swift-log\"") == [
+      Finding(
+        place: "Package.swift:23",
+        message:
+          "takes the product Logging of swift-log with no condition: \(condition)swift-log with all it takes"
+      )
+    ])
+  #expect(
+    try root(
+      "package: \"swift-log\"\(whenOn)",
+      with: "package: \"swift-log\", condition: .when(platforms: [.linux])"
+    ).map(\.message) == [
+      "takes the product Logging of swift-log under the condition .when(platforms:[.linux]): "
+        + "\(condition)swift-log with all it takes"
+    ])
+  #expect(
+    try root(".default(enabledTraits: [])", with: ".default(enabledTraits: [\"Server\"])") == [
+      Finding(
+        place: "Package.swift:7",
+        message:
+          "enables the traits [\"Server\"] by default: write .default(enabledTraits: []), or every app that takes "
+          + "vigil's SDK resolves and pins the servers' packages")
+    ])
+  let metrics =
+    "    .package(url: \"https://github.com/apple/swift-metrics.git\", from: \"2.0.0\"),\n  ],\n  targets: ["
+  #expect(
+    try root("  ],\n  targets: [", with: metrics) == [
+      Finding(
+        place: "Package.swift:13",
+        message:
+          "takes the package https://github.com/apple/swift-metrics.git: remove it, since a server gets the SDK with "
+          + "https://github.com/apple/swift-log.git, https://github.com/apple/swift-distributed-tracing.git, "
+          + "https://github.com/swift-server/async-http-client.git, https://github.com/apple/swift-nio.git alone, and an "
+          + "app with none")
+    ])
+  // the call with its type written out is the same call
+  let spelledOut = metrics.replacing(".package(url:", with: "Package.Dependency.package(url:")
+  #expect(try root("  ],\n  targets: [", with: spelledOut).map(\.place) == ["Package.swift:13"])
+  // a product no server's SDK takes, though of a package it does
+  #expect(
+    try root("\"NIOCore\"", with: "\"NIOPosix\"").map(\.message) == [
+      "takes the product NIOPosix of swift-nio: remove it, since the SDK takes Logging, Tracing, AsyncHTTPClient, NIOCore, "
+        + "NIOHTTP1 alone"
+    ])
+  #expect(
+    try root(
+      "      .package(url: \"https://github.com/apple/swift-nio.git\", from: \"2.106.0\"),\n"
+        .dropFirst(2).description,
+      with: ""
+    ).map(\.place) == ["Package.swift"])
+}
+
 @Test func theSwiftSDKTakesNoPackage() {
-  #expect(swiftSDKManifest(sdkManifest, .root) == [])
-  let withPackage = sdkManifest.replacing(
+  let withPackage = withServer.replacing(
     "  targets: [",
     with:
       "  dependencies: [\n    .package(url: \"https://example.com/lib.git\", from: \"1.0.0\")\n  ],\n  targets: ["
   )
   #expect(
-    swiftSDKManifest(withPackage, .root) == [
+    swiftSDKManifest(withPackage, .sdk) == [
       Finding(
-        place: "Package.swift:7",
+        place: "sdk/swift/Package.swift:7",
         message:
           "names a package with .package(…): remove it, since an app gets the SDK with no dependency"
       )
     ])
-  // the call with its type written out is the same call
-  let spelledOut = withPackage.replacing(
-    "    .package(url:", with: "    Package.Dependency.package(url:")
-  #expect(spelledOut != withPackage)
-  #expect(swiftSDKManifest(spelledOut, .root).map(\.place) == ["Package.swift:7"])
   // an empty list of dependencies is none
-  let empty = sdkManifest.replacing(
+  let empty = withServer.replacing(
     "path: \"sdk/swift/Sources/VigilWire\"", with: "dependencies: []")
-  #expect(empty != sdkManifest)
-  #expect(swiftSDKManifest(empty, .root) == [])
+  #expect(empty != withServer)
+  #expect(swiftSDKManifest(empty, .sdk) == [])
 }
 
-@Test func theSwiftSDKsTargetsAreTheWireAndTheSDK() {
-  let third = sdkManifest.replacing(
-    "    .testTarget(", with: "    .target(name: \"Extras\"),\n    .testTarget(")
+@Test func theRootsTargetsAreTheTwoSDKsAndWhatTheyTake() throws {
   #expect(
-    swiftSDKManifest(third, .root).map(\.message) == [
-      "has the library targets [\"VigilWire\", \"VigilSDK\", \"Extras\"], want VigilWire then "
-        + "VigilSDK alone: the batch's types, which the server takes too, and the SDK"
+    try root(
+      "    .target(name: \"VigilServerWire\"),",
+      with: "    .target(name: \"Extras\"),\n    .target(name: \"VigilServerWire\"),"
+    ).map(\.message) == [
+      "has the library targets [\"VigilWire\", \"VigilSDK\", \"Extras\", \"VigilServerWire\", \"VigilServerTrait\", "
+        + "\"VigilServer\"], want VigilWire, VigilSDK, VigilServerWire, VigilServerTrait then VigilServer alone: an app's "
+        + "batch's types and its SDK, and a server's, with what refuses a build of its SDK without the trait"
     ])
-  let product = sdkManifest.replacing(
-    "dependencies: [\"VigilWire\"]),",
-    with: "dependencies: [\"VigilWire\", .product(name: \"Lib\", package: \"lib\")]),")
+  // an app's target takes no product, under the trait or not
   #expect(
-    swiftSDKManifest(product, .root).map(\.message) == [
+    try root(
+      "dependencies: [\"VigilWire\"]),",
+      with:
+        "dependencies: [\"VigilWire\", .product(name: \"NIOCore\", package: \"swift-nio\", condition: .when(traits: [\"Server\"]))]),"
+    ).map(\.message) == [
       "VigilSDK depends on [\"VigilWire\", \"<not a string literal>\"], want nothing but "
         + "\"VigilWire\": an app gets the SDK with no dependency"
     ])
-  let wireDepends = sdkManifest.replacing(
-    "path: \"sdk/swift/Sources/VigilWire\"", with: "dependencies: [\"Other\"]")
-  #expect(swiftSDKManifest(wireDepends, .root).map(\.place) == ["Package.swift"])
+  #expect(
+    try root(
+      "path: \"sdk/swift/Sources/VigilWire\"", with: "dependencies: [\"Other\"]"
+    ).map(\.place) == ["Package.swift"])
+  #expect(
+    try root("\"VigilServerTrait\", \"VigilServerWire\",", with: "\"VigilServerWire\",").map(
+      \.message) == [
+        "VigilServer depends on [\"VigilServerWire\"], want nothing but \"VigilServerTrait\" and \"VigilServerWire\" and "
+          + "products: the first says which trait is off where a server forgot it, and is compiled before VigilServer as that "
+          + "depends on it"
+      ])
 }
 
-/// sdk/swift/Package.swift's manifest: the root's targets, the server's side of the API and the servers' API.
+/// sdk/swift/Package.swift's manifest: the apps' SDK, the server's side of the API and the servers' API.
 private let withServer = sdkManifest.replacing(
   "    .testTarget(",
   with:
@@ -413,17 +518,12 @@ private let withServer = sdkManifest.replacing(
       "VigilServerWire depends on [\"VigilWire\"], want none: each API is of its own types, and neither side of one takes a "
         + "package or the other API"
     ])
-  #expect(
-    swiftSDKManifest(withServer, .root).map(\.message) == [
-      "has the library targets [\"VigilWire\", \"VigilSDK\", \"VigilWireServer\", \"VigilServerWire\", "
-        + "\"VigilServerWireServer\"], want VigilWire then VigilSDK alone: the batch's types, which the server takes too, and the SDK"
-    ])
 }
 
 @Test func theSDKsBuildFilesAreRead() {
   let files = [
     RepositoryFile(path: "sdk/android/build.gradle", text: gradle),
-    RepositoryFile(path: "Package.swift", text: sdkManifest),
+    RepositoryFile(path: "Package.swift", text: rootManifest),
     RepositoryFile(path: "sdk/swift/Package.swift", text: withServer),
     RepositoryFile(path: "sdk/swift-server/Package.swift", text: serverSDK),
   ]
@@ -487,12 +587,13 @@ private let serverSDK = """
     }
     return #"{"pins": [\#(listed.joined(separator: ", "))], "version": 3}"#
   }
-  func said(sdk: String) -> [Finding] {
+  func said(sdk: String, root: String? = nil) -> [Finding] {
     serverSDKPins([
       RepositoryFile(
         path: "server/Package.resolved",
         text: resolved([("hummingbird", "2.29.0"), ("swift-nio", "2.106.0")])),
       RepositoryFile(path: "sdk/swift-server/Package.resolved", text: sdk),
+      RepositoryFile(path: "Package.resolved", text: root ?? resolved([("swift-nio", "2.106.0")])),
     ])
   }
   // one the server does not take is the SDK's own
@@ -506,10 +607,18 @@ private let serverSDK = """
           + "write the \"state\" of server/Package.resolved there, as the SDK is tested on the versions the server's "
           + "acceptance tests run it with")
     ])
+  // the root's build with the trait runs on the same
+  let nio = resolved([("swift-nio", "2.106.0")])
+  #expect(
+    said(sdk: nio, root: resolved([("swift-nio", "2.106.1")])).map(\.place) == ["Package.resolved"])
+  #expect(
+    said(sdk: nio, root: "").first?.message.hasSuffix("run swift package --traits Server resolve")
+      == true)
   // what reads too little says so
   #expect(said(sdk: resolved([])).map(\.place) == ["sdk/swift-server/Package.resolved"])
   #expect(said(sdk: "pins").map(\.place) == ["sdk/swift-server/Package.resolved"])
-  #expect(serverSDKPins([]).map(\.place) == ["sdk/swift-server/Package.resolved"])
+  #expect(
+    serverSDKPins([]).map(\.place) == ["sdk/swift-server/Package.resolved", "Package.resolved"])
 }
 
 /// A registry's package has no revision, and a tag made again is one version of two.
@@ -521,6 +630,7 @@ private let serverSDK = """
     return serverSDKPins([
       RepositoryFile(path: "server/Package.resolved", text: resolved(server)),
       RepositoryFile(path: "sdk/swift-server/Package.resolved", text: resolved(sdk)),
+      RepositoryFile(path: "Package.resolved", text: resolved(server)),
     ]).map(\.message)
   }
   #expect(findings(sdk: #"{"version": "2.1.0"}"#, server: #"{"version": "2.1.0"}"#) == [])

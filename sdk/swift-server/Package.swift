@@ -1,7 +1,9 @@
 // swift-tools-version: 6.2
 // VigilServer, vigil's SDK for a server in Swift: a swift-log LogHandler and a swift-distributed-tracing Tracer that send
-// what the server logs and the spans its libraries make. Its own package: the root Package.swift is the apps' SDK, which
-// takes no package. SwiftPM knows it by its folder's name, so the folder is not `server`, which a project's own server is.
+// what the server logs and the spans its libraries make. A server takes it by the root Package.swift, which builds the same
+// sources. This package runs its tests, on Linux too, where the root's VigilSDK does not build, and gives it to
+// server/Package.swift, which takes it by its path. SwiftPM knows such a package by its folder's name, and refuses one of
+// the name of the folder that takes it, so the folder is not `server`.
 import PackageDescription
 
 let strict: [SwiftSetting] = [
@@ -20,7 +22,7 @@ let package = Package(
     // VigilServerWire, the servers' API
     .package(path: "../swift"),
     // each by a floor, as a library that pins one version refuses every server that has another: the floor is the version
-    // server/Package.swift pins, which the acceptance tests run the SDK on
+    // server/Package.swift pins, which the acceptance tests run the SDK on. The root Package.swift asks for the same
     .package(url: "https://github.com/apple/swift-log.git", from: "1.18.0"),
     .package(url: "https://github.com/apple/swift-distributed-tracing.git", from: "1.8.0"),
     // the Swift Server Workgroup's client: URLSession on Linux is a separate implementation over libcurl

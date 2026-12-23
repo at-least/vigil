@@ -218,6 +218,12 @@
           "check": "build",
           "run": ["swift", "build", "--build-tests", "--package-path", "sdk/swift-server"],
           "fix": "mend what the compiler says above"
+        },
+        {
+          "check": "root-build",
+          "why": "a server takes the SDK by the root's package with its trait; the target is named as Linux builds no VigilSDK, which stands beside it",
+          "run": ["swift", "build", "--target", "VigilServer", "--traits", "Server"],
+          "fix": "mend what the compiler says above"
         }
       ],
       "steps": [
@@ -235,8 +241,8 @@
       "checks": [
         {
           "check": "root-build",
-          "why": "an app takes the SDK by the root's package",
-          "run": ["swift", "build"],
+          "why": "an app and a server take their SDKs by the root's package; without the trait SwiftPM resolves none of the server's packages, deletes the committed Package.resolved that pins them, and VigilServer refuses its build",
+          "run": ["swift", "build", "--traits", "Server"],
           "fix": "mend what the compiler says above"
         },
         {

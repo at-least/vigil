@@ -77,7 +77,7 @@ private let swiftFile = """
 /// A library that pins an exact version refuses every server that has another, so the SDK gives a floor, and the floor is
 /// what the server runs it on.
 @Test func theServersSDKsFloorIsTheServersOwnVersion() {
-  func findings(sdk: String) -> [Finding] {
+  func findings(sdk: String, root: String = "from: \"2.106.0\"") -> [Finding] {
     let url = "https://github.com/apple/swift-nio.git"
     return sharedValueChecks(
       [
@@ -85,11 +85,20 @@ private let swiftFile = """
           path: "server/Package.swift", text: ".package(url: \"\(url)\", exact: \"2.106.0\"),"),
         RepositoryFile(
           path: "sdk/swift-server/Package.swift", text: ".package(url: \"\(url)\", \(sdk)),"),
+        RepositoryFile(path: "Package.swift", text: ".package(url: \"\(url)\", \(root)),"),
       ], values: [sdkFloor("swift-nio")])
   }
   func said(sdk: String) -> [String] { findings(sdk: sdk).map(\.place) }
   #expect(said(sdk: "from: \"2.106.0\"") == [])
   #expect(said(sdk: "from: \"2.107.0\"") == ["server/Package.swift:1"])
+  // the package a server takes the SDK by asks for the same
+  #expect(
+    findings(sdk: "from: \"2.106.0\"", root: "from: \"2.105.0\"").map(\.place) == [
+      "server/Package.swift:1"
+    ])
+  #expect(
+    findings(sdk: "from: \"2.106.0\"", root: "exact: \"2.106.0\"").map(\.place) == ["Package.swift"]
+  )
   let exact = findings(sdk: "exact: \"2.106.0\"")
   #expect(exact.map(\.place) == ["sdk/swift-server/Package.swift"])
   #expect(

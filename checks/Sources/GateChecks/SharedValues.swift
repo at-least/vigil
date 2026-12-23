@@ -81,23 +81,24 @@ private func serversName(_ what: String, _ name: String) -> SharedValue {
     places: [constant(domain + "Text.swift", name), constant(serverSDK, name)])
 }
 
-/// A package the servers' SDK and the server both take, by the last part of its URL.
+/// A package the servers' SDK and the server both take, by the last part of its URL: the SDK in its own package and in
+/// the root's, which a server takes it by.
 func sdkFloor(_ package: String) -> SharedValue {
-  SharedValue(
+  let floors = [serverSDKPath, SwiftSDKManifest.root.path].map { path in
+    SharedValue.Place(
+      path: path, written: .text(#"/\#(package)\.git", from: "([\d.]+)""#),
+      whenAbsent: { version in
+        "asks for no \(package) by a floor: write `from: \"\(version)\"` there, the version server/Package.swift pins. An "
+          + "`exact:` refuses every server that has another version, and any other range is no floor the server's "
+          + "acceptance tests ran the SDK on"
+      })
+  }
+  return SharedValue(
     what: "the oldest \(package) the servers' SDK takes",
     why:
       "the server's acceptance tests run the SDK on the version server/Package.swift pins, so another floor is a "
       + "version nothing ran it on",
-    places: [
-      text("server/Package.swift", #"/\#(package)\.git", exact: "([\d.]+)""#),
-      SharedValue.Place(
-        path: serverSDKPath, written: .text(#"/\#(package)\.git", from: "([\d.]+)""#),
-        whenAbsent: { version in
-          "asks for no \(package) by a floor: write `from: \"\(version)\"` there, the version server/Package.swift pins. An "
-            + "`exact:` refuses every server that has another version, and any other range is no floor the server's "
-            + "acceptance tests ran the SDK on"
-        }),
-    ])
+    places: [text("server/Package.swift", #"/\#(package)\.git", exact: "([\d.]+)""#)] + floors)
 }
 
 private let ndk = #"ndk(?:Version = '|=|/|;)([\d.]+)"#

@@ -20,13 +20,14 @@ let package = Package(
     // the batch's types, which the server takes by path (server/Package.swift)
     .library(name: "VigilWire", targets: ["VigilWire"]),
     // the server's side of the API, OneRPC's handler protocols and oneRPCAnswer: the server's HTTP target alone takes it,
-    // and the root Package.swift an app takes leaves it out
+    // and the root Package.swift, which an app and a server take, leaves it out
     .library(name: "VigilWireServer", targets: ["VigilWireServer"]),
     // the servers' batch's types, and the server's side of their API, the same way
     .library(name: "VigilServerWire", targets: ["VigilServerWire"]),
     .library(name: "VigilServerWireServer", targets: ["VigilServerWireServer"]),
   ],
-  // no dependencies, as the root Package.swift an app takes has none: its two targets are built from the same sources
+  // no dependencies, as an app gets none: the root Package.swift builds VigilWire, VigilSDK and VigilServerWire from the
+  // same sources, and names packages for the servers' SDK alone
   targets: [
     .target(name: "VigilWire", swiftSettings: strict),
     .target(name: "VigilSDK", dependencies: ["VigilWire"], swiftSettings: strict),

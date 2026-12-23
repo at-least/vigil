@@ -41,6 +41,8 @@ let package = Package(
     .testTarget(
       name: "ReleaseSmokeTests", dependencies: [processRunner, "ReleaseSmoke"],
       swiftSettings: strict),
+    // the root's package, as an app and a server that take it by its git URL meet it
+    .testTarget(name: "RootPackageTests", dependencies: [processRunner], swiftSettings: strict),
     .testTarget(
       name: "ReleaseCheckTests", dependencies: [processRunner, "ReleaseCheck"],
       swiftSettings: strict),

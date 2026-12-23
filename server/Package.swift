@@ -1,6 +1,6 @@
 // swift-tools-version: 6.2
-// The vigil server, built from server/SPEC.md. Its own package: the root Package.swift is the SDK an app takes by
-// git URL.
+// The vigil server, built from server/SPEC.md. Its own package: the root Package.swift is the SDKs, which an app and a
+// server take by git URL.
 import PackageDescription
 
 let strict: [SwiftSetting] = [
@@ -25,7 +25,9 @@ let package = Package(
     // VigilWire, the batch's types, compiled by the Swift SDK and the server alike, and VigilWireServer, the
     // API's handler side, which HTTP alone takes; the same of the servers' API, VigilServerWire and VigilServerWireServer
     .package(path: "../sdk/swift"),
-    // VigilServer, the servers' SDK, which TracedServer runs and the acceptance tests send by
+    // VigilServer, the servers' SDK, which TracedServer runs and the acceptance tests send by. A user's server takes it by
+    // the root Package.swift, which this one cannot: both it and ../sdk/swift declare VigilWire and VigilServerWire, and
+    // SwiftPM refuses two targets of one name in a graph
     .package(path: "../sdk/swift-server"),
     // the owner's SQLite package, which carries SQLite itself; only Store and its tests import it
     .package(url: "https://github.com/at-least/one-sqlite.git", exact: "0.16.0"),

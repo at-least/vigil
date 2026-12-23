@@ -371,7 +371,7 @@ same refusal.
   and `GetSettings`' inputs and outputs, the types their fields hold, and the error shape (`ErrorBody`). checks/'s
   GenerateAPI writes from it, with OneRPC at an exact tag and sdk/swift the root its paths follow from,
   `API.generated.swift` in VigilWire (the types and the client the Swift SDK calls; a target of sdk/swift/Package.swift
-  and of the root Package.swift, so the SDK still takes nothing from outside, and the server takes sdk/swift by path for
+  and of the root Package.swift, so the apps' SDK still takes nothing from outside, and the server takes sdk/swift by path for
   it), the server's `API.server.generated.swift` in VigilWireServer (`oneRPCAnswer` and the handler protocols, so a
   method the server does not handle does not compile; a target of sdk/swift/Package.swift alone, which HTTP alone takes,
   as no app needs it), and the Android SDK's `Api.generated.kt` (kotlinx.serialization types and the client, each
@@ -379,8 +379,9 @@ same refusal.
   generated file differs from what the schema generates. The wire format (JSON names, a missing or null key refused
   unless its field is `T?`, numbers, times) is OneRPC's and is tested in OneRPC on every shape it writes: no test here
   holds it, and no coder of it is written here. The servers' API is a second schema, sdk/swift/Schema/server-v1 (5.4),
-  written the same way as VigilServerWire and VigilServerWireServer, which no app's package holds; each module has an
-  `API` of its own, so a file imports one of them alone.
+  written the same way as VigilServerWire, which the root Package.swift holds too, for the servers' SDK, and no product
+  of an app takes, and VigilServerWireServer, a target of sdk/swift/Package.swift alone; each module has an `API` of
+  its own, so a file imports one of them alone.
 - **The batch.** `batchID` and the launch's `installID` are lowercase UUIDs; `launch` holds `version` and `build`,
   `environment`, `osVersion`, `deviceModel`, `sampled` with the `rate` it was decided at, the `threshold` its logged
   errors were sent at, and `platform`, which is `ios` or `android` with what that platform alone has, and which names
@@ -636,11 +637,19 @@ the fields marks which of them are a client's (`untrusted`).
 
 ### 5.4 The servers' SDK
 
-A server takes `VigilServer`, a Swift package of this repository's (sdk/swift-server), at the same tag as the apps' SDKs, by
-its path in a checkout of that tag: SwiftPM reads the root's `Package.swift` alone of a package taken by its git URL,
-and the root's is the apps' SDK, which takes no package. Its folder is not named `server`, as SwiftPM knows a package
-taken by its path by its folder's name, and refuses one of the name of the folder of the package that takes it. It
-is a swift-log `LogHandler` and a swift-distributed-tracing `Tracer` and `Instrument`, bootstrapped at the server's
+A server takes `VigilServer` (sdk/swift-server) by this repository's git URL, at the same tag as the apps' SDKs, with the
+package trait `Server` (DESIGN.md has the lines). SwiftPM reads the root's `Package.swift` alone of a package taken by its
+git URL, so that one manifest holds both SDKs, and it must cost an app nothing: each product of a package that
+`VigilServer` takes stands under the trait, which is off by default, and SwiftPM then resolves none of those packages, so
+an app's Package.resolved pins vigil alone (`anAppThatTakesThisRepositoryPinsItAlone`). A server that forgot the trait
+would be told `no such module 'Logging'`, which names no trait. So `VigilServer` there depends on a target of one `#error`,
+`VigilServerTrait`, which SwiftPM compiles before it and which gives the line to write
+(`aServerThatForgotTheTraitIsToldTheLineToWrite`). The SDK's sources are built by two manifests, the root's and
+sdk/swift-server/Package.swift, as its tests run on Linux, which builds no `VigilSDK`; the gate holds their packages
+equal. vigil's own server takes the second by its path, `TracedServer` with it: SwiftPM refuses two targets of one name in
+a graph, and the root's and sdk/swift's are named alike.
+
+It is a swift-log `LogHandler` and a swift-distributed-tracing `Tracer` and `Instrument`, bootstrapped at the server's
 entry beside whatever handler the server already logs to (`MultiplexLogHandler`), inside `Vigil.run`, which is given the
 whole of the server's life, sends while it runs and once more when it has ended, a stop by a cancelled task included,
 and throws what it threw (DESIGN.md, A server's setup); so every logger call and every span
@@ -652,7 +661,7 @@ the server gives another. It takes the packages and products of `serverSDKPackag
 sends, as URLSession on Linux is FoundationNetworking, a separate implementation over libcurl. Each is asked for by a
 floor (`from:`), as a library that pins one version refuses every server that has another; the floor is the version
 server/Package.swift pins, on which the acceptance tests run the SDK, and its own tests run on the server's versions
-too (the gate holds both). swift-nio is what AsyncHTTPClient is built on, so in every build that has it, and is named
+too, as does the root's build (the gate holds each). swift-nio is what AsyncHTTPClient is built on, so in every build that has it, and is named
 because a request's method and body are its types, whose members a file may read only of a module its target names
 (`MemberImportVisibility`).
 
@@ -1527,12 +1536,14 @@ Each was met in the Go server this one replaces or in the Swift ports, but 16, w
     a `{A,B}.swift` list or its folder's `*.swift`.
   - No file under a testdata folder holds a home directory's path with an account's name; `shared` stands for one.
   - No build file (a Package.swift, Package.resolved, .gradle file) names Sentry.
-  - The Android SDK takes kotlinx-serialization-json and its two plugins alone; the root Package.swift and
-    sdk/swift/Package.swift name no package and the targets VigilWire and VigilSDK, the second depending on the first
-    alone, and sdk/swift/Package.swift also VigilWireServer, depending on VigilWire alone, VigilServerWire, and
-    VigilServerWireServer, depending on VigilServerWire alone; sdk/swift-server/Package.swift takes the
-    packages of `serverSDKPackages` and the products listed with each alone, of sdk/swift's the VigilServerWire
-    target, and its Package.resolved pins what server/Package.resolved does of the packages both name;
+  - The Android SDK takes kotlinx-serialization-json and its two plugins alone. sdk/swift/Package.swift names no package
+    and the targets VigilWire and VigilSDK, the second depending on the first alone, VigilWireServer, depending on
+    VigilWire alone, VigilServerWire, and VigilServerWireServer, depending on VigilServerWire alone.
+    sdk/swift-server/Package.swift takes the packages of `serverSDKPackages` and the products listed with each alone, of
+    sdk/swift's the VigilServerWire target. The root Package.swift takes the same packages, by the same floors, and each
+    product of theirs under the trait `Server`, with no trait enabled by default, and holds the targets VigilWire,
+    VigilSDK, VigilServerWire, VigilServerTrait and VigilServer, those of the apps' SDK taking no package. The Package.resolved of both pins what
+    server/Package.resolved does of the packages they name with it.
     checks/Package.swift takes swift-syntax, OneRPC and ProcessRunner alone. The packages server/Package.swift names are held by the manifest check
     against the list of section 10, by URL (its direct ones: what they bring is theirs).
   - The two SDKs offer one surface: every declaration an app can name (Swift read with swift-syntax, Kotlin by its
@@ -1552,7 +1563,7 @@ Each was met in the Go server this one replaces or in the Swift ports, but 16, w
   - RUNBOOK.md lists each journal line with its level and fields as the `JournalEvent` types have them, and the
     settings, the port and the unit's values as the binary and deploy/vigil.service do.
   - Texts point at what exists: in the root's documents, this file, scripts/, deploy/
-    and the whole-line comments of the Swift under server/ and sdk/swift, a path under one of the repository's folders is a
+    and the whole-line comments of the root Package.swift and of the Swift under server/, sdk/swift and sdk/swift-server, a path under one of the repository's folders is a
     file or folder git lists and a document named in capitals is one of the root's; a test named in a `Tests:` list
     of section 10 is a Swift `@Test` function or a Kotlin test `fun`. A glob, a path with a placeholder and a build
     product name no one file and are not read; what a stage not built yet will make is listed, and leaves the list
@@ -1847,8 +1858,9 @@ What the server or an SDK needs is taken in this order:
     `anOperationThatFailsAndNoFindingNamesIsUntracked`, `aLowerRateDecidesLaterAndOpensNothingFalse` (with failures from installs not sampled, and a rate changed between
     the windows), `aProblemFromOutsideTheSampleCountsInNoRate`, `operationNamesPastTheCapAreCountedAsOther`,
     `aPercentileIsReadFromTheHistogram`.
-25. **The servers' SDK.** `VigilServer` in sdk/swift-server, its own package, which takes
-    `serverSDKPackages` alone (the gate's dependency check holding it to that list, and its gate part on Linux): its `LogHandler`, `Tracer` and `Instrument`, the held trace, sampling at the local root
+25. **The servers' SDK.** `VigilServer` in sdk/swift-server, which takes
+    `serverSDKPackages` alone (the gate's dependency check holding it to that list, and its gate part on Linux) and which a
+    server takes by this repository's git URL with the trait `Server`, an app pinning none of those packages: its `LogHandler`, `Tracer` and `Instrument`, the held trace, sampling at the local root
     by a followed `vigil=` entry or the trace id, the per-minute cap on problem traces and its count records, the
     bounded in-memory queue and ring, and sends that make no record of their own. The servers' API (5.4). Ingest of
     server batches, whose key's kind the path tells before the body is read: services of kind `server`, their instances'
@@ -1871,7 +1883,8 @@ What the server or an SDK needs is taken in this order:
     `aSampledTraceIsSentWholePastTheProblemCap`, `aCarriedRateNoAppHasIsDecidedByTheServer`,
     `aFlagWithoutVigilsEntryIsDecidedByTheServer`, `aServersOperationsAreJudgedByOriginAndSummed`,
     `aServersVolumeIsJudgedOnADayItsReleaseServed`, `aServersFixesAreVerifiedByTheNextWholeDay`,
-    `theServerQueueDropsItsOldestPastItsBound`, `theSDKsOwnSendsMakeNoSpanOrLine`.
+    `theServerQueueDropsItsOldestPastItsBound`, `theSDKsOwnSendsMakeNoSpanOrLine`,
+    `anAppThatTakesThisRepositoryPinsItAlone`, `aServerThatForgotTheTraitIsToldTheLineToWrite`.
 26. **The agents' surface compacted.** Every answer as lines under a fields line; `status` whole (each service's
     newest deploy against the one before); `findings` as lines; the brief at 8 KiB with its Subject and Next; the five
     queries, `logs` with its filters, `operations` and `trace` new; `projects`, `timeline`, `events` and `deploys` go,
