@@ -2244,9 +2244,9 @@ What the server or an SDK needs is taken in this order:
       the SDK deletes the batch), and any other change is a method of another name or a `v2` beside `v1`. Until then the
       schema changes freely, as no installed app sends it.
     - Tests: `theRunbooksQueriesRunOnADatabaseTheServerMade` (every `sql` block of RUNBOOK.md, run with the sqlite3
-      CLI on a database made through the entry points; it fails where the CLI is not installed), and its blocks that copy
-      the database before an upgrade and for a backup, run too: `theRunbooksCopyHoldsTheDatabase`,
-      `theRunbooksCopyOfALostDatabaseKeepsItsLog`.
+      CLI on a database made through the entry points; it fails where the CLI is not installed), and on Linux
+      RunbookBlockTests, which gives the blocks that copy the database, put a copy back and save a database whose file is
+      lost, and gives them again where a step failed.
     - A week after it: Android's sampled sessions (launches) are compared per release against the exit records of its
       sampled installs, which every process death leaves. Their difference should be the processes still alive or not
       yet reported; a larger one is told to the developer before an Android crash_rate finding is acted on.

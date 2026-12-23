@@ -600,4 +600,32 @@
       #expect(log.starts(with: [0x37, 0x7F, 0x06]))
     }
   }
+
+  // MARK: - The commands that are given SQL
+
+  /// Without the look before it, `sqlite3` would delete the log beside an emptied file at the first statement.
+  @Test(arguments: ["Install", "Diagnosis: the database"])
+  func theRunbooksSQLiteCommandsKeepTheLogOfAnEmptiedDatabase(_ section: String) async throws {
+    try await withFolder { folder in
+      try await withServer(in: folder) { _ in }
+      let box = try Box(at: folder)
+      let runbook = try String(contentsOf: checkout.appending(path: "RUNBOOK.md"), encoding: .utf8)
+      let text = try #require(runbook.components(separatedBy: "\n## \(section)").dropFirst().first)
+      let commands = text.split(separator: "\n").filter {
+        $0.contains("sqlite3 ") && $0.hasPrefix("runuser")
+      }
+      let line = try #require(commands.first)
+      let asking = "echo 'SELECT count(*) FROM projects;' | " + (try box.changed(String(line)))
+      let whole = try box.run(asking)
+      #expect(whole.end == .exited(0))
+      #expect(whole.text == "0\n")
+
+      let log = folder.appending(path: "vigil.db-wal")
+      try Data("the last writes".utf8).write(to: log)
+      try command(["truncate", "-s", "0", folder.appending(path: "vigil.db").path])
+      let ran = try box.run(asking)
+      #expect(ran.end == .exited(1), "\(ran.text)")
+      #expect(try Data(contentsOf: log) == Data("the last writes".utf8))
+    }
+  }
 #endif
