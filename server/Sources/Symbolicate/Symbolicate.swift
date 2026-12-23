@@ -82,7 +82,7 @@ public func symbolicate(
     throw .tooMuchWork
   }
   var parsed = ParsedFiles(
-    files: files,
+    files: files, sharing: sharing,
     shared: WorkBudget(bytes: sharing - held, steps: WorkBudget(reading: held).stepsLimit),
     lookups: WorkBudget(bytes: budget.bytesLimit, steps: budget.stepsLimit))
   let isJava = report.exceptions.flatMap(\.frames).contains {
@@ -133,6 +133,8 @@ private struct ParsedFiles {
 
   // lookup: a symbol file's bytes, found by its id
   let files: [DebugID: [UInt8]]
+  /// The bytes the files and what is made of them may hold together.
+  let sharing: Int
   /// What the files' parsing may still spend together: the bytes `sharing` leaves beside the files, and the steps of a
   /// file as large as all of them.
   var shared: WorkBudget
@@ -145,8 +147,9 @@ private struct ParsedFiles {
   private(set) var unreadable: [UnreadableFile] = []
 
   // lookup: a symbol file's bytes, found by its id
-  init(files: [DebugID: [UInt8]], shared: WorkBudget, lookups: WorkBudget) {
+  init(files: [DebugID: [UInt8]], sharing: Int, shared: WorkBudget, lookups: WorkBudget) {
     self.files = files
+    self.sharing = sharing
     self.shared = shared
     self.lookups = lookups
   }
@@ -201,11 +204,7 @@ private struct ParsedFiles {
       let reason =
         switch error {
         case .tooMuchWork(let spent):
-          switch spent.resource {
-          case .bytes where left.bytes < own.bytesLimit, .steps where left.steps < own.stepsLimit:
-            "past its budget: reading it takes more than \(spent.limit) \(spent.resource.rawValue), what the report's symbol files left of what they share"
-          case .bytes, .steps: "past its budget: \(spent)"
-          }
+          "past its budget: \(whatItPassed(spent, own: own, count: bytes.count))"
         case .malformed, .noSlice: error.description
         }
       unreadable.append(UnreadableFile(file: id, reason: reason))
@@ -215,6 +214,21 @@ private struct ParsedFiles {
     shared = WorkBudget(
       bytes: left.bytes - held, steps: left.steps - budget.stepsSpent)
     return file
+  }
+
+  /// Which bound the parse of a file of `count` bytes passed: the one its size gives it, all that a report's symbol files
+  /// share, or what the others left of that.
+  private func whatItPassed(_ spent: TooMuchWork, own: WorkBudget, count: Int) -> String {
+    let ownLimit = spent.resource == .bytes ? own.bytesLimit : own.stepsLimit
+    if spent.limit == ownLimit {
+      return spent.description
+    }
+    if spent.resource == .bytes && spent.limit == sharing - count {
+      return
+        "this file, with what is made of it, holds more than the \(sharing) bytes that a report's symbol files may"
+    }
+    return
+      "reading it takes more than \(spent.limit) \(spent.resource.rawValue), what the report's symbol files left of what they share"
   }
 
   /// Takes a file that parsed as unreadable from here on: looking frames up in it took more than the lookups may.

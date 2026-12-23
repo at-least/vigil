@@ -380,12 +380,20 @@ compares them with the server's events.
 - `worker: symbolicated` (`report`, `outcome`, `named`, `unnamed`, `unreadable`, `no_symbol_file`, `unread_trace`?,
   `unreadable_files`?): a report read. `unread_trace` when a native crash's exit record gave no frames (why, a case of
   `UnreadTrace` in server/Sources/Domain/Report.swift); `unreadable_files` each a kind and debug id of an uploaded file
-  that names no frame, or none from some frame on, then a colon and why: `malformed symbol file` with what was found, `no
-  slice with the debug id`, or `past its budget` with what took more (reading the file, or looking the report's frames
-  up in it), the limit and whether it is of bytes or steps. A budget is shared: another
-  file of the same report may be the one that spent it, and an exception's mappings are said together, as which of them
-  spent the lookups' is not told. A file that passes it alone is no file a build tool makes, or is larger than the budget
-  is made for (`WorkBudget` in server/Sources/Budget). The report is stored and not read again.
+  that names no frame, or none from some frame on, then a colon and why, cut with `…` where it is long. The report is stored
+  and not read again, so what is done of it is for the reports after it:
+  - `malformed symbol file`, with what was found: the file is not what the build made. Upload the build's own again, from
+    the release step (DESIGN.md).
+  - `no slice with the debug id`: a universal file that holds no architecture of that id. Upload the file whose
+    id it is.
+  - `past its budget`: the file is right, and uploading it again changes nothing. Where `this file, with what is made of
+    it, holds more` than a number of bytes, that is `maxBytes` (server/Sources/Budget/WorkBudget.swift), which says beside
+    it how large a file it lets be read; raising it costs as much memory for the worker's read, and as much again for an
+    upload's beside it. Where it is `what the report's symbol files left of what they share`, the report named others that
+    took the rest of the same bytes. Where it is `more than an input of its size needs`, no build tool makes such a file,
+    or a real one costs more than the numbers beside `maxBytes` were measured to: measure it before they are raised.
+    `looking up the report's frames` says that the report's frames, and not the file, took more: a report's lookups share
+    one budget, and an exception's mappings are said together, as which of them spent it is not told.
 - `worker: not read` (`report`, `reason`): a report that will not be read, and why.
 - `worker: deleted meanwhile` (`report`): its project was deleted, or the sweep took it, before its read.
 - `verify: found` (`deploy`, `findings`): a look opened findings before its verdict.

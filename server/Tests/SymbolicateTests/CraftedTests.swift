@@ -209,7 +209,13 @@ private func crashInTwoLibraries() throws -> SentReport {
       report, files: [craftedLibrary: library, another: library], budget: &budget,
       sharing: 2 * library.count + parsing)
   }
-  #expect(try read(allowing: 6 << 20).unreadableFiles.map(\.file) == [craftedLibrary, another])
+  let neither = try read(allowing: 6 << 20).unreadableFiles
+  #expect(neither.map(\.file) == [craftedLibrary, another])
+  // neither is alone, so each is said to have had what the other left
+  #expect(
+    neither.allSatisfy {
+      $0.reason.hasSuffix("bytes, what the report's symbol files left of what they share")
+    })
   let both = try read(allowing: 18 << 20)
   #expect(both.unreadableFiles == [])
   #expect(Namings(both.resolved).named == 2)
