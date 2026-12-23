@@ -115,9 +115,14 @@ extension ReadTx {
     }
   }
 
-  /// The service's newest report the worker read that joined no group and kept its body.
-  public func newestKeptUngroupedReport(service: ServiceID) throws -> ReportID? {
-    try db.row(keptUngroupedReportsQuery(service: service, limit: 1)).map { try $0.raw("id") }
+  /// The service's newest report since the minute that the worker read, that joined no group and kept its body, and that
+  /// has a frame whose symbol file was there and could not be read (`Naming.unreadable`).
+  public func newestReportOfAnUnreadableFile(service: ServiceID, since minute: Int64) throws
+    -> ReportID?
+  {
+    try db.row(newestReportOfAnUnreadableFileQuery(service: service, since: minute)).map {
+      try $0.raw("id")
+    }
   }
 }
 
@@ -127,11 +132,22 @@ let isKeptUngrouped: SQL = """
   group_id IS NULL AND blob_key IS NOT NULL AND json_type(symbolication, '$.done') IS NOT NULL
   """
 
-/// The read of `ReadTx.keptUngroupedReports` for one service, and of its newest.
+/// The read of `ReadTx.keptUngroupedReports` for one service.
 func keptUngroupedReportsQuery(service: ServiceID, limit: Int) -> SQL {
   """
   SELECT id, symbolication FROM reports WHERE service_id = \(service.rawValue) AND \(sql: isKeptUngrouped)
   ORDER BY id DESC LIMIT \(limit)
+  """
+}
+
+/// The read of `ReadTx.newestReportOfAnUnreadableFile`. A key of the stored JSON is a name of Domain's alone, and what an
+/// app sent is a value of it, so only a frame's naming has this one.
+func newestReportOfAnUnreadableFileQuery(service: ServiceID, since minute: Int64) -> SQL {
+  """
+  SELECT id FROM reports WHERE service_id = \(service.rawValue) AND \(sql: isKeptUngrouped)
+  AND received_at >= \(minute * 60_000_000)
+  AND EXISTS (SELECT 1 FROM json_tree(reports.symbolication) WHERE key = 'unreadable')
+  ORDER BY id DESC LIMIT 1
   """
 }
 

@@ -56,16 +56,18 @@ public struct UnsymbolicatedWeek: Equatable, Sendable {
   /// Those that are none any more: uploaded, though perhaps no file that can be read, or their binary declared
   /// symbol-less.
   public var settled: [DebugID]
-  /// The newest of them whose body is kept.
-  public var newest: ReportID?
+  /// The newest of them that keeps its body and has a frame whose symbol file was there and could not be read; nil of
+  /// none.
+  public var newestUnreadable: ReportID?
   /// When the newest of them is as old as `untrackedWeek`.
   public var endsAt: Timestamp
 
-  /// The errors of `week`, the last of them in `lastMinute` and the last with a kept body `newest`, where the release
-  /// step's gaps still name `gaps`.
-  public init(_ week: Unsymbolicated, lastMinute: Int64, newest: ReportID?, gaps: [DebugID]) {
+  /// The errors of `week`, the last of them in `lastMinute`, where the release step's gaps still name `gaps`.
+  public init(
+    _ week: Unsymbolicated, lastMinute: Int64, newestUnreadable: ReportID?, gaps: [DebugID]
+  ) {
     errors = week.errors
-    self.newest = newest
+    self.newestUnreadable = newestUnreadable
     awaited = week.missing.filter(gaps.contains)
     settled = week.missing.filter { !gaps.contains($0) }
     endsAt = Timestamp(rawValue: (lastMinute + 1) * 60_000_000).adding(untrackedWeek)

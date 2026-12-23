@@ -624,9 +624,10 @@ no quote.
   as work, decided from values by `standingStatus` (the `Findings` target) and each worded once: `reportsWaiting`
   (reports waiting longer than `backlogStaleAfter`), `reportsFailed` (reports whose read failed), `unsymbolicated` (a
   service's unsymbolicated errors of the last `untrackedWeek`, with how many files they lacked and the first
-  `maxNamedFiles` of them, those still a gap first; it names the setup item's brief while that lists one of them, and
-  once none is missing says that a file that was there and could not be read leaves later crashes unread too, names the
-  newest of the errors, whose `event` says why, and says that these errors stay unread and when the line goes, 6.5), `noSignal` (nothing ever arrived
+  `maxNamedFiles` of them, those still a gap first; it names the setup item's brief while that lists one of them, the
+  newest kept report that a file which was there and could not be read left unread, where there is one, as each later
+  crash of its release stays unread too and its `event` says why, and once none is missing says that these errors stay
+  unread and when the line goes, 6.5), `noSignal` (nothing ever arrived
   for a service, or for a project that has none), `staleSignal` (nothing for `signalStaleAfter`), `noDeploy` (a service
   sends, and no release of it became a deploy), `unsettledFix` (a fix no deploy settled, 6.5), `setupGap` (a release
   step's gaps, by the setup item's id), `tooManyOperationNames` (a service past `maxOperationNames`, with its newest

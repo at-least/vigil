@@ -955,6 +955,13 @@ let launch = ReportLaunch(
         ["SEARCH reports USING INDEX reports_ungrouped (service_id=?)"]
       ),
       (
+        newestReportOfAnUnreadableFileQuery(service: shop, since: 1),
+        [
+          "SEARCH reports USING INDEX reports_ungrouped (service_id=?)",
+          "SCAN json_tree EXISTS VIRTUAL TABLE INDEX 1:",
+        ]
+      ),
+      (
         groupWindowCountsQuery(
           deploy: DeployID(rawValue: 1), release: one, before: kept, after: kept),
         [
@@ -1050,13 +1057,55 @@ let launch = ReportLaunch(
   }
 }
 
+/// `status` leads to it, so it is one whose frame says that its file could not be read: not one whose file was missing,
+/// whatever words an app sent with it, nor one from before the errors it tells of.
+@Test func theNewestReportOfAnUnreadableFileIsFoundByItsFramesNaming() async throws {
+  try await withStore { store, _ in
+    let found = try await store.write { tx -> (all: [Int64?], ids: [Int64]) in
+      _ = try tx.insertProject(slug: "shop")
+      let service = try tx.ensureService(project: ProjectID(rawValue: 1), name: "ios").id
+      let release = try tx.release(service: service, version: "1", build: "1", debugIDs: [])
+      let file = DebugID(kind: .elf, id: "c0ffee")
+      func add(_ naming: Naming, minute: Int64) throws -> Int64 {
+        let frame = NativeFrame(
+          binary: "unreadable", offset: 1, function: "{\"unreadable\":1}", file: nil, line: nil,
+          naming: naming)
+        let read = Symbolication.done(
+          Resolved(
+            outcome: .crash, unreadTrace: nil,
+            exceptions: [
+              Thrown(type: "unreadable", message: "unreadable", frames: [.native(frame)])
+            ]))
+        return try tx.db.insert(
+          """
+          INSERT INTO reports (service_id, release_id, instance, received_at, kind, dedupe_key, blob_key, symbolication,
+          counts) VALUES (\(service.rawValue), \(release.rawValue), 'i', \(minute * 60_000_000), 'androidExit',
+          (SELECT COUNT(*) FROM reports), 'k', \(try storedJSON(read)), 1)
+          """)
+      }
+      let ids = try [
+        add(.unreadable(file, why: .malformed), minute: 1),
+        add(.unreadable(file, why: .pastItsBudget), minute: 5),
+        add(.noSymbolFile(file), minute: 6),
+      ]
+      let all = try [0, 5, 6].map {
+        try tx.read.newestReportOfAnUnreadableFile(service: service, since: $0)?.rawValue
+      }
+      return (all, ids)
+    }
+    #expect(found.all == [found.ids[1], found.ids[1], nil])
+  }
+}
+
 /// A brief reads three of a group's reports, or a setup item's a few of a service's in no group, of what may be a million,
 /// each with its JSON: the index gives their order, and none is sorted.
 @Test func theReportsABriefReadsAreReadInTheirIndexsOrder() async throws {
   try await withStore { store, _ in
     let read = sampleReportsQueries(of: GroupID(rawValue: 1), newest: 2)
     let ungrouped = keptUngroupedReportsQuery(service: ServiceID(rawValue: 1), limit: 10)
-    for query in [read.first, read.newest, ungrouped] {
+    let unreadable = newestReportOfAnUnreadableFileQuery(
+      service: ServiceID(rawValue: 1), since: 1)
+    for query in [read.first, read.newest, ungrouped, unreadable] {
       let plan = try await store.storedValues(["detail"], "EXPLAIN QUERY PLAN \(sql: query)")
         .flatMap { $0 }
       let sorts = plan.contains { $0.contains("TEMP B-TREE") }

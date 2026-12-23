@@ -158,7 +158,7 @@ func aClientsTextInTheStatusEndsNoFieldAndBeginsNoLine(crafted: String) throws {
   let library = DebugID(kind: .elf, id: "c0ffee")
   let week = UnsymbolicatedWeek(
     Unsymbolicated(errors: 2, missing: [library]), lastMinute: now.minute - 1,
-    newest: ReportID(rawValue: 7), gaps: [library])
+    newestUnreadable: nil, gaps: [library])
   let quarter = try #require(SamplingRate(rawValue: 0.25))
   func past(_ held: Double?) -> StatusLine {
     .rowsPastBudget(
@@ -283,12 +283,13 @@ private func evidence(
 
 /// The unsymbolicated errors of a week outlast the gap their files were: once none is missing the setup brief says
 /// nothing of them, so the line names no brief and says when it goes. A file that was there and could not be read is no
-/// gap, and leaves each later crash unread too, so the line names the report that says why.
-@Test func unsymbolicatedErrorsWhoseFilesAreThereNameTheReportThatSaysWhy() {
+/// gap, and leaves each later crash unread too, so where there is one the line names the report that says why.
+@Test func unsymbolicatedErrorsNameTheReportThatSaysWhyAFileCouldNotBeRead() {
   let files = (1...5).map { DebugID(kind: .elf, id: "file\($0)") }
-  func line(awaiting gaps: [DebugID], newest: ReportID? = ReportID(rawValue: 7)) -> String {
+  func line(awaiting gaps: [DebugID], unreadable: ReportID? = nil) -> String {
     let week = UnsymbolicatedWeek(
-      Unsymbolicated(errors: 7, missing: files), lastMinute: now.minute - 1, newest: newest,
+      Unsymbolicated(errors: 7, missing: files), lastMinute: now.minute - 1,
+      newestUnreadable: unreadable,
       gaps: gaps)
     let answer = text([.unsymbolicated(StatusPlace(project: "shop", service: "api"), week)], [])
     return answer.split(separator: "\n").last.map(String.init) ?? ""
@@ -302,7 +303,7 @@ private func evidence(
   // some missing and some not, however few
   let two = UnsymbolicatedWeek(
     Unsymbolicated(errors: 7, missing: [files[0], files[1]]), lastMinute: now.minute - 1,
-    newest: ReportID(rawValue: 7), gaps: [files[1]])
+    newestUnreadable: nil, gaps: [files[1]])
   let fewer = text([.unsymbolicated(StatusPlace(project: "shop", service: "api"), two)], [])
   #expect(fewer.contains(#" "elf file2","elf file1" "#), "\(fewer)")
   #expect(
@@ -311,16 +312,21 @@ private func evidence(
   #expect(!line(awaiting: files).contains("those still missing first"), "all of them are missing")
   let settled = line(awaiting: [])
   #expect(!settled.contains("vigil brief"), "\(settled)")
-  let uploaded =
-    "none is missing now, as each was uploaded, before these errors or since, or its binary declared symbol-less. An "
-    + "uploaded file that could not be read leaves its release's later crashes unread too"
+  let missing =
+    "none is missing now, as each was uploaded, before these errors or since, or its binary declared symbol-less"
   let goes = ". These errors stay unread, and this line goes at 2026-12-17T21:59:00Z"
+  #expect(settled.hasSuffix(missing + goes), "\(settled)")
+  let unreadable =
+    ". A file that was there could not be read, and leaves its release's later crashes unread too: vigil event --id 7, "
+    + "the newest error it left unread, says why (does_not_parse, has_no_slice_of_its_id or past_its_budget)"
+  let there = line(awaiting: [], unreadable: ReportID(rawValue: 7))
+  #expect(there.hasSuffix(missing + unreadable + goes), "\(there)")
+  // of files still missing beside one that could not be read, the line leads to both
+  let both = line(awaiting: [files[4]], unreadable: ReportID(rawValue: 7))
   #expect(
-    settled.hasSuffix(
-      uploaded + ": vigil event --id 7, the newest error, says of such a file why (does_not_parse, "
-        + "has_no_slice_of_its_id or past_its_budget)" + goes), "\(settled)")
-  let noneKept = line(awaiting: [], newest: nil)
-  #expect(noneKept.hasSuffix(uploaded + goes), "\(noneKept)")
+    both.hasSuffix(
+      "vigil brief --id setup-shop lists them, each with its step, as many as a brief holds"
+        + unreadable), "\(both)")
 }
 
 /// The row of one service's newest deploy, by field.

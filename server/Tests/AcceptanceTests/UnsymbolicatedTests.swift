@@ -402,7 +402,8 @@ func platformCrash(_ number: Int, version: String, build: String? = nil) throws 
       let line = try #require(settled.first)
       #expect(line.words.contains("none is missing now, "), "\(line.words)")
       #expect(!line.words.contains("vigil brief"), "\(line.words)")
-      #expect(line.words.contains(": vigil event --id 1, the newest error, "), "\(line.words)")
+      // the file only came later, and the report's `event` says that it was missing
+      #expect(!line.words.contains("vigil event"), "\(line.words)")
       #expect(try await !brief(server, token: agent, "setup-shop").contains(libcrasher))
     }
     try await withServer(in: folder, clockOffsetSeconds: 8 * daySeconds) { server in
@@ -415,7 +416,8 @@ func platformCrash(_ number: Int, version: String, build: String? = nil) throws 
 }
 
 /// A file that was there and could not be read is no gap of the release step, and its uploader was told nothing: `status`
-/// names the newest error it left unread, whose `event` says why.
+/// names the newest error it left unread, whose `event` says why, and no newer one whose file was missing, beside the
+/// brief that lists that file and once it is there.
 @Test func statusLeadsToWhyAnUploadedFileNamedNothing() async throws {
   try await withServer { server in
     let key = try await createProject(server, "shop")
@@ -427,10 +429,23 @@ func platformCrash(_ number: Int, version: String, build: String? = nil) throws 
     let uploaded = try await uploadSymbolFile(server, ci: ci, project: "shop", costly)
     try #require(uploaded.status == 200)
     try await send(server, key: key, (1...2).map { obfuscatedCrash(pid: $0, mapID: otherMapID) })
-    let standing = try await status(server, token: agent).standing
-    let unsymbolicated = standing.first { $0.line == "unsymbolicated" }
-    let line = try #require(unsymbolicated)
-    #expect(line.words.contains(": vigil event --id 2, the newest error, "), "\(line.words)")
+    try await send(server, key: key, [try nativeCrash(pid: 3)])
+    func words() async throws -> String {
+      let standing = try await status(server, token: agent).standing
+      let unsymbolicated = standing.first { $0.line == "unsymbolicated" }
+      return try #require(unsymbolicated).words
+    }
+    let why = "vigil event --id 2, the newest error it left unread, says why"
+    let both = try await words()
+    #expect(both.contains("1 still missing: vigil brief --id setup-shop"), "\(both)")
+    #expect(both.contains(why), "\(both)")
+    let library = try await uploadSymbolFile(
+      server, ci: ci, project: "shop", fixture("symbolicate/libcrasher.so"))
+    try #require(library.status == 200)
+    let there = try await words()
+    #expect(there.contains("none is missing now, "), "\(there)")
+    #expect(there.contains(why), "\(there)")
+    #expect(try await event(server, token: agent, 3).lacked.contains("\(libcrasher) missing"))
     #expect(
       try await event(server, token: agent, 2).lacked == ["\(otherMapID) past_its_budget"])
   }

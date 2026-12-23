@@ -399,14 +399,16 @@ private struct StandingLine {
         + (unread.awaited.isEmpty || unread.settled.isEmpty ? "" : ", those still missing first")
         + (unread.awaited.isEmpty
           ? ": none is missing now, as each was uploaded, before these errors or since, or its binary declared "
-            + "symbol-less. An uploaded file that could not be read leaves its release's later crashes unread too"
-            + (unread.newest.map {
-              ": vigil event --id \($0.rawValue), the newest error, says of such a file why (does_not_parse, "
-                + "has_no_slice_of_its_id or past_its_budget)"
-            } ?? "")
-            + ". These errors stay unread, and this line goes at \(shown(unread.endsAt))"
+            + "symbol-less"
           : ", \(unread.awaited.count) still missing: vigil brief --id \(setupPrefix)\(place.project) lists them, "
             + "each with its step, as many as a brief holds")
+        + (unread.newestUnreadable.map {
+          ". A file that was there could not be read, and leaves its release's later crashes unread too: vigil event "
+            + "--id \($0.rawValue), the newest error it left unread, says why (does_not_parse, has_no_slice_of_its_id "
+            + "or past_its_budget)"
+        } ?? "")
+        + (unread.awaited.isEmpty
+          ? ". These errors stay unread, and this line goes at \(shown(unread.endsAt))" : "")
     case .tooManyOperationNames(let place, let newest):
       name = "tooManyOperationNames"
       self.place = place
