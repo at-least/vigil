@@ -98,7 +98,7 @@ public struct TooMuchWork: Error, Equatable, Sendable, CustomStringConvertible {
 public let baseBytes = 64 << 20
 public let baseSteps = 16 << 20
 /// What each byte read may spend beyond the base. The native fixtures under server/testdata hold at most 11.1
-/// bytes and take 1.3 steps a byte (a dSYM of a small Swift app); this package's own test build, 156 MB with its debug
+/// bytes and take 2.3 steps a byte (a dSYM of a small Swift app); this package's own test build, 156 MB with its debug
 /// info, holds 1,040 MiB at its most, 7 bytes a byte, where the process grew by 860. An R8 mapping of 66 MB, the size of the
 /// largest seen of a real app, was synthesized to be read once: 32,540 classes and 390,480 methods, their names,
 /// arguments, lines and headers as R8 writes them, spend 3.7 bytes and 1.6 steps a byte, 230 of the 1,071 MiB and 105

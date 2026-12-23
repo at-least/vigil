@@ -254,6 +254,28 @@ public enum Crafted {
       ], data: info + abbrev + line)
   }
 
+  /// An ELF library of some `size` bytes and one compile unit, whose name takes half of them and whose functions, of 5
+  /// bytes each, the other half: each has its code in one empty range list, whose addresses count from the unit's.
+  public static func elfRangesOfALongNamedUnit(size: Int) -> [UInt8] {
+    // DW_TAG_compile_unit, children: DW_AT_name (string), DW_AT_low_pc (addr); DW_TAG_subprogram, no children:
+    // DW_AT_ranges (sec_offset)
+    let abbrev: [UInt8] =
+      [1, 0x11, 1, 0x03, 0x08, 0x11, 0x01, 0, 0] + [2, 0x2e, 0, 0x55, 0x17, 0, 0] + [0]
+    let root =
+      [1] + [UInt8](repeating: UInt8(ascii: "a"), count: size / 2) + [0] + le64(0x10)
+    let functions = [[UInt8]](repeating: [2] + le32(0), count: size / 10).joined()
+    let body = le16(4) + le32(0) + [8] + root + functions + [0]
+    let info = le32(body.count) + body
+    return elf(
+      [
+        ElfSection(name: ".text", type: 1, flags: 0x6, offset: 0, size: 16),
+        ElfSection(name: ".debug_info", type: 1, offset: 0, size: info.count),
+        ElfSection(name: ".debug_abbrev", type: 1, offset: info.count, size: abbrev.count),
+        ElfSection(
+          name: ".debug_ranges", type: 1, offset: info.count + abbrev.count, size: 16),
+      ], data: info + abbrev + [UInt8](repeating: 0, count: 16))
+  }
+
   /// An R8 mapping (`# pg_map_id: mapID`) whose class `a` has `count` methods all obfuscated to `a`, with no line.
   public static func mappingOfOneName(count: Int, mapID: String) -> [UInt8] {
     var text = "# pg_map_id: \(mapID)\ncom.example.Main -> a:\n"

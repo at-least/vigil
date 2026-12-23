@@ -46,6 +46,28 @@ func storage(_ name: String) -> UnsafeRawPointer? {
   #expect(budget.stepsSpent < 2_000_000)
 }
 
+/// 10,000 functions of a unit whose name has 50,000 bytes each have a range list, whose addresses count from the unit's:
+/// its root is read a few times and not for each of them.
+@Test func aUnitsRootIsNotReadForEachRangeList() throws {
+  let bytes = Crafted.elfRangesOfALongNamedUnit(size: 100_000)
+  var budget = WorkBudget(reading: bytes.count)
+  try readTable(bytes, budget: &budget)
+  #expect(budget.stepsSpent < 500_000)
+}
+
+/// The bytes of a string are given back once it is let go, so its scan is drawn in steps, which never are.
+@Test func theScanOfAStringIsDrawnInSteps() throws {
+  let text = [UInt8](repeating: UInt8(ascii: "a"), count: 1_000) + [0]
+  var budget = WorkBudget(reading: 0)
+  var cursor = ByteCursor(text, order: .little, name: "test")
+  #expect(try cursor.readCString(budget: &budget).utf8.count == 1_000)
+  #expect(budget.stepsSpent >= 1_000)
+  var strings = StringTable(text[...], unterminated: .refused)
+  let before = budget.stepsSpent
+  #expect(try strings.string(at: 0, budget: &budget)?.utf8.count == 1_000)
+  #expect(budget.stepsSpent - before >= 1_000)
+}
+
 /// A 1 MB file whose compressed symbol table claims 960 MB.
 @Test func aCompressedSectionPastTheBudgetIsRefused() {
   let bytes = Crafted.elfCompressedRelocations(count: 1, claim: 960_000_000)

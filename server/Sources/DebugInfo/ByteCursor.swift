@@ -176,11 +176,12 @@ struct ByteCursor {
     return value
   }
 
-  /// Draws the string's bytes, scanned and copied.
+  /// Draws the string's bytes, and a step for each of them scanned.
   mutating func readCString(budget: inout WorkBudget) throws(ParseError) -> String {
     guard let nul = bytes[offset..<end].firstIndex(of: 0) else {
       throw error("underflow")
     }
+    try budget.draw(steps: nul - offset)
     try budget.draw(bytes: inString(nul - offset))
     let text = String(decoding: bytes[offset..<nul], as: UTF8.self)
     offset = nul + 1
@@ -213,7 +214,7 @@ struct StringTable {
   }
 
   /// The string at `start`, counted from the table's start; nil past the table, or with no NUL where that is refused.
-  /// Draws the bytes scanned and copied of each string decoded.
+  /// Draws the bytes of each string decoded, and a step for each byte scanned.
   mutating func string(at start: Int, budget: inout WorkBudget) throws(ParseError) -> String? {
     if let known = decoded[start] {
       return known
@@ -228,6 +229,7 @@ struct StringTable {
       return nil
     }
     let end = nul ?? bytes.endIndex
+    try budget.draw(steps: end - first)
     try budget.draw(bytes: inString(end - first) + inTable(Int.self, String.self))
     let text = String(decoding: bytes[first..<end], as: UTF8.self)
     decoded[start] = text

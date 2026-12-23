@@ -38,7 +38,6 @@ struct DWARFSections {
 struct Tag: Equatable {
   let code: UInt64
 
-  static let compileUnit = Tag(code: 0x11)
   static let inlinedSubroutine = Tag(code: 0x1d)
   static let subprogram = Tag(code: 0x2e)
 }
@@ -217,6 +216,8 @@ struct Unit {
   let offsetWidth: OffsetWidth
   let addressSize: Int
   fileprivate(set) var bases: UnitBases
+  /// What the offsets of a range list count from: the address the unit's root gives, 0 where it gives none.
+  fileprivate(set) var baseAddress: UInt64 = 0
 }
 
 struct DWARF {
@@ -342,6 +343,8 @@ struct DWARF {
         unit.bases = try rootBases(
           of: unit, info: info, sections: sections, order: order, budget: &budget)
       }
+      unit.baseAddress = try baseAddress(
+        of: unit, info: info, sections: sections, order: order, budget: &budget)
       try budget.draw(bytes: inArray(Unit.self))
       units.append(unit)
     }
@@ -353,17 +356,35 @@ struct DWARF {
     of unit: Unit, info: [UInt8], sections: DWARFSections, order: ByteOrder,
     budget: inout WorkBudget
   ) throws(ParseError) -> UnitBases {
-    let reader = EntryDecoder(sections: sections, order: order, unit: unit, bases: nil)
+    let decoder = EntryDecoder(sections: sections, order: order, unit: unit, bases: nil)
     var r = ByteCursor(
       info, order: order, name: "decoding dwarf section info", from: unit.entries.lowerBound,
       to: unit.entries.upperBound)
-    guard case .entry(let root) = try reader.read(&r, budget: &budget) else {
+    guard case .entry(let root) = try decoder.read(&r, budget: &budget) else {
       return UnitBases()
     }
     return UnitBases(
       address: root.sectionOffset(.addrBase) ?? 0,
       stringOffsets: root.sectionOffset(.strOffsetsBase) ?? 0,
       rangeLists: root.sectionOffset(.rnglistsBase) ?? 0)
+  }
+
+  /// The root's address, once its bases are known, which it may be given by an index with. The root is read here once
+  /// for the unit, as it may be as long as the file and each of the unit's functions may ask for its address; 0 where the
+  /// unit is empty or begins with a null entry.
+  private static func baseAddress(
+    of unit: Unit, info: [UInt8], sections: DWARFSections, order: ByteOrder,
+    budget: inout WorkBudget
+  ) throws(ParseError) -> UInt64 {
+    var entries = EntryCursor(
+      decoder: EntryDecoder(sections: sections, order: order, unit: unit, bases: unit.bases),
+      cursor: ByteCursor(
+        info, order: order, name: "decoding dwarf section info", from: unit.entries.lowerBound,
+        to: unit.entries.upperBound))
+    guard case .entry(let root)? = try entries.next(budget: &budget) else {
+      return 0
+    }
+    return root.address(.entryPC) ?? root.address(.lowPC) ?? 0
   }
 
   private static func abbreviationTable(
@@ -701,39 +722,20 @@ extension DWARF {
       case .rangeListOffset(let v): offset = v
       default: return []
       }
-      let root = try rootAddresses(of: e, in: unit, budget: &budget)
       return try rangeList(
-        lists, at: offset, base: root.base, addressBase: root.addressBase,
+        lists, at: offset, base: unit.baseAddress, addressBase: unit.bases.address,
         addressSize: unit.addressSize, budget: &budget)
     }
     guard let offset = e.sectionOffset(.ranges), let ranges = sections.ranges else {
       return []
     }
-    let base = try rootAddresses(of: e, in: unit, budget: &budget).base
     guard offset <= ranges.count else {
       throw ParseError(
         "invalid range offset \(Int64(bitPattern: offset)) (max \(ranges.count))")
     }
     return try rangeList(
-      legacy: ranges, at: Int(offset), base: base, addressSize: unit.addressSize, budget: &budget)
-  }
-
-  /// The base address of `e`'s unit, which a range list's offsets count from, and the start of its .debug_addr
-  /// entries; both 0 where the unit begins with a null entry.
-  private func rootAddresses(of e: Entry, in unit: Unit, budget: inout WorkBudget)
-    throws(ParseError) -> (base: UInt64, addressBase: UInt64)
-  {
-    var root = e
-    if e.tag != .compileUnit {
-      var entries = entries(of: unit)
-      guard case .entry(let first) = try entries.next(budget: &budget) else {
-        return (0, 0)
-      }
-      root = first
-    }
-    return (
-      root.address(.entryPC) ?? root.address(.lowPC) ?? 0, root.sectionOffset(.addrBase) ?? 0
-    )
+      legacy: ranges, at: Int(offset), base: unit.baseAddress, addressSize: unit.addressSize,
+      budget: &budget)
   }
 
   private func rangeList(

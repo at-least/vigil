@@ -222,6 +222,9 @@ func crafted() -> [Input] {
       kind: .symbolFile, name: "elf-shared-line",
       bytes: Crafted.elfSharedLineProgram(units: 5_000, rows: 20_000)),
     Input(
+      kind: .symbolFile, name: "elf-ranges-of-a-long-named-unit",
+      bytes: Crafted.elfRangesOfALongNamedUnit(size: 2_000_000)),
+    Input(
       kind: .symbolFile, name: "elf-compressed-symtab",
       bytes: Crafted.elfCompressedRelocations(count: 1, claim: 240_000_000)),
     Input(
