@@ -175,6 +175,10 @@ private func makeService(_ server: Server, key: String, _ service: String, rate:
 /// The least rate a service can have. The SDK draws for each trace, so one in a million of these tests' is sampled there.
 private let oneInAMillion = "0.000001"
 
+/// What a failure says that such a draw gives too.
+private let orADraw: Comment =
+  "a draw under the rate, one in a million for each trace, gives the same failure"
+
 /// A request's trace is sent whole when anything in it fails, at a rate that samples none; and one with no problem is not.
 @Test func aProblemsTraceIsSentWholeWhateverTheRate() async throws {
   try await withServerOnTheMachinesClock { server in
@@ -193,7 +197,7 @@ private let oneInAMillion = "0.000001"
       }
     }
     let agent = try await createToken(server, "daily-agent")
-    #expect(try await readTrace(server, token: agent, callersTrace(1)).operations.isEmpty)
+    #expect(try await readTrace(server, token: agent, callersTrace(1)).operations.isEmpty, orADraw)
     let whole = try await readTrace(server, token: agent, callersTrace(2)).operations
     #expect(whole.map(\.name) == ["GET /cart", "SELECT cart"])
     #expect(whole.map(\.outcome) == ["ok", "failed"])
@@ -202,8 +206,8 @@ private let oneInAMillion = "0.000001"
     #expect(whole.map(\.parent) == ["?", "1"])
     // the failure counts for itself, and the request it was in for nothing
     let sampling = try traceSampling(server, callersTrace(2)).operations
-    #expect(sampling.map(\.weight) == [0, 1])
-    #expect(sampling.map(\.sampled) == [0, 0])
+    #expect(sampling.map(\.weight) == [0, 1], orADraw)
+    #expect(sampling.map(\.sampled) == [0, 0], orADraw)
   }
 }
 
@@ -237,7 +241,8 @@ private let oneInAMillion = "0.000001"
     #expect(sampling.map(\.sampled) == [1, 1])
     #expect(sampling.map(\.weight) == [1, 1])
     let other = try await readTrace(server, token: agent, callersTrace(2))
-    #expect(other.operations.isEmpty, "outside billing's sample, and so outside shop-api's")
+    // outside billing's sample, and so outside shop-api's
+    #expect(other.operations.isEmpty, orADraw)
   }
 }
 
