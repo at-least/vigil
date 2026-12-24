@@ -82,7 +82,7 @@ private func connected(toPort port: Int) throws -> Int32 {
     throw HarnessError(description: "port \(port) took no connection")
   }
   // an answer that never comes fails the test at this bound instead of holding it
-  var bound = timeval(tv_sec: 20, tv_usec: 0)
+  var bound = timeval(tv_sec: numericCast(hangLimit.components.seconds), tv_usec: 0)
   unsafe setsockopt(
     connection, SOL_SOCKET, SO_RCVTIMEO, &bound, socklen_t(MemoryLayout<timeval>.size))
   return connection
@@ -99,8 +99,14 @@ private func statusAnswered(toHead head: [UInt8], on connection: Int32) throws -
   var buffer = [UInt8](repeating: 0, count: 4_096)
   while !received.contains(UInt8(ascii: "\n")) {
     let count = unsafe recv(connection, &buffer, buffer.count, 0)
+    guard count >= 0 else {
+      throw HarnessError(
+        description:
+          unsafe "no answer to the head \(asked) within \(hangLimit), or its read failed: \(String(cString: strerror(errno)))"
+      )
+    }
     guard count > 0 else {
-      throw HarnessError(description: "no answer to the head \(asked)")
+      throw HarnessError(description: "the connection ended before an answer to the head \(asked)")
     }
     received += buffer[..<count]
   }
