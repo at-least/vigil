@@ -268,7 +268,9 @@ one after it. Of a batch of 200 lines and 60 operations, stored beside 300,000 l
   lives. The cost, stated: that process sends the one unanswered batch until it is stored, so all it records meanwhile
   waits behind it, the oldest of it dropped past `maxRecorderBytes`, and a stop or a deploy of the server loses the batch
   and what waited.
-- `groups(id, service_id, fingerprint, title, outcome, first_release_id, first_release_is_swept, UNIQUE(service_id, fingerprint))`,
+- `groups(id, service_id, fingerprint, title, outcome, first_release_id, first_release_is_swept, seen_day,
+  UNIQUE(service_id, fingerprint))`, `seen_day` the last on which an event of it was counted (written once a day), by which it
+  is swept (6.3),
   `first_release_id` the release of its first production report, or where that one was swept, as
   `first_release_is_swept` says, the first of its others: new_error reads both (`isNewIn`); the fingerprint is the
   SHA-256 of the outcome and each exception's type with its innermost `framesPerFingerprint` deciding frames (function names, or the
@@ -305,7 +307,8 @@ one after it. Of a batch of 200 lines and 60 operations, stored beside 300,000 l
   whether its release had room for its id or not, the first `maxMissingListed` of them and how many they were, as an app's key is enough to send an error that
   lacks any number: what adds them up says how many files were lacked "at least" where a row names fewer than it counts,
   and an earlier release's error that lacked a file past those is not said to have hidden a group), `group_installs(group, hour, release, instance)`, an hour's of a release capped at `installsPerHour`,
-  `group_shares(group, dimension, value, count)` over `os_version` and `device_model`, `operation_minutes(service, name,
+  `group_shares(group, dimension, value, count)` over `os_version` and `device_model`, the first `maxShareValues` values of
+  each and the rest counted as `(other)`, as any copy of an app sends any text as either, `operation_minutes(service, name,
   minute, release, origin, count, failed, over_budget, durations JSON, problems)`, kept in its key's order (`WITHOUT
   ROWID`), as every read adds up a name's minutes (`count`, `failed`, `over_budget` (of those that ended ok, so one that
   did both counts once) and `durations`, a histogram of fixed buckets, `durationBuckets`, from which a percentile is
@@ -773,7 +776,8 @@ no quote.
   body, one JSON object as MCP's tools/call takes (the CLI sends it so; a query's arguments are the URL's query), since
   the HTTP parser answers a URL past its length with no words; it is counted in its own transaction; a refused one is
   counted after it.
-- **The setup item** is `setup-<project slug>`. A gap is a production release's (one a production instance sent; a
+- **The setup item** is `setup-<project slug>`. A gap is a production release's (one a production instance sent, and that
+  a call named in the kept days, as every install of an older one is silent; a
   batch of another environment names no debug id, as a debug build's binaries are not the release step's): an app's
   live release with no registration, no deploy made since it was live, a server's deploy with none, or
   a debug id of the app's own with no symbol file. Its brief lists each gap with the step that fills it, the project's name in the step's URL,
@@ -1526,8 +1530,8 @@ installs.
   the other minutes, and `keepPerHour` an hour), for whoever fills the gap to read. The keep rule is a pure function of
   the counts.
 - Rules and counts read only the aggregates, never report, line or operation rows, so a sweep cannot make a group look
-  resolved: a row of `group_releases` goes with its release alone, or a swept count would read as new and open a false
-  new_error.
+  resolved: a row of `group_releases` goes with its release or with its whole group alone, or a swept count would read as
+  new and open a false new_error.
 - Distinct installs are an exact set of up to `installsPerHour` per group, release and hour, said as at least that many
   past it (section 4): no rule needs more than a small exact count, so no HyperLogLog.
 - Reports, their launches, bodies, lines, operations, batches and their counts (the count minutes, the installs' hours, `project_days`,
@@ -1535,12 +1539,18 @@ installs.
   `rowsAPage` at a time, then each older day's directory of bodies (`<kind>/<project>/YYYY/MM/DD`, walked as the directories that exist). The sweep never deletes a minute an undecided verification still reads
   (`earliestMinuteRead`, the window before of a look at its window's end): that bound holds it, whether the sweep runs
   before a look or after it. Symbol files are never swept: an old build stays on phones for months.
-- After the counts go the releases of apps that nobody registered and no call named since the bound of both began
-  (`sweepReleases`): of a longer keeping there is no need, as their events and counts are gone by the same `keptDays`. With
+- After the counts go the groups that no event was counted of since the bound of both began (`sweepGroups`), with their
+  shares and their rows of `group_releases`, in any release, a registered one too: an app's key makes any number of groups, and
+  nothing else would bound them. Its reports and its events' counts are gone by the same `keptDays`, so no window has any of
+  it, and one that is met again is a new one: a verdict may call it a new error. One that a finding names stays, whatever the
+  finding's state, as a brief reads it and a later look tells by it that the error returned. A brief of a crash rate, and the
+  events of a release added up, so say those of the groups that are kept.
+- After the groups go the releases of apps that nobody registered and no call named since the bound of both began
+  (`sweepReleases`): of a longer keeping there is no need, as their events and counts are gone by then too. With
   each go its installs, its debug ids and its rows of `group_releases`. A group that was first met in one is of the first of its
   other releases from then on, and holds that it was met before it (`first_release_is_swept`): it is new to no look and to no
   daily pass, as else a crash of a tester's build would be a new error of the release after it, that one's commits its
-  suspects, and a brief says that its first release is no longer kept. One that has no other goes too, with its shares: met again it is new, as nothing is left of it. A release that a finding's group
+  suspects, and a brief says that its first release is no longer kept. One that was met in no other had no event since either, and went before them. A release that a finding's group
   was met in stays, as the brief names it, and so do a registered one and a server's, which are deploys that later ones are
   compared with. What a page reads beside what it deletes is the findings, and the entries of `releases_unregistered` of the
   releases that they keep.

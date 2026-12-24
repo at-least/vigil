@@ -311,7 +311,7 @@ struct SweepLine: JournalEvent {
   /// The counts a minute, and the installs that met a group in an hour.
   var minutes: Int
   var installs: Int
-  /// Those nobody registered that no call named for the kept days, and the groups met in such alone.
+  /// Those nobody registered that no call named for the kept days, and the groups that no event was counted of for as long.
   var releases: Int
   var groups: Int
   /// The transactions that deleted those rows.

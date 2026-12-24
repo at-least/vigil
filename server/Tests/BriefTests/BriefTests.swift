@@ -1810,3 +1810,12 @@ func operationBrief(sampling sample: Sample) -> Brief {
   #expect(operation(.failureRate).contains("No sample is of the 9 problems of the operation"))
   #expect(operation(.duration).contains("the 9 runs of the operation that were no problem"))
 }
+
+@Test func aBriefSaysWhatTheValuesCountedTogetherAre() {
+  var brief = groupBrief(
+    .newError, opening: .look(Look(deploy: deploy, evidence: evidence(), found: newError(12))))
+  #expect(!render(brief).contains(otherShares))
+  brief.ranOn = [Share(dimension: "device_model", value: otherShares, count: 40)]
+  #expect(
+    render(brief).contains("\n(other) is every value past the first \(maxShareValues) that came"))
+}

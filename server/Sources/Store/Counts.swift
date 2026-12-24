@@ -72,14 +72,16 @@ func added(to column: String) -> SQL {
 }
 
 extension WriteTx {
-  /// The group of the fingerprint, adding it with `release` as the release of its first production report.
+  /// The group of the fingerprint, adding it with `release` as the release of its first production report, which arrived at
+  /// `now`.
   public func group(
-    service: ServiceID, fingerprint: String, title: String, outcome: Outcome, release: ReleaseID
+    service: ServiceID, fingerprint: String, title: String, outcome: Outcome, release: ReleaseID,
+    at now: Timestamp
   ) throws -> GroupID {
     try db.execute(
       """
-      INSERT INTO groups (service_id, fingerprint, title, outcome, first_release_id)
-      VALUES (\(service.rawValue), \(fingerprint), \(title), \(outcome.rawValue), \(release.rawValue))
+      INSERT INTO groups (service_id, fingerprint, title, outcome, first_release_id, seen_day)
+      VALUES (\(service.rawValue), \(fingerprint), \(title), \(outcome.rawValue), \(release.rawValue), \(now.day))
       ON CONFLICT DO NOTHING
       """)
     guard
@@ -102,7 +104,8 @@ extension WriteTx {
   }
 
   /// Adds `count` errors of the instance to their group's counts; answers the group's in the release, these counted. A
-  /// server's have no launch, and so no share of an OS version or a device model.
+  /// server's have no launch, and so no share of an OS version or a device model. A group holds `maxShareValues` values of
+  /// each, the first that came, and counts the others as `otherShares`.
   public func countErrors(
     _ count: Int, in group: GroupID, release: ReleaseID, instance: String, launch: ReportLaunch?,
     at now: Timestamp
@@ -119,6 +122,11 @@ extension WriteTx {
       VALUES (\(group.rawValue), \(release.rawValue), \(count))
       ON CONFLICT DO UPDATE SET \(sql: added(to: "events"))
       """)
+    // written once a day
+    try db.execute(
+      """
+      UPDATE groups SET seen_day = \(now.day) WHERE id = \(group.rawValue) AND seen_day < \(now.day)
+      """)
     try db.execute(
       """
       INSERT INTO group_installs (group_id, hour, release_id, instance)
@@ -131,8 +139,11 @@ extension WriteTx {
     for (dimension, value) in shares ?? [] {
       try db.execute(
         """
-        INSERT INTO group_shares (group_id, dimension, value, count)
-        VALUES (\(group.rawValue), \(dimension), \(value), \(count))
+        INSERT INTO group_shares (group_id, dimension, value, count) SELECT \(group.rawValue), \(dimension),
+        iif(EXISTS (SELECT 1 FROM group_shares WHERE group_id = \(group.rawValue) AND dimension = \(dimension)
+            AND value = \(value))
+          OR (SELECT COUNT(*) FROM group_shares WHERE group_id = \(group.rawValue) AND dimension = \(dimension)
+            AND value <> \(otherShares)) < \(maxShareValues), \(value), \(otherShares)), \(count) WHERE true
         ON CONFLICT DO UPDATE SET \(sql: added(to: "count"))
         """)
     }

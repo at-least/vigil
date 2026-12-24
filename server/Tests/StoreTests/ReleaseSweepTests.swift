@@ -38,9 +38,12 @@ private func fill(_ tx: WriteTx) throws {
       [NamedDebugID(DebugID(kind: .elf, id: "0a"), binary: nil)], to: release)
     return release
   }
-  func meet(_ title: String, in releases: ReleaseID...) throws -> GroupID {
+  func meet(_ title: String, in releases: ReleaseID..., at time: Timestamp = first) throws
+    -> GroupID
+  {
     let group = try tx.group(
-      service: app, fingerprint: title, title: title, outcome: .crash, release: releases[0])
+      service: app, fingerprint: title, title: title, outcome: .crash, release: releases[0],
+      at: time)
     for release in releases {
       try tx.db.execute(
         "INSERT INTO group_releases VALUES (\(group.rawValue), \(release.rawValue), 1)")
@@ -59,7 +62,8 @@ private func fill(_ tx: WriteTx) throws {
   _ = try made("a server's", of: api, build: "")
   for title in ["a", "b", "c"] { _ = try meet(title, in: alone) }
   _ = try meet("of two that go", in: alone, other)
-  _ = try meet("of one that stays", in: alone, other, again, registered)
+  _ = try meet(
+    "of one that stays", in: alone, other, again, registered, at: first.adding(2 * day))
   let found = try meet("found", in: named)
   try tx.db.execute(
     """
@@ -76,6 +80,7 @@ private func fill(_ tx: WriteTx) throws {
 /// Whoever has an app names releases without end, so one that nobody registered goes with what hangs on it once no call named
 /// it for the kept days, in pages, whatever a page ends after. A registered one stays, a server's, and one with a group a
 /// finding is of; a group that was first met in one that goes is of the first of its others, and told from one first met there.
+/// The groups that were met in none but such ones have no event of the kept days, and go before them.
 @Test(arguments: [1, 2, 3, 1_000]) func releasesThatNobodyRanGoWithWhatHangsOnThem(rows: Int)
   async throws
 {
@@ -113,6 +118,66 @@ private func fill(_ tx: WriteTx) throws {
   }
 }
 
+/// A group whose last event is of a day before the kept ones goes with what hangs on it, in pages, whatever a page ends after,
+/// and one of a day later stays, as does one that a finding names, however old. One met again after it went is a new one.
+@Test(arguments: [1, 2, 3, 1_000]) func aGroupThatNobodyMetInTheKeptDaysGoesWithWhatHangsOnIt(
+  rows: Int
+) async throws {
+  try await withStore { store, _ in
+    let (project, app, release) = try await store.write { tx in
+      let project = try #require(try tx.insertProject(slug: "shop"))
+      let app = try tx.ensureService(project: project, name: "ios").id
+      return (
+        project, app,
+        try tx.register(service: app, version: "1", build: "1", commits: [], at: first)
+      )
+    }
+    @Sendable func meet(_ title: String, at time: Timestamp) async throws -> GroupID {
+      try await store.write { tx in
+        let group = try tx.group(
+          service: app, fingerprint: title, title: title, outcome: .crash, release: release,
+          at: time)
+        _ = try tx.countErrors(
+          1, in: group, release: release, instance: "i",
+          launch: ReportLaunch(osVersion: "18", deviceModel: "a", appBinaries: [], sampledAt: nil),
+          at: time)
+        return group
+      }
+    }
+    func titles() async throws -> [String] {
+      try await store.storedRows("groups", ["title"]).map { String($0[0].dropFirst("TEXT ".count)) }
+    }
+    let old = try await meet("the last moment of the day before", at: first.adding(-1))
+    _ = try await meet("the day's first moment", at: first)
+    _ = try await meet("met again", at: first.adding(-day))
+    _ = try await meet("met again", at: first.adding(day))
+    // the worker reads a report of the day before late: the day does not go back
+    _ = try await meet("met again", at: first.adding(-1))
+    let named = try await meet("named by a finding", at: first.adding(-day))
+    try await store.write { tx in
+      _ = try tx.db.execute(
+        """
+        INSERT INTO findings (project_id, subject, state, opened_at, evidence) VALUES (\(project.rawValue),
+        json_object('group', json_object('id', \(named.rawValue))), '{}', 1, '{}')
+        """)
+    }
+    var swept = Swept()
+    for _ in 0..<200 {
+      let page = try await store.write { tx in
+        try tx.sweepPage(eventsBefore: first, aggregatesBefore: first.adding(day), rows: rows)
+      }
+      guard let page else { break }
+      swept += page
+    }
+    #expect(swept.groups == 1)
+    #expect(try await titles() == ["the day's first moment", "met again", "named by a finding"])
+    #expect(try await store.storedRows("group_shares", ["value"]).count == 6)
+    #expect(try await store.storedRows("group_releases", ["events"]).count == 3)
+    #expect(
+      try await meet("the last moment of the day before", at: first.adding(day)) != old)
+  }
+}
+
 /// A page reads what it deletes, the entries of the index of those left out by a finding, and the findings: no release that
 /// stays for another reason, and no group.
 @Test func aPageOfReleasesThatNobodyRanReadsNoOther() async throws {
@@ -121,6 +186,13 @@ private func fill(_ tx: WriteTx) throws {
     let byGroup = "(group_id=?)"
     let ofList = ["SCAN json_each VIRTUAL TABLE INDEX 1:"]
     let cases: [(SQL, [String])] = [
+      (
+        groupsNobodyMet(since: 1, limit: 10),
+        [
+          "SEARCH groups USING COVERING INDEX groups_by_day (seen_day<?)",
+          "SEARCH findings USING COVERING INDEX findings_by_group (<expr>=?)",
+        ]
+      ),
       (
         releasesNobodyNamed(since: 1, limit: 10),
         [
@@ -148,7 +220,8 @@ private func fill(_ tx: WriteTx) throws {
       #expect(read == steps, "\(statement.text)")
     }
     let writes: [SQL] = [
-      groupsMovedOn(releases), "DELETE FROM releases WHERE id IN (\(sql: releases))",
+      "DELETE FROM groups WHERE id IN (\(sql: releases))", groupsMovedOn(releases),
+      "DELETE FROM releases WHERE id IN (\(sql: releases))",
     ]
     for statement in writes {
       let scanned = try await store.storedValues(["detail"], "EXPLAIN QUERY PLAN \(sql: statement)")

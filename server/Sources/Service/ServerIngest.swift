@@ -441,7 +441,7 @@ private struct ServerBatchWrite {
   private func group(_ key: GroupKey) throws -> GroupID {
     try tx.group(
       service: service.id, fingerprint: key.fingerprint, title: key.title, outcome: key.outcome,
-      release: release)
+      release: release, at: now)
   }
 
   /// Stores a span when its part is kept, and counts it unless it was stored before. One that is a problem's context

@@ -801,7 +801,8 @@ in the next line of that kind, however much later that comes, and by none where 
   of an operation's name.
 - `sweep` (`reports`, `operations`, `lines`, `batches`, `minutes`, `installs`, `releases`, `groups`, `pages`, `days`, `duration_ms`,
   `longest_step_ms`): what the daily pass deleted, once a day: rows (`releases` are apps' that nobody
-  registered and no call named for the kept days, `groups` those met in such alone), in how many transactions (`pages`), and `days`, how
+  registered and no call named for the kept days, `groups` those that no event was counted of for as long and that no finding
+  names), in how many transactions (`pages`), and `days`, how
   many days' folders of bodies; and how long it took. The watchdog is fed after each page and folder, so it is
   `longest_step_ms`, the longest of them with its wait for the writer, that must stay far under `WatchdogSec`
   (deploy/vigil.service). One that a stop or a failure ended after its first page says what it came to, one that ended before that writes no line,

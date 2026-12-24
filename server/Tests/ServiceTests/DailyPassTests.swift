@@ -67,7 +67,8 @@ private func opened(_ service: Service, at time: Timestamp) async throws -> [Str
         events: Int, installs: Int = 1, at time: Timestamp = now.adding(-day)
       ) throws -> GroupID {
         let group = try tx.group(
-          service: service, fingerprint: title, title: title, outcome: outcome, release: release)
+          service: service, fingerprint: title, title: title, outcome: outcome, release: release,
+          at: now)
         for install in 0..<installs {
           _ = try tx.countErrors(
             install == 0 ? events - installs + 1 : 1, in: group, release: release,
@@ -249,5 +250,29 @@ private func batches(_ service: Service) async throws -> [String] {
     #expect(next.sweep?.days == 1)
     #expect(try await batches(service).isEmpty)
     #expect(!FileManager.default.fileExists(atPath: bodies.path))
+  }
+}
+
+/// The daily pass takes the groups by the same `keptDays` as their reports and counts, whether a release that stays met them.
+@Test func theDailyPassTakesAGroupThatNobodyMetInTheKeptDays() async throws {
+  try await withService { service, app, _ in
+    try await service.store.write { tx in
+      let old = now.adding(-Int64(keptDays + 1) * day)
+      let release = try tx.register(service: app, version: "1", build: "1", commits: [], at: old)
+      for (title, time) in [
+        ("of the day before the kept ones", old),
+        ("of the first kept day", now.adding(-Int64(keptDays) * day)),
+        ("of a minute ago", now.adding(-60_000_000)),
+      ] {
+        let group = try tx.group(
+          service: app, fingerprint: title, title: title, outcome: .crash, release: release,
+          at: time)
+        _ = try tx.countErrors(
+          1, in: group, release: release, instance: "i", launch: nil, at: time)
+      }
+    }
+    try await service.dailyPass(now: now, did: { _ in }, wentOn: {})
+    let titles = try await service.store.storedRows("groups", ["title"])
+    #expect(titles == [["TEXT of the first kept day"], ["TEXT of a minute ago"]])
   }
 }

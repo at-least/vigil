@@ -138,13 +138,14 @@ private func move(
   return state
 }
 
-/// The project's production releases as they are now, each with as many of its missing symbol files as a setup brief shows,
+/// The project's production releases that a call named in the kept days, as they are now, each with as many of its missing symbol files as a setup brief shows,
 /// and whether it holds as many debug ids as one may and was named in the last `untrackedWeek`.
 func productionReleases(of project: ProjectID, _ tx: ReadTx, now: Timestamp) throws
   -> [ProductionRelease]
 {
   try tx.productionReleases(
-    project: project, missing: maxGaps, seenFrom: now.adding(-untrackedWeek).day)
+    project: project, missing: maxGaps, keptFrom: now.day - Int64(keptDays),
+    seenFrom: now.adding(-untrackedWeek).day)
 }
 
 /// The setup gaps of the releases.

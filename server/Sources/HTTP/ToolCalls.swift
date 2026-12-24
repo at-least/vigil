@@ -272,8 +272,9 @@ extension Routes {
       APIError(
         status: .notFound, code: .notFound,
         detail:
-          "\(project)'s \(service) has no group \(group.rawValue): vigil groups --project \(project) --service "
-          + "\(service) lists them", parameter: "group")
+          "\(project)'s \(service) has no group \(group.rawValue), and one that no finding names goes "
+          + "\(keptDays) days after its last event: vigil groups --project \(project) --service \(service) lists them",
+        parameter: "group")
     case .noOperation(let name, let project, let service):
       APIError(
         status: .notFound, code: .notFound,

@@ -122,7 +122,7 @@ public let maxErrorsPerServerBatch = 10_240
 
 /// The most problems the count records of one batch say together: what a row of counts holds, as one record of more would
 /// be cut there. It is far past what a process can meet in the minutes they count. However many such batches come, a row
-/// stays at `maxStoredCount`, a group's events in one release among them, which are kept as long as the release.
+/// stays at `maxStoredCount`, a group's events in one release among them, which are kept as long as both.
 let maxCountedProblems = maxStoredCount
 
 /// A line written in no span.

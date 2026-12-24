@@ -650,10 +650,11 @@ let launch = ReportLaunch(
       _ = try tx.ensureService(project: project, name: "ios")
       let release = try tx.ensureRelease(service: service, version: "1", build: "1", at: now)
       let group = try tx.group(
-        service: service, fingerprint: "f", title: "t", outcome: .crash, release: release)
+        service: service, fingerprint: "f", title: "t", outcome: .crash, release: release, at: now)
       #expect(
         try tx.group(
-          service: service, fingerprint: "f", title: "t", outcome: .crash, release: release)
+          service: service, fingerprint: "f", title: "t", outcome: .crash, release: release, at: now
+        )
           == group)
       return try (0...installsPerHour).map { try tx.countError(report($0, release), in: group) }
     }
@@ -914,7 +915,8 @@ private func files(_ ids: ClosedRange<Int>) -> [DebugID] {
       try tx.upsertSymbolFile(project: project, debugID: all[0], blobKey: "s", at: now)
       _ = try tx.declareSymbolless("libvendor.so", project: project, reason: "x", at: now)
       func releases(from day: Int64) throws -> [ProductionRelease] {
-        try tx.read.productionReleases(project: project, missing: 3, seenFrom: day)
+        try tx.read.productionReleases(
+          project: project, missing: 3, keptFrom: now.day, seenFrom: day)
       }
       let found = try releases(from: now.day)
       #expect(found.map(\.version) == ["1", "2"])
@@ -925,6 +927,74 @@ private func files(_ ids: ClosedRange<Int>) -> [DebugID] {
         ])
       #expect(found.map(\.isFull) == [true, false])
       #expect(try releases(from: now.day + 1).map(\.isFull) == [false, false], "no call named it")
+    }
+  }
+}
+
+/// A project's releases are read of the kept days alone, whoever registered or deployed them, and each is told from one that
+/// a later deploy replaced though that deploy's own release is not among them.
+@Test func aReleaseThatNoCallNamedInTheKeptDaysIsNoneOfTheProjects() async throws {
+  try await withStore { store, _ in
+    let day: Int64 = 86_400_000_000
+    try await store.write { tx in
+      _ = try tx.insertProject(slug: "a")
+      _ = try tx.ensureService(project: project, name: "android")
+      for (version, last) in [("1", 0), ("2", -1), ("3", 0)] as [(String, Int64)] {
+        let at = now.adding(-9 * day)
+        let release = try tx.register(
+          service: service, version: version, build: "1", commits: [], at: at)
+        _ = try tx.addInstall(1, to: release, at: at)
+        // 3 is no deploy yet, and it is live since
+        if version != "3" {
+          _ = try tx.insertDeploy(
+            of: release, at: at.adding(day), range: .unknown(reason: .notRegistered),
+            verification: .made(firstLookAt: now))
+        }
+        _ = try tx.ensureRelease(
+          service: service, version: version, build: "1", at: now.adding(last * day))
+      }
+      try tx.db.execute("UPDATE releases SET live_at = \(now.adding(-9 * day).rawValue)")
+      func found(from kept: Int64) throws -> [String] {
+        try tx.read.productionReleases(project: project, missing: 3, keptFrom: kept, seenFrom: kept)
+          .map { "\($0.version) \($0.isReplaced)" }
+      }
+      #expect(try found(from: now.day - 1) == ["1 true", "2 true", "3 true"])
+      #expect(try found(from: now.day) == ["1 true", "3 true"])
+      #expect(try found(from: now.day + 1) == [])
+    }
+  }
+}
+
+/// Any copy of an app sends any text as its OS version and its device model, each a row of the group: the first
+/// `maxShareValues` of each are counted by themselves, also when they come again, and every other one together.
+@Test func aGroupHoldsAMostOfValuesOfADimensionAndCountsTheOthersTogether() async throws {
+  try await withStore { store, _ in
+    try await store.write { tx in
+      _ = try tx.insertProject(slug: "a")
+      _ = try tx.ensureService(project: project, name: "android")
+      let release = try tx.ensureRelease(service: service, version: "1", build: "1", at: now)
+      let group = try tx.group(
+        service: service, fingerprint: "f", title: "t", outcome: .crash, release: release, at: now)
+      func meet(os: String, model: String) throws {
+        _ = try tx.countErrors(
+          1, in: group, release: release, instance: "i",
+          launch: ReportLaunch(
+            osVersion: os, deviceModel: model, appBinaries: [], sampledAt: nil), at: now)
+      }
+      for place in 0..<maxShareValues + 5 {
+        try meet(os: "made up \(place)", model: "Pixel 8")
+      }
+      try meet(os: "made up 0", model: "Pixel 8")
+      try meet(os: "another", model: "Pixel 9")
+      let shares = try tx.read.shares(of: group, limit: 1_000)
+      func counted(_ dimension: String) -> [String] {
+        shares.rows.filter { $0.dimension == dimension }.map { "\($0.value) \($0.count)" }
+      }
+      let versions = counted("os_version")
+      #expect(versions.count == maxShareValues + 1)
+      #expect(versions.first == "(other) 6")
+      #expect(versions.contains("made up 0 2"))
+      #expect(counted("device_model") == ["Pixel 8 \(maxShareValues + 6)", "Pixel 9 1"])
     }
   }
 }
@@ -980,7 +1050,7 @@ private func files(_ ids: ClosedRange<Int>) -> [DebugID] {
         of: release, at: now, range: .unknown(reason: .baseline),
         verification: .made(firstLookAt: now))
       _ = try tx.group(
-        service: service, fingerprint: "f", title: "t", outcome: .crash, release: release)
+        service: service, fingerprint: "f", title: "t", outcome: .crash, release: release, at: now)
       let finding = try tx.openFinding(
         project: project, regression: newError(group), deploy: deploy, look: evidence, by: "vigil",
         at: now)
@@ -1039,7 +1109,7 @@ private func files(_ ids: ClosedRange<Int>) -> [DebugID] {
       for (index, one) in made.enumerated() {
         let group = try tx.group(
           service: service, fingerprint: "\(index)", title: "t", outcome: one.outcome,
-          release: releases[one.of.hasPrefix("old") ? 0 : 1])
+          release: releases[one.of.hasPrefix("old") ? 0 : 1], at: now)
         try tx.db.execute(
           """
           INSERT INTO error_minutes (group_id, release_id, minute, count)
@@ -1105,7 +1175,7 @@ private func files(_ ids: ClosedRange<Int>) -> [DebugID] {
       _ = try tx.ensureService(project: project, name: "ios")
       let release = try tx.ensureRelease(service: service, version: "1", build: "1", at: now)
       let group = try tx.group(
-        service: service, fingerprint: "f", title: "t", outcome: .crash, release: release)
+        service: service, fingerprint: "f", title: "t", outcome: .crash, release: release, at: now)
       for id: Int64 in [1, 2] {
         _ = try tx.insertReport(
           service: service, release: release, instance: "i1", at: now, kind: .androidExit,
@@ -1527,19 +1597,24 @@ private func files(_ ids: ClosedRange<Int>) -> [DebugID] {
           "MATERIALIZE",
           "SEARCH unsymbolicated_minutes USING COVERING INDEX sqlite_autoindex_unsymbolicated_minutes_1 (release_id=? AND minute>? AND minute<?)",
           "LIST",
-          "SEARCH releases USING COVERING INDEX sqlite_autoindex_releases_1 (service_id=?)",
+          "SEARCH releases USING COVERING INDEX releases_by_day (service_id=?)",
           "SCAN file VIRTUAL TABLE INDEX 3:", "SCAN lacked",
         ] + ofMissingFiles + ["SCAN told", "SCAN (subquery-7)"]
       ),
       (
-        productionReleasesQuery(project, missing: 20, seenFrom: 1),
+        productionReleasesQuery(project, missing: 20, keptFrom: 1, seenFrom: 1),
         [
-          ofServices, "SEARCH releases USING INDEX sqlite_autoindex_releases_1 (service_id=?)",
-          "SEARCH deploys USING INDEX sqlite_autoindex_deploys_1 (release_id=?) LEFT-JOIN",
+          "MATERIALIZE", ofServices, "CORRELATED",
+          "SEARCH deploys USING INTEGER PRIMARY KEY (rowid=?)", "CORRELATED",
+          "SEARCH of USING COVERING INDEX releases_by_day (service_id=?)",
+          "SEARCH made USING COVERING INDEX sqlite_autoindex_deploys_1 (release_id=?)",
+          "SCAN newest",
+          "SEARCH services USING INTEGER PRIMARY KEY (rowid=?)",
+          "SEARCH releases USING INDEX releases_by_day (service_id=? AND seen_day>?)",
+          "SEARCH deploys USING COVERING INDEX sqlite_autoindex_deploys_1 (release_id=?) LEFT-JOIN",
           "CORRELATED",
           "SEARCH release_installs USING COVERING INDEX sqlite_autoindex_release_installs_1 (release_id=?)",
-          "SCAN (subquery-10)",
-        ] + ofDebugIDs + ofDebugIDs + ["SCAN (subquery-6)"]
+        ] + ofDebugIDs + ofDebugIDs + ["SCAN (subquery-9)"]
       ),
       (
         dueDeployQuery(DeployID(rawValue: 1)),
@@ -1586,7 +1661,7 @@ private func files(_ ids: ClosedRange<Int>) -> [DebugID] {
         unnamedGroupsQuery(project: project, minutes: kept, limit: 3),
         [
           "MATERIALIZE", ofWindow, "LIST",
-          "SEARCH releases USING COVERING INDEX sqlite_autoindex_releases_1 (service_id=?)",
+          "SEARCH releases USING COVERING INDEX releases_by_day (service_id=?)",
           "LIST", ofServices, "SCAN week",
         ] + ofNamedGroups
       ),
@@ -1629,7 +1704,7 @@ private func files(_ ids: ClosedRange<Int>) -> [DebugID] {
       }
       let group = try tx.group(
         service: services[0].id, fingerprint: "f", title: "t", outcome: .crash,
-        release: services[0].release)
+        release: services[0].release, at: now)
       let done = try storedJSON(
         Symbolication.done(Resolved(outcome: .crash, unreadTrace: nil, exceptions: [])))
       func add(_ service: Int, _ symbolication: SQL, blob: String? = "k", group: GroupID? = nil)
@@ -2121,7 +2196,7 @@ private let storedLook = (
         verification: .made(firstLookAt: now))
       // whose service is a group's finding's
       let made = try tx.group(
-        service: service, fingerprint: "f", title: "t", outcome: .crash, release: release)
+        service: service, fingerprint: "f", title: "t", outcome: .crash, release: release, at: now)
       #expect(made == group)
       try tx.setVerification(verification, of: deploy)
       let findings = try written.map {
@@ -2180,7 +2255,7 @@ private let storedLook = (
         of: release, at: now, range: .unknown(reason: .baseline),
         verification: .made(firstLookAt: now))
       _ = try tx.group(
-        service: service, fingerprint: "f", title: "t", outcome: .crash, release: release)
+        service: service, fingerprint: "f", title: "t", outcome: .crash, release: release, at: now)
       try tx.setVerification(verification, of: deploy)
       let finding = try tx.openFinding(
         project: project, regression: found, deploy: deploy, look: evidence, by: "vigil", at: now)
@@ -2256,7 +2331,8 @@ private let storedLook = (
       let second = try tx.ensureRelease(service: service, version: "2", build: "2", at: now)
       for fingerprint in ["f", "g"] {
         let group = try tx.group(
-          service: service, fingerprint: fingerprint, title: "t", outcome: .crash, release: first)
+          service: service, fingerprint: fingerprint, title: "t", outcome: .crash, release: first,
+          at: now)
         try tx.db.execute(
           """
           INSERT INTO error_minutes (group_id, release_id, minute, count)
@@ -2299,7 +2375,7 @@ private let storedLook = (
       _ = try tx.ensureService(project: project, name: "ios")
       let release = try tx.ensureRelease(service: service, version: "1", build: "1", at: now)
       let group = try tx.group(
-        service: service, fingerprint: "f", title: "t", outcome: .crash, release: release)
+        service: service, fingerprint: "f", title: "t", outcome: .crash, release: release, at: now)
       let ids = try (0..<3).map { _ in
         try tx.openUntracked(
           project: project,
@@ -2348,7 +2424,8 @@ private let storedLook = (
         releases[service] = release
         try tx.countUnit(service: service, release: release, at: now, weight: Estimated(weight: 1))
         let group = try tx.group(
-          service: service, fingerprint: "f", title: "t", outcome: .crash, release: release)
+          service: service, fingerprint: "f", title: "t", outcome: .crash, release: release, at: now
+        )
         let report = WaitingReport(
           id: ReportID(rawValue: service.rawValue), projectID: project, serviceID: service,
           releaseID: release, instance: "i", receivedAt: now, kind: .androidExit,
@@ -2408,7 +2485,7 @@ private let storedLook = (
       for (index, outcome) in outcomes.enumerated() {
         let group = try tx.group(
           service: service, fingerprint: "f\(index)", title: outcome.rawValue, outcome: outcome,
-          release: release)
+          release: release, at: now)
         let report = WaitingReport(
           id: ReportID(rawValue: Int64(index + 1)), projectID: project, serviceID: service,
           releaseID: release,
@@ -2731,9 +2808,9 @@ private let storedLook = (
         of: second, at: now, range: .unknown(reason: .notRegistered),
         verification: .made(firstLookAt: now))
       let group = try tx.group(
-        service: service, fingerprint: "f", title: "t", outcome: .crash, release: first)
+        service: service, fingerprint: "f", title: "t", outcome: .crash, release: first, at: now)
       let new = try tx.group(
-        service: service, fingerprint: "n", title: "t", outcome: .crash, release: second)
+        service: service, fingerprint: "n", title: "t", outcome: .crash, release: second, at: now)
       for group in [group, new] {
         _ = try tx.countErrors(
           1, in: group, release: second, instance: "i", launch: nil, at: now)
@@ -2907,7 +2984,8 @@ private let storedLook = (
           of: release, at: now, range: .unknown(reason: .notRegistered),
           verification: .made(firstLookAt: now))
         let group = try tx.group(
-          service: service, fingerprint: version, title: "t", outcome: .crash, release: release)
+          service: service, fingerprint: version, title: "t", outcome: .crash, release: release,
+          at: now)
         for (minute, count) in [(-1, 3), (0, 40), (9, 500)] as [(Int64, Int)] {
           try tx.db.execute(
             """
@@ -3006,7 +3084,8 @@ private let storedLook = (
       let release = try tx.ensureRelease(service: service, version: "1", build: "1", at: now)
       for (title, events) in [("one", 1), ("three", 3), ("two", 2)] {
         let group = try tx.group(
-          service: service, fingerprint: title, title: title, outcome: .crash, release: release)
+          service: service, fingerprint: title, title: title, outcome: .crash, release: release,
+          at: now)
         for index in 0..<events {
           _ = try tx.countError(
             WaitingReport(
@@ -3036,7 +3115,8 @@ private let storedLook = (
       _ = try tx.ensureService(project: project, name: "shop-api")
       let release = try tx.ensureRelease(service: service, version: "1", build: "", at: now)
       let group = try tx.group(
-        service: service, fingerprint: "one", title: "one", outcome: .loggedError, release: release)
+        service: service, fingerprint: "one", title: "one", outcome: .loggedError, release: release,
+        at: now)
       for (count, isHeld) in [(maxStoredCount - 1, false), (1, true), (maxStoredCount, true)] {
         let events = try tx.countErrors(
           count, in: group, release: release, instance: "i", launch: launch, at: now)

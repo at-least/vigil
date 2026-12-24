@@ -1037,7 +1037,7 @@ private func ingest(_ plan: IngestPlan, by service: Service) async throws -> Ing
     try await service.store.write { tx in
       let release = try tx.ensureRelease(service: app, version: "1", build: "1", at: now)
       let group = try tx.group(
-        service: app, fingerprint: "f", title: "t", outcome: .crash, release: release)
+        service: app, fingerprint: "f", title: "t", outcome: .crash, release: release, at: now)
       let id = try #require(
         try tx.insertReport(
           service: app, release: release, instance: "i-1", at: now, kind: .metricKitDiagnostic,

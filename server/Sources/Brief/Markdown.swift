@@ -324,6 +324,10 @@ func markdown(_ brief: Brief, _ trim: Trim) -> String {
           "\($0.dimension) \(name($0.value)): \(problems($0.count))"
         }
         .joined(separator: "\n"))
+    if brief.ranOn.rows.prefix(trim.rows).contains(where: { $0.value == otherShares }) {
+      out +=
+        "\n\(otherShares) is every value past the first \(maxShareValues) that came of its dimension, counted together.\n"
+    }
     if let (shown, count) = cutOf(brief.ranOn, trim) {
       cuts.append("what its events ran on: the first \(shown) of \(count) shown")
     }

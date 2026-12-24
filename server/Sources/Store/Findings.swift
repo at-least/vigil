@@ -201,12 +201,15 @@ public struct ProductionRelease: Equatable, Sendable {
 extension ReadTx {
   /// The project's releases a production install sent or that were deployed (a server's, which has no install), or a
   /// production report named (as an exit record does the release before an update, whose installs may never reach the
-  /// server), by id, each with the first `limit` of its missing symbol files: any copy of an app may name
-  /// `maxDebugIDsPerRelease` of each of `maxNewReleasesPerDay` releases a day, which are counted and never read.
-  public func productionReleases(project: ProjectID, missing limit: Int, seenFrom day: Int64) throws
-    -> [ProductionRelease]
-  {
-    try db.rows(productionReleasesQuery(project, missing: limit, seenFrom: day)).map { row in
+  /// server), and that a call named on the day `keptFrom` or later, by id, each with the first `limit` of its missing symbol files:
+  /// any copy of an app may name `maxDebugIDsPerRelease` of each of `maxNewReleasesPerDay` releases a day, which are counted
+  /// and never read.
+  public func productionReleases(
+    project: ProjectID, missing limit: Int, keptFrom: Int64, seenFrom day: Int64
+  ) throws -> [ProductionRelease] {
+    try db.rows(
+      productionReleasesQuery(project, missing: limit, keptFrom: keptFrom, seenFrom: day)
+    ).map { row in
       ProductionRelease(
         service: try row["service"], version: try row["version"], build: try row["build"],
         isLive: try row["is_live"], isRegistered: try row["is_registered"],
@@ -217,25 +220,32 @@ extension ReadTx {
   }
 }
 
-/// The read of `ReadTx.productionReleases`.
-func productionReleasesQuery(_ project: ProjectID, missing limit: Int, seenFrom day: Int64) -> SQL {
+/// The read of `ReadTx.productionReleases`. A service's newest deploy is read apart, as no call may have named its release for
+/// the kept days while its users run the one before.
+func productionReleasesQuery(
+  _ project: ProjectID, missing limit: Int, keptFrom: Int64, seenFrom day: Int64
+) -> SQL {
   let missing: SQL = """
     FROM release_debug_ids AS ids WHERE ids.release_id = releases.id
     AND \(sql: isMissingFile(of: project, kind: "ids.kind", id: "ids.debug_id", binary: "ids.binary"))
     """
   return """
+    WITH newest AS MATERIALIZED (SELECT id AS service_id, (SELECT at FROM deploys WHERE id = (SELECT MAX(made.id)
+      FROM releases AS of JOIN deploys AS made ON made.release_id = of.id WHERE of.service_id = services.id)) AS at
+      FROM services WHERE project_id = \(project.rawValue))
     SELECT services.name AS service, releases.version, releases.build,
     releases.registered_at IS NOT NULL AS is_registered,
     deploys.id IS NOT NULL OR releases.live_at IS NOT NULL AS is_live,
-    COALESCE(releases.live_at < MAX(deploys.at) OVER (PARTITION BY releases.service_id), 0) AS is_replaced,
+    COALESCE(releases.live_at < newest.at, 0) AS is_replaced,
     (SELECT COUNT(*) \(sql: missing)) AS missing,
     (SELECT json_group_array(json_object('kind', kind, 'id', debug_id, 'binary', binary)) FROM
       (SELECT ids.kind, ids.debug_id, ids.binary \(sql: missing) ORDER BY ids.kind, ids.debug_id LIMIT \(limit))
     ) AS first_missing,
     releases.debug_ids >= \(maxDebugIDsPerRelease) AND releases.seen_day >= \(day) AS is_full
-    FROM releases JOIN services ON services.id = releases.service_id
+    FROM newest JOIN services ON services.id = newest.service_id
+    CROSS JOIN releases ON releases.service_id = services.id AND releases.seen_day >= \(keptFrom)
     LEFT JOIN deploys ON deploys.release_id = releases.id
-    WHERE services.project_id = \(project.rawValue) AND (deploys.id IS NOT NULL OR releases.debug_ids > 0
+    WHERE (deploys.id IS NOT NULL OR releases.debug_ids > 0
       OR EXISTS (SELECT 1 FROM release_installs WHERE release_id = releases.id)) ORDER BY releases.id
     """
 }

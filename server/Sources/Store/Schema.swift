@@ -90,6 +90,10 @@ let schema: [SQL] = [
     UNIQUE ("service_id", "version", "build")
   )
   """,
+  // `status`, the work list and a brief read those that a call named in the kept days, beside every deploy there ever was
+  """
+  CREATE INDEX "releases_by_day" ON "releases"("service_id", "seen_day")
+  """,
   // the sweep asks for those that no call named for the kept days, beside every one that did
   """
   CREATE INDEX "releases_unregistered" ON "releases"("seen_day") WHERE \(sql: isUnregistered)
@@ -181,7 +185,7 @@ let schema: [SQL] = [
   CREATE INDEX "batch_launches_by_release" ON "batch_launches"("release_id")
   """,
   // `first_release_id` is the first of the kept releases that met it, and `first_release_is_swept` whether the one that met it
-  // first is no longer kept, so that it is new in no release
+  // first is no longer kept, so that it is new in no release; `seen_day` is the last day on which an event of it was counted
   """
   CREATE TABLE "groups" (
     "id" INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -191,11 +195,16 @@ let schema: [SQL] = [
     "outcome" TEXT NOT NULL,
     "first_release_id" INTEGER NOT NULL REFERENCES "releases"("id") ON DELETE CASCADE,
     "first_release_is_swept" INTEGER NOT NULL DEFAULT 0,
+    "seen_day" INTEGER NOT NULL,
     UNIQUE ("service_id", "fingerprint")
   )
   """,
   """
   CREATE INDEX "groups_by_first_release" ON "groups"("first_release_id")
+  """,
+  // the sweep asks for those that no event was counted of for the kept days, beside every one that had some
+  """
+  CREATE INDEX "groups_by_day" ON "groups"("seen_day")
   """,
   """
   CREATE TABLE "reports" (
@@ -327,6 +336,7 @@ let schema: [SQL] = [
   """
   CREATE INDEX "group_installs_by_time" ON "group_installs"("release_id", "hour")
   """,
+  // at most `maxShareValues` values of a dimension of a group, and `otherShares`
   """
   CREATE TABLE "group_shares" (
     "group_id" INTEGER NOT NULL REFERENCES "groups"("id") ON DELETE CASCADE,

@@ -35,7 +35,7 @@ extension WriteTx {
       VALUES (\(ofServer.rawValue), 1, \(deploy), '{}', '{}')
       """)
     let group = try group(
-      service: app, fingerprint: "f", title: "t", outcome: .crash, release: release)
+      service: app, fingerprint: "f", title: "t", outcome: .crash, release: release, at: start)
     try db.execute(
       "INSERT INTO group_releases VALUES (\(group.rawValue), \(release.rawValue), \(batches))")
     try db.execute(
@@ -397,8 +397,8 @@ private func reads(_ store: Store, _ statement: SQL) async throws -> [String] {
         """)
       try tx.db.execute(
         """
-        INSERT INTO groups (service_id, fingerprint, title, outcome, first_release_id)
-        SELECT 1, 'made ' || id, 't', 'crash', id FROM releases WHERE version LIKE 'made %'
+        INSERT INTO groups (service_id, fingerprint, title, outcome, first_release_id, seen_day)
+        SELECT 1, 'made ' || id, 't', 'crash', id, 1 FROM releases WHERE version LIKE 'made %'
         """)
       for statement: SQL in [
         "INSERT INTO group_shares SELECT id, 'os', '17', 1 FROM groups WHERE title = 't' AND fingerprint LIKE 'made %'",

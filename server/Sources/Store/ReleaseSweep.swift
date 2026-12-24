@@ -7,10 +7,30 @@ import OneSQLite
 let isUnregistered: SQL = "registered_at IS NULL AND build <> ''"
 
 extension WriteTx {
+  /// Deletes the next page of the groups that no event was counted of since `day` began and that no finding names, with what
+  /// hangs on them, `rows` rows at the most: nil once none is left. Their reports and the counts of their events are swept
+  /// before them. One that is met again is a new one.
+  func sweepGroups(before day: Int64, rows: Int) throws -> Swept? {
+    let going: [Int64] = try db.rows(groupsNobodyMet(since: day, limit: rows)).map {
+      try $0["id"]
+    }
+    guard !going.isEmpty else { return nil }
+    let groups = idsListed(try storedJSON(going))
+    var swept = Swept()
+    var left = rows
+    for table in ofAGroup {
+      left -= try db.execute(table.deletion(of: groups, limit: left))
+      guard left > 0 else { return swept }
+    }
+    swept.groups = try db.execute("DELETE FROM groups WHERE id IN (\(sql: groups) LIMIT \(left))")
+    return swept
+  }
+
   /// Deletes the next page of the releases that nobody registered, that no call named since `day` began and that no finding's
   /// group was met in, with what hangs on them, `rows` rows at the most: nil once none is left. Their events and counts are
-  /// swept before them, being older than their last call. A group first met in one is from then on of the first of its other
-  /// releases, and new in none (`isNewIn`), and goes where it has no other.
+  /// swept before them, being older than their last call, and so is each group that was met in none but such ones, as
+  /// `sweepGroups` ended before. A group first met in one is from then on of the first of its other releases, and new in none
+  /// (`isNewIn`).
   func sweepReleases(before day: Int64, rows: Int) throws -> Swept? {
     let going: [Int64] = try db.rows(releasesNobodyNamed(since: day, limit: rows)).map {
       try $0["id"]
@@ -29,15 +49,7 @@ extension WriteTx {
         of: releases, limit: left))
     guard left > 0 else { return swept }
     let met: [Int64] = try db.rows(groupsFirstMet(in: releases, limit: left)).map { try $0["id"] }
-    let groups = idsListed(try storedJSON(met))
-    left -= try db.execute(groupsMovedOn(groups))
-    // those that moved on are of another release now
-    let gone: SQL =
-      "SELECT id FROM groups WHERE id IN (\(sql: groups)) AND first_release_id IN (\(sql: releases))"
-    _ = try delete(
-      ReferringTable(name: "group_shares", column: "group_id").deletion(of: gone, limit: left))
-    guard left > 0 else { return swept }
-    swept.groups = try delete("DELETE FROM groups WHERE id IN (\(sql: gone) LIMIT \(left))")
+    left -= try db.execute(groupsMovedOn(idsListed(try storedJSON(met))))
     for table in ofARelease {
       _ = try delete(table.deletion(of: releases, limit: left))
     }
@@ -46,6 +58,21 @@ extension WriteTx {
       "DELETE FROM releases WHERE id IN (\(sql: releases) LIMIT \(left))")
     return swept
   }
+}
+
+/// What a group has beside its reports and the counts of its events, which are swept.
+let ofAGroup: [ReferringTable] = [
+  .init(name: "group_shares", column: "group_id"),
+  .init(name: "group_releases", column: "group_id"),
+]
+
+/// The groups that a page of `sweepGroups` takes. The `+` lets a finding be sought in `findings_by_group`, whose values are of
+/// no column.
+func groupsNobodyMet(since day: Int64, limit: Int) -> SQL {
+  """
+  SELECT id FROM groups WHERE seen_day < \(day)
+  AND NOT EXISTS (SELECT 1 FROM findings WHERE json_extract(subject, '$.group.id') = +groups.id) LIMIT \(limit)
+  """
 }
 
 /// What a release has beside its events and counts, which are swept, and its groups.
@@ -72,12 +99,14 @@ func groupsFirstMet(in releases: SQL, limit: Int) -> SQL {
   "SELECT id FROM groups WHERE first_release_id IN (\(sql: releases)) LIMIT \(limit)"
 }
 
-/// Of groups whose rows of `group_releases` in the releases that go are deleted already.
+/// Of groups whose rows of `group_releases` in the releases that go are deleted already. Each has one in another release: where
+/// it had none, its last event would be older than the last call of a release that goes, and `sweepGroups` would have taken it.
+/// So a group of none is a fault, and its NULL is refused by the column.
 func groupsMovedOn(_ groups: SQL) -> SQL {
   """
   UPDATE groups SET first_release_is_swept = 1,
   first_release_id = (SELECT MIN(release_id) FROM group_releases WHERE group_id = groups.id)
-  WHERE id IN (\(sql: groups)) AND EXISTS (SELECT 1 FROM group_releases WHERE group_id = groups.id)
+  WHERE id IN (\(sql: groups))
   """
 }
 

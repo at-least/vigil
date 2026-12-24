@@ -39,7 +39,7 @@ extension WriteTx {
     case .group(let key):
       let group = try group(
         service: sender.service, fingerprint: key.fingerprint, title: key.title,
-        outcome: key.outcome, release: sender.release)
+        outcome: key.outcome, release: sender.release, at: sender.receivedAt)
       return .group(
         group,
         inRelease: try countErrors(
