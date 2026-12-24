@@ -155,6 +155,25 @@ import VigilHarness
   }
 }
 
+/// A kill may come between the last day of a month and the month's folder, or between that and the year's: the next pass
+/// takes what is empty of a month or a year that is over, and leaves one that is not, where a body may be about to go.
+@Test func theSweepTakesTheEmptyMonthsAndYearsThatAKillLeft() async throws {
+  try await withFolder { root in
+    let blobs = Blobs(root: root)
+    let folder = blobs.root.appending(path: "reports/1")
+    for left in ["2022", "2023/11", "2024/11", "2024/12", "2025"] {
+      try FileManager.default.createDirectory(
+        at: folder.appending(path: left), withIntermediateDirectories: true)
+    }
+    // 2024-12-02
+    try blobs.deleteDays(before: 20_059) {}
+    #expect(
+      try FileManager.default.subpathsOfDirectory(atPath: folder.path).sorted() == [
+        "2024", "2024/12", "2025",
+      ])
+  }
+}
+
 @Test func aTimeBeforeTheEpochIsDatedTheHourItFallsIn() {
   // 1969-12-31T23:59:59.999999Z, the day `Timestamp.day` names -1
   let key = BlobKey.dated(

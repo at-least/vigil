@@ -1432,8 +1432,7 @@ installs.
   past it (section 4): no rule needs more than a small exact count, so no HyperLogLog.
 - Reports, their launches, bodies, lines, operations, batches and their counts (the count minutes, the installs' hours, `service_days`,
   `tool_days`) are kept `keptDays`; rows from the start of that day, by their arrival, so the sweep deletes their rows,
-  `rowsAPage` at a time, then each older day's directory of bodies (`<kind>/<project>/YYYY/MM/DD`, walked as the directories that exist), and a
-  month's or a year's directory it emptied. The sweep never deletes a minute an undecided verification still reads
+  `rowsAPage` at a time, then each older day's directory of bodies (`<kind>/<project>/YYYY/MM/DD`, walked as the directories that exist). The sweep never deletes a minute an undecided verification still reads
   (`earliestMinuteRead`, the window before of a look at its window's end): that bound holds it, whether the sweep runs
   before a look or after it. Symbol files are never swept: an old build stays on phones for months.
 - A page of the sweep is a transaction, so between two of them a batch that waits has the writer, a stop is heard and the
@@ -1441,7 +1440,8 @@ installs.
   takes the rows of every table that arrived before one time, so what is left is what a whole sweep to that time leaves,
   no batch in part; the counts go after them, each row with all that was counted in its minute, and what reads minutes
   one by one (a look, `status`, an agent's window) asks for none before the bound, while a brief adds up those there are.
-  The bodies' directories go last, each found by its own name.
+  The bodies' directories go last, each found by its own name, and the month's and the year's that is over and empty, also
+  where a kill came between it and the last that it held.
 - `project delete` goes in pages of as many rows, each table before those its rows refer to (`tablesOfAProject`): the project's
   files, then its keys, so no batch that asks after them is let in, its findings, which a list of every project's reads
   with the group or the service each is of, its other rows, and last its own row, with what came meanwhile, a batch that

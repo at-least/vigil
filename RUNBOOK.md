@@ -190,7 +190,8 @@ a vigil still runs, "A log without its database" comes first. The journal of a f
 ### 6. Seed
 
 `vigil-admin <command>` (as root) runs the CLI with the service's settings and user; `vigil-admin help`
-lists the commands. A project's and a token's name is a lower-case letter, then lower-case letters, digits and
+lists the commands. One that is refused as another connection "held this file's write lock", as may be while the daily pass
+deletes a backlog (`sweep` in the journal), is given again. A project's and a token's name is a lower-case letter, then lower-case letters, digits and
 hyphens, at most `maxNameLength`; no token is named `vigil`, the author of what vigil itself writes in a finding's log.
 
 ```
@@ -761,7 +762,8 @@ in the next line of that kind, however much later that comes, and by none where 
   `longest_step_ms`): what the daily pass deleted, once a day: rows, in how many transactions (`pages`), and `days`, how
   many days' folders of bodies; and how long it took. The watchdog is fed after each page and folder, so it is
   `longest_step_ms`, the longest of them with its wait for the writer, that must stay far under `WatchdogSec`
-  (deploy/vigil.service). One that a stop or a failure ended says what it came to, and the next pass deletes the rest. Where a day's folder cannot be deleted the pass runs again each hour, and
+  (deploy/vigil.service). One that a stop or a failure ended after its first page says what it came to, one that ended before that writes no line,
+  and the next pass deletes the rest. Where a day's folder cannot be deleted the pass runs again each hour, and
   each writes a `sweep`, its `days` those it deleted before that one, and then `daily: stopped`.
 - `tool` (`tool`, `token`, `duration_ms`, `outcome`, `bytes`): a tool call of an agent; `outcome` is ok or the error
   code, and `bytes` the answer's, a refusal's too.
