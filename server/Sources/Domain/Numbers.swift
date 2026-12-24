@@ -7,6 +7,25 @@ extension FixedWidthInteger {
   }
 }
 
+/// A whole number in a JSON that a stranger wrote, as a field's type that JSONDecoder reads. Foundation's decoder ends the
+/// process, with no error to catch, at some numbers with an exponent where an integer of 64 bits goes, or an enum of one
+/// (`0.`, 115 zeros and `9007199254740993e131`), and at none where a Double does. So this is read as a Double, which holds
+/// each whole number under 2^53 as it was written. From 2^53 on it holds the nearest, so one there is refused, as is
+/// one whose Double is a fraction and what `Value` has no room for: no line, signal or offset into a binary is as large.
+public struct WholeNumber<Value: FixedWidthInteger & Sendable>: Decodable, Equatable, Sendable {
+  public var value: Value
+
+  public init(from decoder: any Decoder) throws {
+    let container = try decoder.singleValueContainer()
+    let number = try container.decode(Double.self)
+    guard number.magnitude < 0x1p53, let value = Value(exactly: number) else {
+      throw DecodingError.dataCorruptedError(
+        in: container, debugDescription: "no whole number under 2^53 that a \(Value.self) holds")
+    }
+    self.value = value
+  }
+}
+
 // Each stands before Swift's own conversion of the same spelling wherever Domain is imported, and the package builds with
 // warnings as errors, so the compiler refuses to make a whole number of a Double by it. There is one for each type of up
 // to 64 bits, as overload resolution takes Swift's own before one written for them all, and `unavailable` would not do: it

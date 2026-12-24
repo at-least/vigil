@@ -1,4 +1,5 @@
 import Budget
+import CraftedInputs
 import Domain
 import Foundation
 import Testing
@@ -321,32 +322,60 @@ func aCauseCopiesNoFrameOfAnExceptionWithAFrameLineThatDoesNotRead(place: Int) t
   }
 }
 
-/// A crash diagnostic whose attributed thread is `depth` frames, each the one before's only subFrame.
-func payload(depth: Int) -> Data {
-  let open = #"{"binaryName":"App","offsetIntoBinaryTextSegment":1,"subFrames":["#
-  let frames =
-    String(repeating: open, count: depth - 1)
-    + #"{"binaryName":"App","offsetIntoBinaryTextSegment":1}"#
-    + String(repeating: "]}", count: depth - 1)
-  return Data(
-    (#"{"crashDiagnostics":[{"callStackTree":{"callStacks":[{"threadAttributed":true,"callStackRootFrames":["#
-      + frames + "]}]}}]}").utf8)
+/// A payload's numbers are read each as it was written, and one that is no whole number under 2^53, which no real one is
+/// past, leaves the payload unread: Foundation's decoder would end the process at the last of these.
+@Test func aPayloadsNumberIsReadWholeOrThePayloadIsNot() throws {
+  func readPayload(_ json: String) throws(Unresolved) -> SentException? {
+    try readReport(.metricKitDiagnostic, body: Data(json.utf8)).exceptions.first
+  }
+  let most = "9007199254740991"
+  let read = try #require(
+    try readPayload(
+      Crafted.metricKitPayload(frames: 1, offset: most, exceptionType: "1e1", signal: "-7")))
+  #expect(read.type == "EXC_CRASH")
+  #expect(read.message == "-7")
+  #expect(
+    read.frames == [
+      .native(
+        SentNativeFrame(
+          binary: "App", debugID: nil, offset: 9_007_199_254_740_991, isReturnAddress: false,
+          function: nil))
+    ])
+  for number in ["1.5", "9007199254740992", "1e300", "1e400", Crafted.numberThatEndsADecoder] {
+    let payloads = [
+      Crafted.metricKitPayload(frames: 1, offset: number),
+      Crafted.metricKitPayload(frames: 1, exceptionType: number),
+      Crafted.metricKitPayload(frames: 1, signal: number),
+    ]
+    for payload in payloads {
+      #expect(throws: Unresolved.notAMetricKitPayload, "\(payload)") { try readPayload(payload) }
+    }
+  }
+  #expect(throws: Unresolved.notAMetricKitPayload) {
+    try readPayload(Crafted.metricKitPayload(frames: 1, offset: "-1"))
+  }
 }
 
-/// JSONDecoder refuses JSON nested past 512 levels; the thread's first frame is 8 down and each further one 2.
-@Test func aPayloadNestedPastTheDecodersDepthIsRefused() async throws {
-  let deepest = (512 - 8) / 2 + 1
-  let read = try await Task.detached {
-    try readReport(.metricKitDiagnostic, body: payload(depth: deepest))
-  }.value
-  #expect(read.exceptions.first?.frames.count == deepest)
-  for depth in [deepest + 1, 100_000] {
-    await #expect(throws: Unresolved.notAMetricKitPayload) {
-      try await Task.detached {
-        try readReport(.metricKitDiagnostic, body: payload(depth: depth))
+/// JSONDecoder refuses JSON nested past 512 levels; the thread's first frame is 8 down and each further one 2. The deepest
+/// it takes is read on 512 KiB of stack, what a thread of Swift's concurrency has on macOS; one of Linux's has 8 MiB.
+@Test func theDeepestPayloadTheDecoderTakesIsReadOnTheLeastStackOfAThread() async {
+  func frames(_ count: Int) async -> Result<Int?, Unresolved> {
+    let body = Data(Crafted.metricKitPayload(frames: count).utf8)
+    return await withCheckedContinuation { continuation in
+      let thread = Thread {
+        continuation.resume(
+          returning: Result { () throws(Unresolved) in
+            try readReport(.metricKitDiagnostic, body: body).exceptions.first?.frames.count
+          })
       }
-      .value
+      thread.stackSize = 512 << 10
+      thread.start()
     }
+  }
+  let deepest = (512 - 8) / 2 + 1
+  #expect(await frames(deepest) == .success(deepest))
+  for deeper in [deepest + 1, 100_000] {
+    #expect(await frames(deeper) == .failure(.notAMetricKitPayload))
   }
 }
 

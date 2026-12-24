@@ -140,7 +140,7 @@ extension Routes {
       return try await withBody(
         of: request, upTo: agentCallLimitBytes, owner: .keyed,
         pastLimit: "an MCP request is at most \(agentCallLimitBytes) bytes"
-      ) { try await answerRPC(try decodableJSON($0, .takesNoGzip), token: token) }
+      ) { try await answerRPC(try CallersJSON($0), token: token) }
     } catch let refusal as RPCRefusal {
       return await refuse(request, refusal, token: token)
     } catch let refusal as APIError where refusal.status == .badRequest {
@@ -163,13 +163,13 @@ extension Routes {
       .ok, encoded(RPCReply<Empty>(id: refusal.id, result: .failure(refusal.error))))
   }
 
-  private func answerRPC(_ body: Data, token: APIToken) async throws -> Response {
+  private func answerRPC(_ body: CallersJSON, token: APIToken) async throws -> Response {
     let shape =
       #"a request is one JSON object of "jsonrpc": "2.0", an "id" that is a number or a string, and a "method", "#
       + "one of " + RPCMethod.allCases.map(\.rawValue).joined(separator: ", ")
     let id: RPCID?
     do {
-      id = try JSONDecoder().decode(RPCRequestID.self, from: body).id
+      id = try body.decoded(as: RPCRequestID.self).id
     } catch DecodingError.dataCorrupted(let context) where context.codingPath.isEmpty {
       throw RPCRefusal(
         id: nil,
@@ -186,7 +186,7 @@ extension Routes {
     }
     let named: String?
     do {
-      named = try JSONDecoder().decode(RPCRequestMethod.self, from: body).method
+      named = try body.decoded(as: RPCRequestMethod.self).method
     } catch {
       throw RPCRefusal(
         id: id,
@@ -220,7 +220,7 @@ extension Routes {
       }
       let asked: String?
       do {
-        asked = try JSONDecoder().decode(Initialize.self, from: body).params?.protocolVersion
+        asked = try body.decoded(as: Initialize.self).params?.protocolVersion
       } catch {
         throw RPCRefusal(
           id: id,
@@ -242,7 +242,7 @@ extension Routes {
     case .toolsCall:
       let call: ToolsCallParameters
       do {
-        call = try JSONDecoder().decode(ToolsCallParameters.self, from: body)
+        call = try body.decoded(as: ToolsCallParameters.self)
       } catch {
         throw RPCRefusal(
           id: id,

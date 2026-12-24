@@ -101,6 +101,30 @@ func places(
   #expect(places("let e: JSONEncoder = .init()") == ["1:22"])
 }
 
+@Test func aJSONDecoderStandsOnlyWhereTheListSaysWhy() {
+  func decoding(_ made: String, in function: String) -> String {
+    "struct S {\n  func \(function)() throws {\n    let d = \(made)\n  }\n}"
+  }
+  func refused(
+    _ target: String, _ file: String, _ function: String, _ made: String = "JSONDecoder()"
+  ) -> [String] {
+    places(
+      decoding(made, in: function), path: "server/Sources/\(target)/\(file)", target: target)
+  }
+  #expect(refused("HTTP", "Callers.swift", "decoded") == [])
+  #expect(refused("Reports", "MetricKit.swift", "readDiagnostic") == [])
+  // another function of that file, where the one that is listed makes none and is told too; another file, another target
+  #expect(refused("HTTP", "Callers.swift", "bearer") == ["3:13", "1:1"])
+  #expect(refused("HTTP", "MCP.swift", "decoded") == ["3:13"])
+  #expect(refused("Ingest", "Callers.swift", "decoded") == ["3:13"])
+  #expect(refused("HTTP", "MCP.swift", "mcp", "JSONDecoder.init()") == ["3:13"])
+  #expect(refused("HTTP", "MCP.swift", "mcp", "Foundation.JSONDecoder()") == ["3:13"])
+  #expect(places("let d: JSONDecoder = .init()", target: "HTTP") == ["1:22"])
+  // what reads the tests' own server, and a test
+  #expect(refused("VigilHarness", "Harness.swift", "listeningPort") == [])
+  #expect(places("let d = JSONDecoder()", target: "VerifyTests", isTest: true) == [])
+}
+
 @Test func aDecisionTargetReadsNoClock() {
   let text = """
     let a = Date()

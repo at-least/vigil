@@ -8,31 +8,55 @@ import MarkRuns
 private struct Payload: Decodable {
   struct CrashDiagnostic: Decodable {
     struct MetaData: Decodable {
-      var exceptionType: Int?
-      var signal: Int?
+      var exceptionType: WholeNumber<Int>?
+      var signal: WholeNumber<Int>?
       var terminationReason: String?
     }
     struct Tree: Decodable {
       struct Stack: Decodable {
         var threadAttributed: Bool?
-        var callStackRootFrames: [Node]?
+        var callStackRootFrames: Path?
       }
       var callStacks: [Stack]?
     }
     var diagnosticMetaData: MetaData?
     var callStackTree: Tree?
   }
-  /// Recursive, and bounded: JSONDecoder refuses JSON nested past 512 levels, two of them a frame (253 frames).
-  struct Node: Decodable {
-    var binaryUUID: String?
-    var binaryName: String
-    var offsetIntoBinaryTextSegment: UInt64
-    var subFrames: [Node]?
+  /// The frames of a crash's stack, which is one path: the root is the innermost frame, its one subFrame its caller. Another
+  /// root or subFrame is not read. A loop goes down the path, as a type that holds itself takes the thread's stack at each
+  /// frame: at 253 of them more, in a debug build, than the 512 KiB of a thread of Swift's concurrency on macOS.
+  struct Path: Decodable {
+    struct Frame {
+      var binaryUUID: String?
+      var binaryName: String
+      var offset: UInt64
+    }
+    private enum Key: CodingKey {
+      case binaryUUID, binaryName, offsetIntoBinaryTextSegment, subFrames
+    }
+    var frames: [Frame] = []
+
+    init(from decoder: any Decoder) throws {
+      var next = try decoder.unkeyedContainer()
+      // bounded: JSONDecoder refuses JSON nested past 512 levels, two of them a frame (253 frames)
+      while !next.isAtEnd {
+        let frame = try next.nestedContainer(keyedBy: Key.self)
+        frames.append(
+          Frame(
+            binaryUUID: try frame.decodeIfPresent(String.self, forKey: .binaryUUID),
+            binaryName: try frame.decode(String.self, forKey: .binaryName),
+            offset: try frame.decode(
+              WholeNumber<UInt64>.self, forKey: .offsetIntoBinaryTextSegment
+            ).value))
+        guard try frame.contains(.subFrames) && !frame.decodeNil(forKey: .subFrames) else { return }
+        next = try frame.nestedUnkeyedContainer(forKey: .subFrames)
+      }
+    }
   }
   var crashDiagnostics: [CrashDiagnostic]?
 }
 
-/// No budget is drawn: JSONDecoder bounds the payload's nesting, and the one loop walks a path of it.
+/// No budget is drawn: JSONDecoder bounds the payload's nesting, and the loops walk a path of it.
 func readDiagnostic(_ body: Data) throws(Unresolved) -> SentReport {
   guard isUTF8(json: body) else { throw .notAMetricKitPayload }
   let payload: Payload
@@ -45,28 +69,22 @@ func readDiagnostic(_ body: Data) throws(Unresolved) -> SentReport {
     return SentReport(outcome: .other, unreadTrace: nil, exceptions: [])
   }
   let meta = crash.diagnosticMetaData
-  let signal = meta?.signal.map { signals[$0] ?? String($0) }
+  let signal = meta?.signal.map { signals[$0.value] ?? String($0.value) }
   let message = [signal, meta?.terminationReason].compactMap { $0 }.joined(separator: ": ")
-  // a crash's stack is one path: the root is the innermost frame, its one subFrame its caller
-  var frames: [SentFrame] = []
-  var node = crash.callStackTree?.callStacks?.first { $0.threadAttributed == true }?
-    .callStackRootFrames?.first
-  // bounded: JSONDecoder refuses JSON nested past 512 levels, two of them a frame
-  while let frame = node {
-    frames.append(
-      .native(
-        SentNativeFrame(
-          binary: frame.binaryName,
-          debugID: frame.binaryUUID.map { DebugID(kind: .machO, id: $0.lowercased()) },
-          offset: frame.offsetIntoBinaryTextSegment, isReturnAddress: !frames.isEmpty,
-          function: nil)))
-    node = frame.subFrames?.first
+  let path = crash.callStackTree?.callStacks?.first { $0.threadAttributed == true }?
+    .callStackRootFrames?.frames
+  let frames = (path ?? []).enumerated().map { index, frame in
+    SentFrame.native(
+      SentNativeFrame(
+        binary: frame.binaryName,
+        debugID: frame.binaryUUID.map { DebugID(kind: .machO, id: $0.lowercased()) },
+        offset: frame.offset, isReturnAddress: index > 0, function: nil))
   }
   return SentReport(
     outcome: .crash, unreadTrace: nil,
     exceptions: [
       SentException(
-        type: meta?.exceptionType.map { machExceptions[$0] ?? String($0) } ?? "crash",
+        type: meta?.exceptionType.map { machExceptions[$0.value] ?? String($0.value) } ?? "crash",
         message: message.isEmpty ? nil : message, frames: frames)
     ])
 }

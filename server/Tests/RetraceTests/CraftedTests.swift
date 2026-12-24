@@ -120,3 +120,18 @@ import Testing
     #expect(budget.bytesSpent == (id?.rawValue.utf8.count ?? 0))
   }
 }
+
+/// A header whose line is no whole number under 2^53 is no header, as one is that does not read: Foundation's decoder would
+/// end the process at the last of these, at each report that names the mapping.
+@Test func aHeadersNumberIsReadWholeOrTheHeaderIsNot() throws {
+  func lines(_ number: String) throws -> [[Int: Int]] {
+    let mapping = try parse(Crafted.mappingOfAnOutlinesLine(number, mapID: "ab"))
+    return mapping.classes.values.flatMap { $0.members.values.joined().map(\.outlineCallsites) }
+  }
+  #expect(try lines("5") == [[1: 5]])
+  #expect(try lines("1e2") == [[1: 100]])
+  #expect(try lines("9007199254740991") == [[1: 9_007_199_254_740_991]])
+  for number in ["1.5", "-1", "9007199254740992", Crafted.numberThatEndsADecoder] {
+    #expect(try lines(number) == [[:]], "\(number)")
+  }
+}
