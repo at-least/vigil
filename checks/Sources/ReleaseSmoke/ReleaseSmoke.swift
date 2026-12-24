@@ -38,7 +38,7 @@ func releaseSmoke(inDebian: Bool) throws {
   let box =
     inDebian
     ? try Box(container: binary, packages: packages)
-    : Box(
+    : try Box(
       here: binary, data: folder,
       unit: try String(contentsOfFile: "deploy/vigil.service", encoding: .utf8))
   defer { box.remove() }
@@ -88,11 +88,11 @@ struct Box {
   private let secondsToAnswer: Int
 
   /// `unit` is the text of deploy/vigil.service.
-  init(here binary: String, data: String, unit: String) {
+  init(here binary: String, data: String, unit: String) throws {
     program = binary
     self.data = data
     listen = "127.0.0.1:0"
-    environment = .only(variables(givenByTheUnit: unit))
+    environment = .only(try variables(givenByTheUnit: unit))
     shell = ["sh", "-c"]
     container = nil
     secondsToAnswer = 60
@@ -248,8 +248,15 @@ struct Box {
 /// What the unit `text` gives its server beside the settings: systemd's `PATH`, with /bin after it, which is /usr/bin on
 /// Debian and holds the `sh` of macOS, where the tests run too, and each `Environment=` of the unit. Left out are what
 /// systemd sets for `User=` (`USER`, `LOGNAME`, `HOME`, `SHELL`), what it says of itself and the `LANG` of the box: a
-/// server that needs one of them is refused here and runs there.
-private func variables(givenByTheUnit text: String) -> [String: String] {
+/// server that needs one of them is refused here and runs there. A line is read as one assignment, without quotes; one that
+/// systemd reads otherwise, by a quote or as several, is refused.
+private func variables(givenByTheUnit text: String) throws -> [String: String] {
+  if let line = text.firstMatch(of: /(?m)^Environment=.*["' \t].*$/) {
+    throw Refused(
+      "deploy/vigil.service has the line \(line.output), want one assignment in each `Environment=` and no quote or space in "
+        + "it, as the smoke reads no other: write a line for each, or have `variables(givenByTheUnit:)` in "
+        + "checks/Sources/ReleaseSmoke/ReleaseSmoke.swift read it as systemd does")
+  }
   let set = text.matches(of: /(?m)^Environment=([^=\n]+)=(.*)$/).map {
     (String($0.output.1), String($0.output.2))
   }
