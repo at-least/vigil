@@ -421,19 +421,23 @@ private let numbersNoFieldHolds = [
   #expect(read.frames == [frame(offset: .max)])
   let odd = try readPayload(Crafted.metricKitPayload(frames: 1, offset: "9007199254740993"))
   #expect(odd?.frames == [frame(offset: 9_007_199_254_740_993)])
+  // a fraction past the digits that a Decimal holds is not seen
+  let fraction = "1." + String(repeating: "0", count: 38) + "1"
+  let whole = try readPayload(Crafted.metricKitPayload(frames: 1, offset: fraction))
+  #expect(whole?.frames == [frame(offset: 1)])
 }
 
 /// A crash is told without its signal, its exception's type or another thread, where the payload has one that cannot be
-/// read.
+/// read, and says which of the first two it was.
 @Test(arguments: numbersNoFieldHolds + ["-9223372036854775809", #""11""#])
 func aFieldThatCannotBeReadIsLostAlone(_ number: String) throws {
   let noSignal = try readPayload(Crafted.metricKitPayload(frames: 1, signal: number))
   #expect(noSignal?.type == "EXC_BAD_ACCESS")
-  #expect(noSignal?.message == nil)
+  #expect(noSignal?.message == "signal not read")
   #expect(noSignal?.frames == [frame(offset: 1)])
   let noType = try readPayload(Crafted.metricKitPayload(frames: 1, exceptionType: number))
   #expect(noType?.type == "crash")
-  #expect(noType?.message == "SIGSEGV")
+  #expect(noType?.message == "exceptionType not read: SIGSEGV")
   #expect(noType?.frames == [frame(offset: 1)])
   let otherThread =
     #"{"callStackRootFrames":[{"binaryName":"App","offsetIntoBinaryTextSegment":\#(number)}]},"#

@@ -201,8 +201,13 @@ func readDiagnostic(_ body: Data, budget: inout WorkBudget) throws(Unresolved) -
     return SentReport(outcome: .other, unreadTrace: nil, exceptions: [])
   }
   let meta = crash.diagnosticMetaData
-  let signal = meta?.signal?.value.map { signals[$0.value] ?? String($0.value) }
-  let message = [signal, meta?.terminationReason].compactMap { $0 }.joined(separator: ": ")
+  // the type is part of the group's fingerprint and the message is not, so what was not read is said there
+  let typeNotRead = meta?.exceptionType.flatMap { $0.value == nil ? "exceptionType not read" : nil }
+  let signal = meta?.signal.map { sent in
+    sent.value.map { signals[$0.value] ?? String($0.value) } ?? "signal not read"
+  }
+  let message = [typeNotRead, signal, meta?.terminationReason].compactMap { $0 }
+    .joined(separator: ": ")
   let stack = crash.callStackTree?.callStacks?.stack?.callStackRootFrames
   if let stack, stack.value == nil {
     // the crash is told by the frames of this one thread

@@ -2222,9 +2222,11 @@ Each was met in the Go server this one replaces or in the Swift ports, but 16, w
       which an SDK drops its batch on, and MCP's is JSON-RPC's parse error.
     - What nests deeper than that function takes, a MetricKit payload, and what is read a line at a time within a budget, a
       header of an R8 mapping, by types whose whole numbers are each a `WholeNumber` (Domain), read as a Decimal, which holds
-      each number of 64 bits as it was written. What is no whole number, or none its field has room for, loses the least
-      that it can: a payload's signal, exception type or thread that did not crash is left out alone, and the report
-      does not say so; a frame's offset of the thread that crashed leaves it `raw(notAMetricKitPayload)`; a header with a
+      each number of 64 bits as it was written; a fraction that begins past its 38 digits is not seen, and the number is read
+      as whole. What is no whole number, or none its field has room for, loses the least
+      that it can: a payload's signal, exception type or thread that did not crash is left out alone, and the crash's
+      message, which is no part of its fingerprint, says `signal not read` or `exceptionType not read`, as the type is a part of
+      it and such a crash may stand in a group of its own; a frame's offset of the thread that crashed leaves it `raw(notAMetricKitPayload)`; a header with a
       line that is no whole number of 0 to UInt64.max names nothing, and a line past Int.max up to there is left out alone.
     What vigil wrote itself, by its encoder and from values it had read (an exit record and a logged error as stored, a
     column of the database), is decoded as it is: no number in it is spelled as a caller spelled it. Held by the gate: a
