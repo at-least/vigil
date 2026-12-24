@@ -9,7 +9,7 @@ public struct ReleaseFacts: Equatable, Sendable {
   /// It runs in production: `liveInstalls` installs of an app ran it, or it is a server's deploy.
   public var isLive: Bool
   public var isRegistered: Bool
-  /// A release of its service that vigil met later is a deploy.
+  /// An app's, live before its service's newest deploy was made.
   public var isReplaced: Bool
   /// The debug ids of the app's own the release named, sorted, each with its binary's file name when a frame said it.
   public var debugIDs: [NamedDebugID]

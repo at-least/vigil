@@ -189,7 +189,7 @@ public struct ProductionRelease: Equatable, Sendable {
   /// `liveInstalls` production installs ran it, or it is a server's deploy.
   public var isLive: Bool
   public var isRegistered: Bool
-  /// A release of its service that vigil met later is a deploy.
+  /// An app's, live before its service's newest deploy was made.
   public var isReplaced: Bool
   public var debugIDs: [NamedDebugID]
   /// Those of `debugIDs` the project has a symbol file of.
@@ -222,20 +222,20 @@ extension ReadTx {
       """
       SELECT releases.id, services.name AS service, releases.version, releases.build,
       releases.registered_at IS NOT NULL AS is_registered, deploys.id IS NOT NULL AS is_deployed,
-      releases.id < COALESCE(MAX(deploys.release_id) OVER (PARTITION BY releases.service_id), 0) AS is_replaced,
-      (SELECT COUNT(*) FROM release_installs WHERE release_id = releases.id) AS installs
+      releases.live_at IS NOT NULL AS is_live,
+      COALESCE(releases.live_at < MAX(deploys.at) OVER (PARTITION BY releases.service_id), 0) AS is_replaced,
+      EXISTS (SELECT 1 FROM release_installs WHERE release_id = releases.id) AS has_installs
       FROM releases JOIN services ON services.id = releases.service_id
       LEFT JOIN deploys ON deploys.release_id = releases.id
       WHERE services.project_id = \(project.rawValue) ORDER BY releases.id
       """
     ).compactMap { row in
       let ids = named[try row["id"]] ?? []
-      let installs: Int = try row["installs"]
       let isDeployed: Bool = try row["is_deployed"]
-      guard !ids.isEmpty || installs > 0 || isDeployed else { return nil }
+      guard try !ids.isEmpty || row["has_installs"] || isDeployed else { return nil }
       return ProductionRelease(
         service: try row["service"], version: try row["version"], build: try row["build"],
-        isLive: isDeployed || installs >= liveInstalls, isRegistered: try row["is_registered"],
+        isLive: try isDeployed || row["is_live"], isRegistered: try row["is_registered"],
         isReplaced: try row["is_replaced"], debugIDs: ids.map(\.id),
         uploaded: ids.filter(\.isUploaded).map(\.id.debugID))
     }

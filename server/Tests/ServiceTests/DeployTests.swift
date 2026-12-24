@@ -100,7 +100,25 @@ private let made = Array(1...4)
   }
 }
 
-/// The line has the command, and goes once a release that vigil met later is a deploy: registered then, the old one would
+/// A release may reach its users long after a tester ran it: what replaces one is a deploy made since it was live, and not a
+/// release met since.
+@Test func aReleaseThatShipsAfterADeployMetLaterIsStillNamedUnregistered() async throws {
+  try await withService { service, app, _ async throws in
+    _ = try await service.store.write { tx in
+      try tx.insertBatch(project: shop, service: app, batchID: "a", at: now)
+    }
+    // a tester's install of 3 comes before the hotfix is built
+    _ = try await call(service, [1], version: "3")
+    _ = try await register(service, version: "2.1", commits: ["a"])
+    #expect(try await call(service, made, version: "2.1") != nil)
+    let shipped = now.adding(minute)
+    _ = try await call(service, made, version: "3", at: shipped)
+    let status = statusText(try await service.status(slug: "shop", now: shipped), of: "shop")
+    #expect(status.contains(#"unregistered shop ios "3 (1)" "#), "\(status)")
+  }
+}
+
+/// The line has the command, and goes once a release is deployed since: registered then, the old one would
 /// be the newest deploy.
 @Test func theStatusNamesTheReleasesThatRunUnregisteredUntilALaterOneIsADeploy() async throws {
   try await withService { service, app, _ async throws in
@@ -126,7 +144,13 @@ private let made = Array(1...4)
       "\(said)")
     _ = try await register(service, version: "2", commits: ["b", "a"])
     #expect(try await line() == said)
-    _ = try await call(service, made, version: "2")
+    // a deploy of the instant the two were live may have come first, so they are still named
+    let first = made.prefix(liveInstalls - 1)
+    _ = try await call(service, Array(first), version: "2")
+    _ = try await register(service, version: "2.1", commits: ["c", "b", "a"])
+    #expect(try await call(service, made, version: "2.1") != nil)
+    #expect(try await line() == said)
+    #expect(try await call(service, made, version: "2", at: now.adding(1)) != nil)
     #expect(try await line() == nil)
   }
 }

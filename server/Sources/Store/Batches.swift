@@ -99,14 +99,20 @@ extension WriteTx {
       """)
   }
 
-  /// Adds a production install of the release, by its digest (`installDigest`), while it has fewer than
-  /// `liveInstalls`, the rule's whole need, answering whether it was added.
-  public func addInstall(_ digest: Int64, to release: ReleaseID) throws -> Bool {
-    try db.execute(
+  /// Adds a production install of the release at `now`, by its digest (`installDigest`), while it has fewer than
+  /// `liveInstalls`, the rule's whole need, the last of which makes it live: answers whether that was this one.
+  public func addInstall(_ digest: Int64, to release: ReleaseID, at now: Timestamp) throws -> Bool {
+    let added = try db.execute(
       """
       INSERT INTO release_installs (release_id, install) SELECT \(release.rawValue), \(digest)
       WHERE (SELECT COUNT(*) FROM release_installs WHERE release_id = \(release.rawValue)) < \(liveInstalls)
       ON CONFLICT DO NOTHING
+      """)
+    guard added > 0 else { return false }
+    return try db.execute(
+      """
+      UPDATE releases SET live_at = \(now.rawValue) WHERE id = \(release.rawValue)
+      AND (SELECT COUNT(*) FROM release_installs WHERE release_id = releases.id) = \(liveInstalls)
       """) > 0
   }
 
@@ -311,8 +317,7 @@ extension ReadTx {
   public func isReadyToDeploy(_ release: ReleaseID) throws -> Bool {
     try db.value(
       """
-      SELECT registered_at IS NOT NULL
-      AND (SELECT COUNT(*) FROM release_installs WHERE release_id = releases.id) >= \(liveInstalls)
+      SELECT registered_at IS NOT NULL AND live_at IS NOT NULL
       AND NOT EXISTS (SELECT 1 FROM deploys WHERE release_id = releases.id)
       FROM releases WHERE id = \(release.rawValue)
       """) ?? false

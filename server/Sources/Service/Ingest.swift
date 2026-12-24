@@ -204,7 +204,9 @@ extension WriteTx {
   func countInstall(_ instance: String, of release: ReleaseID, at now: Timestamp) throws
     -> DeployID?
   {
-    guard try addInstall(installDigest(instance, of: release), to: release) else { return nil }
+    guard try addInstall(installDigest(instance, of: release), to: release, at: now) else {
+      return nil
+    }
     return try deployWhereReady(release, at: now)
   }
 

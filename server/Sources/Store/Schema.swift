@@ -65,6 +65,7 @@ let schema: [SQL] = [
     "service_id" INTEGER NOT NULL REFERENCES "services"("id") ON DELETE CASCADE,
     "version" TEXT NOT NULL,
     "build" TEXT NOT NULL,
+    "live_at" INTEGER,
     "registered_at" INTEGER,
     "commits" JSONTEXT,
     "app_binaries" JSONTEXT,

@@ -72,7 +72,11 @@ extension Routes {
       Registered(
         project: slug, service: serviceName, version: version, build: build,
         commits: registered.commits.count, deploy: registered.deploy?.rawValue))
-    return jsonResponse(.ok, encoded(RegistrationAnswer(commits: registered.commits.count)))
+    return jsonResponse(
+      .ok,
+      encoded(
+        RegistrationAnswer(
+          commits: registered.commits.count, deploy: registered.deploy?.rawValue)))
   }
 
   func words(_ refusal: RegistrationRefusal) -> APIError {
@@ -112,4 +116,6 @@ struct Registered: JournalEvent {
 
 struct RegistrationAnswer: Encodable {
   var commits: Int
+  /// The deploy it made, as `Registered` says it.
+  var deploy: Int64?
 }

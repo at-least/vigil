@@ -224,16 +224,17 @@ let launch = ReportLaunch(
   }
 }
 
-@Test func aReleaseKeepsNoMoreInstallsThanADeployNeeds() async throws {
+@Test func aReleaseIsLiveAtItsThirdInstallAndKeepsNoMore() async throws {
   try await withStore { store, _ in
-    let added = try await store.write { tx in
+    let madeItLive = try await store.write { tx in
       _ = try tx.insertProject(slug: "a")
       _ = try tx.ensureService(project: project, name: "ios")
       let release = try tx.release(service: service, version: "1", build: "1", debugIDs: [])
-      return try [1, 2, 1, 3, 4].map { try tx.addInstall($0, to: release) }
+      return try [1, 2, 1, 3, 4].map { try tx.addInstall($0, to: release, at: now) }
     }
     // the fourth is not kept: a row more would only grow with users
-    #expect(added == [true, true, false, true, false])
+    #expect(madeItLive == [false, false, false, true, false])
+    #expect(try await store.storedRows("release_installs", ["install"]).count == liveInstalls)
   }
 }
 
@@ -1603,13 +1604,30 @@ func crashRate(_ service: ServiceID) -> Regression {
     let deploy = try await store.read { tx in try tx.newestDeploy(of: service) }
     #expect(deploy?.release == release)
     #expect(deploy?.verification == verification)
+    let changed: Comment =
+      "the stored form of a regression changed: once a server runs, that takes a schema version and a migration"
+    let look =
+      #"{"after":{"crashed":{"estimated":0,"sampled":0},"units":{"estimated":0,"sampled":0}},"before":{"crashed":{"estimated":0,"sampled":0},"units":{"estimated":0,"sampled":0}},"lookedAt":1796939940123456,"pendingReports":0,"service":{"app":{}},"unitsToDecide":100,"unsymbolicated":{"errors":0,"missing":{"count":0,"rows":[]}}}"#
+    let counts = LookRule.allCases.map { #"{"found":2,"leftOut":1,"rule":"\#($0.rawValue)"}"# }
+    let verdict = try await store.storedValues(
+      ["verification"], "SELECT json(verification) AS verification FROM deploys")
+    let listed = written.map(\.json).joined(separator: ",")
+    #expect(
+      verdict == [
+        [
+          #"TEXT {"decided":{"evidence":\#(look),"found":{"counts":[\#(counts.joined(separator: ","))],"#
+            + #""regressions":[\#(listed)]},"verdict":{"regressed":{}}}}"#
+        ]
+      ], changed)
     for ((regression, json), id) in zip(written, findings) {
       let stored = try await store.storedValues(
         ["evidence"], "SELECT json(evidence) AS evidence FROM findings WHERE id = \(id.rawValue)")
       #expect(
-        stored == [[#"TEXT {"regression":{"_0":\#(json),"deploy":1}}"#]],
-        "the stored form of a regression changed: once a server runs, that takes a schema version and a migration"
-      )
+        stored == [[#"TEXT {"regression":{"_0":\#(json),"deploy":1}}"#]], changed)
+      let entries = try await store.storedValues(
+        ["entry"], "SELECT json(entry) AS entry FROM finding_log WHERE finding_id = \(id.rawValue)")
+      #expect(
+        entries == [[#"TEXT {"opened":{"_0":\#(look),"deploy":1,"found":\#(json)}}"#]], changed)
       let (finding, log) = try await store.read { tx in
         (try tx.finding(id), try tx.findingLog(id).map(\.entry))
       }

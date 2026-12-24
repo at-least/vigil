@@ -190,7 +190,7 @@ a group's it seeks in an index, and for an operation's or a crash rate's it goes
   no install that asked before both. A replaced rate stays in the row past that time, as a deploy's volume is judged by
   those held when its window began (`leastRate`), however late its look; every reader goes by the time. Nothing drops
   one, so the list grows by one entry at each change of the rate, and the journal's `service: set` line prints it whole.
-- `releases(id, service_id, version, build, registered_at NULL, commits JSON NULL, app_binaries JSON NULL)`,
+- `releases(id, service_id, version, build, live_at NULL, registered_at NULL, commits JSON NULL, app_binaries JSON NULL)`,
   `UNIQUE(service_id, version, build)`; a server's release has no build, kept as `''`. `app_binaries` is the binaries a
   production launch of the release listed (`platform.ios.appBinaries`, kept as `batch_launches` keeps them), recorded once: a
   diagnostic of the release is grouped by them whichever build's launch sends it.
@@ -201,8 +201,8 @@ a group's it seeks in an index, and for an operation's or a crash rate's it goes
   when a report's frame said it. System libraries are never the app's: a report names a dozen beside its own, and no
   upload can answer them. Each has a row, as each report may name more, and a list would be written anew for every one.
 - `release_installs(release_id, install)`: an app release's first `liveInstalls` production installs, the rule's whole
-  need, so it holds no more rows a release and is never swept (it has no time to sweep by, and the last of those installs
-  added again after a sweep would deploy a release twice). `install` is the first 8 bytes of the SHA-256 of the
+  need, the last of which sets its `live_at`, so it holds no more rows a release and is never swept (it has no time to
+  sweep by, and those installs added again after a sweep would make the release live anew). `install` is the first 8 bytes of the SHA-256 of the
   release's id and the install's, as an integer (`installDigest`): it tells a new install from one seen before, names
   no install and links none across releases, so it may be kept past `keptDays`, as it must be.
 - `deploys(id, release_id, at, previous_id NULL, range JSON, verification JSON)`, where `range` is
@@ -672,9 +672,9 @@ no quote.
   missing says that these errors stay unread and when the line goes, 6.5), `noSignal` (nothing ever arrived
   for a service, or for a project that has none), `staleSignal` (nothing for `signalStaleAfter`), `noDeploy` (a service
   sends, and no release of it became a deploy), `unregistered` (an app's live releases that were never registered, so no
-  deploy, with the release step's call that registers the last met; those a release met later has replaced as a deploy are
-  left out, as one registered now would be the newest deploy, and as a version that a stranger made up goes with the next
-  real one), `unsettledFix` (a fix no deploy settled, 6.5), `setupGap` (a release
+  deploy, with the release step's call that registers the last met; one that was live before the newest deploy
+  was made is left out, as registered now it would be the newest, and as a version that a stranger made up goes with the
+  next real deploy), `unsettledFix` (a fix no deploy settled, 6.5), `setupGap` (a release
   step's gaps, by the setup item's id), `tooManyOperationNames` (a service past `maxOperationNames`, with its newest
   names counted as `(other)`) and `rowsPastBudget` (a service that stored more rows a day than `rowsPerDayBudget`, with
   the rate that would have kept it under, of the origin whose traces made most of its rows: a server's rows from an
@@ -702,8 +702,8 @@ no quote.
   the HTTP parser answers a URL past its length with no words; it is counted in its own transaction; a refused one is
   counted after it.
 - **The setup item** is `setup-<project slug>`. A gap is a production release's (one a production instance sent; a
-  batch of another environment names no debug id, as a debug build's binaries are not the release step's): a live release
-  of an app with no registration that no deploy of a release met later replaced, a server's deploy with none, or
+  batch of another environment names no debug id, as a debug build's binaries are not the release step's): an app's
+  live release with no registration, no deploy made since it was live, a server's deploy with none, or
   a debug id of the app's own with no symbol file. Its brief lists each gap with the step that fills it, the project's name in the step's URL. A missing
   symbol file has two ways out, and the gap's step says both: the release step uploads the file, or, for a binary
   no symbol file exists for (a vendor's library shipped stripped), a person declares it symbol-less with the admin
@@ -1148,8 +1148,9 @@ none).
   installs of any version; a registration takes a `ci` token, which no app holds. So no stranger makes a deploy of a
   release that never was, which the next real one would be compared with, nor begins the window of one before its release
   step ran. The cost, stated: from its registration on, made-up installs may begin a release's window before its users
-  have it, as its testers may; and a release whose step never registered it is judged by nothing, which `status` says
-  (`unregistered`).
+  have it, as its testers may, and make one that was registered and never shipped a deploy; a registration made again for an
+  old release that is live and was none makes it the newest deploy, and the answer names it; and a release whose step
+  never registered it is judged by nothing, which `status` says (`unregistered`).
 - A server's release is a deploy at its first production record or its first production
   `GetServerSettings` naming it, whichever comes first, sent with the `server` key no app holds: a deploy step replaces
   the release on every instance within minutes, and no tester runs it first. An unregistered one is a deploy too, with
@@ -2202,7 +2203,8 @@ What the server or an SDK needs is taken in this order:
     `aRegisteredReleaseIsDeployedByThreeProductionInstalls`, `madeUpSettingsCallsMakeNoDeploy`,
     `aRegisteredReleaseIsADeployAtTheInstallItLackedAndNotBefore`,
     `aReleaseRegisteredAfterItsInstallsRanItIsADeployFromThenOn`,
-    `theDeployBeforeARealOneIsNeverAReleaseThatWasNotRegistered`, `theFirstDeployIsABaseline`, `aNewCrashInTheReleaseIsNewError`,
+    `theDeployBeforeARealOneIsNeverAReleaseThatWasNotRegistered`,
+    `aReleaseThatShipsAfterADeployMetLaterIsStillNamedUnregistered`, `theFirstDeployIsABaseline`, `aNewCrashInTheReleaseIsNewError`,
     `aCrashFromATestFlightTesterOpensAFinding`,
     `aRisingGroupIsErrorRate`, `aDoubledCrashRateIsCrashRate`, `aServersClockStandsStillUntilTheTestMovesIt`, `aReleasesFirstLaunchesCountInItsWindowThoughTheMachinesMinuteEndsBetweenThem`,
     `aHaltedRolloutEndsInconclusive`,
