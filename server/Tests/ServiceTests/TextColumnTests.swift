@@ -24,10 +24,12 @@ private enum Held {
   case text(Int)
   /// JSON of callers' texts, in so many bytes at the most where none of them is escaped.
   case json(Int)
-  /// The server's own word, an id or a number of a checked form, or JSON of those.
+  /// The server's own word, an id or a number of a checked form, or JSON of those, which the batches below fill too.
   case checked
-  /// What a person or an agent writes, or what is found of a deploy or a finding: no batch does.
+  /// Of a table that a person or an agent writes, or a look: no batch makes a row of it.
   case ofNoBatch
+  /// Of a row that a batch makes, which leaves it NULL: a registration alone fills it.
+  case ofARegistration
 }
 
 private let attributesJSON =
@@ -38,7 +40,7 @@ private let columns: [(name: String, held: Held)] = [
   ("api_tokens.name", .ofNoBatch), ("api_tokens.scope", .ofNoBatch),
   ("services.name", .checked), ("services.kind", .checked), ("services.settings", .checked),
   ("releases.version", .text(maxReleaseTextBytes)), ("releases.build", .text(maxReleaseTextBytes)),
-  ("releases.commits", .ofNoBatch),
+  ("releases.commits", .ofARegistration),
   ("releases.app_binaries", .json(2 + maxAppBinaries * (maxBinaryNameBytes + 3))),
   ("release_debug_ids.kind", .checked), ("release_debug_ids.debug_id", .checked),
   ("release_debug_ids.binary", .text(maxBinaryNameBytes)),
@@ -108,7 +110,8 @@ private func appBatch(_ platform: API.Platform, _ reports: [API.BatchRecord]) th
             spanID: nil, contextOf: nil)),
         .operation(
           API.Operation(
-            name: long, traceID: trace, spanID: "b7ad6b7169203331", parentSpanID: nil, start: at,
+            name: long, traceID: trace, spanID: "b7ad6b7169203331",
+            parentSpanID: "00f067aa0ba902b7", start: at,
             durationMs: 1, outcome: .failed, reason: long, attributes: attributes, count: 1)),
       ] + reports))
 }
@@ -169,9 +172,24 @@ private func iosBatch() throws -> IngestPlan {
 }
 
 /// Every column that holds text is listed with what bounds it, so one added with none fails here; and each that holds a
-/// caller's text is filled to its bound by batches of longer ones, so none is bounded in the list alone.
+/// caller's text is filled to its bound by batches of longer ones, so none is bounded in the list alone; and each that a
+/// batch can fill is filled, so none is listed as what it is not.
 @Test func everyTextOfABatchIsStoredInItsBound() async throws {
   try await withService { service, _, _ in
+    let made = try await service.store.columns()
+    let text = made.filter { ["TEXT", "JSONTEXT"].contains($0.declaredType) }
+      .map { "\($0.table).\($0.name)" }
+    #expect(text.sorted() == columns.map(\.name).sorted())
+    /// The bytes of each row's text in a column, nil for NULL.
+    func bytes(of name: String) async throws -> [Int?] {
+      let parts = name.split(separator: ".").map(String.init)
+      let first = try #require(made.first { $0.table == parts[0] }?.name)
+      return try await service.store.storedRows(parts[0], [parts[1]], by: first).map {
+        $0[0] == "NULL" ? nil : $0[0].utf8.count - "TEXT ".utf8.count
+      }
+    }
+    var before: [[Int?]] = []
+    for (name, _) in columns { before.append(try await bytes(of: name)) }
     for plan in [try androidBatch(), try iosBatch()] {
       #expect(plan.attributesLeftOut == 10)
       _ = try await service.ingest(plan, project: shop, now: now)
@@ -189,18 +207,9 @@ private func iosBatch() throws -> IngestPlan {
     #expect(framesLeftOut == [0, 0, 443, 0, 0])
     // of the crash alone, one of whose frames says an id as long as its other texts
     #expect(debugIDsLeftOut == [0, 0, 0, 1, 0])
-    let made = try await service.store.columns()
-    let text = made.filter { ["TEXT", "JSONTEXT"].contains($0.declaredType) }
-      .map { "\($0.table).\($0.name)" }
-    #expect(text.sorted() == columns.map(\.name).sorted())
-    for (name, held) in columns {
-      let parts = name.split(separator: ".").map(String.init)
-      let first = made.first { $0.table == parts[0] }?.name
-      let longest =
-        try await service.store.storedRows(
-          parts[0], [parts[1]], by: try #require(first)
-        )
-        .map { $0[0] == "NULL" ? 0 : $0[0].utf8.count - "TEXT ".utf8.count }.max() ?? 0
+    for ((name, held), before) in zip(columns, before) {
+      let after = try await bytes(of: name)
+      let longest = after.compactMap(\.self).max() ?? 0
       switch held {
       case .text(let most):
         // a cut text is no more than the difference of two notes under its bound
@@ -209,9 +218,13 @@ private func iosBatch() throws -> IngestPlan {
         #expect(
           (most / 2 + 1...most).contains(longest), "\(name) holds \(longest) bytes of \(most)")
       case .checked:
-        #expect(longest <= mostOfAChecked, "\(name) holds \(longest) bytes")
+        #expect((1...mostOfAChecked).contains(longest), "\(name) holds \(longest) bytes")
       case .ofNoBatch:
-        #expect(longest <= maxNameLength, "\(name) holds \(longest) bytes, of a batch")
+        #expect(after == before, "a batch made a row of \(name)'s table")
+      case .ofARegistration:
+        #expect(after.count > before.count)
+        let filled = after.compactMap(\.self)
+        #expect(filled == [], "a batch filled \(name)")
       }
     }
   }

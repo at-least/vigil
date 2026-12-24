@@ -89,31 +89,46 @@ private func heldBeside(_ service: Service) async throws -> (Service, lever: URL
   }
 }
 
-/// A kill between the bodies and the commit leaves files, whole or cut short, that no row names: the sweep of their day
-/// takes them, and the batch sent again is stored whole beside them.
+/// A kill between the bodies and the commit leaves files, whole or cut short, that no row names: the batch sent again is
+/// stored whole beside them, and the sweep of their day takes them.
 @Test func theBodiesThatAKillLeftGoWithTheirDay() async throws {
   try await withService { service, _, _ in
     let (serve, lever) = try await heldBeside(service)
     let plan = try batch(errors: 0..<3)
     let sent = Task { try await serve.ingest(plan, project: shop, now: now) }
-    let areThere = try await becomesTrue { try bodies(under: service.blobs.root).count == 3 }
+    let root = service.blobs.root
+    let areThere = try await becomesTrue { try bodies(under: root).count == 3 }
     #expect(areThere)
-    // what the kill leaves: the files as they are now, one of them cut short, and the database without the batch
-    let left = service.blobs.root.appending(path: "left")
-    try FileManager.default.copyItem(at: service.blobs.root.appending(path: "reports"), to: left)
+    // what the kill leaves is the files as they are now, one of them cut short, and a database without the batch
+    let folder = root.appending(path: "killed")
+    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    try FileManager.default.copyItem(
+      at: root.appending(path: "reports"), to: folder.appending(path: "reports"))
     try FileManager.default.removeItem(at: lever)
     let ended = await sent.result
     await serve.close()
     _ = try ended.get()
-    let stored = try bodies(under: service.blobs.root).count
-    #expect(stored == 3)
-    let killed = Blobs(root: service.blobs.root.appending(path: "killed"))
-    try FileManager.default.createDirectory(at: killed.root, withIntermediateDirectories: true)
-    try FileManager.default.moveItem(at: left, to: killed.root.appending(path: "reports"))
-    let one = try #require(try bodies(under: killed.root).keys.sorted().first)
-    try Data("{".utf8).write(to: killed.root.appending(path: one))
-    try killed.deleteDays(before: now.day + 1) {}
-    #expect(try bodies(under: killed.root).isEmpty)
+    let left = try bodies(under: folder).keys.sorted()
+    #expect(left.count == 3)
+    try Data("{".utf8).write(to: folder.appending(path: try #require(left.first)))
+    let path = folder.appending(path: "vigil.db").path
+    try await Store.make(at: path)
+    let restarted = Service(store: try await Store(path: path), blobs: Blobs(root: folder))
+    _ = try await restarted.store.write { tx in try tx.insertProject(slug: "shop") }
+    let (outcome, _) = try await restarted.ingest(plan, project: shop, now: now)
+    let named = try await restarted.store.storedRows("reports", ["blob_key"])
+      .map { String($0[0].dropFirst("TEXT ".count)) }
+    await restarted.close()
+    guard case .stored(let stored) = outcome else { throw NotStored() }
+    #expect(stored.reports == 3)
+    #expect(try bodies(under: folder).keys.sorted() == (left + named).sorted())
+    for key in named {
+      let error = try JSONDecoder().decode(
+        LoggedError.self, from: try restarted.blobs.read(BlobKey(rawValue: key)))
+      #expect(error.message == "no stock")
+    }
+    try restarted.blobs.deleteDays(before: now.day + 1) {}
+    #expect(try bodies(under: folder).isEmpty)
   }
 }
 

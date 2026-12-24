@@ -430,6 +430,25 @@ func loggedError(_ severity: API.LogSeverity = .error, site: API.LogSite) -> API
       ]))
 }
 
+/// The SDK sends no more, so what is past them is a crafted call's.
+@Test func aLoggedErrorsSiteKeepsItsInnermostFrames() throws {
+  var batch = androidBatch()
+  batch.records = [
+    loggedError(
+      site: .jvm(
+        API.JVMSite(
+          frames: (1...11).map {
+            API.JVMFrame(className: "a.b", method: "c", file: nil, line: $0)
+          })))
+  ]
+  let body = try plan(batch).reports[0].body
+  guard case .jvm(let frames) = try JSONDecoder().decode(LoggedError.self, from: body).site else {
+    Issue.record("no JVM site")
+    return
+  }
+  #expect(frames.map(\.line) == Array(1...8))
+}
+
 /// A logged error is sent at the launch's threshold and above: `warn` is one where the threshold is `warn`, and none
 /// where it is `error`.
 @Test func aLoggedErrorUnderItsLaunchsThresholdOrWithNoFrameIsRefused() throws {
