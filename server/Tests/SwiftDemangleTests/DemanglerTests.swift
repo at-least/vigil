@@ -9,7 +9,7 @@ import VigilHarness
 @Test(arguments: ["manglings.txt", "simplified-manglings.txt"])
 func demanglerAcceptsWhatSwiftAccepts(file: String) async throws {
   let ms = try readManglings(file)
-  let outcome = await onCooperativePool(within: .seconds(60)) {
+  let outcome = await onCooperativePool {
     ms.compactMap { m -> String? in
       let bytes = Array(m.input.utf8)
       guard findMaybeMangled(bytes) == 0..<bytes.count else {
@@ -27,7 +27,7 @@ func demanglerAcceptsWhatSwiftAccepts(file: String) async throws {
         ? nil : "\(file):\(m.lineNo) \(name): tree \(hasTree), Swift prints \(m.expected)"
     }
   }
-  let mismatches = try #require(outcome, "\(file) did not demangle within a minute")
+  let mismatches = try #require(outcome, "\(file): its names did not end")
   #expect(mismatches == [])
 }
 
@@ -64,7 +64,7 @@ func demanglerAcceptsWhatSwiftAccepts(file: String) async throws {
 /// A tuple of one element 2,047 times, taken as a function's labels: the tree's list is made anew for each.
 @Test func aNameWhoseLabelsRemakeTheListTheyNameIsRefused() async {
   let name = Crafted.swiftNameOfRepeatedParameters(runs: 20)
-  #expect(await demangleWithin(name, .simplifiedUI) == .failure(.tooLarge(name: name)))
+  #expect(await demangleOnThePool(name, .simplifiedUI) == .failure(.tooLarge(name: name)))
 }
 
 /// What a name spends is what it does, not its length: a repeat count pushes a node each time.

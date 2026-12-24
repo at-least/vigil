@@ -59,7 +59,7 @@ public func exposureThatShowsAFall(to count: Int, from opened: Int) -> Double {
   var (low, high) = (log(1e-9), log(1e9))
   for _ in 0..<60 {
     let middle = (low + high) / 2
-    if binomialAtMost(count, of: opened + count, odds: exp(middle)) < fallenP {
+    if binomialAtMost(count, of: opened + count, odds: exp(middle)).chance < fallenP {
       high = middle
     } else {
       low = middle
@@ -81,7 +81,7 @@ public func showsAFall<Population: Exposed>(
 ) -> Bool {
   guard openedOver.amount > 0 else { return false }
   return binomialAtMost(count, of: opened + count, odds: exposure.amount / openedOver.amount)
-    < fallenP
+    .chance < fallenP
 }
 
 /// How many runs the level before a fall must predict of a window for an operation back at it to be told from the
@@ -92,7 +92,9 @@ public func predictedRunsThatShowAReturn(from opened: Int, of predicted: Double)
   var runs = fellMinExpected / fellShare
   while runs < 1e9 {
     let seen = Int(holding: (runs - runs.squareRoot()).rounded(.down))
-    if binomialAtMost(opened, of: opened + seen, odds: predicted / runs) < fallenP { return runs }
+    if binomialAtMost(opened, of: opened + seen, odds: predicted / runs).chance < fallenP {
+      return runs
+    }
     runs *= 1.1
   }
   return runs
@@ -114,18 +116,20 @@ private func chanceAtMost(_ k: Int, mean: Double, variance: Double) -> Double {
 
 /// P(X ≤ k) of n events that are each counted with `odds` to 1. The tail on k's side of the mean is summed, from k
 /// outwards, where each term is smaller than the last, so its cost is the spread of X and never k: a fix of a group
-/// with a million events asks this at each hourly look, inside a write. Past `maxSummedVariance` nothing is summed.
-func binomialAtMost(_ k: Int, of n: Int, odds: Double) -> Double {
-  guard k < n, odds > 0 else { return 1 }
+/// with a million events asks this at each hourly look, inside a write. Past `maxSummedVariance` nothing is summed. `terms` is
+/// how many it summed.
+func binomialAtMost(_ k: Int, of n: Int, odds: Double) -> (chance: Double, terms: Int) {
+  guard k < n, odds > 0 else { return (1, 0) }
   let mean = Double(n) * odds / (1 + odds)
   let variance = mean / (1 + odds)
   guard variance <= maxSummedVariance else {
-    return chanceAtMost(k, mean: mean, variance: variance)
+    return (chanceAtMost(k, mean: mean, variance: variance), 0)
   }
   // so many with so small a variance are nearly all on one side, and the few on the other are a Poisson count
   guard Double(n) <= mostWithAFactorial else {
-    return odds < 1
-      ? poissonAtMost(k, mean).chance : 1 - poissonAtMost(n - k - 1, Double(n) / (1 + odds)).chance
+    if odds < 1 { return poissonAtMost(k, mean) }
+    let other = poissonAtMost(n - k - 1, Double(n) / (1 + odds))
+    return (1 - other.chance, other.terms)
   }
   func term(_ i: Int) -> Double {
     func logFactorial(_ n: Int) -> Double { lgamma(Double(n) + 1) }
@@ -137,8 +141,10 @@ func binomialAtMost(_ k: Int, of n: Int, odds: Double) -> Double {
   var i = isUnderTheMean ? k : k + 1
   var next = term(i)
   var tail = 0.0
+  var terms = 0
   while next > tail * 1e-17 {
     tail += next
+    terms += 1
     if isUnderTheMean {
       guard i > 0 else { break }
       next *= Double(i) / (Double(n - i + 1) * odds)
@@ -149,7 +155,7 @@ func binomialAtMost(_ k: Int, of n: Int, odds: Double) -> Double {
       i += 1
     }
   }
-  return isUnderTheMean ? tail : 1 - tail
+  return (isUnderTheMean ? tail : 1 - tail, terms)
 }
 
 /// P(X ≥ k) for X ~ Poisson(lambda).
@@ -158,7 +164,7 @@ public func poissonTail(_ k: Int, _ lambda: Double) -> Double {
 }
 
 /// P(X ≤ k) for X ~ Poisson(lambda), summed as `binomialAtMost` is, so its cost is the spread of X and never k, and past
-/// `maxSummedVariance` nothing is. `terms` is how many it summed.
+/// `maxSummedVariance` nothing is.
 func poissonAtMost(_ k: Int, _ lambda: Double) -> (chance: Double, terms: Int) {
   guard k >= 0 else { return (0, 0) }
   guard lambda > 0 else { return (1, 0) }

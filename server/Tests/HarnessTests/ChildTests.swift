@@ -54,7 +54,7 @@ import Testing
   try await withFolder { folder in
     let output = folder.appending(path: "sleep").path
     let child = try Child(
-      "/bin/sleep", ["60"], environment: [], output: output + ".out",
+      "/bin/sleep", ["3600"], environment: [], output: output + ".out",
       errorOutput: output + ".err")
     #expect(child.isRunning)
     await child.stop()
@@ -75,7 +75,7 @@ import Testing
       shell.path,
       [
         "-c",
-        "trap 'kill $!; exit 0' TERM; i=0; while [ $i -lt 400000 ]; do i=$((i + 1)); done; times; sleep 60 & wait",
+        "trap 'kill $!; exit 0' TERM; i=0; while [ $i -lt 400000 ]; do i=$((i + 1)); done; times; sleep 3600 & wait",
       ],
       environment: ["PATH=/usr/bin:/bin"], output: output + ".out", errorOutput: output + ".err")
     var said = ""
@@ -106,15 +106,9 @@ import Testing
   try await withFolder { folder in
     let output = folder.appending(path: "slow").path
     let child = try Child(
-      "/bin/sh", ["-c", "trap 'kill $!; sleep 1; exit 0' TERM; echo ready; sleep 60 & wait"],
+      "/bin/sh", ["-c", "trap 'kill $!; sleep 1; exit 0' TERM; echo ready; sleep 3600 & wait"],
       environment: [], output: output + ".out", errorOutput: output + ".err")
-    let clock = ContinuousClock()
-    let deadline = clock.now + .seconds(20)
-    while (try? String(contentsOfFile: output + ".out", encoding: .utf8))?.contains("ready") != true
-    {
-      try #require(clock.now < deadline, "the child did not start within 20 s")
-      try await Task.sleep(for: .milliseconds(10))
-    }
+    try #require(try await says("ready", output + ".out"), "the child did not start")
     let waiting = Task { await child.end }
     waiting.cancel()
     #expect(await waiting.value == nil)
@@ -124,21 +118,19 @@ import Testing
   }
 }
 
-/// A child that says `ready`, then `asked` at each SIGTERM, and ends by itself only after ten minutes, past any wait of a
-/// test for its kill.
-private func deafChild(in folder: URL) async throws -> (child: Child, output: String) {
+/// A child that says `ready` and heeds no SIGTERM, and ends by itself only after ten minutes, past any wait of a test for its
+/// kill.
+private func deafChild(in folder: URL) async throws -> Child {
   let output = folder.appending(path: "deaf").path
   let child = try Child(
     "/bin/sh",
     [
       "-c",
-      "trap 'echo asked' TERM; echo ready; n=0; while [ $n -lt 6000 ]; do sleep 0.1; n=$((n+1)); done",
+      "trap '' TERM; echo ready; n=0; while [ $n -lt 6000 ]; do sleep 0.1; n=$((n+1)); done",
     ],
     environment: [], output: output + ".out", errorOutput: output + ".err")
-  try #require(
-    try await says("ready", output + ".out"),
-    "the child did not start within \(waitedBeforeGivingUp)")
-  return (child, output + ".out")
+  try #require(try await says("ready", output + ".out"), "the child did not start")
+  return child
 }
 
 private func says(_ word: String, _ output: String) async throws -> Bool {
@@ -147,45 +139,38 @@ private func says(_ word: String, _ output: String) async throws -> Bool {
 
 @Test func aChildThatDoesNotEndWhenAskedIsKilledPastItsLimit() async throws {
   try await withFolder { folder in
-    let (child, _) = try await deafChild(in: folder)
+    let child = try await deafChild(in: folder)
     await child.stop(killingAfter: .milliseconds(300))
     #expect(await child.end == .signaled(SIGKILL))
   }
 }
 
-/// Blocks the calling thread until `child` has ended, 10 s at most, and answers whether it ran as the thread was taken, and
-/// whether it has ended.
-private func blockUntilItsEnd(_ child: Child) -> (ranAtFirst: Bool, hasEnded: Bool) {
+/// Blocks the calling thread until `child` has ended, and answers whether it ran as the thread was taken.
+private func blockUntilItsEnd(_ child: Child) -> Bool {
   let ranAtFirst = child.isRunning
-  for _ in 0..<2_000 where child.isRunning { usleep(5_000) }
-  return (ranAtFirst, !child.isRunning)
+  while child.isRunning { usleep(5_000) }
+  return ranAtFirst
 }
 
-/// Tests that wait by blocking hold every thread of the tasks' pool. Here that is made so, from before the limit until the
-/// child has ended: the limit is counted elsewhere, or nothing kills the child while they hold it. The pool has a thread
-/// for each processor, some of them held by other tests, so more blocking tasks than that are given to it while the child
-/// runs: one that began only once the child had ended waited for a thread all that time, and none was free.
+/// Tests that wait by blocking hold every thread of the tasks' pool. Here that is made so, from before the child is asked to
+/// end until it has: the limit is counted elsewhere, or nothing kills the child, which then ends by itself ten minutes later.
+/// The pool has a thread for each processor, so more blocking tasks than that are given to it while the child runs: one that
+/// began only once the child had ended waited for a thread all that time, and none was free.
 @Test func aChildIsKilledPastItsLimitWhileEveryThreadOfTheTasksIsHeld() async throws {
   try await withFolder { folder in
-    let (child, output) = try await deafChild(in: folder)
-    // long enough for the other tests to give the threads up first
-    async let stopped: Void = child.stop(killingAfter: .seconds(3))
-    try #require(try await says("asked", output), "the child was not asked to end")
+    let child = try await deafChild(in: folder)
     let threads = ProcessInfo.processInfo.activeProcessorCount
-    var ranAsAllWereGiven = false
-    let blocked = await withTaskGroup(of: (ranAtFirst: Bool, hasEnded: Bool).self) { group in
+    let ranAtFirst = await withTaskGroup(of: Bool.self) { group in
       for _ in 0..<2 * threads {
         group.addTask { blockUntilItsEnd(child) }
       }
-      ranAsAllWereGiven = child.isRunning
+      // on this thread up to its wait for the child's end, as the pool may have no other left
+      let stopped = Task.immediate { await child.stop(killingAfter: .milliseconds(300)) }
+      _ = blockUntilItsEnd(child)
+      await stopped.value
       return await group.reduce(into: []) { $0.append($1) }
     }
-    await stopped
-    let someWaitedForAThread = blocked.contains { !$0.ranAtFirst }
-    let sawItsEnd = blocked.allSatisfy(\.hasEnded)
-    #expect(ranAsAllWereGiven)
-    #expect(someWaitedForAThread, "\(blocked)")
-    #expect(sawItsEnd, "\(blocked)")
+    #expect(ranAtFirst.contains(false), "none of the tasks waited for a thread")
     #expect(await child.end == .signaled(SIGKILL))
   }
 }

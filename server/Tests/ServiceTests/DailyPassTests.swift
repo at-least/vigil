@@ -1,11 +1,10 @@
 import Blobs
-import Dispatch
 import Domain
 import Findings
 import Foundation
-import Synchronization
 import Testing
 import Verify
+import VigilHarness
 
 @testable import Service
 @testable import Store
@@ -163,7 +162,8 @@ private func batches(_ service: Service) async throws -> [String] {
 }
 
 /// The one writer is free between two pages of a sweep, so a batch that comes after the first page is stored while the
-/// others are still to come, and after each page the caller hears that the pass goes on.
+/// others are still to come, and after each page the caller hears that the pass goes on. The batch comes by a connection of
+/// another process, which waits for no writer: one that is held refuses it at once.
 @Test func aBatchIsStoredBetweenTwoPagesOfTheSweep() async throws {
   try await withService { service, app, _ in
     try await store(service, batches: 10 * rowsAPage, of: app, from: now.adding(-40 * day))
@@ -171,8 +171,8 @@ private func batches(_ service: Service) async throws -> [String] {
     let stepOfTheFirstPage = 2
     let lastStep = 11
     var steps = 0
-    let kept = Mutex<Int?>(nil)
-    var arrival: Task<Void, any Error>?
+    let database = service.blobs.root.appending(path: "vigil.db").path
+    var arrival: Result<(end: ChildEnd, text: String), any Error>?
     var sweep: Sweep?
     try await service.dailyPass(
       now: now,
@@ -182,26 +182,23 @@ private func batches(_ service: Service) async throws -> [String] {
       wentOn: {
         steps += 1
         guard steps == stepOfTheFirstPage else { return }
-        let isStored = DispatchSemaphore(value: 0)
-        arrival = Task {
-          defer { isStored.signal() }
-          _ = try await service.store.write { tx in
-            try tx.insertBatch(project: shop, service: app, batchID: "new", at: now)
-          }
-          let count = try await batches(service).count
-          kept.withLock { $0 = count }
+        arrival = Result {
+          try run(
+            "/usr/bin/env",
+            [
+              "sqlite3", "-bail", database,
+              "INSERT INTO batches VALUES (\(app.rawValue), 'new', \(now.rawValue))",
+              "SELECT count(*) FROM batches",
+            ], environment: ["PATH=/usr/bin:/bin"], in: service.blobs.root)
         }
-        // the sweep goes on once the batch is stored, however busy the machine is
-        #expect(
-          isStored.wait(timeout: .now() + 10) == .success,
-          "the sweep holds the writer between its pages")
       })
-    try await arrival?.value
+    let arrived = try #require(arrival, "the sweep had no step after its first page").get()
+    #expect(
+      arrived.end == .exited(0), "the sweep holds the writer between its pages: \(arrived.text)")
+    #expect(arrived.text == "\(9 * rowsAPage + 1)\n", "all but the first page's, and the new one")
     #expect(sweep?.pages == 10)
     #expect(sweep?.rows.batches == 10 * rowsAPage)
     #expect(steps == lastStep)
-    let keptThen = kept.withLock { $0 }
-    #expect(keptThen == 9 * rowsAPage + 1, "all but the first page's, and the new one")
     #expect(try await batches(service) == ["TEXT new"])
   }
 }

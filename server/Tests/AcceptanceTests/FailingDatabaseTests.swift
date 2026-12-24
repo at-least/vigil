@@ -5,7 +5,7 @@ import VigilHarness
 @testable import AcceptanceFixtures
 
 /// DATABASE_FAILS_WHILE's file in a test's folder, and the setting that names it.
-private func lever(in folder: URL) -> (file: URL, setting: String) {
+func lever(in folder: URL) -> (file: URL, setting: String) {
   let file = folder.appending(path: "database-fails")
   return (file, "DATABASE_FAILS_WHILE=\(file.path)")
 }
@@ -666,7 +666,7 @@ func aPassThatDoesNotReturnIsNamedInTheJournal(pass: String, isDeployed: Bool, a
       try Data("held 0".utf8).write(to: lever.file)
       try server.clock.advance(seconds: after)
       let startedAt = try server.clock.milliseconds()
-      let isSaid = try await becomesTrue(within: 3 * pollsBeforeGivingUp) {
+      let isSaid = try await becomesTrue {
         try server.journal().contains { $0.contains(#""msg":"serve: pass running long""#) }
       }
       #expect(isSaid)

@@ -39,11 +39,13 @@ final class Listener: Sendable {
     var requests: [String] = []
     var bodies: [String] = []
     var headsWritten = 0
+    var hangUps = 0
     var isStopped = false
   }
 
   let port: UInt16
   private let socket: Int32
+  private let hangsUp: Bool
   private let state: Mutex<State>
 
   var url: URL {
@@ -62,8 +64,12 @@ final class Listener: Sendable {
   /// How many answers were written. One whose connection then stays open counts once its text is written.
   var headsWritten: Int { state.withLock { $0.headsWritten } }
 
-  /// The first connection gets the first of `answers`, and one past the last is closed with none.
-  init(_ answers: [Answer]) throws {
+  /// How many connections were ended as they came.
+  var hangUps: Int { state.withLock { $0.hangUps } }
+
+  /// The first connection gets the first of `answers`, and one past the last is closed with none. One that `hangsUp` ends
+  /// each connection as it comes, with nothing read of it.
+  init(_ answers: [Answer], hangsUp: Bool = false) throws {
     // a client that hung up is a write that fails, and no end of the process
     signal(SIGPIPE, SIG_IGN)
     #if canImport(Glibc)
@@ -89,6 +95,7 @@ final class Listener: Sendable {
       throw error
     }
     self.socket = socket
+    self.hangsUp = hangsUp
     port = UInt16(bigEndian: address.sin_port)
     state = Mutex(State(answers: answers))
     Thread.detachNewThread { [self] in serve() }
@@ -106,6 +113,11 @@ final class Listener: Sendable {
     while true {
       let connection = accept(socket, nil, nil)
       guard connection >= 0 else { return }
+      if hangsUp {
+        state.withLock { $0.hangUps += 1 }
+        close(connection)
+        continue
+      }
       Thread.detachNewThread { [self] in
         answer(connection)
         close(connection)

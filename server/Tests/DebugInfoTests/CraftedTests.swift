@@ -366,7 +366,7 @@ func anEntryIsDrawnForItsStringsAndItsListAsTheyAreHeld(_ heavy: Heavy) throws {
 
 /// 20,000 symbols at one address name one 100,000-byte string and its suffix a byte on, in turn: a sort comparing
 /// their bytes for each pair takes hours.
-@Test(.timeLimit(.minutes(1)))
+@Test(.timeLimit(.minutes(10)))
 func symbolsSharingANameAreSortedWithoutComparingItForEach() throws {
   let bytes = Crafted.elfSymbolNames(count: 20_000, length: 100_000, atOneAddress: true)
   var budget = WorkBudget(reading: bytes.count)

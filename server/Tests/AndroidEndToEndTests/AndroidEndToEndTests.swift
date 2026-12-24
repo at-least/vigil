@@ -36,16 +36,19 @@ private func processesHeld(in dump: String) -> [Substring]? {
   /// The Android SDK: the test runs where the environment names it, as `one-gate test` and the Kotlin gate need.
   private let androidHome = ProcessInfo.processInfo.environment["ANDROID_HOME"]
 
+  /// How many times each of these waits asks Android, half a second apart, before it takes what it waits for as never
+  /// coming: ten minutes, and what the askings take.
+  private let askingsBeforeGivingUp = 1_200
+
   /// Waits until Android's exit records of the e2e app name `crashes` crashes and its activity manager holds no process
-  /// of the app, for 60 askings half a second apart: 30 s and what the askings take, of which a dump that runs past
-  /// dumpsys's own time takes 10 s. The next launch sends what Android recorded, and its `am start -S` stops the app
-  /// first. A stop writes itself as the reason into the record of each process the activity manager still holds, a
-  /// crash's too, and it holds one from before the process is named, which `pidof` does not find yet, until some time
-  /// after its end, when `pidof` finds it no more.
+  /// of the app. The next launch sends what Android recorded, and its `am start -S` stops the app first. A stop writes
+  /// itself as the reason into the record of each process the activity manager still holds, a crash's too, and it holds
+  /// one from before the process is named, which `pidof` does not find yet, until some time after its end, when `pidof`
+  /// finds it no more.
   private func waitForTheCrash(adb: [String], _ crashes: Int) async throws {
     var records = ""
     var dump = ""
-    for _ in 0..<60 {
+    for _ in 0..<askingsBeforeGivingUp {
       records = try command(
         adb + ["shell", "dumpsys", "activity", "exit-info", package])
       dump = try command(adb + ["shell", "dumpsys", "activity", "processes", package])
@@ -58,9 +61,8 @@ private func processesHeld(in dump: String) -> [Substring]? {
     }
     throw HarnessError(
       description: """
-        after the launch, at the last of 60 askings half a second apart (30 s and what the askings took, 10 s for each \
-        dump that ran past dumpsys's own time): found, of \(package), the exit records and the activity manager's dump of \
-        its processes below; wanted \(crashes) crashes, APP CRASH, in the first, and in the second its heading, ACTIVITY MANAGER RUNNING \
+        after the launch, at the last of \(askingsBeforeGivingUp) askings half a second apart: found, of \(package), \
+        the exit records and the activity manager's dump of its processes below; wanted \(crashes) crashes, APP CRASH, in the first, and in the second its heading, ACTIVITY MANAGER RUNNING \
         PROCESSES, no DUMP TIMEOUT and no ProcessRecord of the app; fix: a crash that is missing was recorded with another \
         reason, or its process still runs; a dump that is not whole is of an Android too slow to write it: look at the \
         machine's load
@@ -71,25 +73,26 @@ private func processesHeld(in dump: String) -> [Substring]? {
         """)
   }
 
-  /// Waits until the app's SDK says in logcat that it kept the settings it asked for, at most 30 s: the server's
-  /// `settings: answered` comes before the app has them, and the next launch's `am start -S` would end it without.
+  /// Waits until the app's SDK says in logcat that it kept the settings it asked for: the server's `settings: answered`
+  /// comes before the app has them, and the next launch's `am start -S` would end it without.
   private func waitForTheKeptSettings(adb: [String]) async throws {
     var said = ""
-    for _ in 0..<60 {
+    for _ in 0..<askingsBeforeGivingUp {
       said = try command(adb + ["logcat", "-d", "-s", "System.err:W"])
       if said.contains("vigil kept the settings it asked for") { return }
       try await Task.sleep(for: .milliseconds(500))
     }
     throw HarnessError(
       description:
-        "30 s after the first launch \(package) has not said it kept its settings; its System.err:\n\(said)"
+        "\(askingsBeforeGivingUp) askings after the first launch \(package) has not said it kept its settings; its "
+        + "System.err:\n\(said)"
     )
   }
 
   /// Has Android make the app's activity anew in its running process, as a configuration change does, by turning the
-  /// night mode on, and waits until the app's onCreate has returned once more in that process, at most 30 s. A freshly
-  /// booted Android changes its configuration by itself for some seconds, so without this an app that cannot be made
-  /// anew would fail only in the runs that meet one.
+  /// night mode on, and waits until the app's onCreate has returned once more in that process. A freshly booted Android
+  /// changes its configuration by itself for some seconds, so without this an app that cannot be made anew would fail
+  /// only in the runs that meet one.
   private func recreateTheActivity(adb: [String]) async throws {
     // the pid of the process that wrote each: the app's own writes it once onCreate has returned, and Android's
     // wm_relaunch_activity comes before the app is asked to
@@ -109,7 +112,7 @@ private func processesHeld(in dump: String) -> [Substring]? {
       """)
     let made = before.count { $0 == process }
     try command(adb + ["shell", "cmd", "uimode", "night", "yes"])
-    for _ in 0..<60 {
+    for _ in 0..<askingsBeforeGivingUp {
       if try creations().count(where: { $0 == process }) > made { return }
       try await Task.sleep(for: .milliseconds(500))
     }
@@ -117,8 +120,8 @@ private func processesHeld(in dump: String) -> [Substring]? {
       .filter { $0.contains(package) && $0.contains("wm_relaunch") }
     throw HarnessError(
       description: """
-        30 s after the night mode was turned on, onCreate of \(package).MainActivity has not returned once more in the \
-        process \(process): found \(made) lines wm_on_create_called of it in Android's events, as before; wanted one \
+        \(askingsBeforeGivingUp) askings after the night mode was turned on, onCreate of \(package).MainActivity \
+        has not returned once more in the process \(process): found \(made) lines wm_on_create_called of it in Android's events, as before; wanted one \
         more; fix: where Android asked the app to, by a line wm_relaunch below, have onCreate return when it runs again \
         in one process: the crash log below holds what it threw. Where there is no such line the fix is not known: look \
         at whether `cmd uimode night yes` changed the mode.
@@ -129,18 +132,17 @@ private func processesHeld(in dump: String) -> [Substring]? {
         """)
   }
 
-  /// Waits until the project has `count` groups, every report read, for 180 rounds of a second: the SDK sends on its 30 s
-  /// tick.
+  /// Waits until the project has `count` groups, every report read: the SDK sends on its 30 s tick.
   private func waitForGroups(_ server: Server, token: String, _ count: Int) async throws {
-    for _ in 0..<180 {
-      if try await groups(server, token: token, "android").count >= count {
-        try await waitForTheWorker(server)
-        return
-      }
-      try await Task.sleep(for: .seconds(1))
+    guard
+      try await becomesTrue({
+        try await groups(server, token: token, "android").count >= count
+      })
+    else {
+      throw HarnessError(
+        description: "the project has fewer than \(count) groups: \(try server.journal())")
     }
-    throw HarnessError(
-      description: "the project has fewer than \(count) groups: \(try server.journal())")
+    try await waitForTheWorker(server)
   }
 
   /// What tells a run's launches apart, for a count that is not the expected one: the journal's line of each batch
@@ -262,14 +264,10 @@ private func processesHeld(in dump: String) -> [Substring]? {
           try launch()
           do {
             try await waitForGroups(server, token: agent, 3)
-            // the tick comes 30 s after the launch, past waitForJournal's 20 s
-            func stored() throws -> Bool {
+            let isStored = try await becomesTrue {
               try server.journal().dropFirst(before).contains { $0.contains(#""operations":1"#) }
             }
-            for _ in 0..<60 where try !stored() {
-              try await Task.sleep(for: .seconds(1))
-            }
-            #expect(try stored(), "the last launch's operation was stored")
+            #expect(isStored, "the last launch's operation was stored")
           } catch let error as HarnessError {
             throw HarnessError(
               description:

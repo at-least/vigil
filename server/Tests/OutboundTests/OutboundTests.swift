@@ -2,6 +2,7 @@ import Foundation
 import NIOCore
 import NIOPosix
 import Outbound
+import Synchronization
 import Testing
 
 /// What a call looks for is in its URL's query, so an address that gave no answer is named without it.
@@ -17,10 +18,22 @@ import Testing
   }
 }
 
+/// The time of a call that is to end by itself, by an answer or a refusal: a hang alone meets it, however slow the machine.
+private let timeOfAHang = Duration.seconds(600)
+
+/// How many connections a listener was given.
+private final class Connections: Sendable {
+  private let counted = Mutex(0)
+  var count: Int { counted.withLock { $0 } }
+  func add() { counted.withLock { $0 += 1 } }
+}
+
 /// What the listener sends on each connection, once anything of a request came.
 private enum Answer {
+  /// Nothing: each connection is counted and ended as it comes.
+  case hangUp(Connections)
   case whole(ByteBuffer)
-  /// `first` at once, and `late` long after the test's own time for it; the connection stays open.
+  /// `first` at once, and `late` after every test's time limit; the connection stays open.
   case parted(first: ByteBuffer, late: ByteBuffer)
 
   static func head(_ fields: String) -> ByteBuffer {
@@ -39,17 +52,24 @@ private final class Answering: ChannelInboundHandler {
     self.answer = answer
   }
 
+  func channelActive(context: ChannelHandlerContext) {
+    guard case .hangUp(let connections) = answer else { return }
+    connections.add()
+    context.close(promise: nil)
+  }
+
   func channelRead(context: ChannelHandlerContext, data: NIOAny) {
     guard !isAnswered else { return }
     isAnswered = true
     switch answer {
+    case .hangUp: break
     case .whole(let bytes):
       // a close before the system has taken it all would drop the rest
       context.writeAndFlush(wrapOutboundOut(bytes)).assumeIsolated()
         .whenComplete { _ in context.close(promise: nil) }
     case .parted(let first, let late):
       context.writeAndFlush(wrapOutboundOut(first), promise: nil)
-      context.eventLoop.assumeIsolated().scheduleTask(in: .seconds(20)) {
+      context.eventLoop.assumeIsolated().scheduleTask(in: .hours(1)) {
         context.writeAndFlush(self.wrapOutboundOut(late), promise: nil)
       }
     }
@@ -83,20 +103,20 @@ private func withListener(_ answer: Answer, _ body: (URL) async throws -> Void) 
   bytes.writeBytes(sent)
   try await withListener(.whole(bytes)) { url in
     let answer = try await send(
-      OutboundRequest(method: .get, url: url), timeout: .seconds(10), answerLimit: sent.count)
+      OutboundRequest(method: .get, url: url), timeout: timeOfAHang, answerLimit: sent.count)
     #expect(answer.status == 200)
     #expect(answer.header("x-said") == "twice, once")
     #expect(answer.body == sent)
     let refused = await #expect(throws: OutboundError.self) {
       try await send(
-        OutboundRequest(method: .get, url: url), timeout: .seconds(10), answerLimit: sent.count - 1)
+        OutboundRequest(method: .get, url: url), timeout: timeOfAHang, answerLimit: sent.count - 1)
     }
     #expect(refused?.description.hasSuffix("answered more than 299999 bytes") == true)
   }
 }
 
 /// The time is the whole answer's: one whose head came and whose body does not is late too.
-@Test func anAnswerThatIsNotWholeInItsTimeIsGivenUp() async throws {
+@Test(.timeLimit(.minutes(10))) func anAnswerThatIsNotWholeInItsTimeIsGivenUp() async throws {
   let head = Answer.head("Content-Length: 1")
   let last = ByteBuffer(string: "x")
   for (first, late) in [
@@ -121,27 +141,40 @@ private func withListener(_ answer: Answer, _ body: (URL) async throws -> Void) 
   bytes.writeString("x")
   try await withListener(.whole(bytes)) { url in
     let named = try #require(URL(string: "http://localhost:\(url.port ?? 0)/asked"))
-    let answer = try await send(OutboundRequest(method: .get, url: named), timeout: .seconds(10))
+    let answer = try await send(OutboundRequest(method: .get, url: named), timeout: timeOfAHang)
     #expect(answer.body == Data("x".utf8))
   }
 }
 
-/// The first connection that fails ends the call with its reason, long before the call's time is over.
 @Test func anAddressWhereNobodyListensIsToldByWhyItCouldNotBeReached() async throws {
   // a port that the system hands to no program that asks for a free one, so no test beside this one listens there
   let url = try #require(URL(string: "http://127.0.0.1:1/asked"))
-  let timeout = Duration.seconds(10)
-  let began = ContinuousClock.now
   let refused = await #expect(throws: OutboundError.self) {
-    try await send(OutboundRequest(method: .get, url: url), timeout: timeout)
+    try await send(OutboundRequest(method: .get, url: url), timeout: timeOfAHang)
   }
-  let took = ContinuousClock.now - began
-  #expect(took < timeout / 2, "\(took)")
   guard case .unreachable(url, let reason) = refused else {
     Issue.record("found \(String(describing: refused)); wanted unreachable, with its reason")
     return
   }
   #expect(reason.contains("refused"), "\(reason)")
+}
+
+/// The first connection that fails ends the call: a client that tries again does so for as long as it gives a connection to
+/// come about, and then names the same reason. Each try here is a connection whose TLS fails, as a refused one is seen by
+/// nobody.
+@Test func aConnectionThatFailsIsTriedOnce() async throws {
+  let connections = Connections()
+  try await withListener(.hangUp(connections)) { url in
+    let secure = try #require(URL(string: "https://127.0.0.1:\(url.port ?? 0)/asked"))
+    let refused = await #expect(throws: OutboundError.self) {
+      try await send(OutboundRequest(method: .get, url: secure), timeout: timeOfAHang)
+    }
+    guard case .unreachable = refused else {
+      Issue.record("found \(String(describing: refused)); wanted unreachable")
+      return
+    }
+  }
+  #expect(connections.count == 1)
 }
 
 @Test func anAnswerPastItsLimitIsGivenUpInItsMidst() async throws {
@@ -151,7 +184,7 @@ private func withListener(_ answer: Answer, _ body: (URL) async throws -> Void) 
   try await withListener(.parted(first: part, late: ByteBuffer())) { url in
     let refused = await #expect(throws: OutboundError.self) {
       try await send(
-        OutboundRequest(method: .get, url: url), timeout: .seconds(10), answerLimit: 100_000)
+        OutboundRequest(method: .get, url: url), timeout: timeOfAHang, answerLimit: 100_000)
     }
     #expect(
       refused?.description

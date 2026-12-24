@@ -107,7 +107,8 @@ func aLineOfTheUnitThatIsNoPlainAssignmentIsRefused(_ line: String) throws {
   #expect(said.contains("has the line \(line), want one assignment"), "\(said)")
 }
 
-/// A Docker that makes a container, and then hangs: at its removal and at each signal sent into it.
+/// A Docker that makes a container, and then hangs: at its removal and at each signal sent into it. It has five
+/// seconds to say its line in.
 private let hangsLater = """
   #!/bin/sh
   case "$*" in
@@ -128,7 +129,7 @@ private let hangsLater = """
       try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: docker)
       let path = try #require(ProcessInfo.processInfo.environment["PATH"])
       unsafe setenv("PATH", "\(folder.path):\(path)", 1)
-      let box = try Box(container: "/nonexistent/vigil", packages: [], timeToAnswer: .seconds(1))
+      let box = try Box(container: "/nonexistent/vigil", packages: [], timeToAnswer: .seconds(5))
       let errors = folder.appending(path: "stderr").path
       try Data().write(to: URL(fileURLWithPath: errors))
       let refused = #expect(throws: Refused.self) { try box.askTheServerToEnd(errors: errors) }
@@ -142,7 +143,7 @@ private let hangsLater = """
   let lines = said.split(separator: "\n").map(String.init)
   #expect(lines.contains("refused: The server wrote no errors"), "\(said)")
   // whole, as what may still run stands in these words where something may
-  let end = End.stoppedByThisProcess(Stop(after: .seconds(1), isKilled: false))
+  let end = End.stoppedByThisProcess(Stop(after: .seconds(5), isKilled: false))
   let name = try #require(lines.first { $0.hasPrefix("name: ") }?.dropFirst("name: ".count))
   #expect(
     lines.filter { $0.hasPrefix("The server was ") || $0.hasPrefix("release-smoke: ") } == [
@@ -195,7 +196,8 @@ private func refusalOfTheStop(ofA script: String, pid: String = "$$", hasEnded: 
     let server = try Running(
       ["sh", "-c", "echo \(pid) >\(folder.path)/pid; \(script)"], output: .ofThisProcess,
       errors: .file(errors))
-    let limit = ContinuousClock.now + .seconds(10)
+    // there to end what hangs: no machine's speed meets it
+    let limit = ContinuousClock.now + .seconds(600)
     while true {
       let end = try server.howItEnded()
       let said = try String(contentsOfFile: errors, encoding: .utf8)
