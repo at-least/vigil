@@ -137,7 +137,7 @@ enum FindingState: Codable {
   case dismissed(reason: String, by: TokenName, at: Timestamp)
 }
 enum FindingEvidence: Codable {           // what opened it, with the rate it was opened at
-  case regression(Regression, deploy: DeployID) // a deploy's look; a Regression holds its counts and their exposure
+  case regression(Regression, deploy: DeployID) // a deploy's look: the case of its rule, with the numbers its readers need
   case untracked(Untracked)                // the daily pass: the subject's week
 }
 enum FindingLogEntry: Codable {
@@ -152,7 +152,11 @@ Every subject is verified by a deploy, so no finding verifies itself.
 
 A count is never a bare `Int` where sampling made it an estimate: what was received and what it stands for are two
 types (`Sampled`, the records sampled, which a test's power reads; `Estimated`, their weights' sum, which a rate
-reads), so a rule cannot divide the one by the other's exposure.
+reads), so a rule cannot divide the one by the other's exposure. What a rule found keeps them apart: `Regression` has a
+case for each rule, with the numbers that rule compared and those that a fix's judgement or a brief reads beside them,
+and none that no reader reads for that rule, each in its population or its unit and by a label of its own. The
+label names it in the JSON of a finding's evidence and log and of a deploy's verdict, and the compiler asks every
+reader for each rule.
 
 ## 4. The data
 
@@ -1539,8 +1543,8 @@ Each was met in the Go server this one replaces or in the Swift ports, but 16, w
    closure passed to a call named `write`, or inside a function handed a `WriteTx` or a member of `WriteTx` (in its
    declaration or an extension), which only run inside one.
 4. **A nil read as a value, a zero meaning none.** Optional for what may be absent, enums with associated values for
-   what depends on a case (`FindingSubject`, `CommitRange`, `Symbolication`, setup gaps). Held by the compiler, and by
-   swift-format's NeverForceUnwrap in the gate.
+   what depends on a case (`FindingSubject`, `Regression`, `CommitRange`, `Symbolication`, setup gaps). Held by the
+   compiler, and by swift-format's NeverForceUnwrap in the gate.
 5. **A decision woven into I/O.** The decision targets (`Ingest`, `Verify`, `Findings`, `Keep`, `Setup`, `Grouping`,
    `Brief`, `AgentAnswers`, `Domain`, `VigilWire`, `VigilServerWire`, and the readers: `Budget`, `Retrace`, `DebugInfo`,
    `SwiftDemangle`, `CxxDemangle`, `Tombstone`, `Reports`, `Symbolicate`) depend on no OneSQLite, Hummingbird,
@@ -1707,10 +1711,15 @@ Each was met in the Go server this one replaces or in the Swift ports, but 16, w
     count is `Sampled`, `Estimated` or `WholeCount` (a problem count, every problem being sent; 3), none convertible
     to another or to `Int` but by a named property, and a rule's `rose` takes a count only with an expectation of its
     own population: `Expected<Sampled>` of what was sampled over the sessions sampled (crash_rate), `Expected<Estimated>`
-    of a whole count over the estimated sessions (error_rate); and by tests of each rule at a rate under 1. A problem from outside the sample read as one of it is the same mistake
-    once more: the count rows keep the sampled records' counts apart from the problems' (`operation_minutes`'
-    `problems`), and the rules' tests run at a rate under 1 with failures from installs not sampled and a rate
-    changed between the windows.
+    of a whole count over the estimated sessions (error_rate). So it is held from the rule to each reader of what it
+    found, through the database: `Regression`'s case for the rule stores each number as its type, a p95 by a name that
+    says its unit, and a rise (`Risen`) stores its count beside an expectation and an exposure of the one population
+    that count is over (`RateCount`), so a dismissal's level, a fix's rate and a brief's words put no number back into a
+    population, but for a volume's fix, which judges an app's sessions and a server's runs by one arithmetic and takes
+    both as weights (`VolumeSeen`). And by tests of each rule at a rate under 1. A problem from outside
+    the sample read as one of it is the same mistake once more: the count rows keep the sampled records' counts apart
+    from the problems' (`operation_minutes`' `problems`), and the rules' tests run at a rate under 1 with failures from
+    installs not sampled and a rate changed between the windows.
 17. **A crash while a batch is being sent.** A recorder whose one queue or thread writes and also waits for vigil's
     answer keeps what the app does meanwhile in memory, for as long as the network takes: an app that dies then loses
     its last lines, its logged errors, the operations it began and a MetricKit payload, which Apple hands over once, and

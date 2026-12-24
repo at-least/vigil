@@ -156,7 +156,7 @@ private func finding(_ id: FindingID, _ tx: ReadTx) throws -> Brief? {
       }
       return name
     }
-    let origins = opening.look?.found.basis.origins ?? []
+    let origins = opening.look?.found.origins ?? []
     operation = OperationFacts(
       service: try nameOf(service), name: name,
       byRelease: try tx.operationByRelease(service: service, name: name, limit: maxBriefListRows)

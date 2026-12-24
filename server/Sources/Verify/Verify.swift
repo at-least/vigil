@@ -217,7 +217,7 @@ public func look(_ deploy: WatchedDeploy, now: Timestamp, windows: Windows) -> L
     return .decide(.inconclusive(reason: .baseline), evidence([]))
   }
   let firstEvents = windows.groups.compactMap {
-    firstEventRegression($0, sessions: windows.after.units)
+    firstEventRegression($0, over: windows.after.units.estimated)
   }
   guard mayDecide(deploy, now: now, windows: windows) else {
     return .wait(nextLookAt: deploy.nextLook(after: now), evidence(firstEvents))
@@ -252,17 +252,14 @@ public func look(_ deploy: WatchedDeploy, now: Timestamp, windows: Windows) -> L
 }
 
 /// new_error and error_returned hold at a group's first event, so each look may decide on them.
-func firstEventRegression(_ group: GroupCount, sessions: Counted) -> Regression? {
+func firstEventRegression(_ group: GroupCount, over units: Estimated) -> Regression? {
   guard group.after.problems > 0 else { return nil }
   if group.wasVerified {
-    return Regression(
-      subject: .group(id: group.group, rule: .errorReturned), before: group.before.problems,
-      after: group.after.problems, expected: 0, unsmoothed: 0, exposure: sessions, basis: .exposure)
+    return .errorReturned(
+      group: group.group, before: group.before, events: group.after, over: units)
   }
   if group.isNew {
-    return Regression(
-      subject: .group(id: group.group, rule: .newError), before: 0, after: group.after.problems,
-      expected: 0, unsmoothed: 0, exposure: sessions, basis: .exposure)
+    return .newError(group: group.group, events: group.after, over: units)
   }
   return nil
 }
@@ -273,18 +270,16 @@ func errorRates(_ windows: Windows) -> [Regression] {
   guard windows.before.units.sampled > .zero, windows.after.units.sampled > .zero else {
     return []
   }
+  let (before, after) = (windows.before.units.estimated, windows.after.units.estimated)
   return windows.groups.compactMap { group in
     guard !group.isNew, !group.wasVerified else { return nil }
-    let expected = smoothedExpectation(
-      events: group.before, before: windows.before.units.estimated,
-      after: windows.after.units.estimated)
+    let expected = smoothedExpectation(events: group.before, before: before, after: after)
     guard rose(group.after, expected: expected) else { return nil }
-    return Regression(
-      subject: .group(id: group.group, rule: .errorRate), before: group.before.problems,
-      after: group.after.problems, expected: expected.count,
-      unsmoothed: Expected<Estimated>(count: Double(group.before.problems)).rescaled(
-        from: windows.before.units.estimated, to: windows.after.units.estimated
-      ).count, exposure: windows.after.units, basis: .exposure)
+    return .errorRate(
+      group: group.group,
+      risen: Risen(
+        before: group.before, after: group.after, expected: expected,
+        unsmoothed: Expected(group.before).rescaled(from: before, to: after), over: after))
   }
 }
 
@@ -300,12 +295,12 @@ func crashRate(_ windows: Windows) -> [Regression] {
     crashed: before.crashed.sampled, before: before.units.sampled, after: after.units.sampled)
   guard rose(after.crashed.sampled, expected: expected) else { return [] }
   return [
-    Regression(
-      subject: .crashRate(service: windows.service), before: before.crashed.sampled.records,
-      after: after.crashed.sampled.records, expected: expected.count,
-      unsmoothed: Expected<Sampled>(count: before.crashed.sampled.amount).rescaled(
-        from: before.units.sampled, to: after.units.sampled
-      ).count, exposure: after.units, basis: .exposure)
+    .crashRate(
+      service: windows.service,
+      risen: Risen(
+        before: before.crashed.sampled, after: after.crashed.sampled, expected: expected,
+        unsmoothed: Expected(before.crashed.sampled).rescaled(
+          from: before.units.sampled, to: after.units.sampled), over: after.units.sampled))
   ]
 }
 

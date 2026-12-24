@@ -32,33 +32,84 @@ let group = GroupID(rawValue: 1)
   }
 }
 
-func evidence(
-  _ subject: FindingSubject, before: Int = 1, after: Int, expected: Double,
-  exposure: Counted = .whole(100)
-) -> FindingEvidence {
-  .regression(
-    Regression(
-      subject: subject, before: before, after: after, expected: expected,
-      // the 1 a rule adds to the count before, taken out of it
-      unsmoothed: expected * Double(before) / Double(before + 1), exposure: exposure,
-      basis: oneOrigin(subject, before: before, after: after, expected: expected, exposure)),
-    deploy: DeployID(rawValue: 2))
+/// The evidence of a finding that deploy 2 opened.
+func opened(_ found: Regression) -> FindingEvidence {
+  .regression(found, deploy: DeployID(rawValue: 2))
 }
 
-/// A failure rate's basis, the app's own runs alone: as many before as made its rule expect `expected`.
-func oneOrigin(
-  _ subject: FindingSubject, before: Int, after: Int, expected: Double, _ exposure: Counted
-) -> RegressionBasis {
-  guard case .operation(let service, _, .failureRate) = subject else { return .exposure }
-  let ran = expected > 0 ? Int(holding: exposure.sampled.amount * Double(before + 1) / expected) : 0
-  return .origins([
-    OriginWindow(
-      before: ran == 0
-        ? .none : OriginRuns(count: .whole(ran), failed: Sampled(records: before)),
-      after: OriginSeen(
-        origin: service, runs: OriginRuns(count: exposure, failed: Sampled(records: after)),
-        leastRate: .whole))
-  ])
+/// A rise found over `over`; the rate before is what it was held against without the 1 its rule adds to the count before.
+func rise<Count: RateCount>(
+  before: Count, after: Count, expected: Double, over: Count.Population
+) -> Risen<Count> {
+  Risen(
+    before: before, after: after, expected: Expected(count: expected),
+    unsmoothed: Expected(count: expected * Double(before.number) / Double(before.number + 1)),
+    over: over)
+}
+
+func newError(_ events: Int, over units: Double = 100) -> Regression {
+  .newError(
+    group: group, events: WholeCount(problems: events), over: Estimated(weight: units))
+}
+
+func errorRate(before: Int = 1, after: Int, expected: Double, over units: Double = 100)
+  -> Regression
+{
+  .errorRate(
+    group: group,
+    risen: rise(
+      before: WholeCount(problems: before), after: WholeCount(problems: after), expected: expected,
+      over: Estimated(weight: units)))
+}
+
+func crashRate(after: Int, expected: Double) -> Regression {
+  .crashRate(
+    service: ServiceID(rawValue: 1),
+    risen: rise(
+      before: Sampled(records: 1), after: Sampled(records: after), expected: expected,
+      over: Sampled(records: 100)))
+}
+
+let checkout = OperationName(service: ServiceID(rawValue: 1), name: "checkout")
+
+/// Of 100 runs, the app's own alone: as many before as made the rule expect `expected`.
+func failureRate(before: Int = 1, after: Int, expected: Double) -> Regression {
+  let ran = expected > 0 ? Int(holding: 100 * Double(before + 1) / expected) : 0
+  return .failureRate(
+    operation: checkout,
+    risen: rise(
+      before: Sampled(records: before), after: Sampled(records: after), expected: expected,
+      over: Sampled(records: 100)),
+    origins: [
+      OriginWindow(
+        before: ran == 0
+          ? .none : OriginRuns(count: .whole(ran), failed: Sampled(records: before)),
+        after: OriginSeen(
+          origin: checkout.service,
+          runs: OriginRuns(count: .whole(100), failed: Sampled(records: after)), leastRate: .whole))
+    ])
+}
+
+func duration(from p95Before: Int64, to p95After: Int64) -> Regression {
+  .duration(
+    operation: checkout, p95BeforeMicroseconds: p95Before, p95AfterMicroseconds: p95After,
+    runs: Sampled(records: 500))
+}
+
+/// An app's, of as many sessions as made the rule expect all that ran before.
+func volume(from before: Int, to after: Int, sessions: Int = 100) -> Regression {
+  .volume(
+    operation: checkout, before: Sampled(records: before), after: Sampled(records: after),
+    expected: Expected(Sampled(records: before)), sessions: Sampled(records: sessions))
+}
+
+/// A server's, of the origins' runs in the two days.
+func dailyVolume(_ days: [OriginWindow]) -> Regression {
+  let compared = dayCompared(days, { $0.before }, in: days.map(\.after))
+  return .dailyVolume(
+    operation: checkout,
+    before: Sampled(records: days.reduce(0) { $0 + $1.before.count.sampled.records }),
+    after: compared.seen, expected: compared.expected, days: days)
 }
 
 /// An app's operation in the window that judges its fix: one origin, the app's own.
@@ -81,13 +132,13 @@ func counted(sampled: Int, estimated: Double) -> Counted {
 /// sessions, a crash rate's crashes against the sessions sampled, and the sessions that verify it, sampled.
 @Test func aFixIsJudgedByItsRulesPopulation() {
   // found at 10 events in 100 sessions, from 2; the window after was sampled at a tenth
-  let rate = evidence(.group(id: group, rule: .errorRate), after: 10, expected: 2)
+  let rate = opened(errorRate(after: 10, expected: 2))
   let tenth = Exposure(
     units: counted(sampled: 100, estimated: 1_000), crashed: counted(sampled: 0, estimated: 0))
   // over the sessions sampled 10 events would be expected, too few to judge it on
   #expect(judgeFix(rate, after: tenth, groupEvents: 9) == .verified)
   #expect(judgeFix(rate, after: tenth, groupEvents: 90) == .recurred)
-  let crashes = evidence(.crashRate(service: ServiceID(rawValue: 1)), after: 20, expected: 5)
+  let crashes = opened(crashRate(after: 20, expected: 5))
   func crashed(_ sampled: Int) -> Exposure {
     Exposure(
       units: counted(sampled: 200, estimated: 2_000),
@@ -106,22 +157,18 @@ func counted(sampled: Int, estimated: Double) -> Counted {
       groupEvents: 0)
       == .waiting)
   // a dismissed error rate reopens only above its rate, scaled by the estimated sessions
-  let again = Regression(
-    subject: .group(id: group, rule: .errorRate), before: 1, after: 40, expected: 1, unsmoothed: 1,
-    exposure: counted(sampled: 100, estimated: 1_000), basis: .exposure)
+  let again = errorRate(after: 40, expected: 1, over: 1_000)
   #expect(afterDismissal(of: rate, regression: again) == .note)
 }
-
-let loggedErrorsGroup = FindingSubject.group(id: group, rule: .newError)
 
 /// What a logged error's rate was opened at is all its fix is judged by: a site that logs is never gone for certain, and
 /// its rate under a fifth of that is a fix.
 @Test func aRateFindingIsVerifiedUnderAFifthOfItsOpenedRate() {
   // 10 events in 100 sessions, 50 predicted in 500: a fifth is 10
-  let opened = evidence(loggedErrorsGroup, after: 10, expected: 0)
+  let logged = opened(newError(10))
   func judged(_ events: Int, sessions: Int = 500) -> FixJudgment {
     judgeFix(
-      opened, after: Exposure(units: .whole(sessions), crashed: .whole(0)), groupEvents: events,
+      logged, after: Exposure(units: .whole(sessions), crashed: .whole(0)), groupEvents: events,
       outcome: .loggedError)
   }
   #expect(judged(10) == .verified)
@@ -149,21 +196,19 @@ let loggedErrorsGroup = FindingSubject.group(id: group, rule: .newError)
 /// A rise from a level the service always had is fixed when it is back at that level, though that is no fifth of the
 /// rate it was opened at.
 @Test func aRiseIsVerifiedBackAtItsRateBefore() {
-  let rise = evidence(.group(id: group, rule: .errorRate), before: 20, after: 40, expected: 21)
+  let rise = opened(errorRate(before: 20, after: 40, expected: 21))
   let window = Exposure(units: .whole(100), crashed: .whole(0))
   #expect(judgeFix(rise, after: window, groupEvents: 20) == .verified)
   // a little above it may be chance
   #expect(judgeFix(rise, after: window, groupEvents: 25) == .waiting)
   #expect(judgeFix(rise, after: window, groupEvents: 40) == .recurred)
   // 4 before in as many sessions, 5 expected with the one added to smooth them: 40 in 1,000 are the rate before
-  let small = evidence(.group(id: group, rule: .errorRate), before: 4, after: 15, expected: 5)
+  let small = opened(errorRate(before: 4, after: 15, expected: 5))
   let ten = Exposure(units: .whole(1_000), crashed: .whole(0))
   #expect(judgeFix(small, after: ten, groupEvents: 40) == .verified)
   #expect(judgeFix(small, after: ten, groupEvents: 45) == .waiting)
   // none before, over few sessions: the one added to smooth it is no rate a fix may keep, a fifth of 110 is
-  let fromNone = evidence(
-    .group(id: group, rule: .errorRate), before: 0, after: 110, expected: 50,
-    exposure: .whole(5_000))
+  let fromNone = opened(errorRate(before: 0, after: 110, expected: 50, over: 5_000))
   let long = Exposure(units: .whole(5_000), crashed: .whole(0))
   #expect(judgeFix(fromNone, after: long, groupEvents: 22) == .verified)
   #expect(judgeFix(fromNone, after: long, groupEvents: 50) == .recurred)
@@ -173,9 +218,9 @@ let loggedErrorsGroup = FindingSubject.group(id: group, rule: .newError)
 /// true one, and a fix that changed nothing would fall far under it: the fewer its events, the more is asked to show a
 /// fall.
 @Test func aRateOpenedOnAnEventOrTwoIsVerifiedOnFarMoreSessions() {
-  func judged(opened: Int, over: Int, _ events: Int, sessions: Int) -> FixJudgment {
+  func judged(opened seen: Int, over: Double, _ events: Int, sessions: Int) -> FixJudgment {
     judgeFix(
-      evidence(loggedErrorsGroup, before: 0, after: opened, expected: 0, exposure: .whole(over)),
+      opened(newError(seen, over: over)),
       after: Exposure(units: .whole(sessions), crashed: .whole(0)), groupEvents: events,
       outcome: .loggedError)
   }
@@ -205,7 +250,7 @@ let loggedErrorsGroup = FindingSubject.group(id: group, rule: .newError)
   #expect(judgeFix(failing, runs(99, problems: 900, weight: 10)) == .waiting)
   #expect(judgeFix(failing, runs(100, problems: 900, weight: 10)) == .recurred)
   // what was sampled itself is counted, however few
-  let sampled = evidence(checkout(.failureRate), after: 50, expected: 1)
+  let sampled = opened(failureRate(after: 50, expected: 1))
   #expect(judgeFix(sampled, runs(20, failed: 18)) == .recurred)
 }
 
@@ -214,7 +259,7 @@ let loggedErrorsGroup = FindingSubject.group(id: group, rule: .newError)
 @Test func aVerdictWaitsForAFixItsWindowWillJudge() {
   // 2 in 100 sessions: 900 show that they are gone
   let logged = fixRule(
-    of: evidence(loggedErrorsGroup, before: 0, after: 2, expected: 0), outcome: .loggedError)
+    of: opened(newError(2)), outcome: .loggedError)
   func waits(_ sessions: Int, events: Int = 0, elapsed: Double, rule: FixRule? = nil) -> Bool {
     isWorthWaitingFor(
       rule ?? logged, after: Exposure(units: .whole(sessions), crashed: .whole(0)),
@@ -236,7 +281,7 @@ let loggedErrorsGroup = FindingSubject.group(id: group, rule: .newError)
 /// deadline.
 @Test func aFixIsWaitedForOnlyAtThePaceOfItsSampledSessionsToo() {
   let rule = fixRule(
-    of: evidence(loggedErrorsGroup, before: 0, after: 10, expected: 0), outcome: .loggedError)
+    of: opened(newError(10)), outcome: .loggedError)
   func waits(sampled: Int) -> Bool {
     isWorthWaitingFor(
       rule,
@@ -252,42 +297,30 @@ let loggedErrorsGroup = FindingSubject.group(id: group, rule: .newError)
 /// own rule: the finding its own look opened, its release registered late, and a regression of the same fault.
 @Test func aDeployThatFoundTheFaultItselfReopensItsFix() {
   let deploy = DeployID(rawValue: 3)
-  let found = evidence(checkout(.failureRate), after: 2, expected: 0)
-  func judged(_ evidence: FindingEvidence, found rule: OperationRule?) -> FixJudgment {
+  let found = opened(failureRate(after: 2, expected: 0))
+  func judged(_ evidence: FindingEvidence, found again: Regression?) -> FixJudgment {
     judgeFix(
-      of: checkout(.failureRate), evidence: evidence, outcome: nil, by: deploy,
+      of: evidence.subject, evidence: evidence, outcome: nil, by: deploy,
       seen: Evidence(
         service: .app, lookedAt: now, before: Exposure(units: .whole(0), crashed: .whole(0)),
         after: Exposure(units: .whole(100), crashed: .whole(0)),
         unitsToDecide: Sampled(records: 100),
-        regressions: rule.map {
-          [
-            Regression(
-              subject: checkout($0), before: 1, after: 2, expected: 1, unsmoothed: 1,
-              exposure: .whole(100), basis: .exposure)
-          ]
-        } ?? [], unsymbolicated: .none, pendingReports: 0),
+        regressions: again.map { [$0] } ?? [], unsymbolicated: .none, pendingReports: 0),
       held: seen(runs(100)))
   }
   #expect(judged(found, found: nil) == .waiting)
-  #expect(judged(found, found: .failureRate) == .recurred)
+  #expect(judged(found, found: failureRate(after: 2, expected: 1)) == .recurred)
   // another fault of the operation is another finding's
-  #expect(judged(found, found: .duration) == .waiting)
+  #expect(judged(found, found: duration(from: 1, to: 2)) == .waiting)
   let own = FindingEvidence.regression(
-    Regression(
-      subject: checkout(.failureRate), before: 0, after: 90, expected: 1, unsmoothed: 1,
-      exposure: .whole(100),
-      basis: oneOrigin(checkout(.failureRate), before: 0, after: 90, expected: 1, .whole(100))),
-    deploy: deploy)
+    failureRate(before: 0, after: 90, expected: 1), deploy: deploy)
   #expect(judged(own, found: nil) == .recurred)
 }
 
 /// A weight no rate gives is said as the most a sentence holds, not trapped on.
 @Test func anExposurePastAnIntIsSaidHeld() {
   let rule = fixRule(
-    of: evidence(
-      loggedErrorsGroup, before: 0, after: 1, expected: 0,
-      exposure: counted(sampled: 100, estimated: 1e30)), outcome: .loggedError)
+    of: opened(newError(1, over: 1e30)), outcome: .loggedError)
   #expect(
     exposureLacking(
       rule,
@@ -300,14 +333,13 @@ let loggedErrorsGroup = FindingSubject.group(id: group, rule: .newError)
 
 @Test func aRateThatDidNotFallIsARecurrence() {
   let window = Exposure(units: .whole(250), crashed: .whole(25))
-  let rate = evidence(.group(id: group, rule: .errorRate), after: 10, expected: 0.5)
+  let rate = opened(errorRate(after: 10, expected: 0.5))
   #expect(judgeFix(rate, after: window, groupEvents: 25) == .recurred)
   // a half of it is no fix either
   #expect(judgeFix(rate, after: window, groupEvents: 12) == .recurred)
-  let rise = evidence(
-    .group(id: group, rule: .errorRate), before: 20, after: 40, expected: 21)
+  let rise = opened(errorRate(before: 20, after: 40, expected: 21))
   #expect(judgeFix(rise, after: window, groupEvents: 100) == .recurred)
-  let crashes = evidence(.crashRate(service: ServiceID(rawValue: 1)), after: 10, expected: 0.5)
+  let crashes = opened(crashRate(after: 10, expected: 0.5))
   #expect(judgeFix(crashes, after: window, groupEvents: 0) == .recurred)
 }
 
@@ -327,10 +359,6 @@ func runs(
     durations: durations)
 }
 
-func checkout(_ rule: OperationRule) -> FindingSubject {
-  FindingSubject.operation(service: ServiceID(rawValue: 1), name: "checkout", rule: rule)
-}
-
 /// A fix of an operation's finding, on a window of `sessions` sessions.
 func judgeFix(_ found: FindingEvidence, _ operation: OperationCounts, sessions: Int = 100)
   -> FixJudgment
@@ -348,7 +376,7 @@ func judgeFix(_ found: FindingEvidence, _ operation: OperationCounts, sessions: 
 /// over the sessions, each against the window before the regression.
 @Test func anOperationsFixIsJudgedByItsOwnRule() {
   // 10 of 100 runs failed, 1 expected: a fifth is 2 in 100
-  let failing = evidence(checkout(.failureRate), after: 10, expected: 1)
+  let failing = opened(failureRate(after: 10, expected: 1))
   #expect(judgeFix(failing, runs(250, failed: 5)) == .verified)
   #expect(judgeFix(failing, runs(250, failed: 25)) == .recurred)
   #expect(judgeFix(failing, runs(99, failed: 0)) == .waiting)
@@ -357,20 +385,12 @@ func judgeFix(_ found: FindingEvidence, _ operation: OperationCounts, sessions: 
   // failures from outside the sample are in no rate
   #expect(judgeFix(failing, runs(250, failed: 5, problems: 300)) == .verified)
 
-  let slower = FindingEvidence.regression(
-    Regression(
-      subject: checkout(.duration), before: 100_000, after: 400_000, expected: 100_000,
-      unsmoothed: 100_000,
-      exposure: .whole(500), basis: .exposure), deploy: DeployID(rawValue: 2))
+  let slower = opened(duration(from: 100_000, to: 400_000))
   #expect(judgeFix(slower, runs(200, milliseconds: 110)) == .verified)
   #expect(judgeFix(slower, runs(200, milliseconds: 400)) == .recurred)
   #expect(judgeFix(slower, runs(199, milliseconds: 400)) == .waiting)
   // one just past its rule's edge and unchanged is under it as often: 155 ms, then 140, is nearer it than 100
-  let barely = FindingEvidence.regression(
-    Regression(
-      subject: checkout(.duration), before: 100_000, after: 155_000, expected: 100_000,
-      unsmoothed: 100_000,
-      exposure: .whole(500), basis: .exposure), deploy: DeployID(rawValue: 2))
+  let barely = opened(duration(from: 100_000, to: 155_000))
   #expect(judgeFix(barely, runs(1_000, milliseconds: 140)) == .waiting)
   // the middle of the two as a ratio is 124.5 ms, and of their sum 127.5
   #expect(judgeFix(barely, runs(1_000, milliseconds: 125)) == .waiting)
@@ -381,7 +401,7 @@ func judgeFix(_ found: FindingEvidence, _ operation: OperationCounts, sessions: 
   #expect(judgeFix(slower, runs(200, milliseconds: 110), sessions: 10) == .verified)
 
   // 50 expected in 100 sessions, 5 ran; 40 expected need 80, and minSessions is more
-  let unreached = evidence(checkout(.volume), after: 5, expected: 50)
+  let unreached = opened(volume(from: 50, to: 5))
   #expect(judgeFix(unreached, runs(45)) == .verified)
   #expect(judgeFix(unreached, runs(5)) == .recurred)
   #expect(judgeFix(unreached, runs(45), sessions: 99) == .waiting)
@@ -391,8 +411,7 @@ func judgeFix(_ found: FindingEvidence, _ operation: OperationCounts, sessions: 
 /// A release that still runs the operation as little as the one that opened its finding is no fix of it, though a short
 /// window shows no fall by the rule: 1,000 runs predicted in 5,000 sessions, of which 400 ran.
 @Test func aVolumeThatDidNotComeBackIsNotVerified() {
-  let unreached = evidence(
-    checkout(.volume), before: 1_000, after: 400, expected: 1_000, exposure: .whole(5_000))
+  let unreached = opened(volume(from: 1_000, to: 400, sessions: 5_000))
   // 20 predicted, of which half would be under the rule's least: too few sessions to tell
   #expect(judgeFix(unreached, runs(20), sessions: 100) == .waiting)
   // 40 predicted
@@ -403,7 +422,7 @@ func judgeFix(_ found: FindingEvidence, _ operation: OperationCounts, sessions: 
   #expect(judgeFix(unreached, runs(34), sessions: 200) == .verified)
   // a fall found on few runs, 17 where 35 were predicted, is told from its return by more of them: one that is back
   // is waited for until it shows, and then verified though it runs a little under
-  let few = evidence(checkout(.volume), before: 35, after: 17, expected: 35)
+  let few = opened(volume(from: 35, to: 17))
   func waits(_ count: Int, sessions: Int) -> Bool {
     isWorthWaitingFor(
       fixRule(of: few, outcome: nil),
@@ -422,27 +441,23 @@ func judgeFix(_ found: FindingEvidence, _ operation: OperationCounts, sessions: 
 /// A finding of a fixed rate says over what it is judged, never under the sampled sessions any verdict needs.
 @Test func theTermsOfARateAskForASampledMinimum() {
   let rule = fixRule(
-    of: evidence(loggedErrorsGroup, before: 0, after: 10, expected: 0), outcome: .loggedError)
+    of: opened(newError(10)), outcome: .loggedError)
   #expect(terms(of: rule) == .rate(.eventsOverExposure, perThousand: 20, over: 100))
 }
 
 /// An operation's terms are its own rule's limits: the p95s that settle its fix, and the runs a thousand sessions held.
 @Test func theTermsOfAnOperationsFixAreItsRulesLimits() {
-  func duration(opened: Int) -> FixTerms {
-    terms(
-      of: fixRule(
-        of: evidence(checkout(.duration), before: 100_000, after: opened, expected: 100_000),
-        outcome: nil))
+  func slowed(to p95: Int64) -> FixTerms {
+    terms(of: fixRule(of: opened(duration(from: 100_000, to: p95)), outcome: nil))
   }
-  #expect(duration(opened: 400_000) == .duration(atMost: 150_000, past: 150_000, over: 200))
-  #expect(duration(opened: 160_000) == .duration(atMost: 126_491, past: 150_000, over: 1_000))
-  let volume = evidence(
-    checkout(.volume), before: 1_000, after: 400, expected: 1_000, exposure: .whole(5_000))
-  #expect(terms(of: fixRule(of: volume, outcome: nil)) == .volume(perThousand: 200, over: 200))
+  #expect(slowed(to: 400_000) == .duration(atMost: 150_000, past: 150_000, over: 200))
+  #expect(slowed(to: 160_000) == .duration(atMost: 126_491, past: 150_000, over: 1_000))
+  let unreached = opened(volume(from: 1_000, to: 400, sessions: 5_000))
+  #expect(terms(of: fixRule(of: unreached, outcome: nil)) == .volume(perThousand: 200, over: 200))
   let mixed = failing(
     origins((1_000, failed: 2), (100, failed: 20)),
     origins((1_000, failed: 2), (1_000, failed: 498)))
-  let found = FindingEvidence.regression(mixed, deploy: DeployID(rawValue: 2))
+  let found = opened(mixed)
   // what it is judged by: the app back at its 20 in 100, not a fifth of the whole's 250 in 1,000
   guard
     case .rate(.problemsOverRunsSampledByOrigin, let perThousand, 100) = terms(
@@ -458,18 +473,20 @@ func judgeFix(_ found: FindingEvidence, _ operation: OperationCounts, sessions: 
 /// Back at the rate before is back at what the window before held, not at what the rule added to it: 250 failures in
 /// 2,000 runs were found against 111 of which 10 were seen, and 100 are no fix.
 @Test func aFixIsHeldToTheRateBeforeAndNotToWhatItsRuleAdded() {
-  let found = FindingEvidence.regression(
-    Regression(
-      subject: checkout(.failureRate), before: 10, after: 250, expected: 111, unsmoothed: 10,
-      exposure: .whole(2_000),
-      basis: .origins([
+  let found = opened(
+    .failureRate(
+      operation: checkout,
+      risen: Risen(
+        before: Sampled(records: 10), after: Sampled(records: 250), expected: Expected(count: 111),
+        unsmoothed: Expected(count: 10), over: Sampled(records: 2_000)),
+      origins: [
         OriginWindow(
           before: OriginRuns(count: .whole(2_000), failed: Sampled(records: 10)),
           after: OriginSeen(
             origin: ServiceID(rawValue: 1),
             runs: OriginRuns(count: .whole(2_000), failed: Sampled(records: 250)),
             leastRate: .whole))
-      ])), deploy: DeployID(rawValue: 2))
+      ]))
   #expect(judgeFix(found, runs(2_000, failed: 100)) == .recurred)
   #expect(judgeFix(found, runs(2_000, failed: 50)) == .verified)
   #expect(
@@ -530,32 +547,18 @@ func judgeFix(_ found: FindingEvidence, _ operation: OperationCounts, sessions: 
 
 /// A dismissal holds at the level it was made at, by its own rule's test.
 @Test func aDismissedOperationReopensPastItsLevel() {
-  func regression(_ rule: OperationRule, before: Int, after: Int, expected: Double) -> Regression {
-    Regression(
-      subject: checkout(rule), before: before, after: after, expected: expected,
-      unsmoothed: expected, exposure: .whole(100),
-      basis: oneOrigin(
-        checkout(rule), before: before, after: after, expected: expected, .whole(100)))
-  }
-  let failing = evidence(checkout(.failureRate), after: 10, expected: 1)
+  let failing = opened(failureRate(after: 10, expected: 1))
+  #expect(afterDismissal(of: failing, regression: failureRate(after: 12, expected: 1)) == .note)
+  #expect(afterDismissal(of: failing, regression: failureRate(after: 40, expected: 1)) == .reopen)
+  let slower = opened(duration(from: 100, to: 400))
+  #expect(afterDismissal(of: slower, regression: duration(from: 100, to: 500)) == .note)
+  #expect(afterDismissal(of: slower, regression: duration(from: 100, to: 700)) == .reopen)
+  // held to the 400 it had fallen to over as many sessions, and not to the 1,000 before
+  let unreached = opened(volume(from: 1_000, to: 400))
+  #expect(afterDismissal(of: unreached, regression: volume(from: 1_000, to: 390)) == .note)
+  #expect(afterDismissal(of: unreached, regression: volume(from: 1_000, to: 100)) == .reopen)
   #expect(
-    afterDismissal(
-      of: failing, regression: regression(.failureRate, before: 1, after: 12, expected: 1)) == .note
-  )
-  #expect(
-    afterDismissal(
-      of: failing, regression: regression(.failureRate, before: 1, after: 40, expected: 1))
-      == .reopen)
-  let slower = regression(.duration, before: 100, after: 400, expected: 100)
-  let dismissed = FindingEvidence.regression(slower, deploy: DeployID(rawValue: 2))
-  #expect(
-    afterDismissal(
-      of: dismissed, regression: regression(.duration, before: 100, after: 500, expected: 100))
-      == .note)
-  #expect(
-    afterDismissal(
-      of: dismissed, regression: regression(.duration, before: 100, after: 700, expected: 100))
-      == .reopen)
+    afterDismissal(of: unreached, regression: volume(from: 1_000, to: 100, sessions: 25)) == .note)
 }
 
 /// A crash is fixed when it is gone: one event in a thousand sessions is a recurrence, where a logged error's is none.
@@ -564,12 +567,12 @@ func judgeFix(_ found: FindingEvidence, _ operation: OperationCounts, sessions: 
   for outcome in [Outcome.crash, .hang] {
     #expect(
       judgeFix(
-        evidence(loggedErrorsGroup, after: 50, expected: 0), after: window, groupEvents: 1,
+        opened(newError(50)), after: window, groupEvents: 1,
         outcome: outcome) == .recurred)
   }
   #expect(
     judgeFix(
-      evidence(loggedErrorsGroup, after: 50, expected: 0), after: window, groupEvents: 1,
+      opened(newError(50)), after: window, groupEvents: 1,
       outcome: .loggedError) == .verified)
   // an untracked crash the same, though its evidence is a week's count
   #expect(
@@ -578,40 +581,33 @@ func judgeFix(_ found: FindingEvidence, _ operation: OperationCounts, sessions: 
 }
 
 @Test func aDismissedGroupReopensWhenItsRateRises() {
-  let rise = Regression(
-    subject: .group(id: group, rule: .errorRate), before: 1, after: 40, expected: 1, unsmoothed: 1,
-    exposure: .whole(100), basis: .exposure)
-  let again = Regression(
-    subject: .group(id: group, rule: .newError), before: 0, after: 1, expected: 0, unsmoothed: 0,
-    exposure: .whole(100), basis: .exposure)
+  let risen = errorRate(after: 40, expected: 1)
+  let again = newError(1)
   let untracked = FindingEvidence.untracked(
     Untracked(
       subject: .group(group, installs: GroupInstalls(installs: 1, isAtLeast: false)), events: 1,
       exposure: .whole(100), from: Timestamp(rawValue: 0), to: Timestamp(rawValue: 1)))
-  for dismissed in [evidence(.group(id: group, rule: .newError), after: 3, expected: 0), untracked]
-  {
-    #expect(afterDismissal(of: dismissed, regression: rise) == .reopen)
+  for dismissed in [opened(newError(3)), untracked] {
+    #expect(afterDismissal(of: dismissed, regression: risen) == .reopen)
     #expect(afterDismissal(of: dismissed, regression: again) == .note)
   }
 }
 
 @Test func aDismissalHoldsForItsSubject() {
-  let rate = evidence(.group(id: group, rule: .errorRate), after: 10, expected: 2)
-  func regression(_ after: Int, sessions: Int = 100) -> Regression {
-    Regression(
-      subject: .group(id: group, rule: .errorRate), before: 0, after: after, expected: 1,
-      unsmoothed: 1,
-      exposure: .whole(sessions), basis: .exposure)
+  let rate = opened(errorRate(after: 10, expected: 2))
+  func regression(_ after: Int, sessions: Double = 100) -> Regression {
+    errorRate(before: 0, after: after, expected: 1, over: sessions)
   }
   #expect(afterDismissal(of: rate, regression: regression(6)) == .note)
   #expect(afterDismissal(of: rate, regression: regression(40)) == .reopen)
   #expect(afterDismissal(of: rate, regression: regression(40, sessions: 400)) == .note)
-  let new = evidence(.group(id: group, rule: .newError), after: 3, expected: 0)
-  let again = Regression(
-    subject: .group(id: group, rule: .newError), before: 0, after: 1, expected: 0, unsmoothed: 0,
-    exposure: .whole(100), basis: .exposure)
+  // events of a release that has the group first are held to the rate it was dismissed at too
+  #expect(afterDismissal(of: rate, regression: newError(6)) == .note)
+  #expect(afterDismissal(of: rate, regression: newError(40)) == .reopen)
+  let new = opened(newError(3))
+  let again = newError(1)
   #expect(afterDismissal(of: new, regression: again) == .note)
-  let crashes = evidence(.crashRate(service: ServiceID(rawValue: 1)), after: 20, expected: 5)
+  let crashes = opened(crashRate(after: 20, expected: 5))
   #expect(
     afterDismissal(of: crashes, regression: regression(1)) == .openAnew)
 }
@@ -643,15 +639,15 @@ func aWindowWithAnErrorNotKnownVerifiesNoFixAndStillShowsARecurrence(
       found, after: clean, groupEvents: groupEvents, unsymbolicated: unsymbolicated,
       pendingReports: pendingReports)
   }
-  let new = evidence(.group(id: group, rule: .newError), after: 3, expected: 0)
+  let new = opened(newError(3))
   #expect(judged(new, groupEvents: 0) == .waiting)
   #expect(judged(new, groupEvents: 1) == .recurred)
-  let crashes = evidence(.crashRate(service: ServiceID(rawValue: 1)), after: 20, expected: 5)
+  let crashes = opened(crashRate(after: 20, expected: 5))
   #expect(judged(crashes, groupEvents: 0) == .waiting)
 }
 
 @Test func aFixIsJudgedOnTheDeployThatBroughtIt() {
-  let new = evidence(.group(id: group, rule: .newError), after: 3, expected: 0)
+  let new = opened(newError(3))
   #expect(
     judgeFix(new, after: Exposure(units: .whole(100), crashed: .whole(0)), groupEvents: 0)
       == .verified)
@@ -800,16 +796,12 @@ func groupOf(_ week: Untracked) -> Int64? {
 }
 
 @Test func aRegressionMeetsTheNewestFindingOfItsSubject() {
-  let rate = evidence(.group(id: group, rule: .errorRate), after: 10, expected: 2)
-  let regression = Regression(
-    subject: .group(id: group, rule: .errorRate), before: 0, after: 40, expected: 1, unsmoothed: 1,
-    exposure: .whole(100), basis: .exposure)
+  let rate = opened(errorRate(after: 10, expected: 2))
   let verified = FindingState.verified(byDeploy: DeployID(rawValue: 3), at: now)
   let dismissed = FindingState.dismissed(reason: "x", by: agent, at: now)
-  func settled(_ state: FindingState, sessions: Int = 100) -> Settlement {
-    var regression = regression
-    regression.exposure = .whole(sessions)
-    return settlement(of: regression, newest: (state, rate))
+  func settled(_ state: FindingState, sessions: Double = 100) -> Settlement {
+    settlement(
+      of: errorRate(before: 0, after: 40, expected: 1, over: sessions), newest: (state, rate))
   }
   #expect(settled(.open) == .logRecurrence)
   #expect(settled(.fixed(commit: commit, declaredAt: now, by: agent)) == .logRecurrence)
@@ -848,7 +840,7 @@ func groupOf(_ week: Untracked) -> Int64? {
 /// Nothing that comes verifies a fix whose window holds an unsymbolicated error, or that its deploy's own look found
 /// missing, so neither holds a verdict back.
 @Test func aVerdictWaitsForNoFixItCannotVerify() {
-  let found = evidence(loggedErrorsGroup, before: 0, after: 2, expected: 0)
+  let found = opened(newError(2))
   func waits(by deploy: Int64, unsymbolicated: Int) -> Bool {
     isWorthWaitingFor(
       fixOf: found, outcome: .loggedError, by: DeployID(rawValue: deploy),
@@ -879,11 +871,15 @@ func failing(_ before: [OriginSeen], _ after: [OriginSeen]) -> Regression {
   let origins = windows(before, after)
   let expected = after.map { smoothedExpectedFailures(of: origins, { $0.before }, in: $0) }
   let unsmoothed = after.map { expectedFailures(of: origins, { $0.before }, in: $0) }
-  return Regression(
-    subject: checkout(.failureRate), before: summed(before).failed, after: summed(after).failed,
-    expected: expected.reduce(Expected(count: 0), +).count,
-    unsmoothed: unsmoothed.reduce(Expected(count: 0), +).count, exposure: .whole(summed(after).ran),
-    basis: .origins(origins))
+  return .failureRate(
+    operation: checkout,
+    risen: Risen(
+      before: Sampled(records: summed(before).failed),
+      after: Sampled(records: summed(after).failed),
+      expected: expected.reduce(Expected(count: 0), +),
+      unsmoothed: unsmoothed.reduce(Expected(count: 0), +),
+      over: Sampled(records: summed(after).ran)),
+    origins: origins)
 }
 
 func summed(_ origins: [OriginSeen]) -> (ran: Int, failed: Int) {
@@ -898,7 +894,7 @@ func judged(_ found: Regression, _ window: [OriginSeen], holdsAWholeDay: Bool = 
 {
   let (ran, failed) = summed(window)
   return judgeFix(
-    fixRule(of: .regression(found, deploy: DeployID(rawValue: 2)), outcome: nil),
+    fixRule(of: opened(found), outcome: nil),
     seen: Evidence(
       service: .app, lookedAt: now, before: Exposure(units: .whole(0), crashed: .whole(0)),
       after: Exposure(units: .whole(2_000), crashed: .whole(0)), unitsToDecide: minSessions,
@@ -911,8 +907,7 @@ func judged(_ found: Regression, _ window: [OriginSeen], holdsAWholeDay: Bool = 
 /// the rate are half of them.
 @Test func aDismissedOperationsLevelIsHeldByOrigin() throws {
   let before = origins((1_000, failed: 2), (100, failed: 0))
-  let failed = FindingEvidence.regression(
-    failing(before, origins((1_000, failed: 2), (100, failed: 50))), deploy: DeployID(rawValue: 2))
+  let failed = opened(failing(before, origins((1_000, failed: 2), (100, failed: 50))))
   #expect(
     afterDismissal(
       of: failed, regression: failing(before, origins((1_000, failed: 2), (1_000, failed: 500))))
@@ -921,14 +916,12 @@ func judged(_ found: Regression, _ window: [OriginSeen], holdsAWholeDay: Bool = 
     afterDismissal(
       of: failed, regression: failing(before, origins((1_900, failed: 100), (100, failed: 50))))
       == .reopen)
-  let volume = FindingEvidence.regression(
-    try fallen(to: 100, weight: 10), deploy: DeployID(rawValue: 2))
+  let volume = opened(try fallen(to: 100, weight: 10))
   #expect(try afterDismissal(of: volume, regression: fallen(to: 100, weight: 10)) == .note)
   #expect(try afterDismissal(of: volume, regression: fallen(to: 100, weight: 4)) == .reopen)
   #expect(try afterDismissal(of: volume, regression: fallen(to: 40, weight: 25)) == .note)
   // held to the level dismissed, 400 a day, and not to the 1,000 it had fallen from
-  let shallow = FindingEvidence.regression(
-    try fallen(to: 400, weight: 1), deploy: DeployID(rawValue: 2))
+  let shallow = opened(try fallen(to: 400, weight: 1))
   #expect(try afterDismissal(of: shallow, regression: fallen(to: 390, weight: 1)) == .note)
 }
 
@@ -936,9 +929,7 @@ func judged(_ found: Regression, _ window: [OriginSeen], holdsAWholeDay: Bool = 
 /// dismissed at.
 @Test func anOriginThatStoppedIsUnderTheVolumeItWasDismissedAt() {
   func fallen(_ before: [OriginSeen], _ after: [OriginSeen]) -> Regression {
-    Regression(
-      subject: checkout(.volume), before: 0, after: 0, expected: 0, unsmoothed: 0,
-      exposure: .whole(5_000), basis: .days(windows(before, after)))
+    dailyVolume(windows(before, after))
   }
   /// Two origins fell to 100 and `other` runs, and the second has stopped since, the first running `ran`.
   func laterLook(_ ran: Int, after other: Int) -> AfterDismissal {
@@ -947,8 +938,7 @@ func judged(_ found: Regression, _ window: [OriginSeen], holdsAWholeDay: Bool = 
       origins((100, failed: 0), (other, failed: 0)))
     let first = { (runs: Int) in Array(origins((runs, failed: 0), (0, failed: 0)).prefix(1)) }
     return afterDismissal(
-      of: .regression(found, deploy: DeployID(rawValue: 2)),
-      regression: fallen(first(ran * 2), first(ran)))
+      of: opened(found), regression: fallen(first(ran * 2), first(ran)))
   }
   #expect(laterLook(60, after: 100) == .reopen)
   #expect(
@@ -985,26 +975,23 @@ func judged(_ found: Regression, _ window: [OriginSeen], holdsAWholeDay: Bool = 
 
 /// An app's operation has one origin, whose share is the operation's to the last digit: a fifth of 35 in 100 is 7.
 @Test func oneOriginIsJudgedAsTheWholeOperation() {
-  let found = evidence(checkout(.failureRate), before: 0, after: 35, expected: 1)
+  let found = opened(failureRate(before: 0, after: 35, expected: 1))
   #expect(judgeFix(found, runs(100, failed: 7)) == .verified)
 
   #expect(judgeFix(found, runs(100, failed: 8)) == .waiting)
   // a share divided before it is multiplied comes out under 17
-  let other = evidence(checkout(.failureRate), before: 0, after: 34, expected: 1)
+  let other = opened(failureRate(before: 0, after: 34, expected: 1))
   #expect(judgeFix(other, runs(250, failed: 17)) == .verified)
 }
 
 /// A server's volume of one origin, fallen to `sampled` records that each stand for `weight` runs, from 1,000 of a rate
 /// of 1.
 func fallen(to sampled: Int, weight: Double) throws -> Regression {
-  try Regression(
-    subject: checkout(.volume), before: 1_000, after: sampled, expected: 1_000, unsmoothed: 1_000,
-    exposure: .whole(5_000),
-    basis: .days([
-      OriginWindow(
-        before: OriginRuns(count: .whole(1_000), failed: .zero),
-        after: day(sampled, weight: weight))
-    ]))
+  dailyVolume([
+    OriginWindow(
+      before: OriginRuns(count: .whole(1_000), failed: .zero),
+      after: try day(sampled, weight: weight))
+  ])
 }
 
 /// A day of the server's own traces, sampled at 1/`weight`; `leastRate` where some process may have sampled at a lower one.
@@ -1024,12 +1011,9 @@ func day(_ sampled: Int, weight: Double, origin: Int64 = 1, leastRate: Double? =
 /// runs at the lower of the rates it was sampled at in the two.
 @Test func aFixOfAServersVolumeIsJudgedOnAWholeDay() throws {
   func found(_ before: Int, after: Int) throws -> Regression {
-    try Regression(
-      subject: checkout(.volume), before: before, after: after, expected: Double(before),
-      unsmoothed: Double(before), exposure: .whole(5_000),
-      basis: .days([
-        OriginWindow(before: day(before, weight: 10).runs, after: day(after, weight: 10))
-      ]))
+    dailyVolume([
+      OriginWindow(before: try day(before, weight: 10).runs, after: try day(after, weight: 10))
+    ])
   }
   let fell = try found(100, after: 10)
   #expect(try judged(fell, [day(95, weight: 10)]) == .verified)
@@ -1042,10 +1026,10 @@ func day(_ sampled: Int, weight: Double, origin: Int64 = 1, leastRate: Double? =
   // a new app's runs bring back none of the server's own
   #expect(try judged(fell, [day(10, weight: 10), day(90, weight: 1, origin: 2)]) == .recurred)
   func terms(_ found: Regression) -> FixTerms {
-    Findings.terms(of: fixRule(of: .regression(found, deploy: DeployID(rawValue: 2)), outcome: nil))
+    Findings.terms(of: fixRule(of: opened(found), outcome: nil))
   }
   #expect(terms(fell) == .dailyVolume(runs: 100))
-  let rule = fixRule(of: .regression(fell, deploy: DeployID(rawValue: 2)), outcome: nil)
+  let rule = fixRule(of: opened(fell), outcome: nil)
   #expect(
     exposureLacking(
       rule, after: Exposure(units: .whole(2_000), crashed: .whole(0)), of: .server,
@@ -1088,9 +1072,7 @@ func day(_ sampled: Int, weight: Double, origin: Int64 = 1, leastRate: Double? =
 @Test func aVolumeIsHeldToTheLevelEachOriginFellTo() throws {
   let before = [try day(1_000, weight: 1), try day(1_000, weight: 1, origin: 2)]
   let after = [try day(0, weight: 1), try day(500, weight: 1, origin: 2)]
-  let found = Regression(
-    subject: checkout(.volume), before: 2_000, after: 500, expected: 2_000, unsmoothed: 2_000,
-    exposure: .whole(5_000), basis: .days(windows(before, after)))
+  let found = dailyVolume(windows(before, after))
   #expect(try judged(found, [day(0, weight: 10), day(560, weight: 1, origin: 2)]) == .waiting)
   #expect(try judged(found, [day(100, weight: 10), day(1_000, weight: 1, origin: 2)]) == .verified)
 }
@@ -1100,9 +1082,7 @@ func day(_ sampled: Int, weight: Double, origin: Int64 = 1, leastRate: Double? =
 @Test func aVolumeIsBackWhereTheOriginThatFellIs() throws {
   let before = [try day(1_000, weight: 1), try day(1_000, weight: 1, origin: 2)]
   let after = [try day(0, weight: 1), try day(1_000, weight: 1, origin: 2)]
-  let found = Regression(
-    subject: checkout(.volume), before: 2_000, after: 1_000, expected: 2_000, unsmoothed: 2_000,
-    exposure: .whole(5_000), basis: .days(windows(before, after)))
+  let found = dailyVolume(windows(before, after))
   for weight in [1.0, 2, 10] {
     let judgment = try judged(
       found, [day(0, weight: weight), day(1_000, weight: 1, origin: 2)])
@@ -1121,10 +1101,7 @@ func day(_ sampled: Int, weight: Double, origin: Int64 = 1, leastRate: Double? =
   for (steady, dipped) in [(1_000, 999), (1_000, 960), (2_000, 1_990), (10_000, 9_900)] {
     let before = [try day(1_000, weight: 1), try day(steady, weight: 1, origin: 2)]
     let after = [try day(0, weight: 1), try day(dipped, weight: 1, origin: 2)]
-    let found = Regression(
-      subject: checkout(.volume), before: 1_000 + steady, after: dipped,
-      expected: Double(1_000 + steady), unsmoothed: Double(1_000 + steady),
-      exposure: .whole(50_000), basis: .days(windows(before, after)))
+    let found = dailyVolume(windows(before, after))
     let back = try judged(found, [day(100, weight: 10), day(steady, weight: 1, origin: 2)])
     #expect(back == .verified, "\(steady) to \(dipped)")
     let gone = try judged(found, [day(0, weight: 10), day(steady, weight: 1, origin: 2)])
@@ -1137,9 +1114,7 @@ func day(_ sampled: Int, weight: Double, origin: Int64 = 1, leastRate: Double? =
 @Test func aSmallOriginThatStoppedIsPartOfTheFall() throws {
   let before = [try day(40, weight: 1)] + (try (2...4).map { try day(19, weight: 1, origin: $0) })
   let after = try (1...4).map { try day(0, weight: 1, origin: $0) }
-  let found = Regression(
-    subject: checkout(.volume), before: 97, after: 0, expected: 97, unsmoothed: 97,
-    exposure: .whole(5_000), basis: .days(windows(before, after)))
+  let found = dailyVolume(windows(before, after))
   #expect(judged(found, before) == .verified)
   #expect(judged(found, [before[0]] + after.dropFirst()) == .recurred)
   #expect(judged(found, after) == .recurred)
@@ -1155,7 +1130,8 @@ func day(_ sampled: Int, weight: Double, origin: Int64 = 1, leastRate: Double? =
     #expect(
       terms(
         of: .volume(
-          before: Expected(count: 1e-300), opened: 1, over: .sessions(Sampled(records: .max))))
+          before: Expected(count: 1e-300), opened: Sampled(records: 1),
+          over: .sessions(Sampled(records: .max))))
         != .gone)
   }
 }
