@@ -5,6 +5,7 @@ package vigil.sdk
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.PrintStream
+import kotlin.math.nextDown
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.boolean
 import kotlinx.serialization.json.double
@@ -154,6 +155,18 @@ class SamplingTest {
                 assertEquals("$id: the text of $rate", text, Sampling.rateText(rate))
                 assertEquals("$id at $rate", sampled, Sampling.sampled(id, rate))
             }
+        }
+    }
+
+    /**
+     * Every install is in the sample at the rate 1, those too whose digest begins with the last
+     * prefixes, which a Double rounds up to 2^64: the first of them, and the last.
+     */
+    @Test
+    fun noDigestFallsOutsideASampleOfAll() {
+        for (lastBytes in listOf(byteArrayOf(-4, 0), byteArrayOf(-1, -1))) {
+            val digest = ByteArray(6) { -1 } + lastBytes + ByteArray(24)
+            assertEquals(1.0.nextDown(), Sampling.fractionOfDigest(digest), 0.0)
         }
     }
 

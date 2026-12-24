@@ -90,7 +90,7 @@ struct Sampling: Equatable, Sendable {
 
   /// Where `installID` falls in [0, 1): the first 8 bytes of the SHA-256 of its UTF-8, read big-endian and unsigned,
   /// over 2^64, as sdk/testdata's vectors have it: Python wrote them apart from either SDK, so an install is sampled by
-  /// both SDKs or by neither, but for the last prefixes at the rate 1 (`fraction(ofDigest:)`).
+  /// both SDKs or by neither.
   static func fraction(of installID: String) -> Double {
     fraction(ofDigest: SHA256.hash(data: Data(installID.utf8)))
   }
@@ -99,7 +99,7 @@ struct Sampling: Equatable, Sendable {
   static func fraction(ofDigest digest: some Sequence<UInt8>) -> Double {
     let prefix = digest.prefix(8).reduce(UInt64(0)) { $0 << 8 | UInt64($1) }
     // Double(UInt64) rounds once, to the nearest, as Python's and Kotlin's conversions do. A Double holds 53 of the 64
-    // bits, and the last prefixes would round up to 1, outside a sample of all, where the Android SDK leaves them
+    // bits, and the last prefixes would round up to 1, outside a sample of all
     return min(Double(prefix) / 18_446_744_073_709_551_616.0, 1.0.nextDown)
   }
 
