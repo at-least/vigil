@@ -2340,7 +2340,7 @@ What the server or an SDK needs is taken in this order:
    `Blobs` (temporary file and rename, dated keys, a symbol file's new key). Depends on 6, 7. Tests: Store tests on SQLite files of their own;
    the TEXT-column allow-list; the planted `await` inside `Store.write` fails to build;
    `aWriteThatFailsLeavesNoTemporaryFile`, `theSymbolFilesThatNoRowNamesAreDeletedAndNoOther`,
-   `theSweepLeavesNoEmptyMonthOrYear`.
+   `theSweepLeavesNoEmptyMonthOrYearThatIsOver`.
 9. **Ingest and admin.** Hummingbird 2 in the HTTP target alone (held by the gate's import and manifest checks),
    `Outbound` (AsyncHTTPClient), the `Ingest` decision target (a batch's plan, the rate window), `Service` (the calls
    the surfaces make), the `vigil` executable (`init`, `serve`, `project`, `key`, `token`, `version`),

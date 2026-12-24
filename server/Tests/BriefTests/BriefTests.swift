@@ -864,6 +864,32 @@ func whole<Row>(_ rows: [Row]) -> Listed<Row> {
   #expect(!whole.contains(past), "\(whole)")
 }
 
+/// A cut list of as many files as a brief shows says so in its own line, and one of a file more in the lines of what was cut.
+@Test func aCutListOfLackedFilesSaysItOnceWhetherOrNotItFits() {
+  func said(files: Int) -> (inItsLine: Bool, amongWhatWasCut: Bool) {
+    let markdown = render(
+      groupBrief(
+        .newError, opening: .untracked(untrackedWeek, since: nil),
+        unreadBefore: [
+          UnreadBefore(
+            release: ReleaseName(version: "0.1", build: "1"), errors: 4,
+            lacked: LackedFiles(
+              (1...files).map { DebugID(kind: .machO, id: "file\($0)") }, of: files,
+              isAtLeast: true))
+        ]))
+    return (
+      markdown.contains(", and an error of it lacked more files than vigil keeps the names of"),
+      markdown.contains(
+        "- files a release's unread errors lacked: \(maxBriefListRows) shown of at least \(files)\n"
+      )
+    )
+  }
+  let fits = said(files: maxBriefListRows)
+  #expect(fits == (true, false))
+  let isLonger = said(files: maxBriefListRows + 1)
+  #expect(isLonger == (false, true))
+}
+
 @Test func tenthsKeepTheSignOfANegativeValue() {
   #expect(tenths(-0.4) == "-0.4")
   #expect(tenths(-1.25) == "-1.3")

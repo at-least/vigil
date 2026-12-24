@@ -393,7 +393,6 @@ public struct Blobs: Sendable {
               guard let d = Int64(date), (1...31).contains(d),
                 daysSinceEpoch(year: y, month: m, day: d) < day
               else { continue }
-              // asked before a day and not after it, so no folder that a stop left empty waits for its month's end
               try Task.checkCancellation()
               try FileManager.default.removeItem(
                 at: projectFolder.appending(path: "\(year)/\(month)/\(date)"))

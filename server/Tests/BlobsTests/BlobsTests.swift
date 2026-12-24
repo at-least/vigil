@@ -225,7 +225,7 @@ private func deleteSymbolFiles(_ blobs: Blobs, unless isNamed: (BlobKey) throws 
   }
 }
 
-@Test func theSweepLeavesNoEmptyMonthOrYear() async throws {
+@Test func theSweepLeavesNoEmptyMonthOrYearThatIsOver() async throws {
   try await withFolder { root in
     let blobs = Blobs(root: root)
     let day: Int64 = 86_400_000_000
