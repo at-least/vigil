@@ -58,6 +58,18 @@ internal fun boundedStack(text: String, limit: Int): String {
     return lines.joinToString("\n", postfix = "\n")
 }
 
+/**
+ * [message] and under it [stack], in at most [limit] bytes of UTF-8. Where they are longer, the
+ * message is cut to a quarter by [bounded] and the stack to the rest by [boundedStack], so the
+ * chain's root stays: before Android 11 a crash's own line is all that is left of it.
+ */
+internal fun withStack(message: String, stack: String, limit: Int): String {
+    val whole = "$message\n$stack"
+    if (whole.toByteArray().size <= limit) return whole
+    val head = bounded(message, limit / 4) + "\n"
+    return head + boundedStack(stack, limit - head.toByteArray().size)
+}
+
 private fun printed(text: String): List<Printed> {
     val lines = text.removeSuffix("\n").split("\n")
     val starts = lines.indices.filter { it == 0 || lines[it].startsWith(CAUSE) }

@@ -409,8 +409,8 @@ internal class Recorder(
     }
 
     /**
-     * A throwable's stack rides in the line's message: a line is its message and nothing else, cut
-     * to [MAX_MESSAGE_BYTES].
+     * A throwable's stack rides in the line's message ([withStack]): a line is its message and
+     * nothing else, of at most [MAX_MESSAGE_BYTES].
      */
     private fun append(
         severity: Severity,
@@ -421,12 +421,16 @@ internal class Recorder(
         inside: Begun? = null,
     ) {
         val text =
-            if (throwable == null) message else message + "\n" + throwable.stackTraceToString()
+            if (throwable == null) {
+                bounded(message, MAX_MESSAGE_BYTES)
+            } else {
+                withStack(message, throwable.stackTraceToString(), MAX_MESSAGE_BYTES)
+            }
         queue.append(
             LogLine(
                 at = Instant.fromEpochMilliseconds(at),
                 severity = severity.wire,
-                message = bounded(text, MAX_MESSAGE_BYTES),
+                message = text,
                 attributes = attributes,
                 traceID = inside?.traceID,
                 spanID = inside?.spanID,

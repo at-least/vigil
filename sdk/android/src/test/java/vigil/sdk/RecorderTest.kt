@@ -1005,6 +1005,36 @@ class RecorderTest {
     }
 
     /**
+     * Before Android 11 a crash's own line is all that is left of it: past the bound of a line's
+     * message it keeps the first words of the message and the stack's root, and one that fits is
+     * whole.
+     */
+    @Test
+    fun aCrashsRootIsInItsOwnLineHoweverLongItsMessageAndItsStack() {
+        val root = IOException("the disk is full")
+        val short = IllegalStateException("cart was null", root)
+        val long =
+            IllegalStateException("cart was null", root).apply {
+                stackTrace = Array(9_000) { StackTraceElement("a.B$it", "c", "B.kt", it) }
+            }
+        recorder.start()
+        recorder.log(Severity.FATAL, "vigil.crash thread=main", short, null)
+        recorder.log(Severity.FATAL, "購".repeat(30_000), long, null)
+        recorder.tickNow()
+        val (whole, cut) = lineBatches().flatMap { it.messages() }
+        assertEquals("vigil.crash thread=main\n${short.stackTraceToString()}", whole)
+        val bytes = cut.toByteArray().size
+        assertTrue("$bytes bytes", bytes <= 64 * 1024)
+        val lines = cut.lines()
+        assertTrue(lines[0], lines[0].startsWith("購購") && lines[0].endsWith("_bytes"))
+        assertEquals("java.lang.IllegalStateException: cart was null", lines[1])
+        assertEquals("\tat a.B0.c(B.kt:0)", lines[2])
+        val rootsLine = lines.indexOf("Caused by: java.io.IOException: the disk is full")
+        assertTrue("its root and the root's first frame", rootsLine > 0)
+        assertTrue(lines[rootsLine + 1], lines[rootsLine + 1].startsWith("\tat "))
+    }
+
+    /**
      * A crash's stack is kept by the crashing thread while the launch's own recorder thread may be
      * reading the kept stacks to forget the ones whose records came: a stack read half written was
      * taken for one that cannot be read, and deleted, and the crash's record then came with no

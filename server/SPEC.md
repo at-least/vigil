@@ -674,7 +674,8 @@ it sends its executable's LC_UUID and the bundle's binaries (`platform.ios.appBi
 frame's binary but not whose it is. Android's debuggable build is `debug`, any other `production`.
 
 What the Android SDK reads from the device or the app is read up to a bound, so no batch it seals passes its limit and
-no read holds the app: a line's message, its stack included, is cut at `MAX_MESSAGE_BYTES`, and the launch's lines are
+no read holds the app: a line's message, its stack included, is cut at `MAX_MESSAGE_BYTES`, the stack by the rule of a kept
+one below, so that a crash's own line, all there is of it before Android 11, has its root (`withStack`), and the launch's lines are
 sealed once they pass `SEAL_BYTES` as well as at `MAX_LINES_PER_BATCH`; a record's trace is read up to
 `MAX_TRACE_BYTES` and left out past it (a cut tombstone reads as nothing); a kept Java stack is cut to
 `MAX_STACK_BYTES` with its root, the last that is printed, in it: each exception keeps its own line and its first frames, a chain of more
