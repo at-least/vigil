@@ -76,7 +76,8 @@ func sampling(
 /// room.
 struct RunningTraces: Sendable {
   private struct Running {
-    let sampling: Sampling
+    var sampling: Sampling
+    var decidedAt: ContinuousClock.Instant
     var roots: Int
   }
 
@@ -85,11 +86,23 @@ struct RunningTraces: Sendable {
 
   var count: Int { traces.count }
 
-  /// Of the root that began first, where roots of one trace were each carried a sampling of its own.
-  func sampling(of traceID: String) -> Sampling? { traces[traceID]?.sampling }
+  /// Of the root that began first, where roots of one trace were each carried a sampling of its own: nil once it was decided
+  /// `runningFollowedFor` ago.
+  func sampling(of traceID: String, at now: ContinuousClock.Instant) -> Sampling? {
+    traces[traceID].flatMap { now - $0.decidedAt < runningFollowedFor ? $0.sampling : nil }
+  }
 
-  mutating func begin(_ traceID: String, _ sampling: Sampling) {
-    traces[traceID, default: Running(sampling: sampling, roots: 0)].roots += 1
+  /// A root of the trace begins by `sampling`, which the ones after it follow where there is none to follow yet.
+  mutating func begin(
+    _ traceID: String, _ sampling: Sampling, at now: ContinuousClock.Instant
+  ) {
+    var running = traces[traceID] ?? Running(sampling: sampling, decidedAt: now, roots: 0)
+    if self.sampling(of: traceID, at: now) == nil {
+      running.sampling = sampling
+      running.decidedAt = now
+    }
+    running.roots += 1
+    traces[traceID] = running
   }
 
   mutating func end(_ traceID: String) {

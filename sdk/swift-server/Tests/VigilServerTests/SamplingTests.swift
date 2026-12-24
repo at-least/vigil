@@ -101,6 +101,74 @@ func aServerFollowsTheEntryOfTheServerBeforeItInTheSampleAndOutOfIt(isSampled: B
   #expect(recorder.with { recording, _ in recording.running.count } == 0)
 }
 
+/// Only the end of a request ends it, and none of the spans inside it.
+@Test func aRequestIsFollowedAfterASpanInsideItEnded() {
+  let recorder = makeRecorder(settings(rate: 0.5), draws: Draws([0.1, 0.9]))
+  let tracer = VigilTracer(recorder: recorder)
+  let caller = "00-\(callersTrace)-00f067aa0ba902b7-00"
+  recorder.request("first", traceparent: caller) { request in
+    tracer.startSpan("SELECT cart", context: request).end()
+    recorder.request("second", traceparent: caller)
+  }
+  #expect(
+    recorder.sent().parts.map { Set($0.spans.map(\.name)) }
+      == [["second"], ["first", "SELECT cart"]])
+}
+
+/// The server before it decided for all of the trace that it reaches, whatever another request of it was decided here.
+@Test func anEntryIsFollowedBeforeARequestThatRuns() {
+  let recorder = makeRecorder(
+    settings(rate: 0.5, origins: [API.OriginRates(service: "android", rates: [0.25])]),
+    draws: Draws([0.9, 0.1, 0.1]))
+  recorder.request("first", traceparent: "00-\(callersTrace)-00f067aa0ba902b7-00") { _ in
+    recorder.request(
+      "carried", traceparent: "00-\(callersTrace)-00f067aa0ba902b7-01",
+      tracestate: "vigil=s:android;r:0.25")
+    let sent = recorder.sent().parts
+    #expect(sent.map(\.sampledAt) == [0.25])
+    #expect(sent.map(\.origin) == ["android"])
+    // the first one's is followed still
+    recorder.request("third", traceparent: "00-\(callersTrace)-00f067aa0ba902b7-00")
+  }
+  #expect(recorder.sent().isEmpty)
+}
+
+/// A client may name one trace for all it asks, and its requests never cease to overlap: a rate that was changed reaches
+/// them, and so do settings that came after the first.
+@Test(arguments: [settings(rate: 1), nil])
+func aTraceThatRunsWithoutAnEndIsDrawnForAgain(_ first: API.ServerSettings?) {
+  let clock = Clock()
+  let recorder = makeRecorder(first, clock: clock, draw: 0.2)
+  let tracer = VigilTracer(recorder: recorder)
+  func begin() -> VigilSpan {
+    let headers = ["traceparent": "00-\(callersTrace)-00f067aa0ba902b7-00"]
+    return tracer.startSpan("GET /cart", context: extracted(headers, by: tracer))
+  }
+  var running = begin()
+  recorder.with { $0.take(settings(rate: 0.25), at: $1) }
+  /// The rate that the next request is sampled at, as the one before it ends after it began.
+  func next(after wait: Duration) -> Double? {
+    clock.advance(by: wait)
+    let begun = begin()
+    running.end()
+    running = begun
+    return begun.context.localSpan?.sampling.sampledAt
+  }
+  #expect(next(after: runningFollowedFor - .seconds(1)) == first?.rate)
+  #expect(next(after: .seconds(1)) == 0.25)
+  recorder.with { $0.take(settings(rate: 0.5), at: $1) }
+  #expect(next(after: runningFollowedFor - .seconds(1)) == 0.25, "from the last decision on")
+  running.end()
+  #expect(recorder.with { recording, _ in recording.running.count } == 0)
+}
+
+/// A server that runs on after the last send keeps nothing of what it is asked then either.
+@Test func aRequestEndedAfterTheLastSendKeepsNothingOfItsTrace() {
+  let recorder = makeRecorder(settings(rate: 1))
+  recorder.request { _ in _ = recorder.with { $0.close(at: $1) } }
+  #expect(recorder.with { recording, _ in recording.running.count } == 0)
+}
+
 /// One that began here, and comes back without vigil's entry, is the same trace.
 @Test func aTraceThatComesBackWithoutItsEntryIsSampledAsItWas() throws {
   let recorder = makeRecorder(settings(rate: 0.5), draws: Draws([0.1, 0.9]))

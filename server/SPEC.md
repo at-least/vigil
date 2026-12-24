@@ -964,9 +964,12 @@ app's, as any app binary holds an app key and one forged record would make a ser
   which fail make one. A trace of which a request runs in the process already is not drawn for again: another of its
   requests that carries no entry to follow goes by the running one's sampling, so a caller that makes two at once, or a
   service that calls back and keeps no `tracestate`, leaves no trace with a part missing. The process holds a trace's
-  sampling for that no longer than its requests run. What is lost, and known: where a foreign trace reaches two servers
-  with no server of the project before them, or one server twice with nothing of it running there in between, each draws
-  for itself, and one may keep its part where the other does not. The trace's outgoing `tracestate` carries the
+  sampling for that no longer than its requests run, and follows it for `runningFollowedFor` at most (a guess, measured on
+  no server), as a client may name one trace for all it asks and a changed rate has to reach it. What is lost, and known:
+  where a foreign trace reaches two servers with no server of the project before them, or one server twice with nothing
+  of it running there in between, each draws for itself, and one may keep its part where the other does not; and the
+  requests of one trace that overlap are in the sample or out of it together, which moves no estimate but makes them less
+  than as many samples. The trace's outgoing `tracestate` carries the
   server's entry on, first, and the other vendors' entries in their order, within `maxEntries`, the most entries the
   recommendation allows, and `maxTracestateBytes`, the bytes it has every participant pass on at least, as a caller's
   header may be of any length: where some must go, whole ones do, those over

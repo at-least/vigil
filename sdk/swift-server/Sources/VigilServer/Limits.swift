@@ -45,8 +45,13 @@ let maxHeldBytes = 1 << 20
 /// problems: a guess, measured on no server.
 let problemTracesPerMinute = 5
 
-/// The most operations whose problems of a minute are told apart, and as many sites of logged errors: far over a real
-/// server's, and five times the operation names that vigil keeps of a service. A guess, measured on no server.
+/// How long the sampling of a trace that runs here is followed by its other requests: far over what those of one trace
+/// take, and an end to it where a client names one trace for all it asks, whose requests may never cease to overlap. A
+/// guess, measured on no server.
+let runningFollowedFor: Duration = .seconds(60 * 60)
+
+/// The most operations whose problems of a minute are told apart, and as many sites of logged errors, one for each severity
+/// it logs at: far over a real server's. A guess, measured on no server.
 let maxProblemSubjects = 1_000
 
 /// The name of the operations past `maxProblemSubjects` where they are counted, vigil's own for those past the names it

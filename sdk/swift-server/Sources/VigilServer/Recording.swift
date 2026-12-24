@@ -68,9 +68,9 @@ struct Recording: Sendable {
     traceID: String, carried: VigilEntry?, isFlagged: Bool, at now: ContinuousClock.Instant
   ) -> Sampling {
     let sampling = VigilServer.sampling(
-      carried: carried, isFlagged: isFlagged, running: running.sampling(of: traceID),
+      carried: carried, isFlagged: isFlagged, running: running.sampling(of: traceID, at: now),
       service: service, settings: settings(at: now), draw: draw())
-    running.begin(traceID, sampling)
+    running.begin(traceID, sampling, at: now)
     return sampling
   }
 
