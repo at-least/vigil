@@ -23,6 +23,15 @@ enum Bootstrap: CaseIterable {
     case .tracing: "InstrumentationSystem.bootstrap(vigil.tracer)"
     }
   }
+
+  /// What becomes of the one that the server makes already for itself.
+  var change: String {
+    switch self {
+    case .logging:
+      "its LoggingSystem.bootstrap to the one given, with its own handler in the place of StreamLogHandler.standardError"
+    case .tracing: "its InstrumentationSystem.bootstrap to the one given"
+    }
+  }
 }
 
 extension Recorder {

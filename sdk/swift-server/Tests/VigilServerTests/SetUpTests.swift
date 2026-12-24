@@ -182,7 +182,11 @@ private func said(_ result: ExitTest.Result?) -> String {
   #expect(said.contains(Bootstrap.logging.call), "\(said)")
   #expect(!said.contains(Bootstrap.tracing.call), "\(said)")
   #expect(said.contains("a second one ends it"), "\(said)")
-  #expect(said.contains("change that one to the one given here, and add none"), "\(said)")
+  // its own handler is kept
+  #expect(
+    said.contains(
+      "add none and change its LoggingSystem.bootstrap to the one given, with its own handler in the place of "
+        + "StreamLogHandler.standardError"), "\(said)")
 }
 
 /// A server that makes handlers of its own for each label meets this one, and none of its lines.

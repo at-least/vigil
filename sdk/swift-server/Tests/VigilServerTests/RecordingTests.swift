@@ -192,6 +192,43 @@ private let unsampled = settings(rate: 0.000_001)
   #expect(recorder.sent().parts.count == 1, "a minute begun anew")
 }
 
+/// The operations past the bound are counted for the service whose traces they are, as any is.
+@Test func theOperationsPastAMinutesBoundAreOneOfEachOrigin() {
+  let recorder = makeRecorder(
+    settings(rate: 0.000_001, origins: [API.OriginRates(service: "android", rates: [0.25])]))
+  for n in 0..<maxProblemSubjects {
+    recorder.request("GET /\(n)", failed: true)
+  }
+  for n in 0..<(problemTracesPerMinute + 2) {
+    recorder.request("GET /own/\(n)", failed: true)
+    recorder.request(
+      "GET /app/\(n)", traceparent: "00-\(callersTrace)-00f067aa0ba902b7-00",
+      tracestate: "vigil=s:android;r:0.25", failed: true)
+  }
+  _ = recorder.sent()
+  recorder.with { $0.finish(at: $1) }
+  let expected = [shop, "android"].map {
+    API.CountedProblems(
+      of: .operation(API.CountedOperation(name: "(other)", origin: $0)), count: 2)
+  }
+  #expect(recorder.sent().counted == expected)
+}
+
+/// vigil makes a title of it, and the counts of a minute are beside the limit of what is held.
+@Test func aCountsMessageIsCut() {
+  let recorder = makeRecorder(unsampled)
+  let long = String(repeating: "x", count: maxMessageBytes)
+  for _ in 0...problemTracesPerMinute {
+    recorder.log(long, .error)
+  }
+  _ = recorder.sent()
+  recorder.with { $0.finish(at: $1) }
+  let error = API.CountedError(
+    site: API.ServerSite(fileID: "Shop/Cart.swift", function: "pay()", line: 1), severity: .error,
+    message: String(repeating: "x", count: maxValueBytes))
+  #expect(recorder.sent().counted == [API.CountedProblems(of: .loggedError(error), count: 1)])
+}
+
 /// No count of the API names a site that is none, so what is not counted is said.
 @Test func theErrorsOfTheSitesPastAMinutesBoundAreDroppedAndSaid() {
   let recorder = makeRecorder(unsampled)

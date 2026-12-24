@@ -91,8 +91,8 @@ actor Sender<Transport: OneRPCSignedInTransport> where Transport.Failure: Custom
         + missing.map(\.fact).joined(separator: " and ")
         + ". Written first in the body of try await Vigil.run(configuration) { vigil in ... }, before anything logs or "
         + "makes a span: " + missing.map(\.call).joined(separator: " and ")
-        + ". A process may make each of LoggingSystem.bootstrap and InstrumentationSystem.bootstrap once, and a second "
-        + "one ends it: where the server has the call already, change that one to the one given here, and add none"
+        + ". A process may make each of the two bootstraps once, and a second one ends it: where the server has one already, "
+        + "add none and change " + missing.map(\.change).joined(separator: " and ")
     )
   }
 

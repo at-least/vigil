@@ -991,11 +991,12 @@ app's, as any app binary holds an app key and one forged record would make a ser
   the operation name and its origin, with how many more came, which ingest adds to the counts of the minute it takes the
   batch in, as it counts every record (`error_minutes`, `group_releases`, `operation_minutes`' `problems`) and stores no
   row for (a site's first message goes with its count, which titles a group that no error sent whole has made): a
-  server's loop would otherwise send every request whole, and its counts stay whole. A minute tells `maxProblemSubjects`
-  operations apart, and as many sites (a guess, measured on no server): a framework that names a span by its path has as
+  server's loop would otherwise send every request whole, and its counts stay whole. A minute tells the first `maxProblemSubjects`
+  operations it meets apart, and as many sites, one for each severity it logs at (a guess, measured on no server): a framework that names a span by its path has as
   many operations as a caller makes up, and each would be sent whole and then be a record that pushes real ones out of the
   queue. The operations past them are one together for each origin, `(other)`, under the same cap, and counted by that
-  name, which is vigil's own for those past `maxOperationNames`, so no deploy judges them. The errors of the sites past
+  name, which is vigil's own for those past `maxOperationNames`, so no deploy judges them; one of the server's own that first fails in a minute whose
+  places a caller took is among them, and known by name again in the next. The errors of the sites past
   them are one together under the cap too; past it they are in no count, as a count names a site and none stands for the
   rest, and a `warn` line of the SDK's own says how many at the minute's end, `vigil.problem status=dropped
   reason=too_many_sites dropped_payloads=N`. An error logged in no span and

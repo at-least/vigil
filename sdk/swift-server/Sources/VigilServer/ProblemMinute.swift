@@ -15,14 +15,14 @@ struct Problem {
 }
 
 /// The problems of the minute that runs, by their subject: how many each sent whole, and how many more came. It tells
-/// `maxProblemSubjects` operations apart and as many sites, as a caller makes the names of a framework that names a span by
+/// the first `maxProblemSubjects` operations apart and as many sites, as a caller makes the names of a framework that names a span by
 /// its path; the operations past them are one of each origin, `otherOperations`, and the sites past them one more.
 struct ProblemMinute: Sendable {
   private struct Count {
     var sentWhole = 0
     /// Those past the cap.
     var counted = 0
-    /// The first counted one's.
+    /// The first counted one's, cut: vigil makes a title of it.
     var message = ""
   }
 
@@ -56,7 +56,7 @@ struct ProblemMinute: Sendable {
   private mutating func count(_ problem: Problem) {
     var count = counts[problem.subject, default: Count()]
     if count.counted == 0 {
-      count.message = problem.message
+      count.message = cutBytes(problem.message, to: maxValueBytes)
     }
     count.counted += 1
     counts[problem.subject] = count
