@@ -226,7 +226,10 @@ func markdown(_ brief: Brief, _ trim: Trim) -> String {
     out += fenced(
       ([
         quoted(group.title, atMost: trim.quotedBytes),
-        "first release: " + releaseText(group.firstRelease),
+        (group.isFirstReleaseSwept
+          ? "first met in a release that is no longer kept; the first kept one is "
+          : "first release: ")
+          + releaseText(group.firstRelease),
       ]
         + group.byRelease.suffix(trim.rows).map {
           "\(releaseText($0.release)): \(problems($0.events))"

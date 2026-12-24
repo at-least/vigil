@@ -266,8 +266,9 @@ one after it. Of a batch of 200 lines and 60 operations, stored beside 300,000 l
   lives. The cost, stated: that process sends the one unanswered batch until it is stored, so all it records meanwhile
   waits behind it, the oldest of it dropped past `maxRecorderBytes`, and a stop or a deploy of the server loses the batch
   and what waited.
-- `groups(id, service_id, fingerprint, title, outcome, first_release_id, UNIQUE(service_id, fingerprint))`,
-  `first_release_id` the release of its first production report, which new_error reads: the fingerprint is the
+- `groups(id, service_id, fingerprint, title, outcome, first_release_id, first_release_is_swept, UNIQUE(service_id, fingerprint))`,
+  `first_release_id` the release of its first production report, or where that one was swept, as
+  `first_release_is_swept` says, the first of its others: new_error reads both (`isNewIn`); the fingerprint is the
   SHA-256 of the outcome and each exception's type with its innermost `framesPerFingerprint` deciding frames (function names, or the
   binary's file name and offset where none names one; no lines); the title the first exception (a logged error's
   site) and its message's first line; `outcome` its errors' (crash, hang, loggedError), which crash_rate's brief and
@@ -1497,8 +1498,10 @@ installs.
   before a look or after it. Symbol files are never swept: an old build stays on phones for months.
 - After the counts go the releases of apps that nobody registered and no call named since the bound of both began
   (`sweepReleases`): of a longer keeping there is no need, as their events and counts are gone by the same `keptDays`. With
-  each go its installs, its debug ids and its rows of `group_releases`. A group that was first met in one is first met in the
-  first of its other releases from then on, and one that has no other goes too, with its shares: met again it is new, as nothing is left of it. A release that a finding's group
+  each go its installs, its debug ids and its rows of `group_releases`. A group that was first met in one is of the first of its
+  other releases from then on, and holds that it was met before it (`first_release_is_swept`): it is new to no look and to no
+  daily pass, as else a crash of a tester's build would be a new error of the release after it, that one's commits its
+  suspects, and a brief says that its first release is no longer kept. One that has no other goes too, with its shares: met again it is new, as nothing is left of it. A release that a finding's group
   was met in stays, as the brief names it, and so do a registered one and a server's, which are deploys that later ones are
   compared with. What a page reads beside what it deletes is the findings, and the entries of `releases_unregistered` of the
   releases that they keep.

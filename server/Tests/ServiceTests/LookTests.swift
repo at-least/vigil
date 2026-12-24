@@ -194,6 +194,56 @@ private let hour: Int64 = 3_600_000_000
   }
 }
 
+/// A tester's build met the crash before the release that is watched did, and nobody registered it: once the sweep took it,
+/// the crash is no new error of the watched release, whose commits brought none of it, and the brief says why its first
+/// release is not the first. A deploy that holds its verdict back for a fix alone will not open it, so the daily pass does.
+@Test func aCrashFirstMetInAReleaseThatWasSweptIsNoNewErrorOfTheNext() async throws {
+  try await withService { service, app, _ in
+    let old = now.adding(-60 * 24 * hour)
+    let deploy = try await service.store.write { tx in
+      let baseline = try tx.makeDeploy(
+        of: try tx.register(service: app, version: "1", build: "1", commits: [], at: old), at: old)
+      try tx.setVerification(
+        .decided(verdict: .inconclusive(reason: .baseline), evidence: nothingSeen, found: .nothing),
+        of: baseline)
+      let tested = try tx.ensureRelease(service: app, version: "2-test", build: "1", at: old)
+      let crash = try tx.group(
+        service: app, fingerprint: "f", title: "t", outcome: .crash, release: tested)
+      _ = try tx.countErrors(1, in: crash, release: tested, instance: "i", launch: nil, at: old)
+      let release = try tx.register(service: app, version: "2", build: "1", commits: [], at: now)
+      let deploy = try tx.makeDeploy(of: release, at: now)
+      _ = try tx.countErrors(1, in: crash, release: release, instance: "i", launch: nil, at: now)
+      while try tx.sweepPage(
+        eventsBefore: now.adding(-24 * hour), aggregatesBefore: now.adding(-24 * hour),
+        rows: rowsAPage) != nil
+      {}
+      #expect(try !tx.read.hasRelease(service: app, ReleaseName(version: "2-test", build: "1")))
+      return deploy
+    }
+    var looks: [LookedAt] = []
+    try await service.verifyDue(now: now.adding(hour)) { outcome in
+      if case .looked(let one) = outcome { looks.append(one) }
+    }
+    #expect(looks.map(\.opened) == [[]])
+    try await service.store.write { tx in
+      try tx.setVerification(
+        .watching(
+          nextLookAt: now.adding(3 * hour), waitsFor: [FindingID(rawValue: 9)],
+          newErrorsLeftOut: .none, lastLook: nil), of: deploy)
+    }
+    try await service.dailyPass(now: now.adding(2 * hour), did: { _ in }, wentOn: {})
+    let subject = try await service.store.read { tx in
+      try tx.finding(FindingID(rawValue: 1))?.subject
+    }
+    #expect(subject == .group(id: GroupID(rawValue: 1), rule: .untracked))
+    let brief = try await service.brief("1", now: now.adding(2 * hour))
+    #expect(
+      brief.contains(
+        "\nfirst met in a release that is no longer kept; the first kept one is \"2\" (\"1\")\n"),
+      "\(brief)")
+  }
+}
+
 /// A look reads before it takes the writer: the next deploy, made in between, ended the server's window, so the look
 /// judges the window as it ended there and sets no later look of a deploy that is due at once.
 @Test func aDeployMadeBetweenALooksReadAndItsWriteEndsTheWindowItJudges() async throws {

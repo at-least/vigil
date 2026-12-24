@@ -21,6 +21,8 @@ public struct BriefGroup: Equatable, Sendable {
 public struct BriefGroupFacts: Sendable {
   public var title: String
   public var firstRelease: ReleaseID
+  /// Whether a release that met it before `firstRelease` is no longer kept.
+  public var isFirstReleaseSwept: Bool
   public var firstVersion: String
   public var firstBuild: String
   /// Its events by release, by release id.
@@ -124,7 +126,7 @@ extension ReadTx {
     guard
       let row = try db.row(
         """
-        SELECT groups.title, groups.first_release_id, releases.version, releases.build FROM groups
+        SELECT groups.title, groups.first_release_id, groups.first_release_is_swept, releases.version, releases.build FROM groups
         JOIN releases ON releases.id = groups.first_release_id WHERE groups.id = \(group.rawValue)
         """)
     else { return nil }
@@ -142,6 +144,7 @@ extension ReadTx {
     }
     return BriefGroupFacts(
       title: try row["title"], firstRelease: try row.raw("first_release_id"),
+      isFirstReleaseSwept: try row["first_release_is_swept"],
       firstVersion: try row["version"],
       firstBuild: try row["build"], byRelease: byRelease)
   }

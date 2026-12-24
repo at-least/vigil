@@ -140,6 +140,7 @@ private func finding(_ id: FindingID, _ tx: ReadTx, now: Timestamp) throws -> Br
     }
     group = GroupFacts(
       id: groupID, title: facts.title, firstRelease: first,
+      isFirstReleaseSwept: facts.isFirstReleaseSwept,
       byRelease: facts.byRelease.map {
         (ReleaseName(version: $0.version, build: $0.build), $0.events)
       },

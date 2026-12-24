@@ -118,6 +118,7 @@ func groupBrief(
     state: state, openedAt: time(60), opening: opening, seenAgain: nil,
     group: GroupFacts(
       id: group, title: "java.lang.IllegalStateException: cart is gone", firstRelease: before,
+      isFirstReleaseSwept: false,
       byRelease: [(before, 2), (release, 12)], unreadBefore: whole(unreadBefore)), operation: nil,
     earlier: [
       EarlierFinding(
@@ -631,7 +632,7 @@ private func holds(_ part: String, _ text: String) -> Bool {
     openedAt: at, opening: .look(Look(deploy: wide, evidence: lacking, found: regression)),
     seenAgain: nil,
     group: GroupFacts(
-      id: group, title: long, firstRelease: name,
+      id: group, title: long, firstRelease: name, isFirstReleaseSwept: false,
       byRelease: Array(repeating: (name, 1), count: 1_000),
       unreadBefore: whole(
         Array(

@@ -57,6 +57,12 @@ let yetToJudge: SQL = """
 /// Whether a row of `groups` is of the kind `FaultKind.loggedError`; each other is a crash's or a hang's.
 let isLoggedError: SQL = "groups.outcome = \(Outcome.loggedError.rawValue)"
 
+/// Whether a row of `groups` is new in the release: it met the group first, and no release that is no longer kept did before
+/// it, whose errors no commit of a later one brought.
+func isNewIn(_ release: SQL) -> SQL {
+  "(groups.first_release_id = \(sql: release) AND NOT groups.first_release_is_swept)"
+}
+
 /// Whether no finding names a row of `groups` and no deploy of `yetToJudge` is to judge it, which goes before. The `+` lets
 /// a finding be sought in `findings_by_group`, whose values are of no column.
 private let isGroupLeftToTheDailyPass: SQL = """
@@ -64,7 +70,7 @@ private let isGroupLeftToTheDailyPass: SQL = """
   AND NOT EXISTS (SELECT 1 FROM yet_to_judge CROSS JOIN error_minutes
   ON error_minutes.group_id = groups.id AND error_minutes.release_id = yet_to_judge.release_id
   AND error_minutes.minute >= yet_to_judge.first_minute
-  WHERE CASE WHEN groups.first_release_id <> yet_to_judge.release_id THEN judges
+  WHERE CASE WHEN NOT \(sql: isNewIn("yet_to_judge.release_id")) THEN judges
   WHEN \(sql: isLoggedError) THEN opens_new_logged_errors ELSE opens_new_crashes_and_hangs END)
   """
 

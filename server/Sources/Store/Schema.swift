@@ -165,6 +165,8 @@ let schema: [SQL] = [
   """
   CREATE INDEX "batch_launches_by_release" ON "batch_launches"("release_id")
   """,
+  // `first_release_id` is the first of the kept releases that met it, and `first_release_is_swept` whether the one that met it
+  // first is no longer kept, so that it is new in no release
   """
   CREATE TABLE "groups" (
     "id" INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -173,6 +175,7 @@ let schema: [SQL] = [
     "title" TEXT NOT NULL,
     "outcome" TEXT NOT NULL,
     "first_release_id" INTEGER NOT NULL REFERENCES "releases"("id") ON DELETE CASCADE,
+    "first_release_is_swept" INTEGER NOT NULL DEFAULT 0,
     UNIQUE ("service_id", "fingerprint")
   )
   """,

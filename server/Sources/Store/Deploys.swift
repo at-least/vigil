@@ -317,7 +317,7 @@ func windowGroupsQuery(
   WITH met AS MATERIALIZED (SELECT group_id, SUM(count) AS events FROM error_minutes
   WHERE release_id = \(release.rawValue)
   AND minute BETWEEN \(after.lowerBound) AND \(after.upperBound) GROUP BY group_id),
-  seen AS (SELECT groups.id, groups.outcome, groups.first_release_id = \(release.rawValue) AS is_new, met.events,
+  seen AS (SELECT groups.id, groups.outcome, \(sql: isNewIn("\(release.rawValue)")) AS is_new, met.events,
   groups.id IN (SELECT json_extract(subject, '$.group.id') FROM findings
   WHERE json_extract(subject, '$.group.id') IS NOT NULL) AS is_named, \(sql: isLoggedError) AS is_logged
   FROM met JOIN groups ON groups.id = met.group_id),

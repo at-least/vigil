@@ -9,8 +9,8 @@ let isUnregistered: SQL = "registered_at IS NULL AND build <> ''"
 extension WriteTx {
   /// Deletes the next page of the releases that nobody registered, that no call named since `day` began and that no finding's
   /// group was met in, with what hangs on them, `rows` rows at the most: nil once none is left. Their events and counts are
-  /// swept before them, being older than their last call. A group first met in one is from then on first met in the first
-  /// of its other releases, and goes where it has none.
+  /// swept before them, being older than their last call. A group first met in one is from then on of the first of its other
+  /// releases, and new in none (`isNewIn`), and goes where it has no other.
   func sweepReleases(before day: Int64, rows: Int) throws -> Swept? {
     let going: [Int64] = try db.rows(releasesNobodyNamed(since: day, limit: rows)).map {
       try $0["id"]
@@ -75,7 +75,8 @@ func groupsFirstMet(in releases: SQL, limit: Int) -> SQL {
 /// Of groups whose rows of `group_releases` in the releases that go are deleted already.
 func groupsMovedOn(_ groups: SQL) -> SQL {
   """
-  UPDATE groups SET first_release_id = (SELECT MIN(release_id) FROM group_releases WHERE group_id = groups.id)
+  UPDATE groups SET first_release_is_swept = 1,
+  first_release_id = (SELECT MIN(release_id) FROM group_releases WHERE group_id = groups.id)
   WHERE id IN (\(sql: groups)) AND EXISTS (SELECT 1 FROM group_releases WHERE group_id = groups.id)
   """
 }

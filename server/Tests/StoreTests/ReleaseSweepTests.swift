@@ -14,7 +14,7 @@ extension Store {
       ["what"],
       """
       SELECT version || ' ' || seen_day AS what FROM releases
-      UNION ALL SELECT title || ' first in ' || version FROM groups JOIN releases ON releases.id = first_release_id
+      UNION ALL SELECT title || iif(first_release_is_swept, ' now of ', ' first in ') || version FROM groups JOIN releases ON releases.id = first_release_id
       UNION ALL SELECT 'group_releases ' || COUNT(*) FROM group_releases
       UNION ALL SELECT 'group_shares ' || COUNT(*) FROM group_shares
       UNION ALL SELECT 'release_installs ' || COUNT(*) FROM release_installs
@@ -75,7 +75,7 @@ private func fill(_ tx: WriteTx) throws {
 
 /// Whoever has an app names releases without end, so one that nobody registered goes with what hangs on it once no call named
 /// it for the kept days, in pages, whatever a page ends after. A registered one stays, a server's, and one with a group a
-/// finding is of; a group that was first met in one that goes is first met in the first of its others.
+/// finding is of; a group that was first met in one that goes is of the first of its others, and told from one first met there.
 @Test(arguments: [1, 2, 3, 1_000]) func releasesThatNobodyRanGoWithWhatHangsOnThem(rows: Int)
   async throws
 {
@@ -102,14 +102,14 @@ private func fill(_ tx: WriteTx) throws {
       try await store.left() == [
         "a server's 20000", "found first in named by a finding", "group_releases 3",
         "group_shares 4", "named again 20001", "named by a finding 20000",
-        "of one that stays first in named again", "registered 20000", "release_debug_ids 3",
+        "of one that stays now of named again", "registered 20000", "release_debug_ids 3",
         "release_installs 3",
       ])
     let later = try await sweep(before: first.adding(2 * day))
     #expect(later.releases == 1)
     #expect(later.groups == 0)
     let left = try await store.left()
-    #expect(left.contains("of one that stays first in registered"))
+    #expect(left.contains("of one that stays now of registered"))
   }
 }
 

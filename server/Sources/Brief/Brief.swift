@@ -147,7 +147,10 @@ public struct GroupFacts: Equatable, Sendable {
   public var id: GroupID
   /// The client's exception and message.
   public var title: String
+  /// The first of the kept releases that met it.
   public var firstRelease: ReleaseName
+  /// Whether a release that met it before `firstRelease` is no longer kept.
+  public var isFirstReleaseSwept: Bool
   /// Its events in each release, by release.
   public var byRelease: [(release: ReleaseName, events: Int)]
   /// The errors of releases before its first that were read without a symbol file of its frames (one that names
@@ -156,18 +159,20 @@ public struct GroupFacts: Equatable, Sendable {
   public var unreadBefore: Listed<UnreadBefore>
 
   public init(
-    id: GroupID, title: String, firstRelease: ReleaseName,
+    id: GroupID, title: String, firstRelease: ReleaseName, isFirstReleaseSwept: Bool,
     byRelease: [(release: ReleaseName, events: Int)], unreadBefore: Listed<UnreadBefore>
   ) {
     self.id = id
     self.title = title
     self.firstRelease = firstRelease
+    self.isFirstReleaseSwept = isFirstReleaseSwept
     self.byRelease = byRelease
     self.unreadBefore = unreadBefore
   }
 
   public static func == (a: GroupFacts, b: GroupFacts) -> Bool {
     a.id == b.id && a.title == b.title && a.firstRelease == b.firstRelease
+      && a.isFirstReleaseSwept == b.isFirstReleaseSwept
       && a.unreadBefore == b.unreadBefore
       && a.byRelease.map(\.release) == b.byRelease.map(\.release)
       && a.byRelease.map(\.events) == b.byRelease.map(\.events)
