@@ -36,9 +36,10 @@ func headings(_ markdown: String) -> [String] {
   var fence: Int?
   var found: [String] = []
   for line in markdown.split(separator: "\n", omittingEmptySubsequences: false) {
-    let ticks = line.prefix { $0 == "`" }.count
+    let scalars = line.unicodeScalars
+    let ticks = scalars.prefix { $0 == "`" }.count
     if let open = fence {
-      if ticks >= open, line.allSatisfy({ $0 == "`" }) {
+      if ticks >= open, ticks == scalars.count {
         fence = nil
       }
     } else if ticks >= 3 {

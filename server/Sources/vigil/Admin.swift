@@ -451,7 +451,7 @@ extension Settings {
 /// than a letter, and else in single quotes.
 private func shellWord(_ path: String) -> String {
   if path.wholeMatch(of: /[A-Za-z0-9_@%+=:,.\/-]+/) != nil { return path }
-  return "'\(path.replacing("'", with: #"'\''"#))'"
+  return "'\(replacingEach("'", in: path, with: #"'\''"#))'"
 }
 
 /// The clock, read at the entry point: the machine's, or the instant a test's `CLOCK_FILE` holds.

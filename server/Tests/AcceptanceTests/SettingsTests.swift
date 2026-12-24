@@ -639,7 +639,7 @@ func everyCommandRefusesALogWithoutItsDatabaseAndKeepsIt(
 }
 
 /// A refusal's command is run as it is written, so a path that a shell would take apart is quoted in it.
-@Test func theCommandsOfARefusalHoldAPathWithASpace() async throws {
+@Test func theCommandsOfARefusalHoldAPathThatAShellWouldTakeApart() async throws {
   try await withServer { server in
     let folder = server.folder
     let files = FileManager.default
@@ -652,9 +652,13 @@ func everyCommandRefusesALogWithoutItsDatabaseAndKeepsIt(
     try files.setAttributes([.posixPermissions: 0o000], ofItemAtPath: locked)
     defer { try? files.setAttributes([.posixPermissions: 0o755], ofItemAtPath: locked) }
     let missing = "\(folder.path)/not made"
+    // a quote with a combining mark after it, or a letter that joins what follows it before one, ends a shell's quotes
+    let marked = folder.appending(path: "it'\u{301}s \u{D4E}' $(touch run)").path
+    try files.createSymbolicLink(atPath: marked, withDestinationPath: marked)
+    let markedCommand = "rm '\(folder.path)/it'\\''\u{301}s \u{D4E}'\\'' $(touch run)'"
 
     for (path, command) in [
-      (loop, "rm '\(loop)'"), (astray, "rm '\(astray)'"),
+      (loop, "rm '\(loop)'"), (astray, "rm '\(astray)'"), (marked, markedCommand),
       ("\(locked)/vigil.db", "namei -l '\(locked)/vigil.db'"),
       ("\(missing)/vigil.db", "install -d -o <user> -g <group> -m 0750 '\(missing)'"),
     ] {
@@ -662,9 +666,11 @@ func everyCommandRefusesALogWithoutItsDatabaseAndKeepsIt(
       #expect(refused.end == .exited(2), "\(path): \(refused.stderr)")
       #expect(refused.stderr.contains("`\(command)`"), "lacks \(command): \(refused.stderr)")
     }
-    for link in [loop, astray] {
+    for (link, command) in [
+      (loop, "rm '\(loop)'"), (astray, "rm '\(astray)'"), (marked, markedCommand),
+    ] {
       let ran = try run(
-        "/bin/sh", ["-c", "rm '\(link)'"], environment: ["PATH=/usr/bin:/bin"], in: folder)
+        "/bin/sh", ["-c", command], environment: ["PATH=/usr/bin:/bin"], in: folder)
       #expect(ran.end == .exited(0), "\(ran.text)")
       #expect(throws: (any Error).self) { try files.destinationOfSymbolicLink(atPath: link) }
     }

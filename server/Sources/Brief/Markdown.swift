@@ -960,7 +960,8 @@ func operationCall(_ brief: Brief, _ operation: OperationFacts) -> (call: String
 
 /// Whether Subject quotes an operation's name as it is stored: a line feed is quoted as two other characters.
 func isShownWhole(_ name: String) -> Bool {
-  name.utf8.count <= maxOperationNameBytes && !name.contains { $0 == "`" || $0.isNewline }
+  name.utf8.count <= maxOperationNameBytes
+    && !name.unicodeScalars.contains { $0 == "`" || $0 == "\n" }
     && withoutActingCharacters(name) == name
 }
 
@@ -1008,7 +1009,7 @@ func termsText(_ terms: FixTerms, of kind: ServiceKind) -> String {
 /// acted on rather than shown a question mark. In a fence that holds a list each text of a client's is `quoted`, so it
 /// ends no field and begins no row.
 func fenced(_ text: String) -> String {
-  "```untrusted\n\(withoutActingCharacters(text.replacingOccurrences(of: "`", with: "'")))\n```\n"
+  "```untrusted\n\(withoutActingCharacters(replacingEach("`", in: text, with: "'")))\n```\n"
 }
 
 /// The first `bytes` UTF-8 bytes at most of `text`, whole characters, and on a line of its own how many were left out.

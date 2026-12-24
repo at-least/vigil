@@ -36,7 +36,8 @@ func gapsNamed(_ server: Server, token: String, _ project: String) async throws 
   let text = try await brief(server, token: token, "setup-\(project)")
   return text.components(separatedBy: "```untrusted\n").dropFirst().map { fence in
     // each name is quoted, and none of a test's holds a quote
-    String(fence.prefix { $0 != "\n" }).replacing("\"", with: "")
+    String(
+      String.UnicodeScalarView(fence.unicodeScalars.prefix { $0 != "\n" }.filter { $0 != "\"" }))
   }
 }
 

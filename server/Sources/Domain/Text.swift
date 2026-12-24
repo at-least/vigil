@@ -20,6 +20,16 @@ public func withoutActingCharacters(_ text: String) -> String {
     String.UnicodeScalarView(text.unicodeScalars.map { isActingCharacter($0) ? "?" : $0 }))
 }
 
+/// `text` with `replacement` for each `mark`, a quote or a backtick by which whoever reads the text parts it. It is looked for
+/// by scalars: a combining mark after it, or a letter that joins what follows it before one, makes another Character of it, which
+/// a String's own `replacing` passes over, and leaves its byte.
+public func replacingEach(
+  _ mark: Unicode.Scalar, in text: String, with replacement: String
+) -> String {
+  text.unicodeScalars.split(separator: mark, omittingEmptySubsequences: false).map(String.init)
+    .joined(separator: replacement)
+}
+
 /// `json` with a question mark for each acting character of its strings, written raw or as an escape (`\u001b`,
 /// `\r`), which a reader that decodes the JSON would print as the character: what every answer and
 /// every line of the journal goes through. Outside its strings JSON holds none.
