@@ -187,14 +187,17 @@ ends, whatever comes back to the path, as that lacks what was written since. Fro
   `saved-<time>.db`, beside the database, as the unit lets vigil write nowhere else. It is written as `<that name>.unfinished`,
   has its name once it is whole and flushed, and is never written over. One that fails is made again at SIGUSR1 alone, to a
   new name. Of a file whose pages are gone the copy fails, and no rows are read out of what is left. Of one that was written over
-  by what is a database too it may succeed and lack rows, so where a failed read or write found the loss the line of the copy says
-  so (`doubt`).
-- Such a copy goes back in one state alone, that no doubt is said of it and no serve listened since, as it then has all that was
-  answered 2xx. In any other, but where files were only moved or a failed copy can be made again, vigil's maintainer is asked,
+  by what is a database too it may succeed and lack rows, so the line of the copy says so (`doubt`) where a read or a write failed,
+  and wherever the database's file itself was not taken from its path, as where its log alone was: nothing tells whether it was
+  written over (`DatabaseLost.doubt`). A read that first fails so after the copy has serve make another, whose line has the doubt.
+- Such a copy goes back in one state alone, that no doubt is said of it, no serve listened since and no other copy lies there, as it
+  then has all that was answered 2xx. In any other, but where files were only moved or a failed copy can be made again, vigil's maintainer is asked,
   as no file's date, check or newest batch tells which of several has the rows (RUNBOOK.md, "A log without its database").
-- Restore puts the folder aside, so a copy that lies beside the database is of a loss that none followed: each start says so
-  (`database: copy not restored`), and the refusal of a start where no database is names it, in place of the ways to put files back
-  or make a new database. A start that cannot read the folder's names is refused, as such a copy would go unseen.
+- A copy that lies beside the database may be the last to have rows, and these may name files of `BLOB_DIR` that the database's do
+  not: each start says so (`database: copy not restored`) and deletes no symbol file, `project delete` is refused, as its id may be
+  another project's in the copy, both beside an unfinished copy too, and the refusal of a start where no database is names it, in place of the ways to put files back
+  or make a new database. The daily sweep goes on, as the days it deletes are past `keptDays` whichever database names them,
+  and an upload deletes the file whose last id it takes, as it has brought another for the same ids. A start that cannot read the folder's names is refused, as such a copy would go unseen.
 - Every answer of a tool that read something begins with the words of that 503, in one line that `Routes.call` puts there for
   all of them: no report is taken any more, so an answer with no new error says nothing of a deploy. A refusal, which is JSON,
   has no such line.
@@ -406,9 +409,9 @@ deletes its file (a full disk would stay full of a large upload that no row name
 its day. Whether a symbol file stays, the rows alone tell: it stays while one of them names it. The upload that takes a
 file's last id from it deletes it once its own transaction is committed, one that no row came to name deletes its own, a project's
 deletion deletes the project's once its rows are gone, and
-`serve` deletes at its start each file under `symbols/` that no row names, which is what a kill, or a deletion that
+`serve` deletes at its start, but beside a copy of a lost database, each file under `symbols/` that no row names, which is what a kill, or a deletion that
 failed, leaves of any of them (`serve: interrupted uploads deleted`); a folder that nothing is left in stays. A file that it cannot delete it names in the journal and goes on,
-as nobody needs the file (`serve: symbol file not deleted`), and so it does with a folder that it cannot read (`serve: symbol
+as neither its database nor a copy of a lost one names the file (`serve: symbol file not deleted`), and so it does with a folder that it cannot read (`serve: symbol
 folder not read`). It holds a lock of `BLOB_DIR` until it ends, and a second `serve` there is refused,
 as it would delete the first's uploads in flight. What vigil creates is its user's and group's to read and no one else's: every command sets its umask to 027
 at the entry (the admin commands run outside the unit and its `UMask=`) and sets the database, its `-wal` and `-shm`
@@ -1246,7 +1249,8 @@ emptied or not); a `-wal` or a `-journal` that is more than an empty file beside
 spoken of, as the database may be whole on a disk that is not mounted), and by the other commands such a `-wal` beside
 an emptied file too, as they may hold a database's last writes: OneSQLite refuses the log and leaves it, SQLite would
 delete the journal with a new database, and `leftByADatabase` alone says of both what they are and how they are put back
-or away, and names RUNBOOK.md's sections, for a vigil that still runs on that database and for a copy that goes back; a `BLOB_DIR` that does not exist
+or away, and names RUNBOOK.md's "A log without its database"; where a vigil saved a copy there, it says that in place of the ways back
+or away; a `BLOB_DIR` that does not exist
 (but for `init`, which makes it with a new database) or takes no file (every command writes and deletes one file there,
 so a batch never meets it first as a 500), or that `serve` cannot lock or another `serve` holds; a `LISTEN_ADDR` that is
 not `<host>:<port>` split at its last colon (an IPv6 host stands in brackets), whose port is past 65535, where another

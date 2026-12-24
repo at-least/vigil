@@ -41,7 +41,7 @@ extension Service {
   /// Deletes the symbol files that no row names, answering how many: what an upload killed midway left, what one was
   /// replacing and what a project's deletion was deleting as it was killed, or what either could not delete. `left` is told of each that could not be deleted
   /// and `unread` of each folder of them that could not be read, which end nothing: vigil serves without. Only `serve` calls it, at its start, once it holds the blobs, as an upload in flight to
-  /// another has such a file.
+  /// another has such a file, and where no copy of a lost database lies beside its own, whose rows may name one.
   public func deleteInterruptedUploads(
     left: @escaping @Sendable (SymbolFileLeft) -> Void,
     unread: @escaping @Sendable (SymbolFileLeft) -> Void

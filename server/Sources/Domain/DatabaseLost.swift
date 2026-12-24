@@ -1,12 +1,6 @@
-/// What a running vigil found of its database: a file of it that the path leads to no longer, or pages that are no database's.
+/// What a running vigil found of its database: files that the path leads to no longer, pages that are no database's, or both.
 /// From then on it writes nothing to it, as what it writes is in no file that the next start opens.
 public struct DatabaseLost: Error, Equatable, Sendable, CustomStringConvertible {
-  public enum Found: Equatable, Sendable {
-    case files([LostFile])
-    /// A read or a write failed as one does on a file that was written over or cut: `error` is SQLite's.
-    case noDatabasesPages(error: String)
-  }
-
   public struct LostFile: Equatable, Sendable {
     public enum Loss: Equatable, Sendable {
       case missing, replaced, emptied
@@ -22,43 +16,43 @@ public struct DatabaseLost: Error, Equatable, Sendable, CustomStringConvertible 
     }
   }
 
-  public var found: Found
+  public var files: [LostFile]
+  /// SQLite's, of a read or a write that failed as one does on a file that was written over or cut.
+  public var error: String?
 
-  public init(_ found: Found) {
-    self.found = found
+  public init(files: [LostFile], error: String?) {
+    self.files = files
+    self.error = error
   }
 
-  /// Whether what was stored is whole in what vigil has open, as where its files were only taken from the path; an emptied one
-  /// fails the copy.
-  public var isOfFiles: Bool {
-    switch found {
-    case .files: true
-    case .noDatabasesPages: false
+  /// Why a copy of what vigil has open may lack rows. Nil where nothing failed and the database's file itself was taken from the
+  /// path: one that is still there, as where its log alone was lost, somebody may have written over, and nothing tells it.
+  public var doubt: String? {
+    let isTaken = files.contains {
+      $0.loss != .emptied && !$0.name.hasSuffix("-wal") && !$0.name.hasSuffix("-shm")
     }
+    if !isTaken {
+      return "the database's file is still at its path and may have been written over or cut"
+    }
+    return error == nil ? nil : "a read or a write failed as on a file that was written over or cut"
   }
 
   /// With SQLite's error, for whoever may read it.
-  public var description: String {
-    switch found {
-    case .files: words
-    case .noDatabasesPages(let error): "\(words): \(error)"
-    }
-  }
+  public var description: String { error.map { "\(words): \($0)" } ?? words }
 
   public var words: String {
-    switch found {
-    case .files(let files):
-      "while vigil had its database open, "
-        + files.map { file in
-          switch file.loss {
-          case .missing: "\(file.name) was deleted or moved"
-          case .replaced: "\(file.name) was replaced by another file"
-          case .emptied: "\(file.name) was emptied"
-          }
-        }.joined(separator: ", ")
-    case .noDatabasesPages:
+    let ofFiles = files.map { file in
+      switch file.loss {
+      case .missing: "\(file.name) was deleted or moved"
+      case .replaced: "\(file.name) was replaced by another file"
+      case .emptied: "\(file.name) was emptied"
+      }
+    }.joined(separator: ", ")
+    let ofAnError =
       "vigil's database failed as one does whose file was written over or cut while vigil has it open"
-    }
+    if files.isEmpty { return ofAnError }
+    return "while vigil had its database open, \(ofFiles)"
+      + (error == nil ? "" : ", and \(ofAnError)")
   }
 
   /// What vigil does by itself, and what whoever reads of it does.

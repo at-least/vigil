@@ -12,7 +12,7 @@ extension Settings {
   /// The service the admin commands and serve work on: the database and the blob directory `init` made, the database
   /// opened and the blob directory seen to take a file, so a path the service cannot use is refused here, by its
   /// setting's name, and not at the first batch. A path where nothing is is refused, never made, so a path written
-  /// wrong never starts an empty database. `whenLost` is called once, as a file of the database is found lost.
+  /// wrong never starts an empty database. `whenLost` is `Store`'s.
   func service(whenLost: @escaping @Sendable () -> Void) async throws -> Service {
     let path = try requireDatabasePath()
     try await refuseWhatIsNoFile(at: path)
@@ -159,9 +159,11 @@ extension Settings {
   }
 
   /// `savedCopy`, by words where it cannot be told whether one lies there.
-  func copyOfALostDatabase(beside path: String) throws(Mistake) -> String? {
+  func copyOfALostDatabase(beside path: String, orAnUnfinishedOne: Bool = false) throws(Mistake)
+    -> String?
+  {
     do {
-      return try savedCopy(besideDatabase: path)
+      return try savedCopy(besideDatabase: path, orAnUnfinishedOne: orAnUnfinishedOne)
     } catch {
       throw Mistake(
         words:
@@ -202,8 +204,9 @@ extension Settings {
     let isOnlyMoved = !isEmptied && left == [file + "-wal"]
     let movingBack =
       isOnlyMoved
-      ? "Where none runs, and files were only moved, within their disk or while no vigil ran, put every one of them back "
-        + "where it was, all together, \(file) among them. Else ask vigil's maintainer, as it says"
+      ? "Where none runs, files were only moved, within their disk or while no vigil ran, and vigil has not started since "
+        + "(a refusal like this one is no start), put every one of them back where it was, all together, \(file) among "
+        + "them. Else ask vigil's maintainer, as it says"
       : "Where none runs, ask vigil's maintainer, as it says"
     // `init` makes no database through a link
     let namingTheFile =
@@ -525,6 +528,11 @@ func words(_ refusal: AdminRefusal) -> Mistake {
     Mistake(words: "no project is named \(slug): vigil-admin project create \(slug) creates it")
   case .projectFolderIsALink(let slug, let error):
     Mistake(words: "nothing of \(slug) is deleted: \(error), and run this again")
+  case .projectMayBeInACopy(let slug, let copy):
+    Mistake(
+      words:
+        "nothing of \(slug) is deleted: a vigil that lost its database saved \(copy), whose rows may name files that this would "
+        + "delete: \(whetherACopyGoesBack). Give this command again once it lies there no more")
   case .projectNotDeleted(let slug, let error):
     Mistake(
       words:
@@ -589,11 +597,17 @@ func words(_ refusal: AdminRefusal) -> Mistake {
         + "vigil-admin service set \(project) \(service) --rate 0.1")
   case .storage(let error):
     Mistake(words: "the database or the blob directory failed: \(error)")
+  case .databaseLost(let lost, let deleting):
+    Mistake(
+      words:
+        "\(lost). Move and open nothing: RUNBOOK.md's \"A log without its database\" says what is done. Give this command "
+        + "again once the database is back"
+        + (deleting.map { ", as the copy that vigil saves may still hold \($0)" } ?? ""))
   }
 }
 
-/// Runs `body` on the service the settings name, and closes it however `body` ends. `whenLost` is called once, as a file of
-/// the database is found lost: an admin command says it by the error it ends with.
+/// Runs `body` on the service the settings name, and closes it however `body` ends. `whenLost` is `Store`'s: an admin
+/// command says a loss by the error it ends with.
 func withService<T>(
   _ settings: Settings, whenLost: @escaping @Sendable () -> Void = {},
   _ body: (Service) async throws -> T
@@ -693,14 +707,17 @@ struct Serve: AsyncParsableCommand {
   {
     let (host, port) = try settings.listenHostAndPort()
     try settings.holdBlobs(of: service)
-    let interrupted = try await service.deleteInterruptedUploads(
-      left: { journal(SymbolFileNotDeleted(file: $0.file, error: $0.error)) },
-      unread: { journal(SymbolFolderNotRead(folder: $0.file, error: $0.error)) })
-    if interrupted > 0 {
-      journal(InterruptedUploadsDeleted(files: interrupted))
-    }
-    if let copy = try settings.copyOfALostDatabase(beside: service.databasePath) {
+    if let copy = try settings.copyOfALostDatabase(
+      beside: service.databasePath, orAnUnfinishedOne: true)
+    {
       journal(CopyNotRestored(file: copy))
+    } else {
+      let interrupted = try await service.deleteInterruptedUploads(
+        left: { journal(SymbolFileNotDeleted(file: $0.file, error: $0.error)) },
+        unread: { journal(SymbolFolderNotRead(folder: $0.file, error: $0.error)) })
+      if interrupted > 0 {
+        journal(InterruptedUploadsDeleted(files: interrupted))
+      }
     }
     if !settings.testLevers.isEmpty {
       journal(TestLeversSet(levers: settings.testLevers))

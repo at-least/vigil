@@ -9,6 +9,9 @@ public enum AdminRefusal: Error, Equatable, Sendable {
   case noProject(slug: String)
   /// A folder of the project's files is a link (`FolderIsALink`'s words): nothing of the project was deleted.
   case projectFolderIsALink(slug: String, String)
+  /// A copy of a lost database lies beside the database, and may name files of the project by its rows, or of another that had
+  /// the same id in it: nothing of the project was deleted.
+  case projectMayBeInACopy(slug: String, copy: String)
   /// A file or the database failed as the project was deleted: the project is there, with what is left of its bodies, keys
   /// and rows, and the same command run again ends the deletion.
   case projectNotDeleted(slug: String, String)
@@ -32,14 +35,20 @@ public enum AdminRefusal: Error, Equatable, Sendable {
   case nothingToSet(project: String, service: String)
   /// The database or a file failed: the server's fault, its error said.
   case storage(String)
+  /// A file of the database was found lost, as the project `deleting` was deleted where it names one.
+  case databaseLost(DatabaseLost, deleting: String?)
 }
 
-/// Runs `body`, a failure other than a refusal the storage's.
-private func admin<T>(_ body: () async throws -> T) async throws(AdminRefusal) -> T {
+/// Runs `body`, a failure other than a refusal the storage's, or a loss of the database, told with the project `deleting`.
+private func admin<T>(deleting: String? = nil, _ body: () async throws -> T)
+  async throws(AdminRefusal) -> T
+{
   do {
     return try await body()
   } catch let refusal as AdminRefusal {
     throw refusal
+  } catch let lost as DatabaseLost {
+    throw .databaseLost(lost, deleting: deleting)
   } catch {
     throw .storage(String(describing: error))
   }
@@ -97,8 +106,13 @@ extension Service {
   /// before that is ended by the same command run again. The symbol files go after the rows, as every other of theirs does
   /// (`storeSymbolFile`): what a kill leaves of them no row names, and a start deletes it.
   public func deleteProject(slug: String) async throws(AdminRefusal) -> Deletion {
-    try await admin {
+    try await admin(deleting: slug) {
       let project = try await existing(slug)
+      // or bodies go whose rows the copy of a lost database keeps
+      try await lookForTheDatabasesFiles()
+      if let copy = try savedCopy(besideDatabase: databasePath, orAnUnfinishedOne: true) {
+        throw AdminRefusal.projectMayBeInACopy(slug: slug, copy: copy)
+      }
       var deletion = Deletion()
       let clock = ContinuousClock()
       do {
@@ -132,6 +146,8 @@ extension Service {
           return left
         }
         ended()
+      } catch let lost as DatabaseLost {
+        throw lost
       } catch {
         throw AdminRefusal.projectNotDeleted(slug: slug, String(describing: error))
       }

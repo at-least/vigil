@@ -19,7 +19,8 @@ public final class Store: Sendable {
   private let failingWhileFileAt: String?
   let writesBegun = Mutex(0)
 
-  /// Opens the database `make` made at `path`. `whenLost` is called once, as a file of it is found lost.
+  /// Opens the database `make` made at `path`. `whenLost` is called as a file of it is found lost, and again as a read
+  /// first fails of the lost one, by which a copy made before may lack rows.
   public init(
     path: String, failingWhileFileAt: String? = nil,
     whenLost: @escaping @Sendable () -> Void = {}
@@ -111,40 +112,36 @@ public final class Store: Sendable {
     try refuseALostOne()
     let files = try await database.lostFiles()
     guard files.isEmpty else {
-      throw lose(.files(files.map(DatabaseLost.LostFile.init)))
+      throw lose(DatabaseLost(files: files.map(DatabaseLost.LostFile.init), error: nil))
     }
   }
 
-  /// Keeps `found` where nothing was found before, and answers what was found first.
-  private func lose(_ found: DatabaseLost.Found) -> DatabaseLost {
-    let (first, isNew) = firstLoss.withLock { first in
-      if let first { return (first, false) }
-      let lost = DatabaseLost(found)
-      first = lost
-      return (lost, true)
+  /// Keeps `found` where nothing was found before, and answers what was found first, with the error of a read that failed since:
+  /// a copy may lack rows by it.
+  private func lose(_ found: DatabaseLost) -> DatabaseLost {
+    let (lost, isNews) = firstLoss.withLock { first in
+      var lost = first ?? found
+      lost.error = lost.error ?? found.error
+      defer { first = lost }
+      return (lost, first != lost)
     }
-    if isNew { whenLost() }
-    return first
+    if isNews { whenLost() }
+    return lost
   }
 
   /// `call`, whose failure is the loss where it is one that a file gives which was written over or cut, as `lostFiles()` sees
-  /// neither: it says more where the file was emptied, and a read met it before the next write asked.
+  /// neither. What they see is told with it, as where the file was emptied too, or moved after it was written over.
   private func tellingALoss<T>(_ call: () async throws -> T) async throws -> T {
     do {
       return try await call()
     } catch SQLiteError.failed(let failure) where failure.isOfNoDatabasesPages {
-      let files: [SQLiteLostFile]
+      var found = DatabaseLost(files: [], error: failure.words)
       do {
-        files = try await database.lostFiles()
+        found.files = try await database.lostFiles().map(DatabaseLost.LostFile.init)
       } catch {
-        throw lose(
-          .noDatabasesPages(
-            error: "\(failure.words), and its files could not be looked at: \(error)"))
+        found.error = "\(failure.words), and its files could not be looked at: \(error)"
       }
-      throw lose(
-        files.isEmpty
-          ? .noDatabasesPages(error: failure.words)
-          : .files(files.map(DatabaseLost.LostFile.init)))
+      throw lose(found)
     }
   }
 

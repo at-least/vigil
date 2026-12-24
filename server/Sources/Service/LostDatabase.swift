@@ -62,13 +62,20 @@ extension Service {
   }
 }
 
-/// The newest copy that a vigil saved of a lost database beside `path`, nil where none lies there: no Restore followed that
-/// loss, as Restore puts the folder aside. A file by any other name than `copyPath`'s is another's.
-public func savedCopy(besideDatabase path: String) throws -> String? {
+/// The newest copy that a vigil saved of a lost database beside `path`, nil where none lies there. A file by any other
+/// name than `copyPath`'s is another's. Where no whole one does, `orAnUnfinishedOne` asks for one that is being written, was cut
+/// midway or could not be given its name: its rows may name files of `BLOB_DIR` too.
+public func savedCopy(besideDatabase path: String, orAnUnfinishedOne: Bool = false) throws
+  -> String?
+{
   let folder = URL(filePath: path).deletingLastPathComponent()
   // a path written wrong may be in no folder
   guard FileManager.default.fileExists(atPath: folder.path) else { return nil }
-  return try FileManager.default.contentsOfDirectory(atPath: folder.path)
-    .filter { $0.wholeMatch(of: /saved-[0-9]{8}T[0-9]{6}\.db/) != nil }.max()
-    .map { folder.appending(path: $0).path }
+  let names = try FileManager.default.contentsOfDirectory(atPath: folder.path)
+  let whole = names.filter { $0.wholeMatch(of: /saved-[0-9]{8}T[0-9]{6}\.db/) != nil }.max()
+  let unfinished =
+    orAnUnfinishedOne
+    ? names.filter { $0.wholeMatch(of: /saved-[0-9]{8}T[0-9]{6}\.db\.unfinished/) != nil }.max()
+    : nil
+  return (whole ?? unfinished).map { folder.appending(path: $0).path }
 }

@@ -23,7 +23,8 @@ func callAtEachCopySignal(_ asked: @escaping @Sendable () -> Void) {
 }
 
 /// Makes a copy of the lost database at each of `asks`, one after the other, until they end: the first comes as the loss is
-/// found, and each later one is the operator's. One that fails is not tried again by itself, as on a full disk. It is
+/// found, one more where a read fails of the lost file after that, whose line then says the doubt that the first one's lacks,
+/// and each other is the operator's. One that fails is not tried again by itself, as on a full disk. It is
 /// never cancelled in the middle of one, so a stop waits for the copy under way.
 func saveTheLostDatabase(_ service: Service, asks: AsyncStream<Void>, notifier: SystemdNotifier?)
   async
@@ -52,9 +53,12 @@ func saveTheLostDatabase(_ service: Service, asks: AsyncStream<Void>, notifier: 
       let notFlushed = try await feeding(notifier) { () async throws(DatabaseNotCopied) in
         try await service.copyDatabase(to: path)
       }
+      let doubt = lost.doubt.map {
+        "\($0), so this copy may lack rows or hold older ones, and it does not go back: \(askingTheMaintainer)"
+      }
       journal(
         DatabaseCopied(
-          file: path, doubt: lost.isOfFiles ? nil : aCopyOfUnknownPages, notFlushed: notFlushed,
+          file: path, doubt: doubt, notFlushed: notFlushed,
           durationMs: milliseconds(clock.now - began)))
     } catch {
       journal(
@@ -69,12 +73,6 @@ func saveTheLostDatabase(_ service: Service, asks: AsyncStream<Void>, notifier: 
     }
   }
 }
-
-/// What a copy may be that was made of a file which was written over or cut: SQLite copies what it finds there, and fails only
-/// where that is no database's.
-private let aCopyOfUnknownPages =
-  "the database was written over or cut, so this copy may lack rows or hold older ones, and it does not go back: "
-  + askingTheMaintainer
 
 /// What is done where vigil has no copy that is surely whole.
 private let askingTheMaintainer =
@@ -115,7 +113,7 @@ struct DatabaseLostLine: JournalEvent {
 
   init(_ lost: DatabaseLost) {
     found = lost.words
-    if case .noDatabasesPages(let error) = lost.found { self.error = error }
+    error = lost.error
   }
 }
 
@@ -146,7 +144,9 @@ struct CopyNotRestored: JournalEvent {
   var level: JournalLevel { .warning }
   var msg = "database: copy not restored"
   var file: String
-  var fix = "a vigil that lost its database saved this file: \(whetherACopyGoesBack)"
+  var fix =
+    "a vigil that lost its database saved this file: \(whetherACopyGoesBack). Its rows may name symbol files that the "
+    + "database at the path does not, so this start looked for none to delete"
 }
 
 struct DatabaseNotCopiedLine: JournalEvent {

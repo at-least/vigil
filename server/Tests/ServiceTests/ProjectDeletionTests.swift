@@ -184,3 +184,25 @@ private func reportBodies(_ service: Service) throws -> [String] {
     #expect(try await service.store.storedRows("batches", ["batch_id"]).isEmpty)
   }
 }
+
+/// A loss is told as one, in a deletion with the project that a copy may still hold, before a file of the project goes.
+@Test func anAdminCommandThatMeetsALossIsRefusedForIt() async throws {
+  try await withService { service, _, _ in
+    try await store(mapping("0a"), in: service)
+    let body = BlobKey.dated(.reports, project: shop, at: now, name: "body")
+    try await service.blobs.write(unnamed: [(key: body, bytes: Data())], by: .app)
+    let path = service.databasePath
+    // the command is a process of its own, which has found nothing before
+    let command = Service(store: try await Store(path: path), blobs: service.blobs)
+    try FileManager.default.moveItem(atPath: path, toPath: path + ".away")
+    let lost = DatabaseLost(files: [.init(name: "vigil.db", loss: .missing)], error: nil)
+    await #expect(throws: AdminRefusal.databaseLost(lost, deleting: nil)) {
+      try await service.createProject(slug: "another", now: now)
+    }
+    await #expect(throws: AdminRefusal.databaseLost(lost, deleting: "shop")) {
+      try await command.deleteProject(slug: "shop")
+    }
+    #expect(try reportBodies(service).count == 1)
+    #expect(try symbolFiles(service).count == 1)
+  }
+}

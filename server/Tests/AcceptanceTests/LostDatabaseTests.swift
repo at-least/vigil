@@ -91,6 +91,8 @@ struct Loss: CustomTestStringConvertible {
   let found: String
   /// The line that puts back what was there.
   var back = ":"
+  /// Whether the copy is said to be in doubt, as the database's file stands where it was.
+  var isInDoubt = false
 
   static let deleted = Loss(
     testDescription: "deleted", line: "rm vigil.db*",
@@ -105,7 +107,7 @@ struct Loss: CustomTestStringConvertible {
     found: "vigil.db was replaced by another file")
   static let ofItsLog = Loss(
     testDescription: "its log deleted", line: "rm vigil.db-wal",
-    found: "vigil.db-wal was deleted or moved")
+    found: "vigil.db-wal was deleted or moved", isInDoubt: true)
 }
 
 /// Every row that was answered 200 is in the one copy that vigil makes, and nothing that writes is taken from then on.
@@ -140,7 +142,7 @@ func aLostDatabaseIsSavedInOneCopyAndTakesNoReport(_ loss: Loss) async throws {
     #expect(lines.map(\.level) == ["error", "info", "warning"])
     #expect(lines.first?.found?.contains(loss.found) == true)
     #expect(lines.first?.fix?.contains("A log without its database") == true)
-    #expect(lines.last?.doubt == nil)
+    #expect((lines.last?.doubt != nil) == loss.isInDoubt)
     let copy = try #require(lines.last?.file)
     #expect(try copies(in: server.folder) == [URL(filePath: copy).lastPathComponent])
     #expect(try told(of: copy) == theThree)
@@ -244,9 +246,19 @@ func aDatabaseWhosePagesAreGoneIsSaidToBeSoAndNoSmallerCopyIsMade(_ loss: Loss) 
   }
 }
 
+/// What became of a file that was written over, before a read met that.
+enum AfterItWasWrittenOver: CaseIterable {
+  case itStayed, itWasMoved
+  /// And vigil found it and made its copy, whose line says no doubt.
+  case itWasFoundMoved
+}
+
 /// Where a file is written over by an older one that is sound, a copy succeeds and lacks rows, and only a read that met it
-/// shows it: the copy's line says so.
-@Test func aCopyOfAFileThatWasWrittenOverIsSaidToBeInDoubt() async throws {
+/// shows it: the copy's line says so, and so it does where the file was moved after that. Where the read comes after a copy
+/// of which nothing was said, the last line is that of another, with the doubt.
+@Test(arguments: AfterItWasWrittenOver.allCases)
+func aCopyOfAFileThatWasWrittenOverIsSaidToBeInDoubt(_ then: AfterItWasWrittenOver) async throws {
+  let isMoved = then != .itStayed
   try await withFolder { folder in
     let database = folder.appending(path: "vigil.db").path
     func rows(_ file: String, _ sql: String) throws -> String {
@@ -274,13 +286,31 @@ func aDatabaseWhosePagesAreGoneIsSaidToBeSoAndNoSmallerCopyIsMade(_ loss: Loss) 
           #"(printf '\r\0\0\0\0\20\0\0'; head -c 4088 /dev/zero) | dd of=vigil.db bs=4096 "#
             + "seek=\(page) conv=notrunc iflag=fullblock status=none", in: folder)
       }
+      if isMoved { try run("mv vigil.db away.db", in: folder) }
+      if then == .itWasFoundMoved {
+        try server.clock.advance(seconds: 1)
+        #expect(try await server.send(.get, "/health").status == 503)
+        try await waitForJournal(server, #""msg":"database: copied""#)
+        #expect(try databaseLines(server).last?.doubt == nil)
+        // a copy's name is of its second
+        try server.clock.advance(seconds: 1)
+      }
       #expect(try await server.send(.get, "/api/v1/status", headers: agent).status == 503)
-      try await waitForJournal(server, #""msg":"database: copied""#)
+      try await waitForJournal(
+        server, #""msg":"database: copied""#, count: then == .itWasFoundMoved ? 2 : 1)
       let lines = try databaseLines(server)
-      #expect(lines.first?.found?.contains("whose file was written over or cut") == true)
+      #expect(lines.first?.found?.contains("vigil.db was deleted or moved") == isMoved)
+      if then != .itWasFoundMoved {
+        #expect(lines.first?.found?.contains("whose file was written over or cut") == true)
+        #expect(lines.first?.error?.contains("malformed") == true, "\(lines)")
+      }
       let copied = try #require(lines.last)
       let doubt = try #require(copied.doubt, "\(copied)")
-      #expect(doubt.contains("may lack rows"), "\(doubt)")
+      let why =
+        isMoved
+        ? "a read or a write failed as on a file that was written over or cut"
+        : "the database's file is still at its path and may have been written over or cut"
+      #expect(doubt.hasPrefix("\(why), so this copy may lack rows"), "\(doubt)")
       #expect(doubt.contains("it does not go back: \(theMaintainerIsAsked)"), "\(doubt)")
       let copy = try #require(copied.file)
       #expect(try rows(copy, "SELECT count(*) FROM api_tokens NOT INDEXED") == "0")
@@ -462,5 +492,50 @@ func aStartInAFolderWhoseNamesCannotBeReadIsRefusedByWords(_ hasADatabase: Bool)
         "vigil: DATABASE_PATH is \(path), and the names in its directory cannot be read ("),
       "\(refused.stderr)")
     #expect(refused.stderr.contains("(chmod u+rwx)"), "\(refused.stderr)")
+  }
+}
+
+/// The rows of a saved copy may name files that the database made since does not, and whose project's id is another's there: no
+/// start deletes one and no `project delete` runs until the copy is gone from beside the database.
+@Test func theSymbolFilesOfASavedCopyStayAsLongAsItLiesThere() async throws {
+  try await withFolder { folder in
+    try await withServer(in: folder) { server in
+      _ = try await createProject(server, "shop")
+      let ci = try await createToken(server, "release-step", scope: "ci")
+      let upload = try await uploadSymbolFile(
+        server, ci: ci, project: "shop", mappingNamed(anrMapID, "a.b -> c:\n"))
+      #expect(upload.status == 200)
+      try run("rm vigil.db*", in: folder)
+      try server.clock.advance(seconds: 1)
+      #expect(try await server.send(.get, "/health").status == 503)
+      try await waitForJournal(server, #""msg":"database: copied""#)
+    }
+    let copy = try #require(try copies(in: folder).first)
+    try await withServer(in: folder, clockOffsetSeconds: 1) { server in
+      #expect(try blobFiles(server).count == 1)
+      #expect(
+        try databaseLines(server).map(\.msg) == ["database: copy not restored"], "a new database")
+      _ = try await createProject(server, "another")
+      let refused = try await server.run(["project", "delete", "another"])
+      #expect(refused.end == .exited(2), "\(refused.stdout)")
+      let start = "vigil: nothing of another is deleted: a vigil that lost its database saved "
+      #expect(refused.stderr.hasPrefix(start), "\(refused.stderr)")
+      #expect(refused.stderr.contains("/\(copy), whose rows may name files"), "\(refused.stderr)")
+      #expect(try blobFiles(server).count == 1)
+      #expect(try await server.run(["key", "list", "another"]).end == .exited(0))
+
+      // a part of a copy, as one that is being written has
+      try run("mv \(copy) \(copy).unfinished", in: folder)
+      let isRefusedStill = try await server.run(["project", "delete", "another"])
+      #expect(isRefusedStill.stderr.contains("\(copy).unfinished,"), "\(isRefusedStill.stderr)")
+      #expect(try blobFiles(server).count == 1)
+    }
+    try await withServer(in: folder, clockOffsetSeconds: 1) { server in
+      #expect(try blobFiles(server).count == 1)
+      #expect(try databaseLines(server).map(\.msg) == ["database: copy not restored"])
+      try run("rm \(copy).unfinished", in: folder)
+      let deleted = try await server.run(["project", "delete", "another"])
+      #expect(deleted.end == .exited(0), "\(deleted.stderr)")
+    }
   }
 }
