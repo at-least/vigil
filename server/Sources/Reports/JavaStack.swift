@@ -5,15 +5,19 @@ import Foundation
 /// The most causes read of one exception.
 let maxCauses = 64
 
-/// The most bytes of frames that the `... N more` lines of a trace copy, for each byte of it: each cause may copy all that
-/// the one before it did, so a crafted trace of one long frame would be 64 of them. A real one copies its first frames once
-/// for each cause, of which it has a few.
+/// The most bytes of frames that the `... N more` lines of a trace copy, for each byte of the frame lines above them: each
+/// cause may copy all that the one before it did, so a crafted trace of one long frame would be 64 of them. A real one
+/// copies its first frames once for each cause, of which it has a few. The bytes are the frames' alone, line numbers and
+/// messages left out, as where the copies stop decides a cause's frames, and by them its group: a message differs from one
+/// report of a fault to the next. What remains: a build that gives the frames names of another length may move the place
+/// where the copies stop, in a trace that has more than the bound.
 let copiedBytesPerByte = 8
 
 /// printStackTrace's text: the exception thrown, then each cause, nearest first, each cause's frames written out in
 /// full. A suppressed exception, indented under the one it was suppressed by, is no part of the chain.
-/// Draws a step for each line's bytes, which its patterns read, and for each frame copied. Past `copiedBytesPerByte` no
-/// more is copied, and a cause has the frames of its own lines.
+/// Draws a step for each line's bytes, which its patterns read, and for each frame copied. Where the
+/// next copy would pass `copiedBytesPerByte` times the frame lines read so far, that cause's copying ends: it has the frames
+/// copied until there and those of its own lines.
 func readStackTrace(_ text: String, budget: inout WorkBudget) throws(TooMuchWork)
   -> [SentException]
 {
@@ -24,13 +28,14 @@ func readStackTrace(_ text: String, budget: inout WorkBudget) throws(TooMuchWork
   var inFrames = false
   // only the first `... N more` of an exception is printStackTrace's: a second would copy the frames again
   var tookMore = false
-  var mayCopy = text.utf8.count * copiedBytesPerByte
+  var mayCopy = 0
   for line in lines(text) {
     try budget.step(1 + line.utf8.count)
     if !chain.isEmpty, let match = line.wholeMatch(of: frameLine) {
+      let frame = javaFrame(String(match.1), String(match.2), String(match.3))
+      mayCopy += lineBytes(frame) * copiedBytesPerByte
       if chain[chain.count - 1].frames.count < maxFramesPerException {
-        chain[chain.count - 1].frames.append(
-          javaFrame(String(match.1), String(match.2), String(match.3)))
+        chain[chain.count - 1].frames.append(frame)
       }
       inFrames = true
     } else if chain.count > 1, !tookMore, let match = line.wholeMatch(of: moreLine),
@@ -39,8 +44,8 @@ func readStackTrace(_ text: String, budget: inout WorkBudget) throws(TooMuchWork
       let room = maxFramesPerException - chain[chain.count - 1].frames.count
       for frame in chain[chain.count - 2].frames.suffix(count).prefix(room) {
         try budget.step()
+        guard lineBytes(frame) <= mayCopy else { break }
         mayCopy -= lineBytes(frame)
-        guard mayCopy >= 0 else { break }
         chain[chain.count - 1].frames.append(frame)
       }
       tookMore = true

@@ -88,7 +88,7 @@ let stack = """
     "java.lang.Error: x\n"
     + String(repeating: "\tat a.B.c(B.kt:1)\n", count: maxFramesPerException + 5)
   #expect(try readStackTrace(deep, budget: &budget).map(\.frames.count) == [maxFramesPerException])
-  // each cause copies the frame of the one before it, until the copies are as many times the trace as they may be
+  // each cause copies the frame of the one before it, until the copies are as many times the one frame line as they may be
   let name = String(repeating: "a", count: 10_000)
   let copying =
     "java.lang.Error: x\n\tat \(name).b()\n"
@@ -96,7 +96,7 @@ let stack = """
   let copied = try readStackTrace(copying, budget: &budget).map(\.frames.count)
   #expect(copied.count == maxCauses + 1)
   #expect(
-    copied.reduce(0, +) == 1 + copying.utf8.count * copiedBytesPerByte / (name.utf8.count + 9))
+    copied.reduce(0, +) == 1 + copiedBytesPerByte)
   let long =
     "java.lang.Error: x\n"
     + String(repeating: "Caused by: java.lang.Error: y\n", count: maxCauses + 5)
@@ -105,6 +105,44 @@ let stack = """
     "\"main\" prio=5\n"
     + String(repeating: "  at a.B.c(B.kt:1)\n", count: maxFramesPerException + 5)
   #expect(try readANR(dump, budget: &budget)?.frames.count == maxFramesPerException)
+}
+
+/// Where the copies of `... N more` stop is told by the frame lines alone: the same fault with a longer message has the same
+/// frames, and so the same group.
+@Test func aCausesFramesAreTheSameWhateverTheMessagesOfItsStack() throws {
+  /// 60 frames of 65 bytes a line, then 20 causes, each of two frames of its own and the rest of the one before it.
+  func frames(ofMessagesOf bytes: Int) throws -> [[SentFrame]] {
+    func frame(_ place: Int) -> String {
+      let line = "\tat app.shop.checkout.C\(100 + place)."
+      return line + String(repeating: "m", count: 65 - line.utf8.count - "(A.kt:1)\n".utf8.count)
+        + "(A.kt:1)\n"
+    }
+    let message = String(repeating: "x", count: bytes)
+    let trace =
+      "java.lang.Error: \(message)\n" + (0..<60).map(frame).joined()
+      + (0..<20).map { cause in
+        "Caused by: java.lang.Error: \(message)\n" + frame(100 + 2 * cause)
+          + frame(101 + 2 * cause) + "\t... 58 more\n"
+      }.joined()
+    var budget = WorkBudget(reading: trace.utf8.count)
+    return try readStackTrace(trace, budget: &budget).map(\.frames)
+  }
+  let short = try frames(ofMessagesOf: 20)
+  #expect(short.count == 21)
+  // the copies stop within the stack, so that where they do is seen
+  #expect(short[1].count == 60)
+  let lastCount = try #require(short.last?.count)
+  #expect(lastCount < 60)
+  #expect(try frames(ofMessagesOf: 120) == short)
+}
+
+/// An ANR's dump stands in the batch as base64, where the cut of the batch's JSON sees no mark.
+@Test func anANRsRunOfCombiningMarksIsCutAsItIsKept() {
+  func dump(_ marks: Int) -> Data {
+    Data("\"main\" prio=5\n  at a.x\(String(repeating: "\u{301}", count: marks)).c(B.kt:1)\n".utf8)
+  }
+  var budget = WorkBudget(reading: 1 << 10)
+  #expect(kept(exit(reason: 6, trace: dump(31)), budget: &budget).trace == dump(30))
 }
 
 @Test func anANRIsItsDumpsMainThread() throws {

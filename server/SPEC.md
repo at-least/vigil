@@ -1158,7 +1158,10 @@ none).
   another wire type than `tombstone.proto` gives it; a string it reads that is no UTF-8 and a group (proto3 has none,
   and debuggerd writes none) are no tombstone. `keptTombstone` copies what it keeps as it came. Innermost frame first everywhere. A Java stack or an ANR
   dump is read up to `maxFramesPerException` frames an exception (the JVM's MaxJavaStackTraceDepth) and `maxCauses` causes, and only a cause's
-  first `... N more` copies frames, those of one trace `copiedBytesPerByte` times its bytes at the most, so what a report allocates grows with its bytes and no faster.
+  first `... N more` copies frames, those of one trace `copiedBytesPerByte` times the bytes of its frame lines read so
+  far at the most, so what a report allocates grows with its bytes and no faster. The messages count for nothing in it,
+  as a crash's frames, and so its group, would then turn on the length of what its message says. A build that gives the
+  frames names of another length may still move where the copies stop, in a trace past the bound.
 - The worker reads the symbol files of the app's own binaries alone (a Java frame's mapping; a native frame's
   binary the app ships, as grouping tells it): a file uploaded under the id of a platform's binary names no frame, so
   a platform's frame is its binary and offset, or the unwinder's name, in every report.
