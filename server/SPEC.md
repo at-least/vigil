@@ -371,7 +371,7 @@ its day. Whether a symbol file stays, the rows alone tell: it stays while one of
 file's last id from it deletes it once its own transaction is committed, one that no row came to name deletes its own, a project's
 deletion deletes the project's once its rows are gone, and
 `serve` deletes at its start each file under `symbols/` that no row names, which is what a kill, or a deletion that
-failed, leaves of any of them (`serve: interrupted uploads deleted`). One that it cannot delete it names in the journal and goes on,
+failed, leaves of any of them (`serve: interrupted uploads deleted`); a folder that nothing is left in stays. A file that it cannot delete it names in the journal and goes on,
 as nobody needs the file (`serve: symbol file not deleted`), and so it does with a folder that it cannot read (`serve: symbol
 folder not read`). It holds a lock of `BLOB_DIR` until it ends, and a second `serve` there is refused,
 as it would delete the first's uploads in flight. What vigil creates is its user's and group's to read and no one else's: every command sets its umask to 027

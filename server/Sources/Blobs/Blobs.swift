@@ -127,9 +127,14 @@ public struct NotMade: Error {
 }
 
 /// A folder that nothing was left in could not be deleted.
-public struct FolderNotDeleted: Error {
+public struct FolderNotDeleted: BlobError {
   public var path: String
   public var errno: Int32
+
+  public var description: String {
+    "the folder \(path) is empty and could not be deleted (rmdir): \(errorWords(errno)). Give the user vigil runs as the "
+      + "right to write in the folder that holds it, and look at the filesystem (dmesg has its errors)"
+  }
 }
 
 /// A symbol file as its upload writes it, under the key its rows will name. Until they do it is nobody's: whoever made it
@@ -330,20 +335,18 @@ public struct Blobs: Sendable {
 
   /// Deletes a folder with what is in it, a file at a time, as others delete there and write there meanwhile (an upload
   /// discards its file, the worker deletes a body): `removeItem` of the folder throws where a file that it saw is gone. Here
-  /// that counts as deleted, and a folder that something came to meanwhile stays with it.
+  /// that counts as deleted, and a folder that something came to meanwhile stays with it. What is no folder is deleted as
+  /// a file, a link to a folder too: what it leads to stays.
   private func deleteFolder(_ folder: URL) throws {
+    guard try isFolder(folder) else { return try deleteFile(folder) }
     for name in try names(in: folder) {
-      let place = folder.appending(path: name)
-      if try isFolder(place) {
-        try deleteFolder(place)
-      } else {
-        try deleteFile(place)
-      }
+      try deleteFolder(folder.appending(path: name))
     }
     try deleteIfEmpty(folder)
   }
 
-  /// Deletes a folder that holds nothing, and leaves one that holds something.
+  /// Deletes a folder that holds nothing, and leaves one that holds something. That `rmdir` and Foundation (`isFolder`,
+  /// `deleteFile`) say by these codes that a place is gone or holds something is seen on Linux alone, where serve runs.
   private func deleteIfEmpty(_ folder: URL) throws {
     guard unsafe rmdir(folder.path) != 0 else { return }
     let failure = errno
@@ -391,10 +394,9 @@ public struct Blobs: Sendable {
   }
 
   /// Deletes the symbol files that `isNamed` says no row names, answering how many, one that a `project delete` deleted
-  /// first among them. It ends at none that it cannot delete: `left` is told of each, a project's folder that nothing is left in
-  /// among them, and `unread` of each folder whose names
-  /// it could not read, with why, and what `isNamed` throws alone is thrown. Only `serve` at its start may call it, as an
-  /// upload in flight has one.
+  /// first among them. A folder that nothing is left in stays, as it takes nothing. It ends at no file that it cannot
+  /// delete: `left` is told of each, and `unread` of each folder whose names it could not read, with why, and what `isNamed`
+  /// throws alone is thrown. Only `serve` at its start may call it, as an upload in flight has one.
   public func deleteSymbolFiles(
     unless isNamed: (BlobKey) throws -> Bool, left: (BlobKey, any Error) -> Void,
     unread: (BlobKey, any Error) -> Void
@@ -411,25 +413,13 @@ public struct Blobs: Sendable {
     }
     var deleted = 0
     for project in keys(in: BlobKey(rawValue: BlobKey.symbols)) {
-      var isEmptied = true
-      for file in keys(in: project) {
-        guard try !isNamed(file) else {
-          isEmptied = false
-          continue
-        }
+      for file in keys(in: project) where try !isNamed(file) {
         do {
           try delete(file)
           deleted += 1
         } catch {
           left(file, error)
-          isEmptied = false
         }
-      }
-      guard isEmptied else { continue }
-      do {
-        try deleteIfEmpty(url(of: project))
-      } catch {
-        left(project, error)
       }
     }
     return deleted

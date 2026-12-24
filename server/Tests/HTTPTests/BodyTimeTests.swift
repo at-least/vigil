@@ -108,6 +108,16 @@ func aBodyIsEndedAtItsWholeTimeHoweverMuchItBrings(_ path: String, _ wholeTime: 
   #expect(!connection.channel.isActive)
 }
 
+/// The same line would end a large symbol file the same way each time.
+@Test func whoSendsTooSlowlyIsToldWhatDoesNotEndSoAgain() {
+  let said = APIError(.tooSlow(read: 7), pastLimit: "").detail
+  #expect(
+    said.hasSuffix(
+      "send the request again, and a symbol file that this line does not bring within that time from a faster one"
+    ),
+    "\(said)")
+}
+
 /// The next body on the connection has a whole time of its own: each lasts for more than half of one, so that of the first
 /// would end within the second.
 @Test func aBodyThatEndedInItsWholeTimeLeavesTheNextItsOwn() throws {

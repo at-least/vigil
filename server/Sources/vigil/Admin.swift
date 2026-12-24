@@ -501,9 +501,9 @@ func words(_ refusal: AdminRefusal) -> Mistake {
   case .symbolFilesLeft(let slug, let error):
     Mistake(
       words:
-        "\(slug) is deleted, its rows and keys too, but not all of its symbol files, which nobody needs and no command comes "
-        + "to again. Mend what the error names, and systemctl restart vigil deletes them; of each that it cannot delete "
-        + "either, the journal has a line, serve: symbol file not deleted, and of a folder that it cannot read, "
+        "\(slug) is deleted, its rows and keys too, but not all of its symbol files, or not their empty folder, which nobody "
+        + "needs and no command comes to again. Mend what the error names, and systemctl restart vigil deletes the files, "
+        + "while an empty folder stays; of each file that it cannot delete either, the journal has a line, serve: symbol file not deleted, and of a folder that it cannot read, "
         + "serve: symbol folder not read: \(error)")
   case .noKey(let length):
     // what was given is not said again, as it may be a token

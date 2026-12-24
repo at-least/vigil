@@ -577,7 +577,7 @@ another machine.
   project is gone with its keys and rows, `no project is named` it, and some or all of its symbol files are left, as they go
   last: nobody needs them, no command comes to them again, and the next start deletes them (`serve: interrupted uploads
   deleted`), or says of each that it cannot delete either why (`serve: symbol file not deleted`), and of a folder of them that it cannot read
-  (`serve: symbol folder not read`).
+  (`serve: symbol folder not read`). Their folder stays, empty, which takes nothing and calls for nothing.
 - A full disk: ingest answers 500 (the SDK keeps its batch and sends it again), reads go on, and with
   space back it goes on without a restart. What a project can take of the disk is bounded by the day (server/SPEC.md 6.3):
   `rowsPerProjectDay` rows and `bytesPerProjectDay` bytes of texts and bodies, whose comments
@@ -709,7 +709,8 @@ in the next line of that kind, however much later that comes, and by none where 
   `bodyStretch` (server/Sources/HTTP/Connections.swift), was not whole within its time (`wholeBodyTime`, a symbol file's
   `wholeUploadTime`; a body of `/v1/batches` has none), or was still coming a stretch after vigil was told to stop. It was
   answered 408 and its connection closed. An SDK sends its batch again; a release step ends with the answer printed and is
-  run again. One line a second at most.
+  run again, where the file took the whole of `wholeUploadTime`, from a faster line, as the same line ends so again. One line a
+  second at most.
 - `body: no room` (`path`, `bytes`, `share`, `project_at_its_half`, `project`?, `token`?, `calls`): the bodies of that
   `share` (`apps`: the apps' keys; `keyed`: a server's key, or a token of an agent's or CI's; `old_format`: `/v1/batches`)
   took all the room there is for them, and one that asked for `bytes` more was answered 429. `project` and `token` say whose
@@ -729,8 +730,9 @@ in the next line of that kind, however much later that comes, and by none where 
   server/Sources/HTTP/Symbols.swift) were under way, or vigil stopped while this one waited for others' ids to be read, and nothing of it is stored: its
   release step is run again. Such a 429 that goes on for longer than a release step takes to upload its files means that uploads that come
   slowly hold the places: as root, `find /var/lib/vigil/blobs/symbols -type f -mmin -1 -ls` lists the files
-  written in the last minute, each with its size and, as its folder, its project's id. One that has grown when the command is given a
-  second time is still coming, and the others came whole. An upload that still comes ends at `wholeUploadTime` at the latest
+  written in the last minute, each with its size and, as its folder, its project's id; the first query under "Diagnosis: the
+  database" gives the project of an id. One that has grown when the command is given again, a `bodyStretch` or more later, is
+  still coming, and the others came whole. An upload that still comes ends at `wholeUploadTime` at the latest
   (`body: too slow`), and `systemctl restart vigil` ends them within a `bodyStretch`: nothing of them is kept, and what sent them has to stop,
   or it takes the places again. MCP answers a body that it refuses 200 with a JSON-RPC error, and writes this
   line with `status` 400 and the error's words. A release step's missing part

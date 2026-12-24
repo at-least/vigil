@@ -152,9 +152,9 @@ struct Uploaded: Decodable, Equatable {
       #expect(deleted.end == .exited(2), "\(deleted.stdout)")
       #expect(
         deleted.stderr.contains(
-          "shop is deleted, its rows and keys too, but not all of its symbol files, which nobody needs and no command comes "
-            + "to again. Mend what the error names, and systemctl restart vigil deletes them; of each that it cannot delete "
-            + "either, the journal has a line, serve: symbol file not deleted, and of a folder that it cannot read, "
+          "shop is deleted, its rows and keys too, but not all of its symbol files, or not their empty folder, which nobody "
+            + "needs and no command comes to again. Mend what the error names, and systemctl restart vigil deletes the files, "
+            + "while an empty folder stays; of each file that it cannot delete either, the journal has a line, serve: symbol file not deleted, and of a folder that it cannot read, "
             + "serve: symbol folder not read: "),
         "\(deleted.stderr)")
       #expect(try await server.run(["key", "list", "shop"]).end == .exited(2))
@@ -177,6 +177,28 @@ struct Uploaded: Decodable, Equatable {
       #expect(try blobFiles(server).isEmpty)
       let said = try server.journal().filter { $0.contains("serve: interrupted uploads deleted") }
       #expect(said.count == 1, "\(said)")
+    }
+  }
+}
+
+/// A start that cannot read the names in a project's folder of symbol files says which, once, and serves all the same.
+@Test func aStartNamesTheFolderOfSymbolFilesThatItCannotReadAndServes() async throws {
+  try await withFolder { folder in
+    let files = FileManager.default
+    let place = folder.appending(path: "blobs/symbols/1").path
+    try files.createDirectory(atPath: place, withIntermediateDirectories: true)
+    try files.setAttributes([.posixPermissions: 0o300], ofItemAtPath: place)
+    defer { try? files.setAttributes([.posixPermissions: 0o755], ofItemAtPath: place) }
+    try await withServer(in: folder) { server in
+      let said = try server.journal().filter { $0.contains("serve: symbol folder not read") }
+      #expect(said.count == 1, "\(said)")
+      for part in [
+        #""level":"error""#, #""folder":"symbols/1""#, "permission",
+        #""fix":"give the user that vigil runs as the folder"#,
+      ] {
+        #expect(said.first?.contains(part) == true, "\(said)")
+      }
+      #expect(try await server.send(.get, "/health").status == 200)
     }
   }
 }

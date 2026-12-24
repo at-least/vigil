@@ -187,14 +187,14 @@ extension Blobs {
     )
     let report = BlobKey(rawValue: "reports/1/2026/12/10/21/b1")
     try blobs.write(Data(), to: report)
+    // no folder of a project, so none of vigil's: it is neither deleted nor told of
+    let stray = BlobKey(rawValue: "symbols/notes.txt")
+    try blobs.write(Data(), to: stray)
     let said = try deleteSymbolFiles(blobs) { $0 == named }
     #expect(said == ["1"])
     #expect(blobs.exists(named))
     #expect(!blobs.exists(unnamed))
-    // the folder of a project that has none left goes too
-    let folders = try FileManager.default.contentsOfDirectory(
-      atPath: root.appending(path: "symbols").path)
-    #expect(folders == ["1"])
+    #expect(blobs.exists(stray))
     // a dated body goes with its day
     #expect(blobs.exists(report))
     let ofNoFolder = Blobs(root: root.appending(path: "none"))
@@ -281,6 +281,48 @@ private func deleteSymbolFiles(_ blobs: Blobs, unless isNamed: (BlobKey) throws 
       try FileManager.default.contentsOfDirectory(atPath: root.appending(path: $0).path)
     }
     #expect(left == [])
+  }
+}
+
+/// A project's folder may be a link to one elsewhere: the link goes, and what it leads to is not vigil's to delete.
+@Test func aFolderThatIsALinkGoesAndWhatItLeadsToStays() async throws {
+  try await withFolder { root in
+    let blobs = Blobs(root: root)
+    let elsewhere = BlobKey(rawValue: "elsewhere/kept")
+    try blobs.write(Data(), to: elsewhere)
+    let link = root.appending(path: "symbols/1")
+    try FileManager.default.createDirectory(
+      at: link.deletingLastPathComponent(), withIntermediateDirectories: false)
+    try FileManager.default.createSymbolicLink(
+      at: link, withDestinationURL: root.appending(path: "elsewhere"))
+    try blobs.deleteSymbolFiles(of: ProjectID(rawValue: 1))
+    #expect(try FileManager.default.contentsOfDirectory(atPath: root.path).count == 2)
+    #expect(
+      try FileManager.default.contentsOfDirectory(
+        atPath: link.deletingLastPathComponent().path) == [])
+    #expect(blobs.exists(elsewhere))
+  }
+}
+
+/// A command prints the error, so it says why in the system's words and what to mend.
+@Test func aFolderThatCannotBeDeletedSaysWhyAndWhatToMend() async throws {
+  try await withFolder { root in
+    let blobs = Blobs(root: root)
+    let project = ProjectID(rawValue: 1)
+    try blobs.newSymbolFile(of: project).discard()
+    let symbols = root.appending(path: "symbols").path
+    func set(_ mode: Int) throws {
+      try FileManager.default.setAttributes([.posixPermissions: mode], ofItemAtPath: symbols)
+    }
+    try set(0o555)
+    defer { try? set(0o755) }
+    let error = #expect(throws: FolderNotDeleted.self) {
+      try blobs.deleteSymbolFiles(of: project)
+    }
+    let said = String(describing: try #require(error))
+    for part in ["\(symbols)/1 ", "Permission denied (errno 13)", "the folder that holds it"] {
+      #expect(said.contains(part), "\(said)")
+    }
   }
 }
 
