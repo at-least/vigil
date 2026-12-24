@@ -1,7 +1,8 @@
 // Run from the repository's root with each target the server takes from another package as `<target>=<package folder>`,
 // whose manifest this reads, as it does server/'s, with `swift package dump-package`: prints each finding of GateChecks
 // over the server's manifest, the server's targets and those, each target's files checked against its own package's
-// manifest, and the repository's files as git lists them, and exits 1 when there is one.
+// manifest, and the repository's files as git lists them, then how much it read, and exits 1 when there is a finding, and
+// 2 where it could not read what it checks.
 import Foundation
 import GateChecks
 import ProcessRunner
@@ -26,32 +27,17 @@ if manifest.dependencies.isEmpty {
   fail("server/Package.swift names no package: the check of the server's packages reads none")
 }
 
-/// The paths `git ls-files` prints with `arguments`, relative to the repository's root.
-func gitFiles(_ arguments: [String]) -> [String] {
+/// The findings over the repository's files, and how many files were read.
+func checkRepository() async -> (filesRead: Int, findings: [Finding]) {
   do {
-    return try answer(["git", "ls-files", "-z"] + arguments).split(separator: "\0").map(String.init)
+    let files = try repositoryFiles(in: ".")
+    return (files.count, await check(files))
   } catch {
-    fail("\(error): run RunGateChecks from the repository's root")
+    fail("\(error)")
   }
 }
 
-/// Every file of the checkout: those git has, then those not yet added and not ignored.
-func repositoryFiles() -> [RepositoryFile] {
-  var files: [RepositoryFile] = []
-  for (arguments, isCommitted) in [
-    (["--cached"], true), (["--others", "--exclude-standard"], false),
-  ] {
-    // a path ending in / is another checkout (a worktree under .claude/worktrees), whose files are not this one's
-    for path in gitFiles(arguments) where !path.hasSuffix("/") {
-      // a file deleted and not yet committed is listed and has no contents
-      guard let contents = FileManager.default.contents(atPath: path) else { continue }
-      files.append(RepositoryFile(path: path, bytes: Array(contents), isCommitted: isCommitted))
-    }
-  }
-  return files
-}
-
-async let repositoryFindings = check(repositoryFiles())
+async let repository = checkRepository()
 
 /// A folder of a target's sources, with the manifest of the package that declares the target and that manifest's path.
 struct TargetFolder {
@@ -95,10 +81,14 @@ for argument in CommandLine.arguments.dropFirst() {
 
 var files: [(file: SourceFile, folder: TargetFolder)] = []
 for folder in folders {
-  guard let walk = FileManager.default.enumerator(atPath: folder.folder) else {
-    fail("no folder \(folder.folder) for the target \(folder.target)")
+  let names: [String]
+  do {
+    // throws where the folder, or one in it, cannot be read, as an enumerator by path does not
+    names = try FileManager.default.subpathsOfDirectory(atPath: folder.folder)
+  } catch {
+    fail("cannot read the folder \(folder.folder) of the target \(folder.target): \(error)")
   }
-  for case let name as String in walk.allObjects where name.hasSuffix(".swift") {
+  for name in names where name.hasSuffix(".swift") {
     let path = "\(folder.folder)/\(name)"
     do {
       let text = try String(contentsOfFile: path, encoding: .utf8)
@@ -123,10 +113,13 @@ let perFile = await withTaskGroup(of: (Int, [Finding]).self) { group in
   return perFile
 }
 let findings =
-  check(manifest, path: manifestPath) + perFile.flatMap { $0 } + (await repositoryFindings)
+  check(manifest, path: manifestPath) + perFile.flatMap { $0 } + (await repository.findings)
 for finding in findings {
   print(finding)
 }
+print(
+  "RunGateChecks: read \(await repository.filesRead) files of the repository and \(folders.count) targets, "
+    + "findings: \(findings.count)")
 if !findings.isEmpty {
   exit(1)
 }

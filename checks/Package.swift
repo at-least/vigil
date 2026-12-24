@@ -59,6 +59,10 @@ let package = Package(
       swiftSettings: strict),
     .executableTarget(
       name: "RunGateChecks", dependencies: ["GateChecks", processRunner], swiftSettings: strict),
+    .testTarget(
+      name: "RunGateChecksTests",
+      dependencies: ["GateChecks", processRunner, "RunGateChecks", "TestFolder"],
+      swiftSettings: strict),
     .testTarget(name: "GateChecksTests", dependencies: ["GateChecks"], swiftSettings: strict),
     .executableTarget(
       name: "GenerateAPI", dependencies: [.product(name: "OneRPC", package: "one-rpc")],

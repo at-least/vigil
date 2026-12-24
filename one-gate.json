@@ -32,6 +32,7 @@
             "VigilServerWireServer=sdk/swift"
           ],
           "tested-by": ["checks-tests"],
+          "says": "RunGateChecks: ",
           "fix": "mend each finding above, as server/SPEC.md sections 7 and 8 say"
         },
         {
