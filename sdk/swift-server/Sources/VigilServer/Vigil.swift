@@ -43,6 +43,10 @@ public struct Vigil: Sendable {
     }
   }
 
+  /// The longest that `run` still sends once its body has returned or thrown. What ends the process, a deploy step or a
+  /// service manager, waits longer than this and the server's own stop together, or the last records are lost.
+  public static let stopTimeout: Duration = .seconds(10)
+
   private let recorder: Recorder
 
   /// For `InstrumentationSystem.bootstrap`.
@@ -59,7 +63,7 @@ public struct Vigil: Sendable {
 
   /// Runs `body`, the whole of the server's life: it bootstraps logging and tracing with what it is given, and serves.
   /// What is recorded is sent every few seconds, and once more when `body` has returned or thrown, which may take
-  /// `stopTimeout`. It throws what `body` throws, and `SetUpRefusal` before it calls `body` where vigil would
+  /// `Vigil.stopTimeout`. It throws what `body` throws, and `SetUpRefusal` before it calls `body` where vigil would
   /// refuse what the process sends. Where nothing was recorded and `body` did not bootstrap logging or tracing with
   /// what it is given, a line on standard error says so, a minute after the start and when `body` has returned. What the
   /// SDK cannot do while it runs fails nothing of the server's: it is a line on standard error, or a `warn` line of its own

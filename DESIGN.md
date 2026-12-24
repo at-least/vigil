@@ -98,7 +98,8 @@ server/Sources/TracedServer/Main.swift is a whole one, with Hummingbird, which v
   that no batch ever arrived, as of one with no traffic: where nothing was recorded, a line on its standard error names
   the missing call, a minute after the start and as `Vigil.run` ends.
 - The process ends by a graceful stop: `runService()` returns at a SIGTERM, and `Vigil.run` then sends what is left. One
-  that calls `exit` loses the last seconds.
+  that calls `exit` loses the last seconds, and so does one that is killed first: the deploy step or the service manager
+  waits longer than the server's own stop and `Vigil.stopTimeout` together.
 - A request to another server of the project carries its trace where its client is handed one: AsyncHTTPClient takes the
   process's tracer when its configuration is made, so its clients are made after the bootstrap.
 - `key` comes from the server's environment, never from its code: any holder can write the project's server records.

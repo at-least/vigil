@@ -95,7 +95,7 @@ actor Sender<Transport: OneRPCSignedInTransport> where Transport.Failure: Custom
 
   /// A stop's sends: everything recorded, tried once each, all of it within `limit`. What cannot go is lost, and said, and
   /// what is recorded from then on is nothing, as nobody sends it.
-  func finish(within limit: Duration = stopTimeout) async {
+  func finish(within limit: Duration = Vigil.stopTimeout) async {
     recorder.with { $0.finish(at: $1) }
     let failure = await withTaskGroup(of: String?.self) { group in
       group.addTask { await self.sendAll() }

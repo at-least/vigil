@@ -63,9 +63,6 @@ let requestTimeout: Duration = .seconds(10)
 /// before it serves.
 let bootstrapWait: Duration = .seconds(60)
 
-/// How long the sends of a stop may take together: a deploy step waits for the process to end.
-let stopTimeout: Duration = .seconds(10)
-
 /// The age of vigil's last answer past which the settings are asked for again, where no batch's answer brought them.
 let settingsMaxAge: Duration = .seconds(24 * 60 * 60)
 
