@@ -1371,8 +1371,9 @@ installs.
   `adoptionDeadline`, since an app reaches users over days of review and staged rollout. Every look's evidence holds how
   many production reports of its window were still to be read (`pendingReports`), as a verdict at that end, and a
   baseline's, is on what was read: the verdict's journal line and a brief say the number. A deploy that watches keeps what
-  its last look compared (`lastLook`), so `status` says what it waits for: the units sampled it had of those it needs, and
-  the reports unread. `sessionsToDecide` is the
+  its last look compared (`lastLook`), so `status` says what it waits for, with the time of that look, as the row's other
+  numbers are of now: the units sampled it had of those it needs, and the reports unread. A look that fails keeps them and
+  puts the next one off, so a next look more than `lookEvery` past the last that worked says that the looks since failed. `sessionsToDecide` is the
   sessions in which a doubled crash rate would show `roseMinCount` crashes, held between `minSessions` and
   `maxSessionsToDecide`, counted as sampled, not by weight: the test's power is in what was sampled, so a low rate makes
   a deploy decide later; waiting dilutes the early bias, since a crash ends a session at once and a healthy one ends
@@ -1390,8 +1391,8 @@ installs.
   finding names no suspect commit until a look of the deploy sees its subject again; and whoever has the app's key can
   fill the crashes' half, and the daily pass's places, with made-up crashes that have more events than a real one, which
   then has no finding until the daily pass's are closed: `status` counts it among those left out. Nothing opens a finding of a
-  slower operation that was left out, or of one reached less: the verdict counts it, and `status` names the tool that
-  lists the operations.
+  slower operation that was left out, or of one reached less: the verdict counts it, and `status` names the call that
+  lists the operations over the time the look compared.
   `crash_rate` has one subject a service, and `error_returned` those alone whose fix a deploy verified, so neither leaves
   one out.
 - What a look compared is stored with each finding it opens and each it logs a recurrence on, beside the one regression of
@@ -1622,7 +1623,7 @@ installs.
   second finding of the subject; a baseline's verdict opens nothing, so its watching holds nothing back; nor does a
   deploy that waits for a fix alone, `waitsFor`, as it has had sessions enough and found nothing, and may wait past
   `untrackedWeek`; a group new in a watching deploy's release is left to its next look whatever it waits for, but where
-  its last look left a new error out, as then none of its looks opens another, 6.4); only what came from the
+  its last look left one of its kind out, as then none of its looks opens another, 6.4); only what came from the
   deploy's minute on is left to it, as what its installs met before is in none of its windows. No age, install or event count is
   waited for: an existing crash is an agent's work as much as a new one, and an agent that finds one install's bad day
   dismisses it. A project has at most `untrackedPerProject` open, crash and hang groups first, then logged errors', then

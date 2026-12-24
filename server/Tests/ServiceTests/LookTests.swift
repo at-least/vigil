@@ -307,9 +307,20 @@ private let hour: Int64 = 3_600_000_000
     let row = statusText(status, of: "shop").split(separator: "\n").first {
       $0.contains(" watching ")
     }
+    let lookedAt = shown(now.adding(hour))
     #expect(
-      row?.hasSuffix(": 12 of the 2500 sessions sampled it needs, 3 reports unread") == true,
+      row?.hasSuffix(
+        " - at its last look, \(lookedAt), it had 12 sessions sampled of the 2500 its verdict needs, and 3 reports still "
+          + "to be read, which it waits for; next look \(shown(now.adding(2 * hour)))") == true,
       "\(String(describing: row))")
+    // a failed look puts the next one off alone
+    try await service.store.write { tx in
+      try tx.setNextLook(now.adding(3 * hour), of: DeployID(rawValue: 2))
+    }
+    let failing = statusText(
+      try await service.status(slug: "shop", now: now.adding(2 * hour)), of: "shop")
+    #expect(
+      failing.contains(" - at its last look that worked, \(lookedAt), it had 12 "), "\(failing)")
   }
 }
 

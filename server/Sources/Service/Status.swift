@@ -66,7 +66,7 @@ private func compared(
   let minutes = deploy.watched.comparedMinutes(at: now)
   func compared(_ comparison: ComparedDeploy.Comparison?) -> ComparedDeploy {
     ComparedDeploy(
-      id: deploy.id, version: deploy.version, build: deploy.build, at: deploy.watched.at,
+      id: deploy.id, version: deploy.version, build: deploy.build, watched: deploy.watched,
       previousWithin: deploy.previousAt.flatMap {
         minutes.before.contains($0.minute) ? $0 : nil
       }, verification: deploy.verification, comparison: comparison)

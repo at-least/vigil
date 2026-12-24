@@ -13,15 +13,19 @@ private func side(_ sessions: Int, crashed: Int = 0, errors: Int = 0, failed: Do
     errors: WholeCount(problems: errors), failed: failed)
 }
 
+/// So many hours after the deploys here.
+private func hour(_ hours: Int64) -> Timestamp { now.adding(hours * 3_600_000_000) }
+
 private func deploy(
-  version: String = "2.0", _ verification: Verification = .made(firstLookAt: now),
-  previousWithin: Timestamp? = nil,
+  version: String = "2.0", _ verification: Verification = .made(firstLookAt: hour(1)),
+  kind: ServiceKind = .app, previousWithin: Timestamp? = nil,
   before: ComparedDeploy.Side = side(1_000, crashed: 5, errors: 10),
   after: ComparedDeploy.Side = side(400, crashed: 40, errors: 100),
   moved: [MovedOperation] = [], areOperationsRead: Bool = true
 ) -> ComparedDeploy {
   ComparedDeploy(
-    id: DeployID(rawValue: 2), version: version, build: "212", at: now,
+    id: DeployID(rawValue: 2), version: version, build: "212",
+    watched: WatchedDeploy(at: now, kind: kind, isBaseline: false, replacedAt: nil),
     previousWithin: previousWithin, verification: verification,
     comparison: .init(
       before: before, after: after, moved: moved, areOperationsRead: areOperationsRead))
@@ -79,7 +83,7 @@ private func moved(_ name: String, isNew: Bool = false) throws -> [MovedOperatio
       standing: line project service names(untrusted) what
       noDeploy shop web - it sends, and nothing of it is verified, as no release is a deploy: an app's is one once its release step registered it and 3 production installs ran it, a server's at its first production record or settings call
       services: project service release(untrusted) deployed verdict sessions_or_roots/sampled crashed errors_per_session_or_root failed_or_over_budget open_findings verdict_why
-      shop ios "2.0 (212)" 2026-12-10T21:59:00Z watching 1000/1000>400/400 0.5%>10% 1%>25% 1%>1% crashRate:1,newError:2 next look 2026-12-10T21:59:00Z
+      shop ios "2.0 (212)" 2026-12-10T21:59:00Z watching 1000/1000>400/400 0.5%>10% 1%>25% 1%>1% crashRate:1,newError:2 no look yet; next look 2026-12-10T22:59:00Z
       shop web - - - - - - - - -
       moved_most: project service operation(untrusted) runs/sampled failed_or_over_budget p95
       shop ios "checkout" 1000/1000>1000/1000 1%>10% 99.5ms>994.6ms
@@ -223,14 +227,15 @@ func aClientsTextInTheStatusEndsNoFieldAndBeginsNoLine(crafted: String) throws {
   }
 }
 
-/// What a look over 60 sessions sampled after the deploy found.
+/// What a look three hours after the deploy found over the units sampled since, 60 unless given.
 private func evidence(
-  _ unsymbolicated: Unsymbolicated, pendingReports: Int = 0, before: Int = 500,
+  _ unsymbolicated: Unsymbolicated, pendingReports: Int = 0, before: Int = 500, after: Int = 60,
   of service: JudgedService = .app
 ) -> Evidence {
   Evidence(
-    service: service, lookedAt: now, before: Exposure(units: .whole(before), crashed: .whole(0)),
-    after: Exposure(units: .whole(60), crashed: .whole(0)),
+    service: service, lookedAt: hour(3),
+    before: Exposure(units: .whole(before), crashed: .whole(0)),
+    after: Exposure(units: .whole(after), crashed: .whole(0)),
     unitsToDecide: Sampled(records: 100),
     unsymbolicated: unsymbolicated, pendingReports: pendingReports)
 }
@@ -246,36 +251,57 @@ private func evidence(
       evidence: evidence(unsymbolicated, pendingReports: pendingReports),
       found: Found(regressions: [], counts: found))
   }
+  /// The state that a look which worked leaves, its next one an hour later unless one failed since.
+  func watching(
+    _ look: Evidence, waitsFor: [Int64] = [], leftOut: NewErrorsLeftOut = .none,
+    next: Timestamp = hour(4)
+  ) -> Verification {
+    .watching(
+      nextLookAt: next, waitsFor: waitsFor.map { FindingID(rawValue: $0) },
+      newErrorsLeftOut: leftOut, lastLook: look)
+  }
   let lacked = Unsymbolicated(errors: 3, missing: [DebugID(kind: .elf, id: "c0ffee")])
+  let failed =
+    "each look since then failed, and the server's journal says why in its lines verify: failed"
+  let daily =
+    "the daily pass opens those that go on, and only while the project has fewer than 3 untracked findings open"
+  // the minutes of the look and as many before the deploy
+  let compared =
+    "--project shop --service ios --from 2026-12-10T18:58:00Z --to 2026-12-11T00:59:00Z"
   let why: [(Verification, String)] = [
-    (.made(firstLookAt: now), "watching", "next look 2026-12-10T21:59:00Z"),
+    (.made(firstLookAt: hour(1)), "watching", "no look yet; next look 2026-12-10T22:59:00Z"),
     (
-      .watching(
-        nextLookAt: now, waitsFor: [FindingID(rawValue: 4), FindingID(rawValue: 7)],
-        newErrorsLeftOut: .none, lastLook: nil),
+      watching(evidence(.none, pendingReports: 3)), "watching",
+      "at its last look, 2026-12-11T00:59:00Z, it had 60 sessions sampled of the 100 its verdict needs, and 3 reports "
+        + "still to be read, which it waits for; next look 2026-12-11T01:59:00Z"
+    ),
+    (
+      watching(evidence(.none, after: 120), waitsFor: [4, 7]), "watching",
+      "at its last look, 2026-12-11T00:59:00Z, it had 120 sessions sampled of the 100 its verdict needs; next look "
+        + "2026-12-11T01:59:00Z; held back to judge the fixes of findings 4, 7"
+    ),
+    (
+      watching(evidence(.none, of: .server(.windowStillOpen))), "watching",
+      "at its last look, 2026-12-11T00:59:00Z, it had 60 root operations sampled of the 100 a pass needs at its "
+        + "window's end; next look 2026-12-11T01:59:00Z"
+    ),
+    (
+      watching(
+        evidence(.none), leftOut: NewErrorsLeftOut(crashesAndHangs: 30, loggedErrors: 250)),
       "watching",
-      "next look 2026-12-10T21:59:00Z; held back to judge the fixes of findings 4, 7"
+      "at its last look, 2026-12-11T00:59:00Z, it had 60 sessions sampled of the 100 its verdict needs; next look "
+        + "2026-12-11T01:59:00Z; its last look left newError:280 with no finding: \(daily); "
+        + "vigil groups \(compared) lists these among them"
+    ),
+    // a look that failed puts the next one off, and keeps what the last that worked had
+    (
+      watching(evidence(.none), next: hour(6)), "watching",
+      "at its last look that worked, 2026-12-11T00:59:00Z, it had 60 sessions sampled of the 100 its verdict needs; "
+        + "\(failed); next look 2026-12-11T03:59:00Z"
     ),
     (
-      .watching(
-        nextLookAt: now, waitsFor: [FindingID(rawValue: 4)], newErrorsLeftOut: .none,
-        lastLook: evidence(.none, pendingReports: 3)), "watching",
-      "next look 2026-12-10T21:59:00Z: 60 of the 100 sessions sampled it needs, 3 reports unread; "
-        + "held back to judge the fixes of findings 4"
-    ),
-    (
-      .watching(
-        nextLookAt: now, waitsFor: [], newErrorsLeftOut: .none,
-        lastLook: evidence(.none, of: .server(.windowStillOpen))), "watching",
-      "next look 2026-12-10T21:59:00Z: 60 of the 100 root operations sampled a pass needs at its window's end"
-    ),
-    (
-      .watching(
-        nextLookAt: now, waitsFor: [],
-        newErrorsLeftOut: NewErrorsLeftOut(crashesAndHangs: 30, loggedErrors: 250), lastLook: nil),
-      "watching",
-      "next look 2026-12-10T21:59:00Z; its last look left newError:280 with no finding: the daily pass opens those that go on, a few at a "
-        + "time, and vigil groups --project shop --service ios lists them"
+      .made(firstLookAt: hour(2)), "watching",
+      "no look has worked since its deploy; \(failed); next look 2026-12-10T23:59:00Z"
     ),
     (decided(.pass), "pass", "-"),
     (
@@ -297,12 +323,11 @@ private func evidence(
           RuleCount(rule: .volume, found: 20, leftOut: 0),
         ]), "regressed",
       "found duration:23,errorRate:21,failureRate:22,newError:300,volume:20; "
-        + "its verdict left errorRate:1,newError:280 with no finding: the daily pass opens those that go on, a few at a time, and vigil "
-        + "groups --project shop --service ios lists them; "
-        + "its verdict left failureRate:2 with no finding: the daily pass opens those that go on, a few at a time, and vigil operations "
-        + "--project shop --service ios lists them; "
-        + "its verdict left duration:3 with no finding: nothing opens one later, and vigil operations --project shop --service ios lists "
-        + "them"
+        + "its verdict left errorRate:1,newError:280 with no finding: \(daily); vigil groups \(compared) lists these "
+        + "among them; its verdict left failureRate:2 with no finding: \(daily); vigil operations \(compared) lists these "
+        + "among them; its verdict left duration:3 with no finding: nothing opens one later; vigil operations \(compared) "
+        + "lists these among them, a slower one by this release's p95 over that of the releases before it, one used less "
+        + "by its fewer runs"
     ),
     (
       decided(.inconclusive(reason: .baseline)), "inconclusive",
