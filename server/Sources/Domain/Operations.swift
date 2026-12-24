@@ -27,10 +27,10 @@ public let maxOperationNames = 200
 /// The name the operations past `maxOperationNames` are stored and counted under.
 public let otherOperations = "(other)"
 /// The most values that a group's events are counted under of each dimension, the OS version and the device model: any copy of
-/// an app sends any text as either, and each is a row of its group for as long as the group is kept. A brief lists the ten most
-/// frequent, which are among the first to come. A guess, measured on no app.
+/// an app sends any text as either, and each is a row of its group for as long as the group is kept. A brief lists the most
+/// frequent of those held, which are the first that came, so one counted as `otherShares` may be more frequent. A guess, measured on no app.
 public let maxShareValues = 100
-/// The value the events past `maxShareValues` are counted under.
+/// The value the events past `maxShareValues` are counted under, and those of a copy that sends this word.
 public let otherShares = "(other)"
 /// The attribute an operation stored as `otherOperations` keeps its own name in.
 public let ownNameAttribute = "vigil.operation"

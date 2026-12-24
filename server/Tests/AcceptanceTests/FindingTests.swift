@@ -471,22 +471,24 @@ actor DeployRows {
     },
     { server in
       let agent = await credentials.agent
-      for deployed in [
-        c1, c2,
-      ] {
+      // each refusal, the help and the brief ask for the same commit: the one on the branch that is deployed
+      let asked =
+        "the fix's whole commit SHA on the branch that is deployed, once it is merged there (git fetch origin, then git "
+        + "rev-parse origin/<that branch>; where more was merged since, the fix's own commit in git log origin/<that branch>)"
+      for deployed in [c1, c2] {
         let refused = try await verb(
           server, token: agent, ["fix", "--id", "1", "--commit", deployed])
         #expect(refused.end == .exited(2), "\(deployed)")
-        #expect(try errors(Data(refused.stdout.utf8)).map(\.code) == ["STATE_ERROR"])
+        let error = try #require(try errors(Data(refused.stdout.utf8)).first)
+        #expect(error.code == "STATE_ERROR")
+        #expect(
+          error.detail.hasSuffix(", so it fixed nothing the finding saw: give \(asked)"),
+          "\(error.detail)")
       }
       #expect(try await state(server, token: agent, "1") == "open")
       let short = try await verb(server, token: agent, ["fix", "--id", "1", "--commit", "c9c9c9c"])
       let refusal = try errors(Data(short.stdout.utf8))
       #expect(refusal.map(\.code) == ["PARAMETER_ERROR.INVALID"])
-      // the refusal, the help and the brief ask for the same commit: the one on the branch that is deployed
-      let asked =
-        "the fix's whole commit SHA on the branch that is deployed, once it is merged there (git rev-parse origin/main "
-        + "after the merge)"
       #expect(refusal.first?.detail.hasSuffix(": give \(asked)") == true, "\(refusal)")
       let help = try await server.run(["fix", "--help"]).stdout
       #expect(help.contains("--commit  \(asked)"), "\(help)")
@@ -561,8 +563,9 @@ actor DeployRows {
         "\(error.detail)")
       #expect(
         error.detail.contains(
-          "or the missing registration arrives, an app's also at the app's next deploy; register only a release you "
-            + "made, as anyone who has the app can send a made-up version, which needs nothing. While a release holds as many "
+          "or the missing registration arrives, an app's also at the app's next deploy, or once no call "
+            + "has named its release for 30 days, until one does; register only a release you made, as anyone who has the "
+            + "app can send a made-up version, which needs nothing. While a release holds as many "
             + "debug ids as vigil keeps, the item stays until no call has named that release for a week"
         ),
         "\(error.detail)")

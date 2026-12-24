@@ -99,8 +99,9 @@ func markdown(_ setup: SetupBrief, shown: Int) -> String {
   guard !setup.gaps.rows.isEmpty else { return out + nothingToFillText(setup) }
   out +=
     "Fill each gap that is of a release you made, in the release step. A gap leaves the list when the missing "
-    + "registration or symbol file arrives or the file's binary is declared symbol-less, and an app's missing "
-    + "registration also at the app's next deploy; no verb moves it.\n"
+    + "registration or symbol file arrives or the file's binary is declared symbol-less, an app's missing "
+    + "registration also at the app's next deploy, or once no call has named its release for \(keptDays) days, until one "
+    + "does; no verb moves it.\n"
   return out
 }
 
@@ -113,7 +114,7 @@ private func nothingToFillText(_ setup: SetupBrief) -> String {
   }
   return
     "Nothing\(setup.unread > 0 ? " of the releases read" : ""): no symbol file is missing but those of binaries declared "
-    + "symbol-less, and no release is known to need its registration. An app's release that was never registered and that "
+    + "symbol-less, and no release that a call named in the last \(keptDays) days is known to need its registration. An app's release that was never registered and that "
     + "\(liveInstalls) installs ran before the app's newest deploy would not be named here: registered now, it would be the "
     + "newest deploy.\n"
 }
@@ -273,6 +274,11 @@ func markdown(_ brief: Brief, _ trim: Trim) -> String {
               ? ", and an error of it lacked more files than vigil keeps the names of" : "")
         }.joined(separator: "\n"))
     }
+    if case .group(_, .newError) = brief.subject {
+      out +=
+        "\nAn error that no finding named is forgotten \(keptDays) days after its last event, so an earlier release may have "
+        + "met this one before that.\n"
+    }
   } else {
     out += "The service's crash rate: the crashed sessions of those sampled.\n"
   }
@@ -324,7 +330,12 @@ func markdown(_ brief: Brief, _ trim: Trim) -> String {
 
   if case .crashRate = brief.subject {
     out += "\n## Crashes by group\n\n"
-    out += groupLines(brief.crashesByGroup.rows, trim)
+    out +=
+      brief.crashesByGroup.rows.isEmpty
+      ? "None is kept. " : groupLines(brief.crashesByGroup.rows, trim) + "\n"
+    out +=
+      "A group that no finding names goes \(keptDays) days after its last event, so one that crashed this release may be "
+      + "missing here.\n"
     if let (shown, count) = cutOf(brief.crashesByGroup, trim) {
       cuts.append(
         "crashes by group: the first \(shown) of \(count) shown; `\(windowCall("groups", brief))` lists every group "
@@ -345,7 +356,8 @@ func markdown(_ brief: Brief, _ trim: Trim) -> String {
         .joined(separator: "\n"))
     if brief.ranOn.rows.prefix(trim.rows).contains(where: { $0.value == otherShares }) {
       out +=
-        "\n\(otherShares) is every value past the first \(maxShareValues) that came of its dimension, counted together.\n"
+        "\n\(otherShares) counts together every value that came once \(maxShareValues) others of its dimension were held, and "
+        + "any sent as that word: one of them may be more frequent than each value shown.\n"
     }
     if let (shown, count) = cutOf(brief.ranOn, trim) {
       cuts.append("what its events ran on: the first \(shown) of \(count) shown")
@@ -561,8 +573,7 @@ func stateText(_ state: FindingState, openedAt: Timestamp, _ trim: Trim) -> Stri
 }
 
 func groupLines(_ lines: [GroupLine], _ trim: Trim) -> String {
-  guard !lines.isEmpty else { return "None.\n" }
-  return fenced(
+  fenced(
     lines.prefix(trim.rows).map {
       "group \($0.id.rawValue), \(problems($0.events)) events: \(quoted($0.title, atMost: trim.quotedBytes))"
     }
@@ -721,7 +732,7 @@ func sampleText(_ sample: Sample, of brief: Brief, _ trim: Trim, _ cuts: inout [
       cuts.append(
         "\(subject): \(shown) of its \(count) frames shown, the innermost of each exception shown and those known as "
           + "the app's own first; `vigil report --id \(report.id.rawValue)` has "
-          + (framesOfEvent(report.resolved) ?? "the others") + eventHolds
+          + (framesOfReport(report.resolved) ?? "the others") + reportHolds
           + (report.isBodyKept ? ", and its body the rest" : "")
           + (notKept > 0
             ? "; \(notKept) of them, the outermost of each exception, are past what vigil keeps of a read report, "
@@ -761,10 +772,10 @@ func sampleText(_ sample: Sample, of brief: Brief, _ trim: Trim, _ cuts: inout [
 }
 
 /// What bounds the frames `report` answers beside their number: their text may be long.
-let eventHolds = ", as many as its \(maxAnswerBytes >> 10) KiB hold"
+let reportHolds = ", as many as its \(maxAnswerBytes >> 10) KiB hold"
 
 /// Which frames of a report `report` answers where the report has more than it answers of any, else nil.
-func framesOfEvent(_ resolved: Resolved) -> String? {
+func framesOfReport(_ resolved: Resolved) -> String? {
   let isPastExceptions = resolved.exceptions.count > maxReportAnswerExceptions
   guard
     isPastExceptions
@@ -998,8 +1009,8 @@ func readFurtherText(_ brief: Brief) -> String {
       calls.append(
         (
           "vigil report --id \(report.id.rawValue)",
-          (framesOfEvent(report.resolved).map { "of the newest sample's frames \($0)" }
-            ?? "the newest sample's frames") + eventHolds
+          (framesOfReport(report.resolved).map { "of the newest sample's frames \($0)" }
+            ?? "the newest sample's frames") + reportHolds
             + (report.isBodyKept
               ? ", and its body, which has the rest" : "; its body is no longer kept")
         ))

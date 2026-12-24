@@ -821,7 +821,7 @@ no quote.
   is computed when read. An R8 mapping has no such way: the app's own mapping is always the release step's to
   upload. `fix`, `note`, `dismiss` and `reopen` refuse the setup item, saying it leaves the list when
   the missing file is uploaded, its binary declared or the registration arrives, an app's also at the app's next deploy,
-  that only a release the agent made is registered, and that a full release keeps the item until no call has named it for a
+  or once no call has named its release for `keptDays` days, until one does, that only a release the agent made is registered, and that a full release keeps the item until no call has named it for a
   week. Until then, the errors that need
   the file are unsymbolicated (6.2): they open no finding, and their release's deploy neither passes nor verifies a fix (6.4),
   which `status` says with their count and the files.
@@ -1761,7 +1761,9 @@ installs.
     so the first release after a declaration is not blamed for the vendor's old crash; or any R8 mapping where a
     mapping names them, each build's having an id of its own), Subject lists those releases with their counts and files, and Suspect commits says no commit of
     the deploy is a suspect yet. It is read from `unsymbolicated_minutes` when the brief is, so it goes with those
-    minutes' sweep.
+    minutes' sweep. A group that no finding names is forgotten `keptDays` days after its last event (6.3), so an error that comes
+    back after that reads as new in the release that has it then, whose commits the brief names as suspects: Subject of
+    such a finding says that an earlier release may have met it.
   - `error_returned`: a group with a verified finding that has reports in this release, which holds the fix.
   - `error_rate`: a group's count `rose` over what its count in the window before predicts, `(before + 1) /
     exposure_before × exposure_after` (+1 smoothed, so a group absent before is not infinitely surprising).
@@ -2548,7 +2550,7 @@ What the server or an SDK needs is taken in this order:
     each file that was there and could not be read, with why (`unreadable_files`), and each with names past what is
     read of one, by length, nesting, what they print or their own budget (`refused_names`), and the `report` tool. Depends on 2, 3, 10. Tests: recorded tombstones, ANR dumps and the iPhone payload; a tombstone
     holding a group; `aReportLeftWaitingByAStopIsSymbolicatedAtStart`, `aLateSymbolFileLeavesStoredReportsAlone`,
-    `anEventIsItsBodyBesideItsFrames`, `aReportWaitsWhileTheDatabaseFailsAndIsReadOnceItAnswers`.
+    `aReportIsItsBodyBesideItsFrames`, `aReportWaitsWhileTheDatabaseFailsAndIsReadOnceItAnswers`.
 12. **Grouping and counts.** `Grouping`, `Keep`, the counts and debug ids in the worker's transaction, crashed sessions,
     and the `groups` tool. Depends on 11. Tests: `aLaunchIsOneSessionWhateverItsBatches`,
     `aBatchSentAgainCountsItsSessionOnce`, `aLaunchOfAnotherEnvironmentThanProductionCountsNothingAndKeepsNoBody`,

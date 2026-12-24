@@ -120,9 +120,12 @@ private func fill(_ tx: WriteTx) throws {
 }
 
 /// A group whose last event is of a day before the kept ones goes with what hangs on it, in pages, whatever a page ends after,
-/// and one of a day later stays, as does one that a finding names, however old. One met again after it went is a new one.
-@Test(arguments: [1, 2, 3, 1_000]) func aGroupThatNobodyMetInTheKeptDaysGoesWithWhatHangsOnIt(
-  rows: Int
+/// and one of a day later stays, as does one that a finding names, however old. One met again after it went is a new one. The
+/// kept days are those of the earlier of the two bounds: a look that is yet to come may hold back the counts, and what they
+/// count of a group that went would be of none.
+@Test(arguments: [1, 2, 3, 1_000], [(first, first.adding(day)), (first.adding(day), first)])
+func aGroupThatNobodyMetInTheKeptDaysGoesWithWhatHangsOnIt(
+  rows: Int, _ bounds: (events: Timestamp, aggregates: Timestamp)
 ) async throws {
   try await withStore { store, _ in
     let (project, app, release) = try await store.write { tx in
@@ -166,7 +169,8 @@ private func fill(_ tx: WriteTx) throws {
     var swept = Swept()
     for _ in 0..<200 {
       let page = try await store.write { tx in
-        try tx.sweepPage(eventsBefore: first, aggregatesBefore: first.adding(day), rows: rows)
+        try tx.sweepPage(
+          eventsBefore: bounds.events, aggregatesBefore: bounds.aggregates, rows: rows)
       }
       guard let page else { break }
       swept += page

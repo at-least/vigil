@@ -36,6 +36,8 @@ None.
 group 3, 12 events: "java.lang.IllegalStateException: cart is gone"
 ```
 
+A group that no finding names goes 30 days after its last event, so one that crashed this release may be missing here.
+
 ## Samples
 
 None.
@@ -60,7 +62,7 @@ android "2.0" ("212")
 
 ## Next
 
-Find the cause in the samples and the suspect commits, fix it, and then run `vigil fix --id 7 --commit <sha>` with the fix's whole commit SHA on the branch that is deployed, once it is merged there (git rev-parse origin/main after the merge). If no fix is needed, `vigil dismiss --id 7 --reason <why>`.
+Find the cause in the samples and the suspect commits, fix it, and then run `vigil fix --id 7 --commit <sha>` with the fix's whole commit SHA on the branch that is deployed, once it is merged there (git fetch origin, then git rev-parse origin/<that branch>; where more was merged since, the fix's own commit in git log origin/<that branch>). If no fix is needed, `vigil dismiss --id 7 --reason <why>`.
 
 Read further:
 

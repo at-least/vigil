@@ -71,7 +71,7 @@ let mxProbe = "3aa44474-dc71-3f3c-aded-94c8db9fbbbb"
   }
 }
 
-@Test func anEventIsItsBodyBesideItsFrames() async throws {
+@Test func aReportIsItsBodyBesideItsFrames() async throws {
   try await withServer { server in
     let key = try await createProject(server, "probe")
     let ci = try await createToken(server, "release-step", scope: "ci")
@@ -204,7 +204,7 @@ let mxProbe = "3aa44474-dc71-3f3c-aded-94c8db9fbbbb"
   }
 }
 
-@Test func anEventIsCutToItsBounds() async throws {
+@Test func aReportIsCutToItsBounds() async throws {
   try await withServer { server in
     let key = try await createProject(server, "shop")
     let token = try await createToken(server, "daily-agent")

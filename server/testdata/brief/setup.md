@@ -42,4 +42,4 @@ android "9.2" ("7")
 
 ## Next
 
-Fill each gap that is of a release you made, in the release step. A gap leaves the list when the missing registration or symbol file arrives or the file's binary is declared symbol-less, and an app's missing registration also at the app's next deploy; no verb moves it.
+Fill each gap that is of a release you made, in the release step. A gap leaves the list when the missing registration or symbol file arrives or the file's binary is declared symbol-less, an app's missing registration also at the app's next deploy, or once no call has named its release for 30 days, until one does; no verb moves it.

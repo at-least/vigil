@@ -1359,7 +1359,7 @@ func operationBrief(sampling sample: Sample) -> Brief {
   #expect(
     markdown.hasSuffix(
       "## Gaps\n\nNone.\n\n## Next\n\nNothing: no symbol file is missing but those of binaries "
-        + "declared symbol-less, and no release is known to need its registration. An app's release that was never "
+        + "declared symbol-less, and no release that a call named in the last \(keptDays) days is known to need its registration. An app's release that was never "
         + "registered and that 3 installs ran before the app's newest deploy would not be named here: registered now, it "
         + "would be the newest deploy.\n"), "\(markdown)")
 }
@@ -1715,7 +1715,7 @@ func operationBrief(sampling sample: Sample) -> Brief {
     1, maxReportAnswerExceptions + 1,
     "the innermost 40 of each of its first 7 exceptions and of the last"
   ),
-]) func eventIsSaidToShowTheFramesItDoes(_ shape: (frames: Int, causes: Int, of: String?)) {
+]) func aReportIsSaidToShowTheFramesItDoes(_ shape: (frames: Int, causes: Int, of: String?)) {
   let frame = Frame.source(SourceFrame(fileID: "Shop/Cart.swift", function: "save()", line: 1))
   for isBodyKept in [true, false] {
     var one = sample(57, 55)
@@ -1929,6 +1929,25 @@ func operationBrief(sampling sample: Sample) -> Brief {
   #expect(operation(.duration).contains("the 9 runs of the operation that were no problem"))
 }
 
+/// A group that no finding names goes with its last event's day, and one met after that is a new one.
+@Test func aNewErrorMayBeOneThatWasForgotten() {
+  let forgotten =
+    "\nAn error that no finding named is forgotten \(keptDays) days after its last event, so an earlier release may have "
+    + "met this one before that.\n"
+  let look = Opening.look(Look(deploy: deploy, evidence: evidence(), found: newError(12)))
+  #expect(render(groupBrief(.newError, opening: look)).contains(forgotten))
+  #expect(!render(groupBrief(.errorRate, opening: look)).contains(forgotten))
+}
+
+@Test func aSetupBriefSaysWhenAGapLeavesTheList() {
+  let gap = Gap.notRegistered(service: "ios", version: "2", build: "9")
+  let markdown = render(SetupBrief(project: "shop", gaps: [gap], lacking: [], full: [], unread: 0))
+  #expect(
+    markdown.contains(
+      "at the app's next deploy, or once no call has named its release for \(keptDays) days, until one does; no verb moves "
+        + "it.\n"), "\(markdown)")
+}
+
 @Test func aSampleWithNoLinesSaysWhereTheDayStoredNone() {
   func lines(fullSince: Timestamp?) -> String {
     var one = sample(57, 55)
@@ -1950,5 +1969,7 @@ func operationBrief(sampling sample: Sample) -> Brief {
   #expect(!render(brief).contains(otherShares))
   brief.ranOn = [Share(dimension: "device_model", value: otherShares, count: 40)]
   #expect(
-    render(brief).contains("\n(other) is every value past the first \(maxShareValues) that came"))
+    render(brief).contains(
+      "\n(other) counts together every value that came once \(maxShareValues) others of its dimension were held, and any "
+        + "sent as that word: one of them may be more frequent than each value shown.\n"))
 }

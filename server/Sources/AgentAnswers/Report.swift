@@ -1,7 +1,7 @@
 public import Domain
 public import Foundation
 
-/// What an `report` answer holds at most, each a guess, measured on no app.
+/// What a `report` answer holds at most, each a guess, measured on no app.
 public let maxReportAnswerExceptions = 8
 public let maxReportAnswerFrames = 40
 public let maxReportAnswerMessageBytes = 1 << 10

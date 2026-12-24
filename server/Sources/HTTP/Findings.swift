@@ -79,7 +79,8 @@ extension Routes {
         detail:
           "\(setupPrefix)\(slug) is \(slug)'s setup item, which \(verb.rawValue) does not move: it leaves the "
           + "list when the missing symbol file is uploaded, its binary is declared symbol-less (\(declareCommand(project: slug, binary: "<binary>"))) "
-          + "or the missing registration arrives, an app's also at the app's next deploy; register only a release you made, "
+          + "or the missing registration arrives, an app's also at the app's next deploy, or once no call has named its release "
+          + "for \(keptDays) days, until one does; register only a release you made, "
           + "as anyone who has the app can send a made-up version, which needs nothing. While a release holds as many debug "
           + "ids as vigil keeps, the item stays until no call has named that release for a week",
         parameter: "id")
@@ -94,7 +95,7 @@ extension Routes {
     switch refusal {
     case .commitAlreadyDeployed(let commit, let deploy):
       "deploy \(deploy.rawValue) already holds \(commit.rawValue), so it fixed nothing the finding saw: "
-        + "fix with the commit that changes the code, once it is merged"
+        + "give \(fixCommit)"
     case .reopenOfAFindingNotDismissed:
       "only a dismissed finding is reopened: this one is not dismissed"
     case .fixOfAVerifiedFinding:
