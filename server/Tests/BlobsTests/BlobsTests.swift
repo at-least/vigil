@@ -1,9 +1,23 @@
 import Domain
 import Foundation
+import Synchronization
 import Testing
 import VigilHarness
 
 @testable import Blobs
+
+extension Blobs {
+  /// Places a body under its key, over the one that stands there, as an upload does.
+  fileprivate func write(_ bytes: some DataProtocol, to key: BlobKey) throws {
+    let body = try writeBeside(key, bytes)
+    do {
+      try body.place()
+    } catch {
+      body.discard()
+      throw error
+    }
+  }
+}
 
 @Test func aDatedKeyNamesItsHourInUTC() {
   // 2026-12-10T21:59:00.123456Z
@@ -39,6 +53,50 @@ import VigilHarness
     #expect(try blobs.size(of: key) == 14)
     let folder = blobs.url(of: key).deletingLastPathComponent().path
     #expect(try FileManager.default.contentsOfDirectory(atPath: folder) == ["b1"])
+  }
+}
+
+/// A batch's bodies stand in the folder of their hour: it is flushed once, after the last of them, and not once for each.
+@Test func theBodiesOfABatchFlushTheirFolderOnce() async throws {
+  try await withFolder { root in
+    let blobs = Blobs(root: root)
+    let bodies = (0..<40).map {
+      (key: BlobKey(rawValue: "reports/1/2026/12/10/21/b\($0)"), bytes: Data("body \($0)".utf8))
+    }
+    let first = (key: BlobKey(rawValue: "reports/1/2026/12/10/21/first"), bytes: Data())
+    // the folders on the way are made, and flushed, with the first
+    try blobs.writeOnThisThread(unnamed: [first])
+    let flushed = Mutex<[(folder: String, files: Int)]>([])
+    try $folderFlushed.withValue({ folder in
+      let files = (try? FileManager.default.contentsOfDirectory(atPath: folder).count) ?? -1
+      flushed.withLock { $0.append((folder, files)) }
+    }) {
+      try blobs.writeOnThisThread(unnamed: bodies)
+    }
+    let seen = flushed.withLock { $0 }
+    #expect(seen.map(\.files) == [41])
+    #expect(seen.first?.folder.hasSuffix("reports/1/2026/12/10/21") == true)
+    for body in bodies {
+      #expect(try blobs.read(body.key) == body.bytes)
+    }
+  }
+}
+
+/// A body that cannot be written takes those of its batch with it: a full disk would else fill further with each time that
+/// the batch is sent again.
+@Test func aBatchsBodiesThatCannotAllBeWrittenLeaveNoFile() async throws {
+  try await withFolder { root in
+    let blobs = Blobs(root: root)
+    let folder = "reports/1/2026/12/10/21"
+    // a folder stands where the third goes
+    try FileManager.default.createDirectory(
+      at: root.appending(path: "\(folder)/b2"), withIntermediateDirectories: true)
+    let bodies = (0..<4).map {
+      (key: BlobKey(rawValue: "\(folder)/b\($0)"), bytes: Data("body".utf8))
+    }
+    await #expect(throws: CocoaError.self) { try await blobs.write(unnamed: bodies) }
+    #expect(
+      try FileManager.default.contentsOfDirectory(atPath: root.appending(path: folder).path) == [])
   }
 }
 

@@ -1,3 +1,4 @@
+import Dispatch
 public import Domain
 public import Foundation
 import Synchronization
@@ -117,8 +118,12 @@ public struct UnplacedBody: Sendable {
   }
 }
 
+/// Told of each folder that is flushed, in a test that counts them.
+@TaskLocal var folderFlushed: (@Sendable (_ path: String) -> Void)?
+
 /// Flushes a folder to the disk: the names in it, which a file's own flush does not write.
 private func flush(folder: URL) throws {
+  folderFlushed?(folder.path)
   let descriptor = unsafe open(folder.path, O_RDONLY | O_DIRECTORY | O_CLOEXEC)
   guard descriptor >= 0 else { throw FlushFailed(path: folder.path, errno: errno) }
   defer { close(descriptor) }
@@ -145,6 +150,20 @@ private func make(folder: URL) throws {
   }
 }
 
+/// Creates the file with the bytes and flushes it to the disk; where that fails, it may stand there short.
+private func create(_ file: URL, holding bytes: some DataProtocol) throws {
+  try Data().write(to: file, options: .withoutOverwriting)
+  // written from the caller's bytes as they are: a symbol file of 500 MiB is not copied into a Data first
+  let handle = try FileHandle(forWritingTo: file)
+  try handle.write(contentsOf: bytes)
+  try handle.synchronize()
+  try handle.close()
+}
+
+/// Where the reports' bodies are written, one batch's after another's: a flush holds its thread, and the threads that serve
+/// every request are as few as the machine's cores.
+private let bodyWriting = DispatchQueue(label: "vigil.bodies")
+
 /// The files under `BLOB_DIR`.
 public struct Blobs: Sendable {
   public let root: URL
@@ -162,16 +181,44 @@ public struct Blobs: Sendable {
     try make(folder: root)
   }
 
-  /// Writes a temporary file, flushes it to the disk, renames it over the key and flushes the folder, so a crash never
-  /// leaves a short body under it, and once this returns no power loss takes the body, but where a folder on the way to
-  /// it was found unflushed (`folderMaking`).
-  public func write(_ bytes: some DataProtocol, to key: BlobKey) throws {
-    let body = try writeBeside(key, bytes)
+  /// Writes bodies under keys made for them, which no row names yet, so no file stands there and one that a kill cuts short
+  /// is read by nobody. Each is flushed to the disk, and then each folder that holds them, once: when this returns no power
+  /// loss takes one, but where a folder on the way was found unflushed (`folderMaking`), and a row may name it. A failure
+  /// deletes those written.
+  public func write(unnamed bodies: [(key: BlobKey, bytes: Data)]) async throws {
+    guard !bodies.isEmpty else { return }
+    try await withCheckedThrowingContinuation { (written: CheckedContinuation<Void, any Error>) in
+      bodyWriting.async {
+        written.resume(with: Result { try writeOnThisThread(unnamed: bodies) })
+      }
+    }
+  }
+
+  func writeOnThisThread(unnamed bodies: [(key: BlobKey, bytes: Data)]) throws {
     do {
-      try body.place()
+      var folders: [URL] = []
+      for body in bodies {
+        let file = url(of: body.key)
+        let folder = file.deletingLastPathComponent()
+        if !folders.contains(folder) {
+          try make(folder: folder)
+          folders.append(folder)
+        }
+        try create(file, holding: body.bytes)
+      }
+      for folder in folders {
+        try flush(folder: folder)
+      }
     } catch {
-      body.discard()
+      discard(unnamed: bodies.map(\.key))
       throw error
+    }
+  }
+
+  /// Deletes bodies that no row came to name, those that are there. One that cannot be deleted goes with its day.
+  public func discard(unnamed keys: [BlobKey]) {
+    for key in keys {
+      try? delete(key)
     }
   }
 
@@ -183,13 +230,8 @@ public struct Blobs: Sendable {
     let body = UnplacedBody(
       temporary: target.deletingLastPathComponent().appending(
         path: ".\(target.lastPathComponent).\(UUID().uuidString)"), target: target)
-    try Data().write(to: body.temporary)
     do {
-      // written from the caller's bytes as they are: a symbol file of 500 MiB is not copied into a Data first
-      let handle = try FileHandle(forWritingTo: body.temporary)
-      try handle.write(contentsOf: bytes)
-      try handle.synchronize()
-      try handle.close()
+      try create(body.temporary, holding: bytes)
     } catch {
       body.discard()
       throw error

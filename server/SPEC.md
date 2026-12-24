@@ -324,9 +324,17 @@ one after it. Of a batch of 200 lines and 60 operations, stored beside 300,000 l
   symbol-less binaries, with why a person declared each
 
 Bodies are files under `BLOB_DIR` (default `blobs/` beside `DATABASE_PATH`): a report's body and a symbol file; lines
-and operations are rows. A row names its body by `blob_key`. A body is written to a temporary file and renamed over its
-key, so a crash never leaves a short body that reads as whole, and the file, the folder it is renamed in and each folder
-this write makes for it are flushed to the disk (`Blobs.write`) before the transaction of its row commits, which SQLite
+and operations are rows. A row names its body by `blob_key`. A report's body is written under a key made for it before the
+transaction of its row begins, with those of its batch, as every other batch, `/health`, the verbs and the passes wait
+while one holds the writer (`Blobs.write(unnamed:)`): each file is flushed to the disk, and after the last of them their
+folder, once. So a row never names a body that is missing or short, and what a kill leaves is files that no row names:
+some of the batch's bodies, the last of them short, where it came before their flush had ended, and all of them where it
+came before the commit. They go with their day, and the batch sent again is stored whole beside them. A body that no row
+came to name (of a batch refused or stored before, or of a report stored before) is deleted at once. Of a server's logged
+errors those are written that the keep rule may keep, `mostKeptTogether` of a group in a batch, and those that it did not
+keep are deleted. A symbol file replaces the one before it, so it is written to a temporary file beside its key and renamed
+over that in the transaction of its row (`Blobs.writeBeside`), so a crash never leaves a short one that reads as whole. The
+folder that a body's name is in and each folder made for it are flushed before the commit, which SQLite
 flushes too (`synchronous` stands at its default, FULL), so a power loss takes nothing that was answered 2xx, but where a
 kill came between the making of a folder and its flush, or that flush failed: the next write finds the folder there and
 does not flush it, so until the system writes it by itself a power loss takes it with what it holds; a write that fails
@@ -475,7 +483,8 @@ same refusal.
   know, counted in the batch's journal line (`unreadable`); an `environment` other than `production` counts nothing; a
   key it does not know is ignored, so a later SDK's new field or list reaches an older server as nothing, never as a
   refusal. A batch without a field the schema does not write `T?`, or of a platform or a record of no known kind, is a
-  400 too, OneRPC's, which names the field; a body that is wrong as a whole, or that holds a fraction or a number past
+  400 too, OneRPC's, which names the field; the reports past `maxReportsPerBatch` are left out, with the lines sent as
+  their context, and counted as `unreadable`; a body that is wrong as a whole, or that holds a fraction or a number past
   Int64 in an integer field, whose place Foundation's decoder does not give, has no field to name, and its answer no
   `source`.
 - **A run of combining marks is cut, not refused.** Swift compares and hashes a String that is not ASCII by its
@@ -934,7 +943,8 @@ is a line with its site, and a span says itself whether it ran past the budget i
 have changed vigil's. `Ingest.plan` refuses a batch with 400 (`IngestRefusal` lists why), a service that is no name
 (`isName`) or is an app's among the reasons, as a server's batch would write into that app's service; a line of a
 severity it does not know is skipped and counted, but a logged error of one refuses the batch, as a problem is never
-left out in silence. The 400 drops every request the batch holds, so the SDK sends nothing that earns it: its set-up
+left out in silence; the logged errors past `maxErrorsPerServerBatch`, more than the SDK can put into one batch, are left
+out and counted there too. The 400 drops every request the batch holds, so the SDK sends nothing that earns it: its set-up
 refuses a service, a version or a host the plan would, before the server serves (and a key, a version or a host of more
 than `maxSetUpBytes`, as the last two go with every batch, and a full one would then be past ingest's limit; and a key
 that is no printable ASCII, as no header holds one that ends in a line's end; and a URL that holds a user or a password;
@@ -1171,7 +1181,7 @@ none).
 ### 6.1 Ingest
 
 - An app's batch is one write transaction: its `batches` row, its session, its release and installs, its lines and
-  operations, its reports with their bodies. What was answered 2xx survives a crash. A batch already stored is answered
+  operations, its reports, whose bodies are on the disk before it begins (section 4). What was answered 2xx survives a crash. A batch already stored is answered
   200 and changes nothing. A server's batch is the same, its records of one process; its origins are looked up by name
   and never made, as a server's batch would else make an app's service.
 - 429 (`BUSY`) past `callsPerProjectPerSecond` requests a second per project and kind of key (a flood with the key any

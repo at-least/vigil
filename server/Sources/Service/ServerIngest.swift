@@ -51,24 +51,42 @@ public struct OriginRates: Equatable, Sendable {
 extension Service {
   /// Stores a server's batch in one write transaction. A part sampled by a rate its origin does not hold, or by an
   /// origin the project does not have, is taken as outside the sample: its process may have been cut off from vigil
-  /// while the rate changed, and a 400 would drop the batch's other requests with it.
+  /// while the rate changed, and a 400 would drop the batch's other requests with it. Its errors are read, and the bodies
+  /// that the keep rule may keep written, before the writer is held.
   public func ingest(_ plan: ServerPlan, project: ProjectID, now: Timestamp) async throws
     -> (ServerIngestOutcome, ServerSettingsAnswer)
   {
-    let blobs = self.blobs
-    return try await store.write { tx in
+    let errors = try ReadErrors(plan, project: project, now: now)
+    try await blobs.write(unnamed: errors.bodies)
+    let keys = errors.bodies.map(\.key)
+    do {
+      let (outcome, answer, named) = try await write(
+        plan, errors: errors, project: project, now: now)
+      blobs.discard(unnamed: keys.filter { !named.contains($0) })
+      return (outcome, answer)
+    } catch {
+      blobs.discard(unnamed: keys)
+      throw error
+    }
+  }
+
+  /// `ingest`'s transaction; answers the bodies that a row names too.
+  private func write(
+    _ plan: ServerPlan, errors: ReadErrors, project: ProjectID, now: Timestamp
+  ) async throws -> (ServerIngestOutcome, ServerSettingsAnswer, named: [BlobKey]) {
+    try await store.write { tx in
       let held = try tx.ensureService(project: project, name: plan.process.service)
       let services = try tx.read.services(project: project)
       let answer = settingsAnswer(held.settings, services: services, now: now)
       guard try tx.insertBatch(project: project, service: held.id, batchID: plan.batchID, at: now)
       else {
-        return (.alreadyStored, answer)
+        return (.alreadyStored, answer, [])
       }
       let (release, deploy) = try tx.recordProcess(plan.process, of: held.id, at: now)
       // lookup: asked for by the name of a part's origin
       let byName = Dictionary(uniqueKeysWithValues: services.map { ($0.name, $0) })
       var write = ServerBatchWrite(
-        tx: tx, blobs: blobs, project: project, service: held,
+        tx: tx, errors: errors, service: held,
         services: byName,
         release: release,
         process: plan.process, now: now,
@@ -91,7 +109,7 @@ extension Service {
       for (origin, rows) in write.written {
         try tx.countRows(rows, of: held.id, origin: origin, at: now)
       }
-      return (.stored(write.stored), answer)
+      return (.stored(write.stored), answer, write.named)
     }
   }
 
@@ -178,11 +196,50 @@ func readServerError(_ logged: LoggedError, budget: WorkBudget? = nil) throws(Se
   return (read, key)
 }
 
+/// The logged errors of a server's batch, read before its transaction, with the bodies that the keep rule may keep there.
+private struct ReadErrors {
+  struct One {
+    var read: Resolved
+    var key: GroupKey
+    /// Nil of one whose body no rule keeps: a debug process's, and one past `mostKeptTogether` of its group.
+    var body: BlobKey?
+  }
+
+  // lookup: an error's, found by its dedupe key, which holds its place in the batch
+  private var each: [String: One] = [:]
+  private(set) var bodies: [(key: BlobKey, bytes: Data)] = []
+
+  init(_ plan: ServerPlan, project: ProjectID, now: Timestamp) throws {
+    // lookup: how many of a group's have a body, by its fingerprint
+    var ofGroup: [String: Int] = [:]
+    // in the order in which they are stored, which the rule counts them in
+    let errors =
+      plan.parts.flatMap(\.lines).compactMap(\.error) + plan.looseLines.compactMap(\.line.error)
+    for logged in errors {
+      let (read, key) = try readServerError(logged.error)
+      var one = One(read: read, key: key, body: nil)
+      if plan.process.counts, ofGroup[key.fingerprint, default: 0] < mostKeptTogether {
+        ofGroup[key.fingerprint, default: 0] += 1
+        let body = BlobKey.report(project: project, at: now)
+        one.body = body
+        bodies.append((body, logged.error.body))
+      }
+      each[logged.dedupeKey] = one
+    }
+  }
+
+  subscript(_ logged: PlannedLoggedError) -> One {
+    guard let one = each[logged.dedupeKey] else {
+      fatalError("the logged error \(logged.dedupeKey) is stored and was not read with its batch")
+    }
+    return one
+  }
+}
+
 /// One server's batch being written, in its transaction.
 private struct ServerBatchWrite {
   let tx: WriteTx
-  let blobs: Blobs
-  let project: ProjectID
+  let errors: ReadErrors
   let service: StoredService
   // lookup: asked for by the name of a part's origin
   let services: [String: StoredService]
@@ -193,6 +250,8 @@ private struct ServerBatchWrite {
   /// The rows written, by the service whose rate sampled them.
   // lookup: by the origin's id, each one row of service_days
   private(set) var written: [ServiceID: RowsWritten] = [:]
+  /// The bodies that a row names.
+  private(set) var named: [BlobKey] = []
 
   /// Adds rows of `origin`'s, those sampled at `rate`, nil of those that come whatever it is.
   mutating func addRows(_ rows: Int, sampledAt rate: SamplingRate?, origin: ServiceID) {
@@ -308,11 +367,11 @@ private struct ServerBatchWrite {
   private mutating func store(_ logged: PlannedLoggedError, trace: String?) throws -> (
     id: ReportID, keepsBody: Bool
   ) {
-    let (read, groupKey) = try readServerError(logged.error)
+    let error = errors[logged]
     var keeps = false
     var group: GroupID?
     if process.counts {
-      let found = try self.group(groupKey)
+      let found = try self.group(error.key)
       group = found
       let inRelease = try tx.countErrors(
         1, in: found, release: release, instance: process.instance, launch: nil, at: now)
@@ -321,16 +380,19 @@ private struct ServerBatchWrite {
         keptThisHour: try tx.read.keptBodies(
           of: found, inHourOf: now, besides: nil, enough: keepPerHour))
     }
-    let key = BlobKey.dated(
-      .reports, project: project, at: now, name: UUID().uuidString.lowercased())
+    if keeps {
+      guard let body = error.body else {
+        fatalError(
+          "the keep rule keeps the body of \(logged.dedupeKey), past the \(mostKeptTogether) of its group in its batch"
+        )
+      }
+      named.append(body)
+    }
     let id = try tx.insertReadError(
-      read, group: group, service: service.id, release: release, instance: process.instance,
+      error.read, group: group, service: service.id, release: release, instance: process.instance,
       at: now, dedupeKey: logged.dedupeKey,
       loggedAt: Timestamp(clampingMilliseconds: logged.error.atMilliseconds),
-      traceID: trace, blobKey: keeps ? key.rawValue : nil, counts: process.counts)
-    if keeps {
-      try blobs.write(logged.error.body, to: key)
-    }
+      traceID: trace, blobKey: keeps ? error.body?.rawValue : nil, counts: process.counts)
     stored.reports += 1
     return (id, keeps)
   }

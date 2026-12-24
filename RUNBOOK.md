@@ -684,7 +684,9 @@ in the next line of that kind, however much later that comes, and by none where 
   `maxBinaryNameBytes`), whose frames are read as the platform's are, and `device_texts_cut` how many of its OS version
   and device model were cut to `maxDeviceTextBytes`: 0 of both is what an app's own launch has, unless it embeds more
   frameworks than that or its device says itself in hundreds of bytes. `past_keep` counts the problem operations from
-  outside the sample that the keep rule (server/SPEC.md 6.3) counts and stores no row of.
+  outside the sample that the keep rule (server/SPEC.md 6.3) counts and stores no row of. `unreadable` counts the records
+  that were left out: lines of a severity this vigil does not know, as a later SDK may send, and reports past
+  `maxReportsPerBatch` with the lines sent as their context, of which no app's SDK sends any.
 - `ingest: stored` (`project`, `service`, `batch`, `lines`, `operations`, `reports`, `counted`, `past_keep`, `roots`,
   `rate_not_held`, `left_out`, `unreadable`, `deploy`?): a server's batch; `reports` its logged errors, `counted` the
   problems it only said the number of, `past_keep` the trace parts and lines whose problems are all past the keep rule
@@ -692,6 +694,8 @@ in the next line of that kind, however much later that comes, and by none where 
   `left_out` counts the trace parts and lines outside the sample that held no problem, which are not stored, and
   `rate_not_held` those sampled at a rate, or by a service, vigil does not hold, taken as outside it. That is above 0 for a
   process cut off from vigil for longer than `rateHeldFor` while `service set` changed a rate, until its next batch is answered.
+  `unreadable` counts the lines that were left out: those of a severity this vigil does not know, and logged errors past
+  `maxErrorsPerServerBatch` with the lines before them, of which the servers' SDK sends none.
 - `ingest: already stored` (`project`, `batch`): a batch sent again.
 - `settings: answered` (`project`, `service`, `version`, `build`, `counts`, `deploy`?): an install's
   settings, or a server's process's (its `build` empty); `counts` whether it was a production call, `deploy` when it

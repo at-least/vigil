@@ -725,3 +725,24 @@ func operation(
     try plan(batch)
   }
 }
+
+/// Each report has a file of its own, so a batch holds so many at the most: those past them are left out and counted, with
+/// the lines that were sent for them, and what the others hold is stored as it was sent.
+@Test func aBatchKeepsItsFirstReportsAndCountsTheOthers() throws {
+  var batch = iosBatch()
+  batch.launchStart = false
+  batch.launch.sampled = false
+  let site = API.LogSite.swift(API.SwiftSite(fileID: "Shop/Pay.swift", function: "pay()", line: 1))
+  let past = 5
+  batch.records =
+    (0..<maxReportsPerBatch + past).map { _ in loggedError(site: site) } + [
+      line(at: 1_765_400_000_000, .info, "of the last kept", contextOf: maxReportsPerBatch - 1),
+      line(at: 1_765_400_000_001, .info, "of the first left out", contextOf: maxReportsPerBatch),
+    ]
+  let planned = try plan(batch)
+  #expect(planned.reports.count == maxReportsPerBatch)
+  #expect(planned.reports.last?.dedupeKey.hasSuffix(":\(maxReportsPerBatch - 1)") == true)
+  #expect(planned.lines.map(\.line.message) == ["of the last kept"])
+  #expect(planned.lines.map(\.contextOf) == [.report(maxReportsPerBatch - 1)])
+  #expect(planned.unreadable == past + 1)
+}

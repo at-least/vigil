@@ -6,8 +6,11 @@ import VigilWire
 @testable import AcceptanceFixtures
 
 // server/SPEC.md 4 (`batch_launches`) says what a launch is kept with, and that it is stored once for its batch: a batch
-// crafted at its full size, as many reports as it holds beside a launch as long as it holds, is held to the bytes and the
-// processor's time it takes.
+// crafted at its full size, as many reports as it is kept with beside a launch as long as it holds, is held to the bytes and
+// the processor's time it takes.
+
+/// As many reports as a batch is kept with (`maxReportsPerBatch` in Ingest).
+private let maxReportsKept = 100
 
 /// As many of an app's binaries as a launch is kept with (`maxAppBinaries` in Ingest).
 private let maxAppBinariesKept = 500
@@ -18,9 +21,9 @@ private let longestBinaries = (0..<maxAppBinariesKept).map {
 }
 
 /// A batch of `batchLimitBytes`: the launch of the release `2` with its texts and its list of binaries, then as many of
-/// `record`, given their place, as there is room for, each a report.
+/// `record`, given their place, as there is room for and `most` allows, each a report.
 private func fullBatch(
-  deviceText: String, binaries: [String], record: (Int) -> String
+  deviceText: String, binaries: [String], most: Int = .max, record: (Int) -> String
 ) -> (body: Data, reports: Int) {
   var body = Data(
     """
@@ -32,7 +35,7 @@ private func fullBatch(
     """.utf8)
   let tail = Data("]}".utf8)
   var reports = 0
-  while true {
+  while reports < most {
     let next = Data(((reports == 0 ? "" : ",") + record(reports)).utf8)
     guard body.count + next.count + tail.count <= batchLimitBytes else { break }
     body += next
@@ -49,8 +52,8 @@ private func databaseBytes(_ server: Server) throws -> Int {
   }.reduce(0, +)
 }
 
-/// Half of the batch is its launch, and the rest exit records of 640 bytes, every other one of another release than the
-/// launch's: their bodies are flushed to the disk one by one, some thousands in seconds.
+/// Half of the batch is its launch, and the rest some thousands of exit records of 640 bytes, every other one of another
+/// release than the launch's: those that the batch is kept with are stored, and the others counted.
 @Test func aFullBatchOfReportsWritesItsLaunchOnce() async throws {
   try await withFolder { folder in
     try await withServer(in: folder, environment: ["WORKER_OFF=1"]) { server in
@@ -73,16 +76,18 @@ private func databaseBytes(_ server: Server) throws -> Int {
       let written = try databaseBytes(server) - bytes
       let took = try server.processorTime() - time
       let stored = try server.journal().first { $0.contains(#""msg":"ingest: stored""#) } ?? ""
-      #expect(stored.contains(#""reports":\#(reports),"#), "\(stored)")
+      #expect(stored.contains(#""reports":\#(maxReportsKept),"#), "\(stored)")
+      #expect(stored.contains(#""unreadable":\#(reports - maxReportsKept)"#), "\(stored)")
       #expect(stored.contains(#""app_binaries_left_out":\#(leftOut.count),"#), "\(stored)")
       #expect(stored.contains(#""device_texts_cut":2,"#), "\(stored)")
-      #expect(written < 4 * batchLimitBytes, "\(written)")
+      // the list of binaries is stored for the batch and for each release, and once a report it would be 12 MB
+      #expect(written < batchLimitBytes / 2, "\(written)")
       #expect(took < .seconds(10), "\(took)")
     }
   }
 }
 
-/// Every other report is a crash in four of the app's own binaries, each of a build of its own no symbol file was uploaded
+/// Batches as many as bring some thousands of reports. Every other report is a crash in four of the app's own binaries, each of a build of its own no symbol file was uploaded
 /// for, and between them stands one crash of the system's, sent again and again: what the worker writes and reads for a
 /// report does not grow with those before it, nor with its launch. What it writes in place of what it wrote before is not in
 /// the bytes, as the log is written over: the processor's time holds that.
@@ -90,7 +95,7 @@ private func databaseBytes(_ server: Server) throws -> Int {
   try await withServer { server in
     let key = try await createProject(server, "shop")
     let padding = String(repeating: "x", count: 900)
-    let (body, reports) = fullBatch(deviceText: "1", binaries: longestBinaries) { place in
+    func crash(_ place: Int) -> String {
       let binaries =
         place.isMultiple(of: 2)
         ? longestBinaries.suffix(4).map { ($0, UUID().uuidString) }
@@ -107,8 +112,16 @@ private func databaseBytes(_ server: Server) throws -> Int {
       return #"{"metricKitDiagnostic":{"payloadJSON":"\#(escaped)"}}"#
     }
     let (bytes, time) = (try databaseBytes(server), try server.processorTime())
-    let answer = try await sendRecords(server, key: key, body, gzipped: true)
-    #expect(answer.status == 200, "\(String(decoding: answer.body.prefix(400), as: UTF8.self))")
+    let batches = 30
+    let reports = batches * maxReportsKept
+    for sent in 0..<batches {
+      let (body, held) = fullBatch(
+        deviceText: "1", binaries: longestBinaries, most: maxReportsKept
+      ) { crash(sent * maxReportsKept + $0) }
+      #expect(held == maxReportsKept)
+      let answer = try await sendRecords(server, key: key, body, gzipped: true)
+      #expect(answer.status == 200, "\(String(decoding: answer.body.prefix(400), as: UTF8.self))")
+    }
     // some thousands of reports, each read in milliseconds and flushed to the disk twice, which other work on the machine
     // makes many times slower
     for _ in 0..<15 where try await !becomesTrue({ try backlog(server).waiting == 0 }) {}

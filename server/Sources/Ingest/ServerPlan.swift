@@ -13,7 +13,8 @@ public struct ServerPlan: Equatable, Sendable {
   public var counted: [PlannedCount]
   /// The SDK's own lines, each standing for itself.
   public var ownLines: [Line]
-  /// The lines of a severity this build does not know, skipped and counted in the batch's journal line.
+  /// The lines left out, which the batch's journal line counts: those of a severity this build does not know, and the
+  /// logged errors past `maxErrorsPerServerBatch` with the lines before them.
   public var unreadable: Int
 }
 
@@ -112,6 +113,11 @@ extension LoggedError {
   public var body: Data { encoded(self) }
 }
 
+/// The most logged errors of a server's batch that are kept, the first it lists: each is a report, grouped while the writer
+/// is held. The servers' SDK counts no line of a batch as less than 512 bytes (its `frameBytes`), so it puts fewer into
+/// one of `batchLimitBytes`.
+public let maxErrorsPerServerBatch = 10_240
+
 /// The most problems the count records of one batch say together: what a row of counts holds, as one record of more would
 /// be cut there. It is far past what a process can meet in the minutes they count. However many such batches come, a row
 /// stays at `maxStoredCount`, a group's events in one release among them, which are kept as long as the release.
@@ -148,6 +154,7 @@ public func plan(_ batch: API.SendServerRecords.Input) throws(IngestRefusal) -> 
   var plan = ServerPlan(
     batchID: batchID, process: process, parts: [], looseLines: [], counted: [], ownLines: [],
     unreadable: 0)
+  var errors = 0
   // a line of a severity this build does not know is left out, and the batch's others kept
   func read(_ sent: API.ServerLine, span: SpanRef?, parameter: String) throws(IngestRefusal)
     -> Line?
@@ -171,6 +178,11 @@ public func plan(_ batch: API.SendServerRecords.Input) throws(IngestRefusal) -> 
         .map { PlannedServerLine(line: $0, error: nil) }
     }
     let _: Severity = try severity(sent.severity, parameter: "\(parameter).severity")
+    guard errors < maxErrorsPerServerBatch else {
+      plan.unreadable += 1
+      return nil
+    }
+    errors += 1
     return try read(sent, span: span, parameter: parameter).map { line in
       PlannedServerLine(
         line: line,
@@ -243,6 +255,8 @@ public func plan(_ batch: API.SendServerRecords.Input) throws(IngestRefusal) -> 
           PlannedLooseLine(
             line: line, sampledAt: try rate(loose.sampledAt, parameter: "\(parameter).sampledAt"),
             before: before))
+      } else {
+        plan.unreadable += before.count
       }
     case .counted(let problems):
       plan.counted.append(try planned(problems, parameter: "records[\(place)].counted"))

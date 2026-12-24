@@ -39,21 +39,31 @@ extension Service {
     return try await store.read { tx in try tx.apiToken(hash: hash) }
   }
 
-  /// Stores a batch in one write transaction, its bodies written before it commits, answering with its service's
-  /// settings, which every answer carries. A sampled batch at a rate its service has not held in `rateHeldFor` is
+  /// Stores a batch in one write transaction, answering with its service's settings, which every answer carries. Its
+  /// reports' bodies are written before it, as every other batch waits while it holds the writer; what a kill leaves
+  /// before the commit is files that no row names, which go with their day. A sampled batch at a rate its service has not held in `rateHeldFor` is
   /// refused, and nothing of it stored.
   public func ingest(_ plan: IngestPlan, project: ProjectID, now: Timestamp)
     async throws(IngestFailure) -> (IngestOutcome, settings: ServiceSettings)
   {
-    let blobs = self.blobs
+    let bodies = plan.reports.map { report in
+      (key: BlobKey.report(project: project, at: now), bytes: report.body)
+    }
+    let keys = bodies.map(\.key)
     do {
-      return try await store.write { tx in
+      try await blobs.write(unnamed: bodies)
+    } catch {
+      throw .unexpected(error)
+    }
+    do {
+      let (outcome, settings, unnamed) = try await store.write {
+        tx -> (IngestOutcome, ServiceSettings, [BlobKey]) in
         let held = try tx.ensureService(project: project, name: plan.service.rawValue)
         let service = held.id
         let settings = held.settings
         guard try tx.insertBatch(project: project, service: service, batchID: plan.batchID, at: now)
         else {
-          return (.alreadyStored, settings)
+          return (.alreadyStored, settings, keys)
         }
         // an install outside the sample sends no record its rate weighs, so its rate is not checked
         if plan.sampled, !settings.holds(plan.rate, at: now) {
@@ -80,11 +90,11 @@ extension Service {
         var reportIDs: [ReportID?] = []
         if !plan.reports.isEmpty {
           let launch = try tx.insertLaunch(plan.launch, service: service, release: release, at: now)
-          for report in plan.reports {
+          for (report, key) in zip(plan.reports, keys) {
             reportIDs.append(
-              try storeReport(
-                report, of: plan, launch: launch, service: service, release: release,
-                project: project, now: now, tx: tx, blobs: blobs))
+              try insertReport(
+                report, body: key, of: plan, launch: launch, service: service, release: release,
+                now: now, tx: tx))
           }
         }
         stored.reports = reportIDs.count { $0 != nil }
@@ -167,12 +177,16 @@ extension Service {
           written.add(1, sampledAt: isOfReport ? nil : sampledAt)
         }
         try tx.countRows(written, of: service, origin: service, at: now)
-        return (.stored(stored), settings)
+        return (
+          .stored(stored), settings, zip(keys, reportIDs).filter { $0.1 == nil }.map(\.0)
+        )
       }
-    } catch let refusal as IngestRefusal {
-      throw .refused(refusal)
+      blobs.discard(unnamed: unnamed)
+      return (outcome, settings)
     } catch {
-      throw .unexpected(error)
+      blobs.discard(unnamed: keys)
+      guard let refusal = error as? IngestRefusal else { throw .unexpected(error) }
+      throw .refused(refusal)
     }
   }
 
@@ -240,10 +254,10 @@ extension ReadTx {
   }
 }
 
-/// Stores a report and writes its body, answering its id, or nil when its dedupe key was stored before.
-private func storeReport(
-  _ report: PlannedReport, of plan: IngestPlan, launch: BatchLaunchID, service: ServiceID,
-  release: ReleaseID, project: ProjectID, now: Timestamp, tx: WriteTx, blobs: Blobs
+/// Stores the report whose body is under `body`, answering its id, or nil when its dedupe key was stored before.
+private func insertReport(
+  _ report: PlannedReport, body: BlobKey, of plan: IngestPlan, launch: BatchLaunchID,
+  service: ServiceID, release: ReleaseID, now: Timestamp, tx: WriteTx
 ) throws -> ReportID? {
   let reportRelease =
     report.release == plan.release
@@ -251,14 +265,15 @@ private func storeReport(
     : try tx.release(
       service: service, version: report.release.version, build: report.release.build,
       debugIDs: [])
-  let key = BlobKey.dated(
-    .reports, project: project, at: now, name: UUID().uuidString.lowercased())
-  guard
-    let id = try tx.insertReport(
-      service: service, release: reportRelease, instance: plan.instance, at: now,
-      kind: report.kind, dedupeKey: report.dedupeKey, loggedAt: report.loggedAt,
-      blobKey: key.rawValue, counts: plan.counts, launch: launch)
-  else { return nil }
-  try blobs.write(report.body, to: key)
-  return id
+  return try tx.insertReport(
+    service: service, release: reportRelease, instance: plan.instance, at: now,
+    kind: report.kind, dedupeKey: report.dedupeKey, loggedAt: report.loggedAt,
+    blobKey: body.rawValue, counts: plan.counts, launch: launch)
+}
+
+extension BlobKey {
+  /// A key of its own for a report's body.
+  static func report(project: ProjectID, at now: Timestamp) -> BlobKey {
+    .dated(.reports, project: project, at: now, name: UUID().uuidString.lowercased())
+  }
 }
