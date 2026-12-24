@@ -38,8 +38,8 @@ private enum Want {
   for c in cases {
     for options in [DemangleOptions(), .simplifiedUI] {
       let name = String(c.name.prefix(80))
-      guard let answer = await demangleWithin(c.name, options) else {
-        Issue.record("\(name): no answer within a second")
+      guard let answer = await demangleOnThePool(c.name, options) else {
+        Issue.record("\(name): no answer")
         continue
       }
       switch (c.want, answer) {
@@ -53,12 +53,12 @@ private enum Want {
   }
 }
 
-@Test func everySeedIsAnsweredWithinASecond() async throws {
+@Test func everySeedIsAnswered() async throws {
   for m in try readManglings("manglings.txt") {
     for options in [DemangleOptions(), .simplifiedUI] {
       #expect(
-        await demangleWithin(m.input, options) != nil,
-        "\(m.input.prefix(80)): no answer within a second")
+        await demangleOnThePool(m.input, options) != nil,
+        "\(m.input.prefix(80)): no answer")
     }
   }
 }

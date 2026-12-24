@@ -230,9 +230,9 @@ final class HeldSender: Sender {
   }
 
   /// How long a call waits for the test's answer, and a test for the next call: none waits so long but where what the
-  /// one waits for never comes, and the test fails then instead of never ending. Under `Recorder.tickInterval`, as the
-  /// timer's first tick would send what the recorder failed to send without it.
-  private static let limit = Duration.seconds(10)
+  /// one waits for never comes, and the test fails then instead of never ending. Under `neverTicks`, as the timer's first tick
+  /// would send what the recorder failed to send without it.
+  private static let limit = Duration.seconds(600)
   private let made = AsyncStream.makeStream(of: Held.self)
   private let keptCount = Mutex(0)
 

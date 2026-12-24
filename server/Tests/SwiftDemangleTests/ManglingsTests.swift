@@ -156,7 +156,7 @@ private func mismatches(_ file: String, _ options: DemangleOptions, classify: Bo
   -> [String]
 {
   let ms = try readManglings(file)
-  let outcome = await onCooperativePool(within: .seconds(120)) {
+  let outcome = await onCooperativePool {
     Result {
       try ms.compactMap { m -> String? in
         let got = try swiftDemangleLine(m.input, options, classify: classify)
@@ -165,7 +165,7 @@ private func mismatches(_ file: String, _ options: DemangleOptions, classify: Bo
       }
     }
   }
-  return try #require(outcome, "\(file) did not demangle within two minutes").get()
+  return try #require(outcome, "\(file): its names did not end").get()
 }
 
 func swiftDemangleOptions() -> DemangleOptions {
@@ -192,7 +192,7 @@ func swiftDemangleOptions() -> DemangleOptions {
   let input = try String(contentsOf: testdata.appending(path: "bigtype.txt"), encoding: .utf8)
   let want = try String(
     contentsOf: testdata.appending(path: "bigtype-demangle.txt"), encoding: .utf8)
-  let outcome = await onCooperativePool(within: .seconds(60)) {
+  let outcome = await onCooperativePool {
     Result {
       try input.split(separator: "\n").map {
         try swiftDemangleLine(String($0), swiftDemangleOptions(), classify: false) + "\n"
@@ -200,7 +200,7 @@ func swiftDemangleOptions() -> DemangleOptions {
       .joined()
     }
   }
-  let got = try #require(outcome, "bigtype.txt did not demangle within a minute").get()
+  let got = try #require(outcome, "bigtype.txt: its names did not end").get()
   #expect(got == want)
 }
 

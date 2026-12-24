@@ -9,7 +9,7 @@
   @Test func aProcessLeftAliveIsFoundByTheFolderItWasStartedWith() async throws {
     try await withFolder { folder in
       let started = try run(
-        "/bin/sh", ["-c", "setsid sleep 60 >/dev/null & echo $!"],
+        "/bin/sh", ["-c", "setsid sleep 3600 >/dev/null & echo $!"],
         environment: ["TMPDIR=\(folder.path)"],
         in: folder)
       let pid = try #require(Int32(started.text.split(separator: "\n").first ?? ""), "\(started)")
@@ -18,7 +18,7 @@
       var found: [String] = []
       let isFound = try await becomesTrue {
         found = try processes(startedIn: folder)
-        return found == ["\(pid) sleep 60 "]
+        return found == ["\(pid) sleep 3600 "]
       }
       #expect(isFound, "the folder's processes: \(found)")
       kill(pid, SIGKILL)
@@ -70,6 +70,7 @@
   /// emulator takes that long to end once asked.
   private func withStandIn(
     devicesEnd: Int = 0, killServer: String = #"kill "$(cat "$TMPDIR/server.pid")""#,
+    pollsForEnds: Int = pollsBeforeGivingUp,
     _ body: (_ ending: URL) async throws -> Void
   ) async throws {
     try await withFolder { folder in
@@ -97,7 +98,7 @@
           #!/bin/sh
           case "$*" in
             *start-server)
-              sleep 60 3>"$OUTSIDE.adb" &
+              sleep 3600 3>"$OUTSIDE.adb" &
               echo $! >"$TMPDIR/server.pid"
               echo daemon started successfully
               ;;
@@ -112,7 +113,8 @@
       }
       try await withEmulator(
         script, sdk: sdk.path,
-        environment: ["PATH=/usr/bin:/bin", "OUTSIDE=\(outside.path)", "ENDING=\(ending.path)"]
+        environment: ["PATH=/usr/bin:/bin", "OUTSIDE=\(outside.path)", "ENDING=\(ending.path)"],
+        pollsForEnds: pollsForEnds
       ) { _ in try await body(ending) }
     }
   }
@@ -123,7 +125,7 @@
   /// in the run's folder, as withEmulator refuses one that it finds held open for writing outside.
   private func withAdb(
     standIns: String, first: String, environment: [String] = [],
-    bootLimit: Duration = .seconds(60),
+    bootLimit: Duration = hangLimit,
     _ body: (_ emulator: Emulator, _ calls: URL) async throws -> Void
   ) async throws {
     let android = try #require(ProcessInfo.processInfo.environment["ANDROID_HOME"])
@@ -235,12 +237,13 @@
     }
   }
 
-  /// At once: in far less than the time the emulator may take to boot.
+  /// At once: a wait that goes on until the emulator's time to boot is over, here an hour, meets the time limit.
   @Test(
-    .enabled(if: isAdbThere, "ANDROID_HOME names no Android SDK with adb"), .timeLimit(.minutes(2)))
+    .enabled(if: isAdbThere, "ANDROID_HOME names no Android SDK with adb"),
+    .timeLimit(.minutes(10)))
   func anAdbServerThatEndsBeforeAndroidHasBootedIsNamedAtOnce() async throws {
     let refusal = await #expect(throws: HarnessError.self) {
-      try await withAdb(standIns: "", first: "kill-server", bootLimit: .seconds(600)) { _, _ in }
+      try await withAdb(standIns: "", first: "kill-server", bootLimit: .seconds(3_600)) { _, _ in }
     }
     let said = refusal?.description ?? ""
     #expect(said.contains("before Android had booted, the run's adb server had ended"), "\(said)")
@@ -266,10 +269,10 @@
 
   @Test func anAdbServerLeftAliveIsRefusedWithWhatItsEndAnswered() async throws {
     let refusal = await #expect(throws: HarnessError.self) {
-      try await withStandIn(killServer: "echo rejected; exit 1") { _ in }
+      try await withStandIn(killServer: "echo rejected; exit 1", pollsForEnds: 20) { _ in }
     }
     let said = refusal?.description ?? ""
-    let left = said.split(separator: "\n").filter { $0.hasSuffix(" sleep 60 ") }
+    let left = said.split(separator: "\n").filter { $0.hasSuffix(" sleep 3600 ") }
       .compactMap { $0.split(separator: " ").first.flatMap { Int32($0) } }
     #expect(left.count == 1, "\(said)")
     for pid in left { kill(pid, SIGKILL) }
@@ -367,8 +370,9 @@
     let said = refusal?.description ?? ""
     let held = said.split(separator: "\n").filter { $0.contains(" held by ") }
     #expect(!held.contains { $0.contains("/inside held by ") }, "a file in the folder: \(said)")
-    for (file, command) in [("/outside.adb", " sleep 60 "), ("/outside.emulator", "/emulator.sh ")]
-    {
+    for (file, command) in [
+      ("/outside.adb", " sleep 3600 "), ("/outside.emulator", "/emulator.sh "),
+    ] {
       #expect(held.contains { $0.contains("\(file) held by ") && $0.contains(command) }, "\(said)")
     }
   }
@@ -406,7 +410,7 @@
   func theEmulatorsScriptEndsTheToolItRunsWhenItIsEnded() async throws {
     try await withFolder { folder in
       let environment = try makeStandInSDK(
-        in: folder, avdmanager: "#!/bin/sh\nexec sleep 60\n", emulator: "#!/bin/sh\n")
+        in: folder, avdmanager: "#!/bin/sh\nexec sleep 3600\n", emulator: "#!/bin/sh\n")
       let errorOutput = folder.appending(path: "script.err")
       let child = try Child(
         emulatorScript, [folder.path], environment: environment,
@@ -414,7 +418,7 @@
       var found: [String] = []
       let isRunning = try await becomesTrue {
         found = try processes(startedIn: folder)
-        return found.contains { $0.hasSuffix(" sleep 60 ") }
+        return found.contains { $0.hasSuffix(" sleep 3600 ") }
       }
       let written = try String(contentsOf: errorOutput, encoding: .utf8)
       #expect(isRunning, "the folder's processes: \(found); the script wrote: \(written)")

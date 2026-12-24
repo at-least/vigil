@@ -97,26 +97,18 @@ private let buildingTheApp = """
       let kept = URL(filePath: container).appending(
         path: "Library/Application Support/vigil/settings")
       // the app keeps the answer once it has read it, a moment after the server wrote its line
-      for _ in 0..<100 where !FileManager.default.fileExists(atPath: kept.path) {
-        try await Task.sleep(for: .milliseconds(100))
-      }
-      #expect(
-        FileManager.default.fileExists(atPath: kept.path), "the first launch kept no settings")
+      let isKept = try await becomesTrue { FileManager.default.fileExists(atPath: kept.path) }
+      #expect(isKept, "the first launch kept no settings")
     }
     try command(["xcrun", "simctl", "terminate", device, "app.vigil.e2e"])
     let operationStored = #""operations":1"#
     try await stage("the second launch, until its operation is stored,") {
       try launchApp()
       // the SDK sends the sampled launch's lines and its operation on its 30 s tick
-      for _ in 0..<90 {
-        if try server.journal().contains(where: { $0.contains(operationStored) }) { break }
-        try await Task.sleep(for: .seconds(1))
-      }
+      try await waitForJournal(server, operationStored)
     }
     try await stage("the reads after it") {
       try command(["xcrun", "simctl", "terminate", device, "app.vigil.e2e"])
-      let stored = try server.journal().contains { $0.contains(operationStored) }
-      #expect(stored, "the sampled launch's operation was stored")
       let messages = try await messages(server, token: agent, "ios", service: "ios")
       #expect(messages.contains("e2e cart.load_fail reason=offline"), "\(messages)")
       let launched = messages.filter { $0.hasPrefix("e2e launched install=") }

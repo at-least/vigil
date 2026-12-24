@@ -277,7 +277,7 @@ let package = Package(
       name: "CxxDemangle", dependencies: ["Budget"], swiftSettings: strict + optimized),
     .testTarget(
       name: "CxxDemangleTests",
-      dependencies: ["CxxDemangle", "Budget", "CraftedInputs", "VigilHarness"],
+      dependencies: ["CxxDemangle", "Budget", "CraftedInputs"],
       swiftSettings: strict),
     .target(
       name: "DebugInfo",

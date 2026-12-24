@@ -56,16 +56,16 @@ private func tooLong(_ e: DemangleError) -> Bool {
 }
 
 @Test func aTreePastItsDepthIsTooDeep() async throws {
-  let atBound = try #require(await demangleWithin(nestedTuples(1364), DemangleOptions()))
+  let atBound = try #require(await demangleOnThePool(nestedTuples(1364), DemangleOptions()))
   #expect(try atBound.get().contains("<<too complex>>"))
-  let past = await demangleWithin(nestedTuples(1365), DemangleOptions())
+  let past = await demangleOnThePool(nestedTuples(1365), DemangleOptions())
   #expect(isRefusal(past, tooDeep), "\(String(describing: past).prefix(200))")
 }
 
 @Test func genericsPastTheirDepthAreTooDeep() async throws {
-  let atBound = try #require(await demangleWithin(nestedGenerics(768), DemangleOptions()))
+  let atBound = try #require(await demangleOnThePool(nestedGenerics(768), DemangleOptions()))
   #expect(throws: Never.self) { try atBound.get() }
-  let past = await demangleWithin(nestedGenerics(769), DemangleOptions())
+  let past = await demangleOnThePool(nestedGenerics(769), DemangleOptions())
   #expect(isRefusal(past, tooDeep), "\(String(describing: past).prefix(200))")
 }
 
@@ -73,8 +73,8 @@ private func tooLong(_ e: DemangleError) -> Bool {
   let identifier = String(repeating: "a", count: maxNameBytes - 11)
   let atBound = "$s4main\(identifier.count)" + identifier
   try #require(atBound.utf8.count == maxNameBytes)
-  #expect(!isRefusal(await demangleWithin(atBound, DemangleOptions()), tooLong))
-  let past = await demangleWithin(atBound + "V", DemangleOptions())
+  #expect(!isRefusal(await demangleOnThePool(atBound, DemangleOptions()), tooLong))
+  let past = await demangleOnThePool(atBound + "V", DemangleOptions())
   #expect(isRefusal(past, tooLong), "\(String(describing: past).prefix(200))")
 }
 

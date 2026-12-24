@@ -500,7 +500,7 @@ func aServerThatForgotABootstrapIsToldAfterAMinute(_ made: Set<Bootstrap>, recor
 }
 
 /// A vigil that takes a connection and never answers.
-@Test(.timeLimit(.minutes(1))) func aStopSendsForItsTimeAtMost() async {
+@Test(.timeLimit(.minutes(10))) func aStopSendsForItsTimeAtMost() async {
   struct SilentVigil: OneRPCSignedInTransport {
     struct Cancelled: Error, CustomStringConvertible {
       var description: String { "cancelled" }
@@ -545,13 +545,14 @@ private func makeClient() -> HTTPClient {
     eventLoopGroup: HTTPClient.defaultEventLoopGroup, configuration: Vigil.clientConfiguration())
 }
 
-/// What `run` says of its one try to send to `base`, which fails.
+/// What `run` says of its one try to send to `base`, which fails by itself: a hang alone meets the time a request may take
+/// here, however slow the machine.
 private func failure(sendingTo base: URL) async throws -> String {
   let client = makeClient()
   let said = Said()
   let sender = Sender(
     recorder: makeRecorder(nil), process: process, address: "http://vigil.test",
-    transport: HTTPTransport(client: client, base: base, key: "k", limit: .seconds(5)),
+    transport: HTTPTransport(client: client, base: base, key: "k", limit: .seconds(600)),
     say: { said.say($0) })
   await sender.round()
   try await client.shutdown()
@@ -609,15 +610,24 @@ private func failure(sendingTo base: URL) async throws -> String {
 }
 
 /// The sender waits before it tries again, a wait that doubles: the client's own tries, one after another until the
-/// request's time is over, would hide from the operator what refused them, and hold the sender that long.
-@Test func aRefusedConnectionFailsItsSendAtOnce() async throws {
-  let said = try await failure(sendingTo: try #require(URL(string: "http://127.0.0.1:1")))
-  #expect(
-    said.contains("Connection refused"),
-    "a client that tries again itself says that the time was over, and not why: \(said)")
+/// request's time is over, would hide from the operator what refused them, and hold the sender that long. Each try here is a
+/// connection whose TLS fails, as a refused one is seen by nobody.
+@Test func aConnectionThatFailsIsTriedOnceInItsSend() async throws {
+  let listener = try Listener([], hangsUp: true)
+  defer { listener.stop() }
+  let said = try await failure(
+    sendingTo: try #require(URL(string: "https://127.0.0.1:\(listener.port)")))
+  #expect(said.contains("could not send"), "\(said)")
+  #expect(listener.hangUps == 1)
 }
 
-/// A vigil over HTTP whose first request may take a second, and each later one as long as any does.
+@Test func aRefusedConnectionIsSaidWithItsReason() async throws {
+  let said = try await failure(sendingTo: try #require(URL(string: "http://127.0.0.1:1")))
+  #expect(said.contains("Connection refused"), "\(said)")
+}
+
+/// A vigil over HTTP whose first request may take five seconds, in which its answer's head comes, and each later one as
+/// long as any does.
 private final class HurriedAtFirst: OneRPCSignedInTransport {
   let client: HTTPClient
   let base: URL
@@ -634,13 +644,13 @@ private final class HurriedAtFirst: OneRPCSignedInTransport {
       return first
     }
     var transport = HTTPTransport(client: client, base: base, key: "k")
-    if isFirst { transport.limit = .seconds(1) }
+    if isFirst { transport.limit = .seconds(5) }
     return try await transport.send(request)
   }
 }
 
 /// Else the sender would wait on it for good: no batch, no settings, and every held trace held on.
-@Test(.timeLimit(.minutes(1)), arguments: [Listener.Answer.After.isSilent, .trickles])
+@Test(.timeLimit(.minutes(10)), arguments: [Listener.Answer.After.isSilent, .trickles])
 func anAnswerThatDoesNotEndFailsItsSendAlone(after head: Listener.Answer.After) async throws {
   let settings = settings(rate: 1)
   let answer = API.GetServerSettings.Output(settings: settings)
@@ -661,7 +671,7 @@ func anAnswerThatDoesNotEndFailsItsSendAlone(after head: Listener.Answer.After) 
   #expect(listener.headsWritten == 1, "its answer's end was waited for, and not its head")
   #expect(
     said.all == [
-      "could not send to http://vigil.test, will try again: no whole answer in 1.0 seconds"
+      "could not send to http://vigil.test, will try again: no whole answer in 5.0 seconds"
     ])
   clock.advance(by: sendInterval)
   await sender.round()

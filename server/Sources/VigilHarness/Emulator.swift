@@ -42,6 +42,13 @@
   /// answers within a second or two, and could wait for ever on a server or a device that has stopped answering.
   private let adbLimit = "20"
 
+  /// How long the adb server may take to start: nothing tries that again, so what hangs alone is ended.
+  private let adbStartLimit = "\(hangLimit.components.seconds)"
+
+  /// How many times a run whose body threw asks whether its emulator has ended too, `pollEvery` apart: one that runs on
+  /// never does.
+  private let pollsForAnEmulatorsEnd = 400
+
   /// Starts an emulator by `script` (e2e/android/emulator.sh) with the Android SDK at `sdk` and `environment`
   /// (`NAME=value` each), runs `body` once it has booted, and ends it, whether `body` returned or threw. A process of it
   /// or of the run's adb server left alive is a refusal, and so is a file one of them holds open for writing outside the
@@ -59,10 +66,11 @@
   /// emulators than the run's. A `body` that throws once the server has ended fails by a refusal that says so.
   ///
   /// `bootLimit` is how long the emulator may take from its script's start until Android has booted, in which a machine
-  /// without them fetches the emulator and its system image: about 40 s where both are there.
+  /// without them fetches the emulator and its system image: about 40 s where both are there. `pollsForEnds` is how many
+  /// times it is asked, `pollEvery` apart, whether all that the run started has ended.
   public func withEmulator<T>(
-    _ script: URL, sdk: String, environment: [String], bootLimit: Duration = .seconds(600),
-    _ body: (Emulator) async throws -> T
+    _ script: URL, sdk: String, environment: [String], bootLimit: Duration = hangLimit,
+    pollsForEnds: Int = pollsBeforeGivingUp, _ body: (Emulator) async throws -> T
   ) async throws -> T {
     let made = FileManager.default.temporaryDirectory.appending(
       path: "vigil-emulator-\(UUID().uuidString)")
@@ -132,11 +140,11 @@
     }
     var faults: [String] = []
     do {
-      let left = try await stillAlive(startedIn: folder)
+      let left = try await stillAlive(startedIn: folder, polls: pollsForEnds)
       if !left.isEmpty {
         faults.append(
           """
-          \(waitedBeforeGivingUp) after the emulator \(script.path) started was ended, found alive of what it and its \
+          \(pollEvery * pollsForEnds) after the emulator \(script.path) started was ended, found alive of what it and its \
           adb server started:
           \(left.joined(separator: "\n"))
           wanted: none; fix: kill <pid> for each, and have withEmulator end what it left. The adb server was asked to end \
@@ -222,11 +230,13 @@
       var ends = server.words.map { ["while the test ran, \($0)"] } ?? []
       let hasServerEnded = if case .ended = server { true } else { false }
       // adb misses the device before the emulator's end is known here, by a second or two where it was asked to end: so
-      // a body that throws while its emulator runs on is answered only after `waitedBeforeGivingUp`, but where the adb
-      // server's end says why already
+      // a body that throws while its emulator runs on is answered only after `pollsForAnEmulatorsEnd`, but where the
+      // adb server's end says why already
       let hasEnded =
         hasServerEnded
-        ? !child.isRunning : (try? await becomesTrue { !child.isRunning }) ?? !child.isRunning
+        ? !child.isRunning
+        : (try? await becomesTrue(within: pollsForAnEmulatorsEnd) { !child.isRunning })
+          ?? !child.isRunning
       if hasEnded, let end = await child.end {
         ends.append(
           """
@@ -316,14 +326,15 @@
     _ adb: [String], port: UInt16, environment: [String], in folder: URL
   ) throws {
     let started = try run(
-      "/usr/bin/timeout", [adbLimit] + adb + ["start-server"], environment: environment, in: folder)
+      "/usr/bin/timeout", [adbStartLimit] + adb + ["start-server"], environment: environment,
+      in: folder)
     guard started.end == .exited(0), started.text.contains("daemon started successfully") else {
       throw HarnessError(
         description: """
           \(adb.joined(separator: " ")) start-server: found \(started.end) and "\(started.text)"; wanted exit 0 and \
           "daemon started successfully", a server of this run's own at 127.0.0.1:\(port); fix: where another program took \
           the port since it was found free, run the test again; exited(124) is timeout's, \
-          after \(adbLimit) s: look at the machine's load
+          after \(adbStartLimit) s: look at the machine's load
           """)
     }
   }
@@ -393,13 +404,13 @@
     return lines.first { $0.hasPrefix(name) }.flatMap { Int($0.dropFirst(name.count)) }
   }
 
-  /// Waits until no process started in `folder` is alive, at most `waitedBeforeGivingUp`, whether or not the calling task
-  /// is cancelled, and answers those that are: the emulator's helpers (netsimd, crashpad_handler) end by themselves a
+  /// Waits until no process started in `folder` is alive, asking `polls` times, whether or not the calling task is
+  /// cancelled, and answers those that are: the emulator's helpers (netsimd, crashpad_handler) end by themselves a
   /// moment after it.
-  private func stillAlive(startedIn folder: URL) async throws -> [String] {
+  private func stillAlive(startedIn folder: URL, polls: Int) async throws -> [String] {
     try await Task {
       var left: [String] = []
-      _ = try await becomesTrue {
+      _ = try await becomesTrue(within: polls) {
         left = try processes(startedIn: folder)
         return left.isEmpty
       }

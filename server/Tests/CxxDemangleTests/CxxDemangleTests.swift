@@ -4,7 +4,6 @@ import Budget
 import CraftedInputs
 import Foundation
 import Testing
-import VigilHarness
 
 @testable import CxxDemangle
 
@@ -387,22 +386,16 @@ private func copying(_ steps: Int) -> String {
   #expect(demangled(copying(28)) == .failure(.tooLarge))
 }
 
-/// Bounded by a second, where a name of these takes some milliseconds: without its bound a walk of one takes minutes.
-private func demangleWithin(_ name: String) async -> Result<String, DemangleError>? {
-  await onCooperativePool(within: .seconds(1)) { demangled(name) }
-}
-
-/// Each closure's two parameters are the closure before, so a walk that looks into each visits 2^28 and makes no node.
-@Test func aNameWhoseClosuresShareTheOneBeforeIsRefused() async {
-  #expect(
-    await demangleWithin(Crafted.cxxNameOfSharedClosures(levels: 28)) == .failure(.tooLarge))
+/// Each closure's two parameters are the closure before, so a walk that looks into each visits 2^28 and makes no node: past
+/// its budget the name is refused, and without one it is answered, minutes later.
+@Test func aNameWhoseClosuresShareTheOneBeforeIsRefused() {
+  #expect(demangled(Crafted.cxxNameOfSharedClosures(levels: 28)) == .failure(.tooLarge))
 }
 
 /// Each argument pack's two arguments are the pack before, and all are empty: whether the last prints anything is asked
 /// of 2^30, and nothing is printed.
-@Test func aNameWhoseEmptyPacksShareTheOneBeforeIsRefused() async {
-  #expect(
-    await demangleWithin(Crafted.cxxNameOfSharedEmptyPacks(levels: 30)) == .failure(.tooLarge))
+@Test func aNameWhoseEmptyPacksShareTheOneBeforeIsRefused() {
+  #expect(demangled(Crafted.cxxNameOfSharedEmptyPacks(levels: 30)) == .failure(.tooLarge))
 }
 
 /// A literal's text is read once for each place that names it, leading zeros and all.

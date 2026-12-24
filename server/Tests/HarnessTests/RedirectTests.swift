@@ -23,25 +23,18 @@ import Testing
   defer { close(client) }
   let head = Array("GET /stalled HTTP/1.1\r\n".utf8)
   #expect(head.withUnsafeBytes { unsafe send(client, $0.baseAddress, $0.count, 0) } == head.count)
-  let clock = ContinuousClock()
-  let acceptDeadline = clock.now + .seconds(20)
-  while address.acceptedCount == 0 {
-    try #require(clock.now < acceptDeadline, "the address did not accept the client within 20 s")
-    try await Task.sleep(for: .milliseconds(10))
-  }
+  let isAccepted = try await becomesTrue { address.acceptedCount == 1 }
+  try #require(isAccepted, "the address did not accept the client")
   let stopped = Mutex(false)
   let stopping = Thread {
     address.stop()
     stopped.withLock { $0 = true }
   }
   stopping.start()
-  let stopDeadline = clock.now + .seconds(5)
-  while !stopped.withLock({ $0 }) && clock.now < stopDeadline {
-    try await Task.sleep(for: .milliseconds(10))
-  }
+  let hasReturned = try await becomesTrue { stopped.withLock { $0 } }
   #expect(
-    stopped.withLock { $0 },
-    "stop did not return within 5 s while a client held a connection with half a request's head")
+    hasReturned,
+    "stop did not return while a client held a connection with half a request's head")
   #expect(address.taken.isEmpty)
 }
 

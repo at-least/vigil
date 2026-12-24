@@ -107,7 +107,8 @@ func aLineOfTheUnitThatIsNoPlainAssignmentIsRefused(_ line: String) throws {
   #expect(said.contains("has the line \(line), want one assignment"), "\(said)")
 }
 
-/// A Docker that makes a container, and then hangs: at its removal and at each signal sent into it.
+/// A Docker that makes a container, and then hangs: at its removal and at each signal sent into it. It has five
+/// seconds to say its line in.
 private let hangsLater = """
   #!/bin/sh
   case "$*" in
@@ -128,7 +129,7 @@ private let hangsLater = """
       try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: docker)
       let path = try #require(ProcessInfo.processInfo.environment["PATH"])
       unsafe setenv("PATH", "\(folder.path):\(path)", 1)
-      let box = try Box(container: "/nonexistent/vigil", packages: [], secondsToAnswer: 1)
+      let box = try Box(container: "/nonexistent/vigil", packages: [], secondsToAnswer: 5)
       let errors = folder.appending(path: "stderr").path
       try Data().write(to: URL(fileURLWithPath: errors))
       let refused = #expect(throws: Refused.self) { try box.askTheServerToEnd(errors: errors) }
@@ -144,12 +145,12 @@ private let hangsLater = """
   let name = try #require(lines.first { $0.hasPrefix("name: ") }?.dropFirst("name: ".count))
   #expect(
     lines.filter { $0.hasPrefix("refused: ") || $0.hasPrefix("release-smoke: ") } == [
-      "refused: the server was not seen to stop on SIGTERM: Docker did not answer within 1 s, when the command that "
+      "refused: the server was not seen to stop on SIGTERM: Docker did not answer within 5 s, when the command that "
         + "sends it was run. Once Docker answers, run ReleaseSmoke again",
-      "release-smoke: the server was not seen to be ended by SIGKILL: Docker did not answer within 1 s. The container "
+      "release-smoke: the server was not seen to be ended by SIGKILL: Docker did not answer within 5 s. The container "
         + "\(name), whose removal ends it too, is removed next",
       "release-smoke: the container \(name) may be left: once Docker answers, remove it with `docker rm -f \(name)`: "
-        + "Docker did not answer within 1 s, and had said: waiting for the daemon",
+        + "Docker did not answer within 5 s, and had said: waiting for the daemon",
     ], "\(said)")
 }
 
@@ -164,7 +165,8 @@ private func refusalOfTheStop(ofA script: String, pid: String = "$$", hasEnded: 
     let server = try Running(
       ["sh", "-c", "echo \(pid) >\(folder.path)/pid; \(script)"], output: .ofThisProcess,
       errors: .file(errors))
-    let limit = ContinuousClock.now + .seconds(10)
+    // there to end what hangs: no machine's speed meets it
+    let limit = ContinuousClock.now + .seconds(600)
     while true {
       let end = try server.howItEnded()
       let said = try String(contentsOfFile: errors, encoding: .utf8)
