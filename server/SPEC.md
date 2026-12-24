@@ -1428,7 +1428,7 @@ none).
   abort message, the threads, the mappings' build ids and load biases) and steps over the others unread, as a field of
   another wire type than `tombstone.proto` gives it; a string it reads that is no UTF-8 and a group (proto3 has none,
   and debuggerd writes none) are no tombstone. `keptTombstone` copies what it keeps as it came, and the worker
-  reads the crashing thread to `maxFramesPerException` frames and no further. Innermost frame first everywhere. A Java stack or an ANR
+  reads the crashing thread's first `maxFramesPerException` frames and counts the others. Innermost frame first everywhere. A Java stack or an ANR
   dump is read up to `maxFramesPerException` frames an exception (the JVM's MaxJavaStackTraceDepth), and a chain up to its first causes and
   its last, the root, `maxCauses` together. What is past either is counted where it stood (`framesLeftOut`, `causesLeftOut`), stored with
   the exception, and both answers say it. Only a cause's

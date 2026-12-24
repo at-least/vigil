@@ -172,5 +172,5 @@ func exception(_ crash: NativeCrash) -> SentException {
         SentNativeFrame(
           binary: frame.file, debugID: frame.buildID.flatMap { DebugID(kind: .elf, sent: $0) },
           offset: frame.offset, isReturnAddress: false, function: frame.function))
-    })
+    }, framesLeftOut: crash.framesLeftOut)
 }

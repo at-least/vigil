@@ -11,6 +11,8 @@ public struct NativeCrash: Equatable, Sendable {
   public var abortMessage: String?
   /// The crashing thread's, innermost first, `maxFramesPerException` at the most.
   public var frames: [NativeCrashFrame]
+  /// How many more the thread has, past those.
+  public var framesLeftOut = 0
 }
 
 public struct NativeCrashFrame: Equatable, Sendable {
@@ -107,10 +109,15 @@ public func readTombstone(_ bytes: [UInt8], budget: inout WorkBudget) throws(Tom
     }
   }
   var frames: [NativeCrashFrame] = []
+  var framesLeftOut = 0
   var threadFields = WireReader(bytes, in: thread)
-  while frames.count < maxFramesPerException, let field = try threadFields.next() {
+  while let field = try threadFields.next() {
     try budget.draw()
     guard field.number == 4, let range = field.delimited else { continue }
+    guard frames.count < maxFramesPerException else {
+      framesLeftOut += 1
+      continue
+    }
     var relPC: UInt64 = 0
     var function = ""
     var file = ""
@@ -140,7 +147,7 @@ public func readTombstone(_ bytes: [UInt8], budget: inout WorkBudget) throws(Tom
       + inString(abortMessage.utf8.count))
   return NativeCrash(
     signal: signal.name, code: signal.code, abortMessage: abortMessage.isEmpty ? nil : abortMessage,
-    frames: frames)
+    frames: frames, framesLeftOut: framesLeftOut)
 }
 
 /// A `threads` entry (`map<uint32, Thread>`, which the wire holds as a message of a key, 1, and a value, 2): its tid and

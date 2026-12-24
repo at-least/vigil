@@ -72,6 +72,17 @@ private func javaCrash(frames: [String]) throws -> SentReport {
         + frames.map { "\tat \($0)(r8-map-id-\(craftedID):1)\n" }.joined()))
 }
 
+/// A tombstone's thread may stand deeper than what is kept of it, as a Java stack may.
+@Test func aTombstonesFramesPastTheMostThatAreKeptAreCounted() throws {
+  let report = try readReport(
+    .androidExit,
+    body: exitBody(
+      reason: 5, trace: Crafted.tombstone(frames: maxFramesPerException + 5, mappings: 0)))
+  let resolved = try resolve(report, files: [:])
+  #expect(resolved.exceptions.map(\.frames.count) == [maxFramesPerException])
+  #expect(resolved.framesLeftOut == 5)
+}
+
 /// A file that does not parse is said once with its reason, however many frames name it.
 @Test func anUnreadableFileIsSaidOnceWithItsReason() throws {
   var budget = WorkBudget(reading: 0)

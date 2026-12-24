@@ -15,17 +15,19 @@ import Testing
   #expect(budget.stepsSpent < 1_000_000)
 }
 
-/// A thread's frames past the most that are kept are neither read nor held, however many a crafted one has.
+/// A thread's frames past the most that are kept are counted, and neither read nor held, however many a crafted one has.
 @Test func aThreadIsReadToTheMostFramesThatAreKept() throws {
-  func spent(frames: Int) throws -> (frames: Int, bytes: Int) {
+  func spent(frames: Int) throws -> (crash: NativeCrash, bytes: Int) {
     let trace = Crafted.tombstone(frames: frames, mappings: 0)
     var budget = WorkBudget(reading: trace.count)
-    return (try readTombstone(trace, budget: &budget).frames.count, budget.bytesSpent)
+    return (try readTombstone(trace, budget: &budget), budget.bytesSpent)
   }
   let most = try spent(frames: maxFramesPerException)
   let past = try spent(frames: 100_000)
-  #expect(most.frames == maxFramesPerException)
-  #expect(past.frames == maxFramesPerException)
+  #expect(most.crash.frames.count == maxFramesPerException)
+  #expect(most.crash.framesLeftOut == 0)
+  #expect(past.crash.frames.count == maxFramesPerException)
+  #expect(past.crash.framesLeftOut == 100_000 - maxFramesPerException)
   #expect(past.bytes == most.bytes)
 }
 
