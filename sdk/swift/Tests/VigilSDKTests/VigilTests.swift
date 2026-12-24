@@ -89,9 +89,9 @@ import VigilWire
 /// count a second session.
 @Test func aSecondStartTrapsBeforeItOpensTheQueue() async {
   await #expect(processExitsWith: .failure) {
-    let slot = Mutex<Vigil.Started?>(nil)
-    Vigil.begin(in: slot, firstStart)
-    Vigil.begin(in: slot, secondStart)
+    let state = Mutex(Vigil.State())
+    Vigil.begin(in: state, firstStart)
+    Vigil.begin(in: state, secondStart)
   }
 }
 

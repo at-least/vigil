@@ -31,10 +31,10 @@ final class Recorder: Sendable {
   private let tickInterval: TimeInterval
   private let now: @Sendable () -> Date
   private let elapsedMs: @Sendable () -> Int64
-  private let queue = DispatchQueue(label: "vigil")
+  /// `recording`'s executor, given the app's calls itself: tasks begun one for each would reach the actor in any order.
+  private let queue: DispatchSerialQueue
   private let sender: any Sender
-  /// Locked on `queue` alone, so no caller waits for it.
-  private let recording: Mutex<Recording>
+  private let recording: Recording
   /// The app's threads count here as the queue does: a call of the app's returns at once, so it can wait for no task and
   /// no actor to say whether there is room, and a stream bounds how many wait and not their bytes.
   private let waiting = Mutex(Waiting())
@@ -60,11 +60,11 @@ final class Recorder: Sendable {
     self.tickInterval = tickInterval
     self.now = now
     self.elapsedMs = elapsedMs
-    recording = Mutex(
-      Recording(
-        dir: dir, items: LogQueue(dir: dir, limits: limits), launch: launch, now: now,
-        elapsedMs: elapsedMs, say: say, budgets: budgets,
-        settingsDue: kept?.due(version: launch.version, build: launch.build, now: now()) ?? true))
+    queue = DispatchSerialQueue(label: "vigil")
+    recording = Recording(
+      queue: queue, dir: dir, limits: limits, launch: launch, now: now, elapsedMs: elapsedMs,
+      say: say, budgets: budgets,
+      settingsDue: kept?.due(version: launch.version, build: launch.build, now: now()) ?? true)
   }
 
   /// Opens the queue and, for a sampled launch, seals its first batch, `launchStart` true, whatever else the launch
@@ -78,7 +78,7 @@ final class Recorder: Sendable {
         let timer = DispatchSource.makeTimerSource(queue: self.queue)
         timer.schedule(
           deadline: .now() + self.tickInterval, repeating: self.tickInterval)
-        timer.setEventHandler { self.run { try self.tick(&$0) } }
+        timer.setEventHandler { self.run { try self.tick($0) } }
         timer.resume()
         $0.timer = timer
         let (unreadable, tooLarge) = try $0.items.open(launch: $0.launch)
@@ -91,7 +91,7 @@ final class Recorder: Sendable {
           try $0.append(
             .warn, "vigil.queue status=unreadable dropped_lines=\(unreadable)", at: at)
         }
-        try self.tick(&$0)
+        try self.tick($0)
       }
     }
   }
@@ -139,7 +139,7 @@ final class Recorder: Sendable {
   /// Gives `queue` the `work` of a call of the app's whose texts take `bytes`, and answers whether it did: past what may
   /// wait the call is dropped, which the next tick says.
   @discardableResult
-  private func give(_ bytes: Int, _ work: @escaping @Sendable (inout Recording) throws -> Void)
+  private func give(_ bytes: Int, _ work: @escaping @Sendable (isolated Recording) throws -> Void)
     -> Bool
   {
     let size = bytes + Self.callBytes
@@ -210,7 +210,7 @@ final class Recorder: Sendable {
             .warn, "vigil.queue status=too_large dropped_payload_bytes=\(payload.count)",
             at: $0.now())
         }
-        try self.tick(&$0)
+        try self.tick($0)
       }
     }
   }
@@ -229,17 +229,14 @@ final class Recorder: Sendable {
 
   /// Waits until the recorder's queue has done what was asked of it before and no send is under way, for tests.
   func settle() async {
-    let sending = await withCheckedContinuation { read in
-      queue.async { read.resume(returning: self.recording.withLock { $0.sending }) }
-    }
-    await sending?.value
+    await recording.sending?.value
     // the queue's work that took the last answer has ended too, and holds the recorder no more
     await settleWrites()
   }
 
   /// Asks for a tick, as the timer does, and waits for its writes alone, for tests that hold a send.
   func tickWrites() async {
-    queue.async { self.run { try self.tick(&$0) } }
+    queue.async { self.run { try self.tick($0) } }
     await settleWrites()
   }
 
@@ -252,7 +249,7 @@ final class Recorder: Sendable {
   /// Makes what is pending batches, holds the queue to its limit, whether a send is under way, a failure's backoff waits
   /// or neither, and sends what is queued. While a send is under way the tick leaves the sending to it: it sends what
   /// this tick sealed once it is answered.
-  private func tick(_ recording: inout Recording) throws {
+  private func tick(_ recording: isolated Recording) throws {
     try recording.sealPending()
     try recording.trim(
       droppedCalls: waiting.withLock {
@@ -264,34 +261,15 @@ final class Recorder: Sendable {
     recording.sending = Task {
       var next: Call? = first
       while let call = next {
-        next = await self.takeOnQueue(await call.answer(of: self.sender), to: call)
+        let answer = await call.answer(of: self.sender)
+        next = recording.next(after: answer, to: call)
       }
     }
   }
 
-  /// Gives vigil's `answer` to `call` to the recorder's queue, and answers the call to make after it: nil once nothing
-  /// is left to send, a failure's backoff waits or the recorder stopped.
-  private func takeOnQueue(_ answer: Sent, to call: Call) async -> Call? {
-    await withCheckedContinuation { read in
-      queue.async {
-        let next = self.run { recording -> Call? in
-          try recording.take(answer, to: call)
-          let next = try recording.nextCall()
-          if next == nil {
-            recording.sending = nil
-          }
-          return next
-        }
-        read.resume(returning: next ?? nil)
-      }
-    }
-  }
-
-  /// Does `work` on what the queue records, and answers what it did: nil where the recorder has stopped, or stops by it.
-  @discardableResult
-  private func run<Done: Sendable>(_ work: @Sendable (inout Recording) throws -> Done) -> Done? {
-    dispatchPrecondition(condition: .onQueue(queue))
-    return recording.withLock { $0.run(work) }
+  /// Does `work` on what `queue`, which runs this, records: nothing once the recorder has stopped.
+  private func run(_ work: @Sendable (isolated Recording) throws -> Void) {
+    recording.assumeIsolated { $0.run(work) }
   }
 }
 
@@ -325,11 +303,12 @@ private struct Held {
   var count: Int
 }
 
-/// What the recorder's queue writes and seals, and how its sending goes.
-private struct Recording {
+/// What the recorder writes and seals, and how its sending goes: `queue`'s alone, so no caller of the app's waits for it.
+private actor Recording {
   private static let maxBackoff: TimeInterval = 30 * 60
   private static let backoffSteps = 6
 
+  private let queue: DispatchSerialQueue
   let dir: URL
   let items: LogQueue
   let launch: API.Launch
@@ -365,13 +344,19 @@ private struct Recording {
   /// The operations begun and not yet ended, oldest first: a line takes the last one's trace and span.
   var running: [Begun] = []
 
+  nonisolated var unownedExecutor: UnownedSerialExecutor {
+    // unsafe: names queue without holding it, which the actor itself holds for as long as it is
+    unsafe queue.asUnownedSerialExecutor()
+  }
+
   init(
-    dir: URL, items: LogQueue, launch: API.Launch, now: @escaping @Sendable () -> Date,
-    elapsedMs: @escaping @Sendable () -> Int64, say: @escaping @Sendable (String) -> Void,
-    budgets: [String: Int64]?, settingsDue: Bool
+    queue: DispatchSerialQueue, dir: URL, limits: LogQueue.Limits, launch: API.Launch,
+    now: @escaping @Sendable () -> Date, elapsedMs: @escaping @Sendable () -> Int64,
+    say: @escaping @Sendable (String) -> Void, budgets: [String: Int64]?, settingsDue: Bool
   ) {
+    self.queue = queue
     self.dir = dir
-    self.items = items
+    items = LogQueue(dir: dir, limits: limits)
     self.launch = launch
     self.now = now
     self.elapsedMs = elapsedMs
@@ -382,10 +367,11 @@ private struct Recording {
 
   /// Does the work, and answers what it did, unless a failure stopped the launch's recording, which the work's own
   /// failure does: nil then.
-  mutating func run<Done>(_ work: (inout Recording) throws -> Done) -> Done? {
+  @discardableResult
+  func run<Done>(_ work: (isolated Recording) throws -> Done) -> Done? {
     guard !stopped else { return nil }
     do {
-      return try work(&self)
+      return try work(self)
     } catch {
       stopped = true
       say("vigil stopped recording: \(error)")
@@ -403,7 +389,7 @@ private struct Recording {
     }
   }
 
-  mutating func append(
+  func append(
     _ severity: Vigil.Severity, _ message: String, at: Date, attributes: [API.Attribute] = [],
     inside: Begun? = nil
   ) throws {
@@ -414,7 +400,7 @@ private struct Recording {
     try sayTooLarge(tooLarge)
   }
 
-  mutating func sayTooLarge(_ records: Int) throws {
+  func sayTooLarge(_ records: Int) throws {
     if records > 0 {
       try append(.warn, "vigil.queue status=too_large dropped_lines=\(records)", at: now())
     }
@@ -423,7 +409,7 @@ private struct Recording {
   /// Records `begun`'s end, `record`: a sampled launch's every operation goes with its lines; one outside the sample sends its
   /// problems alone, the first of each name a launch, held until the tick with the times its name was a problem
   /// meanwhile, as a logged error is.
-  mutating func ended(_ begun: Begun, _ record: API.Operation) throws {
+  func ended(_ begun: Begun, _ record: API.Operation) throws {
     // one refused never ran, and a second end finds it gone
     guard let index = running.firstIndex(where: { $0.spanID == begun.spanID }) else { return }
     running.remove(at: index)
@@ -451,7 +437,7 @@ private struct Recording {
 
   /// Makes each held problem a batch, with the times its site or name came in the launch so far, and the pending lines
   /// and operations one.
-  mutating func sealPending() throws {
+  func sealPending() throws {
     for problem in held {
       try items.release(problem.file, count: problem.count)
     }
@@ -466,7 +452,7 @@ private struct Recording {
 
   /// Deletes the oldest batches past the queue's limit, but for the one being sent, and says what went, the
   /// `droppedCalls` of the app's, of which too much waited, among the lines.
-  mutating func trim(droppedCalls: Int) throws {
+  func trim(droppedCalls: Int) throws {
     let dropped = try items.trim(beingSent: beingSent) + LogQueue.Dropped(lines: droppedCalls)
     if !dropped.isEmpty {
       try append(
@@ -479,7 +465,7 @@ private struct Recording {
   /// The call to make now: for the settings where the launch is due to ask for them, then of the oldest batch queued, one
   /// sealed while a send was under way among them. nil while a failure's backoff waits, and once nothing is left, which
   /// ends the streak of failures.
-  mutating func nextCall() throws -> Call? {
+  func nextCall() throws -> Call? {
     beingSent = nil
     guard !backsOff else { return nil }
     if settingsDue {
@@ -503,10 +489,24 @@ private struct Recording {
     return nil
   }
 
+  /// Takes vigil's `answer` to `call`, and answers the call to make after it: nil once nothing is left to send, a
+  /// failure's backoff waits or the recorder stopped.
+  func next(after answer: Sent, to call: Call) -> Call? {
+    let next = run { recording -> Call? in
+      try recording.take(answer, to: call)
+      let next = try recording.nextCall()
+      if next == nil {
+        recording.sending = nil
+      }
+      return next
+    }
+    return next ?? nil
+  }
+
   /// Takes vigil's `answer` to `call`. Its settings are kept for the next launch when the batch answered is of the
   /// running launch's release: kept under an older release (a batch a launch before left), they would have the next
   /// launch ask again. A batch vigil refuses is said once a launch for each reason.
-  mutating func take(_ answer: Sent, to call: Call) throws {
+  func take(_ answer: Sent, to call: Call) throws {
     switch (call, answer) {
     case (.ask, .stored(let settings)):
       try keep(settings)
@@ -531,7 +531,7 @@ private struct Recording {
   }
 
   /// vigil could not be reached: said once a streak, and sent again after a backoff.
-  private mutating func later(_ reason: String) throws {
+  private func later(_ reason: String) throws {
     if failures == 0 {
       say("vigil could not send, will retry: \(reason)")
     }

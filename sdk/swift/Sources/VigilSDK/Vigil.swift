@@ -62,20 +62,29 @@ public enum Vigil: Sendable {
     }
   }
 
-  /// What `start` began: nil before it.
+  /// What `start` began.
   enum Started {
-    case recording(Recorder)
+    /// `subscriber` is held for the app's life, as it is what MetricKit calls.
+    case recording(Recorder, subscriber: MetricKitSubscriber)
     /// `start` in an app extension: the id `installID` gives for the launch, kept nowhere.
     case appExtension(installID: String)
   }
 
-  private static let started = Mutex<Started?>(nil)
+  /// What the public calls read: nil before `start`, and whether a dropped call was said.
+  struct State {
+    var started: Started?
+    var isDropSaid = false
+  }
+
+  /// Any thread of the app's calls `log`, `operation` and `installID`, which answer at once, so none can wait for a task
+  /// or an actor to say what `start` began.
+  private static let state = Mutex(State())
 
   /// Starts recording this launch: url is the vigil server
   /// (`https://vigil.example.com`), key the project's ingest key.
   public static func start(url: URL, key: String) {
     guard records(bundle: Bundle.main.bundleURL) else {
-      begin(in: started) { .appExtension(installID: UUID().uuidString.lowercased()) }
+      begin(in: state) { .appExtension(installID: UUID().uuidString.lowercased()) }
       systemLog(
         "vigil records nothing in the app extension \(Bundle.main.bundleURL.lastPathComponent): the app records"
       )
@@ -90,7 +99,7 @@ public enum Vigil: Sendable {
       executable: Bundle.main.executableURL, frameworks: Bundle.main.privateFrameworksURL)
     let version = info("CFBundleShortVersionString")
     let build = info("CFBundleVersion")
-    begin(in: started) {
+    begin(in: state) {
       let opened = open(
         dir: URL.applicationSupportDirectory.appendingPathComponent("vigil"),
         launch: { installID, sampling in
@@ -114,8 +123,7 @@ public enum Vigil: Sendable {
       )
       let subscriber = MetricKitSubscriber(recorder: opened)
       MXMetricManager.shared.add(subscriber)
-      metricKit.withLock { $0 = subscriber }
-      return .recording(opened)
+      return .recording(opened, subscriber: subscriber)
     }
   }
 
@@ -128,9 +136,6 @@ public enum Vigil: Sendable {
   static func records(bundle: URL) -> Bool {
     bundle.pathExtension != "appex"
   }
-
-  /// Held for the app's life: the subscriber is what MetricKit calls.
-  private static let metricKit = Mutex<MetricKitSubscriber?>(nil)
 
   /// The disk work of `start`, apart from it so that a test runs it without an app's bundle: `launch` makes the
   /// launch for the install's id and its sampling by the kept settings, both read here.
@@ -203,8 +208,8 @@ public enum Vigil: Sendable {
   /// What `vigil logs --instance` reads this install's lines by, and every answer names it by: a
   /// crash's event is of the same instance.
   public static var installID: String {
-    switch started.withLock({ $0 }) {
-    case .recording(let recorder): recorder.installID
+    switch state.withLock({ $0.started }) {
+    case .recording(let recorder, _): recorder.installID
     case .appExtension(let installID): installID
     case nil: fatalError("Vigil.installID is read before Vigil.start was called")
     }
@@ -288,15 +293,15 @@ public enum Vigil: Sendable {
 
   /// The recorder, or nil after saying once through `say` that `what` was dropped.
   private static func recording(_ what: String, say: (String) -> Void) -> Recorder? {
-    let started = started.withLock({ $0 })
-    if case .recording(let recorder) = started {
+    let (started, isFirstDrop) = state.withLock { state in
+      if case .recording = state.started { return (state.started, false) }
+      defer { state.isDropSaid = true }
+      return (state.started, !state.isDropSaid)
+    }
+    if case .recording(let recorder, _) = started {
       return recorder
     }
-    let saidBefore = droppedSaid.withLock { said in
-      defer { said = true }
-      return said
-    }
-    if !saidBefore {
+    if isFirstDrop {
       say(dropped(what, started))
     }
     return nil
@@ -311,14 +316,12 @@ public enum Vigil: Sendable {
     }
   }
 
-  private static let droppedSaid = Mutex(false)
-
-  /// Claims `slot` for what `make` begins, run only once the slot is found empty: a second `start` traps before it
+  /// Claims `state` for what `make` begins, run only once it is found to hold none: a second `start` traps before it
   /// opens the queue or starts a second recorder on it.
-  static func begin(in slot: borrowing Mutex<Started?>, _ make: () -> Started) {
-    slot.withLock {
-      guard $0 == nil else { fatalError("Vigil.start was called twice") }
-      $0 = make()
+  static func begin(in state: borrowing Mutex<State>, _ make: () -> Started) {
+    state.withLock {
+      guard $0.started == nil else { fatalError("Vigil.start was called twice") }
+      $0.started = make()
     }
   }
 

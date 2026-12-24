@@ -17,7 +17,7 @@ import VigilWire
 /// The launch is kept in `current.launch`, so the lines a killed process left are sealed by the next launch under the
 /// launch that wrote them.
 ///
-/// Not Sendable: Recorder holds it in its Mutex.
+/// Not Sendable: Recorder holds it in its actor.
 final class LogQueue {
   static let maxLinesPerBatch = 500
   /// The lines a problem outside the sample is sent with: a guess, measured on no app.
