@@ -57,8 +57,9 @@ let settingsMaxAge: Duration = .seconds(24 * 60 * 60)
 /// How long vigil takes a rate after it replaced it: settings answered longer ago are none.
 let rateHeldFor: Duration = .seconds(2 * 24 * 60 * 60)
 
-/// The most characters of a refusal's reason a line of the SDK's own holds: a proxy's page is said as it is, cut short.
-let maxReasonCharacters = 200
+/// The most bytes of an answer's words that a line of the SDK's own holds: a proxy's page is said as it is, cut short. Of
+/// bytes, as one Character may be a letter with any number of marks.
+let maxReasonBytes = 200
 
 /// The most characters of a service's name, vigil's own limit.
 let maxNameLength = 64

@@ -226,10 +226,10 @@ let sharedValues: [SharedValue] =
       constant(kotlin + "Recorder.kt", "BACKOFF_STEPS"),
       constant(swift + "Recorder.swift", "backoffSteps")),
     everySDK(
-      "the characters of a refusal's reason in a line",
+      "the length of a refusal's reason in a line, in bytes in the servers' SDK and in characters in the apps'",
       constant(kotlin + "Sender.kt", "MAX_REASON_CHARS"),
       constant(swift + "Sender.swift", "maxReasonCharacters"),
-      constant(serverSDK, "maxReasonCharacters")),
+      constant(serverSDK, "maxReasonBytes")),
     SharedValue(
       what: "the platforms of the Swift SDK",
       why:

@@ -199,9 +199,11 @@ actor Sender<Transport: OneRPCSignedInTransport> where Transport.Failure: Custom
   private func send(_ batch: API.SendServerRecords.Input) async -> Sent {
     do {
       let answer = try await transport.sendServerRecords(batch)
-      // vigil names the batch it stored; anything else that answers 200 stored nothing
-      guard answer.batchID == batch.batchID else {
-        return .later("http 200: not vigil's answer: it names the batch \"\(answer.batchID)\"")
+      // vigil names the batch it stored; anything else that answers 200 stored nothing. By bytes, as the name is as long
+      // as the answer's writer made it, and one of marks takes a comparison of Strings long
+      guard answer.batchID.utf8.elementsEqual(batch.batchID.utf8) else {
+        let named = cutBytes(answer.batchID, to: maxReasonBytes)
+        return .later("http 200: not vigil's answer: it names the batch \"\(named)\"")
       }
       return .stored(answer.settings)
     } catch {
@@ -240,7 +242,7 @@ private func unstored<Failure: Error & CustomStringConvertible>(_ error: OneRPCC
 
 /// What an answer that stored nothing means, its reason cut short.
 private func answered(_ status: Int, reason: String) -> Sent {
-  let reason = reason.isEmpty ? "an empty body" : String(reason.prefix(maxReasonCharacters))
+  let reason = reason.isEmpty ? "an empty body" : cutBytes(reason, to: maxReasonBytes)
   return switch status {
   case 200: .later("http 200: not vigil's answer: \(reason)")
   case 400: .refused(reason)

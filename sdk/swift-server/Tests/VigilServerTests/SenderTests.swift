@@ -245,6 +245,35 @@ private func refusal(_ detail: String) -> String {
   #expect(waits == [0, 5, 10, 20, 40, 60, 60])
 }
 
+/// What answers at vigil's address may be anything, and one Character of its words any number of bytes: a line on standard
+/// error, and one in a batch, holds as few of an answer's as of a page's.
+@Test func anAnswersWordsAreSaidWithinTheirBytes() async throws {
+  let marks = marked("a")
+  let named = String(
+    decoding: try JSONEncoder().encode(
+      API.SendServerRecords.Output(batchID: marks, settings: settings(rate: 1))), as: UTF8.self)
+  for (answer, start) in [
+    (.status(500, body: refusal(marks)), "will try again: http 500: a"),
+    (.status(502, body: marks), "will try again: http 502: a"),
+    (.status(200, body: named), "not vigil's answer: it names the batch \"a"),
+    (.status(400, body: refusal(marks)), "vigil refused a batch, which is dropped: a"),
+  ] as [(ScriptedVigil.Answer, String)] {
+    let recorder = makeRecorder(settings(rate: 1))
+    let vigil = ScriptedVigil(toBatches: [answer], settings: settings(rate: 1))
+    let said = Said()
+    let sender = makeSender(recorder, vigil, said)
+    recorder.request()
+    await sender.round()
+    let line = try #require(said.all.first)
+    #expect(line.unicodeScalars.contains(start.unicodeScalars), "\(line.prefix(120))")
+    // the words of the SDK's own beside the answer's
+    #expect(line.utf8.count <= maxReasonBytes + 120, "\(start)")
+    for own in recorder.sent().own {
+      #expect(own.utf8.count <= maxReasonBytes + 120, "\(start)")
+    }
+  }
+}
+
 /// A 400 says vigil never stores it, so sending it again would keep every later one back.
 @Test func aRefusedBatchIsDroppedAndSaid() async {
   let recorder = makeRecorder(settings(rate: 1))
