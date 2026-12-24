@@ -1021,8 +1021,11 @@ struct KeyCommand: AsyncParsableCommand {
     static let configuration = CommandConfiguration(
       commandName: "revoke",
       abstract:
-        "Revoke the ingest key that is the one line of the input: batches sent with it are refused."
-    )
+        "Revoke the ingest key that is the one line of the input: batches sent with it are refused.",
+      discussion: """
+        From another machine it is run by `ssh -t`: without a terminal it asks nothing, and a Ctrl-C ends the input, so a \
+        key that was typed is revoked.
+        """)
 
     @Argument(help: .hidden)
     var words: [String] = []

@@ -176,6 +176,8 @@ import VigilHarness
     #expect(try await sendRecords(server, key: key, try makeBatch(start: true)).status == 200)
 
     #expect(!none.text.contains("Type the key"), "\(none.text)")
+    let help = try await server.run(["key", "revoke", "--help"])
+    #expect(help.stdout.contains("From another machine it is run by `ssh -t`"), "\(help.stdout)")
     // a second key that nobody hears of would go on working
     let other = String(repeating: "f", count: 64)
     for (input, said) in [
