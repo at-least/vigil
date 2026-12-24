@@ -109,6 +109,36 @@ private func refusal(_ detail: String) -> String {
   #expect(vigil.settingsCalls == 1)
 }
 
+/// They are held as they ended, a request's own last of all.
+@Test func aBatchHasATracesSpansInTheOrderTheyBegan() async {
+  let recorder = makeRecorder(settings(rate: 1))
+  let vigil = ScriptedVigil(settings: settings(rate: 1))
+  let sender = makeSender(recorder, vigil)
+  let tracer = VigilTracer(recorder: recorder)
+  let began = DefaultTracerClock.now.nanosecondsSinceEpoch
+  func span(_ name: String, _ later: UInt64, in context: ServiceContext) -> VigilSpan {
+    tracer.startSpan(name, context: context, at: Began(nanosecondsSinceEpoch: began + later))
+  }
+  let request = span("GET /cart", 0, in: .topLevel)
+  let first = span("first", 1_000_000, in: request.context)
+  let second = span("second", 2_000_000, in: request.context)
+  let third = span("third", 2_000_000, in: request.context)
+  for ended in [third, second, first, request] {
+    ended.end()
+  }
+  await sender.round()
+  // of the two that began in one instant the one that ended first is first
+  #expect(
+    vigil.records.parts.map { $0.spans.map(\.name) } == [["GET /cart", "first", "third", "second"]])
+}
+
+private struct Began: TracerInstant {
+  var nanosecondsSinceEpoch: UInt64
+  static func < (one: Began, other: Began) -> Bool {
+    one.nanosecondsSinceEpoch < other.nanosecondsSinceEpoch
+  }
+}
+
 /// vigil sees such a server as one with no traffic, so it is told on standard error, once, a minute after its start. One
 /// that is set up is not, however quiet.
 @Test(

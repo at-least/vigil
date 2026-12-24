@@ -145,7 +145,7 @@ actor Sender<Transport: OneRPCSignedInTransport> where Transport.Failure: Custom
       let records = recorder.with { recording, _ in recording.takeBatch(at: Date()) }
       if records.isEmpty { return nil }
       batch = API.SendServerRecords.Input(
-        batchID: UUID().uuidString.lowercased(), process: process, records: records)
+        batchID: UUID().uuidString.lowercased(), process: process, records: records.map(\.asSent))
       self.batch = batch
     }
     let tookAll = recorder.with { recording, _ in recording.queue.count == 0 }

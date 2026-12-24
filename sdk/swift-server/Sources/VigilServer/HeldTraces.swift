@@ -33,15 +33,24 @@ struct HeldTrace: Sendable {
 
   var isFull: Bool { spans.count + lines.count >= maxHeldRecords || bytes >= maxHeldBytes }
 
-  /// What is sent of it.
+  /// What is sent of it, its spans as they ended: `asSent` puts them in the order they began.
   var part: API.TracePart {
     API.TracePart(
       traceID: traceID, origin: sampling.origin, sampledAt: sampling.sampledAt,
-      // held as they ended; those that began in one instant stay so
-      spans: spans.enumerated().sorted {
-        ($0.element.start, $0.offset) < ($1.element.start, $1.offset)
-      }.map(\.element),
-      lines: lines)
+      spans: spans, lines: lines)
+  }
+}
+
+extension API.ServerRecord {
+  /// The record as a batch has it: a trace's spans in the order they began, where the queue has them as they ended. A
+  /// recorder's lock is not held for it, as a trace has up to `maxHeldRecords` spans and many are released at once.
+  var asSent: API.ServerRecord {
+    guard case .trace(var part) = self else { return self }
+    // those that began in one instant stay as they ended
+    part.spans = part.spans.enumerated().sorted {
+      ($0.element.start, $0.offset) < ($1.element.start, $1.offset)
+    }.map(\.element)
+    return .trace(part)
   }
 }
 

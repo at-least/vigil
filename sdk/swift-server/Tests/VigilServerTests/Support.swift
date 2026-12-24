@@ -77,7 +77,7 @@ extension Recorder {
       let records = recording.takeBatch(at: Date(timeIntervalSince1970: 1_765_400_000))
       recording.finishBatch()
       return records
-    }
+    }.map(\.asSent)
   }
 
   /// A request's trace, from the headers that brought it to its end: a root span of `name`, `inside` run in it.
