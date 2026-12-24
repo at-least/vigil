@@ -65,11 +65,12 @@
     } ?? false
 
   /// Runs `body` with a stand-in for the emulator's script, whose Android has booted at once, and one for adb, whose
-  /// server is a sleep and whose `adb devices` ends with `devicesEnd`. The script holds `outside`.emulator
+  /// server is a sleep that `killServer` is to end and whose `adb devices` ends with `devicesEnd`. The script holds `outside`.emulator
   /// open for writing and the server `outside`.adb, and the script is killed 2 s after `ending` is there, as a booted
   /// emulator takes that long to end once asked.
   private func withStandIn(
-    devicesEnd: Int = 0, _ body: (_ ending: URL) async throws -> Void
+    devicesEnd: Int = 0, killServer: String = #"kill "$(cat "$TMPDIR/server.pid")""#,
+    _ body: (_ ending: URL) async throws -> Void
   ) async throws {
     try await withFolder { folder in
       let sdk = folder.appending(path: "sdk")
@@ -100,7 +101,7 @@
               echo $! >"$TMPDIR/server.pid"
               echo daemon started successfully
               ;;
-            *kill-server) kill "$(cat "$TMPDIR/server.pid")" ;;
+            *kill-server) \(killServer) ;;
             *devices) exit \(devicesEnd) ;;
             *getprop*) echo 1 ;;
           esac
@@ -243,6 +244,36 @@
     }
     let said = refusal?.description ?? ""
     #expect(said.contains("before Android had booted, the run's adb server had ended"), "\(said)")
+  }
+
+  /// adb answers so where the server ends, as another's kill-server asked it to, before this one was answered.
+  @Test(.enabled(if: isAdbThere, "ANDROID_HOME names no Android SDK with adb"))
+  func anAdbServerThatEndsWhileItIsAskedToIsNoFault() async throws {
+    let android = try #require(ProcessInfo.processInfo.environment["ANDROID_HOME"])
+    try await withAdb(
+      standIns: """
+        *getprop*) echo 1 ;;
+          *kill-server)
+            "\(android)/platform-tools/adb" "$@"
+            echo 'error: failed to read response from server' >&2
+            exit 1
+            ;;
+        """, first: "version"
+    ) { emulator, _ in
+      #expect(emulator.serial == "emulator-5554")
+    }
+  }
+
+  @Test func anAdbServerLeftAliveIsRefusedWithWhatItsEndAnswered() async throws {
+    let refusal = await #expect(throws: HarnessError.self) {
+      try await withStandIn(killServer: "echo rejected; exit 1") { _ in }
+    }
+    let said = refusal?.description ?? ""
+    let left = said.split(separator: "\n").filter { $0.hasSuffix(" sleep 60 ") }
+      .compactMap { $0.split(separator: " ").first.flatMap { Int32($0) } }
+    #expect(left.count == 1, "\(said)")
+    for pid in left { kill(pid, SIGKILL) }
+    #expect(said.contains(" kill-server: exited(1) and \"rejected"), "\(said)")
   }
 
   /// 124 is timeout's, of an adb that ran past its time: the server may answer the next.

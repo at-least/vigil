@@ -12,11 +12,6 @@ func listedFindings(_ server: Server, token: String) async throws -> [ListedWork
   try await work(server, token: token).filter { $0.kind == .finding }
 }
 
-/// Waits until the start's passes ran.
-func waitForTheStartPasses(_ server: Server) async throws {
-  try await waitForJournal(server, #""msg":"serve: caught up""#)
-}
-
 /// `count` exit records of the group crashing in `method`, each of a process of its own: the pids from `firstPid` up.
 func crashes(_ count: Int, method: String = "save", firstPid: Int32 = 1) -> [API.AndroidExit] {
   (0..<count).map { javaCrash(pid: firstPid + Int32($0), message: "x", method: method) }
