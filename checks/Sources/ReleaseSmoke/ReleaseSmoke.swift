@@ -5,13 +5,14 @@ import ReleaseCheck
 /// Runs bin/vigil-linux-amd64, the binary the box will run (scripts/release-build.sh makes it), before it is copied
 /// there, on Debian 13, the box's release. It refuses a binary that loads a library of a package outside the run section
 /// of debian/packages.txt (what the box installs, RUNBOOK.md Install step 1), needs a glibc symbol newer than Debian
-/// 13's, or says another version than scripts/release-version.sh; then makes its database with `init` on an empty directory and starts it there as the
-/// unit does (umask 027, the settings of vigil.env), creates a project, sends RUNBOOK.md's deploy-check batch and
-/// one to /v1/batches, reads /health, asks the status tool through the binary's own CLI, and stops it with SIGTERM.
-/// curl sends every other request: the CLI's is the one that runs the release build's HTTP client before the box, and
-/// the journal holds no error line. With `inDebian` the binary runs alone in a bare
+/// 13's, or says another version than scripts/release-version.sh; then makes its database with `init` on an empty
+/// directory and starts it there as the unit does (umask 027, the settings of vigil.env, the unit's variables and none
+/// of this machine's), creates a project, sends RUNBOOK.md's deploy-check batch and one to /v1/batches, reads /health,
+/// asks the status tool through the binary's own CLI, and stops it with SIGTERM. curl sends every other request: the
+/// CLI's is the one that runs the release build's HTTP client before the box, and the journal holds no line of the level
+/// error or critical, and the server's standard error nothing. With `inDebian` the binary runs alone in a bare
 /// debian:trixie container holding only the run section's packages, as an account without rights; that needs Docker and
-/// Debian's mirror.
+/// Debian's mirror. The server has the container's variables there, and not the unit's.
 func releaseSmoke(inDebian: Bool) throws {
   let binary = URL(fileURLWithPath: "bin/vigil-linux-amd64").path
   let version = try answer(["scripts/release-version.sh"])
@@ -35,7 +36,11 @@ func releaseSmoke(inDebian: Bool) throws {
   }
   let journal = Journal(path: "\(folder)/journal")
   let box =
-    inDebian ? try Box(container: binary, packages: packages) : Box(here: binary, data: folder)
+    inDebian
+    ? try Box(container: binary, packages: packages)
+    : Box(
+      here: binary, data: folder,
+      unit: try String(contentsOfFile: "deploy/vigil.service", encoding: .utf8))
   defer { box.remove() }
   try smoke(box, version: version, journal: journal, errors: "\(folder)/stderr")
   print(
@@ -71,6 +76,10 @@ struct Box {
   let program: String
   let data: String
   let listen: String
+  /// What a program begins with that runs a shell in the box. Here the shell has it too, so none of this machine's variables
+  /// is among it: with a `LD_PRELOAD` the loader itself may write on the standard error of a good server. In a container the
+  /// shell has the container's own, and Docker's client needs this process's.
+  private let environment: ProgramEnvironment
   private let shell: [String]
   private let container: String?
   /// The seconds a program that ends the server or removes the container may take, which hangs where Docker does. Docker
@@ -78,10 +87,12 @@ struct Box {
   /// that would end a cleanup, so this bound alone does.
   private let secondsToAnswer: Int
 
-  init(here binary: String, data: String) {
+  /// `unit` is the text of deploy/vigil.service.
+  init(here binary: String, data: String, unit: String) {
     program = binary
     self.data = data
     listen = "127.0.0.1:0"
+    environment = .only(variables(givenByTheUnit: unit))
     shell = ["sh", "-c"]
     container = nil
     secondsToAnswer = 60
@@ -92,7 +103,9 @@ struct Box {
     program = "/vigil"
     data = "/data"
     listen = "0.0.0.0:9003"
-    shell = ["docker", "exec", "-u", "65534:65534", name, "sh", "-c"]
+    environment = .ofThisProcess()
+    // -i, or the line that `command(_:given:in:)` gives does not reach the box's shell
+    shell = ["docker", "exec", "-i", "-u", "65534:65534", name, "sh", "-c"]
     container = name
     self.secondsToAnswer = secondsToAnswer
     do {
@@ -195,12 +208,31 @@ struct Box {
     end: End, text: String
   ) {
     try attempt(
-      words("kill -\(signal) $(cat \(data)/pid)"), stoppingAfter: secondsToAnswer,
-      atASignal: atASignal)
+      words("kill -\(signal) $(cat \(data)/pid)"), environment: environment,
+      stoppingAfter: secondsToAnswer, atASignal: atASignal)
   }
 
   /// `script` as the command a shell in the box runs.
-  func words(_ script: String) -> [String] { shell + [script] }
+  private func words(_ script: String) -> [String] { shell + [script] }
+
+  /// What a shell in the box prints of `script`, its errors apart; refused where it does not end with 0.
+  func said(by script: String) throws -> String {
+    try answer(words(script), environment: environment)
+  }
+
+  /// How a shell in the box ends `script`, and all it prints, with `line` on its input where one is given.
+  func outcome(of script: String, given line: String? = nil) throws -> (end: End, text: String) {
+    // a script that reads no input may end before a line is written to it, which would fail
+    guard let line else { return try attempt(words(script), environment: environment) }
+    let given = command(words(script), given: line, in: environment)
+    return try attempt(given.words, environment: given.environment)
+  }
+
+  /// A shell in the box that runs `script` on.
+  func start(_ script: String, output: String, errors: String) throws -> Running {
+    try Running(
+      words(script), environment: environment, output: .file(output), errors: .file(errors))
+  }
 
   /// The port of this machine the server answers at, whose journal says it listens at `port`.
   func port(_ port: Int) throws -> Int {
@@ -213,18 +245,30 @@ struct Box {
   }
 }
 
+/// What the unit `text` gives its server beside the settings: systemd's `PATH`, with /bin after it, which is /usr/bin on
+/// Debian and holds the `sh` of macOS, where the tests run too, and each `Environment=` of the unit. Left out are what
+/// systemd sets for `User=` (`USER`, `LOGNAME`, `HOME`, `SHELL`), what it says of itself and the `LANG` of the box: a
+/// server that needs one of them is refused here and runs there.
+private func variables(givenByTheUnit text: String) -> [String: String] {
+  let set = text.matches(of: /(?m)^Environment=([^=\n]+)=(.*)$/).map {
+    (String($0.output.1), String($0.output.2))
+  }
+  return ["PATH": "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/bin"].merging(set) { $1 }
+}
+
 /// The file the server's standard output goes to.
 struct Journal {
   let path: String
 
-  var text: String { (try? String(contentsOfFile: path, encoding: .utf8)) ?? "" }
+  /// What the server wrote so far. A file that is not there is refused too, as it is made before the server begins.
+  func read() throws -> Data { try written(asIts: "journal", to: path) }
 
   /// The first line `isWanted` takes, waited for up to `seconds`, or nil. A container's output comes through docker,
   /// some time after the server wrote it.
   func line(upTo seconds: Double, where isWanted: (JournalLine) -> Bool) throws -> JournalLine? {
     let limit = ContinuousClock.now + .seconds(seconds)
     while true {
-      if let line = try journalLines(text).first(where: isWanted) { return line }
+      if let line = try journalLines(read()).first(where: isWanted) { return line }
       if ContinuousClock.now > limit { return nil }
       try refuseIfInterrupted()
       usleep(100_000)
@@ -236,18 +280,18 @@ struct Journal {
 func smoke(_ box: Box, version: String, journal: Journal, errors: String) throws {
   let settings =
     "DATABASE_PATH=\(box.data)/vigil.db PUBLIC_URL=https://vigil.example LISTEN_ADDR=\(box.listen)"
-  let said = try answer(box.words("\(box.program) version"))
+  let said = try box.said(by: "\(box.program) version")
   guard said == "vigil \(version)" else {
     throw Refused("`vigil version` says '\(said)', not 'vigil \(version)'")
   }
-  let made = try attempt(box.words("\(settings) \(box.program) init"))
+  let made = try box.outcome(of: "\(settings) \(box.program) init")
   guard made.end == .exited(0) else {
     throw Refused("init did not make the database: \(made.text)")
   }
 
-  let server = try Running(
-    box.words("umask 027; echo $$ >\(box.data)/pid; \(settings) exec \(box.program) serve"),
-    output: .file(journal.path), errors: .file(errors))
+  let server = try box.start(
+    "umask 027; echo $$ >\(box.data)/pid; \(settings) exec \(box.program) serve",
+    output: journal.path, errors: errors)
   do {
     try askEverything(box, settings: settings, version: version, journal: journal, errors: errors)
   } catch {
@@ -256,7 +300,37 @@ func smoke(_ box: Box, version: String, journal: Journal, errors: String) throws
     throw error
   }
   try stop(server, in: box, errors: errors)
-  try refuseErrors(inJournal: journal.text)
+  try refuseErrors(inJournal: journal.read())
+  try refuseWhatStandsOnStandardError(at: errors)
+}
+
+/// Refuses what a server that has ended wrote to its standard error, the file at `path`. A good one writes nothing there:
+/// serve and the libraries it runs write to the journal, and the one line that a serve which goes on writes there says that
+/// a line of the journal is lost, which the journal then does not show. All of it is shown, as the file is deleted next.
+func refuseWhatStandsOnStandardError(at path: String) throws {
+  let errors = try written(asIts: "errors", to: path)
+  guard errors.isEmpty else {
+    throw Refused(
+      "something stands on the server's standard error, where a good run writes nothing: serve says there that a line of its "
+        + "journal is lost, and docker what went wrong with a container. Mend what it says, and run ReleaseSmoke again. It "
+        + "holds:\n\(String(decoding: errors, as: UTF8.self))")
+  }
+}
+
+/// What the server wrote as its `what` to the file at `path`, which is refused where it cannot be read, as nothing is then
+/// known of what the server wrote.
+private func written(asIts what: String, to path: String) throws -> Data {
+  do {
+    return try Data(contentsOf: URL(fileURLWithPath: path))
+  } catch {
+    let isMissing = (error as? CocoaError)?.code == .fileReadNoSuchFile
+    throw Refused(
+      "the server's \(what) cannot be read from \(path), so it is not known what the server wrote there: \(error): "
+        + (isMissing
+          ? "look for what else on this machine clears its temporary folder"
+          : "mend what the system says of it")
+        + ", and run ReleaseSmoke again")
+  }
 }
 
 /// Asks the server to end by SIGTERM, and refuses one that does not end with 0 by it within 10 s. Where this refuses
@@ -282,14 +356,21 @@ func stop(_ server: consuming Running, in box: Box, errors: String) throws {
 
 /// The end of what the server wrote to its standard error, the file at `path`, as a refusal gives it.
 private func theErrors(at path: String) -> String {
-  let end = tail(path)
-  return end.isEmpty ? "The server wrote no errors" : "The end of the server's errors:\n\(end)"
+  theEnd(ofThe: "errors", at: path)
 }
 
-/// The last lines of the file at `path`.
-private func tail(_ path: String) -> String {
-  ((try? String(contentsOfFile: path, encoding: .utf8)) ?? "")
-    .split(separator: "\n").suffix(5).joined(separator: "\n")
+/// The last lines of `what` the server wrote, the file at `path`, as a refusal gives them: that it wrote none is said of
+/// a file that was read and is empty alone. A byte that is no UTF-8 is shown as U+FFFD, and hides no other line.
+private func theEnd(ofThe what: String, at path: String) -> String {
+  let written: Data
+  do {
+    written = try Data(contentsOf: URL(fileURLWithPath: path))
+  } catch {
+    return "The server's \(what) cannot be read from \(path): \(error)"
+  }
+  if written.isEmpty { return "The server wrote no \(what)" }
+  let lines = String(decoding: written, as: UTF8.self).split(separator: "\n").suffix(5)
+  return "The end of the server's \(what):\n\(lines.joined(separator: "\n"))"
 }
 
 private func askEverything(
@@ -298,16 +379,18 @@ private func askEverything(
   guard let listening = try journal.line(upTo: 20, where: { $0.msg == "serve: listening" }),
     let port = listening.port
   else {
-    throw Refused("serve did not listen within 20 s: \(tail(errors))\n\(tail(journal.path))")
+    throw Refused(
+      "serve did not listen within 20 s\n\(theErrors(at: errors))\n\(theEnd(ofThe: "journal", at: journal.path))"
+    )
   }
   guard listening.version == version else {
     throw Refused("serve: listening says version \(listening.version ?? "none"), not \(version)")
   }
   let url = "http://127.0.0.1:\(try box.port(port))"
-  let mode = try answer(box.words("stat -c %a \(box.data)/vigil.db"))
+  let mode = try box.said(by: "stat -c %a \(box.data)/vigil.db")
   guard mode == "640" else { throw Refused("the database is mode \(mode), not 640") }
 
-  let created = try answer(box.words("\(settings) \(box.program) project create android"))
+  let created = try box.said(by: "\(settings) \(box.program) project create android")
   guard let key = created.firstMatch(of: /created android, ingest key (\S+)/)?.1 else {
     throw Refused("project create printed no ingest key")
   }
@@ -319,14 +402,15 @@ private func askEverything(
     body: "{}")
   let health = try answer(["curl", "-fsS", "\(url)/health"])
   guard health.hasPrefix("ok,") else { throw Refused("/health says '\(health)'") }
-  let token = try answer(box.words("\(settings) \(box.program) token create release-smoke"))
+  let token = try box.said(by: "\(settings) \(box.program) token create release-smoke")
   guard let secret = token.firstMatch(of: /token release-smoke \(agent\): (\S+)/)?.1 else {
     throw Refused("token create printed no token")
   }
   // the server's own port, as the box's shell reaches it
-  let asked = try attempt(
-    box.words(
-      "VIGIL_URL=http://127.0.0.1:\(port) VIGIL_TOKEN=\(secret) \(box.program) status"))
+  let asked = try box.outcome(
+    of:
+      "IFS= read -r VIGIL_TOKEN && export VIGIL_TOKEN && VIGIL_URL=http://127.0.0.1:\(port) exec \(box.program) status",
+    given: String(secret))
   // an answer's first line is its tool's name
   guard asked.end == .exited(0), asked.text.hasPrefix("status\n") else {
     throw Refused(
@@ -349,13 +433,39 @@ private func deployCheckBatch(version: String) -> String {
   """
 }
 
+/// `words` as a command that has `line` on its input, a key or a token, with the variables it runs with: those of
+/// `environment`, and the line. A program's words are every user's of the machine to read while it runs, and its input and
+/// its environment are not.
+private func command(_ words: [String], given line: String, in environment: ProgramEnvironment)
+  -> (words: [String], environment: ProgramEnvironment)
+{
+  let withTheLine: ProgramEnvironment =
+    switch environment {
+    case .ofThisProcess(let added, let leftOut):
+      .ofThisProcess(adding: added.merging(["GIVEN": line]) { $1 }, leavingOut: leftOut)
+    case .only(let variables): .only(variables.merging(["GIVEN": line]) { $1 })
+    }
+  return (
+    ["bash", "-c", #"set -o pipefail; printf '%s\n' "$GIVEN" | "$@""#, "bash"] + words, withTheLine
+  )
+}
+
 /// POSTs `body` to `url` and refuses any status but `status`.
 private func expect(_ status: Int, _ what: String, of url: String, key: String?, body: String)
   throws
 {
-  var words = ["curl", "-s", "-o", "/dev/null", "-w", "%{http_code}", url]
-  if let key { words += ["-H", "Authorization: Bearer \(key)"] }
-  words += ["-H", "Content-Type: application/json", "-d", body]
-  let got = try attempt(words).text
+  let words = [
+    "curl", "-sS", "-o", "/dev/null", "-w", "%{http_code}", url, "-H",
+    "Content-Type: application/json", "-d", body,
+  ]
+  // the status alone, without what stands on curl's standard error
+  let got: String
+  if let key {
+    let withTheKey = command(
+      words + ["-H", "@-"], given: "Authorization: Bearer \(key)", in: .ofThisProcess())
+    got = try answer(withTheKey.words, environment: withTheKey.environment)
+  } else {
+    got = try answer(words)
+  }
   guard got == String(status) else { throw Refused("\(what) was answered \(got), not \(status)") }
 }

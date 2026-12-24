@@ -31,3 +31,10 @@ func outcome(
       "\($0.key)=\($0.value)"
     }, in: folder)
 }
+
+/// Whether this is Linux, for a test of what is Linux's alone: macOS then shows it as skipped, with its reason.
+#if os(Linux)
+  let isLinux = true
+#else
+  let isLinux = false
+#endif

@@ -58,64 +58,153 @@ func sdkSurfaces(_ files: [RepositoryFile]) -> [Finding] {
   return findings
 }
 
-/// The types of the servers' SDK a server names, all in its set-up (DESIGN.md, A server's setup).
-private let serverSDKTypes = [
-  "Vigil", "Vigil.Configuration", "Vigil.Configuration.Environment", "SetUpRefusal",
-  "SetUpRefusal.Setting",
+/// Every declaration of the servers' SDK a server can name, all of its set-up, whose use DESIGN.md shows (A server's
+/// setup), each as often as it is declared: one with other parameters is written again. Behind them, what a type of them
+/// says it conforms to: `Codable` alone gives a server an `encode(to:)` that writes the configuration's key.
+let serverSDKDeclarations = [
+  "Vigil", "Vigil.run", "Vigil.stopTimeout", "Vigil.tracer", "Vigil.logHandler",
+  "Vigil.Configuration", "Vigil.Configuration.init", "Vigil.Configuration.url",
+  "Vigil.Configuration.key", "Vigil.Configuration.service", "Vigil.Configuration.version",
+  "Vigil.Configuration.environment", "Vigil.Configuration.host",
+  "Vigil.Configuration.Environment", "Vigil.Configuration.Environment.production",
+  "Vigil.Configuration.Environment.debug",
+  // the texts of it, which leave its key out
+  "Vigil.Configuration.description", "Vigil.Configuration.debugDescription",
+  "Vigil.Configuration.customMirror",
+  "SetUpRefusal", "SetUpRefusal.notAURL", "SetUpRefusal.namesAUser",
+  "SetUpRefusal.notAServersName", "SetUpRefusal.empty", "SetUpRefusal.tooLong",
+  "SetUpRefusal.tooLong.bytes", "SetUpRefusal.tooLong.most", "SetUpRefusal.notAKey",
+  "SetUpRefusal.description",
+  "SetUpRefusal.Setting", "SetUpRefusal.Setting.key", "SetUpRefusal.Setting.version",
+  "SetUpRefusal.Setting.host",
+  "Vigil: Sendable",
+  "Vigil.Configuration: Sendable", "Vigil.Configuration: CustomStringConvertible",
+  "Vigil.Configuration: CustomDebugStringConvertible", "Vigil.Configuration: CustomReflectable",
+  "Vigil.Configuration.Environment: Sendable",
+  "SetUpRefusal: Error", "SetUpRefusal: Equatable", "SetUpRefusal: CustomStringConvertible",
+  "SetUpRefusal.Setting: Sendable",
 ]
 
-/// A server's code calls swift-log and swift-distributed-tracing, and names no span or handler of the SDK's: a type of its
-/// own that is public is one more a server may come to hold, which no later version could change.
-func serverSDKSurface(_ files: [RepositoryFile]) -> [Finding] {
+/// A server's code calls swift-log and swift-distributed-tracing, and names no span or handler of the SDK's: whatever else
+/// is public, a type, a member or what an extension adds to another package's type, is one more name a server may come to
+/// hold, which no later version could change. The set-up is what `setUp` lists, as `serverSDKDeclarations` does. A conformance
+/// is read where a type that the files declare public, or an extension of one, says it, whether or not the protocol is
+/// public: what an extension says of another package's type is not.
+func serverSDKSurface(_ files: [RepositoryFile], setUp: [String]) -> [Finding] {
   let sources = files.filter {
     $0.path.hasPrefix(serverSDKFolder) && $0.fileExtension == ".swift"
   }
-  let types = sources.flatMap { file in
-    swiftTypes(file.text).map { (name: $0.name, line: $0.line, path: file.path) }
-  }
-  let list = "serverSDKTypes in checks/Sources/GateChecks/SDKSurface.swift"
-  let others = types.filter { !serverSDKTypes.contains($0.name) }.map {
-    finding(
-      $0.path, $0.line,
-      "shows a server the type \($0.name), which is none of its set-up: take `public` from it (a server is given a "
-        + "`some Tracer` and a `some LogHandler`), or add it to \(list) where it is of the set-up in DESIGN.md"
-    )
-  }
-  let missing = serverSDKTypes.filter { name in !types.contains { $0.name == name } }.map {
-    Finding(
-      place: serverSDKFolder,
-      message:
-        "shows a server no type \($0), which its set-up names: make it `public`, or take it from \(list) and from the "
-        + "set-up in DESIGN.md")
-  }
-  return others + missing
-}
-
-/// What the Swift SDK's files hold so that an app's queue has the limits `Limits.app` names, a batch's of them
-/// VigilWire's: the SDK's tests give limits of their own, so none fails when an app's batch is held to another number.
-let swiftBatchLimits = [
-  (
-    path: swiftSDKFolder + "LogQueue.swift", text: "static let app = Limits(batch: batchLimitBytes,"
-  ),
-  (path: swiftSDKFolder + "LogQueue.swift", text: "limits: Limits = .app"),
-  (path: swiftSDKFolder + "Recorder.swift", text: "limits: LogQueue.Limits = .app"),
-]
-
-/// An SDK seals no batch past ingest's limit, or every such batch is refused and its lines are lost: the Swift SDK holds
-/// one to VigilWire's own constant, and the Android SDK's number is compared with it (`sharedValues`).
-func swiftLimits(_ files: [RepositoryFile]) -> [Finding] {
-  var findings: [Finding] = []
-  for (path, text) in swiftBatchLimits
-  where files.first(where: { $0.path == path })?.text.contains(text) != true {
-    findings.append(
+  if sources.isEmpty {
+    return [
       Finding(
-        place: path,
+        place: "git ls-files",
         message:
-          "holds no `\(text)`: hold an app's batches to VigilWire's number, which ingest refuses a batch past, or "
-          + "correct swiftBatchLimits in checks/Sources/GateChecks/SDKSurface.swift if it moved"
-      ))
+          "names no Swift file under \(serverSDKFolder), want the servers' SDK's sources, so the check of its surface reads "
+          + "none: run RunGateChecks from the repository's root, or correct serverSDKFolder in "
+          + "checks/Sources/GateChecks/SDKSurface.swift if they moved")
+    ]
+  }
+  let list = "serverSDKDeclarations in checks/Sources/GateChecks/SDKSurface.swift"
+  let read = sources.map { (path: $0.path, declarations: swiftDeclarations($0.text)) }
+  let names = Set(read.flatMap { $0.declarations.names.map(\.name) })
+  // each name with every place that shows it, in the order of the files
+  var shown: [(name: String, places: [(path: String, line: Int)])] = []
+  for (path, declarations) in read {
+    let conformances = declarations.conformances.map {
+      // an extension may name the type with its module
+      (type: String($0.type.trimmingPrefix("VigilServer.")), name: $0.name, line: $0.line)
+    }.filter { names.contains($0.type) }.map { (name: "\($0.type): \($0.name)", line: $0.line) }
+    for (name, line) in declarations.names + conformances {
+      if let known = shown.firstIndex(where: { $0.name == name }) {
+        shown[known].places.append((path, line))
+      } else {
+        shown.append((name, [(path, line)]))
+      }
+    }
+  }
+  var missing = setUp
+  var findings: [Finding] = []
+  for (name, places) in shown {
+    let listed = missing.count { $0 == name }
+    for _ in places {
+      if let one = missing.firstIndex(of: name) { missing.remove(at: one) }
+    }
+    if places.count <= listed { continue }
+    // which of them is the set-up's is not known here
+    let each = places.map { "\($0.path):\($0.line)" }.joined(separator: " and ")
+    findings.append(
+      finding(
+        places[0].path, places[0].line,
+        "shows a server \(name)"
+          + (places.count == 1 ? "" : " \(places.count) times, at \(each)")
+          + (listed == 0
+            ? ", which is none of its set-up: "
+            : ", where its set-up names \(listed): of the rest, ")
+          + (name.contains(": ")
+            ? "take what stands after the colon away from the type, as what a public protocol brings it is public"
+            : "take `public` away (a server is given a `some Tracer` and a `some LogHandler`)")
+          + ", or add it to \(list) where a server sets vigil up by it"
+          + (name.contains(": ")
+            ? ", or where the protocol is not public, which shows a server nothing and which this check does not tell"
+            : "")))
   }
   return findings
+    + missing.map {
+      Finding(
+        place: serverSDKFolder,
+        message:
+          "shows a server no \($0), which its set-up names: declare it (a declaration `public`), or take it from \(list), "
+          + "and from DESIGN.md where that shows it")
+    }
+}
+
+/// An SDK seals no batch past ingest's limit, or every such batch is refused and its lines are lost: the Swift SDK holds
+/// one to VigilWire's own constant, and the Android SDK's number is compared with it (`sharedValues`). The SDK's tests give
+/// limits of their own, so none fails when an app's batch is held to another number. A value of `LogQueue.Limits` is made by
+/// its initializer alone, so it is enough that each argument `batch:` in the SDK is that constant, wherever a value goes from
+/// there. Not seen are another initializer of the type, which assigns `self.batch` itself, a `batch` that is a `var`, which
+/// may have a default or be assigned later, and the initializer called by its full name, `Limits.init(batch:queue:)`.
+func swiftLimits(_ files: [RepositoryFile]) -> [Finding] {
+  let wanted = "batchLimitBytes"
+  let sources = files.filter { $0.path.hasPrefix(swiftSDKFolder) && $0.fileExtension == ".swift" }
+  var count = 0
+  var findings: [Finding] = []
+  for source in sources {
+    let tree = Parser.parse(source: source.text)
+    let batches = BatchArguments(viewMode: .sourceAccurate)
+    batches.walk(tree)
+    count += batches.arguments.count
+    let converter = SourceLocationConverter(fileName: "", tree: tree)
+    for argument in batches.arguments where argument.expression.trimmedDescription != wanted {
+      findings.append(
+        finding(
+          source.path, converter.location(for: argument.positionAfterSkippingLeadingTrivia).line,
+          "gives `batch: \(argument.expression.trimmedDescription)`, want `batch: \(wanted)`, VigilWire's number, which "
+            + "ingest refuses an app's batch past: write that, or give the argument another name where it is no batch's "
+            + "limit"))
+    }
+  }
+  guard count > 0 else {
+    return [
+      Finding(
+        place: swiftSDKFolder,
+        message:
+          "gives no argument `batch:`, want `batch: \(wanted)` where the limits of an app's queue are made, so the check of "
+          + "them reads none: write it, or correct swiftLimits in checks/Sources/GateChecks/SDKSurface.swift if they are "
+          + "made otherwise")
+    ]
+  }
+  return findings
+}
+
+/// The arguments `batch:` of every call.
+private final class BatchArguments: SyntaxVisitor {
+  var arguments: [LabeledExprSyntax] = []
+
+  override func visit(_ node: LabeledExprSyntax) -> SyntaxVisitorContinueKind {
+    if node.label?.text == "batch" { arguments.append(node) }
+    return .visitChildren
+  }
 }
 
 // MARK: - Kotlin, read by its declarations' keywords
@@ -347,27 +436,32 @@ func kotlinSeverities(_ source: String) -> [String] {
 
 // MARK: - Swift, read as Swift
 
-/// Every declaration of `source` an app can name, by its enclosing types' names and its own, in lower case: one that
-/// says `public` or `open`, or sits in a public extension or protocol, and a public enum's cases with the labels of
-/// their values, as Kotlin's enum entries and a sealed type's classes with their properties are.
+/// The names of `swiftDeclarations` in lower case, as `kotlinSurface` gives Kotlin's.
 func swiftSurface(_ source: String) -> [String] {
-  let surface = SwiftSurface(viewMode: .sourceAccurate)
-  surface.walk(Parser.parse(source: source))
-  return surface.names
+  swiftDeclarations(source).names.map { $0.name.lowercased() }
 }
 
-/// Those of `swiftSurface` that are types, an alias among them, each in its own letter case with its line.
-func swiftTypes(_ source: String) -> [(name: String, line: Int)] {
+/// Every declaration of `source` that who takes the package can name, by its enclosing types' names and its own, with its
+/// line: one that says `public` or `open`, or sits in a public extension or protocol, and a public enum's cases with the
+/// labels of their values, as Kotlin's enum entries and a sealed type's classes with their properties are. A module
+/// imported by `@_exported`, whose every name is given on, is one by its own name. `conformances` are what each type, public
+/// or not, and each extension names after its colon, as it is written there.
+func swiftDeclarations(_ source: String) -> (
+  names: [(name: String, line: Int)], conformances: [(type: String, name: String, line: Int)]
+) {
   let tree = Parser.parse(source: source)
   let surface = SwiftSurface(viewMode: .sourceAccurate)
   surface.walk(tree)
   let converter = SourceLocationConverter(fileName: "", tree: tree)
-  return surface.types.map { ($0.name, converter.location(for: $0.position).line) }
+  return (
+    surface.names.map { ($0.name, converter.location(for: $0.position).line) },
+    surface.conformances.map { ($0.type, $0.name, converter.location(for: $0.position).line) }
+  )
 }
 
 private final class SwiftSurface: SyntaxVisitor {
-  var names: [String] = []
-  var types: [(name: String, position: AbsolutePosition)] = []
+  var names: [(name: String, position: AbsolutePosition)] = []
+  var conformances: [(type: String, name: String, position: AbsolutePosition)] = []
   /// The enclosing types' names, whether a member that says no access is public there, and whether the type is a
   /// public enum, whose cases are.
   var scopes: [(name: String, membersArePublic: Bool, casesArePublic: Bool)] = []
@@ -376,45 +470,54 @@ private final class SwiftSurface: SyntaxVisitor {
     // `private(set) public var` is public; its setter's access is no access of its own
     let access = modifiers.filter { $0.detail == nil }.map(\.name.text)
     return access.contains { ["public", "open"].contains($0) }
-      || (!access.contains { ["private", "fileprivate", "internal"].contains($0) }
+      || (!access.contains { ["private", "fileprivate", "internal", "package"].contains($0) }
         && scopes.last?.membersArePublic == true)
   }
 
-  func qualified(_ name: String) -> String { inItsOwnCase(name).lowercased() }
-
-  func inItsOwnCase(_ name: String) -> String {
-    (scopes.map(\.name) + [name]).joined(separator: ".")
+  /// Adds the member `name` of the enclosing types, which `token` declares.
+  func append(_ name: String, at token: TokenSyntax) {
+    names.append(
+      (
+        (scopes.map(\.name) + [name]).joined(separator: "."),
+        token.positionAfterSkippingLeadingTrivia
+      ))
   }
 
   func enter(
-    _ name: TokenSyntax, _ modifiers: DeclModifierListSyntax, membersArePublic: Bool,
-    isEnum: Bool = false
+    _ name: TokenSyntax, _ modifiers: DeclModifierListSyntax,
+    _ inheritance: InheritanceClauseSyntax?, membersArePublic: Bool, isEnum: Bool = false
   ) {
     let isPublic = isPublic(modifiers)
     if isPublic {
-      append(type: name)
+      append(name.text, at: name)
     }
     scopes.append((name.text, membersArePublic && isPublic, isEnum && isPublic))
+    appendConformances(inheritance)
   }
 
-  func append(type name: TokenSyntax) {
-    names.append(qualified(name.text))
-    types.append((inItsOwnCase(name.text), name.positionAfterSkippingLeadingTrivia))
+  /// Adds what the type whose scope was just entered names after its colon.
+  func appendConformances(_ inheritance: InheritanceClauseSyntax?) {
+    for inherited in inheritance?.inheritedTypes ?? [] {
+      conformances.append(
+        (
+          scopes.map(\.name).joined(separator: "."), inherited.type.trimmedDescription,
+          inherited.positionAfterSkippingLeadingTrivia
+        ))
+    }
   }
 
   override func visit(_ node: EnumDeclSyntax) -> SyntaxVisitorContinueKind {
-    enter(node.name, node.modifiers, membersArePublic: false, isEnum: true)
+    enter(node.name, node.modifiers, node.inheritanceClause, membersArePublic: false, isEnum: true)
     return .visitChildren
   }
 
   override func visit(_ node: EnumCaseDeclSyntax) -> SyntaxVisitorContinueKind {
     guard scopes.last?.casesArePublic == true else { return .skipChildren }
     for element in node.elements {
-      let name = qualified(element.name.text)
-      names.append(name)
+      append(element.name.text, at: element.name)
       for value in element.parameterClause?.parameters ?? [] {
         if let label = value.firstName, label.tokenKind != .wildcard {
-          names.append("\(name).\(label.text.lowercased())")
+          append("\(element.name.text).\(label.text)", at: label)
         }
       }
     }
@@ -423,25 +526,25 @@ private final class SwiftSurface: SyntaxVisitor {
   override func visitPost(_ node: EnumDeclSyntax) { scopes.removeLast() }
 
   override func visit(_ node: StructDeclSyntax) -> SyntaxVisitorContinueKind {
-    enter(node.name, node.modifiers, membersArePublic: false)
+    enter(node.name, node.modifiers, node.inheritanceClause, membersArePublic: false)
     return .visitChildren
   }
   override func visitPost(_ node: StructDeclSyntax) { scopes.removeLast() }
 
   override func visit(_ node: ClassDeclSyntax) -> SyntaxVisitorContinueKind {
-    enter(node.name, node.modifiers, membersArePublic: false)
+    enter(node.name, node.modifiers, node.inheritanceClause, membersArePublic: false)
     return .visitChildren
   }
   override func visitPost(_ node: ClassDeclSyntax) { scopes.removeLast() }
 
   override func visit(_ node: ActorDeclSyntax) -> SyntaxVisitorContinueKind {
-    enter(node.name, node.modifiers, membersArePublic: false)
+    enter(node.name, node.modifiers, node.inheritanceClause, membersArePublic: false)
     return .visitChildren
   }
   override func visitPost(_ node: ActorDeclSyntax) { scopes.removeLast() }
 
   override func visit(_ node: ProtocolDeclSyntax) -> SyntaxVisitorContinueKind {
-    enter(node.name, node.modifiers, membersArePublic: true)
+    enter(node.name, node.modifiers, node.inheritanceClause, membersArePublic: true)
     return .visitChildren
   }
   override func visitPost(_ node: ProtocolDeclSyntax) { scopes.removeLast() }
@@ -450,37 +553,59 @@ private final class SwiftSurface: SyntaxVisitor {
   override func visit(_ node: ExtensionDeclSyntax) -> SyntaxVisitorContinueKind {
     let isPublic = node.modifiers.contains { $0.name.text == "public" }
     scopes.append((node.extendedType.trimmedDescription, isPublic, false))
+    appendConformances(node.inheritanceClause)
     return .visitChildren
   }
   override func visitPost(_ node: ExtensionDeclSyntax) { scopes.removeLast() }
 
   override func visit(_ node: FunctionDeclSyntax) -> SyntaxVisitorContinueKind {
-    if isPublic(node.modifiers) { names.append(qualified(node.name.text)) }
+    if isPublic(node.modifiers) { append(node.name.text, at: node.name) }
     return .skipChildren
   }
 
   override func visit(_ node: InitializerDeclSyntax) -> SyntaxVisitorContinueKind {
-    if isPublic(node.modifiers) { names.append(qualified("init")) }
+    if isPublic(node.modifiers) { append("init", at: node.initKeyword) }
     return .skipChildren
   }
 
   override func visit(_ node: SubscriptDeclSyntax) -> SyntaxVisitorContinueKind {
-    if isPublic(node.modifiers) { names.append(qualified("subscript")) }
+    if isPublic(node.modifiers) { append("subscript", at: node.subscriptKeyword) }
     return .skipChildren
   }
 
   override func visit(_ node: VariableDeclSyntax) -> SyntaxVisitorContinueKind {
     guard isPublic(node.modifiers) else { return .skipChildren }
     for binding in node.bindings {
-      if let name = binding.pattern.as(IdentifierPatternSyntax.self)?.identifier.text {
-        names.append(qualified(name))
+      for name in identifiers(in: binding.pattern) {
+        append(name.text, at: name)
       }
     }
     return .skipChildren
   }
 
+  /// The one name of `pattern`, or each of a tuple's.
+  private func identifiers(in pattern: PatternSyntax) -> [TokenSyntax] {
+    if let tuple = pattern.as(TuplePatternSyntax.self) {
+      return tuple.elements.flatMap { identifiers(in: $0.pattern) }
+    }
+    return pattern.as(IdentifierPatternSyntax.self).map { [$0.identifier] } ?? []
+  }
+
+  override func visit(_ node: MacroDeclSyntax) -> SyntaxVisitorContinueKind {
+    if isPublic(node.modifiers) { append(node.name.text, at: node.name) }
+    return .skipChildren
+  }
+
+  override func visit(_ node: ImportDeclSyntax) -> SyntaxVisitorContinueKind {
+    let isGivenOn = node.attributes.contains {
+      $0.as(AttributeSyntax.self)?.attributeName.trimmedDescription == "_exported"
+    }
+    if isGivenOn { append(node.path.trimmedDescription, at: node.importKeyword) }
+    return .skipChildren
+  }
+
   override func visit(_ node: TypeAliasDeclSyntax) -> SyntaxVisitorContinueKind {
-    if isPublic(node.modifiers) { append(type: node.name) }
+    if isPublic(node.modifiers) { append(node.name.text, at: node.name) }
     return .skipChildren
   }
 }
