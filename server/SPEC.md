@@ -503,7 +503,8 @@ over together (two MetricKit payloads, a launch's exit records) is kept and sent
 start's among them, seals what is pending, deletes the oldest batches past that limit, and then sends. It does so
 whether vigil answers, fails or has not answered yet, so neither an app that logs faster than its batches go nor
 launches that each end before their first answer fill a device. The batch being sent is never among them, as its answer
-alone deletes it, but its bytes count. An answer that comes slowly or never ends fails its send, as it would hold up every other of the launch: the Swift
+alone deletes it, but its bytes count. The apps' SDKs read an answer up to `maxAnswerBytes` (`MAX_ANSWER_BYTES`), as what answers may be no vigil, and each SDK says at most
+`maxReasonBytes` of its words. An answer that comes slowly or never ends fails its send, as it would hold up every other of the launch: the Swift
 SDK gives a whole call `callTimeout`, the Android SDK the answer `ANSWER_TIMEOUT_MS` once the request is written. Each SDK waits a failure's backoff out by a monotonic clock, so a device's date set
 back holds no send up, and awaits vigil's answer beside the queue or the thread that writes, one call at a time: a line,
 an operation's begin and end and a platform's report that come while a send is under way are on the disk before its

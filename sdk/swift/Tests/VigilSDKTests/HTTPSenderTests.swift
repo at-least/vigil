@@ -183,6 +183,33 @@ private final class StubProtocol: URLProtocol {
     #expect(try await sender().send(batch) == .refused("no detail"))
   }
 
+  /// An answer's words are its writer's: a letter with 30,000 marks is one Character, and what a line carries of it is
+  /// bounded in bytes.
+  @Test func aReasonIsCutByItsBytes() async throws {
+    let marks = String(repeating: "\u{301}", count: 30_000)
+    StubProtocol.answer = (400, refusal(400, "e" + marks))
+    guard case .refused(let reason) = try await sender().send(batch) else {
+      Issue.record("a 400 is refused")
+      return
+    }
+    // by bytes, as == takes a Character of so many marks long
+    #expect(reason.utf8.count == 199)
+    #expect(reason.utf8.elementsEqual(("e" + String(repeating: "\u{301}", count: 99)).utf8))
+  }
+
+  /// Whatever answers at vigil's address would be held whole in the app's memory: one past the most that is read stored
+  /// nothing, a 400 too, which is not vigil's then.
+  @Test(arguments: [200, 400, 502]) func anAnswerPastTheMostIsReadNoFurtherAndIsLater(status: Int)
+    async throws
+  {
+    StubProtocol.answer = (status, String(repeating: "x", count: 64 << 10))
+    let kept = try await sender().send(batch)
+    #expect(kept != .later("http \(status): an answer past 65536 bytes"), "one at the most is read")
+    StubProtocol.answer = (status, String(repeating: "x", count: 1 << 20))
+    #expect(
+      try await sender().send(batch) == .later("http \(status): an answer past 65536 bytes"))
+  }
+
   /// No later try could write it either, so the recorder drops it, with a line that names the field.
   @Test func aBatchJSONCannotHoldIsRefusedWithItsFieldAndWhy() async throws {
     var unwritable = batch

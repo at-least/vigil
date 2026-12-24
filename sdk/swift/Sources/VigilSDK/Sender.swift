@@ -39,8 +39,9 @@ struct HTTPSender: Sender {
     return URLSession(configuration: configuration)
   }
 
-  /// The most of a reason a line carries: a proxy's page is said as it is, cut short.
-  private static let maxReasonCharacters = 200
+  /// The most bytes of a reason a line carries: a proxy's page is said as it is, cut short. Of bytes, as one Character
+  /// may be a letter with any number of marks.
+  private static let maxReasonBytes = 200
 
   func send(_ batch: API.SendRecords.Input) async -> Sent {
     await answer { (transport) async throws(Call) in
@@ -83,7 +84,7 @@ struct HTTPSender: Sender {
 
   /// What an answer that stored nothing means for the call, its reason cut short.
   private static func answered(_ status: Int, reason: String) -> Sent {
-    let reason = reason.isEmpty ? "an empty body" : String(reason.prefix(maxReasonCharacters))
+    let reason = reason.isEmpty ? "an empty body" : cutBytes(reason, to: maxReasonBytes)
     return switch status {
     case 200: .later("http 200: not vigil's answer: \(reason)")
     case 400: .refused(reason)
@@ -102,22 +103,37 @@ private struct Transport: OneRPCSignedInTransport {
     let description: String
   }
 
+  /// The most bytes of an answer that are read: vigil's settings are far under it, and whatever else answers at its
+  /// address would be held whole in the app's memory.
+  private static let maxAnswerBytes = 64 << 10
+
   func send(_ request: OneRPCRequest) async throws(Failure) -> OneRPCResponse {
     var http = URLRequest(url: base.appendingPathComponent(request.path))
     http.httpMethod = request.verb.rawValue
     http.setValue("application/json", forHTTPHeaderField: "Content-Type")
     http.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization")
     http.httpBody = request.body
-    let answer: (Data, URLResponse)
     do {
-      answer = try await session.data(for: http, delegate: NoRedirects())
+      let (bytes, answer) = try await session.bytes(for: http, delegate: NoRedirects())
+      guard let response = answer as? HTTPURLResponse else {
+        throw Failure(description: "no HTTP response")
+      }
+      var body = Data()
+      for try await byte in bytes {
+        guard body.count < Self.maxAnswerBytes else {
+          bytes.task.cancel()
+          throw Failure(
+            description:
+              "http \(response.statusCode): an answer past \(Self.maxAnswerBytes) bytes")
+        }
+        body.append(byte)
+      }
+      return OneRPCResponse(status: response.statusCode, body: body)
+    } catch let failure as Failure {
+      throw failure
     } catch {
       throw Failure(description: error.localizedDescription)
     }
-    guard let response = answer.1 as? HTTPURLResponse else {
-      throw Failure(description: "no HTTP response")
-    }
-    return OneRPCResponse(status: response.statusCode, body: answer.0)
   }
 }
 

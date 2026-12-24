@@ -115,7 +115,7 @@ internal class HttpSender(
 
     /** What an answer that stored nothing means for the batch, its reason cut short. */
     private fun answered(status: Int, reason: String): Sent {
-        val said = cut(reason, MAX_REASON_CHARS)
+        val said = cutBytes(reason, MAX_REASON_BYTES)
         return when (status) {
             200 -> Sent.Later("http 200: not vigil's answer: $said")
             400 -> Sent.Refused(said)
@@ -182,7 +182,7 @@ internal class HttpSender(
         const val ANSWER_TIMEOUT_MS = 60_000L
         val HTTP_SCHEMES = setOf("http", "https")
         const val MAX_ANSWER_BYTES = 64 * 1024
-        const val MAX_REASON_CHARS = 200
+        const val MAX_REASON_BYTES = 200
     }
 }
 

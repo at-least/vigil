@@ -174,6 +174,48 @@ func swiftSDKWaits(_ files: [RepositoryFile]) -> [Finding] {
   }
 }
 
+/// A text cut by a number of Characters in the Swift sources of the SDKs, as far as the constant's name tells it: one
+/// Character is a letter with any number of marks, so such a cut bounds no bytes.
+func cutsByCharacters(_ files: [RepositoryFile]) -> [Finding] {
+  files.filter {
+    ($0.path.hasPrefix(swiftSDKFolder) || $0.path.hasPrefix(serverSDKFolder))
+      && $0.fileExtension == ".swift"
+  }.flatMap {
+    let tree = Parser.parse(source: $0.text)
+    let cuts = CharacterCuts(path: $0.path, tree: tree)
+    cuts.walk(tree)
+    return cuts.findings
+  }
+}
+
+private final class CharacterCuts: SyntaxVisitor {
+  let path: String
+  let converter: SourceLocationConverter
+  var findings: [Finding] = []
+
+  init(path: String, tree: SourceFileSyntax) {
+    self.path = path
+    converter = SourceLocationConverter(fileName: path, tree: tree)
+    super.init(viewMode: .all)
+  }
+
+  override func visit(_ node: FunctionCallExprSyntax) -> SyntaxVisitorContinueKind {
+    if let member = node.calledExpression.as(MemberAccessExprSyntax.self),
+      member.declName.baseName.text == "prefix",
+      let limit = node.arguments.first?.expression.trimmedDescription, limit.hasSuffix("Characters")
+    {
+      let location = member.declName.startLocation(converter: converter)
+      findings.append(
+        Finding(
+          place: "\(path):\(location.line):\(location.column)",
+          message:
+            "a text cut to \(limit) has no bound in bytes, as one Character is a letter with any number of marks: write "
+            + "cutBytes(text, to: a constant named …Bytes)"))
+    }
+    return .visitChildren
+  }
+}
+
 private final class BlockingCalls: SyntaxVisitor {
   let path: String
   let converter: SourceLocationConverter

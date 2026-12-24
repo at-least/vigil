@@ -476,6 +476,27 @@ func aJSONDecoderOfNoFunctionIsToBeMovedIntoOne(_ member: String) throws {
   #expect(places(in: "sdk/swift/Tests/VigilSDKTests/RecorderTests.swift") == [])
 }
 
+/// One Character may be a letter with 100,000 marks. The check is one of those the gate runs.
+@Test func aTextCutByCharactersIsRefusedInTheSDKs() async {
+  let text = """
+    let few = rows.prefix(maxRows)
+    let cut = String(reason.prefix(maxReasonCharacters))
+    let other = reason.prefix(Self.maxNameCharacters)
+    """
+  func places(in path: String) async -> [String] {
+    await check([RepositoryFile(path: path, text: text)]).map(\.place).filter {
+      $0.hasPrefix(path + ":")
+    }
+  }
+  for path in [
+    "sdk/swift/Sources/VigilSDK/Sender.swift",
+    "sdk/swift-server/Sources/VigilServer/Sender.swift",
+  ] {
+    #expect(await places(in: path) == ["\(path):2:25", "\(path):3:20"])
+  }
+  #expect(await places(in: "server/Sources/Reports/Text.swift") == [])
+}
+
 /// The check is one of those the gate runs over the repository's files.
 @Test func theGateReadsTheAppsSDKForBlockingWaits() async {
   let path = "sdk/swift/Sources/VigilSDK/Recorder.swift"

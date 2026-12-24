@@ -179,6 +179,8 @@ class HttpSenderTest {
             Sent.Refused("<html>Bad Request</html>" + " ".repeat(176)),
             sender.send(batch),
         )
+        errorBody = "購".repeat(100)
+        assertEquals("200 bytes, not characters", Sent.Refused("購".repeat(66)), sender.send(batch))
     }
 
     @Test
