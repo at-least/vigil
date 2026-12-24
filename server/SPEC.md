@@ -1820,8 +1820,9 @@ Each was met in the Go server this one replaces or in the Swift ports, but 16, w
     swift-syntax check refusing `import Logging` and `Logger(` outside Journal, HTTP, the executable's entry and
     TracedServer, which logs as a user's server does, and by an acceptance test that every line serve writes parses as
     JSON with the common keys.
-13. **Code only Linux's Foundation accepts.** The gate runs on Linux and on macOS, and the two Foundations differ: a
-    for-in over a FileManager directory enumerator builds on Linux and is refused by macOS's in async code. Held by a
+13. **Code only Linux's Foundation accepts.** The server runs on Linux, and a contributor on a Mac builds and runs it too.
+    The two Foundations differ: a for-in over a FileManager directory enumerator builds on Linux and is refused by macOS's
+    in async code. Held by the gate's build of every target, the tests' too, on macOS, and before that, on Linux, by a
     swift-syntax check refusing a for-in over `enumerator(…)`, or a name bound to one, unless it iterates `.allObjects`.
     Foundation on macOS also brings in the Objective-C runtime's types (`Method`, `Ivar`, `Category`, `Protocol`, `IMP`,
     `Selector`, `ObjCBool`, `objc_property_t`), so a top-level type of one of those names builds on Linux and is
@@ -1890,19 +1891,22 @@ Each was met in the Go server this one replaces or in the Swift ports, but 16, w
 
 ## 8. How it is verified
 
-- **Acceptance tests** are the `AcceptanceTests` target, whose only dependencies are `VigilHarness` (starts the built
+- **Acceptance tests** are the `AcceptanceTests` target and, on macOS alone, `MacAcceptanceTests`, which holds those that
+  need `VigilSDK` (an app's client of the same HTTP surface: its queue and sender against the server) or a simulator.
+  What they send, ask and wait for in the same way is `AcceptanceFixtures`. Their only other dependencies are `VigilHarness` (starts the built
   `vigil` binary, server/.build/debug/vigil, which `swift test` builds, by posix_spawn (hazard 15), on a free port with
   a SQLite file and a `BLOB_DIR` of the test's own, and runs systemd's notify socket in process, on POSIX sockets, as
   only HTTP and Outbound take NIO), `VigilWire` and `VigilServerWire` (to build an app's and a server's batches),
-  `VigilServer` and the `Tracing` it is called by (a server's client of the same HTTP surface) and, on macOS,
-  `VigilSDK` (an app's: its queue and sender against the server). They go in
+  `VigilServer` and the `Tracing` it is called by (a server's client of that surface); each target's are
+  `acceptanceTargetsMayTake` (checks/Sources/GateChecks/Roles.swift). They go in
   through HTTP and the CLI and read back through them, or, what no tool answers, by RUNBOOK.md's queries on the
   run's database. Every process of a test's folder reads the test's own clock
   (`ServerClock`), which stands still until the test moves it, so no test rests on how long its steps take; a test that
   reads back lines a real device stamped, as the iOS app's does, runs its server on the machine's
   (`withServerOnTheMachinesClock`). At most `testsAtOnce` of the server's tests hold a folder at once (`withFolder`),
   these with their servers and the unit tests that write files alike; the rest wait. The gate's import and manifest checks
-  keep AcceptanceTests from Store, Blobs, OneSQLite or a decision target. They are written from this file.
+  keep all three targets from Store, Blobs, OneSQLite or a decision target; they run on Linux, where the manifest names
+  the Mac's target for them alone, and refuse a folder of the server's Sources/ or Tests/ that is no target's. They are written from this file.
 - **Each acceptance test is seen failing** on a planted mutation of the code that decides it, before its stage is
   committed.
 - **Unit tests** of the decision targets take values and no database. `Store` tests and `Service`'s, which hold what a
@@ -1910,14 +1914,14 @@ Each was met in the Go server this one replaces or in the Swift ports, but 16, w
   under server/testdata.
 - **A test's files**: a test of any package that writes one makes it in a folder of its own, deleted at the test's end,
   passed or failed, and closes a store before that. The two SDKs' own tests end each recorder before that too; those of
-  AcceptanceTests that run the Swift SDK end none, and rest on all it held having been sent. The server's take the
+  MacAcceptanceTests end none, and rest on all it held having been sent. The server's take the
   folder by VigilHarness's `withFolder`, checks/'s by TestFolder's, the Swift SDK's by the trait `.ownFolder`, which its
   `temporaryDirectory()` asks for, and the Kotlin ones by JUnit's `TemporaryFolder` rule with `assureDeletion()`. A
   folder that cannot be deleted fails the test. The repository's checks refuse a test that takes the temporary folder
   itself.
 - **The API**: GenerateAPITests holds the generated files to the schemas of sdk/swift/Schema, and OneRPC's own tests
   hold its wire format on Linux's and Apple's Foundation and in Kotlin; `Ingest.plan`'s unit tests hold what ingest
-  refuses, skips and counts; AcceptanceTests on macOS (the SDK is Apple's alone) runs the Swift SDK's real queue and
+  refuses, skips and counts; MacAcceptanceTests (the SDK is Apple's alone) runs the Swift SDK's real queue and
   sender against a harness server of its own: what it stores, what it refuses, and the recorded iPhone payload passed
   through the subscriber's path, a new error whose brief names the frames of the fixture dSYM.
 - **The status**: the `status` tool and the head of `findings` through the CLI and MCP (AcceptanceTests), its lines
@@ -1954,14 +1958,16 @@ Each was met in the Go server this one replaces or in the Swift ports, but 16, w
   started and not yet named, and writes itself over the crash in the record of one that has ended and is still held, and
   `pidof` finds neither. A count that is not the expected one, or a group that never comes, prints each stored batch's
   journal line, the activity manager's lines of the app's process starts and deaths, and the exit records.
-- **iOS on a Mac**: a simulator gets no MetricKit, so the Mac runs `swift test` of the SDK, and AcceptanceTests'
-  `theIOSAppsReleaseStepAndLaunchReachTheServer` generates the e2e app (e2e/ios/project.yml, by xcodegen, into an
-  ignored project), builds it with the SDK from the root Package.swift, runs its release step (e2e/ios/release.sh: the
+- **iOS on a Mac**: a simulator gets no MetricKit, so the Mac runs `swift test` of the SDK, and MacAcceptanceTests'
+  `theIOSAppsReleaseStepAndLaunchReachTheServer` takes the e2e app that two checks of the gate built before it, as a
+  simulator is one turn of the Mac's, for which other repositories wait: `ios-project` generates it (e2e/ios/project.yml, by
+  xcodegen, into an ignored project) and `ios-app` builds it with the SDK from the root Package.swift. An app that is not
+  there or is older than its sources fails the test. The test runs its release step (e2e/ios/release.sh: the
   dSYM's DWARF uploaded, the release registered) against a harness server on the Mac, installs it on the simulator
   `VIGIL_SIMULATOR` names, launches it, and reads its lines back, the error it logged as a group of its `#fileID` and
   `#function` that crashed no session, and no setup gap. The gate's `tests-on-macos` step makes that simulator for the
   run and deletes it after (one-gate.json's `simulator`); run by hand with none, the test fails with the command that
-  gives it one; the recorded iPhone payload goes through the SDK's subscriber path in
+  gives it one, and it says on standard output how long each of its stages took; the recorded iPhone payload goes through the SDK's subscriber path in
   `aMetricKitCrashSentByTheSwiftSDKIsBriefedWithItsFrames`. A person checks a real device's crash after each SDK
   release, and its payload is recorded as new testdata.
 - **The release binary**: checks/'s ReleaseSmoke builds what the box runs (scripts/release-build.sh: the release configuration
@@ -1986,8 +1992,10 @@ Each was met in the Go server this one replaces or in the Swift ports, but 16, w
   would run on past a mistake: the package checks/, its own so the server never links swift-syntax, its tests run
   before it judges anything, with a planted case of each rule. checks/ and the server are built with SwiftPM's native
   build system (the Swift SDK and the servers' SDK with the default one, as an app and a user's server build them), deprecated but rebuilding an edit in seconds
-  where the default one's planning alone takes about 10. The server's tests are a step for each system, as each builds
-  and runs some that the other does not, so a pass names the tests it left. The servers' SDK's own tests are one step, run
+  where the default one's planning alone takes about 10. The server's tests run on Linux, where
+  the server does, as do the repository's checks, the plants and `ReaderFuzz`. macOS builds the server with all its tests
+  (hazard 13) and runs what it alone can tell of, its step's targets in one-gate.json, so a new test is Linux's unless it is
+  written into one of those. The servers' SDK's own tests are one step, run
   on both: a user's server runs on Linux and is built and tried on a Mac, where the SDK has code of its own and
   AsyncHTTPClient another client under it. Of the runs that share a home's
   `~/.cache/onegate/locks`, one holds the machine at a time, a second waiting and saying so, as two checkouts' runs

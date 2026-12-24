@@ -3,7 +3,7 @@ import Testing
 import VigilHarness
 import VigilWire
 
-let hourSeconds: Int64 = 3_600
+@testable import AcceptanceFixtures
 
 /// Sends a batch of the release from an install, again a second of the server's clock later when the rate limit answers
 /// 429.
@@ -173,12 +173,6 @@ private func lastBatchAt(_ server: Server) throws -> Int64? {
       #expect(rows.first?.verification.verdict == "pass", "\(rows)")
     }
   }
-}
-
-/// The shop's newest ingest key, through the CLI.
-func keyOf(_ server: Server) async throws -> String? {
-  let run = try await server.run(["key", "list", "shop"])
-  return run.stdout.split(separator: "\n").first?.split(separator: " ").first.map(String.init)
 }
 
 @Test func aNewCrashInTheReleaseIsNewError() async throws {

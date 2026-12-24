@@ -3,6 +3,8 @@ import Testing
 import VigilHarness
 import VigilWire
 
+@testable import AcceptanceFixtures
+
 /// The recorded tombstone's crashing library, as its frames and a setup gap name it.
 let vendorBinary = "libcrasher.so"
 

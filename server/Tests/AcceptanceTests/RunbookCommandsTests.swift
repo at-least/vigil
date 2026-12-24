@@ -4,6 +4,8 @@ import Testing
 import VigilHarness
 import VigilWire
 
+@testable import AcceptanceFixtures
+
 /// A command of RUNBOOK.md, as it stands in its code block.
 private struct PageCommand: Hashable {
   let section: String

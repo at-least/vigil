@@ -3,42 +3,7 @@ import Testing
 import VigilHarness
 import VigilWire
 
-/// A line of the findings tool's answer: a finding, or a project's setup item.
-struct ListedWork {
-  enum Kind { case finding, setup }
-  var id: String
-  var kind: Kind
-  /// Of a finding.
-  var rule: String?
-  /// Its group's title or its operation's name, nil of a crash rate's.
-  var title: String?
-  var rate: String?
-  /// Where every finding was asked for.
-  var state: String?
-  /// Of a setup item.
-  var gaps: Int?
-
-  /// The findings, then the setup items.
-  static func all(of answer: Lines) throws -> [ListedWork] {
-    try answer.records("findings").map { row in
-      let hasState = row.table.place(of: "state") != nil
-      return ListedWork(
-        id: try row.value("id") ?? "-", kind: .finding, rule: try row.value("rule"),
-        title: try row.value("title"), rate: try row.value("rate"),
-        state: hasState ? try row.value("state") : nil)
-    }
-      + answer.records("setup").map { row in
-        ListedWork(
-          id: try row.value("id") ?? "-", kind: .setup,
-          gaps: try row.value("gaps").flatMap(Int.init))
-      }
-  }
-}
-
-func work(_ server: Server, token: String, all: Bool = false) async throws -> [ListedWork] {
-  try ListedWork.all(
-    of: try await lines(server, token: token, ["findings"] + (all ? ["--all"] : [])))
-}
+@testable import AcceptanceFixtures
 
 /// A finding's state, through the work list.
 func state(_ server: Server, token: String, _ id: String) async throws -> String? {

@@ -27,7 +27,7 @@ func outcome(
 ) throws -> (end: ChildEnd, text: String) {
   try run(
     "/usr/bin/env", arguments,
-    environment: ProcessInfo.processInfo.environment.merging(environment) { $1 }.map {
+    environment: ofThisProcess().merging(environment) { $1 }.map {
       "\($0.key)=\($0.value)"
     }, in: folder)
 }

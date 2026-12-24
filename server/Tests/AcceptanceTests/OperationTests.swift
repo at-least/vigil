@@ -3,6 +3,8 @@ import Testing
 import VigilHarness
 import VigilWire
 
+@testable import AcceptanceFixtures
+
 /// `count` runs of an operation, the first `failed` of them declined, their spans from `firstSpan` up.
 func runs(
   _ name: String, _ count: Int, failed: Int = 0, milliseconds: Int64 = 120, firstSpan: Int

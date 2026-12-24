@@ -4,6 +4,8 @@ import VigilHarness
 import VigilServerWire
 import VigilWire
 
+@testable import AcceptanceFixtures
+
 // server/SPEC.md 6.1 says what bounds the bodies of requests, and RUNBOOK.md what each line says.
 
 /// The most bytes of the bodies of one kind of key held at once (`appBytesHeld` and `keyedBytesHeld` in HTTP).

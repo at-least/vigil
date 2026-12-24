@@ -1,0 +1,126 @@
+import Foundation
+import Testing
+import VigilHarness
+
+@testable import AcceptanceFixtures
+
+/// The id of the booted simulator the app runs in, which the gate makes for the run and deletes after it.
+private func simulator() throws -> String {
+  guard let udid = ProcessInfo.processInfo.environment["VIGIL_SIMULATOR"], !udid.isEmpty
+  else {
+    throw HarnessError(
+      description: """
+        VIGIL_SIMULATOR names no simulator to run the app in. `one-gate test` on macOS gives one; to run this \
+        test alone on the app that this built last, from the repository's root:
+        one-gate simulator "iPhone 17 Pro" newest -- env VIGIL_SIMULATOR={udid} swift test --package-path server \
+        --build-system native --filter theIOSAppsReleaseStepAndLaunchReachTheServer
+        """)
+  }
+  return udid
+}
+
+/// Runs `body`, and says on standard output how long it took once it ends, in order or by an error: of a slow run it is
+/// known then what it waited for.
+private func stage(_ name: String, _ body: () async throws -> Void) async throws {
+  let began = ContinuousClock.now
+  defer {
+    let took = (ContinuousClock.now - began).formatted(
+      .units(allowed: [.seconds], fractionalPart: .show(length: 1)))
+    // written at once, where print would keep it until the process ends
+    FileHandle.standardOutput.write(
+      Data("the iOS app's end-to-end test: \(name) took \(took)\n".utf8))
+  }
+  try await body()
+}
+
+/// The iOS app as a person ships it: built with the SDK from the repository's root package, which one-gate.json's check
+/// `ios-app` does before a simulator is made, as other repositories wait for the Mac's one turn for one; then its release
+/// step run (its dSYM's DWARF uploaded, its release registered with the commits), and launched in a simulator twice: the
+/// first launch takes its settings, and the second, sampled by them, sends its launch, lines and operation, which
+/// reach the server and count as production's; the project then has no setup gap.
+@Test func theIOSAppsReleaseStepAndLaunchReachTheServer() async throws {
+  let device = try simulator()
+  let app = checkout.appending(path: "e2e/ios")
+  try requireBuilt(
+    app.appending(path: "build/built"),
+    from: [
+      app.appending(path: "Sources"), app.appending(path: "project.yml"),
+      checkout.appending(path: "Package.swift"), checkout.appending(path: "sdk/swift/Sources"),
+    ],
+    by: "`one-gate test server` on a Mac, by the checks ios-project and ios-app of one-gate.json")
+  // the app stamps its lines by the simulator's clock, which is the machine's
+  try await withServerOnTheMachinesClock { server in
+    let key = try await createProject(server, "ios")
+    let ci = try await createToken(server, "release-step", scope: "ci")
+    let agent = try await createToken(server, "daily-agent")
+    let products = app.appending(path: "build/Build/Products/Release-iphonesimulator")
+    let bundle = products.appending(path: "VigilE2E.app")
+    try await stage("the release step") {
+      try command(
+        [
+          "e2e/ios/release.sh", bundle.path, products.appending(path: "VigilE2E.app.dSYM").path,
+          "ios",
+        ],
+        environment: ["VIGIL_URL": server.url.absoluteString, "VIGIL_TOKEN": ci])
+    }
+    try await stage("the install") {
+      try command(["xcrun", "simctl", "install", device, bundle.path])
+    }
+    func launchApp() throws {
+      try command(
+        ["xcrun", "simctl", "launch", device, "app.vigil.e2e"],
+        environment: [
+          "SIMCTL_CHILD_VIGIL_URL": server.url.absoluteString,
+          "SIMCTL_CHILD_VIGIL_KEY": key,
+        ])
+    }
+    // the install's first launch has no settings: it asks for them, counts no session, and its logged error goes
+    // alone with its lines; the launch after it is sampled at the rate 1 vigil answers
+    try await stage("the first launch, until its settings are kept,") {
+      try launchApp()
+      try await waitForJournal(server, #""msg":"settings: answered""#)
+      let container = try command([
+        "xcrun", "simctl", "get_app_container", device, "app.vigil.e2e", "data",
+      ]).trimmingCharacters(in: .whitespacesAndNewlines)
+      let kept = URL(filePath: container).appending(
+        path: "Library/Application Support/vigil/settings")
+      // the app keeps the answer once it has read it, a moment after the server wrote its line
+      for _ in 0..<100 where !FileManager.default.fileExists(atPath: kept.path) {
+        try await Task.sleep(for: .milliseconds(100))
+      }
+      #expect(
+        FileManager.default.fileExists(atPath: kept.path), "the first launch kept no settings")
+    }
+    try command(["xcrun", "simctl", "terminate", device, "app.vigil.e2e"])
+    let operationStored = #""operations":1"#
+    try await stage("the second launch, until its operation is stored,") {
+      try launchApp()
+      // the SDK sends the sampled launch's lines and its operation on its 30 s tick
+      for _ in 0..<90 {
+        if try server.journal().contains(where: { $0.contains(operationStored) }) { break }
+        try await Task.sleep(for: .seconds(1))
+      }
+    }
+    try await stage("the reads after it") {
+      try command(["xcrun", "simctl", "terminate", device, "app.vigil.e2e"])
+      let stored = try server.journal().contains { $0.contains(operationStored) }
+      #expect(stored, "the sampled launch's operation was stored")
+      let messages = try await messages(server, token: agent, "ios", service: "ios")
+      #expect(messages.contains("e2e cart.load_fail reason=offline"), "\(messages)")
+      let launched = messages.filter { $0.hasPrefix("e2e launched install=") }
+      #expect(!launched.isEmpty, "\(messages)")
+      try await waitForTheWorker(server)
+      let counted = try sessions(server, "ios")
+      #expect(counted == (1, 0), "a Release build's launch is production's")
+      // the error it logged is a group of its site, and crashed no session
+      let groups = try await groups(server, token: agent, "ios", service: "ios")
+      #expect(
+        groups.map(\.title) == [
+          "VigilE2E/E2EApp.swift init(): e2e cart.load_fail reason=offline"
+        ], "\(groups)")
+      #expect(groups.map(\.outcome) == ["loggedError"])
+      let gaps = try await work(server, token: agent)
+      #expect(gaps.isEmpty, "the release step left no setup gap: \(gaps)")
+    }
+  }
+}

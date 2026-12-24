@@ -1,5 +1,4 @@
 import Foundation
-import Testing
 import VigilHarness
 import VigilWire
 
@@ -12,6 +11,12 @@ func createProject(_ server: Server, _ slug: String) async throws -> String {
       description: "project create \(slug): \(run.end) \(run.stdout) \(run.stderr)")
   }
   return String(words[index + 1].prefix { !$0.isWhitespace })
+}
+
+/// The shop's newest ingest key, through the CLI.
+func keyOf(_ server: Server) async throws -> String? {
+  let run = try await server.run(["key", "list", "shop"])
+  return run.stdout.split(separator: "\n").first?.split(separator: " ").first.map(String.init)
 }
 
 /// A server key of the project, made by the CLI.
@@ -34,6 +39,8 @@ func createToken(_ server: Server, _ name: String, scope: String = "agent") asyn
   }
   return String(secret)
 }
+
+let hourSeconds: Int64 = 3_600
 
 /// A time `milliseconds` since the epoch, as the API carries one.
 func at(_ milliseconds: Int64) -> Date {

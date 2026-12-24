@@ -18,7 +18,12 @@ let manifest: Manifest
 do {
   manifest = try JSONDecoder().decode(
     Manifest.self,
-    from: Data(try answer(["swift", "package", "--package-path", "server", "dump-package"]).utf8))
+    // with the target that macOS alone builds, which is then read here as every other is
+    from: Data(
+      try answer(
+        ["swift", "package", "--package-path", "server", "dump-package"],
+        environment: .ofThisProcess(adding: ["VIGIL_NAMES_THE_MACS_TARGET": "1"])
+      ).utf8))
 } catch {
   fail("cannot read the manifest of server by swift package dump-package: \(error)")
 }
@@ -50,7 +55,8 @@ struct TargetFolder {
 
 var folders = manifest.targets.filter { $0.type != .system }.map {
   TargetFolder(
-    target: $0.name, folder: "server/\($0.folder)", isTest: $0.type == .test, manifest: manifest,
+    target: $0.name, folder: "server/\($0.folder)",
+    isTest: $0.type == .test || $0.name == Role.acceptanceFixtures, manifest: manifest,
     manifestPath: manifestPath)
 }
 // read once for each package the arguments name
@@ -103,8 +109,20 @@ let perFile = await withTaskGroup(of: (Int, [Finding]).self) { group in
   }
   return perFile
 }
+let serversFolders: [String]
+do {
+  serversFolders = try ["Sources", "Tests"].flatMap { part in
+    try FileManager.default.contentsOfDirectory(atPath: "server/\(part)").sorted().map {
+      "\(part)/\($0)"
+    }
+  }
+} catch {
+  fail("cannot list the folders of server's targets: \(error)")
+}
 let findings =
-  check(manifest, path: manifestPath) + perFile.flatMap { $0 } + (await repository.findings)
+  check(manifest, path: manifestPath)
+  + foldersOfNoTarget(among: serversFolders, manifest, path: manifestPath) + perFile.flatMap { $0 }
+  + (await repository.findings)
 for finding in findings {
   print(finding)
 }

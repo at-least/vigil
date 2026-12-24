@@ -2,6 +2,8 @@ import Foundation
 import Testing
 import VigilHarness
 
+@testable import AcceptanceFixtures
+
 /// DATABASE_FAILS_WHILE's file in a test's folder, and the setting that names it.
 private func lever(in folder: URL) -> (file: URL, setting: String) {
   let file = folder.appending(path: "database-fails")

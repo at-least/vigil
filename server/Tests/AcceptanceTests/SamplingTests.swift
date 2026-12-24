@@ -3,6 +3,8 @@ import Testing
 import VigilHarness
 import VigilWire
 
+@testable import AcceptanceFixtures
+
 func getSettings(_ server: Server, key: String, _ call: API.GetSettings.Input) async throws
   -> Response
 {

@@ -4,6 +4,8 @@ import VigilHarness
 import VigilServerWire
 import VigilWire
 
+@testable import AcceptanceFixtures
+
 @Test func everyRouteAnswersTheErrorShape() async throws {
   try await withServer { server in
     let key = try await createProject(server, "shop")

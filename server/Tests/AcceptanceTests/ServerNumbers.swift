@@ -2,6 +2,8 @@ import Foundation
 import VigilHarness
 import VigilServerWire
 
+@testable import AcceptanceFixtures
+
 /// Where a server's batch is sent, for a test of both APIs, whose types have one name.
 let sendServerRecordsPath = API.SendServerRecords.path
 

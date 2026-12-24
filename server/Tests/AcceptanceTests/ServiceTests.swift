@@ -3,6 +3,8 @@ import Testing
 import VigilHarness
 import VigilWire
 
+@testable import AcceptanceFixtures
+
 @Test func aServiceIsMadeByItsFirstRecordAndSetByTheAdminAlone() async throws {
   try await withServer { server in
     let key = try await createProject(server, "shop")

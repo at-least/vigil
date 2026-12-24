@@ -3,6 +3,8 @@ import Testing
 import VigilHarness
 import VigilServer
 
+@testable import AcceptanceFixtures
+
 @Test func aSettingServeCannotStartOnIsRefusedNamingItAndItsFix() async throws {
   try await withServer { server in
     let folder = server.folder

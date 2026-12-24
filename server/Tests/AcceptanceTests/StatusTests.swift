@@ -2,6 +2,8 @@ import Foundation
 import Testing
 import VigilHarness
 
+@testable import AcceptanceFixtures
+
 /// A line of the status tool's `standing` table.
 struct StatusLine {
   var line: String

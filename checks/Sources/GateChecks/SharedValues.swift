@@ -356,7 +356,7 @@ let sharedValues: [SharedValue] =
       places: [
         text("one-gate.json", #""simulator": "([^"]+)""#),
         text(
-          "server/Tests/AcceptanceTests/IOSEndToEndTests.swift",
+          "server/Tests/MacAcceptanceTests/IOSEndToEndTests.swift",
           #"one-gate simulator "([^"]+)" newest"#),
       ]),
   ]

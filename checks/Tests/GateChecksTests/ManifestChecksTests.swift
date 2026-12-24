@@ -72,7 +72,7 @@ func messages(_ targets: [Target]) -> [String] {
       "remove \"AsyncHTTPClient\" from AcceptanceTests's dependencies in Package.swift: of vigil's targets only Outbound "
         + "may import AsyncHTTPClient, so call Outbound's functions",
       "remove \"AsyncHTTPClient\" from AcceptanceTests's dependencies in Package.swift: AcceptanceTests takes only "
-        + "Tracing and VigilHarness and VigilSDK and VigilServer and VigilServerWire and VigilWire, and goes in "
+        + "AcceptanceFixtures and Tracing and VigilHarness and VigilServer and VigilServerWire and VigilWire, and goes in "
         + "through HTTP and the CLI",
       "remove \"VigilWireServer\" from Worker's dependencies in Package.swift: of vigil's targets only HTTP may import "
         + "VigilWireServer and VigilServerWireServer, the APIs' oneRPCAnswer and handler protocols, so call HTTP's "
@@ -236,9 +236,18 @@ private let usersServers =
     Target(
       name: "AcceptanceTests", type: .test,
       dependencies: [
-        .byName("VigilHarness"), .product("VigilWire"), .product("VigilServerWire"),
-        .product("VigilSDK"), .product("VigilServer"), .product("Tracing"),
+        .byName("AcceptanceFixtures"), .byName("VigilHarness"), .product("VigilWire"),
+        .product("VigilServerWire"), .product("VigilServer"), .product("Tracing"),
       ]),
+    Target(
+      name: "MacAcceptanceTests", type: .test,
+      dependencies: [
+        .byName("AcceptanceFixtures"), .byName("VigilHarness"), .product("VigilWire"),
+        .product("VigilSDK"),
+      ]),
+    Target(
+      name: "AcceptanceFixtures", type: .regular,
+      dependencies: [.byName("VigilHarness"), .product("VigilWire")]),
   ]
   #expect(messages(allowed) == [])
   let reaching = [
@@ -251,13 +260,32 @@ private let usersServers =
   #expect(
     messages(reaching) == [
       "remove \"Store\" from AcceptanceTests's dependencies in Package.swift: AcceptanceTests takes only "
-        + "Tracing and VigilHarness and VigilSDK and VigilServer and VigilServerWire and VigilWire, and goes in "
+        + "AcceptanceFixtures and Tracing and VigilHarness and VigilServer and VigilServerWire and VigilWire, and goes in "
         + "through HTTP and the CLI",
       "remove \"Store\" from AcceptanceTests's dependencies in Package.swift: AcceptanceTests reaches Store "
         + "through AcceptanceTests → Store, and it reads back only through HTTP and the CLI",
       "remove \"VigilHarness\" from AcceptanceTests's dependencies in Package.swift: AcceptanceTests reaches "
         + "Domain through AcceptanceTests → VigilHarness → Domain, and it reads back only through HTTP and the "
         + "CLI",
+    ])
+  // what the Mac's alone may take, and what neither may by what both share
+  let ofTheOther = [
+    Target(name: "Domain", type: .regular, dependencies: []),
+    Target(name: "AcceptanceTests", type: .test, dependencies: [.product("VigilSDK")]),
+    Target(name: "AcceptanceFixtures", type: .regular, dependencies: [.byName("Domain")]),
+    Target(name: "MacAcceptanceTests", type: .test, dependencies: [.byName("AcceptanceFixtures")]),
+  ]
+  #expect(
+    messages(ofTheOther) == [
+      "remove \"VigilSDK\" from AcceptanceTests's dependencies in Package.swift: AcceptanceTests takes only "
+        + "AcceptanceFixtures and Tracing and VigilHarness and VigilServer and VigilServerWire and VigilWire, and goes in "
+        + "through HTTP and the CLI",
+      "remove \"Domain\" from AcceptanceFixtures's dependencies in Package.swift: AcceptanceFixtures takes only "
+        + "VigilHarness and VigilWire, and goes in through HTTP and the CLI",
+      "remove \"Domain\" from AcceptanceFixtures's dependencies in Package.swift: AcceptanceFixtures reaches Domain "
+        + "through AcceptanceFixtures → Domain, and it reads back only through HTTP and the CLI",
+      "remove \"AcceptanceFixtures\" from MacAcceptanceTests's dependencies in Package.swift: MacAcceptanceTests reaches "
+        + "Domain through MacAcceptanceTests → AcceptanceFixtures → Domain, and it reads back only through HTTP and the CLI",
     ])
   let storing = [
     Target(name: "VigilHarness", type: .regular, dependencies: [.product("OneSQLite")]),
@@ -269,6 +297,26 @@ private let usersServers =
         + "so call Store's functions",
       "remove \"VigilHarness\" from AcceptanceTests's dependencies in Package.swift: AcceptanceTests reaches "
         + "OneSQLite through AcceptanceTests → VigilHarness → OneSQLite, and it reads back only through HTTP and the CLI",
+    ])
+}
+
+/// As where the manifest names a target on another system alone: its files would be read by no check of a target's.
+@Test func aFolderOfNoTargetIsRefused() {
+  let targets = [
+    Target(name: "Domain", type: .regular, dependencies: []),
+    Target(name: "AcceptanceTests", type: .test, dependencies: []),
+  ]
+  let manifest = Manifest(dependencies: [], targets: targets)
+  #expect(
+    foldersOfNoTarget(
+      among: ["Sources/Domain", "Tests/AcceptanceTests"], manifest, path: "Package.swift") == [])
+  #expect(
+    foldersOfNoTarget(
+      among: ["Tests/AcceptanceTests", "Tests/MacAcceptanceTests"], manifest, path: "Package.swift"
+    )
+    .map(\.message) == [
+      "Tests/MacAcceptanceTests is the folder of no target that Package.swift names here, so no check of a target's files "
+        + "reads it: name its target there, or delete it"
     ])
 }
 

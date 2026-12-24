@@ -3,6 +3,8 @@ import Testing
 import VigilHarness
 import VigilServerWire
 
+@testable import AcceptanceFixtures
+
 private func process(service: String = "shop-api", version: String = c1) -> API.ServerProcess {
   API.ServerProcess(
     service: service, version: version, environment: .production,

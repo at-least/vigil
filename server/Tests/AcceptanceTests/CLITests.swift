@@ -2,6 +2,8 @@ import Foundation
 import Testing
 import VigilHarness
 
+@testable import AcceptanceFixtures
+
 @Test func cliMistakesAreAnsweredInTheirWords() async throws {
   try await withServer { server in
     _ = try await createProject(server, "shop")

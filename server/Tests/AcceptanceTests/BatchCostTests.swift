@@ -3,6 +3,8 @@ import Testing
 import VigilHarness
 import VigilWire
 
+@testable import AcceptanceFixtures
+
 // server/SPEC.md 4 (`batch_launches`) says what a launch is kept with, and that it is stored once for its batch: a batch
 // crafted at its full size, as many reports as it holds beside a launch as long as it holds, is held to the bytes and the
 // processor's time it takes.

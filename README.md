@@ -87,6 +87,12 @@ runs what one-gate.json says. What it needs:
   server's packages, ktfmt and detekt, so they need the network.
 - On macOS: Xcode, and xcodegen for the iOS app's end-to-end test.
 
+The server is built and run on a Mac too, and its tests are run there by hand
+(`swift test --package-path server --build-system native`), but for those that need
+Linux. The gate holds on a Mac that the server builds with its tests, that the Swift SDK
+reaches it and that the iOS app's end-to-end test passes. That the server's own tests
+pass it holds on Linux, where the server runs in production.
+
 one-gate.json has the checks and the steps in their order; `one-gate test <part>` runs one
 part, and `one-gate test --step <part>/<step>` one step. The rules no compiler holds
 (server/SPEC.md sections 7 and 8) are the package checks/. The gate stops at the first

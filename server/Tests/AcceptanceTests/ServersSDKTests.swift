@@ -5,6 +5,8 @@ import VigilHarness
 import VigilServer
 import VigilServerWire
 
+@testable import AcceptanceFixtures
+
 /// A trace of the project `shop` as an agent reads it, by the `trace` tool.
 struct ReadTrace {
   struct Operation: Equatable {
