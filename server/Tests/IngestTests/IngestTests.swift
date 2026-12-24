@@ -859,3 +859,34 @@ func operation(
     #expect(planned.mapIDLeftOut == !isID)
   }
 }
+
+/// Every cause is kept with its type and its message before a frame is, and each exception's innermost frames before any
+/// has more: a short one keeps all of its own, and the long ones share what is left.
+@Test func everyExceptionOfAReportIsKeptBeforeAnyHasAllItsFrames() {
+  func thrown(_ type: String, frames: Int) -> Thrown {
+    Thrown(
+      type: type, message: String(repeating: "m", count: 1_000),
+      frames: (0..<frames).map {
+        .source(SourceFrame(fileID: "F.swift", function: type, line: $0))
+      })
+  }
+  let read = Resolved(
+    outcome: .crash, unreadTrace: nil,
+    exceptions: [
+      thrown("Thrown", frames: maxFramesPerException), thrown("Short", frames: 3),
+      thrown("Longer", frames: maxFramesPerException), thrown("Root", frames: 600),
+    ])
+  let stored = kept(read).resolved
+  #expect(stored.exceptions.map(\.type) == ["Thrown", "Short", "Longer", "Root"])
+  #expect(stored.exceptions.map(\.message) == read.exceptions.map(\.message))
+  let counts = stored.exceptions.map(\.frames.count)
+  #expect(counts[1] == 3)
+  #expect(counts[3] == 600)
+  #expect(counts[0] - counts[2] <= 1)
+  #expect(counts[2] > 600)
+  #expect(stored.frameCount == read.frameCount)
+  #expect(stored.framesLeftOut == read.frameCount - counts.reduce(0, +))
+  #expect(stored.framesLeftOut > 0)
+  let innermost = zip(stored.exceptions, read.exceptions).map { $1.frames.starts(with: $0.frames) }
+  #expect(innermost == [true, true, true, true])
+}

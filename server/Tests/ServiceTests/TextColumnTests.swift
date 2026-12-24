@@ -182,7 +182,7 @@ private func iosBatch() throws -> IngestPlan {
     var framesLeftOut: [Int] = []
     var debugIDsLeftOut: [Int] = []
     while case .symbolicated(_, _, let kept)? = try await service.symbolicateNext(now: now) {
-      framesLeftOut.append(kept.framesLeftOut)
+      framesLeftOut.append(kept.resolved.framesLeftOut)
       debugIDsLeftOut.append(kept.debugIDsLeftOut)
     }
     // of the dump alone: beside its message there is room for 357 frames, each its names of 1,029 bytes and `bytesPerFrame`

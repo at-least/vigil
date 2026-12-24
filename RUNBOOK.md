@@ -726,12 +726,12 @@ in the next line of that kind, however much later that comes, and by none where 
 - `releases: registered` (`project`, `service`, `version`, `build`, `commits`, `deploy`?): CI's registration, with how
   many commits, and the `deploy` it made of an app's release that enough installs ran already.
 - `worker: symbolicated` (`report`, `outcome`, `named`, `unnamed`, `unreadable`, `no_symbol_file`, `unread_trace`?,
-  `unreadable_files`?, `more_unreadable_files`?, `refused_names`?, `more_refused_names`?, `causes_left_out`?,
+  `unreadable_files`?, `more_unreadable_files`?, `refused_names`?, `more_refused_names`?,
   `frames_left_out`?, `debug_ids_left_out`?): a report read. The last counts the ids of binaries in it that are left out,
-  as an app's batch has them. The two before it count what of it is past `maxReadReportBytes`
+  as an app's batch has them. The one before it counts the frames, the outermost of each exception, that are past `maxReadReportBytes`
   (server/Sources/Ingest/TextBounds.swift) and not stored: its body has all, while it is kept. The two lists
   hold the first `maxListedFiles` (server/Sources/vigil/Worker.swift) files each, and the `more_` counts how many are
-  left out; `event` has every file that could not be read, as far as its answer has room. `unread_trace` when a native
+  left out; `event` has every file that could not be read of the frames that are stored, as far as its answer has room. `unread_trace` when a native
   crash's exit record gave no frames (why, a case of `UnreadTrace` in server/Sources/Domain/Report.swift);
   `unreadable_files` each a kind and debug id of an uploaded file that names no frame, or none from some frame on, then a
   colon and why, cut with `…` where it is long. The report is stored and not read again, so what is done of it is for the

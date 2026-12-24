@@ -508,8 +508,10 @@ same refusal.
   `+N_bytes`, all within its bound, and the attributes past `maxAttributes` of a line or an operation are left out and
   counted in the batch's journal line. But a version, a build and a server's host past `maxReleaseTextBytes` refuse the
   call with a 400, as a cut one would name another release or machine; a report that names such a release of its own is
-  left out alone, counted as `unreadable`. What the worker reads of a report is stored in `maxReadReportBytes`, its
-  first frames where it is more, and is grouped by all of them; the bodies are as long as their batch, but for a Java
+  left out alone, counted as `unreadable`. What the worker reads of a report is stored in `maxReadReportBytes`:
+  the type and the message of every exception, as the last cause is the root, then the innermost frame of each, then the next
+  of each, as far as there is room, with how many of each are left out, which `event` and a brief count and say. It
+  is grouped by all of its frames; the bodies are as long as their batch, but for a Java
   stack's `maxStackBytes`, and are read one at a time.
 - **A run of combining marks is cut, not refused.** Swift compares and hashes a String that is not ASCII by its
   canonical order, which costs the square of the longest run of marks in it, so MarkRuns takes what is past
@@ -874,8 +876,9 @@ no quote.
     shown first and then those of every other frame of the report, of which the ones that could not be read stand before
     the rest, as `status` sends its reader here for them, and which give way to the frames where the answer has no
     room; then the body its client sent, in parts at its lines' ends: the first few beside the frames, which were read
-    from it, and the rest by `--skip`. What is cut of an event's exceptions and frames its body has; once that is no longer kept no call
-    answers it, and the head line says so.
+    from it, and the rest by `--skip`. What is cut of an event's exceptions and frames its body has, those too
+    that are past `maxReadReportBytes` and so not kept beside it, which the head line counts by exception; once the body is no
+    longer kept no call answers it, and the head line says so.
 
   Of the lists of groups, a group's reports, operations, lines and a body's parts, one a page holds part of ends in a
   `next:` line, the call that reads on: its `--skip` is how many rows, or parts, were read, as a page's rows have an

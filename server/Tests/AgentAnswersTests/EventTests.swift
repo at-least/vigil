@@ -123,6 +123,26 @@ private func unreadable(_ id: String) -> Frame {
   #expect(answer.hasSuffix("\nnext: vigil event --id 9 --skip 1"), "\(answer.suffix(80))")
 }
 
+/// Those of the exceptions that are not shown are counted together, and once the body is gone nothing has them.
+@Test func anEventCountsTheFramesThatAreNotKept() {
+  var cut = Thrown(type: "java.lang.Error", message: "x", frames: [java(.asSent)])
+  cut.framesLeftOut = 3
+  let whole = Thrown(type: "java.lang.Error", message: "x", frames: [java(.asSent)])
+  let read = Resolved(
+    outcome: .crash, unreadTrace: nil,
+    exceptions: [whole, cut] + Array(repeating: cut, count: maxEventExceptions))
+  let answer = event(.done(read), body: nil)
+  #expect(
+    answer.contains(
+      "; 27 of its 37 frames, the outermost of each exception, are past what vigil keeps of a read report, and a symbol "
+        + "file that only they lacked is not named: 3 of exception 2, 3 of exception 3, 3 of exception 4, 3 of exception "
+        + "5, 3 of exception 6, 3 of exception 7, 3 of exception 8, 6 of those not shown; no call answers the rest; "
+    ),
+    "\(answer)")
+  #expect(answer.contains("; cut: 8 of 37 frames shown, the innermost first; "), "\(answer)")
+  #expect(!event(crash([java(.asSent)])).contains("past what vigil keeps"))
+}
+
 /// A brief says a state in a sentence.
 @Test func aFilesStateIsSaidInWords() {
   #expect(LackedFile.State.pastItsBudget.words == "past its budget")

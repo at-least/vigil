@@ -40,43 +40,39 @@ let bytesPerFrame = 256
 
 /// A read report as it is stored, and what of it is not, which the worker's journal line says.
 public struct KeptReport: Equatable, Sendable {
+  /// Each exception says how many of its frames are left out.
   public var resolved: Resolved
-  public var causesLeftOut = 0
-  /// Those of the causes left out among them.
-  public var framesLeftOut = 0
   /// The frames whose binary's id has the form of none, and the ids that its release has no room for.
   public var debugIDsLeftOut = 0
 }
 
-/// `read` in `maxReadReportBytes`: each of its texts bounded, then its exceptions, the thrown first, and of each
-/// its frames, the innermost first, until the room is spent. It is grouped by all it was read with.
+/// `read` in `maxReadReportBytes`: the type and the message of every exception, as the last cause is the root, then the
+/// innermost frame of each, then the next of each, until the room is spent. The types and the messages leave room for frames:
+/// a chain is read of a Java stack alone, whose messages are in its `maxStackBytes`, and has some 60 types of `maxSourceNameBytes`
+/// at the most. It is grouped by all it was read with.
 public func kept(_ read: Resolved) -> KeptReport {
-  var kept = KeptReport(
-    resolved: Resolved(outcome: read.outcome, unreadTrace: read.unreadTrace, exceptions: []))
+  var kept = read
   var room = maxReadReportBytes
-  for thrown in read.exceptions {
-    guard room > 0 else {
-      kept.causesLeftOut += 1
-      kept.framesLeftOut += thrown.frames.count
-      continue
-    }
-    var one = Thrown(
-      type: bounded(thrown.type, to: maxSourceNameBytes),
-      message: thrown.message.map { bounded($0, to: min(maxMessageBytes, room)) }, frames: [])
-    room -= one.type.utf8.count + (one.message?.utf8.count ?? 0)
-    for frame in thrown.frames {
-      let (frame, bytes) = bounded(frame)
-      guard bytes <= room else {
-        room = 0
-        break
-      }
-      room -= bytes
-      one.frames.append(frame)
-    }
-    kept.framesLeftOut += thrown.frames.count - one.frames.count
-    kept.resolved.exceptions.append(one)
+  for place in kept.exceptions.indices {
+    let thrown = read.exceptions[place]
+    kept.exceptions[place].type = bounded(thrown.type, to: maxSourceNameBytes)
+    kept.exceptions[place].message = thrown.message.map { bounded($0, to: maxMessageBytes) }
+    kept.exceptions[place].frames = []
+    kept.exceptions[place].framesLeftOut = thrown.frames.count
+    room -=
+      kept.exceptions[place].type.utf8.count + (kept.exceptions[place].message?.utf8.count ?? 0)
   }
-  return kept
+  let deepest = read.exceptions.map(\.frames.count).max() ?? 0
+  outward: for depth in 0..<deepest {
+    for (place, thrown) in read.exceptions.enumerated() where depth < thrown.frames.count {
+      let (frame, bytes) = bounded(thrown.frames[depth])
+      guard bytes <= room else { break outward }
+      room -= bytes
+      kept.exceptions[place].frames.append(frame)
+      kept.exceptions[place].framesLeftOut -= 1
+    }
+  }
+  return KeptReport(resolved: kept)
 }
 
 /// `frame` with each of its names bounded, and what it is counted as.

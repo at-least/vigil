@@ -1698,6 +1698,31 @@ func operationBrief(sampling sample: Sample) -> Brief {
   }
 }
 
+/// The frames a stored report was cut of are counted where they stood and in its line of what was left out, though every
+/// one of those kept is shown.
+@Test func aSamplesFramesThatAreNotKeptAreCounted() {
+  let frame = Frame.source(SourceFrame(fileID: "Shop/Cart.swift", function: "save()", line: 1))
+  var thrown = Thrown(type: "E", message: nil, frames: [frame, frame])
+  thrown.framesLeftOut = 50
+  for (isBodyKept, end) in [(true, "in its body alone"), (false, "its body is no longer kept")] {
+    var one = sample(57, 55)
+    one.of = .report(
+      read(
+        57, loggedAt: nil, isBodyKept: isBodyKept,
+        Resolved(outcome: .crash, unreadTrace: nil, exceptions: [thrown])))
+    var brief = groupBrief(.newError, opening: .untracked(untrackedWeek, since: nil))
+    brief.samples = [one]
+    let markdown = render(brief)
+    #expect(markdown.contains("\n  (50 more frames)\n"), "\(markdown)")
+    #expect(markdown.contains("\n- report 57: 2 of its 52 frames shown, "), "\(markdown)")
+    #expect(
+      markdown.contains(
+        "; 50 of them, the outermost of each exception, are past what vigil keeps of a read report, and \(end)\n"
+      ),
+      "\(markdown)")
+  }
+}
+
 /// Every kind of frame there is, by what is known of whose it is.
 @Test func aFrameIsKnownAsTheAppsByItsSourceItsSymbolFileOrItsBinary() {
   let file = DebugID(kind: .machO, id: "3aa44474")

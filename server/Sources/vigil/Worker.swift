@@ -115,8 +115,7 @@ struct Symbolicated: JournalEvent {
   /// `<kind> <debug id>: <how many>, first <the first's start>: <why>`, listed as those are.
   var refusedNames: [String]?
   var moreRefusedNames: Int?
-  /// What of it is past `maxReadReportBytes` and not stored, each nil where all is.
-  var causesLeftOut: Int?
+  /// Those past `maxReadReportBytes`, which are not stored, nil where all are.
   var framesLeftOut: Int?
   /// The debug ids it named that are left out, nil where none is.
   var debugIDsLeftOut: Int?
@@ -129,7 +128,6 @@ struct Symbolicated: JournalEvent {
     case moreUnreadableFiles = "more_unreadable_files"
     case refusedNames = "refused_names"
     case moreRefusedNames = "more_refused_names"
-    case causesLeftOut = "causes_left_out"
     case framesLeftOut = "frames_left_out"
     case debugIDsLeftOut = "debug_ids_left_out"
   }
@@ -149,8 +147,8 @@ struct Symbolicated: JournalEvent {
     (refusedNames, moreRefusedNames) = listed(read.refusedNames) {
       "\($0.file.kind.rawValue) \($0.file.id): \($0.count), first \($0.first): \($0.why)"
     }
-    causesLeftOut = kept.causesLeftOut > 0 ? kept.causesLeftOut : nil
-    framesLeftOut = kept.framesLeftOut > 0 ? kept.framesLeftOut : nil
+    let notStored = kept.resolved.framesLeftOut
+    framesLeftOut = notStored > 0 ? notStored : nil
     debugIDsLeftOut = kept.debugIDsLeftOut > 0 ? kept.debugIDsLeftOut : nil
   }
 }

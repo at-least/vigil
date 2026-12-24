@@ -122,6 +122,11 @@ public struct Resolved: Equatable, Sendable, Codable {
     self.unreadTrace = unreadTrace
     self.exceptions = exceptions
   }
+
+  /// The frames that it was read with and that are not in it.
+  public var framesLeftOut: Int { exceptions.reduce(0) { $0 + $1.framesLeftOut } }
+  /// Those and the ones in it.
+  public var frameCount: Int { exceptions.reduce(framesLeftOut) { $0 + $1.frames.count } }
 }
 
 public struct Thrown: Equatable, Sendable, Codable {
@@ -132,6 +137,8 @@ public struct Thrown: Equatable, Sendable, Codable {
   public var message: String?
   /// Innermost first.
   public var frames: [Frame]
+  /// How many more it was read with, past the innermost in `frames`: a stored report's are bounded (Ingest's `kept`).
+  public var framesLeftOut = 0
 
   public init(type: String, message: String?, frames: [Frame]) {
     self.type = type

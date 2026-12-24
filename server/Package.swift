@@ -151,7 +151,7 @@ let package = Package(
       name: "ServiceTests",
       dependencies: [
         "AgentAnswers", "Service", "Store", "Blobs", "Findings", "Ingest", "Keep", "Reports",
-        "Budget", "Domain", "Grouping", "Verify", "VigilHarness",
+        "Budget", "Domain", "Grouping", "Symbolicate", "Verify", "VigilHarness",
         .product(name: "VigilWire", package: "swift"),
         .product(name: "VigilServerWire", package: "swift"),
       ],

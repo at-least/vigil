@@ -590,8 +590,9 @@ func reportText(_ report: ReadReport, of release: ReleaseName, _ trim: Trim) -> 
       }
       lines.append("  " + quoted(briefFrameText(frame), atMost: trim.quotedBytes) + note)
     }
-    if next < thrown.frames.count {
-      lines.append("  (\(thrown.frames.count - next) more frames)")
+    let after = thrown.frames.count - next + thrown.framesLeftOut
+    if after > 0 {
+      lines.append("  (\(after) more frames)")
     }
   }
   if resolved.exceptions.count > maxExceptions {
@@ -660,13 +661,18 @@ func sampleText(_ sample: Sample, of brief: Brief, _ trim: Trim, _ cuts: inout [
     let (shown, text) = reportText(report, of: sample.release, trim)
     out += "Its release, then each exception, innermost frame first:\n\n"
     out += fenced(text)
-    let count = report.resolved.exceptions.reduce(0) { $0 + $1.frames.count }
+    let count = report.resolved.frameCount
+    let notKept = report.resolved.framesLeftOut
     if shown < count {
       cuts.append(
         "\(subject): \(shown) of its \(count) frames shown, the innermost of each exception shown and those known as "
           + "the app's own first; `vigil event --id \(report.id.rawValue)` has "
           + (framesOfEvent(report.resolved) ?? "the others") + eventHolds
-          + (report.isBodyKept ? ", and its body the rest" : ""))
+          + (report.isBodyKept ? ", and its body the rest" : "")
+          + (notKept > 0
+            ? "; \(notKept) of them, the outermost of each exception, are past what vigil keeps of a read report, "
+              + (report.isBodyKept ? "and in its body alone" : "and its body is no longer kept")
+            : ""))
     }
   case .operation(let run):
     out += "Its release, outcome, duration and attributes:\n\n"
@@ -703,7 +709,10 @@ let eventHolds = ", as many as its \(maxAnswerBytes >> 10) KiB hold"
 func framesOfEvent(_ resolved: Resolved) -> String? {
   let isPastExceptions = resolved.exceptions.count > maxEventExceptions
   guard
-    isPastExceptions || resolved.exceptions.contains(where: { $0.frames.count > maxEventFrames })
+    isPastExceptions
+      || resolved.exceptions.contains(where: {
+        $0.frames.count + $0.framesLeftOut > maxEventFrames
+      })
   else { return nil }
   return "the innermost \(maxEventFrames) of each "
     + (isPastExceptions ? "of its first \(maxEventExceptions) exceptions" : "exception")

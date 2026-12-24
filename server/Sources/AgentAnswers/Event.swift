@@ -91,6 +91,9 @@ public struct EventAnswer: Sendable {
       if let unread = resolved.unreadTrace {
         answer.remark("its trace gave no frame: \(unread.rawValue)")
       }
+      if let notKept = notKept(of: resolved) {
+        answer.remark("\(notKept); \(rest)")
+      }
       let exceptions = Array(resolved.exceptions.prefix(maxEventExceptions).enumerated())
       let count = resolved.exceptions.count
       answer.add(
@@ -103,7 +106,7 @@ public struct EventAnswer: Sendable {
       let frames = exceptions.flatMap { place, thrown in
         thrown.frames.prefix(maxEventFrames).map { (exception: place + 1, frame: $0) }
       }
-      let all = resolved.exceptions.reduce(0) { $0 + $1.frames.count }
+      let all = resolved.frameCount
       let framesShown = frames.map(\.frame)
       // the other frames' files follow, as one of them may be why the report is in no group: they give way to the frames
       // shown, and the body's later parts, which another call answers, to them. The last of them are cut first, so those
@@ -139,6 +142,21 @@ public struct EventAnswer: Sendable {
       ) { "\($0) of \(all) frames shown, the innermost first; \(rest)" }
     }
   }
+}
+
+/// How many frames of the report are not kept, and of which exceptions, those an event shows; nil where all are.
+func notKept(of resolved: Resolved) -> String? {
+  guard resolved.framesLeftOut > 0 else { return nil }
+  let shown = resolved.exceptions.prefix(maxEventExceptions).enumerated().filter {
+    $0.element.framesLeftOut > 0
+  }
+  let others = resolved.exceptions.dropFirst(maxEventExceptions).reduce(0) { $0 + $1.framesLeftOut }
+  let ofEach =
+    shown.map { "\($0.element.framesLeftOut) of exception \($0.offset + 1)" }
+    + (others > 0 ? ["\(others) of those not shown"] : [])
+  return
+    "\(resolved.framesLeftOut) of its \(resolved.frameCount) frames, the outermost of each exception, are past what vigil "
+    + "keeps of a read report, and a symbol file that only they lacked is not named: \(ofEach.joined(separator: ", "))"
 }
 
 /// A body in parts of at most `maxBodyPartBytes`, each ended at a line's end where it holds one.
