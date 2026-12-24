@@ -43,7 +43,8 @@ is made of them, and as much again for each symbol file being uploaded, its body
 bounded in number, so a release step sends its files one after another. The bodies of every other call are bounded together,
 however many come: `appBytesHeld` of the apps', `keyedBytesHeld` of the servers', the agents' and the release steps', and
 `oldFormatBytesHeld` of `/v1/batches`, which no batch of a present SDK is sent to
-(server/Sources/HTTP/Bodies.swift, which says what each byte of them takes in memory while its answer is made), and
+(server/Sources/HTTP/Bodies.swift, which says what each byte of them takes in memory while its answer is made), a MetricKit
+payload among them decoded one at a time (`BatchPlanner`, server/Sources/HTTP/Ingest.swift), and
 connections by `maxConnections` (server/Sources/HTTP/Connections.swift). A box with less serves until a file needs it. Then Linux kills
 vigil, and `journalctl -u vigil` has systemd's `Failed with result 'oom-kill'`; systemd starts it again after 2 s, and the
 new vigil writes `worker: reading did not end` with the report and how many of its readings ended so, and reads it again.
@@ -740,8 +741,9 @@ in the next line of that kind, however much later that comes, and by none where 
 - `worker: symbolicated` (`report`, `outcome`, `named`, `unnamed`, `unreadable`, `no_symbol_file`, `unread_trace`?,
   `unreadable_files`?, `more_unreadable_files`?, `refused_names`?, `more_refused_names`?,
   `frames_left_out`?, `debug_ids_left_out`?): a report read. The last counts the ids of binaries in it that are left out,
-  as an app's batch has them. The one before it counts the frames, the outermost of each exception, that are past `maxReadReportBytes`
-  (server/Sources/Ingest/TextBounds.swift) and not stored: its body has all, while it is kept. The two lists
+  as an app's batch has them. The one before it counts the frames, the outermost of each exception, that are not stored,
+  as they are past `maxFramesPerException` (server/Sources/Domain/Report.swift) or `maxReadReportBytes`
+  (server/Sources/Ingest/TextBounds.swift): its body has all, while it is kept. The two lists
   hold the first `maxListedFiles` (server/Sources/vigil/Worker.swift) files each, and the `more_` counts how many are
   left out; `report` has every file that could not be read of the frames that are stored, as far as its answer has room. `unread_trace` when a native
   crash's exit record gave no frames (why, a case of `UnreadTrace` in server/Sources/Domain/Report.swift);

@@ -12,12 +12,14 @@ public struct ReleaseFacts: Equatable, Sendable {
   /// An app's, live before its service's newest deploy was made.
   public var isReplaced: Bool
   /// The debug ids of the app's own the release named that have no symbol file, and whose binary is not declared
-  /// symbol-less: the first of them, sorted, each with its binary's file name when a frame said it, and how many there are.
-  public var missing: Listed<NamedDebugID>
+  /// symbol-less: the first of them, sorted, each with its binary's file name when a frame said it.
+  public var missing: [NamedDebugID]
+  /// It has more than those, which nobody counted.
+  public var lacksMore: Bool
 
   public init(
     service: String, version: String, build: String, isLive: Bool, isRegistered: Bool,
-    isReplaced: Bool, missing: Listed<NamedDebugID>
+    isReplaced: Bool, missing: [NamedDebugID], lacksMore: Bool
   ) {
     self.service = service
     self.version = version
@@ -26,6 +28,7 @@ public struct ReleaseFacts: Equatable, Sendable {
     self.isRegistered = isRegistered
     self.isReplaced = isReplaced
     self.missing = missing
+    self.lacksMore = lacksMore
   }
 }
 
@@ -52,9 +55,32 @@ public enum Gap: Equatable, Sendable {
   case noSymbolFile(service: String, version: String, build: String, DebugID, binary: String?)
 }
 
+/// The gaps of a project's releases that were read.
+public struct Gaps: Equatable, Sendable {
+  /// Those known: of each release its first missing files.
+  public var rows: [Gap]
+  /// How many there are, or where `isAtLeast` the least that can be.
+  public var count: Int
+  /// A release lacks more files than it lists.
+  public var isAtLeast: Bool
+
+  public init(_ rows: [Gap], of count: Int, isAtLeast: Bool) {
+    self.rows = rows
+    self.count = count
+    self.isAtLeast = isAtLeast
+  }
+}
+
+/// Gaps held whole.
+extension Gaps: ExpressibleByArrayLiteral {
+  public init(arrayLiteral rows: Gap...) {
+    self.init(rows, of: rows.count, isAtLeast: false)
+  }
+}
+
 /// The gaps of a project's production releases, in the order given, a release's registration before its files, and how many
-/// there are with the missing files that a release counts and does not list.
-public func gaps(_ releases: [ReleaseFacts]) -> Listed<Gap> {
+/// there are at the least: one more of each release that lacks more files than it lists.
+public func gaps(_ releases: [ReleaseFacts]) -> Gaps {
   let listed = releases.flatMap { release -> [Gap] in
     // an app's old release registered now would be its newest deploy; and a version that made-up calls named leaves the
     // list at the app's next deploy
@@ -67,15 +93,15 @@ public func gaps(_ releases: [ReleaseFacts]) -> Listed<Gap> {
       release.isLive && !release.isRegistered && isOwed
       ? [.notRegistered(service: release.service, version: release.version, build: release.build)]
       : []
-    let files = release.missing.rows.map {
+    let files = release.missing.map {
       Gap.noSymbolFile(
         service: release.service, version: release.version, build: release.build, $0.debugID,
         binary: $0.binary)
     }
     return registration + files
   }
-  let unlisted = releases.reduce(0) { $0 + $1.missing.count - $1.missing.rows.count }
-  return Listed(listed, of: listed.count + unlisted)
+  let lackingMore = releases.count { $0.lacksMore }
+  return Gaps(listed, of: listed.count + lackingMore, isAtLeast: lackingMore > 0)
 }
 
 extension Gap {

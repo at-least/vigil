@@ -889,14 +889,19 @@ func operation(
         .source(SourceFrame(fileID: "F.swift", function: type, line: $0))
       })
   }
-  let read = Resolved(
+  var read = Resolved(
     outcome: .crash, unreadTrace: nil,
     exceptions: [
       thrown("Thrown", frames: maxFramesPerException), thrown("Short", frames: 3),
       thrown("Longer", frames: maxFramesPerException), thrown("Root", frames: 600),
     ])
+  // what its reader left out
+  read.exceptions[1].framesLeftOut = 7
+  read.exceptions[3].causesLeftOut = 2
   let stored = kept(read).resolved
   #expect(stored.exceptions.map(\.type) == ["Thrown", "Short", "Longer", "Root"])
+  #expect(stored.exceptions[1].framesLeftOut == 7)
+  #expect(stored.causesLeftOut == 2)
   #expect(stored.exceptions.map(\.message) == read.exceptions.map(\.message))
   let counts = stored.exceptions.map(\.frames.count)
   #expect(counts[1] == 3)

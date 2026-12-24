@@ -41,7 +41,7 @@ private func service(
 private func text(_ lines: [StatusLine], _ projects: [ProjectStatus], of asked: String? = nil)
   -> String
 {
-  statusText(ServerStatus(lines: lines, projects: projects), of: asked)
+  statusText(ServerStatus(lines: lines, projects: projects, releasesUnread: 0), of: asked)
 }
 
 /// A move of an operation: from 1 % of failures and 100 ms, or from no run, to 10 % and 900 ms.
@@ -102,7 +102,9 @@ private func moved(_ name: String, isNew: Bool = false) throws -> [MovedOperatio
   }
   func standing(_ projects: [ProjectStatus]) -> [StatusLine] {
     [.reportsFailed(3)]
-      + projects.map { .setupGap(StatusPlace(project: $0.slug, service: nil), gaps: 2) }
+      + projects.map {
+        .setupGap(StatusPlace(project: $0.slug, service: nil), gaps: 2, isAtLeast: false)
+      }
   }
   // one busy project: it alone is shortened
   let some = [project(1, services: 1), project(2, services: 40), project(3, services: 1)]
@@ -238,11 +240,11 @@ func aClientsTextInTheStatusEndsNoFieldAndBeginsNoLine(crafted: String) throws {
     ),
     (
       .tooManyNewReleases(place, day: now.day),
-      "tooManyNewReleases shop api - 200 new releases on 2026-12-10 that nobody registered, the most of a day: until the "
-        + "day is over (00:00 UTC), each call whose own release is one more is answered 429, which an SDK sends again, and "
+      "tooManyNewReleases shop api - 200 new releases on 2026-12-10 that nobody registered, the most of a day: a call of "
+        + "that day whose own release is one more is answered 429 until 00:00 UTC ends the day, which an SDK sends again, and "
         + "the install's later batches wait behind it, its crashes too. Register a release you made, as its release step "
         + "does, and they are taken at once. A crash report that names one more, as one of the version before an update "
-        + "does, is left out of the batch that brings it. Anyone who has the app can send made-up versions"
+        + "does, is left out of the batch that brings it and is not sent again. Anyone who has the app can send made-up versions"
     ),
     (
       .unsettledFix(
@@ -587,4 +589,25 @@ private func row(_ deploy: ComparedDeploy) -> [String] {
     text([], projects).contains("\(said), and vigil status --project <project> reads one project's")
   )
   #expect(text([], projects, of: "shop").contains(said))
+}
+
+/// A call reads the newest releases of a service for gaps, and says of how many it did not.
+@Test func theReleasesThatNoGapWasReadOfAreCounted() {
+  func said(_ unread: Int) -> String {
+    statusText(ServerStatus(lines: [], projects: [], releasesUnread: unread), of: nil)
+  }
+  #expect(
+    said(5_800).contains(
+      "; gaps are read of the newest 200 releases of a service that are registered or a server's and of the newest 200 that "
+        + "nobody registered: 5800 older ones are not read, so what they lack is in no gap"),
+    "\(said(5_800))")
+  #expect(!said(0).contains("gaps are read"))
+}
+
+/// A release's missing files are counted no further than to know that there are more than a brief lists.
+@Test func theGapsOfAStatusLineMayBeAtLeastAsMany() {
+  let line = StatusLine.setupGap(
+    StatusPlace(project: "shop", service: nil), gaps: 21, isAtLeast: true)
+  let status = statusText(ServerStatus(lines: [line], projects: [], releasesUnread: 0), of: nil)
+  #expect(status.contains(" at least 21 gaps of the release steps: "), "\(status)")
 }

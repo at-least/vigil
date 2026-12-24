@@ -20,7 +20,7 @@ private func sending(
         name: "ios", lastBatchAt: now.adding(-secondsAgo * 1_000_000), hasDeploy: hasDeploy,
         unregistered: nil, unsymbolicatedWeek: nil, newestPastTheNames: nil,
         fullOfNewReleases: nil, fullReleases: nil)
-    ], fixes: fixes, setupGaps: setupGaps, fullDays: [])
+    ], fixes: fixes, setupGaps: (setupGaps, false), fullDays: [])
 }
 
 @Test func aServicePastTheOperationNamesIsAStatusLine() {
@@ -245,7 +245,8 @@ private func full(
 }
 
 @Test func theStatusLinesStandInOneOrderTheServersFirstThenEachProjects() {
-  let empty = ProjectFacts(slug: "empty", services: [], fixes: [], setupGaps: 0, fullDays: [])
+  let empty = ProjectFacts(
+    slug: "empty", services: [], fixes: [], setupGaps: (0, false), fullDays: [])
   let never = ProjectFacts(
     slug: "new",
     services: [
@@ -254,7 +255,7 @@ private func full(
         unsymbolicatedWeek: .none,
         newestPastTheNames: nil, fullOfNewReleases: nil,
         fullReleases: nil)
-    ], fixes: [], setupGaps: 0, fullDays: [])
+    ], fixes: [], setupGaps: (0, false), fullDays: [])
   let stale = FixFacts(
     finding: FindingID(rawValue: 2), rule: .anyEvent, commit: commit,
     declaredAt: Timestamp(rawValue: now.rawValue - 8 * 86_400_000_000), deploys: [])
@@ -270,6 +271,6 @@ private func full(
         .unsettledFix(
           shop, finding: FindingID(rawValue: 2), commit: commit,
           declaredAt: stale.declaredAt, []),
-        .setupGap(shop, gaps: 2),
+        .setupGap(shop, gaps: 2, isAtLeast: false),
       ])
 }

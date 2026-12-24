@@ -32,7 +32,7 @@ public struct Brief: Equatable, Sendable {
   /// The newest day that brought more of the subject than it stored, nil where none did.
   public var unsampled: UnsampledDay?
   /// The release step's gaps of the releases the brief names.
-  public var gaps: Listed<Gap>
+  public var gaps: Gaps
   /// The `maxLogEntries` newest entries of the finding's log, oldest first, of all it has.
   public var log: Listed<LoggedEntry>
   /// What a window that holds its fix must show.
@@ -48,7 +48,7 @@ public struct Brief: Equatable, Sendable {
     group: GroupFacts?,
     operation: OperationFacts?, earlier: Listed<EarlierFinding>,
     crashesByGroup: Listed<GroupLine>, ranOn: Listed<Share>, samples: [Sample],
-    unsampled: UnsampledDay?, gaps: Listed<Gap>, log: Listed<LoggedEntry>, fixTerms: FixTerms,
+    unsampled: UnsampledDay?, gaps: Gaps, log: Listed<LoggedEntry>, fixTerms: FixTerms,
     unsettledFix: [UnsettledFix], unsettledReleases: [DeployRelease]
   ) {
     self.id = id
@@ -452,17 +452,22 @@ public struct LoggedEntry: Equatable, Sendable {
 public struct SetupBrief: Equatable, Sendable {
   public var project: String
   /// The first of them, `maxGaps` at the least where there are as many.
-  public var gaps: Listed<Gap>
+  public var gaps: Gaps
   /// For a missing symbol file, the newest reports whose bodies are kept that lacked it.
   public var lacking: [Lacking]
   /// The releases that hold as many debug ids as one may, by id.
   public var full: [FullRelease]
+  /// How many releases of its services were not read for a gap, past the `maxReleasesRead` newest of each kind.
+  public var unread: Int
 
-  public init(project: String, gaps: Listed<Gap>, lacking: [Lacking], full: [FullRelease]) {
+  public init(
+    project: String, gaps: Gaps, lacking: [Lacking], full: [FullRelease], unread: Int
+  ) {
     self.project = project
     self.gaps = gaps
     self.lacking = lacking
     self.full = full
+    self.unread = unread
   }
 }
 

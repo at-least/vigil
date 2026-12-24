@@ -126,14 +126,14 @@ public struct ProjectFacts: Sendable {
   public var services: [ServiceFacts]
   /// Its fixed findings, by id.
   public var fixes: [FixFacts]
-  /// How many gaps its release steps left, which its setup item lists.
-  public var setupGaps: Int
+  /// How many gaps its release steps left, which its setup item lists, or the least that can be.
+  public var setupGaps: (count: Int, isAtLeast: Bool)
   /// Those of today and yesterday that did not store everything, the newer first.
   public var fullDays: [FullDayFacts]
 
   public init(
-    slug: String, services: [ServiceFacts], fixes: [FixFacts], setupGaps: Int,
-    fullDays: [FullDayFacts]
+    slug: String, services: [ServiceFacts], fixes: [FixFacts],
+    setupGaps: (count: Int, isAtLeast: Bool), fullDays: [FullDayFacts]
   ) {
     self.slug = slug
     self.services = services
@@ -257,8 +257,8 @@ public enum StatusLine: Equatable, Sendable {
   /// the decided deploys that held its commit, each with why it settled nothing.
   case unsettledFix(
     StatusPlace, finding: FindingID, commit: CommitSHA, declaredAt: Timestamp, [UnsettledFix])
-  /// The project's release steps left `gaps`, which its setup item lists with their steps.
-  case setupGap(StatusPlace, gaps: Int)
+  /// The project's release steps left `gaps`, or more where `isAtLeast`, which its setup item lists with their steps.
+  case setupGap(StatusPlace, gaps: Int, isAtLeast: Bool)
 
   /// The project it is of, nil of the server's own.
   public var project: String? {
@@ -269,7 +269,7 @@ public enum StatusLine: Equatable, Sendable {
       .tooManyOperationNames(let place, _),
       .dayFull(let place, _), .tooManyNewReleases(let place, _),
       .tooManyDebugIDs(let place, _),
-      .unsettledFix(let place, _, _, _, _), .setupGap(let place, _):
+      .unsettledFix(let place, _, _, _, _), .setupGap(let place, _, _):
       place.project
     }
   }
@@ -309,8 +309,9 @@ public func standingStatus(backlog: Backlog, projects: [ProjectFacts], now: Time
           whole, finding: fix.finding, commit: fix.commit, declaredAt: fix.declaredAt,
           unsettledFix(fix.deploys, rule: fix.rule, declaredAt: fix.declaredAt)))
     }
-    if project.setupGaps > 0 {
-      lines.append(.setupGap(whole, gaps: project.setupGaps))
+    let gaps = project.setupGaps
+    if gaps.count > 0 {
+      lines.append(.setupGap(whole, gaps: gaps.count, isAtLeast: gaps.isAtLeast))
     }
   }
   return lines

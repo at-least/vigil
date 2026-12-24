@@ -12,7 +12,8 @@ extension Service {
       let slug = String(id.dropFirst(setupPrefix.count))
       let setup = try await query { tx -> SetupBrief? in
         guard let project = try tx.project(slug: slug) else { return nil }
-        let releases = try productionReleases(of: project.id, tx, now: now)
+        let (releases, unread) = try newestReleases(
+          of: project.id, services: try tx.services(project: project.id).map(\.id), tx, now: now)
         let gaps = setupGaps(of: releases)
         let kept = try tx.keptUngroupedReports(project: project.id, limit: lackingSearchLimit)
         return SetupBrief(
@@ -20,7 +21,7 @@ extension Service {
           full: releases.filter(\.isFull).map {
             FullRelease(
               service: $0.service, release: ReleaseName(version: $0.version, build: $0.build))
-          })
+          }, unread: unread)
       }
       guard let setup else { throw .noFinding(id) }
       return render(setup)
@@ -206,10 +207,8 @@ private func finding(_ id: FindingID, _ tx: ReadTx, now: Timestamp) throws -> Br
       release: try $0.state.verifiedBy.map { try existing($0).release })
   }
   let gaps = setupGaps(
-    of: try productionReleases(of: finding.projectID, tx, now: now).filter {
-      $0.service == service
-        && named.contains(ReleaseName(version: $0.version, build: $0.build))
-    })
+    of: try productionReleases(
+      .named(named), of: finding.serviceID, project: finding.projectID, tx, now: now))
   let rule = fixRule(of: finding.evidence, outcome: finding.groupOutcome)
   var unsettled: [UnsettledFix] = []
   if case .fixed(let commit, let declaredAt, _) = finding.state {

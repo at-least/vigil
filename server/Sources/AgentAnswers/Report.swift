@@ -93,19 +93,25 @@ public struct ReportAnswer: Sendable {
         answer.remark("its trace gave no frame: \(unread.rawValue)")
       }
       if let notKept = notKept(of: resolved) {
-        answer.remark("\(notKept); \(rest)")
+        answer.remark(notKept)
       }
-      let exceptions = Array(resolved.exceptions.prefix(maxReportAnswerExceptions).enumerated())
-      let count = resolved.exceptions.count
+      let exceptions = shownExceptions(of: resolved, atMost: maxReportAnswerExceptions)
+      let count = resolved.exceptionCount
       answer.add(
         "exceptions", exceptions,
         [
-          .own("e") { String($0.offset + 1) }, .untrusted("type") { $0.element.type },
-          .untrusted("message", atMost: maxReportAnswerMessageBytes) { $0.element.message },
-        ], isCut: exceptions.count < count
-      ) { "\($0) of \(count) exceptions shown, each cause after what it caused; \(rest)" }
-      let frames = exceptions.flatMap { place, thrown in
-        thrown.frames.prefix(maxReportAnswerFrames).map { (exception: place + 1, frame: $0) }
+          .own("e") { String($0.number) }, .untrusted("type") { $0.thrown.type },
+          .untrusted("message", atMost: maxReportAnswerMessageBytes) { $0.thrown.message },
+        ], isCut: exceptions.count < count,
+        cut: {
+          "\($0) of \(count) exceptions shown, each cause after what it caused; exception \(count) is the root"
+        }, rest: rest)
+      // as a stored report keeps them: the innermost of each, then the next of each, as the last rows are cut first and the
+      // root is the last exception
+      let frames = (0..<maxReportAnswerFrames).flatMap { depth in
+        exceptions.filter { depth < $0.thrown.frames.count }.map {
+          (exception: $0.number, frame: $0.thrown.frames[depth])
+        }
       }
       let all = resolved.frameCount
       let framesShown = frames.map(\.frame)
@@ -139,23 +145,45 @@ public struct ReportAnswer: Sendable {
             lackedFile(of: $0.frame).flatMap { lacked.firstIndex(of: $0) }.map { String($0 + 1) }
           },
           .untrusted("frame", atMost: maxFrameBytes) { frameText($0.frame) },
-        ], isCut: frames.count < all
-      ) { "\($0) of \(all) frames shown, the innermost first; \(rest)" }
+        ], isCut: frames.count < all,
+        cut: { "\($0) of \(all) frames shown, the innermost first" }, rest: rest)
     }
   }
 }
 
-/// How many frames of the report are not kept, and of which exceptions, those its answer shows; nil where all are.
+/// The first exceptions of a report and the last, the root of their chain, `limit` at the most, each with its number in the
+/// chain as it was sent.
+public func shownExceptions(of resolved: Resolved, atMost limit: Int) -> [(
+  number: Int, thrown: Thrown
+)] {
+  var number = 0
+  let numbered = resolved.exceptions.map { thrown in
+    number += thrown.causesLeftOut + 1
+    return (number: number, thrown: thrown)
+  }
+  return numbered.count > limit ? numbered.prefix(limit - 1) + numbered.suffix(1) : numbered
+}
+
+/// How many causes and frames of the report are not kept, and of which exceptions, those its answer shows; nil where all are.
 func notKept(of resolved: Resolved) -> String? {
+  let causes =
+    resolved.causesLeftOut > 0
+    ? [
+      "\(resolved.causesLeftOut) of its \(resolved.exceptionCount) exceptions, those right before the root, are past what "
+        + "vigil reads of a report, and no count here has their frames"
+    ] : []
+  let words = causes + (framesNotKept(of: resolved).map { [$0] } ?? [])
+  return words.isEmpty ? nil : words.joined(separator: "; ")
+}
+
+private func framesNotKept(of resolved: Resolved) -> String? {
   guard resolved.framesLeftOut > 0 else { return nil }
-  let shown = resolved.exceptions.prefix(maxReportAnswerExceptions).enumerated().filter {
-    $0.element.framesLeftOut > 0
+  let shown = shownExceptions(of: resolved, atMost: maxReportAnswerExceptions).filter {
+    $0.thrown.framesLeftOut > 0
   }
-  let others = resolved.exceptions.dropFirst(maxReportAnswerExceptions).reduce(0) {
-    $0 + $1.framesLeftOut
-  }
+  let others = resolved.framesLeftOut - shown.reduce(0) { $0 + $1.thrown.framesLeftOut }
   let ofEach =
-    shown.map { "\($0.element.framesLeftOut) of exception \($0.offset + 1)" }
+    shown.map { "\($0.thrown.framesLeftOut) of exception \($0.number)" }
     + (others > 0 ? ["\(others) of those not shown"] : [])
   return
     "\(resolved.framesLeftOut) of its \(resolved.frameCount) frames, the outermost of each exception, are past what vigil "

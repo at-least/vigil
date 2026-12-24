@@ -150,7 +150,8 @@ let package = Package(
     .testTarget(
       name: "ServiceTests",
       dependencies: [
-        "AgentAnswers", "Service", "Store", "Blobs", "Findings", "Ingest", "Keep", "Reports",
+        "AgentAnswers", "Service", "Store", "Blobs", "Brief", "Findings", "Ingest", "Keep",
+        "Reports",
         "Budget", "Domain", "Grouping", "Symbolicate", "Verify", "VigilHarness",
         .product(name: "VigilWire", package: "swift"),
         .product(name: "VigilServerWire", package: "swift"),
@@ -192,7 +193,7 @@ let package = Package(
     .testTarget(
       name: "HTTPTests",
       dependencies: [
-        "HTTP", "Domain", "VigilHarness",
+        "HTTP", "Budget", "Domain", "Ingest", "VigilHarness",
         .product(name: "VigilWire", package: "swift"),
         .product(name: "HTTPTypes", package: "swift-http-types"),
         .product(name: "HummingbirdCore", package: "hummingbird"),

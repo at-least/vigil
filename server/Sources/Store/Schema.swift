@@ -90,10 +90,6 @@ let schema: [SQL] = [
     UNIQUE ("service_id", "version", "build")
   )
   """,
-  // `status`, the work list and a brief read those that a call named in the kept days, beside every deploy there ever was
-  """
-  CREATE INDEX "releases_by_day" ON "releases"("service_id", "seen_day")
-  """,
   // the sweep asks for those that no call named for the kept days, beside every one that did
   """
   CREATE INDEX "releases_unregistered" ON "releases"("seen_day") WHERE \(sql: isUnregistered)
@@ -101,6 +97,11 @@ let schema: [SQL] = [
   // a call that names a new one asks how many were new that day, and `status` of the last two days
   """
   CREATE INDEX "releases_unregistered_by_day" ON "releases"("service_id", "made_day") WHERE \(sql: isUnregistered)
+  """,
+  // the gaps are read of a service's newest releases that a call named in the kept days, beside every other there ever was, as
+  // none of these is swept
+  """
+  CREATE INDEX "releases_registered" ON "releases"("service_id", "seen_day") WHERE \(sql: isRegisteredOrAServers)
   """,
   // the debug ids of the app's own a release named: a row each, as every report of a release may name one more, and
   // `releases.debug_ids` says how many there are, so that adding one reads no other

@@ -1,4 +1,5 @@
 import AgentAnswers
+import Brief
 import Domain
 import Testing
 
@@ -11,7 +12,8 @@ private let now = Timestamp(rawValue: 20_000 * day + 1)
 private let shop = ProjectID(rawValue: 1)
 
 /// Whoever has the app can fill a release's ids: a file that a true crash of it lacked is then in no gap, and is missing
-/// all the same.
+/// all the same. Once the kept ids are answered no gap is left, and `status`, the setup item and `findings` say still that
+/// a file may be missing.
 @Test func aFileThatAFullReleaseHasNoRoomForIsMissingStill() async throws {
   try await withService { service, _, _ in
     let framework = DebugID(kind: .elf, id: "c0ffee")
@@ -44,11 +46,63 @@ private let shop = ProjectID(rawValue: 1)
     let setup = try await service.brief("setup-shop", now: now)
     let shown = setup.split(separator: "\n").count { $0.hasPrefix("- No symbol file: ") }
     #expect(
-      setup.contains("\n- and \(maxDebugIDsPerRelease - shown) more, each shown here once "),
+      setup.contains("\n- and at least \(maxGaps + 1 - shown) more, each shown here once "),
       "\(setup)")
     #expect(
       setup.contains(
         "\nEach release below holds 1000 debug ids, the most that vigil keeps of one: any other id that a call named of "
           + "it was left out, "), "\(setup)")
+    // the binary of every id that is kept
+    try await service.store.write { tx in
+      _ = try tx.declareSymbolless("libmadeup.so", project: shop, reason: "x", at: now)
+    }
+    let standing = try await service.status(slug: nil, now: now).lines
+    let awaitedStill = standing.compactMap {
+      if case .unsymbolicated(_, let week) = $0 { week.awaited } else { nil }
+    }
+    #expect(awaitedStill == [1])
+    let gaps = standing.count { if case .setupGap = $0 { true } else { false } }
+    #expect(gaps == 0)
+    let answered = try await service.brief("setup-shop", now: now)
+    #expect(
+      answered.hasSuffix(
+        "\n## Next\n\nNo gap is known, but the releases above hold as many debug ids as vigil keeps, so a file may be "
+          + "missing that is in no gap: `vigil status` names those that errors lacked. Upload the symbol files of each "
+          + "release you made.\n"), "\(answered)")
+    let work = try await service.workList(all: false, after: nil, limit: 10, now: now).text
+    #expect(work.contains("\nsetup-shop shop 0"), "\(work)")
+    #expect(!work.contains("no release step left a gap"), "\(work)")
+  }
+}
+
+/// Anyone who has an app can make up as many releases of it a day as it may have, each with files that are missing: what
+/// `status`, `findings` and the setup item's brief read of them has an end, and each says how many it did not read.
+@Test func ofManyMadeUpReleasesTheNewestAreReadAndTheRestCounted() async throws {
+  try await withService { service, _, _ in
+    try await service.store.write { tx in
+      let app = try tx.ensureService(project: shop, name: "android").id
+      _ = try tx.insertBatch(project: shop, service: app, batchID: "b", at: now)
+      for version in 1...(maxReleasesRead + 5) {
+        let release = try tx.ensureRelease(service: app, version: "\(version)", build: "1", at: now)
+        _ = try tx.addDebugIDs(
+          (0..<maxGaps + 5).map {
+            NamedDebugID(
+              DebugID(kind: .elf, id: String(1_000_000 + $0, radix: 16)), binary: "libmadeup.so")
+          }, to: release)
+      }
+    }
+    let status = try await service.status(slug: nil, now: now)
+    #expect(status.releasesUnread == 5)
+    let counted = status.lines.compactMap {
+      if case .setupGap(_, let gaps, true) = $0 { gaps } else { nil }
+    }
+    #expect(
+      counted == [maxReleasesRead * (maxGaps + 1)],
+      "a release's ids are read to one more than are shown")
+    let unread = "nobody registered: 5 older ones are not read"
+    let work = try await service.workList(all: false, after: nil, limit: 10, now: now).text
+    #expect(work.contains(unread), "\(work)")
+    let brief = try await service.brief("setup-shop", now: now)
+    #expect(brief.contains(unread), "\(brief)")
   }
 }

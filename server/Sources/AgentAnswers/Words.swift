@@ -44,3 +44,12 @@ public func shownMilliseconds(_ microseconds: Int64) -> String {
   let tenths = microseconds / 100 + (microseconds % 100 >= 50 ? 1 : 0)
   return tenths % 10 == 0 ? "\(tenths / 10)ms" : "\(tenths / 10).\(tenths % 10)ms"
 }
+
+/// Which releases no gap was read of, `count` of them; nil of none.
+public func unreadReleasesWords(_ count: Int) -> String? {
+  guard count > 0 else { return nil }
+  return
+    "gaps are read of the newest \(maxReleasesRead) releases of a service that are registered or a server's and of the newest "
+    + "\(maxReleasesRead) that nobody registered: \(counted(count, "older one")) \(count == 1 ? "is" : "are") not read, so what "
+    + "\(count == 1 ? "it lacks" : "they lack") is in no gap"
+}

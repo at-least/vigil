@@ -19,8 +19,9 @@ extension Service {
       let keptFrom = sweepBounds(now: now, watching: try tx.watchingDeploys()).aggregatesBefore
         .minute
       var namesLeft = maxComparedNames
+      let standing = try standingLines(tx, of: projects, now: now)
       return ServerStatus(
-        lines: try standingLines(tx, of: projects, now: now),
+        lines: standing.lines,
         projects: try projects.map { project, services in
           let open = try tx.openFindings(project: project.id)
           return ProjectStatus(
@@ -34,7 +35,7 @@ extension Service {
                 },
                 open: open.filter { $0.service == service.id }.map { ($0.rule, $0.count) })
             })
-        })
+        }, releasesUnread: standing.unread)
     }
   }
 }
@@ -99,14 +100,18 @@ private func compared(
   )
 }
 
-/// The status lines of the server and of `projects` that stand now, read in `tx`.
+/// The status lines of the server and of `projects` that stand now, read in `tx`, and how many releases were not read for
+/// them (`newestReleases`).
 func standingLines(_ tx: ReadTx, of projects: [DeployedProject], now: Timestamp) throws
-  -> [StatusLine]
+  -> (lines: [StatusLine], unread: Int)
 {
+  var unread = 0
   let fixed = try tx.fixedFindings()
   let week = now.adding(-untrackedWeek).minute...now.minute
   let facts = try projects.map { project, services in
-    let releases = try productionReleases(of: project.id, tx, now: now)
+    let (releases, unreadOfIt) = try newestReleases(
+      of: project.id, services: services.map(\.service.id), tx, now: now)
+    unread += unreadOfIt
     let gaps = setupGaps(of: releases)
     return ProjectFacts(
       slug: project.slug,
@@ -134,15 +139,16 @@ func standingLines(_ tx: ReadTx, of projects: [DeployedProject], now: Timestamp)
           finding: $0.id, rule: fixRule(of: $0.evidence, outcome: $0.groupOutcome),
           commit: $0.commit, declaredAt: $0.declaredAt, deploys: $0.deploys)
       },
-      setupGaps: gaps.count,
+      setupGaps: (gaps.count, gaps.isAtLeast),
       fullDays: try tx.fullDays(of: project.id, from: now.day - 1).map {
         FullDayFacts(day: $0, services: try tx.serviceDays($0.day, of: project.id))
       })
   }
-  return standingStatus(
+  let lines = standingStatus(
     backlog: Backlog(
       waiting: try tx.waitingReports(), oldestWaitingAt: try tx.oldestWaitingReport(),
       failed: try tx.failedReports()), projects: facts, now: now)
+  return (lines, unread)
 }
 
 /// The app's releases that a gap says run unregistered. A server's are deploys all the same, which the setup item alone

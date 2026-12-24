@@ -131,7 +131,7 @@ private func databaseBytes(_ server: Server) throws -> Int {
     let read = try server.journal().count { $0.contains(#""msg":"worker: symbolicated""#) }
     #expect(read == reports)
     // of each crash of the app's own, the files it lacked with the names of their binaries, 1 KB of names, are in a row and
-    // again in that row's key
+    // again in that row's key: 22.5 MB were written, 4.3 batches at the limit
     #expect(written < 5 * batchLimitBytes, "\(written)")
     #expect(took < .seconds(20), "\(took)")
   }

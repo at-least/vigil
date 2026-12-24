@@ -6,6 +6,9 @@ import OneSQLite
 /// the queries that use it say it in the same words.
 let isUnregistered: SQL = "registered_at IS NULL AND build <> ''"
 
+/// Every other release: those that may be a deploy. The partial index `releases_registered` says it in the same words.
+let isRegisteredOrAServers: SQL = "(registered_at IS NOT NULL OR build = '')"
+
 extension WriteTx {
   /// Deletes the next page of the groups that no event was counted of since `day` began and that no finding names, with what
   /// hangs on them, `rows` rows at the most: nil once none is left. Their reports and the counts of their events are swept

@@ -220,8 +220,14 @@ one after it. Of a batch of 200 lines and 60 operations, stored beside 300,000 l
   `releases.debug_ids` is the count, so that adding one more reads no other; the journal's `ingest: stored` and
   `worker: symbolicated` count those left out for either reason, and `status` and the setup item name the releases that
   hold as many as one may (5.3). Which of them the project has a file of is asked of `symbol_files` by each key when
-  `status` or a setup item is read, and stored nowhere: SQL counts those that are missing and gives the first `maxGaps` of
-  each release, as any copy of an app may name the most of each of the most new releases of every day.
+  `status` or a setup item is read, and stored nowhere: SQL gives the first `maxGaps` missing of each release and whether it
+  lacks more, and reads its ids no further, so an answer says "at least" there. A call reads them of a service's newest
+  `maxReleasesRead` releases that are registered or a server's (`releases_registered`) and of as many that nobody registered
+  (`releases_unregistered_by_day`), of those that a call named in the kept days, and says how many older ones it did not read: any copy of an app may name the most ids of
+  each of the most new releases of every day, and keep them all from the sweep (6.3), as every
+  call that names one again renews its day. What renews it cannot be its own installs' calls alone: a plain call names any
+  release as its own, and an exit record of a build whose last own launch is nearly the kept days ago would leave its crash
+  to the next sweep.
 - `release_installs(release_id, install)`: an app release's first `liveInstalls` production installs, the rule's whole
   need, the last of which sets its `live_at`, so it holds no more rows a release, which go with the release alone (it has no time to
   sweep by, and those installs added again after a sweep would make the release live anew). `install` is the first 8 bytes of the SHA-256 of the
@@ -740,8 +746,8 @@ no quote.
   deploy, with the release step's call that registers the last met, and that only one the agent made is registered, as
   anyone who has the app can send a made-up version; one that was live before the newest deploy
   was made is left out, as registered now it would be the newest, and as a version that made-up calls named leaves the line
-  so at the app's next deploy; 6.1 says which release this leaves unnamed), `unsettledFix` (a fix no deploy settled, 6.5), `setupGap` (a release
-  step's gaps, by the setup item's id), `tooManyOperationNames` (a service past `maxOperationNames`, with its newest
+  so at the app's next deploy; 6.1 says which release this leaves unnamed), `unsettledFix` (a fix no deploy settled, 6.5), `setupGap` (how many
+  gaps the release steps left, at least so many where a release lacks more than are read of it, by the setup item's id), `tooManyOperationNames` (a service past `maxOperationNames`, with its newest
   names counted as `(other)`) and `dayFull` (a project's day that did
   not store all that came, 6.3: since when it stored problems alone, and nothing; what is counted all the same; the
   service that sent the most of it; and the rate that holds such a day, of the origin whose traces made most of it, as a
@@ -755,13 +761,15 @@ no quote.
   release is one more is refused, and the install's later batches wait behind it (6.1). `tooManyDebugIDs` names the last met of a service's releases
   that hold `maxDebugIDsPerRelease` debug ids and that a call named in the last `untrackedWeek`: any other id was left out,
   so a file that only such an id is of is in no gap, and a release step uploads its files whether a gap names them or not.
+  The head line says of how many older releases no gap was read (section 4).
   At most `maxStatusBytes` (a guess, measured on no app): the projects with the most to
   say are one line each until the rest fit, naming `status --project <slug>`, which answers that project whole, under
   the bound of every query's answer. Of more projects than have a line each the head line says how many are not shown,
   and that no call lists them.
 - **Work**: `findings [--all] [--cursor <id>]` begins with one line saying how many status lines stand, read with
   `status` and never repeated here, as a session calls both, and lists what an agent can start now: open findings, and
-  each project's setup item while it has a gap; one line a finding (id, project, service, rule, opened, its rate, its
+  each project's setup item while it has a gap or a line `tooManyDebugIDs` of `status` stands of it, both of one reading, so
+  that the two answers agree; one line a finding (id, project, service, rule, opened, its rate, its
   state with `--all`, subject's title); the rate is its evidence's, of the deploy's look it stands for (6.5): what the
   time before predicted and what the look found, of what the rule counts over, or of a duration and a volume the two
   values, and of the daily pass's week, before it opened the finding, the one it found; the head line says so of the
@@ -781,7 +789,8 @@ no quote.
   batch of another environment names no debug id, as a debug build's binaries are not the release step's): an app's
   live release with no registration, no deploy made since it was live, a server's deploy with none, or
   a debug id of the app's own with no symbol file. Its brief lists each gap with the step that fills it, the project's name in the step's URL,
-  and the releases that `tooManyDebugIDs` counts, whose other files it cannot name. An
+  and the releases that `tooManyDebugIDs` counts, whose other files it cannot name: while there is one, the item stands
+  with no gap too, and says that a file may be missing. An
   app's gap may be of a version that someone who has the app made up, a missing symbol file after one install that says
   so, and registered it would be the newest deploy: the brief says so, and that the gaps to fill are those of releases the
   agent made. The registration such a one lacks is no
@@ -795,7 +804,8 @@ no quote.
   is computed when read. An R8 mapping has no such way: the app's own mapping is always the release step's to
   upload. `fix`, `note`, `dismiss` and `reopen` refuse the setup item, saying it leaves the list when
   the missing file is uploaded, its binary declared or the registration arrives, an app's also at the app's next deploy,
-  and that only a release the agent made is registered. Until then, the errors that need
+  that only a release the agent made is registered, and that a full release keeps the item until no call has named it for a
+  week. Until then, the errors that need
   the file are unsymbolicated (6.2): they open no finding, and their release's deploy neither passes nor verifies a fix (6.4),
   which `status` says with their count and the files.
 - **The brief** is a `Brief` value (the `Brief` decision target) built from values and rendered to Markdown, at most
@@ -846,7 +856,8 @@ no quote.
   A list shows `maxBriefListRows` at most (a guess, measured on no app), of releases the newest. To fit, the rendering
   keeps fewer samples (the newest last), frames, operations (the sample's own first), lines, notes, gaps and releases
   of the deploys Next names in steps down to a floor every list and text of which is cut by count and bytes; the step before it still shows the newest
-  sample. An exception's frames are cut to the innermost, where it happened, whoever's it is, then to those known as the
+  sample. Of a longer chain than `maxExceptions` the root is shown beside the first ones, and the causes between them are counted where
+  they stood. An exception's frames are cut to the innermost, where it happened, whoever's it is, then to those known as the
   app's own, then to the innermost of the others, each run of those left out counted where it stood: a platform's stack
   holds a dozen frames of the system between the app's two ends. Known as the app's is a frame of its source, one a
   symbol file named or was tried on (an app uploads those of its own binaries alone), one of a binary its iOS app
@@ -885,12 +896,14 @@ no quote.
     `maxLogsPage` (the window, the page and its bound are each a guess, measured on no app); the next starts at the time
     of the first line left out, past how many at that time were read. A long message is cut in a page, and shown to
     `maxLoneLineBytes` alone.
-  - `report --id`: a report's exceptions and frames, with the symbol files that left a frame unnamed, those of the frames
+  - `report --id`: a report's exceptions, of a longer chain than it shows the first and the root, each by its number in the chain, and
+    their frames, the innermost of each, then the next of each, so what is cut at the end is no cause's place of failure; with the symbol files that left a frame unnamed, those of the frames
     shown first and then those of every other frame of the report, of which the ones that could not be read stand before
     the rest, as `status` sends its reader here for them, and which give way to the frames where the answer has no
     room; then the body its client sent, in parts at its lines' ends: the first few beside the frames, which were read
     from it, and the rest by `--skip`. What is cut of a report's exceptions and frames its body has, those too
-    that are past `maxReadReportBytes` and so not kept beside it, which the head line counts by exception; once the body is no
+    that are past what is read of an exception or a chain, or past `maxReadReportBytes`, and so not kept beside it, which the head
+    line counts; once the body is no
     longer kept no call answers it, and the head line says so.
 
   Of the lists of groups, a group's reports, operations, lines and a body's parts, one a page holds part of ends in a
@@ -1374,8 +1387,12 @@ none).
   names no release where one could not be read, nobody knows whose it is: it is stored under the release that sent it, the
   journal's `ingest: stored` counts it (`releases_unread`), and the worker leaves it `raw(notAMetricKitPayload)`, so it is no
   crash of that release. What the decoder holds of a payload is drawn (`bytesPerJSONByteDecoded`), and its budget
-  (`WorkBudget(decodingJSON:)`) has it for the longest that a batch may bring: the worker holds that for one report at a time,
-  before it reads a symbol file, and it is a ninth of what it may hold then (`maxBytes`). Those seen are of 20 and 30 KB.
+  (`WorkBudget(decodingJSON:)`) has it for the longest that a batch may bring. The worker holds that for one report at a time,
+  before it reads a symbol file; ingest decodes a payload too, to read its release, and one at a time of all that its calls
+  bring (`BatchPlanner`), as all that `appBytesHeld` has room for would take a gigabyte together. Those seen are of 20 and 30 KB.
+- What serve holds at its most fits the memory that RUNBOOK.md asks of the box, held by
+  `whatServeMayHoldFitsTheMemoryThatTheRunbookAsks`, which has the sum: the files of the report being read (`maxBytes`), the
+  report and its lookups (`baseBytes`) beside them, one upload (`maxBytes`), one payload that ingest decodes, and the bodies of every share.
 - A logged error is read as one exception: its type is its severity, its message the instance's, its frames its site,
   a Swift site (an app's or a server's) one frame that needs no symbol file and a JVM site's frames retraced as a
   Java stack's (a missing mapping leaves it unsymbolicated, as a crash's).
@@ -1388,7 +1405,9 @@ none).
   another wire type than `tombstone.proto` gives it; a string it reads that is no UTF-8 and a group (proto3 has none,
   and debuggerd writes none) are no tombstone. `keptTombstone` copies what it keeps as it came, and the worker
   reads the crashing thread to `maxFramesPerException` frames and no further. Innermost frame first everywhere. A Java stack or an ANR
-  dump is read up to `maxFramesPerException` frames an exception (the JVM's MaxJavaStackTraceDepth) and `maxCauses` causes, and only a cause's
+  dump is read up to `maxFramesPerException` frames an exception (the JVM's MaxJavaStackTraceDepth), and a chain up to its first causes and
+  its last, the root, `maxCauses` together. What is past either is counted where it stood (`framesLeftOut`, `causesLeftOut`), stored with
+  the exception, and both answers say it. Only a cause's
   first `... N more` copies frames, those of one trace `copiedBytesPerByte` times the bytes of its frame lines read so
   far at the most, so what a report allocates grows with its bytes and no faster. `... N more` stands for the outermost
   frames of the exception before it, so a cause copies only from one whose frames are all here; one that a bound cut, one
@@ -1991,7 +2010,7 @@ Each was met in the Go server this one replaces or in the Swift ports, but 16, w
     and tells a file that passed the bound its size gives (`UploadRefusal.tooMuchWork`) from one too large for what the
     server may hold (`tooLarge`), which uploading it again does not mend; a symbol file the
     worker parses, within a budget of its own size, names no frame (`unreadable`), and one that parsed names none from
-    the frame on whose lookup passes the budget that the lookups of the report share, one of the body's size; a report whose body costs more than
+    the frame on whose lookup passes the budget that the lookups of the report share, of the steps of the body's size and `baseBytes`; a report whose body costs more than
     such a budget is `raw(tooMuchWork)`. Either way the report is stored, so no later pass reads it again, each
     frame with which kind of reason left it unread (`Unreadable`), and the journal says what was found. A report's symbol files and their
     parsing share `maxBytes`, and the steps of one file as large as all of them, `maxSteps` at the most

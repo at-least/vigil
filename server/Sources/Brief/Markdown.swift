@@ -89,19 +89,33 @@ func markdown(_ setup: SetupBrief, shown: Int) -> String {
   out += gapsText(setup.gaps.rows, project: setup.project, lacking: setup.lacking, shown: shown)
   if setup.gaps.count > shown {
     out +=
-      "- and \(setup.gaps.count - shown) more, each shown here once those before it are filled.\n"
+      "- and \(setup.gaps.isAtLeast ? "at least " : "")\(setup.gaps.count - shown) more, each shown here once those before it are filled.\n"
   }
   out += fullReleasesText(setup.full)
+  if let unread = unreadReleasesWords(setup.unread) {
+    out += "\n\(unread.prefix(1).uppercased() + unread.dropFirst()).\n"
+  }
   out += "\n## Next\n\n"
+  guard !setup.gaps.rows.isEmpty else { return out + nothingToFillText(setup) }
   out +=
-    setup.gaps.rows.isEmpty
-    ? "Nothing: no symbol file is missing but those of binaries declared symbol-less, and no release is known to need its "
-      + "registration. An app's release that was never registered and that \(liveInstalls) installs ran before the app's "
-      + "newest deploy would not be named here: registered now, it would be the newest deploy.\n"
-    : "Fill each gap that is of a release you made, in the release step. A gap leaves the list when the missing "
-      + "registration or symbol file arrives or the file's binary is declared symbol-less, and an app's missing "
-      + "registration also at the app's next deploy; no verb moves it.\n"
+    "Fill each gap that is of a release you made, in the release step. A gap leaves the list when the missing "
+    + "registration or symbol file arrives or the file's binary is declared symbol-less, and an app's missing "
+    + "registration also at the app's next deploy; no verb moves it.\n"
   return out
+}
+
+/// What to do where no gap is known, which is nothing only where no release holds as many debug ids as one may.
+private func nothingToFillText(_ setup: SetupBrief) -> String {
+  guard setup.full.isEmpty else {
+    return
+      "No gap is known, but the releases above hold as many debug ids as vigil keeps, so a file may be missing that is in no "
+      + "gap: `vigil status` names those that errors lacked. Upload the symbol files of each release you made.\n"
+  }
+  return
+    "Nothing\(setup.unread > 0 ? " of the releases read" : ""): no symbol file is missing but those of binaries declared "
+    + "symbol-less, and no release is known to need its registration. An app's release that was never registered and that "
+    + "\(liveInstalls) installs ran before the app's newest deploy would not be named here: registered now, it would be the "
+    + "newest deploy.\n"
 }
 
 /// The releases that hold as many debug ids as one may, the last met first, whose other ids are in no gap above.
@@ -212,10 +226,13 @@ func markdown(_ brief: Brief, _ trim: Trim) -> String {
   } else {
     out +=
       "None: the daily pass opened it and no deploy's look has found it risen since, so no deploy's commits are "
-      + "suspects; "
-      + (brief.operation == nil
-        ? "Subject, below, names the release it began in.\n"
-        : "Subject, below, counts it by release.\n") + (brief.seenAgain.map(seenAgainText) ?? "")
+      + "suspects"
+      + (brief.operation != nil
+        ? "; Subject, below, counts it by release.\n"
+        : brief.group?.isFirstReleaseSwept == true
+          ? ". The release it began in is no longer kept; Subject, below, names the first kept one that met it.\n"
+          : "; Subject, below, names the release it began in.\n")
+      + (brief.seenAgain.map(seenAgainText) ?? "")
   }
 
   out += "\n## Subject\n\n"
@@ -360,7 +377,7 @@ func markdown(_ brief: Brief, _ trim: Trim) -> String {
     : gapsText(brief.gaps.rows, project: brief.project, lacking: [], shown: trim.gaps)
   if brief.gaps.count > trim.gaps {
     cuts.append(
-      "gaps: \(trim.gaps) of \(brief.gaps.count) shown, and `vigil brief --id \(setupPrefix)\(brief.project)` lists up "
+      "gaps: \(trim.gaps) of \(brief.gaps.isAtLeast ? "at least " : "")\(brief.gaps.count) shown, and `vigil brief --id \(setupPrefix)\(brief.project)` lists up "
         + "to \(maxGaps) of the project's")
   }
   if !cuts.isEmpty {
@@ -577,8 +594,8 @@ func briefFrameText(_ frame: Frame) -> String {
   return frameText(.native(native))
 }
 
-/// A report's release and outcome, then each exception with its frames, the innermost first, those left out counted where
-/// they stood, and at the end the symbol files that named none of the shown, by the numbers their frames have.
+/// A report's release and outcome, then the first exceptions and the root, each with its frames, the innermost first, those
+/// left out counted where they stood, exceptions as frames, and at the end the symbol files that named none of the shown, by the numbers their frames have.
 func reportText(_ report: ReadReport, of release: ReleaseName, _ trim: Trim) -> (
   framesShown: Int, text: String
 ) {
@@ -591,9 +608,14 @@ func reportText(_ report: ReadReport, of release: ReleaseName, _ trim: Trim) -> 
   }
   var framesShown = 0
   var lacked: [LackedFile] = []
-  for (index, thrown) in resolved.exceptions.prefix(maxExceptions).enumerated() {
+  var last = 0
+  for (number, thrown) in shownExceptions(of: resolved, atMost: maxExceptions) {
+    if number > last + 1 {
+      lines.append("(\(number - last - 1) more causes)")
+    }
+    last = number
     lines.append(
-      (index == 0 ? "" : "caused by ") + quoted(thrown.type, atMost: trim.quotedBytes)
+      (number == 1 ? "" : "caused by ") + quoted(thrown.type, atMost: trim.quotedBytes)
         + (thrown.message.map { ": " + quoted($0, atMost: trim.quotedBytes) } ?? ""))
     let shown = shownFrames(
       thrown.frames, limit: trim.frames, appBinaries: report.appBinaries)
@@ -616,9 +638,6 @@ func reportText(_ report: ReadReport, of release: ReleaseName, _ trim: Trim) -> 
     if after > 0 {
       lines.append("  (\(after) more frames)")
     }
-  }
-  if resolved.exceptions.count > maxExceptions {
-    lines.append("(\(resolved.exceptions.count - maxExceptions) more causes)")
   }
   lines += lacked.enumerated().map { place, file in
     "[\(place + 1)] \(file.id.kind.words) \(name(file.id.id)) \(file.state.words)"
@@ -685,7 +704,8 @@ func sampleText(_ sample: Sample, of brief: Brief, _ trim: Trim, _ cuts: inout [
     out += fenced(text)
     let count = report.resolved.frameCount
     let notKept = report.resolved.framesLeftOut
-    if shown < count {
+    let causesNotKept = report.resolved.causesLeftOut
+    if shown < count || causesNotKept > 0 {
       cuts.append(
         "\(subject): \(shown) of its \(count) frames shown, the innermost of each exception shown and those known as "
           + "the app's own first; `vigil report --id \(report.id.rawValue)` has "
@@ -694,6 +714,10 @@ func sampleText(_ sample: Sample, of brief: Brief, _ trim: Trim, _ cuts: inout [
           + (notKept > 0
             ? "; \(notKept) of them, the outermost of each exception, are past what vigil keeps of a read report, "
               + (report.isBodyKept ? "and in its body alone" : "and its body is no longer kept")
+            : "")
+          + (causesNotKept > 0
+            ? "; \(causesNotKept) of its causes, those right before the root, and their frames, which are not counted here, are past "
+              + "what vigil reads of a report"
             : ""))
     }
   case .operation(let run):
@@ -737,7 +761,8 @@ func framesOfEvent(_ resolved: Resolved) -> String? {
       })
   else { return nil }
   return "the innermost \(maxReportAnswerFrames) of each "
-    + (isPastExceptions ? "of its first \(maxReportAnswerExceptions) exceptions" : "exception")
+    + (isPastExceptions
+      ? "of its first \(maxReportAnswerExceptions - 1) exceptions and of the last" : "exception")
 }
 
 /// The lines beside a sample, its instance's last or its trace's.
