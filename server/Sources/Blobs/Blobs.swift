@@ -285,13 +285,8 @@ public struct Blobs: Sendable {
         let projectFolder = root.appending(path: "\(kind.rawValue)/\(project)")
         for year in try names(in: projectFolder) {
           guard let y = Int64(year), (0...9_999).contains(y) else { continue }
-          // a kill may have come between a month's last day and its folder, or a year's last month and its own: where all of
-          // it is past, no body is being placed in it
-          var isYearTried = daysSinceEpoch(year: y + 1, month: 1, day: 1) <= day
           for month in try names(in: projectFolder.appending(path: year)) {
             guard let m = Int64(month), (1...12).contains(m) else { continue }
-            var isMonthTried =
-              daysSinceEpoch(year: m == 12 ? y + 1 : y, month: m % 12 + 1, day: 1) <= day
             for date in try names(in: projectFolder.appending(path: "\(year)/\(month)")) {
               guard let d = Int64(date), (1...31).contains(d),
                 daysSinceEpoch(year: y, month: m, day: d) < day
@@ -301,14 +296,14 @@ public struct Blobs: Sendable {
               try FileManager.default.removeItem(
                 at: projectFolder.appending(path: "\(year)/\(month)/\(date)"))
               deleted()
-              isMonthTried = true
             }
-            if isMonthTried {
+            // a month or a year is tried once all of it is before `day`, whichever pass emptied it: a body may be on its way
+            // into one that is not over, and would go with the folder
+            if daysSinceEpoch(year: m == 12 ? y + 1 : y, month: m % 12 + 1, day: 1) <= day {
               try removeIfEmpty(projectFolder.appending(path: "\(year)/\(month)"))
-              isYearTried = true
             }
           }
-          if isYearTried {
+          if daysSinceEpoch(year: y + 1, month: 1, day: 1) <= day {
             try removeIfEmpty(projectFolder.appending(path: year))
           }
         }
