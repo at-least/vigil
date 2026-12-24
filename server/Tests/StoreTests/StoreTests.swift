@@ -298,7 +298,7 @@ let launch = ReportLaunch(
           #"TEXT {"known":{"commits":["4c17"]}}"#,
           #"TEXT {"watching":{"newErrorsLeftOut":{"crashesAndHangs":0,"loggedErrors":0},"nextLookAt":1796939940123456,"waitsFor":[]}}"#,
         ],
-      ])
+      ], storedFormChanged)
   }
 }
 
@@ -1567,12 +1567,12 @@ func aLogWithoutItsDatabaseIsRefusedAndKept(_ left: LeftOfADatabase) async throw
 
 /// A group's one event, as the rule of a release new to it finds it.
 func newError(_ group: GroupID) -> Regression {
-  .newError(group: group, events: WholeCount(problems: 1), over: Estimated(weight: 4))
+  .newError(group: group, events: WholeCount(problems: 3), over: Estimated(weight: 4))
 }
 
 func errorReturned(_ group: GroupID) -> Regression {
   .errorReturned(
-    group: group, before: WholeCount(problems: 2), events: WholeCount(problems: 1),
+    group: group, before: WholeCount(problems: 2), events: WholeCount(problems: 3),
     over: Estimated(weight: 4))
 }
 
@@ -1580,9 +1580,9 @@ func errorRate(_ group: GroupID) -> Regression {
   .errorRate(
     group: group,
     risen: Risen(
-      before: WholeCount(problems: 1), after: WholeCount(problems: 30),
+      before: WholeCount(problems: 3), after: WholeCount(problems: 30),
       expected: Expected(count: 2),
-      unsmoothed: Expected(count: 1), over: Estimated(weight: 100.5)))
+      unsmoothed: Expected(count: 1.5), over: Estimated(weight: 100.5)))
 }
 
 func crashRate(_ service: ServiceID) -> Regression {
@@ -1593,6 +1593,33 @@ func crashRate(_ service: ServiceID) -> Regression {
       unsmoothed: Expected(count: 3.3), over: Sampled(records: 110)))
 }
 
+/// What to do where a test that compares the JSON of a column with a literal fails.
+let storedFormChanged: Comment =
+  """
+  the JSON on the left is what a column holds now, that on the right what it held. While no server runs, no database \
+  holds the old form: write the new one in the literal. Once one runs, a value in the old form is refused or, where it may \
+  be left out, read as nil without a word: raise schemaVersion (server/Sources/Store/Schema.swift) and write a \
+  migration, or keep the label
+  """
+
+/// What a look compared, no two of its numbers alike, so that two labels taken for each other show; and its JSON.
+private let storedLook = (
+  evidence: Evidence(
+    service: .app, lookedAt: now,
+    before: Exposure(
+      units: Counted(sampled: Sampled(records: 80), estimated: Estimated(weight: 320)),
+      crashed: Counted(sampled: Sampled(records: 5), estimated: Estimated(weight: 20))),
+    after: Exposure(
+      units: Counted(sampled: Sampled(records: 60), estimated: Estimated(weight: 240)),
+      crashed: Counted(sampled: Sampled(records: 9), estimated: Estimated(weight: 36))),
+    unitsToDecide: Sampled(records: 100),
+    unsymbolicated: Unsymbolicated(
+      errors: 7, missing: Listed([DebugID(kind: .r8Mapping, id: "4c17")], of: 2)),
+    pendingReports: 4),
+  json:
+    #"{"after":{"crashed":{"estimated":36,"sampled":9},"units":{"estimated":240,"sampled":60}},"before":{"crashed":{"estimated":20,"sampled":5},"units":{"estimated":320,"sampled":80}},"lookedAt":1796939940123456,"pendingReports":4,"service":{"app":{}},"unitsToDecide":100,"unsymbolicated":{"errors":7,"missing":{"count":2,"rows":[{"id":"4c17","kind":"r8Mapping"}]}}}"#
+)
+
 /// What each rule finds is in a finding's evidence, in its log and in its deploy's verdict: three columns of JSON. The
 /// code that writes a label reads it too, so the JSON itself is compared with what a database already holds.
 @Test func eachOfTheEightRegressionsIsReadBackFromItsThreeColumnsAsItWasWritten() async throws {
@@ -1600,7 +1627,9 @@ func crashRate(_ service: ServiceID) -> Regression {
   let pay = OperationName(service: service, name: "pay")
   let origins = [
     OriginWindow(
-      before: OriginRuns(count: .whole(100), failed: Sampled(records: 2)),
+      before: OriginRuns(
+        count: Counted(sampled: Sampled(records: 25), estimated: Estimated(weight: 100)),
+        failed: Sampled(records: 2)),
       after: OriginSeen(
         origin: ServiceID(rawValue: 2),
         runs: OriginRuns(
@@ -1609,11 +1638,11 @@ func crashRate(_ service: ServiceID) -> Regression {
         leastRate: try #require(SamplingRate(rawValue: 0.25))))
   ]
   let written: [(Regression, json: String)] = [
-    (newError(group), #"{"newError":{"events":1,"group":1,"over":4}}"#),
-    (errorReturned(group), #"{"errorReturned":{"before":2,"events":1,"group":1,"over":4}}"#),
+    (newError(group), #"{"newError":{"events":3,"group":1,"over":4}}"#),
+    (errorReturned(group), #"{"errorReturned":{"before":2,"events":3,"group":1,"over":4}}"#),
     (
       errorRate(group),
-      #"{"errorRate":{"group":1,"risen":{"after":30,"before":1,"expected":2,"over":100.5,"unsmoothed":1}}}"#
+      #"{"errorRate":{"group":1,"risen":{"after":30,"before":3,"expected":2,"over":100.5,"unsmoothed":1.5}}}"#
     ),
     (
       crashRate(service),
@@ -1625,7 +1654,7 @@ func crashRate(_ service: ServiceID) -> Regression {
         risen: Risen(
           before: Sampled(records: 2), after: Sampled(records: 9), expected: Expected(count: 0.9),
           unsmoothed: Expected(count: 0.6), over: Sampled(records: 30)), origins: origins),
-      #"{"failureRate":{"operation":{"name":"pay","service":1},"origins":[{"after":{"leastRate":0.25,"origin":2,"runs":{"count":{"estimated":120,"sampled":30},"failed":9}},"before":{"count":{"estimated":100,"sampled":100},"failed":2}}],"risen":{"after":9,"before":2,"expected":0.9,"over":30,"unsmoothed":0.6}}}"#
+      #"{"failureRate":{"operation":{"name":"pay","service":1},"origins":[{"after":{"leastRate":0.25,"origin":2,"runs":{"count":{"estimated":120,"sampled":30},"failed":9}},"before":{"count":{"estimated":100,"sampled":25},"failed":2}}],"risen":{"after":9,"before":2,"expected":0.9,"over":30,"unsmoothed":0.6}}}"#
     ),
     (
       .duration(
@@ -1643,20 +1672,27 @@ func crashRate(_ service: ServiceID) -> Regression {
       .dailyVolume(
         operation: pay, before: Sampled(records: 100), after: Sampled(records: 7),
         expected: Expected(count: 25), days: origins),
-      #"{"dailyVolume":{"after":7,"before":100,"days":[{"after":{"leastRate":0.25,"origin":2,"runs":{"count":{"estimated":120,"sampled":30},"failed":9}},"before":{"count":{"estimated":100,"sampled":100},"failed":2}}],"expected":25,"operation":{"name":"pay","service":1}}}"#
+      #"{"dailyVolume":{"after":7,"before":100,"days":[{"after":{"leastRate":0.25,"origin":2,"runs":{"count":{"estimated":120,"sampled":30},"failed":9}},"before":{"count":{"estimated":100,"sampled":25},"failed":2}}],"expected":25,"operation":{"name":"pay","service":1}}}"#
     ),
   ]
+  // every rule, by the word it is stored as
+  let counted: [(LookRule, json: String)] = [
+    (.newError, #"{"found":21,"leftOut":1,"rule":"newError"}"#),
+    (.errorReturned, #"{"found":22,"leftOut":2,"rule":"errorReturned"}"#),
+    (.errorRate, #"{"found":23,"leftOut":3,"rule":"errorRate"}"#),
+    (.crashRate, #"{"found":24,"leftOut":4,"rule":"crashRate"}"#),
+    (.failureRate, #"{"found":25,"leftOut":5,"rule":"failureRate"}"#),
+    (.duration, #"{"found":26,"leftOut":6,"rule":"duration"}"#),
+    (.volume, #"{"found":27,"leftOut":7,"rule":"volume"}"#),
+  ]
+  #expect(counted.map(\.0) == LookRule.allCases, "a rule has no literal of its word here")
   try await withStore { store, _ in
-    let evidence = Evidence(
-      service: .app, lookedAt: now, before: Exposure(units: .whole(0), crashed: .whole(0)),
-      after: Exposure(units: .whole(0), crashed: .whole(0)),
-      unitsToDecide: Sampled(records: 100), unsymbolicated: .none,
-      pendingReports: 0)
+    let (evidence, look) = storedLook
     let verification = Verification.decided(
       verdict: .regressed, evidence: evidence,
       found: Found(
         regressions: written.map(\.0),
-        counts: LookRule.allCases.map { RuleCount(rule: $0, found: 2, leftOut: 1) }))
+        counts: zip(1..., counted).map { RuleCount(rule: $1.0, found: 20 + $0, leftOut: $0) }))
     let (findings, release) = try await store.write { tx in
       _ = try tx.insertProject(slug: "a")
       _ = try tx.ensureService(project: project, name: "ios")
@@ -1678,36 +1714,81 @@ func crashRate(_ service: ServiceID) -> Regression {
     let deploy = try await store.read { tx in try tx.newestDeploy(of: service) }
     #expect(deploy?.release == release)
     #expect(deploy?.verification == verification)
-    let changed: Comment =
-      "the stored form of a regression changed: once a server runs, that takes a schema version and a migration"
-    let look =
-      #"{"after":{"crashed":{"estimated":0,"sampled":0},"units":{"estimated":0,"sampled":0}},"before":{"crashed":{"estimated":0,"sampled":0},"units":{"estimated":0,"sampled":0}},"lookedAt":1796939940123456,"pendingReports":0,"service":{"app":{}},"unitsToDecide":100,"unsymbolicated":{"errors":0,"missing":{"count":0,"rows":[]}}}"#
-    let counts = LookRule.allCases.map { #"{"found":2,"leftOut":1,"rule":"\#($0.rawValue)"}"# }
     let verdict = try await store.storedValues(
       ["verification"], "SELECT json(verification) AS verification FROM deploys")
     let listed = written.map(\.json).joined(separator: ",")
     #expect(
       verdict == [
         [
-          #"TEXT {"decided":{"evidence":\#(look),"found":{"counts":[\#(counts.joined(separator: ","))],"#
+          #"TEXT {"decided":{"evidence":\#(look),"found":{"counts":[\#(counted.map(\.json).joined(separator: ","))],"#
             + #""regressions":[\#(listed)]},"verdict":{"regressed":{}}}}"#
         ]
-      ], changed)
+      ], storedFormChanged)
     for ((regression, json), id) in zip(written, findings) {
       let stored = try await store.storedValues(
         ["evidence"], "SELECT json(evidence) AS evidence FROM findings WHERE id = \(id.rawValue)")
       #expect(
-        stored == [[#"TEXT {"regression":{"_0":\#(json),"deploy":1}}"#]], changed)
+        stored == [[#"TEXT {"regression":{"_0":\#(json),"deploy":1}}"#]], storedFormChanged)
       let entries = try await store.storedValues(
         ["entry"], "SELECT json(entry) AS entry FROM finding_log WHERE finding_id = \(id.rawValue)")
       #expect(
-        entries == [[#"TEXT {"opened":{"_0":\#(look),"deploy":1,"found":\#(json)}}"#]], changed)
+        entries == [[#"TEXT {"opened":{"_0":\#(look),"deploy":1,"found":\#(json)}}"#]],
+        storedFormChanged)
       let (finding, log) = try await store.read { tx in
         (try tx.finding(id), try tx.findingLog(id).map(\.entry))
       }
       #expect(finding?.evidence == .regression(regression, deploy: DeployID(rawValue: 1)))
       #expect(log == [.opened(evidence, found: regression, deploy: DeployID(rawValue: 1))])
     }
+  }
+}
+
+/// Of the two, what may be left out (`lastLook`, `found`) is read as nil where its label is another.
+@Test func aWatchingDeploysLastLookAndAReturnAreReadBackAsTheyWereWritten() async throws {
+  try await withStore { store, _ in
+    let (evidence, look) = storedLook
+    let later = Timestamp(rawValue: 1_796_939_940_123_457)
+    let verification = Verification.watching(
+      nextLookAt: later, waitsFor: [FindingID(rawValue: 1)],
+      newErrorsLeftOut: NewErrorsLeftOut(crashesAndHangs: 2, loggedErrors: 3), lastLook: evidence)
+    let found = newError(GroupID(rawValue: 1))
+    let entry = FindingLogEntry.recurred(evidence, found: found, deploy: DeployID(rawValue: 1))
+    try await store.write { tx in
+      _ = try tx.insertProject(slug: "a")
+      _ = try tx.ensureService(project: project, name: "ios")
+      let release = try tx.release(service: service, version: "1", build: "1", debugIDs: [])
+      let deploy = try tx.insertDeploy(
+        of: release, at: now, range: .unknown(reason: .baseline),
+        verification: .made(firstLookAt: now))
+      _ = try tx.group(
+        service: service, fingerprint: "f", title: "t", outcome: .crash, release: release)
+      try tx.setVerification(verification, of: deploy)
+      let finding = try tx.openFinding(
+        project: project, regression: found, deploy: deploy, look: evidence, by: "vigil", at: now)
+      try tx.log(entry, on: finding, by: "vigil", at: later)
+    }
+    let watching = try await store.storedValues(
+      ["verification"], "SELECT json(verification) AS verification FROM deploys")
+    #expect(
+      watching == [
+        [
+          #"TEXT {"watching":{"lastLook":\#(look),"newErrorsLeftOut":{"crashesAndHangs":2,"loggedErrors":3},"#
+            + #""nextLookAt":1796939940123457,"waitsFor":[1]}}"#
+        ]
+      ], storedFormChanged)
+    let logged = try await store.storedValues(
+      ["entry"], "SELECT json(entry) AS entry FROM finding_log ORDER BY id DESC LIMIT 1")
+    #expect(
+      logged == [
+        [
+          #"TEXT {"recurred":{"_0":\#(look),"deploy":1,"found":{"newError":{"events":3,"group":1,"over":4}}}}"#
+        ]
+      ], storedFormChanged)
+    let (deploy, log) = try await store.read { tx in
+      (try tx.newestDeploy(of: service), try tx.findingLog(FindingID(rawValue: 1)).map(\.entry))
+    }
+    #expect(deploy?.verification == verification)
+    #expect(log.last == entry)
   }
 }
 
