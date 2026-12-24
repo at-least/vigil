@@ -15,9 +15,11 @@ let copiedBytesPerByte = 8
 
 /// printStackTrace's text: the exception thrown, then each cause, nearest first, each cause's frames written out in
 /// full. A suppressed exception, indented under the one it was suppressed by, is no part of the chain.
-/// Draws a step for each line's bytes, which its patterns read, and for each frame copied. Where the
-/// next copy would pass `copiedBytesPerByte` times the frame lines read so far, that cause's copying ends: it has the frames
-/// copied until there and those of its own lines.
+/// Draws a step for each line's bytes, which its patterns read, and for each frame copied.
+/// `... N more` stands for the last N frames of the exception before it, so a cause copies only from one that has all its
+/// frames here. One lacks its outermost where its lines or its copies pass `maxFramesPerException`, where the next copy would
+/// pass `copiedBytesPerByte` times the frame lines read so far, or where its own `... N more` was not followed, as N is more
+/// than there are or as the exception before it lacks its own. It has the frames of its lines and those copied until there.
 func readStackTrace(_ text: String, budget: inout WorkBudget) throws(TooMuchWork)
   -> [SentException]
 {
@@ -29,6 +31,8 @@ func readStackTrace(_ text: String, budget: inout WorkBudget) throws(TooMuchWork
   // only the first `... N more` of an exception is printStackTrace's: a second would copy the frames again
   var tookMore = false
   var mayCopy = 0
+  // the place in the chain from which on each exception has all its frames
+  var wholeFrom = 0
   for line in lines(text) {
     try budget.step(1 + line.utf8.count)
     if !chain.isEmpty, let match = line.wholeMatch(of: frameLine) {
@@ -36,19 +40,25 @@ func readStackTrace(_ text: String, budget: inout WorkBudget) throws(TooMuchWork
       mayCopy += lineBytes(frame) * copiedBytesPerByte
       if chain[chain.count - 1].frames.count < maxFramesPerException {
         chain[chain.count - 1].frames.append(frame)
+      } else {
+        wholeFrom = chain.count
       }
       inFrames = true
-    } else if chain.count > 1, !tookMore, let match = line.wholeMatch(of: moreLine),
-      let count = Int(match.1), count <= chain[chain.count - 2].frames.count
-    {
-      let room = maxFramesPerException - chain[chain.count - 1].frames.count
-      for frame in chain[chain.count - 2].frames.suffix(count).prefix(room) {
-        try budget.step()
-        guard lineBytes(frame) <= mayCopy else { break }
-        mayCopy -= lineBytes(frame)
-        chain[chain.count - 1].frames.append(frame)
-      }
+    } else if !chain.isEmpty, !tookMore, let match = line.wholeMatch(of: moreLine) {
       tookMore = true
+      var left = Int(match.1) ?? Int.max
+      if wholeFrom < chain.count - 1, left <= chain[chain.count - 2].frames.count {
+        for frame in chain[chain.count - 2].frames.suffix(left) {
+          try budget.step()
+          guard chain[chain.count - 1].frames.count < maxFramesPerException,
+            lineBytes(frame) <= mayCopy
+          else { break }
+          mayCopy -= lineBytes(frame)
+          chain[chain.count - 1].frames.append(frame)
+          left -= 1
+        }
+      }
+      if left > 0 { wholeFrom = chain.count }
     } else if line.hasPrefix("Caused by: ") {
       guard chain.count <= maxCauses else { break }
       chain.append(header(String(line.dropFirst("Caused by: ".count))))

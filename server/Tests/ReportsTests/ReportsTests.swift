@@ -107,22 +107,75 @@ let stack = """
   #expect(try readANR(dump, budget: &budget)?.frames.count == maxFramesPerException)
 }
 
+/// The frame lines of the numbers `places`, each of another method and of 65 bytes.
+private func frameLines(_ places: Range<Int>) -> String {
+  places.map { place in
+    let line = "\tat app.shop.checkout.C\(1_000 + place)."
+    return line + String(repeating: "m", count: 65 - line.utf8.count - "(A.kt:1)\n".utf8.count)
+      + "(A.kt:1)\n"
+  }.joined()
+}
+
+/// The frames that a trace of an exception with no message and then of `causes`, each its lines, is read with.
+private func framesRead(_ thrown: String, causes: [String]) throws -> [[SentFrame]] {
+  let trace =
+    "java.lang.Error\n" + thrown + causes.map { "Caused by: java.lang.Error\n" + $0 }.joined()
+  var budget = WorkBudget(reading: trace.utf8.count)
+  return try readStackTrace(trace, budget: &budget).map(\.frames)
+}
+
+/// `... N more` stands for the outermost frames of the exception before it. Where the bound on the copies kept those from
+/// it, the last frames it has are others, and a cause that showed them as its own could be grouped by them.
+@Test func aCauseCopiesNoFrameOfAnExceptionThatLacksItsOutermost() throws {
+  let copying = (0..<12).map { frameLines(100 + 2 * $0..<102 + 2 * $0) + "\t... 58 more\n" }
+  let read = try framesRead(
+    frameLines(0..<60),
+    causes: copying + [
+      frameLines(200..<259) + "\t... 1 more\n", frameLines(300..<301) + "\t... 2 more\n",
+      // one with all its lines is whole again
+      frameLines(400..<403), frameLines(500..<501) + "\t... 2 more\n",
+    ])
+  #expect(read.count == 17)
+  #expect(read[11].count == 60)
+  #expect((3..<60).contains(read[12].count), "the bound cuts the copies of the twelfth cause")
+  let expected = try [
+    frameLines(200..<259), frameLines(300..<301), frameLines(400..<403),
+    frameLines(500..<501) + frameLines(401..<403),
+  ].map { try framesRead($0, causes: [])[0] }
+  #expect(Array(read[13...]) == expected)
+}
+
+/// The same of an exception whose frames `maxFramesPerException` cut, in its own lines or in its copies, and of one whose
+/// own `... N more` names more frames than there were to copy.
+@Test func aCauseCopiesNoFrameOfAnExceptionCutAtItsMostFrames() throws {
+  let one = frameLines(3_000..<3_001)
+  let own = try framesRead(one, causes: [])[0]
+  let ofOneMore = one + "\t... 1 more\n"
+  let ofLines = try framesRead(frameLines(0..<maxFramesPerException + 5), causes: [ofOneMore])
+  #expect(ofLines.map(\.count) == [maxFramesPerException, 1])
+  #expect(ofLines[1] == own)
+  let ofCopies = try framesRead(
+    frameLines(0..<maxFramesPerException),
+    causes: [one + "\t... \(maxFramesPerException) more\n", ofOneMore])
+  #expect(ofCopies.map(\.count) == [maxFramesPerException, maxFramesPerException, 1])
+  #expect(ofCopies[2] == own)
+  let ofTooMany = try framesRead(
+    frameLines(0..<2), causes: [frameLines(10..<12) + "\t... 3 more\n", ofOneMore])
+  #expect(ofTooMany.map(\.count) == [2, 2, 1])
+  #expect(ofTooMany[2] == own)
+}
+
 /// Where the copies of `... N more` stop is told by the frame lines alone: the same fault with a longer message has the same
 /// frames, and so the same group.
 @Test func aCausesFramesAreTheSameWhateverTheMessagesOfItsStack() throws {
   /// 60 frames of 65 bytes a line, then 20 causes, each of two frames of its own and the rest of the one before it.
   func frames(ofMessagesOf bytes: Int) throws -> [[SentFrame]] {
-    func frame(_ place: Int) -> String {
-      let line = "\tat app.shop.checkout.C\(100 + place)."
-      return line + String(repeating: "m", count: 65 - line.utf8.count - "(A.kt:1)\n".utf8.count)
-        + "(A.kt:1)\n"
-    }
     let message = String(repeating: "x", count: bytes)
     let trace =
-      "java.lang.Error: \(message)\n" + (0..<60).map(frame).joined()
+      "java.lang.Error: \(message)\n" + frameLines(0..<60)
       + (0..<20).map { cause in
-        "Caused by: java.lang.Error: \(message)\n" + frame(100 + 2 * cause)
-          + frame(101 + 2 * cause) + "\t... 58 more\n"
+        "Caused by: java.lang.Error: \(message)\n"
+          + frameLines(100 + 2 * cause..<102 + 2 * cause) + "\t... 58 more\n"
       }.joined()
     var budget = WorkBudget(reading: trace.utf8.count)
     return try readStackTrace(trace, budget: &budget).map(\.frames)
