@@ -289,7 +289,8 @@ another path or `(deleted)` after it, or vigil.db is of 0 bytes, vigil may hold 
 without its database" comes first.
 
 The look does not show a log that somebody emptied while vigil ran (`>`, `truncate`, a clean-up of a full disk). The stop may then
-break vigil.db, which until then is whole but for its last writes. So vigil is not stopped either:
+break vigil.db, and so may vigil as it runs on, once it writes its grown log into the file: until one of the two, vigil.db is whole
+but for its last writes. So vigil is not stopped either:
 `runuser -u vigil -- cat /var/lib/vigil/vigil.db > /root/vigil-emptied-log-$(date -u +%Y%m%dT%H%M%S).db`
 is given at once, and vigil's maintainer is asked, as no way back from there is given here.
 

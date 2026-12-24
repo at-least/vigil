@@ -34,13 +34,15 @@ private func stage(_ name: String, _ body: () async throws -> Void) async throws
 }
 
 /// What builds the app: the gate's checks `ios-project`, `ios-app-begun`, `ios-app` and `ios-app-built`, each as a line of
-/// the shell, which builds it too where a pass of the gate stands on record. RunGateChecks holds them to one-gate.json.
+/// the shell, which ends at the first that fails and builds it too where a pass of the gate stands on record. RunGateChecks holds them to one-gate.json.
 private let buildingTheApp = """
+  (set -e
   cd e2e/ios
   xcodegen --spec project.yml
   mkdir -p build && rm -f build/built && touch build/begun
   xcodebuild -project VigilE2E.xcodeproj -scheme VigilE2E -configuration Release -destination 'generic/platform=iOS Simulator' -derivedDataPath build build
   mv build/begun build/built
+  )
   """
 
 /// The iOS app as a person ships it: built with the SDK from the repository's root package, which one-gate.json's checks

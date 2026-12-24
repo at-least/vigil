@@ -1096,8 +1096,9 @@ private struct RunbookCommandsTests {
   }
 
   /// A log that is emptied under the running vigil has a hole where its first frames were, and a stop writes that into the
-  /// file as zeros. The look before a stop shows nothing of it.
-  @Test func aCopyOfTheFileBeforeTheStopIsWholeWhereTheLogWasEmptied() async throws {
+  /// file as zeros, as vigil does by itself once its log has grown. The look before a stop shows nothing of it.
+  @Test(arguments: [false, true])
+  func aCopyOfTheFileMadeAtOnceIsWholeWhereTheLogWasEmptied(_ runsOn: Bool) async throws {
     try await withBox { box, key in
       try await box.store(2, key: key)
       // the end of vigil writes the log into the file
@@ -1119,11 +1120,23 @@ private struct RunbookCommandsTests {
       #expect(ofTheCopy.hasPrefix("ok\n1\n"), "\(ofTheCopy)")
       #expect(try box.batches(in: try box.made("ready")) == 2)
 
+      if runsOn {
+        // SQLite writes a log of 1,000 pages into the file, some 200 batches; looked at after each, as vigil fails on a file
+        // that it broke
+        var isBroken = false
+        for _ in 0..<500 where !isBroken {
+          try await box.store(1, key: key)
+          let look =
+            "cat var/lib/vigil/vigil.db > later.db; sqlite3 -init /dev/null later.db 'PRAGMA integrity_check'"
+          isBroken = try box.run(look).text.contains("malformed")
+        }
+        #expect(isBroken)
+        return
+      }
       try box.give("A stop", "systemctl stop")
       let ofTheFile = try box.attempt(
         "Restore", "integrity_check", ["vigil-ready-<time>": "vigil"]
       ).text
-      #expect(!ofTheFile.hasPrefix("ok\n"), "\(ofTheFile)")
       #expect(ofTheFile.contains("malformed"), "\(ofTheFile)")
     }
   }

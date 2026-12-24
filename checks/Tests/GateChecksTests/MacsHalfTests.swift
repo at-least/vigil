@@ -73,5 +73,6 @@ func aTestThatLinuxLeavesOutIsRefusedWhereMacOSRunsNone(_ condition: String) {
   #expect(findings(["cd e2e/ios", first, second]) == [])
   #expect(findings([second, first]) == [path])
   #expect(findings([first]) == [path])
+  #expect(findings([first, "  build -for other", second]) == [path])
   #expect(findings([first, "  build -for 'iOS'"]) == [path])
 }

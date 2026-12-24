@@ -166,14 +166,15 @@ func buildOfTheIOSApp(_ files: [RepositoryFile]) -> [Finding] {
   }
   let text = files.first { $0.path == test }?.text ?? ""
   let lines = text.split(separator: "\n").map { $0.trimmingCharacters(in: .whitespaces) }
-  let given = lines.filter { wanted.contains($0) }
-  guard given != wanted else { return [] }
+  let isGiven = lines.indices.contains { lines[$0...].starts(with: wanted) }
+  guard !isGiven else { return [] }
   return [
     Finding(
       place: test,
       message:
         "says how the app is built by other lines than the checks of \(gatePath) whose \"in\" is \(app), or in another "
-        + "order: write, each on its line, \(wanted.joined(separator: " ; "))")
+        + "order: write, each on its line and nothing between them, \(wanted.joined(separator: " ; "))"
+    )
   ]
 }
 

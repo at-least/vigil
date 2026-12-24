@@ -46,8 +46,9 @@ private final class Answering: ChannelInboundHandler {
     isAnswered = true
     switch answer {
     case .whole(let bytes):
-      context.writeAndFlush(wrapOutboundOut(bytes), promise: nil)
-      context.close(promise: nil)
+      // a close before the system has taken it all would drop the rest
+      context.writeAndFlush(wrapOutboundOut(bytes)).assumeIsolated()
+        .whenComplete { _ in context.close(promise: nil) }
     case .late:
       let late = Answer.head("Content-Length: 0")
       context.eventLoop.assumeIsolated().scheduleTask(in: .seconds(20)) {

@@ -1181,7 +1181,7 @@ none).
     each `bodyStretch`, by fewer that together bring `appBytesHeld` in each `wholeBodyTime`, which is far more to send, or by gzipped bodies that
     inflate to much (the comment on `appBytesHeld` has the sums); with no key, by `maxConnections` connections that ask for nothing or read no answer, keep every
     caller out; with no key, by `oldFormatBytesHeld / leastBytesHeld` connections that each send a head to `/v1/batches` and no body,
-    fill the `old_format` share, so an old build's batch is answered 400 unread, and one that still writes it a `bodyStretch` later
+    all sent anew in each `bodyStretch`, fill the `old_format` share, so an old build's batch is answered 400 unread, and one that still writes it a `bodyStretch` later
     finds its connection closed and sends it again; and with no key, by `mostWaitingForHealth` calls of `/health` while a write runs,
     have the box's own check answered 429, and whoever has an app's key can make such writes (RUNBOOK.md, of `/health`, says how that is told from a
     writer that is stuck). What the bounds save is the server's memory, its other callers and what is stored; an address that sends
