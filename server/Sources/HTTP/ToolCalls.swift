@@ -51,7 +51,7 @@ extension Routes {
         "the body is past \(agentCallLimitBytes) bytes, more than any \(tool.name.rawValue) holds"
     ) { sent in
       guard !sent.isEmpty else { return await answer(Arguments([])) }
-      let body = try CallersJSON(sent)
+      let body = try CallersJSON(sent, wanted: "one JSON object of the request's own keys")
       let arguments: Arguments
       do {
         arguments = try body.decoded(as: CallArguments.self).arguments

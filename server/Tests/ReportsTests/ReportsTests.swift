@@ -394,37 +394,61 @@ func aCauseCopiesNoFrameOfAnExceptionWithAFrameLineThatDoesNotRead(place: Int) t
   }
 }
 
-/// A payload's numbers are read each as it was written, and one that is no whole number under 2^53, which no real one is
-/// past, leaves the payload unread: Foundation's decoder would end the process at the last of these.
-@Test func aPayloadsNumberIsReadWholeOrThePayloadIsNot() throws {
-  func readPayload(_ json: String) throws(Unresolved) -> SentException? {
-    try readReport(.metricKitDiagnostic, body: Data(json.utf8)).exceptions.first
-  }
-  let most = "9007199254740991"
+private func readPayload(_ json: String) throws(Unresolved) -> SentException? {
+  try readReport(.metricKitDiagnostic, body: Data(json.utf8)).exceptions.first
+}
+
+private func frame(offset: UInt64, isReturnAddress: Bool = false) -> SentFrame {
+  .native(
+    SentNativeFrame(
+      binary: "App", debugID: nil, offset: offset, isReturnAddress: isReturnAddress, function: nil))
+}
+
+/// Foundation's decoder would end the process at the last of these.
+private let numbersNoFieldHolds = [
+  "1.5", "18446744073709551616", "1e400", Crafted.numberThatEndsADecoder,
+]
+
+/// A payload's numbers are read each as it was written, up to the last that its field has room for.
+@Test func aPayloadsNumberIsReadAsItWasWritten() throws {
   let read = try #require(
     try readPayload(
-      Crafted.metricKitPayload(frames: 1, offset: most, exceptionType: "1e1", signal: "-7")))
+      Crafted.metricKitPayload(
+        frames: 1, offset: "18446744073709551615", exceptionType: "1e1",
+        signal: "-9223372036854775808")))
   #expect(read.type == "EXC_CRASH")
-  #expect(read.message == "-7")
-  #expect(
-    read.frames == [
-      .native(
-        SentNativeFrame(
-          binary: "App", debugID: nil, offset: 9_007_199_254_740_991, isReturnAddress: false,
-          function: nil))
-    ])
-  for number in ["1.5", "9007199254740992", "1e300", "1e400", Crafted.numberThatEndsADecoder] {
-    let payloads = [
-      Crafted.metricKitPayload(frames: 1, offset: number),
-      Crafted.metricKitPayload(frames: 1, exceptionType: number),
-      Crafted.metricKitPayload(frames: 1, signal: number),
-    ]
-    for payload in payloads {
-      #expect(throws: Unresolved.notAMetricKitPayload, "\(payload)") { try readPayload(payload) }
-    }
-  }
+  #expect(read.message == "-9223372036854775808")
+  #expect(read.frames == [frame(offset: .max)])
+  let odd = try readPayload(Crafted.metricKitPayload(frames: 1, offset: "9007199254740993"))
+  #expect(odd?.frames == [frame(offset: 9_007_199_254_740_993)])
+}
+
+/// A crash is told without its signal, its exception's type or another thread, where the payload has one that cannot be
+/// read.
+@Test(arguments: numbersNoFieldHolds + ["-9223372036854775809", #""11""#])
+func aFieldThatCannotBeReadIsLostAlone(_ number: String) throws {
+  let noSignal = try readPayload(Crafted.metricKitPayload(frames: 1, signal: number))
+  #expect(noSignal?.type == "EXC_BAD_ACCESS")
+  #expect(noSignal?.message == nil)
+  #expect(noSignal?.frames == [frame(offset: 1)])
+  let noType = try readPayload(Crafted.metricKitPayload(frames: 1, exceptionType: number))
+  #expect(noType?.type == "crash")
+  #expect(noType?.message == "SIGSEGV")
+  #expect(noType?.frames == [frame(offset: 1)])
+  let otherThread =
+    #"{"callStackRootFrames":[{"binaryName":"App","offsetIntoBinaryTextSegment":\#(number)}]},"#
+  let read = try readPayload(
+    Crafted.metricKitPayload(frames: 1).replacing(
+      #""callStacks":["#, with: #""callStacks":["# + otherThread))
+  #expect(read?.message == "SIGSEGV")
+  #expect(read?.frames == [frame(offset: 1)])
+}
+
+/// The frames of the thread that crashed are what a crash is told by.
+@Test(arguments: numbersNoFieldHolds + ["-1"])
+func aPayloadWhoseCrashedThreadCannotBeReadIsUnread(_ number: String) {
   #expect(throws: Unresolved.notAMetricKitPayload) {
-    try readPayload(Crafted.metricKitPayload(frames: 1, offset: "-1"))
+    try readPayload(Crafted.metricKitPayload(frames: 1, offset: number))
   }
 }
 
@@ -457,6 +481,25 @@ func aCauseCopiesNoFrameOfAnExceptionWithAFrameLineThatDoesNotRead(place: Int) t
   #expect(throws: Unresolved.tooMuchWork) {
     try Reports.read(.metricKitDiagnostic, body: short, budget: &budget)
   }
+}
+
+private let innermost = #"{"binaryName":"App","offsetIntoBinaryTextSegment":1}"#
+
+/// A crash's stack is one path: what stands after a frame's first subFrame is not read, so one there that cannot be read
+/// loses nothing.
+@Test func aFramesFirstSubFrameAloneIsRead() throws {
+  let read = try readPayload(
+    Crafted.metricKitPayload(frames: 2).replacing(
+      #""subFrames":[\#(innermost)]"#, with: #""subFrames":[\#(innermost),{}]"#))
+  #expect(read?.frames == [frame(offset: 1), frame(offset: 1, isReturnAddress: true)])
+}
+
+@Test func aStacksFirstRootAloneIsRead() throws {
+  let read = try readPayload(
+    Crafted.metricKitPayload(frames: 1).replacing(
+      #""callStackRootFrames":[\#(innermost)]"#, with: #""callStackRootFrames":[\#(innermost),{}]"#)
+  )
+  #expect(read?.frames == [frame(offset: 1)])
 }
 
 /// JSONDecoder refuses JSON nested past 512 levels; the thread's first frame is 8 down and each further one 2. The deepest

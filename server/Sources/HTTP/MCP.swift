@@ -95,6 +95,9 @@ struct AnyKey: CodingKey {
   }
 }
 
+/// What a refusal of a body that cannot be read shows for a request.
+private let oneRequest = #"{"jsonrpc":"2.0","id":1,"method":"tools/list"}"#
+
 /// tools/call's arguments: each value as text, a number as it was written, in key order.
 struct CallArguments: Decodable {
   var arguments: Arguments
@@ -108,14 +111,11 @@ struct CallArguments: Decodable {
     arguments = Arguments(all)
   }
 
-  /// A Bool as true or false; a whole number decoded as Int64, which reads its digits exactly; another number
-  /// through Decimal, which keeps its digits; text as it is.
+  /// A Bool as true or false; a number through Decimal, which keeps the digits of each Int64 and of a fraction, up to 38;
+  /// text as it is.
   static func text(_ container: KeyedDecodingContainer<AnyKey>, _ key: AnyKey) throws -> String {
     if let flag = try? container.decode(Bool.self, forKey: key) {
       return String(flag)
-    }
-    if let whole = try? container.decode(Int64.self, forKey: key) {
-      return String(whole)
     }
     if let number = try? container.decode(Decimal.self, forKey: key) {
       return "\(number)"
@@ -140,7 +140,10 @@ extension Routes {
       return try await withBody(
         of: request, upTo: agentCallLimitBytes, owner: .keyed,
         pastLimit: "an MCP request is at most \(agentCallLimitBytes) bytes"
-      ) { try await answerRPC(try CallersJSON($0), token: token) }
+      ) {
+        try await answerRPC(
+          try CallersJSON($0, wanted: "one JSON-RPC request, as \(oneRequest)"), token: token)
+      }
     } catch let refusal as RPCRefusal {
       return await refuse(request, refusal, token: token)
     } catch let refusal as APIError where refusal.status == .badRequest {
@@ -176,7 +179,7 @@ extension Routes {
         error: RPCError(
           code: parseError,
           message:
-            #"parse error: the body is not JSON: send one JSON-RPC request, {"jsonrpc":"2.0","id":1,"method":"tools/list"}"#
+            "parse error: the body is not JSON: send one JSON-RPC request, \(oneRequest)"
         ))
     } catch {
       throw RPCRefusal(

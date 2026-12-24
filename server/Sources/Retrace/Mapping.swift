@@ -41,7 +41,6 @@ private struct MappingReading {
 
   mutating func read(_ cursor: Cursor, budget: inout WorkBudget) throws(TooMuchWork) {
     var cursor = cursor
-    let decoder = JSONDecoder()
     while true {
       try budget.step()
       cursor.skip(while: isNewline)
@@ -49,7 +48,7 @@ private struct MappingReading {
         break
       }
       var line = cursor
-      let record = try record(&line, decoder: decoder, budget: &budget)
+      let record = try record(&line, budget: &budget)
       // what a record that is none was scanned for as well, which may reach past its line
       try budget.step(line.scanned)
       guard let record else {
@@ -152,9 +151,8 @@ private struct MappingReading {
         var lines: [Int: Int] = [:]
         for (position, line) in positions {
           try budget.step(1 + position.utf8.count)
-          if let position = decimal(position.utf8) {
-            // under 2^53, which an Int holds
-            lines[position] = Int(line.value)
+          if let position = decimal(position.utf8), let line = Int(exactly: line.value) {
+            lines[position] = line
           }
         }
         if !lines.isEmpty {
@@ -356,7 +354,7 @@ private struct MethodLine {
   var original: ClosedRange<Int>?
 }
 
-private func record(_ cursor: inout Cursor, decoder: JSONDecoder, budget: inout WorkBudget)
+private func record(_ cursor: inout Cursor, budget: inout WorkBudget)
   throws(TooMuchWork) -> Record?
 {
   var comment = cursor
@@ -365,7 +363,7 @@ private func record(_ cursor: inout Cursor, decoder: JSONDecoder, budget: inout 
     comment.skip(while: isASCIISpace)
     cursor = comment
     return cursor.rest.first == UInt8(ascii: "{")
-      ? try r8Header(&cursor, decoder: decoder, budget: &budget) : header(&cursor)
+      ? try r8Header(&cursor, budget: &budget) : header(&cursor)
   }
   cursor.scanned = comment.scanned
   if let first = cursor.rest.first, first == UInt8(ascii: " ") || first == UInt8(ascii: "\t") {
@@ -384,7 +382,7 @@ private func header(_ cursor: inout Cursor) -> Record? {
   return .ignored
 }
 
-private func r8Header(_ cursor: inout Cursor, decoder: JSONDecoder, budget: inout WorkBudget)
+private func r8Header(_ cursor: inout Cursor, budget: inout WorkBudget)
   throws(TooMuchWork) -> Record?
 {
   guard let json = cursor.text(until: isNewline) else {
@@ -396,7 +394,8 @@ private func r8Header(_ cursor: inout Cursor, decoder: JSONDecoder, budget: inou
   try budget.step(stepsPerJSONDecoded)
   defer { budget.letGo(decoding) }
   guard isUTF8(json: json),
-    let header = try? decoder.decode(R8Header.self, from: withoutLongMarkRuns(inJSON: Data(json)))
+    let header = try? JSONDecoder().decode(
+      R8Header.self, from: withoutLongMarkRuns(inJSON: Data(json)))
   else {
     return nil
   }

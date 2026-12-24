@@ -9,8 +9,8 @@ import MarkRuns
 private struct Payload: Decodable {
   struct CrashDiagnostic: Decodable {
     struct MetaData: Decodable {
-      var exceptionType: WholeNumber<Int>?
-      var signal: WholeNumber<Int>?
+      var exceptionType: Readable<WholeNumber<Int>>?
+      var signal: Readable<WholeNumber<Int>>?
       var terminationReason: String?
     }
     struct Tree: Decodable {
@@ -23,7 +23,7 @@ private struct Payload: Decodable {
   struct Attributed: Decodable {
     struct Stack: Decodable {
       var threadAttributed: Bool?
-      var callStackRootFrames: Path?
+      var callStackRootFrames: Readable<Path>?
     }
     var stack: Stack?
 
@@ -46,6 +46,14 @@ private struct Payload: Decodable {
     init(from decoder: any Decoder) throws {
       var list = try decoder.unkeyedContainer()
       element = list.isAtEnd ? nil : try list.decode(Element.self)
+    }
+  }
+  /// A field that a crash may be told without: nil where it is there and cannot be read, which loses it alone.
+  struct Readable<Value: Decodable>: Decodable {
+    var value: Value?
+
+    init(from decoder: any Decoder) {
+      value = try? Value(from: decoder)
     }
   }
   /// The frames of a crash's stack, which is one path: the root is the innermost frame, its one subFrame its caller. Another
@@ -193,12 +201,17 @@ func readDiagnostic(_ body: Data, budget: inout WorkBudget) throws(Unresolved) -
     return SentReport(outcome: .other, unreadTrace: nil, exceptions: [])
   }
   let meta = crash.diagnosticMetaData
-  let signal = meta?.signal.map { signals[$0.value] ?? String($0.value) }
+  let signal = meta?.signal?.value.map { signals[$0.value] ?? String($0.value) }
   let message = [signal, meta?.terminationReason].compactMap { $0 }.joined(separator: ": ")
+  let stack = crash.callStackTree?.callStacks?.stack?.callStackRootFrames
+  if let stack, stack.value == nil {
+    // the crash is told by the frames of this one thread
+    throw .notAMetricKitPayload
+  }
   var frames: [SentFrame] = []
   var debugIDsLeftOut = 0
   // bounded: `Path` has a frame for every two of the JSON's levels, which JSONDecoder bounds
-  for frame in crash.callStackTree?.callStacks?.stack?.callStackRootFrames?.frames ?? [] {
+  for frame in stack?.value?.frames ?? [] {
     let id = frame.binaryUUID.flatMap { DebugID(kind: .machO, sent: $0.lowercased()) }
     if frame.binaryUUID != nil, id == nil { debugIDsLeftOut += 1 }
     frames.append(
@@ -211,7 +224,8 @@ func readDiagnostic(_ body: Data, budget: inout WorkBudget) throws(Unresolved) -
     outcome: .crash, unreadTrace: nil,
     exceptions: [
       SentException(
-        type: meta?.exceptionType.map { machExceptions[$0.value] ?? String($0.value) } ?? "crash",
+        type: meta?.exceptionType?.value.map { machExceptions[$0.value] ?? String($0.value) }
+          ?? "crash",
         message: message.isEmpty ? nil : message, frames: frames)
     ], debugIDsLeftOut: debugIDsLeftOut)
 }

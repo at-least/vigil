@@ -28,8 +28,9 @@ public struct FailedRead: Equatable, Sendable, Codable {
 }
 
 public enum Unresolved: String, Error, Equatable, Sendable, Codable, CaseIterable {
-  /// The body is not the JSON of a MetricKit payload, nests its frames past what JSONDecoder reads, has, in a field that is
-  /// read, a number that is no `WholeNumber`, or does not say its release as one does, so that nobody knows whose crash it is.
+  /// The body is not the JSON of a MetricKit payload, nests its frames past what JSONDecoder reads, has a frame of the
+  /// thread that crashed whose offset is no `WholeNumber`, or does not say its release as one does, so that nobody knows
+  /// whose crash it is.
   case notAMetricKitPayload
   /// The body is not an android_exit item this build reads.
   case notAnExitRecord

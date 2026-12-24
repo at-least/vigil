@@ -428,15 +428,16 @@ private func listedTools(_ server: Server, token: String) async throws -> [Liste
 @Test func mcpKeepsNumbersAsWritten() async throws {
   try await withServer { server in
     let token = try await createToken(server, "daily-agent")
-    // a Double holds no 2^53 + 1
-    let call = try await mcpCall(
-      server, token: token, #"{"name":"report","arguments":{"id":9007199254740993}}"#)
-    #expect(call.isError)
-    let refusal = try errors(Data(call.text.utf8))
-    #expect(refusal.map(\.code) == ["NOT_FOUND"])
-    #expect(
-      refusal.first?.detail.hasPrefix("no report has the id 9007199254740993") == true, "\(refusal)"
-    )
+    func refusal(id: String) async throws -> String? {
+      let call = try await mcpCall(
+        server, token: token, #"{"name":"report","arguments":{"id":\#(id)}}"#)
+      return try errors(Data(call.text.utf8)).first?.detail
+    }
+    // a Double holds no 2^53 + 1, and an Int64 no fraction
+    let whole = try #require(try await refusal(id: "9007199254740993"))
+    #expect(whole.hasPrefix("no report has the id 9007199254740993"), "\(whole)")
+    let fraction = try #require(try await refusal(id: "9007199254740993.5"))
+    #expect(fraction.contains("9007199254740993.5"), "\(fraction)")
   }
 }
 

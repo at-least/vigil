@@ -67,14 +67,15 @@ func decodableJSON(_ body: Data, _ coding: BodyCoding) throws(APIError) -> Data 
 struct CallersJSON {
   private let bytes: Data
 
-  init(_ sent: Data) throws(APIError) {
+  /// `wanted`: what a refusal asks for in place of what was sent.
+  init(_ sent: Data, wanted: String) throws(APIError) {
     bytes = try decodableJSON(sent, .takesNoGzip)
     if let why = OneRPCWire.whyCostly(json: bytes) {
       throw APIError(
         status: .badRequest, code: .invalid,
         detail:
-          "\(why), so it is not read: send one JSON object of the request's own keys, nested no deeper than they are, "
-          + "each number in plain digits, and each \\u in a text with its four hex digits")
+          "\(why), so it is not read: send \(wanted), nested no deeper than that takes, each number in plain digits, "
+          + "each \\u in a text with its four hex digits, and no NUL byte")
     }
   }
 
