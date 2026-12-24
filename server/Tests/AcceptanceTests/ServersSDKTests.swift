@@ -241,8 +241,8 @@ private let orADraw: Comment =
     #expect(sampling.map(\.sampled) == [1, 1])
     #expect(sampling.map(\.weight) == [1, 1])
     let other = try await readTrace(server, token: agent, callersTrace(2))
-    // outside billing's sample, and so outside shop-api's
-    #expect(other.operations.isEmpty, orADraw)
+    #expect(
+      other.operations.isEmpty, "outside billing's sample, and so outside shop-api's; \(orADraw)")
   }
 }
 
