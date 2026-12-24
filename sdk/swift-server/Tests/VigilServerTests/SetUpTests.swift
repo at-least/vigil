@@ -38,6 +38,18 @@ private func configuration(
     (try configuration(key: "k3yé"), .notAKey),
     (try configuration(version: ""), .empty(.version)),
     (try configuration(host: ""), .empty(.host)),
+    (
+      try configuration(key: String(repeating: "k3y", count: maxSetUpBytes)),
+      .tooLong(.key, bytes: maxSetUpBytes * 3, most: maxSetUpBytes)
+    ),
+    (
+      try configuration(version: String(repeating: "é", count: maxSetUpBytes / 2) + "a"),
+      .tooLong(.version, bytes: maxSetUpBytes + 1, most: maxSetUpBytes)
+    ),
+    (
+      try configuration(host: String(repeating: "a", count: maxSetUpBytes + 1)),
+      .tooLong(.host, bytes: maxSetUpBytes + 1, most: maxSetUpBytes)
+    ),
   ]
   for (configuration, refusal) in cases {
     let served = Mutex(false)
@@ -48,6 +60,20 @@ private func configuration(
     #expect(refusal.description.contains(": give "))
     #expect(!refusal.description.contains("k3y"))
   }
+}
+
+/// A batch leaves this room beside its records, so none is past ingest's limit for what the server is set up with.
+@Test func aBatchsOwnFieldsFitTheirRoomWhateverIsSetUp() throws {
+  // six bytes in JSON for one here, the most
+  let longest = String(repeating: "\u{1}", count: maxSetUpBytes)
+  let process = try configuration(
+    service: String(repeating: "a", count: maxNameLength), version: longest, host: longest
+  ).process()
+  let batch = API.SendServerRecords.Input(
+    batchID: UUID().uuidString.lowercased(), process: process, records: [])
+  let bytes = try JSONEncoder().encode(batch).count
+  #expect(bytes > maxSetUpBytes * 12)
+  #expect(bytes <= batchFieldsBytes)
 }
 
 /// Whoever holds the key can write the project's server records, and a server may log what it was set up with.

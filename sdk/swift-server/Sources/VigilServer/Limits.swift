@@ -4,6 +4,15 @@ import VigilServerWire
 /// The most bytes a batch holds as it is sent, ingest's limit on a body: one past it is refused and its records lost.
 let batchLimitBytes = 5 << 20
 
+/// The bytes of a batch that are its own fields' and no record's: its id and its process, whose version and host are of
+/// `maxSetUpBytes` at most, each byte of them six where JSON escapes it.
+let batchFieldsBytes = 16 << 10
+
+/// The most bytes of the key, the version and the host a server sets up. A commit's hash has 64 at most and a host's name
+/// 255, so one past this is another text, as a file read by mistake is. The version and the host go with every batch: a
+/// full one would then be past `batchLimitBytes`, and refused for good.
+let maxSetUpBytes = 1_024
+
 /// The most attributes a line or a span keeps, as an app's SDK does.
 let maxAttributes = 32
 

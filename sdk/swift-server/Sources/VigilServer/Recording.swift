@@ -299,9 +299,7 @@ struct Recording: Sendable {
   }
 
   mutating func takeBatch(at now: Date) -> [API.ServerRecord] {
-    // room for the batch's own fields, its process's among them: only a version or a host of thousands of characters,
-    // which nothing refuses, would take more
-    queue.takeBatch(bytesAtMost: batchLimitBytes - (16 << 10), at: now)
+    queue.takeBatch(bytesAtMost: batchLimitBytes - batchFieldsBytes, at: now)
   }
 
   mutating func finishBatch() {

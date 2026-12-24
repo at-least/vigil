@@ -53,8 +53,8 @@ public struct Vigil: Sendable {
 
   /// Runs `body`, the whole of the server's life: it bootstraps logging and tracing with what it is given, and serves.
   /// What is recorded is sent every few seconds, and once more when `body` has returned or thrown, which may take
-  /// `stopTimeout`. It throws what `body` throws, and `SetUpRefusal` before it calls `body` where vigil would take
-  /// nothing the process sends. What the SDK cannot do while it runs fails nothing of the server's: it is a line on
+  /// `stopTimeout`. It throws what `body` throws, and `SetUpRefusal` before it calls `body` where vigil would
+  /// refuse what the process sends. What the SDK cannot do while it runs fails nothing of the server's: it is a line on
   /// standard error, or a `warn` line of its own in vigil.
   ///
   /// It changes how the process takes one signal, SIGPIPE, which a write to a pipe or a socket whose reader has gone
@@ -172,9 +172,10 @@ private func sayOnStandardError(_ line: String) {
   }
 }
 
-/// Why `Vigil.run` does not start: vigil would refuse every batch of such a process.
+/// Why `Vigil.run` does not start: vigil would refuse every batch of such a process, or a full one, as its version and its
+/// host go with each.
 public enum SetUpRefusal: Error, Equatable, CustomStringConvertible {
-  /// The settings refused when they are "".
+  /// The settings refused when they are "", or longer than any real one.
   public enum Setting: Sendable {
     case key, version, host
 
@@ -194,6 +195,8 @@ public enum SetUpRefusal: Error, Equatable, CustomStringConvertible {
   case notAServersName(String)
   /// The setting is "".
   case empty(Setting)
+  /// The setting has `bytes`, more than the `most` that vigil's SDK takes of one: a file read by mistake, as a rule.
+  case tooLong(Setting, bytes: Int, most: Int)
   /// The key holds a byte that is no printable ASCII, a space among them: it holds nothing of the key, as this is printed.
   case notAKey
 
@@ -210,6 +213,9 @@ public enum SetUpRefusal: Error, Equatable, CustomStringConvertible {
         + AppPlatform.allCases.map(\.rawValue).joined(separator: " and ") + " name the apps"
     case .empty(let setting):
       "vigil's \(setting) is empty: give \(setting.wanted)"
+    case .tooLong(let setting, let bytes, let most):
+      "vigil's \(setting) has \(bytes) bytes, of \(most) at most: give \(setting.wanted), and not the text of a file that "
+        + "holds more"
     case .notAKey:
       "vigil's key holds a space, a line's end or another character no key has: give the key alone, as one read from a "
         + "file, or made with echo, ends in a line's end"
@@ -241,8 +247,10 @@ extension Vigil.Configuration {
     let texts: [(SetUpRefusal.Setting, String)] = [
       (.key, key), (.version, version), (.host, host),
     ]
-    for (setting, text) in texts where text.isEmpty {
-      throw .empty(setting)
+    for (setting, text) in texts {
+      if text.isEmpty { throw .empty(setting) }
+      let bytes = text.utf8.count
+      if bytes > maxSetUpBytes { throw .tooLong(setting, bytes: bytes, most: maxSetUpBytes) }
     }
     guard key.utf8.allSatisfy((0x21...0x7E).contains) else { throw .notAKey }
     return API.ServerProcess(
