@@ -258,8 +258,8 @@ extension APIError {
         status: .requestTimeout, code: .incompleteBody,
         detail:
           "the body did not come in its time, \(read) bytes of it alone: it brings \(leastBodyBytesPerSecond) bytes a second "
-          + "at the least, is whole within \(wholeBodyTime.nanoseconds / 1_000_000_000) seconds, but for a symbol file, and "
-          + "ends soon after the server is told to stop: send the request again",
+          + "at the least, is whole within \(wholeBodyTime.nanoseconds / 1_000_000_000) seconds, a symbol file within "
+          + "\(wholeUploadTime.nanoseconds / 1_000_000_000), and ends soon after the server is told to stop: send the request again",
         bodyEnd: end)
     case .noRoom(_, _, let isProjectAtItsHalf):
       let whose = isProjectAtItsHalf ? "of one project's apps" : "with keys and tokens of this kind"

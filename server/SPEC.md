@@ -613,8 +613,9 @@ such a file.
   that holds the whole file in memory. The others, whole on the disk, wait for that in the order they came whole. No body waits
   unread, as its connection would be idle and closed after `idleTimeout`, and nobody would learn that its caller went away.
   One past them is answered 429 (`BUSY`, `Retry-After`) unread, and so is one that still waits to be read at a stop; the words tell who
-  runs the release step to run it again, as its curl ends with the answer printed. An upload that stalls, or whose caller goes
-  away in its midst, loses its place, the first by the least rate of every body (6.1).
+  runs the release step to run it again, as its curl ends with the answer printed. An upload that stalls, that is not whole
+  within `wholeUploadTime` or whose caller goes away in its midst, loses its place, the first by the least rate of every body
+  (6.1), so none is kept from another project's release step for longer than that time.
   A proxy in front of vigil may take less than vigil does and answer a large file with a 413 of its own: no answer of
   vigil's to an upload is a 413, its own refusal of a file past the limit being a 400, so nothing in the journal tells
   of it. `project create` says so beside the call it prints, and RUNBOOK.md's Install step 4 gives the way past the
@@ -1209,12 +1210,13 @@ none).
     connection while the build still writes, as behind a body that stalls or that a stop meets, that build takes it for a
     send that failed, and sends the batch again. A symbol file takes no room of any
     share, as one may be larger than all and goes to the disk as it comes: `symbolFileLimitBytes` bounds one, and `mostUploads` how many come at once (5.2).
-  - A body brings `leastBodyBytesPerSecond` over each `bodyStretch` at the least, and is whole within `wholeBodyTime`, but
-    for a symbol file, which needs a token, holds no room and may be large, and a body of `/v1/batches`, whose build would
-    send it for ever and which takes no room from whoever has a key. What `wholeBodyTime` loses: the Swift SDK sends its JSON plain, up to a
+  - A body brings `leastBodyBytesPerSecond` over each `bodyStretch` at the least, and is whole within `wholeBodyTime`, a symbol
+    file, which may be large, within `wholeUploadTime`: it takes no room of a share, but holds one of the `mostUploads` places
+    that every project's release steps share. A body of `/v1/batches` alone has no such time, as its build would
+    send it for ever, and it takes no room from whoever has a key. What `wholeBodyTime` loses: the Swift SDK sends its JSON plain, up to a
     batch's limit, the oldest batch first, and goes on to no other while that one fails. So a phone whose network never brings
     the oldest within the time sends none of those behind it either, and past the queue's limit the SDK deletes some of them.
-    The time is a guess, and its comment has the rate that it asks of a batch at the limit. One that fails either, and one the caller
+    Both times are guesses, and the comment of each has the rate that it asks of a batch, or of a symbol file, at its limit. One that fails either, and one the caller
     ends before its end, is answered 408 (`INCOMPLETE_BODY`), and the connection of the first is closed. A stop
     leaves a body one stretch more, a symbol file too, so it ends within the unit's `TimeoutStopSec`; what still comes of a
     body whose request is answered has as long.
@@ -1235,8 +1237,8 @@ none).
     ask again in the error shape, over MCP as an HTTP status too, as none of it is an answer to a request of JSON-RPC's.
   - Each of the last three ends is a notice of its own (`body: cut off`, `body: too slow`, `body: no room`), never an
     `api: unexpected`: it is the caller's or the network's doing.
-- At most `maxConnections` connections are open at once, more than all shares' bodies and the calls of `/health` that wait
-  hold, so `/health` answers the box's own check while those are all being read. Past them vigil accepts none: a caller, that check among them, waits
+- At most `maxConnections` connections are open at once, more than all shares' bodies, the uploads (`mostUploads`) and the calls of
+  `/health` that wait hold, so `/health` answers the box's own check while those are all being read. Past them vigil accepts none: a caller, that check among them, waits
   unanswered until one closes, and the journal says `serve: connections full`. One with no request on it, or with a head
   that does not end, is closed after `idleTimeout`, longer than Caddy keeps one open to vigil between two requests; one
   whose caller does not read its answer stays open until that caller closes it, where the answer is larger than the

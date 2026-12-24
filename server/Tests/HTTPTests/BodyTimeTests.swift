@@ -88,16 +88,18 @@ func aBodyThatBringsTooLittleInAStretchIsEndedAndItsConnectionClosesBehindTheAns
   #expect(!connection.channel.isActive)
 }
 
-/// A body is whole within its whole time, however much it brings, so none holds its room for longer.
-@Test func aBodyIsEndedAtItsWholeTimeHoweverMuchItBrings() throws {
+/// A body is whole within its whole time, however much it brings, so none holds its room for longer, nor a symbol file its
+/// place.
+@Test(arguments: [("/mcp", wholeBodyTime), ("/api/v1/symbols?project=shop", wholeUploadTime)])
+func aBodyIsEndedAtItsWholeTimeHoweverMuchItBrings(_ path: String, _ wholeTime: TimeAmount) throws {
   let connection = try Connection()
-  try connection.head()
-  while connection.passed.time + bodyStretch < wholeBodyTime {
+  try connection.head(path)
+  while connection.passed.time + bodyStretch < wholeTime {
     try connection.body(leastOfAStretch * 10)
     connection.pass(bodyStretch)
   }
   try connection.body(leastOfAStretch * 10)
-  connection.pass(wholeBodyTime - connection.passed.time - aMoment)
+  connection.pass(wholeTime - connection.passed.time - aMoment)
   #expect(connection.reader.tooSlow == 0)
   connection.pass(aMoment)
   #expect(connection.reader.tooSlow == 1)
@@ -125,13 +127,12 @@ func aBodyThatBringsTooLittleInAStretchIsEndedAndItsConnectionClosesBehindTheAns
   #expect(connection.reader.tooSlow == 0)
 }
 
-/// A symbol file is large and takes no room, and an old build whose connection is closed sends its batch for ever: either may
-/// take as long as it likes at the least rate, and is ended where it stalls.
-@Test(arguments: ["/api/v1/symbols?project=shop", "/v1/batches"])
-func aBodyWithNoWholeTimeHasTheLeastRateAloneAndIsEndedWhereItStalls(_ path: String) throws {
+/// An old build whose connection is closed sends its batch for ever: it may take as long as it likes at the least rate, and is
+/// ended where it stalls.
+@Test func aBodyWithNoWholeTimeHasTheLeastRateAloneAndIsEndedWhereItStalls() throws {
   let connection = try Connection()
-  try connection.head(path)
-  while connection.passed.time <= wholeBodyTime * 2 {
+  try connection.head("/v1/batches")
+  while connection.passed.time <= wholeUploadTime * 2 {
     try connection.body(leastOfAStretch)
     connection.pass(bodyStretch)
   }

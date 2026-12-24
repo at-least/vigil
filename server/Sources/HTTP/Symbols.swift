@@ -6,8 +6,8 @@ import NIOCore
 import Service
 import Symbolicate
 
-/// The one route whose body may be large: no share counts it, as it goes to the disk as it comes, and `wholeBodyTime` does
-/// not end it.
+/// The one route whose body may be large: no share counts it, as it goes to the disk as it comes, and it has a
+/// longer time than another's, `wholeUploadTime`.
 let symbolsPath = "/api/v1/symbols"
 
 /// R8's mapping of a large app is near 100 MB.

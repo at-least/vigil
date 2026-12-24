@@ -78,21 +78,30 @@ let bodyStretch: TimeAmount = .seconds(15)
 /// oldest batch first and no other while that one fails, so a phone whose network never brings the oldest one in this time
 /// sends none of those behind it either, and past its queue's limit the SDK deletes some of them.
 ///
-/// Two routes have none (`hasAWholeTime`). A symbol file takes no room, may be large and needs a token. And a build that
-/// sends to `/v1/batches` takes a connection that is closed in its midst as a send that failed, and sends the batch for ever,
-/// while the answer it is to read drops it; the room it holds is taken from nobody who has a key.
+/// A symbol file, which may be large, has a longer one, `wholeUploadTime`.
 let wholeBodyTime: TimeAmount = .minutes(10)
 
-/// Whether a body sent to `path` has to be whole within `wholeBodyTime`.
-private func hasAWholeTime(_ path: String) -> Bool {
-  ![symbolsPath, oldFormatPath].contains(path)
+/// The same of a symbol file, which takes no room of a share but holds one of the `mostUploads` places, which every project's
+/// release steps share: at `leastBodyBytesPerSecond` alone one at `symbolFileLimitBytes` would hold its place for almost six
+/// days. A file at that limit comes within this time at 1.2 Mbit/s, 142 KiB a second. A guess, measured on no build machine.
+let wholeUploadTime: TimeAmount = .hours(1)
+
+/// The time within which a body sent to `path` has to be whole. That of `/v1/batches` has none: a build that sends there takes a
+/// connection that is closed in the body's midst as a send that failed, and sends the batch for ever, while the answer it is
+/// to read drops it; the room it holds is taken from nobody who has a key.
+private func wholeTime(ofBodyTo path: String) -> TimeAmount? {
+  switch path {
+  case symbolsPath: wholeUploadTime
+  case oldFormatPath: nil
+  default: wholeBodyTime
+  }
 }
 
 /// What a request's body ends with where it did not come in its time.
 struct BodyTooSlow: Error {}
 
 /// A connection's time of the bodies sent on it, owned by the connection and touched on its event loop alone. A body that brings
-/// fewer than `leastBodyBytesPerSecond` in a stretch, or is not whole within `wholeBodyTime`, is ended: whoever reads it is
+/// fewer than `leastBodyBytesPerSecond` in a stretch, or is not whole within its route's time (`wholeTime`), is ended: whoever reads it is
 /// told `BodyTooSlow`, and the connection closes behind the answer. What still comes of a body once its request is answered, which Hummingbird reads on to its end,
 /// has one stretch, whatever it brings, and so has every body once the server stops.
 final class BodyTime: ChannelDuplexHandler, RemovableChannelHandler {
@@ -124,8 +133,8 @@ final class BodyTime: ChannelDuplexHandler, RemovableChannelHandler {
       isLastStretch = isStopping
       beginStretch(context)
       whole?.cancel()
-      if hasAWholeTime(URI(request.path ?? "/").path) {
-        whole = context.eventLoop.assumeIsolated().scheduleTask(in: wholeBodyTime) {
+      if let time = wholeTime(ofBodyTo: URI(request.path ?? "/").path) {
+        whole = context.eventLoop.assumeIsolated().scheduleTask(in: time) {
           self.endBody(context)
         }
       }

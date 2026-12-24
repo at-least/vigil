@@ -670,8 +670,8 @@ in the next line of that kind, however much later that comes, and by none where 
 - `body: cut off` (`path`, `bytes`, `calls`): a caller went away before its body's end, or went on with what is no
   HTTP, `bytes` of it read, as a phone that loses its network does. An SDK sends its batch again. One line a second at most.
 - `body: too slow` (`path`, `bytes`, `calls`): a body brought less than `leastBodyBytesPerSecond` over a
-  `bodyStretch` (server/Sources/HTTP/Connections.swift), was not whole within `wholeBodyTime`, which a symbol file and a body
-  of `/v1/batches` may pass, or was still coming a stretch after vigil was told to stop. It was
+  `bodyStretch` (server/Sources/HTTP/Connections.swift), was not whole within its time (`wholeBodyTime`, a symbol file's
+  `wholeUploadTime`; a body of `/v1/batches` has none), or was still coming a stretch after vigil was told to stop. It was
   answered 408 and its connection closed. An SDK sends its batch again; a release step ends with the answer printed and is
   run again. One line a second at most.
 - `body: no room` (`path`, `bytes`, `share`, `project_at_its_half`, `project`?, `token`?, `calls`): the bodies of that
@@ -691,7 +691,11 @@ in the next line of that kind, however much later that comes, and by none where 
   for each `status` and `path`, and one for all the paths that vigil has not. A 429 of `/health` is such a line too: as many calls as may
   (`mostWaitingForHealth`, server/Sources/HTTP/Health.swift) waited for the database's writer. So is a 429 of `/api/v1/symbols`: as many uploads as may be (`mostUploads`,
   server/Sources/HTTP/Symbols.swift) were under way, or vigil stopped while this one waited for others' ids to be read, and nothing of it is stored: its
-  release step is run again. MCP answers a body that it refuses 200 with a JSON-RPC error, and writes this
+  release step is run again. Such a 429 that goes on for longer than a release step takes to upload its files means that uploads that come
+  slowly hold the places: as root, `find /var/lib/vigil/blobs/symbols -type f -mmin -1 -ls` lists those under way, each
+  with its size so far and, as its folder, its project's id, and a second time how much each has grown. Each ends at `wholeUploadTime` at the latest
+  (`body: too slow`), and `systemctl restart vigil` ends them within a `bodyStretch`: nothing of them is kept, and what sent them has to stop,
+  or it takes the places again. MCP answers a body that it refuses 200 with a JSON-RPC error, and writes this
   line with `status` 400 and the error's words. A release step's missing part
   that vigil refused is one of these lines, a `body:` one, or an `api: unexpected` one where the server failed. Where a line of that
   second with `calls`, whatever it counts, has the step's path or is a `body:` one, it may be another's: the step's call may be counted in it,
