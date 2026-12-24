@@ -453,7 +453,7 @@ themselves, so an app's build sets nothing). An app takes it at a tag of this re
 one tag for both platforms). `start` never fails the app: a disk failure stops recording for the launch with one line
 (Android `System.err`, iOS `os.Logger`), but for the settings of an install id before a new one, which a launch takes
 none of whether or not they could be deleted, said in that line alone; a line logged before `start` is dropped with one line; a failed send is
-reported once per failure streak. What the device does never fails the app; one mistake in the app's own code
+reported once per failure streak. A null where an app's Java gives one for a text is written as `null`, and one for the attributes is none, as an exception's message is often null in the app's own `catch` block. What the device does never fails the app; one mistake in the app's own code
 does, at its first run: a second `start` ends the app (Android throws IllegalStateException, iOS traps), since a second
 recorder on the queue would seal the first's lines and count a second session. Only a disk that cannot be written stops recording (a file of the SDK's it cannot delete, too, where one left would be sent again: the operations running), or an `install_id` that is there and
 does not read now (a disk's error, or iOS before the first unlock after a restart, which keeps an app's files closed): that

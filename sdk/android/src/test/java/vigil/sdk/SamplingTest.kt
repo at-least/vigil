@@ -744,6 +744,30 @@ class SamplingTest {
         )
     }
 
+    /** A null that a Java caller gives is written as Java's joining of strings writes it. */
+    @Test
+    fun aNullIsWrittenAsTheWord() {
+        keep(rate = 1.0)
+        val r = launch(pid = 1)
+        val nulls = HashMap<String?, String?>()
+        nulls[null] = "a value"
+        nulls["reason"] = null
+        // Java's Map<String, String>, whose key Kotlin takes for no null
+        @Suppress("UNCHECKED_CAST") val attributes = nulls as Map<String, String?>
+        r.log(Severity.ERROR, null, null, null, attributes)
+        r.begin(null, null).end(Vigil.Outcome.Failed(null))
+        r.tickNow()
+        val line = sentNow().flatMap { it.logs }.single()
+        assertEquals("null", line.message)
+        assertEquals(
+            listOf(Attribute("null", "a value"), Attribute("reason", "null")),
+            line.attributes,
+        )
+        val operation = sentNow().flatMap { it.operations }.single()
+        assertEquals("null" to "null", operation.name to operation.reason)
+        assertEquals(emptyList<Attribute>(), operation.attributes)
+    }
+
     /**
      * What an operation holds is cut to what vigil takes (a name and a key to 128 bytes, a value
      * and a reason to 1,024, its first 32 attributes), and an app that never ends one cannot grow

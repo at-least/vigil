@@ -170,6 +170,8 @@ class VigilTest {
         val said = ByteArrayOutputStream()
         val err = System.err
         System.setErr(PrintStream(said, true))
+        // another class's test may have logged before start in this process
+        Vigil.droppedBeforeStart.set(false)
         try {
             Vigil.log(Vigil.Severity.INFO, "op=app action=start")
             Vigil.log(Vigil.Severity.INFO, "op=app action=start")

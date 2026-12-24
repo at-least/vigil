@@ -256,12 +256,13 @@ internal class Recorder(
      */
     fun log(
         severity: Severity,
-        message: String,
+        given: String?,
         throwable: Throwable?,
         site: JVMSite?,
-        attributes: Map<String, String> = emptyMap(),
+        attributes: Map<String, String?>? = emptyMap(),
     ) {
         val at = now()
+        val message = given.toString()
         // read now: the app may change its map once this returns
         val kept = attributesOf(attributes)
         executor.execute {
@@ -316,13 +317,13 @@ internal class Recorder(
      * thread, which keeps it in `operations.running` until it ends. One named "" is not recorded,
      * said in a line, as vigil refuses it.
      */
-    fun begin(name: String, attributes: Map<String, String>): Vigil.Operation {
+    fun begin(name: String?, attributes: Map<String, String?>?): Vigil.Operation {
         val startMs = now()
         val startElapsedMs = elapsedMs()
         val ids = SpanIds.random()
         val begun =
             Begun(
-                name = cutBytes(name, MAX_NAME_BYTES),
+                name = cutBytes(name.toString(), MAX_NAME_BYTES),
                 traceID = ids.traceID,
                 spanID = ids.spanID,
                 startMs = startMs,

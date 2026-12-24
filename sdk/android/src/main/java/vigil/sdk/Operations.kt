@@ -63,7 +63,9 @@ internal data class Begun(
                     is Vigil.Outcome.Failed -> OperationOutcome.failed
                 },
             reason =
-                (outcome as? Vigil.Outcome.Failed)?.let { bounded(it.reason, MAX_VALUE_BYTES) },
+                (outcome as? Vigil.Outcome.Failed)?.let {
+                    bounded(it.reason.toString(), MAX_VALUE_BYTES)
+                },
             attributes = attributes,
             count = count,
         )
@@ -83,10 +85,15 @@ internal fun isProblem(operation: OperationRecord, budgets: Map<String, Long>?):
  * code points as sent, unnormalized, which the Swift SDK compares its keys' scalars by (a Swift
  * dictionary keeps no order of its own): a Kotlin String compares by UTF-16 units, and a Swift
  * String with < compares canonically equivalent keys alike.
+ *
+ * A Java caller may give a map that is null, which is none, and one that holds a null, which is
+ * written as "null".
  */
-internal fun attributesOf(attributes: Map<String, String>): List<Attribute> =
-    attributes.entries
-        .sortedWith { a, b -> compareCodePoints(a.key, b.key) }
+internal fun attributesOf(attributes: Map<out String?, String?>?): List<Attribute> =
+    attributes
+        .orEmpty()
+        .map { (key, value) -> key.toString() to value.toString() }
+        .sortedWith { a, b -> compareCodePoints(a.first, b.first) }
         .take(MAX_ATTRIBUTES)
         .map { (key, value) ->
             Attribute(key = cutBytes(key, MAX_NAME_BYTES), value = bounded(value, MAX_VALUE_BYTES))

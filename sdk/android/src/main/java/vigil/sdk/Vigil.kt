@@ -224,13 +224,16 @@ public object Vigil {
      * the install, within a day) is also an error vigil groups by where it was logged, the caller's
      * stack, and judges as it does a crash: the first one a launch logs at a site is sent as a
      * report of its own. Only these take the stack, which costs a Throwable.
+     *
+     * A null is written as "null", as Java's joining of strings writes it, so that a Java caller's
+     * `log(ERROR, e.getMessage())` ends no app: many an exception has no message.
      */
     // a Java app calls it without attributes too
     @JvmOverloads
     public fun log(
         severity: Severity,
-        message: String,
-        attributes: Map<String, String> = emptyMap(),
+        message: String?,
+        attributes: Map<String, String?>? = emptyMap(),
     ) {
         val r = recording("a line logged") ?: return
         r.log(severity, message, null, siteOf(severity, r.threshold), attributes)
@@ -244,13 +247,16 @@ public object Vigil {
      * [Operation.end] once it ends. A line logged while it runs, and no later one begun, carries
      * its trace and span. One the launch never ends is sent by the next launch as `failed("not
      * ended")`. One named "", or begun while 100 others run, is not recorded, said in a `warn`
-     * line.
+     * line. A null is written as "null", as [log] writes one.
      *
      * Before [start], and in a process other than the main one, the operation is dropped, said once
      * on System.err as a line is, and its headers name a trace no launch records.
      */
     @JvmOverloads
-    public fun operation(name: String, attributes: Map<String, String> = emptyMap()): Operation {
+    public fun operation(
+        name: String?,
+        attributes: Map<String, String?>? = emptyMap(),
+    ): Operation {
         val r = recording("an operation begun") ?: return Operation.unrecorded()
         return r.begin(name, attributes)
     }
@@ -277,11 +283,13 @@ public object Vigil {
         return r
     }
 
-    /** How an operation ended: [Ok], or [Failed] with why, which the brief shows. */
+    /**
+     * How an operation ended: [Ok], or [Failed] with why, which the brief shows; a null as "null".
+     */
     public sealed interface Outcome {
         public data object Ok : Outcome
 
-        public data class Failed(public val reason: String) : Outcome
+        public data class Failed(public val reason: String?) : Outcome
     }
 
     /**
@@ -328,7 +336,8 @@ public object Vigil {
     internal fun siteOf(severity: Severity, threshold: LogSeverity): JVMSite? =
         if (severity.wire.rank() >= threshold.rank()) callerSite(Throwable().stackTrace) else null
 
-    private val droppedBeforeStart = AtomicBoolean(false)
+    /** Whether a call before [start] was said to be dropped: a test sets it back. */
+    internal val droppedBeforeStart = AtomicBoolean(false)
 
     /**
      * Where the app logged an error: [stack], taken in [log], past this SDK's frames, innermost
