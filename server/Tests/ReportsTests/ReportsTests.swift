@@ -235,6 +235,21 @@ func aCauseCopiesNoFrameOfAnExceptionWithAFrameLineThatDoesNotRead(place: Int) t
   #expect(try read[1] == framesRead(one, causes: [])[0])
 }
 
+/// A line that begins as a frame's and does not read as one is a frame of its exception, or of the main thread, all the same.
+@Test func aFrameLineThatDoesNotReadIsCounted() throws {
+  var budget = WorkBudget(reading: 1 << 20)
+  let read = try readStackTrace(
+    "java.lang.Error\n" + frameLines(0..<1)
+      + "\tat a frame of no kind\nCaused by: java.lang.Error\n"
+      + frameLines(1..<2) + "\t... 9 more\n", budget: &budget)
+  // the cause's `... 9 more` stands for no more than the two that the exception before it has
+  #expect(read.map(\.framesLeftOut) == [1, 2])
+  let dump =
+    "\"main\" prio=5\n  at a.B.c(B.kt:1)\n  - locked <0x1> (a B)\n  at a frame of no kind\n\n"
+    + "\"other\" prio=5\n  at a frame of no kind\n"
+  #expect(try readANR(dump, budget: &budget)?.framesLeftOut == 1)
+}
+
 /// Where the copies of `... N more` stop is told by the frame lines alone: the same fault with a longer message has the same
 /// frames, and so the same group.
 @Test func aCausesFramesAreTheSameWhateverTheMessagesOfItsStack() throws {

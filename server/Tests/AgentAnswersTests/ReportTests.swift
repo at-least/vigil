@@ -159,9 +159,10 @@ func aReportShowsTheRootsInnermostFrameWhateverIsCut(count: Int) {
     .done(Resolved(outcome: .crash, unreadTrace: nil, exceptions: [thrown("Thrown"), root])))
   #expect(
     answer.contains(
-      "; 7 of its 9 exceptions, those right before the root, are past what vigil reads of a report, and no count here "
-        + "has their frames; cut: 2 of 9 exceptions shown, each cause after what it caused; exception 9 is the root; the "
-        + "body has all as they were sent\n"), "\(answer)")
+      "; 7 of its 9 exceptions, those right before the last, are past what vigil reads of a report, and no count here "
+        + "has their frames; cut: 2 of 9 exceptions shown, each cause after what it caused; exception 9 is the last that was "
+        + "sent, the root unless the stack was cut at its 128 KiB; the body has all as they were sent\n"
+    ), "\(answer)")
   #expect(answer.contains("\n9 \"Root\" -\n"), "\(answer)")
 }
 
@@ -176,8 +177,8 @@ func aReportShowsTheRootsInnermostFrameWhateverIsCut(count: Int) {
   let answer = answered(.done(read), body: nil)
   #expect(
     answer.contains(
-      "; 27 of its 37 frames, the outermost of each exception, are past what vigil keeps of a read report, and a symbol "
-        + "file that only they lacked is not named: 3 of exception 2, 3 of exception 3, 3 of exception 4, 3 of exception "
+      "; 27 of its 37 frames, the outermost of each exception and those whose line does not read as a frame, are not in "
+        + "the read report that vigil keeps, and a symbol file that only they lacked is not named: 3 of exception 2, 3 of exception 3, 3 of exception 4, 3 of exception "
         + "5, 3 of exception 6, 3 of exception 7, 3 of exception 10, 6 of those not shown; "
     ),
     "\(answer)")

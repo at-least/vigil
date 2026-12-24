@@ -21,7 +21,7 @@ let copiedBytesPerByte = 8
 /// pass `copiedBytesPerByte` times the frame lines read so far, or where its own `... N more` was not followed, as N is more
 /// than there are or as the exception before it lacks its own, or where one of its lines begins as a frame's and is none that
 /// the pattern reads, as the last N of those left may then be others. It has the frames of its lines and those copied until
-/// there, and says how many more it has: its own lines past the bound, and those that its `... N more` stands for, no more
+/// there, and says how many more it has: its own lines past the bound or that do not read, and those that its `... N more` stands for, no more
 /// than the exception before it has.
 /// Past `maxCauses` the cause before the newest gives way to it, so the root is read however long the chain is, and says how
 /// many causes are missing before it.
@@ -73,6 +73,7 @@ func readStackTrace(_ text: String, budget: inout WorkBudget) throws(TooMuchWork
         }
       }
     } else if !chain.isEmpty, line.hasPrefix("\tat ") {
+      chain[chain.count - 1].framesLeftOut += 1
       wholeFrom = chain.count
     } else if line.hasPrefix("Caused by: ") {
       if chain.count == maxCauses + 2 { leaveOutTheLastBeforeTheRoot(of: &chain, &wholeFrom) }
@@ -110,7 +111,7 @@ private func lineBytes(_ frame: SentFrame) -> Int {
     + (java.file?.utf8.count ?? 0)
 }
 
-/// An ANR's thread dump: its subject and the main thread's Java frames; nil for text with no main thread.
+/// An ANR's thread dump: its subject and the main thread's Java frames, those that do not read counted; nil for text with no main thread.
 /// Draws a step for each line's bytes, which its patterns read.
 func readANR(_ text: String, budget: inout WorkBudget) throws(TooMuchWork) -> SentException? {
   let dumpFrameLine = /^  at ([^(]+)\.([^.(]+)\(([^)]*)\)$/
@@ -134,6 +135,8 @@ func readANR(_ text: String, budget: inout WorkBudget) throws(TooMuchWork) -> Se
       } else {
         framesLeftOut += 1
       }
+    } else if inMain, line.hasPrefix("  at ") {
+      framesLeftOut += 1
     }
   }
   return found

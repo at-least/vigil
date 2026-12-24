@@ -27,9 +27,6 @@ public let maxReleaseTextBytes = 1_024
 /// Of each name of the source: a file, a function, a class, a method, a binary. A guess, measured on no app.
 public let maxSourceNameBytes = 1_024
 
-/// Of the Java stack of an exit record, which its body holds.
-public let maxStackBytes = 128 << 10
-
 /// The bytes of a report as the worker read it (`kept(_:)`), its texts and `bytesPerFrame` for each frame: as many as the most
 /// frames of one exception with 512 each, where a frame's names have some 100. JSON writes a control character of them
 /// in six bytes. A guess, measured on no app.

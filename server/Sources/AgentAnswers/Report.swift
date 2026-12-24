@@ -104,7 +104,8 @@ public struct ReportAnswer: Sendable {
           .untrusted("message", atMost: maxReportAnswerMessageBytes) { $0.thrown.message },
         ], isCut: exceptions.count < count,
         cut: {
-          "\($0) of \(count) exceptions shown, each cause after what it caused; exception \(count) is the root"
+          "\($0) of \(count) exceptions shown, each cause after what it caused; exception \(count) is the last that was sent, "
+            + "the root unless the stack was cut at its \(maxStackBytes >> 10) KiB"
         }, rest: rest)
       // as a stored report keeps them: the innermost of each, then the next of each, as the last rows are cut first and the
       // root is the last exception
@@ -151,7 +152,7 @@ public struct ReportAnswer: Sendable {
   }
 }
 
-/// The first exceptions of a report and the last, the root of their chain, `limit` at the most, each with its number in the
+/// The first exceptions of a report and the last, the root of their chain where all of it was sent, `limit` at the most, each with its number in the
 /// chain as it was sent.
 public func shownExceptions(of resolved: Resolved, atMost limit: Int) -> [(
   number: Int, thrown: Thrown
@@ -169,12 +170,17 @@ func notKept(of resolved: Resolved) -> String? {
   let causes =
     resolved.causesLeftOut > 0
     ? [
-      "\(resolved.causesLeftOut) of its \(resolved.exceptionCount) exceptions, those right before the root, are past what "
+      "\(resolved.causesLeftOut) of its \(resolved.exceptionCount) exceptions, those right before the last, are past what "
         + "vigil reads of a report, and no count here has their frames"
     ] : []
   let words = causes + (framesNotKept(of: resolved).map { [$0] } ?? [])
   return words.isEmpty ? nil : words.joined(separator: "; ")
 }
+
+/// Which frames `framesLeftOut` counts, after their number.
+public let framesNotInAReadReport =
+  "the outermost of each exception and those whose line does not read as a frame, are not in the read report that vigil "
+  + "keeps"
 
 private func framesNotKept(of resolved: Resolved) -> String? {
   guard resolved.framesLeftOut > 0 else { return nil }
@@ -186,8 +192,7 @@ private func framesNotKept(of resolved: Resolved) -> String? {
     shown.map { "\($0.thrown.framesLeftOut) of exception \($0.number)" }
     + (others > 0 ? ["\(others) of those not shown"] : [])
   return
-    "\(resolved.framesLeftOut) of its \(resolved.frameCount) frames, the outermost of each exception, are past what vigil "
-    + "keeps of a read report, and a symbol file that only they lacked is not named: \(ofEach.joined(separator: ", "))"
+    "\(resolved.framesLeftOut) of its \(resolved.frameCount) frames, \(framesNotInAReadReport), and a symbol file that only they lacked is not named: \(ofEach.joined(separator: ", "))"
 }
 
 /// A body in parts of at most `maxBodyPartBytes`, each ended at a line's end where it holds one.

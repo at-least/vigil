@@ -203,8 +203,9 @@ private func iosBatch() throws -> IngestPlan {
       framesLeftOut.append(kept.resolved.framesLeftOut)
       debugIDsLeftOut.append(kept.debugIDsLeftOut)
     }
-    // of the dump alone: beside its message there is room for 357 frames, each its names of 1,029 bytes and `bytesPerFrame`
-    #expect(framesLeftOut == [0, 0, 443, 0, 0])
+    // of the stack the frame whose line its bound cut; of the dump, beside whose message there is room for 357 frames, each
+    // its names of 1,029 bytes and `bytesPerFrame`, the others
+    #expect(framesLeftOut == [0, 1, 443, 0, 0])
     // of the crash alone, one of whose frames says an id as long as its other texts
     #expect(debugIDsLeftOut == [0, 0, 0, 1, 0])
     for ((name, held), before) in zip(columns, before) {

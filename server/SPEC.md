@@ -1438,8 +1438,9 @@ none).
   and debuggerd writes none) are no tombstone. `keptTombstone` copies what it keeps as it came, and the worker
   reads the crashing thread's first `maxFramesPerException` frames and counts the others. Innermost frame first everywhere. A Java stack or an ANR
   dump is read up to `maxFramesPerException` frames an exception (the JVM's MaxJavaStackTraceDepth), and a chain up to its first causes and
-  its last, the root, `maxCauses` together. What is past either is counted where it stood (`framesLeftOut`, `causesLeftOut`), stored with
-  the exception, and both answers say it. Only a cause's
+  its last, the root, `maxCauses` together. What is past either, and a line that begins as a frame's and does not read as one, is counted where it stood (`framesLeftOut`, `causesLeftOut`), stored with
+  the exception, and both answers say it. The last is the root where all of the stack was sent: one cut at `maxStackBytes`
+  keeps its beginning, so both name it as the last that was sent. Only a cause's
   first `... N more` copies frames, those of one trace `copiedBytesPerByte` times the bytes of its frame lines read so
   far at the most, so what a report allocates grows with its bytes and no faster. `... N more` stands for the outermost
   frames of the exception before it, so a cause copies only from one whose frames are all here; one that a bound cut, one

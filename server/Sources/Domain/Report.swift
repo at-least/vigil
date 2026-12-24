@@ -133,6 +133,10 @@ public struct Resolved: Equatable, Sendable, Codable {
   public var exceptionCount: Int { exceptions.count + causesLeftOut }
 }
 
+/// The most bytes of the Java stack of an exit record, which its body holds: the SDK keeps the beginning of a longer one, and
+/// ingest cuts one the same, so the last cause of a cut one is not its root.
+public let maxStackBytes = 128 << 10
+
 public struct Thrown: Equatable, Sendable, Codable {
   /// A Java class ("java.lang.IllegalStateException"), "ANR", a signal ("SIGSEGV"), a Mach exception
   /// ("EXC_BAD_ACCESS"), or an exit reason's name when the report holds no stack.
@@ -141,10 +145,11 @@ public struct Thrown: Equatable, Sendable, Codable {
   public var message: String?
   /// Innermost first.
   public var frames: [Frame]
-  /// How many more it has as it was sent, past the innermost in `frames`: the readers take `maxFramesPerException`, and a
-  /// stored report's are bounded (Ingest's `kept`).
+  /// How many more it has as it was sent, past the innermost in `frames`: the readers take `maxFramesPerException`, a line
+  /// that begins as a frame's and does not read as one is counted here alone, and a stored report's are bounded (Ingest's
+  /// `kept`).
   public var framesLeftOut = 0
-  /// How many causes stand between the exception before it and it that are not read: a chain keeps its first and its root.
+  /// How many causes stand between the exception before it and it that are not read: a chain keeps its first and its last.
   public var causesLeftOut = 0
 
   public init(type: String, message: String?, frames: [Frame]) {

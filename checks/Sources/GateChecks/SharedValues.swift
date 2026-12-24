@@ -221,7 +221,8 @@ let sharedValues: [SharedValue] =
       what: "the bytes of a crash's Java stack",
       why: "ingest cuts what the SDK sends past the server's number, and the frames there are lost",
       places: [
-        constant(kotlin + "Recorder.kt", "MAX_STACK_BYTES"), constant(bounds, "maxStackBytes"),
+        constant(kotlin + "Recorder.kt", "MAX_STACK_BYTES"),
+        constant(domain + "Report.swift", "maxStackBytes"),
       ]),
     SharedValue(
       what:

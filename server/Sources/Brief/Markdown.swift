@@ -764,12 +764,12 @@ func sampleText(_ sample: Sample, of brief: Brief, _ trim: Trim, _ cuts: inout [
           + (framesOfReport(report.resolved) ?? "the others") + reportHolds
           + (report.isBodyKept ? ", and its body the rest" : "")
           + (notKept > 0
-            ? "; \(notKept) of them, the outermost of each exception, are past what vigil keeps of a read report, "
+            ? "; \(notKept) of them, \(framesNotInAReadReport), "
               + (report.isBodyKept ? "and in its body alone" : "and its body is no longer kept")
             : "")
           + (causesNotKept > 0
-            ? "; \(causesNotKept) of its causes, those right before the root, and their frames, which are not counted here, are past "
-              + "what vigil reads of a report"
+            ? "; \(causesNotKept) of its causes, those right before the last that was sent, and their frames, which are not counted "
+              + "here, are past what vigil reads of a report"
             : ""))
     }
   case .operation(let run):

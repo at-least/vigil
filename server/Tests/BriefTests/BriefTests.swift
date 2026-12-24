@@ -1832,7 +1832,7 @@ func operationBrief(sampling sample: Sample) -> Brief {
   #expect(markdown.contains("\n(7 more causes)\ncaused by \"Root\"\n"), "\(markdown)")
   #expect(
     markdown.contains(
-      ", and its body the rest; 7 of its causes, those right before the root, and their frames, which are not counted "
+      ", and its body the rest; 7 of its causes, those right before the last that was sent, and their frames, which are not counted "
         + "here, are past what vigil reads of a report\n"), "\(markdown)")
 }
 
@@ -1867,7 +1867,8 @@ func operationBrief(sampling sample: Sample) -> Brief {
     #expect(markdown.contains("\n- report 57: 2 of its 52 frames shown, "), "\(markdown)")
     #expect(
       markdown.contains(
-        "; 50 of them, the outermost of each exception, are past what vigil keeps of a read report, and \(end)\n"
+        "; 50 of them, the outermost of each exception and those whose line does not read as a frame, are not in the "
+          + "read report that vigil keeps, and \(end)\n"
       ),
       "\(markdown)")
   }
