@@ -560,10 +560,10 @@ private struct StandingLine {
       self.place = place
       words =
         "\(maxNewReleasesPerDay) new releases on \(shown(Timestamp(rawValue: day * 86_400_000_000)).prefix(10)) that nobody "
-        + "registered, the most of a day: until the day is over (00:00 UTC), each call whose own release is one more is "
-        + "answered 429, which an SDK sends again, and the install's later batches wait behind it, its crashes too. Register "
+        + "registered, the most of a day: a call of that day whose own release is one more is answered 429 until 00:00 UTC "
+        + "ends the day, which an SDK sends again, and the install's later batches wait behind it, its crashes too. Register "
         + "a release you made, as its release step does, and they are taken at once. A crash report that names one more, "
-        + "as one of the version before an update does, is left out of the batch that brings it. Anyone who has the app can "
+        + "as one of the version before an update does, is left out of the batch that brings it and is not sent again. Anyone who has the app can "
         + "send made-up versions"
     case .tooManyDebugIDs(let place, let releases):
       name = "tooManyDebugIDs"
