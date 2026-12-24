@@ -112,9 +112,9 @@ func bounded(key: String, value: String) -> Attribute {
   Attribute(key: bounded(key, to: maxNameBytes), value: bounded(value, to: maxValueBytes))
 }
 
-/// A version, a build or a server's host: refused empty, as no batch is counted without it, and past its bound, as a cut
-/// one would name another.
-func releaseText(_ text: String, parameter: String) throws(IngestRefusal) -> String {
+/// A version, a build or a server's host: refused empty, as nothing is counted without it, and past its bound, as a cut
+/// one would name another. A registration's too, or it would make a release that no call may name.
+public func releaseText(_ text: String, parameter: String) throws(IngestRefusal) -> String {
   guard !text.isEmpty else { throw .empty(parameter: parameter) }
   let bytes = text.utf8.count
   guard bytes <= maxReleaseTextBytes else {

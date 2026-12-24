@@ -1,6 +1,7 @@
 import Domain
 import Foundation
 import Hummingbird
+import Ingest
 import Journal
 import MarkRuns
 import Service
@@ -21,14 +22,22 @@ extension Routes {
       }
       return value
     }
+    func ofRelease(_ name: String) throws(APIError) -> String {
+      let value = try required(name)
+      do {
+        return try releaseText(value, parameter: name)
+      } catch {
+        throw APIError(error)
+      }
+    }
     let slug = try required("project")
     let serviceName = try required("service")
     let version: String
     let build: String
     switch ServiceKind(named: serviceName) {
     case .app:
-      version = try required("version")
-      build = try required("build")
+      version = try ofRelease("version")
+      build = try ofRelease("build")
     case .server:
       guard isName(serviceName) else {
         throw APIError.parameter(
@@ -38,7 +47,7 @@ extension Routes {
             + ", and a server's by the name its SDK is configured with: a lower-case letter, then lower-case letters, "
             + "digits and hyphens, at most \(maxNameLength)")
       }
-      version = try required("version")
+      version = try ofRelease("version")
       if let build = request.parameter("build") {
         throw APIError.parameter(
           .invalid, "build",

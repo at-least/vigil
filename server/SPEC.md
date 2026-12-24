@@ -637,6 +637,7 @@ such a file.
   so a release whose symbol files were refused is not registered; a server's deploy step sends it before the new release
   starts, so the deploy its first production record or settings call makes has its range. It makes a deploy of an app's
   release that is live already (6.1), and of no other, and CI never waits for a verdict.
+  A version or a build past `maxReleaseTextBytes` is refused, as each call that names such a release is.
   `service=` is `ios` or `android`, or a server's own name (`isName`), which takes no `build=`: one sent with it is
   refused, as it is an app's registration under a mistyped name.
 - `project create` prints the curl calls, the apps' SDKs' start call and the servers' SDK's configuration, which reads its

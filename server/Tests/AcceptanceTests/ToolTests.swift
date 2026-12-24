@@ -286,7 +286,8 @@ private func listedTools(_ server: Server, token: String) async throws -> [Liste
 }
 
 /// Whoever calls has a line written for each call, so a text of theirs is cut in it though the line is none that is cut for
-/// its length: a version of some thousand bytes, sent as often as a key allows, would fill the journal by itself.
+/// its length: a version of a thousand bytes, sent as often as a key allows, would fill the journal by itself. One as long
+/// as a release's text may be is taken, and one longer refused.
 @Test func eachLineOfACallThatNamesALongTextIsShort() async throws {
   try await withFolder { folder in
     let lever = folder.appending(path: "database-fails")
@@ -296,6 +297,7 @@ private func listedTools(_ server: Server, token: String) async throws -> [Liste
       let ci = try await createToken(server, "release-step", scope: "ci")
       // a line with it whole is under `longLineBytes`, past which it would be cut for its length
       let long = String(repeating: "a", count: 3_000)
+      let longest = String(repeating: "a", count: 1_024)
       func expectOneShortLine(
         _ said: String, status: Int, _ call: () async throws -> Response
       ) async throws {
@@ -310,8 +312,10 @@ private func listedTools(_ server: Server, token: String) async throws -> [Liste
           .post, path, headers: [(name: "Authorization", value: "Bearer \(ci)")],
           body: Data(String(repeating: "c", count: 40).utf8))
       }
-      for version in [long, String(repeating: "a", count: 40_000)] {
-        try await expectOneShortLine(#""msg":"settings: answered""#, status: 200) {
+      for (version, said, status) in [
+        (longest, "settings: answered", 200), (long, "ingest: refused", 400),
+      ] {
+        try await expectOneShortLine("\"msg\":\"\(said)\"", status: status) {
           try await getSettings(
             server, key: key,
             API.GetSettings.Input(
@@ -321,8 +325,9 @@ private func listedTools(_ server: Server, token: String) async throws -> [Liste
       }
       let releases = "/api/v1/releases?project"
       for (path, said, status) in [
-        ("\(releases)=shop&service=ios&version=\(long)&build=1", "releases: registered", 200),
-        ("\(releases)=shop&service=ios&version=1&build=\(long)", "releases: registered", 200),
+        ("\(releases)=shop&service=ios&version=\(longest)&build=1", "releases: registered", 200),
+        ("\(releases)=shop&service=ios&version=1&build=\(longest)", "releases: registered", 200),
+        ("\(releases)=shop&service=ios&version=\(long)&build=1", "api: refused", 400),
         ("/\(long)", "api: refused", 404),
         ("/nothing?project=\(long)", "api: refused", 404),
       ] {
