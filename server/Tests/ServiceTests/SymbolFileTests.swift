@@ -82,7 +82,7 @@ private func deleteInterruptedUploads(_ service: Service) async throws -> Int {
 @Test func anUploadReplacesAFileThatIsGone() async throws {
   try await withService { service, _, _ in
     let ids = try await store(mapping("0a", "first"), in: service)
-    try service.blobs.deleteSymbolFiles(of: shop)
+    _ = try service.blobs.deleteSymbolFiles(of: shop)
     let stored = try await service.storeSymbolFile(
       project: shop, now: now, receiving: { append in try append(mapping("0a", "second")) },
       readingAlone: { read in try read() })

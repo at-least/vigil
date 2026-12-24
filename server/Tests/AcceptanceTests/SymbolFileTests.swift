@@ -106,7 +106,7 @@ struct Uploaded: Decodable, Equatable {
   }
 }
 
-/// A deletion that a folder of dated bodies stopped leaves the project, so the same command ends it once the folder is mended.
+/// A deletion that a body stopped leaves the project, so the same command ends it once the folder is mended.
 @Test func aDeletionThatDidNotEndIsEndedByTheSameCommand() async throws {
   try await withServer { server in
     let key = try await createProject(server, "shop")
@@ -114,7 +114,8 @@ struct Uploaded: Decodable, Equatable {
       try await sendRecords(server, key: key, makeBatch(exits: [try nativeCrash(pid: 7)])).status
         == 200)
     let files = FileManager.default
-    let folder = server.folder.appending(path: "blobs/reports/1").path
+    let body = server.folder.appending(path: "blobs/\(try #require(try blobFiles(server).first))")
+    let folder = body.deletingLastPathComponent().path
     try files.setAttributes([.posixPermissions: 0o555], ofItemAtPath: folder)
     defer { try? files.setAttributes([.posixPermissions: 0o755], ofItemAtPath: folder) }
     let stopped = try await server.run(["project", "delete", "shop"])
@@ -182,28 +183,66 @@ struct Uploaded: Decodable, Equatable {
 }
 
 /// A deletion that leaves an empty folder has ended: nothing of the project is in it, and nothing is to be done.
-@Test func aDeletionThatLeavesAnEmptyFolderHasEndedAndNamesIt() async throws {
+@Test func aDeletionThatLeavesEmptyFoldersHasEndedAndNamesThem() async throws {
   try await withServer { server in
-    _ = try await createProject(server, "shop")
+    let key = try await createProject(server, "shop")
+    #expect(
+      try await sendRecords(server, key: key, makeBatch(exits: [try nativeCrash(pid: 7)])).status
+        == 200)
     let ci = try await createToken(server, "release-step", scope: "ci")
     let upload = try await uploadSymbolFile(
       server, ci: ci, project: "shop", try fixture("symbolicate/libcrasher.so"))
     #expect(upload.status == 200)
     let files = FileManager.default
-    let folder = server.folder.appending(path: "blobs/symbols").path
-    try files.setAttributes([.posixPermissions: 0o555], ofItemAtPath: folder)
-    defer { try? files.setAttributes([.posixPermissions: 0o755], ofItemAtPath: folder) }
+    let folders = ["reports", "symbols"].map { server.folder.appending(path: "blobs/\($0)").path }
+    func set(_ mode: Int) throws {
+      for folder in folders {
+        try files.setAttributes([.posixPermissions: mode], ofItemAtPath: folder)
+      }
+    }
+    try set(0o555)
+    defer { try? set(0o755) }
     let deleted = try await server.run(["project", "delete", "shop"])
     #expect(deleted.end == .exited(0), "\(deleted.stderr)")
     let said = deleted.stdout.split(separator: "\n")
-    #expect(said.count == 3)
+    #expect(said.count == 4)
     #expect(
       said.dropFirst().first?.hasPrefix("deleted shop, its files, keys and rows: ") == true,
       "\(said)")
-    #expect(
-      said.last?.hasSuffix(
-        "blobs/symbols/1 stays, which is empty: Permission denied (errno 13)") == true, "\(said)")
+    for (line, folder) in zip(said.suffix(2), folders) {
+      #expect(line == "\(folder)/1 stays, which is empty: Permission denied (errno 13)")
+    }
     #expect(try blobFiles(server).isEmpty)
+  }
+}
+
+/// A project's folder that is a link ends the deletion with nothing deleted, and the refusal says what to do by hand.
+@Test func aDeletionOfAProjectWhoseFolderIsALinkDeletesNothing() async throws {
+  try await withServer { server in
+    let key = try await createProject(server, "shop")
+    #expect(
+      try await sendRecords(server, key: key, makeBatch(exits: [try nativeCrash(pid: 7)])).status
+        == 200)
+    let files = FileManager.default
+    let elsewhere = server.folder.appending(path: "elsewhere")
+    try files.createDirectory(at: elsewhere, withIntermediateDirectories: false)
+    let symbols = server.folder.appending(path: "blobs/symbols")
+    try files.createDirectory(at: symbols, withIntermediateDirectories: true)
+    let link = symbols.appending(path: "1")
+    try files.createSymbolicLink(at: link, withDestinationURL: elsewhere)
+    let refused = try await server.run(["project", "delete", "shop"])
+    #expect(refused.end == .exited(2), "\(refused.stdout)")
+    #expect(
+      refused.stderr.contains(
+        "nothing of shop is deleted: \(link.path) is a link to \(elsewhere.path), and vigil deletes nothing through a link: "
+          + "delete this project's files there by hand, then the link, and run this again"),
+      "\(refused.stderr)")
+    #expect(try await server.run(["key", "list", "shop"]).stdout.contains(key))
+    let kept = try blobFiles(server).filter { $0.hasPrefix("reports/1/") }
+    #expect(kept.count == 1)
+    try files.removeItem(at: link)
+    let ended = try await server.run(["project", "delete", "shop"])
+    #expect(ended.end == .exited(0), "\(ended.stderr)")
   }
 }
 

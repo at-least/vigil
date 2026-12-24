@@ -127,7 +127,7 @@ public struct NotMade: Error {
 }
 
 /// A folder that nothing was left in could not be deleted.
-public struct FolderNotDeleted: BlobError {
+public struct FolderNotDeleted: BlobError, Equatable {
   public var path: String
   public var errno: Int32
 
@@ -137,6 +137,17 @@ public struct FolderNotDeleted: BlobError {
   public var description: String {
     "the folder \(path) is empty and could not be deleted (rmdir): \(why). Give the user vigil runs as the "
       + "right to write in the folder that holds it, and look at the filesystem (dmesg has its errors)"
+  }
+}
+
+/// A project's folder, or what stands in it, is a link, through which a project's deletion deletes nothing.
+public struct FolderIsALink: BlobError, Equatable {
+  public var path: String
+  public var target: String
+
+  public var description: String {
+    "\(path) is a link to \(target), and vigil deletes nothing through a link: delete this project's files there by hand, "
+      + "then the link"
   }
 }
 
@@ -323,27 +334,47 @@ public struct Blobs: Sendable {
     return try NewSymbolFile(key, at: url)
   }
 
-  /// Deletes the project's dated bodies, but those that a batch brings meanwhile.
-  public func deleteDatedBodies(of project: ProjectID) throws {
+  /// Throws `FolderIsALink` where one of the folders of the project's files is a link, or nothing where a deletion can begin.
+  public func checkForLinks(of project: ProjectID) throws {
+    for kind in DatedBody.allCases.map(\.rawValue) + [BlobKey.symbols] {
+      try checkIsNoLink(url(of: BlobKey.folder(kind, of: project)))
+    }
+  }
+
+  /// Deletes the project's dated bodies, but those that a batch brings meanwhile, and gives the empty folders that stay.
+  public func deleteDatedBodies(of project: ProjectID) throws -> [FolderNotDeleted] {
+    var left: [FolderNotDeleted] = []
     for kind in DatedBody.allCases {
-      try deleteProjectFolder(url(of: BlobKey.folder(kind.rawValue, of: project)))
+      try deleteFolder(
+        ofAProject: url(of: BlobKey.folder(kind.rawValue, of: project)), left: &left)
     }
+    return left
   }
 
-  /// Deletes the project's symbol files, once no row names one: `deleteSymbolFiles` finds what a kill leaves of them. One
-  /// that comes meanwhile is its upload's to discard, as the project is gone.
-  public func deleteSymbolFiles(of project: ProjectID) throws {
-    try deleteProjectFolder(url(of: BlobKey.folder(BlobKey.symbols, of: project)))
+  /// Deletes the project's symbol files, once no row names one, and gives the empty folder that stays: `deleteSymbolFiles`
+  /// finds what a kill leaves of them. One that comes meanwhile is its upload's to discard, as the project is gone.
+  public func deleteSymbolFiles(of project: ProjectID) throws -> [FolderNotDeleted] {
+    var left: [FolderNotDeleted] = []
+    try deleteFolder(
+      ofAProject: url(of: BlobKey.folder(BlobKey.symbols, of: project)), left: &left)
+    return left
   }
 
-  /// Deletes a project's own folder with what is in it. Where the user made it a link to a folder elsewhere, all else reads
-  /// and sweeps through it, so what it leads to is emptied, and then the link goes.
-  private func deleteProjectFolder(_ folder: URL) throws {
-    guard try !isFolder(folder) else { return try deleteFolder(folder) }
+  /// Deletes a folder of a project's with what is in it, as `deleteFolder` does, but that an empty one that cannot be deleted
+  /// is told by `left`, and the rest goes on, and that a link ends it (`FolderIsALink`), wherever it stands: vigil makes none,
+  /// what it leads to may be another project's, and a disk that is not mounted there looks like an empty folder.
+  private func deleteFolder(ofAProject folder: URL, left: inout [FolderNotDeleted]) throws {
+    try checkIsNoLink(folder)
+    guard try isFolder(folder) else { return try deleteFile(folder) }
     for name in try names(in: folder) {
-      try deleteFolder(folder.appending(path: name))
+      try deleteFolder(ofAProject: folder.appending(path: name), left: &left)
     }
-    try deleteFile(folder)
+    do throws(FolderNotDeleted) {
+      try deleteIfEmpty(folder)
+    } catch {
+      // one that holds a folder that stays is not said to be empty
+      if try names(in: folder).isEmpty { left.append(error) }
+    }
   }
 
   /// Deletes a folder with what is in it, a file at a time, as others delete there and write there meanwhile (an upload
@@ -360,7 +391,7 @@ public struct Blobs: Sendable {
 
   /// Deletes a folder that holds nothing, and leaves one that holds something. That `rmdir` and Foundation (`isFolder`,
   /// `deleteFile`) say by these codes that a place is gone or holds something is seen on Linux alone, where serve runs.
-  private func deleteIfEmpty(_ folder: URL) throws {
+  private func deleteIfEmpty(_ folder: URL) throws(FolderNotDeleted) {
     guard unsafe rmdir(folder.path) != 0 else { return }
     let failure = errno
     guard [ENOENT, ENOTEMPTY, EEXIST].contains(failure) else {
@@ -368,13 +399,23 @@ public struct Blobs: Sendable {
     }
   }
 
+  private func checkIsNoLink(_ place: URL) throws {
+    guard try type(of: place) == .typeSymbolicLink else { return }
+    throw FolderIsALink(
+      path: place.path,
+      target: try FileManager.default.destinationOfSymbolicLink(atPath: place.path))
+  }
+
   /// Whether a folder stands there, and not a link to one; false where nothing does.
-  private func isFolder(_ place: URL) throws -> Bool {
+  private func isFolder(_ place: URL) throws -> Bool { try type(of: place) == .typeDirectory }
+
+  /// What stands there, a link by itself; nil where nothing does.
+  private func type(of place: URL) throws -> FileAttributeType? {
     do {
-      let type = try FileManager.default.attributesOfItem(atPath: place.path)[.type]
-      return type as? FileAttributeType == .typeDirectory
+      return try FileManager.default.attributesOfItem(atPath: place.path)[.type]
+        as? FileAttributeType
     } catch let error as CocoaError where error.code == .fileReadNoSuchFile {
-      return false
+      return nil
     }
   }
 

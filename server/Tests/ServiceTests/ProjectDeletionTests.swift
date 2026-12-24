@@ -56,9 +56,11 @@ private func reportBodies(_ service: Service) throws -> [String] {
         path: root.appending(path: "vigil.db").path, failingWhileFileAt: held.path),
       blobs: service.blobs)
     let deletion = Task { try await command.deleteProject(slug: "shop") }
-    // a folder that goes while its names are read fails the reading, which is not yet the answer
-    let isBetween = try await becomesTrue { (try? reportBodies(service)) == [] }
+    // the last that the pass before the first transaction deletes
+    let ofBodies = root.appending(path: "reports/1").path
+    let isBetween = try await becomesTrue { !FileManager.default.fileExists(atPath: ofBodies) }
     #expect(isBetween)
+    #expect(try reportBodies(service) == [])
     // killed here, each row still names a file that is there
     let named = try await service.store.read { tx in try tx.symbolFiles(project: shop, ids: ids) }
     let standing = try symbolFiles(service)

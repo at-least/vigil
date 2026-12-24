@@ -7,6 +7,8 @@ import Store
 public enum AdminRefusal: Error, Equatable, Sendable {
   case projectExists(slug: String)
   case noProject(slug: String)
+  /// A folder of the project's files is a link (`FolderIsALink`'s words): nothing of the project was deleted.
+  case projectFolderIsALink(slug: String, String)
   /// A file or the database failed as the project was deleted: the project is there, with what is left of its bodies, keys
   /// and rows, and the same command run again ends the deletion.
   case projectNotDeleted(slug: String, String)
@@ -100,8 +102,13 @@ extension Service {
       var deletion = Deletion()
       let clock = ContinuousClock()
       do {
-        // most of them before the last transaction, which holds the writer
-        try blobs.deleteDatedBodies(of: project.id)
+        try blobs.checkForLinks(of: project.id)
+      } catch let link as FolderIsALink {
+        throw AdminRefusal.projectFolderIsALink(slug: slug, link.description)
+      }
+      do {
+        // most of them before the last transaction, which holds the writer and comes to each folder that stays again
+        _ = try blobs.deleteDatedBodies(of: project.id)
         var began = clock.now
         func ended() { deletion.longestPage = max(deletion.longestPage, clock.now - began) }
         while true {
@@ -117,20 +124,19 @@ extension Service {
         }
         let blobs = self.blobs
         began = clock.now
-        try await store.write { tx in
+        deletion.foldersLeft = try await store.write { tx in
           // and those that came since: a batch writes its bodies before its transaction, and one whose transaction comes after
           // this one finds its project gone, fails and discards them
-          try blobs.deleteDatedBodies(of: project.id)
+          let left = try blobs.deleteDatedBodies(of: project.id)
           try tx.deleteProject(project.id)
+          return left
         }
         ended()
       } catch {
         throw AdminRefusal.projectNotDeleted(slug: slug, String(describing: error))
       }
       do {
-        try blobs.deleteSymbolFiles(of: project.id)
-      } catch let error as FolderNotDeleted {
-        deletion.folderLeft = error
+        deletion.foldersLeft += try blobs.deleteSymbolFiles(of: project.id)
       } catch {
         throw AdminRefusal.symbolFilesLeft(slug: slug, String(describing: error))
       }
@@ -323,6 +329,6 @@ public struct Deletion: Sendable {
   /// checkpoint that its commit ran. In that `serve` can write: SQLite copies the log into the database once it has given the
   /// write lock back.
   public var longestPage = Duration.zero
-  /// The folder of its symbol files where it could not be deleted once it was empty: nobody needs it gone.
-  public var folderLeft: FolderNotDeleted?
+  /// The folders of its files that could not be deleted once they were empty: nobody needs them gone.
+  public var foldersLeft: [FolderNotDeleted] = []
 }

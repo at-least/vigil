@@ -241,7 +241,7 @@ private func deleteSymbolFiles(_ blobs: Blobs, unless isNamed: (BlobKey) throws 
     let project = ProjectID(rawValue: 1)
     _ = try blobs.newSymbolFile(of: project)
     let said = try deleteSymbolFiles(blobs) { _ in
-      try blobs.deleteSymbolFiles(of: project)
+      _ = try blobs.deleteSymbolFiles(of: project)
       return false
     }
     #expect(said == ["1"])
@@ -267,14 +267,14 @@ private func deleteSymbolFiles(_ blobs: Blobs, unless isNamed: (BlobKey) throws 
     try writeBodies()
     try await withThrowingTaskGroup { group in
       group.addTask { for upload in uploads.reversed() { upload.discard() } }
-      group.addTask { try blobs.deleteSymbolFiles(of: project) }
+      group.addTask { _ = try blobs.deleteSymbolFiles(of: project) }
       try await group.waitForAll()
       group.addTask { for body in bodies.reversed() { try blobs.delete(body) } }
-      group.addTask { try blobs.deleteDatedBodies(of: project) }
+      group.addTask { _ = try blobs.deleteDatedBodies(of: project) }
       try await group.waitForAll()
       try writeBodies()
       group.addTask { try blobs.deleteDays(before: 1) {} }
-      group.addTask { try blobs.deleteDatedBodies(of: project) }
+      group.addTask { _ = try blobs.deleteDatedBodies(of: project) }
       try await group.waitForAll()
     }
     let left = try ["symbols", "reports"].flatMap {
@@ -284,57 +284,60 @@ private func deleteSymbolFiles(_ blobs: Blobs, unless isNamed: (BlobKey) throws 
   }
 }
 
-/// A project's folder may be a link to one on another disk, whose files serve reads and sweeps as the project's: they go with
-/// it, and then the link. A link inside it is no folder of vigil's: it goes, and what it leads to stays.
-@Test func theFilesOfAProjectGoThroughAFolderThatIsALinkAndThroughNoLinkInIt() async throws {
+/// What a link leads to may be another project's, and nobody knows whether a disk is mounted there: a project's folder that is
+/// one deletes nothing, and so does a link in one, which a deletion comes to.
+@Test func aProjectsFilesAreDeletedThroughNoLink() async throws {
+  try await withFolder { root in
+    let blobs = Blobs(root: root)
+    let files = FileManager.default
+    let (linked, holding) = (ProjectID(rawValue: 1), ProjectID(rawValue: 2))
+    let elsewhere = BlobKey(rawValue: "elsewhere/kept")
+    try blobs.write(Data(), to: elsewhere)
+    let target = root.appending(path: "elsewhere")
+    func thrown(by delete: () throws -> Void) -> FolderIsALink? {
+      #expect(throws: FolderIsALink.self) { try delete() }
+    }
+    for folder in ["reports", "symbols"] {
+      let ofHolding = root.appending(path: "\(folder)/2")
+      try files.createDirectory(at: ofHolding, withIntermediateDirectories: true)
+      try files.createSymbolicLink(
+        at: ofHolding.appending(path: "link"), withDestinationURL: target)
+      let link = root.appending(path: "\(folder)/1")
+      try files.createSymbolicLink(at: link, withDestinationURL: target)
+      let met = thrown { try blobs.checkForLinks(of: linked) }
+      #expect(met == FolderIsALink(path: link.path, target: target.path))
+      func delete(_ project: ProjectID) throws {
+        _ =
+          folder == "reports"
+          ? try blobs.deleteDatedBodies(of: project) : try blobs.deleteSymbolFiles(of: project)
+      }
+      let paths = [linked, holding].map { project in thrown { try delete(project) }?.path }
+      #expect(paths == [link.path, ofHolding.appending(path: "link").path])
+      try files.removeItem(at: link)
+    }
+    #expect(blobs.exists(elsewhere))
+    try blobs.checkForLinks(of: linked)
+  }
+}
+
+/// An empty folder that stays ends nothing: what is beside it goes, and it is told with why in the system's words.
+@Test func anEmptyFolderThatCannotBeDeletedIsToldAndTheRestGoes() async throws {
   try await withFolder { root in
     let blobs = Blobs(root: root)
     let files = FileManager.default
     let project = ProjectID(rawValue: 1)
-    let ofAnother = BlobKey(rawValue: "ofAnother/kept")
-    try blobs.write(Data(), to: ofAnother)
-    for (folder, body) in [("reports", "2026/12/10/body"), ("symbols", "file")] {
-      let place = "elsewhere/\(folder)"
-      try blobs.write(Data(), to: BlobKey(rawValue: "\(place)/\(body)"))
-      try files.createSymbolicLink(
-        at: root.appending(path: "\(place)/link"),
-        withDestinationURL: root.appending(path: "ofAnother"))
-      try files.createDirectory(
-        at: root.appending(path: folder), withIntermediateDirectories: false)
-      try files.createSymbolicLink(
-        at: root.appending(path: "\(folder)/1"), withDestinationURL: root.appending(path: place))
+    let days = [0, 400].map { Timestamp(rawValue: $0 * 86_400_000_000) }
+    for day in days {
+      try blobs.write(Data(), to: .dated(.reports, project: project, at: day, name: "body"))
     }
-    try blobs.deleteDatedBodies(of: project)
-    try blobs.deleteSymbolFiles(of: project)
-    for folder in ["reports", "symbols"] {
-      #expect(try files.contentsOfDirectory(atPath: root.appending(path: folder).path) == [])
-      let left = try files.contentsOfDirectory(
-        atPath: root.appending(path: "elsewhere/\(folder)").path)
-      #expect(left == [])
-    }
-    #expect(blobs.exists(ofAnother))
-  }
-}
-
-/// A command prints the error, so it says why in the system's words and what to mend.
-@Test func aFolderThatCannotBeDeletedSaysWhyAndWhatToMend() async throws {
-  try await withFolder { root in
-    let blobs = Blobs(root: root)
-    let project = ProjectID(rawValue: 1)
-    try blobs.newSymbolFile(of: project).discard()
-    let symbols = root.appending(path: "symbols").path
-    func set(_ mode: Int) throws {
-      try FileManager.default.setAttributes([.posixPermissions: mode], ofItemAtPath: symbols)
-    }
-    try set(0o555)
-    defer { try? set(0o755) }
-    let error = #expect(throws: FolderNotDeleted.self) {
-      try blobs.deleteSymbolFiles(of: project)
-    }
-    let said = String(describing: try #require(error))
-    for part in ["\(symbols)/1 ", "Permission denied (errno 13)", "the folder that holds it"] {
-      #expect(said.contains(part), "\(said)")
-    }
+    let held = root.appending(path: "reports/1/1970").path
+    try files.setAttributes([.posixPermissions: 0o555], ofItemAtPath: held)
+    defer { try? files.setAttributes([.posixPermissions: 0o755], ofItemAtPath: held) }
+    let left = try blobs.deleteDatedBodies(of: project)
+    #expect(left == [FolderNotDeleted(path: "\(held)/01", errno: EACCES)])
+    #expect(left.map(\.why) == ["Permission denied (errno 13)"])
+    #expect(
+      try files.contentsOfDirectory(atPath: root.appending(path: "reports/1").path) == ["1970"])
   }
 }
 

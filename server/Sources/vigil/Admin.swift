@@ -492,6 +492,8 @@ func words(_ refusal: AdminRefusal) -> Mistake {
       words: "a project is named \(slug) already: vigil-admin key create \(slug) adds a key to it")
   case .noProject(let slug):
     Mistake(words: "no project is named \(slug): vigil-admin project create \(slug) creates it")
+  case .projectFolderIsALink(let slug, let error):
+    Mistake(words: "nothing of \(slug) is deleted: \(error), and run this again")
   case .projectNotDeleted(let slug, let error):
     Mistake(
       words:
@@ -994,7 +996,7 @@ struct ProjectCommand: AsyncParsableCommand {
         "deleted \(slug), its files, keys and rows: rows=\(deleted.rows) pages=\(deleted.pages) "
           + "duration_ms=\(milliseconds(ContinuousClock.now - began)) "
           + "longest_page_ms=\(milliseconds(deleted.longestPage))")
-      if let folder = deleted.folderLeft {
+      for folder in deleted.foldersLeft {
         print("\(folder.path) stays, which is empty: \(folder.why)")
       }
     }
