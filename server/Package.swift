@@ -201,7 +201,11 @@ let package = Package(
     // the cut of every text a caller sends, which each entry makes before the text is compared; built optimized in every
     // configuration, so what the tests measure of a batch at its largest is what the server takes
     .target(name: "MarkRuns", swiftSettings: strict + optimized),
-    .testTarget(name: "MarkRunsTests", dependencies: ["MarkRuns"], swiftSettings: strict),
+    // VigilWire has OneRPC's own check of a run, which the cut is held to
+    .testTarget(
+      name: "MarkRunsTests",
+      dependencies: ["MarkRuns", .product(name: "VigilWire", package: "swift")],
+      swiftSettings: strict),
     // what a reader may spend on an input from outside, which every reader entry takes
     .target(name: "Budget", swiftSettings: strict),
     .target(name: "Retrace", dependencies: ["Budget", "MarkRuns"], swiftSettings: strict),

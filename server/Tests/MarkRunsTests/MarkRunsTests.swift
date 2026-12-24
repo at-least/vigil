@@ -1,5 +1,6 @@
 import Foundation
 import Testing
+import VigilWire
 
 @testable import MarkRuns
 
@@ -195,4 +196,62 @@ private func aRunIsCutPastItsThirtiethMark(_ cut: Cut) {
     #expect(try JSONDecoder().decode([String: Int].self, from: body) == ["a": 1])
     #expect(!isUTF8(json: body), "\(encoding)")
   }
+}
+
+/// SplitMix64, whose numbers are the same at each run from the same seed.
+private struct SeededNumbers: RandomNumberGenerator {
+  var state: UInt64
+
+  mutating func next() -> UInt64 {
+    state &+= 0x9E37_79B9_7F4A_7C15
+    var z = state
+    z = (z ^ (z >> 30)) &* 0xBF58_476D_1CE4_E5B9
+    z = (z ^ (z >> 27)) &* 0x94D0_49BB_1331_11EB
+    return z ^ (z >> 31)
+  }
+}
+
+/// What OneRPC says of a text and of the JSON it is a key and a value of, written plainly and in escapes, each as the cut
+/// gives it back; empty where it takes them all.
+private func refusals(of text: String) throws -> [String] {
+  let plain = try String(decoding: JSONEncoder().encode([text: [text]]), as: UTF8.self)
+  let whyText = cutText(text).map { OneRPCWire.whyCostly(text: $0) }
+  let whyJSON = [plain, escaped(plain)].map { OneRPCWire.whyCostly(json: cutJSON($0)) }
+  return (whyText + whyJSON).compactMap { $0.map { "\($0)" } }
+}
+
+/// OneRPC refuses a method's body for a run by a count of its own, so a crash whose run was cut is refused by neither: what
+/// the cut gives back passes OneRPC's check, for the cuts above and for texts that a generator makes of every mark there is.
+@Test func whatTheCutGivesBackPassesOneRPCsCheck() throws {
+  for cut in cuts {
+    #expect(try refusals(of: cut.text) == [], "\(cut)")
+  }
+  let everyMark = (UInt32(0)...0x10FFFF).compactMap(Unicode.Scalar.init).filter {
+    marksDecomposed($0) > 0
+  }
+  let twoInOne: [Unicode.Scalar] = ["\u{344}", "\u{F73}", "\u{F75}", "\u{F81}"]
+  let others: [Unicode.Scalar] = [
+    "a", " ", "\"", "\\", "/", "\n", "\u{E9}", "\u{1F82}", "\u{1EBF}", "\u{30AC}", "\u{AC01}",
+    "\u{200D}",
+    "\u{1F468}",
+  ]
+  var numbers = SeededNumbers(state: 20_261_224)
+  var costly = 0
+  for _ in 0..<2_000 {
+    var made = String.UnicodeScalarView()
+    for _ in 0..<Int.random(in: 1...5, using: &numbers) {
+      made.append(others[Int.random(in: 0..<others.count, using: &numbers)])
+      // about the bound on either side of it
+      for _ in 0..<Int.random(in: 0...40, using: &numbers) {
+        let marks = Int.random(in: 0..<8, using: &numbers) == 0 ? twoInOne : everyMark
+        made.append(marks[Int.random(in: 0..<marks.count, using: &numbers)])
+      }
+    }
+    let text = String(made)
+    if OneRPCWire.whyCostly(text: text) != nil { costly += 1 }
+    let refused = try refusals(of: text)
+    #expect(refused == [], "\(made.map { String($0.value, radix: 16) })")
+  }
+  // the check is asked of texts it refuses uncut
+  #expect(costly > 500)
 }
