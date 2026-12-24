@@ -556,9 +556,10 @@ compares them with the server's events.
   second, `answered` the calls since the line before. Expected for months after an app moved to `SendRecords`, and
   nothing to fix on the box.
 - `api: refused` (`method`, `path`, `status`, `code`, `detail`, `project`?, `token`?): an agent's or CI's call
-  refused; `token` once it was read, `project` when the request named one. A release step's missing part that vigil
-  refused is one of these lines, or an `api: unexpected` one where the server failed; with neither, it never reached
-  vigil: it was not sent, or a proxy in front of vigil answered it (a 413: Install, step 4).
+  refused; `token` once it was read, `project` when the request named one. A body that MCP does not read is answered 200
+  with a JSON-RPC error, whatever its `status` here. A release step's missing part that vigil refused is
+  one of these lines, or an `api: unexpected` one where the server failed; with neither, it never reached vigil: it was
+  not sent, or a proxy in front of vigil answered it (a 413: Install, step 4).
 
 **info**: what was stored and decided.
 

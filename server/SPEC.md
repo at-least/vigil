@@ -481,8 +481,8 @@ same refusal.
   may have. vigil relies on the proxy in front of it to drop a client's `Connection`, which is for one hop alone, as Caddy
   does. JSON in UTF-16 or UTF-32, which Foundation's decoder takes and the cut does not read, is refused, and so is a
   gzip stream where JSON is read: a batch's that no `Content-Encoding` names or that was compressed twice, and any tool's
-  call or MCP request, whose routes take none. Each is told in words of its own; MCP answers both as JSON-RPC's parse
-  error (-32700).
+  call or MCP request, whose routes take none. Each is told in words of its own; MCP answers both, and a request
+  past its bound on size, as JSON-RPC's parse error (-32700).
 - **OneRPC refuses a run too**, with a 400 for a method's body that holds one in a key, or in the value of a field whose
   values the schema lists (`environment`, a severity, an outcome), by a count of its own (`OneRPCWire.whyCostly`); it
   takes one in any other text. The cut comes before it and leaves nothing it refuses, which a test holds, so no crash is

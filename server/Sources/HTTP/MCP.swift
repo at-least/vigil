@@ -68,7 +68,7 @@ func placeNotRead(_ error: any Error) -> String {
   }
 }
 
-/// JSON-RPC's code of a body that is not JSON.
+/// JSON-RPC's code of a body that is not JSON, or that was not read as such.
 private let parseError = -32_700
 
 struct RPCError: Error, Encodable {
@@ -130,18 +130,14 @@ struct ToolsCallParameters: Decodable {
 extension Routes {
   /// Streamable HTTP with one JSON answer per request; no SSE stream.
   func mcp(_ request: Request, token: APIToken) async throws -> Response {
-    let sent: Data
-    do {
-      sent = Data(try await request.body.collect(upTo: 1 << 20).readableBytesView)
-    } catch is NIOTooManyBytesError {
-      throw APIError(status: .badRequest, code: .invalid, detail: "an MCP request is at most 1 MiB")
-    }
     let body: Data
     do {
-      body = try decodableJSON(sent, .takesNoGzip)
-    } catch {
+      body = try decodableJSON(try await readMCP(request), .takesNoGzip)
+    } catch var refusal as APIError {
+      refusal.token = token.name.rawValue
+      refused(request, refusal)
       // in JSON-RPC, as any body that is no JSON: a client may show its model no other answer
-      return rpc(nil, error: RPCError(code: parseError, message: "parse error: \(error.detail)"))
+      return rpc(nil, error: RPCError(code: parseError, message: "parse error: \(refusal.detail)"))
     }
     let shape =
       #"a request is one JSON object of "jsonrpc": "2.0", an "id" that is a number or a string, and a "method", "#
@@ -233,6 +229,14 @@ extension Routes {
         result: CallResult(
           content: [.init(text: String(decoding: answer.body, as: UTF8.self))],
           isError: !(200..<300).contains(Int(answer.status.code))))
+    }
+  }
+
+  private func readMCP(_ request: Request) async throws -> Data {
+    do {
+      return Data(try await request.body.collect(upTo: 1 << 20).readableBytesView)
+    } catch is NIOTooManyBytesError {
+      throw APIError(status: .badRequest, code: .invalid, detail: "an MCP request is at most 1 MiB")
     }
   }
 
