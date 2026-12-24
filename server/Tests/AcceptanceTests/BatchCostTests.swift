@@ -106,8 +106,9 @@ private func databaseBytes(_ server: Server) throws -> Int {
     let (bytes, time) = (try databaseBytes(server), try server.processorTime())
     let answer = try await sendRecords(server, key: key, body, gzipped: true)
     #expect(answer.status == 200, "\(String(decoding: answer.body.prefix(400), as: UTF8.self))")
-    // some thousands of reports, each read in milliseconds
-    for _ in 0..<6 where try await !becomesTrue({ try await waiting(server) == 0 }) {}
+    // some thousands of reports, each read in milliseconds and flushed to the disk twice, which other work on the machine
+    // makes many times slower
+    for _ in 0..<15 where try await !becomesTrue({ try await waiting(server) == 0 }) {}
     #expect(try await waiting(server) == 0)
     let written = try databaseBytes(server) - bytes
     let took = try server.processorTime() - time

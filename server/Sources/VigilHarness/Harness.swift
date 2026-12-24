@@ -140,12 +140,14 @@ public func request(
     throw HarnessError(description: "\(method.rawValue) \(path) does not make a request")
   }
   let answer = try await Outbound.send(
-    OutboundRequest(method: outbound, url: target, headers: headers, body: body))
+    OutboundRequest(method: outbound, url: target, headers: headers, body: body),
+    timeout: hangLimit)
   return Response(status: answer.status, headers: answer.headers, body: answer.body)
 }
 
-/// How long one command the harness runs may take, and serve may take to listen: there to end what hangs, which never
-/// ends, so far past what any honest run takes. GitHub's Mac of 3 cores has stalled for over a minute in which no test
+/// How long one command the harness runs may take, serve may take to listen, and a request to be answered: there to end
+/// what hangs, which never ends, so far past what any honest run takes. A batch of thousands of reports flushes each to the
+/// disk, which other work on the machine makes many times slower. GitHub's Mac of 3 cores has stalled for over a minute in which no test
 /// ended, and a 30 s limit stopped `vigil project create` there.
 let hangLimit: Duration = .seconds(120)
 
