@@ -358,10 +358,27 @@ enum AnotherFileComes: CaseIterable {
   case beforeTheCopyIsMade, beforeASecondCopyIsAskedFor
 }
 
-/// A program that opens that file moves the log's rows into it, and the log stays where it is: the copy made after that lacks them,
-/// whole by its check. What was found first says nothing of that file. The lever keeps vigil waiting with the copy.
-@Test(arguments: AnotherFileComes.allCases)
-func aCopyIsInDoubtByAFileThatComesOnceTheLossWasFound(_ comes: AnotherFileComes) async throws {
+/// What is left of vigil's log once a program that read another file at the database's path with it has closed. One build of
+/// `sqlite3` deletes the log as it closes and another leaves it, so the tests have each leave it, by `no_ckpt_on_close`, and
+/// delete it themselves for the other state.
+enum LogAfterAnotherProgram: CaseIterable {
+  case stays, isDeleted
+
+  /// The line of the shell, given in the database's folder, that has the program move the log's rows into the file there. It
+  /// fails where the log or its index did not outlast the program.
+  var line: String {
+    "sqlite3 -init /dev/null -cmd '.dbconfig no_ckpt_on_close on' vigil.db 'PRAGMA wal_checkpoint' && "
+      + (self == .stays
+        ? "test -e vigil.db-wal -a -e vigil.db-shm" : "rm vigil.db-wal vigil.db-shm")
+  }
+}
+
+/// A program that opens that file moves the log's rows into it, and leaves the log or deletes it as it closes: the copy made after
+/// that lacks them, whole by its check. What was found first says nothing of that file. The lever keeps vigil waiting with the copy.
+@Test(arguments: AnotherFileComes.allCases, LogAfterAnotherProgram.allCases)
+func aCopyIsInDoubtByAFileThatComesOnceTheLossWasFound(
+  _ comes: AnotherFileComes, _ log: LogAfterAnotherProgram
+) async throws {
   try await withFolder { outer in
     let lever = outer.appending(path: "lever")
     try await withThreeStored(in: outer, environment: ["DATABASE_FAILS_WHILE=\(lever.path)"]) {
@@ -377,9 +394,7 @@ func aCopyIsInDoubtByAFileThatComesOnceTheLossWasFound(_ comes: AnotherFileComes
       } else {
         try await waitForJournal(server, #""msg":"database: copying""#)
       }
-      try run(
-        "cp away.db vigil.db; sqlite3 -init /dev/null vigil.db 'PRAGMA wal_checkpoint'; test -e vigil.db-wal",
-        in: server.folder)
+      try run("cp away.db vigil.db; \(log.line)", in: server.folder)
       if comes == .beforeASecondCopyIsAskedFor {
         // a copy's name is of its second
         try server.clock.advance(seconds: 1)

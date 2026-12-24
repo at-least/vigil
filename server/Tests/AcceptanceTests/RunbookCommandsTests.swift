@@ -1047,8 +1047,12 @@ private struct RunbookCommandsTests {
   }
 
   /// A backup is moved to the path under the running vigil, and another program opens it, which reads it with vigil's log and
-  /// moves the log's rows into it. The log stays where it is, and vigil's copy lacks what it had, with `ok` by its check.
-  @Test func aCopyMadeOnceAnotherProgramTookTheLogsRowsDoesNotGoBack() async throws {
+  /// moves the log's rows into it. That program leaves the log or deletes it as it closes, and in both vigil's copy lacks what
+  /// the log had, with `ok` by its check.
+  @Test(arguments: LogAfterAnotherProgram.allCases)
+  func aCopyMadeOnceAnotherProgramTookTheLogsRowsDoesNotGoBack(_ log: LogAfterAnotherProgram)
+    async throws
+  {
     try await withBox { box, key in
       try await box.store(2, key: key)
       try box.run(
@@ -1057,12 +1061,11 @@ private struct RunbookCommandsTests {
       try box.run("systemctl restart vigil")
       try await box.store(2, key: key)
       let taken = try box.run(
-        "cd var/lib/vigil && mv ../backup.db vigil.db && sqlite3 -init /dev/null vigil.db 'PRAGMA wal_checkpoint' && "
-          + "test -e vigil.db-wal -a -e vigil.db-shm")
+        "cd var/lib/vigil && mv ../backup.db vigil.db && \(log.line)")
       #expect(taken.end == .exited(0), "\(taken.text)")
       // the database's file, its index and its log
       let isLost = try box.look().map { $0.hasSuffix(" (deleted)") }
-      #expect(isLost == [true, false, false])
+      #expect(isLost == [true, log == .isDeleted, log == .isDeleted])
 
       let look = try await box.whatVigilDid()
       #expect(look.copyThatGoesBack == nil)

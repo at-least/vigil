@@ -27,9 +27,9 @@ public struct DatabaseLost: Error, Equatable, Sendable, CustomStringConvertible 
 
   /// Why a copy of what vigil has open may lack rows. Nil in one state alone: the database's file is gone from its path with no
   /// other in its place, and no read or write failed. One that is still there somebody may have written over, and nothing tells
-  /// it. Another in its place is read by the program that opens it with vigil's log, whose rows a checkpoint moves into that file
-  /// and deletes nothing: the log's index is one memory for both programs, so vigil takes these rows for ones that its own file
-  /// has.
+  /// it. Another in its place is read by the program that opens it with vigil's log, whose rows a checkpoint moves into that file:
+  /// the log's index is one memory for both programs, so vigil takes these rows for ones that its own file has. Whether that
+  /// program deletes the log as it closes hangs on the program, and says nothing of the rows.
   public var doubt: String? {
     switch files.first(where: { !$0.name.hasSuffix("-wal") && !$0.name.hasSuffix("-shm") })?.loss {
     case nil, .emptied:
