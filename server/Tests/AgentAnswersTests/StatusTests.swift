@@ -163,11 +163,16 @@ func aClientsTextInTheStatusEndsNoFieldAndBeginsNoLine(crafted: String) throws {
   let week = UnsymbolicatedWeek(
     errors: 2, missing: [library], awaited: 1, lastMinute: now.minute - 1, newestUnreadable: nil)
   let quarter = try #require(SamplingRate(rawValue: 0.25))
-  func past(_ held: Double?) -> StatusLine {
-    .rowsPastBudget(
-      place,
-      RowsPastBudget(
-        day: now.day, rows: 1_800_000, origin: "ios", rate: quarter, otherRows: 1_100_000,
+  func full(
+    _ held: Double?, rate: SamplingRate = quarter, bound: DayBound = .rows, stored: Int = 800_000,
+    countsAlone: Bool = false
+  ) -> StatusLine {
+    .dayFull(
+      StatusPlace(project: "shop", service: nil),
+      FullDay(
+        day: now.day, problemsAloneSince: now.adding(-7_200_000_000),
+        countsAloneSince: countsAlone ? now : nil, bound: bound, stored: stored, service: "api",
+        servicesOwn: stored / 2, origin: "ios", rate: rate,
         rateToHold: held.flatMap(SamplingRate.init)))
   }
   func unregistered(_ versions: [String], of count: Int) -> StatusLine {
@@ -203,16 +208,26 @@ func aClientsTextInTheStatusEndsNoFieldAndBeginsNoLine(crafted: String) throws {
         + "release, each with its step, as many as a brief holds"
     ),
     (.tooManyOperationNames(place, newest: ["GET /a/1", "b"]), #"api "GET /a/1","b" past 200 "#),
-    // rounded down, as the rows are to stay under
+    // rounded down, as the day is to stay under
     (
-      past(0.1299),
-      "vigil-admin service set shop ios --rate 0.12 would have held them, but for the few problems an hour of each "
-        + "name that are kept at any rate; its rate now is 0.25"
+      full(0.1299),
+      "dayFull shop - - 2026-12-10 until 24:00 UTC: since 2026-12-10T19:59:00Z only problems with the lines that come with "
+        + "them are stored, at 800000 rows of the \(rowsPerProjectDay) that a project stores in a day. Sessions, crashes, "
+        + "errors, groups, operations, installs and deploys are all counted. api sent the most, 400000 rows: vigil-admin "
+        + "service set shop ios --rate 0.12 would hold such a day, where its rate now is 0.25. Where it is more than the "
+        + "service should send, a loop in it logs, or somebody else has its key (vigil-admin key create, then key revoke)"
     ),
-    (past(0.001_99), "vigil-admin service set shop ios --rate 0.0019 would have held them"),
     (
-      past(nil),
-      "no rate holds them, as 1100000 are reports, problems from outside the sample, a process's own"
+      full(0.001_99, bound: .bytes, stored: bytesPerProjectDay, countsAlone: true),
+      "nothing that came since 2026-12-10T21:59:00Z is stored, and from 2026-12-10T19:59:00Z till then only problems with "
+        + "the lines that come with them, at 1024 MiB of the 1024 that a project stores in a day. Sessions, crashes, "
+        + "errors, groups, operations, installs and deploys are all counted (a crash that needs a symbol file for its "
+        + "release alone, in no group). api sent the most, 512 MiB: vigil-admin service set shop ios --rate 0.0019 would"
+    ),
+    (full(0.3), "400000 rows: the rate of ios now, 0.25, holds such a day. Where"),
+    (
+      full(nil),
+      "no rate of ios holds such a day, as what comes whatever it is passes it alone. Where"
     ),
     (
       .tooManyDebugIDs(place, Listed([ReleaseName(version: "3.0", build: "9")], of: 2)),

@@ -29,6 +29,8 @@ public struct Brief: Equatable, Sendable {
   public var ranOn: Listed<Share>
   /// The group's first read report and its newest, or the operation's first run and its newest, oldest first.
   public var samples: [Sample]
+  /// The newest day that brought more of the subject than it stored, nil where none did.
+  public var unsampled: UnsampledDay?
   /// The release step's gaps of the releases the brief names.
   public var gaps: Listed<Gap>
   /// The `maxLogEntries` newest entries of the finding's log, oldest first, of all it has.
@@ -45,8 +47,8 @@ public struct Brief: Equatable, Sendable {
     state: FindingState, openedAt: Timestamp, opening: Opening, seenAgain: SeenAgain?,
     group: GroupFacts?,
     operation: OperationFacts?, earlier: Listed<EarlierFinding>,
-    crashesByGroup: Listed<GroupLine>, ranOn: Listed<Share>, samples: [Sample], gaps: Listed<Gap>,
-    log: Listed<LoggedEntry>, fixTerms: FixTerms,
+    crashesByGroup: Listed<GroupLine>, ranOn: Listed<Share>, samples: [Sample],
+    unsampled: UnsampledDay?, gaps: Listed<Gap>, log: Listed<LoggedEntry>, fixTerms: FixTerms,
     unsettledFix: [UnsettledFix], unsettledReleases: [DeployRelease]
   ) {
     self.id = id
@@ -64,11 +66,26 @@ public struct Brief: Equatable, Sendable {
     self.crashesByGroup = crashesByGroup
     self.ranOn = ranOn
     self.samples = samples
+    self.unsampled = unsampled
     self.gaps = gaps
     self.log = log
     self.fixTerms = fixTerms
     self.unsettledFix = unsettledFix
     self.unsettledReleases = unsettledReleases
+  }
+}
+
+/// What came of a finding's subject once the project's day stored nothing more of its kind: it is counted, and none of it
+/// can be a sample.
+public struct UnsampledDay: Equatable, Sendable {
+  /// When the day's bound was reached. The day it was reached on ends it.
+  public var since: Timestamp
+  /// The group's events, or the operation's problems or its other runs, as its rule is of, counted from the minute after it.
+  public var count: Int
+
+  public init(since: Timestamp, count: Int) {
+    self.since = since
+    self.count = count
   }
 }
 

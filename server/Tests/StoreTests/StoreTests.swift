@@ -139,7 +139,15 @@ let now = Timestamp(rawValue: 1_796_939_940_123_456)
 extension WriteTx {
   /// The launch of a batch of the release's, stored as ingest does before its reports.
   func insertLaunch(_ said: ReportLaunch = launch, of release: ReleaseID) throws -> BatchLaunchID {
-    try insertLaunch(said, service: service, release: release, at: now)
+    try insertLaunch(said, service: service, release: release, at: now).id
+  }
+
+  /// Counts the report in its group, as the worker does; answers the group's events in the release.
+  func countError(_ report: WaitingReport, in group: GroupID) throws -> Int {
+    try setGroup(group, of: report.id)
+    return try countErrors(
+      1, in: group, release: report.releaseID, instance: report.instance, launch: report.launch,
+      at: report.receivedAt)
   }
 }
 
@@ -371,7 +379,7 @@ let launch = ReportLaunch(
         instance: "i", receivedAt: now, kind: .androidExit, blobKey: "r", counts: true,
         launch: launch,
         attempts: 0, unendedReadings: 0)
-      try tx.countCrashedSession(report, weight: Estimated(weight: 4))
+      try tx.countCrashedSession(report.sender, weight: Estimated(weight: 4))
       let minute = now.minute
       return try tx.read.exposures(
         service: service, release: release, before: minute...minute, after: minute...minute
@@ -425,7 +433,7 @@ let launch = ReportLaunch(
       _ = try tx.insertProject(slug: "a")
       _ = try tx.ensureService(project: project, name: "ios")
       let release = try tx.ensureRelease(service: service, version: "1", build: "1", at: now)
-      try tx.insertLine(
+      _ = try tx.insertLine(
         Line(
           at: now, severity: .warn, message: "card declined",
           attributes: [Attribute(key: "screen", value: "pay")], span: span),
@@ -488,10 +496,11 @@ let launch = ReportLaunch(
             isRoot: true, counts: true, isProblem: true),
           service: service, release: release, instance: "i", receivedAt: now))
       for (message, context) in [
-        ("before the crash", StoredContext.report(report)), ("tapped pay", .operation(operation)),
+        ("before the crash", StoredContext.report(report)),
+        ("tapped pay", .operation(operation.id)),
         ("sent of itself", nil),
       ] as [(String, StoredContext?)] {
-        try tx.insertLine(
+        _ = try tx.insertLine(
           Line(at: now, severity: .info, message: message), weight: Estimated(weight: 0),
           contextOf: context, service: service, release: release, instance: "i", counts: true,
           receivedAt: now)
@@ -563,7 +572,7 @@ let launch = ReportLaunch(
     let first = try await store.read { tx in try tx.nextDueReport(now: now) }
     #expect(first?.blobKey == "reports/k1")
     try await store.write { tx in
-      try tx.setSymbolication(.raw(.notAnExitRecord), of: ReportID(rawValue: 1))
+      _ = try tx.setSymbolication(.raw(.notAnExitRecord), of: ReportID(rawValue: 1))
     }
     let (second, read) = try await store.read { tx in
       (try tx.nextDueReport(now: now), try tx.report(ReportID(rawValue: 1)))
@@ -690,11 +699,11 @@ let launch = ReportLaunch(
       }
       return [
         try tx.countUnsymbolicated(
-          report(1, minutesLater: 0), missing: [named(library)], enough: 9),
+          report(1, minutesLater: 0).sender, missing: [named(library)], enough: 9),
         try tx.countUnsymbolicated(
-          report(2, minutesLater: 0), missing: [named(library)], enough: 9),
+          report(2, minutesLater: 0).sender, missing: [named(library)], enough: 9),
         try tx.countUnsymbolicated(
-          report(3, minutesLater: 5), missing: [named(library), named(mapping)], enough: 9),
+          report(3, minutesLater: 5).sender, missing: [named(library), named(mapping)], enough: 9),
       ]
     }
     #expect(counted == [1, 2, 3])
@@ -772,7 +781,7 @@ private func withUnsymbolicatedErrors(
           kind: .androidExit, blobKey: "r", counts: true, launch: launch, attempts: 0,
           unendedReadings: 0)
         _ = try tx.countUnsymbolicated(
-          report, missing: missing.sorted().map { named($0) }, enough: 9)
+          report.sender, missing: missing.sorted().map { named($0) }, enough: 9)
       }
     }
   }
@@ -864,10 +873,9 @@ private func files(_ ids: ClosedRange<Int>) -> [DebugID] {
         [named(vendor, binary: "libother.so"), named(mapping, binary: nil)],
       ] {
         _ = try tx.countUnsymbolicated(
-          WaitingReport(
-            id: ReportID(rawValue: 1), projectID: project, serviceID: service, releaseID: release,
-            instance: "i", receivedAt: now, kind: .androidExit, blobKey: "r", counts: true,
-            launch: launch, attempts: 0, unendedReadings: 0), missing: missing, enough: 9)
+          ReportSender(
+            service: service, release: release, instance: "i", receivedAt: now, launch: launch),
+          missing: missing, enough: 9)
       }
       func lacked() throws -> String {
         let week = try #require(
@@ -1078,7 +1086,7 @@ private func files(_ ids: ClosedRange<Int>) -> [DebugID] {
       }
       // k1 and k4 are read and keep their bodies; k2 is a kill, read and its body gone; k3 still waits
       for id: Int64 in [1, 2, 4] {
-        try tx.setSymbolication(read, of: ReportID(rawValue: id))
+        _ = try tx.setSymbolication(read, of: ReportID(rawValue: id))
       }
       try tx.dropBodyAndContext(of: ReportID(rawValue: 2))
       return try [ReportID(rawValue: 1), ReportID(rawValue: 3)].map {
@@ -1107,7 +1115,7 @@ private func files(_ ids: ClosedRange<Int>) -> [DebugID] {
               osVersion: "26.1", deviceModel: "iPhone17,1", appBinaries: ["Shop"], sampledAt: .whole
             ),
             of: release))
-        try tx.setSymbolication(
+        _ = try tx.setSymbolication(
           .done(Resolved(outcome: .crash, unreadTrace: nil, exceptions: [])),
           of: ReportID(rawValue: id))
         try tx.db.execute("UPDATE reports SET group_id = \(group.rawValue) WHERE id = \(id)")
@@ -1150,7 +1158,7 @@ private func files(_ ids: ClosedRange<Int>) -> [DebugID] {
     var read: [[String]] = []
     while let due = try await store.read({ tx in try tx.nextDueReport(now: now) }) {
       read.append(due.launch.appBinaries)
-      try await store.write { tx in try tx.setSymbolication(.raw(.bodyMissing), of: due.id) }
+      try await store.write { tx in _ = try tx.setSymbolication(.raw(.bodyMissing), of: due.id) }
     }
     #expect(read == [["New"], ["Old"], ["New"]])
   }
@@ -1164,7 +1172,7 @@ private func files(_ ids: ClosedRange<Int>) -> [DebugID] {
       _ = try tx.ensureService(project: project, name: "ios")
       let release = try tx.ensureRelease(service: service, version: "1", build: "1", at: now)
       for arrival in [now, now.adding(1)] {
-        let id = try tx.insertLaunch(launch, service: service, release: release, at: arrival)
+        let id = try tx.insertLaunch(launch, service: service, release: release, at: arrival).id
         _ = try tx.insertReport(
           service: service, release: release, instance: "i", at: arrival, kind: .androidExit,
           dedupeKey: "\(id.rawValue)", loggedAt: nil, blobKey: "r", counts: true, launch: id)
@@ -1190,12 +1198,12 @@ private func files(_ ids: ClosedRange<Int>) -> [DebugID] {
           dedupeKey: key, loggedAt: nil, blobKey: "reports/\(key)", counts: true,
           launch: tx.insertLaunch(of: release))
       }
-      try tx.setSymbolication(.failed(failed), of: ReportID(rawValue: 1))
+      _ = try tx.setSymbolication(.failed(failed), of: ReportID(rawValue: 1))
     }
     let before = try await store.read { tx in try tx.nextDueReport(now: now) }
     #expect(before?.blobKey == "reports/k2")
     try await store.write { tx in
-      try tx.setSymbolication(.raw(.notAnExitRecord), of: ReportID(rawValue: 2))
+      _ = try tx.setSymbolication(.raw(.notAnExitRecord), of: ReportID(rawValue: 2))
     }
     let noneYet = try await store.read { tx in try tx.nextDueReport(now: now) }
     #expect(noneYet == nil)
@@ -1227,12 +1235,12 @@ private func files(_ ids: ClosedRange<Int>) -> [DebugID] {
         Line(at: at(111), severity: .info, message: "after the window"),
       ]
       for line in mine {
-        try tx.insertLine(
+        _ = try tx.insertLine(
           line, weight: Estimated(weight: 1), contextOf: nil, service: service, release: release,
           instance: "i", counts: true,
           receivedAt: now)
       }
-      try tx.insertLine(
+      _ = try tx.insertLine(
         Line(at: at(102), severity: .info, message: "another instance's"),
         weight: Estimated(weight: 1),
         contextOf: nil, service: service, release: release, instance: "j", counts: true,
@@ -2821,41 +2829,65 @@ private let storedLook = (
   }
 }
 
-/// A day's rows are apart by the service whose rate sampled them, the most sampled first, and go with the days the sweep
-/// takes.
-@Test func aServicesRowsAreCountedByDayAndOrigin() async throws {
+/// A project's day is one row, its services' together, beside what each stored by the service whose rate sampled it; each goes
+/// with the days that the sweep takes.
+@Test func aProjectsDayIsCountedWholeAndByServiceAndOrigin() async throws {
   try await withStore { store, _ in
     let day: Int64 = 86_400_000_000
-    @Sendable func rows(_ all: Int, sampled: Int = 0, whole: Double = 0) -> RowsWritten {
-      RowsWritten(all: all, sampled: sampled, whole: whole)
+    @Sendable func use(_ rows: Int, sampled: Int = 0) -> DayUse {
+      var use = DayUse.none
+      use.add(rows: sampled, bytes: 10 * sampled, sampledAt: .whole)
+      use.add(rows: rows - sampled, bytes: 0, sampledAt: nil)
+      return use
     }
-    let days = try await store.write { tx in
+    try await store.write { tx in
       _ = try tx.insertProject(slug: "a")
       let api = try tx.ensureService(project: project, name: "api").id
       let ios = try tx.ensureService(project: project, name: "ios").id
-      for (origin, written, time) in [
-        (api, rows(50, sampled: 3, whole: 6), now), (ios, rows(20, sampled: 20, whole: 80), now),
-        (api, rows(7, sampled: 2, whole: 2), now), (ios, rows(1), now.adding(-day)),
-        (api, .none, now.adding(-2 * day)),
-      ] {
-        try tx.countRows(written, of: api, origin: origin, at: time)
+      func add(
+        _ uses: [(origin: ServiceID, use: DayUse)], of service: ServiceID, at time: Timestamp
+      ) throws {
+        _ = try tx.addToDay(
+          uses, of: service, project: project, tx.read.projectDay(time.day, of: project), at: time)
       }
-      try tx.countRows(rows(100), of: ios, origin: ios, at: now)
-      let all = try tx.read.rowsByDay(of: api, from: now.day - 2)
-      let today = try tx.read.rowsByDay(of: api, from: now.day)
+      try add([(api, use(50, sampled: 3)), (ios, use(20, sampled: 20))], of: api, at: now)
+      try add([(api, use(7, sampled: 2))], of: api, at: now)
+      try add([(ios, use(100))], of: ios, at: now)
+      try add([(ios, use(1))], of: api, at: now.adding(-day))
+      try add([(api, .none)], of: api, at: now.adding(-2 * day))
+      let today = try tx.read.serviceDays(now.day, of: project)
+      #expect(today.map(\.service) == ["api", "api", "ios"])
+      #expect(today.map(\.origin) == ["api", "ios", "ios"])
+      #expect(today.map(\.use) == [use(57, sampled: 5), use(20, sampled: 20), use(100)])
+      #expect(try tx.read.projectDay(now.day, of: project).rows == 177)
+      #expect(try tx.read.projectDay(now.day, of: project).bytes == 250)
+      #expect(try tx.read.projectDay(now.day - 1, of: project).rows == 1)
       try tx.sweepAll(eventsBefore: now, aggregatesBefore: now)
-      return [all, today, try tx.read.rowsByDay(of: api, from: now.day - 2)]
+      #expect(try tx.read.projectDay(now.day - 1, of: project).rows == 0)
+      #expect(try tx.read.serviceDays(now.day - 1, of: project).isEmpty)
+      #expect(try tx.read.serviceDays(now.day, of: project) == today)
     }
-    let today = DayOfRows(
-      day: now.day,
-      origins: [
-        .init(service: "ios", rate: .whole, rows: rows(20, sampled: 20, whole: 80)),
-        .init(service: "api", rate: .whole, rows: rows(57, sampled: 5, whole: 8)),
-      ])
-    let yesterday = DayOfRows(
-      day: now.day - 1, origins: [.init(service: "ios", rate: .whole, rows: rows(1))])
-    #expect(days == [[today, yesterday], [today], [today]])
   }
+}
+
+/// Each bound is reached once in a day, by rows or by bytes, and one that was reached stays so though bytes are given back.
+@Test func aBoundOfAProjectsDayIsReachedOnce() async throws {
+  func reached(_ uses: [(rows: Int, bytes: Int)]) -> [[DayRoom]] {
+    var day = ProjectDay(day: now.day)
+    return uses.map { rows, bytes in
+      var use = DayUse.none
+      use.add(rows: rows, bytes: bytes, sampledAt: nil)
+      return day.add(use, at: now)
+    }
+  }
+  let (rows, bytes) = (rowsPerProjectDay, bytesPerProjectDay)
+  let share = Int(holding: Double(rows) * shareForEverything)
+  #expect(
+    reached([(share - 1, 0), (1, 0), (1, 0), (rows - share - 1, 0), (1, 0)]) == [
+      [], [.problemsAlone], [], [.countsAlone], [],
+    ])
+  #expect(
+    reached([(1, bytes), (1, -bytes), (1, bytes)]) == [[.problemsAlone, .countsAlone], [], []])
 }
 
 /// What the status sets beside a service's newest deploy is that service's alone: the events of its other releases
@@ -3103,7 +3135,7 @@ private func storedOperation(_ trace: String, span: Int, reason: String?) -> Sto
       for (severity, message) in [
         (Severity.info, "a"), (.warn, "b"), (.error, "c"), (.info, "d"), (.warn, "e"),
       ] {
-        try tx.insertLine(
+        _ = try tx.insertLine(
           Line(at: now, severity: severity, message: message), weight: Estimated(weight: 1),
           contextOf: nil, service: service, release: release, instance: "i", counts: true,
           receivedAt: now)

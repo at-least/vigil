@@ -38,6 +38,8 @@ extension WriteTx {
       service: app, fingerprint: "f", title: "t", outcome: .crash, release: release)
     try db.execute(
       "INSERT INTO group_releases VALUES (\(group.rawValue), \(release.rawValue), \(batches))")
+    try db.execute(
+      "INSERT INTO project_days VALUES (\(project.rawValue), \(start.day), 1, 1, NULL, NULL)")
     try db.execute("INSERT INTO group_shares VALUES (\(group.rawValue), 'os', '17', 1)")
     try db.execute("INSERT INTO release_installs VALUES (\(release.rawValue), 1)")
     try db.execute("INSERT INTO release_debug_ids VALUES (\(release.rawValue), 'elf', '0a', 'x')")
@@ -55,7 +57,7 @@ extension WriteTx {
       _ = try operationName("pay", service: service)
       try db.execute(
         """
-        INSERT INTO service_days VALUES (\(service.rawValue), \(start.day), \(app.rawValue), 1, 1, 1)
+        INSERT INTO service_days VALUES (\(service.rawValue), \(start.day), \(app.rawValue), 1, 1, 1, 1, 1, 1)
         """)
       for batch in 0..<batches {
         let at = start.adding(Int64(batch) * minute)
@@ -292,7 +294,7 @@ private func reads(_ store: Store, _ statement: SQL) async throws -> [String] {
         (countsSwept(table, before: 1, limit: 10), ofReleases(table.text, by: index, "minute")))
     }
     let last = lastSwept(before: start)
-    try #require(last.count == 3)
+    try #require(last.count == 4)
     let byName = "USING PRIMARY KEY (service_id=? AND name=?"
     cases += [
       (
@@ -308,10 +310,10 @@ private func reads(_ store: Store, _ statement: SQL) async throws -> [String] {
         ]
       ),
       (last[0], ["SCAN operation_names", "SEARCH operation_minutes \(byName))"]),
-      (last[1], ["SCAN service_days"]),
-      (last[2], ["SEARCH tool_days USING INDEX sqlite_autoindex_tool_days_1 (day<?)"]),
+      (last[1], ["SCAN service_days"]), (last[2], ["SCAN project_days"]),
+      (last[3], ["SEARCH tool_days USING INDEX sqlite_autoindex_tool_days_1 (day<?)"]),
     ]
-    #expect(cases.count == 2 * arrivedTables.count + minuteTables.count + 5)
+    #expect(cases.count == 2 * arrivedTables.count + minuteTables.count + 6)
     for (statement, steps) in cases {
       let read = try await reads(store, statement)
       #expect(read == steps, "\(statement.text)")

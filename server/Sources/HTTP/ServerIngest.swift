@@ -90,9 +90,12 @@ struct ServerIngestHandler: OneRPCSignedInHandler {
         ServerBatchStored(
           project: project.slug, service: plan.process.service, batch: plan.batchID,
           lines: stored.lines, operations: stored.operations, reports: stored.reports,
-          counted: stored.counted, pastKeep: stored.pastKeep, roots: stored.roots,
+          counted: stored.counted, pastKeep: stored.pastKeep, pastDay: stored.pastDay,
+          roots: stored.roots,
           notHeld: stored.notHeld, leftOut: stored.leftOut, unreadable: plan.unreadable,
           attributesLeftOut: plan.attributesLeftOut, deploy: stored.deploy?.rawValue))
+      journalDayReached(
+        stored.dayReached, project: project, service: plan.process.service, batch: plan.batchID)
     case .alreadyStored:
       journal(IngestAlreadyStored(project: project.slug, batch: plan.batchID))
     }
@@ -156,6 +159,8 @@ struct ServerBatchStored: JournalEvent {
   var counted: Int
   /// The trace parts and lines whose problems are all past the keep rule: counted, their errors' rows alone stored.
   var pastKeep: Int
+  /// The trace parts and lines that the project's day had no room for: counted, and not stored.
+  var pastDay: Int
   /// The root operations sampled.
   var roots: Int
   /// The trace parts and lines of a rate or an origin vigil does not hold, taken as outside the sample.
@@ -170,6 +175,7 @@ struct ServerBatchStored: JournalEvent {
     case msg, project, service, batch, lines, operations, reports, counted, roots, unreadable,
       deploy
     case pastKeep = "past_keep"
+    case pastDay = "past_day"
     case notHeld = "rate_not_held"
     case leftOut = "left_out"
     case attributesLeftOut = "attributes_left_out"

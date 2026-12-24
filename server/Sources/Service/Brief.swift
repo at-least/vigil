@@ -175,7 +175,7 @@ private func finding(_ id: FindingID, _ tx: ReadTx, now: Timestamp) throws -> Br
           service: try nameOf($0.after.origin), before: $0.before, after: $0.after.runs)
       })
     for run in try tx.sampleOperations(
-      service: service, name: name, problemsAlone: rule == .failureRate || rule == .untracked,
+      service: service, name: name, problemsAlone: rule.isOfProblems,
       newest: maxSamples - 1)
     {
       let release = ReleaseName(version: run.version, build: run.build)
@@ -222,7 +222,9 @@ private func finding(_ id: FindingID, _ tx: ReadTx, now: Timestamp) throws -> Br
     subject: finding.subject, state: finding.state, openedAt: finding.openedAt, opening: opening,
     seenAgain: seenAgain, group: group, operation: operation, earlier: earlier,
     crashesByGroup: crashesByGroup,
-    ranOn: ranOn, samples: samples, gaps: gaps,
+    ranOn: ranOn, samples: samples,
+    unsampled: try unsampledDay(of: finding.subject, project: finding.projectID, tx, now: now),
+    gaps: gaps,
     log: try log.map { line in
       LoggedEntry(
         at: line.at, author: line.author, entry: line.entry,
@@ -232,6 +234,35 @@ private func finding(_ id: FindingID, _ tx: ReadTx, now: Timestamp) throws -> Br
     unsettledReleases: try deploysNamed(unsettled, naming: maxBriefListRows).map {
       DeployRelease(deploy: $0, release: try existing($0).release)
     })
+}
+
+/// The newest kept day that brought more of the subject than it stored. A crash rate's brief has no sample.
+private func unsampledDay(
+  of subject: FindingSubject, project: ProjectID, _ tx: ReadTx, now: Timestamp
+) throws -> UnsampledDay? {
+  for day in try tx.fullDays(of: project, from: now.day - Int64(keptDays)) {
+    func unsampled(since: Timestamp?, count: (ClosedRange<Int64>) throws -> Int) rethrows
+      -> UnsampledDay?
+    {
+      let last = (day.day + 1) * 1_440 - 1
+      guard let since, since.minute < last else { return nil }
+      let count = try count(since.minute + 1...last)
+      return count > 0 ? UnsampledDay(since: since, count: count) : nil
+    }
+    let found: UnsampledDay? =
+      switch subject {
+      case .crashRate: nil
+      case .group(let group, _):
+        try unsampled(since: day.countsAloneSince) { try tx.events(of: group, minutes: $0) }
+      case .operation(let service, let name, let rule):
+        try unsampled(since: rule.isOfProblems ? day.countsAloneSince : day.problemsAloneSince) {
+          try tx.runs(
+            service: service, name: name, areProblems: rule.isOfProblems, minutes: $0)
+        }
+      }
+    if let found { return found }
+  }
+  return nil
 }
 
 private func deployNamed(by entry: FindingLogEntry) -> DeployID? {

@@ -31,7 +31,9 @@ gets none of the packages the servers' SDK takes (DESIGN.md has the lines).
 It aims for enough to judge, not every record: normal traffic is sampled where
 it starts, at a rate vigil sets, while a problem (a crash, an error, a
 failed or too slow operation) is always sent with the lines that led to it.
-That keeps a whole cluster in one SQLite file.
+That keeps a whole cluster in one SQLite file. A project also stores no more
+than a set amount in a day, whatever sends to it: past that everything is
+still counted, and `vigil status` says since when and what to lower.
 
 After each release vigil compares it with the releases before and opens a
 finding for whatever got worse: a new or returning crash or error, a higher

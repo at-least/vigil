@@ -130,7 +130,7 @@ func groupBrief(
       Share(dimension: "os_version", value: "14", count: 10),
       Share(dimension: "device_model", value: "Pixel 8", count: 12),
     ],
-    samples: [sample(41, 30), sample(57, 55)],
+    samples: [sample(41, 30), sample(57, 55)], unsampled: nil,
     gaps: [
       .noSymbolFile(
         service: "android", version: "2.0", build: "212", DebugID(kind: .elf, id: "ebd996d6"),
@@ -241,7 +241,7 @@ func operationBrief(
         state: .verified(byDeploy: DeployID(rawValue: 3), at: time(-600)),
         release: ReleaseName(version: "1.9", build: "200"))
     ],
-    crashesByGroup: [], ranOn: [], samples: samples, gaps: [],
+    crashesByGroup: [], ranOn: [], samples: samples, unsampled: nil, gaps: [],
     log: [
       LoggedEntry(
         at: time(60), author: "vigil", entry: .opened(evidence(), found: found, deploy: deploy.id),
@@ -667,7 +667,7 @@ private func holds(_ part: String, _ text: String) -> Bool {
         trace: wideTrace,
         lines: .ofItsInstance(
           (0..<15).map { _ in SampleLine(at: at, severity: "info", message: long) }))
-    },
+    }, unsampled: UnsampledDay(since: at, count: .max),
     gaps: Listed(
       (0..<1_000).map { _ in
         Gap.noSymbolFile(
@@ -1785,4 +1785,28 @@ func operationBrief(sampling sample: Sample) -> Brief {
       "\n- report 57: the last \(sampleLines) of its more than \(sampleLines) lines shown; `vigil logs` has the "
         + "others\n"), "\(more)")
   #expect(!more.contains("\"line 0\""), "\(more)")
+}
+
+/// A subject's last events may have no sample, as the project's day was full: a reader who is not told takes the samples for
+/// its newest.
+@Test func aBriefSaysWhatCameOfItsSubjectOnceTheDayWasFull() {
+  let look = Opening.look(Look(deploy: deploy, evidence: evidence(), found: newError(12)))
+  var group = groupBrief(.newError, opening: look)
+  #expect(!render(group).contains("No sample is of"))
+  group.unsampled = UnsampledDay(since: at, count: 9)
+  #expect(
+    render(group).contains(
+      "\n## Samples\n\nNo sample is of the 9 events of the group that came between \(shown(at)) and 24:00 UTC"
+    ))
+  group.samples = []
+  #expect(
+    render(group).contains("\n## Samples\n\nNone.\n\nNo sample is of the 9 events of the group"))
+  func operation(_ rule: OperationRule) -> String {
+    var brief = operationBrief(samples: [])
+    brief.subject = .operation(service: ServiceID(rawValue: 1), name: "checkout", rule: rule)
+    brief.unsampled = UnsampledDay(since: at, count: 9)
+    return render(brief)
+  }
+  #expect(operation(.failureRate).contains("No sample is of the 9 problems of the operation"))
+  #expect(operation(.duration).contains("the 9 runs of the operation that were no problem"))
 }

@@ -535,19 +535,10 @@ private struct StandingLine {
       words =
         "past \(maxOperationNames) names its operations are counted together as \(otherOperations), which no deploy "
         + "judges: take an id or a path out of the name into an attribute"
-    case .rowsPastBudget(let place, let past):
-      name = "rowsPastBudget"
+    case .dayFull(let place, let full):
+      name = "dayFull"
       self.place = place
-      let day = shown(Timestamp(rawValue: past.day * 86_400_000_000)).prefix(10)
-      words =
-        "\(past.rows) rows on \(day), past the \(rowsPerDayBudget) a day: "
-        + (past.rateToHold.map {
-          "vigil-admin service set \(place.project) \(past.origin) --rate \(roundedDown($0)) would have held them, but "
-            + "for the few problems an hour of each name that are kept at any rate; its rate now is "
-            + "\(past.rate.rawValue)"
-        }
-          ?? "no rate holds them, as \(past.otherRows) are reports, problems from outside the sample, a process's own "
-          + "lines or other services' traces, which come whatever the rate of \(past.origin)")
+      words = fullDayWords(full, project: place.project)
     case .tooManyNewReleases(let place, let day):
       name = "tooManyNewReleases"
       self.place = place
@@ -583,6 +574,42 @@ private struct StandingLine {
         + "lists them, each with its step, as many as a brief holds"
     }
   }
+}
+
+/// What a project's full day left out and still counts, what filled it, and what mends it.
+private func fullDayWords(_ full: FullDay, project: String) -> String {
+  let day = shown(Timestamp(rawValue: full.day * 86_400_000_000)).prefix(10)
+  let problems = "only problems with the lines that come with them"
+  let since =
+    full.countsAloneSince.map {
+      "nothing that came since \(shown($0)) is stored, and from \(shown(full.problemsAloneSince)) till then \(problems)"
+    } ?? "since \(shown(full.problemsAloneSince)) \(problems) are stored"
+  let unread =
+    full.countsAloneSince == nil
+    ? "" : " (a crash that needs a symbol file for its release alone, in no group)"
+  let (amount, own) =
+    switch full.bound {
+    case .rows: ("\(full.stored) rows of the \(rowsPerProjectDay)", "\(full.servicesOwn) rows")
+    case .bytes:
+      (
+        "\(full.stored >> 20) MiB of the \(bytesPerProjectDay >> 20)",
+        "\(full.servicesOwn >> 20) MiB"
+      )
+    }
+  let rate =
+    if let held = full.rateToHold {
+      full.isMended
+        ? "the rate of \(full.origin) now, \(full.rate.rawValue), holds such a day"
+        : "vigil-admin service set \(project) \(full.origin) --rate \(roundedDown(held)) would hold such a day, where its "
+          + "rate now is \(full.rate.rawValue)"
+    } else {
+      "no rate of \(full.origin) holds such a day, as what comes whatever it is passes it alone"
+    }
+  return
+    "\(day) until 24:00 UTC: \(since), at \(amount) that a project stores in a day. Sessions, crashes, errors, groups, "
+    + "operations, installs and deploys are all counted\(unread). \(full.service) sent the most, \(own): \(rate). Where it "
+    + "is more than the service should send, a loop in it logs, or somebody else has its key (vigil-admin key create, then "
+    + "key revoke)"
 }
 
 /// A rate to set, two digits of it, rounded down as the rows are to stay under.

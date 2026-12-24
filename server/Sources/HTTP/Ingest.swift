@@ -249,7 +249,8 @@ struct IngestHandler: OneRPCSignedInHandler {
       journal(
         IngestStored(
           project: project.slug, batch: plan.batchID, lines: stored.lines,
-          operations: stored.operations, pastKeep: stored.pastKeep, reports: stored.reports,
+          operations: stored.operations, pastKeep: stored.pastKeep, pastDay: stored.pastDay,
+          reports: stored.reports,
           duplicateReports: stored.duplicateReports,
           unreadable: plan.unreadable + stored.newReleasesLeftOut,
           releasesUnread: plan.releasesUnread,
@@ -257,6 +258,8 @@ struct IngestHandler: OneRPCSignedInHandler {
           attributesLeftOut: plan.attributesLeftOut,
           debugIDsLeftOut: stored.debugIDsLeftOut,
           session: stored.session, deploy: stored.deploy?.rawValue))
+      journalDayReached(
+        stored.dayReached, project: project, service: plan.service.rawValue, batch: plan.batchID)
     case .alreadyStored:
       journal(IngestAlreadyStored(project: project.slug, batch: plan.batchID))
     }
@@ -442,6 +445,8 @@ struct IngestStored: JournalEvent {
   var operations: Int
   /// Problem operations counted and, past the keep rule, not stored.
   var pastKeep: Int
+  /// Lines, operations and reports that the project's day had no room for: counted, and not stored.
+  var pastDay: Int
   var reports: Int
   var duplicateReports: Int
   var unreadable: Int
@@ -456,6 +461,7 @@ struct IngestStored: JournalEvent {
   enum CodingKeys: String, CodingKey {
     case msg, project, batch, lines, operations, reports, unreadable, session, deploy
     case pastKeep = "past_keep"
+    case pastDay = "past_day"
     case duplicateReports = "duplicate_reports"
     case releasesUnread = "releases_unread"
     case appBinariesLeftOut = "app_binaries_left_out"
@@ -463,6 +469,26 @@ struct IngestStored: JournalEvent {
     case attributesLeftOut = "attributes_left_out"
     case debugIDsLeftOut = "debug_ids_left_out"
   }
+}
+
+/// Says of a batch each bound of its project's day that it reached, which the batches after it do not.
+func journalDayReached(_ rooms: [DayRoom], project: Project, service: String, batch: String) {
+  for room in rooms {
+    journal(DayFull(project: project.slug, service: service, batch: batch, stores: room))
+  }
+}
+
+/// A batch reached a bound of what its project stores in a day: one line for each bound a day.
+struct DayFull: JournalEvent {
+  var level: JournalLevel { .notice }
+  var msg = "ingest: day full"
+  var project: String
+  /// The batch that reached it, with its service, which need not be the one that sent the most.
+  var service: String
+  var batch: String
+  /// What the day stores from the next batch on, until it is over (UTC).
+  var stores: DayRoom
+  var detail = "all is counted; vigil status says what filled the day and what mends it"
 }
 
 /// A settings call answered: the release it named, whether its environment counts (a production call counts its

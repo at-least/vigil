@@ -567,7 +567,12 @@ another machine.
   replaced them are gone, and reports whose body is missing (`worker: not read`, `bodyMissing`). Every line of that project is
   the deletion's, and calls for nothing: do not run the registration that an `unregistered` line or the setup item gives.
 - A full disk: ingest answers 500 (the SDK keeps its batch and sends it again), reads go on, and with
-  space back it goes on without a restart.
+  space back it goes on without a restart. What a project can take of the disk is bounded by the day (server/SPEC.md 6.3):
+  `rowsPerProjectDay` rows and `bytesPerProjectDay` bytes of texts and bodies, whose comments
+  (server/Sources/Domain/ProjectDay.swift) say how much more the file grows by. Each day is kept `keptDays`, so a project
+  whose every day is full holds some 45 GB. Beside them stand its symbol files, which are never swept, and in a day that
+  is full already what is only counted: about 140 bytes for each batch's id, and the count rows of each new group.
+  `vigil status` names a project whose day was full (`dayFull`), with what lowers it.
 
 ## Diagnosis: the journal
 
@@ -644,8 +649,13 @@ in the next line of that kind, however much later that comes, and by none where 
   them: Caddy, for its callers, whose addresses are Caddy's to say.
 - `serve: test levers set` (`levers`): vigil.env holds a setting only tests give; remove it.
 
-**notice**: a client or a person was refused.
+**notice**: a client or a person was refused, or a day is full.
 
+- `ingest: day full` (`project`, `service`, `batch`, `stores`, `detail`): the first batch that brought its project's day
+  (UTC) to a bound of what it stores: `stores` is `problemsAlone` from the next batch on, and at the day's whole number
+  `countsAlone` (server/SPEC.md 6.3). One line for each bound a day. Everything is counted all the same. `status` has the
+  line `dayFull`, which says which service sent the most, as `service` here is only the one that brought the last of it,
+  and what holds such a day.
 - `ingest: refused` (`method`, `path`, `status`, `code`, `detail`, `project`?, `token`?, `calls`?): a batch or a settings
   call refused; `project` once the key named one. A 400 is a batch the SDK then drops for good. With `calls`, one with no
   key vigil knows (401) or with the project's key of the other kind (403): of those one line a second at most for each
@@ -694,13 +704,14 @@ in the next line of that kind, however much later that comes, and by none where 
 
 **info**: what was stored and decided.
 
-- `ingest: stored` (`project`, `batch`, `lines`, `operations`, `past_keep`, `reports`, `duplicate_reports`, `unreadable`,
+- `ingest: stored` (`project`, `batch`, `lines`, `operations`, `past_keep`, `past_day`, `reports`, `duplicate_reports`, `unreadable`,
   `releases_unread`, `app_binaries_left_out`, `device_texts_cut`, `attributes_left_out`, `debug_ids_left_out`, `session`, `deploy`?): an app's batch; `deploy` when it made one.
   `app_binaries_left_out` counts the names its launch listed past what one is kept with (`maxAppBinaries` and
   `maxBinaryNameBytes`), whose frames are read as the platform's are, and `device_texts_cut` how many of its OS version
   and device model were cut to `maxDeviceTextBytes`: 0 of both is what an app's own launch has, unless it embeds more
   frameworks than that or its device says itself in hundreds of bytes. `past_keep` counts the problem operations from
-  outside the sample that the keep rule (server/SPEC.md 6.3) counts and stores no row of. `unreadable` counts the records
+  outside the sample that the keep rule (server/SPEC.md 6.3) counts and stores no row of, and `past_day` the lines,
+  operations and reports that the project's day had no room for (`ingest: day full`). `unreadable` counts the records
   that were left out: lines of a severity this vigil does not know, as a later SDK may send, and reports past
   `maxReportsPerBatch` or that name a release longer than `maxReleaseTextBytes`, of which no app's SDK sends any, and reports
   that name a new release on a day whose most are spent (`tooManyNewReleases` of `status`), all with the lines sent as their
@@ -709,10 +720,11 @@ in the next line of that kind, however much later that comes, and by none where 
   `notAMetricKitPayload`. `attributes_left_out` counts the attributes past `maxAttributes` of a line or an
   operation, which no SDK sends, and `debug_ids_left_out` the ids of the app's own its launch named that have the form of
   none or that its release has no room for (`maxDebugIDsPerRelease`): 0 where no copy of the app but its own builds sends.
-- `ingest: stored` (`project`, `service`, `batch`, `lines`, `operations`, `reports`, `counted`, `past_keep`, `roots`,
+- `ingest: stored` (`project`, `service`, `batch`, `lines`, `operations`, `reports`, `counted`, `past_keep`, `past_day`, `roots`,
   `rate_not_held`, `left_out`, `unreadable`, `attributes_left_out`, `deploy`?): a server's batch; `reports` its logged errors, `counted` the
   problems it only said the number of, `past_keep` the trace parts and lines whose problems are all past the keep rule
-  (counted, and of them the logged errors' rows alone stored), and `roots` its sampled root operations, which are its exposure.
+  (counted, and of them the logged errors' rows alone stored), `past_day` the trace parts and lines that the project's day
+  had no room for, and `roots` its sampled root operations, which are its exposure.
   `left_out` counts the trace parts and lines outside the sample that held no problem, which are not stored, and
   `rate_not_held` those sampled at a rate, or by a service, vigil does not hold, taken as outside it. That is above 0 for a
   process cut off from vigil for longer than `rateHeldFor` while `service set` changed a rate, until its next batch is answered.

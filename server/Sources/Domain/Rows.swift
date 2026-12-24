@@ -35,61 +35,6 @@ public struct APIToken: Equatable, Sendable {
   }
 }
 
-/// Rows batches wrote, apart by whether a lower rate would have left them out: a problem of the sample too, as one from
-/// outside it is stored while the keep rule keeps it, a few of a name in a release and an hour (server/SPEC.md 6.3).
-public struct RowsWritten: Equatable, Sendable {
-  /// Every one: reports with the lines beside them, a process's own lines and what came from outside the sample come
-  /// whatever the rate.
-  public var all: Int
-  /// Those of them that came with an install or a trace in the sample, a debug build's too, but for its
-  /// reports.
-  public var sampled: Int
-  /// How many `sampled` would have been at a rate of 1.
-  public var whole: Double
-
-  public static let none = RowsWritten(all: 0, sampled: 0, whole: 0)
-
-  public init(all: Int, sampled: Int, whole: Double) {
-    self.all = all
-    self.sampled = sampled
-    self.whole = whole
-  }
-
-  /// Adds rows that came only as they were sampled at `rate`, nil for rows that come whatever it is.
-  public mutating func add(_ rows: Int, sampledAt rate: SamplingRate?) {
-    all += rows
-    if let rate {
-      sampled += rows
-      whole += Double(rows) * Estimated(sampledAt: rate).weight
-    }
-  }
-}
-
-/// The rows a service's batches wrote on a day, by the service whose rate sampled them.
-public struct DayOfRows: Equatable, Sendable {
-  public struct Origin: Equatable, Sendable {
-    public var service: String
-    /// Its rate now, which need not be the one its rows were sampled at.
-    public var rate: SamplingRate
-    public var rows: RowsWritten
-
-    public init(service: String, rate: SamplingRate, rows: RowsWritten) {
-      self.service = service
-      self.rate = rate
-      self.rows = rows
-    }
-  }
-  /// Days since the epoch, UTC.
-  public var day: Int64
-  /// The most sampled rows first.
-  public var origins: [Origin]
-
-  public init(day: Int64, origins: [Origin]) {
-    self.day = day
-    self.origins = origins
-  }
-}
-
 public struct ToolCallCount: Equatable, Sendable {
   public var tool: String
   public var token: String

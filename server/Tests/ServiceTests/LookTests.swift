@@ -411,7 +411,8 @@ private let hour: Int64 = 3_600_000_000
         for pid in 1...3 {
           let launch = try tx.insertLaunch(
             ReportLaunch(osVersion: "26.1", deviceModel: "d", appBinaries: [], sampledAt: .whole),
-            service: app, release: release, at: now)
+            service: app, release: release, at: now
+          ).id
           _ = try tx.insertReport(
             service: app, release: release, instance: "i", at: now, kind: .androidExit,
             dedupeKey: "\(pid)", loggedAt: nil, blobKey: "r\(pid)", counts: true, launch: launch)

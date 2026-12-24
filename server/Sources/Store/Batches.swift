@@ -26,20 +26,6 @@ extension WriteTx {
     return true
   }
 
-  /// Counts the rows a batch of the service wrote, sampled at the rate of `origin`, on the day of `now`.
-  public func countRows(
-    _ rows: RowsWritten, of service: ServiceID, origin: ServiceID, at now: Timestamp
-  ) throws {
-    guard rows.all > 0 else { return }
-    try db.execute(
-      """
-      INSERT INTO service_days (service_id, day, origin_service_id, rows, sampled, whole)
-      VALUES (\(service.rawValue), \(now.day), \(origin.rawValue), \(rows.all), \(rows.sampled), \(rows.whole))
-      ON CONFLICT DO UPDATE SET rows = rows + excluded.rows, sampled = sampled + excluded.sampled,
-      whole = whole + excluded.whole
-      """)
-  }
-
   /// The project's service of the name, with its settings, adding it with the initial ones: a service is made by the
   /// first batch, settings call or registration that names it, its kind told by its name (`ServiceKind(named:)`).
   public func ensureService(project: ProjectID, name: String) throws -> StoredService {
@@ -164,33 +150,37 @@ extension WriteTx {
   }
 
   /// Stores a line as a row at its own time by the instance's clock, with its weight: 0 for one sent as a
-  /// problem's context, which counts nothing. `contextOf` names an app's problem; a server's trace finds its own.
+  /// problem's context, which counts nothing. `contextOf` names an app's problem; a server's trace finds its own. Answers the
+  /// row's bytes (`bytesPerProjectDay`).
   public func insertLine(
     _ line: Line, weight: Estimated, contextOf: StoredContext?, service: ServiceID,
     release: ReleaseID, instance: String, counts: Bool, receivedAt: Timestamp
-  ) throws {
+  ) throws -> Int {
     let (report, operation): (ReportID?, OperationID?) =
       switch contextOf {
       case .report(let id)?: (id, nil)
       case .operation(let id)?: (nil, id)
       case nil: (nil, nil)
       }
+    let attributes = try storedJSON(line.attributes)
     try db.execute(
       """
       INSERT INTO lines (service_id, release_id, instance, at, received_at, severity, message, attributes,
       trace_id, span_id, weight, counts, context_of_report, context_of_operation)
       VALUES (\(service.rawValue), \(release.rawValue), \(instance), \(line.at.rawValue), \(receivedAt.rawValue),
-      \(line.severity.rawValue), \(line.message), \(try storedJSON(line.attributes)), \(line.span?.traceID),
+      \(line.severity.rawValue), \(line.message), \(attributes), \(line.span?.traceID),
       \(line.span?.spanID), \(weight.weight), \(counts), \(report?.rawValue), \(operation?.rawValue))
       """)
+    return line.message.utf8.count + attributes.utf8.count
   }
 
-  /// Stores an operation with its weight and whether its install was sampled, or answers nil when its trace's span
-  /// is stored already.
+  /// Stores an operation with its weight and whether its install was sampled, answering its id and its row's bytes, or nil
+  /// when its trace's span is stored already.
   public func insertOperation(
     _ operation: StoredOperationInput, service: ServiceID, release: ReleaseID, instance: String,
     receivedAt: Timestamp
-  ) throws -> OperationID? {
+  ) throws -> (id: OperationID, bytes: Int)? {
+    let attributes = try storedJSON(operation.attributes)
     let id: Int64? = try db.value(
       """
       INSERT INTO operations (service_id, release_id, instance, trace_id, span_id, parent_span_id, name,
@@ -199,24 +189,31 @@ extension WriteTx {
       VALUES (\(service.rawValue), \(release.rawValue), \(instance), \(operation.span.traceID),
       \(operation.span.spanID), \(operation.parentSpanID), \(operation.name), \(operation.startedAt.rawValue),
       \(receivedAt.rawValue), \(operation.durationMicroseconds), \(operation.outcome.rawValue),
-      \(operation.reason), \(try storedJSON(operation.attributes)), \(operation.count), \(operation.weight.weight),
+      \(operation.reason), \(attributes), \(operation.count), \(operation.weight.weight),
       \(operation.sampled), \(operation.origin.rawValue), \(operation.isRoot), \(operation.counts),
       \(operation.isProblem))
       ON CONFLICT (service_id, trace_id, span_id) DO NOTHING RETURNING id
       """)
-    return id.map(OperationID.init(rawValue:))
+    return id.map {
+      (
+        OperationID(rawValue: $0),
+        operation.name.utf8.count + (operation.reason?.utf8.count ?? 0) + attributes.utf8.count
+      )
+    }
   }
 
-  /// Stores the launch of a batch of the release that sends reports, which each of them names.
+  /// Stores the launch of a batch of the release that sends reports, which each of them names, and answers its id with its
+  /// row's bytes.
   public func insertLaunch(
     _ launch: ReportLaunch, service: ServiceID, release: ReleaseID, at now: Timestamp
-  ) throws -> BatchLaunchID {
-    BatchLaunchID(
-      rawValue: try db.insert(
-        """
-        INSERT INTO batch_launches (service_id, release_id, received_at, launch)
-        VALUES (\(service.rawValue), \(release.rawValue), \(now.rawValue), \(try storedJSON(launch)))
-        """))
+  ) throws -> (id: BatchLaunchID, bytes: Int) {
+    let launch = try storedJSON(launch)
+    let id = try db.insert(
+      """
+      INSERT INTO batch_launches (service_id, release_id, received_at, launch)
+      VALUES (\(service.rawValue), \(release.rawValue), \(now.rawValue), \(launch))
+      """)
+    return (BatchLaunchID(rawValue: id), launch.utf8.count)
   }
 
   /// Stores a report waiting for the worker, answering its id, or nil when its dedupe key is stored already of its service.
@@ -241,23 +238,24 @@ extension WriteTx {
 
 extension WriteTx {
   /// Stores a server's logged error, read and grouped by ingest itself, as it lacks no symbol file: the worker never sees
-  /// it. `traceID` is nil of one logged in no span, `blobKey` of one whose body the keep rule does not keep, `group` of one that counts toward nothing.
+  /// it. `traceID` is nil of one logged in no span, `blobKey` of one whose body the keep rule does not keep, `group` of one that counts toward nothing. Answers its id and its row's bytes, without its body's.
   public func insertReadError(
     _ read: Resolved, group: GroupID?, service: ServiceID, release: ReleaseID,
     instance: String, at now: Timestamp, dedupeKey: String, loggedAt: Timestamp, traceID: String?,
     blobKey: String?, counts: Bool
-  ) throws -> ReportID {
+  ) throws -> (id: ReportID, bytes: Int) {
+    let symbolication = try storedJSON(Symbolication.done(read))
     let id: Int64? = try db.value(
       """
       INSERT INTO reports (service_id, release_id, instance, received_at, kind, dedupe_key,
       logged_at, trace_id, blob_key, symbolication, counts, group_id)
       VALUES (\(service.rawValue), \(release.rawValue), \(instance), \(now.rawValue),
       \(ReportKind.loggedError.rawValue), \(dedupeKey), \(loggedAt.rawValue), \(traceID), \(blobKey),
-      \(try storedJSON(Symbolication.done(read))), \(counts), \(group?.rawValue))
+      \(symbolication), \(counts), \(group?.rawValue))
       ON CONFLICT (service_id, dedupe_key) DO NOTHING RETURNING id
       """)
     guard let id else { throw StoreError.storedTwice(dedupeKey: dedupeKey) }
-    return ReportID(rawValue: id)
+    return (ReportID(rawValue: id), symbolication.utf8.count)
   }
 }
 

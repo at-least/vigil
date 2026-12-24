@@ -197,8 +197,8 @@ extension WriteTx {
   /// Deletes the next page of what is past its keeping: the reports, their launches, operations, lines and batches that
   /// arrived before `eventsBefore`, and after the last of them the counts of the minutes before `aggregatesBefore`
   /// (installs by its hour), and then the releases that nobody registered and no call named since both times, with their
-  /// groups (`sweepReleases`). Nil once no such row is left: that call deletes the tool calls and the services' rows of the
-  /// days before its day, and the operations' names that no count is left of. A body's file is left for its day's
+  /// groups (`sweepReleases`). Nil once no such row is left: that call deletes the tool calls and what the projects and the
+  /// services stored of the days before its day, and the operations' names that no count is left of. A body's file is left for its day's
   /// directory to take.
   public func sweepPage(eventsBefore: Timestamp, aggregatesBefore: Timestamp, rows: Int) throws
     -> Swept?
@@ -312,7 +312,7 @@ func operationMinutesSwept(before minute: Int64, limit: Int) -> SQL {
 
 /// The deletions of the sweep's last transaction, which no page bounds: of the names that no operation came under for the
 /// kept days, each of which gives its place to another, a service having `maxOperationNames` at the most; and of the days
-/// of the services and of the tools, a few rows each a day.
+/// of the services, of the projects and of the tools, a few rows each a day.
 func lastSwept(before time: Timestamp) -> [SQL] {
   [
     """
@@ -320,6 +320,7 @@ func lastSwept(before time: Timestamp) -> [SQL] {
     WHERE service_id = operation_names.service_id AND name = operation_names.name)
     """,
     "DELETE FROM service_days WHERE day < \(time.day)",
+    "DELETE FROM project_days WHERE day < \(time.day)",
     "DELETE FROM tool_days WHERE day < \(time.day)",
   ]
 }

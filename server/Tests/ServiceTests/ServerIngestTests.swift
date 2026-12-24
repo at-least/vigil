@@ -486,7 +486,8 @@ extension Service {
         dedupeKey: "k", loggedAt: nil, blobKey: "k", counts: true,
         launch: tx.insertLaunch(
           ReportLaunch(osVersion: "14", deviceModel: "Pixel 8", appBinaries: [], sampledAt: .whole),
-          service: app, release: release, at: now))
+          service: app, release: release, at: now
+        ).id)
     }
     let (begun, begin) = AsyncStream<Void>.makeStream()
     async let beginning: Void = service.store.write { tx in
@@ -920,7 +921,7 @@ private func ingest(_ plan: IngestPlan, by service: Service) async throws -> Ing
 /// problem's trace in the sample would be left out with it past the keep rule. A counted problem is no row, and a batch
 /// sent again adds none.
 @Test func aBatchsRowsAreCountedByTheOriginOfTheirTrace() async throws {
-  try await withService { service, _, server in
+  try await withService { service, _, _ in
     let sent = batch(
       parts: [
         part("t-1", sampledAt: quarter, spans: [span("t-1", "1")], lines: [line("one")]),
@@ -942,18 +943,15 @@ private func ingest(_ plan: IngestPlan, by service: Service) async throws -> Ing
       ], own: [line("six").line])
     _ = try await service.send(sent)
     _ = try await service.ingest(sent, project: shop, now: now)
-    let days = try await service.store.read { tx in try tx.rowsByDay(of: server, from: now.day) }
+    let days = try await service.store.read { tx in try tx.serviceDays(now.day, of: shop) }
     // the server's of the sample: t-1's span and line, t-2's span and line, four, and t-4's span; the others: t-2's
     // report, five with its report and the line before it, t-5's span, and six
-    let own = RowsWritten(all: 12, sampled: 6, whole: 24)
+    #expect(days.map(\.service) == ["shop-api", "shop-api"])
+    #expect(days.map(\.origin) == ["ios", "shop-api"])
+    #expect(days.map(\.rate) == [half, quarter])
     #expect(
-      days == [
-        DayOfRows(
-          day: now.day,
-          origins: [
-            .init(service: "shop-api", rate: quarter, rows: own),
-            .init(service: "ios", rate: half, rows: RowsWritten(all: 3, sampled: 3, whole: 6)),
-          ])
+      days.map(\.use.rows) == [
+        Portion(all: 3, sampled: 3, whole: 6), Portion(all: 12, sampled: 6, whole: 24),
       ])
   }
 }
@@ -961,7 +959,7 @@ private func ingest(_ plan: IngestPlan, by service: Service) async throws -> Ing
 /// An app's rows a lower rate would leave out are its sampled install's lines and operations, a problem's too: past the
 /// keep rule one from outside the sample is no row. A report and the lines beside it come from any install.
 @Test func anAppsRowsAreCountedApartFromItsReports() async throws {
-  try await withService { service, app, _ in
+  try await withService { service, _, _ in
     let release = ReleaseName(version: "1", build: "1")
     func beside(_ context: ContextTarget?) -> PlannedLine {
       PlannedLine(line: line("beside").line, contextOf: context, weight: Estimated(weight: 0))
@@ -985,16 +983,16 @@ private func ingest(_ plan: IngestPlan, by service: Service) async throws -> Ing
     }
     _ = try await ingest(plan("a", sampled: true), by: service)
     _ = try await ingest(plan("b", sampled: false), by: service)
-    let days = try await service.store.read { tx in try tx.rowsByDay(of: app, from: now.day) }
-    // of the sample: both operations, the line beside the first and the launch's own; then a report and its line of each,
-    // and the operation from outside the sample with its line
-    #expect(days.first?.origins.map(\.rows) == [RowsWritten(all: 10, sampled: 4, whole: 8)])
+    let days = try await service.store.read { tx in try tx.serviceDays(now.day, of: shop) }
+    // of the sample: both operations, the line beside the first and the launch's own; then a report, its batch's launch and
+    // its line of each, and the operation from outside the sample with its line
+    #expect(days.map(\.use.rows) == [Portion(all: 12, sampled: 4, whole: 8)])
   }
 }
 
 /// The SDKs sample a debug build at the service's rate as they do production, so a lower one leaves its rows out too.
 @Test func aDebugBuildsRowsInTheSampleAreCountedAsSampled() async throws {
-  try await withService { service, app, server in
+  try await withService { service, _, _ in
     _ = try await ingest(
       IngestPlan(
         batchID: "a", instance: "i-1", service: .ios,
@@ -1015,48 +1013,11 @@ private func ingest(_ plan: IngestPlan, by service: Service) async throws -> Ing
         parts: [part("t-2", sampledAt: quarter, spans: [span("t-2", "2")], lines: [line("two")])],
         loose: [PlannedLooseLine(line: line("three"), sampledAt: quarter, before: [])]),
       project: shop, now: now)
-    let days = try await service.store.read { tx in
-      try [app, server].flatMap { try tx.rowsByDay(of: $0, from: now.day) }
-    }
+    let days = try await service.store.read { tx in try tx.serviceDays(now.day, of: shop) }
     #expect(
-      days.flatMap(\.origins).map(\.rows) == [
-        RowsWritten(all: 2, sampled: 2, whole: 4), RowsWritten(all: 3, sampled: 3, whole: 12),
+      days.map(\.use.rows) == [
+        Portion(all: 2, sampled: 2, whole: 4), Portion(all: 3, sampled: 3, whole: 12),
       ])
-  }
-}
-
-/// The rows ingest counted are what the status line is read from.
-@Test func aServicePastItsRowsADayIsAStatusLine() async throws {
-  try await withService { service, app, _ in
-    func lines(at time: Timestamp) async throws -> [StatusLine] {
-      try await service.status(slug: "shop", now: time).lines.filter {
-        if case .rowsPastBudget = $0 { true } else { false }
-      }
-    }
-    try await service.store.write { tx in
-      _ = try tx.insertBatch(project: shop, service: app, batchID: "b", at: now)
-      try tx.countRows(
-        RowsWritten(all: rowsPerDayBudget, sampled: rowsPerDayBudget, whole: 2e6), of: app,
-        origin: app, at: now)
-    }
-    #expect(try await lines(at: now) == [])
-    try await service.store.write { tx in
-      try tx.countRows(
-        RowsWritten(all: rowsPerDayBudget, sampled: rowsPerDayBudget, whole: 2e6), of: app,
-        origin: app, at: now)
-    }
-    let past = try await lines(at: now)
-    #expect(
-      past == [
-        .rowsPastBudget(
-          StatusPlace(project: "shop", service: "ios"),
-          RowsPastBudget(
-            day: now.day, rows: 2 * rowsPerDayBudget, origin: "ios", rate: half, otherRows: 0,
-            rateToHold: quarter))
-      ])
-    let day: Int64 = 86_400_000_000
-    #expect(try await lines(at: now.adding(day)) == past)
-    #expect(try await lines(at: now.adding(2 * day)) == [])
   }
 }
 
@@ -1081,8 +1042,8 @@ private func ingest(_ plan: IngestPlan, by service: Service) async throws -> Ing
         try tx.insertReport(
           service: app, release: release, instance: "i-1", at: now, kind: .metricKitDiagnostic,
           dedupeKey: "k", loggedAt: nil, blobKey: "r", counts: true,
-          launch: tx.insertLaunch(listed, service: app, release: release, at: now)))
-      try tx.setSymbolication(
+          launch: tx.insertLaunch(listed, service: app, release: release, at: now).id))
+      _ = try tx.setSymbolication(
         .done(
           Resolved(
             outcome: .crash, unreadTrace: nil,
@@ -1091,11 +1052,9 @@ private func ingest(_ plan: IngestPlan, by service: Service) async throws -> Ing
                 type: "SIGABRT", message: nil,
                 frames: frames)
             ])), of: id)
-      _ = try tx.countError(
-        WaitingReport(
-          id: id, projectID: shop, serviceID: app, releaseID: release, instance: "i-1",
-          receivedAt: now, kind: .metricKitDiagnostic, blobKey: "r", counts: true, launch: listed,
-          attempts: 0, unendedReadings: 0), in: group)
+      try tx.setGroup(group, of: id)
+      _ = try tx.countErrors(
+        1, in: group, release: release, instance: "i-1", launch: listed, at: now)
       _ = try tx.openUntracked(
         project: shop,
         Untracked(

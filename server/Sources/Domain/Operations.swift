@@ -2,6 +2,14 @@
 public enum OperationRule: String, Hashable, Sendable, Codable, CaseIterable {
   case failureRate, duration, volume, untracked
 
+  /// Whether it finds an operation's problems, and not how long its runs take or how many there are.
+  public var isOfProblems: Bool {
+    switch self {
+    case .failureRate, .untracked: true
+    case .duration, .volume: false
+    }
+  }
+
   /// The rules that find what this one does: an operation fails, slows or is reached less, each a fault with a cause
   /// and a fix of its own, so one has a finding beside another's. The daily pass finds its failures too.
   public var ofTheSameFault: [OperationRule] {

@@ -47,7 +47,7 @@ let trims = [
 /// test of every field at its caps holds it).
 let floor = Trim(
   samples: 0, frames: 0, operations: 0, lines: 0, logEntries: 1, gaps: 0, commits: 3, releases: 0,
-  rows: 1, quotedBytes: 80, noteBytes: 380)
+  rows: 1, quotedBytes: 80, noteBytes: 200)
 
 /// The most bytes of a name a brief quotes: a version, a build, an OS version, a device, an attribute's key. A commit's
 /// whole id, which a server's version is, and an R8 mapping's debug id fit, each a SHA-256 in hex at most.
@@ -334,6 +334,11 @@ func markdown(_ brief: Brief, _ trim: Trim) -> String {
   if samples.isEmpty {
     out += "None.\n"
   }
+  if let unsampled = brief.unsampled {
+    out +=
+      (samples.isEmpty ? "\n" : "") + unsampledText(unsampled, brief.subject)
+      + (samples.isEmpty ? "" : "\n")
+  }
   out += samples.map { sampleText($0, of: brief, trim, &cuts) }.joined(separator: "\n")
   if brief.samples.count > samples.count {
     cuts.append("samples: the newest \(samples.count) of \(brief.samples.count) shown")
@@ -369,6 +374,19 @@ func markdown(_ brief: Brief, _ trim: Trim) -> String {
 
   out += "\n## Next\n\n" + nextText(brief, trim)
   return out
+}
+
+/// Why no sample is of a day's last events.
+func unsampledText(_ day: UnsampledDay, _ subject: FindingSubject) -> String {
+  let counted =
+    switch subject {
+    case .operation(_, _, let rule):
+      rule.isOfProblems ? "problems of the operation" : "runs of the operation that were no problem"
+    case .group, .crashRate: "events of the group"
+    }
+  return
+    "No sample is of the \(day.count) \(counted) that came between \(shown(day.since)) and 24:00 UTC: "
+    + "the project's day was full, so they are counted and not stored.\n"
 }
 
 /// The deploys whose looks saw the subject again and found no rise: the newest with its release, the others counted, as

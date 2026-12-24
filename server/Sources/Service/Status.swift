@@ -125,7 +125,6 @@ func standingLines(_ tx: ReadTx, of projects: [DeployedProject], now: Timestamp)
           },
           newestPastTheNames: try tx.newestPastTheOperationNames(
             of: service.id, minutes: week, limit: maxNewestNames),
-          rowsByDay: try tx.rowsByDay(of: service.id, from: now.day - 1),
           fullOfNewReleases: try [now.day, now.day - 1].first { day in
             try tx.unregisteredReleases(of: service.id, madeOn: day) >= maxNewReleasesPerDay
           }, fullReleases: fullReleases(releases, of: service.name))
@@ -135,7 +134,10 @@ func standingLines(_ tx: ReadTx, of projects: [DeployedProject], now: Timestamp)
           finding: $0.id, rule: fixRule(of: $0.evidence, outcome: $0.groupOutcome),
           commit: $0.commit, declaredAt: $0.declaredAt, deploys: $0.deploys)
       },
-      setupGaps: gaps.count)
+      setupGaps: gaps.count,
+      fullDays: try tx.fullDays(of: project.id, from: now.day - 1).map {
+        FullDayFacts(day: $0, services: try tx.serviceDays($0.day, of: project.id))
+      })
   }
   return standingStatus(
     backlog: Backlog(

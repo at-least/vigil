@@ -95,16 +95,10 @@ extension WriteTx {
     return id
   }
 
-  /// Puts the report in its group and counts it there, in the worker's transaction; answers the group's reports in the
-  /// report's release, this one counted.
-  public func countError(_ report: WaitingReport, in group: GroupID) throws -> Int {
+  /// Puts the report in the group that it was counted in.
+  public func setGroup(_ group: GroupID, of report: ReportID) throws {
     try db.execute(
-      """
-      UPDATE reports SET group_id = \(group.rawValue) WHERE id = \(report.id.rawValue)
-      """)
-    return try countErrors(
-      1, in: group, release: report.releaseID, instance: report.instance, launch: report.launch,
-      at: report.receivedAt)
+      "UPDATE reports SET group_id = \(group.rawValue) WHERE id = \(report.rawValue)")
   }
 
   /// Adds `count` errors of the instance to their group's counts; answers the group's in the release, these counted. A
@@ -153,31 +147,31 @@ extension WriteTx {
   /// release's unsymbolicated errors still counted, this one among them, those past `enough` left uncounted: those of
   /// the kept days, as the sweep takes these minutes with the others, so a release keeps `keepFirstPerRelease` more bodies after each
   /// (no rule reads this count).
-  public func countUnsymbolicated(_ report: WaitingReport, missing: [NamedDebugID], enough: Int)
-    throws -> Int
-  {
+  public func countUnsymbolicated(
+    _ report: ReportSender, missing: [NamedDebugID], enough: Int
+  ) throws -> Int {
     let listed = Listed(Array(missing.prefix(maxMissingListed)), of: missing.count)
     try db.execute(
       """
       INSERT INTO unsymbolicated_minutes (release_id, minute, missing, count)
-      VALUES (\(report.releaseID.rawValue), \(report.receivedAt.minute), \(try storedJSON(listed)), 1)
+      VALUES (\(report.release.rawValue), \(report.receivedAt.minute), \(try storedJSON(listed)), 1)
       ON CONFLICT DO UPDATE SET count = count + 1
       """)
     return try db.value(
       """
       SELECT SUM(count) FROM (SELECT count FROM unsymbolicated_minutes
-      WHERE release_id = \(report.releaseID.rawValue) LIMIT \(enough))
+      WHERE release_id = \(report.release.rawValue) LIMIT \(enough))
       """) ?? 0
   }
 
   /// Counts the session the report ended as crashed, with that session's weight, so crashed over sessions is a rate
   /// whichever of the two is read.
-  public func countCrashedSession(_ report: WaitingReport, weight: Estimated) throws {
+  public func countCrashedSession(_ report: ReportSender, weight: Estimated) throws {
     try db.execute(
       """
       INSERT INTO exposure_minutes (service_id, release_id, minute, units_sampled, units_estimated,
       crashed_sampled, crashed_estimated)
-      VALUES (\(report.serviceID.rawValue), \(report.releaseID.rawValue), \(report.receivedAt.minute), 0, 0, 1,
+      VALUES (\(report.service.rawValue), \(report.release.rawValue), \(report.receivedAt.minute), 0, 0, 1,
       \(weight.weight))
       ON CONFLICT DO UPDATE SET crashed_sampled = crashed_sampled + 1,
       crashed_estimated = crashed_estimated + excluded.crashed_estimated
@@ -185,7 +179,7 @@ extension WriteTx {
   }
 
   /// Forgets the report's body, its file deleted once the transaction commits, and deletes the lines sent as its
-  /// context: a problem past the keep rule is counted, and neither its body nor its context is kept.
+  /// context, which stay counted on its day: a problem past the keep rule is counted, and neither its body nor its context is kept.
   public func dropBodyAndContext(of report: ReportID) throws {
     try db.execute("UPDATE reports SET blob_key = NULL WHERE id = \(report.rawValue)")
     try db.execute("DELETE FROM lines WHERE context_of_report = \(report.rawValue)")

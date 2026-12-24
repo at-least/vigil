@@ -86,6 +86,52 @@ import VigilWire
   }
 }
 
+/// The batches of a day are answered alike whatever of them is stored, and the journal says once of each bound of the day that
+/// it was reached, by the batch that reached it.
+@Test func aFullDaysBatchesAreAnsweredAsAnyAndTheJournalSaysOnceOfEachBound() async throws {
+  try await withServer { server in
+    let key = try await createProject(server, "shop")
+    let token = try await createToken(server, "daily-agent")
+    func send(_ message: String) async throws {
+      let answer = try await sendRecords(
+        server, key: key,
+        try makeBatch(start: true, logs: [log(runStartMilliseconds - 1_000, .info, message)]))
+      #expect(answer.status == 200)
+    }
+    /// Leaves the day room for one row before the part of its rows that `share` is.
+    func fill(to share: String) throws {
+      try command([
+        "sqlite3", "-bail", server.folder.appending(path: "vigil.db").path,
+        "UPDATE project_days SET rows = \(share) - 1",
+      ])
+    }
+    try await send("on an empty day")
+    try fill(to: "750000")
+    for message in ["the last of everything", "past the share", "past it again"] {
+      try await send(message)
+    }
+    try fill(to: "1000000")
+    // the row that reaches the day's whole number is a problem's, as no other is stored
+    for pid: Int32 in 1...3 {
+      let answer = try await sendRecords(
+        server, key: key, try makeBatch(start: true, exits: [exitRecord(reason: 4, pid: pid)]))
+      #expect(answer.status == 200)
+    }
+    #expect(
+      try await messages(server, token: token) == ["on an empty day", "the last of everything"])
+    try await waitForJournal(server, #""stores":"countsAlone""#)
+    let full = try server.journal().filter { $0.contains(#""msg":"ingest: day full""#) }
+    #expect(full.count == 2, "\(full)")
+    #expect(full.first?.contains(#""stores":"problemsAlone""#) == true, "\(full)")
+    #expect(full.last?.contains(#""stores":"countsAlone""#) == true, "\(full)")
+    let status = try await server.run(
+      ["status", "--project", "shop"], environment: ["VIGIL_TOKEN=\(token)"])
+    let told = status.stdout.split(separator: "\n").filter { $0.contains("dayFull") }
+    #expect(told.count == 1, "\(told)")
+    #expect(told.first?.contains("android sent the most") == true, "\(told)")
+  }
+}
+
 /// What an SDK is told of a new release past the day's most, and the journal, which writes no line a call: whoever has the
 /// app makes them. A batch of a release that is held is taken, and counts in its line the report that names a new one.
 @Test func aNewReleasePastTheDaysMostIsAnswered429TillTheDayIsOver() async throws {

@@ -46,16 +46,31 @@ let schema: [SQL] = [
     UNIQUE ("project_id", "name")
   )
   """,
-  // the rows a day's batches of the service wrote, by the service whose rate sampled them: `sampled` those a lower rate
-  // would have left out, `whole` how many those would have been at a rate of 1
+  // what the project stored in a day, by which its next batch is stored, and when each of its bounds was reached
+  """
+  CREATE TABLE "project_days" (
+    "project_id" INTEGER NOT NULL REFERENCES "projects"("id") ON DELETE CASCADE,
+    "day" INTEGER NOT NULL,
+    "rows" INTEGER NOT NULL,
+    "bytes" INTEGER NOT NULL,
+    "problems_alone_since" INTEGER,
+    "counts_alone_since" INTEGER,
+    PRIMARY KEY ("project_id", "day")
+  )
+  """,
+  // what a day's batches of the service stored, by the service whose rate sampled it, which `status` tells of a full day:
+  // `sampled_` what a lower rate would have left out, `whole_` how much that would have been at a rate of 1
   """
   CREATE TABLE "service_days" (
     "service_id" INTEGER NOT NULL REFERENCES "services"("id") ON DELETE CASCADE,
     "day" INTEGER NOT NULL,
     "origin_service_id" INTEGER NOT NULL REFERENCES "services"("id") ON DELETE CASCADE,
     "rows" INTEGER NOT NULL,
-    "sampled" INTEGER NOT NULL,
-    "whole" REAL NOT NULL,
+    "sampled_rows" INTEGER NOT NULL,
+    "whole_rows" REAL NOT NULL,
+    "bytes" INTEGER NOT NULL,
+    "sampled_bytes" INTEGER NOT NULL,
+    "whole_bytes" REAL NOT NULL,
     PRIMARY KEY ("service_id", "day", "origin_service_id")
   )
   """,
