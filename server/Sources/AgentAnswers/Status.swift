@@ -297,9 +297,9 @@ func verdictWords(_ verification: Verification, project: String, service: String
         "held back to judge the fixes of findings "
           + waitsFor.map { String($0.rawValue) }.joined(separator: ", "))
     }
-    if newErrorsLeftOut > 0 {
+    if newErrorsLeftOut.count > 0 {
       words += leftOutWords(
-        [(.newError, newErrorsLeftOut)], by: "last look", project: project, service: service)
+        [(.newError, newErrorsLeftOut.count)], by: "last look", project: project, service: service)
     }
     return words.joined(separator: "; ")
   case .decided(let verdict, let seen, let found):

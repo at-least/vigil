@@ -229,7 +229,7 @@ private func journal(_ outcome: VerifyOutcome) {
   case .failed(let deploy, let error):
     journal(VerifyFailed(deploy: deploy.rawValue, error: error))
   case .looked(let one):
-    guard case .decide(let verdict, let evidence, let found) = one.look else {
+    guard case .decide(let verdict, let evidence, _) = one.look else {
       if !one.opened.isEmpty {
         journal(
           FoundAtOnce(
@@ -243,7 +243,7 @@ private func journal(_ outcome: VerifyOutcome) {
         deploy: one.deploy.rawValue, verdict: verdict,
         before: evidence.before.units.sampled, after: evidence.after.units.sampled,
         of: evidence.service,
-        regressions: found.count, leftOut: one.leftOut,
+        regressions: one.found, leftOut: one.leftOut,
         unsymbolicated: evidence.unsymbolicated.errors, pendingReports: evidence.pendingReports,
         findings: one.opened.map(\.rawValue)))
   }

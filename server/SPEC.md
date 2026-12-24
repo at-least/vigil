@@ -1369,14 +1369,18 @@ installs.
   rollout ends inconclusive at the deadline unless a rule found a regression. No data is `inconclusive`, never `pass`.
 - **A look opens a bounded number of findings.** An app's key is in every copy of the app, so anyone makes groups, in a
   release of their choosing, and operations up to `maxOperationNames`; and an honest release with hundreds of new errors
-  has one or two causes. So a look opens findings of a rule's subjects until `maxNamedOfARule` of those the rule found
-  have one, those it counted most first (`Settling`). A subject that a finding names already meets it whatever its count,
-  and is one of that number, so the deploy's next look opens none of those left out: it counts them, as `status` says.
-  A group left out, and an operation whose failures were, is the daily pass's, which opens a few at a time, and takes the
-  release's new groups from then on though the deploy still watches (6.5). The cost, stated: such a finding names no
-  suspect commit until a look of the deploy sees its subject again. Nor is a crash counted before a logged error, as the
-  daily pass takes them: one with few events is left to that pass by as many louder new errors as a rule has room for. Nothing opens a finding of a slower operation that was
-  left out, or of one reached less: the verdict counts it, and `status` names the tool that lists the operations.
+  has one or two causes. So a look opens findings of a rule's subjects while fewer than `maxNamedOfARule` of those the rule
+  found have one, those it counted most first (`Settling`). A rule of groups has half of its places for crashes and hangs
+  and half for logged errors (`FaultKind`, by which the daily pass orders them too), so an app that logs many new errors
+  keeps no crash waiting. A subject that a finding names already meets it whatever its count,
+  and takes one of its kind's places, so the deploy's next look opens none of those left out: it counts them, as `status`
+  says. A group left out, and an operation whose failures were, is the daily pass's, which opens a few at a time, and takes
+  the release's new groups of that kind from then on though the deploy still watches (6.5). The cost, stated: such a
+  finding names no suspect commit until a look of the deploy sees its subject again; and whoever has the app's key can
+  fill the crashes' half, and the daily pass's places, with made-up crashes that have more events than a real one, which
+  then has no finding until the daily pass's are closed: `status` counts it among those left out. Nothing opens a finding of a
+  slower operation that was left out, or of one reached less: the verdict counts it, and `status` names the tool that
+  lists the operations.
   `crash_rate` has one subject a service, and `error_returned` those alone whose fix a deploy verified, so neither leaves
   one out.
 - What a look compared is stored with each finding it opens and each it logs a recurrence on, beside the one regression of
@@ -1384,6 +1388,13 @@ installs.
   `maxListedRegressions` of them (`Found`), with how many each rule found and how many it left out. The symbol files that
   the window's unsymbolicated errors lacked are named up to `maxMissingListed`, and counted. So a look writes a few pages,
   however many groups it saw.
+- **A look reads its windows beside the writer, and keeps few rows of them.** Its counts are read on a snapshot, and the
+  findings and fixes that it moves are read again in the write that moves them; a next deploy made in between has the
+  windows read again there. The query ranks the new groups without a finding, and answers the few of each kind there are
+  places for and how many more there are (`windowGroups`); of the older ones it answers those with `roseMinCount` events,
+  as no fewer have risen. Two things still follow what a stranger sends: the older groups of so many events, a row of
+  numbers each, in memory while the look lasts; and the time of the read, as SQLite passes each group with an event in the
+  window.
 - A server's window after ends at `serverWindow`, one day's cycle of its traffic, or at the service's next deploy,
   whichever comes first, and it decides there and not before, however many root operations it has: its night and its day
   differ, and the next release replaces it on every instance within minutes. Its looks before that open the findings of
@@ -2229,6 +2240,9 @@ What the server or an SDK needs is taken in this order:
     `aGroupNoFindingNamedOpensOneOnTheDailyPass`, `untrackedKeepsThreeOpenPerProject`,
     `aBaselinesGroupsOpenUntrackedFindingsWithoutWaitingForItsVerdict`,
     `aLookOverThousandsOfNewErrorsOpensAFewAndWritesLittle`, `aRuleOpensTheMostCountedWhileItHasRoom`,
+    `aCrashIsOpenedThoughLoggedErrorsFilledTheirPlacesALookBefore`,
+    `aLookReadsTheMostMetNewGroupsOfAKindAndTheOlderThatMayHaveRisen`,
+    `aDeployMadeBetweenALooksReadAndItsWriteEndsTheWindowItJudges`,
     `aProblemIsHeldBackOnlyByADeployYetToJudgeIt`,
     `onePassLooksAtTheLongestDueDeploysAndTheNextPassAtTheRest`,
     `anUntrackedGroupWaitsWhileANonBaselineDeployWatchesIt`, `aStaleFixSaysWhichDeploysHeldItAndWhyNoneSettledIt`,

@@ -291,12 +291,12 @@ let launch = ReportLaunch(
         [
           "INTEGER 1", "INTEGER 1", "INTEGER 1796939940123456", "NULL",
           #"TEXT {"unknown":{"reason":"baseline"}}"#,
-          #"TEXT {"watching":{"newErrorsLeftOut":0,"nextLookAt":1796939940123456,"waitsFor":[]}}"#,
+          #"TEXT {"watching":{"newErrorsLeftOut":{"crashesAndHangs":0,"loggedErrors":0},"nextLookAt":1796939940123456,"waitsFor":[]}}"#,
         ],
         [
           "INTEGER 2", "INTEGER 2", "INTEGER 1796939940123456", "INTEGER 1",
           #"TEXT {"known":{"commits":["4c17"]}}"#,
-          #"TEXT {"watching":{"newErrorsLeftOut":0,"nextLookAt":1796939940123456,"waitsFor":[]}}"#,
+          #"TEXT {"watching":{"newErrorsLeftOut":{"crashesAndHangs":0,"loggedErrors":0},"nextLookAt":1796939940123456,"waitsFor":[]}}"#,
         ],
       ])
   }
@@ -666,6 +666,78 @@ let launch = ReportLaunch(
   }
 }
 
+/// An app's key is enough to send errors that lack any number of files, and each look stores what it compared.
+@Test func aLookNamesTheFirstFilesItsErrorsLackedAndCountsTheRest() async throws {
+  try await withStore { store, _ in
+    // of each kind, as they are sorted by it before their ids
+    let files = [SymbolFileKind.elf, .r8Mapping].flatMap { kind in
+      (0..<maxMissingListed).map { DebugID(kind: kind, id: "\(100 + $0)") }
+    }
+    let lacked = try await store.write { tx in
+      _ = try tx.insertProject(slug: "a")
+      _ = try tx.ensureService(project: project, name: "ios")
+      let release = try tx.release(service: service, version: "1", build: "1", debugIDs: [])
+      for (index, file) in files.reversed().enumerated() {
+        // the first of all is lacked by two errors, and is one file
+        try tx.db.execute(
+          """
+          INSERT INTO unsymbolicated_minutes (release_id, minute, missing, count)
+          VALUES (\(release.rawValue), \(index), \(try storedJSON([file, files[0]].sorted())), 3)
+          """)
+      }
+      return try tx.read.unsymbolicated(release: release, minutes: 0...Int64(files.count))
+    }
+    #expect(lacked.errors == 3 * files.count)
+    #expect(
+      lacked.missing == Listed(Array(files.prefix(maxMissingListed)), of: files.count))
+  }
+}
+
+/// What a look has no use for stays in the database: of the groups new in the release that no finding names, a kind's most
+/// met are read and the others counted, and an older group is read once it may have risen.
+@Test func aLookReadsTheMostMetNewGroupsOfAKindAndTheOlderThatMayHaveRisen() async throws {
+  try await withStore { store, _ in
+    // by id: what each group is, and its events in the window after
+    let made: [(of: String, outcome: Outcome, events: Int)] =
+      [("old", .crash, roseMinCount - 1), ("old", .crash, roseMinCount), ("old, named", .crash, 1)]
+      + (1...4).map { ("new", .crash, $0) } + [("new, named", .hang, 1), ("new", .hang, 4)]
+      + (1...3).map { ("new", .loggedError, 100 * $0) }
+    let groups = try await store.write { tx in
+      _ = try tx.insertProject(slug: "a")
+      _ = try tx.ensureService(project: project, name: "ios")
+      let releases = try ["1", "2"].map {
+        try tx.release(service: service, version: $0, build: "", debugIDs: [])
+      }
+      let deploy = try tx.insertDeploy(
+        of: releases[1], at: now, range: .unknown(reason: .baseline),
+        verification: .made(firstLookAt: now))
+      for (index, one) in made.enumerated() {
+        let group = try tx.group(
+          service: service, fingerprint: "\(index)", title: "t", outcome: one.outcome,
+          release: releases[one.of.hasPrefix("old") ? 0 : 1])
+        try tx.db.execute(
+          """
+          INSERT INTO error_minutes (group_id, release_id, minute, count)
+          VALUES (\(group.rawValue), \(releases[1].rawValue), 15, \(one.events))
+          """)
+        if one.of.hasSuffix("named") {
+          _ = try tx.openUntracked(
+            project: project,
+            Untracked(
+              subject: .group(group, installs: GroupInstalls(installs: 1, isAtLeast: false)),
+              events: 1, exposure: .whole(4),
+              from: now, to: now), by: "vigil", at: now)
+        }
+      }
+      return try tx.read.windowGroups(
+        deploy: deploy, release: releases[1], before: 0...10, after: 11...20, newOfAKind: 2)
+    }
+    // of as many events the first made comes first: 7 and 9 have four, and 6 three
+    #expect(groups.read.map(\.group.rawValue) == [2, 3, 7, 8, 9, 11, 12])
+    #expect(groups.unread == NewErrorsLeftOut(crashesAndHangs: 3, loggedErrors: 1))
+  }
+}
+
 /// The hour's kept bodies of a release's unsymbolicated errors are its read reports with a body and no group: not
 /// another release's, not one still waiting, not a kill, whose body went, nor the one it is asked for.
 @Test func aReleasesKeptUnsymbolicatedBodiesAreItsReadReportsWithABodyAndNoGroup() async throws {
@@ -860,7 +932,7 @@ let launch = ReportLaunch(
 /// The reads here, of the agents' queries, of a deploy's look and of the daily pass, seek the rows that grow with a
 /// service's days in an index of SPEC section 4 by what each was asked: the table's step in SQLite's plan names the index
 /// and each column the seek holds to. A read is one of them only where it is in this list. Of five, each table's step is
-/// held: of a look's read of its groups (`groupWindowCountsQuery`), of the daily pass's of the operations and of the
+/// held: of a look's read of its groups (`windowGroupsQuery`), of the daily pass's of the operations and of the
 /// groups no finding names (`unnamedOperationsQuery`, `unnamedGroupsQuery`), each of which goes through the findings in
 /// one list for all it asks of, and of the two of the reports in no group (`keptUngroupedReportsQuery`,
 /// `newestReportOfAnUnreadableFileQuery`).
@@ -1079,10 +1151,13 @@ let launch = ReportLaunch(
         ["SEARCH reports USING INDEX reports_unreadable (service_id=?)"]
       ),
       (
-        groupWindowCountsQuery(
-          deploy: DeployID(rawValue: 1), release: one, before: kept, after: kept),
+        windowGroupsQuery(
+          deploy: DeployID(rawValue: 1), release: one, before: kept, after: kept, newOfAKind: 9),
         [
           "MATERIALIZE", ofWindow, "SCAN met", ofGroups,
+          "LIST", "SCAN findings USING COVERING INDEX findings_by_group",
+          // what is ranked, and what is counted, are read as they were found
+          "SCAN (subquery-12)", "SCAN (subquery-11)", "SCAN ranked",
           "LIST", "SEARCH findings USING INTEGER PRIMARY KEY (rowid=?)",
           "LIST", "SCAN findings USING INDEX findings_by_group",
           "LIST", "SEARCH releases USING INTEGER PRIMARY KEY (rowid=?)",
@@ -1090,7 +1165,6 @@ let launch = ReportLaunch(
           "CORRELATED", "SEARCH finding_log USING INDEX finding_log_by_finding (finding_id=?)",
           "CORRELATED",
           "SEARCH error_minutes USING INDEX sqlite_autoindex_error_minutes_1 (group_id=?)",
-          "CORRELATED", "SEARCH findings USING COVERING INDEX findings_by_group (<expr>=?)",
         ]
       ),
       (
@@ -1666,10 +1740,10 @@ func crashRate(_ service: ServiceID) -> Regression {
             by: "a", at: now)
           try tx.move(finding, to: state, by: "vigil", at: now)
         }
-        return try tx.read.groupWindowCounts(
+        return try tx.read.windowGroups(
           deploy: DeployID(rawValue: 2), release: ReleaseID(rawValue: 2),
-          before: 0...10, after: 11...20
-        ).map { "\($0.group.rawValue) \($0.wasVerified)" }
+          before: 0...10, after: 11...20, newOfAKind: 9
+        ).read.map { "\($0.group.rawValue) \($0.wasVerified)" }
       }
     }
     try await store.write { tx in
@@ -1683,7 +1757,7 @@ func crashRate(_ service: ServiceID) -> Regression {
         try tx.db.execute(
           """
           INSERT INTO error_minutes (group_id, release_id, minute, count)
-          VALUES (\(group.rawValue), \(second.rawValue), 15, 1)
+          VALUES (\(group.rawValue), \(second.rawValue), 15, \(roseMinCount))
           """)
       }
     }
@@ -2189,20 +2263,27 @@ func crashRate(_ service: ServiceID) -> Regression {
         try held() == ["pay": true, otherOperations: false, "group 1": true, "group 2": true])
       try tx.setVerification(
         .watching(
-          nextLookAt: now, waitsFor: [FindingID(rawValue: 1)], newErrorsLeftOut: 0, lastLook: nil),
+          nextLookAt: now, waitsFor: [FindingID(rawValue: 1)], newErrorsLeftOut: .none,
+          lastLook: nil),
         of: DeployID(rawValue: 2))
       // a group new in its release is opened by its next look, with the commits that may have brought it
       #expect(
         try held() == ["pay": false, otherOperations: false, "group 1": false, "group 2": true])
-      // but by none where its last look had no room for them all, whatever else it is yet to judge
-      try tx.setVerification(
-        .watching(nextLookAt: now, waitsFor: [], newErrorsLeftOut: 1, lastLook: nil),
-        of: DeployID(rawValue: 2))
-      #expect(
-        try held() == ["pay": true, otherOperations: false, "group 1": true, "group 2": false])
+      // but by none where its last look had no room for all of its kind, whatever else it is yet to judge
+      for (leftOut, isHeld) in [
+        (NewErrorsLeftOut(crashesAndHangs: 1, loggedErrors: 0), false),
+        (NewErrorsLeftOut(crashesAndHangs: 0, loggedErrors: 1), true),
+      ] {
+        try tx.setVerification(
+          .watching(nextLookAt: now, waitsFor: [], newErrorsLeftOut: leftOut, lastLook: nil),
+          of: DeployID(rawValue: 2))
+        #expect(
+          try held() == ["pay": true, otherOperations: false, "group 1": true, "group 2": isHeld])
+      }
       try tx.setVerification(
         .watching(
-          nextLookAt: now, waitsFor: [FindingID(rawValue: 1)], newErrorsLeftOut: 0, lastLook: nil),
+          nextLookAt: now, waitsFor: [FindingID(rawValue: 1)], newErrorsLeftOut: .none,
+          lastLook: nil),
         of: DeployID(rawValue: 2))
 
       _ = try tx.openFinding(

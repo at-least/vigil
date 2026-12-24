@@ -96,25 +96,25 @@ private let hour: Int64 = 3_600_000_000
     let mostFirst = (1...Int64(groups)).reversed()
 
     let first = try await looked(at: firstLook)
-    #expect(first.one.opened.count == maxNamedOfARule)
-    #expect(first.one.leftOut == groups - maxNamedOfARule)
+    #expect(first.one.opened.count == maxNamedOfAGroupKind)
+    #expect(first.one.leftOut == groups - maxNamedOfAGroupKind)
     // a page or two for each finding, its log entry and their indexes
     #expect(first.bytes < 100_000, "\(first.bytes)")
 
     // the next look has no room for another, and the daily pass takes those with the most events left
     let next = try await looked(at: firstLook.adding(hour))
     #expect(next.one.opened.isEmpty)
-    #expect(next.one.leftOut == groups - maxNamedOfARule)
+    #expect(next.one.leftOut == groups - maxNamedOfAGroupKind)
     #expect(next.bytes < 20_000, "\(next.bytes)")
     let service = try await opened()
     try await service.dailyPass(now: firstLook.adding(2 * hour)) { _ in }
     let named = try await service.store.read { tx in
-      try (1...Int64(maxNamedOfARule + untrackedPerProject)).map {
+      try (1...Int64(maxNamedOfAGroupKind + untrackedPerProject)).map {
         try tx.finding(FindingID(rawValue: $0))?.subject
       }
     }
     let rules =
-      Array(repeating: GroupRule.newError, count: maxNamedOfARule)
+      Array(repeating: GroupRule.newError, count: maxNamedOfAGroupKind)
       + Array(repeating: .untracked, count: untrackedPerProject)
     let mostNamed = zip(mostFirst, rules).map {
       FindingSubject.group(id: GroupID(rawValue: $0), rule: $1)
@@ -137,9 +137,10 @@ private let hour: Int64 = 3_600_000_000
       found.counts == [
         RuleCount(
           rule: .newError, found: groups,
-          leftOut: groups - maxNamedOfARule - untrackedPerProject)
+          leftOut: groups - maxNamedOfAGroupKind - untrackedPerProject)
       ])
-    #expect(found.regressions.count == maxListedRegressions)
+    // those past what a look has places for are counted alone
+    #expect(found.regressions.count == rules.count + maxNamedOfAGroupKind)
     // those a finding names first
     let listed = found.regressions.prefix(rules.count).map(\.subject)
     let withAFinding = mostFirst.prefix(rules.count).map {
@@ -147,6 +148,78 @@ private let hour: Int64 = 3_600_000_000
     }
     #expect(listed == withAFinding)
     #expect(verdict.bytes < 60_000, "\(verdict.bytes)")
+  }
+}
+
+/// Each kind has half of a rule's places, so logged errors that filled theirs at an earlier look keep no crash waiting,
+/// however few its events.
+@Test func aCrashIsOpenedThoughLoggedErrorsFilledTheirPlacesALookBefore() async throws {
+  try await withService { service, app, _ in
+    let release = try await service.store.write { tx in
+      let releases = try ["1", "2"].map {
+        try tx.release(service: app, version: $0, build: "", debugIDs: [])
+      }
+      let baseline = try tx.makeDeploy(of: releases[0], at: now.adding(-24 * hour))
+      try tx.setVerification(
+        .decided(verdict: .inconclusive(reason: .baseline), evidence: nothingSeen, found: .nothing),
+        of: baseline)
+      _ = try tx.makeDeploy(of: releases[1], at: now)
+      return releases[1]
+    }
+    /// Counts `events` of a new group of the outcome in the deployed release.
+    func meet(_ fingerprint: String, _ outcome: Outcome, events: Int) async throws -> GroupID {
+      try await service.store.write { tx in
+        let group = try tx.group(
+          service: app, fingerprint: fingerprint, title: "t", outcome: outcome, release: release)
+        _ = try tx.countErrors(
+          events, in: group, release: release, instance: "i", launch: nil, at: now)
+        return group
+      }
+    }
+    for index in 0...maxNamedOfAGroupKind {
+      _ = try await meet("logged \(index)", .loggedError, events: 1_000)
+    }
+    var looks: [LookedAt] = []
+    try await service.verifyDue(now: now.adding(hour)) { outcome in
+      if case .looked(let one) = outcome { looks.append(one) }
+    }
+    let crash = try await meet("crash", .crash, events: 1)
+    try await service.verifyDue(now: now.adding(2 * hour)) { outcome in
+      if case .looked(let one) = outcome { looks.append(one) }
+    }
+    #expect(looks.map(\.opened.count) == [maxNamedOfAGroupKind, 1])
+    let opened = try #require(looks.last?.opened.first)
+    let subject = try await service.store.read { tx in try tx.finding(opened)?.subject }
+    #expect(subject == .group(id: crash, rule: .newError))
+  }
+}
+
+/// A look reads before it takes the writer: the next deploy, made in between, ended the server's window, so the look
+/// judges the window as it ended there and sets no later look of a deploy that is due at once.
+@Test func aDeployMadeBetweenALooksReadAndItsWriteEndsTheWindowItJudges() async throws {
+  try await withService { service, _, server in
+    let lookedAt = now.adding(hour)
+    let releases = try await service.store.write { tx in
+      try ["1", "2", "3"].map {
+        try tx.release(service: server, version: $0, build: "", debugIDs: [])
+      }
+    }
+    let watched = try await service.store.write { tx in
+      _ = try tx.makeDeploy(of: releases[0], at: now.adding(-24 * hour))
+      return try tx.makeDeploy(of: releases[1], at: now)
+    }
+    let read = try await service.store.read { tx in
+      try seen(of: watched, now: lookedAt, tx: tx)
+    }
+    #expect(!read.mayDecide)
+    let one = try await service.store.write { tx in
+      _ = try tx.makeDeploy(of: releases[2], at: lookedAt)
+      return try concludeLook(read, now: lookedAt, tx: tx)
+    }
+    guard case .decide(.inconclusive(.noData), _, _) = one.look else {
+      Issue.record("the look is \(one.look)")
+      return
+    }
   }
 }
 

@@ -169,24 +169,27 @@ extension WriteTx {
 }
 
 extension ReadTx {
-  /// The release's unsymbolicated errors in the minutes, as a look's evidence holds them.
+  /// The release's unsymbolicated errors in the minutes, as a look's evidence holds them: the files they lacked are ranked
+  /// and counted by the query, as an app's key is enough to name any number of them.
   public func unsymbolicated(release: ReleaseID, minutes: ClosedRange<Int64>) throws
     -> Unsymbolicated
   {
-    let rows = try db.rows(
+    let ofWindow: SQL = """
+      release_id = \(release.rawValue) AND minute BETWEEN \(minutes.lowerBound) AND \(minutes.upperBound)
       """
-      SELECT missing, SUM(count) AS errors FROM unsymbolicated_minutes
-      WHERE release_id = \(release.rawValue)
-      AND minute BETWEEN \(minutes.lowerBound) AND \(minutes.upperBound) GROUP BY missing ORDER BY missing
+    let errors: Int =
+      try db.value(
+        "SELECT COALESCE(SUM(count), 0) FROM unsymbolicated_minutes WHERE \(sql: ofWindow)") ?? 0
+    let files = try db.rows(
+      """
+      WITH lacked AS MATERIALIZED (SELECT DISTINCT file.value AS file
+      FROM unsymbolicated_minutes, json_each(unsymbolicated_minutes.missing) AS file WHERE \(sql: ofWindow))
+      SELECT file, (SELECT COUNT(*) FROM lacked) AS files FROM lacked
+      ORDER BY json_extract(file, '$.kind'), json_extract(file, '$.id') LIMIT \(maxMissingListed)
       """)
-    // lookup: stored sorted below
-    var missing: Set<DebugID> = []
-    var errors = 0
-    for row in rows {
-      missing.formUnion(try row.json("missing") as [DebugID])
-      errors += try row["errors"] as Int
-    }
-    return Unsymbolicated(errors: errors, missing: missing.sorted())
+    return Unsymbolicated(
+      errors: errors,
+      missing: Listed(try files.map { try $0.json("file") }, of: try files.first?["files"] ?? 0))
   }
 
   /// The unsymbolicated errors of every release of the service in the minutes, with every symbol file they lacked, and

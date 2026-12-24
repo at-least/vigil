@@ -249,25 +249,28 @@ private func evidence(
     (
       .watching(
         nextLookAt: now, waitsFor: [FindingID(rawValue: 4), FindingID(rawValue: 7)],
-        newErrorsLeftOut: 0, lastLook: nil),
+        newErrorsLeftOut: .none, lastLook: nil),
       "watching",
       "next look 2026-12-10T21:59:00Z; held back to judge the fixes of findings 4, 7"
     ),
     (
       .watching(
-        nextLookAt: now, waitsFor: [FindingID(rawValue: 4)], newErrorsLeftOut: 0,
+        nextLookAt: now, waitsFor: [FindingID(rawValue: 4)], newErrorsLeftOut: .none,
         lastLook: evidence(.none, pendingReports: 3)), "watching",
       "next look 2026-12-10T21:59:00Z: 60 of the 100 sessions sampled it needs, 3 reports unread; "
         + "held back to judge the fixes of findings 4"
     ),
     (
       .watching(
-        nextLookAt: now, waitsFor: [], newErrorsLeftOut: 0,
+        nextLookAt: now, waitsFor: [], newErrorsLeftOut: .none,
         lastLook: evidence(.none, of: .server(.windowStillOpen))), "watching",
       "next look 2026-12-10T21:59:00Z: 60 of the 100 root operations sampled a pass needs at its window's end"
     ),
     (
-      .watching(nextLookAt: now, waitsFor: [], newErrorsLeftOut: 280, lastLook: nil), "watching",
+      .watching(
+        nextLookAt: now, waitsFor: [],
+        newErrorsLeftOut: NewErrorsLeftOut(crashesAndHangs: 30, loggedErrors: 250), lastLook: nil),
+      "watching",
       "next look 2026-12-10T21:59:00Z; its last look left newError:280 with no finding: the daily pass opens those that go on, a few at a "
         + "time, and vigil groups --project shop --service ios lists them"
     ),

@@ -30,12 +30,17 @@ let isYetToJudge: SQL = """
   json_array_length(deploys.verification, '$.watching.waitsFor') = 0
   """
 
-/// Whether a row of `deploys` may yet open a group new in its release: its next look does, with the commits that may have
-/// brought it, whatever the verdict waits for, but where its last look left one out, as then none of its looks opens
-/// another (`maxNamedOfARule`).
+/// Whether a row of `deploys` may yet open a row of `groups` new in its release: its next look does, with the commits that
+/// may have brought it, whatever the verdict waits for, but where its last look left one of its kind out, as then none of
+/// its looks opens another (`maxNamedOfARule`).
 let isYetToOpenItsNew: SQL = """
-  json_extract(deploys.verification, '$.watching.newErrorsLeftOut') = 0
+  CASE WHEN \(sql: isLoggedError)
+  THEN json_extract(deploys.verification, '$.watching.newErrorsLeftOut.loggedErrors')
+  ELSE json_extract(deploys.verification, '$.watching.newErrorsLeftOut.crashesAndHangs') END = 0
   """
+
+/// Whether a row of `groups` is of the kind `FaultKind.loggedError`; each other is a crash's or a hang's.
+let isLoggedError: SQL = "groups.outcome = \(Outcome.loggedError.rawValue)"
 
 /// The minute a deploy's window after begins at. An app's release is a deploy once it is registered and live, so what its
 /// installs met before that is in no window, and no verdict judges it.

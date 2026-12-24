@@ -877,8 +877,9 @@ func risenFailures(_ operation: OperationWindow) -> Risen<Sampled>? {
   #expect(!isDecided(sessions: 5_000, rate: 0.1))
 }
 
-/// A rule of a look has room for so many subjects that findings name. Those a finding names already meet it whatever their
-/// count, and take their places; the most counted of the others open one, and of as many the first given.
+/// A rule of a look has room for so many subjects that findings name, half of it for the crashes and hangs of a rule of
+/// groups and half for the logged errors. Those a finding names already meet it whatever their count, and take their
+/// places; the most counted of the others open one, and of as many the first given.
 @Test func aRuleOpensTheMostCountedWhileItHasRoom() {
   func new(_ id: Int64, _ events: Int) -> Regression {
     .newError(
@@ -890,28 +891,42 @@ func risenFailures(_ operation: OperationWindow) -> Risen<Sampled>? {
       operation: OperationName(service: service, name: name), p95BeforeMicroseconds: 1,
       p95AfterMicroseconds: 9, runs: Sampled(records: runs))
   }
-  // 1 and 2 have a finding, 3 to 24 have none, and 24 was met the most
-  let errors =
-    [new(1, 1), new(2, 1)] + (3...23).map { new($0, 5) } + [new(24, 6)]
+  // 1 and 2 are crashes with a finding, 3 to 24 ones with none, and 24 was met the most; those past 100 are logged errors,
+  // each met more than any crash
+  let crashes = [new(1, 1), new(2, 1)] + (3...23).map { new($0, 5) } + [new(24, 6)]
+  let logged = (1...Int64(maxNamedOfAGroupKind) + 3).map { new(100 + $0, 1_000 - Int($0)) }
   let slow = (1...maxNamedOfARule + 1).map { slower("\($0)", $0) }
-  let settling = Settling(slow + errors) { regression in
-    [1, 2].contains { regression.subject == new($0, 0).subject }
+  func known(_ regression: Regression, named: [Int64]) -> KnownSubject {
+    guard case .newError(let group, _, _) = regression else {
+      return KnownSubject(kind: .operation, isNamed: false)
+    }
+    return KnownSubject(
+      kind: group.rawValue > 100 ? .loggedError : .crashOrHang,
+      isNamed: named.contains(group.rawValue))
   }
-  let room = maxNamedOfARule - 2
+  let unread = NewErrorsLeftOut(crashesAndHangs: 40, loggedErrors: 500)
+  let settling = Settling(slow + logged + crashes, unread: unread) { known($0, named: [1, 2]) }
+  let room = maxNamedOfAGroupKind - 2
   #expect(
     settling.named
       == [new(1, 1), new(2, 1), new(24, 6)] + (3..<3 + Int64(room) - 1).map { new($0, 5) }
-      + slow.dropFirst().reversed())
-  #expect(settling.leftOut == (3 + Int64(room) - 1...23).map { new($0, 5) } + [slow[0]])
+      + logged.prefix(maxNamedOfAGroupKind) + slow.dropFirst().reversed())
+  #expect(
+    settling.leftOut == (3 + Int64(room) - 1...23).map { new($0, 5) } + logged.suffix(3)
+      + [slow[0]])
+  let crashesLeft = 40 + crashes.count - maxNamedOfAGroupKind
+  #expect(
+    settling.newErrorsLeftOut == NewErrorsLeftOut(crashesAndHangs: crashesLeft, loggedErrors: 503))
   #expect(
     settling.asFound.counts == [
-      RuleCount(rule: .newError, found: errors.count, leftOut: errors.count - maxNamedOfARule),
+      RuleCount(
+        rule: .newError, found: crashes.count + logged.count + 540, leftOut: crashesLeft + 503),
       RuleCount(rule: .duration, found: slow.count, leftOut: 1),
     ])
   #expect(settling.asFound.regressions == settling.named + settling.leftOut)
   // a rule whose every subject has a finding leaves none out, however many
-  let all = Settling(errors) { _ in true }
+  let all = Settling(crashes, unread: .none) { known($0, named: Array(1...24)) }
   #expect(
-    all.named == errors.dropFirst(2).suffix(1) + errors.dropFirst(2).dropLast() + errors.prefix(2))
+    all.named == crashes.suffix(1) + crashes.dropFirst(2).dropLast() + crashes.prefix(2))
   #expect(all.leftOut.isEmpty)
 }

@@ -570,7 +570,9 @@ private func golden(_ name: String, recording markdown: String) throws -> String
   var lacking = evidence()
   lacking.pendingReports = .max
   lacking.unsymbolicated = Unsymbolicated(
-    errors: 1_000, missing: (0..<1_000).map { DebugID(kind: .elf, id: "\($0)\(long)") })
+    errors: 1_000,
+    missing: Listed(
+      (0..<maxMissingListed).map { DebugID(kind: .elf, id: "\($0)\(long)") }, of: 1_000))
   let slug = String(repeating: "s", count: maxNameLength)
   let wideTrace = SampleTrace(
     id: traceID, span: "0",

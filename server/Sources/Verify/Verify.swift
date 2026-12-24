@@ -43,7 +43,7 @@ public struct Windows: Equatable, Sendable {
   public var service: ServiceID
   public var before: Exposure
   public var after: Exposure
-  /// The groups with events in the deployed release in the window after.
+  /// The groups with events in the deployed release in the window after that a rule may find something of.
   public var groups: [GroupCount]
   /// The service's operations with a run in either window, read for a verdict alone.
   public var operations: [OperationWindow]
@@ -249,43 +249,85 @@ public func look(_ deploy: WatchedDeploy, now: Timestamp, windows: Windows) -> L
   return .decide(.inconclusive(reason: .deadline), evidence, found: [])
 }
 
-/// The most subjects of one rule's regressions that findings name once a look is done, those named before it among them: a
-/// look opens the rest of them, and as an app's key is enough to make any number of groups, and of operations up to
-/// `maxOperationNames`, no deploy's looks come to more. A guess, measured on no app: more than an agent works through before
-/// the daily pass has come round.
+/// The most subjects without a finding that one rule's looks at a deploy open findings of, less those the rule found that
+/// have one already: an app's key is enough to make any number of groups, and of operations up to `maxOperationNames`. It
+/// bounds no finding that follows one on its subject, as of an error that came back after its fix was verified: each deploy
+/// opens one at the most for a finding that an agent closed, so a stranger gets no more of them than agents closed. A
+/// guess, measured on no app: more than an agent works through before the daily pass has come round.
 public let maxNamedOfARule = 20
 
+/// Of a rule's places, those of the groups of one kind: a stranger's logged errors, or an honest release's, take none of
+/// the crashes' and hangs'.
+public let maxNamedOfAGroupKind = maxNamedOfARule / 2
+
+/// The places a rule's subjects of the kind have.
+private func places(of kind: FaultKind) -> Int {
+  switch kind {
+  case .crashOrHang, .loggedError: maxNamedOfAGroupKind
+  case .operation: maxNamedOfARule
+  }
+}
+
+/// What a look knows of a regression's subject.
+public struct KnownSubject: Equatable, Sendable {
+  public var kind: FaultKind
+  /// A finding names it.
+  public var isNamed: Bool
+
+  public init(kind: FaultKind, isNamed: Bool) {
+    self.kind = kind
+    self.isNamed = isNamed
+  }
+}
+
 /// What a look does with what it found: each regression whose subject a finding names meets that finding, and of the
-/// others those counted most get one of their own while their rule has room.
+/// others those counted most get one of their own while their kind has room in their rule.
 public struct Settling: Equatable, Sendable {
-  /// Those that meet a finding or open one, rule by rule, those with one first, each of the two the most counted first.
+  /// Those that meet a finding or open one, rule by rule, those with one first, then kind by kind, the most counted first.
   public var named: [Regression]
   /// Those that open none, in the same order.
   public var leftOut: [Regression]
+  /// The new errors that open none: those of `leftOut`, and those past them that the look counted alone.
+  public var newErrorsLeftOut: NewErrorsLeftOut
+  /// How many each rule found, of the rules that found any.
+  public var counts: [RuleCount]
 
-  public init(_ found: [Regression], isNamed: (Regression) -> Bool) {
-    (named, leftOut) = ([], [])
+  /// `unread` are the new errors without a finding that the look counted and did not read.
+  public init(
+    _ found: [Regression], unread: NewErrorsLeftOut, subject: (Regression) -> KnownSubject
+  ) {
+    (named, leftOut, newErrorsLeftOut, counts) = ([], [], unread, [])
     for rule in LookRule.allCases {
       // the first of as many comes first, so a look made again opens the same
       let ofIt = found.filter { $0.rule == rule }.enumerated()
         .sorted { ($1.element.countToRankBy, $0.offset) < ($0.element.countToRankBy, $1.offset) }
-        .map(\.element)
-      let (met, others) = (ofIt.filter(isNamed), ofIt.filter { !isNamed($0) })
-      let room = max(0, maxNamedOfARule - met.count)
-      named += met + others.prefix(room)
-      leftOut += others.dropFirst(room)
+        .map { (regression: $0.element, known: subject($0.element)) }
+      named += ofIt.filter(\.known.isNamed).map(\.regression)
+      var left = rule == .newError ? unread.count : 0
+      for kind in FaultKind.allCases {
+        let ofKind = ofIt.filter { $0.known.kind == kind }
+        let others = ofKind.filter { !$0.known.isNamed }.map(\.regression)
+        let room = max(0, places(of: kind) - (ofKind.count - others.count))
+        let without = others.dropFirst(room)
+        named += others.prefix(room)
+        leftOut += without
+        left += without.count
+        switch (rule, kind) {
+        case (.newError, .crashOrHang): newErrorsLeftOut.crashesAndHangs += without.count
+        case (.newError, .loggedError): newErrorsLeftOut.loggedErrors += without.count
+        default: break
+        }
+      }
+      let whole = ofIt.count + (rule == .newError ? unread.count : 0)
+      if whole > 0 {
+        counts.append(RuleCount(rule: rule, found: whole, leftOut: left))
+      }
     }
   }
 
   /// What a verdict stores of it.
   public var asFound: Found {
-    Found(
-      regressions: Array((named + leftOut).prefix(maxListedRegressions)),
-      counts: LookRule.allCases.compactMap { rule in
-        let (named, left) = (named.count { $0.rule == rule }, leftOut.count { $0.rule == rule })
-        return named + left > 0
-          ? RuleCount(rule: rule, found: named + left, leftOut: left) : nil
-      })
+    Found(regressions: Array((named + leftOut).prefix(maxListedRegressions)), counts: counts)
   }
 }
 

@@ -14,6 +14,7 @@ public struct DueDeploy: Equatable, Sendable {
 /// One group's events in a look's windows.
 public struct GroupWindowCount: Equatable, Sendable {
   public var group: GroupID
+  public var kind: FaultKind
   /// Its first production report is in the deployed release.
   public var isNew: Bool
   /// Its newest finding no look of this deploy opened was verified by an earlier deploy, and not error_rate's.
@@ -22,6 +23,13 @@ public struct GroupWindowCount: Equatable, Sendable {
   public var isNamed: Bool
   public var before: Int
   public var after: Int
+}
+
+/// The groups with events in a look's window after, as far as the look has a use for them.
+public struct WindowGroups: Equatable, Sendable {
+  public var read: [GroupWindowCount]
+  /// The new ones without a finding that are not in `read`, each with no more events than those of its kind there.
+  public var unread: NewErrorsLeftOut
 }
 
 /// What a deploy's range is computed from.
@@ -131,18 +139,35 @@ extension ReadTx {
     return try Exposure(sums: row).units
   }
 
-  /// Each group with events of `deploy`'s release in the minutes `after`, with its events in the service's other
-  /// releases in the minutes `before`, by group id.
-  public func groupWindowCounts(
-    deploy: DeployID, release: ReleaseID, before: ClosedRange<Int64>, after: ClosedRange<Int64>
-  ) throws -> [GroupWindowCount] {
-    try db.rows(
-      groupWindowCountsQuery(deploy: deploy, release: release, before: before, after: after)
-    ).map {
-      GroupWindowCount(
-        group: try $0.raw("id"), isNew: try $0["is_new"], wasVerified: try $0["was_verified"],
-        isNamed: try $0["is_named"], before: try $0["before"], after: try $0["after"])
+  /// The groups with events of `deploy`'s release in the minutes `after`, by id, with their events in the service's other
+  /// releases in the minutes `before`: those a finding names; of those new in the release that none names the
+  /// `newOfAKind` of each kind with the most events, and how many more there are; and of the older ones those with events
+  /// enough to have risen (`roseMinCount`). An app's key is enough to make any number of groups, so what a look has no
+  /// use for is left to the query.
+  public func windowGroups(
+    deploy: DeployID, release: ReleaseID, before: ClosedRange<Int64>, after: ClosedRange<Int64>,
+    newOfAKind: Int
+  ) throws -> WindowGroups {
+    var groups = WindowGroups(read: [], unread: .none)
+    for row in try db.rows(
+      windowGroupsQuery(
+        deploy: deploy, release: release, before: before, after: after, newOfAKind: newOfAKind))
+    {
+      let kind = FaultKind(ofGroup: try row.raw("outcome"))
+      groups.read.append(
+        GroupWindowCount(
+          group: try row.raw("id"), kind: kind, isNew: try row["is_new"],
+          wasVerified: try row["was_verified"], isNamed: try row["is_named"],
+          before: try row["before"], after: try row["after"]))
+      // each of its kind's says the same
+      let more: Int = try row["more"]
+      switch kind {
+      case .loggedError: groups.unread.loggedErrors = max(groups.unread.loggedErrors, more)
+      case .crashOrHang, .operation:
+        groups.unread.crashesAndHangs = max(groups.unread.crashesAndHangs, more)
+      }
     }
+    return groups
   }
 
   /// What the findings of the service's operations name, each once: an operation has a finding for each of its faults.
@@ -280,20 +305,30 @@ func deploysRangedByQuery(_ release: ReleaseID) -> SQL {
   """
 }
 
-/// The read of `ReadTx.groupWindowCounts`, in the transaction a look moves findings in. The groups with events are read
-/// first, and by themselves, and the findings once for all of them: the groups whose newest is a verified error are a list
-/// SQLite makes once and seeks each group in.
-func groupWindowCountsQuery(
-  deploy: DeployID, release: ReleaseID, before: ClosedRange<Int64>, after: ClosedRange<Int64>
+/// The read of `ReadTx.windowGroups`. The groups with events are read first, and by themselves, and the findings once for
+/// all of them: the groups they name, and those whose newest is a verified error, are lists SQLite makes once and seeks
+/// each group in. `more`
+/// is, of a group new and without a finding, how many of its kind are past the first `newOfAKind`.
+func windowGroupsQuery(
+  deploy: DeployID, release: ReleaseID, before: ClosedRange<Int64>, after: ClosedRange<Int64>,
+  newOfAKind: Int
 ) -> SQL {
   """
   WITH met AS MATERIALIZED (SELECT group_id, SUM(count) AS events FROM error_minutes
   WHERE release_id = \(release.rawValue)
-  AND minute BETWEEN \(after.lowerBound) AND \(after.upperBound) GROUP BY group_id)
-  SELECT groups.id, groups.first_release_id = \(release.rawValue) AS is_new,
+  AND minute BETWEEN \(after.lowerBound) AND \(after.upperBound) GROUP BY group_id),
+  seen AS (SELECT groups.id, groups.outcome, groups.first_release_id = \(release.rawValue) AS is_new, met.events,
+  groups.id IN (SELECT json_extract(subject, '$.group.id') FROM findings
+  WHERE json_extract(subject, '$.group.id') IS NOT NULL) AS is_named, \(sql: isLoggedError) AS is_logged
+  FROM met JOIN groups ON groups.id = met.group_id),
+  ranked AS (SELECT *, is_new AND NOT is_named AS is_unnamed_new,
+  ROW_NUMBER() OVER (PARTITION BY is_new AND NOT is_named, is_logged ORDER BY events DESC, id) AS place,
+  COUNT(*) OVER (PARTITION BY is_new AND NOT is_named, is_logged) AS of_its_kind
+  FROM seen WHERE is_new OR is_named OR events >= \(roseMinCount))
+  SELECT id, outcome, is_new, is_named, events AS after,
+  IIF(is_unnamed_new, MAX(0, of_its_kind - \(newOfAKind)), 0) AS more,
   -- not a logged error's, whose fix leaves a rate as error_rate's does
-  groups.outcome <> \(Outcome.loggedError.rawValue)
-  AND groups.id IN (SELECT json_extract(subject, '$.group.id') FROM findings
+  NOT is_logged AND id IN (SELECT json_extract(subject, '$.group.id') FROM findings
   WHERE id IN (SELECT MAX(id) FROM findings WHERE json_extract(subject, '$.group.id') IS NOT NULL
   -- not a finding this deploy's own regression stands for (whoever opened it): the group's state before it
   AND COALESCE(json_extract(evidence, '$.regression.deploy'), 0) <> \(deploy.rawValue)
@@ -304,13 +339,9 @@ func groupWindowCountsQuery(
   AND (SELECT json_extract(entry, '$.moved._0.fixed.commit') FROM finding_log WHERE finding_id = findings.id
   AND json_extract(entry, '$.moved._0.fixed.commit') IS NOT NULL ORDER BY id DESC LIMIT 1)
   IN (\(sql: registeredCommits(of: release)))) AS was_verified,
-  (SELECT COALESCE(SUM(count), 0) FROM error_minutes WHERE group_id = groups.id
+  (SELECT COALESCE(SUM(count), 0) FROM error_minutes WHERE group_id = ranked.id
   AND release_id <> \(release.rawValue)
-  AND minute BETWEEN \(before.lowerBound) AND \(before.upperBound)) AS before,
-  met.events AS after,
-  -- the + leaves the id without its column's affinity, which the index's expression has not: with it, each group reads
-  -- every finding
-  EXISTS (SELECT 1 FROM findings WHERE json_extract(subject, '$.group.id') = +groups.id) AS is_named FROM met JOIN groups ON groups.id = met.group_id
-  ORDER BY groups.id
+  AND minute BETWEEN \(before.lowerBound) AND \(before.upperBound)) AS before
+  FROM ranked WHERE NOT is_unnamed_new OR place <= \(newOfAKind) ORDER BY id
   """
 }

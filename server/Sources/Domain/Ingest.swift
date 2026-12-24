@@ -119,16 +119,33 @@ public enum UnknownRange: String, Sendable, Codable, CaseIterable {
 public enum Verification: Equatable, Sendable, Codable {
   /// `waitsFor` are the fixes its verdict is held back for, its sessions otherwise enough (`isWorthWaitingFor`).
   /// `newErrorsLeftOut` are the groups new in its release that its last look opened no finding of (`maxNamedOfARule`): while
-  /// there is one, the daily pass takes the release's new groups, as no look of the deploy opens another.
+  /// there is one of a kind, the daily pass takes the release's new groups of that kind, as no look of the deploy opens
+  /// another.
   /// `lastLook` is what that look compared, which says what the verdict waits for; nil until the first.
   case watching(
-    nextLookAt: Timestamp, waitsFor: [FindingID], newErrorsLeftOut: Int, lastLook: Evidence?)
+    nextLookAt: Timestamp, waitsFor: [FindingID], newErrorsLeftOut: NewErrorsLeftOut,
+    lastLook: Evidence?)
   case decided(verdict: Verdict, evidence: Evidence, found: Found)
 
   /// A deploy no look was at yet, the first at `firstLookAt`.
   public static func made(firstLookAt: Timestamp) -> Verification {
-    .watching(nextLookAt: firstLookAt, waitsFor: [], newErrorsLeftOut: 0, lastLook: nil)
+    .watching(nextLookAt: firstLookAt, waitsFor: [], newErrorsLeftOut: .none, lastLook: nil)
   }
+}
+
+/// How many groups new in a deploy's release no finding names, by the kinds whose places are parted.
+public struct NewErrorsLeftOut: Equatable, Sendable, Codable {
+  public var crashesAndHangs: Int
+  public var loggedErrors: Int
+
+  public init(crashesAndHangs: Int, loggedErrors: Int) {
+    self.crashesAndHangs = crashesAndHangs
+    self.loggedErrors = loggedErrors
+  }
+
+  public static let none = NewErrorsLeftOut(crashesAndHangs: 0, loggedErrors: 0)
+
+  public var count: Int { crashesAndHangs + loggedErrors }
 }
 
 /// A deploy whose verification still looks, as the rules read it: what its window after ends at.
@@ -214,9 +231,9 @@ public struct Unsymbolicated: Equatable, Sendable, Codable {
   /// evidence stores them and an app's key is enough to send an error that lacks any file.
   public var missing: Listed<DebugID>
 
-  public init(errors: Int, missing: [DebugID]) {
+  public init(errors: Int, missing: Listed<DebugID>) {
     self.errors = errors
-    self.missing = Listed(Array(missing.prefix(maxMissingListed)), of: missing.count)
+    self.missing = missing
   }
 
   public static let none = Unsymbolicated(errors: 0, missing: [])
@@ -228,7 +245,7 @@ public let maxMissingListed = 20
 /// What a verdict's rules found, by what each names: the list a deploy holds once, as the log of a finding holds the
 /// regression of its own subject.
 public struct Found: Equatable, Sendable, Codable {
-  /// Those a finding names first, then those left out, of each rule in turn, the most counted first, up to
+  /// Those a finding names first, then the first of those left out, of each rule in turn, the most counted first, up to
   /// `maxListedRegressions` of them.
   public var regressions: [Regression]
   /// How many each rule found, of the rules that found any.

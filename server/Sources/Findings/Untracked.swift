@@ -7,18 +7,12 @@ public let untrackedPerProject = 3
 
 /// A group or an operation no finding named, as the daily pass reads it.
 public struct UntrackedCandidate: Equatable, Sendable {
-  /// Which wait behind which, in order: an app that logs many errors, or whose operations fail often, holds no crash
-  /// back.
-  public enum Kind: Int, Equatable, Sendable {
-    case crashOrHang, loggedError, operation
-  }
-
   public var week: Untracked
-  public var kind: Kind
+  public var kind: FaultKind
   /// It has events in a release whose deploy, no baseline, is yet to judge it: that verdict's finding names suspects.
   public var isJudgedByAWatchingDeploy: Bool
 
-  public init(week: Untracked, kind: Kind, isJudgedByAWatchingDeploy: Bool) {
+  public init(week: Untracked, kind: FaultKind, isJudgedByAWatchingDeploy: Bool) {
     self.week = week
     self.kind = kind
     self.isJudgedByAWatchingDeploy = isJudgedByAWatchingDeploy

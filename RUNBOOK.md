@@ -630,7 +630,8 @@ compares them with the server's events.
   server/Sources/Domain/Report.swift). `neverEnded` is one whose readings ended vigil, each said by `worker: reading did not end`.
 - `worker: deleted meanwhile` (`report`): its project was deleted, or the sweep took it, before its read.
 - `verify: found` (`deploy`, `findings`, `left_out`): a look opened findings before its verdict; `left_out` how many new
-  errors it saw that no finding names, as a rule has room for `maxNamedOfARule`: the daily pass takes them. A look that opened none has no
+  errors it saw that no finding names, as a rule has room for `maxNamedOfARule`, half of it for crashes and hangs and half
+  for logged errors: the daily pass takes them. A look that opened none has no
   such line, whatever it left: `vigil status` says the number of the last look.
 - `verdict` (`deploy`, `verdict`, `before_sessions_sampled`?, `after_sessions_sampled`?,
   `before_root_operations_sampled`?, `after_root_operations_sampled`?, `holds_a_whole_day`?, `regressions`, `left_out`,

@@ -29,7 +29,7 @@ extension Service {
             week: Untracked(
               subject: .group($0.group, installs: $0.installs), events: $0.events,
               exposure: $0.units, from: weekFrom, to: now),
-            kind: $0.outcome == .loggedError ? .loggedError : .crashOrHang,
+            kind: FaultKind(ofGroup: $0.outcome),
             isJudgedByAWatchingDeploy: $0.isJudgedByAWatchingDeploy)
         }
         let operations = try tx.read.unnamedOperationWeeks(
