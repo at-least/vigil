@@ -956,7 +956,8 @@ struct ProjectCommand: AsyncParsableCommand {
       }
       print(
         "deleted \(slug), its files, keys and rows: rows=\(deleted.rows) pages=\(deleted.pages) "
-          + "duration_ms=\(milliseconds(ContinuousClock.now - began))")
+          + "duration_ms=\(milliseconds(ContinuousClock.now - began)) "
+          + "longest_page_ms=\(milliseconds(deleted.longestPage))")
     }
   }
 }

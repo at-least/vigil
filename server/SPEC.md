@@ -1442,10 +1442,16 @@ installs.
   no batch in part; the counts go after them, each row with all that was counted in its minute, and what reads minutes
   one by one (a look, `status`, an agent's window) asks for none before the bound, while a brief adds up those there are.
   The bodies' directories go last, each found by its own name.
-- `project delete` goes in the same pages, each table before those its rows refer to (`tablesOfAProject`): the project's
-  files, then its keys, so no batch comes after them, its findings, which a list of every project's reads with the group
-  or the service each is of, its other rows, and last its own row, with what came meanwhile. It is a
-  process of its own beside `serve`, so it leaves the writer free between two pages (`pauseBetweenPages`).
+- `project delete` goes in pages of as many rows, each table before those its rows refer to (`tablesOfAProject`): the project's
+  files, then its keys, so no batch that asks after them is let in, its findings, which a list of every project's reads
+  with the group or the service each is of, its other rows, and last its own row, with what came meanwhile, a batch that
+  was let in before the keys went too. An app's key makes any number of groups and of releases, so a page reads as few of
+  them as it may delete, and what refers to those goes with them; every project's deploys it goes through whole, as those
+  are few. It is a
+  process of its own beside `serve`, so it leaves the writer free between two pages (`pauseBetweenPages`). Until it has
+  ended, `status` lists the project and answers from what is left: `noDeploy` for a service that had some, `noSignal` once
+  its services are gone, `unregistered` and gaps for releases whose later deploys are gone, reports with no body. Every such
+  line of it is the deletion's, and calls for nothing.
 
 ### 6.4 Deploys and verification
 

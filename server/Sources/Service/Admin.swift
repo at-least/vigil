@@ -89,34 +89,41 @@ extension Service {
 
   /// Deletes the project's files, keys and rows, the rows `rowsAPage` at a time, and its own row last, so the project is
   /// there until all else of it is gone, and a deletion that failed or was killed midway is ended by the same command run
-  /// again. Answers how many rows went, in how many pages.
-  public func deleteProject(slug: String) async throws(AdminRefusal) -> (rows: Int, pages: Int) {
+  /// again.
+  public func deleteProject(slug: String) async throws(AdminRefusal) -> Deletion {
     try await admin {
       let project = try await existing(slug)
-      var (rows, pages) = (0, 0)
+      var deletion = Deletion()
+      let clock = ContinuousClock()
       do {
         // most of them before the last transaction, which holds the writer
         try blobs.deleteBodies(of: project.id)
+        var began = clock.now
+        func ended() { deletion.longestPage = max(deletion.longestPage, clock.now - began) }
         while true {
+          began = clock.now
           let page = try await store.write { tx in
             try tx.deletePage(of: project.id, rows: rowsAPage)
           }
+          ended()
           guard page > 0 else { break }
-          rows += page
-          pages += 1
+          deletion.rows += page
+          deletion.pages += 1
           try await Task.sleep(for: pauseBetweenPages)
         }
         let blobs = self.blobs
+        began = clock.now
         try await store.write { tx in
           // and those that came since: an upload places its file in a write transaction, so after this one, where its
           // project is gone, it places none
           try blobs.deleteBodies(of: project.id)
           try tx.deleteProject(project.id)
         }
+        ended()
       } catch {
         throw AdminRefusal.projectNotDeleted(slug: slug, String(describing: error))
       }
-      return (rows, pages)
+      return deletion
     }
   }
 
@@ -292,6 +299,16 @@ extension Service {
 
 /// How long a project's deletion leaves the writer free between two pages: the command is a process of its own beside
 /// `serve`, whose write waits by asking again, at most 100 ms apart (OneSQLite's `BusyWait`), so one that waited while a
-/// page was deleted has the writer before the next. Of the 2 min 16 s that the deletion of a project of 1.9 million rows
-/// took, where `passRunsLongAfter` says, most were these.
+/// page was deleted has the writer before the next. Of the 5 min 29 s that the deletion of a project of a million groups and 4
+/// million rows took, 3 min 40 s were these.
 let pauseBetweenPages: Duration = .milliseconds(110)
+
+/// What the deletion of a project deleted, but for its own row and what went with that.
+public struct Deletion: Sendable {
+  public var rows = 0
+  /// The transactions that deleted `rows`.
+  public var pages = 0
+  /// The longest that one of its transactions took, the last with the project's own row among them, with its wait for the
+  /// writer: as long a write of `serve` may have waited for it.
+  public var longestPage = Duration.zero
+}

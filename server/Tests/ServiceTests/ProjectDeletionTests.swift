@@ -106,8 +106,8 @@ private func symbolFiles(_ service: Service) throws -> [String] {
   }
 }
 
-/// The command is a process of its own beside serve: a write of serve's that waits has the writer between two pages, long
-/// before the project is gone, and none of the project's keys is left by then. A deletion that is ended midway leaves the
+/// The command is a process of its own beside serve: a write of serve's that waits has the writer between two pages, at the
+/// latest after a few, as a machine under load asks for it late, and none of the project's keys is left by then. A deletion that is ended midway leaves the
 /// project, which the same command then deletes.
 @Test func aProjectIsDeletedInPagesBesideServesWrites() async throws {
   try await withService { service, app, _ in
@@ -125,15 +125,22 @@ private func symbolFiles(_ service: Service) throws -> [String] {
     }
     let deletion = Task { try await command.deleteProject(slug: "shop") }
     #expect(try await becomesTrue(isBegun))
+    func batchesLeft() async throws -> Int {
+      try await service.store.storedRows("batches", ["batch_id"]).count
+    }
+    let before = try await batchesLeft()
     try await service.store.write { tx in _ = try tx.insertProject(slug: "meanwhile") }
-    let left = try await service.store.storedRows("batches", ["batch_id"]).count
-    #expect((1..<12 * rowsAPage).contains(left), "\(left)")
+    let after = try await batchesLeft()
+    // a page may go while the batches are counted too
+    #expect(before - after <= 4 * rowsAPage, "\(before) to \(after)")
+    #expect(after > 0)
     deletion.cancel()
     await #expect(throws: AdminRefusal.self) { try await deletion.value }
     #expect(try await service.project(slug: "shop") != nil)
     let rest = try await command.deleteProject(slug: "shop")
     #expect(rest.rows > 0)
     #expect(rest.pages > 0)
+    #expect(rest.longestPage > .zero)
     await command.close()
     let projects = try await service.store.storedRows("projects", ["slug"])
     #expect(projects == [["TEXT meanwhile"]])

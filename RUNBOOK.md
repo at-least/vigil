@@ -547,7 +547,11 @@ another machine.
   file whose upload was not answered, which the same upload sent again replaces, and the temporary file of one cut
   midway, which the next start deletes (`serve: interrupted uploads deleted`).
 - A `project delete` killed, or stopped by a file or the database: the project is there, and some or all of its files,
-  keys and rows may be gone, so its apps may be refused already. The same command run again ends it.
+  keys and rows may be gone, so its apps may be refused already. The same command run again ends it. Until then, and while
+  one runs, `vigil status` lists the project and answers from what is left: `noDeploy` for a service that had deploys,
+  `noSignal` once its services are gone, `unregistered` and gaps in the setup item for its old releases, as the deploys that
+  replaced them are gone, and reports whose body is missing (`worker: not read`, `bodyMissing`). Every line of that project is
+  the deletion's, and calls for nothing: no release of it is registered.
 - A full disk: ingest answers 500 (the SDK keeps its batch and sends it again), reads go on, and with
   space back it goes on without a restart.
 

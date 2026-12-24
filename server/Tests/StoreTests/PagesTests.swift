@@ -292,21 +292,29 @@ private func reads(_ store: Store, _ statement: SQL) async throws -> [String] {
       pragma_foreign_key_list(made.name) AS held WHERE made.type = 'table'
       """
     ).map { $0.map { String($0.dropFirst("TEXT ".count)) } }
-    let order = tablesOfAProject.map(\.name) + ["projects"]
+    let order = tablesOfAProject.flatMap { $0.referring.map(\.name) + [$0.name] } + ["projects"]
     #expect(order.sorted() == Set(keys.joined()).sorted())
     for key in keys where key[0] != key[1] {
       let (child, parent) = (order.firstIndex(of: key[0]), order.firstIndex(of: key[1]))
       #expect(try #require(child) < #require(parent), "\(key)")
     }
-    for table in tablesOfAProject {
-      let steps = try await reads(
-        store, table.deletion(of: ProjectID(rawValue: 1), limit: 10))
-      // the columns that ForeignKeyTests names as those that need no index
+    let project = ProjectID(rawValue: 1)
+    let deletions = tablesOfAProject.flatMap { table in
+      table.referring.map { ($0.name, $0.deletion(of: table.first(10, of: project), limit: 10)) }
+        + [(table.name, table.deletion(of: project, limit: 10))]
+    }
+    for (table, deletion) in deletions {
+      let steps = try await reads(store, deletion)
+      // the columns that ForeignKeyTests names as those that need no index, the deploys, which are few, and the page's own
+      // list
       let read = steps.filter { step in
         step.hasPrefix("SCAN ")
-          && !["ingest_keys", "service_days", "(subquery"].contains { step.hasPrefix("SCAN \($0)") }
+          && !["ingest_keys", "service_days", "deploys USING COVERING INDEX", "(subquery"].contains
+          {
+            step.hasPrefix("SCAN \($0)")
+          }
       }
-      #expect(read.isEmpty, "\(table.name): \(steps)")
+      #expect(read.isEmpty, "\(table): \(steps)")
     }
   }
 }
@@ -333,5 +341,49 @@ private func reads(_ store: Store, _ statement: SQL) async throws -> [String] {
     #expect(alone.allSatisfy(ofBoth.contains))
     try await store.write { tx in try tx.deleteProject(projects[1]) }
     #expect(try await store.everything(leaving: ["sqlite_sequence"]) == alone)
+  }
+}
+
+/// An app's key makes any number of groups and of releases, so a page looks at the first few alone: at each, no more of
+/// them than it has rows have lost some of what refers to them and are there still.
+@Test func whatRefersToAGroupOrAReleaseGoesWithIt() async throws {
+  try await withStore { store, _ in
+    let project = try await store.write { tx in
+      let project = try tx.fill("a", batches: 1)
+      try tx.db.execute(
+        """
+        WITH RECURSIVE n(i) AS (SELECT 2 UNION ALL SELECT i + 1 FROM n WHERE i < 40)
+        INSERT INTO releases (service_id, version, build) SELECT 1, 'made ' || i, '' FROM n
+        """)
+      try tx.db.execute(
+        """
+        INSERT INTO groups (service_id, fingerprint, title, outcome, first_release_id)
+        SELECT 1, 'made ' || id, 't', 'crash', id FROM releases WHERE version LIKE 'made %'
+        """)
+      for statement: SQL in [
+        "INSERT INTO group_shares SELECT id, 'os', '17', 1 FROM groups WHERE title = 't' AND fingerprint LIKE 'made %'",
+        "INSERT INTO group_shares SELECT id, 'os', '18', 1 FROM groups",
+        "INSERT INTO release_debug_ids SELECT id, 'elf', '0b', 'x' FROM releases",
+        "INSERT INTO release_debug_ids SELECT id, 'elf', '0c', 'x' FROM releases",
+      ] { try tx.db.execute(statement) }
+      return project
+    }
+    func begun(_ table: SQL, _ referring: SQL, by column: SQL) async throws -> Int {
+      try await store.read { tx in
+        try tx.db.value(
+          """
+          SELECT COUNT(*) FROM \(sql: table) AS there
+          WHERE (SELECT COUNT(*) FROM \(sql: referring) WHERE \(sql: column) = there.id) < 2
+          """) ?? 0
+      }
+    }
+    var pages = 0
+    while try await store.write({ tx in try tx.deletePage(of: project, rows: 5) }) > 0 {
+      pages += 1
+      #expect(try await begun("groups", "group_shares", by: "group_id") <= 5, "page \(pages)")
+      #expect(
+        try await begun("releases", "release_debug_ids", by: "release_id") <= 5, "page \(pages)")
+    }
+    #expect(pages > 40)
   }
 }

@@ -25,8 +25,10 @@ public struct Swept: Equatable, Sendable {
 }
 
 /// The most rows a page of the sweep deletes of each table of what batches brought (`arrivedTables`), but for a batch of
-/// more, which is a page of its own, or of the counts together, and the most a page of a project's deletion does. Measured
-/// where `passRunsLongAfter` says: a page of a sweep took 16 ms.
+/// more, which is a page of its own, or of the counts together; and the most that a page of a project's deletion deletes of
+/// all its tables together, of which it lists as many rows at the most to find those that refer to them. Measured on the
+/// machine that `passRunsLongAfter` names: a page of a sweep took 16 ms, and one of the deletion of a project of a million
+/// groups, each with two shares and a release, 54 ms, the longest 637 ms.
 public let rowsAPage = 2_000
 
 /// The deploys, no baseline, that are yet to judge what their releases met, so a group or an operation of theirs is left to
