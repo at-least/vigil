@@ -607,8 +607,8 @@ such a file.
   of it. `project create` says so beside the call it prints, and RUNBOOK.md's Install step 4 gives the way past the
   proxy.
 - `POST /api/v1/releases?project=&service=&version=&build=` (a server's without `build`) with the commits, newest first,
-  as the body, one whole SHA (40 or 64 hex digits) a line as `git log --format=%H -n 1000` prints them (LF or CRLF), a
-  line of anything else refused: a registration. The step needs no previous release's name: a range starts after the
+  as the body, one whole SHA (40 or 64 hex digits) a line as `gitLogOfARelease` (server/Sources/Domain/Ingest.swift) prints them (LF or
+  CRLF), a line of anything else refused: a registration. The step needs no previous release's name: a range starts after the
   previous deploy's newest commit, of the same service, which must be among them. An app's release step sends it last,
   so a release whose symbol files were refused is not registered; a server's deploy step sends it before the new release
   starts, so the deploy its first production record or settings call makes has its range. It never makes a deploy, and
@@ -851,7 +851,10 @@ no quote.
   and `meta.retry_after_seconds` in the body (and in `Retry-After`), since MCP hands a model the body alone. A tool's
   refusal, and every other route's, says a caller's text back as an answer does a client's, quoted and cut
   (`shownArgument`), an argument's name in `source.parameter` too where the tool takes none of that name: an agent passes
-  on what it read, and a call holds up to its route's bound of it. `code` is an enum, `ErrorCode` in server/Sources/HTTP/Errors.swift, which lists them: `QUERY_TIMEOUT` is
+  on what it read, and a call holds up to its route's bound of it. What a query searches for (`Parameter.Kind.searched`), which an
+  agent takes from what a user said, is in no line of the journal, though a refusal says it back: the `tool` line of a refused call has the
+  refusal's words without it, of one that the database had no time for what it asked too, and the names of the searched arguments left out
+  (`ToolCalled`). `code` is an enum, `ErrorCode` in server/Sources/HTTP/Errors.swift, which lists them: `QUERY_TIMEOUT` is
   never retried unchanged, `BUSY` is retried after its time. Its privacy thresholds and noise are not taken: they would
   hide what debugging needs.
 - Agent reads run on the pool's read-only connections, each interrupted past `queryTimeLimit` and answered
@@ -1142,8 +1145,9 @@ line past `longLineBytes` has each of its texts cut where it is written, and one
 journald takes as one entry even so (`maxLineBytes`) keeps its `time`, `level` and `msg`. No line holds a
 character that a terminal acts on: it is written through what an answer is (`shownJSON`). Every line on stdout is JSON with `time` (UTC to the millisecond, `2026-12-11T07:27:18.123Z`, so the lines
 of one second keep their order), `level` and `msg`; a line the journal does not take (a full disk, a reader gone) is
-dropped, and serve ignores SIGPIPE, so no write of a line ends the server; one line is written at a time, stderr's among
-them, so none is cut by another task's: the server's own lines are typed events
+dropped, and serve ignores SIGPIPE, so no write of a line ends the server; one line is written at a time, so none is cut
+by another task's. An event that JSON does not hold (a number that is none) is lost but for its `msg`, which an `error` line of the journal's own
+form says with the field at fault (`journal: line not encoded`). The server's own lines are typed events
 written by `journal(_:)`, each a `JournalEvent` whose type says its level, so none is written without one: `error` for a
 failure of the server's or of what it depends on (a 500, a pass the database stopped, a read that failed), `warning` for
 what a person should look at (`serve: test levers set` at a start with a test's lever set, a pass running long),
@@ -2009,7 +2013,7 @@ Each was met in the Go server this one replaces or in the Swift ports, but 16, w
   the unit's umask, with the unit's variables and none of the machine's, serve listens, the database is 0640, a project is created, RUNBOOK.md's
   deploy-check batch is answered 200 and an old format's 400, `/health` and the status tool (asked with a token made there) answer, SIGTERM ends it
   with 0, the journal holds no line of the level `error` or `critical` (swift-log's, which a library may write), and its
-  standard error holds nothing, where serve says that a line of the journal is lost. `--in-debian` adds the same run
+  standard error holds nothing. `--in-debian` adds the same run
   alone in a bare `debian:trixie` container holding only the run section's packages, as an account without rights and with
   the container's variables;
   RUNBOOK.md's install step runs it before the binary is copied. Neither is part of the gate: the release build takes 20 s when nothing
@@ -2239,7 +2243,8 @@ What the server or an SDK needs is taken in this order:
    `initNamesWhatStandsWhereTheDatabaseIsWanted`, `projectCreateNeedsAPublicURLAppsCanReach`,
    `whatVigilCreatesOnlyItsUserAndGroupRead`, `serveDeletesWhatAKilledUploadLeftAtItsStart`,
    `tokensAreShownOnce`, `everyRouteAnswersTheErrorShape`, `aMissingParameterIsRequiredOnEveryPath`,
-   `mcpKeepsNumbersAsWritten`, `everyToolCallIsCounted`, `aProjectsAndATokensNameAreLettersDigitsAndHyphens`,
+   `mcpKeepsNumbersAsWritten`, `everyToolCallIsCounted`, `anMCPRequestThatDoesNotReadIsAnsweredWhereItWentWrong`,
+   `aRefusedToolCallSaysWhyInTheJournalAndNeverTheTextSearchedFor`, `aProjectsAndATokensNameAreLettersDigitsAndHyphens`,
    `aRefusalInTheJournalNamesItsProjectAndItsToken`,
    `healthAnswers503WhileTheWriterFailsThoughReadersAnswer`, `aDatabaseLeverThatIsNoAbsolutePathIsRefused`,
    `aStopIsNoFailureInTheJournal`, `theTestLeversSetAreAWarningAtStart`, `aLogLevelThatIsNoLevelIsRefused`,

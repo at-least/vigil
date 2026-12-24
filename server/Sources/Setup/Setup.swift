@@ -67,7 +67,7 @@ extension Gap {
         case .app: ("the release step registers the release last", "&build=<build>")
         case .server: ("the deploy step registers the release before it starts", "")
         }
-      return "\(step): git log --format=%H -n 1000 posted to "
+      return "\(step): \(gitLogOfARelease) posted to "
         + "/api/v1/releases?project=\(slug)&service=\(service)&version=<version>\(build) with a ci token"
     case .noSymbolFile(_, _, _, let id, let binary):
       let upload =

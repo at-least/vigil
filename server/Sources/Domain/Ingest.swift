@@ -5,6 +5,13 @@ public let liveInstalls = 3
 /// Calls (a batch or a settings call) a project may make in one second with its keys of one kind.
 public let callsPerProjectPerSecond = 200
 
+/// The commits that a release step registers, the newest first: far more than come between two releases, as a range starts
+/// after the previous deploy's newest commit, which has to be among them. A guess, measured on no repository.
+public let commitsOfARelease = 1_000
+
+/// What prints a registration's body.
+public let gitLogOfARelease = "git log --format=%H -n \(commitsOfARelease)"
+
 public enum ReportKind: String, Sendable, Codable, CaseIterable {
   case androidExit, metricKitDiagnostic, loggedError
 }

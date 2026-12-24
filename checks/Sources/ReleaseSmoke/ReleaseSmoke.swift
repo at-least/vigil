@@ -314,14 +314,14 @@ func smoke(_ box: Box, version: String, journal: Journal, errors: String) throws
 }
 
 /// Refuses what a server that has ended wrote to its standard error, the file at `path`. A good one writes nothing there:
-/// serve and the libraries it runs write to the journal, and the one line that a serve which goes on writes there says that
-/// a line of the journal is lost, which the journal then does not show. All of it is shown, as the file is deleted next.
+/// serve and the libraries it runs write to the journal, so what stands there is of the system, the loader or a serve that
+/// died. All of it is shown, as the file is deleted next.
 func refuseWhatStandsOnStandardError(at path: String) throws {
   let errors = try written(asIts: "errors", to: path)
   guard errors.isEmpty else {
     throw Refused(
-      "something stands on the server's standard error, where a good run writes nothing: serve says there that a line of its "
-        + "journal is lost, and docker what went wrong with a container. Mend what it says, and run ReleaseSmoke again. It "
+      "something stands on the server's standard error, where a good run writes nothing: the loader says there what it did not "
+        + "find, and docker what went wrong with a container. Mend what it says, and run ReleaseSmoke again. It "
         + "holds:\n\(String(decoding: errors, as: UTF8.self))")
   }
 }

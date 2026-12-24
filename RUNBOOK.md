@@ -615,6 +615,8 @@ in the next line of that kind, however much later that comes, and by none where 
   the look's and the write's: a deploy whose row takes no write stops the pass so each second. What the looks before it
   opened or decided has its line (`verify: found`, `verdict`), and so has one that failed; a look that found nothing has
   none, and no `verify: pass` counts any of them.
+- `journal: line not encoded` (`event`, `error`): a line whose `msg` is `event` held what JSON does not, as a number that is
+  none, and was lost: `error` names its field. It is a fault of vigil's code, and what the line was to say was done.
 - `symbols: replaced file not deleted` (`project`, `file`, `error`): an upload is stored, and the file it took the place of, under
   `BLOB_DIR`, could not be deleted. The next start deletes it; `error` says what to mend.
 - `daily: stopped` (`error`): the database or the disk failed under the daily pass; it runs again an hour later. What it
@@ -761,8 +763,12 @@ in the next line of that kind, however much later that comes, and by none where 
 - `sweep` (`reports`, `operations`, `lines`, `batches`, `minutes`, `days`): what the daily pass deleted, once a day: rows,
   and `days`, how many days' folders of bodies. Where a day's folder cannot be deleted the pass runs again each hour, and
   each writes a `sweep`, its `days` those it deleted before that one, and then `daily: stopped`.
-- `tool` (`tool`, `token`, `duration_ms`, `outcome`, `bytes`): a tool call of an agent; `outcome` is ok or the error
-  code, and `bytes` the answer's, a refusal's too.
+- `tool` (`tool`, `token`, `duration_ms`, `outcome`, `bytes`, `detail`?, `parameter`?, `project`?, `service`?, `from`?, `to`?,
+  `searched_text_left_out`?): a tool call of an agent; `outcome` is ok or the error
+  code, and `bytes` the answer's, a refusal's too. A refused one has what the agent was told, `detail`, and the `parameter` it is
+  of where it is of one. A `QUERY_TIMEOUT` and a `BUSY` have what was asked too, each where it was given: with no `to` the window
+  ended at the call's own time, that of `groups` and `operations` at its last whole minute, and with no `from` it began `defaultWindowHours` before its end. `searched_text_left_out` names the
+  arguments that searched for a text, which the line does not hold: the agent has it.
 - `binary: declared` (`project`, `binary`, `reason`?): serve saw `vigil-admin binary declare`.
 - `binary: undeclared` (`project`, `binary`, `reason`?): serve saw a declaration taken back, which has no `reason`.
 - `service: set` (`project`, `service`, `old`, `new`): serve saw `vigil-admin service set` change a service's settings.

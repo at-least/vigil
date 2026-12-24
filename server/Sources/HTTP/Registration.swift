@@ -50,7 +50,8 @@ extension Routes {
     }
     let commits = try await withBody(
       of: request, upTo: registrationLimitBytes, owner: .keyed,
-      pastLimit: "a registration is at most \(registrationLimitBytes) bytes of commits"
+      pastLimit:
+        "the body is past the \(registrationLimitBytes) bytes a registration holds: send \(gitLogOfARelease), the newest first"
     ) { body in
       do throws(RegistrationRefusal) {
         return try await service.register(
@@ -80,12 +81,12 @@ extension Routes {
       APIError(
         status: .badRequest, code: .invalid,
         detail:
-          "line \(line) of the body, \(shownArgument(text)), is no commit's SHA: send git log --format=%H, one SHA a line"
+          "line \(line) of the body, \(shownArgument(text)), is no commit's SHA: send \(gitLogOfARelease), one SHA a line"
       )
     case .noCommits:
       APIError(
         status: .badRequest, code: .invalid,
-        detail: "the body holds no commit: send git log --format=%H -n 1000")
+        detail: "the body holds no commit: send \(gitLogOfARelease)")
     case .storage(let error):
       .unexpected(cause: error)
     }

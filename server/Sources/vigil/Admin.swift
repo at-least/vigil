@@ -922,7 +922,7 @@ struct ProjectCommand: AsyncParsableCommand {
             "\(url)/api/v1/symbols?project=\(project.slug)"
           # a 413 is the answer of a proxy in front of vigil, never vigil's own: the proxy takes no file so large.
           # Send this one past it, as vigil's RUNBOOK.md says in Install, step 4
-          git log --format=%H -n 1000 | curl --fail-with-body \\
+          \(gitLogOfARelease) | curl --fail-with-body \\
             -H @<(printf 'Authorization: Bearer %s\\n' "$VIGIL_TOKEN") --data-binary @- \\
             "\(url)/api/v1/releases?project=\(project.slug)&service=<ios|android>&version=<version>&build=<build>"
 
@@ -931,7 +931,7 @@ struct ProjectCommand: AsyncParsableCommand {
         \(serverConfiguration(url: url))
 
         A server's deploy step, bash's too, registers its release before it starts, its version the commit, with no build:
-          git log --format=%H -n 1000 | curl --fail-with-body \\
+          \(gitLogOfARelease) | curl --fail-with-body \\
             -H @<(printf 'Authorization: Bearer %s\\n' "$VIGIL_TOKEN") --data-binary @- \\
             "\(url)/api/v1/releases?project=\(project.slug)&service=<server's name>&version=<version>"
         """)

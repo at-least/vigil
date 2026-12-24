@@ -10,8 +10,15 @@ public enum JournalLevel: String, Sendable {
   case info, notice, warning, error
 }
 
+/// What a line says beside its `time` and `level`. `msg` is the words that whoever reads the journal looks for: a text, or an
+/// enum of texts.
+public protocol JournalWords: Encodable {
+  associatedtype Message: Encodable
+  var msg: Message { get }
+}
+
 /// One of the server's own lines: its type says its level, so no failure is written as `info` by leaving a level out.
-public protocol JournalEvent: Encodable {
+public protocol JournalEvent: JournalWords {
   var level: JournalLevel { get }
 }
 
@@ -53,7 +60,7 @@ public struct JournalLogHandler: LogHandler {
 }
 
 /// A library's record: its message is the line's `msg`.
-struct Record: Encodable {
+struct Record: JournalWords {
   var msg: String
   var label: String
   var metadata: MetadataJSON
@@ -106,7 +113,7 @@ enum MetadataJSON: Encodable {
 }
 
 /// An event with the keys every line has, written into the event's own object.
-struct Stamped<Event: Encodable>: Encodable {
+struct Stamped<Event: JournalWords>: Encodable {
   var event: Event
   var time: Date
   var level: String
@@ -207,23 +214,40 @@ func written(_ line: some Encodable) throws -> Data {
   try shownJSON(withinALine(OneRPCWire.encoder.encode(line))) + [UInt8(ascii: "\n")]
 }
 
-/// The one writer of stdout's lines.
-private func write(_ line: some Encodable) {
-  let bytes: Data
-  do {
-    bytes = try written(line)
-  } catch {
-    writeOrDrop(Data("journal: a line did not encode: \(error)\n".utf8), to: .standardError)
-    return
-  }
-  writeOrDrop(bytes, to: .standardOutput)
+/// A line that JSON does not hold, as a number that is none: the event is lost but for its `msg`, and the error names the
+/// field. Its own values are texts, which always encode.
+struct LineNotEncoded<Message: Encodable>: JournalEvent {
+  var level: JournalLevel { .error }
+  var msg = "journal: line not encoded"
+  /// The `msg` of the event that was to be written.
+  var event: Message
+  var error: String
 }
 
-/// Held while a line is written. One for stdout and stderr, which systemd gives one socket.
+/// `line`'s bytes, or those of the `LineNotEncoded` in its place.
+func writtenOrWhyNot(_ line: Stamped<some JournalWords>) -> Data {
+  do {
+    return try written(line)
+  } catch {
+    let why = LineNotEncoded(event: line.event.msg, error: String(describing: error))
+    do {
+      return try written(stamped(why, time: line.time))
+    } catch {
+      fatalError("a line of texts alone does not encode: \(error)")
+    }
+  }
+}
+
+/// The one writer of stdout's lines.
+private func write(_ line: Stamped<some JournalWords>) {
+  writeOrDrop(writtenOrWhyNot(line), to: .standardOutput)
+}
+
+/// Held while a line is written.
 private let line = Mutex(())
 
-/// Writes `bytes` whole, no other task's line in their midst, or drops them where `handle` takes none (a full disk, a reader gone): the journal and stderr are the
-/// places a failure is said, so there is no place left to say this one, and it must not stop what the line was
+/// Writes `bytes` whole, no other task's line in their midst, or drops them where `handle` takes none (a full disk, a reader gone): the journal is the place
+/// a failure is said, so there is no place left to say this one, and it must not stop what the line was
 /// about. FileHandle's `write(_:)` traps on the same failure.
 func writeOrDrop(_ bytes: Data, to handle: FileHandle) {
   line.withLock { _ in

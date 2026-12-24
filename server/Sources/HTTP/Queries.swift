@@ -156,10 +156,12 @@ extension Routes {
   private func askedAttribute(_ arguments: Arguments) throws(APIError) -> Attribute? {
     guard let given = arguments["attr"] else { return nil }
     guard let equals = given.firstIndex(of: "="), equals != given.startIndex else {
-      throw .parameter(
-        .invalid, "attr",
-        "attr is \(shownArgument(given)), not <key>=<value>: the attribute's key as a line of logs shows it, an equals sign, and the "
-          + "whole of its value")
+      let wanted =
+        "not <key>=<value>: the attribute's key as a line of logs shows it, an equals sign, and the whole of its value"
+      var refusal = APIError.parameter(
+        .invalid, "attr", "attr is \(shownArgument(given)), \(wanted)")
+      refusal.detailInTheJournal = "attr is \(wanted)"
+      throw refusal
     }
     return Attribute(
       key: String(given[..<equals]), value: String(given[given.index(after: equals)...]))

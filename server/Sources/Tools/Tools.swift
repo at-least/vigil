@@ -12,8 +12,11 @@ public enum ToolName: String, Sendable, CaseIterable {
 
 public struct Parameter: Sendable {
   public enum Kind: Equatable, Sendable {
-    /// What a query looks for or names, spaces and all.
+    /// What a query names, spaces and all.
     case text
+    /// What a query searches for, spaces and all: words that an agent takes from what a user or a server said, which no
+    /// line of the journal holds.
+    case searched
     /// Words for whoever reads the finding next, of at most so many UTF-8 bytes and never spaces alone.
     case prose(maxBytes: Int)
     /// A whole number, passed on as written.
@@ -39,7 +42,7 @@ public struct Parameter: Sendable {
     case .choice(let words): " (one of \(words.joined(separator: ", ")))"
     case .count(let range): " (\(range.lowerBound) to \(range.upperBound))"
     case .flag: " (true or false)"
-    case .text, .prose, .integer, .time: ""
+    case .text, .searched, .prose, .integer, .time: ""
     }
   }
 }
@@ -160,10 +163,10 @@ public let tools: [Tool] = [
       Parameter(
         name: "instance", help: "one install's or process's id", kind: .text, isRequired: false),
       Parameter(
-        name: "attr", help: "<key>=<value>: lines with that attribute", kind: .text,
+        name: "attr", help: "<key>=<value>: lines with that attribute", kind: .searched,
         isRequired: false),
       Parameter(
-        name: "text", help: "what the message holds, letter case told apart", kind: .text,
+        name: "text", help: "what the message holds, letter case told apart", kind: .searched,
         isRequired: false),
       Parameter(
         name: "limit", help: "lines a page, \(defaultLogsPage) when left out",
