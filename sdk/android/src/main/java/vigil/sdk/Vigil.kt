@@ -66,11 +66,12 @@ public object Vigil {
      * drops its lines for the launch, and [installId] lasts for the launch. A second [start]
      * throws, as [installId] before [start] does.
      *
-     * Only the app's main process records. In another (a `:remote` service, WorkManager's or
-     * LeakCanary's process, whose `Application.onCreate` runs this too) [start] plants the release
-     * and keeps an uncaught exception's stack for Android's record of that process, which the main
-     * process sends; its [log] lines are dropped, said once. Two processes on one queue would
-     * delete each other's files and count two sessions a launch.
+     * Only the app's main process records, the one its manifest's `<application>` names. In another
+     * (a `:remote` service, WorkManager's or LeakCanary's process, whose `Application.onCreate`
+     * runs this too) [start] plants the release and keeps an uncaught exception's stack for
+     * Android's record of that process, which the main process sends; its [log] lines are dropped,
+     * said once. Two processes on one queue would delete each other's files and count two sessions
+     * a launch.
      */
     public fun start(context: Context, url: String, key: String) {
         check(recorder == null && otherProcess == null) { "Vigil.start was called twice" }
@@ -99,7 +100,7 @@ public object Vigil {
         val exitRecords = Build.VERSION.SDK_INT >= Build.VERSION_CODES.R
         val am = context.getSystemService(ActivityManager::class.java)
         val process = processName()
-        if (process != null && process != context.packageName) {
+        if (process != null && !isMainProcess(process, context.applicationInfo.processName)) {
             startOtherProcess(process, dir, exitRecords, am, release)
             return
         }
@@ -196,6 +197,13 @@ public object Vigil {
         previous: Thread.UncaughtExceptionHandler?,
     ): CrashHandler =
         CrashHandler(previous) { _, e -> if (exitRecords) keepCrash(dir, pid(), now(), e) }
+
+    /**
+     * Whether [process] is the app's main one, [applicationProcess]: the `android:process` of the
+     * manifest's `<application>`, and the package's name only where it names none.
+     */
+    internal fun isMainProcess(process: String, applicationProcess: String): Boolean =
+        process == applicationProcess
 
     /** This process's name, from the kernel: `Application.getProcessName` is API 28's. */
     private fun processName(): String? =

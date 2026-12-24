@@ -6,8 +6,10 @@ import java.io.IOException
 import java.io.PrintStream
 import java.util.UUID
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
@@ -144,6 +146,16 @@ class VigilTest {
         file.setReadable(true)
         assertEquals(kept, file.readText())
         assertEquals(Vigil.StoredInstallId(kept, replaced = false), Vigil.storedInstallId(dir))
+    }
+
+    /** An app may name its main process, `<application android:process>`: that one records. */
+    @Test
+    fun theMainProcessIsTheOneTheApplicationNames() {
+        assertTrue("it named none", Vigil.isMainProcess("com.shop", "com.shop"))
+        assertTrue("it named one", Vigil.isMainProcess("com.shop.main", "com.shop.main"))
+        for (other in listOf("com.shop:remote", "com.shop")) {
+            assertFalse(other, Vigil.isMainProcess(other, "com.shop.main"))
+        }
     }
 
     @Test
