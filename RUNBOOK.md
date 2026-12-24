@@ -187,7 +187,7 @@ A project is one codebase: its iOS and Android apps are its services `ios` and `
 by the name its SDK is configured with. A service is made by the first batch, settings call or registration that names
 it, and `vigil-admin service list shop` shows them with their settings. Each token is shown once: keep it where the CI
 and the agents read theirs. Revoking a shipped app's ingest key stops every installed
-build that carries it.
+build that carries it: `vigil-admin key revoke` takes the key as a line of its input, not among its words.
 
 A binary the app ships that has no symbol file and never will (a vendor's library shipped stripped) is declared
 symbol-less, by the file name the project's setup gap shows (`vigil brief --id setup-<project>` writes the

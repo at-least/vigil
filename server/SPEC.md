@@ -566,8 +566,9 @@ such a file.
   refused, as it is an app's registration under a mistyped name.
 - `project create` prints the curl calls, the apps' SDKs' start call and the servers' SDK's configuration, which reads its
   key from the server's environment: a server key is in no code. A key or a token is in no program's words either, which
-  every user of the machine can read while it runs: the calls are bash's and give curl the header in a file, as every text
-  of the repository does (`theCallsProjectCreatePrintsAreAnswered`, and the repository's checks).
+  every user of the machine can read while it runs: the calls are bash's and give curl the header in a file, and
+  `key revoke` reads its key from the input (`theCallsProjectCreatePrintsAreAnswered`, `aKeyIsRevokedByItsInput`, and
+  the repository's checks).
 
 ### 5.3 The agents
 

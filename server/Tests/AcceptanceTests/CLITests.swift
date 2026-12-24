@@ -149,3 +149,31 @@ import VigilHarness
     }
   }
 }
+
+/// The key is a line of the input, as a program's words are every user's of the machine to read.
+@Test func aKeyIsRevokedByItsInput() async throws {
+  try await withServer { server in
+    let key = try await createProject(server, "shop")
+    func revoke(_ input: String) throws -> (end: ChildEnd, text: String) {
+      try outcome(
+        [
+          "bash", "-c", "printf '%s' \"$GIVEN\" | \"$1\" key revoke", "bash",
+          checkout.appending(path: "server/.build/debug/vigil").path,
+        ],
+        environment: [
+          "GIVEN": input, "DATABASE_PATH": server.folder.appending(path: "vigil.db").path,
+          "BLOB_DIR": server.folder.appending(path: "blobs").path,
+        ])
+    }
+    let none = try revoke("")
+    #expect(none.end == .exited(2), "\(none.text)")
+    #expect(none.text.contains("no key is on the input"), "\(none.text)")
+    // one among the words is refused, and not taken as the key
+    #expect(try await server.run(["key", "revoke", key]).end == .exited(2))
+    #expect(try await sendRecords(server, key: key, try makeBatch(start: true)).status == 200)
+
+    let revoked = try revoke(key + "\n")
+    #expect(revoked.end == .exited(0), "\(revoked.text)")
+    #expect(try await sendRecords(server, key: key, try makeBatch(start: true)).status == 401)
+  }
+}

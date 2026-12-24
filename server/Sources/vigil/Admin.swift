@@ -1016,12 +1016,15 @@ struct KeyCommand: AsyncParsableCommand {
   struct Revoke: AsyncParsableCommand {
     static let configuration = CommandConfiguration(
       commandName: "revoke",
-      abstract: "Revoke an ingest key: batches sent with it are refused.")
-
-    @Argument(help: "The key.")
-    var key: String
+      abstract:
+        "Revoke the ingest key that is a line of the input: batches sent with it are refused.")
 
     func run() async throws {
+      guard let key = readLine(), !key.isEmpty else {
+        throw Mistake(
+          words:
+            "no key is on the input: run vigil-admin key revoke, and then type the key as a line")
+      }
       try await admin { service throws(AdminRefusal) in try await service.revokeKey(key) }
       print("revoked \(key)")
     }
