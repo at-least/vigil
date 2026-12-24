@@ -365,6 +365,40 @@ private let unsampled = settings(rate: 0.000_001)
   #expect(sent.loose.count > 20)
 }
 
+/// What waits to be sent stays while the open requests are the larger part, and gives way to none of them.
+@Test func manyOpenRequestsDropNothingThatWaits() {
+  // the room of the failed request and of a few open ones
+  let recorder = makeRecorder(unsampled, limit: 20_000)
+  let tracer = VigilTracer(recorder: recorder)
+  recorder.request("GET /failed", failed: true)
+  let open = (0..<100).map { _ in tracer.startSpan("GET /cart", context: .topLevel) }
+  for span in open {
+    recorder.log("asked", in: span.context)
+    #expect(recorder.with { recording, _ in recording.bytes } <= 20_000)
+  }
+  let sent = recorder.sent()
+  #expect(sent.parts.flatMap(\.spans).map(\.name) == ["GET /failed"])
+  #expect(sent.own.isEmpty, "nothing says that the queue was full")
+  for span in open {
+    span.end()
+  }
+}
+
+/// A trace is counted as it is held, and what the queue holds of it is that count.
+@Test func aReleasedTraceTakesInTheQueueWhatItTookHeld() throws {
+  let recorder = makeRecorder(settings(rate: 1))
+  var held = 0
+  recorder.request("GET /\u{1}é\"") { request in
+    recorder.log("no \u{2} stock\n", .error, in: request)
+    VigilTracer(recorder: recorder).startSpan("SELECT cart", context: request).end()
+    held = recorder.with { recording, _ in recording.bytes }
+  }
+  let bytes = recorder.with { recording, _ in recording.bytes }
+  let part = try #require(recorder.sent().parts.first)
+  #expect(bytes == API.ServerRecord.trace(part).wireBytes)
+  #expect(held == bytes - (part.spans.first?.wireBytes ?? 0))
+}
+
 /// Two requests of one trace are two roots here, each held until its own end.
 @Test func twoRequestsOfOneTraceAreHeldApart() {
   let recorder = makeRecorder(settings(rate: 1))

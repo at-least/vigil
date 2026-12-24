@@ -29,7 +29,11 @@ struct Queue: Sendable {
   var bytes: Int { waitingBytes + takenBytes }
 
   mutating func append(_ record: API.ServerRecord) {
-    let bytes = record.wireBytes
+    append(record, bytes: record.wireBytes)
+  }
+
+  /// `bytes` is the record's `wireBytes`, where the caller has them: to read them off its strings takes a pass over each.
+  mutating func append(_ record: API.ServerRecord, bytes: Int) {
     waiting.append(Waiting(record: record, bytes: bytes))
     waitingBytes += bytes
     while self.bytes > limit, dropOldest() {}

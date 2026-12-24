@@ -188,9 +188,12 @@ struct Recording: Sendable {
     }
   }
 
-  /// Keeps the held traces and the queue within their one limit. The larger of the two gives way: the oldest held trace is
-  /// released, as one past its time is, or the queue's oldest record goes. So traces are held whole while a queue that
-  /// vigil does not take is full, and what waits to be sent stays while many requests are open.
+  /// Keeps the held traces and the queue within their one limit. Past it, while the held traces are the larger part, those
+  /// held longest are released, one after another, as one past its time is, until the two are under the limit or the held
+  /// ones are no larger than the queue; and while the queue is, its oldest record goes. A trace of the sample that is
+  /// released only moves to the queue and makes no room, so one record past the limit may release up to half of the limit
+  /// in traces, and then drop the queue's oldest. So traces are held whole while a queue that vigil does not take is full,
+  /// and what waits to be sent stays while many requests are open.
   private mutating func makeRoom(at now: ContinuousClock.Instant) {
     while bytes > queue.limit {
       if held.bytes <= queue.bytes, queue.dropOldest() { continue }
@@ -217,7 +220,7 @@ struct Recording: Sendable {
         sentWhole[subject, default: 0] += 1
       }
     }
-    queue.append(.trace(trace.part))
+    queue.append(.trace(trace.part), bytes: trace.bytes)
   }
 
   private func problems(of trace: HeldTrace) -> [(subject: Subject, message: String)] {

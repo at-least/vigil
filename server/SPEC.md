@@ -886,9 +886,11 @@ are changed without a deploy; until it has them it sends its problems alone. Its
 seconds, as a server's own crash is not vigil's to see (9). A batch vigil did not answer as stored, its whole answer
 within `requestTimeout`, is sent again as it was, under its own id, after a wait that doubles to `maxBackoff`; one it refused is dropped. The queue and
 the traces held (below) have at most `maxRecorderBytes` together (a guess, measured on no server), the batch on its way
-among them, each record counted at no less than the bytes it is sent as. Past it the larger of the two gives way: where
-that is the held traces, the one held longest is sent or left on what it holds, as one past its time is; and else the
-queue's oldest records go, and a `warn` line of its own at the head of the next batch says what went in the apps' words,
+among them, each record counted at no less than the bytes it is sent as. Past it the larger of the two gives way. Where
+that is the held traces, those held longest are released (below), one after another, until the two are under the limit or
+the held ones are no larger than the queue. One of the sample only moves to the queue by it, which makes no room, so one
+record past the limit may release up to half of the limit in traces, and then drop the queue's oldest. Where it is the
+queue, its oldest records go, and a `warn` line of its own at the head of the next batch says what went in the apps' words,
 `vigil.queue status=full dropped_lines=N dropped_payloads=M dropped_starts=0`, so one query reads every SDK's trims.
 No trim takes that line, as it is in no queue, but it goes with its batch where vigil refuses that or a stop loses it, so
 here too the numbers are the least that was lost. A
@@ -990,8 +992,9 @@ app's, as any app binary holds an app key and one forged record would make a ser
   outside the sample is under the same cap of its site, and past it counted the same; a sampled one is sent whatever the
   cap, as a sampled trace is. A sampled trace is sent whole whatever the cap, as
   `failure_rate`'s population is the sampled traces and a cap on them would bias it. A trace held past `maxHeldTrace`,
-  or of `maxHeldRecords` records or `maxHeldBytes` bytes (guesses, measured on no server), or the oldest where all that
-  is held and waits is past `maxRecorderBytes`, is sent or left on what it holds; what follows keeps its sampling, and a later part that holds a problem is sent all the same. A line written in no span is sent when it is a
+  or of `maxHeldRecords` records or `maxHeldBytes` bytes (guesses, measured on no server), is released: sent
+  or left on what it holds, as those held longest are where all that is held and waits is past `maxRecorderBytes`
+  (above); what follows keeps its sampling, and a later part that holds a problem is sent all the same. A line written in no span is sent when it is a
   problem, with the last `contextLines` lines of the process before it (a ring in memory, of which the oldest past
   `maxContextBytes` are left out; each keeps the span it was
   written in; one sent as sampled is left out, as it is stored of itself, and one sent as another problem's context is
