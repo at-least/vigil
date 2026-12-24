@@ -39,6 +39,9 @@ public enum Unresolved: String, Error, Equatable, Sendable, Codable, CaseIterabl
   /// Reading the body took more work than a report of its size needs, or its symbol files together are larger than a
   /// report's may be.
   case tooMuchWork
+  /// Its reading began as often as one may and never ended: vigil ended first each time, killed or crashed, as where the
+  /// reading takes more memory than the machine has.
+  case neverEnded
 }
 
 /// A file a report's reading needs.
@@ -217,6 +220,24 @@ public enum Unreadable: String, Equatable, Sendable, Codable, CaseIterable {
   /// is right where the build wrote it, and the journal says which bound it passed.
   case pastItsBudget
 }
+/// The binaries of its own an app's launch listed, asked for by the binary of each frame of a report.
+public struct AppBinaries: Equatable, Sendable, ExpressibleByArrayLiteral {
+  // lookup: asked for by name
+  private var names: Set<String> = []
+
+  public init(_ names: [String]) {
+    self.names.formUnion(names)
+  }
+
+  public init(arrayLiteral names: String...) {
+    self.init(names)
+  }
+
+  public func contains(_ binary: String) -> Bool {
+    names.contains(binary)
+  }
+}
+
 /// What a report's launch said of where it ran: what grouping and the counts read beside the body.
 public struct ReportLaunch: Equatable, Sendable, Codable {
   public var osVersion: String

@@ -2,6 +2,7 @@
 // Guards from getsentry/symbolic: Copyright (c) 2017 Sentry (https://sentry.io) and individual contributors; MIT (THIRD_PARTY_NOTICES.md).
 
 import Budget
+import MarkRuns
 
 /// What a node pushed is drawn as: the node, its place on the stack and in its parent's list, and what the operators
 /// that take it off the stack make of it, an element's node or a convention's among them.
@@ -390,6 +391,8 @@ struct Demangler {
     if identifier.isEmpty {
       throw .malformed("an empty identifier")
     }
+    // a name past ASCII is written in punycode, so only here are its marks in a row
+    cutLongMarkRuns(inText: &identifier)
     return makeReusable(Node(.identifier, text: String(decoding: identifier, as: UTF8.self)))
   }
 

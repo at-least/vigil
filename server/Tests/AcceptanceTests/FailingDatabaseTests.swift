@@ -194,9 +194,14 @@ private func lever(in folder: URL) -> (file: URL, setting: String) {
   }
 }
 
-/// Where a stop finds the server: its daily pass, the first at a start, or its worker, 20 writes on.
-@Test(arguments: [(freeWrites: 0, inWorker: false), (freeWrites: 20, inWorker: true)])
-func aStopIsNoFailureInTheJournal(freeWrites: Int, inWorker: Bool) async throws {
+/// Where a stop finds the server: its daily pass, the first at a start, or its worker once it read `read` reports, by two
+/// writes each after the start's two, where the one or the other of what the next one writes waits: that its reading
+/// begins, or what was read.
+@Test(arguments: [
+  (freeWrites: 0, read: 0), (freeWrites: 20, read: 9), (freeWrites: 21, read: 9),
+])
+func aStopIsNoFailureInTheJournal(freeWrites: Int, read: Int) async throws {
+  let inWorker = read > 0
   try await withFolder { folder in
     try await withServer(in: folder, environment: ["WORKER_OFF=1"]) { server in
       let key = try await createProject(server, "shop")
@@ -207,7 +212,13 @@ func aStopIsNoFailureInTheJournal(freeWrites: Int, inWorker: Bool) async throws 
     try Data("held \(freeWrites)".utf8).write(to: lever.file)
     try await withServer(in: folder, environment: [lever.setting]) { server in
       if inWorker {
-        try await waitForJournal(server, #""msg":"worker: symbolicated""#)
+        // A stop before the writer holds would find nothing that waits. That the tenth's beginning waits is seen nowhere
+        // outside the server: a stop in the moment between the ninth's line and it passes the case too.
+        try await waitForJournal(server, #""msg":"worker: symbolicated""#, count: read)
+      }
+      if freeWrites == 21 {
+        let waits = try await becomesTrue { try isBeingRead(server, report: Int64(read) + 1) }
+        #expect(waits, "the next report's reading began, and what was read waits")
       }
       // a refusal a client caused is a notice, never the server's failure
       let refused = try await server.send(.get, "/nowhere")
@@ -215,8 +226,8 @@ func aStopIsNoFailureInTheJournal(freeWrites: Int, inWorker: Bool) async throws 
     }
     let journal = try String(contentsOf: folder.appending(path: "serve.out"), encoding: .utf8)
       .split(separator: "\n").map(String.init)
-    let read = journal.filter { $0.contains(#""msg":"worker: symbolicated""#) }
-    #expect(inWorker ? (1..<40).contains(read.count) : read.isEmpty, "\(read.count) reports read")
+    let lines = journal.filter { $0.contains(#""msg":"worker: symbolicated""#) }
+    #expect(lines.count == read)
     let hasSwept = journal.contains { $0.contains(#""msg":"sweep""#) }
     #expect(hasSwept == inWorker)
     let hasCaughtUp = journal.contains { $0.contains(#""msg":"serve: caught up""#) }

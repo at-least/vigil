@@ -49,7 +49,7 @@ func crash(_ message: String) -> Resolved {
 
 /// A report read as `resolved`, of an app that listed no binary unless `appBinaries` has it.
 func read(
-  _ id: Int64, loggedAt: Timestamp?, isBodyKept: Bool, appBinaries: [String] = [],
+  _ id: Int64, loggedAt: Timestamp?, isBodyKept: Bool, appBinaries: AppBinaries = [],
   _ resolved: Resolved
 ) -> ReadReport {
   ReadReport(

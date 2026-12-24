@@ -54,6 +54,18 @@ func thread(_ tid: UInt64, pc: UInt64 = 0x10, holding more: [UInt8] = []) -> [UI
         2, Protobuf.varint(1, tid) + Protobuf.message(4, Protobuf.varint(1, pc)) + more))
 }
 
+/// A tombstone is stored with what it holds, and each of its strings is cut as it is read.
+@Test func aTombstonesRunsOfCombiningMarksAreCut() throws {
+  func text(_ marks: Int) -> String { "x" + String(repeating: "\u{301}", count: marks) }
+  let frame = Protobuf.message(
+    4, Protobuf.varint(1, 0x20) + Protobuf.message(4, Array(text(31).utf8)))
+  let crash = try read(
+    Protobuf.varint(6, 1) + signal + Protobuf.message(14, Array(text(31).utf8))
+      + thread(1, holding: frame))
+  #expect(crash.abortMessage == text(30))
+  #expect(crash.frames.map(\.function) == [nil, text(30)])
+}
+
 /// tombstone.proto is proto3, which has no group, and debuggerd writes none: a group is refused where it starts, at any
 /// depth, so no reading nests with it.
 @Test func aGroupIsRefused() throws {

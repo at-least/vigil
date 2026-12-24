@@ -6,7 +6,7 @@ public enum Role {
     "VigilWire", "VigilServerWire", "Domain", "Ingest", "Verify", "Findings", "Keep", "Setup",
     "Grouping", "Brief", "AgentAnswers",
     "Budget", "Retrace", "DebugInfo", "SwiftDemangle", "CxxDemangle", "Tombstone", "Reports",
-    "Symbolicate",
+    "Symbolicate", "MarkRuns",
   ]
   /// The readers of input from outside whose for, while and repeat loops each draw from a WorkBudget, or say why not.
   /// The demanglers draw from one too, a name's own, and are not among them: a turn of a loop there can cost more than one

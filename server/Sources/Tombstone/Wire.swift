@@ -1,4 +1,5 @@
 import Budget
+import MarkRuns
 
 /// One field of a protobuf message as the wire holds it (protobuf.dev/programming-guides/encoding): its number and its
 /// value, read no further than its wire type says.
@@ -114,14 +115,14 @@ extension WireField {
     return range
   }
 
-  /// A string field's text, refusing one that is no UTF-8, as proto3 requires of a string; nil where the wire holds
+  /// A string field's text, each run of combining marks cut, refusing one that is no UTF-8, as proto3 requires of a string; nil where the wire holds
   /// the field as another type.
   func string(of message: String, in bytes: [UInt8]) throws(TombstoneError) -> String? {
     guard let range = delimited else { return nil }
     guard let text = String(validating: bytes[range], as: UTF8.self) else {
       throw .notATombstone(reason: "\(message)'s field \(number) is a string that is no UTF-8")
     }
-    return text
+    return withoutLongMarkRuns(text)
   }
 }
 

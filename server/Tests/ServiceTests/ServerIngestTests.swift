@@ -470,6 +470,36 @@ extension Service {
   }
 }
 
+/// A stop may come while it is being stored that a reading begins: what a stop stores waits for that, and takes it back.
+@Test func aStopTakesBackAReadingThatIsJustBeginning() async throws {
+  try await withService { service, app, _ in
+    let id = ReportID(rawValue: 1)
+    try await service.store.write { tx in
+      let release = try tx.release(service: app, version: "1.0", build: "1", debugIDs: [])
+      _ = try tx.insertReport(
+        service: app, release: release, instance: "i-1", at: now, kind: .androidExit,
+        dedupeKey: "k", loggedAt: nil, blobKey: "k", counts: true,
+        launch: tx.insertLaunch(
+          ReportLaunch(osVersion: "14", deviceModel: "Pixel 8", appBinaries: [], sampledAt: .whole),
+          service: app, release: release, at: now))
+    }
+    let (begun, begin) = AsyncStream<Void>.makeStream()
+    async let beginning: Void = service.store.write { tx in
+      try tx.beginReading(of: id)
+      begin.finish()
+      // the write goes on for longer than a stop that asked first whether a reading is on takes to have its answer
+      for _ in 0..<20_000 {
+        try tx.beginReading(of: id)
+      }
+    }
+    for await _ in begun {}
+    try await service.takeBackReading()
+    try await beginning
+    let isRead = try await service.store.read { tx in try tx.reportBeingRead() }
+    #expect(isRead == nil)
+  }
+}
+
 /// Grouped by its site, in the transaction that stores it: it lacks no symbol file, so it waits for no worker.
 @Test func aServersLoggedErrorIsGroupedAsItIsStored() async throws {
   try await withService { service, _, _ in
@@ -784,7 +814,8 @@ extension Service {
             kind: $0, release: release, dedupeKey: $0.rawValue, body: Data("{}".utf8), loggedAt: nil
           )
         }, unreadable: 0,
-        launch: ReportLaunch(osVersion: "26.1", deviceModel: "x", appBinaries: [], sampledAt: nil))
+        launch: ReportLaunch(osVersion: "26.1", deviceModel: "x", appBinaries: [], sampledAt: nil),
+        appBinariesLeftOut: 0, deviceTextsCut: 0)
     }
     for (project, batchID, reports) in [
       (shop, "b-1", 3), (ProjectID(rawValue: 2), "b-1", 3), (shop, "b-2", 0),
@@ -850,7 +881,8 @@ extension Service {
         ],
         operations: [run], reports: [], unreadable: 0,
         launch: ReportLaunch(
-          osVersion: "18", deviceModel: "iPhone", appBinaries: [], sampledAt: nil))
+          osVersion: "18", deviceModel: "iPhone", appBinaries: [], sampledAt: nil),
+        appBinariesLeftOut: 0, deviceTextsCut: 0)
       guard case .stored(let stored) = try await ingest(plan, by: service) else {
         throw TestFailure(description: "not stored")
       }
@@ -941,7 +973,8 @@ private func ingest(_ plan: IngestPlan, by service: Service) async throws -> Ing
             loggedAt: nil)
         ], unreadable: 0,
         launch: ReportLaunch(
-          osVersion: "18", deviceModel: "iPhone", appBinaries: [], sampledAt: nil))
+          osVersion: "18", deviceModel: "iPhone", appBinaries: [], sampledAt: nil),
+        appBinariesLeftOut: 0, deviceTextsCut: 0)
     }
     _ = try await ingest(plan("a", sampled: true), by: service)
     _ = try await ingest(plan("b", sampled: false), by: service)
@@ -965,7 +998,8 @@ private func ingest(_ plan: IngestPlan, by service: Service) async throws -> Ing
         ],
         operations: [span("t-1", "1", name: "pay").operation], reports: [], unreadable: 0,
         launch: ReportLaunch(
-          osVersion: "18", deviceModel: "iPhone", appBinaries: [], sampledAt: nil)),
+          osVersion: "18", deviceModel: "iPhone", appBinaries: [], sampledAt: nil),
+        appBinariesLeftOut: 0, deviceTextsCut: 0),
       by: service)
     _ = try await service.ingest(
       batch(
@@ -1038,7 +1072,8 @@ private func ingest(_ plan: IngestPlan, by service: Service) async throws -> Ing
       let id = try #require(
         try tx.insertReport(
           service: app, release: release, instance: "i-1", at: now, kind: .metricKitDiagnostic,
-          dedupeKey: "k", loggedAt: nil, blobKey: "r", counts: true, launch: listed))
+          dedupeKey: "k", loggedAt: nil, blobKey: "r", counts: true,
+          launch: tx.insertLaunch(listed, service: app, release: release, at: now)))
       try tx.setSymbolication(
         .done(
           Resolved(
@@ -1052,7 +1087,7 @@ private func ingest(_ plan: IngestPlan, by service: Service) async throws -> Ing
         WaitingReport(
           id: id, projectID: shop, serviceID: app, releaseID: release, instance: "i-1",
           receivedAt: now, kind: .metricKitDiagnostic, blobKey: "r", counts: true, launch: listed,
-          attempts: 0), in: group)
+          attempts: 0, unendedReadings: 0), in: group)
       _ = try tx.openUntracked(
         project: shop,
         Untracked(

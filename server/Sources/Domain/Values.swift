@@ -109,6 +109,12 @@ public struct ReportID: RawRepresentable, Hashable, Sendable, Codable {
   public init(rawValue: Int64) { self.rawValue = rawValue }
 }
 
+/// A batch's launch, kept once for the reports it sent.
+public struct BatchLaunchID: RawRepresentable, Hashable, Sendable, Codable {
+  public var rawValue: Int64
+  public init(rawValue: Int64) { self.rawValue = rawValue }
+}
+
 public struct OperationID: RawRepresentable, Hashable, Sendable, Codable {
   public var rawValue: Int64
   public init(rawValue: Int64) { self.rawValue = rawValue }

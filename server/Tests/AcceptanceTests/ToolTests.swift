@@ -421,13 +421,27 @@ private func pages(_ server: Server, token: String, _ arguments: [String]) async
   }
 }
 
-@Test func anOversizedMCPRequestIsJournaledWithItsToken() async throws {
+/// A body that MCP does not read, one past its bound or one in UTF-16, is answered in JSON-RPC, with an id of null as its own
+/// was not read, and is journaled with its token as any refusal is.
+@Test(arguments: [
+  (
+    body: Data(repeating: UInt8(ascii: " "), count: (1 << 20) + 1),
+    words: "an MCP request is at most 1 MiB"
+  ),
+  (body: Data([0x7B, 0, 0x7D, 0]), words: "send the same JSON in UTF-8"),
+])
+func anMCPBodyThatIsNotReadIsAnsweredInJSONRPCAndJournaled(body: Data, words: String) async throws {
   try await withServer { server in
     let agent = try await createToken(server, "daily-agent")
-    let big = try await server.send(
-      .post, "/mcp", headers: [(name: "Authorization", value: "Bearer \(agent)")],
-      body: Data(repeating: UInt8(ascii: " "), count: (1 << 20) + 1))
-    #expect(big.status == 400)
+    let answer = try await server.send(
+      .post, "/mcp", headers: [(name: "Authorization", value: "Bearer \(agent)")], body: body)
+    #expect(answer.status == 200)
+    let written = String(decoding: answer.body, as: UTF8.self)
+    #expect(written.contains(#""id":null"#), "\(written)")
+    let error = try rpcError(answer.body)
+    #expect(error.code == -32_700)
+    #expect(error.message.hasPrefix("parse error: "), "\(error.message)")
+    #expect(error.message.hasSuffix(words), "\(error.message)")
     let refused = try server.journal().filter {
       $0.contains(#""msg":"api: refused""#) && $0.contains(#""path":"/mcp""#)
     }

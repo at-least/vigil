@@ -40,6 +40,27 @@ public struct Server: Sendable {
   public let folder: URL
   /// The clock every vigil process of this server reads, nil when that is the machine's.
   let standingClock: ServerClock?
+  /// The process that serves; nil before it is started.
+  let serving: Child?
+
+  /// The processor's time the server's process has taken, to the second on Linux, which neither the machine's other work
+  /// nor a wait adds to.
+  public func processorTime() throws -> Duration {
+    guard let serving else { throw HarnessError(description: "no serve was started") }
+    return try serving.processorTime()
+  }
+
+  /// Ends the server's process with SIGKILL, as a machine out of memory does, in the middle of what it is at.
+  public func endAtOnce() async throws {
+    guard let serving else { throw HarnessError(description: "no serve was started") }
+    await serving.endAtOnce()
+  }
+
+  /// Asks the server's process to stop in order, as systemd does, and does not wait until it has.
+  public func askToStop() throws {
+    guard let serving else { throw HarnessError(description: "no serve was started") }
+    serving.askToStop()
+  }
 
   /// The clock every vigil process of this server reads, for the test to read and move: refused on a server that
   /// runs on the machine's.
@@ -119,12 +140,14 @@ public func request(
     throw HarnessError(description: "\(method.rawValue) \(path) does not make a request")
   }
   let answer = try await Outbound.send(
-    OutboundRequest(method: outbound, url: target, headers: headers, body: body))
+    OutboundRequest(method: outbound, url: target, headers: headers, body: body),
+    timeout: hangLimit)
   return Response(status: answer.status, headers: answer.headers, body: answer.body)
 }
 
-/// How long one command the harness runs may take, and serve may take to listen: there to end what hangs, which never
-/// ends, so far past what any honest run takes. GitHub's Mac of 3 cores has stalled for over a minute in which no test
+/// How long one command the harness runs may take, serve may take to listen, and a request to be answered: there to end
+/// what hangs, which never ends, so far past what any honest run takes. A batch of thousands of reports flushes each to the
+/// disk, which other work on the machine makes many times slower. GitHub's Mac of 3 cores has stalled for over a minute in which no test
 /// ended, and a 30 s limit stopped `vigil project create` there.
 let hangLimit: Duration = .seconds(120)
 
@@ -199,7 +222,7 @@ private func withServer<T>(
   _ body: (Server) async throws -> T
 ) async throws -> T {
   let unbound = Server(
-    url: URL(filePath: "/"), folder: folder, standingClock: standingClock)
+    url: URL(filePath: "/"), folder: folder, standingClock: standingClock, serving: nil)
   try await unbound.installIfNew()
   let serving = try unbound.start(
     ["serve"], environment: unbound.environment + ["LISTEN_ADDR=127.0.0.1:0"] + environment,
@@ -212,7 +235,7 @@ private func withServer<T>(
       throw HarnessError(description: "port \(port) makes no URL")
     }
     let result = try await body(
-      Server(url: url, folder: folder, standingClock: standingClock))
+      Server(url: url, folder: folder, standingClock: standingClock, serving: serving))
     await serving.stop()
     return result
   } catch {

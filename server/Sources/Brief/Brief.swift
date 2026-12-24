@@ -333,11 +333,12 @@ public struct ReadReport: Equatable, Sendable {
   /// False of one the keep rule kept no body of, or no longer.
   public var isBodyKept: Bool
   /// The binaries of its iOS app, which tell the app's frames from the system's; empty of any other.
-  public var appBinaries: [String]
+  public var appBinaries: AppBinaries
   public var resolved: Resolved
 
   public init(
-    id: ReportID, loggedAt: Timestamp?, isBodyKept: Bool, appBinaries: [String], resolved: Resolved
+    id: ReportID, loggedAt: Timestamp?, isBodyKept: Bool, appBinaries: AppBinaries,
+    resolved: Resolved
   ) {
     self.id = id
     self.loggedAt = loggedAt

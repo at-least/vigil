@@ -94,7 +94,7 @@ let package = Package(
     .target(
       name: "Ingest",
       dependencies: [
-        "Budget", "Domain", "Reports", .product(name: "VigilWire", package: "swift"),
+        "Budget", "Domain", "MarkRuns", "Reports", .product(name: "VigilWire", package: "swift"),
         .product(name: "VigilServerWire", package: "swift"),
         .product(name: "Crypto", package: "swift-crypto"),
       ],
@@ -143,9 +143,8 @@ let package = Package(
     .target(
       name: "HTTP",
       dependencies: [
-        "AgentAnswers", "Budget", "Service", "Ingest", "Symbolicate", "Setup", "Domain", "Tools",
-        "Journal",
-        "CZlib",
+        "AgentAnswers", "Budget", "Service", "Ingest", "MarkRuns", "Symbolicate", "Setup", "Domain",
+        "Tools", "Journal", "CZlib",
         .product(name: "Logging", package: "swift-log"),
         .product(name: "VigilWire", package: "swift"),
         .product(name: "VigilWireServer", package: "swift"),
@@ -199,14 +198,23 @@ let package = Package(
         .product(name: "VigilSDK", package: "swift", condition: .when(platforms: [.macOS])),
       ],
       swiftSettings: strict),
+    // the cut of every text a caller sends, which each entry makes before the text is compared; built optimized in every
+    // configuration, so what the tests measure of a batch at its largest is what the server takes
+    .target(name: "MarkRuns", swiftSettings: strict + optimized),
+    // VigilWire has OneRPC's own check of a run, which the cut is held to
+    .testTarget(
+      name: "MarkRunsTests",
+      dependencies: ["MarkRuns", .product(name: "VigilWire", package: "swift")],
+      swiftSettings: strict),
     // what a reader may spend on an input from outside, which every reader entry takes
     .target(name: "Budget", swiftSettings: strict),
-    .target(name: "Retrace", dependencies: ["Budget"], swiftSettings: strict),
+    .target(name: "Retrace", dependencies: ["Budget", "MarkRuns"], swiftSettings: strict),
     .testTarget(
       name: "RetraceTests", dependencies: ["Retrace", "Budget", "CraftedInputs"],
       swiftSettings: strict),
     .target(
-      name: "SwiftDemangle", dependencies: ["Budget"], swiftSettings: strict + optimized),
+      name: "SwiftDemangle", dependencies: ["Budget", "MarkRuns"], swiftSettings: strict + optimized
+    ),
     .testTarget(
       name: "SwiftDemangleTests",
       dependencies: ["SwiftDemangle", "Budget", "CraftedInputs", "VigilHarness"],
@@ -220,7 +228,7 @@ let package = Package(
     .target(
       name: "DebugInfo",
       dependencies: [
-        "Budget", "SwiftDemangle", "CxxDemangle", "CZlib",
+        "Budget", "MarkRuns", "SwiftDemangle", "CxxDemangle", "CZlib",
         .product(name: "libzstd", package: "zstd"),
       ],
       swiftSettings: strict),
@@ -249,7 +257,7 @@ let package = Package(
       name: "ReaderFuzzTests", dependencies: ["ReaderFuzz", "VigilHarness"], swiftSettings: strict),
     .target(
       name: "Tombstone",
-      dependencies: ["Budget"], swiftSettings: strict),
+      dependencies: ["Budget", "MarkRuns"], swiftSettings: strict),
     .testTarget(
       name: "TombstoneTests",
       dependencies: [
@@ -259,7 +267,7 @@ let package = Package(
     .target(
       name: "Reports",
       dependencies: [
-        "Budget", "Domain", "Tombstone",
+        "Budget", "Domain", "MarkRuns", "Tombstone",
       ],
       swiftSettings: strict),
     .testTarget(
