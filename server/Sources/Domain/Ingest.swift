@@ -83,7 +83,8 @@ public struct SymbollessBinary: Equatable, Sendable {
   }
 }
 
-/// The longest file name a declaration takes: a file system's limit.
+/// The longest file name of a binary, in UTF-8 bytes, a file system's limit: a declaration of a symbol-less one takes no longer,
+/// and a launch's list of its app's own is kept without a longer one.
 public let maxBinaryNameBytes = 255
 
 /// Whether `name` is a binary's file name a declaration takes and a gap's step writes into its command: ASCII

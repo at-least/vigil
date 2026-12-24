@@ -189,7 +189,7 @@ extension ReadTx {
           build: try row["build"],
           instance: try row["instance"], traceID: try row["trace_id"],
           isBodyKept: try row["body_kept"],
-          appBinaries: (try row.jsonIfAny("launch") as ReportLaunch?)?.appBinaries ?? [],
+          appBinaries: try row["is_an_apps"] ? reportLaunch(row).appBinaries : [],
           resolved: resolved))
     }
     return reports
@@ -214,7 +214,8 @@ func unsymbolicatedBeforeQuery(_ release: ReleaseID) -> SQL {
 func sampleReportsQueries(of group: GroupID, newest: Int) -> (first: SQL, newest: SQL) {
   let read: SQL = """
     SELECT reports.id, reports.received_at, reports.logged_at, releases.version, releases.build,
-    reports.instance, reports.trace_id, reports.symbolication, reports.launch,
+    reports.instance, reports.trace_id, reports.symbolication, \(sql: reportLaunchColumns),
+    reports.launch_id IS NOT NULL AS is_an_apps,
     reports.blob_key IS NOT NULL AS body_kept FROM reports JOIN releases ON releases.id = reports.release_id
     WHERE reports.group_id = \(group.rawValue) AND json_extract(reports.symbolication, '$.done') IS NOT NULL
     """

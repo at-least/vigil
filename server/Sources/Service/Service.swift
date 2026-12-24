@@ -8,10 +8,13 @@ public import Store
 public struct Service: Sendable {
   let store: Store
   let blobs: Blobs
+  /// READING_HELD_WHILE, the tests' lever: a path, and while a file is there each reading of a report that began waits.
+  let readingHeldWhileFileAt: String?
 
-  public init(store: Store, blobs: Blobs) {
+  public init(store: Store, blobs: Blobs, readingHeldWhileFileAt: String? = nil) {
     self.store = store
     self.blobs = blobs
+    self.readingHeldWhileFileAt = readingHeldWhileFileAt
   }
 
   /// Ends the use of the database: its file alone then holds every write.

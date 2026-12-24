@@ -18,9 +18,9 @@ import Testing
       "/bin/sh", ["-c", "echo 'serve: a line of its own standard error' >&2; exec sleep 60"],
       environment: [], output: output.appendingPathExtension("out").path, errorOutput: errors.path)
     try await waitUntil(errors, holds: "serve: a line of its own standard error")
-    let server = Server(url: address.url, folder: folder, standingClock: nil)
+    let server = Server(url: address.url, folder: folder, standingClock: nil, serving: nil)
     let refusal = await #expect(throws: HarnessError.self) {
-      try await waitForHealth(server, serving: sleeping, errors: errors, polls: 4)
+      try await waitForHealth(server, serving: sleeping, errors: errors, within: .milliseconds(200))
     }
     #expect(
       refusal?.description.contains("did not answer /health") == true,
@@ -41,9 +41,9 @@ import Testing
       "/bin/sh", ["-c", "echo 'serve: the environment is refused' >&2; exit 2"],
       environment: [], output: output.appendingPathExtension("out").path, errorOutput: errors.path)
     #expect(await ending.end == .exited(2))
-    let server = Server(url: URL(filePath: "/"), folder: folder, standingClock: nil)
+    let server = Server(url: URL(filePath: "/"), folder: folder, standingClock: nil, serving: nil)
     let refusal = await #expect(throws: HarnessError.self) {
-      try await waitForHealth(server, serving: ending, errors: errors, polls: 4)
+      try await waitForHealth(server, serving: ending, errors: errors, within: .milliseconds(200))
     }
     #expect(
       refusal?.description.contains("ended before it answered /health") == true,

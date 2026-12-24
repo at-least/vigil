@@ -201,6 +201,21 @@ func stacksRetraceAsR8RetraceDoes(name: String) throws {
   }
 }
 
+/// JSON's decoder reads UTF-16 too, whose marks nothing here cuts, and R8 writes UTF-8 alone.
+@Test func aHeaderInUTF16IsNoHeader() throws {
+  let header =
+    #"{"id":"com.android.tools.r8.rewriteFrame","conditions":["throws(Ljava/lang/NullPointerException;)"],"#
+    + #""actions":["removeInnerFrames(1)"]}"#
+  let method = Array("com.example.Main -> a:\n    1:1:void main():7:7 -> a\n# ".utf8)
+  for (encoding, removes) in [(String.Encoding.utf8, true), (.utf16LittleEndian, false)] {
+    let mapping = try parse(method + Array(try #require(header.data(using: encoding))))
+    let frames = try remapAll(
+      [ObfuscatedFrame(className: "a", method: "a", line: 1)],
+      thrown: "java.lang.NullPointerException", using: [mapping])
+    #expect((frames == [.known([])]) == removes, "\(encoding)")
+  }
+}
+
 @Test func rewriteCountsPastIntMaxRemoveEveryFrame() throws {
   let header =
     #"# {"id":"com.android.tools.r8.rewriteFrame","conditions":["throws(Ljava/lang/NullPointerException;)"],"#
@@ -252,4 +267,23 @@ func stacksRetraceAsR8RetraceDoes(name: String) throws {
     return
   }
   #expect(frames.count == maxFramesPerFrame)
+}
+
+/// A header's JSON is cut as it is read, as the cut of an uploaded mapping's text sees no mark in an escape.
+@Test func aHeadersRunOfEscapedCombiningMarksIsCut() throws {
+  let escaped = String(repeating: #"\u0301"#, count: 31)
+  let mapping = try parse(
+    Data(
+      ("app.Cart -> a.b:\n" + #"# {"id":"sourceFile","fileName":"x\#(escaped).kt"}"#
+        + "\n    1:1:void load():42:42 -> c\n").utf8))
+  let remapped = try remapAll(
+    [ObfuscatedFrame(className: "a.b", method: "c", line: 1)], thrown: nil, using: [mapping])
+  #expect(
+    remapped == [
+      .known([
+        OriginalFrame(
+          className: "app.Cart", method: "load",
+          file: "x\(String(repeating: "\u{301}", count: 30)).kt", line: 42)
+      ])
+    ])
 }

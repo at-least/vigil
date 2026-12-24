@@ -19,6 +19,11 @@ public enum WorkerStep: Equatable, Sendable {
   case deleted(ReportID)
 }
 
+/// How many readings of a report may end vigil before it is given up as `neverEnded`. One may be ended by something else (a
+/// kill, a power cut, uploads that took the memory), so it loses no crash; and there are fewer than the starts systemd makes
+/// in a row (`StartLimitBurst` in deploy/vigil.service), so vigil gets past such a report before it is left stopped.
+public let maxUnendedReadings = 3
+
 /// A file of a report's that could not be read.
 struct FileUnread: Error {
   var file: ReportFile
@@ -29,7 +34,8 @@ extension Service {
   /// Reads the oldest report due, names its frames with the project's symbol files and stores what it read; nil when
   /// none is due. A body that is gone, or that takes more work than a body of its size needs, leaves the report raw;
   /// another file that cannot be read marks it failed, its body kept, to be read again later; a failure of the
-  /// database throws, and the report stays due.
+  /// database throws, and the report stays due. That a reading begins is stored before it does; a report whose readings
+  /// ended vigil `maxUnendedReadings` times is not read again and left raw.
   public func symbolicateNext(now: Timestamp) async throws -> WorkerStep? {
     guard let waiting = try await store.read({ tx in try tx.nextDueReport(now: now) }) else {
       return nil
@@ -38,15 +44,22 @@ extension Service {
     let symbolless = try await store.read { tx in
       try tx.symbollessBinaries(project: waiting.projectID).map(\.name)
     }
+    let appBinaries = AppBinaries(waiting.launch.appBinaries)
+    let isGivenUp = waiting.unendedReadings >= maxUnendedReadings
+    if !isGivenUp {
+      try await store.write { tx in try tx.beginReading(of: waiting.id) }
+      try await waitWhileHeld()
+    }
     let step: WorkerStep
     do {
+      guard !isGivenUp else { throw Unresolved.neverEnded }
       let body = try readFile(.body, waiting.blobKey, blobs.read)
       var budget = WorkBudget(reading: body.count)
       let sent = try Reports.read(waiting.kind, body: body, budget: &budget)
       // a platform's binary is never answered by an upload: a file of its id, uploaded by mistake, names no frame, so
       // a frame of the platform's is the same in every report; so is a declared symbol-less binary's
       let ids = debugIDs(of: sent) {
-        isAppOwn(binary: $0, appBinaries: waiting.launch.appBinaries)
+        isAppOwn(binary: $0, appBinaries: appBinaries)
           && !symbolless.contains(binaryName($0))
       }
       let stored = try await store.read { tx in
@@ -82,7 +95,10 @@ extension Service {
     let read = step
     let (written, bodyGone) = try await store.write { tx -> (WorkerStep, Bool) in
       guard try tx.read.hasReport(waiting.id) else { return (.deleted(waiting.id), false) }
-      return (read, try record(read, of: waiting, symbolless: symbolless, tx: tx))
+      return (
+        read,
+        try record(read, of: waiting, appBinaries: appBinaries, symbolless: symbolless, tx: tx)
+      )
     }
     if bodyGone {
       // the body's day goes with the sweep, so a file left here costs nothing and stops no later report
@@ -91,14 +107,37 @@ extension Service {
     return written
   }
 
+  /// Counts the reading that the vigil before this one began and that ended it, before the worker begins one of its own;
+  /// answers its report, and how many of its readings ended so.
+  public func countUnendedReading() async throws -> (report: ReportID, times: Int)? {
+    guard try await store.read({ tx in try tx.reportBeingRead() }) != nil else { return nil }
+    return try await store.write { tx in try tx.countUnendedReading() }
+  }
+
+  /// Takes back that a reading began, where one is on as vigil stops in order: no fault of its report's ends that one.
+  /// The worker is cancelled first, so no reading begins after this. It is written without asking whether one is on: a
+  /// read beside the writer does not see the beginning that is being stored, and this write waits for that one.
+  public func takeBackReading() async throws {
+    try await store.writeAtAStop { tx in try tx.takeBackReading() }
+  }
+
+  /// Waits while the tests' lever is there, until a stop cancels the worker.
+  private func waitWhileHeld() async throws {
+    while let path = readingHeldWhileFileAt, FileManager.default.fileExists(atPath: path) {
+      try await Task.sleep(for: .milliseconds(10))
+    }
+  }
+
   /// Stores what was read of the report, answering whether its body goes.
   private func record(
-    _ step: WorkerStep, of waiting: WaitingReport, symbolless: [String], tx: WriteTx
+    _ step: WorkerStep, of waiting: WaitingReport, appBinaries: AppBinaries, symbolless: [String],
+    tx: WriteTx
   ) throws -> Bool {
     switch step {
     case .symbolicated(let id, let read):
       try tx.setSymbolication(.done(read.resolved), of: id)
-      return try settle(waiting, read.resolved, symbolless: symbolless, tx: tx)
+      return try settle(
+        waiting, read.resolved, appBinaries: appBinaries, symbolless: symbolless, tx: tx)
     case .unresolved(let id, let reason):
       try tx.setSymbolication(.raw(reason), of: id)
       try tx.dropBodyAndContext(of: id)
@@ -124,14 +163,14 @@ extension Service {
 
   /// Answers whether the report's body goes.
   private func settle(
-    _ report: WaitingReport, _ resolved: Resolved, symbolless: [String], tx: WriteTx
+    _ report: WaitingReport, _ resolved: Resolved, appBinaries: AppBinaries, symbolless: [String],
+    tx: WriteTx
   ) throws -> Bool {
     guard report.counts else {
       try tx.dropBodyAndContext(of: report.id)
       return true
     }
-    let ids = appDebugIDs(
-      of: resolved, appBinaries: report.launch.appBinaries, symbolless: symbolless)
+    let ids = appDebugIDs(of: resolved, appBinaries: appBinaries, symbolless: symbolless)
     if !ids.isEmpty {
       try tx.addDebugIDs(ids, to: report.releaseID)
     }
@@ -140,14 +179,16 @@ extension Service {
       try tx.countCrashedSession(report, weight: Estimated(sampledAt: rate))
     }
     let keeps: Bool
-    switch grouped(resolved, appBinaries: report.launch.appBinaries, symbolless: symbolless) {
+    switch grouped(resolved, appBinaries: appBinaries, symbolless: symbolless) {
     case .noError:
       keeps = false
     case .unsymbolicated(let missing):
       keeps = keepsBody(
-        reportsInRelease: try tx.countUnsymbolicated(report, missing: missing),
+        reportsInRelease: try tx.countUnsymbolicated(
+          report, missing: missing, enough: keepFirstPerRelease + 1),
         keptThisHour: try tx.read.keptUnsymbolicatedBodies(
-          of: report.releaseID, inHourOf: report.receivedAt) - 1)
+          of: report.releaseID, inHourOf: report.receivedAt, besides: report.id,
+          enough: keepPerHour))
     case .group(let key):
       let group = try tx.group(
         service: report.serviceID, fingerprint: key.fingerprint, title: key.title,
@@ -156,7 +197,7 @@ extension Service {
       keeps = keepsBody(
         reportsInRelease: reportsInRelease,
         keptThisHour: try tx.read.keptBodies(
-          of: group, inHourOf: report.receivedAt, enough: keepPerHour + 1) - 1)
+          of: group, inHourOf: report.receivedAt, besides: report.id, enough: keepPerHour))
     }
     if !keeps {
       try tx.dropBodyAndContext(of: report.id)

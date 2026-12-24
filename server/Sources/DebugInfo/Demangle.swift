@@ -2,6 +2,7 @@
 
 import Budget
 import CxxDemangle
+import MarkRuns
 import SwiftDemangle
 
 /// What a function's name as the file holds it says.
@@ -85,7 +86,9 @@ private func demangleCpp(_ name: String, budget: inout WorkBudget) -> Demangled 
     guard demangled.utf8.count <= maxCppDemangled else {
       return .refused(why: "prints past \(maxCppDemangled) bytes")
     }
-    return .name(demangled)
+    // what it prints beside each other may stand apart in the mangled name: a char array's literals are its bytes, each a
+    // number there, and a vendor's operator stands next to a name
+    return .name(withoutLongMarkRuns(demangled))
   } catch {
     switch error {
     case .notMangledName, .malformed: return .notMangled

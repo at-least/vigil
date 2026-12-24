@@ -152,10 +152,10 @@
       "steps": [
         {
           "step": "tests-on-linux",
-          "why": "its end-to-end tests build an app of each SDK, and others run the queries and the commands of RUNBOOK.md; Linux builds no test of the Swift SDK and its iOS app",
+          "why": "its end-to-end tests build an app of each SDK, and others run the queries and the commands of RUNBOOK.md; a test of the readings that end vigil reads StartLimitBurst of deploy/vigil.service; Linux builds no test of the Swift SDK and its iOS app",
           "swift-test": { "package": "server", "build-system": "native" },
           "only-on": "linux",
-          "reads": ["server", "sdk", "e2e", "Package.swift", "RUNBOOK.md"]
+          "reads": ["server", "sdk", "e2e", "deploy", "Package.swift", "RUNBOOK.md"]
         },
         {
           "step": "tests-on-macos",
@@ -164,7 +164,7 @@
           "only-on": "macOS",
           "simulator": "iPhone 17 Pro",
           "environment": { "VIGIL_SIMULATOR": "{udid}" },
-          "reads": ["server", "sdk", "e2e", "Package.swift", "RUNBOOK.md"]
+          "reads": ["server", "sdk", "e2e", "deploy", "Package.swift", "RUNBOOK.md"]
         },
         {
           "step": "fuzz-tests",

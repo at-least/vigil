@@ -41,12 +41,14 @@ their sizes. A symbol file is read whole for each report that names it, and let 
 The most is `maxBytes` (server/Sources/Budget/WorkBudget.swift), 1.5 GiB, for the files of the one report read at a time with what
 is made of them, and as much again for each symbol file being uploaded, its body counted; uploads sent at once are not
 bounded in number, so a release step sends its files one after another. A box with less serves until a file needs it. Then Linux kills
-vigil, and `journalctl -u vigil` has systemd's `Failed with result 'oom-kill'`; systemd starts it again after 2 s, and it
-reads the same report again, as nothing of it was stored. Where the starts come close enough together
-(`StartLimitBurst` of them in `StartLimitIntervalSec`, deploy/vigil.service), systemd gives up (`Start request repeated too
-quickly`) and vigil stays down. Where a read takes longer than that before it is killed, vigil is started again without
-end: the journal has `oom-kill` again and again and no `worker:` line of that report between them, `systemctl show vigil -p
-NRestarts` counts up, and `status` says reports are waiting. Either way give the box more memory or swap, then
+vigil, and `journalctl -u vigil` has systemd's `Failed with result 'oom-kill'`; systemd starts it again after 2 s, and the
+new vigil writes `worker: reading did not end` with the report and how many of its readings ended so, and reads it again.
+After `maxUnendedReadings` (server/Sources/Service/Worker.swift) of them the report is given up (`worker: not read`, reason
+`neverEnded`), its body deleted, and the next is read. That takes seconds where a reading ends vigil at once, so the report is
+mostly lost before anybody can act, and more memory later does not bring it back: size the box beforehand, and at such a
+line give it more memory or swap for the reports to come, then `systemctl restart vigil`. Where several reports are
+too large for the box and their starts come close enough together (`StartLimitBurst` of them in `StartLimitIntervalSec`,
+deploy/vigil.service), systemd gives up (`Start request repeated too quickly`) and vigil stays down until
 `systemctl reset-failed vigil && systemctl restart vigil`.
 
 On the box, as root, once: the service's user, and the folders of the binary and the settings, both root's.
@@ -145,7 +147,7 @@ PUBLIC_URL=https://vigil.example.com
 - Optional: `BLOB_DIR` (default blobs/ beside the database; elsewhere it needs `ReadWritePaths=` in step 3's drop-in),
   `LISTEN_ADDR` (default 127.0.0.1:9003), `LOG_LEVEL` (the libraries' records: trace, debug, info, notice, warning,
   error or critical; default notice).
-- Never `CLOCK_FILE`, `WORKER_OFF` or `DATABASE_FAILS_WHILE`: they are the tests' levers,
+- Never `CLOCK_FILE`, `WORKER_OFF`, `DATABASE_FAILS_WHILE` or `READING_HELD_WHILE`: they are the tests' levers,
   and serve writes `serve: test levers set` (warning) when one is set.
 - A setting vigil cannot work with stops the start with one line on stderr, exit 2:
   `journalctl -u vigil | grep 'vigil: '` names the setting, its value and the fix.
@@ -246,7 +248,8 @@ It answers 200 and `{"batchID":"<the batch's>","settings":{…}}`; a 200 without
 written `T?` there. Then:
 
 ```sql
-SELECT id, kind, symbolication, counts, launch FROM reports WHERE instance = 'dec0de00-0000-4000-8000-000000000001';
+SELECT r.id, r.kind, r.symbolication, r.counts, l.launch FROM reports r JOIN batch_launches l ON l.id = r.launch_id
+WHERE r.instance = 'dec0de00-0000-4000-8000-000000000001';
 ```
 
 ```
@@ -582,12 +585,19 @@ archive lacks more of them. After a restore, vigil does this with such a row:
 
 ## What a stop and a kill lose
 
-- `systemctl stop` (SIGTERM): nothing. serve exits 0 within a second, or once the write under way has ended
-  (the daily sweep's is the longest); reports still waiting are read at the next
-  start.
+- `systemctl stop` (SIGTERM): nothing. serve exits 0 once the requests under way, the write
+  under way (the daily sweep's is the longest) and the report being read have ended: mostly within a second, and up to
+  `TimeoutStopSec` (deploy/vigil.service) where a sender is slow or a report is long to read, past which systemd kills it.
+  Reports still waiting are read at the next start, as is one whose reading the stop cut off, and that counts nothing
+  against it: serve takes the reading back at the signal. In two cases it counts as one that ended vigil. Where the
+  database takes no write then, a full disk's, the journal says `worker: reading not taken back`. Where a write under way
+  lasts past `TimeoutStopSec`, taking the reading back waits for it until systemd kills vigil, and vigil writes no line of
+  that; the next start counts the reading (`worker: reading did not end`).
 - A kill -9, a power loss, a watchdog kill: nothing that was answered 2xx, but for a power loss soon after a kill that
   came between the making of a folder and its flush, or after a flush of it that failed (server/SPEC.md, section 4). A
-  batch, its session, its counts and its reports are one transaction, and a waiting report is read at the next start.
+  batch, its session, its counts and its reports are one transaction, and a waiting report is read at the next start, but
+  for one whose reading such ends cut off `maxUnendedReadings` times (server/Sources/Service/Worker.swift): it is given up,
+  its body deleted (`worker: not read`, `neverEnded`).
   What can stay behind is a body file whose transaction never committed, which its day's sweep deletes, a whole symbol
   file whose upload was not answered, which the same upload sent again replaces, and the temporary file of one cut
   midway, which the next start deletes (`serve: interrupted uploads deleted`).
@@ -635,6 +645,11 @@ compares them with the server's events.
 - `worker: failed` (`report`, `file`, `attempts`, `next_try_at_ms`, `error`): a report's body or symbol file could
   not be read; it is tried again by itself.
 - `worker: stopped` (`error`): the database failed under the worker; the report stays due.
+- `worker: reading did not end` (`report`, `times`): written before a start's first reading, where the vigil before it was killed or crashed
+  while it read this report, for the `times`th time; systemd's own lines before it say how it ended (`oom-kill`,
+  `status=4/ILL`). A stop in order writes none. At `maxUnendedReadings` the report is given up (`worker: not read`).
+- `worker: reading not taken back` (`error`): the database failed as vigil stopped; where a report was being read, the next
+  start counts that reading as one that ended vigil.
 - `verify: failed` (`deploy`, `error`): one deploy's look failed and is made again an hour later.
 - `verify: stopped` (`error`): the database failed under that pass; the next tick runs it again. Where it is a deploy's
   look that failed and the time of its next look could not be written either, `error` names the deploy and both errors,
@@ -664,14 +679,19 @@ compares them with the server's events.
   second, `answered` the calls since the line before. Expected for months after an app moved to `SendRecords`, and
   nothing to fix on the box.
 - `api: refused` (`method`, `path`, `status`, `code`, `detail`, `project`?, `token`?): an agent's or CI's call
-  refused; `token` once it was read, `project` when the request named one. A release step's missing part that vigil
-  refused is one of these lines, or an `api: unexpected` one where the server failed; with neither, it never reached
-  vigil: it was not sent, or a proxy in front of vigil answered it (a 413: Install, step 4).
+  refused; `token` once it was read, `project` when the request named one. A body that MCP does not read is answered 200
+  with a JSON-RPC error, whatever its `status` here. A release step's missing part that vigil refused is
+  one of these lines, or an `api: unexpected` one where the server failed; with neither, it never reached vigil: it was
+  not sent, or a proxy in front of vigil answered it (a 413: Install, step 4).
 
 **info**: what was stored and decided.
 
 - `ingest: stored` (`project`, `batch`, `lines`, `operations`, `past_keep`, `reports`, `duplicate_reports`, `unreadable`,
-  `session`, `deploy`?): an app's batch; `deploy` when it made one. `past_keep` counts the problem operations from
+  `app_binaries_left_out`, `device_texts_cut`, `session`, `deploy`?): an app's batch; `deploy` when it made one.
+  `app_binaries_left_out` counts the names its launch listed past what one is kept with (`maxAppBinaries` and
+  `maxBinaryNameBytes`), whose frames are read as the platform's are, and `device_texts_cut` how many of its OS version
+  and device model were cut to `maxDeviceTextBytes`: 0 of both is what an app's own launch has, unless it embeds more
+  frameworks than that or its device says itself in hundreds of bytes. `past_keep` counts the problem operations from
   outside the sample that the keep rule (server/SPEC.md 6.3) counts and stores no row of.
 - `ingest: stored` (`project`, `service`, `batch`, `lines`, `operations`, `reports`, `counted`, `past_keep`, `roots`,
   `rate_not_held`, `left_out`, `unreadable`, `deploy`?): a server's batch; `reports` its logged errors, `counted` the
@@ -727,7 +747,8 @@ compares them with the server's events.
   right where the build wrote it. Of a name that `takes more work than a name's budget`, `stepsPerName` and
   `bytesPerName` in server/Sources/Budget/WorkBudget.swift are the bounds, with what the names they were measured on
   took beside them.
-- `worker: not read` (`report`, `reason`): a report that will not be read, and why.
+- `worker: not read` (`report`, `reason`): a report that will not be read, and why (a case of `Unresolved` in
+  server/Sources/Domain/Report.swift). `neverEnded` is one whose readings ended vigil, each said by `worker: reading did not end`.
 - `worker: deleted meanwhile` (`report`): its project was deleted, or the sweep took it, before its read.
 - `verify: found` (`deploy`, `findings`): a look opened findings before its verdict.
 - `verdict` (`deploy`, `verdict`, `before_sessions_sampled`?, `after_sessions_sampled`?,
@@ -826,7 +847,9 @@ WHERE s.project_id = ? ORDER BY d.id;
 
 ```sql
 SELECT service_id, version, build, datetime(registered_at/1000000,'unixepoch'), json_array_length(commits),
-  json_extract(commits,'$[0]') AS newest, debug_ids
+  json_extract(commits,'$[0]') AS newest,
+  (SELECT json_group_array(kind || ' ' || debug_id || ' ' || COALESCE(binary, '')) FROM release_debug_ids
+  WHERE release_id = releases.id) AS debug_ids
 FROM releases WHERE service_id IN (SELECT id FROM services WHERE project_id = ?);
 ```
 
@@ -837,11 +860,13 @@ SELECT id, project_id, subject, state, datetime(opened_at/1000000,'unixepoch') F
 SELECT finding_id, datetime(at/1000000,'unixepoch'), author, entry FROM finding_log ORDER BY id;
 ```
 
-8. Reports waiting or failed:
+8. Reports waiting or failed, which of them is being read, and how many readings of each ended vigil. One that is read for
+   minutes holds those behind it, and a stop in order counts nothing against it: `systemctl kill -s SIGKILL vigil` ends
+   its reading as a crash does, and `maxUnendedReadings` of those give it up:
 
 ```sql
 SELECT id, service_id, kind, datetime(received_at/1000000,'unixepoch'), datetime(next_try_at/1000000,'unixepoch'),
-  substr(symbolication,1,120)
+  substr(symbolication,1,120), is_being_read, unended_readings
 FROM reports WHERE symbolication = '{"waiting":{}}' OR next_try_at IS NOT NULL;
 ```
 

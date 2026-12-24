@@ -140,7 +140,7 @@ extension Routes {
         + "meta.retry_after_seconds", retryAfterSeconds: 1)
   }
 
-  /// The body, inflated when gzipped, at most `batchLimitBytes` either way.
+  /// The body's JSON, inflated when gzipped, at most `batchLimitBytes` either way.
   func readBatch(_ request: Request) async throws -> Data {
     let tooLarge = APIError(
       status: .badRequest, code: .invalid,
@@ -153,18 +153,22 @@ extension Routes {
     } catch is NIOTooManyBytesError {
       throw tooLarge
     }
-    switch request.headers[.contentEncoding]?.lowercased() {
-    case nil, "identity":
-      return Data(bytes)
-    case "gzip":
+    switch request.headers[.contentEncoding] {
+    case nil:
+      return try decodableJSON(Data(bytes), .batchAsSent)
+    case let encoding? where isWord("identity", encoding):
+      return try decodableJSON(Data(bytes), .batchAsSent)
+    case let encoding? where isWord("gzip", encoding):
+      let inflated: [UInt8]
       do {
-        return Data(try gunzip(bytes, limit: batchLimitBytes))
+        inflated = try gunzip(bytes, limit: batchLimitBytes)
       } catch .pastLimit {
         throw tooLarge
       } catch .notGzip(let detail) {
         throw APIError(
           status: .badRequest, code: .invalid, detail: "the body is not gzip: \(detail)")
       }
+      return try decodableJSON(Data(inflated), .batchInflated)
     case let other?:
       throw APIError(
         status: .unsupportedMediaType, code: .unsupportedMediaType,
@@ -213,6 +217,7 @@ struct IngestHandler: OneRPCSignedInHandler {
           project: project.slug, batch: plan.batchID, lines: stored.lines,
           operations: stored.operations, pastKeep: stored.pastKeep, reports: stored.reports,
           duplicateReports: stored.duplicateReports, unreadable: plan.unreadable,
+          appBinariesLeftOut: plan.appBinariesLeftOut, deviceTextsCut: plan.deviceTextsCut,
           session: stored.session, deploy: stored.deploy?.rawValue))
     case .alreadyStored:
       journal(IngestAlreadyStored(project: project.slug, batch: plan.batchID))
@@ -376,6 +381,8 @@ struct IngestStored: JournalEvent {
   var reports: Int
   var duplicateReports: Int
   var unreadable: Int
+  var appBinariesLeftOut: Int
+  var deviceTextsCut: Int
   var session: Bool
   var deploy: Int64?
 
@@ -383,6 +390,8 @@ struct IngestStored: JournalEvent {
     case msg, project, batch, lines, operations, reports, unreadable, session, deploy
     case pastKeep = "past_keep"
     case duplicateReports = "duplicate_reports"
+    case appBinariesLeftOut = "app_binaries_left_out"
+    case deviceTextsCut = "device_texts_cut"
   }
 }
 

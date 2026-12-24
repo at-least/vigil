@@ -2,6 +2,7 @@
 
 public import Budget
 import Foundation
+import MarkRuns
 
 // Kept on purpose, as the upstream parser reads a file: an unreadable line is skipped, text after a class line's ':'
 // is the next record, and bytes are read, not Characters, so "\r\n" is two newlines.
@@ -393,7 +394,8 @@ private func r8Header(_ cursor: inout Cursor, decoder: JSONDecoder, budget: inou
   try budget.allocate(decoding)
   try budget.step(stepsPerJSONDecoded)
   defer { budget.letGo(decoding) }
-  guard let header = try? decoder.decode(R8Header.self, from: Data(json))
+  guard isUTF8(json: json),
+    let header = try? decoder.decode(R8Header.self, from: withoutLongMarkRuns(inJSON: Data(json)))
   else {
     return nil
   }

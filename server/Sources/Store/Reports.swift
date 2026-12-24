@@ -14,9 +14,12 @@ public struct WaitingReport: Equatable, Sendable {
   public var blobKey: String
   /// Whether its sender was in production: no other report counts toward sessions, groups and rules.
   public var counts: Bool
+  /// Its batch's, with the binaries its frames are told by (`reportLaunch`).
   public var launch: ReportLaunch
   /// The reads of it that failed so far.
   public var attempts: Int
+  /// The readings of it that began and that vigil ended before they did.
+  public var unendedReadings: Int
 }
 
 extension WaitingReport {
@@ -26,8 +29,8 @@ extension WaitingReport {
       serviceID: try row.raw("service_id"), releaseID: try row.raw("release_id"),
       instance: try row["instance"], receivedAt: try row.raw("received_at"),
       kind: try row.raw("kind"),
-      blobKey: try row["blob_key"], counts: try row["counts"], launch: try row.json("launch"),
-      attempts: try row["attempts"])
+      blobKey: try row["blob_key"], counts: try row["counts"], launch: try reportLaunch(row),
+      attempts: try row["attempts"], unendedReadings: try row["unended_readings"])
   }
 }
 
@@ -36,10 +39,28 @@ public struct StoredSymbolFile: Equatable, Sendable {
   public var blobKey: String
 }
 
+/// What `reportLaunch` reads of a row of `reports`.
+let reportLaunchColumns: SQL = """
+  (SELECT launch FROM batch_launches WHERE batch_launches.id = reports.launch_id) AS launch,
+  (SELECT app_binaries FROM releases WHERE releases.id = reports.release_id AND releases.id <>
+  (SELECT release_id FROM batch_launches WHERE batch_launches.id = reports.launch_id)) AS own_app_binaries
+  """
+
+/// What the launch of the report's batch said of where it ran. A report of another release than its launch's, as a
+/// diagnostic of the build before an update is, has its frames in that build's binaries: they are the app's own in place of
+/// the launch's, where a launch of that build listed them.
+func reportLaunch(_ row: SQLiteRow) throws -> ReportLaunch {
+  var launch: ReportLaunch = try row.json("launch")
+  if let own: [String] = try row.jsonIfAny("own_app_binaries") {
+    launch.appBinaries = own
+  }
+  return launch
+}
+
 private let waitingReportColumns: SQL = """
   id, (SELECT project_id FROM services WHERE services.id = reports.service_id) AS project_id, service_id,
-  release_id, instance, received_at, kind, blob_key, counts, launch,
-  COALESCE(\(sql: failedAttempts), 0) AS attempts
+  release_id, instance, received_at, kind, blob_key, counts, \(sql: reportLaunchColumns),
+  COALESCE(\(sql: failedAttempts), 0) AS attempts, unended_readings
   """
 
 /// The oldest report the worker has not read.
@@ -53,6 +74,18 @@ func failedReport(dueAt now: Timestamp) -> SQL {
   SELECT \(sql: waitingReportColumns) FROM reports WHERE next_try_at <= \(now.rawValue) ORDER BY id LIMIT 1
   """
 }
+
+/// The read of `ReadTx.reportBeingRead`.
+let reportBeingReadQuery: SQL = "SELECT id FROM reports WHERE is_being_read"
+
+/// The write of `WriteTx.takeBackReading`.
+let noReportBeingRead: SQL = "UPDATE reports SET is_being_read = 0 WHERE is_being_read"
+
+/// The write of `WriteTx.countUnendedReading`.
+let unendedReadingCounted: SQL = """
+  UPDATE reports SET is_being_read = 0, unended_readings = unended_readings + 1 WHERE is_being_read
+  RETURNING id, unended_readings
+  """
 
 extension ReadTx {
   /// The oldest report the worker has not read, or whose failed read is due again at `now`.
@@ -72,6 +105,11 @@ extension ReadTx {
         """
       ).map { StoredSymbolFile(debugID: id, blobKey: $0) }
     }
+  }
+
+  /// The report whose reading began and neither ended nor was taken back.
+  public func reportBeingRead() throws -> ReportID? {
+    try db.row(reportBeingReadQuery).map { try $0.raw("id") }
   }
 
   public func hasReport(_ id: ReportID) throws -> Bool {
@@ -157,7 +195,28 @@ func newestReportOfAnUnreadableFileQuery(service: ServiceID, since minute: Int64
 }
 
 extension WriteTx {
-  /// Stores what the worker read of a waiting report.
+  /// Says that the worker begins to read the report, stored before it does: a reading may end the process, and then nothing
+  /// else tells the next one of it. It is the one report being read: another still said to be is one whose reading ended
+  /// and could not be stored.
+  public func beginReading(of report: ReportID) throws {
+    try takeBackReading()
+    try db.execute("UPDATE reports SET is_being_read = 1 WHERE id = \(report.rawValue)")
+  }
+
+  /// Takes back that a reading began, where it is stopped in order.
+  public func takeBackReading() throws {
+    try db.execute(noReportBeingRead)
+  }
+
+  /// Counts the reading that the process before this one began and neither ended nor took back; answers its report, and
+  /// how many of its readings ended so. There is one at the most, as `beginReading` keeps it.
+  public func countUnendedReading() throws -> (report: ReportID, times: Int)? {
+    try db.row(unendedReadingCounted).map {
+      (report: try $0.raw("id"), times: try $0["unended_readings"])
+    }
+  }
+
+  /// Stores what the worker read of a waiting report, whose reading so ended.
   public func setSymbolication(_ symbolication: Symbolication, of report: ReportID) throws {
     let nextTryAt: Timestamp? =
       switch symbolication {
@@ -166,8 +225,8 @@ extension WriteTx {
       }
     try db.execute(
       """
-      UPDATE reports SET symbolication = \(try storedJSON(symbolication)), next_try_at = \(nextTryAt?.rawValue)
-      WHERE id = \(report.rawValue)
+      UPDATE reports SET symbolication = \(try storedJSON(symbolication)), next_try_at = \(nextTryAt?.rawValue),
+      is_being_read = 0 WHERE id = \(report.rawValue)
       """)
   }
 }

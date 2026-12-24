@@ -2,6 +2,7 @@ import Domain
 import Foundation
 import Hummingbird
 import Journal
+import MarkRuns
 import NIOCore
 import Service
 import Tools
@@ -12,9 +13,7 @@ let registrationLimitBytes = 4 << 20
 extension Routes {
   func register(_ request: Request) async throws -> Response {
     func required(_ name: String) throws(APIError) -> String {
-      guard let value = request.uri.queryParameters[Substring(name)].map(String.init),
-        !value.isEmpty
-      else {
+      guard let value = request.parameter(name), !value.isEmpty else {
         throw .parameter(
           .required, name,
           "\(name) is required: POST "
@@ -41,10 +40,10 @@ extension Routes {
             + "digits and hyphens, at most \(maxNameLength)")
       }
       version = try required("version")
-      if let build = request.uri.queryParameters["build"] {
+      if let build = request.parameter("build") {
         throw APIError.parameter(
           .invalid, "build",
-          "build is \(build.isEmpty ? "empty" : String(build)), and \(serviceName) is a server's service, whose release is its version alone: leave "
+          "build is \(build.isEmpty ? "empty" : build), and \(serviceName) is a server's service, whose release is its version alone: leave "
             + "build out, or register an app's release as "
             + AppPlatform.allCases.map(\.rawValue).joined(separator: " or "))
       }
@@ -52,9 +51,10 @@ extension Routes {
     }
     let body: String
     do {
-      body = String(
-        decoding: try await request.body.collect(upTo: registrationLimitBytes).readableBytesView,
-        as: UTF8.self)
+      var bytes = Array(
+        try await request.body.collect(upTo: registrationLimitBytes).readableBytesView)
+      cutLongMarkRuns(inText: &bytes)
+      body = String(decoding: bytes, as: UTF8.self)
     } catch is NIOTooManyBytesError {
       throw APIError(
         status: .badRequest, code: .invalid,
