@@ -63,6 +63,43 @@ import Testing
   }
 }
 
+/// The child is a shell that works for a while and then says by its own `times` what it took, once it waits; its program's
+/// name has a bracket and spaces, which stand in /proc beside the numbers.
+@Test func aChildsProcessorTimeIsWhatItSaysOfItself() async throws {
+  try await withFolder { folder in
+    let shell = folder.appending(path: "a) 1 2 (sh")
+    try FileManager.default.createSymbolicLink(
+      at: shell, withDestinationURL: URL(filePath: "/bin/sh"))
+    let output = folder.appending(path: "times").path
+    let child = try Child(
+      shell.path,
+      [
+        "-c",
+        "trap 'kill $!; exit 0' TERM; i=0; while [ $i -lt 400000 ]; do i=$((i + 1)); done; times; sleep 60 & wait",
+      ],
+      environment: ["PATH=/usr/bin:/bin"], output: output + ".out", errorOutput: output + ".err")
+    var said = ""
+    _ = try await becomesTrue {
+      said = try String(contentsOfFile: output + ".out", encoding: .utf8)
+      return said.count { $0 == "\n" } == 2
+    }
+    let took = try child.processorTime()
+    await child.stop()
+    // the shell's own line, "0m0.310000s 0m0.020000s": its user's time and the system's
+    let own = try #require(said.split(separator: "\n").first, "the child said nothing")
+    let seconds = own.matches(of: /(\d+)m([\d.]+)s/).compactMap { part in
+      Double(part.output.1).flatMap { minutes in Double(part.output.2).map { minutes * 60 + $0 } }
+    }
+    try #require(seconds.count == 2, "\(own)")
+    let itsOwn = Duration.seconds(seconds[0] + seconds[1])
+    #expect(
+      itsOwn > .milliseconds(50), "it worked too little for the comparison to say anything: \(own)")
+    let differ = took - itsOwn
+    #expect(
+      differ > .milliseconds(-30) && differ < .milliseconds(200), "\(took), and it says \(own)")
+  }
+}
+
 /// A wait for the child's end that was cancelled, as `Server.run`'s is when its hang limit passes, leaves the stop
 /// after it waiting until the child has ended: this child takes a second to end after SIGTERM.
 @Test func aStopAfterACancelledWaitWaitsUntilTheChildHasEnded() async throws {

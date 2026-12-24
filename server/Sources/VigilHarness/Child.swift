@@ -147,22 +147,21 @@ final class Child: Sendable {
     state.withLock { $0.ended == nil }
   }
 
-  /// As `ps` says it, `[[days-]hours:]minutes:seconds`, with hundredths on macOS alone.
-  func processorTime() throws -> Duration {
-    let ran = try run(
-      "/bin/ps", ["-o", "time=", "-p", "\(pid)"], environment: [],
-      in: FileManager.default.temporaryDirectory)
-    let words = ran.text.trimmingCharacters(in: .whitespacesAndNewlines)
-    let parts = words.split { $0 == ":" || $0 == "-" }.map { Double($0) }
-    let units: [Double] = [1, 60, 3_600, 86_400]
-    guard ran.end == .exited(0), (2...4).contains(parts.count), parts.allSatisfy({ $0 != nil })
-    else {
-      throw HarnessError(description: "ps of pid \(pid): \(ran.end) \(words)")
-    }
-    return .seconds(zip(parts.reversed(), units).reduce(0) { $0 + ($1.0 ?? 0) * $1.1 })
-  }
-
   #if os(Linux)
+    /// Its user's time and the system's for it, of all its threads, in the clock's ticks that the system names (100 a second).
+    func processorTime() throws -> Duration {
+      let stat = try String(contentsOfFile: "/proc/\(pid)/stat", encoding: .utf8)
+      // "4711 (vigil) S 4700 …": the name in the brackets may hold spaces and brackets of its own, and after them the
+      // state is the third field, utime the 14th and stime the 15th
+      let fields = stat.split(separator: ")").last?.split(separator: " ").dropFirst(11).prefix(2)
+      let ticks = (fields ?? []).compactMap { Int($0) }
+      let ticksASecond = sysconf(Int32(_SC_CLK_TCK))
+      guard ticks.count == 2, ticksASecond > 0 else {
+        throw HarnessError(description: "/proc/\(pid)/stat says no processor's time: \(stat)")
+      }
+      return .seconds(1) * (ticks[0] + ticks[1]) / ticksASecond
+    }
+
     func peakMemory() throws -> Int {
       let status = try String(contentsOfFile: "/proc/\(pid)/status", encoding: .utf8)
       // "VmHWM:    51234 kB"
@@ -172,6 +171,21 @@ final class Child: Sendable {
         throw HarnessError(description: "/proc/\(pid)/status says no VmHWM: \(status)")
       }
       return peak << 10
+    }
+  #else
+    /// As macOS's `ps` says it, `[[days-]hours:]minutes:seconds`, with hundredths.
+    func processorTime() throws -> Duration {
+      let ran = try run(
+        "/bin/ps", ["-o", "time=", "-p", "\(pid)"], environment: [],
+        in: FileManager.default.temporaryDirectory)
+      let words = ran.text.trimmingCharacters(in: .whitespacesAndNewlines)
+      let parts = words.split { $0 == ":" || $0 == "-" }.map { Double($0) }
+      let units: [Double] = [1, 60, 3_600, 86_400]
+      guard ran.end == .exited(0), (2...4).contains(parts.count), parts.allSatisfy({ $0 != nil })
+      else {
+        throw HarnessError(description: "ps of pid \(pid): \(ran.end) \(words)")
+      }
+      return .seconds(zip(parts.reversed(), units).reduce(0) { $0 + ($1.0 ?? 0) * $1.1 })
     }
   #endif
 

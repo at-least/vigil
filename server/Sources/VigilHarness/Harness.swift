@@ -43,8 +43,7 @@ public struct Server: Sendable {
   /// The process that serves; nil before it is started.
   let serving: Child?
 
-  /// The processor's time the server's process has taken, to the second on Linux, which neither the machine's other work
-  /// nor a wait adds to.
+  /// The processor's time the server's process has taken, which neither the machine's other work nor a wait adds to.
   public func processorTime() throws -> Duration {
     guard let serving else { throw HarnessError(description: "no serve was started") }
     return try serving.processorTime()

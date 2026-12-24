@@ -5,12 +5,13 @@ import Testing
 
 @testable import ReleaseSmoke
 
-/// A server and a curl that answer the smoke as it wants, each of which writes down the words of every process there is.
+/// A server and a curl that answer the smoke as it wants, each of which writes down the words of every process there is,
+/// as Linux has them, each word ended by a zero byte.
 /// `$1` is the folder both are made in, and the key and the token they give hold `$2`, made for the run, as another
 /// process may name whatever is written here.
 private let making = """
   cat >"$1/noted" <<'END'
-  ps -A -ww -o args= >>"${0%/*}/words"
+  cat /proc/[0-9]*/cmdline 2>/dev/null | tr '\\0' ' ' >>"${0%/*}/words"
   END
   printf '#!/bin/sh\\nsecret=%s\\n' "$2" >"$1/vigil"
   cat >>"$1/vigil" <<'END'
@@ -74,7 +75,7 @@ func theSmokesKeyAndTokenAreInNoProgramsWords() async throws {
         let words = try read("words")
         #expect(words.contains("vigil status"))
         #expect(words.contains("/v1/SendRecords"))
-        let holding = words.split(separator: "\n").filter { $0.contains(secret) }
+        let holding = words.split(separator: " ").filter { $0.contains(secret) }
         #expect(holding.isEmpty, "\(holding)")
         #expect(
           try read("asked")
