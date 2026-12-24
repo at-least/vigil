@@ -518,7 +518,8 @@ private struct RunbookCommandsTests {
   }
 
   /// What was not compared is neither the same nor another, and what differs is printed: an index that somebody made by
-  /// hand is told by it from a schema that a binary cannot use. White space makes none.
+  /// hand is told by it from a schema that a binary cannot use. White space of another length, or a line's end
+  /// in its place, makes none.
   @Test(arguments: [
     ("sqlite3 var/lib/vigil/vigil.db 'PRAGMA user_version = 2'", ["< 2", "> 1"]),
     (

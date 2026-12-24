@@ -311,12 +311,12 @@ again with these two commands, and a vigil-ready-<time> made before it is delete
 
    It prints `same schema`, or what differs, `<` the database's and `>` the binary's, and `another schema`. An index on a `<` line
    alone, which the database has and the binary does not, as one that somebody made by hand, is no other schema, and counts as
-   `same schema` wherever this look is asked for. One on a `>` line is vigil's own and missing, and queries name it: that is another
-   schema. It compares the tables and not the JSON in them: where a commit between the two says that former JSON is not read (in the
-   checkout, `git log --grep='former JSON is not read' <commit>...<commit>`, of those that `vigil version` prints), that is another
-   schema too. After another schema this upgrade starts on a new database, as nothing upgrades one before the switch (server/SPEC.md
-   section 10, stage 27): Restore's step 3 comes after step 3 here, `vigil-admin init` between step 4's binary and its `restart`,
-   and Install's step 6 last.
+   `same schema` wherever this look is asked for. One on a `>` line is vigil's own and missing, and a query that names it fails:
+   that is another schema. It compares the tables and not the JSON in them: where a commit between the two says that former JSON is
+   not read (in the checkout, `git log --grep='former JSON is not read' <commit>...<commit>`, of those that `vigil version` prints),
+   that is another schema too. After another schema this upgrade starts on a new database, as nothing upgrades one before the switch
+   (server/SPEC.md section 10, stage 27): Restore's step 3 comes after step 3 here, `vigil-admin init` between step 4's binary and
+   its `restart`, and Install's step 6 last.
 2. A stop, its two commands.
 3. The copy, of the whole folder and of the binary that ran on it:
 
@@ -435,8 +435,8 @@ aside. On a new box, Install's steps 1 to 4 and `systemctl enable vigil` come be
 5. The binary first, so that no start in between runs another one on the copy: that in the copy's or the backup's folder goes back
    by The way back's `ln` command, and the unit as is said there. A backup made elsewhere has none: the installed one stays. Then
    Upgrade's step 1's look, with `binary=/opt/vigil/bin/vigil` and `database=/var/lib/vigil-ready-<time>/vigil.db`, has to print
-   `same schema`; after `another schema` the binary that ran on it goes in first, of a copy or a /opt/vigil/bin/vigil-replaced-<time>.
-   A backup from before an upgrade to another schema takes the binary of its own time, /root/vigil-backup-<time>/vigil.
+   `same schema`; after `another schema` the binary that ran on it goes in first: of a copy, of a backup from before an upgrade
+   to another schema (/root/vigil-backup-<time>/vigil), or a /opt/vigil/bin/vigil-replaced-<time>.
    Then the name:
 
    ```
@@ -473,10 +473,11 @@ or lies beside a file that is to go back.
   step 4's look, on /var/lib/vigil/vigil.db, tells how much is there. Where the log alone was deleted or replaced, that is all as a
   rule, as SQLite writes the log into the file at its end.
 - Where no vigil runs, or once it was stopped so, a file that was moved within its disk, or while no vigil ran, goes back first,
-  together with its vigil.db-wal where that was moved too, as SQLite does not write the log into a file that was moved. With its own
-  log it is whole again, and nothing is given up; where the look showed that log as `(deleted)`, what it alone had went with the
-  stop. Any other vigil.db-wal at the path, and any vigil.db-journal, is renamed first, as below, as another file's overwrites the
-  database.
+  together with its vigil.db-wal where that was moved too. SQLite does not write the log into a file that was moved when vigil ends:
+  the file alone may lack the last rows, and `integrity_check` says `ok` all the same. With its own log it is whole again, and
+  nothing is given up; where the look showed that log as `(deleted)`, what it alone had went with the stop. A vigil.db-wal at the
+  path is its own and stays there, but where its own was moved too or was `(deleted)`: that one, and any vigil.db-journal, is
+  renamed first, as below, as another file's overwrites the database.
 - Once a log is given up, vigil's user renames it (`runuser -u vigil -- mv /var/lib/vigil/vigil.db-wal /var/lib/vigil/lost-wal`),
   and Restore puts it aside with the rest.
 
