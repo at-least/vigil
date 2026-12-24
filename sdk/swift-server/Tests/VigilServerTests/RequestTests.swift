@@ -299,6 +299,30 @@ private func sentName(
   #expect(try sentName("/files", ["http.request.method": "PROPFIND"]) == "PROPFIND /files")
 }
 
+/// A method is the caller's word where the server's framework takes any, and so is the name where that says the path.
+@Test func aMethodAndAPathOfMarksTakeNoTime() {
+  let marks = marked("a")
+  let cases: [(name: String, method: String, wanted: String)] = [
+    ("/cart", marks, "HTTP /cart"), ("HTTP \(marks) /cart", marks, "HTTP /cart"),
+    ("/\(marks)", "GET", "GET /a"), (marked("GET"), "GET", "GET GET"),
+    ("/\(marks)", "PURGE", "HTTP /a"),
+  ]
+  var sent: [String] = []
+  let taken = processorTime {
+    for (name, method, _) in cases {
+      let attributes: SpanAttributes = ["http.request.method": .string(method)]
+      sent.append(operationName(name, ofKind: .server, attributes))
+    }
+  }
+  // far over what a look at each byte takes, and far under one comparison of two such Strings
+  #expect(taken < .milliseconds(50))
+  for ((_, _, wanted), sent) in zip(cases, sent) {
+    // by scalars, as a mark behind the name makes its last letter another Character
+    #expect(sent.unicodeScalars.starts(with: wanted.unicodeScalars))
+    #expect(sent.utf8.count <= maxNameBytes)
+  }
+}
+
 @Test func aNamesLimitHoldsWithItsMethod() throws {
   let route = "/" + String(repeating: "é", count: maxNameBytes)
   let name = try sentName(route, ["http.request.method": "DELETE"])

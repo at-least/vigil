@@ -19,19 +19,16 @@ struct VigilTracer: Tracer {
     let parent: API.SpanParent?
     switch context.trace {
     case .local(let above):
-      place = LocalSpan(
-        traceID: above.traceID, spanID: spanID, root: above.root, sampling: above.sampling,
-        otherEntries: above.otherEntries)
+      place = above.child(spanID: spanID)
       parent = .local(API.ParentSpan(spanID: above.spanID))
     case .remote(let caller):
-      let (entry, others) = VigilEntry.split(caller.tracestate)
       let trace = caller.traceparent
       place = LocalSpan(
         traceID: trace.traceID, spanID: spanID, root: spanID,
         sampling: recorder.with {
           $0.sampling(
-            traceID: trace.traceID, carried: entry, isFlagged: trace.isSampled, at: $1)
-        }, otherEntries: others)
+            traceID: trace.traceID, carried: caller.entry, isFlagged: trace.isSampled, at: $1)
+        }, otherEntries: caller.otherEntries)
       parent = .remote(API.ParentSpan(spanID: trace.spanID))
     case nil:
       let traceID = randomID(words: 2)

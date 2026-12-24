@@ -257,10 +257,6 @@ private enum AppPlatform: String, CaseIterable {
   case ios, android
 }
 
-/// vigil's `isName`, of no app's platform.
 private func isServersName(_ text: String) -> Bool {
-  guard let first = text.utf8.first, nameFirst.utf8.contains(first),
-    text.utf8.count <= maxNameLength, AppPlatform(rawValue: text) == nil
-  else { return false }
-  return text.utf8.allSatisfy(nameRest.utf8.contains)
+  isName(text) && AppPlatform(rawValue: text) == nil
 }

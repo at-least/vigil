@@ -67,6 +67,14 @@ let maxNameLength = 64
 let nameFirst = "abcdefghijklmnopqrstuvwxyz"
 let nameRest = "abcdefghijklmnopqrstuvwxyz0123456789-"
 
+/// Whether `text` can name a service of an app's or a server's: vigil's own `isName`.
+func isName(_ text: String) -> Bool {
+  guard let first = text.utf8.first, nameFirst.utf8.contains(first),
+    text.utf8.count <= maxNameLength
+  else { return false }
+  return text.utf8.allSatisfy(nameRest.utf8.contains)
+}
+
 /// `text` cut to at most `limit` bytes of UTF-8, at a code point's start, as an app's SDK cuts.
 func cutBytes(_ text: String, to limit: Int) -> String {
   guard text.utf8.count > limit else { return text }

@@ -21,11 +21,16 @@ struct HeldSettings: Sendable {
   let answeredAt: ContinuousClock.Instant
 
   init(_ settings: API.ServerSettings, answeredAt: ContinuousClock.Instant) {
+    // what no span and no trace can match is left out by its bytes, before a name is hashed or compared: an answer may be
+    // of any words
+    var settings = settings
+    settings.origins.removeAll { !isName($0.service) }
     self.settings = settings
     self.answeredAt = answeredAt
     // vigil names each operation once; were one named twice, the last is taken, as an app's SDK takes it
     budgets = Dictionary(
-      settings.budgets.map { ($0.operation, $0.milliseconds) },
+      settings.budgets.filter { $0.operation.utf8.count <= maxNameBytes }
+        .map { ($0.operation, $0.milliseconds) },
       uniquingKeysWith: { _, last in last })
   }
 

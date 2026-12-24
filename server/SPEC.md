@@ -955,7 +955,12 @@ app's, as any app binary holds an app key and one forged record would make a ser
   recommendation allows, and `maxTracestateBytes`, the bytes it has every participant pass on at least, as a caller's
   header may be of any length: where some must go, whole ones do, those over
   `largeEntryBytes` first and then the last ones. A request passed on in no span of this server's has its `tracestate` go
-  on as it came, within the same bounds, as its `traceparent` does. A server's own rate so bounds only the traces that
+  on as it came where it is within the two bounds, and else cut the same way, as its `traceparent` does. The caller's
+  header is read once, as the request comes, before the server knows who sent it, and no more of it is kept than what is
+  written on. One over `maxReadTracestateBytes`, which is more than a server takes of a header, or with a byte in an
+  entry that the recommendation allows in none (all but printable ASCII; around an entry it has spaces and tabs), is as
+  one that did not come, and an entry of vigil's whose service is no name (`isName`) is no entry. So what is compared
+  with the rates held, while every logger call waits, is at most a name long. A server's own rate so bounds only the traces that
   begin there: its rows from an app's requests are lowered by the app's rate (`rowsPastBudget` names it). Each part of a
   trace goes with the rate it was sampled at, or none, and its origin, from which ingest sets its records' weights (6.1).
 - **A held trace.** The SDK holds a local root's spans and the lines written in them until that root ends, then sends

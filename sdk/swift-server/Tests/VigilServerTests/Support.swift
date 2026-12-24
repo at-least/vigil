@@ -138,3 +138,21 @@ extension [API.ServerRecord] {
     compactMap { if case .own(let line) = $0 { line.message } else { nil } }
   }
 }
+
+/// The processor's time of this thread that `work` takes: none of the time another process has the processor in.
+func processorTime(_ work: () -> Void) -> Duration {
+  func now() -> Duration {
+    var time = timespec()
+    unsafe clock_gettime(CLOCK_THREAD_CPUTIME_ID, &time)
+    return .seconds(Int64(time.tv_sec)) + .nanoseconds(Int64(time.tv_nsec))
+  }
+  let began = now()
+  work()
+  return now() - began
+}
+
+/// `text` and `count` marks that combine with its last letter, of two kinds in turn: one Character, of two bytes a mark,
+/// which Swift's `==`, `hasPrefix` and hash of a String take the square of its length for.
+func marked(_ text: String, count: Int = 60_000) -> String {
+  text + String(repeating: "\u{301}\u{316}", count: count / 2)
+}

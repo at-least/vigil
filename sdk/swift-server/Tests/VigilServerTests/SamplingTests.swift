@@ -151,6 +151,101 @@ import VigilServerWire
       + [long[0], "k=1"])
 }
 
+/// Where a caller's `tracestate` holds a run of marks, each beside an entry of vigil's that a rate held here is of.
+enum MarkedPlace: String, CaseIterable, CustomTestStringConvertible {
+  case serviceOfVigilsEntry, key, valueOfAnotherEntry
+
+  var tracestate: String {
+    switch self {
+    case .serviceOfVigilsEntry: "vigil=s:\(marked("shop-api"));r:0.25"
+    case .key: "\(marked("v"))=1,vigil=s:android;r:0.25"
+    case .valueOfAnotherEntry: "rojo=\(marked("1")),vigil=s:android;r:0.25"
+    }
+  }
+
+  var testDescription: String { rawValue }
+}
+
+/// A tracing middleware hands over the headers of any request, before any sign-in, and the sampling is decided by them
+/// while every logger call and every span's end waits. A `tracestate` with a byte that the W3C recommendation allows in
+/// none is as one that did not come.
+@Test(arguments: MarkedPlace.allCases)
+func aTracestateOfMarksTakesNoTimeAndIsNone(_ place: MarkedPlace) throws {
+  let services = [shop, "android", "ios", "billing", "stock", "mail"]
+  let recorder = makeRecorder(
+    settings(rate: 1, origins: services.map { API.OriginRates(service: $0, rates: [0.25, 1]) }))
+  let tracer = VigilTracer(recorder: recorder)
+  let headers = [
+    "traceparent": "00-\(halfTrace)-00f067aa0ba902b7-00", "tracestate": place.tracestate,
+  ]
+  var onward: [String?] = []
+  let taken = processorTime {
+    let request = extracted(headers, by: tracer)
+    onward.append(injected(request, by: tracer)["tracestate"])
+    let span = tracer.startSpan("GET /cart", context: request)
+    onward.append(injected(span.context, by: tracer)["tracestate"])
+    span.end()
+  }
+  // far over what reading its bytes once takes, and far under one comparison of it as a String
+  #expect(taken < .milliseconds(50))
+  #expect(onward == [nil, "vigil=s:shop-api;r:1"])
+  let part = try #require(recorder.sent().parts.first)
+  #expect(part.origin == shop)
+  #expect(part.sampledAt == 1)
+  #expect(part.traceID == halfTrace)
+}
+
+/// They are taken and asked while every logger call waits, as a caller's headers are.
+@Test func anAnswersNamesOfMarksTakeNoTime() {
+  let recorder = makeRecorder(nil)
+  let answer = settings(
+    rate: 1, budgets: [API.ServerBudget(operation: marked("GET /cart"), milliseconds: 1)],
+    origins: [API.OriginRates(service: marked("android"), rates: [0.25])])
+  let taken = processorTime {
+    recorder.with { $0.take(answer, at: $1) }
+    recorder.request(
+      traceparent: "00-\(halfTrace)-00f067aa0ba902b7-00", tracestate: "vigil=s:android;r:0.25")
+  }
+  // far over what a look at the names' bytes takes, and far under one hash or comparison of such a String
+  #expect(taken < .milliseconds(50))
+  #expect(recorder.sent().parts.map(\.origin) == [shop])
+}
+
+/// What is kept of a caller's `tracestate`, and what is none of it.
+@Test func aCallersTracestateIsReadByTheRecommendationsBytesAndWithinABound() {
+  func read(_ tracestate: String) -> RemoteSpan {
+    RemoteSpan(
+      traceparent: TraceParent(traceID: halfTrace, spanID: "00f067aa0ba902b7", isSampled: true),
+      tracestate: tracestate)
+  }
+  let android = VigilEntry(service: "android", rate: 0.25)
+  // the recommendation has spaces and tabs around an entry, and empty entries
+  let spaced = read("rojo=1 \t,, \t vigil=s:android;r:0.25\t,congo=2 3")
+  #expect(spaced.entry == android)
+  #expect(spaced.otherEntries == ["rojo=1", "congo=2 3"])
+  for none in [
+    "", " ,\t,", "rojo=1\t2,vigil=s:android;r:0.25", "rojo=1\n,vigil=s:android;r:0.25",
+    "rojo=\u{7F},vigil=s:android;r:0.25", "rojo=é,vigil=s:android;r:0.25",
+    "vigil=s:android;r:0.25," + String(repeating: "x", count: maxReadTracestateBytes),
+  ] {
+    let caller = read(none)
+    #expect(caller.entry == nil, "\(none.prefix(60))")
+    #expect(caller.otherEntries == [], "\(none.prefix(60))")
+    #expect(caller.onward == nil, "\(none.prefix(60))")
+  }
+  // a service of no name vigil gives is no service's, and the entry behind it is read
+  let longest = String(repeating: "a", count: maxNameLength)
+  #expect(read("vigil=s:\(longest);r:1").entry?.service == longest)
+  for service in ["", "Shop", "1shop", "shop api", longest + "a"] {
+    #expect(read("vigil=s:\(service);r:0.25").entry == nil, "\(service)")
+    #expect(read("vigil=s:\(service);r:0.25,vigil=s:android;r:0.25").entry == android)
+  }
+  // as many as are written on are kept, however many came
+  let many = read(String(repeating: "k=1,", count: maxReadTracestateBytes / 4))
+  #expect(many.otherEntries.count == maxEntries)
+  #expect(many.onward?.utf8.count == maxEntries * 4 - 1)
+}
+
 /// A server that began no span of its own leaves `traceparent` as it came, and with it all of `tracestate`, by the W3C
 /// recommendation: vigil's entry keeps its place, and one it cannot read goes on.
 @Test func aRequestPassedOnInNoSpanKeepsItsTracestateAsItCame() {
@@ -218,6 +313,18 @@ import VigilServerWire
   }
 }
 
+/// It is read before any sign-in, as a `tracestate` is, and is as long as the caller made it.
+@Test func aLongTraceparentTakesNoTime() {
+  let good = "cc-\(halfTrace)-00f067aa0ba902b7-01"
+  var read: [TraceParent?] = []
+  let taken = processorTime {
+    read = [marked(""), "\(good)\(marked(""))", "\(good)-\(marked(""))"].map { TraceParent($0) }
+  }
+  // far over what the header's first bytes take, and far under one pass over the marks by Characters
+  #expect(taken < .milliseconds(50))
+  #expect(read.map { $0?.traceID } == [nil, nil, halfTrace])
+}
+
 /// sdk/testdata/sampling.json, which Python wrote apart from every SDK.
 @Test func aRateIsWrittenAsTheAppsSDKsWriteIt() throws {
   struct Vectors: Decodable {
@@ -235,8 +342,11 @@ import VigilServerWire
     #expect(rateText(vector.rate) == vector.text)
     let entry = VigilEntry(service: "ios", rate: vector.rate)
     #expect(entry.text == "vigil=s:ios;r:\(vector.text)")
-    #expect(VigilEntry.split("a=1, \(entry.text),b=2").vigil == entry)
-    #expect(VigilEntry.split("a=1, \(entry.text),b=2").others == ["a=1", "b=2"])
+    let caller = RemoteSpan(
+      traceparent: TraceParent(traceID: halfTrace, spanID: "00f067aa0ba902b7", isSampled: true),
+      tracestate: "a=1, \(entry.text),b=2")
+    #expect(caller.entry == entry)
+    #expect(caller.otherEntries == ["a=1", "b=2"])
   }
 }
 
