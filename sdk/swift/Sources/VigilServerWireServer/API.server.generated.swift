@@ -71,10 +71,11 @@ public enum OneRPCUnanswered: Hashable, Sendable {
   case noSuchMethod(path: String)
   /// The method is sent with another verb than allowed, the one it has.
   case wrongVerb(method: String, allowed: OneRPCVerb)
-  /// The body is not the method's input as JSON: why.place is the field, nil when there is none to name.
+  /// The body is not the method's input as JSON, or OneRPCWire.whyCostly(json:) refuses it: why.place is the field, nil
+  /// when there is none to name.
   case unreadableInput(method: String, why: OneRPCMisfit)
-  /// The handler's output is one JSON cannot hold (a Double that is no number, a time outside the years -9999 to 9999): the
-  /// server's fault.
+  /// The handler's output is one JSON cannot hold (a Double that is no number, a time outside the years -9999 to 9999) or
+  /// one that OneRPCWire.json(of:) refuses as nested too deep: the server's fault.
   case unwritableOutput(method: String, why: OneRPCMisfit)
 
   /// The status oneRPCAnswer answers it with.
@@ -90,7 +91,9 @@ public enum OneRPCUnanswered: Hashable, Sendable {
 
 /// What a handler throws: the response the caller is answered with in place of the method's output.
 public protocol OneRPCFailure: Error {
-  /// The status of its response. 200 is an output's alone: a failure that gives it is answered 500.
+  /// The status of its response, which has the error body. A failure that gives one with no error body is answered 500: 200,
+  /// which is an output's alone, 1xx, 204, 205 and 304, which HTTP gives no body, and a number that is no status, below 100
+  /// or above 599.
   var status: Int { get }
   var body: OneRPCErrorBody { get }
   /// What the caller is told when oneRPCAnswer answers the request itself, under that case's own status.
@@ -102,7 +105,15 @@ extension OneRPCFailure {
   public var response: OneRPCResponse { written.response }
 
   fileprivate var written: (response: OneRPCResponse, unwritableErrorBody: OneRPCMisfit?) {
-    writtenError(body, status: status == 200 ? 500 : status)
+    writtenError(body, status: hasAnErrorBody(status) ? status : 500)
+  }
+}
+
+private func hasAnErrorBody(_ status: Int) -> Bool {
+  switch status {
+  case 200, 204, 205, 304: false
+  case 201...599: true
+  default: false
   }
 }
 
@@ -111,7 +122,7 @@ private func writtenError(_ body: OneRPCErrorBody, status: Int) -> (
   response: OneRPCResponse, unwritableErrorBody: OneRPCMisfit?
 ) {
   do {
-    return (OneRPCResponse(status: status, body: try OneRPCWire.encoder.encode(body)), nil)
+    return (OneRPCResponse(status: status, body: try OneRPCWire.json(of: body)), nil)
   } catch {
     return (OneRPCResponse(status: 500, body: Data("{}".utf8)), OneRPCWire.whyUnwritten(error))
   }
@@ -141,7 +152,7 @@ public struct OneRPCAnswer<Failure: OneRPCFailure>: Sendable {
   public enum Outcome: Sendable {
     /// The handler's output of this method, answered 200.
     case output(method: String)
-    /// What the method's handler or signedInCall threw, answered 500 when its status is 200.
+    /// What the method's handler or signedInCall threw, answered 500 when its status is one with no error body.
     case failed(method: String, Failure)
     /// A request oneRPCAnswer answered itself.
     case unanswered(OneRPCUnanswered)
@@ -267,7 +278,7 @@ private enum OneRPCAnswerError<Failure: OneRPCFailure>: Error {
     -> Data
   {
     do {
-      return try OneRPCWire.encoder.encode(output)
+      return try OneRPCWire.json(of: output)
     } catch {
       throw .unanswered(.unwritableOutput(method: method, why: OneRPCWire.whyUnwritten(error)))
     }
