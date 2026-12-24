@@ -284,23 +284,35 @@ private func deleteSymbolFiles(_ blobs: Blobs, unless isNamed: (BlobKey) throws 
   }
 }
 
-/// A project's folder may be a link to one elsewhere: the link goes, and what it leads to is not vigil's to delete.
-@Test func aFolderThatIsALinkGoesAndWhatItLeadsToStays() async throws {
+/// A project's folder may be a link to one on another disk, whose files serve reads and sweeps as the project's: they go with
+/// it, and then the link. A link inside it is no folder of vigil's: it goes, and what it leads to stays.
+@Test func theFilesOfAProjectGoThroughAFolderThatIsALinkAndThroughNoLinkInIt() async throws {
   try await withFolder { root in
     let blobs = Blobs(root: root)
-    let elsewhere = BlobKey(rawValue: "elsewhere/kept")
-    try blobs.write(Data(), to: elsewhere)
-    let link = root.appending(path: "symbols/1")
-    try FileManager.default.createDirectory(
-      at: link.deletingLastPathComponent(), withIntermediateDirectories: false)
-    try FileManager.default.createSymbolicLink(
-      at: link, withDestinationURL: root.appending(path: "elsewhere"))
-    try blobs.deleteSymbolFiles(of: ProjectID(rawValue: 1))
-    #expect(try FileManager.default.contentsOfDirectory(atPath: root.path).count == 2)
-    #expect(
-      try FileManager.default.contentsOfDirectory(
-        atPath: link.deletingLastPathComponent().path) == [])
-    #expect(blobs.exists(elsewhere))
+    let files = FileManager.default
+    let project = ProjectID(rawValue: 1)
+    let ofAnother = BlobKey(rawValue: "ofAnother/kept")
+    try blobs.write(Data(), to: ofAnother)
+    for (folder, body) in [("reports", "2026/12/10/body"), ("symbols", "file")] {
+      let place = "elsewhere/\(folder)"
+      try blobs.write(Data(), to: BlobKey(rawValue: "\(place)/\(body)"))
+      try files.createSymbolicLink(
+        at: root.appending(path: "\(place)/link"),
+        withDestinationURL: root.appending(path: "ofAnother"))
+      try files.createDirectory(
+        at: root.appending(path: folder), withIntermediateDirectories: false)
+      try files.createSymbolicLink(
+        at: root.appending(path: "\(folder)/1"), withDestinationURL: root.appending(path: place))
+    }
+    try blobs.deleteDatedBodies(of: project)
+    try blobs.deleteSymbolFiles(of: project)
+    for folder in ["reports", "symbols"] {
+      #expect(try files.contentsOfDirectory(atPath: root.appending(path: folder).path) == [])
+      let left = try files.contentsOfDirectory(
+        atPath: root.appending(path: "elsewhere/\(folder)").path)
+      #expect(left == [])
+    }
+    #expect(blobs.exists(ofAnother))
   }
 }
 

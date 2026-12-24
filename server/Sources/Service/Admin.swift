@@ -1,4 +1,4 @@
-import Blobs
+public import Blobs
 public import Domain
 import Foundation
 import Store
@@ -129,6 +129,8 @@ extension Service {
       }
       do {
         try blobs.deleteSymbolFiles(of: project.id)
+      } catch let error as FolderNotDeleted {
+        deletion.folderLeft = error
       } catch {
         throw AdminRefusal.symbolFilesLeft(slug: slug, String(describing: error))
       }
@@ -321,4 +323,6 @@ public struct Deletion: Sendable {
   /// checkpoint that its commit ran. In that `serve` can write: SQLite copies the log into the database once it has given the
   /// write lock back.
   public var longestPage = Duration.zero
+  /// The folder of its symbol files where it could not be deleted once it was empty: nobody needs it gone.
+  public var folderLeft: FolderNotDeleted?
 }

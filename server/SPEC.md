@@ -1634,7 +1634,8 @@ installs.
 - `project delete` goes in pages of as many rows, each table before those its rows refer to (`tablesOfAProject`): the bodies
   of its reports, then its keys, so no batch that asks after them is let in, its findings, which a list of every project's reads
   with the group or the service each is of, its other rows, then its own row, with what came meanwhile, a batch that
-  was let in before the keys went too, and last, once no row names them, its symbol files (section 4). An app's key makes any number of groups and of releases, so a page reads as few of
+  was let in before the keys went too, and last, once no row names them, its symbol files (section 4). A folder of the project's that the user made a link is
+  emptied where it leads, and then goes as a link; one that is empty and cannot be deleted ends no deletion. An app's key makes any number of groups and of releases, so a page reads as few of
   them as it may delete, and what refers to those goes with them; every project's deploys it goes through whole, as those
   are few. It is a
   process of its own beside `serve`, so it leaves the writer free between two pages (`pauseBetweenPages`). Until it has

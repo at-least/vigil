@@ -131,8 +131,11 @@ public struct FolderNotDeleted: BlobError {
   public var path: String
   public var errno: Int32
 
+  /// The error in the system's words.
+  public var why: String { errorWords(errno) }
+
   public var description: String {
-    "the folder \(path) is empty and could not be deleted (rmdir): \(errorWords(errno)). Give the user vigil runs as the "
+    "the folder \(path) is empty and could not be deleted (rmdir): \(why). Give the user vigil runs as the "
       + "right to write in the folder that holds it, and look at the filesystem (dmesg has its errors)"
   }
 }
@@ -323,14 +326,24 @@ public struct Blobs: Sendable {
   /// Deletes the project's dated bodies, but those that a batch brings meanwhile.
   public func deleteDatedBodies(of project: ProjectID) throws {
     for kind in DatedBody.allCases {
-      try deleteFolder(url(of: BlobKey.folder(kind.rawValue, of: project)))
+      try deleteProjectFolder(url(of: BlobKey.folder(kind.rawValue, of: project)))
     }
   }
 
   /// Deletes the project's symbol files, once no row names one: `deleteSymbolFiles` finds what a kill leaves of them. One
   /// that comes meanwhile is its upload's to discard, as the project is gone.
   public func deleteSymbolFiles(of project: ProjectID) throws {
-    try deleteFolder(url(of: BlobKey.folder(BlobKey.symbols, of: project)))
+    try deleteProjectFolder(url(of: BlobKey.folder(BlobKey.symbols, of: project)))
+  }
+
+  /// Deletes a project's own folder with what is in it. Where the user made it a link to a folder elsewhere, all else reads
+  /// and sweeps through it, so what it leads to is emptied, and then the link goes.
+  private func deleteProjectFolder(_ folder: URL) throws {
+    guard try !isFolder(folder) else { return try deleteFolder(folder) }
+    for name in try names(in: folder) {
+      try deleteFolder(folder.appending(path: name))
+    }
+    try deleteFile(folder)
   }
 
   /// Deletes a folder with what is in it, a file at a time, as others delete there and write there meanwhile (an upload

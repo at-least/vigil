@@ -152,10 +152,10 @@ struct Uploaded: Decodable, Equatable {
       #expect(deleted.end == .exited(2), "\(deleted.stdout)")
       #expect(
         deleted.stderr.contains(
-          "shop is deleted, its rows and keys too, but not all of its symbol files, or not their empty folder, which nobody "
-            + "needs and no command comes to again. Mend what the error names, and systemctl restart vigil deletes the files, "
-            + "while an empty folder stays; of each file that it cannot delete either, the journal has a line, serve: symbol file not deleted, and of a folder that it cannot read, "
-            + "serve: symbol folder not read: "),
+          "shop is deleted, its rows and keys too, but not all of its symbol files, which nobody needs and no command comes to "
+            + "again. Mend what the error names, and systemctl restart vigil deletes them; of each file that it cannot delete "
+            + "either, the journal has a line, serve: symbol file not deleted, and of a folder that it cannot read, serve: "
+            + "symbol folder not read: "),
         "\(deleted.stderr)")
       #expect(try await server.run(["key", "list", "shop"]).end == .exited(2))
       #expect(try blobFiles(server).count == 1)
@@ -178,6 +178,32 @@ struct Uploaded: Decodable, Equatable {
       let said = try server.journal().filter { $0.contains("serve: interrupted uploads deleted") }
       #expect(said.count == 1, "\(said)")
     }
+  }
+}
+
+/// A deletion that leaves an empty folder has ended: nothing of the project is in it, and nothing is to be done.
+@Test func aDeletionThatLeavesAnEmptyFolderHasEndedAndNamesIt() async throws {
+  try await withServer { server in
+    _ = try await createProject(server, "shop")
+    let ci = try await createToken(server, "release-step", scope: "ci")
+    let upload = try await uploadSymbolFile(
+      server, ci: ci, project: "shop", try fixture("symbolicate/libcrasher.so"))
+    #expect(upload.status == 200)
+    let files = FileManager.default
+    let folder = server.folder.appending(path: "blobs/symbols").path
+    try files.setAttributes([.posixPermissions: 0o555], ofItemAtPath: folder)
+    defer { try? files.setAttributes([.posixPermissions: 0o755], ofItemAtPath: folder) }
+    let deleted = try await server.run(["project", "delete", "shop"])
+    #expect(deleted.end == .exited(0), "\(deleted.stderr)")
+    let said = deleted.stdout.split(separator: "\n")
+    #expect(said.count == 3)
+    #expect(
+      said.dropFirst().first?.hasPrefix("deleted shop, its files, keys and rows: ") == true,
+      "\(said)")
+    #expect(
+      said.last?.hasSuffix(
+        "blobs/symbols/1 stays, which is empty: Permission denied (errno 13)") == true, "\(said)")
+    #expect(try blobFiles(server).isEmpty)
   }
 }
 
