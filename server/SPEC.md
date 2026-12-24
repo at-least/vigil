@@ -1333,7 +1333,13 @@ none).
   `TimeoutStopSec`. A reading that never ends while
   vigil runs would hold the queue all the same, with no time limit to end it; none is known, as every reader's work has
   a bound (hazard 10).
-- A MetricKit payload's first crash diagnostic is read: no payload holding two, or a hang diagnostic, has been seen.
+- A MetricKit payload's first crash diagnostic is read: no payload holding two, or a hang diagnostic, has been seen. Its
+  release is the first that a diagnostic of it names, each read by itself (`DiagnosticRelease`). Where none names one and one
+  could not be read, or the payload could not, nobody knows whose it is: it is stored under the release that sent it, the
+  journal's `ingest: stored` counts it (`releases_unread`), and the worker leaves it `raw(notAMetricKitPayload)`, so it is no
+  crash of that release. What the decoder holds of a payload is drawn (`bytesPerJSONByteDecoded`), which leaves one readable
+  up to 4 MiB of the 5 that a batch may bring: those seen are of 20 and 30 KB. A longer one is `raw(tooMuchWork)`, its
+  release unread too.
 - A logged error is read as one exception: its type is its severity, its message the instance's, its frames its site,
   a Swift site (an app's or a server's) one frame that needs no symbol file and a JVM site's frames retraced as a
   Java stack's (a missing mapping leaves it unsymbolicated, as a crash's).
@@ -1344,7 +1350,8 @@ none).
   Tombstone target's own reader of protobuf's wire format, which reads the fields it uses (the tid, the signal, the
   abort message, the threads, the mappings' build ids and load biases) and steps over the others unread, as a field of
   another wire type than `tombstone.proto` gives it; a string it reads that is no UTF-8 and a group (proto3 has none,
-  and debuggerd writes none) are no tombstone. `keptTombstone` copies what it keeps as it came. Innermost frame first everywhere. A Java stack or an ANR
+  and debuggerd writes none) are no tombstone. `keptTombstone` copies what it keeps as it came, and the worker
+  reads the crashing thread to `maxFramesPerException` frames and no further. Innermost frame first everywhere. A Java stack or an ANR
   dump is read up to `maxFramesPerException` frames an exception (the JVM's MaxJavaStackTraceDepth) and `maxCauses` causes, and only a cause's
   first `... N more` copies frames, those of one trace `copiedBytesPerByte` times the bytes of its frame lines read so
   far at the most, so what a report allocates grows with its bytes and no faster. `... N more` stands for the outermost

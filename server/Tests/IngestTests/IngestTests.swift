@@ -539,7 +539,9 @@ func operation(
     batch.launch.rate = rate
     let thrown = #expect(throws: IngestRefusal.self) { try plan(batch) }
     guard case .notARate(let parameter, let value)? = thrown else {
-      Issue.record("\(rate): \(String(describing: thrown))")
+      Issue.record(
+        "a launch at the rate \(rate) is to be refused as no rate (notARate), and is \(String(describing: thrown))"
+      )
       continue
     }
     #expect(parameter == "launch.rate")
@@ -706,6 +708,39 @@ func operation(
     + #""hangDiagnostics":[{"diagnosticMetaData":{"appVersion":"1.3.9","appBuildVersion":"200"}}]}"#
   batch.records = [.metricKitDiagnostic(API.MetricKitDiagnostic(payloadJSON: payload))]
   #expect(try plan(batch).reports.map(\.release) == [ReleaseName(version: "1.3.9", build: "200")])
+}
+
+/// A diagnostic whose release is not written as one is stored under the launch's and counted, never in silence, and spoils no
+/// other of its payload: the first that names a release names the payload's.
+@Test func aDiagnosticWhoseReleaseCannotBeReadIsCounted() throws {
+  func planned(_ payload: String) throws -> (release: ReleaseName, unread: Int) {
+    var batch = iosBatch()
+    batch.records = [.metricKitDiagnostic(API.MetricKitDiagnostic(payloadJSON: payload))]
+    let plan = try plan(batch)
+    let report = try #require(plan.reports.first)
+    #expect(report.body == Data(payload.utf8))
+    return (report.release, plan.releasesUnread)
+  }
+  let launched = try plan(iosBatch()).release
+  let unread = #"{"diagnosticMetaData":{"appVersion":7,"appBuildVersion":"200"}}"#
+  let named = #"{"diagnosticMetaData":{"appVersion":"1.3.9","appBuildVersion":"200"}}"#
+  for payload in [
+    "no JSON", "[1]", #"{"crashDiagnostics":7}"#, #"{"crashDiagnostics":[7]}"#,
+    #"{"crashDiagnostics":[\#(unread)]}"#,
+    #"{"crashDiagnostics":[{}],"hangDiagnostics":[\#(unread)]}"#,
+  ] {
+    #expect(try planned(payload) == (launched, 1), "\(payload)")
+  }
+  for payload in [
+    #"{"crashDiagnostics":[\#(unread),\#(named)]}"#,
+    #"{"crashDiagnostics":"none","hangDiagnostics":[\#(named)]}"#,
+  ] {
+    #expect(
+      try planned(payload) == (ReleaseName(version: "1.3.9", build: "200"), 0), "\(payload)")
+  }
+  for payload in ["{}", #"{"crashDiagnostics":null}"#, #"{"crashDiagnostics":[{}]}"#] {
+    #expect(try planned(payload) == (launched, 0), "\(payload)")
+  }
 }
 
 /// A severity this server does not know is refused as a word it does not know, naming those it does, as the launch's

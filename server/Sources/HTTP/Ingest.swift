@@ -251,6 +251,7 @@ struct IngestHandler: OneRPCSignedInHandler {
           project: project.slug, batch: plan.batchID, lines: stored.lines,
           operations: stored.operations, pastKeep: stored.pastKeep, reports: stored.reports,
           duplicateReports: stored.duplicateReports, unreadable: plan.unreadable,
+          releasesUnread: plan.releasesUnread,
           appBinariesLeftOut: plan.appBinariesLeftOut, deviceTextsCut: plan.deviceTextsCut,
           attributesLeftOut: plan.attributesLeftOut,
           debugIDsLeftOut: stored.debugIDsLeftOut,
@@ -442,6 +443,7 @@ struct IngestStored: JournalEvent {
   var reports: Int
   var duplicateReports: Int
   var unreadable: Int
+  var releasesUnread: Int
   var appBinariesLeftOut: Int
   var deviceTextsCut: Int
   var attributesLeftOut: Int
@@ -453,6 +455,7 @@ struct IngestStored: JournalEvent {
     case msg, project, batch, lines, operations, reports, unreadable, session, deploy
     case pastKeep = "past_keep"
     case duplicateReports = "duplicate_reports"
+    case releasesUnread = "releases_unread"
     case appBinariesLeftOut = "app_binaries_left_out"
     case deviceTextsCut = "device_texts_cut"
     case attributesLeftOut = "attributes_left_out"

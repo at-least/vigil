@@ -308,11 +308,11 @@ let package = Package(
       name: "ReaderFuzzTests", dependencies: ["ReaderFuzz", "VigilHarness"], swiftSettings: strict),
     .target(
       name: "Tombstone",
-      dependencies: ["Budget", "MarkRuns"], swiftSettings: strict),
+      dependencies: ["Budget", "Domain", "MarkRuns"], swiftSettings: strict),
     .testTarget(
       name: "TombstoneTests",
       dependencies: [
-        "Tombstone", "Budget", "CraftedInputs",
+        "Tombstone", "Budget", "CraftedInputs", "Domain",
       ],
       swiftSettings: strict),
     .target(

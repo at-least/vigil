@@ -1,10 +1,11 @@
-import Budget
-import Domain
-import Foundation
+public import Budget
+public import Domain
+public import Foundation
 import MarkRuns
 
-/// The fields of an MXDiagnosticPayload's jsonRepresentation this server reads, named as an iPhone wrote them
-/// (server/testdata/ios/crash-diagnostic.json).
+/// The first crash of an MXDiagnosticPayload's jsonRepresentation, named as an iPhone wrote it
+/// (server/testdata/ios/crash-diagnostic.json), with the fields this server reads. Of each list one element is read and
+/// kept, so what is made of a payload is the frames of one path beside what the decoder holds of the JSON.
 private struct Payload: Decodable {
   struct CrashDiagnostic: Decodable {
     struct MetaData: Decodable {
@@ -13,35 +14,148 @@ private struct Payload: Decodable {
       var terminationReason: String?
     }
     struct Tree: Decodable {
-      struct Stack: Decodable {
-        var threadAttributed: Bool?
-        var callStackRootFrames: [Node]?
-      }
-      var callStacks: [Stack]?
+      var callStacks: Attributed?
     }
     var diagnosticMetaData: MetaData?
     var callStackTree: Tree?
   }
-  /// Recursive, and bounded: JSONDecoder refuses JSON nested past 512 levels, two of them a frame (253 frames).
-  struct Node: Decodable {
-    var binaryUUID: String?
-    var binaryName: String
-    var offsetIntoBinaryTextSegment: UInt64
-    var subFrames: [Node]?
+  /// The stack of the thread that crashed.
+  struct Attributed: Decodable {
+    struct Stack: Decodable {
+      var threadAttributed: Bool?
+      var callStackRootFrames: First<Node>?
+    }
+    var stack: Stack?
+
+    init(from decoder: any Decoder) throws {
+      var stacks = try decoder.unkeyedContainer()
+      // bounded: one turn an element of the JSON, whose bytes are drawn before it is decoded
+      while !stacks.isAtEnd {
+        let stack = try stacks.decode(Stack.self)
+        if stack.threadAttributed == true {
+          self.stack = stack
+          return
+        }
+      }
+    }
   }
-  var crashDiagnostics: [CrashDiagnostic]?
+  /// The first element of a list; the others are not read.
+  struct First<Element: Decodable>: Decodable {
+    var element: Element?
+
+    init(from decoder: any Decoder) throws {
+      var list = try decoder.unkeyedContainer()
+      element = list.isAtEnd ? nil : try list.decode(Element.self)
+    }
+  }
+  /// Recursive, and bounded: JSONDecoder refuses JSON nested past 512 levels, two of them a frame (253 frames).
+  final class Node: Decodable {
+    let binaryUUID: String?
+    let binaryName: String
+    let offsetIntoBinaryTextSegment: UInt64
+    let subFrames: First<Node>?
+  }
+  var crashDiagnostics: First<CrashDiagnostic>?
 }
 
-/// No budget is drawn: JSONDecoder bounds the payload's nesting, and the one loop walks a path of it.
-func readDiagnostic(_ body: Data) throws(Unresolved) -> SentReport {
-  guard isUTF8(json: body) else { throw .notAMetricKitPayload }
-  let payload: Payload
-  do {
-    payload = try JSONDecoder().decode(Payload.self, from: body)
+/// The release that a MetricKit payload's diagnostics name.
+public enum DiagnosticRelease: Equatable, Sendable {
+  /// The first that one of them names: a version and a build, neither empty.
+  case named(ReleaseName)
+  /// They were read, and none names one.
+  case unnamed
+  /// The payload was not read, or one of its diagnostics was not and no other names a release: whose it is nobody knows.
+  case unread
+}
+
+/// The release of each diagnostic of a payload, read by itself: one that is written as none is spoils no other.
+private struct NamedRelease: Decodable {
+  enum List: String, CodingKey, CaseIterable {
+    case crashDiagnostics, hangDiagnostics, cpuExceptionDiagnostics, diskWriteExceptionDiagnostics
+    case appLaunchDiagnostics
+  }
+  struct Diagnostic: Decodable {
+    struct Named: Decodable {
+      struct MetaData: Decodable {
+        var appVersion: String?
+        var appBuildVersion: String?
+      }
+      var diagnosticMetaData: MetaData?
+    }
+    var release: DiagnosticRelease
+
+    init(from decoder: any Decoder) {
+      guard let read = try? Named(from: decoder) else {
+        release = .unread
+        return
+      }
+      guard let version = read.diagnosticMetaData?.appVersion, !version.isEmpty,
+        let build = read.diagnosticMetaData?.appBuildVersion, !build.isEmpty
+      else {
+        release = .unnamed
+        return
+      }
+      release = .named(ReleaseName(version: version, build: build))
+    }
+  }
+  var release = DiagnosticRelease.unnamed
+
+  init(from decoder: any Decoder) throws {
+    let payload = try decoder.container(keyedBy: List.self)
+    // bounded: the lists that a payload has are five
+    for list in List.allCases {
+      if try !payload.contains(list) || payload.decodeNil(forKey: list) { continue }
+      guard var diagnostics = try? payload.nestedUnkeyedContainer(forKey: list) else {
+        release = .unread
+        continue
+      }
+      // bounded: one turn an element of the JSON, whose bytes are drawn before it is decoded
+      while !diagnostics.isAtEnd {
+        switch try diagnostics.decode(Diagnostic.self).release {
+        case .named(let name):
+          release = .named(name)
+          return
+        case .unnamed: break
+        case .unread: release = .unread
+        }
+      }
+    }
+  }
+}
+
+/// Decodes a payload, and draws what the decoder holds of it meanwhile; nil where it is none of the type. A payload of up to
+/// 4 MiB is within the budget of its size, at `bytesPerJSONByteDecoded`; those seen are of 20 and 30 KB.
+private func decoded<Read: Decodable>(_: Read.Type, _ body: Data, budget: inout WorkBudget)
+  throws(TooMuchWork) -> Read?
+{
+  let decoding = body.count * bytesPerJSONByteDecoded
+  try budget.allocate(decoding)
+  try budget.step(stepsPerJSONDecoded)
+  defer { budget.letGo(decoding) }
+  guard isUTF8(json: body) else { return nil }
+  return try? JSONDecoder().decode(Read.self, from: body)
+}
+
+/// The release that the payload names: `unread` too where reading it costs more than its budget, as the worker then reads it
+/// no more than ingest did.
+public func release(ofDiagnostic body: Data, budget: inout WorkBudget) -> DiagnosticRelease {
+  let read = try? decoded(NamedRelease.self, body, budget: &budget)
+  return read?.release ?? .unread
+}
+
+/// The payload's first crash. One whose release was not read is none: stored under its launch's release, it would else be
+/// that one's crash.
+func readDiagnostic(_ body: Data, budget: inout WorkBudget) throws(Unresolved) -> SentReport {
+  let payload: Payload?
+  do throws(TooMuchWork) {
+    payload = try decoded(Payload.self, body, budget: &budget)
   } catch {
+    throw .tooMuchWork
+  }
+  guard let payload, release(ofDiagnostic: body, budget: &budget) != .unread else {
     throw .notAMetricKitPayload
   }
-  guard let crash = payload.crashDiagnostics?.first else {
+  guard let crash = payload.crashDiagnostics?.element else {
     return SentReport(outcome: .other, unreadTrace: nil, exceptions: [])
   }
   let meta = crash.diagnosticMetaData
@@ -50,8 +164,7 @@ func readDiagnostic(_ body: Data) throws(Unresolved) -> SentReport {
   // a crash's stack is one path: the root is the innermost frame, its one subFrame its caller
   var frames: [SentFrame] = []
   var debugIDsLeftOut = 0
-  var node = crash.callStackTree?.callStacks?.first { $0.threadAttributed == true }?
-    .callStackRootFrames?.first
+  var node = crash.callStackTree?.callStacks?.stack?.callStackRootFrames?.element
   // bounded: JSONDecoder refuses JSON nested past 512 levels, two of them a frame
   while let frame = node {
     let id = frame.binaryUUID.flatMap { DebugID(kind: .machO, sent: $0.lowercased()) }
@@ -63,7 +176,7 @@ func readDiagnostic(_ body: Data) throws(Unresolved) -> SentReport {
           debugID: id,
           offset: frame.offsetIntoBinaryTextSegment, isReturnAddress: !frames.isEmpty,
           function: nil)))
-    node = frame.subFrames?.first
+    node = frame.subFrames?.element
   }
   return SentReport(
     outcome: .crash, unreadTrace: nil,

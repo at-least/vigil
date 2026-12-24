@@ -333,6 +333,34 @@ func payload(depth: Int) -> Data {
       + frames + "]}]}}]}").utf8)
 }
 
+/// Ingest stored it under the release that sent it, whose crash it may not be.
+@Test func aCrashWhoseReleaseCannotBeReadIsNoCrash() throws {
+  func crash(version: String) -> Data {
+    Data(
+      #"{"crashDiagnostics":[{"diagnosticMetaData":{"signal":11,"appVersion":\#(version),"appBuildVersion":"7"}},7]}"#
+        .utf8)
+  }
+  let read = try readReport(.metricKitDiagnostic, body: crash(version: #""1.0""#))
+  #expect(read.exceptions.first?.message == "SIGSEGV")
+  #expect(throws: Unresolved.notAMetricKitPayload) {
+    try readReport(.metricKitDiagnostic, body: crash(version: "1.0"))
+  }
+}
+
+/// What the decoder holds of a payload is drawn, so one past 4 MiB is refused, some 130 times the largest seen; the most
+/// that a batch brings is 5 MiB.
+@Test func aPayloadIsReadToFourMiB() throws {
+  func payload(of count: Int) -> Data {
+    let (head, tail) = (#"{"crashDiagnostics":[],"padding":""#, #""}"#)
+    return Data(
+      (head + String(repeating: "a", count: count - head.utf8.count - tail.utf8.count) + tail).utf8)
+  }
+  #expect(try readReport(.metricKitDiagnostic, body: payload(of: 4 << 20)).outcome == .other)
+  #expect(throws: Unresolved.tooMuchWork) {
+    try readReport(.metricKitDiagnostic, body: payload(of: 4 << 20 + 1))
+  }
+}
+
 /// JSONDecoder refuses JSON nested past 512 levels; the thread's first frame is 8 down and each further one 2.
 @Test func aPayloadNestedPastTheDecodersDepthIsRefused() async throws {
   let deepest = (512 - 8) / 2 + 1
@@ -340,7 +368,7 @@ func payload(depth: Int) -> Data {
     try readReport(.metricKitDiagnostic, body: payload(depth: deepest))
   }.value
   #expect(read.exceptions.first?.frames.count == deepest)
-  for depth in [deepest + 1, 100_000] {
+  for depth in [deepest + 1, 50_000] {
     await #expect(throws: Unresolved.notAMetricKitPayload) {
       try await Task.detached {
         try readReport(.metricKitDiagnostic, body: payload(depth: depth))

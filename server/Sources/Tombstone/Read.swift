@@ -1,4 +1,5 @@
 public import Budget
+import Domain
 
 /// What debuggerd reported of a native crash: the signal, and the stack of the thread that took it.
 public struct NativeCrash: Equatable, Sendable {
@@ -8,7 +9,7 @@ public struct NativeCrash: Equatable, Sendable {
   public var code: String
   /// abort()'s or an assertion's message.
   public var abortMessage: String?
-  /// The crashing thread's, innermost first.
+  /// The crashing thread's, innermost first, `maxFramesPerException` at the most.
   public var frames: [NativeCrashFrame]
 }
 
@@ -69,8 +70,16 @@ public func readTombstone(_ bytes: [UInt8], budget: inout WorkBudget) throws(Tom
     case 14: abortMessage = try field.string(of: "Tombstone", in: bytes) ?? abortMessage
     case 16:
       guard let (tid, thread) = try threadEntry(bytes, field, budget: &budget) else { continue }
+      if let replaced = threads[tid] {
+        budget.letGo(replaced.count * inArray(Range<Int>.self))
+      } else {
+        try budget.draw(bytes: inTable(UInt64.self, [Range<Int>].self) + bytesPerObject)
+      }
       threads[tid] = thread
-    case 17: if let mapping = field.delimited { mappings.append(mapping) }
+    case 17:
+      guard let mapping = field.delimited else { continue }
+      try budget.draw(bytes: inArray(Range<Int>.self))
+      mappings.append(mapping)
     default: break
     }
   }
@@ -91,11 +100,15 @@ public func readTombstone(_ bytes: [UInt8], budget: inout WorkBudget) throws(Tom
       default: break
       }
     }
-    if !buildID.isEmpty, biases[buildID] == nil { biases[buildID] = loadBias }
+    if !buildID.isEmpty, biases[buildID] == nil {
+      try budget.draw(
+        bytes: inTable(String.self, UInt64.self) + inString(buildID.utf8.count))
+      biases[buildID] = loadBias
+    }
   }
   var frames: [NativeCrashFrame] = []
   var threadFields = WireReader(bytes, in: thread)
-  while let field = try threadFields.next() {
+  while frames.count < maxFramesPerException, let field = try threadFields.next() {
     try budget.draw()
     guard field.number == 4, let range = field.delimited else { continue }
     var relPC: UInt64 = 0
@@ -114,19 +127,25 @@ public func readTombstone(_ bytes: [UInt8], budget: inout WorkBudget) throws(Tom
       }
     }
     let bias = buildID.isEmpty ? 0 : biases[buildID] ?? 0
+    try budget.draw(
+      bytes: inArray(NativeCrashFrame.self) + inString(file.utf8.count)
+        + inString(buildID.utf8.count) + inString(function.utf8.count))
     frames.append(
       NativeCrashFrame(
         file: file, buildID: buildID.isEmpty ? nil : buildID, offset: relPC - min(relPC, bias),
         function: function.isEmpty ? nil : function))
   }
+  try budget.draw(
+    bytes: inString(signal.name.utf8.count) + inString(signal.code.utf8.count)
+      + inString(abortMessage.utf8.count))
   return NativeCrash(
     signal: signal.name, code: signal.code, abortMessage: abortMessage.isEmpty ? nil : abortMessage,
     frames: frames)
 }
 
 /// A `threads` entry (`map<uint32, Thread>`, which the wire holds as a message of a key, 1, and a value, 2): its tid and
-/// its thread's bytes, each value the entry holds, which protobuf merges; nil where the wire holds the entry as no
-/// message.
+/// its thread's bytes, each value the entry holds, which protobuf merges, their list drawn; nil where the wire holds the
+/// entry as no message.
 private func threadEntry(_ bytes: [UInt8], _ field: WireField, budget: inout WorkBudget)
   throws(TombstoneError)
   -> (UInt64, [Range<Int>])?
@@ -139,7 +158,10 @@ private func threadEntry(_ bytes: [UInt8], _ field: WireField, budget: inout Wor
     try budget.draw()
     switch inner.number {
     case 1: if let value = inner.varint { tid = UInt64(UInt32(truncatingIfNeeded: value)) }
-    case 2: if let value = inner.delimited { thread.append(value) }
+    case 2:
+      guard let value = inner.delimited else { continue }
+      try budget.draw(bytes: inArray(Range<Int>.self))
+      thread.append(value)
     default: break
     }
   }
@@ -165,7 +187,9 @@ enum KeptFields {
 /// threads are written by tid where the first came, a tid written twice once, its last, its values merged into one:
 /// the same tombstone is the same bytes however its writer ordered its map. A signal, threads entry or thread that is no
 /// message is left out whole. Nil when `bytes` is no tombstone, which `readTombstone` refuses too; a tombstone it reads
-/// is kept. A budget of the trace's size is spent by no tombstone, each field being a step and a field at least 2 bytes.
+/// is kept. A budget of the trace's size is spent by no tombstone that a batch brings, each field being a step and a field at
+/// least 2 bytes: what is held of the one that holds the most for each of its bytes, of nothing but the shortest threads
+/// each of another tid, is under half of it (`noTombstoneOfABatchSpendsItsBudget`).
 public func keptTombstone(_ bytes: [UInt8], budget: inout WorkBudget) -> [UInt8]? {
   do throws(TombstoneError) {
     var kept: [UInt8] = []
@@ -190,11 +214,27 @@ public func keptTombstone(_ bytes: [UInt8], budget: inout WorkBudget) -> [UInt8]
             budget: &budget) ?? nil,
           let threadKept = try keptFields(bytes, of: thread, KeptFields.thread, budget: &budget)
         else { continue }
-        threads[tid] = wireDelimited(
+        budget.letGo(thread.count * inArray(Range<Int>.self))
+        let entry = wireDelimited(
           16, wireVarint(1 << 3) + wireVarint(tid) + wireDelimited(2, threadKept))
-      default: kept += bytes[field.whole]
+        if let replaced = threads[tid] {
+          budget.letGo(replaced.count)
+        } else {
+          try budget.draw(bytes: inTable(UInt64.self, [UInt8].self) + bytesPerObject)
+        }
+        try budget.draw(bytes: entry.count)
+        budget.letGo(threadKept.count * inArray(UInt8.self))
+        threads[tid] = entry
+      default:
+        try budget.draw(bytes: field.whole.count * inArray(UInt8.self))
+        kept += bytes[field.whole]
       }
     }
+    // the threads again, in their order and then in what is kept
+    // bounded: one turn a thread, each drawn when its entry was read
+    try budget.draw(
+      bytes: threads.count * inArray(UInt64.self)
+        + threads.values.reduce(0) { $0 + $1.count } * 2 * inArray(UInt8.self))
     // bounded: one turn a thread, each drawn when its entry was read
     let ordered = threads.keys.sorted().flatMap { threads[$0] ?? [] }
     if let threadsAt { kept.insert(contentsOf: ordered, at: threadsAt) }
@@ -206,7 +246,7 @@ public func keptTombstone(_ bytes: [UInt8], budget: inout WorkBudget) -> [UInt8]
 }
 
 /// The fields of a message (written once or more, merged) that `keeping` names, copied as they came; nil where the
-/// message's bytes are no message.
+/// message's bytes are no message. What they hold is drawn, and the caller's to let go.
 // lookup: `keeping` is asked whether it holds a field, never walked
 private func keptFields(
   _ bytes: [UInt8], of message: [Range<Int>], _ keeping: Set<UInt64>, budget: inout WorkBudget
@@ -217,7 +257,10 @@ private func keptFields(
       var fields = WireReader(bytes, in: message)
       while let field = try fields.next() {
         try budget.draw()
-        if keeping.contains(field.number) { kept += bytes[field.whole] }
+        if keeping.contains(field.number) {
+          try budget.draw(bytes: field.whole.count * inArray(UInt8.self))
+          kept += bytes[field.whole]
+        }
       }
       return kept
     }, budget: &budget)

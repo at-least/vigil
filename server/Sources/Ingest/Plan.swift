@@ -40,6 +40,8 @@ public struct IngestPlan: Equatable, Sendable {
   /// The records left out, which the batch's journal line counts: the lines of a severity this build does not know, and the
   /// reports past `maxReportsPerBatch` or that name a release past `maxReleaseTextBytes`, with the lines sent as their context.
   public var unreadable: Int
+  /// The diagnostics whose own release could not be read, stored under the launch's and read as no crash of it.
+  public var releasesUnread: Int { reports.count(where: \.isReleaseUnread) }
   /// What the launch said of where it ran, which its reports are read beside.
   public var launch: ReportLaunch
   /// The names of `appBinaries` past `maxAppBinaries` or longer than `maxBinaryNameBytes`.
@@ -127,6 +129,8 @@ public struct PlannedReport: Equatable, Sendable {
   public var kind: ReportKind
   /// The release the report names: an exit record's planted one, a diagnostic's own; the launch's when it names none.
   public var release: ReleaseName
+  /// Whether it is under the launch's as the release of its own could not be read (`DiagnosticRelease.unread`).
+  public var isReleaseUnread = false
   /// Unique in its service: an exit record is (install, pid, time); a diagnostic is its payload's SHA-256.
   public var dedupeKey: String
   /// The body to store: the exit record as the server keeps it, the diagnostic's payload as Apple wrote it, but
@@ -155,7 +159,7 @@ public enum IngestRefusal: Error, Equatable, Sendable {
   case underTheThreshold(parameter: String, severity: String, threshold: String)
   /// A sampling rate under `SamplingRate.least` or past 1.
   case notARate(parameter: String, value: Double)
-  /// A rate the service has not held in the last two days (`rateHeldFor`): a forged rate would be a forged weight.
+  /// A rate the service has not held for `rateHeldFor`: a forged rate would be a forged weight.
   case rateNotHeld(parameter: String, value: Double)
   /// A trace or span id that is not the lowercase hex digits of its length.
   case notAnID(parameter: String, value: String, hexDigits: Int)
@@ -574,54 +578,27 @@ private func planExit(_ exit: AndroidExit, instance: String, launchRelease: Rele
   -> PlannedReport
 {
   let release = named(version: exit.releaseVersion, build: exit.releaseBuild) ?? launchRelease
-  let body: Data
-  do {
-    body = try OneRPCWire.encoder.encode(exit)
-  } catch {
-    fatalError("an Android exit record cannot be written as JSON: \(error)")
-  }
   return PlannedReport(
     kind: .androidExit, release: release,
-    dedupeKey: "exit:\(instance):\(exit.pid):\(exit.atMilliseconds)", body: body, loggedAt: nil)
-}
-
-/// The fields of a MetricKit payload ingest reads: the app version and build its first diagnostic names.
-private struct DiagnosticPayload: Decodable {
-  struct Diagnostic: Decodable {
-    struct MetaData: Decodable {
-      var appVersion: String?
-      var appBuildVersion: String?
-    }
-    var diagnosticMetaData: MetaData?
-  }
-  var crashDiagnostics: [Diagnostic]?
-  var hangDiagnostics: [Diagnostic]?
-  var cpuExceptionDiagnostics: [Diagnostic]?
-  var diskWriteExceptionDiagnostics: [Diagnostic]?
-  var appLaunchDiagnostics: [Diagnostic]?
-
-  var release: ReleaseName? {
-    let all = [
-      crashDiagnostics, hangDiagnostics, cpuExceptionDiagnostics, diskWriteExceptionDiagnostics,
-      appLaunchDiagnostics,
-    ].compactMap { $0 }.flatMap { $0 }
-    return all.lazy.compactMap {
-      named(
-        version: $0.diagnosticMetaData?.appVersion, build: $0.diagnosticMetaData?.appBuildVersion)
-    }.first
-  }
+    dedupeKey: "exit:\(instance):\(exit.pid):\(exit.atMilliseconds)", body: encoded(exit),
+    loggedAt: nil)
 }
 
 private func planDiagnostic(_ payloadJSON: String, launchRelease: ReleaseName) -> PlannedReport? {
   // JSON written in the batch's: a mark it wrote as an escape is none in the batch
   let body = withoutLongMarkRuns(inJSON: Data(payloadJSON.utf8))
-  // a payload whose fields cannot be read is still stored: the worker reports what it cannot read
-  let named =
-    isUTF8(json: body)
-    ? (try? JSONDecoder().decode(DiagnosticPayload.self, from: body))?.release : nil
-  guard isBounded(named?.version, named?.build) else { return nil }
+  var budget = WorkBudget(reading: body.count)
+  let read = release(ofDiagnostic: body, budget: &budget)
+  let named: ReleaseName
+  switch read {
+  case .named(let name):
+    guard isBounded(name.version, name.build) else { return nil }
+    named = name
+  // stored under the launch's, and the worker, which reads the release too, makes no crash of it
+  case .unnamed, .unread: named = launchRelease
+  }
   let digest = lowercaseHex(SHA256.hash(data: body))
   return PlannedReport(
-    kind: .metricKitDiagnostic, release: named ?? launchRelease, dedupeKey: "diagnostic:\(digest)",
-    body: body, loggedAt: nil)
+    kind: .metricKitDiagnostic, release: named, isReleaseUnread: read == .unread,
+    dedupeKey: "diagnostic:\(digest)", body: body, loggedAt: nil)
 }

@@ -241,11 +241,6 @@ struct StringTable {
   }
 }
 
-/// What a string of `count` bytes holds: up to 15 bytes lie in the string itself, and are drawn as they are scanned.
-func inString(_ count: Int) -> Int {
-  count > 15 ? bytesPerObject + count : count
-}
-
 /// The string of a file's `bytes`, each run of combining marks cut, as every string is made here before a table or a set
 /// hashes it; drawn for what it holds. Bytes that are no UTF-8 are repaired: the string may hold
 /// U+FFFD, three bytes, for each of them, and is written a character at a time, which is drawn in steps too.

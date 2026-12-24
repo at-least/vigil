@@ -142,6 +142,11 @@ public func inTable<Key, Value>(_: Key.Type, _: Value.Type) -> Int {
 /// What a string or an array holds on the heap beside its elements.
 public let bytesPerObject = 32
 
+/// What a string of `count` bytes holds: up to 15 bytes lie in the string itself, and are drawn as they are scanned.
+public func inString(_ count: Int) -> Int {
+  count > 15 ? bytesPerObject + count : count
+}
+
 /// What JSONDecoder holds at its most for each byte of the JSON it decodes: measured on 10 MB of one header of a mapping,
 /// 28 bytes where it is an object of numbers, 25 an array of them, 15 an array of arrays or of strings.
 public let bytesPerJSONByteDecoded = 32

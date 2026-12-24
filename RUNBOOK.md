@@ -681,7 +681,7 @@ in the next line of that kind, however much later that comes, and by none where 
 **info**: what was stored and decided.
 
 - `ingest: stored` (`project`, `batch`, `lines`, `operations`, `past_keep`, `reports`, `duplicate_reports`, `unreadable`,
-  `app_binaries_left_out`, `device_texts_cut`, `attributes_left_out`, `debug_ids_left_out`, `session`, `deploy`?): an app's batch; `deploy` when it made one.
+  `releases_unread`, `app_binaries_left_out`, `device_texts_cut`, `attributes_left_out`, `debug_ids_left_out`, `session`, `deploy`?): an app's batch; `deploy` when it made one.
   `app_binaries_left_out` counts the names its launch listed past what one is kept with (`maxAppBinaries` and
   `maxBinaryNameBytes`), whose frames are read as the platform's are, and `device_texts_cut` how many of its OS version
   and device model were cut to `maxDeviceTextBytes`: 0 of both is what an app's own launch has, unless it embeds more
@@ -689,7 +689,9 @@ in the next line of that kind, however much later that comes, and by none where 
   outside the sample that the keep rule (server/SPEC.md 6.3) counts and stores no row of. `unreadable` counts the records
   that were left out: lines of a severity this vigil does not know, as a later SDK may send, and reports past
   `maxReportsPerBatch` or that name a release longer than `maxReleaseTextBytes`, with the lines sent as their context, of
-  which no app's SDK sends any. `attributes_left_out` counts the attributes past `maxAttributes` of a line or an
+  which no app's SDK sends any. `releases_unread` counts the MetricKit payloads stored under the release that sent them, as
+  what they say of their own could not be read: such a one is no crash of that release, and its row says
+  `notAMetricKitPayload`. `attributes_left_out` counts the attributes past `maxAttributes` of a line or an
   operation, which no SDK sends, and `debug_ids_left_out` the ids of the app's own its launch named that have the form of
   none or that its release has no room for (`maxDebugIDsPerRelease`): 0 where no copy of the app but its own builds sends.
 - `ingest: stored` (`project`, `service`, `batch`, `lines`, `operations`, `reports`, `counted`, `past_keep`, `roots`,
