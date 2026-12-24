@@ -1926,10 +1926,11 @@ Each was met in the Go server this one replaces or in the Swift ports, but 16, w
     held by the manifest check against the list of section 10, by URL (its direct ones: what they bring is theirs).
   - The two SDKs offer one surface: every declaration an app can name (Swift read with swift-syntax, Kotlin by its
     declarations' keywords) has the same name on both, letter case apart, and both have the severities info, warn,
-    error and fatal; and the Swift SDK's queues hold a batch to VigilWire's limit unless a test gives another.
+    error and fatal; and the Swift SDK's queues hold a batch to VigilWire's limit unless a test gives another: each
+    file of that SDK is read for what its queue and its recorder take as `limits:` and for a call that gives another.
   - The servers' SDK shows a server the declarations of its set-up alone, a type's members and what an extension adds to
-    another package's type among them (`serverSDKDeclarations`): its spans and its handler are given as
-    swift-distributed-tracing's and swift-log's.
+    another package's type among them, and what those types are said to conform to (`serverSDKDeclarations`): its spans
+    and its handler are given as swift-distributed-tracing's and swift-log's.
   - An admin command is named `vigil-admin`, as it is run on the box (5.5), in the documents and in what the Swift, the
     Kotlin and the shell scripts say. Not read are the harness, which runs the binary itself, checks/, the testdata
     folders, THIRD_PARTY_NOTICES.md and a file of another kind, nor a command broken over two lines in three places:
