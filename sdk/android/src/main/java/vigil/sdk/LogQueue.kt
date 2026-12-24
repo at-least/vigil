@@ -54,11 +54,16 @@ internal const val QUEUE_LIMIT_BYTES = 4 * BATCH_LIMIT_BYTES
  *
  * It seals and refuses a batch by a batch's limit ([Limits.batch]), and [trim], the recorder's at
  * every tick, holds it to the queue's ([Limits.queue]): what is sealed between two ticks may pass
- * that until the second.
+ * that until the second. A test gives `list`, which answers the files of a folder in no order, to
+ * count the listings.
  *
  * Not thread-safe: [Recorder] calls it from its writing thread alone.
  */
-internal class LogQueue(private val dir: File, private val limits: Limits) {
+internal class LogQueue(
+    private val dir: File,
+    private val limits: Limits,
+    private val list: (File) -> List<File> = ::filesIn,
+) {
     /**
      * [batch] is the most bytes one batch takes: one past it is never written. [queue] is the most
      * that the sealed batches take together, past which [trim] deletes.
@@ -103,6 +108,9 @@ internal class LogQueue(private val dir: File, private val limits: Limits) {
      */
     private var nextNumber = 0L
 
+    /** The batches of the last listing that [takeOldest] has not returned yet, oldest first. */
+    private var listed = ArrayDeque<File>()
+
     /** The batches past a batch's limit, never sealed, since [takeTooLarge] last answered. */
     private var tooLarge = 0
 
@@ -121,9 +129,9 @@ internal class LogQueue(private val dir: File, private val limits: Limits) {
     fun open(launch: Launch, nowMs: Long, pid: Long): SealResult {
         makeFolder(dir)
         deleteCutWrites(nowMs)
-        nextNumber = 1 + (filesIn(dir).mapNotNull(::numberOf).maxOrNull() ?: 0)
+        nextNumber = 1 + (list(dir).mapNotNull(::numberOf).maxOrNull() ?: 0)
         // a killed launch's held problems go as they were written, with the count they had then
-        for (held in filesIn(dir).filter { it.name.endsWith(HELD) }) {
+        for (held in list(dir).filter { it.name.endsWith(HELD) }) {
             release(held, count = 1)
         }
         val left =
@@ -162,7 +170,7 @@ internal class LogQueue(private val dir: File, private val limits: Limits) {
      * as a write (another process's crash stack too) takes milliseconds.
      */
     private fun deleteCutWrites(nowMs: Long) {
-        for (file in filesIn(dir).filter { it.name.endsWith(".tmp") }) {
+        for (file in list(dir).filter { it.name.endsWith(".tmp") }) {
             if (nowMs - file.lastModified() > CUT_WRITE_AGE_MS) deleteOrThrow(file)
         }
     }
@@ -573,9 +581,18 @@ internal class LogQueue(private val dir: File, private val limits: Limits) {
     }
 
     /** Oldest first, by the number that a name begins with. */
-    fun batches(): List<File> = batchFiles().sortedBy { it.name }
+    fun batches(): List<File> = list(dir).filter { it.name.endsWith(".batch") }.sortedBy { it.name }
 
-    private fun batchFiles(): List<File> = filesIn(dir).filter { it.name.endsWith(".batch") }
+    /**
+     * The oldest batch that the last listing has and this has not returned yet, for its caller to
+     * send: null once the folder has none. A folder is listed by each [trim], so once a tick, and
+     * here again as that listing is empty, where what was sealed since is found: listed for each
+     * batch, a queue of thousands would be read and ordered thousands of times.
+     */
+    fun takeOldest(): File? {
+        if (listed.isEmpty()) listed = ArrayDeque(batches())
+        return listed.removeFirstOrNull()
+    }
 
     /** The batch [batch] holds, or null for a file that holds none this SDK reads. */
     fun read(batch: File): SendRecords.Input? =
@@ -607,26 +624,26 @@ internal class LogQueue(private val dir: File, private val limits: Limits) {
      * phone that cannot reach vigil for weeks keeps its latest lines, and only then the others
      * oldest first, as a launch's start or a crash is worth more than a line. [beingSent], the file
      * of a send under way, stays, and its bytes count: vigil may have the batch already, and its
-     * answer alone deletes it. Returns what went.
+     * answer alone deletes it. What stays is what [takeOldest] returns next. Returns what went.
      */
     fun trim(beingSent: File?): Dropped {
-        val files = batchFiles()
+        val files = batches()
+        listed = ArrayDeque(files.filter { it != beingSent })
         var total = files.sumOf { it.length() }
-        // as at nearly every tick: what each holds is read, and they are ordered, only where one
-        // has to go
+        // as at nearly every tick: what each holds is read only where one has to go
         if (total <= limits.queue) return Dropped()
         var dropped = Dropped()
         val (lines, others) =
-            files
-                .filter { it != beingSent }
-                .sortedBy { it.name }
-                .partition { heldBy(it).let { held -> held.payloads + held.starts == 0 } }
+            listed.partition { heldBy(it).let { held -> held.payloads + held.starts == 0 } }
+        val gone = mutableSetOf<File>()
         for (batch in lines + others) {
             if (total <= limits.queue) break
             total -= batch.length()
             dropped += heldBy(batch)
             deleteOrThrow(batch)
+            gone += batch
         }
+        listed.removeAll(gone)
         return dropped
     }
 

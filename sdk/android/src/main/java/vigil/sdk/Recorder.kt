@@ -542,14 +542,14 @@ internal class Recorder(
 
     /**
      * The call to make now: for the settings where the launch is due to ask for them, then of the
-     * oldest batch queued, read from the disk at each call, so that one sealed while a call was
-     * under way goes after it. Null while a failure's backoff waits, and once nothing is left,
-     * which ends the streak of failures.
+     * oldest batch queued, one sealed while a call was under way among them. Null while a failure's
+     * backoff waits, and once nothing is left, which ends the streak of failures.
      */
     private fun nextCall(): Call? {
         if (nextSendAtMs?.let { elapsedMs() < it } == true) return null
         if (settingsDue) return Call.Ask(callFor(launch))
-        for (file in queue.batches()) {
+        while (true) {
+            val file = queue.takeOldest() ?: break
             // a file that holds no batch this SDK reads is deleted as vigil would refuse it, said
             // each time: it is no batch of this launch, so its line is never refused in turn
             queue.read(file)?.let {

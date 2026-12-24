@@ -204,6 +204,59 @@ class LogQueueTest {
     }
 
     /**
+     * A phone back after weeks has thousands of batches: the folder is listed once as the tick
+     * trims and once more as those are gone, which finds what was sealed meanwhile, and not for
+     * each batch.
+     */
+    @Test
+    fun aThousandBatchesAreTakenByTwoListings() {
+        var listings = 0
+        val q =
+            LogQueue(dir, noLimits) {
+                listings++
+                filesIn(it)
+            }
+        q.open(launch("219"), nowMs = 10, pid = 1)
+        val sealed = (1..1_000).map { "line $it" } + "sealed after the tick"
+        for (body in sealed) {
+            if (body == sealed.last()) {
+                listings = 0
+                q.trim(beingSent = null)
+            }
+            q.append(line(body))
+            q.seal()
+        }
+        val taken = mutableListOf<String>()
+        while (taken.size < sealed.size) {
+            val file = q.takeOldest() ?: break
+            taken += q.readBack(file).logs.map { it.message }
+            deleteOrThrow(file)
+        }
+        assertEquals(sealed, taken)
+        assertEquals(2, listings)
+    }
+
+    /**
+     * What a tick lists for the sends after it has neither the batch that is being sent, whose
+     * answer deletes it, nor one that the trim deleted.
+     */
+    @Test
+    fun whatATickListsIsNeitherBeingSentNorGone() {
+        val q = LogQueue(dir, noLimits)
+        q.open(launch("219"), nowMs = 10, pid = 1)
+        deleteOrThrow(q.batches().single())
+        for (body in 1..4) {
+            q.append(line("$body"))
+            q.seal()
+        }
+        val files = q.batches()
+        val keepingThree = LogQueue(dir, noLimits.copy(queue = 3 * files.first().length()))
+        val dropped = keepingThree.trim(beingSent = files.first())
+        assertEquals(LogQueue.Dropped(lines = 1), dropped)
+        assertEquals(files[2], keepingThree.takeOldest())
+    }
+
+    /**
      * The device's clock was years ahead as a batch was named by it, and is set right: what is
      * sealed after it still goes after it, and a trim keeps the newer.
      */

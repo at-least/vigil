@@ -476,9 +476,9 @@ private struct Recording {
     }
   }
 
-  /// The call to make now: for the settings where the launch is due to ask for them, then of the oldest batch queued,
-  /// read from the disk at each call, so one sealed while a send was under way goes after it. nil while a failure's
-  /// backoff waits, and once nothing is left, which ends the streak of failures.
+  /// The call to make now: for the settings where the launch is due to ask for them, then of the oldest batch queued, one
+  /// sealed while a send was under way among them. nil while a failure's backoff waits, and once nothing is left, which
+  /// ends the streak of failures.
   mutating func nextCall() throws -> Call? {
     beingSent = nil
     guard !backsOff else { return nil }
@@ -488,7 +488,7 @@ private struct Recording {
           installID: launch.installID, version: launch.version, build: launch.build,
           environment: launch.environment, platform: launch.platform))
     }
-    while let file = try items.batches().first {
+    while let file = try items.takeOldest() {
       if let batch = try items.read(file) {
         beingSent = file
         return .send(batch, file: file)

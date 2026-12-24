@@ -121,6 +121,51 @@ import VigilWire
   #expect(try sealed(second).map(\.messages) == (0...20).map { ["\($0)"] })
 }
 
+/// A phone back after weeks has thousands of batches: the folder is listed once as the tick trims and once more as those
+/// are gone, which finds what was sealed meanwhile, and not for each batch.
+@Test(.ownFolder) func aThousandBatchesAreTakenByTwoListings() throws {
+  let dir = try temporaryDirectory()
+  var listings = 0
+  let queue = LogQueue(dir: dir) {
+    listings += 1
+    return try FileManager.default.contentsOfDirectory(at: $0, includingPropertiesForKeys: nil)
+  }
+  _ = try queue.open(launch: launch("2.1"))
+  for n in 0..<1_000 {
+    _ = try queue.append(line("\(n)"))
+    _ = try queue.seal()
+  }
+  listings = 0
+  _ = try queue.trim(beingSent: nil)
+  _ = try queue.append(line("sealed after the tick"))
+  _ = try queue.seal()
+  var taken: [String] = []
+  while taken.count < 1_001, let file = try queue.takeOldest() {
+    taken += try #require(try queue.read(file)).messages
+    try FileManager.default.removeItem(at: file)
+  }
+  #expect(taken == (0..<1_000).map { "\($0)" } + ["sealed after the tick"])
+  #expect(listings == 2)
+}
+
+/// What a tick lists for the sends after it has neither the batch that is being sent, whose answer deletes it, nor one that
+/// the trim deleted.
+@Test(.ownFolder) func whatATickListsIsNeitherBeingSentNorGone() throws {
+  let dir = try temporaryDirectory()
+  let queue = LogQueue(dir: dir)
+  _ = try queue.open(launch: launch("2.1"))
+  for n in 0..<4 {
+    _ = try queue.append(line("\(n)"))
+    _ = try queue.seal()
+  }
+  let files = try queue.batches()
+  let size = try Data(contentsOf: files[0]).count
+  let keepingThree = LogQueue(
+    dir: dir, limits: LogQueue.Limits(batch: batchLimitBytes, queue: 3 * size))
+  #expect(try keepingThree.trim(beingSent: files[0]).lines == 1)
+  #expect(try keepingThree.takeOldest() == files[2])
+}
+
 /// The device's clock was years ahead as a batch was named by it, and is set right: what is sealed after it still goes after
 /// it, and a trim keeps the newer.
 @Test(.ownFolder) func whatIsSealedLaterIsLaterWhateverAClockSaid() throws {

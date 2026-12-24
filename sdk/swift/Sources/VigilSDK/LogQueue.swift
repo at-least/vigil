@@ -47,6 +47,8 @@ final class LogQueue {
 
   private let dir: URL
   private let limits: Limits
+  /// Answers the files of a folder, in no order.
+  private let list: (URL) throws -> [URL]
   /// Lines are sealed before their batch passes half its limit, leaving the launch and the envelope room to spare.
   private var maxPendingBytes: Int { limits.batch / 2 }
   private let current: URL
@@ -62,12 +64,22 @@ final class LogQueue {
   /// The number of the next batch, which its name begins with: past every one in the folder at `open`, and one more at
   /// each.
   private var nextNumber: Int64 = 0
+  /// The batches of the last listing that `takeOldest` has not answered yet, oldest first.
+  private var listed: ArraySlice<URL> = []
 
   /// The queue in `dir`, which seals and refuses a batch by `limits.batch`, and which `trim`, the recorder's at every
-  /// tick, holds to `limits.queue`: what is sealed between two ticks may pass that until the second.
-  init(dir: URL, limits: Limits = .app) {
+  /// tick, holds to `limits.queue`: what is sealed between two ticks may pass that until the second. A test gives `list`
+  /// to count the listings.
+  init(
+    dir: URL, limits: Limits = .app,
+    list: @escaping (URL) throws -> [URL] = {
+      try FileManager.default.contentsOfDirectory(
+        at: $0, includingPropertiesForKeys: [.fileSizeKey])
+    }
+  ) {
     self.dir = dir
     self.limits = limits
+    self.list = list
     current = dir.appendingPathComponent("current.items")
     currentLaunch = dir.appendingPathComponent("current.launch")
     currentOperations = dir.appendingPathComponent("current.operations")
@@ -345,15 +357,24 @@ final class LogQueue {
 
   /// The batches waiting to be sent, oldest first.
   func batches() throws -> [URL] {
-    try FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil)
+    try list(dir)
       .filter { $0.pathExtension == "batch" }
       .sorted { $0.lastPathComponent < $1.lastPathComponent }
   }
 
+  /// The oldest batch that the last listing has and this has not answered yet, for its caller to send: nil once the folder
+  /// has none. A folder is listed by each `trim`, so once a tick, and here again as that listing is empty, where what was
+  /// sealed since is found: listed for each batch, a queue of thousands would be read and ordered thousands of times.
+  func takeOldest() throws -> URL? {
+    if listed.isEmpty {
+      listed = try batches()[...]
+    }
+    return listed.popFirst()
+  }
+
   /// The problems written but held, which no send reads.
   private func heldFiles() throws -> [URL] {
-    try FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil)
-      .filter { $0.pathExtension == "held" }
+    try list(dir).filter { $0.pathExtension == "held" }
   }
 
   /// The batch `file` holds, or nil for a file that holds none this SDK reads.
@@ -379,9 +400,10 @@ final class LogQueue {
   /// Deletes batches until the rest fit the queue's limit, and answers what went: log batches oldest first, so a phone
   /// that cannot reach vigil for weeks keeps its latest lines, and only then the others oldest first, as a launch's
   /// start or a crash is worth more than a line. `beingSent`, the batch of a send under way, stays, and its bytes count:
-  /// vigil may have it already, and its answer alone deletes it.
+  /// vigil may have it already, and its answer alone deletes it. What stays is what `takeOldest` answers next.
   func trim(beingSent: URL?) throws -> Dropped {
     let files = try batches()
+    listed = files.filter { $0 != beingSent }[...]
     var sizes: [URL: Int] = [:]
     for file in files {
       sizes[file] = try file.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0
@@ -394,11 +416,14 @@ final class LogQueue {
       kinds.filter { $0.1.payloads == 0 && $0.1.starts == 0 }
       + kinds.filter { $0.1.payloads > 0 || $0.1.starts > 0 }
     var dropped = Dropped()
+    var gone: Set<URL> = []
     for (file, held) in order where total > limits.queue && file != beingSent {
       total -= sizes[file] ?? 0
       dropped = dropped + held
       try FileManager.default.removeItem(at: file)
+      gone.insert(file)
     }
+    listed = listed.filter { !gone.contains($0) }[...]
     return dropped
   }
 
