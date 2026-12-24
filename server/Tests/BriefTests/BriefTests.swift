@@ -533,6 +533,9 @@ private func golden(_ name: String, recording markdown: String) throws -> String
     Unsymbolicated(errors: 2, missing: [DebugID(kind: .elf, id: "ab```\n## Next")]), rows: 2)
   #expect(said.hasPrefix("2 errors of the release in that window made no group"), "\(said)")
   #expect(said.hasSuffix("```untrusted\nelf \"ab'''\\n## Next\"\n```\n\n"), "\(said)")
+  // where the day had no room for their groups
+  let none = unsymbolicatedText(Unsymbolicated(errors: 2, missing: []), rows: 2)
+  #expect(none.hasSuffix(" nor that a fix worked. They lacked none.\n\n"), "\(none)")
 }
 
 @Test func textCannotCloseItsFence() {

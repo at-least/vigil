@@ -121,10 +121,14 @@ func listed(_ numbers: [String], naming: Int) -> String {
 /// A setup item's id is this and the project's slug.
 public let setupPrefix = "setup-"
 
-/// Why an unsymbolicated error may have lacked no file that is missing, as each text that tells of such errors says it after
-/// "missing or could not be read".
-public let orOnAFullDay =
+/// Why an error may have been read without a symbol file that is there, as each text that says one was missing or could not
+/// be read says it too.
+public let orOnADayThatReadsNone =
   "or the error came when the project's day stored counts alone, when no symbol file is read"
+
+/// Why an error may be in no group for want of no symbol file that is missing.
+public let orOnAFullDay =
+  "\(orOnADayThatReadsNone), or had made its \(maxNewGroupsPerDay) new groups"
 
 /// The deploys `unsettledFixWords` names: the first `naming` of each kind.
 public func deploysNamed(_ unsettled: [UnsettledFix], naming: Int) -> [DeployID] {
@@ -158,8 +162,9 @@ public func unsettledFixWords(
   if !unread.isEmpty {
     sentences.append(
       "\(deploys(unread.map(\.deploy))) held the commit, but \(unread.count == 1 ? "its window" : "their windows") "
-        + "held unsymbolicated errors, any of which may be the error it fixed: vigil brief --id "
-        + "\(setupPrefix)\(project) names the missing symbol files, \(orOnAFullDay).")
+        + "held unsymbolicated errors (a symbol file was missing or could not be read, \(orOnAFullDay)), any of which may be "
+        + "the error it fixed: vigil brief --id \(setupPrefix)\(project) names the missing symbol files."
+    )
   }
   let pending = unsettled.compactMap { one -> (DeployID, Int)? in
     if case .pendingReports(let reports) = one.why { (one.deploy, reports) } else { nil }

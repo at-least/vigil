@@ -128,17 +128,20 @@ public struct ProjectFacts: Sendable {
   public var fixes: [FixFacts]
   /// How many gaps its release steps left, which its setup item lists, or the least that can be.
   public var setupGaps: (count: Int, isAtLeast: Bool)
+  /// The newer of today and yesterday that made `maxNewGroupsPerDay` groups.
+  public var fullOfNewGroups: Int64?
   /// Those of today and yesterday that did not store everything, the newer first.
   public var fullDays: [FullDayFacts]
 
   public init(
     slug: String, services: [ServiceFacts], fixes: [FixFacts],
-    setupGaps: (count: Int, isAtLeast: Bool), fullDays: [FullDayFacts]
+    setupGaps: (count: Int, isAtLeast: Bool), fullOfNewGroups: Int64?, fullDays: [FullDayFacts]
   ) {
     self.slug = slug
     self.services = services
     self.fixes = fixes
     self.setupGaps = setupGaps
+    self.fullOfNewGroups = fullOfNewGroups
     self.fullDays = fullDays
   }
 }
@@ -223,6 +226,9 @@ public enum StatusLine: Equatable, Sendable {
   case tooManyOperationNames(StatusPlace, newest: [String])
   /// The project's day did not store all that came: today or else yesterday.
   case dayFull(StatusPlace, FullDay)
+  /// What came to the project on the day made as many new groups as one may (`maxNewGroupsPerDay`): an error whose group would
+  /// be one more is in none.
+  case tooManyNewGroups(StatusPlace, day: Int64)
   /// The app's calls named as many new releases on the day as one may make unregistered (`maxNewReleasesPerDay`): each call
   /// whose own release is one more is refused until the day is over.
   case tooManyNewReleases(StatusPlace, day: Int64)
@@ -243,7 +249,7 @@ public enum StatusLine: Equatable, Sendable {
     case .noSignal(let place), .staleSignal(let place, _), .noDeploy(let place),
       .unregistered(let place, _), .unsymbolicated(let place, _),
       .tooManyOperationNames(let place, _),
-      .dayFull(let place, _), .tooManyNewReleases(let place, _),
+      .dayFull(let place, _), .tooManyNewGroups(let place, _), .tooManyNewReleases(let place, _),
       .tooManyDebugIDs(let place, _),
       .unsettledFix(let place, _, _, _, _), .setupGap(let place, _, _):
       place.project
@@ -270,6 +276,9 @@ public func standingStatus(backlog: Backlog, projects: [ProjectFacts], now: Time
     }
     if let full = project.fullDays.lazy.compactMap(fullDay).first {
       lines.append(.dayFull(whole, full))
+    }
+    if let day = project.fullOfNewGroups {
+      lines.append(.tooManyNewGroups(whole, day: day))
     }
     for service in project.services {
       lines += standing(

@@ -84,9 +84,12 @@ private let hour: Int64 = 3_600_000_000
       let release = try tx.ensureRelease(service: ios, version: "2", build: "", at: now)
       let deploy = try tx.makeDeploy(of: release, at: now)
       for id in 1...groups {
-        let group = try tx.group(
-          service: ios, fingerprint: "f\(id)", title: "t", outcome: .loggedError, release: release,
-          at: now)
+        let group = try #require(
+          try tx.group(
+            service: ios, fingerprint: "f\(id)", title: "t", outcome: .loggedError,
+            release: release,
+            // a day makes so many
+            at: now.adding(-24 * hour * Int64(id / maxNewGroupsPerDay))))
         // the last made have the most events
         _ = try tx.countErrors(
           id, in: group, release: release, instance: "i", launch: nil, at: now)
@@ -170,9 +173,10 @@ private let hour: Int64 = 3_600_000_000
     /// Counts `events` of a new group of the outcome in the deployed release.
     func meet(_ fingerprint: String, _ outcome: Outcome, events: Int) async throws -> GroupID {
       try await service.store.write { tx in
-        let group = try tx.group(
-          service: app, fingerprint: fingerprint, title: "t", outcome: outcome, release: release,
-          at: now)
+        let group = try #require(
+          try tx.group(
+            service: app, fingerprint: fingerprint, title: "t", outcome: outcome, release: release,
+            at: now))
         _ = try tx.countErrors(
           events, in: group, release: release, instance: "i", launch: nil, at: now)
         return group
@@ -209,8 +213,9 @@ private let hour: Int64 = 3_600_000_000
         .decided(verdict: .inconclusive(reason: .baseline), evidence: nothingSeen, found: .nothing),
         of: baseline)
       let tested = try tx.ensureRelease(service: app, version: "2-test", build: "1", at: old)
-      let crash = try tx.group(
-        service: app, fingerprint: "f", title: "t", outcome: .crash, release: tested, at: old)
+      let crash = try #require(
+        try tx.group(
+          service: app, fingerprint: "f", title: "t", outcome: .crash, release: tested, at: old))
       _ = try tx.countErrors(1, in: crash, release: tested, instance: "i", launch: nil, at: old)
       let release = try tx.register(service: app, version: "2", build: "1", commits: [], at: now)
       let deploy = try tx.makeDeploy(of: release, at: now)
@@ -286,8 +291,10 @@ private let hour: Int64 = 3_600_000_000
         try tx.register(service: app, version: "2", build: "", commits: [commit], at: now),
       ]
       let baseline = try tx.makeDeploy(of: releases[0], at: now.adding(-24 * hour))
-      let crash = try tx.group(
-        service: app, fingerprint: "f", title: "t", outcome: .crash, release: releases[0], at: now)
+      let crash = try #require(
+        try tx.group(
+          service: app, fingerprint: "f", title: "t", outcome: .crash, release: releases[0], at: now
+        ))
       let finding = try tx.openFinding(
         project: shop,
         regression: .newError(
@@ -319,9 +326,10 @@ private let hour: Int64 = 3_600_000_000
       let release = try tx.ensureRelease(service: app, version: "1", build: "", at: now)
       _ = try tx.makeDeploy(of: release, at: now)
       for index in 0...maxNamedOfAGroupKind {
-        let group = try tx.group(
-          service: app, fingerprint: "f\(index)", title: "t", outcome: .crash, release: release,
-          at: now)
+        let group = try #require(
+          try tx.group(
+            service: app, fingerprint: "f\(index)", title: "t", outcome: .crash, release: release,
+            at: now))
         _ = try tx.countErrors(
           1, in: group, release: release, instance: "i", launch: nil, at: now)
       }

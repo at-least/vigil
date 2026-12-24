@@ -34,12 +34,11 @@ extension WriteTx {
       INSERT INTO deploys (release_id, at, previous_id, range, verification)
       VALUES (\(ofServer.rawValue), 1, \(deploy), '{}', '{}')
       """)
-    let group = try group(
-      service: app, fingerprint: "f", title: "t", outcome: .crash, release: release, at: start)
+    let group = try #require(
+      try self.group(
+        service: app, fingerprint: "f", title: "t", outcome: .crash, release: release, at: start))
     try db.execute(
       "INSERT INTO group_releases VALUES (\(group.rawValue), \(release.rawValue), \(batches))")
-    try db.execute(
-      "INSERT INTO project_days VALUES (\(project.rawValue), \(start.day), 1, 1, NULL, NULL)")
     try db.execute("INSERT INTO group_shares VALUES (\(group.rawValue), 'os', '17', 1)")
     try db.execute("INSERT INTO release_installs VALUES (\(release.rawValue), 1)")
     try db.execute("INSERT INTO release_debug_ids VALUES (\(release.rawValue), 'elf', '0a', 'x')")

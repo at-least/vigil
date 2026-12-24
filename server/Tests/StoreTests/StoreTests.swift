@@ -673,12 +673,16 @@ let launch = ReportLaunch(
       _ = try tx.insertProject(slug: "a")
       _ = try tx.ensureService(project: project, name: "ios")
       let release = try tx.ensureRelease(service: service, version: "1", build: "1", at: now)
-      let group = try tx.group(
-        service: service, fingerprint: "f", title: "t", outcome: .crash, release: release, at: now)
-      #expect(
+      let group = try #require(
         try tx.group(
           service: service, fingerprint: "f", title: "t", outcome: .crash, release: release, at: now
-        )
+        ))
+      #expect(
+        try #require(
+          try tx.group(
+            service: service, fingerprint: "f", title: "t", outcome: .crash, release: release,
+            at: now
+          ))
           == group)
       return try (0...installsPerHour).map { try tx.countError(report($0, release), in: group) }
     }
@@ -724,11 +728,14 @@ let launch = ReportLaunch(
       }
       return [
         try tx.countUnsymbolicated(
-          report(1, minutesLater: 0).sender, missing: [named(library)], enough: 9),
+          1, of: release, at: report(1, minutesLater: 0).receivedAt, missing: [named(library)],
+          enough: 9),
         try tx.countUnsymbolicated(
-          report(2, minutesLater: 0).sender, missing: [named(library)], enough: 9),
+          1, of: release, at: report(2, minutesLater: 0).receivedAt, missing: [named(library)],
+          enough: 9),
         try tx.countUnsymbolicated(
-          report(3, minutesLater: 5).sender, missing: [named(library), named(mapping)], enough: 9),
+          1, of: release, at: report(3, minutesLater: 5).receivedAt,
+          missing: [named(library), named(mapping)], enough: 9),
       ]
     }
     #expect(counted == [1, 2, 3])
@@ -800,13 +807,9 @@ private func withUnsymbolicatedErrors(
         _ = try tx.ensureRelease(service: service, version: "\(version)", build: "1", at: now)
       }
       try body(tx) { missing, release in
-        let report = WaitingReport(
-          id: ReportID(rawValue: 1), projectID: project, serviceID: service,
-          releaseID: ReleaseID(rawValue: release), instance: "i", receivedAt: now,
-          kind: .androidExit, blobKey: "r", counts: true, launch: launch, attempts: 0,
-          unendedReadings: 0)
         _ = try tx.countUnsymbolicated(
-          report.sender, missing: missing.sorted().map { named($0) }, enough: 9)
+          1, of: ReleaseID(rawValue: release), at: now, missing: missing.sorted().map { named($0) },
+          enough: 9)
       }
     }
   }
@@ -896,9 +899,7 @@ private func files(_ ids: ClosedRange<Int>) -> [DebugID] {
         [named(vendor, binary: "libother.so"), named(mapping, binary: nil)],
       ] {
         _ = try tx.countUnsymbolicated(
-          ReportSender(
-            service: service, release: release, instance: "i", receivedAt: now, launch: launch),
-          missing: missing, enough: 9)
+          1, of: release, at: now, missing: missing, enough: 9)
       }
       func lacked() throws -> String {
         let week = try #require(
@@ -1000,8 +1001,10 @@ private func files(_ ids: ClosedRange<Int>) -> [DebugID] {
       _ = try tx.insertProject(slug: "a")
       _ = try tx.ensureService(project: project, name: "android")
       let release = try tx.ensureRelease(service: service, version: "1", build: "1", at: now)
-      let group = try tx.group(
-        service: service, fingerprint: "f", title: "t", outcome: .crash, release: release, at: now)
+      let group = try #require(
+        try tx.group(
+          service: service, fingerprint: "f", title: "t", outcome: .crash, release: release, at: now
+        ))
       func meet(os: String, model: String) throws {
         _ = try tx.countErrors(
           1, in: group, release: release, instance: "i",
@@ -1173,9 +1176,10 @@ private func files(_ ids: ClosedRange<Int>) -> [DebugID] {
         of: releases[1], at: now, range: .unknown(reason: .baseline),
         verification: .made(firstLookAt: now))
       for (index, one) in made.enumerated() {
-        let group = try tx.group(
-          service: service, fingerprint: "\(index)", title: "t", outcome: one.outcome,
-          release: releases[one.of.hasPrefix("old") ? 0 : 1], at: now)
+        let group = try #require(
+          try tx.group(
+            service: service, fingerprint: "\(index)", title: "t", outcome: one.outcome,
+            release: releases[one.of.hasPrefix("old") ? 0 : 1], at: now))
         try tx.db.execute(
           """
           INSERT INTO error_minutes (group_id, release_id, minute, count)
@@ -1240,8 +1244,10 @@ private func files(_ ids: ClosedRange<Int>) -> [DebugID] {
       _ = try tx.insertProject(slug: "a")
       _ = try tx.ensureService(project: project, name: "ios")
       let release = try tx.ensureRelease(service: service, version: "1", build: "1", at: now)
-      let group = try tx.group(
-        service: service, fingerprint: "f", title: "t", outcome: .crash, release: release, at: now)
+      let group = try #require(
+        try tx.group(
+          service: service, fingerprint: "f", title: "t", outcome: .crash, release: release, at: now
+        ))
       for id: Int64 in [1, 2] {
         _ = try tx.insertReport(
           service: service, release: release, instance: "i1", at: now, kind: .androidExit,
@@ -1789,9 +1795,10 @@ private func files(_ ids: ClosedRange<Int>) -> [DebugID] {
         let id = try tx.ensureService(project: of, name: name).id
         services.append((id, try tx.ensureRelease(service: id, version: "1", build: "1", at: now)))
       }
-      let group = try tx.group(
-        service: services[0].id, fingerprint: "f", title: "t", outcome: .crash,
-        release: services[0].release, at: now)
+      let group = try #require(
+        try tx.group(
+          service: services[0].id, fingerprint: "f", title: "t", outcome: .crash,
+          release: services[0].release, at: now))
       let done = try storedJSON(
         Symbolication.done(Resolved(outcome: .crash, unreadTrace: nil, exceptions: [])))
       func add(_ service: Int, _ symbolication: SQL, blob: String? = "k", group: GroupID? = nil)
@@ -2282,8 +2289,10 @@ private let storedLook = (
         of: release, at: now, range: .unknown(reason: .baseline),
         verification: .made(firstLookAt: now))
       // whose service is a group's finding's
-      let made = try tx.group(
-        service: service, fingerprint: "f", title: "t", outcome: .crash, release: release, at: now)
+      let made = try #require(
+        try tx.group(
+          service: service, fingerprint: "f", title: "t", outcome: .crash, release: release, at: now
+        ))
       #expect(made == group)
       try tx.setVerification(verification, of: deploy)
       let findings = try written.map {
@@ -2417,9 +2426,10 @@ private let storedLook = (
       let first = try tx.ensureRelease(service: service, version: "1", build: "1", at: now)
       let second = try tx.ensureRelease(service: service, version: "2", build: "2", at: now)
       for fingerprint in ["f", "g"] {
-        let group = try tx.group(
-          service: service, fingerprint: fingerprint, title: "t", outcome: .crash, release: first,
-          at: now)
+        let group = try #require(
+          try tx.group(
+            service: service, fingerprint: fingerprint, title: "t", outcome: .crash, release: first,
+            at: now))
         try tx.db.execute(
           """
           INSERT INTO error_minutes (group_id, release_id, minute, count)
@@ -2461,8 +2471,10 @@ private let storedLook = (
       _ = try tx.insertProject(slug: "a")
       _ = try tx.ensureService(project: project, name: "ios")
       let release = try tx.ensureRelease(service: service, version: "1", build: "1", at: now)
-      let group = try tx.group(
-        service: service, fingerprint: "f", title: "t", outcome: .crash, release: release, at: now)
+      let group = try #require(
+        try tx.group(
+          service: service, fingerprint: "f", title: "t", outcome: .crash, release: release, at: now
+        ))
       let ids = try (0..<3).map { _ in
         try tx.openUntracked(
           project: project,
@@ -2510,9 +2522,11 @@ private let storedLook = (
           service: service, version: "1", build: "1", commits: [commit], at: now)
         releases[service] = release
         try tx.countUnit(service: service, release: release, at: now, weight: Estimated(weight: 1))
-        let group = try tx.group(
-          service: service, fingerprint: "f", title: "t", outcome: .crash, release: release, at: now
-        )
+        let group = try #require(
+          try tx.group(
+            service: service, fingerprint: "f", title: "t", outcome: .crash, release: release,
+            at: now
+          ))
         let report = WaitingReport(
           id: ReportID(rawValue: service.rawValue), projectID: project, serviceID: service,
           releaseID: release, instance: "i", receivedAt: now, kind: .androidExit,
@@ -2570,9 +2584,10 @@ private let storedLook = (
       let release = try tx.ensureRelease(service: service, version: "1", build: "1", at: now)
       let outcomes: [Outcome] = [.loggedError, .crash, .hang]
       for (index, outcome) in outcomes.enumerated() {
-        let group = try tx.group(
-          service: service, fingerprint: "f\(index)", title: outcome.rawValue, outcome: outcome,
-          release: release, at: now)
+        let group = try #require(
+          try tx.group(
+            service: service, fingerprint: "f\(index)", title: outcome.rawValue, outcome: outcome,
+            release: release, at: now))
         let report = WaitingReport(
           id: ReportID(rawValue: Int64(index + 1)), projectID: project, serviceID: service,
           releaseID: release,
@@ -2894,10 +2909,13 @@ private let storedLook = (
       _ = try tx.insertDeploy(
         of: second, at: now, range: .unknown(reason: .notRegistered),
         verification: .made(firstLookAt: now))
-      let group = try tx.group(
-        service: service, fingerprint: "f", title: "t", outcome: .crash, release: first, at: now)
-      let new = try tx.group(
-        service: service, fingerprint: "n", title: "t", outcome: .crash, release: second, at: now)
+      let group = try #require(
+        try tx.group(
+          service: service, fingerprint: "f", title: "t", outcome: .crash, release: first, at: now))
+      let new = try #require(
+        try tx.group(
+          service: service, fingerprint: "n", title: "t", outcome: .crash, release: second, at: now)
+      )
       for group in [group, new] {
         _ = try tx.countErrors(
           1, in: group, release: second, instance: "i", launch: nil, at: now)
@@ -3034,6 +3052,64 @@ private let storedLook = (
   }
 }
 
+/// Any copy of an app can make a group with every crash it sends, and each group is kept for as long as its counts are.
+@Test func aProjectsDayMakesAMostOfNewGroups() async throws {
+  try await withStore { store, _ in
+    let day: Int64 = 86_400_000_000
+    try await store.write { tx in
+      _ = try tx.insertProject(slug: "a")
+      let other = try #require(try tx.insertProject(slug: "b"))
+      func group(
+        _ fingerprint: String, of name: String = "ios", in project: ProjectID = project,
+        at time: Timestamp = now
+      ) throws -> GroupID? {
+        let service = try tx.ensureService(project: project, name: name).id
+        return try tx.group(
+          service: service, fingerprint: fingerprint, title: fingerprint, outcome: .crash,
+          release: try tx.ensureRelease(service: service, version: "1", build: "1", at: time),
+          at: time)
+      }
+      let first = try #require(try group("1"))
+      for number in 2..<maxNewGroupsPerDay { _ = try #require(try group("\(number)")) }
+      _ = try #require(try group("the last", of: "api"))
+      #expect(try tx.read.newGroups(on: now.day, of: project) == maxNewGroupsPerDay)
+      #expect(try group("one more") == nil)
+      #expect(try group("one more", of: "api") == nil, "the day is the project's")
+      #expect(try group("1") == first, "one that is there is no new one")
+      #expect(try group("one more", in: other) != nil)
+      // what is stored of the day changes nothing of it
+      let api = try tx.ensureService(project: project, name: "api").id
+      var use = DayUse.none
+      use.add(rows: 1, bytes: 1, isSampled: false)
+      _ = try tx.addToDay(
+        [(api, use)], of: api, project: project, tx.read.projectDay(now.day, of: project), at: now)
+      #expect(try tx.read.newGroups(on: now.day, of: project) == maxNewGroupsPerDay)
+      #expect(try tx.read.projectDay(now.day, of: project).rows == 1)
+      #expect(try group("one more", at: now.adding(day)) != nil)
+    }
+  }
+}
+
+/// Of the errors in no group those that lacked a file may be of a group that is there, and one that the day had no room for
+/// a group of is of none.
+@Test func theErrorsThatLackedAFileAreCountedApartFromThoseWithNoRoomForAGroup() async throws {
+  try await withStore { store, _ in
+    try await store.write { tx in
+      _ = try tx.insertProject(slug: "a")
+      let service = try tx.ensureService(project: project, name: "ios").id
+      let release = try tx.ensureRelease(service: service, version: "1", build: "1", at: now)
+      let file = NamedDebugID(DebugID(kind: .machO, id: "aa"), binary: "Shop")
+      _ = try tx.countUnsymbolicated(2, of: release, at: now, missing: [file], enough: 9)
+      _ = try tx.countUnsymbolicated(5, of: release, at: now, missing: [], enough: 9)
+      let minutes = now.minute...now.minute
+      #expect(try tx.read.errorsLackingAFile(of: service, minutes: minutes) == 2)
+      let all = try tx.read.unsymbolicated(release: release, minutes: minutes)
+      #expect(all.errors == 7)
+      #expect(all.missing.count == 1)
+    }
+  }
+}
+
 /// Each bound is reached once in a day, by rows or by bytes, and one that was reached stays so though bytes are given back.
 @Test func aBoundOfAProjectsDayIsReachedOnce() async throws {
   func reached(_ uses: [(rows: Int, bytes: Int)]) -> [[DayRoom]] {
@@ -3070,9 +3146,10 @@ private let storedLook = (
         _ = try tx.insertDeploy(
           of: release, at: now, range: .unknown(reason: .notRegistered),
           verification: .made(firstLookAt: now))
-        let group = try tx.group(
-          service: service, fingerprint: version, title: "t", outcome: .crash, release: release,
-          at: now)
+        let group = try #require(
+          try tx.group(
+            service: service, fingerprint: version, title: "t", outcome: .crash, release: release,
+            at: now))
         for (minute, count) in [(-1, 3), (0, 40), (9, 500)] as [(Int64, Int)] {
           try tx.db.execute(
             """
@@ -3170,9 +3247,10 @@ private let storedLook = (
       _ = try tx.ensureService(project: project, name: "ios")
       let release = try tx.ensureRelease(service: service, version: "1", build: "1", at: now)
       for (title, events) in [("one", 1), ("three", 3), ("two", 2)] {
-        let group = try tx.group(
-          service: service, fingerprint: title, title: title, outcome: .crash, release: release,
-          at: now)
+        let group = try #require(
+          try tx.group(
+            service: service, fingerprint: title, title: title, outcome: .crash, release: release,
+            at: now))
         for index in 0..<events {
           _ = try tx.countError(
             WaitingReport(
@@ -3201,9 +3279,11 @@ private let storedLook = (
       _ = try tx.insertProject(slug: "a")
       _ = try tx.ensureService(project: project, name: "shop-api")
       let release = try tx.ensureRelease(service: service, version: "1", build: "", at: now)
-      let group = try tx.group(
-        service: service, fingerprint: "one", title: "one", outcome: .loggedError, release: release,
-        at: now)
+      let group = try #require(
+        try tx.group(
+          service: service, fingerprint: "one", title: "one", outcome: .loggedError,
+          release: release,
+          at: now))
       for (count, isHeld) in [(maxStoredCount - 1, false), (1, true), (maxStoredCount, true)] {
         let events = try tx.countErrors(
           count, in: group, release: release, instance: "i", launch: launch, at: now)

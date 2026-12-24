@@ -66,9 +66,10 @@ private func opened(_ service: Service, at time: Timestamp) async throws -> [Str
         _ title: String, _ outcome: Outcome, _ release: ReleaseID, of service: ServiceID,
         events: Int, installs: Int = 1, at time: Timestamp = now.adding(-day)
       ) throws -> GroupID {
-        let group = try tx.group(
-          service: service, fingerprint: title, title: title, outcome: outcome, release: release,
-          at: now)
+        let group = try #require(
+          try tx.group(
+            service: service, fingerprint: title, title: title, outcome: outcome, release: release,
+            at: now))
         for install in 0..<installs {
           _ = try tx.countErrors(
             install == 0 ? events - installs + 1 : 1, in: group, release: release,
@@ -264,9 +265,10 @@ private func batches(_ service: Service) async throws -> [String] {
         ("of the first kept day", now.adding(-Int64(keptDays) * day)),
         ("of a minute ago", now.adding(-60_000_000)),
       ] {
-        let group = try tx.group(
-          service: app, fingerprint: title, title: title, outcome: .crash, release: release,
-          at: time)
+        let group = try #require(
+          try tx.group(
+            service: app, fingerprint: title, title: title, outcome: .crash, release: release,
+            at: time))
         _ = try tx.countErrors(
           1, in: group, release: release, instance: "i", launch: nil, at: time)
       }

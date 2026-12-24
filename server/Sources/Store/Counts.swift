@@ -72,29 +72,30 @@ func added(to column: String) -> SQL {
 }
 
 extension WriteTx {
-  /// The group of the fingerprint, adding it with `release` as the release of its first production report, which arrived at
-  /// `now`.
+  /// The group of the fingerprint, nil where the service holds none and the project's day has made `maxNewGroupsPerDay`. One
+  /// that is added has `release` as the release of its first production report, which arrived at `now`, and its day counts it.
   public func group(
     service: ServiceID, fingerprint: String, title: String, outcome: Outcome, release: ReleaseID,
     at now: Timestamp
-  ) throws -> GroupID {
-    try db.execute(
+  ) throws -> GroupID? {
+    let held: GroupID? = try db.row(
+      """
+      SELECT id FROM groups WHERE service_id = \(service.rawValue) AND fingerprint = \(fingerprint)
+      """)?.raw("id")
+    if let held { return held }
+    let isCounted = try db.execute(
+      """
+      INSERT INTO project_days (project_id, day, rows, bytes, new_groups)
+      SELECT project_id, \(now.day), 0, 0, 1 FROM services WHERE id = \(service.rawValue)
+      ON CONFLICT DO UPDATE SET new_groups = new_groups + 1 WHERE new_groups < \(maxNewGroupsPerDay)
+      """)
+    guard isCounted == 1 else { return nil }
+    return try db.row(
       """
       INSERT INTO groups (service_id, fingerprint, title, outcome, first_release_id, seen_day)
       VALUES (\(service.rawValue), \(fingerprint), \(title), \(outcome.rawValue), \(release.rawValue), \(now.day))
-      ON CONFLICT DO NOTHING
-      """)
-    guard
-      let id: GroupID = try db.row(
-        """
-        SELECT id FROM groups WHERE service_id = \(service.rawValue) AND fingerprint = \(fingerprint)
-        """)?.raw("id")
-    else {
-      fatalError(
-        "the service \(service.rawValue) has no group of the fingerprint \(fingerprint), which this "
-          + "transaction inserted or found held")
-    }
-    return id
+      RETURNING id
+      """)?.raw("id")
   }
 
   /// Puts the report in the group that it was counted in.
@@ -154,24 +155,24 @@ extension WriteTx {
       """) ?? 0
   }
 
-  /// Counts an error that made no group for its release, with the symbol files it lacked, sorted; answers the
-  /// release's unsymbolicated errors still counted, this one among them, those past `enough` left uncounted: those of
+  /// Counts `count` errors that made no group for their release, with the symbol files they lacked, sorted, none where their
+  /// day had no room for the group; answers the release's unsymbolicated errors still counted, these among them, those past `enough` left uncounted: those of
   /// the kept days, as the sweep takes these minutes with the others, so a release keeps `keepFirstPerRelease` more bodies after each
   /// (no rule reads this count).
   public func countUnsymbolicated(
-    _ report: ReportSender, missing: [NamedDebugID], enough: Int
+    _ count: Int, of release: ReleaseID, at now: Timestamp, missing: [NamedDebugID], enough: Int
   ) throws -> Int {
     let listed = Listed(Array(missing.prefix(maxMissingListed)), of: missing.count)
     try db.execute(
       """
       INSERT INTO unsymbolicated_minutes (release_id, minute, missing, count)
-      VALUES (\(report.release.rawValue), \(report.receivedAt.minute), \(try storedJSON(listed)), 1)
-      ON CONFLICT DO UPDATE SET count = count + 1
+      VALUES (\(release.rawValue), \(now.minute), \(try storedJSON(listed)), \(count))
+      ON CONFLICT DO UPDATE SET \(sql: added(to: "count"))
       """)
     return try db.value(
       """
       SELECT SUM(count) FROM (SELECT count FROM unsymbolicated_minutes
-      WHERE release_id = \(report.release.rawValue) LIMIT \(enough))
+      WHERE release_id = \(release.rawValue) LIMIT \(enough))
       """) ?? 0
   }
 
@@ -290,7 +291,7 @@ extension ReadTx {
   /// The release's unsymbolicated errors but `report` that arrived in `time`'s hour and keep their bodies, those past
   /// `enough` left uncounted: the read reports of an error that have a body and no group.
   public func keptUnsymbolicatedBodies(
-    of release: ReleaseID, inHourOf time: Timestamp, besides report: ReportID, enough: Int
+    of release: ReleaseID, inHourOf time: Timestamp, besides report: ReportID?, enough: Int
   ) throws -> Int {
     try db.value(
       keptUnsymbolicatedBodiesQuery(
@@ -359,12 +360,12 @@ func lackedFilesQuery(
 
 /// The read of `ReadTx.keptUnsymbolicatedBodies`, through an index that holds the kept ones alone.
 func keptUnsymbolicatedBodiesQuery(
-  of release: ReleaseID, inHourOf time: Timestamp, besides report: ReportID, enough: Int
+  of release: ReleaseID, inHourOf time: Timestamp, besides report: ReportID?, enough: Int
 ) -> SQL {
   let start = time.hour * 3_600_000_000
   return """
     SELECT COUNT(*) FROM (SELECT 1 FROM reports WHERE release_id = \(release.rawValue) AND received_at >= \(start)
-    AND received_at < \(start + 3_600_000_000) AND \(sql: isKeptUngrouped) AND id <> \(report.rawValue)
+    AND received_at < \(start + 3_600_000_000) AND \(sql: isKeptUngrouped) AND id IS NOT \(report?.rawValue)
     LIMIT \(enough))
     """
 }

@@ -140,6 +140,9 @@ func standingLines(_ tx: ReadTx, of projects: [DeployedProject], now: Timestamp)
           commit: $0.commit, declaredAt: $0.declaredAt, deploys: $0.deploys)
       },
       setupGaps: (gaps.count, gaps.isAtLeast),
+      fullOfNewGroups: try [now.day, now.day - 1].first { day in
+        try tx.newGroups(on: day, of: project.id) >= maxNewGroupsPerDay
+      },
       fullDays: try tx.fullDays(of: project.id, from: now.day - 1).map {
         FullDayFacts(day: $0, services: try tx.serviceDays($0.day, of: project.id))
       })

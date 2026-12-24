@@ -112,7 +112,7 @@ One name per concept, in code, SQL, CLI and JSON alike.
 | sampling | which instances (an app's, by its install id) or traces (a server's, by a number drawn where one begins) send what is not a problem; a record's **weight** is the inverse of the rate it was sampled at, and a problem's is 1; a record is **sampled** when its install or trace was, a problem's too, and only sampled records are an operation's rate rules' population (6.3); a trace's decision is made where it begins and followed, at its rate, by every service it reaches, and the service whose rate made it is the record's **origin** |
 | exposure | what a rate is over: an app's sessions, a server's root operations, each estimated by weight |
 | group | the errors with one fingerprint in a service |
-| unsymbolicated error | an error read while a symbol file its deciding frames need was missing or unreadable, or on a day that reads none (6.3): it joins no group and is counted for its release (6.2) |
+| unsymbolicated error | an error read while a symbol file its deciding frames need was missing or unreadable, or on a day that reads none, or one whose group would be one more than a day makes (6.3): it joins no group and is counted for its release (6.2) |
 | live | an app's release that `liveInstalls` production installs ran, its testers' included |
 | deploy | an app's release that is registered and live, from whichever came last on, or a server's release at its first production record or settings call; with its commit range |
 | verification | the window after a deploy, over its exposure, ending in a verdict: pass, regressed or inconclusive |
@@ -328,9 +328,9 @@ one after it. Of a batch of 200 lines and 60 operations, stored beside 300,000 l
   brief. `error_minutes` is indexed by (release, minute) too, as `status` reads a day of a service's
   errors and the table's key begins with the group, and `exposure_minutes` and `group_installs` by release and time for the
   sweep, which takes each table's old counts release by release, and `operation_minutes`' name by name.
-- `project_days(project_id, day, rows, bytes, problems_alone_since NULL, counts_alone_since NULL)`, primary key
+- `project_days(project_id, day, rows, bytes, problems_alone_since NULL, counts_alone_since NULL, new_groups)`, primary key
   (project_id, day): what the project's batches stored on the day (UTC), its apps' and its servers' together, by which
-  each next one is stored, and when the day reached each of its bounds (6.3). A batch reads and writes the one row by its
+  each next one is stored, when the day reached each of its bounds, and how many groups were made of what came (6.3). A batch reads and writes the one row by its
   key, in its own transaction; the worker adds what it read of a report, and takes off a body it does not keep.
 - `service_days(service_id, day, origin_service_id, rows, sampled_rows, bytes, sampled_bytes)`:
   the same by service, and by the service whose rate sampled it, written with it, once a batch for each such service.
@@ -770,6 +770,8 @@ no quote.
   how the day would have gone on, which nothing measures. The newer of today and yesterday is told, whatever was mended
   since, as what it did not store is missing all the same; a day that bodies filled which the worker has dropped since says
   so, as it holds less than its bound. An app's key is never to be revoked for it, which stops every installed build.
+  `tooManyNewGroups` is a project whose day, today or else yesterday, made `maxNewGroupsPerDay` groups: an error whose
+  group would be one more is in none (6.3).
   `tooManyNewReleases` is an app on which
   the calls of today or yesterday named `maxNewReleasesPerDay` new releases that nobody registered, the newer of the two
   days, said beside `noSignal` too, as its first batch may be the refused one: until the day is over each call whose own
@@ -1558,8 +1560,20 @@ installs.
   - An app's reports are taken by the day as it was before their bodies were written, which is before the writer is held,
     and the batch that reaches a bound is stored whole: what a day stores past the number is that batch and the reports'
     bodies then under way, `appBytesHeldOfAProject` of them at the most.
-  - What still grows in a full day is what is counted: a row of `batches` for each batch, and a count's for each new
-    group, release, name and minute. A report counted on a full day that comes again in another batch, that day or later,
+  - A group is made by what is counted, on a full day too, and any copy of an app can make one with every crash it sends:
+    so a project's day makes `maxNewGroupsPerDay` at the most, counted in the day's row. An error whose group would be one
+    more is stored as any other and counted as an unsymbolicated one is, for its release with no file that it lacked: it
+    opens no finding and its deploy does not pass, and one that comes again the next day makes its group then. `status` says
+    so (`tooManyNewGroups`). The cost: who has an app's key can use the groups of a day up, and until the day is over a new
+    crash of the app or its server is in none.
+  - So the day bounds what is stored, and what is counted is bounded by its numbers: `maxNewReleasesPerDay` releases of an
+    app, `maxOperationNames` names, `maxNewGroupsPerDay` groups, each with a count's row a minute at the most. The ids of
+    batches alone have no such number: a row of `batches` takes 126 bytes, 2.2 GB in a day of 200 calls a second, which is
+    what `callsPerProjectPerSecond` lets one kind of key send.
+  - The cost of the day itself: an app's key is in every copy of the app, and whoever has it can send what fills the share
+    for everything within a minute, and the quarter set aside for problems too. Until midnight UTC the project then has no
+    sample more, of its servers either, and no finding of a crash that needs a symbol file.
+  - A report counted on a full day that comes again in another batch, that day or later,
     is counted again, as the first left no row that holds its dedupe key.
 - Every report that is stored has a row, and every report is counted. Its body is kept for a group's first `keepFirstPerRelease` events in each
   release (new_error and the brief's first sample read them; those a server only counted are among them) and

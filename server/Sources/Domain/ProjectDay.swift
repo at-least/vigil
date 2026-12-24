@@ -22,6 +22,12 @@ public let bytesPerProjectDay = 1 << 30
 /// measured on no app.
 public let shareForEverything = 0.75
 
+/// The most groups that a project's apps and servers make in a day (UTC). A group is made by what is counted, on a full day too,
+/// and takes 0.6 to 1.3 KB in six tables for the days it is kept, and an app has a few new ones a day, while a stranger with its key
+/// could make a hundred with every batch: these are some 40 MB for each project at the most. An error whose group would be
+/// one more is counted for its release in no group, as an unsymbolicated one is. A guess, measured on no app.
+public let maxNewGroupsPerDay = 1_000
+
 /// What a project's day still stores of what comes. All of it is counted whatever this is.
 public enum DayRoom: String, Equatable, Sendable, Codable {
   case everything

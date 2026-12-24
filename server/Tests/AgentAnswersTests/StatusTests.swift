@@ -215,8 +215,26 @@ func aClientsTextInTheStatusEndsNoFieldAndBeginsNoLine(crafted: String) throws {
     (
       .unsymbolicated(place, week),
       #"unsymbolicated shop api "elf c0ffee" in no group and no finding: 2 errors of 7 days, which lacked 1 symbol "#
-        + "file (or the error came when the project's day stored counts alone, when no symbol file is read), 1 still missing: vigil brief --id setup-shop lists those among the first 1000 debug ids of their "
+        + "file (or the error came when the project's day stored counts alone, when no symbol file is read, or had made its "
+        + "1000 new groups), 1 still missing: vigil brief --id setup-shop lists those among the first 1000 debug ids of their "
         + "release, each with its step, as many as a brief holds"
+    ),
+    (
+      .unsymbolicated(
+        place,
+        UnsymbolicatedWeek(
+          errors: 2, missing: [], awaited: 0, lastMinute: now.minute - 1, newestUnreadable: nil)),
+      "unsymbolicated shop api - in no group and no finding: 2 errors of 7 days, which lacked 0 symbol files (or the error "
+        + "came when the project's day stored counts alone, when no symbol file is read, or had made its 1000 new groups). "
+        + "These errors stay unread, and this line goes at "
+    ),
+    (
+      .tooManyNewGroups(StatusPlace(project: "shop", service: nil), day: now.day),
+      "tooManyNewGroups shop - - 1000 new groups on 2026-12-10, the most of a day: until 24:00 UTC an error whose group "
+        + "would be one more is counted for its release, in no group, so it opens no finding, and a deploy whose window holds "
+        + "one does not pass. It is stored as any other, and the next day makes the group of one that comes again. A group "
+        + "is made for each different stack or place in the source, so an app or a server has a few new ones a day: anyone "
+        + "who has the app can send made-up crashes, and vigil groups lists the groups"
     ),
     (.tooManyOperationNames(place, newest: ["GET /a/1", "b"]), #"api "GET /a/1","b" past 200 "#),
     (

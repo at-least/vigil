@@ -41,9 +41,10 @@ private func fill(_ tx: WriteTx) throws {
   func meet(_ title: String, in releases: ReleaseID..., at time: Timestamp = first) throws
     -> GroupID
   {
-    let group = try tx.group(
-      service: app, fingerprint: title, title: title, outcome: .crash, release: releases[0],
-      at: time)
+    let group = try #require(
+      try tx.group(
+        service: app, fingerprint: title, title: title, outcome: .crash, release: releases[0],
+        at: time))
     for release in releases {
       try tx.db.execute(
         "INSERT INTO group_releases VALUES (\(group.rawValue), \(release.rawValue), 1)")
@@ -134,9 +135,10 @@ private func fill(_ tx: WriteTx) throws {
     }
     @Sendable func meet(_ title: String, at time: Timestamp) async throws -> GroupID {
       try await store.write { tx in
-        let group = try tx.group(
-          service: app, fingerprint: title, title: title, outcome: .crash, release: release,
-          at: time)
+        let group = try #require(
+          try tx.group(
+            service: app, fingerprint: title, title: title, outcome: .crash, release: release,
+            at: time))
         _ = try tx.countErrors(
           1, in: group, release: release, instance: "i",
           launch: ReportLaunch(osVersion: "18", deviceModel: "a", appBinaries: [], sampledAt: nil),

@@ -582,9 +582,14 @@ another machine.
   space back it goes on without a restart. What a project can take of the disk is bounded by the day (server/SPEC.md 6.3):
   `rowsPerProjectDay` rows and `bytesPerProjectDay` bytes of texts and bodies, whose comments
   (server/Sources/Domain/ProjectDay.swift) say how much more the file grows by. Each day is kept `keptDays`, so a project
-  whose every day is full holds some 45 GB. Beside them stand its symbol files, which are never swept, and in a day that
-  is full already what is only counted: about 140 bytes for each batch's id, and the count rows of each new group.
-  `vigil status` names a project whose day was full (`dayFull`), with what lowers it.
+  whose every day is full holds some 45 GB. Beside them stand its symbol files, which are never swept, and what is only
+  counted, on a full day too: 126 bytes for each batch's id, which has no bound but the calls that are answered, 2.2 GB a
+  day at 200 a second, and the count rows of the releases, names and groups, whose numbers are bounded
+  (`maxNewReleasesPerDay`, `maxOperationNames`, `maxNewGroupsPerDay`).
+  `vigil status` names a project whose day was full (`dayFull`), with who stored the most and what lowers it. Whoever has an
+  app's key, which is in every copy of the app, can fill a day within a minute, the quarter for problems too, and with it end
+  the project's samples and the findings of crashes that need a symbol file until midnight UTC: the other projects' days
+  go on, and nothing takes the day back.
 
 ## Diagnosis: the journal
 

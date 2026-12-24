@@ -486,7 +486,8 @@ extension Service {
     let unread = try await service.told("unsymbolicated", at: later)
     #expect(
       unread.first?.contains(
-        "or the error came when the project's day stored counts alone, when no symbol file is read")
+        "or the error came when the project's day stored counts alone, when no symbol file is read, "
+      )
         == true,
       "\(unread)")
     let brief = try await service.brief("1", now: later)
@@ -564,7 +565,9 @@ extension Service {
 
 extension Service {
   /// A server's batch of one logged error, whose line is `line`.
-  fileprivate func sendAnError(_ id: String, line: Int = 41) async throws -> StoredServerBatch {
+  fileprivate func sendAnError(_ id: String, line: Int = 41, at time: Timestamp = now) async throws
+    -> StoredServerBatch
+  {
     let error = PlannedLoggedError(
       error: LoggedError(
         atMilliseconds: now.milliseconds, severity: .error, message: "no stock", count: 1,
@@ -583,8 +586,54 @@ extension Service {
             line: Line(at: now, severity: .error, message: "no stock"), error: error),
           sampledAt: nil, before: [])
       ], counted: [], ownLines: [], unreadable: 0, attributesLeftOut: 0)
-    guard case .stored(let stored) = try await ingest(plan, project: shop, now: now).0
+    guard case .stored(let stored) = try await ingest(plan, project: shop, now: time).0
     else { throw NotStored() }
     return stored
+  }
+}
+
+/// The groups of a day end while its rows have room: an error whose group would be one more is stored with its body and
+/// counted for its release, an app's and a server's, and `status` says so that day and the next.
+@Test func anErrorPastTheDaysNewGroupsIsStoredAndCountedInNone() async throws {
+  try await withService { service, _, _ in
+    _ = try await service.sendAnError("a", line: 41)
+    try await service.store.write { tx in
+      let app = try tx.ensureService(project: shop, name: "android").id
+      let release = try tx.ensureRelease(service: app, version: "1", build: "1", at: now)
+      while try tx.read.newGroups(on: now.day, of: shop) < maxNewGroupsPerDay {
+        _ = try tx.group(
+          service: app, fingerprint: UUID().uuidString, title: "made up", outcome: .crash,
+          release: release, at: now)
+      }
+    }
+    _ = try await service.send([crash(1)])
+    _ = try await service.symbolicateNext(now: now)
+    for number in 1...4 {
+      let stored = try await service.sendAnError("b\(number)", line: 50 + number)
+      #expect(stored.reports == 1)
+    }
+    _ = try await service.sendAnError("c", line: 41)
+    let isInNone = try await service.store.storedRows("reports", ["group_id"], by: "id").map {
+      $0 == ["NULL"]
+    }
+    #expect(
+      isInNone == [false, true, true, true, true, true, false],
+      "the group of line 41 was there")
+    #expect(
+      try service.bodies() == 1 + 1 + 3 + 1, "the first three of a release in no group keep theirs")
+    let inNone = try await service.store.storedRows(
+      "unsymbolicated_minutes", ["missing", "count"], by: "release_id")
+    #expect(
+      inNone.map(\.last) == ["INTEGER 4", "INTEGER 1"], "each release has its own, \(inNone)")
+    #expect(try await service.count("groups") == maxNewGroupsPerDay)
+    #expect(
+      try await service.store.storedRows("exposure_minutes", ["crashed_sampled"]) == [["INTEGER 1"]]
+    )
+    #expect(try await service.told("tooManyNewGroups", at: now).count == 1)
+    #expect(try await service.told("tooManyNewGroups", at: now.adding(day)).count == 1)
+    #expect(try await service.told("tooManyNewGroups", at: now.adding(2 * day)) == [])
+    // the next day makes the group of the one that comes again
+    _ = try await service.sendAnError("d", line: 51, at: now.adding(day))
+    #expect(try await service.count("groups") == maxNewGroupsPerDay + 1)
   }
 }

@@ -7,6 +7,13 @@ extension ReadTx {
     try db.row(projectDayQuery(day, of: project)).map(ProjectDay.init(row:)) ?? ProjectDay(day: day)
   }
 
+  /// How many groups were made of what came to the project on the day.
+  public func newGroups(on day: Int64, of project: ProjectID) throws -> Int {
+    try db.value(
+      "SELECT new_groups FROM project_days WHERE project_id = \(project.rawValue) AND day = \(day)")
+      ?? 0
+  }
+
   /// The project's days from `firstDay` on that did not store everything, the newest first.
   public func fullDays(of project: ProjectID, from firstDay: Int64) throws -> [ProjectDay] {
     try db.rows(
@@ -72,7 +79,7 @@ func errorsLackingAFileQuery(of service: ServiceID, minutes: ClosedRange<Int64>)
   """
   SELECT COALESCE(SUM(count), 0) FROM unsymbolicated_minutes
   WHERE release_id IN (SELECT id FROM releases WHERE service_id = \(service.rawValue))
-  AND minute BETWEEN \(minutes.lowerBound) AND \(minutes.upperBound)
+  AND minute BETWEEN \(minutes.lowerBound) AND \(minutes.upperBound) AND json_extract(missing, '$.count') > 0
   """
 }
 
@@ -117,9 +124,9 @@ extension WriteTx {
     let reached = day.add(stored.reduce(.none) { $0 + $1.use }, at: now)
     try db.execute(
       """
-      INSERT INTO project_days (project_id, day, rows, bytes, problems_alone_since, counts_alone_since)
+      INSERT INTO project_days (project_id, day, rows, bytes, problems_alone_since, counts_alone_since, new_groups)
       VALUES (\(project.rawValue), \(day.day), \(day.rows), \(day.bytes), \(day.problemsAloneSince?.rawValue),
-      \(day.countsAloneSince?.rawValue)) ON CONFLICT DO UPDATE SET rows = excluded.rows, bytes = excluded.bytes,
+      \(day.countsAloneSince?.rawValue), 0) ON CONFLICT DO UPDATE SET rows = excluded.rows, bytes = excluded.bytes,
       problems_alone_since = excluded.problems_alone_since, counts_alone_since = excluded.counts_alone_since
       """)
     return reached

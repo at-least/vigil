@@ -359,9 +359,7 @@ private struct ServerBatchWrite {
     stored.counted += problems.count
     switch problems.subject {
     case .loggedError(let error):
-      _ = try tx.countErrors(
-        problems.count, in: try group(readServerError(error).key), release: release,
-        instance: process.instance, launch: nil, at: now)
+      _ = try count(problems.count, by: readServerError(error).key)
     case .operation(let name, let origin):
       try tx.countProblems(
         problems.count, of: try tx.operationName(name, service: service.id),
@@ -398,9 +396,7 @@ private struct ServerBatchWrite {
   /// Counts a logged error of which nothing is stored: never of a debug process.
   private func count(_ logged: PlannedLoggedError) throws {
     guard process.counts else { return }
-    _ = try tx.countErrors(
-      1, in: try group(errors[logged].key), release: release, instance: process.instance,
-      launch: nil, at: now)
+    _ = try count(1, by: errors[logged].key)
   }
 
   /// Stores a logged error's report, grouped and counted, with its body when the keep rule keeps it: never of a debug
@@ -412,14 +408,15 @@ private struct ServerBatchWrite {
     var keeps = false
     var group: GroupID?
     if process.counts {
-      let found = try self.group(error.key)
-      group = found
-      let inRelease = try tx.countErrors(
-        1, in: found, release: release, instance: process.instance, launch: nil, at: now)
+      let counted = try count(1, by: error.key)
+      group = counted.group
       keeps = keepsBody(
-        reportsInRelease: inRelease,
-        keptThisHour: try tx.read.keptBodies(
-          of: found, inHourOf: now, besides: nil, enough: keepPerHour))
+        reportsInRelease: counted.inRelease,
+        keptThisHour: try group.map {
+          try tx.read.keptBodies(of: $0, inHourOf: now, besides: nil, enough: keepPerHour)
+        }
+          ?? tx.read.keptUnsymbolicatedBodies(
+            of: release, inHourOf: now, besides: nil, enough: keepPerHour))
     }
     if keeps {
       guard let body = error.body else {
@@ -440,10 +437,24 @@ private struct ServerBatchWrite {
     return (id, keeps)
   }
 
-  private func group(_ key: GroupKey) throws -> GroupID {
-    try tx.group(
+  /// Counts logged errors of the key's group, or for the release alone where the day has no room for their group: answers the
+  /// group, and how many it, or the errors of the release in none, has in the release.
+  private func count(_ errors: Int, by key: GroupKey) throws -> (group: GroupID?, inRelease: Int) {
+    let group = try tx.group(
       service: service.id, fingerprint: key.fingerprint, title: key.title, outcome: key.outcome,
       release: release, at: now)
+    guard let group else {
+      return (
+        nil,
+        try tx.countUnsymbolicated(
+          errors, of: release, at: now, missing: [], enough: keepFirstPerRelease + 1)
+      )
+    }
+    return (
+      group,
+      try tx.countErrors(
+        errors, in: group, release: release, instance: process.instance, launch: nil, at: now)
+    )
   }
 
   /// Stores a span when its part is kept, and counts it unless it was stored before. One that is a problem's context

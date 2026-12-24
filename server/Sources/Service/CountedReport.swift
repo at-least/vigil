@@ -11,7 +11,7 @@ import Symbolicate
 /// Under what a production report was counted.
 enum CountedReport {
   case noError
-  /// An error whose deciding frames lack a symbol file: in no group, and `inRelease` of its release (`countUnsymbolicated`).
+  /// An error whose deciding frames lack a symbol file, or whose group would be one more than its day makes: in no group, and `inRelease` of its release (`countUnsymbolicated`).
   case unsymbolicated(inRelease: Int)
   /// `inRelease` are its group's in its release, this one among them.
   case group(GroupID, inRelease: Int)
@@ -35,11 +35,18 @@ extension WriteTx {
     case .unsymbolicated(let missing):
       return .unsymbolicated(
         inRelease: try countUnsymbolicated(
-          sender, missing: missing.map(\.withItsNameBounded), enough: keepFirstPerRelease + 1))
+          1, of: sender.release, at: sender.receivedAt,
+          missing: missing.map(\.withItsNameBounded), enough: keepFirstPerRelease + 1))
     case .group(let key):
       let group = try group(
         service: sender.service, fingerprint: key.fingerprint, title: key.title,
         outcome: key.outcome, release: sender.release, at: sender.receivedAt)
+      guard let group else {
+        return .unsymbolicated(
+          inRelease: try countUnsymbolicated(
+            1, of: sender.release, at: sender.receivedAt, missing: [],
+            enough: keepFirstPerRelease + 1))
+      }
       return .group(
         group,
         inRelease: try countErrors(

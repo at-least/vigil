@@ -111,9 +111,10 @@ private func reportBodies(_ service: Service) throws -> [String] {
         let release = try tx.ensureRelease(service: app, version: "1", build: "", at: now)
         _ = try tx.makeDeploy(of: release, at: now)
         for title in ["open", "fixed"] {
-          let group = try tx.group(
-            service: app, fingerprint: title, title: title, outcome: .crash, release: release,
-            at: now)
+          let group = try #require(
+            try tx.group(
+              service: app, fingerprint: title, title: title, outcome: .crash, release: release,
+              at: now))
           _ = try tx.countErrors(
             1, in: group, release: release, instance: "i", launch: nil, at: now)
           let finding = try tx.openUntracked(

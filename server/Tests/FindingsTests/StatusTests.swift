@@ -20,7 +20,7 @@ private func sending(
         name: "ios", lastBatchAt: now.adding(-secondsAgo * 1_000_000), hasDeploy: hasDeploy,
         unregistered: nil, unsymbolicatedWeek: nil, newestPastTheNames: nil,
         fullOfNewReleases: nil, fullReleases: nil)
-    ], fixes: fixes, setupGaps: (setupGaps, false), fullDays: [])
+    ], fixes: fixes, setupGaps: (setupGaps, false), fullOfNewGroups: nil, fullDays: [])
 }
 
 @Test func aServicePastTheOperationNamesIsAStatusLine() {
@@ -229,7 +229,8 @@ private func full(
 
 @Test func theStatusLinesStandInOneOrderTheServersFirstThenEachProjects() {
   let empty = ProjectFacts(
-    slug: "empty", services: [], fixes: [], setupGaps: (0, false), fullDays: [])
+    slug: "empty", services: [], fixes: [], setupGaps: (0, false), fullOfNewGroups: nil,
+    fullDays: [])
   let never = ProjectFacts(
     slug: "new",
     services: [
@@ -238,7 +239,7 @@ private func full(
         unsymbolicatedWeek: .none,
         newestPastTheNames: nil, fullOfNewReleases: nil,
         fullReleases: nil)
-    ], fixes: [], setupGaps: (0, false), fullDays: [])
+    ], fixes: [], setupGaps: (0, false), fullOfNewGroups: nil, fullDays: [])
   let stale = FixFacts(
     finding: FindingID(rawValue: 2), rule: .anyEvent, commit: commit,
     declaredAt: Timestamp(rawValue: now.rawValue - 8 * 86_400_000_000), deploys: [])

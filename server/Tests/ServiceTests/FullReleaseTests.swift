@@ -28,11 +28,8 @@ private let shop = ProjectID(rawValue: 1)
         }, to: release)
       #expect(leftOut == 1)
       _ = try tx.countUnsymbolicated(
-        ReportSender(
-          service: app, release: release, instance: "i", receivedAt: now,
-          launch: ReportLaunch(
-            osVersion: "16", deviceModel: "Pixel 10", appBinaries: [], sampledAt: nil)),
-        missing: [NamedDebugID(framework, binary: "libshop.so")], enough: 9)
+        1, of: release, at: now, missing: [NamedDebugID(framework, binary: "libshop.so")], enough: 9
+      )
     }
     let lines = try await service.status(slug: nil, now: now).lines
     let awaited = lines.compactMap {
