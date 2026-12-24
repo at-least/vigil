@@ -30,7 +30,7 @@ if manifest.dependencies.isEmpty {
 /// The findings over the repository's files, and how many files were read.
 func checkRepository() async -> (filesRead: Int, findings: [Finding]) {
   do {
-    let files = try repositoryFiles(in: ".")
+    let files = try repositoryFiles(in: ".", environment: .ofThisProcess())
     return (files.count, await check(files))
   } catch {
     fail("\(error)")
@@ -81,22 +81,13 @@ for argument in CommandLine.arguments.dropFirst() {
 
 var files: [(file: SourceFile, folder: TargetFolder)] = []
 for folder in folders {
-  let names: [String]
   do {
-    // throws where the folder, or one in it, cannot be read, as an enumerator by path does not
-    names = try FileManager.default.subpathsOfDirectory(atPath: folder.folder)
+    files += try sourceFiles(
+      ofTarget: folder.target, isTest: folder.isTest, in: folder.folder,
+      manifestPath: folder.manifestPath
+    ).map { ($0, folder) }
   } catch {
-    fail("cannot read the folder \(folder.folder) of the target \(folder.target): \(error)")
-  }
-  for name in names where name.hasSuffix(".swift") {
-    let path = "\(folder.folder)/\(name)"
-    do {
-      let text = try String(contentsOfFile: path, encoding: .utf8)
-      files.append(
-        (SourceFile(path: path, target: folder.target, isTest: folder.isTest, text: text), folder))
-    } catch {
-      fail("cannot read \(path): \(error)")
-    }
+    fail("\(error)")
   }
 }
 files.sort { $0.file.path < $1.file.path }
@@ -118,8 +109,8 @@ for finding in findings {
   print(finding)
 }
 print(
-  "RunGateChecks: read \(await repository.filesRead) files of the repository and \(folders.count) targets, "
-    + "findings: \(findings.count)")
+  lastLine(
+    filesRead: await repository.filesRead, targets: folders.count, findings: findings.count))
 if !findings.isEmpty {
   exit(1)
 }

@@ -1901,7 +1901,7 @@ Each was met in the Go server this one replaces or in the Swift ports, but 16, w
 - **The repository's checks** are checks/'s too, run with those of section 7 over the files git lists (those it has
   and, but for the first check, those not yet added and not ignored), each with a planted case in its tests and a
   refusal when it reads too little. A file that git itself says is deleted is left out; any other that git lists and that
-  cannot be read ends the run, as does a target's folder:
+  cannot be read ends the run, as do a warning of git's beside its list and a target's folder that cannot be read:
   - No text marks whose decision a sentence is, with a date or without: a test named for the behavior holds it, and
     the sentence keeps its reason. Read in the documents, the sources (Kotlin, Swift), the scripts, the workflow and Gradle files, and deploy's units.
   - A symbol file has one name in every text and identifier.

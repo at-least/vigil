@@ -33,8 +33,8 @@ let package = Package(
     .target(name: "ReleaseCheck", dependencies: [processRunner], swiftSettings: strict),
     .executableTarget(
       name: "ReleaseSmoke", dependencies: [processRunner, "ReleaseCheck"], swiftSettings: strict),
-    // the one way a test here comes to a folder
-    .target(name: "TestFolder", swiftSettings: strict),
+    // the one way a test here comes to a folder, and to a git that writes in it
+    .target(name: "TestFolder", dependencies: [processRunner], swiftSettings: strict),
     .executableTarget(
       name: "ShellCheckTestdata", dependencies: [processRunner], swiftSettings: strict),
     .testTarget(

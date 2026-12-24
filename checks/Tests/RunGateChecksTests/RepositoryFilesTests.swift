@@ -6,15 +6,6 @@ import Testing
 
 @testable import RunGateChecks
 
-/// Runs git with `words` in `folder`, as an account of its own, with no hook of the machine's.
-private func git(_ words: [String], in folder: URL) throws {
-  _ = try answer(
-    [
-      "git", "-c", "user.name=a", "-c", "user.email=a@example.com", "-c", "commit.gpgsign=false",
-      "-c", "core.hooksPath=/dev/null",
-    ] + words, in: folder.path)
-}
-
 private func write(_ text: String, to file: URL) throws {
   try FileManager.default.createDirectory(
     at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
@@ -33,10 +24,15 @@ private func withRepository(_ work: (URL) throws -> Void) throws {
   }
 }
 
+/// The paths of the files read of `repository`.
+private func paths(in repository: URL) throws -> [String] {
+  try repositoryFiles(in: repository.path, environment: environmentOfATestsGit()).map(\.path)
+}
+
 /// What reading the files of `repository` is refused with, or that it is not.
 private func refusal(in repository: URL) -> String {
   do {
-    return "not refused: \(try repositoryFiles(in: repository.path).map(\.path))"
+    return "not refused: \(try paths(in: repository))"
   } catch {
     return "\(error)"
   }
@@ -45,70 +41,84 @@ private func refusal(in repository: URL) -> String {
 @Test func aFileDeletedAndNotYetCommittedIsLeftOut() throws {
   try withRepository { repository in
     try write("c", to: repository.appending(path: "c.md"))
-    #expect(try repositoryFiles(in: repository.path).map(\.path) == ["a.md", "sdk/b.md", "c.md"])
+    #expect(try paths(in: repository) == ["a.md", "sdk/b.md", "c.md"])
     try FileManager.default.removeItem(at: repository.appending(path: "a.md"))
-    #expect(try repositoryFiles(in: repository.path).map(\.path) == ["sdk/b.md", "c.md"])
+    #expect(try paths(in: repository) == ["sdk/b.md", "c.md"])
   }
 }
 
 /// A link is read as the file it leads to. One to nowhere is there for git, which lists it as no deleted file, and one to
 /// a folder has no text of its own.
 @Test func aLinkThatLeadsToNoFileIsRefused() throws {
-  for (target, error) in [
-    ("nowhere", "No such file or directory"), ("sdk", "Is a directory"),
-  ] {
+  for target in ["nowhere", "sdk"] {
     for isAdded in [true, false] {
       try withRepository { repository in
         let link = repository.appending(path: "link.md").path
         try FileManager.default.createSymbolicLink(atPath: link, withDestinationPath: "a.md")
-        #expect(try repositoryFiles(in: repository.path).map(\.path).contains("link.md"))
+        #expect(try paths(in: repository).contains("link.md"))
         try FileManager.default.removeItem(atPath: link)
         try FileManager.default.createSymbolicLink(atPath: link, withDestinationPath: target)
         if isAdded { try git(["add", "link.md"], in: repository) }
         let said = refusal(in: repository)
         #expect(said.hasPrefix("cannot read link.md, which git lists, "), "\(said)")
-        #expect(said.contains(error), "\(said)")
+        // an editor's lock is a link to nowhere, which nobody added
+        #expect(said.contains("delete it or have git ignore it"), "\(said)")
       }
     }
   }
 }
 
-@Test func aFileWithNoRightToItIsRefused() throws {
+@Test(.enabled(if: geteuid() != 0, "root reads a file with no right to it"))
+func aFileWithNoRightToItIsRefused() throws {
   try withRepository { repository in
     let locked = repository.appending(path: "sdk/b.md").path
     try FileManager.default.setAttributes([.posixPermissions: 0], ofItemAtPath: locked)
-    // root reads it all the same
-    guard getuid() != 0 else {
-      #expect(try repositoryFiles(in: repository.path).count == 2)
-      return
-    }
     let said = refusal(in: repository)
     #expect(said.hasPrefix("cannot read sdk/b.md, which git lists, "), "\(said)")
-    #expect(said.contains("Permission denied"), "\(said)")
   }
 }
 
-/// git says of each file in a folder that may not be entered that it is deleted, as it cannot look.
-@Test func aFileInAFolderWithNoRightToItIsRefused() throws {
+/// Runs `work` with no right to `folder`, which is given back after it, so that the folder can be deleted.
+private func withNoRight(to folder: URL, _ work: () throws -> Void) throws {
+  func permit(_ mode: Int) throws {
+    try FileManager.default.setAttributes([.posixPermissions: mode], ofItemAtPath: folder.path)
+  }
+  try permit(0)
+  defer {
+    do { try permit(0o755) } catch { Issue.record(error) }
+  }
+  try work()
+}
+
+private let rootEnters: Comment = "root enters a folder with no right to it"
+
+/// git says of each file in a folder that may not be entered that it is deleted, as it cannot look, and that it could not.
+@Test(.enabled(if: geteuid() != 0, rootEnters))
+func aFileInAFolderWithNoRightToItIsRefused() throws {
   try withRepository { repository in
-    let folder = repository.appending(path: "sdk").path
-    try FileManager.default.setAttributes([.posixPermissions: 0], ofItemAtPath: folder)
-    // so that the repository can be deleted
-    defer {
-      do {
-        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: folder)
-      } catch {
-        Issue.record(error)
-      }
+    try withNoRight(to: repository.appending(path: "sdk")) {
+      let said = refusal(in: repository)
+      #expect(!said.hasPrefix("not refused"), "\(said)")
+      #expect(said.contains("sdk/b.md"), "\(said)")
     }
-    // root enters it all the same
-    guard getuid() != 0 else {
-      #expect(try repositoryFiles(in: repository.path).count == 2)
-      return
+  }
+}
+
+/// git ends with 0, having warned, and lists no file of a folder that nobody added and that it may not enter.
+@Test(.enabled(if: geteuid() != 0, rootEnters))
+func anUntrackedFolderWithNoRightToItIsRefused() throws {
+  try withRepository { repository in
+    try write("c", to: repository.appending(path: "new/c.md"))
+    try withNoRight(to: repository.appending(path: "new")) {
+      let said = refusal(in: repository)
+      #expect(
+        said.hasPrefix(
+          "git ls-files -z --others --exclude-standard warned as it listed the repository's files, "
+        ),
+        "\(said)")
+      // the folder, which git's own words name
+      #expect(said.contains("'new/'"), "\(said)")
     }
-    let said = refusal(in: repository)
-    #expect(said.hasPrefix("cannot read sdk/b.md, which git lists, "), "\(said)")
-    #expect(said.contains("Permission denied"), "\(said)")
   }
 }
 
@@ -119,7 +129,7 @@ private func refusal(in repository: URL) -> String {
     let folder = repository.appending(path: "sdk")
     try FileManager.default.removeItem(at: folder)
     try write("c", to: folder)
-    #expect(try repositoryFiles(in: repository.path).map(\.path) == ["a.md", "sdk"])
+    #expect(try paths(in: repository) == ["a.md", "sdk"])
     try FileManager.default.removeItem(at: repository.appending(path: "a.md"))
     try write("d", to: repository.appending(path: "a.md/d.md"))
     let said = refusal(in: repository)
@@ -146,11 +156,10 @@ private func refusal(in repository: URL) -> String {
     try git(["init", "-q"], in: inner)
     try git(["add", "-A"], in: inner)
     try git(["commit", "-q", "-m", "c"], in: inner)
-    #expect(try repositoryFiles(in: repository.path).map(\.path) == ["a.md", "sdk/b.md"])
+    #expect(try paths(in: repository) == ["a.md", "sdk/b.md"])
     try git(["-c", "advice.addEmbeddedRepo=false", "add", "inner"], in: repository)
     let said = refusal(in: repository)
     #expect(said.hasPrefix("cannot read inner, which git lists, "), "\(said)")
-    #expect(said.contains("Is a directory"), "\(said)")
   }
 }
 
@@ -158,4 +167,87 @@ private func refusal(in repository: URL) -> String {
   try withFolder { folder in
     #expect(refusal(in: folder).hasSuffix("run RunGateChecks from the repository's root"))
   }
+}
+
+/// The hook of another repository gives its variables to the tests it runs.
+@Test func aTestsGitWritesInItsFolderAloneWhateverAHookHasSet() async {
+  await #expect(processExitsWith: .success) {
+    try withFolder { hooks in
+      try git(["init", "-q"], in: hooks)
+      try write("a", to: hooks.appending(path: "a.md"))
+      unsafe setenv("GIT_DIR", hooks.appending(path: ".git").path, 1)
+      unsafe setenv("GIT_WORK_TREE", hooks.path, 1)
+      unsafe setenv("GIT_INDEX_FILE", hooks.appending(path: ".git/index").path, 1)
+      try withRepository { repository in
+        let read = try paths(in: repository)
+        #expect(read == ["a.md", "sdk/b.md"])
+      }
+      let added = try git(["ls-files"], in: hooks)
+      #expect(added.isEmpty)
+      #expect(throws: Refused.self) { try git(["rev-parse", "--verify", "-q", "HEAD"], in: hooks) }
+    }
+  }
+}
+
+/// A target's Swift files are read, those of a folder in its own too. A walk that finds nothing would check none.
+@Test func aTargetsFolderThatIsNotThereIsRefused() throws {
+  try withFolder { folder in
+    let target = folder.appending(path: "Sources/A")
+    func read() throws -> [String] {
+      try sourceFiles(
+        ofTarget: "A", isTest: false, in: target.path, manifestPath: "server/Package.swift"
+      ).map(\.path)
+    }
+    let refused = #expect(throws: Refused.self) { try read() }
+    #expect(isOfTheFolder(target, refused), "\(refused?.description ?? "")")
+    try write("a", to: target.appending(path: "in/a.swift"))
+    try write("b", to: target.appending(path: "b.txt"))
+    #expect(try read() == [target.path + "/in/a.swift"])
+  }
+}
+
+@Test(.enabled(if: geteuid() != 0, rootEnters))
+func aTargetsFolderWithNoRightToItOrToOneInItIsRefused() throws {
+  try withFolder { folder in
+    let target = folder.appending(path: "Sources/A")
+    try write("a", to: target.appending(path: "in/a.swift"))
+    for locked in [target, target.appending(path: "in")] {
+      try withNoRight(to: locked) {
+        let refused = #expect(throws: Refused.self) {
+          try sourceFiles(
+            ofTarget: "A", isTest: false, in: target.path, manifestPath: "server/Package.swift")
+        }
+        #expect(isOfTheFolder(target, refused), "\(refused?.description ?? "")")
+      }
+    }
+  }
+}
+
+/// An editor's lock in a target's folder is read by this and by the repository's files, whichever comes first.
+@Test func aTargetsFileThatCannotBeReadIsRefusedWithTheMendOfAnyFile() throws {
+  try withFolder { folder in
+    try FileManager.default.createSymbolicLink(
+      atPath: folder.appending(path: ".#a.swift").path, withDestinationPath: "nowhere")
+    let said = try #require(
+      #expect(throws: Refused.self) {
+        try sourceFiles(
+          ofTarget: "A", isTest: false, in: folder.path, manifestPath: "Package.swift")
+      }
+    ).description
+    #expect(said.hasPrefix("cannot read \(folder.path)/.#a.swift, "), "\(said)")
+    #expect(said.contains("delete it or have git ignore it"), "\(said)")
+  }
+}
+
+/// Whether `refused` names the target's folder first and ends with where it is said.
+private func isOfTheFolder(_ folder: URL, _ refused: Refused?) -> Bool {
+  refused?.description.hasPrefix("cannot read the folder \(folder.path) of the target A, ") == true
+    && refused?.description.hasSuffix("correct the target's `path` in server/Package.swift") == true
+}
+
+/// one-gate.json refuses a run that ends without it.
+@Test func theLastLineSaysHowMuchWasRead() {
+  #expect(
+    lastLine(filesRead: 797, targets: 61, findings: 0)
+      == "RunGateChecks: read 797 files of the repository and 61 targets, findings: 0")
 }

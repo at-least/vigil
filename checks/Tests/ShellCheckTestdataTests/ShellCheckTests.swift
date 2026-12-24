@@ -10,21 +10,23 @@ private func withRepository<Made>(_ files: [String: String], _ work: (String) th
   -> Made
 {
   try withFolder { folder in
-    _ = try answer(["git", "init", "-q"], in: folder.path)
+    try git(["init", "-q"], in: folder)
     for (path, text) in files {
       let file = folder.appending(path: path)
       try FileManager.default.createDirectory(
         at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
       try Data(text.utf8).write(to: file)
     }
-    _ = try answer(["git", "add", "-A"], in: folder.path)
+    try git(["add", "-A"], in: folder)
     return try work(folder.path)
   }
 }
 
 @Test func aRepositoryWithNoTestdataScriptIsRefused() throws {
   try withRepository(["scripts/a.sh": "#!/bin/sh\n"]) { repository in
-    let refused = #expect(throws: Refused.self) { try shellCheckTestdata(of: repository) }
+    let refused = #expect(throws: Refused.self) {
+      try shellCheckTestdata(of: repository, environment: environmentOfATestsGit())
+    }
     #expect(refused?.description.contains("delete this check") == true)
   }
 }
@@ -37,14 +39,16 @@ private func withRepository<Made>(_ files: [String: String], _ work: (String) th
     for path in ["server/testdata/a/record.sh", "sdk/testdata/record.sh"] {
       let refused = try withRepository([path: faulty, "server/testdata/sound.sh": sound]) {
         repository in
-        #expect(throws: Refused.self) { try shellCheckTestdata(of: repository) }
+        #expect(throws: Refused.self) {
+          try shellCheckTestdata(of: repository, environment: environmentOfATestsGit())
+        }
       }
       let words = try #require(refused).description
       #expect(words.contains("In \(path) line 2:"), "\(words)")
       #expect(words.contains("over 2 scripts"), "\(words)")
     }
     let read = try withRepository(["server/testdata/sound.sh": sound]) {
-      try shellCheckTestdata(of: $0)
+      try shellCheckTestdata(of: $0, environment: environmentOfATestsGit())
     }
     #expect(read == 1)
   }
