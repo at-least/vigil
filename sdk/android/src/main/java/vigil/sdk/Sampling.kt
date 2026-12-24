@@ -54,17 +54,16 @@ internal data class KeptSettings(
 
         /**
          * The kept settings, or null where none are: a file that cannot be read or decoded (cut by
-         * a kill, an older SDK's) is none, and the next answer replaces it.
+         * a kill, an older SDK's) is none, said on System.err, and the next answer replaces it.
          */
         fun read(dir: File): KeptSettings? {
             val file = file(dir)
             if (!file.isFile) return null
             return try {
-                OneRPCJson.decodeFromString(serializer<KeptSettings>(), file.readText())
-            } catch (expected: IllegalArgumentException) {
-                null
-            } catch (expected: IOException) {
+                readOrNull(file.readText(), serializer<KeptSettings>(), "the settings it kept")
+            } catch (e: IOException) {
                 // a file the disk cannot read is none either: the next answer is written anew
+                System.err.println("vigil could not read the settings it kept: $e")
                 null
             }
         }

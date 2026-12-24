@@ -14,8 +14,11 @@ import vigil.sdk.api.BatchRecord
 import vigil.sdk.api.Launch
 import vigil.sdk.api.LogLine
 import vigil.sdk.api.OneRPCJson
+import vigil.sdk.api.OneRPCMisfit
+import vigil.sdk.api.OneRPCUnreadableJson
 import vigil.sdk.api.Operation as OperationRecord
 import vigil.sdk.api.SendRecords
+import vigil.sdk.api.oneRPCRead
 
 /**
  * The most bytes a batch holds, sent and inflated: vigil's ingest refuses a longer body, and the
@@ -98,14 +101,19 @@ internal class LogQueue(private val dir: File, private val maxBatchBytes: Long) 
         }
         val left =
             if (currentLaunch.exists()) {
-                this.launch = decodeOrNull(serializer<Launch>(), currentLaunch.readText())
+                this.launch =
+                    readOrNull(
+                        currentLaunch.readText(),
+                        serializer<Launch>(),
+                        "${currentLaunch.name}, the launch before",
+                    )
                 seal()
             } else {
                 SealResult(sealed = false, unreadableLines = 0)
             }
         previousLaunch = this.launch
         previousPid = if (currentPid.exists()) currentPid.readText().toLongOrNull() else null
-        previousContext = readLines(ring).filterNotNull()
+        previousContext = readLines(ring, serializer<LogLine>()).values
         this.launch = launch
         // before this launch is kept as current: a kill between the batch and the running file's
         // deletion records them again under the same launch before, and vigil keeps the first of
@@ -139,14 +147,7 @@ internal class LogQueue(private val dir: File, private val maxBatchBytes: Long) 
      * name with how many, each with the lines before it.
      */
     private fun recordNotEnded() {
-        val notEnded =
-            if (running.exists()) {
-                running.readText().split("\n").dropLast(1).mapNotNull {
-                    decodeOrNull(serializer<Begun>(), it)
-                }
-            } else {
-                emptyList()
-            }
+        val notEnded = readLines(running, serializer<Begun>()).values
         if (notEnded.isNotEmpty()) {
             val under = underTheLaunchBefore()
             val lastAt = previousContext.lastOrNull()?.at?.toEpochMilliseconds()
@@ -245,19 +246,10 @@ internal class LogQueue(private val dir: File, private val maxBatchBytes: Long) 
     fun seal(): SealResult {
         out?.close()
         out = null
-        // what follows the last newline: "" after a whole line
-        val written = if (current.exists()) current.readText().split("\n") else listOf("")
-        val lines = written.dropLast(1).map { decodeOrNull(serializer<LogLine>(), it) }
-        val logs = lines.filterNotNull()
-        val writtenOperations =
-            if (currentOperations.exists()) {
-                currentOperations.readText().split("\n")
-            } else {
-                listOf("")
-            }
-        val operationLines =
-            writtenOperations.dropLast(1).map { decodeOrNull(serializer<OperationRecord>(), it) }
-        val operations = operationLines.filterNotNull()
+        val lines = readLines(current, serializer<LogLine>())
+        val operationLines = readLines(currentOperations, serializer<OperationRecord>())
+        val logs = lines.values
+        val operations = operationLines.values
         val sealing = launch
         // the ring first: a failure or a kill past it repeats the lines in the ring alone, which
         // count nothing, where one after the batch would seal them again under another batchID
@@ -269,10 +261,8 @@ internal class LogQueue(private val dir: File, private val maxBatchBytes: Long) 
                 writeBatch(logs = logs, operations = operations, under = sealing) != null
         val unreadable =
             (if (sealing == null) logs.size + operations.size else 0) +
-                lines.count { it == null } +
-                operationLines.count { it == null } +
-                (if (written.last().isEmpty()) 0 else 1) +
-                (if (writtenOperations.last().isEmpty()) 0 else 1)
+                lines.unreadable +
+                operationLines.unreadable
         currentOperations.delete()
         openCurrent()
         return SealResult(sealed = sealed, unreadableLines = unreadable)
@@ -281,7 +271,7 @@ internal class LogQueue(private val dir: File, private val maxBatchBytes: Long) 
     /** Keeps the last [CONTEXT_LINES] of the ring and [lines], written whole. */
     private fun roll(lines: List<LogLine>) {
         if (lines.isEmpty()) return
-        val kept = (readLines(ring).filterNotNull() + lines).takeLast(CONTEXT_LINES)
+        val kept = (readLines(ring, serializer<LogLine>()).values + lines).takeLast(CONTEXT_LINES)
         writeAtomically(
             ring,
             kept
@@ -297,18 +287,42 @@ internal class LogQueue(private val dir: File, private val maxBatchBytes: Long) 
      */
     private fun context(): List<LogLine> {
         if (launch?.sampled != false) return emptyList()
-        return (readLines(ring).filterNotNull() + readLines(current).filterNotNull()).takeLast(
-            CONTEXT_LINES,
-        )
+        val kept = listOf(ring, current).flatMap { readLines(it, serializer<LogLine>()).values }
+        return kept.takeLast(CONTEXT_LINES)
     }
 
-    /** The lines of [file], one JSON line each, null for one that cannot be read. */
-    private fun readLines(file: File): List<LogLine?> {
-        if (!file.exists()) return emptyList()
-        // a last line without its newline is one a kill cut
-        return file.readText().split("\n").dropLast(1).map {
-            decodeOrNull(serializer<LogLine>(), it)
+    /**
+     * What a file of JSON lines holds, and how many of its lines could not be read: a last line
+     * without its newline is one that a kill cut, and is one of them.
+     */
+    private class Lines<T>(val values: List<T>, val unreadable: Int)
+
+    /**
+     * The lines of [file], each one JSON; none where it is absent. Whole lines that do not read are
+     * said on System.err at each read of the file, with why the first does not.
+     */
+    private fun <T> readLines(file: File, serializer: KSerializer<T>): Lines<T> {
+        if (!file.exists()) return Lines(emptyList(), 0)
+        val written = file.readText().split("\n")
+        val whole = written.dropLast(1)
+        val values = mutableListOf<T>()
+        var first: OneRPCMisfit? = null
+        for (line in whole) {
+            try {
+                values += oneRPCRead(line, serializer, "a line of ${file.name}")
+            } catch (e: OneRPCUnreadableJson) {
+                first = first ?: e.why
+            }
         }
+        if (first != null) {
+            System.err.println(
+                "vigil could not read ${whole.size - values.size} of the ${whole.size} lines of " +
+                    "${file.name}, the first: ${first.inWords()}",
+            )
+        }
+        // what follows the last newline: "" after a whole line
+        val cut = if (written.last().isEmpty()) 0 else 1
+        return Lines(values, whole.size - values.size + cut)
     }
 
     /**
@@ -534,7 +548,7 @@ internal class LogQueue(private val dir: File, private val maxBatchBytes: Long) 
 
     /** The batch [batch] holds, or null for a file that holds none this SDK reads. */
     fun read(batch: File): SendRecords.Input? =
-        decodeOrNull(serializer<SendRecords.Input>(), batch.readText())
+        readOrNull(batch.readText(), serializer<SendRecords.Input>(), "the batch ${batch.name}")
 
     /** What batches held that were deleted unsent, by kind. */
     data class Dropped(val lines: Int = 0, val payloads: Int = 0, val starts: Int = 0) {
@@ -613,15 +627,21 @@ internal class LogQueue(private val dir: File, private val maxBatchBytes: Long) 
 }
 
 /**
- * [text] decoded, or null when it is not one: a line a crash cut, an older SDK's file that lacks a
- * field. kotlinx's SerializationException is an IllegalArgumentException.
+ * [text], which is [nameOfTheWhole] as this SDK or an older one wrote it, or null after saying on
+ * System.err why it does not read: it was cut, or lacks a field.
  */
-private fun <T> decodeOrNull(serializer: KSerializer<T>, text: String): T? =
+internal fun <T> readOrNull(text: String, serializer: KSerializer<T>, nameOfTheWhole: String): T? =
     try {
-        OneRPCJson.decodeFromString(serializer, text)
-    } catch (expected: IllegalArgumentException) {
+        oneRPCRead(text, serializer, nameOfTheWhole)
+    } catch (e: OneRPCUnreadableJson) {
+        System.err.println("vigil could not read $nameOfTheWhole: ${e.why.inWords()}")
         null
     }
+
+/**
+ * Where it is known, the field, and then what is wrong there; the whole is for its caller to name.
+ */
+private fun OneRPCMisfit.inWords() = listOfNotNull(place, problem).joinToString(": ")
 
 internal fun writeAtomically(file: File, bytes: ByteArray) {
     val tmp = File(file.path + ".tmp")

@@ -688,7 +688,9 @@ a `vigil.send status=refused` line, and a settings call refused with 400 in a `v
 (asked again at the next launch); the Android SDK says on `System.err` when the settings a launch asked for are on the
 disk, as the server's `settings: answered` comes before the install has them; a launch or line file it cannot decode is read as nothing, counted in the next
 launch's line. OneRPC decodes a file as it does a body, so one that lacks a field not written `T?` (an older SDK's) is
-such a file.
+such a file. The Android SDK reads each of its files by `oneRPCRead`, which refuses one nested past 64 levels before it
+is decoded and throws one kind of error for whatever does not read, and says on `System.err` where and why it does not,
+with none of its text.
 
 
 ### 5.2 CI and deploy steps

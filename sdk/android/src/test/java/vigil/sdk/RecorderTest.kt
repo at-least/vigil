@@ -550,6 +550,41 @@ class RecorderTest {
         assertEquals(emptyList<String>(), dir.names().filter { it.endsWith(".batch") })
     }
 
+    /**
+     * A file of the SDK's own that does not read (cut, an older SDK's, nested past what is read) is
+     * said on System.err at each read, with what is wrong in it and none of its text, and the
+     * launch records on. The library throws a StringIndexOutOfBoundsException of its own at a text
+     * that ends inside a number in quotes.
+     */
+    @Test
+    fun aFileThatCannotBeReadSaysWhyAndTheLaunchRecordsOn() {
+        File(dir, "current.launch").writeText("""{"installID":"""")
+        File(dir, "ring.lines").writeText("""{"at":1,"severity":"info"}""" + "\n{}\n")
+        File(dir, "operations.running").writeText("""{"name":"pay","startMs":"12""" + "\n")
+        val nested = "[".repeat(65) + "]".repeat(65)
+        File(dir, "%013d-0001-1-0-0-x.batch".format(Locale.ROOT, 1)).writeText("""{"x":$nested}""")
+        recorder.start()
+        info("op=nav to=login")
+        recorder.tickNow()
+        val ring =
+            "vigil could not read 2 of the 2 lines of ring.lines, the first: message: missing"
+        assertEquals(
+            listOf(
+                "vigil could not read current.launch, the launch before: installID: not JSON of " +
+                    "what goes there",
+                ring,
+                "vigil could not read 1 of the 1 lines of operations.running, the first: not JSON " +
+                    "of what goes there",
+                "vigil could not read the batch 0000000000001-0001-1-0-0-x.batch: nested deeper " +
+                    "than 64",
+                // as the launch's line is sealed into it, which writes it anew
+                ring,
+            ),
+            errLines(),
+        )
+        assertEquals("op=nav to=login", lineBatches().single().messages().last())
+    }
+
     /** While vigil takes them, every batch is sent, whatever they come to together. */
     @Test
     fun twoLargeExitRecordsAreBothSentWhileVigilTakesThem() {

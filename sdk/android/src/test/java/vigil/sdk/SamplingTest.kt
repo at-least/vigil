@@ -361,6 +361,40 @@ class SamplingTest {
     }
 
     /**
+     * Kept settings that do not read are none, said on System.err with what is wrong in them, and
+     * end no app at its start: ones nested past what is read, and ones that end inside a number in
+     * quotes, at which the library throws a StringIndexOutOfBoundsException.
+     */
+    @Test
+    fun keptSettingsThatDoNotReadAreNoneAndSayWhy() {
+        keep(rate = 1.0)
+        val file = File(dir, "settings")
+        val nested = "[".repeat(65) + "]".repeat(65)
+        val unread =
+            listOf(
+                file.readText().dropLast(1) + ""","later":$nested}""" to "nested deeper than 64",
+                """{"answeredAtMs":"12""" to "not JSON of what goes there",
+            )
+        val systemErr = System.err
+        for ((text, why) in unread) {
+            file.writeText(text)
+            val said = ByteArrayOutputStream()
+            System.setErr(PrintStream(said, true))
+            val kept =
+                try {
+                    KeptSettings.read(dir)
+                } finally {
+                    System.setErr(systemErr)
+                }
+            assertNull(kept)
+            assertEquals(
+                "vigil could not read the settings it kept: $why\n",
+                said.toString().replace("answeredAtMs: ", ""),
+            )
+        }
+    }
+
+    /**
      * A launch asks before it sends; vigil out of reach holds the batches back with the call, and a
      * refusal of the call, said in a line, holds back none.
      */
