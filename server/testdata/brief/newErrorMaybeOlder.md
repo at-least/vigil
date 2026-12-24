@@ -104,6 +104,8 @@ Its install's last lines in the 10 minutes before it arrived:
 
 ## Missing
 
+Anyone who has the app can send a made-up version, so fill only the gaps of releases you made: a made-up one needs nothing, and a symbol file it lacks stays in the list.
+
 - No symbol file: an unstripped ELF library is missing; its debug id, service, release and binary:
 
 ```untrusted

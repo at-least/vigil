@@ -186,11 +186,11 @@ public enum FixJudgment: Equatable, Sendable {
 /// fault again in a window that cannot judge the fix, as a regression logged on a fixed finding is on no list of work.
 public func judgeFix(
   of subject: FindingSubject, evidence: FindingEvidence, outcome: Outcome?, by deploy: DeployID,
-  seen: Evidence, held: SubjectSeen
+  seen: Evidence, found: [Regression], held: SubjectSeen
 ) -> FixJudgment {
   guard !isFound(evidence, by: deploy) else { return .recurred }
   let judgment = judgeFix(fixRule(of: evidence, outcome: outcome), seen: seen, subject: held)
-  let isFoundAgain = seen.regressions.contains { $0.subject.isOfTheSameFault(as: subject) }
+  let isFoundAgain = found.contains { $0.subject.isOfTheSameFault(as: subject) }
   return judgment == .waiting && isFoundAgain ? .recurred : judgment
 }
 
@@ -548,7 +548,7 @@ public func unsettledFix(_ deploys: [FixDeploy], rule: FixRule, declaredAt: Time
   -> [UnsettledFix]
 {
   deploys.compactMap { held in
-    guard case .decided(_, let evidence) = held.verification else { return nil }
+    guard case .decided(_, let evidence, _) = held.verification else { return nil }
     let judgedIt =
       evidence.lookedAt >= declaredAt && held.registeredAt.map { $0 <= evidence.lookedAt } ?? false
     let why =

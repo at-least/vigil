@@ -18,7 +18,7 @@ private func sending(
     services: [
       ServiceFacts(
         name: "ios", lastBatchAt: now.adding(-secondsAgo * 1_000_000), hasDeploy: hasDeploy,
-        unsymbolicatedWeek: nil, newestPastTheNames: nil, rowsByDay: [])
+        unregistered: nil, unsymbolicatedWeek: nil, newestPastTheNames: nil, rowsByDay: [])
     ], fixes: fixes, setupGaps: setupGaps)
 }
 
@@ -135,12 +135,9 @@ private func rows(_ sampled: Int, at rate: SamplingRate, others: Int = 0) -> Row
 }
 
 @Test func oneUnsymbolicatedErrorOfTheWeekIsAStatusLine() {
-  let (library, mapping) = (
-    DebugID(kind: .elf, id: "c0ffee"), DebugID(kind: .r8Mapping, id: "5cb7")
-  )
   let week = UnsymbolicatedWeek(
-    Unsymbolicated(errors: 1, missing: [library, mapping]), lastMinute: now.minute,
-    newestUnreadable: ReportID(rawValue: 7), gaps: [mapping])
+    errors: 1, missing: [DebugID(kind: .elf, id: "c0ffee")], awaited: 1, lastMinute: now.minute,
+    newestUnreadable: ReportID(rawValue: 7))
   func lines(_ week: UnsymbolicatedWeek?) -> [StatusLine] {
     var project = sending("shop")
     project.services[0].unsymbolicatedWeek = week
@@ -148,14 +145,22 @@ private func rows(_ sampled: Int, at rate: SamplingRate, others: Int = 0) -> Row
   }
   #expect(lines(nil) == [])
   #expect(lines(week) == [.unsymbolicated(ios, week)])
-  // a file is awaited while the release step owes it, whatever the errors lacked
-  #expect(week.awaited == [mapping])
-  #expect(week.settled == [library])
-  #expect(week.newestUnreadable == ReportID(rawValue: 7))
   // the minute is counted while any of it is within the week
   #expect(
     week.endsAt
       == Timestamp(rawValue: (now.minute + 1) * 60_000_000).adding(untrackedWeek))
+}
+
+/// Whether the service has a deploy or not: what runs beside it unregistered is judged by none.
+@Test(arguments: [true, false]) func anUnregisteredReleaseIsAStatusLine(hasDeploy: Bool) {
+  let releases = UnregisteredReleases(
+    newest: [ReleaseName(version: "2.0", build: "212")], step: "register it")
+  var project = sending("shop")
+  project.services[0].hasDeploy = hasDeploy
+  project.services[0].unregistered = releases
+  #expect(
+    standingStatus(backlog: quiet, projects: [project], now: now)
+      == (hasDeploy ? [] : [.noDeploy(ios)]) + [.unregistered(ios, releases)])
 }
 
 @Test func aFixNoDeploySettledInAWeekIsAStatusLineWhileNoneThatHoldsItWatches() {
@@ -168,11 +173,11 @@ private func rows(_ sampled: Int, at rate: SamplingRate, others: Int = 0) -> Row
         service: .app, lookedAt: declared.adding(-1),
         before: Exposure(units: .whole(0), crashed: .whole(0)),
         after: Exposure(units: .whole(0), crashed: .whole(0)),
-        unitsToDecide: Sampled(records: 100), regressions: [],
-        unsymbolicated: .none, pendingReports: 0)))
+        unitsToDecide: Sampled(records: 100),
+        unsymbolicated: .none, pendingReports: 0), found: .nothing))
   let watching = FixDeploy(
     deploy: DeployID(rawValue: 4), registeredAt: now,
-    verification: .watching(nextLookAt: now, waitsFor: []))
+    verification: .made(firstLookAt: now))
   func lines(declaredAt: Timestamp, _ deploys: [FixDeploy]) -> [StatusLine] {
     standingStatus(
       backlog: quiet,
@@ -203,7 +208,8 @@ private func rows(_ sampled: Int, at rate: SamplingRate, others: Int = 0) -> Row
     slug: "new",
     services: [
       ServiceFacts(
-        name: "api", lastBatchAt: nil, hasDeploy: false, unsymbolicatedWeek: .none,
+        name: "api", lastBatchAt: nil, hasDeploy: false, unregistered: nil,
+        unsymbolicatedWeek: .none,
         newestPastTheNames: nil, rowsByDay: [])
     ], fixes: [], setupGaps: 0)
   let stale = FixFacts(

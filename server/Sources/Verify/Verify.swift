@@ -43,7 +43,7 @@ public struct Windows: Equatable, Sendable {
   public var service: ServiceID
   public var before: Exposure
   public var after: Exposure
-  /// The groups with events in the deployed release in the window after.
+  /// The groups with events in the deployed release in the window after that a rule may find something of.
   public var groups: [GroupCount]
   /// The service's operations with a run in either window, read for a verdict alone.
   public var operations: [OperationWindow]
@@ -78,9 +78,9 @@ public struct Windows: Equatable, Sendable {
 
 /// What one look of a verification does.
 public enum Look: Equatable, Sendable {
-  /// Not yet due; the evidence's regressions are the new and returned errors seen so far, whose findings open at once.
-  case wait(nextLookAt: Timestamp, Evidence)
-  case decide(Verdict, Evidence)
+  /// Not yet due; `found` are the new and returned errors seen so far, whose findings open at once.
+  case wait(nextLookAt: Timestamp, Evidence, found: [Regression])
+  case decide(Verdict, Evidence, found: [Regression])
 }
 
 extension WatchedDeploy {
@@ -172,7 +172,8 @@ public func servedTheDay(_ own: Estimated, of all: Estimated) -> Bool {
   own.weight > 0 && own.weight >= (1 - mostServedByOthers) * all.weight
 }
 
-/// When a deploy's verification first looks: an hour after it, as at the deploy its release has three sessions.
+/// When a deploy's verification first looks: an hour after it, as at the deploy its release may have no more than
+/// `liveInstalls` installs.
 public func firstLook(deployedAt: Timestamp) -> Timestamp {
   deployedAt.adding(lookEvery)
 }
@@ -206,21 +207,18 @@ public func look(_ deploy: WatchedDeploy, now: Timestamp, windows: Windows) -> L
     case .server where now < deploy.windowEnd: .server(.windowStillOpen)
     case .server: .server(windows.holdsAWholeDay ? .wholeDay : .underADay)
     }
-  func evidence(_ regressions: [Regression]) -> Evidence {
-    Evidence(
-      service: service,
-      lookedAt: now, before: windows.before, after: windows.after, unitsToDecide: need,
-      regressions: regressions, unsymbolicated: windows.unsymbolicated,
-      pendingReports: windows.pendingReports)
-  }
+  let evidence = Evidence(
+    service: service, lookedAt: now, before: windows.before, after: windows.after,
+    unitsToDecide: need, unsymbolicated: windows.unsymbolicated,
+    pendingReports: windows.pendingReports)
   if deploy.isBaseline {
-    return .decide(.inconclusive(reason: .baseline), evidence([]))
+    return .decide(.inconclusive(reason: .baseline), evidence, found: [])
   }
   let firstEvents = windows.groups.compactMap {
     firstEventRegression($0, over: windows.after.units.estimated)
   }
   guard mayDecide(deploy, now: now, windows: windows) else {
-    return .wait(nextLookAt: deploy.nextLook(after: now), evidence(firstEvents))
+    return .wait(nextLookAt: deploy.nextLook(after: now), evidence, found: firstEvents)
   }
   let crashes: [Regression] =
     switch deploy.kind {
@@ -231,24 +229,106 @@ public func look(_ deploy: WatchedDeploy, now: Timestamp, windows: Windows) -> L
   let regressions =
     firstEvents + errorRates(windows) + crashes + operationRegressions(windows, of: deploy.kind)
   if !regressions.isEmpty {
-    return .decide(.regressed, evidence(regressions))
+    return .decide(.regressed, evidence, found: regressions)
   }
   // a fix is judged at its deploy's verdict alone
   if windows.aFixNeedsMore, now < deploy.windowEnd {
-    return .wait(nextLookAt: deploy.nextLook(after: now), evidence([]))
+    return .wait(nextLookAt: deploy.nextLook(after: now), evidence, found: [])
   }
   if windows.after.units.sampled == .zero {
-    return .decide(.inconclusive(reason: .noData), evidence([]))
+    return .decide(.inconclusive(reason: .noData), evidence, found: [])
   }
   if windows.after.units.sampled >= need {
     guard windows.before.units.sampled >= leastToCompare(of: deploy.kind) else {
-      return .decide(.inconclusive(reason: .tooFewBefore), evidence([]))
+      return .decide(.inconclusive(reason: .tooFewBefore), evidence, found: [])
     }
     let verdict: Verdict =
       windows.unsymbolicated.errors == 0 ? .pass : .inconclusive(reason: .unsymbolicated)
-    return .decide(verdict, evidence([]))
+    return .decide(verdict, evidence, found: [])
   }
-  return .decide(.inconclusive(reason: .deadline), evidence([]))
+  return .decide(.inconclusive(reason: .deadline), evidence, found: [])
+}
+
+/// The most subjects without a finding that one rule's looks at a deploy open findings of, less those the rule found that
+/// have one already: an app's key is enough to make any number of groups, and of operations up to `maxOperationNames`. It
+/// bounds no finding that follows one on its subject, as of an error that came back after its fix was verified: each deploy
+/// opens one at the most for a finding that an agent closed, so a stranger gets no more of them than agents closed. A
+/// guess, measured on no app: more than an agent works through before the daily pass has come round.
+public let maxNamedOfARule = 20
+
+/// Of a rule's places, those of the groups of one kind: a stranger's logged errors, or an honest release's, take none of
+/// the crashes' and hangs'.
+public let maxNamedOfAGroupKind = maxNamedOfARule / 2
+
+/// The places a rule's subjects of the kind have.
+private func places(of kind: FaultKind) -> Int {
+  switch kind {
+  case .crashOrHang, .loggedError: maxNamedOfAGroupKind
+  case .operation: maxNamedOfARule
+  }
+}
+
+/// What a look knows of a regression's subject.
+public struct KnownSubject: Equatable, Sendable {
+  public var kind: FaultKind
+  /// A finding names it.
+  public var isNamed: Bool
+
+  public init(kind: FaultKind, isNamed: Bool) {
+    self.kind = kind
+    self.isNamed = isNamed
+  }
+}
+
+/// What a look does with what it found: each regression whose subject a finding names meets that finding, and of the
+/// others those counted most get one of their own while their kind has room in their rule.
+public struct Settling: Equatable, Sendable {
+  /// Those that meet a finding or open one, rule by rule, those with one first, then kind by kind, the most counted first.
+  public var named: [Regression]
+  /// Those that open none, in the same order.
+  public var leftOut: [Regression]
+  /// The new errors that open none: those of `leftOut`, and those past them that the look counted alone.
+  public var newErrorsLeftOut: NewErrorsLeftOut
+  /// How many each rule found, of the rules that found any.
+  public var counts: [RuleCount]
+
+  /// `unread` are the new errors without a finding that the look counted and did not read.
+  public init(
+    _ found: [Regression], unread: NewErrorsLeftOut, subject: (Regression) -> KnownSubject
+  ) {
+    (named, leftOut, newErrorsLeftOut, counts) = ([], [], unread, [])
+    for rule in LookRule.allCases {
+      // the first of as many comes first, so a look made again opens the same
+      let ofIt = found.filter { $0.rule == rule }.enumerated()
+        .sorted { ($1.element.countToRankBy, $0.offset) < ($0.element.countToRankBy, $1.offset) }
+        .map { (regression: $0.element, known: subject($0.element)) }
+      named += ofIt.filter(\.known.isNamed).map(\.regression)
+      var left = rule == .newError ? unread.count : 0
+      for kind in FaultKind.allCases {
+        let ofKind = ofIt.filter { $0.known.kind == kind }
+        let others = ofKind.filter { !$0.known.isNamed }.map(\.regression)
+        let room = max(0, places(of: kind) - (ofKind.count - others.count))
+        let without = others.dropFirst(room)
+        named += others.prefix(room)
+        leftOut += without
+        left += without.count
+        switch (rule, kind) {
+        case (.newError, .crashOrHang): newErrorsLeftOut.crashesAndHangs += without.count
+        case (.newError, .loggedError): newErrorsLeftOut.loggedErrors += without.count
+        default: break
+        }
+      }
+      let whole = ofIt.count + (rule == .newError ? unread.count : 0)
+      if whole > 0 {
+        counts.append(RuleCount(rule: rule, found: whole, leftOut: left))
+      }
+    }
+  }
+
+  /// What a verdict stores of it.
+  public var asFound: Found {
+    Found(regressions: Array((named + leftOut).prefix(maxListedRegressions)), counts: counts)
+  }
 }
 
 /// new_error and error_returned hold at a group's first event, so each look may decide on them.
@@ -273,7 +353,7 @@ func errorRates(_ windows: Windows) -> [Regression] {
   let (before, after) = (windows.before.units.estimated, windows.after.units.estimated)
   return windows.groups.compactMap { group in
     guard !group.isNew, !group.wasVerified else { return nil }
-    let expected = smoothedExpectation(events: group.before, before: before, after: after)
+    let expected = smoothedExpectation(group.before, before: before, after: after)
     guard rose(group.after, expected: expected) else { return nil }
     return .errorRate(
       group: group.group,
@@ -292,7 +372,7 @@ func crashRate(_ windows: Windows) -> [Regression] {
     return []
   }
   let expected = smoothedExpectation(
-    crashed: before.crashed.sampled, before: before.units.sampled, after: after.units.sampled)
+    before.crashed.sampled, before: before.units.sampled, after: after.units.sampled)
   guard rose(after.crashed.sampled, expected: expected) else { return [] }
   return [
     .crashRate(
@@ -308,7 +388,7 @@ func crashRate(_ windows: Windows) -> [Regression] {
 /// `maxSessionsToDecide`; `minSessions` when the window before has too few to give a rate.
 public func sessionsToDecide(before: Exposure) -> Sampled {
   guard before.units.sampled >= minSessions else { return minSessions }
-  let rate = smoothedRate(crashed: before.crashed.sampled, of: before.units.sampled)
+  let rate = smoothedRate(before.crashed.sampled, over: before.units.sampled)
   let sessions = (Double(roseMinCount) / (roseRatio * rate)).rounded(.up)
   return min(max(minSessions, Sampled(records: Int(holding: sessions))), maxSessionsToDecide)
 }

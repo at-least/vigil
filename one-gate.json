@@ -204,10 +204,72 @@
       "steps": [
         {
           "step": "tests-on-linux",
-          "why": "its end-to-end tests build an app of each SDK, and others run the queries and the commands of RUNBOOK.md; a test of the readings that end vigil reads StartLimitBurst of deploy/vigil.service; Linux builds no test of the Swift SDK and its iOS app",
-          "swift-test": { "package": "server", "build-system": "native" },
+          "why": "every target but those that a step of their own runs, each named, as OneGate refuses a target of the package that no step names; its tests also build the Kotlin SDK with e2e/trace, start e2e/android/emulator.sh, run RUNBOOK.md's queries and commands and compare the server with deploy/vigil.service",
+          "swift-test": {
+            "package": "server",
+            "targets": [
+              "AcceptanceTests",
+              "AgentAnswersTests",
+              "BlobsTests",
+              "BriefTests",
+              "CxxDemangleTests",
+              "DebugInfoTests",
+              "DomainTests",
+              "FindingsTests",
+              "GroupingTests",
+              "HTTPTests",
+              "HarnessTests",
+              "IngestTests",
+              "JournalTests",
+              "KeepTests",
+              "MarkRunsTests",
+              "OutboundTests",
+              "ReportsTests",
+              "RetraceTests",
+              "ServiceTests",
+              "SetupTests",
+              "StoreTests",
+              "SwiftDemangleTests",
+              "SymbolicateTests",
+              "TombstoneTests",
+              "VerifyTests",
+              "VigilTests"
+            ],
+            "build-system": "native"
+          },
           "only-on": "linux",
-          "reads": ["server", "sdk", "e2e", "deploy", "Package.swift", "RUNBOOK.md"]
+          "reads": [
+            "server",
+            "sdk/android",
+            "sdk/swift",
+            "sdk/swift-server",
+            "e2e/android",
+            "e2e/trace",
+            "deploy/vigil.service",
+            "RUNBOOK.md"
+          ]
+        },
+        {
+          "step": "android-end-to-end",
+          "why": "an emulator of four cores and the build of an app, which starve every test beside them on a machine of four: it runs alone, once the others have ended. It reads what was counted by a query of RUNBOOK.md",
+          "swift-test": { "package": "server", "targets": ["AndroidEndToEndTests"], "build-system": "native" },
+          "only-on": "linux",
+          "reads": [
+            "server/Package.resolved",
+            "server/Package.swift",
+            "server/Sources",
+            "server/Tests/AndroidEndToEndTests",
+            "sdk/android/build.gradle",
+            "sdk/android/gradle.properties",
+            "sdk/android/src/main",
+            "sdk/swift/Package.swift",
+            "sdk/swift/Sources",
+            "sdk/swift-server/Package.resolved",
+            "sdk/swift-server/Package.swift",
+            "sdk/swift-server/Sources",
+            "e2e/android",
+            "RUNBOOK.md"
+          ]
         },
         {
           "step": "tests-on-macos",

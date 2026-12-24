@@ -98,8 +98,8 @@ func sendOperations(
     },
   ])
   let found = await opened.rows
-  #expect(found.map(\.title) == ["checkout", "share", "sync"])
-  #expect(found.map(\.rule) == ["failureRate", "volume", "duration"])
+  #expect(found.map(\.title) == ["checkout", "sync", "share"])
+  #expect(found.map(\.rule) == ["failureRate", "duration", "volume"])
   #expect(await deployed.row?.verification.verdict == "regressed")
   #expect(await closed.rows.map(\.id) == found.map(\.id))
   #expect(await closed.rows.map(\.state) == ["verified", "verified", "verified"])

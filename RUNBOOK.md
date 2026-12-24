@@ -182,7 +182,7 @@ words, and `init` refuses any path that holds a file. Nothing is changed, and th
 a vigil still runs, "A log without its database" comes first. The journal of a first start, each line one JSON object:
 
 ```
-{"batches":0,"days":0,"level":"info","lines":0,"minutes":0,"msg":"sweep","operations":0,"reports":0,"time":"2026-12-11T10:18:29.172Z"}
+{"batches":0,"days":0,"duration_ms":0,"installs":0,"level":"info","lines":0,"longest_step_ms":0,"minutes":0,"msg":"sweep","operations":0,"pages":0,"reports":0,"time":"2026-12-11T10:18:29.172Z"}
 {"level":"info","msg":"serve: caught up","time":"2026-12-11T10:18:29.173Z"}
 {"host":"127.0.0.1","level":"info","msg":"serve: listening","port":9003,"time":"2026-12-11T10:18:29.220Z","version":"03fc2c40"}
 ```
@@ -192,7 +192,8 @@ a vigil still runs, "A log without its database" comes first. The journal of a f
 ### 6. Seed
 
 `vigil-admin <command>` (as root) runs the CLI with the service's settings and user; `vigil-admin help`
-lists the commands. A project's and a token's name is a lower-case letter, then lower-case letters, digits and
+lists the commands. One that is refused as another connection "held this file's write lock", as may be while the daily pass
+deletes a backlog (`sweep` in the journal), is given again. A project's and a token's name is a lower-case letter, then lower-case letters, digits and
 hyphens, at most `maxNameLength`; no token is named `vigil`, the author of what vigil itself writes in a finding's log.
 
 ```
@@ -480,8 +481,9 @@ aside. On a new box, Install's steps 1 to 4 and `systemctl enable vigil` come be
 
 The look before a stop printed something else than the three files at their paths; or no vigil runs, and a filled vigil.db-wal or
 -journal is left without its vigil.db. What is done follows from what the look printed: once vigil is stopped, nobody can ask it
-which files it had open. That is in the last /root/vigil-look-<time> that is not empty since the vigil that was stopped here was
-started; where no vigil ran there is none, and an older one says nothing. It is kept until vigil runs on a whole database again.
+which files it had open. That is in the last /root/vigil-look-<time> made for this stop that is not empty. One of an earlier
+backup or upgrade says nothing, whatever it shows, and where no vigil ran there is none. The look that counts is kept until vigil
+runs on a whole database again. The time in each name is in UTC.
 
 Until the stop nothing is moved or opened, and the box is not restarted. Where the third of the ways below follows, the copy or the
 backup that is to take the database's place is looked for first: what vigil stored since is given up, and each file that the look
@@ -531,8 +533,8 @@ another machine.
 ## What a stop and a kill lose
 
 - `systemctl stop` (SIGTERM): nothing. serve exits 0 once the requests under way, the write
-  under way (the daily sweep's is the longest), the batches that were read whole and wait for the writer, and the report
-  being read have ended: mostly within a second, and up to
+  under way (a page of the daily sweep at the longest), the batches that were read whole and wait for the writer, and the
+  report being read have ended: mostly within a second, and up to
   `TimeoutStopSec` (deploy/vigil.service) where a report is long to read, past which systemd kills it: a
   batch that still waits then was not answered, so its SDK sends it again. A body that a caller
   is still sending has `bodyStretch` (server/Sources/HTTP/Connections.swift) from the signal, and is then answered 408: an
@@ -551,9 +553,15 @@ another machine.
   What can stay behind is a body file whose transaction never committed, which its day's sweep deletes, and a symbol
   file that the database does not name, of an upload cut midway, one that another replaced or a deleted project's, which the next start deletes
   (`serve: interrupted uploads deleted`). An upload that was not answered is sent again.
-- A `project delete` killed, or stopped by a file or the database: the project, its rows and its keys are there, and
-  some or all of its reports' bodies may be gone: the same command run again ends it. Or, where only symbol files were left to delete, the
-  project is gone, which a command that was not killed says, and the next start deletes them.
+- A `project delete` killed, or stopped by a file or the database, ends in one of two ways, and the same command run again tells
+  which. The project is there, and some or all of its reports' bodies, keys and rows may be gone, so its apps may be refused
+  already: then that command ends the deletion. Until then, and while
+  one runs, `vigil status` lists the project and answers from what is left: `noDeploy` for a service that had deploys,
+  `noSignal` once its services are gone, `unregistered` and gaps in the setup item for its old releases, as the deploys that
+  replaced them are gone, and reports whose body is missing (`worker: not read`, `bodyMissing`). Every line of that project is
+  the deletion's, and calls for nothing: do not run the registration that an `unregistered` line or the setup item gives. Or the
+  project is gone with its keys and rows, `no project is named` it, and some or all of its symbol files are left, as they go
+  last: no command comes to them again, and the next start deletes them (`serve: interrupted uploads deleted`).
 - A full disk: ingest answers 500 (the SDK keeps its batch and sends it again), reads go on, and with
   space back it goes on without a restart.
 
@@ -627,8 +635,9 @@ in the next line of that kind, however much later that comes, and by none where 
 **warning**: what a person should look at.
 
 - `serve: pass running long` (`pass`, `started_at_ms`): a pass of the tick (daily or verify) has run past
-  `passRunsLongAfter`. When systemd then writes `Watchdog timeout` (after 180 s without a tick) and kills serve, this
-  line names the pass that did not return.
+  `passRunsLongAfter`. When systemd then writes `Watchdog timeout` (after 180 s without a tick
+  or a step of the daily pass) and kills serve, this line names the pass that did not return. A daily pass after a long stop may run as
+  long with nothing wrong: its `sweep` line then says how long, and that no step was near that time.
 - `serve: connections full` (`connections`, `times`): as many connections are open as vigil takes (`maxConnections`), so a
   caller waits unanswered until one closes, `/health` and the box's own check of it among them: a check that times out. At most one line a second,
   `times` how often it came to that since the line before. `ss -Htnp state established '( sport = :9003 )'` names who holds
@@ -703,8 +712,8 @@ in the next line of that kind, however much later that comes, and by none where 
   settings, or a server's process's (its `build` empty); `counts` whether it was a production call, `deploy` when it
   made one.
 - `symbols: stored` (`project`, `symbol_files`): an upload, with the id of each symbol file it held.
-- `releases: registered` (`project`, `service`, `version`, `build`, `commits`): CI's registration, with how many
-  commits.
+- `releases: registered` (`project`, `service`, `version`, `build`, `commits`, `deploy`?): CI's registration, with how
+  many commits, and the `deploy` it made of an app's release that enough installs ran already.
 - `worker: symbolicated` (`report`, `outcome`, `named`, `unnamed`, `unreadable`, `no_symbol_file`, `unread_trace`?,
   `unreadable_files`?, `more_unreadable_files`?, `refused_names`?, `more_refused_names`?): a report read. The two lists
   hold the first `maxListedFiles` (server/Sources/vigil/Worker.swift) files each, and the `more_` counts how many are
@@ -748,20 +757,28 @@ in the next line of that kind, however much later that comes, and by none where 
 - `worker: not read` (`report`, `reason`): a report that will not be read, and why (a case of `Unresolved` in
   server/Sources/Domain/Report.swift). `neverEnded` is one whose readings ended vigil, each said by `worker: reading did not end`.
 - `worker: deleted meanwhile` (`report`): its project was deleted, or the sweep took it, before its read.
-- `verify: found` (`deploy`, `findings`): a look opened findings before its verdict.
+- `verify: found` (`deploy`, `findings`, `left_out`): a look opened findings before its verdict; `left_out` how many new
+  errors it saw that no finding names, as a rule has room for `maxNamedOfARule`, half of it for crashes and hangs and half
+  for logged errors: the daily pass takes them. A look that opened none has no
+  such line, whatever it left: `vigil status` says the number of the last look.
 - `verdict` (`deploy`, `verdict`, `before_sessions_sampled`?, `after_sessions_sampled`?,
-  `before_root_operations_sampled`?, `after_root_operations_sampled`?, `holds_a_whole_day`?, `regressions`,
+  `before_root_operations_sampled`?, `after_root_operations_sampled`?, `holds_a_whole_day`?, `regressions`, `left_out`,
   `unsymbolicated`, `pending_reports`, `findings`): a deploy decided, on the sessions sampled of an app or the root
   operations sampled of a server. A server's says whether its window was a whole day its release served, as an
   operation's volume is judged on such a day alone;
+  `regressions` is how many its rules found, and `left_out` how many of them no finding names;
   `pending_reports` the window's production reports still to be read at the verdict (waiting, or a failed read due
   again; none the worker gave up on, `worker: not read`), whose crashes are in none of its counts,
   so it verifies no fix.
-- `verify: pass` (`looked`): the looks a tick made.
+- `verify: pass` (`looked`): the looks a tick made, `looksPerPass` at the most: the next tick makes the rest of those due.
 - `untracked` (`project`, `finding`, `group`?, `operation`?): one for each finding the daily pass opened, of a group or
   of an operation's name.
-- `sweep` (`reports`, `operations`, `lines`, `batches`, `minutes`, `days`): what the daily pass deleted, once a day: rows,
-  and `days`, how many days' folders of bodies. Where a day's folder cannot be deleted the pass runs again each hour, and
+- `sweep` (`reports`, `operations`, `lines`, `batches`, `minutes`, `installs`, `pages`, `days`, `duration_ms`,
+  `longest_step_ms`): what the daily pass deleted, once a day: rows, in how many transactions (`pages`), and `days`, how
+  many days' folders of bodies; and how long it took. The watchdog is fed after each page and folder, so it is
+  `longest_step_ms`, the longest of them with its wait for the writer, that must stay far under `WatchdogSec`
+  (deploy/vigil.service). One that a stop or a failure ended after its first page says what it came to, one that ended before that writes no line,
+  and the next pass deletes the rest. Where a day's folder cannot be deleted the pass runs again each hour, and
   each writes a `sweep`, its `days` those it deleted before that one, and then `daily: stopped`.
 - `tool` (`tool`, `token`, `duration_ms`, `outcome`, `bytes`, `detail`?, `parameter`?, `project`?, `service`?, `from`?, `to`?,
   `searched_text_left_out`?): a tool call of an agent; `outcome` is ok or the error
@@ -774,7 +791,7 @@ in the next line of that kind, however much later that comes, and by none where 
 - `service: set` (`project`, `service`, `old`, `new`): serve saw `vigil-admin service set` change a service's settings.
   These three are written within a second; a change made while serve is stopped has systemd-run's line alone.
 - `serve: listening` (`host`, `port`?, `version`): serve takes calls from here on, with the commit the binary was built from.
-- `serve: caught up`: the start's passes ran.
+- `serve: caught up`: the start's passes ran; of more deploys due than `looksPerPass`, the next ticks look at the rest.
 - `serve: interrupted uploads deleted` (`files`): the symbol files that the database did not name, deleted at the start: of uploads a
   kill cut midway, and those that were being deleted as it came.
 
@@ -832,17 +849,22 @@ SELECT r.version, r.build, sum(s.units_estimated) AS units, sum(s.units_sampled)
 FROM exposure_minutes s JOIN releases r ON r.id = s.release_id WHERE s.service_id = ? GROUP BY r.id;
 ```
 
-4. Why an app's release is no deploy yet (it needs `liveInstalls` production installs; `?` the service's id; a server's
-   is one at its first production record or settings call, so one that is none sent nothing from production):
+4. Why an app's release is no deploy yet (it needs a registration and `liveInstalls` production installs; `?` the service's id; a server's
+   is one at its first production record or settings call, so one that is none sent nothing from production). One that was
+   registered and that no install ran is among them, with 0 installs:
 
 ```sql
-SELECT r.version, r.build, count(*) FROM release_installs i JOIN releases r ON r.id = i.release_id
+SELECT r.version, r.build, r.registered_at IS NOT NULL AS registered, count(i.release_id) AS installs
+FROM releases r LEFT JOIN release_installs i ON i.release_id = r.id
 WHERE r.service_id = ? GROUP BY r.id;
 ```
 
 5. Every deploy of a project, as `vigil status` has each service's newest alone: why it got its verdict, or when its
    next look is, its commit range and the findings its looks opened (`verification` holds
-   `decided.verdict` and `decided.evidence`: service, before, after, regressions, unitsToDecide, unsymbolicated, pendingReports); the
+   `decided.verdict`, `decided.evidence`, what it compared, and `decided.found`: how many each rule found, how many of them
+   no finding names, and the first `maxListedRegressions` themselves, of the new errors without a finding only those the
+   look read; or `watching`: what its last look compared
+   (`lastLook`), the fixes it waits for and the new errors it left with no finding); the
    journal's `verdict` line says the same:
 
 ```sql
@@ -944,8 +966,9 @@ WHERE s.project_id = ? AND l.trace_id = '<trace id>' ORDER BY l.at, l.id;
 ```
 
 Not answerable from the box: why a group opened no untracked finding (the `untracked` line is written only for one
-that opened; server/SPEC.md section 6.5 says which groups wait: a deploy still watching is yet to judge them, or the project
-holds `untrackedPerProject` open).
+that opened; server/SPEC.md section 6.5 says which groups wait: a deploy still watching is yet to judge them, the project
+holds `untrackedPerProject` open, or a finding or a deploy came between the pass's read and its write, which looks at each
+again, and the place waits for the next day's pass).
 
 ## Agents
 

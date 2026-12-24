@@ -152,10 +152,11 @@ extension Routes {
     return id
   }
 
-  /// `key=value`, split at the first equals sign.
+  /// `key=value`, split at the first equals sign, by scalars: a value may begin with a combining mark.
   private func askedAttribute(_ arguments: Arguments) throws(APIError) -> Attribute? {
     guard let given = arguments["attr"] else { return nil }
-    guard let equals = given.firstIndex(of: "="), equals != given.startIndex else {
+    let scalars = given.unicodeScalars
+    guard let equals = scalars.firstIndex(of: "="), equals != scalars.startIndex else {
       let wanted =
         "not <key>=<value>: the attribute's key as a line of logs shows it, an equals sign, and the whole of its value"
       var refusal = APIError.parameter(
@@ -164,7 +165,7 @@ extension Routes {
       throw refusal
     }
     return Attribute(
-      key: String(given[..<equals]), value: String(given[given.index(after: equals)...]))
+      key: String(scalars[..<equals]), value: String(scalars[scalars.index(after: equals)...]))
   }
 }
 

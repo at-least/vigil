@@ -91,16 +91,12 @@ extension ReadTx {
       ?? false
   }
 
-  /// The fixed findings of the service's subjects, by id: a deploy judges its own service's fixes alone, as a
-  /// project's apps register the same commits.
-  public func fixedFindings(service: ServiceID) throws -> [StoredFinding] {
-    try db.rows(fixedFindingsQuery(service: service)).map(StoredFinding.init(row:))
-  }
-
-  /// The release's registered commits, nil when it was never registered.
-  public func registeredCommits(of release: ReleaseID) throws -> [CommitSHA]? {
-    try db.value("SELECT commits FROM releases WHERE id = \(release.rawValue)")
-      .map { try decoded([CommitSHA].self, $0) }
+  /// The fixed findings of the service's subjects whose commit `release` registered, by id: a deploy judges its own
+  /// service's fixes alone, as a project's apps register the same commits.
+  public func fixedFindings(service: ServiceID, heldBy release: ReleaseID) throws -> [(
+    finding: StoredFinding, fix: DeclaredFix
+  )] {
+    try db.rows(fixedFindingsQuery(service: service, heldBy: release)).map(fixedFinding)
   }
 
   /// The service's deploy whose release registered `commit`, if any did.
@@ -134,7 +130,7 @@ extension ReadTx {
     -> [(StoredFinding, project: String)]
   {
     let started: SQL =
-      all ? "" : "AND json_extract(state, '$.open') IS NOT NULL"
+      all ? "" : "AND \(sql: isOpen)"
     return try db.rows(
       """
       SELECT \(sql: findingColumns), projects.slug FROM findings
@@ -190,8 +186,11 @@ public struct ProductionRelease: Equatable, Sendable {
   public var service: String
   public var version: String
   public var build: String
-  public var isDeployed: Bool
+  /// `liveInstalls` production installs ran it, or it is a server's deploy.
+  public var isLive: Bool
   public var isRegistered: Bool
+  /// An app's, live before its service's newest deploy was made.
+  public var isReplaced: Bool
   public var debugIDs: [NamedDebugID]
   /// Those of `debugIDs` the project has a symbol file of.
   public var uploaded: [DebugID]
@@ -222,19 +221,22 @@ extension ReadTx {
     return try db.rows(
       """
       SELECT releases.id, services.name AS service, releases.version, releases.build,
-      releases.registered_at IS NOT NULL AS is_registered,
-      EXISTS (SELECT 1 FROM deploys WHERE deploys.release_id = releases.id) AS is_deployed,
-      EXISTS (SELECT 1 FROM release_installs WHERE release_installs.release_id = releases.id) AS has_installs
+      releases.registered_at IS NOT NULL AS is_registered, deploys.id IS NOT NULL AS is_deployed,
+      releases.live_at IS NOT NULL AS is_live,
+      COALESCE(releases.live_at < MAX(deploys.at) OVER (PARTITION BY releases.service_id), 0) AS is_replaced,
+      EXISTS (SELECT 1 FROM release_installs WHERE release_id = releases.id) AS has_installs
       FROM releases JOIN services ON services.id = releases.service_id
+      LEFT JOIN deploys ON deploys.release_id = releases.id
       WHERE services.project_id = \(project.rawValue) ORDER BY releases.id
       """
     ).compactMap { row in
       let ids = named[try row["id"]] ?? []
-      guard try !ids.isEmpty || row["has_installs"] || row["is_deployed"] else { return nil }
+      let isDeployed: Bool = try row["is_deployed"]
+      guard try !ids.isEmpty || row["has_installs"] || isDeployed else { return nil }
       return ProductionRelease(
         service: try row["service"], version: try row["version"], build: try row["build"],
-        isDeployed: try row["is_deployed"],
-        isRegistered: try row["is_registered"], debugIDs: ids.map(\.id),
+        isLive: try isDeployed || row["is_live"], isRegistered: try row["is_registered"],
+        isReplaced: try row["is_replaced"], debugIDs: ids.map(\.id),
         uploaded: ids.filter(\.isUploaded).map(\.id.debugID))
     }
   }

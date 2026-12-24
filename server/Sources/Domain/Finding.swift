@@ -22,6 +22,22 @@ public enum FindingState: Equatable, Sendable, Codable {
   }
 }
 
+/// A fix as a fixed finding's state holds it. It is made of a fixed state alone, so what moves a finding by it (a verdict,
+/// which verifies or reopens it) is asked of no other.
+public struct DeclaredFix: Equatable, Sendable {
+  public let commit: CommitSHA
+  public let declaredAt: Timestamp
+  public let by: TokenName
+
+  /// Nil of a finding in any other state.
+  public init?(_ state: FindingState) {
+    guard case .fixed(let commit, let declaredAt, let by) = state else { return nil }
+    self.commit = commit
+    self.declaredAt = declaredAt
+    self.by = by
+  }
+}
+
 /// What opened a finding.
 public enum FindingEvidence: Equatable, Sendable, Codable {
   /// A deploy's look found it.
@@ -71,15 +87,16 @@ public struct Untracked: Equatable, Sendable, Codable {
 
 /// One entry of a finding's log: who moved it with which words is one read.
 public enum FindingLogEntry: Equatable, Sendable, Codable {
-  /// `deploy`'s look opened it, with what the look compared. A later deploy's rate that reopens it changes the finding's
-  /// evidence, and this entry still names the deploy that opened it.
-  case opened(Evidence, deploy: DeployID)
+  /// `deploy`'s look opened it, with what the look compared and what it found of the subject. A later deploy's rate that
+  /// reopens it changes the finding's evidence, and this entry still names the deploy that opened it.
+  case opened(Evidence, found: Regression, deploy: DeployID)
   /// The daily pass opened it.
   case openedUntracked(Untracked)
   case note(String)
   case moved(FindingState)
-  /// Its subject came back in the window of `deploy`, which logs it once.
-  case recurred(Evidence, deploy: DeployID)
+  /// Its subject came back in the window of `deploy`, which logs it once. `found` is what the look found of it, nil where it
+  /// saw the subject and found no rise: one event of a crash in a window that judges its fix.
+  case recurred(Evidence, found: Regression?, deploy: DeployID)
 }
 
 /// A deploy whose release registered a fix's commit, as a stale fix's status line reads it.

@@ -48,7 +48,7 @@ extension Routes {
       }
       build = ""
     }
-    let commits = try await withBody(
+    let registered = try await withBody(
       of: request, upTo: registrationLimitBytes, owner: .keyed,
       pastLimit:
         "the body is past the \(registrationLimitBytes) bytes a registration holds: send \(gitLogOfARelease), the newest first"
@@ -65,9 +65,12 @@ extension Routes {
       Registered(
         project: slug, service: serviceName, version: CallersText(version),
         build: CallersText(build),
-        commits: commits.count)
-    )
-    return jsonResponse(.ok, encoded(RegistrationAnswer(commits: commits.count)))
+        commits: registered.commits.count, deploy: registered.deploy?.rawValue))
+    return jsonResponse(
+      .ok,
+      encoded(
+        RegistrationAnswer(
+          commits: registered.commits.count, deploy: registered.deploy?.rawValue)))
   }
 
   func words(_ refusal: RegistrationRefusal) -> APIError {
@@ -101,8 +104,12 @@ struct Registered: JournalEvent {
   var version: CallersText
   var build: CallersText
   var commits: Int
+  /// The deploy it made of an app's release that enough installs ran already.
+  var deploy: Int64?
 }
 
 struct RegistrationAnswer: Encodable {
   var commits: Int
+  /// The deploy it made, as `Registered` says it.
+  var deploy: Int64?
 }

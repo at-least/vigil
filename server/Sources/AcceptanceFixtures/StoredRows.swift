@@ -52,7 +52,11 @@ struct StoredDeploy: Decodable {
   }
   struct Unsymbolicated: Decodable {
     var errors: Int
-    var missing: [Missing]
+    var missing: Listed
+    struct Listed: Decodable {
+      var rows: [Missing]
+      var count: Int
+    }
   }
   struct Verification {
     /// watching or decided.
@@ -86,12 +90,13 @@ struct StoredDeploy: Decodable {
       typealias Regression = [String: Compared]
       struct Compared: Decodable { var group: Int64? }
       struct Evidence: Decodable {
-        var regressions: [Regression]
         var unsymbolicated: Unsymbolicated
         var pendingReports: Int
       }
       var verdict: [String: Reason]
+      struct Found: Decodable { var regressions: [Regression] }
       var evidence: Evidence
+      var found: Found
     }
     var watching: Watching?
     var decided: Decided?
@@ -118,7 +123,7 @@ struct StoredDeploy: Decodable {
       verification = Verification(
         state: "decided", verdict: decided.verdict.keys.first,
         reason: decided.verdict.values.first?.reason,
-        regressions: evidence.regressions.flatMap { regression in
+        regressions: decided.found.regressions.flatMap { regression in
           regression.map { Rose(rule: $0.key, group: $0.value.group) }
         }, unsymbolicated: evidence.unsymbolicated.errors > 0 ? evidence.unsymbolicated : nil,
         pendingReports: evidence.pendingReports > 0 ? evidence.pendingReports : nil)

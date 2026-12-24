@@ -353,8 +353,10 @@ private func programWhoseWordsSet(_ name: String, at start: Int, in bytes: [UInt
 
 /// The program whose words the end of `before` stands in, where `value` comes next. A value that the shell which reads
 /// this line hands on as it stands, in single quotes or behind a `\`, is judged as the shell reads it that it is handed to.
-private func programThatSets(after before: String, value: String) -> ProgramThatSets? {
-  var quote: Character?
+/// A shell reads bytes, so a quote or a sign is one whatever mark is combined with it.
+private func programThatSets(after text: String, value: String) -> ProgramThatSets? {
+  let before = text.unicodeScalars
+  var quote: Unicode.Scalar?
   // what follows the last separator that is not quoted, and what follows the quote that is open
   var command = before.startIndex
   var quoted = before.startIndex
@@ -372,11 +374,11 @@ private func programThatSets(after before: String, value: String) -> ProgramThat
       continue
     case ("'", nil), ("\"", nil): (quote, quoted) = (before[at], next)
     case (let ending, let open?) where ending == open: quote = nil
-    case ("<", nil) where rest.hasPrefix("<<<"):
+    case ("<", nil) where rest.starts(with: "<<<".unicodeScalars):
       isInput = true
       at = rest.dropFirst(3).firstIndex { $0 != " " } ?? before.endIndex
       continue
-    case ("<", nil) where rest.hasPrefix("<("):
+    case ("<", nil) where rest.starts(with: "<(".unicodeScalars):
       (outer, command) = (command, before.index(after: next))
     case (")", nil):
       if let resumed = outer { (command, outer) = (resumed, nil) }
@@ -384,18 +386,18 @@ private func programThatSets(after before: String, value: String) -> ProgramThat
     case (";", nil), ("|", nil): (command, isInput) = (next, false)
     // no `>&`, `<&` or `&>`, and no `&output` of Swift's
     case ("&", nil)
-    where !(before[..<at].last.map { "<>".contains($0) } ?? false)
-      && (before[next...].first.map { " &".contains($0) } ?? true):
+    where !(before[..<at].last.map { "<>".unicodeScalars.contains($0) } ?? false)
+      && (before[next...].first.map { " &".unicodeScalars.contains($0) } ?? true):
       (command, isInput) = (next, false)
     default: break
     }
     at = next
   }
   guard !isInput else { return nil }
-  if quote == "'", value.contains(/^[\\"]*\$/) {
+  if quote == "'", value.contains(/^[\\"]*\$/.matchingSemantics(.unicodeScalar)) {
     return programThatSets(after: String(before[quoted...]), value: value)
   }
-  if quote == "\"", value.contains(/^(?:\\")?\\\$/) {
+  if quote == "\"", value.contains(/^(?:\\")?\\\$/.matchingSemantics(.unicodeScalar)) {
     return programThatSets(
       after: unescaped(String(before[quoted...])), value: unescaped(value))
   }
@@ -415,7 +417,7 @@ private func programThatSets(after before: String, value: String) -> ProgramThat
 
 /// What double quotes make of `text`.
 private func unescaped(_ text: String) -> String {
-  text.replacing(/\\([\\"$`])/) { $0.output.1 }
+  text.replacing(/\\([\\"$`])/.matchingSemantics(.unicodeScalar)) { $0.output.1 }
 }
 
 // MARK: - The notices

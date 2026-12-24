@@ -106,11 +106,12 @@ func answeredSettings(_ response: Response) throws -> API.Settings {
 }
 
 /// A settings call answers what `service set` wrote, and counts a production install among its release's, so a
-/// release three installs ask about is a deploy though none of them sent a batch; a debug build counts none. A call
+/// registered release three installs ask about is a deploy though none of them sent a batch; a debug build counts none. A call
 /// names no binary: the release's debug ids are its launches'.
 @Test func aSettingsCallAnswersTheSettingsAndCountsItsInstall() async throws {
   try await withServer { server in
     let key = try await createProject(server, "shop")
+    try await releaseStep(server, key: key, version: "1.4.0", build: "212")
     let first = try await getSettings(server, key: key, settingsCall())
     #expect(try answeredSettings(first) == API.Settings(rate: 1, threshold: .error, budgets: []))
     let set = try await server.run([

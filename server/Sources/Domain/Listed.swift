@@ -16,6 +16,8 @@ public struct Listed<Row> {
 
 extension Listed: Equatable where Row: Equatable {}
 extension Listed: Sendable where Row: Sendable {}
+extension Listed: Encodable where Row: Encodable {}
+extension Listed: Decodable where Row: Decodable {}
 
 /// A list held whole.
 extension Listed: ExpressibleByArrayLiteral {

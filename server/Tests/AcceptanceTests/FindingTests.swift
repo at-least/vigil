@@ -36,7 +36,8 @@ func gapsNamed(_ server: Server, token: String, _ project: String) async throws 
   let text = try await brief(server, token: token, "setup-\(project)")
   return text.components(separatedBy: "```untrusted\n").dropFirst().map { fence in
     // each name is quoted, and none of a test's holds a quote
-    String(fence.prefix { $0 != "\n" }).replacing("\"", with: "")
+    String(
+      String.UnicodeScalarView(fence.unicodeScalars.prefix { $0 != "\n" }.filter { $0 != "\"" }))
   }
 }
 
@@ -279,6 +280,9 @@ actor WorkRows {
       try await launches(
         server, key: await credentials.key, version: "2.0", count: 4,
         exits: [crashG(1), javaCrash(pid: 2, message: "y", method: "pay")])
+      for version in ["2.1", "2.2"] {
+        try await launchesUnregistered(server, key: await credentials.key, version: version)
+      }
     },
     { server in
       let agent = await credentials.agent
@@ -544,6 +548,11 @@ actor DeployRows {
       #expect(error.detail.contains("leaves the list when the missing symbol file is uploaded"))
       #expect(
         error.detail.contains("vigil-admin binary declare shop <binary> --reason"),
+        "\(error.detail)")
+      #expect(
+        error.detail.hasSuffix(
+          "or the missing registration arrives, an app's also at the app's next deploy; register only a release you "
+            + "made, as anyone who has the app can send a made-up version, which needs nothing"),
         "\(error.detail)")
     }
     #expect(try await work(server, token: agent).map(\.id) == ["setup-shop"])

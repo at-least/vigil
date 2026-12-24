@@ -27,7 +27,8 @@ struct Trim: Equatable {
 /// Each a guess, measured on no app.
 let trims = [
   Trim(
-    samples: maxSamples, frames: 12, operations: 12, lines: sampleLines, logEntries: 30, gaps: 10,
+    samples: maxSamples, frames: 12, operations: 12, lines: sampleLines, logEntries: maxLogEntries,
+    gaps: 10,
     commits: 50, releases: 20, rows: maxBriefListRows, quotedBytes: 300, noteBytes: 4 << 10),
   Trim(
     samples: maxSamples, frames: 6, operations: 8, lines: 8, logEntries: 6, gaps: 3, commits: 20,
@@ -56,6 +57,8 @@ public let maxBriefListRows = 10
 /// The gaps a setup brief lists while it fits.
 let maxGaps = 20
 let maxExceptions = 4
+/// The entries of a finding's log that a brief reads, its newest, and shows while it fits. A guess, measured on no app.
+public let maxLogEntries = 30
 /// The most bytes of an operation's name, which Next asks a query of and which is wanted whole for it: longer than any
 /// that is not made of a client's data.
 let maxOperationNameBytes = 200
@@ -91,21 +94,26 @@ func markdown(_ setup: SetupBrief, shown: Int) -> String {
   out += "\n## Next\n\n"
   out +=
     setup.gaps.isEmpty
-    ? "Nothing: the project's production releases are registered and their symbol files uploaded.\n"
-    : "Fill each gap in the release step. The item leaves the work list when the missing registration or symbol "
-      + "file arrives; no verb moves it.\n"
+    ? "Nothing: no symbol file is missing but those of binaries declared symbol-less, and no release is known to need its "
+      + "registration. An app's release that was never registered and that \(liveInstalls) installs ran before the app's "
+      + "newest deploy would not be named here: registered now, it would be the newest deploy.\n"
+    : "Fill each gap that is of a release you made, in the release step. A gap leaves the list when the missing "
+      + "registration or symbol file arrives or the file's binary is declared symbol-less, and an app's missing "
+      + "registration also at the app's next deploy; no verb moves it.\n"
   return out
 }
 
 /// What a window's unsymbolicated errors hide, and the symbol files that would have named them.
 func unsymbolicatedText(_ unsymbolicated: Unsymbolicated, rows: Int) -> String {
   guard unsymbolicated.errors > 0 else { return "" }
-  let shown = unsymbolicated.missing.prefix(rows)
+  let shown = unsymbolicated.missing.rows.prefix(rows)
   let ids = shown.map { "\($0.kind.rawValue) \(name($0.id))" }.joined(
     separator: "\n")
   let more =
     unsymbolicated.missing.count > shown.count
-    ? "\(shown.count) of \(unsymbolicated.missing.count) files shown.\n\n" : ""
+    ? "\(shown.count) of \(unsymbolicated.missing.isAtLeast ? "at least " : "")\(unsymbolicated.missing.count) files "
+      + "shown.\n\n"
+    : ""
   return
     "\(unsymbolicated.errors) errors of the release in that window made no group: each was read while a "
     + "symbol file of the app's own was missing or could not be read, so this window shows neither that the "
@@ -160,7 +168,7 @@ func markdown(_ brief: Brief, _ trim: Trim) -> String {
   }
 
   out += "\n## Suspect commits\n\n"
-  let unreadBefore = brief.group?.unreadBefore ?? []
+  let unreadBefore = brief.group?.unreadBefore.rows ?? []
   if let deploy = brief.opening.look?.deploy {
     if !unreadBefore.isEmpty {
       out +=
@@ -193,7 +201,7 @@ func markdown(_ brief: Brief, _ trim: Trim) -> String {
       + "suspects; "
       + (brief.operation == nil
         ? "Subject, below, names the release it began in.\n"
-        : "Subject, below, counts it by release.\n") + sawItAgainText(brief.log)
+        : "Subject, below, counts it by release.\n") + (brief.seenAgain.map(seenAgainText) ?? "")
   }
 
   out += "\n## Subject\n\n"
@@ -218,10 +226,15 @@ func markdown(_ brief: Brief, _ trim: Trim) -> String {
         + "unsymbolicated errors still counted, and the files they lacked:\n\n"
       out += fenced(
         unreadBefore.suffix(trim.rows).map { unread in
-          "\(releaseText(unread.release)): \(unread.errors), lacking "
-            + unread.lacked.prefix(trim.rows).map {
+          let lacked = unread.lacked
+          // of a longer list the lines of what was cut say it
+          let isCutUnsaid = lacked.isAtLeast && lacked.count <= trim.rows
+          return "\(releaseText(unread.release)): \(unread.errors), lacking "
+            + lacked.rows.prefix(trim.rows).map {
               "\($0.kind.words) \(name($0.id))"
             }.joined(separator: ", ")
+            + (isCutUnsaid
+              ? ", and an error of it lacked more files than vigil keeps the names of" : "")
         }.joined(separator: "\n"))
     }
   } else {
@@ -233,17 +246,16 @@ func markdown(_ brief: Brief, _ trim: Trim) -> String {
       cuts.append(
         "releases of the group: the newest \(trim.rows) of \(group.byRelease.count) shown")
     }
-    if group.unreadBefore.count > trim.rows {
+    if let (shown, count) = cutOf(group.unreadBefore, trim) {
       cuts.append(
-        "releases before the group's with unread errors: the newest \(trim.rows) of "
-          + "\(group.unreadBefore.count) shown")
+        "releases before the group's with unread errors: the newest \(shown) of \(count) shown")
     }
-    if let most = group.unreadBefore.suffix(trim.rows).map(\.lacked.count).max(),
-      most > trim.rows
-    {
+    let lacked = group.unreadBefore.rows.suffix(trim.rows).map(\.lacked)
+    if let most = lacked.map(\.count).max(), most > trim.rows {
+      let isAtLeast = lacked.contains(where: \.isAtLeast)
       cuts.append(
-        "files a release's unread errors lacked: the first \(trim.rows) shown of up to \(most)"
-      )
+        "files a release's unread errors lacked: \(trim.rows) shown of "
+          + "\(isAtLeast ? "at least" : "up to") \(most)")
     }
   }
   if let operation = brief.operation {
@@ -310,7 +322,7 @@ func markdown(_ brief: Brief, _ trim: Trim) -> String {
     cuts.append("samples: the newest \(samples.count) of \(brief.samples.count) shown")
   }
 
-  let log = brief.log.suffix(trim.logEntries)
+  let log = brief.log.rows.suffix(trim.logEntries)
   if brief.log.count > log.count {
     cuts.append("notes: the newest \(log.count) of \(brief.log.count) entries shown")
   }
@@ -343,22 +355,13 @@ func markdown(_ brief: Brief, _ trim: Trim) -> String {
 }
 
 /// The deploys whose looks saw the subject again and found no rise: the newest with its release, the others counted, as
-/// Notes shows the newest entries alone. Nothing where none did.
-func sawItAgainText(_ log: [LoggedEntry]) -> String {
-  let looks = log.compactMap { line in
-    if case .recurred(let evidence, let deploy) = line.entry {
-      (deploy: deploy, at: evidence.lookedAt, release: line.release)
-    } else {
-      nil
-    }
-  }
-  guard let newest = looks.last else { return "" }
-  // lookup: counted alone
-  let others = Set(looks.map(\.deploy)).count - 1
+/// Notes shows the newest entries alone.
+func seenAgainText(_ seen: SeenAgain) -> String {
+  let others = seen.otherDeploys
   return
-    "\nDeploy \(newest.deploy.rawValue)'s look at \(shown(newest.at)) saw it again and found no rise"
+    "\nDeploy \(seen.deploy.rawValue)'s look at \(shown(seen.at)) saw it again and found no rise"
     + (others > 0 ? ", as did those of \(others) other deploy\(others == 1 ? "" : "s")" : "")
-    + (newest.release.map { "; its release:\n\n" + fenced(releaseText($0)) } ?? ".\n")
+    + "; its release:\n\n" + fenced(releaseText(seen.release))
 }
 
 /// How many rows of a list the rendering shows and how many there are, nil where it shows them all.
@@ -731,11 +734,37 @@ func linesText(
 /// The first `shown` of `gaps`; `lacking` names, for a missing symbol file, the kept reports that lacked it.
 func gapsText(_ gaps: [Gap], project: String, lacking: [Lacking], shown: Int) -> String {
   guard !gaps.isEmpty else { return "None.\n" }
+  // of each gap of an app that is shown, whether it is of a registration
+  let ofAnApp = gaps.prefix(shown).compactMap { gap -> Bool? in
+    switch gap {
+    case .notRegistered(let service, _, _):
+      ServiceKind(named: service) == .app ? true : nil
+    case .noSymbolFile(let service, _, _, _, _): ServiceKind(named: service) == .app ? false : nil
+    }
+  }
   var out = ""
+  if !ofAnApp.isEmpty {
+    out +=
+      "Anyone who has the app can send a made-up version, so fill only the gaps of releases you made: a made-up one needs "
+      + "nothing, and a symbol file it lacks stays in the list."
+    if ofAnApp.contains(true) {
+      out +=
+        " \(liveInstalls) production installs or more said that they run each app's release below that was never "
+        + "registered: a made-up one leaves the list at the app's next deploy, and registered it would be the newest deploy."
+    }
+    out += "\n\n"
+  }
   for gap in gaps.prefix(shown) {
     switch gap {
     case .notRegistered(let service, let version, let build):
-      out += "- A deploy never registered; its service and release:\n\n"
+      switch ServiceKind(named: service) {
+      case .app:
+        out +=
+          "- An app's release that was never registered, so it is no deploy and no verdict judges it; its service and "
+          + "release:\n\n"
+      case .server:
+        out += "- A deploy never registered; its service and release:\n\n"
+      }
       out += fenced(
         service + " " + releaseText(ReleaseName(version: version, build: build)))
       out += "\n  Step: \(gap.step(project: project))\n"
@@ -773,7 +802,7 @@ func noteText(_ line: LoggedEntry, _ trim: Trim, inVerdict: DeployID?) -> String
     sentenceEnd(naming: deploy, of: line.release, inVerdict: inVerdict)
   }
   switch line.entry {
-  case .opened(_, let deploy):
+  case .opened(_, _, let deploy):
     return head + "opened by deploy \(deploy.rawValue)'s look" + ended(deploy)
   case .openedUntracked:
     return head + "opened by the daily pass.\n"
@@ -781,7 +810,7 @@ func noteText(_ line: LoggedEntry, _ trim: Trim, inVerdict: DeployID?) -> String
     return head + "a note:\n\n" + fenced(cut(text, to: trim.noteBytes))
   case .moved(let state):
     return head + "moved to \(stateWord(state))" + ended(state.verifiedBy)
-  case .recurred(let evidence, let deploy):
+  case .recurred(let evidence, _, let deploy):
     return head
       + "recurred: deploy \(deploy.rawValue)'s look at \(shown(evidence.lookedAt)) saw its subject again"
       + ended(deploy)
@@ -931,7 +960,8 @@ func operationCall(_ brief: Brief, _ operation: OperationFacts) -> (call: String
 
 /// Whether Subject quotes an operation's name as it is stored: a line feed is quoted as two other characters.
 func isShownWhole(_ name: String) -> Bool {
-  name.utf8.count <= maxOperationNameBytes && !name.contains { $0 == "`" || $0.isNewline }
+  name.utf8.count <= maxOperationNameBytes
+    && !name.unicodeScalars.contains { $0 == "`" || $0 == "\n" }
     && withoutActingCharacters(name) == name
 }
 
@@ -979,7 +1009,7 @@ func termsText(_ terms: FixTerms, of kind: ServiceKind) -> String {
 /// acted on rather than shown a question mark. In a fence that holds a list each text of a client's is `quoted`, so it
 /// ends no field and begins no row.
 func fenced(_ text: String) -> String {
-  "```untrusted\n\(withoutActingCharacters(text.replacingOccurrences(of: "`", with: "'")))\n```\n"
+  "```untrusted\n\(withoutActingCharacters(replacingEach("`", in: text, with: "'")))\n```\n"
 }
 
 /// The first `bytes` UTF-8 bytes at most of `text`, whole characters, and on a line of its own how many were left out.

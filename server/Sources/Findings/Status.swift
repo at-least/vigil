@@ -51,26 +51,40 @@ public let rowsPerDayBudget = 1_000_000
 /// A service's unsymbolicated errors of the last `untrackedWeek`.
 public struct UnsymbolicatedWeek: Equatable, Sendable {
   public var errors: Int
-  /// The symbol files they lacked that are still a gap of the release step, sorted.
-  public var awaited: [DebugID]
-  /// Those that are none any more: uploaded, though perhaps no file that can be read, or their binary declared
-  /// symbol-less.
-  public var settled: [DebugID]
+  /// The symbol files they lacked, those first that are still a gap of the release step. Each other that a row names is
+  /// none any more: uploaded, though perhaps no file that can be read, or its binary declared symbol-less.
+  public var missing: LackedFiles
+  /// How many of those that the rows name are still a gap.
+  public var awaited: Int
   /// The newest of them that keeps its body and has a frame whose symbol file was there and could not be read; nil of
   /// none.
   public var newestUnreadable: ReportID?
   /// When the newest of them is as old as `untrackedWeek`.
   public var endsAt: Timestamp
 
-  /// The errors of `week`, the last of them in `lastMinute`, where the release step's gaps still name `gaps`.
+  /// The `errors`, the last of them in `lastMinute`.
   public init(
-    _ week: Unsymbolicated, lastMinute: Int64, newestUnreadable: ReportID?, gaps: [DebugID]
+    errors: Int, missing: LackedFiles, awaited: Int, lastMinute: Int64, newestUnreadable: ReportID?
   ) {
-    errors = week.errors
+    self.errors = errors
+    self.missing = missing
+    self.awaited = awaited
     self.newestUnreadable = newestUnreadable
-    awaited = week.missing.filter(gaps.contains)
-    settled = week.missing.filter { !gaps.contains($0) }
     endsAt = Timestamp(rawValue: (lastMinute + 1) * 60_000_000).adding(untrackedWeek)
+  }
+}
+
+/// An app's releases that `liveInstalls` production installs ran and no release step registered, so none is a deploy: those
+/// since the newest that is one.
+public struct UnregisteredReleases: Equatable, Sendable {
+  /// The last met first, the first `maxNewestNames` of them.
+  public var newest: Listed<ReleaseName>
+  /// The release step's part that registers one, as the setup item's gap says it.
+  public var step: String
+
+  public init(newest: Listed<ReleaseName>, step: String) {
+    self.newest = newest
+    self.step = step
   }
 }
 
@@ -80,6 +94,8 @@ public struct ServiceFacts: Sendable {
   /// When its newest batch arrived, if one has.
   public var lastBatchAt: Timestamp?
   public var hasDeploy: Bool
+  /// An app's live releases that no release step registered, nil of none.
+  public var unregistered: UnregisteredReleases?
   /// Its unsymbolicated errors of the last `untrackedWeek`, nil of none.
   public var unsymbolicatedWeek: UnsymbolicatedWeek?
   /// Of a service past `maxOperationNames` in that time, the newest names counted together.
@@ -88,12 +104,13 @@ public struct ServiceFacts: Sendable {
   public var rowsByDay: [DayOfRows]
 
   public init(
-    name: String, lastBatchAt: Timestamp?, hasDeploy: Bool, unsymbolicatedWeek: UnsymbolicatedWeek?,
-    newestPastTheNames: [String]?, rowsByDay: [DayOfRows]
+    name: String, lastBatchAt: Timestamp?, hasDeploy: Bool, unregistered: UnregisteredReleases?,
+    unsymbolicatedWeek: UnsymbolicatedWeek?, newestPastTheNames: [String]?, rowsByDay: [DayOfRows]
   ) {
     self.name = name
     self.lastBatchAt = lastBatchAt
     self.hasDeploy = hasDeploy
+    self.unregistered = unregistered
     self.unsymbolicatedWeek = unsymbolicatedWeek
     self.newestPastTheNames = newestPastTheNames
     self.rowsByDay = rowsByDay
@@ -167,6 +184,8 @@ public enum StatusLine: Equatable, Sendable {
   case staleSignal(StatusPlace, lastAt: Timestamp)
   /// The service sends, and no release of it became a deploy: nothing of it is verified.
   case noDeploy(StatusPlace)
+  /// Production runs releases of the app that were never registered, so nothing of them is verified.
+  case unregistered(StatusPlace, UnregisteredReleases)
   /// A service's errors of the last week that joined no group, any of them: each is a crash no finding can name.
   case unsymbolicated(StatusPlace, UnsymbolicatedWeek)
   /// The service has more operation names than `maxOperationNames`: those past them, `newest` the last to arrive, are
@@ -186,7 +205,8 @@ public enum StatusLine: Equatable, Sendable {
     switch self {
     case .reportsWaiting, .reportsFailed: nil
     case .noSignal(let place), .staleSignal(let place, _), .noDeploy(let place),
-      .unsymbolicated(let place, _), .tooManyOperationNames(let place, _),
+      .unregistered(let place, _), .unsymbolicated(let place, _),
+      .tooManyOperationNames(let place, _),
       .rowsPastBudget(let place, _), .unsettledFix(let place, _, _, _, _), .setupGap(let place, _):
       place.project
     }
@@ -239,6 +259,9 @@ private func standing(_ service: ServiceFacts, at place: StatusPlace, now: Times
   }
   if !service.hasDeploy {
     lines.append(.noDeploy(place))
+  }
+  if let releases = service.unregistered {
+    lines.append(.unregistered(place, releases))
   }
   if let week = service.unsymbolicatedWeek {
     lines.append(.unsymbolicated(place, week))

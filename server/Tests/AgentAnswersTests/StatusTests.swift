@@ -13,16 +13,20 @@ private func side(_ sessions: Int, crashed: Int = 0, errors: Int = 0, failed: Do
     errors: WholeCount(problems: errors), failed: failed)
 }
 
+/// So many hours after the deploys here.
+private func hour(_ hours: Int64) -> Timestamp { now.adding(hours * 3_600_000_000) }
+
 private func deploy(
-  version: String = "2.0", _ verification: Verification = .watching(nextLookAt: now, waitsFor: []),
-  previousWithin: Timestamp? = nil,
+  version: String = "2.0", _ verification: Verification = .made(firstLookAt: hour(1)),
+  kind: ServiceKind = .app, previousWithin: Timestamp? = nil,
   before: ComparedDeploy.Side = side(1_000, crashed: 5, errors: 10),
   after: ComparedDeploy.Side = side(400, crashed: 40, errors: 100),
-  moved: [MovedOperation] = [], areOperationsRead: Bool = true
+  moved: [MovedOperation] = [], areOperationsRead: Bool = true, keptFrom: Timestamp = hour(-48)
 ) -> ComparedDeploy {
   ComparedDeploy(
-    id: DeployID(rawValue: 2), version: version, build: "212", at: now,
-    previousWithin: previousWithin, verification: verification,
+    id: DeployID(rawValue: 2), version: version, build: "212",
+    watched: WatchedDeploy(at: now, kind: kind, isBaseline: false, replacedAt: nil),
+    previousWithin: previousWithin, verification: verification, keptFrom: keptFrom,
     comparison: .init(
       before: before, after: after, moved: moved, areOperationsRead: areOperationsRead))
 }
@@ -77,9 +81,9 @@ private func moved(_ name: String, isNew: Bool = false) throws -> [MovedOperatio
     text([.noDeploy(StatusPlace(project: "shop", service: "web"))], [shop]) == """
       status; a>b: b is the last of its newest deploy's window, 24 hours at most, and a as long just before the deploy, where the verdict is of the whole window; 40/10 is an estimate of 40 from 10 sampled; 12+ is at least 12, where a count stopped at the most it holds
       standing: line project service names(untrusted) what
-      noDeploy shop web - it sends, and nothing of it is verified, as no release is a deploy: an app's is one at 3 production installs, a server's at its first production record or settings call
+      noDeploy shop web - it sends, and nothing of it is verified, as no release is a deploy: an app's is one once its release step registered it and 3 production installs ran it, a server's at its first production record or settings call
       services: project service release(untrusted) deployed verdict sessions_or_roots/sampled crashed errors_per_session_or_root failed_or_over_budget open_findings verdict_why
-      shop ios "2.0 (212)" 2026-12-10T21:59:00Z watching 1000/1000>400/400 0.5%>10% 1%>25% 1%>1% crashRate:1,newError:2 next look 2026-12-10T21:59:00Z
+      shop ios "2.0 (212)" 2026-12-10T21:59:00Z watching 1000/1000>400/400 0.5%>10% 1%>25% 1%>1% crashRate:1,newError:2 no look yet; next look 2026-12-10T22:59:00Z
       shop web - - - - - - - - -
       moved_most: project service operation(untrusted) runs/sampled failed_or_over_budget p95
       shop ios "checkout" 1000/1000>1000/1000 1%>10% 99.5ms>994.6ms
@@ -157,8 +161,7 @@ func aClientsTextInTheStatusEndsNoFieldAndBeginsNoLine(crafted: String) throws {
   let place = StatusPlace(project: "shop", service: "api")
   let library = DebugID(kind: .elf, id: "c0ffee")
   let week = UnsymbolicatedWeek(
-    Unsymbolicated(errors: 2, missing: [library]), lastMinute: now.minute - 1,
-    newestUnreadable: nil, gaps: [library])
+    errors: 2, missing: [library], awaited: 1, lastMinute: now.minute - 1, newestUnreadable: nil)
   let quarter = try #require(SamplingRate(rawValue: 0.25))
   func past(_ held: Double?) -> StatusLine {
     .rowsPastBudget(
@@ -167,7 +170,27 @@ func aClientsTextInTheStatusEndsNoFieldAndBeginsNoLine(crafted: String) throws {
         day: now.day, rows: 1_800_000, origin: "ios", rate: quarter, otherRows: 1_100_000,
         rateToHold: held.flatMap(SamplingRate.init)))
   }
+  func unregistered(_ versions: [String], of count: Int) -> StatusLine {
+    .unregistered(
+      place,
+      UnregisteredReleases(
+        newest: Listed(versions.map { ReleaseName(version: $0, build: "9") }, of: count),
+        step: "post its commits"))
+  }
   let words: [(StatusLine, String)] = [
+    (
+      unregistered(["3.0"], of: 1),
+      #"unregistered shop api "3.0 (9)" 1 release since the app's newest deploy, or ever where it has none, that 3 "#
+        + "production installs or more said they run and that was never registered, so no deploy, and no verdict judges it. "
+        + "Anyone who has the app can send a made-up version: it needs nothing, and leaves this line at the app's next "
+        + "deploy. Register one only if you made it, and it is a deploy from then on: post its commits"
+    ),
+    (
+      unregistered(["3.0", "2.9"], of: 5),
+      #"unregistered shop api "3.0 (9)","2.9 (9)" 5 releases, the last met named, since the app's newest deploy, or ever "#
+        + "where it has none, that 3 production installs or more said they run and that were never registered, so no deploy, "
+        + "and no verdict judges them. "
+    ),
     (.noSignal(place), "noSignal shop api - no batch ever arrived"),
     (
       .staleSignal(place, lastAt: now),
@@ -203,49 +226,159 @@ func aClientsTextInTheStatusEndsNoFieldAndBeginsNoLine(crafted: String) throws {
   }
 }
 
-/// What a look over 60 sessions sampled after the deploy found.
+/// What a look three hours after the deploy found over the units sampled since, 60 unless given.
 private func evidence(
-  _ unsymbolicated: Unsymbolicated, _ found: [Regression] = [], pendingReports: Int = 0,
-  before: Int = 500
+  _ unsymbolicated: Unsymbolicated, pendingReports: Int = 0, before: Int = 500, after: Int = 60,
+  of service: JudgedService = .app
 ) -> Evidence {
   Evidence(
-    service: .app, lookedAt: now, before: Exposure(units: .whole(before), crashed: .whole(0)),
-    after: Exposure(units: .whole(60), crashed: .whole(0)),
+    service: service, lookedAt: hour(3),
+    before: Exposure(units: .whole(before), crashed: .whole(0)),
+    after: Exposure(units: .whole(after), crashed: .whole(0)),
     unitsToDecide: Sampled(records: 100),
-    regressions: found, unsymbolicated: unsymbolicated, pendingReports: pendingReports)
+    unsymbolicated: unsymbolicated, pendingReports: pendingReports)
+}
+
+/// A service's newest deploy stands in status until its next one, past the time its counts are kept. The time before it
+/// goes first, and once a part of it has, one used less is told no more; a slower one is by any release before that ran on
+/// after the deploy, so also once none of that time is kept. The tools refuse a time that ends before the kept days.
+@Test func whatALookLeftOutIsListedAsFarAsItsCountsAreKept() {
+  func said(keptFrom: Timestamp) -> String {
+    let decided = Verification.decided(
+      verdict: .regressed, evidence: evidence(.none),
+      found: Found(
+        regressions: [],
+        counts: [
+          RuleCount(rule: .newError, found: 300, leftOut: 280),
+          RuleCount(rule: .duration, found: 23, leftOut: 3),
+        ]))
+    return text(
+      [],
+      [
+        ProjectStatus(
+          slug: "shop", services: [service(newest: deploy(decided, keptFrom: keptFrom))])
+      ])
+  }
+  // the look was three hours after the deploy, whose minutes it compared with as many before it, and one more of each
+  let whole = said(keptFrom: hour(-3).adding(-60_000_000))
+  #expect(
+    whole.contains("--to 2026-12-11T00:59:00Z lists these among them, a slower one"), "\(whole)")
+  #expect(!whole.contains("no longer"), "\(whole)")
+  let told =
+    ", a slower one by this release's p95 over that of the releases before it, where it lists one; one used less can no "
+    + "longer be told by its runs, as the time before the deploy is not whole"
+  for (keptFrom, shown) in [
+    (hour(-3), "2026-12-10T18:59:00Z"),
+    // the deploy's own minute, with none before it
+    (hour(0).adding(60_000_000), "2026-12-10T22:00:00Z"),
+    (hour(3), "2026-12-11T00:59:00Z"),
+  ] {
+    let partly = said(keptFrom: keptFrom)
+    func left(_ tool: String) -> String {
+      "the counts before \(shown) are no longer kept: vigil \(tool) --project shop --service ios "
+        + "--from 2026-12-10T18:58:00Z --to 2026-12-11T00:59:00Z lists what was met since"
+    }
+    #expect(partly.contains(left("groups") + ";"), "\(partly)")
+    #expect(partly.contains("nothing opens one later; " + left("operations") + told), "\(partly)")
+    #expect(!partly.contains("these among them"), "\(partly)")
+  }
+  let past = said(keptFrom: hour(4))
+  #expect(!past.contains("--from"), "\(past)")
+  #expect(
+    past.contains(
+      "nothing opens one later; the counts it compared are no longer kept, so no command lists these"
+    ),
+    "\(past)")
 }
 
 /// Why a verdict is what it is, or when the deploy is looked at next, in the server's own words.
 @Test func eachVerdictSaysWhyItIsWhatItIs() {
   func decided(
-    _ verdict: Verdict, _ found: [Regression] = [], unsymbolicated: Unsymbolicated = .none,
+    _ verdict: Verdict, _ found: [RuleCount] = [], unsymbolicated: Unsymbolicated = .none,
     pendingReports: Int = 0
   ) -> Verification {
     .decided(
       verdict: verdict,
-      evidence: evidence(unsymbolicated, found, pendingReports: pendingReports))
+      evidence: evidence(unsymbolicated, pendingReports: pendingReports),
+      found: Found(regressions: [], counts: found))
   }
-  func new(_ group: Int64) -> Regression {
-    .newError(
-      group: GroupID(rawValue: group), events: WholeCount(problems: 1), over: Estimated(weight: 60))
+  /// The state that a look which worked leaves, its next one an hour later unless one failed since.
+  func watching(
+    _ look: Evidence, waitsFor: [Int64] = [], leftOut: NewErrorsLeftOut = .none,
+    next: Timestamp = hour(4)
+  ) -> Verification {
+    .watching(
+      nextLookAt: next, waitsFor: waitsFor.map { FindingID(rawValue: $0) },
+      newErrorsLeftOut: leftOut, lastLook: look)
   }
-  let crashes = Regression.crashRate(
-    service: ServiceID(rawValue: 1),
-    risen: Risen(
-      before: .zero, after: Sampled(records: 1), expected: Expected(count: 0),
-      unsmoothed: Expected(count: 0), over: Sampled(records: 60)))
   let lacked = Unsymbolicated(errors: 3, missing: [DebugID(kind: .elf, id: "c0ffee")])
+  let failed =
+    "each look since then failed, and the server's journal says why in its lines verify: failed"
+  let daily =
+    "the daily pass opens those that go on, and only while the project has fewer than 3 untracked findings open"
+  // the minutes of the look and as many before the deploy
+  let compared =
+    "--project shop --service ios --from 2026-12-10T18:58:00Z --to 2026-12-11T00:59:00Z"
   let why: [(Verification, String)] = [
-    (.watching(nextLookAt: now, waitsFor: []), "watching", "next look 2026-12-10T21:59:00Z"),
+    (.made(firstLookAt: hour(1)), "watching", "no look yet; next look 2026-12-10T22:59:00Z"),
     (
-      .watching(nextLookAt: now, waitsFor: [FindingID(rawValue: 4), FindingID(rawValue: 7)]),
+      watching(evidence(.none, pendingReports: 3)), "watching",
+      "at its last look, 2026-12-11T00:59:00Z, it had 60 sessions sampled of the 100 its verdict needs, and 3 reports "
+        + "still to be read, which it waits for; next look 2026-12-11T01:59:00Z"
+    ),
+    (
+      watching(evidence(.none, after: 120), waitsFor: [4, 7]), "watching",
+      "at its last look, 2026-12-11T00:59:00Z, it had 120 sessions sampled of the 100 its verdict needs; next look "
+        + "2026-12-11T01:59:00Z; held back to judge the fixes of findings 4, 7"
+    ),
+    (
+      watching(evidence(.none, of: .server(.windowStillOpen))), "watching",
+      "at its last look, 2026-12-11T00:59:00Z, it had 60 root operations sampled of the 100 a pass needs at its "
+        + "window's end; next look 2026-12-11T01:59:00Z"
+    ),
+    (
+      watching(
+        evidence(.none), leftOut: NewErrorsLeftOut(crashesAndHangs: 30, loggedErrors: 250)),
       "watching",
-      "next look 2026-12-10T21:59:00Z, held back to judge the fixes of findings 4, 7"
+      "at its last look, 2026-12-11T00:59:00Z, it had 60 sessions sampled of the 100 its verdict needs; next look "
+        + "2026-12-11T01:59:00Z; its last look left newError:280 with no finding: \(daily); "
+        + "vigil groups \(compared) lists these among them"
+    ),
+    // a look that failed puts the next one off, and keeps what the last that worked had
+    (
+      watching(evidence(.none), next: hour(6)), "watching",
+      "at its last look that worked, 2026-12-11T00:59:00Z, it had 60 sessions sampled of the 100 its verdict needs; "
+        + "\(failed); next look 2026-12-11T03:59:00Z"
+    ),
+    (
+      .made(firstLookAt: hour(2)), "watching",
+      "no look has worked since its deploy; \(failed); next look 2026-12-10T23:59:00Z"
     ),
     (decided(.pass), "pass", "-"),
     (
-      decided(.regressed, [new(1), crashes, new(2)]),
-      "regressed", "found crashRate:1,newError:2"
+      decided(
+        .regressed,
+        [
+          RuleCount(rule: .newError, found: 2, leftOut: 0),
+          RuleCount(rule: .crashRate, found: 1, leftOut: 0),
+        ]), "regressed", "found crashRate:1,newError:2"
+    ),
+    (
+      decided(
+        .regressed,
+        [
+          RuleCount(rule: .newError, found: 300, leftOut: 280),
+          RuleCount(rule: .errorRate, found: 21, leftOut: 1),
+          RuleCount(rule: .failureRate, found: 22, leftOut: 2),
+          RuleCount(rule: .duration, found: 23, leftOut: 3),
+          RuleCount(rule: .volume, found: 20, leftOut: 0),
+        ]), "regressed",
+      "found duration:23,errorRate:21,failureRate:22,newError:300,volume:20; "
+        + "its verdict left errorRate:1,newError:280 with no finding: \(daily); vigil groups \(compared) lists these "
+        + "among them; its verdict left failureRate:2 with no finding: \(daily); vigil operations \(compared) lists these "
+        + "among them; its verdict left duration:3 with no finding: nothing opens one later; vigil operations \(compared) "
+        + "lists these among them, a slower one by this release's p95 over that of the releases before it, one used less "
+        + "by its fewer runs"
     ),
     (
       decided(.inconclusive(reason: .baseline)), "inconclusive",
@@ -260,7 +393,8 @@ private func evidence(
     ),
     (
       .decided(
-        verdict: .inconclusive(reason: .tooFewBefore), evidence: evidence(.none, before: 40)),
+        verdict: .inconclusive(reason: .tooFewBefore), evidence: evidence(.none, before: 40),
+        found: .nothing),
       "inconclusive",
       "40 before it of the 100 sessions sampled a comparison needs"
     ),
@@ -288,32 +422,30 @@ private func evidence(
 /// gap, and may leave later crashes unread too until that is mended, so where there is one the line names the report that
 /// says why.
 @Test func unsymbolicatedErrorsNameTheReportThatSaysWhyAFileCouldNotBeRead() {
-  let files = (1...5).map { DebugID(kind: .elf, id: "file\($0)") }
-  func line(awaiting gaps: [DebugID], unreadable: ReportID? = nil) -> String {
+  let place = StatusPlace(project: "shop", service: "api")
+  func line(
+    _ files: Int = 5, isAtLeast: Bool = false, awaited: Int, unreadable: ReportID? = nil
+  ) -> String {
+    let named = (1...min(files, maxMissingListed)).map { DebugID(kind: .elf, id: "file\($0)") }
     let week = UnsymbolicatedWeek(
-      Unsymbolicated(errors: 7, missing: files), lastMinute: now.minute - 1,
-      newestUnreadable: unreadable,
-      gaps: gaps)
-    let answer = text([.unsymbolicated(StatusPlace(project: "shop", service: "api"), week)], [])
+      errors: 7, missing: LackedFiles(named, of: files, isAtLeast: isAtLeast), awaited: awaited,
+      lastMinute: now.minute - 1, newestUnreadable: unreadable)
+    let answer = text([.unsymbolicated(place, week)], [])
     return answer.split(separator: "\n").last.map(String.init) ?? ""
   }
   #expect(
-    line(awaiting: [files[4]])
-      == #"unsymbolicated shop api "elf file5","elf file1","elf file2" in no group and no finding: 7 errors of 7 days, "#
+    line(awaited: 1)
+      == #"unsymbolicated shop api "elf file1","elf file2","elf file3" in no group and no finding: 7 errors of 7 days, "#
       + "which lacked 5 symbol files, the first of them named, those still missing first, 1 still missing: vigil brief "
       + "--id setup-shop lists them, each with its step, "
       + "as many as a brief holds")
   // some missing and some not, however few
-  let two = UnsymbolicatedWeek(
-    Unsymbolicated(errors: 7, missing: [files[0], files[1]]), lastMinute: now.minute - 1,
-    newestUnreadable: nil, gaps: [files[1]])
-  let fewer = text([.unsymbolicated(StatusPlace(project: "shop", service: "api"), two)], [])
-  #expect(fewer.contains(#" "elf file2","elf file1" "#), "\(fewer)")
+  let fewer = line(2, awaited: 1)
   #expect(
     fewer.contains("lacked 2 symbol files, those still missing first, 1 still missing: "),
     "\(fewer)")
-  #expect(!line(awaiting: files).contains("those still missing first"), "all of them are missing")
-  let settled = line(awaiting: [])
+  #expect(!line(awaited: 5).contains("those still missing first"), "all of them are missing")
+  let settled = line(awaited: 0)
   #expect(!settled.contains("vigil brief"), "\(settled)")
   let missing =
     "none is missing now, as each was uploaded, before these errors or since, or its binary declared symbol-less"
@@ -323,14 +455,45 @@ private func evidence(
     ". A file that was there could not be read, and until that is mended it may leave its release's later crashes unread "
     + "too: vigil event --id 7, the newest error it left unread, says why (does_not_parse, has_no_slice_of_its_id or "
     + "past_its_budget)"
-  let there = line(awaiting: [], unreadable: ReportID(rawValue: 7))
+  let there = line(awaited: 0, unreadable: ReportID(rawValue: 7))
   #expect(there.hasSuffix(missing + unreadable + goes), "\(there)")
   // of files still missing beside one that could not be read, the line leads to both
-  let both = line(awaiting: [files[4]], unreadable: ReportID(rawValue: 7))
+  let both = line(awaited: 1, unreadable: ReportID(rawValue: 7))
   #expect(
     both.hasSuffix(
       "vigil brief --id setup-shop lists them, each with its step, as many as a brief holds"
         + unreadable), "\(both)")
+}
+
+/// An error that lacked more files than its row names leaves the count the least there are, however many files the other
+/// rows name; and that none of the named is missing says nothing of the rest. A count that is exact is said as it is.
+@Test func whatIsKnownOfTheFilesACutRowLackedIsSaidAsTheLeast() {
+  func line(_ files: Int, isAtLeast: Bool, awaited: Int) -> String {
+    let named = (1...maxMissingListed).map { DebugID(kind: .elf, id: "file\($0)") }
+    let week = UnsymbolicatedWeek(
+      errors: 7, missing: LackedFiles(named, of: files, isAtLeast: isAtLeast), awaited: awaited,
+      lastMinute: now.minute - 1, newestUnreadable: nil)
+    return text([.unsymbolicated(StatusPlace(project: "shop", service: "api"), week)], [])
+  }
+  let some = line(30, isAtLeast: true, awaited: 20)
+  #expect(
+    some.contains(
+      "which lacked at least 30 symbol files, the first of them named, those still missing first, at least 20 still "
+        + "missing: vigil brief --id setup-shop lists them"), "\(some)")
+  let none = line(30, isAtLeast: true, awaited: 0)
+  #expect(
+    none.contains(
+      "which lacked at least 30 symbol files, the first of them named: none that vigil has the name of is missing now, as "
+        + "each was uploaded, before these errors or since, or its binary declared symbol-less. An error lacked more files "
+        + "than vigil keeps the names of, and whether those are missing is not known. These errors stay unread"
+    ),
+    "\(none)")
+  for awaited in [0, 25] {
+    let exact = line(25, isAtLeast: false, awaited: awaited)
+    #expect(exact.contains("which lacked 25 symbol files, the first of them named"), "\(exact)")
+    #expect(!exact.contains("at least"), "\(exact)")
+    #expect(!exact.contains("not known"), "\(exact)")
+  }
 }
 
 /// The row of one service's newest deploy, by field.
@@ -356,7 +519,8 @@ private func row(_ deploy: ComparedDeploy) -> [String] {
 /// Counts are swept after `keptDays`, and a deploy never: beside a time before it that is not all there it is compared
 /// with nothing, and nothing of it is said to have moved.
 @Test func aDeployWhoseTimeBeforeIsNotKeptIsNotCompared() {
-  var old = deploy(.decided(verdict: .pass, evidence: evidence(.none)), previousWithin: now)
+  var old = deploy(
+    .decided(verdict: .pass, evidence: evidence(.none), found: .nothing), previousWithin: now)
   old.comparison = nil
   let shop = ProjectStatus(slug: "shop", services: [service(newest: old)])
   let answer = text([], [shop])
@@ -374,7 +538,7 @@ private func row(_ deploy: ComparedDeploy) -> [String] {
 @Test func aTimeBeforeThatHoldsAnotherDeploySaysSo() {
   let row = row(
     deploy(
-      .decided(verdict: .pass, evidence: evidence(.none)),
+      .decided(verdict: .pass, evidence: evidence(.none), found: .nothing),
       previousWithin: now.adding(-3_600_000_000)))
   #expect(
     row.dropFirst(10).joined(separator: " ")

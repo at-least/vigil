@@ -41,11 +41,11 @@ func group(_ id: Int64, isNew: Bool = false, wasVerified: Bool = false, before: 
 }
 
 func verdict(_ look: Look) -> Verdict? {
-  if case .decide(let verdict, _) = look { verdict } else { nil }
+  if case .decide(let verdict, _, _) = look { verdict } else { nil }
 }
 
 func regressions(_ look: Look) -> [Regression] {
-  if case .decide(_, let evidence) = look { evidence.regressions } else { [] }
+  if case .decide(_, _, let found) = look { found } else { [] }
 }
 
 @Test func poissonTailValues() {
@@ -136,12 +136,12 @@ func regressions(_ look: Look) -> [Regression] {
   let waiting = look(
     isBaseline: false, deployedAt: deployedAt, now: at(hours: 3),
     windows: windows(before: before, after: (2_499, 0)))
-  guard case .wait(let next, let found) = waiting else {
+  guard case .wait(let next, _, let found) = waiting else {
     Issue.record("\(waiting) is no wait")
     return
   }
   #expect(next == at(hours: 4))
-  #expect(found.regressions.isEmpty)
+  #expect(found.isEmpty)
   let enough = look(
     isBaseline: false, deployedAt: deployedAt, now: at(hours: 3),
     windows: windows(before: before, after: (2_500, 0)))
@@ -206,7 +206,7 @@ func regressions(_ look: Look) -> [Regression] {
         at: deployedAt, kind: .server, isBaseline: false, replacedAt: replacedAt.map(at(hours:))),
       now: at(hours: hours), windows: windows)
     {
-    case .wait(_, let evidence), .decide(_, let evidence): return evidence.service
+    case .wait(_, let evidence, _), .decide(_, let evidence, _): return evidence.service
     }
   }
   #expect(day(hours: 23) == .server(.windowStillOpen))
@@ -223,8 +223,8 @@ func regressions(_ look: Look) -> [Regression] {
       deploy, now: deployedAt.adding(minutes * 60_000_000),
       windows: windows(
         before: (1_000, 0), after: (50, 0), groups: [group(1, isNew: true, before: 0, after: 1)]))
-    guard case .wait(let next, let evidence) = look else { return nil }
-    return (next, evidence.regressions.map(\.subject))
+    guard case .wait(let next, _, let found) = look else { return nil }
+    return (next, found.map(\.subject))
   }
   let early = waiting(.server, minutes: 70)
   #expect(early?.next == deployedAt.adding(130 * 60_000_000))
@@ -310,12 +310,12 @@ func regressions(_ look: Look) -> [Regression] {
   let waiting = look(
     isBaseline: false, deployedAt: deployedAt, now: at(hours: 1),
     windows: windows(before: (1_000, 0), after: (10, 1), groups: groups))
-  guard case .wait(let next, let evidence) = waiting else {
+  guard case .wait(let next, _, let seen) = waiting else {
     Issue.record("\(waiting) is no wait")
     return
   }
   #expect(next == at(hours: 2))
-  #expect(evidence.regressions == found)
+  #expect(seen == found)
   let due = look(
     isBaseline: false, deployedAt: deployedAt, now: at(hours: 24 * 14),
     windows: windows(before: (1_000, 0), after: (10, 1), groups: groups))
@@ -383,8 +383,8 @@ func regressions(_ look: Look) -> [Regression] {
     switch look(
       isBaseline: isBaseline, deployedAt: deployedAt, now: at(hours: hours), windows: pending)
     {
-    case .wait(_, let evidence): (nil, evidence.pendingReports)
-    case .decide(let verdict, let evidence): (verdict, evidence.pendingReports)
+    case .wait(_, let evidence, _): (nil, evidence.pendingReports)
+    case .decide(let verdict, let evidence, _): (verdict, evidence.pendingReports)
     }
   }
   #expect(looked(hours: 2) == (nil, 1))
@@ -413,7 +413,7 @@ func regressions(_ look: Look) -> [Regression] {
   // every other rule would pass it
   let clean = decided(before: (1_000, 10), after: (300, 2))
   #expect(verdict(clean) == .inconclusive(reason: .unsymbolicated))
-  guard case .decide(_, let evidence) = clean else { return }
+  guard case .decide(_, let evidence, _) = clean else { return }
   #expect(evidence.unsymbolicated == lacked)
   // what the rules do find stands, and so does a reason that already keeps it from passing
   let regressed = decided(
@@ -875,4 +875,70 @@ func risenFailures(_ operation: OperationWindow) -> Risen<Sampled>? {
   }
   #expect(isDecided(sessions: 5_000, rate: 1))
   #expect(!isDecided(sessions: 5_000, rate: 0.1))
+}
+
+/// A rule of a look has room for so many subjects that findings name, half of it for the crashes and hangs of a rule of
+/// groups and half for the logged errors. Those a finding names already meet it whatever their count, and take their
+/// places; the most counted of the others open one, and of as many the first given.
+@Test func aRuleOpensTheMostCountedWhileItHasRoom() {
+  func new(_ id: Int64, _ events: Int) -> Regression {
+    .newError(
+      group: GroupID(rawValue: id), events: WholeCount(problems: events),
+      over: Estimated(weight: 1))
+  }
+  func slower(_ name: String, _ runs: Int) -> Regression {
+    .duration(
+      operation: OperationName(service: service, name: name), p95BeforeMicroseconds: 1,
+      p95AfterMicroseconds: 9, runs: Sampled(records: runs))
+  }
+  // 1 and 2 are crashes with a finding, 3 to 24 ones with none, and 24 was met the most; those past 100 are logged errors,
+  // each met more than any crash
+  let crashes = [new(1, 1), new(2, 1)] + (3...23).map { new($0, 5) } + [new(24, 6)]
+  let logged = (1...Int64(maxNamedOfAGroupKind) + 3).map { new(100 + $0, 1_000 - Int($0)) }
+  let slow = (1...maxNamedOfARule + 1).map { slower("\($0)", $0) }
+  func known(_ regression: Regression, named: [Int64]) -> KnownSubject {
+    guard case .group(let group, _) = regression.subject else {
+      return KnownSubject(kind: .operation, isNamed: false)
+    }
+    return KnownSubject(
+      kind: group.rawValue > 100 ? .loggedError : .crashOrHang,
+      isNamed: named.contains(group.rawValue))
+  }
+  let unread = NewErrorsLeftOut(crashesAndHangs: 40, loggedErrors: 500)
+  let settling = Settling(slow + logged + crashes, unread: unread) { known($0, named: [1, 2]) }
+  let room = maxNamedOfAGroupKind - 2
+  #expect(
+    settling.named
+      == [new(1, 1), new(2, 1), new(24, 6)] + (3..<3 + Int64(room) - 1).map { new($0, 5) }
+      + logged.prefix(maxNamedOfAGroupKind) + slow.dropFirst().reversed())
+  #expect(
+    settling.leftOut == (3 + Int64(room) - 1...23).map { new($0, 5) } + logged.suffix(3)
+      + [slow[0]])
+  let crashesLeft = 40 + crashes.count - maxNamedOfAGroupKind
+  #expect(
+    settling.newErrorsLeftOut == NewErrorsLeftOut(crashesAndHangs: crashesLeft, loggedErrors: 503))
+  #expect(
+    settling.asFound.counts == [
+      RuleCount(
+        rule: .newError, found: crashes.count + logged.count + 540, leftOut: crashesLeft + 503),
+      RuleCount(rule: .duration, found: slow.count, leftOut: 1),
+    ])
+  #expect(settling.asFound.regressions == settling.named + settling.leftOut)
+  // a rule of groups that are not new parts its places the same
+  func risen(_ id: Int64, _ events: Int) -> Regression {
+    .errorRate(
+      group: GroupID(rawValue: id),
+      risen: Risen(
+        before: .zero, after: WholeCount(problems: events), expected: Expected(count: 1),
+        unsmoothed: Expected(count: 0), over: Estimated(weight: 1)))
+  }
+  let louder = (1...Int64(maxNamedOfAGroupKind) + 1).map { risen(100 + $0, 1_000 - Int($0)) }
+  let rates = Settling(louder + [risen(1, 5)], unread: .none) { known($0, named: []) }
+  #expect(rates.named == [risen(1, 5)] + louder.dropLast())
+  #expect(rates.leftOut == louder.suffix(1))
+  // a rule whose every subject has a finding leaves none out, however many
+  let all = Settling(crashes, unread: .none) { known($0, named: Array(1...24)) }
+  #expect(
+    all.named == crashes.suffix(1) + crashes.dropFirst(2).dropLast() + crashes.prefix(2))
+  #expect(all.leftOut.isEmpty)
 }

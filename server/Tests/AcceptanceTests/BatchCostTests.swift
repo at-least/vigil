@@ -103,7 +103,8 @@ private func databaseBytes(_ server: Server) throws -> Int {
         #"{"timeStampBegin":"\#(place.isMultiple(of: 2) ? "" : padding)","timeStampEnd":"\#(place)","#
         + #""crashDiagnostics":[{"diagnosticMetaData":{"signal":11},"callStackTree":"#
         + #"{"callStacks":[{"threadAttributed":true,"callStackRootFrames":[\#(frames)]}]}}]}"#
-      return #"{"metricKitDiagnostic":{"payloadJSON":"\#(payload.replacing("\"", with: "\\\""))"}}"#
+      let escaped = payload.unicodeScalars.map { $0 == "\"" ? "\\\"" : String($0) }.joined()
+      return #"{"metricKitDiagnostic":{"payloadJSON":"\#(escaped)"}}"#
     }
     let (bytes, time) = (try databaseBytes(server), try server.processorTime())
     let answer = try await sendRecords(server, key: key, body, gzipped: true)

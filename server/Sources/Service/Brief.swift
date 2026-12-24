@@ -29,7 +29,7 @@ extension Service {
 /// A finding's brief, read on one snapshot.
 private func finding(_ id: FindingID, _ tx: ReadTx) throws -> Brief? {
   guard let (finding, project) = try tx.findingOfProject(id) else { return nil }
-  let log = try tx.findingLog(id)
+  let log = try tx.findingLog(id, newest: maxLogEntries)
   func existing(_ deploy: DeployID) throws -> DeployFacts {
     guard let facts = try tx.briefDeploy(deploy) else {
       throw QueryRefusal.storage("finding \(id.rawValue) has no deploy \(deploy.rawValue)")
@@ -38,28 +38,18 @@ private func finding(_ id: FindingID, _ tx: ReadTx) throws -> Brief? {
       id: facts.id, release: ReleaseName(version: facts.version, build: facts.build),
       at: facts.at, range: facts.range)
   }
-  /// The newest logged look, of `deploy` alone where one is given, that found the subject risen, with what it found as it
-  /// counted it: the finding's own counts are of its deploy's whole window so far. A look that saw the subject again and
-  /// found no rise is logged too (one event of a crash in a window that judges its fix, or in one compared with
-  /// nothing), and brought no suspect.
-  func newestLook(
-    of deploy: DeployID? = nil, finding subject: (FindingSubject) -> Bool
-  ) throws -> Look? {
-    for line in log.reversed() {
-      let (evidence, looked): (Evidence, DeployID)
-      switch line.entry {
-      case .opened(let its, let deploy), .recurred(let its, let deploy):
-        (evidence, looked) = (its, deploy)
-      case .openedUntracked, .note, .moved: continue
-      }
-      guard deploy == nil || deploy == looked,
-        let found = evidence.regressions.first(where: { subject($0.subject) })
-      else { continue }
-      return Look(deploy: try existing(looked), evidence: evidence, found: found)
+  /// The newest logged look that found the subject risen, with what it found as it counted it: the finding's own counts
+  /// are of its deploy's whole window so far. A look that saw the subject again and found no rise is logged too (one event
+  /// of a crash in a window that judges its fix, or in one compared with nothing), and brought no suspect.
+  func newestLook(of deploy: DeployID? = nil, finding isSought: (FindingSubject) -> Bool) throws
+    -> Look?
+  {
+    try tx.newestLook(inLogOf: id, of: deploy, finding: isSought).map {
+      Look(deploy: try existing($0.deploy), evidence: $0.evidence, found: $0.found)
     }
-    return nil
   }
   let opening: Opening
+  var seenAgain: SeenAgain?
   switch finding.evidence {
   case .regression(let stands, let deployID):
     // the look of the deploy the evidence names: the one that opened the finding, or the last that reopened it
@@ -70,8 +60,13 @@ private func finding(_ id: FindingID, _ tx: ReadTx) throws -> Brief? {
     }
     opening = .look(look)
   case .untracked(let week):
-    opening = .untracked(
-      week, since: try newestLook(finding: finding.subject.isOfTheSameFault(as:)))
+    let since = try newestLook(finding: finding.subject.isOfTheSameFault(as:))
+    opening = .untracked(week, since: since)
+    if since == nil, let seen = try tx.newestRecurrence(inLogOf: id) {
+      seenAgain = SeenAgain(
+        deploy: seen.deploy, release: try existing(seen.deploy).release, at: seen.lookedAt,
+        otherDeploys: seen.otherDeploys)
+    }
   }
   var group: GroupFacts?
   var ranOn: Listed<Share> = []
@@ -139,15 +134,13 @@ private func finding(_ id: FindingID, _ tx: ReadTx) throws -> Brief? {
       byRelease: facts.byRelease.map {
         (ReleaseName(version: $0.version, build: $0.build), $0.events)
       },
-      unreadBefore: try tx.unsymbolicatedBefore(facts.firstRelease)
-        .compactMap { unread in
-          let hid = mayHaveHidden(groupNamedBy: namedBy, lacked: unread.lacked)
-          return hid.isEmpty
-            ? nil
-            : UnreadBefore(
-              release: ReleaseName(version: unread.version, build: unread.build),
-              errors: unread.errors, lacked: hid)
-        })
+      unreadBefore: try tx.unsymbolicatedBefore(
+        facts.firstRelease, thatMayHaveHiddenAGroupNamedBy: namedBy, limit: maxBriefListRows
+      ).map {
+        UnreadBefore(
+          release: ReleaseName(version: $0.version, build: $0.build), errors: $0.errors,
+          lacked: $0.lacked)
+      })
   }
   if case .operation(let service, let name, let rule) = finding.subject {
     func nameOf(_ service: ServiceID) throws -> String {
@@ -219,7 +212,8 @@ private func finding(_ id: FindingID, _ tx: ReadTx) throws -> Brief? {
   return Brief(
     id: id, project: project, service: service, kind: kind,
     subject: finding.subject, state: finding.state, openedAt: finding.openedAt, opening: opening,
-    group: group, operation: operation, earlier: earlier, crashesByGroup: crashesByGroup,
+    seenAgain: seenAgain, group: group, operation: operation, earlier: earlier,
+    crashesByGroup: crashesByGroup,
     ranOn: ranOn, samples: samples, gaps: gaps,
     log: try log.map { line in
       LoggedEntry(
@@ -234,7 +228,7 @@ private func finding(_ id: FindingID, _ tx: ReadTx) throws -> Brief? {
 
 private func deployNamed(by entry: FindingLogEntry) -> DeployID? {
   switch entry {
-  case .opened(_, let deploy), .recurred(_, let deploy): deploy
+  case .opened(_, _, let deploy), .recurred(_, _, let deploy): deploy
   case .moved(let state): state.verifiedBy
   case .openedUntracked, .note: nil
   }

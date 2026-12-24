@@ -10,14 +10,11 @@ public let roseMinCount = 5
 public let roseRatio = 2.0
 public let roseP = 0.001
 
-/// Crashes sampled rose over what the sessions sampled predict.
-public func rose(_ count: Sampled, expected: Expected<Sampled>) -> Bool {
-  rose(count.records, expected.count)
-}
-
-/// A group's events rose over what the estimated units predict.
-public func rose(_ count: WholeCount, expected: Expected<Estimated>) -> Bool {
-  rose(count.problems, expected.count)
+/// `count` rose over what was expected of it: at least `roseMinCount`, at least `roseRatio` times `expected`, and its
+/// Poisson tail there below `roseP`.
+public func rose<Count: RateCount>(_ count: Count, expected: Expected<Count.Population>) -> Bool {
+  count.number >= roseMinCount && Double(count.number) >= roseRatio * expected.count
+    && poissonTail(count.number, expected.count) < roseP
 }
 
 /// A p95 past this many times the one before is a slower operation, on at least `minOperationsForAP95` sampled on each
@@ -153,13 +150,6 @@ func binomialAtMost(_ k: Int, of n: Int, odds: Double) -> Double {
     }
   }
   return isUnderTheMean ? tail : 1 - tail
-}
-
-/// `count` is at least `roseMinCount`, at least `roseRatio` times `expected`, and its Poisson tail is below `roseP`;
-/// called by the typed `rose`s alone, which hold a count to its own population's expectation.
-private func rose(_ count: Int, _ expected: Double) -> Bool {
-  count >= roseMinCount && Double(count) >= roseRatio * expected
-    && poissonTail(count, expected) < roseP
 }
 
 /// P(X ≥ k) for X ~ Poisson(lambda).

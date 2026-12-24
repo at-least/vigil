@@ -179,8 +179,8 @@ func twoReleases(_ credentials: Credentials, exits: @escaping () throws -> [API.
   #expect(second.verification.verdict == "inconclusive")
   #expect(second.verification.reason == "unsymbolicated")
   #expect(second.verification.unsymbolicated?.errors == 1)
-  #expect(second.verification.unsymbolicated?.missing.map(\.id) == [otherMapID])
-  #expect(second.verification.unsymbolicated?.missing.map(\.kind) == ["r8Mapping"])
+  #expect(second.verification.unsymbolicated?.missing.rows.map(\.id) == [otherMapID])
+  #expect(second.verification.unsymbolicated?.missing.rows.map(\.kind) == ["r8Mapping"])
   #expect(second.findings == [])
   #expect(crashed == 1)
   #expect(kept == ["crash", "a.b.c (r8:1)", "\(otherMapID) missing", "body"])
@@ -525,7 +525,10 @@ func platformCrash(_ number: Int, version: String, build: String? = nil) throws 
     var exit = try nativeCrash(pid: 1)
     exit.releaseVersion = "1.0"
     exit.releaseBuild = "1.0"
-    try await launches(server, key: key, version: "2.0", count: 4, exits: [exit])
+    try await launchesUnregistered(server, key: key, version: "2.0")
+    try await sendRelease(
+      server, key: key, version: "2.0", start: true, exits: [exit], install: UUID())
+    try await waitForTheWorker(server)
     let listed = try await work(server, token: agent, all: true)
     #expect(listed.map(\.id) == ["setup-shop"])
     // beside the release's registration, which never came

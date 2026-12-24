@@ -184,3 +184,116 @@ func blobFiles(_ server: Server) throws -> [String] {
       && !folder.boolValue
   }.sorted()
 }
+
+/// The release step of the app `key` is of, where the test has not registered the release itself: its commits are one of
+/// its own, then those of the release registered last, so the range of each deploy is known.
+func releaseStep(
+  _ server: Server, key: String, version: String, build: String? = nil,
+  platform: API.Platform = .android(r8MapID: nil)
+) async throws {
+  struct Registered: Decodable {
+    var slug: String
+    var service: String?
+    var version: String?
+    var build: String?
+    var commits: String?
+  }
+  let build = build ?? version
+  let service =
+    switch platform {
+    case .ios: "ios"
+    case .android: "android"
+    }
+  let rows = try JSONDecoder().decode(
+    [Registered].self,
+    from: Data(
+      try command([
+        "sqlite3", "-bail", "-json", server.folder.appending(path: "vigil.db").path,
+        """
+        SELECT projects.slug, services.name AS service, releases.version, releases.build,
+        json(releases.commits) AS commits
+        FROM ingest_keys JOIN projects ON projects.id = ingest_keys.project_id
+        LEFT JOIN services ON services.project_id = projects.id AND services.name = '\(service)'
+        LEFT JOIN releases ON releases.service_id = services.id AND releases.registered_at IS NOT NULL
+        WHERE ingest_keys.key = '\(key)' ORDER BY releases.registered_at, releases.id
+        """,
+      ]).utf8))
+  guard let project = rows.first?.slug else {
+    throw HarnessError(description: "the release step of \(version): no project has the key \(key)")
+  }
+  guard !rows.contains(where: { $0.version == version && $0.build == build }) else { return }
+  let before = try rows.last?.commits.map {
+    try JSONDecoder().decode([String].self, from: Data($0.utf8))
+  }
+  let own = (UUID().uuidString + UUID().uuidString).lowercased().filter(\.isHexDigit).prefix(40)
+  let ci = try await createToken(
+    server, "release-step-\(UUID().uuidString.lowercased().prefix(8))", scope: "ci")
+  // a version is any text a client sent, a newline and a `&` among it
+  func escaped(_ text: String) throws -> String {
+    guard let escaped = text.addingPercentEncoding(withAllowedCharacters: .alphanumerics) else {
+      throw HarnessError(description: "the release step of \(version): no URL holds \(text)")
+    }
+    return escaped
+  }
+  let response = try await server.send(
+    .post,
+    "/api/v1/releases?project=\(project)&service=\(service)&version=\(try escaped(version))&build=\(try escaped(build))",
+    headers: [(name: "Authorization", value: "Bearer \(ci)")],
+    body: Data(([String(own)] + (before ?? [])).joined(separator: "\n").utf8))
+  guard response.status == 200 else {
+    throw HarnessError(
+      description:
+        "the release step of \(version): \(response.status) \(String(decoding: response.body, as: UTF8.self))"
+    )
+  }
+}
+
+/// The installs that deploy a registered release, as the server counts them.
+let liveInstallsInTests = 3
+
+/// Sends a batch of the release from an install, again a second of the server's clock later when the rate limit answers
+/// 429.
+func sendRelease(
+  _ server: Server, key: String, version: String, start: Bool = false, logs: [API.LogLine] = [],
+  exits: [API.AndroidExit] = [], diagnostics: [String] = [], logged: [API.LoggedError] = [],
+  install: UUID, platform: API.Platform = .android(r8MapID: nil)
+) async throws {
+  let batch = try makeBatch(
+    start: start, logs: logs, exits: exits, diagnostics: diagnostics, logged: logged,
+    install: install, platform: platform, version: version, build: version)
+  var response = try await sendRecords(server, key: key, batch)
+  if response.status == 429 {
+    try server.clock.advance(seconds: 1)
+    response = try await sendRecords(server, key: key, batch)
+  }
+  guard response.status == 200 else {
+    throw HarnessError(description: "a batch of \(version): \(response.status)")
+  }
+}
+
+/// `count` sessions of the release, after its release step, from four installs, which deploys it at the third; the exit records, then the
+/// diagnostics, then the logged errors, ride in the launches after those three, one a launch, so each arrives in the deploy's window (one sent
+/// before the deploy's minute is outside it), or from the first when there are too few launches for that. The first two
+/// sessions count in the deploy's window only in its minute, which the server's clock, standing still, stays in.
+func launches(
+  _ server: Server, key: String, version: String, count: Int, exits: [API.AndroidExit] = [],
+  diagnostics: [String] = [], logged: [API.LoggedError] = [],
+  platform: API.Platform = .android(r8MapID: nil)
+) async throws {
+  try await releaseStep(server, key: key, version: version, platform: platform)
+  let installs = (0..<4).map { _ in UUID() }
+  typealias Ride = (exits: [API.AndroidExit], diagnostics: [String], logged: [API.LoggedError])
+  let reports: [Ride] =
+    exits.map { ([$0], [], []) } + diagnostics.map { ([], [$0], []) }
+    + logged.map { ([], [], [$0]) }
+  let first = max(0, min(liveInstallsInTests, count - reports.count))
+  for index in 0..<count {
+    let rides = index >= first && index - first < reports.count
+    let report: Ride = rides ? reports[index - first] : ([], [], [])
+    try await sendRelease(
+      server, key: key, version: version, start: true, exits: report.exits,
+      diagnostics: report.diagnostics, logged: report.logged,
+      install: installs[index % installs.count], platform: platform)
+  }
+  try await waitForTheWorker(server)
+}

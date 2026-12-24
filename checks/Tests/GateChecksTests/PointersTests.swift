@@ -207,6 +207,19 @@ private func repository() -> [RepositoryFile] {
       == true)
 }
 
+/// A backtick with a combining mark after it, or a letter that joins it before one, still opens or ends a name.
+@Test func aTestIsNamedInBackticksWhateverIsCombinedWithThem() {
+  for said in ["`aTestThatIsNot`\u{301}", "\u{D4E}`aTestThatIsNot`"] {
+    let named = repository().map {
+      $0.path == specPath
+        ? RepositoryFile(
+          path: specPath, text: $0.text.replacing("`noSuchTestIsWritten`", with: said)) : $0
+    }
+    #expect(
+      danglingPointers(named).contains { $0.message.contains("aTestThatIsNot") }, "\(said)")
+  }
+}
+
 /// The refusal of a hazard's number gives a search that finds each text naming the hazard, among others too, and not one
 /// whose number only holds this one.
 @Test func theSearchForAHazardsTextsFindsItAmongOthers() throws {

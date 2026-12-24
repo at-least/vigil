@@ -10,6 +10,31 @@
     public let adb: [String]
   }
 
+  /// Holds each of `ports` of 127.0.0.1 that is free, so that no emulator takes it, and answers the sockets; the caller
+  /// closes them.
+  ///
+  /// None of them listens: an adb server that any client tells of an emulator at a port (`host:emulator:<port>`, which
+  /// each emulator sends to the server at the port it was given, another run's too) connects to it, and lists what
+  /// takes the connection as an emulator, whatever it is; a port that refuses it is no device. Nor is SO_REUSEADDR set, by
+  /// which an emulator, that sets it too, could take a port that is held and not listened on.
+  public func holdPorts(_ ports: [UInt16]) -> [Int32] {
+    ports.compactMap { port in
+      let holder = socket(AF_INET, Int32(SOCK_STREAM.rawValue), 0)
+      var address = sockaddr_in()
+      address.sin_family = sa_family_t(AF_INET)
+      address.sin_addr.s_addr = unsafe inet_addr("127.0.0.1")
+      address.sin_port = port.bigEndian
+      let isHeld = withUnsafePointer(to: &address) { pointer in
+        unsafe pointer.withMemoryRebound(to: sockaddr.self, capacity: 1) { target in
+          unsafe bind(holder, target, socklen_t(MemoryLayout<sockaddr_in>.size)) == 0
+        }
+      }
+      if isHeld { return holder }
+      close(holder)
+      return nil
+    }
+  }
+
   /// How long an emulator may take to end once asked, which is 1 to 2 s when it has booted.
   private let endLimit: Duration = .seconds(30)
 
@@ -92,26 +117,20 @@
     } catch {
       result = .failure(error)
     }
-    var faults: [String] = []
-    // it answers 0 where none runs
+    // it answers 0 where none runs, and 1 where the server ends as another's kill-server asked it to before this one was
+    // answered: whether the server is left is told by its process below, and this only says why
+    let killServer = adb.joined(separator: " ") + " kill-server"
+    let ending: String
+    var hasAnswered0 = false
     do {
-      let ending = try run(
+      let ended = try run(
         "/usr/bin/timeout", [adbLimit] + adb + ["kill-server"], environment: variables, in: folder)
-      if ending.end != .exited(0) {
-        faults.append(
-          """
-          \(adb.joined(separator: " ")) kill-server: found \(ending.end) and "\(ending.text)"; wanted exit 0; fix: \
-          `ss -ltnp` names the pid that listens on \(adbPort), the run's adb server: kill <pid>
-          """)
-      }
+      ending = "\(killServer): \(ended.end) and \"\(ended.text)\""
+      hasAnswered0 = ended.end == .exited(0)
     } catch {
-      faults.append(
-        """
-        \(adb.joined(separator: " ")) kill-server, run by /usr/bin/timeout: found \(error); wanted it run and its output \
-        read; fix: of the error not known, look at what it names; `ss -ltnp` names the pid that listens on \(adbPort), \
-        the run's adb server, where it is left: kill <pid>
-        """)
+      ending = "\(killServer), run by /usr/bin/timeout: \(error)"
     }
+    var faults: [String] = []
     do {
       let left = try await stillAlive(startedIn: folder)
       if !left.isEmpty {
@@ -120,15 +139,25 @@
           \(waitedBeforeGivingUp) after the emulator \(script.path) started was ended, found alive of what it and its \
           adb server started:
           \(left.joined(separator: "\n"))
-          wanted: none; fix: kill <pid> for each, and have withEmulator end what it left
+          wanted: none; fix: kill <pid> for each, and have withEmulator end what it left. The adb server was asked to end \
+          by \(ending)
           """)
+      } else if !hasAnswered0 {
+        FileHandle.standardError.write(
+          Data(
+            """
+            withEmulator: the run's adb server was asked to end by \(ending); wanted exited(0). None of what the run \
+            started is left alive, so this fails no test.
+
+            """.utf8))
       }
     } catch {
       faults.append(
         """
         /proc, looked through for what the emulator \(script.path) started and its adb server left alive: found \(error); \
         wanted the environ and cmdline of each process of this account; fix: of the error not known, look at what it \
-        names; `grep -ls \(folder.path) /proc/[0-9]*/environ` lists what is left, by its pid: kill <pid> for each
+        names; `grep -ls \(folder.path) /proc/[0-9]*/environ` lists what is left, by its pid: kill <pid> for each. The adb \
+        server was asked to end by \(ending)
         """)
     }
     do {
@@ -315,7 +344,7 @@
         throw HarnessError(
           description: """
             the emulator ended before Android had booted: found \(end); wanted it running; fix: \(whyItEnded) Where it is \
-            that no port is free, `ss -ltnp` lists what listens on 5554 to 5585, with the pid of each process this account \
+            that no port is free, `ss -tanp` lists what holds 5554 to 5585, with the pid of each process this account \
             can see. `ps -o args= -p <pid>` prints its command and `ps -o args= -p $(ps -o ppid= -p <pid>)` its parent's: \
             an emulator whose parent is neither a test nor a shell was left by a run that was killed, so kill <pid> ends \
             one that no run needs.

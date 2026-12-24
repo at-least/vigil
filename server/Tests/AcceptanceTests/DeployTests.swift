@@ -5,62 +5,21 @@ import VigilWire
 
 @testable import AcceptanceFixtures
 
-/// Sends a batch of the release from an install, again a second of the server's clock later when the rate limit answers
-/// 429.
-func sendRelease(
-  _ server: Server, key: String, version: String, start: Bool = false, logs: [API.LogLine] = [],
-  exits: [API.AndroidExit] = [], diagnostics: [String] = [], logged: [API.LoggedError] = [],
-  install: UUID, platform: API.Platform = .android(r8MapID: nil)
-) async throws {
-  let batch = try makeBatch(
-    start: start, logs: logs, exits: exits, diagnostics: diagnostics, logged: logged,
-    install: install, platform: platform, version: version, build: version)
-  var response = try await sendRecords(server, key: key, batch)
-  if response.status == 429 {
-    try server.clock.advance(seconds: 1)
-    response = try await sendRecords(server, key: key, batch)
-  }
-  guard response.status == 200 else {
-    throw HarnessError(description: "a batch of \(version): \(response.status)")
+/// A session of the release from as many installs as deploy one, whose release step never registered it, so it is none.
+func launchesUnregistered(_ server: Server, key: String, version: String) async throws {
+  for _ in 0..<liveInstallsInTests {
+    try await sendRelease(server, key: key, version: version, start: true, install: UUID())
   }
 }
-
-/// `count` sessions of the release from four installs, which deploys it at the third; the exit records, then the
-/// diagnostics, then the logged errors, ride in the launches after those three, one a launch, so each arrives in the deploy's window (one sent
-/// before the deploy's minute is outside it), or from the first when there are too few launches for that. The first two
-/// sessions count in the deploy's window only in its minute, which the server's clock, standing still, stays in.
-func launches(
-  _ server: Server, key: String, version: String, count: Int, exits: [API.AndroidExit] = [],
-  diagnostics: [String] = [], logged: [API.LoggedError] = [],
-  platform: API.Platform = .android(r8MapID: nil)
-) async throws {
-  let installs = (0..<4).map { _ in UUID() }
-  typealias Ride = (exits: [API.AndroidExit], diagnostics: [String], logged: [API.LoggedError])
-  let reports: [Ride] =
-    exits.map { ([$0], [], []) } + diagnostics.map { ([], [$0], []) }
-    + logged.map { ([], [], [$0]) }
-  let first = max(0, min(liveInstallsInTests, count - reports.count))
-  for index in 0..<count {
-    let rides = index >= first && index - first < reports.count
-    let report: Ride = rides ? reports[index - first] : ([], [], [])
-    try await sendRelease(
-      server, key: key, version: version, start: true, exits: report.exits,
-      diagnostics: report.diagnostics, logged: report.logged,
-      install: installs[index % installs.count], platform: platform)
-  }
-  try await waitForTheWorker(server)
-}
-
-/// The installs that deploy a release, as the server counts them.
-let liveInstallsInTests = 3
 
 func kill(pid: Int32) -> API.AndroidExit {
   exitRecord(reason: 3, importance: 100, pid: pid)
 }
 
-@Test func aReleaseIsDeployedByThreeProductionInstalls() async throws {
+@Test func aRegisteredReleaseIsDeployedByThreeProductionInstalls() async throws {
   try await withServer { server in
     let key = try await createProject(server, "shop")
+    try await releaseStep(server, key: key, version: "1.0")
     for _ in 0..<2 {
       try await sendRelease(server, key: key, version: "1.0", install: UUID())
     }
@@ -162,6 +121,7 @@ private func lastBatchAt(_ server: Server) throws -> Int64? {
     let offset = hourSeconds + 57
     try await withServer(in: folder, clockOffsetSeconds: offset) { server in
       let key = try #require(try await keyOf(server))
+      try await releaseStep(server, key: key, version: "2.0")
       try await sendRelease(server, key: key, version: "2.0", start: true, install: UUID())
       try await Task.sleep(for: .seconds(5))
       try await launches(server, key: key, version: "2.0", count: 99)
@@ -216,6 +176,7 @@ func deployAndWaitPastTheDeadline(start: Bool) async throws -> [StoredDeploy] {
     }
     try await withServer(in: folder, clockOffsetSeconds: hourSeconds) { server in
       let key = try #require(try await keyOf(server))
+      try await releaseStep(server, key: key, version: "2.0")
       for _ in 0..<3 {
         try await sendRelease(server, key: key, version: "2.0", start: start, install: UUID())
       }
@@ -263,7 +224,9 @@ func deployAndWaitPastTheDeadline(start: Bool) async throws -> [StoredDeploy] {
   #expect(rows.first?.verification.reason == "noData")
 }
 
-@Test func aLateRegistrationFillsTheRange() async throws {
+/// Three installs of a release nobody registered are what anyone can send who has a copy of the app: it is a deploy, and
+/// the deploy before the next one, only from its registration on.
+@Test func anAppsReleaseThatRanUnregisteredIsADeployFromItsRegistrationOn() async throws {
   try await withServer { server in
     let key = try await createProject(server, "shop")
     let ci = try await createToken(server, "release-step", scope: "ci")
@@ -282,8 +245,14 @@ func deployAndWaitPastTheDeadline(start: Bool) async throws -> [StoredDeploy] {
           c1,
         ]) == 200)
     try await launches(server, key: key, version: "1.0", count: 3)
-    try await launches(server, key: key, version: "2.0", count: 3)
-    #expect(try deploys(server).first?.range.unknown == "notRegistered")
+    let agent = try await createToken(server, "daily-agent")
+    try await launchesUnregistered(server, key: key, version: "2.0")
+    #expect(try deploys(server).map(\.version) == ["1.0"])
+    let standing = try await status(server, token: agent).standing
+    #expect(standing.map(\.line) == ["unregistered", "setupGap"])
+    #expect(standing.first?.names == "2.0 (2.0)")
+    #expect(
+      standing.first?.words.contains("/api/v1/releases?project=shop&service=android&") == true)
     #expect(
       try await register(
         "2.0",
@@ -298,5 +267,10 @@ func deployAndWaitPastTheDeadline(start: Bool) async throws -> [StoredDeploy] {
         nil,
       ])
     #expect(rows.map(\.range.unknown) == [nil, "baseline"])
+    #expect(rows.map(\.version) == ["2.0", "1.0"])
+    let journal = try server.journal().filter { $0.contains(#""msg":"releases: registered""#) }
+    let isDeployed = journal.map { $0.contains(#""deploy":2"#) }
+    #expect(isDeployed == [false, true], "\(journal)")
+    #expect(try await status(server, token: agent).standing.isEmpty)
   }
 }

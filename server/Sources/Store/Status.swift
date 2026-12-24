@@ -36,7 +36,6 @@ let isFixed: SQL = "json_extract(state, '$.fixed') IS NOT NULL"
 extension ReadTx {
   /// The service's newest deploy, nil of a service with none.
   public func newestDeploy(of service: ServiceID) throws -> NewestDeploy? {
-    // the newest is found by its id alone: `watchedColumns` reads the deploy after a row's by every deploy there is
     try db.row(
       """
       SELECT deploys.id, deploys.release_id, releases.version, releases.build, deploys.verification,
@@ -110,28 +109,27 @@ extension ReadTx {
 
   /// When the oldest report the worker has not read arrived.
   public func oldestWaitingReport() throws -> Timestamp? {
-    try db.row(
-      """
-      SELECT MIN(received_at) AS oldest FROM reports WHERE symbolication = \(sql: waitingLiteral)
-      """)?.rawIfAny("oldest")
+    try db.row(oldestWaitingReportQuery)?.rawIfAny("oldest")
   }
 
   /// Every fixed finding, by id.
   public func fixedFindings() throws -> [FixedFinding] {
-    try db.rows(fixedFindingsQuery(service: nil)).map { row in
-      let finding = try StoredFinding(row: row)
-      guard case .fixed(let commit, let declaredAt, _) = finding.state else {
-        fatalError(
-          "the finding \(finding.id.rawValue) is not fixed, and was read as one whose state is fixed"
-        )
-      }
+    try db.rows(everyFixedFindingQuery).map { row in
+      let (finding, fix) = try fixedFinding(row)
       return FixedFinding(
         id: finding.id, projectID: finding.projectID, evidence: finding.evidence,
-        groupOutcome: finding.groupOutcome, commit: commit, declaredAt: declaredAt,
-        deploys: try deploys(holding: commit, service: finding.serviceID))
+        groupOutcome: finding.groupOutcome, commit: fix.commit, declaredAt: fix.declaredAt,
+        deploys: try deploys(holding: fix.commit, service: finding.serviceID))
     }
   }
 }
+
+/// The read of `ReadTx.oldestWaitingReport`. It names its index, which holds the waiting ones alone: SQLite would go
+/// through all the reports by their arrival until one waits, and mostly none does.
+let oldestWaitingReportQuery: SQL = """
+  SELECT MIN(received_at) AS oldest FROM reports INDEXED BY reports_waiting
+  WHERE symbolication = \(sql: waitingLiteral)
+  """
 
 /// The events of every group of the releases `releases` selects, in the minutes.
 func errorEventsQuery(of releases: SQL, in minutes: ClosedRange<Int64>) -> SQL {
@@ -141,14 +139,33 @@ func errorEventsQuery(of releases: SQL, in minutes: ClosedRange<Int64>) -> SQL {
   """
 }
 
-/// The read of `ReadTx.fixedFindings`, of one service's subjects or of all.
-func fixedFindingsQuery(service: ServiceID?) -> SQL {
-  let ofService: SQL =
-    service.map { "AND \(sql: subjectService) = \($0.rawValue)" } ?? ""
-  return """
-    SELECT \(sql: findingColumns) FROM findings INDEXED BY findings_fixed WHERE \(sql: isFixed) \(sql: ofService)
-    ORDER BY id
-    """
+/// A finding read as one whose state is fixed, with the fix it holds.
+func fixedFinding(_ row: SQLiteRow) throws -> (finding: StoredFinding, fix: DeclaredFix) {
+  let finding = try StoredFinding(row: row)
+  guard let fix = DeclaredFix(finding.state) else {
+    fatalError(
+      "the finding \(finding.id.rawValue) is not fixed, and was read as one whose state is fixed")
+  }
+  return (finding, fix)
+}
+
+/// The read of `ReadTx.fixedFindings` of every service.
+let everyFixedFindingQuery: SQL = fixedFindingsQuery(which: "")
+
+/// The read of `ReadTx.fixedFindings` of one service's subjects, whose commit the release registered.
+func fixedFindingsQuery(service: ServiceID, heldBy release: ReleaseID) -> SQL {
+  fixedFindingsQuery(
+    which: """
+      AND \(sql: subjectService) = \(service.rawValue)
+      AND json_extract(findings.state, '$.fixed.commit') IN (\(sql: registeredCommits(of: release)))
+      """)
+}
+
+private func fixedFindingsQuery(which: SQL) -> SQL {
+  """
+  SELECT \(sql: findingColumns) FROM findings INDEXED BY findings_fixed WHERE \(sql: isFixed) \(sql: which)
+  ORDER BY id
+  """
 }
 
 /// The read of `ReadTx.openFindings`.

@@ -199,22 +199,28 @@ public enum IngestFailure: Error {
 }
 
 extension WriteTx {
-  /// Counts a production install among its release's, and makes the release a deploy at the `liveInstalls`th:
-  /// answers the deploy made.
+  /// Counts a production install among its app's release's, and makes the release a deploy where it was the last that one
+  /// lacked: answers the deploy made.
   func countInstall(_ instance: String, of release: ReleaseID, at now: Timestamp) throws
     -> DeployID?
   {
-    guard let installs = try addInstall(installDigest(instance, of: release), to: release),
-      installs == liveInstalls
-    else { return nil }
-    return try makeDeploy(of: release, at: now)
+    guard try addInstall(installDigest(instance, of: release), to: release, at: now) else {
+      return nil
+    }
+    return try deployWhereReady(release, at: now)
+  }
+
+  /// Makes an app's release a deploy where it is live and registered and none yet, whichever came last: answers the deploy
+  /// made.
+  func deployWhereReady(_ release: ReleaseID, at now: Timestamp) throws -> DeployID? {
+    try read.isReadyToDeploy(release) ? makeDeploy(of: release, at: now) : nil
   }
 
   /// Makes the release a deploy, its range read off what is registered.
   func makeDeploy(of release: ReleaseID, at now: Timestamp) throws -> DeployID {
     let deploy = try insertDeploy(
       of: release, at: now, range: .unknown(reason: .notRegistered),
-      verification: .watching(nextLookAt: firstLook(deployedAt: now), waitsFor: []))
+      verification: .made(firstLookAt: firstLook(deployedAt: now)))
     try setRange(range(try read.rangeInputs(of: deploy)), of: deploy)
     return deploy
   }

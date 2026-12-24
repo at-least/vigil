@@ -19,7 +19,7 @@ What an agent runs by hand is done on boss, but for this, which is the mini's al
 - The Swift SDK's acceptance and end-to-end tests: `on-mini one-gate test` builds MacAcceptanceTests, which macOS alone
   lists, with VigilSDK, and the iOS app by xcodegen (Homebrew) and Xcode; `theIOSAppsReleaseStepAndLaunchReachTheServer`
   runs that app in a simulator the gate makes for the run and deletes after it. A test that needs neither the Swift SDK nor
-  a simulator is Linux's, in AcceptanceTests.
+  a simulator is Linux's, in AcceptanceTests, or in AndroidEndToEndTests where it runs an Android emulator.
 - That the server and its tests build with macOS's Foundation: `on-mini one-gate test` builds them all there, and of the
   server's own tests runs none but OutboundTests, whose client sends by Network.framework there.
 - The Swift SDK: `on-mini one-gate test` builds the root `Package.swift`, which an app and a server take their SDKs by, and

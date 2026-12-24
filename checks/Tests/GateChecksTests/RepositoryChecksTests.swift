@@ -133,6 +133,10 @@ private let tokenIs = "VIGIL_TOKEN" + "="
   ("a.sh", "docker run <&3 -e \(tokenIs)$T v"),
   ("a.swift", "run(\"docker\", &output, [\"-e\", \"\(tokenIs)\\(t)\"])"),
   ("a.sh", "docker-compose run -e \(tokenIs)$T v"),
+  // a shell reads bytes: a mark after a quote or a sign, or a letter that joins it before one, leaves it what it is
+  ("a.sh", "ssh box \"\u{301}; \(tokenIs)$T vigil status\""),
+  ("a.sh", "ssh box \u{D4E}\"; \(tokenIs)$T vigil status\""),
+  ("a.sh", "ssh box \"sh -c \\\"\u{301}; \(tokenIs)\\$T vigil status\\\"\""),
 ])
 func aKeyInAProgramsWordsIsRefused(_ path: String, _ text: String) {
   let found = keysInWords(quietFiles + [RepositoryFile(path: path, text: "one line\n\(text)\n")])

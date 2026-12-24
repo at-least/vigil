@@ -492,7 +492,8 @@ private func storedSpansAndLines(_ server: Server) throws -> StoredSpansAndLines
         ).write(to: build.appending(path: "given.properties"))
         try command(
           [
-            // a cache of its own, as the e2e app's test builds in this folder at the same time; abi is that app's
+            // a cache of its own, as a run of every target has the e2e app's test build in this folder at the same time; abi
+            // is that app's
             "./gradlew", "-q", "-Pabi=x86_64", "--project-cache-dir", "build/trace/project-cache",
             ":vigil-sdk:testDebugUnitTest", "--rerun", "--tests", "vigil.sdk.TraceTest",
           ], in: android)

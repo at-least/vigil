@@ -70,7 +70,7 @@ private func reportBodies(_ service: Service) throws -> [String] {
     try FileManager.default.removeItem(at: held)
     let ended = await deletion.result
     await command.close()
-    try ended.get()
+    _ = try ended.get()
     #expect(try symbolFiles(service) == [])
     #expect(try reportBodies(service) == [])
     #expect(try await service.project(slug: "shop") == nil)
@@ -86,7 +86,7 @@ private func reportBodies(_ service: Service) throws -> [String] {
         project: shop, now: now,
         receiving: { append in
           try append(mapping("0a").prefix(5))
-          try await service.deleteProject(slug: "shop")
+          _ = try await service.deleteProject(slug: "shop")
           try append(mapping("0a").dropFirst(5))
         }, readingAlone: { read in try read() })
     }
@@ -97,5 +97,85 @@ private func reportBodies(_ service: Service) throws -> [String] {
     }
     let leftAgain = try symbolFiles(service)
     #expect(leftAgain == [])
+  }
+}
+
+/// The lists of an agent hold every project's findings, each with the group or the service it is of: a project that is
+/// half gone, for a moment or since its deletion was killed, leaves them readable after each row that went.
+@Test func aProjectHalfDeletedLeavesEveryProjectsStatusAndFindingsReadable() async throws {
+  try await withService { service, app, _ in
+    try await service.store.write { tx in
+      let other = try #require(try tx.insertProject(slug: "other"))
+      let ios = try tx.ensureService(project: other, name: "ios").id
+      for (project, app) in [(shop, app), (other, ios)] {
+        let release = try tx.release(service: app, version: "1", build: "", debugIDs: [])
+        _ = try tx.makeDeploy(of: release, at: now)
+        for title in ["open", "fixed"] {
+          let group = try tx.group(
+            service: app, fingerprint: title, title: title, outcome: .crash, release: release)
+          _ = try tx.countErrors(
+            1, in: group, release: release, instance: "i", launch: nil, at: now)
+          let finding = try tx.openUntracked(
+            project: project,
+            Untracked(
+              subject: .group(group, installs: GroupInstalls(installs: 1, isAtLeast: false)),
+              events: 1, exposure: .whole(1), from: now, to: now), by: vigil, at: now)
+          guard title == "fixed" else { continue }
+          try tx.move(
+            finding,
+            to: .fixed(
+              commit: CommitSHA(rawValue: String(repeating: "c9", count: 20)), declaredAt: now,
+              by: TokenName(rawValue: "a")), by: "a", at: now)
+        }
+      }
+    }
+    var pages = 0
+    while try await service.store.write({ tx in try tx.deletePage(of: shop, rows: 1) }) > 0 {
+      pages += 1
+      _ = try await service.status(slug: nil, now: now)
+      _ = try await service.workList(all: true, after: nil, limit: 100, now: now)
+    }
+    #expect(pages > 10)
+    let left = try await service.store.read { tx in
+      try tx.findings(all: true, after: nil, limit: 100).count
+    }
+    #expect(left == 2, "the other project's")
+  }
+}
+
+/// The command is a process of its own beside serve: a write of serve's that waits asks for the writer again at most 100 ms
+/// after it did (OneSQLite's `BusyWait`), so between two pages the command leaves it free for longer. None of the project's
+/// keys is left after the first. A deletion that is ended midway leaves the project, which the same command then deletes.
+@Test func aProjectIsDeletedInPagesBesideServesWrites() async throws {
+  try await withService { service, app, _ in
+    try await service.store.write { tx in
+      try tx.insertIngestKey("k", project: shop, kind: .app, at: now)
+      for batch in 0..<12 * rowsAPage {
+        _ = try tx.insertBatch(project: shop, service: app, batchID: "\(batch)", at: now)
+      }
+    }
+    let command = Service(
+      store: try await Store(path: service.blobs.root.appending(path: "vigil.db").path),
+      blobs: service.blobs)
+    func isBegun() async throws -> Bool {
+      try await service.store.storedRows("ingest_keys", ["key"]).isEmpty
+    }
+    let deletion = Task { try await command.deleteProject(slug: "shop") }
+    #expect(try await becomesTrue(isBegun))
+    try await service.store.write { tx in _ = try tx.insertProject(slug: "meanwhile") }
+    deletion.cancel()
+    await #expect(throws: AdminRefusal.self) { try await deletion.value }
+    #expect(try await service.project(slug: "shop") != nil)
+    let began = ContinuousClock.now
+    let rest = try await command.deleteProject(slug: "shop")
+    let took = ContinuousClock.now - began
+    #expect(took > .milliseconds(100) * rest.pages, "\(rest.pages) pages in \(took)")
+    #expect(rest.rows > 0)
+    #expect(rest.pages > 0)
+    #expect(rest.longestPage > .zero)
+    await command.close()
+    let projects = try await service.store.storedRows("projects", ["slug"])
+    #expect(projects == [["TEXT meanwhile"]])
+    #expect(try await service.store.storedRows("batches", ["batch_id"]).isEmpty)
   }
 }

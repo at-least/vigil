@@ -7,8 +7,8 @@ import Store
 public enum AdminRefusal: Error, Equatable, Sendable {
   case projectExists(slug: String)
   case noProject(slug: String)
-  /// A file or the database failed as the project was deleted: its rows and keys are there, and the same command run
-  /// again ends the deletion.
+  /// A file or the database failed as the project was deleted: the project is there, with what is left of its bodies, keys
+  /// and rows, and the same command run again ends the deletion.
   case projectNotDeleted(slug: String, String)
   /// The project is deleted, but a file failed as its symbol files were: the next start of serve deletes what is left.
   case symbolFilesLeft(slug: String, String)
@@ -89,23 +89,40 @@ extension Service {
     }
   }
 
-  /// Deletes the project's files, rows and keys. The dated bodies go before the rows, so the project is there until the last
-  /// of them is gone, and a deletion that failed or was killed before that is ended by the same command run again. The symbol
-  /// files go after the rows, as every other of theirs does (`storeSymbolFile`): what a kill leaves of them no row names, and
-  /// a start deletes it.
-  public func deleteProject(slug: String) async throws(AdminRefusal) {
+  /// Deletes the project's files, keys and rows. The dated bodies go first, then the rows, `rowsAPage` at a time, and the
+  /// project's own row last, so the project is there until all of those are gone, and a deletion that failed or was killed
+  /// before that is ended by the same command run again. The symbol files go after the rows, as every other of theirs does
+  /// (`storeSymbolFile`): what a kill leaves of them no row names, and a start deletes it.
+  public func deleteProject(slug: String) async throws(AdminRefusal) -> Deletion {
     try await admin {
       let project = try await existing(slug)
+      var deletion = Deletion()
+      let clock = ContinuousClock()
       do {
-        // most of them before the transaction, which holds the writer
+        // most of them before the last transaction, which holds the writer
         try blobs.deleteDatedBodies(of: project.id)
+        var began = clock.now
+        func ended() { deletion.longestPage = max(deletion.longestPage, clock.now - began) }
+        while true {
+          began = clock.now
+          let page = try await store.write { tx in
+            try tx.deletePage(of: project.id, rows: rowsAPage)
+          }
+          ended()
+          guard page > 0 else { break }
+          deletion.rows += page
+          deletion.pages += 1
+          try await Task.sleep(for: pauseBetweenPages)
+        }
         let blobs = self.blobs
+        began = clock.now
         try await store.write { tx in
           // and those that came since: a batch places its bodies in a write transaction, so after this one, where its
           // project is gone, it places none
           try blobs.deleteDatedBodies(of: project.id)
           try tx.deleteProject(project.id)
         }
+        ended()
       } catch {
         throw AdminRefusal.projectNotDeleted(slug: slug, String(describing: error))
       }
@@ -114,6 +131,7 @@ extension Service {
       } catch {
         throw AdminRefusal.symbolFilesLeft(slug: slug, String(describing: error))
       }
+      return deletion
     }
   }
 
@@ -285,4 +303,21 @@ extension Service {
     }
     return project
   }
+}
+
+/// How long a project's deletion leaves the writer free between two pages: the command is a process of its own beside
+/// `serve`, whose write waits by asking again, at most 100 ms apart (OneSQLite's `BusyWait`), so one that waited while a
+/// page was deleted has the writer before the next. Of the 5 min 29 s that the deletion of a project of a million groups and 4
+/// million rows took, 3 min 40 s were these.
+let pauseBetweenPages: Duration = .milliseconds(110)
+
+/// What the deletion of a project deleted, but for its own row and what went with that.
+public struct Deletion: Sendable {
+  public var rows = 0
+  /// The transactions that deleted `rows`.
+  public var pages = 0
+  /// The longest of its transactions, the last with the project's own row among them, with its wait for the writer and the
+  /// checkpoint that its commit ran. In that `serve` can write: SQLite copies the log into the database once it has given the
+  /// write lock back.
+  public var longestPage = Duration.zero
 }

@@ -104,6 +104,39 @@ private func settings(_ server: Server, key: String, process: API.ServerProcess)
   }
 }
 
+/// A server's release is a deploy at its first call, registered or not: a registration that comes after it fills the range
+/// of its own deploy, and of the next one, which starts at its commit.
+@Test func aLateRegistrationFillsTheRange() async throws {
+  try await withServer { server in
+    _ = try await createProject(server, "shop")
+    let key = try await createServerKey(server, "shop")
+    let ci = try await createToken(server, "deploy-step", scope: "ci")
+    func register(_ commits: [String]) async throws {
+      let answer = try await server.send(
+        .post, "/api/v1/releases?project=shop&service=shop-api&version=\(commits[0])",
+        headers: [(name: "Authorization", value: "Bearer \(ci)")],
+        body: Data(commits.joined(separator: "\r\n").utf8))
+      try #require(answer.status == 200)
+    }
+    try await register([c1])
+    for version in [c1, c3, c5] {
+      #expect(
+        try await settings(server, key: key, process: process(version: version)).status == 200)
+      try server.clock.advance(seconds: 1)
+    }
+    #expect(
+      try deploys(server).map(\.range.unknown) == ["notRegistered", "notRegistered", "baseline"])
+    try await register([c5, c4, c3])
+    #expect(
+      try deploys(server).map(\.range.unknown) == ["notRegistered", "notRegistered", "baseline"],
+      "where the deploy before starts is not known yet")
+    try await register([c3, c2, c1])
+    let rows = try deploys(server)
+    #expect(rows.map(\.range.commits) == [[c5, c4], [c3, c2], nil])
+    #expect(rows.map(\.range.unknown) == [nil, nil, "baseline"])
+  }
+}
+
 /// Any app binary holds an app key: one forged record with it would make a service, or a deploy of a release.
 @Test func aServerBatchWithAnAppsKeyIsRefused() async throws {
   try await withServer { server in

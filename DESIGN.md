@@ -27,7 +27,8 @@ An agent configuring an app follows this; `vigil-admin project create` prints th
   second spelling is a release nothing reports. Its `service` is the platform's, `ios` or `android`, as each app's
   SDK sends under its platform's name.
 - The release step registers the release with the commits the build holds, its own first: the commit is what reported
-  data cannot carry, and fixes are matched by it. A shallow checkout leaves the range unknown.
+  data cannot carry, and fixes are matched by it. A release that was never registered is no deploy, whoever runs it, and
+  no verdict judges it. A shallow checkout leaves the range unknown.
 - An error the app caught and cannot recover from is logged at `error` (or `fatal`): a request that failed for good, a
   purchase or a save that did not go through, a response it could not decode. vigil groups it by where it was logged and
   gives an agent a finding of it, as of a crash, which its fix closes by bringing its rate down; a condition the app

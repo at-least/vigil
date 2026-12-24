@@ -1,5 +1,7 @@
-/// An app's release is a deploy once this many production installs have sent a batch of it or asked for settings naming
-/// it: the developer's own device and the first testers run a build before it is out.
+/// An app's release is live once this many production installs have sent a batch of it or asked for settings naming it: the
+/// developer's own device and the first testers run a build before it is out. It is a deploy once it is live and registered,
+/// whichever comes last: an app's key is in every copy of the app, so installs alone may be made up, of a release that ships
+/// next or of one that never does, and only the release step has a `ci` token.
 public let liveInstalls = 3
 
 /// Calls (a batch or a settings call) a project may make in one second with its keys of one kind.
@@ -114,7 +116,7 @@ public enum CommitRange: Equatable, Sendable, Codable {
 public enum UnknownRange: String, Sendable, Codable, CaseIterable {
   /// A service's first deploy: there is no earlier one to start from.
   case baseline
-  /// This release or the previous deploy's was never registered.
+  /// This release or the previous deploy's was never registered: a server's, as an app's is no deploy until it is.
   case notRegistered
   /// The previous deploy's commit is not among the registered ones (a shallow checkout).
   case previousCommitMissing
@@ -123,8 +125,34 @@ public enum UnknownRange: String, Sendable, Codable, CaseIterable {
 /// The window after a deploy: watched until it decides, then its verdict on what the window held.
 public enum Verification: Equatable, Sendable, Codable {
   /// `waitsFor` are the fixes its verdict is held back for, its sessions otherwise enough (`isWorthWaitingFor`).
-  case watching(nextLookAt: Timestamp, waitsFor: [FindingID])
-  case decided(verdict: Verdict, evidence: Evidence)
+  /// `newErrorsLeftOut` are the groups new in its release that its last look opened no finding of (`maxNamedOfARule`): while
+  /// there is one of a kind, the daily pass takes the release's new groups of that kind, as no look of the deploy opens
+  /// another.
+  /// `lastLook` is what that look compared, which says what the verdict waits for; nil until the first.
+  case watching(
+    nextLookAt: Timestamp, waitsFor: [FindingID], newErrorsLeftOut: NewErrorsLeftOut,
+    lastLook: Evidence?)
+  case decided(verdict: Verdict, evidence: Evidence, found: Found)
+
+  /// A deploy no look was at yet, the first at `firstLookAt`.
+  public static func made(firstLookAt: Timestamp) -> Verification {
+    .watching(nextLookAt: firstLookAt, waitsFor: [], newErrorsLeftOut: .none, lastLook: nil)
+  }
+}
+
+/// How many groups new in a deploy's release no finding names, by the kinds whose places are parted.
+public struct NewErrorsLeftOut: Equatable, Sendable, Codable {
+  public var crashesAndHangs: Int
+  public var loggedErrors: Int
+
+  public init(crashesAndHangs: Int, loggedErrors: Int) {
+    self.crashesAndHangs = crashesAndHangs
+    self.loggedErrors = loggedErrors
+  }
+
+  public static let none = NewErrorsLeftOut(crashesAndHangs: 0, loggedErrors: 0)
+
+  public var count: Int { crashesAndHangs + loggedErrors }
 }
 
 /// A deploy whose verification still looks, as the rules read it: what its window after ends at.
@@ -167,19 +195,19 @@ public enum JudgedService: Equatable, Sendable, Codable {
   }
 }
 
-/// What a verdict compared: the counts of both windows and what rose. Its sentences are rendered when read.
+/// What a look compared: the counts of both windows. Its sentences are rendered when read. What it found stands beside it: a
+/// verdict's is a `Found`, a finding's log entry's the one regression of its subject.
 public struct Evidence: Equatable, Sendable, Codable {
   public var service: JudgedService
   /// The look that decided: the window after runs from the deploy to it, the window before is as long.
   public var lookedAt: Timestamp
-  /// The project's other releases in the window before the deploy.
+  /// The service's other releases in the window before the deploy.
   public var before: Exposure
   /// The deployed release in the window after it.
   public var after: Exposure
   /// The units sampled that decide it: of an app the sessions in which a doubled crash rate would show, of a server
   /// `minRoots`, the least a pass needs at its window's end.
   public var unitsToDecide: Sampled
-  public var regressions: [Regression]
   /// The deployed release's errors in the window after that made no group.
   public var unsymbolicated: Unsymbolicated
   /// The deployed release's production reports in the window after that were still to be read at the look: waiting, or
@@ -189,15 +217,13 @@ public struct Evidence: Equatable, Sendable, Codable {
 
   public init(
     service: JudgedService, lookedAt: Timestamp, before: Exposure, after: Exposure,
-    unitsToDecide: Sampled,
-    regressions: [Regression], unsymbolicated: Unsymbolicated, pendingReports: Int
+    unitsToDecide: Sampled, unsymbolicated: Unsymbolicated, pendingReports: Int
   ) {
     self.service = service
     self.lookedAt = lookedAt
     self.before = before
     self.after = after
     self.unitsToDecide = unitsToDecide
-    self.regressions = regressions
     self.unsymbolicated = unsymbolicated
     self.pendingReports = pendingReports
   }
@@ -209,14 +235,82 @@ public struct Evidence: Equatable, Sendable, Codable {
 public struct Unsymbolicated: Equatable, Sendable, Codable {
   public var errors: Int
   /// The symbol files they lacked when they were read, sorted.
-  public var missing: [DebugID]
+  public var missing: LackedFiles
 
-  public init(errors: Int, missing: [DebugID]) {
+  public init(errors: Int, missing: LackedFiles) {
     self.errors = errors
     self.missing = missing
   }
 
   public static let none = Unsymbolicated(errors: 0, missing: [])
+}
+
+/// The symbol files that unsymbolicated errors lacked: the first `maxMissingListed` of those that their rows name, as an
+/// app's key is enough to send errors that lack any number, and how many there are.
+public struct LackedFiles: Equatable, Sendable, Codable {
+  public var rows: [DebugID]
+  /// How many different files they lacked, or where `isAtLeast` the least that can be.
+  public var count: Int
+  /// An error lacked more files than its row of `unsymbolicated_minutes` names, and nobody knows which of those another
+  /// error lacked too.
+  public var isAtLeast: Bool
+
+  public init(_ rows: [DebugID], of count: Int, isAtLeast: Bool) {
+    self.rows = rows
+    self.count = count
+    self.isAtLeast = isAtLeast
+  }
+}
+
+/// A list held whole, of errors whose rows name every file.
+extension LackedFiles: ExpressibleByArrayLiteral {
+  public init(arrayLiteral rows: DebugID...) {
+    self.init(rows, of: rows.count, isAtLeast: false)
+  }
+}
+
+/// The symbol files a look's evidence names, more than a brief shows, and those a row of `unsymbolicated_minutes` does,
+/// more than the frames that decide an honest error's group can lack. A guess, measured on no app.
+public let maxMissingListed = 20
+
+/// What a verdict's rules found, by what each names: the list a deploy holds once, as the log of a finding holds the
+/// regression of its own subject.
+public struct Found: Equatable, Sendable, Codable {
+  /// Those a finding names first, then the first of those left out, of each rule in turn, the most counted first, up to
+  /// `maxListedRegressions` of them. Of the new errors without a finding only those are listed that the look read, as many
+  /// of a kind as it has places for; `counts` has them all.
+  public var regressions: [Regression]
+  /// How many each rule found, of the rules that found any.
+  public var counts: [RuleCount]
+
+  public init(regressions: [Regression], counts: [RuleCount]) {
+    self.regressions = regressions
+    self.counts = counts
+  }
+
+  public static let nothing = Found(regressions: [], counts: [])
+}
+
+/// The most regressions a verdict lists; past it they are in its counts alone. A guess, measured on no app.
+public let maxListedRegressions = 100
+
+/// How many regressions one rule of a look found.
+public struct RuleCount: Equatable, Sendable, Codable {
+  public var rule: LookRule
+  public var found: Int
+  /// Those of them that no finding names (`maxNamedOfARule`).
+  public var leftOut: Int
+
+  public init(rule: LookRule, found: Int, leftOut: Int) {
+    self.rule = rule
+    self.found = found
+    self.leftOut = leftOut
+  }
+}
+
+/// The rules of a deploy's look, by the names a finding's subject has them by.
+public enum LookRule: String, Sendable, Codable, CaseIterable {
+  case newError, errorReturned, errorRate, crashRate, failureRate, duration, volume
 }
 
 /// What a service's problems are counted over: an app's sessions, or a server's root operations, each sampled and
@@ -233,8 +327,8 @@ public struct Exposure: Equatable, Sendable, Codable {
   }
 }
 
-/// What a deploy's look found: a case for each rule, with the numbers that rule compared and those its readers say or judge a
-/// fix by beside them, each in its population or its unit. The daily pass's rule is none of them, as it compares nothing (`Untracked`).
+/// What a deploy's look found, a case for each rule (server/SPEC.md section 7, hazard 16). The daily pass's rule is none of
+/// them, as it compares nothing (`Untracked`).
 public enum Regression: Equatable, Sendable, Codable {
   /// A group's events in the first release that has it, over the estimated units of the window after.
   case newError(group: GroupID, events: WholeCount, over: Estimated)
@@ -271,6 +365,30 @@ public enum Regression: Equatable, Sendable, Codable {
     case .duration(let operation, _, _, _): operation.subject(of: .duration)
     case .volume(let operation, _, _, _, _), .dailyVolume(let operation, _, _, _, _):
       operation.subject(of: .volume)
+    }
+  }
+
+  public var rule: LookRule {
+    switch self {
+    case .newError: .newError
+    case .errorReturned: .errorReturned
+    case .errorRate: .errorRate
+    case .crashRate: .crashRate
+    case .failureRate: .failureRate
+    case .duration: .duration
+    case .volume, .dailyVolume: .volume
+    }
+  }
+
+  /// What its rule counted in the window after, or of a volume before it, as what fell is told by what there was: where a
+  /// look opens no finding of each, it opens those of the most.
+  public var countToRankBy: Int {
+    switch self {
+    case .newError(_, let events, _), .errorReturned(_, _, let events, _): events.problems
+    case .errorRate(_, let risen): risen.after.problems
+    case .crashRate(_, let risen), .failureRate(_, let risen, _): risen.after.records
+    case .duration(_, _, _, let runs): runs.records
+    case .volume(_, let before, _, _, _), .dailyVolume(_, let before, _, _, _): before.records
     }
   }
 

@@ -37,6 +37,11 @@ public enum WindowClock {
   case instances
 }
 
+/// Where the kept days begin by the server's clock: a window of its times that ends before is refused.
+func startOfKept(now: Timestamp) -> Timestamp {
+  Timestamp(clampingMilliseconds: now.adding(-Int64(keptDays) * 86_400_000_000).milliseconds)
+}
+
 /// The window a query reads: the last `defaultWindowHours` unless given, refused where it ends before the kept days by
 /// the server's clock. Left out, the end of one of counts is the last whole minute's, as they are kept by the minute and
 /// the one still filling would order a page's rows anew under the page after it.
@@ -62,8 +67,7 @@ public func window(
       Window(from: start, to: asked.to, keptFrom: nil), isToLeftOut: to == nil)
   }
   let (from, to) = (start, asked.to)
-  let keptFrom = Timestamp(
-    clampingMilliseconds: now.adding(-Int64(keptDays) * 86_400_000_000).milliseconds)
+  let keptFrom = startOfKept(now: now)
   guard to >= keptFrom || clock == .instances else { throw .outOfRetention(keptFrom: keptFrom) }
   return Window(from: from, to: to, keptFrom: from < keptFrom ? keptFrom : nil)
 }

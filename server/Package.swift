@@ -151,7 +151,7 @@ let package = Package(
       name: "ServiceTests",
       dependencies: [
         "AgentAnswers", "Service", "Store", "Blobs", "Findings", "Ingest", "Reports", "Budget",
-        "Domain", "VigilHarness",
+        "Domain", "Verify", "VigilHarness", .product(name: "VigilWire", package: "swift"),
       ],
       swiftSettings: strict),
     .target(name: "Tools", dependencies: ["Domain", "Findings"], swiftSettings: strict),
@@ -230,7 +230,7 @@ let package = Package(
       ],
       swiftSettings: strict),
     .target(name: "VigilHarness", dependencies: ["Outbound", "CZlib"], swiftSettings: strict),
-    // what the acceptance tests of both targets send to a server, ask it and wait for
+    // what the acceptance tests of each target send to a server, ask it and wait for
     .target(
       name: "AcceptanceFixtures",
       dependencies: ["VigilHarness", .product(name: "VigilWire", package: "swift")],
@@ -244,6 +244,11 @@ let package = Package(
         .product(name: "VigilServer", package: "swift-server"),
         .product(name: "Tracing", package: "swift-distributed-tracing"),
       ],
+      swiftSettings: strict),
+    // the acceptance test that runs an app on an Android emulator, a target of its own so that a step can run it alone:
+    // one-gate.json's android-end-to-end, which says why
+    .testTarget(
+      name: "AndroidEndToEndTests", dependencies: ["AcceptanceFixtures", "VigilHarness"],
       swiftSettings: strict),
     // the cut of every text a caller sends, which each entry makes before the text is compared; built optimized in every
     // configuration, so what the tests measure of a batch at its largest is what the server takes

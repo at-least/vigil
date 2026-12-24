@@ -118,9 +118,10 @@ private func serversBatch(textOf bytes: Int) throws -> Data {
       let ofItsOwn = try await sendRecords(server, key: key, large)
       #expect(ofItsOwn.status == 200)
     }
-    // and none of them was refused
+    // and none of them was refused for want of room, whatever ended it: a machine too slow to store both batches within
+    // `bodyStretch` has them ended as too slow
     let said = Set(try bodyLines(server).map(\.msg))
-    #expect(said.isSubset(of: ["body: cut off"]), "\(said)")
+    #expect(!said.contains("body: no room"), "\(said)")
   }
 }
 

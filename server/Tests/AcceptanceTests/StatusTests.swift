@@ -50,17 +50,19 @@ func status(_ server: Server, token: String) async throws -> ReadStatus {
     #expect(never.standing.map(\.line) == ["noSignal"])
     #expect(never.standing.first?.project == "shop")
     #expect(never.standing.first?.words.contains("no batch ever arrived") == true)
-    // two installs are no deploy: three production installs make one
+    // registered, and two installs are no deploy: three production installs make it one
     try await launches(server, key: key, version: "1.0", count: 2)
     let undeployed = try await status(server, token: agent).standing
     #expect(undeployed.map(\.line) == ["noDeploy"])
     #expect(undeployed.first?.words.contains("3 production installs") == true)
     try await launches(server, key: key, version: "1.0", count: 2)
-    // deployed, and never registered: the release step's gap is the one line left
-    let deployed = try await status(server, token: agent).standing
-    #expect(deployed.map(\.line) == ["setupGap"])
+    #expect(try await status(server, token: agent).standing.isEmpty)
+    // the next one runs beside it, and its release step never registered it
+    try await launchesUnregistered(server, key: key, version: "2.0")
+    let unregistered = try await status(server, token: agent).standing
+    #expect(unregistered.map(\.line) == ["unregistered", "setupGap"])
     #expect(
-      deployed.first?.words
+      unregistered.last?.words
         == "1 gap of the release steps: vigil brief --id setup-shop lists them, each with its step, "
         + "as many as a brief holds")
   }
@@ -91,16 +93,20 @@ func status(_ server: Server, token: String) async throws -> ReadStatus {
 @Test func findingsNameTheStatusAndRepeatNoneOfIt() async throws {
   try await withFolder { folder in
     let agent = try await findingOne(folder)
+    try await withServer(in: folder, clockOffsetSeconds: 2 * hourSeconds) { server in
+      let key = try #require(try await keyOf(server))
+      try await launchesUnregistered(server, key: key, version: "2.1")
+    }
     try await withServer(in: folder, clockOffsetSeconds: 28 * hourSeconds) { server in
       try await waitForTheStartPasses(server)
       let standing = try await status(server, token: agent).standing
-      // shop last sent 27 hours ago, and its releases were never registered
-      #expect(standing.map(\.line) == ["staleSignal", "setupGap"])
+      // shop last sent 26 hours ago, and 2.1 was never registered
+      #expect(standing.map(\.line) == ["staleSignal", "unregistered", "setupGap"])
       let run = try await server.run(["findings"], environment: ["VIGIL_TOKEN=\(agent)"])
       #expect(run.end == .exited(0))
       let found = try Lines(run.stdout)
       #expect(
-        found.head.hasPrefix("findings; status lines that stand: 2, which vigil status reads"))
+        found.head.hasPrefix("findings; status lines that stand: 3, which vigil status reads"))
       #expect(try ListedWork.all(of: found).map(\.id) == ["1", "setup-shop"])
       for line in standing {
         #expect(!run.stdout.contains(line.line), "\(line.line): \(run.stdout)")
@@ -112,7 +118,7 @@ func status(_ server: Server, token: String) async throws -> ReadStatus {
       try await launches(server, key: key, version: "2.0", count: 1)
       let run = try await server.run(["findings"], environment: ["VIGIL_TOKEN=\(agent)"])
       #expect(
-        run.stdout.hasPrefix("findings; status lines that stand: 1, which vigil status reads"))
+        run.stdout.hasPrefix("findings; status lines that stand: 2, which vigil status reads"))
     }
   }
 }

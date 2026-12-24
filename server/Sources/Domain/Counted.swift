@@ -196,22 +196,17 @@ public struct Risen<Count: RateCount>: Equatable, Sendable, Codable {
   }
 }
 
-/// The crash rate of what was sampled before, +1 smoothed so a window with no crash still shows a doubling.
-public func smoothedRate(crashed: Sampled, of sessions: Sampled) -> Double {
-  Double(crashed.records + 1) / max(sessions.amount, 1)
+/// The rate of what was counted before, +1 smoothed so a window with none still shows a doubling.
+public func smoothedRate<Count: RateCount>(_ count: Count, over exposure: Count.Population)
+  -> Double
+{
+  Double(count.number + 1) / max(exposure.amount, 1)
 }
 
-/// What `crashed` crashes sampled over `before` predict over `after`, +1 smoothed.
-public func smoothedExpectation(crashed: Sampled, before: Sampled, after: Sampled)
-  -> Expected<Sampled>
-{
-  Expected(count: Double(crashed.records + 1)).rescaled(from: before, to: after)
-}
-
-/// What a group's `events` over `before`'s estimated units predict over `after`'s, +1 smoothed so a group absent
-/// before is not infinitely surprising.
-public func smoothedExpectation(events: WholeCount, before: Estimated, after: Estimated)
-  -> Expected<Estimated>
-{
-  Expected(count: Double(events.problems + 1)).rescaled(from: before, to: after)
+/// What a `count` over the exposure `before` predicts over `after`, +1 smoothed, so a group absent before is not infinitely
+/// surprising.
+public func smoothedExpectation<Count: RateCount>(
+  _ count: Count, before: Count.Population, after: Count.Population
+) -> Expected<Count.Population> {
+  Expected(count: Double(count.number + 1)).rescaled(from: before, to: after)
 }

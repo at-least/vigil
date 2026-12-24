@@ -99,22 +99,21 @@ extension WriteTx {
       """)
   }
 
-  /// Adds a production install of the release, by its digest (`installDigest`), while it has fewer than
-  /// `liveInstalls`, the rule's whole need, answering how many distinct ones it then has; nil when the install was
-  /// not added.
-  public func addInstall(_ digest: Int64, to release: ReleaseID) throws -> Int? {
+  /// Adds a production install of the release at `now`, by its digest (`installDigest`), while it has fewer than
+  /// `liveInstalls`, the rule's whole need, the last of which makes it live: answers whether that was this one.
+  public func addInstall(_ digest: Int64, to release: ReleaseID, at now: Timestamp) throws -> Bool {
     let added = try db.execute(
       """
       INSERT INTO release_installs (release_id, install) SELECT \(release.rawValue), \(digest)
       WHERE (SELECT COUNT(*) FROM release_installs WHERE release_id = \(release.rawValue)) < \(liveInstalls)
       ON CONFLICT DO NOTHING
       """)
-    guard added > 0 else { return nil }
-    return try db.value(
+    guard added > 0 else { return false }
+    return try db.execute(
       """
-      SELECT COUNT(*) FROM release_installs WHERE release_id = \(release.rawValue)
-      """)
-      ?? 0
+      UPDATE releases SET live_at = \(now.rawValue) WHERE id = \(release.rawValue)
+      AND (SELECT COUNT(*) FROM release_installs WHERE release_id = releases.id) = \(liveInstalls)
+      """) > 0
   }
 
   /// Makes the release a deploy at `now`, after the one of its service made last, whatever a clock set back since says
@@ -123,25 +122,23 @@ extension WriteTx {
   public func insertDeploy(
     of release: ReleaseID, at now: Timestamp, range: CommitRange, verification: Verification
   ) throws -> DeployID {
-    let previous: DeployID? = try db.row(
+    let previous = try db.row(
       """
-      SELECT deploys.id FROM deploys JOIN releases ON releases.id = deploys.release_id
-      WHERE releases.service_id = (SELECT service_id FROM releases WHERE id = \(release.rawValue))
+      SELECT deploys.id, services.kind FROM deploys JOIN releases ON releases.id = deploys.release_id
+      JOIN services ON services.id = releases.service_id
+      WHERE services.id = (SELECT service_id FROM releases WHERE id = \(release.rawValue))
       ORDER BY deploys.id DESC LIMIT 1
-      """)?.raw("id")
+      """
+    ).map { (id: try $0.raw("id") as DeployID, kind: try $0.raw("kind") as ServiceKind) }
     let id = try db.insert(
       """
       INSERT INTO deploys (release_id, at, previous_id, range, verification)
-      VALUES (\(release.rawValue), \(now.rawValue), \(previous?.rawValue), \(try storedJSON(range)),
+      VALUES (\(release.rawValue), \(now.rawValue), \(previous?.id.rawValue), \(try storedJSON(range)),
       \(try storedJSON(verification)))
       """)
-    try db.execute(
-      """
-      UPDATE deploys SET verification = json_set(verification, '$.watching.nextLookAt', \(now.rawValue))
-      WHERE id = \(previous?.rawValue) AND json_extract(verification, '$.watching') IS NOT NULL
-      AND (SELECT kind FROM services JOIN releases ON releases.service_id = services.id
-      WHERE releases.id = \(release.rawValue)) = \(ServiceKind.server.rawValue)
-      """)
+    if let previous, previous.kind == .server {
+      try setNextLook(now, of: previous.id)
+    }
     return DeployID(rawValue: id)
   }
 
@@ -313,6 +310,17 @@ extension ReadTx {
   public func isDeployed(_ release: ReleaseID) throws -> Bool {
     try db.value("SELECT EXISTS (SELECT 1 FROM deploys WHERE release_id = \(release.rawValue))")
       ?? false
+  }
+
+  /// Whether an app's release is live and registered, and no deploy yet. A server's has no installs, and is a deploy by its
+  /// first production process alone.
+  public func isReadyToDeploy(_ release: ReleaseID) throws -> Bool {
+    try db.value(
+      """
+      SELECT registered_at IS NOT NULL AND live_at IS NOT NULL
+      AND NOT EXISTS (SELECT 1 FROM deploys WHERE release_id = releases.id)
+      FROM releases WHERE id = \(release.rawValue)
+      """) ?? false
   }
 
   /// The reports the worker has not read.

@@ -12,11 +12,6 @@ func listedFindings(_ server: Server, token: String) async throws -> [ListedWork
   try await work(server, token: token).filter { $0.kind == .finding }
 }
 
-/// Waits until the start's passes ran.
-func waitForTheStartPasses(_ server: Server) async throws {
-  try await waitForJournal(server, #""msg":"serve: caught up""#)
-}
-
 /// `count` exit records of the group crashing in `method`, each of a process of its own: the pids from `firstPid` up.
 func crashes(_ count: Int, method: String = "save", firstPid: Int32 = 1) -> [API.AndroidExit] {
   (0..<count).map { javaCrash(pid: firstPid + Int32($0), message: "x", method: method) }
@@ -370,6 +365,51 @@ private func waitForState(_ notify: FakeNotifySocket, _ state: String, count: In
   }
 }
 
+/// A sweep may take longer than the watchdog's time, as after a long stop: serve feeds it after each page, where a tick
+/// feeds it once a second and only once its passes ended.
+@Test func eachPageOfTheSweepFeedsTheWatchdog() async throws {
+  try await withFolder { folder in
+    try await withServer(in: folder) { server in
+      _ = try await createProject(server, "shop")
+      _ = try command([
+        "sqlite3", "-bail", server.folder.appending(path: "vigil.db").path,
+        """
+        WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 120000)
+        INSERT INTO batches SELECT 1, i, i FROM n
+        """,
+      ])
+    }
+    try await withFakeNotifySocket(in: folder) { notify in
+      try await withServer(in: folder, environment: ["NOTIFY_SOCKET=\(notify.path)"]) { server in
+        let began = ContinuousClock.now
+        try await waitForTheStartPasses(server)
+        let line = try server.journal().first { $0.contains(#""msg":"sweep""#) }
+        let sweep = try JSONDecoder().decode(SweepLine.self, from: Data(try #require(line).utf8))
+        #expect(sweep.batches == 120_000)
+        #expect(sweep.pages >= 30, "too few to tell them from the ticks")
+        #expect(sweep.longestStep > 0)
+        #expect(sweep.duration >= sweep.longestStep)
+        try await waitForState(notify, "WATCHDOG=1", count: sweep.pages)
+        #expect(ContinuousClock.now - began < .seconds(sweep.pages), "the ticks fed as many")
+      }
+    }
+  }
+}
+
+/// What a test reads of the journal's line.
+private struct SweepLine: Decodable {
+  var batches: Int
+  var pages: Int
+  var duration: Int
+  var longestStep: Int
+
+  enum CodingKeys: String, CodingKey {
+    case batches, pages
+    case duration = "duration_ms"
+    case longestStep = "longest_step_ms"
+  }
+}
+
 @Test func aNotifySocketThatTakesNothingIsJournaledWithItsNameAndWhy() async throws {
   try await withFolder { folder in
     let absent = folder.appending(path: "absent").path
@@ -431,7 +471,7 @@ func unsettledFindings(_ server: Server, _ credentials: Credentials) async throw
   try await timeline(
     findingOneOfTwo(credentials) { server in
       try await must(server, token: await credentials.agent, ["fix", "--id", "1", "--commit", c9])
-      // 3.0 decides before any registration names its commits, so it judges no fix
+      // 3.0's registration names other commits than c9 until its verdict, so that judges no fix by c9
       try await launches(server, key: await credentials.key, version: "3.0", count: 110)
     } + [
       (

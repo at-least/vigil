@@ -66,10 +66,11 @@ private func compared(
   let minutes = deploy.watched.comparedMinutes(at: now)
   func compared(_ comparison: ComparedDeploy.Comparison?) -> ComparedDeploy {
     ComparedDeploy(
-      id: deploy.id, version: deploy.version, build: deploy.build, at: deploy.watched.at,
+      id: deploy.id, version: deploy.version, build: deploy.build, watched: deploy.watched,
       previousWithin: deploy.previousAt.flatMap {
         minutes.before.contains($0.minute) ? $0 : nil
-      }, verification: deploy.verification, comparison: comparison)
+      }, verification: deploy.verification, keptFrom: startOfKept(now: now),
+      comparison: comparison)
   }
   // the time before begins first
   guard minutes.before.lowerBound >= keptFrom else { return compared(nil) }
@@ -111,12 +112,15 @@ func standingLines(_ tx: ReadTx, of projects: [DeployedProject], now: Timestamp)
       services: try services.map { service, newest in
         ServiceFacts(
           name: service.name, lastBatchAt: service.lastBatchAt, hasDeploy: newest != nil,
-          unsymbolicatedWeek: try tx.unsymbolicated(service: service.id, minutes: week).map {
+          unregistered: unregistered(gaps, of: service.name, project: project.slug),
+          unsymbolicatedWeek: try tx.unsymbolicated(
+            service: service.id, minutes: week, gaps: missingFiles(gaps, of: service.name)
+          ).map {
             UnsymbolicatedWeek(
-              $0.errors, lastMinute: $0.lastMinute,
+              errors: $0.errors, missing: $0.missing, awaited: $0.awaited,
+              lastMinute: $0.lastMinute,
               newestUnreadable: try tx.newestReportOfAnUnreadableFile(
-                service: service.id, since: week.lowerBound),
-              gaps: missingFiles(gaps, of: service.name))
+                service: service.id, since: week.lowerBound))
           },
           newestPastTheNames: try tx.newestPastTheOperationNames(
             of: service.id, minutes: week, limit: maxNewestNames),
@@ -133,6 +137,26 @@ func standingLines(_ tx: ReadTx, of projects: [DeployedProject], now: Timestamp)
     backlog: Backlog(
       waiting: try tx.waitingReports(), oldestWaitingAt: try tx.oldestWaitingReport(),
       failed: try tx.failedReports()), projects: facts, now: now)
+}
+
+/// The app's releases that a gap says run unregistered. A server's are deploys all the same, which the setup item alone
+/// names.
+private func unregistered(_ gaps: [Gap], of service: String, project: String)
+  -> UnregisteredReleases?
+{
+  guard ServiceKind(named: service) == .app else { return nil }
+  let owed = gaps.compactMap { gap -> (release: ReleaseName, step: String)? in
+    if case .notRegistered(service, let version, let build) = gap {
+      (ReleaseName(version: version, build: build), gap.step(project: project))
+    } else {
+      nil
+    }
+  }
+  return owed.last.map { last in
+    UnregisteredReleases(
+      newest: Listed(owed.suffix(maxNewestNames).reversed().map(\.release), of: owed.count),
+      step: last.step)
+  }
 }
 
 /// The symbol files a release step of the service still owes.

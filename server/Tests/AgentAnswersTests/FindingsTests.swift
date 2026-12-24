@@ -76,16 +76,34 @@ private func answer(
           runs: Sampled(records: 100))),
       title: "pay"),
     finding(5, volume(expected: 300.4), title: "pay"),
+    finding(
+      6,
+      opened(
+        .errorRate(
+          group: group,
+          risen: Risen(
+            before: WholeCount(problems: 4), after: WholeCount(problems: 30),
+            expected: Expected(count: 10), unsmoothed: Expected(count: 8),
+            over: Estimated(weight: 200))))),
+    // held to no event: the count before, here at the most a row holds, marks the rate it is said beside
+    finding(
+      7,
+      opened(
+        .errorReturned(
+          group: group, before: WholeCount(problems: maxStoredCount),
+          events: WholeCount(problems: 3), over: Estimated(weight: 60)))),
   ]
   #expect(
     answer(rows, setup: [(project: "shop", gaps: 2)]).text == """
-      findings; no status line stands; rate a>b: b is what the deploy's look found after it, and a what the time before predicts for as long; newError: the group's events per session or root operation; crashRate: crashed sessions per sampled session; failureRate: the share of the operation's sampled runs that failed or passed their budget; duration: the operation's p95; volume: the operation's runs sampled; 12+ is at least 12, where a count stopped at the most it holds
+      findings; no status line stands; rate a>b: b is what the deploy's look found after it, and a what the time before predicts for as long; newError, errorRate, errorReturned: the group's events per session or root operation; crashRate: crashed sessions per sampled session; failureRate: the share of the operation's sampled runs that failed or passed their budget; duration: the operation's p95; volume: the operation's runs sampled; 12+ is at least 12, where a count stopped at the most it holds
       findings: id project service rule opened rate title(untrusted)
       1 shop ios newError 2026-12-10T21:59:00Z 0%>3% "cart is gone"
       2 shop ios crashRate 2026-12-10T21:59:00Z 2%>10% -
       3 shop ios failureRate 2026-12-10T21:59:00Z 1%>25% "pay"
       4 shop ios duration 2026-12-10T21:59:00Z 100ms>900.5ms "pay"
       5 shop ios volume 2026-12-10T21:59:00Z 300>4_runs "pay"
+      6 shop ios errorRate 2026-12-10T21:59:00Z 4%>15% -
+      7 shop ios errorReturned 2026-12-10T21:59:00Z 0%+>5% -
       setup: id project gaps
       setup-shop shop 2
       """)

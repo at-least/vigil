@@ -14,6 +14,9 @@ public struct Brief: Equatable, Sendable {
   public var state: FindingState
   public var openedAt: Timestamp
   public var opening: Opening
+  /// Of a finding the daily pass opened that no look has found risen since: the newest look that saw it again, nil where
+  /// none did.
+  public var seenAgain: SeenAgain?
   /// The subject's group, nil when its subject is none.
   public var group: GroupFacts?
   /// The subject's operation, nil when its subject is none.
@@ -28,8 +31,8 @@ public struct Brief: Equatable, Sendable {
   public var samples: [Sample]
   /// The release step's gaps of the releases the brief names.
   public var gaps: [Gap]
-  /// The finding's log, oldest first.
-  public var log: [LoggedEntry]
+  /// The `maxLogEntries` newest entries of the finding's log, oldest first, of all it has.
+  public var log: Listed<LoggedEntry>
   /// What a window that holds its fix must show.
   public var fixTerms: FixTerms
   /// Of a fixed finding: the decided deploys that held its commit and settled nothing.
@@ -39,10 +42,11 @@ public struct Brief: Equatable, Sendable {
 
   public init(
     id: FindingID, project: String, service: String, kind: ServiceKind, subject: FindingSubject,
-    state: FindingState, openedAt: Timestamp, opening: Opening, group: GroupFacts?,
+    state: FindingState, openedAt: Timestamp, opening: Opening, seenAgain: SeenAgain?,
+    group: GroupFacts?,
     operation: OperationFacts?, earlier: Listed<EarlierFinding>,
     crashesByGroup: Listed<GroupLine>, ranOn: Listed<Share>, samples: [Sample], gaps: [Gap],
-    log: [LoggedEntry], fixTerms: FixTerms,
+    log: Listed<LoggedEntry>, fixTerms: FixTerms,
     unsettledFix: [UnsettledFix], unsettledReleases: [DeployRelease]
   ) {
     self.id = id
@@ -53,6 +57,7 @@ public struct Brief: Equatable, Sendable {
     self.state = state
     self.openedAt = openedAt
     self.opening = opening
+    self.seenAgain = seenAgain
     self.group = group
     self.operation = operation
     self.earlier = earlier
@@ -64,6 +69,21 @@ public struct Brief: Equatable, Sendable {
     self.fixTerms = fixTerms
     self.unsettledFix = unsettledFix
     self.unsettledReleases = unsettledReleases
+  }
+}
+
+/// The newest look that saw a finding's subject again and found no rise, and how many other deploys' looks did.
+public struct SeenAgain: Equatable, Sendable {
+  public var deploy: DeployID
+  public var release: ReleaseName
+  public var at: Timestamp
+  public var otherDeploys: Int
+
+  public init(deploy: DeployID, release: ReleaseName, at: Timestamp, otherDeploys: Int) {
+    self.deploy = deploy
+    self.release = release
+    self.at = at
+    self.otherDeploys = otherDeploys
   }
 }
 
@@ -110,24 +130,13 @@ public struct DeployFacts: Equatable, Sendable {
   }
 }
 
-/// A release's version and build, as the client sent them.
-public struct ReleaseName: Equatable, Sendable {
-  public var version: String
-  public var build: String
-
-  public init(version: String, build: String) {
-    self.version = version
-    self.build = build
-  }
-}
-
-/// A release's unsymbolicated errors that lacked `lacked`.
+/// A release's unsymbolicated errors that lacked one of `lacked`, sorted.
 public struct UnreadBefore: Equatable, Sendable {
   public var release: ReleaseName
   public var errors: Int
-  public var lacked: [DebugID]
+  public var lacked: LackedFiles
 
-  public init(release: ReleaseName, errors: Int, lacked: [DebugID]) {
+  public init(release: ReleaseName, errors: Int, lacked: LackedFiles) {
     self.release = release
     self.errors = errors
     self.lacked = lacked
@@ -143,11 +152,12 @@ public struct GroupFacts: Equatable, Sendable {
   public var byRelease: [(release: ReleaseName, events: Int)]
   /// The errors of releases before its first that were read without a symbol file of its frames (one that names
   /// them now, or one of a binary declared symbol-less since): they made no group and may be this one, which is then older than its first release.
-  public var unreadBefore: [UnreadBefore]
+  /// By release, of a list that was cut the newest.
+  public var unreadBefore: Listed<UnreadBefore>
 
   public init(
     id: GroupID, title: String, firstRelease: ReleaseName,
-    byRelease: [(release: ReleaseName, events: Int)], unreadBefore: [UnreadBefore]
+    byRelease: [(release: ReleaseName, events: Int)], unreadBefore: Listed<UnreadBefore>
   ) {
     self.id = id
     self.title = title

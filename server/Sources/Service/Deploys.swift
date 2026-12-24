@@ -8,8 +8,12 @@ public import Verify
 public struct LookedAt: Equatable, Sendable {
   public var deploy: DeployID
   public var look: Look
-  /// The findings its verdict opened.
+  /// The findings it opened.
   public var opened: [FindingID]
+  /// How many regressions it found, those it counted alone among them.
+  public var found: Int
+  /// How many of them no finding names (`maxNamedOfARule`).
+  public var leftOut: Int
 }
 
 /// What one due deploy's look did.
@@ -30,6 +34,14 @@ struct LookNotPutOff: Error, CustomStringConvertible {
   }
 }
 
+/// What a registration stored.
+public struct RegisteredRelease: Equatable, Sendable {
+  /// Newest first.
+  public var commits: [CommitSHA]
+  /// The deploy it made of an app's release that was live already.
+  public var deploy: DeployID?
+}
+
 /// A registration refused, worded once by HTTP.
 public enum RegistrationRefusal: Error, Equatable, Sendable {
   case noProject(slug: String)
@@ -39,21 +51,27 @@ public enum RegistrationRefusal: Error, Equatable, Sendable {
   case storage(String)
 }
 
+/// The most deploys one pass looks at, a guess: the tick feeds the watchdog after them, and a look that may decide reads an
+/// operation's minutes for each name (server/SPEC.md 6.4), which takes seconds of a service with `maxOperationNames` of them.
+/// So many of those end about when a pass is said to run long, and well before `WatchdogSec` (deploy/vigil.service); of
+/// looks that take milliseconds the ticks make thousands an hour all the same.
+let looksPerPass = 3
+
 extension Service {
-  /// Looks at each deploy whose verification is due at `now`, each in a write transaction of its own: sets its next
-  /// look and opens the findings of the new and returned errors it sees, or decides it, settles each regression of
-  /// its verdict with the findings of its subject, and judges the fixes it brought. A deploy whose look fails is
+  /// Looks at the deploys whose verification is due at `now`, the longest due first and `looksPerPass` at the most (the
+  /// next tick's pass looks at the rest). Each look reads its windows on a snapshot, beside the writer, and does what
+  /// follows in a write transaction of its own: sets its next look and opens the findings of the new and returned errors
+  /// it sees, or decides it, settles each regression of its verdict with the findings of its subject as they are then,
+  /// and judges the fixes it brought. A deploy whose look fails is
   /// looked at again an hour later, and the next is looked at. `did` is told each deploy's outcome once it is committed,
   /// a failed look's next one too, so where a later one ends the pass, those before it are said all the same. A failed
   /// look whose next one cannot be written ends the pass with a `LookNotPutOff`.
   public func verifyDue(now: Timestamp, did: (VerifyOutcome) -> Void) async throws {
-    for deploy in try await store.read({ tx in try tx.dueDeploys(now: now) }) {
+    for deploy in try await store.read({ tx in try tx.dueDeploys(now: now, limit: looksPerPass) }) {
       let outcome: VerifyOutcome
       do {
-        outcome = .looked(
-          try await store.write { tx in
-            try lookAt(try tx.read.dueDeploy(deploy), now: now, tx: tx)
-          })
+        let seen = try await store.read { tx in try seen(of: deploy, now: now, tx: tx) }
+        outcome = .looked(try await store.write { tx in try concludeLook(seen, now: now, tx: tx) })
       } catch let stop as CancellationError {
         throw stop
       } catch let failure {
@@ -72,14 +90,15 @@ extension Service {
     }
   }
 
-  /// Registers a release's commits, newest first, and fills the ranges of its deploy and the one after it.
+  /// Registers a release's commits, newest first, fills the ranges of its deploy and the one after it, and makes an app's
+  /// release that was live already a deploy.
   public func register(
     slug: String, service name: String, version: String, build: String, commits text: String,
     now: Timestamp
-  ) async throws(RegistrationRefusal) -> [CommitSHA] {
+  ) async throws(RegistrationRefusal) -> RegisteredRelease {
     let commits = try parseCommits(text)
     do {
-      try await store.write { tx in
+      let deploy = try await store.write { tx in
         guard let project = try tx.read.project(slug: slug) else {
           throw RegistrationRefusal.noProject(slug: slug)
         }
@@ -89,81 +108,143 @@ extension Service {
         for deploy in try tx.read.deploysRangedBy(release: release) {
           try tx.setRange(range(try tx.read.rangeInputs(of: deploy)), of: deploy)
         }
+        return try tx.deployWhereReady(release, at: now)
       }
+      return RegisteredRelease(commits: commits, deploy: deploy)
     } catch let refusal as RegistrationRefusal {
       throw refusal
     } catch {
       throw .storage(String(describing: error))
     }
-    return commits
   }
 }
 
-private func lookAt(_ deploy: DueDeploy, now: Timestamp, tx: WriteTx) throws -> LookedAt {
+/// What a look read of a deploy's windows.
+struct LookSeen: Sendable {
+  var deploy: DueDeploy
+  var after: ClosedRange<Int64>
+  var groups: WindowGroups
+  var windows: Windows
+  var mayDecide: Bool
+}
+
+/// The reads of a look that grow with what the deploy's windows hold: none of them needs the writer.
+func seen(of id: DeployID, now: Timestamp, tx: ReadTx) throws -> LookSeen {
+  let deploy = try tx.dueDeploy(id)
   let minutes = deploy.watched.windowMinutes(at: now)
-  let exposures = try tx.read.exposures(
+  let exposures = try tx.exposures(
     service: deploy.serviceID, release: deploy.releaseID, before: minutes.before,
     after: minutes.after)
-  let groups = try tx.read.groupWindowCounts(
+  let groups = try tx.windowGroups(
     deploy: deploy.id, release: deploy.releaseID, before: minutes.before,
-    after: minutes.after)
+    after: minutes.after, newOfAKind: maxNamedOfAGroupKind)
   let holdsAWholeDay =
     deploy.watched.kind == .server && deploy.watched.isWholeDay(at: now)
     ? servedTheDay(
       exposures.after.units.estimated,
-      of: try tx.read.exposedUnits(service: deploy.serviceID, minutes: minutes.after).estimated)
+      of: try tx.exposedUnits(service: deploy.serviceID, minutes: minutes.after).estimated)
     : false
-  let fixes = try broughtFixes(
-    by: deploy, groups: groups, after: minutes.after, holdsAWholeDay: holdsAWholeDay, tx: tx)
   var windows = Windows(
     service: deploy.serviceID, before: exposures.before, after: exposures.after,
-    groups: groups.map {
+    groups: groups.read.map {
       GroupCount(
         group: $0.group, isNew: $0.isNew, wasVerified: $0.wasVerified,
         before: WholeCount(problems: $0.before), after: WholeCount(problems: $0.after))
     },
-    pendingReports: try tx.read.pendingReports(release: deploy.releaseID, minutes: minutes.after),
-    unsymbolicated: try tx.read.unsymbolicated(release: deploy.releaseID, minutes: minutes.after),
+    pendingReports: try tx.pendingReports(release: deploy.releaseID, minutes: minutes.after),
+    unsymbolicated: try tx.unsymbolicated(release: deploy.releaseID, minutes: minutes.after),
     aFixNeedsMore: false, holdsAWholeDay: holdsAWholeDay)
-  let waitsFor = fixes.filter {
-    isWorthWaitingFor(
-      fixOf: $0.finding.evidence, outcome: $0.finding.groupOutcome, by: deploy.id,
-      after: exposures.after, held: $0.seen, unsymbolicated: windows.unsymbolicated,
-      elapsed: deploy.watched.elapsed(at: now))
-  }.map(\.finding.id)
-  windows.aFixNeedsMore = !waitsFor.isEmpty
   let mayDecide = mayDecide(deploy.watched, now: now, windows: windows)
   // the one read of a look that grows with the minutes of every operation, for the looks that may judge them
   if !deploy.watched.isBaseline, mayDecide {
-    windows.operations = try tx.read.operationWindows(
+    windows.operations = try tx.operationWindows(
       service: deploy.serviceID, release: deploy.releaseID, before: minutes.before,
       after: minutes.after)
   }
+  return LookSeen(
+    deploy: deploy, after: minutes.after, groups: groups, windows: windows, mayDecide: mayDecide)
+}
+
+/// What a look does with what it read: the findings and the fixes it settles are read here, in the write that moves them.
+func concludeLook(_ read: LookSeen, now: Timestamp, tx: WriteTx) throws -> LookedAt {
+  // a next deploy made since the read ends a server's window, and has it looked at again at once
+  let isAsRead = try tx.read.dueDeploy(read.deploy.id) == read.deploy
+  let seen = isAsRead ? read : try seen(of: read.deploy.id, now: now, tx: tx.read)
+  let deploy = seen.deploy
+  var windows = seen.windows
+  let fixes = try broughtFixes(
+    by: deploy, groups: seen.groups.read, after: seen.after, holdsAWholeDay: windows.holdsAWholeDay,
+    tx: tx)
+  let waitsFor = fixes.filter {
+    isWorthWaitingFor(
+      fixOf: $0.finding.evidence, outcome: $0.finding.groupOutcome, by: deploy.id,
+      after: windows.after, held: $0.seen, unsymbolicated: windows.unsymbolicated,
+      elapsed: deploy.watched.elapsed(at: now))
+  }.map(\.finding.id)
+  windows.aFixNeedsMore = !waitsFor.isEmpty
   let look = look(deploy.watched, now: now, windows: windows)
-  let evidence: Evidence
+  let (evidence, found) =
+    switch look {
+    case .wait(_, let evidence, let found), .decide(_, let evidence, let found): (evidence, found)
+    }
+  let settling = try settling(
+    found, of: deploy, groups: seen.groups, tx: tx)
   switch look {
-  case .wait(let next, let found):
+  case .wait(let next, _, _):
+    // it finds new and returned errors alone, and a returned one has the finding it was verified by
     try tx.setVerification(
-      .watching(nextLookAt: next, waitsFor: mayDecide ? waitsFor : []), of: deploy.id)
-    evidence = found
-  case .decide(let verdict, let decided):
-    try tx.setVerification(.decided(verdict: verdict, evidence: decided), of: deploy.id)
-    evidence = decided
+      .watching(
+        nextLookAt: next, waitsFor: seen.mayDecide ? waitsFor : [],
+        newErrorsLeftOut: settling.newErrorsLeftOut, lastLook: evidence), of: deploy.id)
+  case .decide(let verdict, _, _):
+    try tx.setVerification(
+      .decided(verdict: verdict, evidence: evidence, found: settling.asFound), of: deploy.id)
   }
   // before the regressions: one of a fault whose fix this verdict verifies is a finding of its own, where logged on the
   // fixed one it would go with it
   if case .decide = look {
     for fix in fixes {
-      try judge(fix, of: deploy, evidence: evidence, now: now, tx: tx)
+      try judge(fix, of: deploy, evidence: evidence, found: found, now: now, tx: tx)
     }
   }
   var opened: [FindingID] = []
-  for regression in evidence.regressions {
+  for regression in settling.named {
     if let finding = try settle(regression, of: deploy, evidence: evidence, now: now, tx: tx) {
       opened.append(finding)
     }
   }
-  return LookedAt(deploy: deploy.id, look: look, opened: opened)
+  return LookedAt(
+    deploy: deploy.id, look: look, opened: opened,
+    found: settling.counts.reduce(0) { $0 + $1.found },
+    leftOut: settling.counts.reduce(0) { $0 + $1.leftOut })
+}
+
+/// Which of a look's regressions meet a finding or open one, by what the findings name.
+private func settling(
+  _ found: [Regression], of deploy: DueDeploy, groups: WindowGroups, tx: WriteTx
+) throws -> Settling {
+  let namedOperations =
+    found.contains { if case .operation = $0.subject { true } else { false } }
+    ? try tx.read.namedOperations(of: deploy.serviceID) : []
+  // lookup: asked of each regression alone
+  let read = Dictionary(uniqueKeysWithValues: groups.read.map { ($0.group, $0) })
+  // a baseline finds nothing, whatever new errors were counted
+  let unread = deploy.watched.isBaseline ? .none : groups.unread
+  return Settling(found, unread: unread) { regression in
+    switch regression.subject {
+    case .group(let id, _):
+      guard let group = read[id] else {
+        fatalError("a look found \(regression) of a group it did not read")
+      }
+      return KnownSubject(kind: group.kind, isNamed: group.isNamed)
+    case .operation:
+      return KnownSubject(
+        kind: .operation,
+        isNamed: namedOperations.contains { $0.isOfTheSameFault(as: regression.subject) })
+    // a service has one, so its rule always has room for it
+    case .crashRate: return KnownSubject(kind: .crashOrHang, isNamed: false)
+    }
+  }
 }
 
 /// What a look's regression does to the findings of its subject: an open or fixed one notes it, a verified one is
@@ -175,7 +256,7 @@ private func settle(
   let found = FindingEvidence.regression(regression, deploy: deploy.id)
   func open() throws -> FindingID {
     try tx.openFinding(
-      project: deploy.projectID, regression: regression, deploy: deploy.id, verdict: evidence,
+      project: deploy.projectID, regression: regression, deploy: deploy.id, look: evidence,
       by: vigil, at: now)
   }
   guard
@@ -197,9 +278,11 @@ private func settle(
   case .openFinding:
     return try open()
   case .logRecurrence:
-    try tx.log(.recurred(evidence, deploy: deploy.id), on: newest.id, by: vigil, at: now)
+    try tx.log(
+      .recurred(evidence, found: regression, deploy: deploy.id), on: newest.id, by: vigil, at: now)
   case .reopen:
-    try tx.log(.recurred(evidence, deploy: deploy.id), on: newest.id, by: vigil, at: now)
+    try tx.log(
+      .recurred(evidence, found: regression, deploy: deploy.id), on: newest.id, by: vigil, at: now)
     // a later dismissal holds at the rate it reopened at
     try tx.standFor(found, finding: newest.id)
     try tx.move(newest.id, to: .open, by: vigil, at: now)
@@ -210,6 +293,7 @@ private func settle(
 /// A fixed finding whose commit a deploy's release holds, with what the window after held of its subject.
 private struct BroughtFix {
   var finding: StoredFinding
+  var fix: DeclaredFix
   var seen: SubjectSeen
 }
 
@@ -220,9 +304,8 @@ private func broughtFixes(
 ) throws -> [BroughtFix] {
   // the build holds the fix only when its own registered commits do: a range says what changed since the previous
   // deploy, and an old build deployed after a newer one holds none of the newer one's commits
-  let held = try tx.read.registeredCommits(of: deploy.releaseID) ?? []
-  return try tx.read.fixedFindings(service: deploy.serviceID).compactMap { finding in
-    guard case .fixed(let commit, _, _) = finding.state, held.contains(commit) else { return nil }
+  try tx.read.fixedFindings(service: deploy.serviceID, heldBy: deploy.releaseID).map {
+    finding, fix in
     var seen = SubjectSeen()
     switch finding.subject {
     case .group(let group, _):
@@ -238,30 +321,33 @@ private func broughtFixes(
       }
     case .crashRate: break
     }
-    return BroughtFix(finding: finding, seen: seen)
+    return BroughtFix(finding: finding, fix: fix, seen: seen)
   }
 }
 
 /// Judges a fix this deploy brought on its decided window after.
 private func judge(
-  _ fix: BroughtFix, of deploy: DueDeploy, evidence: Evidence, now: Timestamp, tx: WriteTx
+  _ fix: BroughtFix, of deploy: DueDeploy, evidence: Evidence, found: [Regression],
+  now: Timestamp, tx: WriteTx
 ) throws {
   let finding = fix.finding
-  let event: FindingEvent
+  let state: FindingState
   let judgment = judgeFix(
     of: finding.subject, evidence: finding.evidence, outcome: finding.groupOutcome, by: deploy.id,
-    seen: evidence, held: fix.seen)
+    seen: evidence, found: found, held: fix.seen)
   switch judgment {
   case .waiting: return
-  case .verified: event = .verify(byDeploy: deploy.id)
+  case .verified: state = fix.fix.verified(byDeploy: deploy.id, at: now)
   case .recurred:
-    event = .recur
+    state = fix.fix.recurred()
     // an earlier look may have logged it with a new or returned error
     if try !tx.read.hasSettled(finding.id, by: deploy.id) {
-      try tx.log(.recurred(evidence, deploy: deploy.id), on: finding.id, by: vigil, at: now)
+      let ofItsFault = found.first { $0.subject.isOfTheSameFault(as: finding.subject) }
+      try tx.log(
+        .recurred(evidence, found: ofItsFault, deploy: deploy.id), on: finding.id, by: vigil,
+        at: now)
     }
   }
-  let state = try next(finding.state, event, now: now)
   try tx.move(finding.id, to: state, by: vigil, at: now)
 }
 

@@ -320,32 +320,33 @@ public struct Blobs: Sendable {
   }
 
   /// Deletes the dated bodies' directories (`<kind>/<project>/YYYY/MM/DD`) of the days before `day`, days since the
-  /// epoch in UTC, and calls `deleted` after each, so where one cannot be deleted those before it are known; a name that
-  /// is no date is left alone.
+  /// epoch in UTC, and calls `deleted` after each, so where one cannot be deleted, or its task is cancelled, those before it
+  /// are known; a name that is no date is left alone.
   public func deleteDays(before day: Int64, deleted: () -> Void) throws {
     for kind in DatedBody.allCases {
       for project in try names(in: root.appending(path: kind.rawValue)) {
         let projectFolder = root.appending(path: "\(kind.rawValue)/\(project)")
         for year in try names(in: projectFolder) {
-          var deletedInYear = false
+          guard let y = Int64(year), (0...9_999).contains(y) else { continue }
           for month in try names(in: projectFolder.appending(path: year)) {
-            var deletedInMonth = false
+            guard let m = Int64(month), (1...12).contains(m) else { continue }
             for date in try names(in: projectFolder.appending(path: "\(year)/\(month)")) {
-              guard let y = Int64(year), let m = Int64(month), let d = Int64(date),
-                (1...12).contains(m), (1...31).contains(d), (0...9_999).contains(y),
+              guard let d = Int64(date), (1...31).contains(d),
                 daysSinceEpoch(year: y, month: m, day: d) < day
               else { continue }
+              // asked before a day and not after it, so no folder that a stop left empty waits for its month's end
+              try Task.checkCancellation()
               try FileManager.default.removeItem(
                 at: projectFolder.appending(path: "\(year)/\(month)/\(date)"))
               deleted()
-              deletedInMonth = true
             }
-            if deletedInMonth {
+            // a month or a year is tried once all of it is before `day`, whichever pass emptied it: a body may be on its way
+            // into one that is not over, and would go with the folder
+            if daysSinceEpoch(year: m == 12 ? y + 1 : y, month: m % 12 + 1, day: 1) <= day {
               try removeIfEmpty(projectFolder.appending(path: "\(year)/\(month)"))
-              deletedInYear = true
             }
           }
-          if deletedInYear {
+          if daysSinceEpoch(year: y + 1, month: 1, day: 1) <= day {
             try removeIfEmpty(projectFolder.appending(path: year))
           }
         }
@@ -353,7 +354,6 @@ public struct Blobs: Sendable {
     }
   }
 
-  /// Removes a month's or a year's folder the sweep emptied, so the folders do not outnumber the days kept.
   private func removeIfEmpty(_ folder: URL) throws {
     if try names(in: folder).isEmpty {
       try FileManager.default.removeItem(at: folder)

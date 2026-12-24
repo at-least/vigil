@@ -1,19 +1,15 @@
 public import Domain
 
-/// What moves a finding.
+/// What an agent moves a finding by.
 public enum FindingEvent: Equatable, Sendable {
   case fix(commit: CommitSHA, by: TokenName)
   case dismiss(reason: String, by: TokenName)
   case reopen
-  /// A deploy that brought the fix decided with no recurrence.
-  case verify(byDeploy: DeployID)
-  /// Its subject came back.
-  case recur
 }
 
-/// The one transition of a finding: open → fixed → verified, plus dismissed, which reopen undoes; a recurrence
-/// reopens a fix. No state is a dead end: an open, fixed or verified finding can be dismissed, a dismissed one
-/// reopened or fixed.
+/// An agent's transition of a finding: open → fixed, plus dismissed, which reopen undoes. A verdict alone moves a fixed one
+/// on (`DeclaredFix.verified`, `DeclaredFix.recurred`). No state is a dead end: an open, fixed or verified finding can be
+/// dismissed, a dismissed one reopened or fixed.
 public func next(_ state: FindingState, _ event: FindingEvent, now: Timestamp) throws(Refusal)
   -> FindingState
 {
@@ -30,13 +26,18 @@ public func next(_ state: FindingState, _ event: FindingEvent, now: Timestamp) t
     return .open
   case (_, .reopen):
     throw .reopenOfAFindingNotDismissed
-  case (.fixed, .verify(let deploy)):
-    return .verified(byDeploy: deploy, at: now)
-  case (.fixed, .recur):
-    return .open
-  case (_, .verify), (_, .recur):
-    return state
   }
+}
+
+/// A verdict's transitions of a finding, of a fixed one alone, as they take what its state holds.
+extension DeclaredFix {
+  /// `deploy` brought the fix, and decided with no recurrence.
+  public func verified(byDeploy deploy: DeployID, at now: Timestamp) -> FindingState {
+    .verified(byDeploy: deploy, at: now)
+  }
+
+  /// Its subject came back.
+  public func recurred() -> FindingState { .open }
 }
 
 /// What a regression does to a dismissed finding of its subject.
@@ -62,14 +63,16 @@ public func afterDismissal(of dismissed: FindingEvidence, regression: Regression
   }
   let isPast: Bool
   switch (found, regression) {
-  case (.crashRate, _):
+  case (.crashRate, .crashRate):
     return .openAnew
-  case (.newError, _), (.errorReturned, _):
+  case (.newError, .newError), (.newError, .errorReturned), (.newError, .errorRate),
+    (.errorReturned, .newError), (.errorReturned, .errorReturned), (.errorReturned, .errorRate):
     isPast = isRateRise(regression)
-  case (.errorRate(_, let level), _):
-    guard let (events, over) = groupEvents(of: regression) else { return .openAnew }
-    // the rate it was dismissed at, over this window's estimated units
-    isPast = rose(events, expected: Expected(level.after).rescaled(from: level.over, to: over))
+  case (.errorRate(_, let level), .newError(_, let events, let over)),
+    (.errorRate(_, let level), .errorReturned(_, _, let events, let over)):
+    isPast = isPastTheLevel(level, events, over: over)
+  case (.errorRate(_, let level), .errorRate(_, let risen)):
+    isPast = isPastTheLevel(level, risen.after, over: risen.over)
   case (.failureRate(_, _, let level), .failureRate(_, let risen, let origins)):
     // each origin past its own, as their shares of the runs, and their rates, move between windows
     let expected = origins.map { expectedFailures(of: level, { $0.after.runs }, in: $0.after) }
@@ -80,22 +83,21 @@ public func afterDismissal(of dismissed: FindingEvidence, regression: Regression
     isPast = fell(runs, expected: Expected(level).rescaled(from: levelOver, to: sessions))
   case (.dailyVolume(_, _, _, _, let level), .dailyVolume(_, _, _, _, let days)):
     isPast = isPastTheLevel(level, days)
-  case (.failureRate, _), (.duration, _), (.volume, _), (.dailyVolume, _):
-    // no look pairs these: the store's `latestFinding` seeks one fault of one subject, and a service is an app or a
-    // server for good, so its volumes are all of one case
+  case (.newError, _), (.errorReturned, _), (.errorRate, _), (.crashRate, _), (.failureRate, _),
+    (.duration, _), (.volume, _), (.dailyVolume, _):
+    // no look pairs these: the store's `latestFinding` seeks one fault of one subject (a group, a service's crash rate,
+    // an operation's failures, slowness or volume), and a service is an app or a server for good, so its volumes are all
+    // of one case
     return .openAnew
   }
   return isPast ? .reopen : .note
 }
 
-/// A group's events in the look and the units they were counted over, nil of a rule of no group.
-private func groupEvents(of regression: Regression) -> (events: WholeCount, over: Estimated)? {
-  switch regression {
-  case .newError(_, let events, let over), .errorReturned(_, _, let events, let over):
-    (events, over)
-  case .errorRate(_, let risen): (risen.after, risen.over)
-  case .crashRate, .failureRate, .duration, .volume, .dailyVolume: nil
-  }
+/// Whether a group's events rose over the rate it was dismissed at, over this window's estimated units.
+private func isPastTheLevel(_ level: Risen<WholeCount>, _ events: WholeCount, over: Estimated)
+  -> Bool
+{
+  rose(events, expected: Expected(level.after).rescaled(from: level.over, to: over))
 }
 
 /// Whether a server's runs of a day fell under those of the day the volume was dismissed at, by origin.
@@ -122,8 +124,8 @@ public enum Settlement: Equatable, Sendable {
   case openFinding
   /// It logs `recurred` on that finding.
   case logRecurrence
-  /// It logs `recurred` on that dismissed finding, which reopens standing for the new rate: an error_rate finding of
-  /// its group from then on.
+  /// It logs `recurred` on that dismissed finding, which reopens standing for what this verdict found of its group or its
+  /// operation, by the rule that found it, from then on.
   case reopen
 }
 
@@ -144,13 +146,4 @@ public func settlement(
     case .openAnew: return .openFinding
     }
   }
-}
-
-/// Of the symbol files earlier errors lacked, those that may have kept this group's errors from being read: a file
-/// of a frame of the group (`named`: one that names it now, or one its declared symbol-less binary never gets), by
-/// its id; and any R8 mapping when a mapping names one, since each build has
-/// a mapping of its own id, so the same crash lacked another.
-public func mayHaveHidden(groupNamedBy named: [DebugID], lacked: [DebugID]) -> [DebugID] {
-  let isRetraced = named.contains { $0.kind == .r8Mapping }
-  return lacked.filter { named.contains($0) || (isRetraced && $0.kind == .r8Mapping) }
 }

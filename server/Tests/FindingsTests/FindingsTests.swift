@@ -8,15 +8,11 @@ let agent = TokenName(rawValue: "daily-agent")
 let commit = CommitSHA(rawValue: "c9c9c9c")
 let group = GroupID(rawValue: 1)
 
-@Test func eachStateMovesOrIsRefusedByEachEvent() throws {
+@Test func eachStateMovesOrIsRefusedByEachOfAnAgentsEvents() throws {
   let fixed = FindingState.fixed(commit: commit, declaredAt: now, by: agent)
   let verified = FindingState.verified(byDeploy: DeployID(rawValue: 4), at: now)
   let dismissed = FindingState.dismissed(reason: "a tester's device", by: agent, at: now)
   #expect(try next(.open, .fix(commit: commit, by: agent), now: now) == fixed)
-  #expect(try next(fixed, .verify(byDeploy: DeployID(rawValue: 4)), now: now) == verified)
-  #expect(try next(fixed, .recur, now: now) == .open)
-  #expect(try next(.open, .recur, now: now) == .open)
-  #expect(try next(.open, .verify(byDeploy: DeployID(rawValue: 4)), now: now) == .open)
   #expect(
     try next(verified, .dismiss(reason: "a tester's device", by: agent), now: now) == dismissed)
   #expect(try next(dismissed, .reopen, now: now) == .open)
@@ -29,6 +25,20 @@ let group = GroupID(rawValue: 1)
   }
   #expect(throws: Refusal.dismissalOfADismissedFinding) {
     try next(dismissed, .dismiss(reason: "again", by: agent), now: now)
+  }
+}
+
+/// A verdict moves by a fix, which only a fixed finding's state holds.
+@Test func aVerdictMovesAFixedFindingAlone() throws {
+  let fix = try #require(DeclaredFix(.fixed(commit: commit, declaredAt: now, by: agent)))
+  let later = now.adding(1)
+  let deploy = DeployID(rawValue: 4)
+  #expect(fix.verified(byDeploy: deploy, at: later) == .verified(byDeploy: deploy, at: later))
+  #expect(fix.recurred() == .open)
+  for state in [
+    .open, .verified(byDeploy: deploy, at: now), .dismissed(reason: "x", by: agent, at: now),
+  ] as [FindingState] {
+    #expect(DeclaredFix(state) == nil, "\(state)")
   }
 }
 
@@ -304,9 +314,8 @@ func counted(sampled: Int, estimated: Double) -> Counted {
       seen: Evidence(
         service: .app, lookedAt: now, before: Exposure(units: .whole(0), crashed: .whole(0)),
         after: Exposure(units: .whole(100), crashed: .whole(0)),
-        unitsToDecide: Sampled(records: 100),
-        regressions: again.map { [$0] } ?? [], unsymbolicated: .none, pendingReports: 0),
-      held: seen(runs(100)))
+        unitsToDecide: Sampled(records: 100), unsymbolicated: .none, pendingReports: 0),
+      found: again.map { [$0] } ?? [], held: seen(runs(100)))
   }
   #expect(judged(found, found: nil) == .waiting)
   #expect(judged(found, found: failureRate(after: 2, expected: 1)) == .recurred)
@@ -368,7 +377,7 @@ func judgeFix(_ found: FindingEvidence, _ operation: OperationCounts, sessions: 
     seen: Evidence(
       service: .app, lookedAt: now, before: Exposure(units: .whole(0), crashed: .whole(0)),
       after: Exposure(units: .whole(sessions), crashed: .whole(0)),
-      unitsToDecide: Sampled(records: 100), regressions: [], unsymbolicated: .none,
+      unitsToDecide: Sampled(records: 100), unsymbolicated: .none,
       pendingReports: 0), subject: seen(operation))
 }
 
@@ -523,7 +532,7 @@ func judgeFix(_ found: FindingEvidence, _ operation: OperationCounts, sessions: 
   let few = Evidence(
     service: .app, lookedAt: now, before: Exposure(units: .whole(0), crashed: .whole(0)),
     after: Exposure(units: .whole(50), crashed: .whole(0)),
-    unitsToDecide: minSessions, regressions: [], unsymbolicated: .none, pendingReports: 0)
+    unitsToDecide: minSessions, unsymbolicated: .none, pendingReports: 0)
   func judged(_ events: Int) -> FixJudgment {
     judgeFix(
       fixRule(of: logged, outcome: .loggedError), seen: few,
@@ -609,7 +618,7 @@ func judgeFix(_ found: FindingEvidence, _ operation: OperationCounts, sessions: 
   #expect(afterDismissal(of: new, regression: again) == .note)
   let crashes = opened(crashRate(after: 20, expected: 5))
   #expect(
-    afterDismissal(of: crashes, regression: regression(1)) == .openAnew)
+    afterDismissal(of: crashes, regression: crashRate(after: 40, expected: 5)) == .openAnew)
 }
 
 /// A fix of a finding whose group, if it is of one, holds errors of `outcome`.
@@ -622,7 +631,7 @@ func judgeFix(
     seen: Evidence(
       service: .app, lookedAt: now, before: Exposure(units: .whole(0), crashed: .whole(0)),
       after: after,
-      unitsToDecide: Sampled(records: 100), regressions: [],
+      unitsToDecide: Sampled(records: 100),
       unsymbolicated: Unsymbolicated(errors: unsymbolicated, missing: []),
       pendingReports: pendingReports),
     subject: SubjectSeen(groupEvents: WholeCount(problems: groupEvents)))
@@ -679,9 +688,9 @@ func decidedDeploy(
         service: .app, lookedAt: hours(looked),
         before: Exposure(units: .whole(0), crashed: .whole(0)),
         after: Exposure(units: sessions, crashed: .whole(0)),
-        unitsToDecide: Sampled(records: 100), regressions: [],
+        unitsToDecide: Sampled(records: 100),
         unsymbolicated: Unsymbolicated(errors: unsymbolicated, missing: []),
-        pendingReports: pendingReports)))
+        pendingReports: pendingReports), found: .nothing))
 }
 
 @Test func eachDeployThatHeldAFixSaysWhyItSettledNothing() {
@@ -700,7 +709,7 @@ func decidedDeploy(
         9, registered: 2, looked: 4, sessions: .whole(280), unsymbolicated: 4, pendingReports: 3),
       FixDeploy(
         deploy: DeployID(rawValue: 7), registeredAt: hours(9),
-        verification: .watching(nextLookAt: hours(10), waitsFor: [])),
+        verification: .made(firstLookAt: hours(10))),
     ], rule: .anyEvent, declaredAt: hours(1))
   #expect(
     unsettled == [
@@ -728,71 +737,11 @@ func decidedDeploy(
       == "No deploy's release registered the commit. Was it merged and released?")
 }
 
-func week(_ group: Int64, events: Int, installs: Int) -> Untracked {
+private func week(_ group: Int64, events: Int, installs: Int) -> Untracked {
   Untracked(
     subject: .group(
       GroupID(rawValue: group), installs: GroupInstalls(installs: installs, isAtLeast: false)),
     events: events, exposure: .whole(100), from: hours(-168), to: now)
-}
-
-func groupOf(_ week: Untracked) -> Int64? {
-  if case .group(let group, _) = week.subject { group.rawValue } else { nil }
-}
-
-/// An app whose operations fail often holds no crash and no logged error back.
-@Test func theDailyRuleOpensOperationsAfterGroups() {
-  let operation = Untracked(
-    subject: .operation(service: ServiceID(rawValue: 1), name: "checkout"), events: 900,
-    exposure: .whole(1_000), from: hours(-168), to: now)
-  let candidates = [
-    UntrackedCandidate(week: operation, kind: .operation, isJudgedByAWatchingDeploy: false),
-    UntrackedCandidate(
-      week: week(1, events: 1, installs: 1), kind: .loggedError, isJudgedByAWatchingDeploy: false),
-    UntrackedCandidate(
-      week: week(2, events: 1, installs: 1), kind: .crashOrHang, isJudgedByAWatchingDeploy: false),
-  ]
-  #expect(untrackedToOpen(candidates, openUntracked: 0).map(groupOf) == [2, 1, nil])
-  #expect(untrackedToOpen(candidates, openUntracked: 1).map(groupOf) == [2, 1])
-}
-
-@Test func untrackedGroupsOpenMostEventsFirstThreeAtATime() {
-  let candidates = [
-    // one event of one install is enough
-    UntrackedCandidate(
-      week: week(1, events: 1, installs: 1), kind: .crashOrHang, isJudgedByAWatchingDeploy: false),
-    UntrackedCandidate(
-      week: week(2, events: 0, installs: 0), kind: .crashOrHang, isJudgedByAWatchingDeploy: false),
-    UntrackedCandidate(
-      week: week(3, events: 50, installs: 5), kind: .crashOrHang, isJudgedByAWatchingDeploy: true),
-    UntrackedCandidate(
-      week: week(4, events: 10, installs: 5), kind: .crashOrHang, isJudgedByAWatchingDeploy: false
-    ),
-    UntrackedCandidate(
-      week: week(5, events: 10, installs: 2), kind: .crashOrHang, isJudgedByAWatchingDeploy: false
-    ),
-    UntrackedCandidate(
-      week: week(6, events: 11, installs: 1), kind: .crashOrHang, isJudgedByAWatchingDeploy: false
-    ),
-  ]
-  #expect(untrackedToOpen(candidates, openUntracked: 0).compactMap(groupOf) == [6, 4, 5])
-  #expect(untrackedToOpen(candidates, openUntracked: 2).compactMap(groupOf) == [6])
-  #expect(untrackedToOpen(candidates, openUntracked: 3).isEmpty)
-  #expect(
-    untrackedToOpen(Array(candidates.prefix(2)), openUntracked: 0).compactMap(groupOf) == [1])
-}
-
-@Test func theDailyRuleOpensCrashesBeforeLoggedErrors() {
-  let candidates = [
-    UntrackedCandidate(
-      week: week(1, events: 500, installs: 9), kind: .loggedError, isJudgedByAWatchingDeploy: false
-    ),
-    UntrackedCandidate(
-      week: week(2, events: 2, installs: 1), kind: .crashOrHang, isJudgedByAWatchingDeploy: false),
-    UntrackedCandidate(
-      week: week(3, events: 40, installs: 3), kind: .loggedError, isJudgedByAWatchingDeploy: false),
-  ]
-  #expect(untrackedToOpen(candidates, openUntracked: 0).compactMap(groupOf) == [2, 1, 3])
-  #expect(untrackedToOpen(candidates, openUntracked: 2).compactMap(groupOf) == [2])
 }
 
 @Test func aRegressionMeetsTheNewestFindingOfItsSubject() {
@@ -808,20 +757,6 @@ func groupOf(_ week: Untracked) -> Int64? {
   #expect(settled(verified) == .openFinding)
   #expect(settled(dismissed) == .reopen)
   #expect(settled(dismissed, sessions: 400) == .logRecurrence)
-}
-
-@Test func anEarlierErrorMayBeAGroupOnlyByAFileThatNamesItNow() {
-  let library = DebugID(kind: .elf, id: "ebd996")
-  let mapping = DebugID(kind: .r8Mapping, id: "aa")
-  let earlierMapping = DebugID(kind: .r8Mapping, id: "bb")
-  let otherLibrary = DebugID(kind: .elf, id: "c0ffee")
-  #expect(mayHaveHidden(groupNamedBy: [library], lacked: [library, otherLibrary]) == [library])
-  // each build's mapping has an id of its own: an earlier build's crash lacked another
-  #expect(
-    mayHaveHidden(groupNamedBy: [mapping], lacked: [earlierMapping, otherLibrary])
-      == [earlierMapping])
-  #expect(mayHaveHidden(groupNamedBy: [library], lacked: [earlierMapping, otherLibrary]) == [])
-  #expect(mayHaveHidden(groupNamedBy: [], lacked: [library, earlierMapping]) == [])
 }
 
 @Test func theWordsOfAnUnsettledFixNameTenDeploysOfEachKindAndCountTheRest() {
@@ -898,7 +833,7 @@ func judged(_ found: Regression, _ window: [OriginSeen], holdsAWholeDay: Bool = 
     seen: Evidence(
       service: .app, lookedAt: now, before: Exposure(units: .whole(0), crashed: .whole(0)),
       after: Exposure(units: .whole(2_000), crashed: .whole(0)), unitsToDecide: minSessions,
-      regressions: [], unsymbolicated: .none, pendingReports: 0),
+      unsymbolicated: .none, pendingReports: 0),
     subject: SubjectSeen(
       operation: runs(ran, failed: failed), origins: window, holdsAWholeDay: holdsAWholeDay))
 }
@@ -1048,11 +983,11 @@ func day(_ sampled: Int, weight: Double, origin: Int64 = 1, leastRate: Double? =
       service: .server(day), lookedAt: hours(4),
       before: Exposure(units: .whole(2_000), crashed: .whole(0)),
       after: Exposure(units: .whole(2_000), crashed: .whole(0)),
-      unitsToDecide: Sampled(records: 1_000), regressions: [], unsymbolicated: .none,
+      unitsToDecide: Sampled(records: 1_000), unsymbolicated: .none,
       pendingReports: 0)
     let held = FixDeploy(
       deploy: DeployID(rawValue: 3), registeredAt: hours(2),
-      verification: .decided(verdict: .pass, evidence: evidence))
+      verification: .decided(verdict: .pass, evidence: evidence, found: .nothing))
     #expect(unsettledFix([held], rule: rule, declaredAt: hours(1)).map(\.why) == [why])
   }
 }

@@ -6,22 +6,26 @@ public struct ReleaseFacts: Equatable, Sendable {
   public var service: String
   public var version: String
   public var build: String
-  public var isDeployed: Bool
+  /// It runs in production: `liveInstalls` installs of an app ran it, or it is a server's deploy.
+  public var isLive: Bool
   public var isRegistered: Bool
+  /// An app's, live before its service's newest deploy was made.
+  public var isReplaced: Bool
   /// The debug ids of the app's own the release named, sorted, each with its binary's file name when a frame said it.
   public var debugIDs: [NamedDebugID]
   /// Those of `debugIDs` a symbol file answers.
   public var uploaded: [DebugID]
 
   public init(
-    service: String, version: String, build: String, isDeployed: Bool, isRegistered: Bool,
-    debugIDs: [NamedDebugID], uploaded: [DebugID]
+    service: String, version: String, build: String, isLive: Bool, isRegistered: Bool,
+    isReplaced: Bool, debugIDs: [NamedDebugID], uploaded: [DebugID]
   ) {
     self.service = service
     self.version = version
     self.build = build
-    self.isDeployed = isDeployed
+    self.isLive = isLive
     self.isRegistered = isRegistered
+    self.isReplaced = isReplaced
     self.debugIDs = debugIDs
     self.uploaded = uploaded
   }
@@ -29,7 +33,8 @@ public struct ReleaseFacts: Equatable, Sendable {
 
 /// A release step's missing part, computed when read and never stored.
 public enum Gap: Equatable, Sendable {
-  /// A deploy CI never registered: its commit range, and every fix it brought, are unknown.
+  /// A live release that no release step registered: an app's is no deploy, so no verdict judges it, and may be a version
+  /// that someone who has the app made up; a server's is a deploy, whose commit range, and every fix it brought, are unknown.
   case notRegistered(service: String, version: String, build: String)
   /// A binary of the app's own with no symbol file: its crashes stay unreadable. `binary` is its file name, which a
   /// declaration of a symbol-less binary takes, when a frame said it.
@@ -40,8 +45,15 @@ public enum Gap: Equatable, Sendable {
 /// id of a binary among `symbolless`, the project's declared symbol-less binaries, is no gap.
 public func gaps(_ releases: [ReleaseFacts], symbolless: [String]) -> [Gap] {
   releases.flatMap { release -> [Gap] in
+    // an app's old release registered now would be its newest deploy; and a version that made-up calls named leaves the
+    // list at the app's next deploy
+    let isOwed =
+      switch ServiceKind(named: release.service) {
+      case .app: !release.isReplaced
+      case .server: true
+      }
     let registration: [Gap] =
-      release.isDeployed && !release.isRegistered
+      release.isLive && !release.isRegistered && isOwed
       ? [.notRegistered(service: release.service, version: release.version, build: release.build)]
       : []
     let files = release.debugIDs.filter { named in
@@ -67,8 +79,9 @@ extension Gap {
         case .app: ("the release step registers the release last", "&build=<build>")
         case .server: ("the deploy step registers the release before it starts", "")
         }
-      return "\(step): \(gitLogOfARelease) posted to "
-        + "/api/v1/releases?project=\(slug)&service=\(service)&version=<version>\(build) with a ci token"
+      return "\(step): \(gitLogOfARelease) <the commit its build was made from> posted to "
+        + "/api/v1/releases?project=\(slug)&service=\(service)&version=<version>\(build) with a ci token; a later "
+        + "commit would register what the build does not hold, a fix among it"
     case .noSymbolFile(_, _, _, let id, let binary):
       let upload =
         switch id.kind {

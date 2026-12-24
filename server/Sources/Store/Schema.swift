@@ -65,6 +65,7 @@ let schema: [SQL] = [
     "service_id" INTEGER NOT NULL REFERENCES "services"("id") ON DELETE CASCADE,
     "version" TEXT NOT NULL,
     "build" TEXT NOT NULL,
+    "live_at" INTEGER,
     "registered_at" INTEGER,
     "commits" JSONTEXT,
     "app_binaries" JSONTEXT,
@@ -109,6 +110,15 @@ let schema: [SQL] = [
     "verification" JSONTEXT NOT NULL
   )
   """,
+  // each second asks for the deploys whose look is due, and the status and the daily pass for those that watch, beside every
+  // deploy there ever was, as none is swept
+  """
+  CREATE INDEX "deploys_watching" ON "deploys"(\(sql: nextLookAt)) WHERE \(sql: isWatching)
+  """,
+  // a look reads when the deploy after its own was made
+  """
+  CREATE INDEX "deploys_by_previous" ON "deploys"("previous_id")
+  """,
   """
   CREATE TABLE "batches" (
     "project_id" INTEGER NOT NULL REFERENCES "projects"("id") ON DELETE CASCADE,
@@ -116,6 +126,10 @@ let schema: [SQL] = [
     "received_at" INTEGER NOT NULL,
     PRIMARY KEY ("project_id", "batch_id")
   )
+  """,
+  // each page of the sweep asks which of the kept days' rows came first, here and in the tables of what a batch brought
+  """
+  CREATE INDEX "batches_by_arrival" ON "batches"("received_at")
   """,
   // what the launch of an app's batch said of where it ran, once for all the reports of the batch, however many: a row a
   // batch that sent reports, and not one a launch
@@ -129,6 +143,17 @@ let schema: [SQL] = [
   )
   """,
   """
+  CREATE INDEX "batch_launches_by_arrival" ON "batch_launches"("received_at")
+  """,
+  // a project's deletion takes a service's rows here, and in each table SQLite looks for those that refer to the release or the
+  // service it deletes, also where none is left: without an index that begins with the reference it reads the whole table
+  """
+  CREATE INDEX "batch_launches_by_service" ON "batch_launches"("service_id")
+  """,
+  """
+  CREATE INDEX "batch_launches_by_release" ON "batch_launches"("release_id")
+  """,
+  """
   CREATE TABLE "groups" (
     "id" INTEGER PRIMARY KEY AUTOINCREMENT,
     "service_id" INTEGER NOT NULL REFERENCES "services"("id") ON DELETE CASCADE,
@@ -138,6 +163,9 @@ let schema: [SQL] = [
     "first_release_id" INTEGER NOT NULL REFERENCES "releases"("id") ON DELETE CASCADE,
     UNIQUE ("service_id", "fingerprint")
   )
+  """,
+  """
+  CREATE INDEX "groups_by_first_release" ON "groups"("first_release_id")
   """,
   """
   CREATE TABLE "reports" (
@@ -160,6 +188,12 @@ let schema: [SQL] = [
     "group_id" INTEGER REFERENCES "groups"("id") ON DELETE SET NULL,
     UNIQUE ("service_id", "dedupe_key")
   )
+  """,
+  """
+  CREATE INDEX "reports_by_arrival" ON "reports"("received_at")
+  """,
+  """
+  CREATE INDEX "reports_by_release" ON "reports"("release_id")
   """,
   // the queue's partial index: SQLite uses it for a query that names the same literal
   """
@@ -212,6 +246,10 @@ let schema: [SQL] = [
     PRIMARY KEY ("service_id", "release_id", "minute")
   )
   """,
+  // the sweep takes the minutes before its bound release by release, as it does `error_minutes`
+  """
+  CREATE INDEX "exposure_minutes_by_time" ON "exposure_minutes"("release_id", "minute")
+  """,
   """
   CREATE TABLE "error_minutes" (
     "group_id" INTEGER NOT NULL REFERENCES "groups"("id") ON DELETE CASCADE,
@@ -225,6 +263,7 @@ let schema: [SQL] = [
   """
   CREATE INDEX "error_minutes_by_time" ON "error_minutes"("release_id", "minute")
   """,
+  // `missing` holds the first `maxMissingListed` of the files that an error lacked, and how many it did
   """
   CREATE TABLE "unsymbolicated_minutes" (
     "release_id" INTEGER NOT NULL REFERENCES "releases"("id") ON DELETE CASCADE,
@@ -243,6 +282,9 @@ let schema: [SQL] = [
   )
   """,
   """
+  CREATE INDEX "group_releases_by_release" ON "group_releases"("release_id")
+  """,
+  """
   CREATE TABLE "group_installs" (
     "group_id" INTEGER NOT NULL REFERENCES "groups"("id") ON DELETE CASCADE,
     "hour" INTEGER NOT NULL,
@@ -250,6 +292,10 @@ let schema: [SQL] = [
     "instance" TEXT NOT NULL,
     PRIMARY KEY ("group_id", "hour", "release_id", "instance")
   )
+  """,
+  // the sweep takes the hours before its bound release by release
+  """
+  CREATE INDEX "group_installs_by_time" ON "group_installs"("release_id", "hour")
   """,
   """
   CREATE TABLE "group_shares" (
@@ -288,6 +334,15 @@ let schema: [SQL] = [
     "problem" INTEGER NOT NULL,
     UNIQUE ("service_id", "trace_id", "span_id")
   )
+  """,
+  """
+  CREATE INDEX "operations_by_arrival" ON "operations"("received_at")
+  """,
+  """
+  CREATE INDEX "operations_by_release" ON "operations"("release_id")
+  """,
+  """
+  CREATE INDEX "operations_by_origin" ON "operations"("origin_service_id")
   """,
   // a brief reads a name's samples, and `status` the newest names past `maxOperationNames`
   """
@@ -329,6 +384,12 @@ let schema: [SQL] = [
   ) WITHOUT ROWID
   """,
   """
+  CREATE INDEX "operation_minutes_by_release" ON "operation_minutes"("release_id")
+  """,
+  """
+  CREATE INDEX "operation_minutes_by_origin" ON "operation_minutes"("origin_service_id")
+  """,
+  """
   CREATE TABLE "lines" (
     "id" INTEGER PRIMARY KEY AUTOINCREMENT,
     "service_id" INTEGER NOT NULL REFERENCES "services"("id") ON DELETE CASCADE,
@@ -346,6 +407,12 @@ let schema: [SQL] = [
     "context_of_report" INTEGER REFERENCES "reports"("id") ON DELETE CASCADE,
     "context_of_operation" INTEGER REFERENCES "operations"("id") ON DELETE CASCADE
   )
+  """,
+  """
+  CREATE INDEX "lines_by_arrival" ON "lines"("received_at")
+  """,
+  """
+  CREATE INDEX "lines_by_release" ON "lines"("release_id")
   """,
   """
   CREATE INDEX "lines_by_time" ON "lines"("service_id", "at")
@@ -374,6 +441,9 @@ let schema: [SQL] = [
     "opened_at" INTEGER NOT NULL,
     "evidence" JSONTEXT NOT NULL
   )
+  """,
+  """
+  CREATE INDEX "findings_by_project" ON "findings"("project_id")
   """,
   // the status counts a project's open findings at each session's start, beside every one ever closed
   """

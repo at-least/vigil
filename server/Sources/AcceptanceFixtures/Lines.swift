@@ -111,12 +111,11 @@ private func readFields(_ line: String, count: Int) -> [String] {
 
 /// The text a field of one quoted string holds; another field as it stands.
 private func unquoted(_ field: String) -> String {
-  guard field.hasPrefix("\""), field.hasSuffix("\""), field.unicodeScalars.count > 1 else {
-    return field
-  }
+  let scalars = field.unicodeScalars
+  guard scalars.first == "\"", scalars.last == "\"", scalars.count > 1 else { return field }
   var text = String.UnicodeScalarView()
   var isEscaped = false
-  for scalar in field.unicodeScalars.dropFirst().dropLast() {
+  for scalar in scalars.dropFirst().dropLast() {
     if isEscaped {
       text.append(scalar == "n" ? "\n" : scalar)
       isEscaped = false

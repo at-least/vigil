@@ -1,4 +1,4 @@
-// The app AcceptanceTests' anAndroidAppsCrashesAreBriefedWithTheirFrames
+// The app AndroidEndToEndTests' anAndroidAppsCrashesAreBriefedWithTheirFrames
 // crashes. Built as an app's release is (vigil's SDK, R8), so
 // the test exercises what a shipped app sends.
 plugins {
@@ -16,7 +16,7 @@ android {
         targetSdk 37
         versionCode 1
         versionName '1.0'
-        // the emulator's ABI, which the test reads from it (server/Tests/AcceptanceTests/AndroidEndToEndTests.swift)
+        // the emulator's ABI, which the test reads from it (server/Tests/AndroidEndToEndTests/AndroidEndToEndTests.swift)
         ndk { abiFilters providers.gradleProperty('abi').get() }
     }
     // ndk-build, not CMake, which is a package of its own in the Android SDK that nothing else here needs
