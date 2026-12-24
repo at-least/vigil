@@ -20,10 +20,8 @@ import Testing
 /// What the listener sends on each connection, once anything of a request came.
 private enum Answer {
   case whole(ByteBuffer)
-  /// Long after the test's own time for it.
-  case late
-  /// Its body goes on until the caller closes.
-  case withoutEnd
+  /// `first` at once, and `late` long after the test's own time for it; the connection stays open.
+  case parted(first: ByteBuffer, late: ByteBuffer)
 
   static func head(_ fields: String) -> ByteBuffer {
     ByteBuffer(string: "HTTP/1.1 200 OK\r\n\(fields)\r\nConnection: close\r\n\r\n")
@@ -49,21 +47,12 @@ private final class Answering: ChannelInboundHandler {
       // a close before the system has taken it all would drop the rest
       context.writeAndFlush(wrapOutboundOut(bytes)).assumeIsolated()
         .whenComplete { _ in context.close(promise: nil) }
-    case .late:
-      let late = Answer.head("Content-Length: 0")
+    case .parted(let first, let late):
+      context.writeAndFlush(wrapOutboundOut(first), promise: nil)
       context.eventLoop.assumeIsolated().scheduleTask(in: .seconds(20)) {
         context.writeAndFlush(self.wrapOutboundOut(late), promise: nil)
       }
-    case .withoutEnd:
-      context.write(wrapOutboundOut(Answer.head("Content-Type: text/plain")), promise: nil)
-      sendOn(context)
     }
-  }
-
-  /// The next part once the one before it is with the system, so the listener holds one at a time.
-  private func sendOn(_ context: ChannelHandlerContext) {
-    context.writeAndFlush(wrapOutboundOut(ByteBuffer(repeating: 120, count: 1 << 14)))
-      .assumeIsolated().whenSuccess { self.sendOn(context) }
   }
 }
 
@@ -106,19 +95,30 @@ private func withListener(_ answer: Answer, _ body: (URL) async throws -> Void) 
   }
 }
 
-@Test func anAnswerThatDoesNotComeInItsTimeIsGivenUp() async throws {
-  try await withListener(.late) { url in
-    let refused = await #expect(throws: OutboundError.self) {
-      try await send(OutboundRequest(method: .get, url: url), timeout: .milliseconds(200))
+/// The time is the whole answer's: one whose head came and whose body does not is late too.
+@Test func anAnswerThatIsNotWholeInItsTimeIsGivenUp() async throws {
+  let head = Answer.head("Content-Length: 1")
+  let last = ByteBuffer(string: "x")
+  for (first, late) in [
+    (ByteBuffer(), ByteBuffer(bytes: Array(head.readableBytesView) + last.readableBytesView)),
+    (head, last),
+  ] {
+    try await withListener(.parted(first: first, late: late)) { url in
+      let refused = await #expect(throws: OutboundError.self) {
+        try await send(OutboundRequest(method: .get, url: url), timeout: .milliseconds(200))
+      }
+      #expect(
+        refused?.description
+          == "http://127.0.0.1:\(url.port ?? 0)/asked did not answer within 0.2 seconds")
     }
-    #expect(
-      refused?.description
-        == "http://127.0.0.1:\(url.port ?? 0)/asked did not answer within 0.2 seconds")
   }
 }
 
 @Test func anAnswerPastItsLimitIsGivenUpInItsMidst() async throws {
-  try await withListener(.withoutEnd) { url in
+  // it has no end that is known, and no more of it comes
+  var part = Answer.head("Content-Type: text/plain")
+  part.writeRepeatingByte(120, count: 1 << 20)
+  try await withListener(.parted(first: part, late: ByteBuffer())) { url in
     let refused = await #expect(throws: OutboundError.self) {
       try await send(
         OutboundRequest(method: .get, url: url), timeout: .seconds(10), answerLimit: 100_000)

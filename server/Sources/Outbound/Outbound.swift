@@ -66,10 +66,13 @@ public enum OutboundError: Error, Sendable, CustomStringConvertible {
 private let client: HTTPClient = {
   var configuration = HTTPClient.Configuration.singletonConfiguration
   configuration.redirectConfiguration = .disallow
+  // `send` bounds the whole call, a silence in it too
+  configuration.timeout.read = nil
   return HTTPClient(eventLoopGroup: HTTPClient.defaultEventLoopGroup, configuration: configuration)
 }()
 
-/// Sends `request` and reads its whole answer, at most `answerLimit` bytes; a redirect is an answer, never followed.
+/// Sends `request` and reads its whole answer, at most `answerLimit` bytes, all of it within `timeout`; a redirect is an
+/// answer, never followed.
 public func send(
   _ request: OutboundRequest, timeout: Duration = .seconds(30), answerLimit: Int = 64 << 20
 ) async throws(OutboundError) -> OutboundResponse {
@@ -81,31 +84,39 @@ public func send(
   if let body = request.body {
     outgoing.body = .bytes(body)
   }
-  let response: HTTPClientResponse
-  var body = Data()
+  let sent = outgoing
   do {
-    response = try await client.execute(
-      outgoing, timeout: .milliseconds(timeout.milliseconds))
-    for try await chunk in response.body {
-      body.append(contentsOf: chunk.readableBytesView)
-      if body.count > answerLimit {
-        throw OutboundError.answerTooLarge(request.url, limit: answerLimit)
+    return try await withThrowingTaskGroup(of: OutboundResponse.self) { group in
+      group.addTask { try await wholeAnswer(to: sent, at: request.url, limit: answerLimit) }
+      // AsyncHTTPClient's own deadline ends once the answer's head has come
+      group.addTask {
+        try await Task.sleep(for: timeout)
+        throw OutboundError.timedOut(request.url, after: timeout)
       }
+      defer { group.cancelAll() }
+      guard let first = try await group.next() else {
+        fatalError("the call's two tasks ended with neither an answer nor an error")
+      }
+      return first
     }
   } catch let error as OutboundError {
     throw error
-  } catch let error as HTTPClientError where error == .deadlineExceeded || error == .readTimeout {
-    throw .timedOut(request.url, after: timeout)
   } catch {
     throw .unreachable(request.url, reason: String(describing: error))
+  }
+}
+
+/// The answer to `request`, which is waited for until the task is cancelled.
+private func wholeAnswer(
+  to request: HTTPClientRequest, at url: URL, limit: Int
+) async throws -> OutboundResponse {
+  let response = try await client.execute(request, deadline: .distantFuture)
+  var body = Data()
+  for try await chunk in response.body {
+    body.append(contentsOf: chunk.readableBytesView)
+    if body.count > limit { throw OutboundError.answerTooLarge(url, limit: limit) }
   }
   return OutboundResponse(
     status: Int(response.status.code),
     headers: response.headers.map { (name: $0.name, value: $0.value) }, body: body)
-}
-
-extension Duration {
-  fileprivate var milliseconds: Int64 {
-    components.seconds * 1_000 + components.attoseconds / 1_000_000_000_000_000
-  }
 }

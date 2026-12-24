@@ -54,9 +54,9 @@ private struct Unread: Error {
   }
 }
 
-/// A test under a condition that Linux does not meet is run by macOS alone, which runs of the server's tests the targets of
-/// the step `tests-on-macos`, and none of the checks'. In another target it is run nowhere. Read are `os(…)`, `canImport(…)`
-/// of `platforms`' modules, `!` before either, `&&` and `||`; a condition of anything else is taken for one that Linux meets.
+/// A test that Linux leaves out is run by macOS alone, which runs of the server's tests the targets of the step
+/// `tests-on-macos`, and none of the checks'. In another target it is run nowhere. Whether Linux meets a condition is not
+/// worked out: the one that a test may stand under there is `#if os(Linux)`, in its first clause.
 func testsThatRunNowhere(_ files: [RepositoryFile]) -> [Finding] {
   let step = "tests-on-macos"
   let targets: [String]
@@ -78,20 +78,22 @@ func testsThatRunNowhere(_ files: [RepositoryFile]) -> [Finding] {
       && !ofTheMac.contains { file.path.hasPrefix($0) }
   }.flatMap { file in
     let tree = Parser.parse(source: file.text)
-    let left = TestsLinuxLeavesOut(viewMode: .sourceAccurate)
+    let left = TestsUnderAnotherCondition(viewMode: .sourceAccurate)
     left.walk(tree)
     let converter = SourceLocationConverter(fileName: "", tree: tree)
     return left.tests.map { test in
       finding(
         file.path, converter.location(for: test.name.positionAfterSkippingLeadingTrivia).line,
-        "\(test.name.text) stands under a condition that Linux does not meet, and macOS runs no test of this target, so it "
-          + "is run nowhere: write it into server/Tests/MacAcceptanceTests or another target that the step \(step) of "
-          + "\(gatePath) names (\(targets.joined(separator: ", "))), or take the condition away")
+        "\(test.name.text) stands under a condition other than the first clause of `#if os(Linux)`, and macOS runs no test "
+          + "of this target, so where Linux does not meet it the test is run nowhere: where the test is Linux's, write "
+          + "`#if os(Linux)` or take the condition away; where it is macOS's, write it into "
+          + "server/Tests/MacAcceptanceTests or another target that the step \(step) of \(gatePath) names "
+          + "(\(targets.joined(separator: ", ")))")
     }
   }
 }
 
-private final class TestsLinuxLeavesOut: SyntaxVisitor {
+private final class TestsUnderAnotherCondition: SyntaxVisitor {
   var tests: [FunctionDeclSyntax] = []
 
   override func visit(_ node: FunctionDeclSyntax) -> SyntaxVisitorContinueKind {
@@ -99,54 +101,23 @@ private final class TestsLinuxLeavesOut: SyntaxVisitor {
       let name = attribute.as(AttributeSyntax.self)?.attributeName.trimmedDescription
       return name == "Test" || name == "Testing.Test"
     }
-    if isATest, isLeftOut(Syntax(node)) { tests.append(node) }
+    if isATest, !isLinuxs(Syntax(node)) { tests.append(node) }
     return .visitChildren
   }
 
-  private func isLeftOut(_ node: Syntax) -> Bool {
+  /// Whether each clause that `node` stands in is an `#if os(Linux)`, as it is of a node that stands in none.
+  private func isLinuxs(_ node: Syntax) -> Bool {
     var current = node
     while let parent = current.parent {
-      if let clause = parent.as(IfConfigClauseSyntax.self),
-        let clauses = clause.parent?.as(IfConfigClauseListSyntax.self)
-      {
-        let before = clauses.prefix { $0.id != clause.id }
-        let isTaken = before.contains { isMetOnLinux($0.condition) == true }
-        if isTaken || isMetOnLinux(clause.condition) == false { return true }
+      if let clause = parent.as(IfConfigClauseSyntax.self) {
+        guard clause.poundKeyword.tokenKind == .poundIf,
+          clause.condition?.trimmedDescription == "os(Linux)"
+        else { return false }
       }
       current = parent
     }
-    return false
+    return true
   }
-}
-
-/// The modules that tell the systems apart, and whether Linux has each.
-private let platforms = [
-  (module: "Darwin", isOnLinux: false), (module: "Network", isOnLinux: false),
-  (module: "os", isOnLinux: false), (module: "Glibc", isOnLinux: true),
-]
-
-/// Whether Linux meets the condition of an `#if`: nil where that is not known. An `#else` has none, and is met by itself.
-private func isMetOnLinux(_ condition: ExprSyntax?) -> Bool? {
-  guard let condition else { return nil }
-  let text = condition.trimmedDescription.filter { !$0.isWhitespace }
-  // `&&` binds closer; a parenthesis around either makes what is asked unknown
-  let isSplit =
-    !text.contains("!(") && !text.hasPrefix("(") && !text.contains("&(")
-    && !text.contains("|(")
-  guard isSplit else { return nil }
-  let anyOf = text.components(separatedBy: "||").map { all -> Bool? in
-    let terms = all.components(separatedBy: "&&").map(isTermMetOnLinux)
-    if terms.contains(false) { return false }
-    return terms.contains(nil) ? nil : true
-  }
-  if anyOf.contains(true) { return true }
-  return anyOf.contains(nil) ? nil : false
-}
-
-private func isTermMetOnLinux(_ term: String) -> Bool? {
-  if term.hasPrefix("!") { return isTermMetOnLinux(String(term.dropFirst())).map { !$0 } }
-  if term.hasPrefix("os(") { return term == "os(Linux)" }
-  return platforms.first { term == "canImport(\($0.module))" }?.isOnLinux
 }
 
 /// The test that takes the iOS app which the gate built says how to build it by hand: by the gate's own commands, which

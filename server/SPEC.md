@@ -2102,9 +2102,9 @@ Each was met in the Go server this one replaces or in the Swift ports, but 16, w
     goes by the names it lists (`swiftNames`, `kotlinNames` in checks/Sources/GateChecks/RepositoryChecks.swift), so a
     way to it by another name is not seen. In each of the two Swift SDKs' tests the one file that gives a test its folder
     may take it.
-  - A test under a condition that Linux does not meet (`#if os(macOS)`, `canImport(Darwin)`) stands in a target that macOS
-    runs, of the server's those of the step `tests-on-macos`: in another it would be run nowhere. The conditions that are read
-    are in the comment of `testsThatRunNowhere` (checks/Sources/GateChecks/MacsHalf.swift).
+  - A test that Linux leaves out stands in a target that macOS runs, of the server's those of the step `tests-on-macos`: in
+    another it would be run nowhere. So a test of another target stands under no condition but the first clause of an
+    `#if os(Linux)` (`testsThatRunNowhere`, checks/Sources/GateChecks/MacsHalf.swift).
   - The iOS app's end-to-end test, where it finds no app built, says how to build one by the gate's own commands.
   - A Swift file whose first line ends `(THIRD_PARTY_NOTICES.md).` is named in THIRD_PARTY_NOTICES.md, by its path,
     a `{A,B}.swift` list or its folder's `*.swift`.

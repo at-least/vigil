@@ -1090,8 +1090,9 @@ private struct RunbookCommandsTests {
       let page = try words(of: "RUNBOOK.md")
       #expect(
         page.contains(
-          "that is not empty since the vigil that was stopped here was started; where no vigil ran there is none, and an "
-            + "older one says nothing"))
+          "that is not empty since the vigil that was stopped here was started (`systemctl show "
+            + "--property=ExecMainStartTimestamp --timestamp=utc vigil` prints when, in UTC as those names are); where no "
+            + "vigil ran there is none, and an older one says nothing"))
     }
   }
 
@@ -1103,6 +1104,10 @@ private struct RunbookCommandsTests {
       try await box.store(2, key: key)
       // the end of vigil writes the log into the file
       try box.run("systemctl restart vigil")
+      // the file breaks at a page of the lost log that is not written again, and no batch writes a token's, or reads it, as
+      // it does a project's
+      let made = try box.run("env $(cat settings) opt/vigil/bin/vigil token create claude")
+      #expect(made.end == .exited(0), "\(made.text)")
       try await box.store(1, key: key)
       try box.run("truncate -s 0 var/lib/vigil/vigil.db-wal")
       try await box.store(1, key: key)
@@ -1128,7 +1133,7 @@ private struct RunbookCommandsTests {
           try await box.store(1, key: key)
           let look =
             "cat var/lib/vigil/vigil.db > later.db; sqlite3 -init /dev/null later.db 'PRAGMA integrity_check'"
-          isBroken = try box.run(look).text.contains("malformed")
+          isBroken = try box.run(look).text.split(separator: "\n").first != "ok"
         }
         #expect(isBroken)
         return
@@ -1137,7 +1142,7 @@ private struct RunbookCommandsTests {
       let ofTheFile = try box.attempt(
         "Restore", "integrity_check", ["vigil-ready-<time>": "vigil"]
       ).text
-      #expect(ofTheFile.contains("malformed"), "\(ofTheFile)")
+      #expect(ofTheFile.split(separator: "\n").first != "ok", "\(ofTheFile)")
     }
   }
 

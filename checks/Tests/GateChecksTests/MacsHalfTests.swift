@@ -25,8 +25,12 @@ private func refused(_ text: String, at path: String = "server/Tests/StoreTests/
   "#if os(macOS) && DEBUG", "#if os(macOS) || os(iOS)", "#if os(Linux)\n#else",
   "#if canImport(Glibc)\n#elseif DEBUG",
   "#if DEBUG\n#if os(macOS)\n#endif\n#elseif canImport(Darwin)",
+  "#if canImport(MetricKit)", "#if (os(macOS))", "#if targetEnvironment(simulator)",
+  // what Linux may meet is not worked out
+  "#if DEBUG", "#if canImport(Glibc)", "#if os(macOS)\n#else", "#if os(macOS) || os(Linux)",
+  "#if DEBUG\n#elseif os(Linux)",
 ])
-func aTestThatLinuxLeavesOutIsRefusedWhereMacOSRunsNone(_ condition: String) {
+func aTestUnderAnotherConditionThanLinuxsIsRefusedWhereMacOSRunsNone(_ condition: String) {
   let text = "\(condition)\n@Test func a() {}\n#endif"
   let line = condition.split(separator: "\n").count + 1
   #expect(refused(text) == ["\(line)"])
@@ -39,14 +43,16 @@ func aTestThatLinuxLeavesOutIsRefusedWhereMacOSRunsNone(_ condition: String) {
   #expect(refused(text, at: "sdk/swift/Tests/VigilSDKTests/A.swift") == [])
 }
 
-@Test func whatLinuxRunsAndWhatIsNoTestStand() {
-  for condition in [
-    "#if os(Linux)", "#if canImport(Glibc)", "#if DEBUG", "#if !DEBUG", "#if os(macOS) || DEBUG",
-    "#if os(macOS)\n#else", "#if canImport(Darwin)\n#elseif canImport(Glibc)",
-    "#if os(macOS) || os(Linux)",
+@Test func linuxsTestsAndWhatIsNoTestStand() {
+  let test = "@Test func a() {}"
+  for text in [
+    test, "#if os(Linux)\n\(test)\n#endif", "#if os(Linux)\n\(test)\n#else\nfunc b() {}\n#endif",
+    "#if os(Linux)\n#if os(Linux)\n\(test)\n#endif\n#endif",
   ] {
-    #expect(refused("\(condition)\n@Test func a() {}\n#endif") == [], "\(condition)")
+    #expect(refused(text) == [], "\(text)")
   }
+  let within = "#if os(Linux)\n#if DEBUG\n\(test)\n#endif\n#endif"
+  #expect(refused(within) == ["3"])
   #expect(refused("#if os(macOS)\nfunc helper() {}\n#endif\n@Test func a() {}") == [])
 }
 
