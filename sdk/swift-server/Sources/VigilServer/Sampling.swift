@@ -18,6 +18,8 @@ struct HeldSettings: Sendable {
   private let settings: API.ServerSettings
   // lookup: each operation's budget in milliseconds, by its name
   private let budgets: [String: Int64]
+  /// A severity this SDK knows, which a line's is compared with at each logger call: `error` where vigil named another.
+  let threshold: API.ServerSeverity
   let answeredAt: ContinuousClock.Instant
 
   init(_ settings: API.ServerSettings, answeredAt: ContinuousClock.Instant) {
@@ -27,6 +29,10 @@ struct HeldSettings: Sendable {
     settings.origins.removeAll { !isName($0.service) }
     self.settings = settings
     self.answeredAt = answeredAt
+    threshold =
+      API.ServerSeverity.known.first {
+        $0.rawValue.utf8.elementsEqual(settings.threshold.rawValue.utf8)
+      } ?? .error
     // vigil names each operation once; were one named twice, the last is taken, as an app's SDK takes it
     budgets = Dictionary(
       settings.budgets.filter { $0.operation.utf8.count <= maxNameBytes }
@@ -35,7 +41,6 @@ struct HeldSettings: Sendable {
   }
 
   var rate: Double { settings.rate }
-  var threshold: API.ServerSeverity { settings.threshold }
 
   func isPastBudget(_ operation: String, microseconds: Int64) -> Bool {
     guard let budget = budgets[operation] else { return false }
@@ -95,10 +100,9 @@ struct RunningTraces: Sendable {
 }
 
 extension API.ServerSeverity {
-  /// Its place among the severities, for "at or above the threshold". A word this SDK does not know ranks as `error`: as a
-  /// threshold, every line ranking above it would be sent as a logged error vigil refuses.
-  var rank: Int {
-    let known = API.ServerSeverity.known
-    return known.firstIndex(of: self) ?? known.firstIndex(of: .error) ?? known.count
+  /// Of two severities this SDK knows, which are in the order of their weight. A word it does not know is above none, and
+  /// none is above it.
+  func isAtOrAbove(_ threshold: API.ServerSeverity) -> Bool {
+    API.ServerSeverity.known.drop { $0 != threshold }.contains(self)
   }
 }

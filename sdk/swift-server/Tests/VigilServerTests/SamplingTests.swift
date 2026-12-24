@@ -302,20 +302,26 @@ func aTracestateOfMarksTakesNoTimeAndIsNone(_ place: MarkedPlace) throws {
   #expect(part.traceID == callersTrace)
 }
 
-/// They are taken and asked while every logger call waits, as a caller's headers are.
+/// They are taken and asked while every logger call waits, as a caller's headers are, and the threshold at each such call.
 @Test func anAnswersNamesOfMarksTakeNoTime() {
-  let recorder = makeRecorder(nil)
+  let recorder = makeRecorder(nil, draw: 0)
   let answer = settings(
-    rate: 1, budgets: [API.ServerBudget(operation: marked("GET /cart"), milliseconds: 1)],
+    // of a known word with its marks behind it a comparison ends at once
+    rate: 1, threshold: API.ServerSeverity(rawValue: marked("i")),
+    budgets: [API.ServerBudget(operation: marked("GET /cart"), milliseconds: 1)],
     origins: [API.OriginRates(service: marked("android"), rates: [0.25])])
   let taken = processorTime {
     recorder.with { $0.take(answer, at: $1) }
     recorder.request(
       traceparent: "00-\(callersTrace)-00f067aa0ba902b7-00", tracestate: "vigil=s:android;r:0.25")
+    recorder.log("slow", .warn)
+    recorder.log("no stock", .error)
   }
   // far over what a look at the names' bytes takes, and far under one hash or comparison of such a String
   #expect(taken < .milliseconds(50))
-  #expect(recorder.sent().parts.map(\.origin) == [shop])
+  let sent = recorder.sent()
+  #expect(sent.parts.map(\.origin) == [shop])
+  #expect(sent.loose.map(\.errorSite?.line) == [nil, 1], "a threshold of no known word is `error`")
 }
 
 /// What is kept of a caller's `tracestate`, and what is none of it.

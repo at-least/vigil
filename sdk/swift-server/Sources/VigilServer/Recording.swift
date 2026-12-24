@@ -124,7 +124,7 @@ struct Recording: Sendable {
   private mutating func record(_ logged: LoggedLine, at now: ContinuousClock.Instant) {
     let settings = settings(at: now)
     let threshold = settings?.threshold ?? .error
-    let errorSite = logged.line.severity.rank >= threshold.rank ? logged.site : nil
+    let errorSite = logged.line.severity.isAtOrAbove(threshold) ? logged.site : nil
     if let span = logged.span {
       let line = API.SpanLine(spanID: span.spanID, line: logged.line, errorSite: errorSite)
       hold(span, at: now) { $0.add(line) }
