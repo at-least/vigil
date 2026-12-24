@@ -277,8 +277,8 @@ public struct Blobs: Sendable {
   }
 
   /// Deletes the dated bodies' directories (`<kind>/<project>/YYYY/MM/DD`) of the days before `day`, days since the
-  /// epoch in UTC, and calls `deleted` after each, so where one cannot be deleted those before it are known; a name that
-  /// is no date is left alone.
+  /// epoch in UTC, and calls `deleted` after each, so where one cannot be deleted, or its task is cancelled, those before it
+  /// are known; a name that is no date is left alone.
   public func deleteDays(before day: Int64, deleted: () -> Void) throws {
     for kind in DatedBody.allCases {
       for project in try names(in: root.appending(path: kind.rawValue)) {
@@ -292,6 +292,8 @@ public struct Blobs: Sendable {
                 (1...12).contains(m), (1...31).contains(d), (0...9_999).contains(y),
                 daysSinceEpoch(year: y, month: m, day: d) < day
               else { continue }
+              // asked before a day and not after it, so one is left by which the next sweep comes to this month's folder
+              try Task.checkCancellation()
               try FileManager.default.removeItem(
                 at: projectFolder.appending(path: "\(year)/\(month)/\(date)"))
               deleted()

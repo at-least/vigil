@@ -656,8 +656,8 @@ let launch = ReportLaunch(
     }
     #expect(none == .none)
     // swept with the other counts of its minutes
-    _ = try await store.write { tx in
-      try tx.sweep(eventsBefore: now, aggregatesBefore: now.adding(minute))
+    try await store.write { tx in
+      try tx.sweepAll(eventsBefore: now, aggregatesBefore: now.adding(minute))
     }
     let left = try await store.read { tx in
       try tx.unsymbolicated(release: release, minutes: 0...Int64.max)
@@ -942,7 +942,7 @@ let launch = ReportLaunch(
           service: service, release: release, instance: "i", at: arrival, kind: .androidExit,
           dedupeKey: "\(id.rawValue)", loggedAt: nil, blobKey: "r", counts: true, launch: id)
       }
-      _ = try tx.sweep(eventsBefore: now.adding(1), aggregatesBefore: now)
+      try tx.sweepAll(eventsBefore: now.adding(1), aggregatesBefore: now)
     }
     let left = try await store.storedValues(["id"], "SELECT id FROM batch_launches")
     #expect(left == [["INTEGER 2"]])
@@ -1066,13 +1066,18 @@ let launch = ReportLaunch(
     }
     let kept = now.minute - 1_440...now.minute
     let one = ReleaseID(rawValue: 1)
-    let compared = operationSides(
-      service: shop, name: checkout, release: one, before: kept, after: kept
-    ).flatMap { rows in
+    let ofOperationsRelease =
+      "operation_minutes USING INDEX operation_minutes_by_release (release_id=? AND service_id=? AND name=?"
+    // a look's sides: the other releases' minutes, then the release's own
+    let sides = operationSides(
+      service: shop, name: checkout, release: one, before: kept, after: kept)
+    let compared = zip(
+      sides, [ofOperation, "\(ofOperationsRelease) AND minute>? AND minute<?)"]
+    ).flatMap { rows, seek in
       [
         operationSumsQuery(where: rows), operationDurationsQuery(where: rows),
         originRunsQuery(where: rows),
-      ].map { ($0, [ofOperation]) }
+      ].map { ($0, [seek]) }
     }
     let samples = [true, false].flatMap { problemsAlone in
       let read = sampleOperationsQueries(
@@ -1181,7 +1186,7 @@ let launch = ReportLaunch(
         ),
         (
           operationSumsQuery(where: ofRelease(one, service: shop, name: checkout)),
-          ["operation_minutes USING PRIMARY KEY (service_id=? AND name=?)"]
+          ["\(ofOperationsRelease))"]
         ),
         // no finding is sought: the index holds those that are fixed alone, and each of them is read
         (everyFixedFindingQuery, ["findings USING INDEX findings_fixed"]),
@@ -1217,6 +1222,7 @@ let launch = ReportLaunch(
           Array(
             repeating: "finding_log USING INDEX finding_log_by_finding (finding_id=?)", count: 2)
         ),
+        (oldestWaitingReportQuery, ["reports USING INDEX reports_waiting"]),
         (
           newestLookQuery(inLogOf: FindingID(rawValue: 1), of: DeployID(rawValue: 1), before: 9),
           ["finding_log USING INDEX finding_log_by_finding (finding_id=? AND rowid<?)"]
@@ -1448,7 +1454,7 @@ let launch = ReportLaunch(
 @Test func aLaunchsReportsAreFoundThroughTheirOwnIndex() async throws {
   try await withStore { store, _ in
     let plan = try await store.storedValues(
-      ["detail"], "EXPLAIN QUERY PLAN \(sql: launchesSwept(before: now))")
+      ["detail"], "EXPLAIN QUERY PLAN \(sql: arrivalsSwept("batch_launches", before: now))")
     #expect(
       plan.contains(["TEXT SEARCH reports USING COVERING INDEX reports_by_launch (launch_id=?)"]),
       "\(plan)")
@@ -2253,8 +2259,8 @@ private let storedLook = (
             origin: service, runs: OriginRuns(count: two, failed: Sampled(records: 1)),
             leastRate: .whole))
       ])
-    _ = try await store.write { tx in
-      try tx.sweep(eventsBefore: now, aggregatesBefore: later)
+    try await store.write { tx in
+      try tx.sweepAll(eventsBefore: now, aggregatesBefore: later)
     }
     let names = try await store.storedValues(["name"], "SELECT name FROM operation_names")
     #expect(names == [["TEXT pay"]])
@@ -2558,7 +2564,7 @@ private let storedLook = (
       try tx.countRows(rows(100), of: ios, origin: ios, at: now)
       let all = try tx.read.rowsByDay(of: api, from: now.day - 2)
       let today = try tx.read.rowsByDay(of: api, from: now.day)
-      _ = try tx.sweep(eventsBefore: now, aggregatesBefore: now)
+      try tx.sweepAll(eventsBefore: now, aggregatesBefore: now)
       return [all, today, try tx.read.rowsByDay(of: api, from: now.day - 2)]
     }
     let today = DayOfRows(

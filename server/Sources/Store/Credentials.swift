@@ -67,11 +67,6 @@ extension WriteTx {
       DELETE FROM symbolless_binaries WHERE project_id = \(project.rawValue) AND name = \(name)
       """) > 0
   }
-
-  /// Deletes the project and, by its foreign keys, every row of it.
-  public func deleteProject(_ project: ProjectID) throws {
-    try db.execute("DELETE FROM projects WHERE id = \(project.rawValue)")
-  }
 }
 
 extension ReadTx {

@@ -7,8 +7,8 @@ import Store
 public enum AdminRefusal: Error, Equatable, Sendable {
   case projectExists(slug: String)
   case noProject(slug: String)
-  /// A file or the database failed as the project was deleted: its rows and keys are there, and the same command run
-  /// again ends the deletion.
+  /// A file or the database failed as the project was deleted: the project is there, with what is left of its files, keys
+  /// and rows, and the same command run again ends the deletion.
   case projectNotDeleted(slug: String, String)
   case noKey(String)
   case tokenExists(name: String)
@@ -87,14 +87,25 @@ extension Service {
     }
   }
 
-  /// Deletes the project's files, rows and keys: the files first, so the project is there until the last of them is gone,
-  /// and a deletion that failed or was killed midway is ended by the same command run again.
-  public func deleteProject(slug: String) async throws(AdminRefusal) {
+  /// Deletes the project's files, keys and rows, the rows `rowsAPage` at a time, and its own row last, so the project is
+  /// there until all else of it is gone, and a deletion that failed or was killed midway is ended by the same command run
+  /// again. Answers how many rows went, in how many pages.
+  public func deleteProject(slug: String) async throws(AdminRefusal) -> (rows: Int, pages: Int) {
     try await admin {
       let project = try await existing(slug)
+      var (rows, pages) = (0, 0)
       do {
-        // most of them before the transaction, which holds the writer
+        // most of them before the last transaction, which holds the writer
         try blobs.deleteBodies(of: project.id)
+        while true {
+          let page = try await store.write { tx in
+            try tx.deletePage(of: project.id, rows: rowsAPage)
+          }
+          guard page > 0 else { break }
+          rows += page
+          pages += 1
+          try await Task.sleep(for: pauseBetweenPages)
+        }
         let blobs = self.blobs
         try await store.write { tx in
           // and those that came since: an upload places its file in a write transaction, so after this one, where its
@@ -105,6 +116,7 @@ extension Service {
       } catch {
         throw AdminRefusal.projectNotDeleted(slug: slug, String(describing: error))
       }
+      return (rows, pages)
     }
   }
 
@@ -277,3 +289,9 @@ extension Service {
     return project
   }
 }
+
+/// How long a project's deletion leaves the writer free between two pages: the command is a process of its own beside
+/// `serve`, whose write waits by asking again, at most 100 ms apart (OneSQLite's `BusyWait`), so one that waited while a
+/// page was deleted has the writer before the next. Of the 2 min 16 s that the deletion of a project of 1.9 million rows
+/// took, where `passRunsLongAfter` says, most were these.
+let pauseBetweenPages: Duration = .milliseconds(110)

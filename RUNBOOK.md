@@ -159,7 +159,7 @@ back or away; what is done first where a vigil still runs is "A log without its 
 The journal of a first start, each line one JSON object:
 
 ```
-{"batches":0,"days":0,"level":"info","lines":0,"minutes":0,"msg":"sweep","operations":0,"reports":0,"time":"2026-12-11T10:18:29.172Z"}
+{"batches":0,"days":0,"duration_ms":0,"installs":0,"level":"info","lines":0,"longest_step_ms":0,"minutes":0,"msg":"sweep","operations":0,"pages":0,"reports":0,"time":"2026-12-11T10:18:29.172Z"}
 {"level":"info","msg":"serve: caught up","time":"2026-12-11T10:18:29.173Z"}
 {"host":"127.0.0.1","level":"info","msg":"serve: listening","port":9003,"time":"2026-12-11T10:18:29.220Z","version":"03fc2c40"}
 ```
@@ -465,7 +465,7 @@ restore, vigil does this with such a row:
 ## What a stop and a kill lose
 
 - `systemctl stop` (SIGTERM): nothing. serve exits 0 once the requests under way, the write
-  under way (the daily sweep's is the longest) and the report being read have ended: mostly within a second, and up to
+  under way (a page of the daily sweep at the longest) and the report being read have ended: mostly within a second, and up to
   `TimeoutStopSec` (deploy/vigil.service) where a sender is slow or a report is long to read, past which systemd kills it.
   Reports still waiting are read at the next start, as is one whose reading the stop cut off, and that counts nothing
   against it: serve takes the reading back at the signal. In two cases it counts as one that ended vigil. Where the
@@ -480,8 +480,8 @@ restore, vigil does this with such a row:
   What can stay behind is a body file whose transaction never committed, which its day's sweep deletes, a whole symbol
   file whose upload was not answered, which the same upload sent again replaces, and the temporary file of one cut
   midway, which the next start deletes (`serve: interrupted uploads deleted`).
-- A `project delete` killed, or stopped by a file or the database: the project, its rows and its keys are there, and
-  some or all of its files may be gone. The same command run again ends it.
+- A `project delete` killed, or stopped by a file or the database: the project is there, and some or all of its files,
+  keys and rows may be gone, so its apps may be refused already. The same command run again ends it.
 - A full disk: ingest answers 500 (the SDK keeps its batch and sends it again), reads go on, and with
   space back it goes on without a restart.
 
@@ -543,8 +543,9 @@ compares them with the server's events.
 **warning**: what a person should look at.
 
 - `serve: pass running long` (`pass`, `started_at_ms`): a pass of the tick (daily or verify) has run past
-  `passRunsLongAfter`. When systemd then writes `Watchdog timeout` (after 180 s without a tick) and kills serve, this
-  line names the pass that did not return.
+  `passRunsLongAfter`. When systemd then writes `Watchdog timeout` (after 180 s without a tick
+  or a step of the daily pass) and kills serve, this line names the pass that did not return. A daily pass after a long stop may run as
+  long with nothing wrong: its `sweep` line then says how long, and that no step was near that time.
 - `serve: test levers set` (`levers`): vigil.env holds a setting only tests give; remove it.
 
 **notice**: a client or a person was refused.
@@ -645,8 +646,11 @@ compares them with the server's events.
 - `verify: pass` (`looked`): the looks a tick made, `looksPerPass` at the most: the next tick makes the rest of those due.
 - `untracked` (`project`, `finding`, `group`?, `operation`?): one for each finding the daily pass opened, of a group or
   of an operation's name.
-- `sweep` (`reports`, `operations`, `lines`, `batches`, `minutes`, `days`): what the daily pass deleted, once a day: rows,
-  and `days`, how many days' folders of bodies. Where a day's folder cannot be deleted the pass runs again each hour, and
+- `sweep` (`reports`, `operations`, `lines`, `batches`, `minutes`, `installs`, `pages`, `days`, `duration_ms`,
+  `longest_step_ms`): what the daily pass deleted, once a day: rows, in how many transactions (`pages`), and `days`, how
+  many days' folders of bodies; and how long it took. The watchdog is fed after each page and folder, so it is
+  `longest_step_ms`, the longest of them with its wait for the writer, that must stay far under `WatchdogSec`
+  (deploy/vigil.service). One that a stop or a failure ended says what it came to, and the next pass deletes the rest. Where a day's folder cannot be deleted the pass runs again each hour, and
   each writes a `sweep`, its `days` those it deleted before that one, and then `daily: stopped`.
 - `tool` (`tool`, `token`, `duration_ms`, `outcome`, `bytes`): a tool call of an agent; `outcome` is ok or the error
   code, and `bytes` the answer's, a refusal's too.

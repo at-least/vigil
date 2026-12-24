@@ -1,6 +1,8 @@
+import Blobs
 import Domain
 import Findings
 import Foundation
+import Synchronization
 import Testing
 import Verify
 
@@ -16,11 +18,13 @@ private let day: Int64 = 24 * hour
 /// name, with the events it holds.
 private func opened(_ service: Service, at time: Timestamp) async throws -> [String] {
   var subjects: [(project: String, finding: FindingID, subject: Untracked.Subject)] = []
-  try await service.dailyPass(now: time) { deed in
-    if case .opened(let project, let finding, let subject) = deed {
-      subjects.append((project, finding, subject))
-    }
-  }
+  try await service.dailyPass(
+    now: time,
+    did: { deed in
+      if case .opened(let project, let finding, let subject) = deed {
+        subjects.append((project, finding, subject))
+      }
+    }, wentOn: {})
   let found = subjects
   return try await service.store.read { tx in
     try found.map { one in
@@ -138,5 +142,103 @@ private func opened(_ service: Service, at time: Timestamp) async throws -> [Str
         ["shop: pay, 3 over 3", "shop: browse, 3 over 3", "shop: (other), 2 over 2"],
         [], [],
       ])
+  }
+}
+
+/// Stores `count` batches that arrived at `time`'s microseconds and the next ones.
+private func store(_ service: Service, batches count: Int, of app: ServiceID, from time: Timestamp)
+  async throws
+{
+  try await service.store.write { tx in
+    for batch in 0..<count {
+      _ = try tx.insertBatch(
+        project: shop, service: app, batchID: "old \(batch)", at: time.adding(Int64(batch)))
+    }
+  }
+}
+
+private func batches(_ service: Service) async throws -> [String] {
+  try await service.store.storedRows("batches", ["batch_id"]).map { $0[0] }
+}
+
+/// The one writer is free between two pages of a sweep, so a batch that comes meanwhile waits for one page and not for the
+/// sweep, and after each the caller hears that the pass goes on.
+@Test func aBatchIsStoredBetweenTwoPagesOfTheSweep() async throws {
+  try await withService { service, app, _ in
+    try await store(service, batches: 10 * rowsAPage, of: app, from: now.adding(-40 * day))
+    let isStored = Mutex(false)
+    var arrival: Task<Void, any Error>?
+    var stepsAfterIt = 0
+    var steps = 0
+    var sweep: Sweep?
+    try await service.dailyPass(
+      now: now,
+      did: { deed in
+        if case .swept(let done) = deed { sweep = done }
+      },
+      wentOn: {
+        steps += 1
+        if isStored.withLock({ $0 }) { stepsAfterIt += 1 }
+        guard arrival == nil else { return }
+        arrival = Task {
+          _ = try await service.store.write { tx in
+            try tx.insertBatch(project: shop, service: app, batchID: "new", at: now)
+          }
+          isStored.withLock { $0 = true }
+        }
+      })
+    try await arrival?.value
+    #expect(sweep?.pages == 10)
+    #expect(sweep?.rows.batches == 10 * rowsAPage)
+    // the project whose findings it opened, then the pages
+    #expect(steps == 11)
+    #expect(stepsAfterIt > 0)
+    #expect(try await batches(service) == ["TEXT new"])
+  }
+}
+
+/// A stop is heard between two pages: what was deleted is told, the bodies' folders stay for the pass that deletes the rest
+/// of the rows, and that one leaves nothing of either.
+@Test func aSweepThatAStopEndsIsEndedByTheNextPass() async throws {
+  try await withService { service, app, _ in
+    let old = now.adding(-40 * day)
+    try await store(service, batches: 3 * rowsAPage, of: app, from: old)
+    let bodies = service.blobs.root.appending(path: "reports/1/2020")
+    try FileManager.default.createDirectory(
+      at: bodies.appending(path: "01/01"), withIntermediateDirectories: true)
+    func pass(stoppedAfterItsFirstPage isStopped: Bool) async -> (sweep: Sweep?, isStopped: Bool) {
+      await Task {
+        var sweep: Sweep?
+        var steps = 0
+        do {
+          try await service.dailyPass(
+            now: now,
+            did: { deed in
+              if case .swept(let done) = deed { sweep = done }
+            },
+            wentOn: {
+              steps += 1
+              // the first step is the project's
+              guard isStopped && steps == 2 else { return }
+              unsafe withUnsafeCurrentTask { unsafe $0?.cancel() }
+            })
+        } catch {
+          return (sweep, error is CancellationError)
+        }
+        return (sweep, false)
+      }.value
+    }
+    let stopped = await pass(stoppedAfterItsFirstPage: true)
+    #expect(stopped.isStopped)
+    #expect(stopped.sweep?.pages == 1)
+    #expect(stopped.sweep?.rows.batches == rowsAPage)
+    #expect(try await batches(service).count == 2 * rowsAPage)
+    #expect(FileManager.default.fileExists(atPath: bodies.path))
+    let next = await pass(stoppedAfterItsFirstPage: false)
+    #expect(!next.isStopped)
+    #expect(next.sweep?.pages == 2)
+    #expect(next.sweep?.days == 1)
+    #expect(try await batches(service).isEmpty)
+    #expect(!FileManager.default.fileExists(atPath: bodies.path))
   }
 }

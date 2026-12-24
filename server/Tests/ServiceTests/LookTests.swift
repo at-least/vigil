@@ -107,7 +107,7 @@ private let hour: Int64 = 3_600_000_000
     #expect(next.one.leftOut == groups - maxNamedOfAGroupKind)
     #expect(next.bytes < 20_000, "\(next.bytes)")
     let service = try await opened()
-    try await service.dailyPass(now: firstLook.adding(2 * hour)) { _ in }
+    try await service.dailyPass(now: firstLook.adding(2 * hour), did: { _ in }, wentOn: {})
     let named = try await service.store.read { tx in
       try (1...Int64(maxNamedOfAGroupKind + untrackedPerProject)).map {
         try tx.finding(FindingID(rawValue: $0))?.subject

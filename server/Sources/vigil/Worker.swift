@@ -250,10 +250,11 @@ private func journal(_ outcome: VerifyOutcome) {
 }
 
 /// Opens the untracked findings and sweeps, journaling each finding and what the sweep deleted once it is so, whatever
-/// stops the pass after it; false when the database or the blob directory stopped it, or serve stops.
-func daily(_ service: Service) async -> Bool {
+/// stops the pass after it; false when the database or the blob directory stopped it, or serve stops. `wentOn` is called
+/// after each of its steps.
+func daily(_ service: Service, wentOn: () -> Void) async -> Bool {
   do {
-    try await service.dailyPass(now: now()) { journal($0) }
+    try await service.dailyPass(now: now(), did: { journal($0) }, wentOn: wentOn)
   } catch is CancellationError {
     return false
   } catch {
@@ -272,11 +273,8 @@ private func journal(_ deed: DailyDeed) {
     case .operation(_, let name): line.operation = name
     }
     journal(line)
-  case .swept(let swept, let days):
-    journal(
-      SweepLine(
-        reports: swept.reports, operations: swept.operations, lines: swept.lines,
-        batches: swept.batches, minutes: swept.minutes, days: days))
+  case .swept(let sweep):
+    journal(SweepLine(sweep))
   }
 }
 
@@ -290,7 +288,8 @@ struct UntrackedLine: JournalEvent {
   var operation: String?
 }
 
-/// What the sweep deleted: rows, count minutes, and days' directories of bodies.
+/// What the sweep deleted, and how long it took: `longestStepMs` is the longest it went without feeding the watchdog, which
+/// ends a `serve` that does so past the unit's `WatchdogSec`.
 struct SweepLine: JournalEvent {
   var level: JournalLevel { .info }
   var msg = "sweep"
@@ -298,8 +297,39 @@ struct SweepLine: JournalEvent {
   var operations: Int
   var lines: Int
   var batches: Int
+  /// The counts a minute, and the installs that met a group in an hour.
   var minutes: Int
+  var installs: Int
+  /// The transactions that deleted those rows.
+  var pages: Int
+  /// The days' directories of bodies.
   var days: Int
+  var durationMs: Int64
+  var longestStepMs: Int64
+
+  enum CodingKeys: String, CodingKey {
+    case msg, reports, operations, lines, batches, minutes, installs, pages, days
+    case durationMs = "duration_ms"
+    case longestStepMs = "longest_step_ms"
+  }
+
+  init(_ sweep: Sweep) {
+    reports = sweep.rows.reports
+    operations = sweep.rows.operations
+    lines = sweep.rows.lines
+    batches = sweep.rows.batches
+    minutes = sweep.rows.minutes
+    installs = sweep.rows.installs
+    pages = sweep.pages
+    days = sweep.days
+    durationMs = milliseconds(sweep.duration)
+    longestStepMs = milliseconds(sweep.longestStep)
+  }
+}
+
+func milliseconds(_ duration: Duration) -> Int64 {
+  let (seconds, attoseconds) = duration.components
+  return seconds * 1_000 + attoseconds / 1_000_000_000_000_000
 }
 
 /// The database or the blob directory failed: the pass runs again within the hour.

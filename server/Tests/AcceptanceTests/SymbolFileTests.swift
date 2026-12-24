@@ -119,8 +119,8 @@ struct Uploaded: Decodable, Equatable {
     #expect(stopped.end == .exited(2), "\(stopped.stdout)")
     #expect(
       stopped.stderr.contains(
-        "shop is not deleted: its rows and keys are there, and some or all of its files may be gone. Mend what the "
-          + "error names, if anything, and run vigil-admin project delete shop again, which ends it: "
+        "shop is not deleted yet: the project is there, and some or all of its files, keys and rows may be gone. Mend "
+          + "what the error names, if anything, and run vigil-admin project delete shop again, which ends it: "
       ),
       "\(stopped.stderr)")
     #expect(try await server.run(["key", "list", "shop"]).stdout.contains(key))

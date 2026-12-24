@@ -9,8 +9,8 @@ StartLimitIntervalSec=60
 StartLimitBurst=5
 
 [Service]
-# serve sends READY=1 once it listens and WATCHDOG=1 each second, after the tick's passes: a pass that does not
-# return stops the feeding, and the journal's `serve: pass running long` line names it
+# serve sends READY=1 once it listens and WATCHDOG=1 each second, after the tick's passes, and after each step of
+# the daily pass: a pass that does not go on stops the feeding, and the journal's `serve: pass running long` line names it
 Type=notify
 NotifyAccess=main
 WatchdogSec=180

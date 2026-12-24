@@ -109,10 +109,7 @@ extension ReadTx {
 
   /// When the oldest report the worker has not read arrived.
   public func oldestWaitingReport() throws -> Timestamp? {
-    try db.row(
-      """
-      SELECT MIN(received_at) AS oldest FROM reports WHERE symbolication = \(sql: waitingLiteral)
-      """)?.rawIfAny("oldest")
+    try db.row(oldestWaitingReportQuery)?.rawIfAny("oldest")
   }
 
   /// Every fixed finding, by id.
@@ -126,6 +123,13 @@ extension ReadTx {
     }
   }
 }
+
+/// The read of `ReadTx.oldestWaitingReport`. It names its index, which holds the waiting ones alone: SQLite would go
+/// through all the reports by their arrival until one waits, and mostly none does.
+let oldestWaitingReportQuery: SQL = """
+  SELECT MIN(received_at) AS oldest FROM reports INDEXED BY reports_waiting
+  WHERE symbolication = \(sql: waitingLiteral)
+  """
 
 /// The events of every group of the releases `releases` selects, in the minutes.
 func errorEventsQuery(of releases: SQL, in minutes: ClosedRange<Int64>) -> SQL {

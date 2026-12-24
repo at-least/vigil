@@ -179,6 +179,14 @@ for the operations of a verdict that found one of them worse, and once for the o
 pass and for each operation it opens. A look then asks for the newest finding of each subject it settles, of which a rule
 has few: a group's it seeks in an index, and for an operation's or a crash rate's it goes through them all again.
 
+A foreign key makes SQLite look in the table that holds it for each row deleted of the one it names, and where no index
+begins with its column that look reads the whole table, though no row be left to find. So each has one, but for those that
+`theRowsAForeignKeyTakesAlongAreFoundThroughAnIndex` lists with the reason. What a batch brought (its lines, reports,
+launch and operations, and its own row) is indexed by its arrival too, by which the sweep finds what goes and reads
+nothing that stays: not by the first id it keeps, as a row stored while the clock was ahead would then hold back every
+one after it. Of a batch of 200 lines and 60 operations, stored beside 300,000 lines, these indexes of `lines` and
+`operations` have a write put down 116 pages where it put down 96.
+
 - `projects(id, slug UNIQUE)`, `ingest_keys(key, project_id, kind, created_at)` (`kind` `app` or `server`; `key list` names the newest of each),
   `api_tokens(name, hash, scope, created_at)`
 - `services(id, project_id, name, kind, settings JSON, last_batch_at NULL, UNIQUE(project_id, name))`: made by the first
@@ -230,7 +238,7 @@ has few: a group's it seeks in an index, and for an operation's or a crash rate'
   the one before, a stop takes back its own and a start finds the one that did not end; by (group_id, received_at), where a trace made it by (trace_id, service_id), and by service
   where the worker read it, it joined no group and its body is kept, which a setup item's brief alone reads (5.3); those
   same reports by (release_id, received_at), which the keep rule counts (6.3), and once more by service where a frame's
-  symbol file was there and could not be read, which `status` alone reads (5.3); and by its launch, for the sweep. `kind` is
+  symbol file was there and could not be read, which `status` alone reads (5.3); and by its launch, for the sweep; by received_at and by release_id. `kind` is
   `androidExit`, `metricKitDiagnostic` or `loggedError`. `dedupe_key` is (install, pid, timestamp)
   for an exit record, the payload's hash for a diagnostic, (instance, batch, its place in the batch) for a
   logged error, an app's or a server's: unique in the report's service, as an install's id and a payload are the
@@ -257,14 +265,15 @@ has few: a group's it seeks in an index, and for an operation's or a crash rate'
   `trace` answer beside the instance, so an agent tells a cluster's machines apart.
 - `lines(id, service_id, release_id, instance, counts, at, received_at, severity, message, attributes JSON, trace_id
   NULL, span_id NULL, weight, context_of_report NULL, context_of_operation NULL)`, indexed by (service_id, at),
-  (service_id, severity, at) and, where it is set, (trace_id, service_id), and by each `context_of_` where it is set:
+  (service_id, severity, at) and, where it is set, (trace_id, service_id), by each `context_of_` where it is set, by
+  received_at and by release_id:
   `at` is the instance's time, which a window reads; `counts` whether its launch was production's, which `logs` and
   `trace` mark; `received_at` its arrival, which the sweep reads; `weight` 0 for a line sent only as a problem's context
   (the report or operation it came with, whose row takes it when deleted, and the worker with the report's body), which
   counts nothing; a line sent with a server's trace as its problem's context names none, as its trace finds it.
 - `operations(id, service_id, release_id, instance, trace_id, span_id, parent_span_id NULL, name, started_at,
   received_at, duration_us, outcome, reason NULL, attributes JSON, count, weight, sampled, origin_service_id, is_root,
-  counts, problem, UNIQUE(service_id, trace_id, span_id))`, indexed by (service_id, name), by (trace_id, service_id),
+  counts, problem, UNIQUE(service_id, trace_id, span_id))`, indexed by received_at, by release_id, by origin_service_id, by (service_id, name), by (trace_id, service_id),
   which reads a trace in one project's services alone and in the order its rows arrived, and, where `problem` and
   `counts` are both set, by (service_id, name, release_id, received_at), which is read for the keep rule's count of an
   hour's problems (6.3) and for the reasons that a brief and the `operations` tool give; `counts` is whether its launch
@@ -292,7 +301,8 @@ has few: a group's it seeks in an index, and for an operation's or a crash rate'
   stay at `maxStoredCount`, so no sum of them passes an Int64, where SQLite's SUM fails; a count, or a rate of one, that
   a row at the most may have cut (`isAtLeast`) is said with a `+` after it in an answer, `7%+`, and as "at least" in a
   brief. `error_minutes` is indexed by (release, minute) too, as `status` reads a day of a service's
-  errors and the table's key begins with the group.
+  errors and the table's key begins with the group, and `exposure_minutes` and `group_installs` by release and time for the
+  sweep, which takes each table's old counts release by release, and `operation_minutes`' name by name.
 - `service_days(service, day, origin, rows, sampled, whole)`: the rows a day's batches of the service wrote, by the
   service whose rate sampled them, written with them, once a batch for each such service. `sampled` counts those that
   came with an install or a trace in the sample. A report's row and the lines beside it are not among them, nor are a
@@ -302,7 +312,7 @@ has few: a group's it seeks in an index, and for an operation's or a crash rate'
   as the SDKs sample it at the same rate. `whole` is how many `sampled` would have been at a rate of 1, which gives what
   each other rate would have left of them, so the rate `rowsPastBudget` advises (5.3) holds though the rate was changed
   since. A line's row holds no origin and no rate, so both are counted when it is stored.
-- `findings(id, project_id, subject JSON, state JSON, opened_at, evidence JSON)`, the open ones indexed by project_id,
+- `findings(id, project_id, subject JSON, state JSON, opened_at, evidence JSON)`, indexed by project_id, as are the open ones alone,
   the fixed ones by id and a group's by the group's id, `evidence` a `FindingEvidence` (the deploy whose look opened it with the regression it found
   and the rate it found, or the untracked subject's week), and `finding_log(id, finding_id, at, author, entry JSON)`,
   indexed by finding_id: one log, so who moved a finding with which words is one read.
@@ -1065,7 +1075,7 @@ app's, as any app binary holds an app key and one forged record would make a ser
 `vigil-admin` runs the `vigil` binary with the service's settings and user: `init` (makes the database and
 the blob directory, once, at install, and refuses a `DATABASE_PATH` that holds a file; no other command makes either,
 so a path written wrong is refused and never served as an empty database), `serve`, `project create|delete
-<slug>` (delete takes its files, and then its rows and keys, so one that a folder stopped or a kill cut midway leaves the
+<slug>` (delete takes its files, then its keys and then its rows, so one that a folder stopped or a kill cut midway leaves the
 project and is ended by the same command run again; a project's and a token's name is a lower-case letter, then lower-case
 letters, digits and hyphens, at most `maxNameLength`, `isName`, since it stands bare in a URL's query, in `setup-<slug>` and in the
 commands the brief and `project create` print; no token is named `vigil`, the author of what vigil itself writes in a
@@ -1112,8 +1122,8 @@ stopped, but for what the stop itself stores (6.2); so a test sees a running ser
 began, so a test ends or stops serve in the middle of one; never set on the box),
 `LISTEN_ADDR` (its default is `defaultListenAddress`; port 0 takes a free one, which the journal's `serve: listening`
 line names), `PUBLIC_URL` (which `project create` prints the SDKs' and CI's calls with, and `key list` the SDKs') and
-`NOTIFY_SOCKET` (systemd's: `READY=1` once serve listens, `WATCHDOG=1` after each tick's passes, which `WatchdogSec`
-waits for). `/health` answers `ok` with the backlog (reports waiting, and failed reads), and 503 with the reason in the
+`NOTIFY_SOCKET` (systemd's: `READY=1` once serve listens, `WATCHDOG=1` after each step of the daily pass and each tick's passes, which
+`WatchdogSec` waits for). `/health` answers `ok` with the backlog (reports waiting, and failed reads), and 503 with the reason in the
 journal when the database does not answer: it reads the backlog in a write transaction that writes nothing, since a
 reader's snapshot answers beside a writer that fails, and ingest needs the writer; so it waits while a long write holds
 the writer. Each refusal and decision is one JSON journal line (`ingest: refused` with the `project` once its key named
@@ -1349,10 +1359,20 @@ installs.
   past it (section 4): no rule needs more than a small exact count, so no HyperLogLog.
 - Reports, their launches, bodies, lines, operations, batches and their counts (the count minutes, the installs' hours, `service_days`,
   `tool_days`) are kept `keptDays`; rows from the start of that day, by their arrival, so the sweep deletes their rows,
-  then each older day's directory of bodies (`<kind>/<project>/YYYY/MM/DD`, walked as the directories that exist), and a
+  `rowsAPage` at a time, then each older day's directory of bodies (`<kind>/<project>/YYYY/MM/DD`, walked as the directories that exist), and a
   month's or a year's directory it emptied. The sweep never deletes a minute an undecided verification still reads
   (`earliestMinuteRead`, the window before of a look at its window's end): that bound holds it, whether the sweep runs
   before a look or after it. Symbol files are never swept: an old build stays on phones for months.
+- A page of the sweep is a transaction, so between two of them a batch that waits has the writer, a stop is heard and the
+  watchdog is fed, and what a stop or a kill leaves is the next pass's. No reader meets half of a thing between two: a page
+  takes the rows of every table that arrived before one time, so what is left is what a whole sweep to that time leaves,
+  no batch in part; the counts go after them, each row with all that was counted in its minute, and what reads minutes
+  one by one (a look, `status`, an agent's window) asks for none before the bound, while a brief adds up those there are.
+  The bodies' directories go last, each found by its own name.
+- `project delete` goes in the same pages, each table before those its rows refer to (`tablesOfAProject`): the project's
+  files, then its keys, so no batch comes after them, its findings, which a list of every project's reads with the group
+  or the service each is of, its other rows, and last its own row, with what came meanwhile. It is a
+  process of its own beside `serve`, so it leaves the writer free between two pages (`pauseBetweenPages`).
 
 ### 6.4 Deploys and verification
 
@@ -1651,7 +1671,8 @@ installs.
 second that runs, in order, the daily pass (untracked, then the sweep; at start and every 24 h, and an hour after one the database or the disk
 stopped, `daily: stopped`), the verifications whose
 `nextLookAt` passed, the longest due first and `looksPerPass` at the most, as the next tick takes the rest, wakes the
-worker for a failed read come due, and feeds the systemd watchdog, so a stuck pass stops the feeding; a pass still
+worker for a failed read come due, and feeds the systemd watchdog, as each step of the daily pass does (a project's
+findings, a page of the sweep, a day's directory), so a long sweep goes on and a stuck pass stops the feeding; a pass still
 running after `passRunsLongAfter` is journaled by a task of its own (`serve: pass running long`, its name and
 start), so the line before systemd's `Watchdog timeout` names the pass that did not return. The order is
 fixed, so every run does the same work in the same order; no pass relies on another having run first in its tick
@@ -2256,6 +2277,8 @@ What the server or an SDK needs is taken in this order:
     `aNewErrorWhoseFileArrivedLateSaysItMayBeOlderThanItsRelease`,
     `aFixWaitsForALaterDeployWhenItsWindowHoldsAnUnsymbolicatedCrash`.
 15. **The daily run.** Untracked, the stale fix, the sweep, the watchdog. Depends on 14. Tests:
+    `eachPageOfTheSweepTakesWholeBatches`, `aSweepEndedMidwayIsEndedByTheNextPass`,
+    `aBatchIsStoredBetweenTwoPagesOfTheSweep`, `rowsOfAClockSetBackGoByTheirOwnTime`,
     `theDailyPassReadsOfAHundredThousandGroupsThoseItOpensAlone`,
     `theDailyPassOpensAMixedWeekThreeAtATimeByKindThenByEvents`,
     `aGroupNoFindingNamedOpensOneOnTheDailyPass`, `untrackedKeepsThreeOpenPerProject`,

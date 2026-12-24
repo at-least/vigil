@@ -497,8 +497,8 @@ func words(_ refusal: AdminRefusal) -> Mistake {
   case .projectNotDeleted(let slug, let error):
     Mistake(
       words:
-        "\(slug) is not deleted: its rows and keys are there, and some or all of its files may be gone. Mend what the "
-        + "error names, if anything, and run vigil-admin project delete \(slug) again, which ends it: \(error)"
+        "\(slug) is not deleted yet: the project is there, and some or all of its files, keys and rows may be gone. Mend "
+        + "what the error names, if anything, and run vigil-admin project delete \(slug) again, which ends it: \(error)"
     )
   case .noKey(let key):
     Mistake(
@@ -681,7 +681,8 @@ func words(_ failure: ListenFailure, listenAddress: String) -> Mistake {
 }
 
 /// Each second, in this order: the daily pass at start and every 24 hours, the verifications due (`looksPerPass` at the
-/// most, and the next second's the rest), and the worker woken for a failed read come due; then the watchdog is fed. What is due is read from the domain rows,
+/// most, and the next second's the rest), and the worker woken for a failed read come due; then the watchdog is fed, as it is after each step of the daily pass, whose
+/// sweep may take longer than its time. What is due is read from the domain rows,
 /// so a start's pass is the ordinary one. What a start alone does is done outside these passes: `serve` deletes the
 /// uploads that were cut off before it listens, and the worker, before its first pass, counts the reading that the vigil
 /// before this one did not end (`countUnendedReading`).
@@ -696,7 +697,8 @@ func runPasses(
   while !Task.isCancelled {
     if now() >= nextDaily {
       // a pass the database or the disk stopped is run again within the hour, not a day on
-      let isDone = await watched(.daily, { await daily(service) })
+      let isDone = await watched(
+        .daily, { await daily(service) { notify("WATCHDOG=1", by: notifier) } })
       nextDaily = now().adding(isDone ? 86_400_000_000 : 3_600_000_000)
     }
     // a stop ends the round at the step it came in: the passes and the two journals swallow it, so it is asked for
@@ -804,7 +806,9 @@ struct BinaryDeclaration: JournalEvent {
   var reason: String?
 }
 
-/// How long a pass of the tick runs before the journal names it: the sweep of a month at once took 19 s.
+/// How long a pass of the tick runs before the journal names it. The sweep of a month at once, as after a stop as long,
+/// took 12 s for 1.9 million rows in 747 pages, half of a database of 1.2 GB, the longest page 0.4 s, on a Core Ultra 7
+/// 270K Plus with an NVMe disk.
 let passRunsLongAfter: Duration = .seconds(30)
 
 /// Runs one pass of the tick, journaled by name when it runs long, so the line before systemd's `Watchdog timeout`
@@ -941,9 +945,16 @@ struct ProjectCommand: AsyncParsableCommand {
     var slug: String
 
     func run() async throws {
-      try await admin { service throws(AdminRefusal) in try await service.deleteProject(slug: slug)
+      print(
+        "deleting \(slug), its files, then its keys and rows, \(rowsAPage) at a time: this may take minutes"
+      )
+      let began = ContinuousClock.now
+      let deleted = try await admin { service throws(AdminRefusal) in
+        try await service.deleteProject(slug: slug)
       }
-      print("deleted \(slug), its rows, files and keys")
+      print(
+        "deleted \(slug), its files, keys and rows: rows=\(deleted.rows) pages=\(deleted.pages) "
+          + "duration_ms=\(milliseconds(ContinuousClock.now - began))")
     }
   }
 }

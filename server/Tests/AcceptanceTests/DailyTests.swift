@@ -367,6 +367,51 @@ private func waitForState(_ notify: FakeNotifySocket, _ state: String, count: In
   }
 }
 
+/// A sweep may take longer than the watchdog's time, as after a long stop: serve feeds it after each page, where a tick
+/// feeds it once a second and only once its passes ended.
+@Test func eachPageOfTheSweepFeedsTheWatchdog() async throws {
+  try await withFolder { folder in
+    try await withServer(in: folder) { server in
+      _ = try await createProject(server, "shop")
+      _ = try command([
+        "sqlite3", "-bail", server.folder.appending(path: "vigil.db").path,
+        """
+        WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 120000)
+        INSERT INTO batches SELECT 1, i, i FROM n
+        """,
+      ])
+    }
+    try await withFakeNotifySocket(in: folder) { notify in
+      try await withServer(in: folder, environment: ["NOTIFY_SOCKET=\(notify.path)"]) { server in
+        let began = ContinuousClock.now
+        try await waitForTheStartPasses(server)
+        let line = try server.journal().first { $0.contains(#""msg":"sweep""#) }
+        let sweep = try JSONDecoder().decode(SweepLine.self, from: Data(try #require(line).utf8))
+        #expect(sweep.batches == 120_000)
+        #expect(sweep.pages >= 30, "too few to tell them from the ticks")
+        #expect(sweep.longestStep > 0)
+        #expect(sweep.duration >= sweep.longestStep)
+        try await waitForState(notify, "WATCHDOG=1", count: sweep.pages)
+        #expect(ContinuousClock.now - began < .seconds(sweep.pages), "the ticks fed as many")
+      }
+    }
+  }
+}
+
+/// What a test reads of the journal's line.
+private struct SweepLine: Decodable {
+  var batches: Int
+  var pages: Int
+  var duration: Int
+  var longestStep: Int
+
+  enum CodingKeys: String, CodingKey {
+    case batches, pages
+    case duration = "duration_ms"
+    case longestStep = "longest_step_ms"
+  }
+}
+
 @Test func aNotifySocketThatTakesNothingIsJournaledWithItsNameAndWhy() async throws {
   try await withFolder { folder in
     let absent = folder.appending(path: "absent").path
