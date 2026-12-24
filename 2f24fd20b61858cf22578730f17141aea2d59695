@@ -1,0 +1,54 @@
+https://github.com/at-least/vigil/actions/runs/51671550190
+-- Linux
+server: tests-on-linux failed after 3619s: all it printed: /home/runner/.cache/one-gate/failures/gate-3164-4c95b7fa/vigil-2026-12-24-224911-41BE.txt
+one-gate test --all --note ended with exit status 1
+the whole output of each program that failed, whose path a line of this note names under /home/runner/.cache/one-gate/failures, is in this run's artifact failures-Linux
+-- its last lines
+okTheLogsRowsDoesNotGoBack() recorded an issue at RunbookCommandsTests.swift:1062:7: Expectation failed: taken.end == .exited(0)
+↳ 0|15|15
+↳ taken.end == .exited(0) → false
+↳   taken.end → .exited(1)
+↳     exited → 1
+↳     exited → 0
+✘ Test aCopyMadeOnceAnotherProgramTookTheLogsRowsDoesNotGoBack() recorded an issue at RunbookCommandsTests.swift:1065:7: Expectation failed: isLost == [true, false, false]
+↳ isLost == [true, false, false] → false
+↳   isLost → [true, true, true]
+✘ Test aCopyMadeOnceAnotherProgramTookTheLogsRowsDoesNotGoBack() failed after 0.401 seconds with 2 issues.
+↳ /// A backup is moved to the path under the running vigil, and another program opens it, which reads it with vigil's log and
+↳ /// moves the log's rows into it. The log stays where it is, and vigil's copy lacks what it had, with `ok` by its check.
+◇ Test rootOpensNothingInAFolderOfVigilsUser() started.
+✔ Test rootOpensNothingInAFolderOfVigilsUser() passed after 0.013 seconds.
+◇ Test everyCommandOfThePageIsGivenByATest() started.
+✔ Test everyCommandOfThePageIsGivenByATest() passed after 0.004 seconds.
+✘ Suite RunbookCommandsTests failed after 166.930 seconds with 2 issues.
+↳ /// RUNBOOK.md's commands from "A stop" to "Backup" end as the page says they do, on a real database that the built vigil
+↳ /// runs on. One after another, as the last test asks what the others gave. Stand-ins take the place of `systemctl`,
+↳ /// `runuser`, `sync` and the owners of `install`: none has a systemd, a root or a user `vigil` of its own.
+as it hung, no thread stood in a file of the repository: a test that waits suspended stands on none
+the stacks of every thread as it hung: all it printed: /home/runner/.cache/one-gate/failures/gate-3164-4c95b7fa/vigil-2026-12-24-224910-1B0C.txt
+swift test ended with its stop past its bound of 3600 s, with its group: end what it waited for (a test that hangs, a lock another process holds), or give it longer: mend what failed, as each test target's tests were to run and pass, AcceptanceTests 345, AgentAnswersTests 68, BlobsTests 21, BriefTests 62, CxxDemangleTests 32, DebugInfoTests 63, DomainTests 29, FindingsTests 58, GroupingTests 16, H
+the tests started and not ended: aCopyIsInDoubtByAFileThatComesOnceTheLossWasFound(_:)
+the tests listed that the output does not show started, 1: SwiftDemangleTests.corpusAnswersAsSwiftDemangle(mode:simplified:)
+one-gate.json says why tests-on-linux is there: every target but those that a step of their own runs, each named, as OneGate refuses a target of the package that no step names; its tests also build the Kotlin SDK with e2e/trace, start e2e/android/emulator.sh, run RUNBOOK.md's queries and commands and compare the server with deploy/vigil.service
+server: android-end-to-end: 2 tests ran, as swift test list lists them
+server: android-end-to-end passed (130s)
+server: tests-on-macos not run here, as it is left to macOS
+server: fuzz-tests: 2 tests ran, as swift test list lists them
+server: fuzz-tests passed (0s)
+server: fuzz: ReaderFuzz: seed 1798152685, its address space held to 4096 MiB; the input being read is /tmp/vigil-fuzz-1798152685-F71E6CD5-118A-4C19-A25F-020F5CF2780F/input
+server: fuzz: ReaderFuzz: 605 inputs, seed 1798152685: none aborted, hung or grew past its bounds
+server: fuzz passed (19s)
+kotlin-sdk: detekt passed (14s)
+kotlin-sdk: compile passed (22s)
+kotlin-sdk: unit: 95 tests ran, as sdk/android/src/test declare
+kotlin-sdk: unit passed (4s)
+kotlin-sdk: passed detekt compile unit
+server-sdk: build passed (83s)
+server-sdk: root-build passed (81s)
+server-sdk: test-list-sdk-swift-server passed (1s)
+server-sdk: unit: 132 tests ran, as swift test list lists them
+server-sdk: unit passed (6s)
+server-sdk: passed build root-build test-list-sdk-swift-server unit
+swift-sdk: not run here, as it is left to macOS
+gate: failed at server/tests-on-linux
+gate: its times are noted on 2f24fd20b618, refs/notes/gate-times/linux: one-gate times compares them
