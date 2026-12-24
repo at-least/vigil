@@ -91,7 +91,8 @@ private func cutForTheJournal(_ text: String) -> String {
 /// files' bytes and their parsing together stay within the bytes of `sharing` and the steps of their parsing within
 /// its steps, and within those of one file as large as all (the server's are `maxBytes` and `maxSteps`): files past
 /// its bytes together leave the report `tooMuchWork`, and one parsed once the others spent the rest is unreadable.
-/// Looking the frames up draws from one budget as large as the report's: a file whose lookups pass it is unreadable
+/// Looking the frames up draws from one budget of the report's steps, and of `baseBytes` at the most, as it holds them beside
+/// the files: a file whose lookups pass it is unreadable
 /// from that frame on, and what was named before stays. The report's `budget` is drawn for its frames alone.
 // lookup: a symbol file's bytes, found by its id
 public func symbolicate(
@@ -105,7 +106,7 @@ public func symbolicate(
   }
   var parsed = ParsedFiles(
     files: files, held: held, sharing: sharing,
-    lookups: WorkBudget(bytes: budget.bytesLimit, steps: budget.stepsLimit))
+    lookups: WorkBudget(bytes: min(budget.bytesLimit, baseBytes), steps: budget.stepsLimit))
   let isJava = report.exceptions.flatMap(\.frames).contains {
     if case .java = $0 { true } else { false }
   }

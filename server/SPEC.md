@@ -1374,8 +1374,12 @@ none).
   names no release where one could not be read, nobody knows whose it is: it is stored under the release that sent it, the
   journal's `ingest: stored` counts it (`releases_unread`), and the worker leaves it `raw(notAMetricKitPayload)`, so it is no
   crash of that release. What the decoder holds of a payload is drawn (`bytesPerJSONByteDecoded`), and its budget
-  (`WorkBudget(decodingJSON:)`) has it for the longest that a batch may bring: the worker holds that for one report at a time,
-  before it reads a symbol file, and it is a ninth of what it may hold then (`maxBytes`). Those seen are of 20 and 30 KB.
+  (`WorkBudget(decodingJSON:)`) has it for the longest that a batch may bring. The worker holds that for one report at a time,
+  before it reads a symbol file; ingest decodes a payload too, to read its release, and one at a time of all that its calls
+  bring (`BatchPlanner`), as all that `appBytesHeld` has room for would take a gigabyte together. Those seen are of 20 and 30 KB.
+- What serve holds at its most fits the memory that RUNBOOK.md asks of the box, held by
+  `whatServeMayHoldFitsTheMemoryThatTheRunbookAsks`, which has the sum: the files of the report being read (`maxBytes`), the
+  report and its lookups (`baseBytes`) beside them, one upload (`maxBytes`), one payload that ingest decodes, and the bodies of every share.
 - A logged error is read as one exception: its type is its severity, its message the instance's, its frames its site,
   a Swift site (an app's or a server's) one frame that needs no symbol file and a JVM site's frames retraced as a
   Java stack's (a missing mapping leaves it unsymbolicated, as a crash's).
@@ -1966,7 +1970,7 @@ Each was met in the Go server this one replaces or in the Swift ports, but 16, w
     and tells a file that passed the bound its size gives (`UploadRefusal.tooMuchWork`) from one too large for what the
     server may hold (`tooLarge`), which uploading it again does not mend; a symbol file the
     worker parses, within a budget of its own size, names no frame (`unreadable`), and one that parsed names none from
-    the frame on whose lookup passes the budget that the lookups of the report share, one of the body's size; a report whose body costs more than
+    the frame on whose lookup passes the budget that the lookups of the report share, of the steps of the body's size and `baseBytes`; a report whose body costs more than
     such a budget is `raw(tooMuchWork)`. Either way the report is stored, so no later pass reads it again, each
     frame with which kind of reason left it unread (`Unreadable`), and the journal says what was found. A report's symbol files and their
     parsing share `maxBytes`, and the steps of one file as large as all of them, `maxSteps` at the most

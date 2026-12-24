@@ -11,6 +11,7 @@ struct Routes: Sendable {
   let service: Service
   let limiter = IngestLimiter()
   let bodies = Bodies()
+  let batchPlanner = BatchPlanner()
   let strangersCalls = StrangersCalls()
   let healthAnswers = HealthAnswers()
   let version: String

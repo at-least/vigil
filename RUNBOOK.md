@@ -43,7 +43,8 @@ is made of them, and as much again for each symbol file being uploaded, its body
 bounded in number, so a release step sends its files one after another. The bodies of every other call are bounded together,
 however many come: `appBytesHeld` of the apps', `keyedBytesHeld` of the servers', the agents' and the release steps', and
 `oldFormatBytesHeld` of `/v1/batches`, which no batch of a present SDK is sent to
-(server/Sources/HTTP/Bodies.swift, which says what each byte of them takes in memory while its answer is made), and
+(server/Sources/HTTP/Bodies.swift, which says what each byte of them takes in memory while its answer is made), a MetricKit
+payload among them decoded one at a time (`BatchPlanner`, server/Sources/HTTP/Ingest.swift), and
 connections by `maxConnections` (server/Sources/HTTP/Connections.swift). A box with less serves until a file needs it. Then Linux kills
 vigil, and `journalctl -u vigil` has systemd's `Failed with result 'oom-kill'`; systemd starts it again after 2 s, and the
 new vigil writes `worker: reading did not end` with the report and how many of its readings ended so, and reads it again.
