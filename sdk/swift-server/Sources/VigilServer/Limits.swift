@@ -4,6 +4,15 @@ import VigilServerWire
 /// The most bytes a batch holds as it is sent, ingest's limit on a body: one past it is refused and its records lost.
 let batchLimitBytes = 5 << 20
 
+/// The bytes of a batch that are its own fields' and no record's: its id and its process, whose version and host are of
+/// `maxSetUpBytes` at most, each byte of them six where JSON escapes it.
+let batchFieldsBytes = 16 << 10
+
+/// The most bytes of the key, the version and the host a server sets up. A commit's hash has 64 at most and a host's name
+/// 255, so one past this is another text, as a file read by mistake is. The version and the host go with every batch: a
+/// full one would then be past `batchLimitBytes`, and refused for good.
+let maxSetUpBytes = 1_024
+
 /// The most attributes a line or a span keeps, as an app's SDK does.
 let maxAttributes = 32
 
@@ -22,7 +31,9 @@ let contextLines = 50
 /// The most bytes of those lines as they are sent: past it the oldest are left out. A guess, measured on no server.
 let maxContextBytes = 1 << 20
 
-/// How long a trace is held while its local root runs: a guess, measured on no server.
+/// How long a trace is held while its local root runs, and how long its sampling is followed by the trace's other requests
+/// here: a client may name one trace for all it asks, whose requests never cease to overlap. A guess, measured on no
+/// server.
 let maxHeldTrace: Duration = .seconds(60)
 
 /// The most spans and lines of a trace held: a guess, measured on no server.
@@ -36,8 +47,19 @@ let maxHeldBytes = 1 << 20
 /// problems: a guess, measured on no server.
 let problemTracesPerMinute = 5
 
-/// The most bytes of the records waiting to be sent, as they are sent: a guess, measured on no server.
-let serverQueueBytes = 64 << 20
+/// The most operations whose problems of a minute are told apart, each once for each origin it has: far over a real
+/// server's. A guess, measured on no server.
+let maxProblemOperations = 1_000
+
+/// The name of the operations past `maxProblemOperations` where they are counted, vigil's own for those past the names it
+/// keeps of a service: it judges none by it.
+let otherOperations = "(other)"
+
+/// The most bytes of what a process records and has not yet sent, as they are sent: its held traces and its queue together,
+/// the batch on its way among it. Beside it are kept the last `contextLines` lines of the process, and the counts
+/// of the minute's problems, of `maxProblemOperations` operations and of the sites the program's code has, with the first
+/// message of a site past its cap, cut to `maxValueBytes`. A guess, measured on no server.
+let maxRecorderBytes = 64 << 20
 
 /// How often the queue is sent: a guess, measured on no server.
 let sendInterval: Duration = .seconds(5)
@@ -48,8 +70,9 @@ let maxBackoff: Duration = .seconds(60)
 /// How long one request to vigil may take, from its connection to its answer's last byte.
 let requestTimeout: Duration = .seconds(10)
 
-/// How long the sends of a stop may take together: a deploy step waits for the process to end.
-let stopTimeout: Duration = .seconds(10)
+/// How long after its start a server that recorded nothing is told which of its set-up's calls are missing: it makes them
+/// before it serves.
+let bootstrapWait: Duration = .seconds(60)
 
 /// The age of vigil's last answer past which the settings are asked for again, where no batch's answer brought them.
 let settingsMaxAge: Duration = .seconds(24 * 60 * 60)
@@ -57,8 +80,9 @@ let settingsMaxAge: Duration = .seconds(24 * 60 * 60)
 /// How long vigil takes a rate after it replaced it: settings answered longer ago are none.
 let rateHeldFor: Duration = .seconds(2 * 24 * 60 * 60)
 
-/// The most characters of a refusal's reason a line of the SDK's own holds: a proxy's page is said as it is, cut short.
-let maxReasonCharacters = 200
+/// The most bytes of an answer's words that a line of the SDK's own holds: a proxy's page is said as it is, cut short. Of
+/// bytes, as one Character may be a letter with any number of marks.
+let maxReasonBytes = 200
 
 /// The most characters of a service's name, vigil's own limit.
 let maxNameLength = 64
@@ -66,6 +90,14 @@ let maxNameLength = 64
 /// What a service's name begins with, and what follows: vigil's own.
 let nameFirst = "abcdefghijklmnopqrstuvwxyz"
 let nameRest = "abcdefghijklmnopqrstuvwxyz0123456789-"
+
+/// Whether `text` can name a service of an app's or a server's: vigil's own `isName`.
+func isName(_ text: String) -> Bool {
+  guard let first = text.utf8.first, nameFirst.utf8.contains(first),
+    text.utf8.count <= maxNameLength
+  else { return false }
+  return text.utf8.allSatisfy(nameRest.utf8.contains)
+}
 
 /// `text` cut to at most `limit` bytes of UTF-8, at a code point's start, as an app's SDK cuts.
 func cutBytes(_ text: String, to limit: Int) -> String {

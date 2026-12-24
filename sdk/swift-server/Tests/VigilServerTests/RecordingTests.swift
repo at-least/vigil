@@ -5,7 +5,7 @@ import VigilServerWire
 
 @testable import VigilServer
 
-/// A trace of a rate no trace is under: what is sent of it is sent as a problem.
+/// A rate that `makeRecorder` draws no number under: what is sent of a trace is sent as a problem.
 private let unsampled = settings(rate: 0.000_001)
 
 /// Held until its root here ends, then whole for a problem anywhere in it.
@@ -151,13 +151,91 @@ private let unsampled = settings(rate: 0.000_001)
   #expect(recorder.sent().parts.count == 1, "a minute begun anew")
 }
 
+/// A framework that names a span by its path has as many operations as a caller makes up. Each past the bound would be sent
+/// whole, and then be a record of the queue, which pushes real ones out.
+@Test func theOperationsPastAMinutesBoundAreCountedAsOne() {
+  let clock = Clock()
+  let recorder = makeRecorder(unsampled, clock: clock)
+  recorder.request("GET /cart", failed: true)
+  for n in 1..<(maxProblemOperations + 200) {
+    recorder.request("GET /\(n)", failed: true)
+  }
+  #expect(recorder.sent().parts.count == maxProblemOperations + problemTracesPerMinute)
+  // one met before them is told apart still, and so is a site, which takes none of their places
+  for _ in 0..<problemTracesPerMinute {
+    recorder.request("GET /cart", failed: true)
+  }
+  for _ in 0..<(problemTracesPerMinute + 2) {
+    recorder.log("no stock", .error)
+  }
+  let known = recorder.sent()
+  #expect(known.parts.count == problemTracesPerMinute - 1)
+  #expect(known.loose.count == problemTracesPerMinute)
+  clock.advance(by: .seconds(60))
+  recorder.with { $0.tick(at: $1) }
+  let sent = recorder.sent()
+  #expect(
+    sent.counted == [
+      API.CountedProblems(
+        of: .operation(API.CountedOperation(name: "GET /cart", origin: shop)), count: 1),
+      API.CountedProblems(
+        of: .operation(API.CountedOperation(name: "(other)", origin: shop)),
+        count: 200 - problemTracesPerMinute),
+      API.CountedProblems(
+        of: .loggedError(
+          API.CountedError(
+            site: API.ServerSite(fileID: "Shop/Cart.swift", function: "pay()", line: 1),
+            severity: .error, message: "no stock")), count: 2),
+    ])
+  #expect(sent.own.isEmpty)
+  recorder.request("GET /1", failed: true)
+  #expect(recorder.sent().parts.count == 1, "a minute begun anew")
+}
+
+/// The operations past the bound are counted for the service whose traces they are, as any is.
+@Test func theOperationsPastAMinutesBoundAreOneOfEachOrigin() {
+  let recorder = makeRecorder(
+    settings(rate: 0.000_001, origins: [API.OriginRates(service: "android", rates: [0.25])]))
+  for n in 0..<maxProblemOperations {
+    recorder.request("GET /\(n)", failed: true)
+  }
+  for n in 0..<(problemTracesPerMinute + 2) {
+    recorder.request("GET /own/\(n)", failed: true)
+    recorder.request(
+      "GET /app/\(n)", traceparent: "00-\(callersTrace)-00f067aa0ba902b7-00",
+      tracestate: "vigil=s:android;r:0.25", failed: true)
+  }
+  _ = recorder.sent()
+  recorder.with { $0.finish(at: $1) }
+  let expected = [shop, "android"].map {
+    API.CountedProblems(
+      of: .operation(API.CountedOperation(name: "(other)", origin: $0)), count: 2)
+  }
+  #expect(recorder.sent().counted == expected)
+}
+
+/// vigil makes a title of it, and the counts of a minute are beside the limit of what is held.
+@Test func aCountsMessageIsCut() {
+  let recorder = makeRecorder(unsampled)
+  let long = String(repeating: "x", count: maxMessageBytes)
+  for _ in 0...problemTracesPerMinute {
+    recorder.log(long, .error)
+  }
+  _ = recorder.sent()
+  recorder.with { $0.finish(at: $1) }
+  let error = API.CountedError(
+    site: API.ServerSite(fileID: "Shop/Cart.swift", function: "pay()", line: 1), severity: .error,
+    message: String(repeating: "x", count: maxValueBytes))
+  #expect(recorder.sent().counted == [API.CountedProblems(of: .loggedError(error), count: 1)])
+}
+
 /// A failure is counted for the service whose trace it is, the app here, whichever server ran the operation.
 @Test func aCountOfAnAppsFailuresNamesTheApp() {
   let recorder = makeRecorder(
     settings(rate: 1, origins: [API.OriginRates(service: "android", rates: [0.25])]))
   for _ in 0..<(problemTracesPerMinute + 2) {
     recorder.request(
-      traceparent: "00-\(halfTrace)-00f067aa0ba902b7-00", tracestate: "vigil=s:android;r:0.25",
+      traceparent: "00-\(callersTrace)-00f067aa0ba902b7-00", tracestate: "vigil=s:android;r:0.25",
       failed: true)
   }
   recorder.with { $0.finish(at: $1) }
@@ -212,13 +290,15 @@ private let unsampled = settings(rate: 0.000_001)
 
 /// With the lines of the process before it, whatever they were written in, and none that is stored of itself.
 @Test func anErrorInNoSpanTakesTheLinesBeforeIt() throws {
-  let recorder = makeRecorder(unsampled)
+  let recorder = makeRecorder(
+    settings(rate: 0.000_001, origins: [API.OriginRates(service: "android", rates: [1])]))
   let first = 5
   for n in 0..<(contextLines + first) {
     recorder.log("line \(n)")
   }
-  let sampled = "00-00000000000000000000000000000001-00f067aa0ba902b7-01"
-  recorder.request(traceparent: sampled) { recorder.log("of a sampled trace", in: $0) }
+  recorder.request(
+    traceparent: "00-\(callersTrace)-00f067aa0ba902b7-01", tracestate: "vigil=s:android;r:1"
+  ) { recorder.log("of a sampled trace", in: $0) }
   recorder.request { recorder.log("of a trace", in: $0) }
   _ = recorder.sent()
   recorder.log("no stock", .error)
@@ -291,14 +371,121 @@ private let unsampled = settings(rate: 0.000_001)
   #expect(outside.sent().parts.map(\.lines.count) == [1], "a later part with a problem is sent")
 }
 
+/// The held traces and the queue are under one limit, so memory does not follow how many requests are open.
+@Test(arguments: [0.000_001, 1]) func manyTracesHeldAtOnceStayWithinTheLimit(rate: Double) {
+  let recorder = makeRecorder(settings(rate: rate))
+  let tracer = VigilTracer(recorder: recorder)
+  // each byte is six as it is sent, by which a trace is measured, and the test reads a sixth of what it holds
+  let long = String(repeating: "\u{1}", count: (64 << 10) / 6)
+  var most = 0
+  var running: [VigilSpan] = []
+  for _ in 0..<200 {
+    let span = tracer.startSpan("GET /cart", context: .topLevel)
+    running.append(span)
+    // one line less than a trace's own bound
+    for _ in 1..<(maxHeldBytes / (64 << 10)) {
+      recorder.log(long, in: span.context)
+      most = max(most, recorder.with { recording, _ in recording.bytes })
+    }
+  }
+  #expect(most <= maxRecorderBytes, "at rate \(rate)")
+  #expect(most > maxRecorderBytes * 9 / 10, "at rate \(rate)")
+  for span in running {
+    span.end()
+  }
+  recorder.with { $0.finish(at: $1) }
+  #expect(recorder.with { recording, _ in recording.bytes } <= maxRecorderBytes)
+}
+
+/// The trace held longest goes as one past its time does, sent or left on what it holds, and the others are held on.
+@Test func theOldestTraceMakesRoomForTheOthers() {
+  /// What is sent of three requests, the first the largest, and what they had at their most.
+  func run(limit: Int) -> (sent: [[String]], most: Int) {
+    let recorder = makeRecorder(unsampled, limit: limit)
+    let tracer = VigilTracer(recorder: recorder)
+    let requests = (1...3).map { tracer.startSpan("\($0)", context: .topLevel) }
+    for (request, line) in [(0, "a"), (1, "b"), (0, "c"), (0, "d"), (0, "e"), (2, "f")] {
+      recorder.log(line, in: requests[request].context)
+    }
+    let most = recorder.with { recording, _ in recording.bytes }
+    recorder.log("g", in: requests[1].context)
+    var sent: [[String]] = []
+    for request in requests {
+      recorder.log("no stock", .error, in: request.context)
+      request.end()
+      sent += recorder.sent().parts.map { $0.lines.map(\.line.message) }
+    }
+    return (sent, most)
+  }
+  let whole = run(limit: maxRecorderBytes)
+  let last = [["b", "g", "no stock"], ["f", "no stock"]]
+  #expect(whole.sent == [["a", "c", "d", "e", "no stock"]] + last)
+  #expect(run(limit: whole.most).sent == [["no stock"]] + last)
+}
+
+/// A vigil that does not answer leaves the queue full, and a request's lines go with its problem all the same.
+@Test func aFullQueueReleasesNoHeldTrace() {
+  let one = API.ServerRecord.line(
+    API.LooseLine(line: logged("0").line, errorSite: nil, sampledAt: 1, before: [])
+  ).wireBytes
+  let recorder = makeRecorder(settings(rate: 1), draw: 0, limit: one * 40)
+  for _ in 0..<50 {
+    recorder.log("0")
+  }
+  recorder.request { request in
+    for n in 0..<5 {
+      recorder.log("\(n)", in: request)
+      recorder.log("0")
+    }
+  }
+  let sent = recorder.sent()
+  #expect(sent.parts.map { $0.lines.map(\.line.message) } == [["0", "1", "2", "3", "4"]])
+  #expect(sent.loose.count > 20)
+}
+
+/// What waits to be sent stays while the open requests are the larger part, and gives way to none of them.
+@Test func manyOpenRequestsDropNothingThatWaits() {
+  // the room of the failed request and of a few open ones
+  let recorder = makeRecorder(unsampled, limit: 20_000)
+  let tracer = VigilTracer(recorder: recorder)
+  recorder.request("GET /failed", failed: true)
+  let open = (0..<100).map { _ in tracer.startSpan("GET /cart", context: .topLevel) }
+  for span in open {
+    recorder.log("asked", in: span.context)
+    #expect(recorder.with { recording, _ in recording.bytes } <= 20_000)
+  }
+  let sent = recorder.sent()
+  #expect(sent.parts.flatMap(\.spans).map(\.name) == ["GET /failed"])
+  #expect(sent.own.isEmpty, "nothing says that the queue was full")
+  for span in open {
+    span.end()
+  }
+}
+
+/// A trace is counted as it is held, and what the queue holds of it is that count.
+@Test func aReleasedTraceTakesInTheQueueWhatItTookHeld() throws {
+  let recorder = makeRecorder(settings(rate: 1))
+  var held = 0
+  recorder.request("GET /\u{1}é\"") { request in
+    recorder.log("no \u{2} stock\n", .error, in: request)
+    VigilTracer(recorder: recorder).startSpan("SELECT cart", context: request).end()
+    held = recorder.with { recording, _ in recording.bytes }
+  }
+  let bytes = recorder.with { recording, _ in recording.bytes }
+  let part = try #require(recorder.sent().parts.first)
+  #expect(bytes == API.ServerRecord.trace(part).wireBytes)
+  #expect(held == bytes - (part.spans.first?.wireBytes ?? 0))
+}
+
 /// Two requests of one trace are two roots here, each held until its own end.
 @Test func twoRequestsOfOneTraceAreHeldApart() {
   let recorder = makeRecorder(settings(rate: 1))
-  let caller = "00-00000000000000000000000000000001-00f067aa0ba902b7-01"
+  let caller = "00-\(callersTrace)-00f067aa0ba902b7-01"
   recorder.request("first", traceparent: caller) { request in
     recorder.log("of the first", in: request)
     recorder.request("second", traceparent: caller)
-    #expect(recorder.sent().parts.map { $0.spans.map(\.name) } == [["second"]])
+    let ended = recorder.sent().parts.map { $0.spans.map(\.name) }
+    #expect(ended == [["second"]])
   }
   #expect(recorder.sent().parts.map(\.lines.count) == [1])
 }

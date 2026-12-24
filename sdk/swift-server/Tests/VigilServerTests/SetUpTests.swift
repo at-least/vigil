@@ -1,5 +1,6 @@
 import AsyncHTTPClient
 import Foundation
+import Logging
 import Synchronization
 import Testing
 import Tracing
@@ -38,6 +39,18 @@ private func configuration(
     (try configuration(key: "k3yé"), .notAKey),
     (try configuration(version: ""), .empty(.version)),
     (try configuration(host: ""), .empty(.host)),
+    (
+      try configuration(key: String(repeating: "k3y", count: maxSetUpBytes)),
+      .tooLong(.key, bytes: maxSetUpBytes * 3, most: maxSetUpBytes)
+    ),
+    (
+      try configuration(version: String(repeating: "é", count: maxSetUpBytes / 2) + "a"),
+      .tooLong(.version, bytes: maxSetUpBytes + 1, most: maxSetUpBytes)
+    ),
+    (
+      try configuration(host: String(repeating: "a", count: maxSetUpBytes + 1)),
+      .tooLong(.host, bytes: maxSetUpBytes + 1, most: maxSetUpBytes)
+    ),
   ]
   for (configuration, refusal) in cases {
     let served = Mutex(false)
@@ -48,6 +61,20 @@ private func configuration(
     #expect(refusal.description.contains(": give "))
     #expect(!refusal.description.contains("k3y"))
   }
+}
+
+/// A batch leaves this room beside its records, so none is past ingest's limit for what the server is set up with.
+@Test func aBatchsOwnFieldsFitTheirRoomWhateverIsSetUp() throws {
+  // six bytes in JSON for one here, the most
+  let longest = String(repeating: "\u{1}", count: maxSetUpBytes)
+  let process = try configuration(
+    service: String(repeating: "a", count: maxNameLength), version: longest, host: longest
+  ).process()
+  let batch = API.SendServerRecords.Input(
+    batchID: UUID().uuidString.lowercased(), process: process, records: [])
+  let bytes = try JSONEncoder().encode(batch).count
+  #expect(bytes > maxSetUpBytes * 12)
+  #expect(bytes <= batchFieldsBytes)
 }
 
 /// Whoever holds the key can write the project's server records, and a server may log what it was set up with.
@@ -121,6 +148,94 @@ private func runToALoss(url: String) async throws {
     span.setStatus(SpanStatus(code: .error, message: "no stock"))
     span.end()
   }
+}
+
+/// What the process of an exit test wrote on its standard error.
+private func said(_ result: ExitTest.Result?) -> String {
+  String(decoding: result?.standardErrorContent ?? [], as: UTF8.self)
+}
+
+/// The set-up that DESIGN.md asks for, but for its two calls, compiles and serves.
+@Test func aServerThatForgotItsBootstrapsIsToldAtItsEnd() async {
+  let result = await #expect(
+    processExitsWith: .success, observing: [\.standardErrorContent]
+  ) {
+    try await Vigil.run(configuration()) { _ in }
+  }
+  for bootstrap in Bootstrap.allCases {
+    #expect(said(result).contains(bootstrap.call), "\(said(result))")
+  }
+}
+
+/// swift-log and swift-distributed-tracing let a process make each call once: a server that logs already and added the
+/// one it was given would end at its next start.
+@Test func theLineOfAForgottenBootstrapSaysThatACallThereAlreadyIsChanged() async {
+  let result = await #expect(
+    processExitsWith: .success, observing: [\.standardErrorContent]
+  ) {
+    LoggingSystem.bootstrap { StreamLogHandler.standardError(label: $0) }
+    try await Vigil.run(configuration()) { vigil in
+      InstrumentationSystem.bootstrap(vigil.tracer)
+    }
+  }
+  let said = said(result)
+  #expect(said.contains(Bootstrap.logging.call), "\(said)")
+  #expect(!said.contains(Bootstrap.tracing.call), "\(said)")
+  #expect(said.contains("a second one ends it"), "\(said)")
+  // its own handler is kept
+  #expect(
+    said.contains(
+      "add none and change its LoggingSystem.bootstrap to the one given, with its own handler in the place of "
+        + "StreamLogHandler.standardError"), "\(said)")
+}
+
+/// A server that makes handlers of its own for each label meets this one, and none of its lines.
+@Test func theLoggerThatLooksForABootstrapIsLabelledVigilAndLogsNothing() async {
+  let result = await #expect(
+    processExitsWith: .success, observing: [\.standardErrorContent]
+  ) {
+    try await Vigil.run(configuration()) { vigil in
+      LoggingSystem.bootstrap { label in
+        say("made for \(label)")
+        return MultiplexLogHandler([StreamLogHandler.standardError(label: label), vigil.logHandler])
+      }
+      InstrumentationSystem.bootstrap(vigil.tracer)
+    }
+  }
+  #expect(said(result) == "made for vigil\n")
+}
+
+/// Writes a line on the standard error of an exit test's process.
+private func say(_ line: String) {
+  FileHandle.standardError.write(Data("\(line)\n".utf8))
+}
+
+/// It made no Logger, at which alone `LoggingSystem` asks for the handler it was given.
+@Test func aQuietServerThatIsSetUpIsToldOfNoBootstrap() async {
+  let result = await #expect(
+    processExitsWith: .success, observing: [\.standardErrorContent]
+  ) {
+    try await Vigil.run(configuration()) { vigil in
+      LoggingSystem.bootstrap { label in
+        MultiplexLogHandler([StreamLogHandler.standardError(label: label), vigil.logHandler])
+      }
+      InstrumentationSystem.bootstrap(vigil.tracer)
+    }
+  }
+  #expect(!said(result).contains("bootstrap"), "\(said(result))")
+}
+
+/// It may have failed at what it does before them.
+@Test func aServerThatThrewIsToldOfNoBootstrap() async {
+  struct NoDatabase: Error {}
+  let result = await #expect(
+    processExitsWith: .success, observing: [\.standardErrorContent]
+  ) {
+    await #expect(throws: NoDatabase.self) {
+      try await Vigil.run(configuration()) { _ in throw NoDatabase() }
+    }
+  }
+  #expect(!said(result).contains("bootstrap"), "\(said(result))")
 }
 
 /// The collector of the server's log has died: a line to a pipe with no reader raises SIGPIPE, which ends a process that

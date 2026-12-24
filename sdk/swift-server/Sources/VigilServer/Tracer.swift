@@ -19,27 +19,22 @@ struct VigilTracer: Tracer {
     let parent: API.SpanParent?
     switch context.trace {
     case .local(let above):
-      place = LocalSpan(
-        traceID: above.traceID, spanID: spanID, root: above.root, sampling: above.sampling,
-        otherEntries: above.otherEntries)
+      place = above.child(spanID: spanID)
       parent = .local(API.ParentSpan(spanID: above.spanID))
     case .remote(let caller):
-      let (entry, others) = VigilEntry.split(caller.tracestate)
       let trace = caller.traceparent
       place = LocalSpan(
         traceID: trace.traceID, spanID: spanID, root: spanID,
-        sampling: recorder.with {
-          $0.sampling(
-            traceID: trace.traceID, carried: entry, isFlagged: trace.isSampled, at: $1)
-        }, otherEntries: others)
+        sampling: recorder.begin(
+          traceID: trace.traceID, carried: caller.entry, isFlagged: trace.isSampled),
+        otherEntries: caller.otherEntries)
       parent = .remote(API.ParentSpan(spanID: trace.spanID))
     case nil:
       let traceID = randomID(words: 2)
       place = LocalSpan(
         traceID: traceID, spanID: spanID, root: spanID,
-        sampling: recorder.with {
-          $0.sampling(traceID: traceID, carried: nil, isFlagged: false, at: $1)
-        }, otherEntries: [])
+        sampling: recorder.begin(traceID: traceID, carried: nil, isFlagged: false),
+        otherEntries: [])
       parent = nil
     }
     context.trace = .local(place)
@@ -120,6 +115,13 @@ final class VigilSpan: Tracing.Span {
     begun = recorder.now()
     lead = nanoseconds(from: startedAt, to: DefaultTracerClock.now.nanosecondsSinceEpoch)
     state = Mutex(State(name: name))
+  }
+
+  /// One never ended runs no more once the server has let go of it.
+  deinit {
+    if !state.withLock({ $0.isEnded }) {
+      recorder.with { recording, _ in recording.leave(place) }
+    }
   }
 
   var operationName: String {

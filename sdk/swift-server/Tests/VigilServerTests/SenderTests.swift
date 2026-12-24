@@ -109,6 +109,66 @@ private func refusal(_ detail: String) -> String {
   #expect(vigil.settingsCalls == 1)
 }
 
+/// They are held as they ended, a request's own last of all.
+@Test func aBatchHasATracesSpansInTheOrderTheyBegan() async {
+  let recorder = makeRecorder(settings(rate: 1))
+  let vigil = ScriptedVigil(settings: settings(rate: 1))
+  let sender = makeSender(recorder, vigil)
+  let tracer = VigilTracer(recorder: recorder)
+  let began = DefaultTracerClock.now.nanosecondsSinceEpoch
+  func span(_ name: String, _ later: UInt64, in context: ServiceContext) -> VigilSpan {
+    tracer.startSpan(name, context: context, at: Began(nanosecondsSinceEpoch: began + later))
+  }
+  let request = span("GET /cart", 0, in: .topLevel)
+  let first = span("first", 1_000_000, in: request.context)
+  let second = span("second", 2_000_000, in: request.context)
+  let third = span("third", 2_000_000, in: request.context)
+  for ended in [third, second, first, request] {
+    ended.end()
+  }
+  await sender.round()
+  // of the two that began in one instant the one that ended first is first
+  #expect(
+    vigil.records.parts.map { $0.spans.map(\.name) } == [["GET /cart", "first", "third", "second"]])
+}
+
+private struct Began: TracerInstant {
+  var nanosecondsSinceEpoch: UInt64
+  static func < (one: Began, other: Began) -> Bool {
+    one.nanosecondsSinceEpoch < other.nanosecondsSinceEpoch
+  }
+}
+
+/// vigil sees such a server as one with no traffic, so it is told on standard error, once, a minute after its start. One
+/// that is set up is not, however quiet.
+@Test(
+  arguments: [[], [.logging], [.tracing], [.logging, .tracing]] as [Set<Bootstrap>], [false, true])
+func aServerThatForgotABootstrapIsToldAfterAMinute(_ made: Set<Bootstrap>, records: Bool) async {
+  let clock = Clock()
+  let recorder = makeRecorder(nil, clock: clock)
+  let vigil = Vigil(recorder: recorder)
+  if made.contains(.logging) { _ = vigil.logHandler }
+  if made.contains(.tracing) { _ = vigil.tracer }
+  let said = Said()
+  let sender = makeSender(recorder, ScriptedVigil(settings: settings(rate: 1)), said)
+  if records {
+    // a line outside the sample, which no batch holds
+    recorder.log("asked")
+  }
+  clock.advance(by: bootstrapWait - .seconds(1))
+  await sender.round()
+  #expect(said.all.isEmpty, "the server may start for as long")
+  for _ in 0..<3 {
+    clock.advance(by: .seconds(1))
+    await sender.round()
+  }
+  let missing = records ? [] : Bootstrap.allCases.filter { !made.contains($0) }
+  #expect(said.all.count == (missing.isEmpty ? 0 : 1))
+  for bootstrap in Bootstrap.allCases {
+    #expect((said.all.first ?? "").contains(bootstrap.call) == missing.contains(bootstrap))
+  }
+}
+
 /// Each batch's answer brings them, so a process that sends asks no more; one with nothing to send asks daily.
 @Test func theSettingsAreAskedForAgainADayAfterTheLastAnswer() async {
   let clock = Clock()
@@ -243,6 +303,35 @@ private func refusal(_ detail: String) -> String {
     waits.append(waited)
   }
   #expect(waits == [0, 5, 10, 20, 40, 60, 60])
+}
+
+/// What answers at vigil's address may be anything, and one Character of its words any number of bytes: a line on standard
+/// error, and one in a batch, holds as few of an answer's as of a page's.
+@Test func anAnswersWordsAreSaidWithinTheirBytes() async throws {
+  let marks = marked("a")
+  let named = String(
+    decoding: try JSONEncoder().encode(
+      API.SendServerRecords.Output(batchID: marks, settings: settings(rate: 1))), as: UTF8.self)
+  for (answer, start) in [
+    (.status(500, body: refusal(marks)), "will try again: http 500: a"),
+    (.status(502, body: marks), "will try again: http 502: a"),
+    (.status(200, body: named), "not vigil's answer: it names the batch \"a"),
+    (.status(400, body: refusal(marks)), "vigil refused a batch, which is dropped: a"),
+  ] as [(ScriptedVigil.Answer, String)] {
+    let recorder = makeRecorder(settings(rate: 1))
+    let vigil = ScriptedVigil(toBatches: [answer], settings: settings(rate: 1))
+    let said = Said()
+    let sender = makeSender(recorder, vigil, said)
+    recorder.request()
+    await sender.round()
+    let line = try #require(said.all.first)
+    #expect(line.unicodeScalars.contains(start.unicodeScalars), "\(line.prefix(120))")
+    // the words of the SDK's own beside the answer's
+    #expect(line.utf8.count <= maxReasonBytes + 120, "\(start)")
+    for own in recorder.sent().own {
+      #expect(own.utf8.count <= maxReasonBytes + 120, "\(start)")
+    }
+  }
 }
 
 /// A 400 says vigil never stores it, so sending it again would keep every later one back.

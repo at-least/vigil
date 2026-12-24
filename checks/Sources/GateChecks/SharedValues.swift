@@ -156,6 +156,14 @@ let sharedValues: [SharedValue] =
       places: [
         constant(domain + "Text.swift", "maxNameLength"), constant(serverSDK, "maxNameLength"),
       ]),
+    SharedValue(
+      what: "the name of the operations past those that are told apart",
+      why:
+        "vigil would take the servers' SDK's count of the rest as an operation of that name, and judge it",
+      places: [
+        constant(domain + "Operations.swift", "otherOperations"),
+        constant(serverSDK, "otherOperations"),
+      ]),
     serversName("what a service's name begins with", "nameFirst"),
     serversName("what follows in a service's name", "nameRest"),
     SharedValue(
@@ -226,10 +234,10 @@ let sharedValues: [SharedValue] =
       constant(kotlin + "Recorder.kt", "BACKOFF_STEPS"),
       constant(swift + "Recorder.swift", "backoffSteps")),
     everySDK(
-      "the characters of a refusal's reason in a line",
+      "the length of a refusal's reason in a line, in bytes in the servers' SDK and in characters in the apps'",
       constant(kotlin + "Sender.kt", "MAX_REASON_CHARS"),
       constant(swift + "Sender.swift", "maxReasonCharacters"),
-      constant(serverSDK, "maxReasonCharacters")),
+      constant(serverSDK, "maxReasonBytes")),
     SharedValue(
       what: "the platforms of the Swift SDK",
       why:

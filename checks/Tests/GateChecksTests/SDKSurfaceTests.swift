@@ -474,6 +474,7 @@ private func twoSDKs(
         public var tracer: some Tracer { VigilTracer() }
         public var logHandler: some LogHandler { VigilLogHandler() }
         public static func run() {}
+        public static let stopTimeout: Duration = .seconds(10)
       }
       extension Vigil.Configuration: CustomStringConvertible, CustomDebugStringConvertible,
         CustomReflectable
@@ -485,6 +486,7 @@ private func twoSDKs(
       public enum SetUpRefusal: Error, Equatable, CustomStringConvertible {
         public enum Setting: Sendable { case key, version, host }
         case notAURL(String), namesAUser, notAServersName(String), empty(Setting), notAKey
+        case tooLong(Setting, bytes: Int, most: Int)
         public var description: String { "" }
       }
       """
@@ -552,7 +554,7 @@ private func twoSDKs(
   #expect(Set(missing.map(\.place)) == [folder])
   #expect(
     missing.map { $0.message.prefix { $0 != "," } }.prefix(2) == [
-      "shows a server no Vigil.run", "shows a server no Vigil.tracer",
+      "shows a server no Vigil.run", "shows a server no Vigil.stopTimeout",
     ])
   // a check that reads no source says that, and no name that it misses
   #expect(serverSDKSurface([]).map(\.place) == ["git ls-files"])

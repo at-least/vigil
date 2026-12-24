@@ -62,7 +62,7 @@ func sdkSurfaces(_ files: [RepositoryFile]) -> [Finding] {
 /// setup), each as often as it is declared: one with other parameters is written again. Behind them, what a type of them
 /// says it conforms to: `Codable` alone gives a server an `encode(to:)` that writes the configuration's key.
 private let serverSDKDeclarations = [
-  "Vigil", "Vigil.run", "Vigil.tracer", "Vigil.logHandler",
+  "Vigil", "Vigil.run", "Vigil.stopTimeout", "Vigil.tracer", "Vigil.logHandler",
   "Vigil.Configuration", "Vigil.Configuration.init", "Vigil.Configuration.url",
   "Vigil.Configuration.key", "Vigil.Configuration.service", "Vigil.Configuration.version",
   "Vigil.Configuration.environment", "Vigil.Configuration.host",
@@ -72,7 +72,8 @@ private let serverSDKDeclarations = [
   "Vigil.Configuration.description", "Vigil.Configuration.debugDescription",
   "Vigil.Configuration.customMirror",
   "SetUpRefusal", "SetUpRefusal.notAURL", "SetUpRefusal.namesAUser",
-  "SetUpRefusal.notAServersName", "SetUpRefusal.empty", "SetUpRefusal.notAKey",
+  "SetUpRefusal.notAServersName", "SetUpRefusal.empty", "SetUpRefusal.tooLong",
+  "SetUpRefusal.tooLong.bytes", "SetUpRefusal.tooLong.most", "SetUpRefusal.notAKey",
   "SetUpRefusal.description",
   "SetUpRefusal.Setting", "SetUpRefusal.Setting.key", "SetUpRefusal.Setting.version",
   "SetUpRefusal.Setting.host",
