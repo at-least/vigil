@@ -124,9 +124,9 @@ extension WriteTx {
     let reached = day.add(stored.reduce(.none) { $0 + $1.use }, at: now)
     try db.execute(
       """
-      INSERT INTO project_days (project_id, day, rows, bytes, problems_alone_since, counts_alone_since, new_groups)
+      INSERT INTO project_days (project_id, day, rows, bytes, problems_alone_since, counts_alone_since)
       VALUES (\(project.rawValue), \(day.day), \(day.rows), \(day.bytes), \(day.problemsAloneSince?.rawValue),
-      \(day.countsAloneSince?.rawValue), 0) ON CONFLICT DO UPDATE SET rows = excluded.rows, bytes = excluded.bytes,
+      \(day.countsAloneSince?.rawValue)) ON CONFLICT DO UPDATE SET rows = excluded.rows, bytes = excluded.bytes,
       problems_alone_since = excluded.problems_alone_since, counts_alone_since = excluded.counts_alone_since
       """)
     return reached

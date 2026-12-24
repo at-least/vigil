@@ -47,7 +47,7 @@ let schema: [SQL] = [
   )
   """,
   // what the project stored in a day, by which its next batch is stored, when each of its bounds was reached, and how many
-  // groups were made of what came
+  // groups, and rows of `unsymbolicated_minutes` that name files, were made of what came
   """
   CREATE TABLE "project_days" (
     "project_id" INTEGER NOT NULL REFERENCES "projects"("id") ON DELETE CASCADE,
@@ -56,7 +56,8 @@ let schema: [SQL] = [
     "bytes" INTEGER NOT NULL,
     "problems_alone_since" INTEGER,
     "counts_alone_since" INTEGER,
-    "new_groups" INTEGER NOT NULL,
+    "new_groups" INTEGER NOT NULL DEFAULT 0,
+    "missing_lists" INTEGER NOT NULL DEFAULT 0,
     PRIMARY KEY ("project_id", "day")
   )
   """,

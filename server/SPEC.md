@@ -312,7 +312,9 @@ one after it. Of a batch of 200 lines and 60 operations, stored beside 300,000 l
   each lacked, with the binary's file name that a frame said, by which a file is known to be of a declared symbol-less one
   whether its release had room for its id or not, the first `maxMissingListed` of them and how many they were, as an app's key is enough to send an error that
   lacks any number: what adds them up says how many files were lacked "at least" where a row names fewer than it counts,
-  and an earlier release's error that lacked a file past those is not said to have hidden a group), `group_installs(group, hour, release, instance)`, an hour's of a release capped at `installsPerHour`,
+  and an earlier release's error that lacked a file past those is not said to have hidden a group; a project's day makes
+  `maxMissingListsPerDay` such rows, past which an error is counted in the release's one row of the minute that names none
+  of what it lacked, which any group that a file names may have had), `group_installs(group, hour, release, instance)`, an hour's of a release capped at `installsPerHour`,
   `group_shares(group, dimension, value, count)` over `os_version` and `device_model`, the first `maxShareValues` values of
   each and the rest counted as `(other)`, as any copy of an app sends any text as either, `operation_minutes(service, name,
   minute, release, origin, count, failed, over_budget, durations JSON, problems)`, kept in its key's order (`WITHOUT
@@ -328,9 +330,10 @@ one after it. Of a batch of 200 lines and 60 operations, stored beside 300,000 l
   brief. `error_minutes` is indexed by (release, minute) too, as `status` reads a day of a service's
   errors and the table's key begins with the group, and `exposure_minutes` and `group_installs` by release and time for the
   sweep, which takes each table's old counts release by release, and `operation_minutes`' name by name.
-- `project_days(project_id, day, rows, bytes, problems_alone_since NULL, counts_alone_since NULL, new_groups)`, primary key
+- `project_days(project_id, day, rows, bytes, problems_alone_since NULL, counts_alone_since NULL, new_groups, missing_lists)`, primary key
   (project_id, day): what the project's batches stored on the day (UTC), its apps' and its servers' together, by which
-  each next one is stored, when the day reached each of its bounds, and how many groups were made of what came (6.3). A batch reads and writes the one row by its
+  each next one is stored, when the day reached each of its bounds, and how many groups, and rows of `unsymbolicated_minutes` that name files, were
+  made of what came (6.3). A batch reads and writes the one row by its
   key, in its own transaction; the worker adds what it read of a report, and takes off a body it does not keep.
 - `service_days(service_id, day, origin_service_id, rows, sampled_rows, bytes, sampled_bytes)`:
   the same by service, and by the service whose rate sampled it, written with it, once a batch for each such service. A body
@@ -1571,9 +1574,11 @@ installs.
     so (`tooManyNewGroups`). The cost: who has an app's key can use the groups of a day up, and until the day is over a new
     crash of the app or its server is in none, and the first release to send it on a later day has it as new, whose brief
     counts the errors of the releases before that may be it.
-  - So the day bounds what is stored, and what is counted is bounded by its numbers: `maxNewReleasesPerDay` releases of an
-    app, `maxOperationNames` names, `maxNewGroupsPerDay` groups, each with a count's row a minute at the most. The ids of
-    batches alone have no such number: a row of `batches` takes 126 bytes, 2.2 GB in a day of 200 calls a second, which is
+  - So the day bounds what is stored, and what is counted has a row a minute at the most: one for each group in each release
+    (`error_minutes`), for each name in each release by each origin (`operation_minutes`) and for each release
+    (`exposure_minutes`), of `maxNewGroupsPerDay` groups, `maxOperationNames` names and `maxNewReleasesPerDay` releases of an
+    app. The lists of files that errors lacked are as many as whoever sends them makes up, so a day names
+    `maxMissingListsPerDay` of them. The ids of batches alone have no such number: a row of `batches` takes 126 bytes, 2.2 GB in a day of 200 calls a second, which is
     what `callsPerProjectPerSecond` lets one kind of key send.
   - The cost of the day itself: an app's key is in every copy of the app, and whoever has it can send what fills the share
     for everything within a minute, and the quarter set aside for problems too. Until midnight UTC the project then has no

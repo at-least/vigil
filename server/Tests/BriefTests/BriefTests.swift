@@ -888,11 +888,16 @@ func whole<Row>(_ rows: [Row]) -> Listed<Row> {
           UnreadBefore(
             release: ReleaseName(version: "0.2", build: "2"), errors: 5,
             lacked: [DebugID(kind: .r8Mapping, id: "whole")]),
+          UnreadBefore(
+            release: ReleaseName(version: "0.3", build: "3"), errors: 6,
+            lacked: LackedFiles([], of: 1, isAtLeast: true)),
         ]))
   }
   let cut = said(isAtLeast: true)
   #expect(cut.contains("\"ours\"\(past)\n"), "\(cut)")
   #expect(!cut.contains("\"whole\"\(past)"), "\(cut)")
+  #expect(
+    cut.contains("\n\"0.3\" (\"3\"): 6, lacking files that vigil has no name of\n"), "\(cut)")
   let whole = said(isAtLeast: false)
   #expect(!whole.contains(past), "\(whole)")
 }

@@ -824,6 +824,45 @@ private func files(_ ids: ClosedRange<Int>) -> [DebugID] {
   ids.map { DebugID(kind: .elf, id: "\(1_000 + $0)") }
 }
 
+/// An app's key is enough to send errors that lack a made-up file each: a project's day names so many lists of files, and
+/// counts what lacked another in one row a minute of its release, which says that it names none.
+@Test func aDayNamesSoManyListsOfTheFilesThatErrorsLacked() async throws {
+  try await withUnsymbolicatedErrors(releases: 2) { tx, count in
+    let (one, two) = (ReleaseID(rawValue: 1), ReleaseID(rawValue: 2))
+    func rows(_ release: ReleaseID) throws -> [Int] {
+      try tx.db.rows(
+        "SELECT count FROM unsymbolicated_minutes WHERE release_id = \(release.rawValue) ORDER BY count"
+      ).map { try $0["count"] }
+    }
+    func lacked(_ release: ReleaseID, in minute: Int64) throws -> Unsymbolicated {
+      try tx.read.unsymbolicated(release: release, minutes: minute...minute)
+    }
+    try count([], 1)
+    for made in 1..<maxMissingListsPerDay {
+      try count([DebugID(kind: .elf, id: "\(made)")], 1)
+    }
+    let library = DebugID(kind: .elf, id: "ebd996")
+    try count([library], 2)
+    #expect(try rows(one).count == maxMissingListsPerDay, "one that lacked no file takes no room")
+    // the day has named its lists: one that it named is counted on, in whichever release
+    try count([library], 2)
+    #expect(try rows(two) == [2])
+    #expect(try lacked(two, in: now.minute) == Unsymbolicated(errors: 2, missing: [library]))
+    for made in 1...3 {
+      try count([DebugID(kind: .elf, id: "past\(made)")], 2)
+    }
+    #expect(try rows(two) == [2, 3])
+    #expect(
+      try lacked(two, in: now.minute)
+        == Unsymbolicated(
+          errors: 5, missing: LackedFiles([library], of: 1, isAtLeast: true)))
+    // the next day names as many again
+    let next = now.adding(86_400_000_000)
+    _ = try tx.countUnsymbolicated(1, of: two, at: next, missing: [named(library)], enough: 9)
+    #expect(try lacked(two, in: next.minute) == Unsymbolicated(errors: 1, missing: [library]))
+  }
+}
+
 /// An app's key is enough to send one error that lacks any number of files: its row names the first of them alone and
 /// counts them, and a look and the status say that they are so many at the least, though the other rows name as many.
 @Test func aRowOfUnsymbolicatedErrorsNamesTheFirstFilesOneLacked() async throws {
@@ -1101,6 +1140,25 @@ private func files(_ ids: ClosedRange<Int>) -> [DebugID] {
       ReleaseID(rawValue: 4), thatMayHaveHiddenAGroupNamedBy: [mapping], limit: 9)
     #expect(ofMappings.rows.map(\.lacked.count) == [maxMissingListed, 2])
     #expect(ofMappings.rows.map(\.lacked.isAtLeast) == [true, false], "one row lacked 30")
+  }
+}
+
+/// A row that names no file, as its day had named so many, may be of any group that a file names, and of no other.
+@Test func anEarlierErrorWhoseFilesNoRowNamesMayBeAnyGroupThatAFileNames() async throws {
+  try await withUnsymbolicatedErrors(releases: 3) { tx, count in
+    for made in 1...maxMissingListsPerDay {
+      try count([DebugID(kind: .elf, id: "\(made)")], 1)
+    }
+    try count([DebugID(kind: .elf, id: "past")], 2)
+    func before(_ named: [DebugID]) throws -> [LackedFiles] {
+      try tx.read.unsymbolicatedBefore(
+        ReleaseID(rawValue: 3), thatMayHaveHiddenAGroupNamedBy: named, limit: 9
+      ).rows.map(\.lacked)
+    }
+    #expect(
+      try before([DebugID(kind: .elf, id: "ebd996")])
+        == [LackedFiles([], of: 0, isAtLeast: true)])
+    #expect(try before([]) == [])
   }
 }
 
@@ -1564,7 +1622,7 @@ private func files(_ ids: ClosedRange<Int>) -> [DebugID] {
         (sampled.first, ["reports USING INDEX reports_by_group (group_id=?)"]),
         (sampled.newest, ["reports USING INDEX reports_by_group (group_id=?)"]),
         (
-          unsymbolicatedBeforeQuery(one, lacking: "TRUE", limit: 10),
+          unsymbolicatedBeforeQuery(one, lacking: "TRUE", isOfAFile: true, limit: 10),
           [
             "unsymbolicated_minutes USING INDEX sqlite_autoindex_unsymbolicated_minutes_1 (release_id=?)"
           ]

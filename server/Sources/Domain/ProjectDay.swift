@@ -28,6 +28,13 @@ public let shareForEverything = 0.75
 /// one more is counted for its release in no group, as an unsymbolicated one is. A guess, measured on no app.
 public let maxNewGroupsPerDay = 1_000
 
+/// The most rows of `unsymbolicated_minutes` that a project's apps make in a day (UTC) with the files that their errors
+/// lacked: one for each different list of files of a release in a minute. An app's key is enough to send errors that lack
+/// made-up files, and such a row takes 265 bytes, or 15 KB where the ids and the names are as long as they may be: so these are
+/// 75 MB a day at the most. An error whose row would be one more is counted in its release's one row of the minute that
+/// names no file. A guess, measured on no app.
+public let maxMissingListsPerDay = 5_000
+
 /// What a project's day still stores of what comes. All of it is counted whatever this is.
 public enum DayRoom: String, Equatable, Sendable, Codable {
   case everything

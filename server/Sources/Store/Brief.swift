@@ -150,13 +150,15 @@ extension ReadTx {
   }
 
   /// Of its service's releases before `release`, the newest `limit` whose unsymbolicated errors still counted may be of a
-  /// group whose frames the files `named` are of (`mayHaveHidden`), by release, each with those errors and the first
+  /// group whose frames the files `named` are of (`mayHaveHidden`, or a row that names none of what they lacked), by release, each with those errors and the first
   /// `maxMissingListed` of the files that may have hidden it, of each error those that its row names.
   public func unsymbolicatedBefore(
     _ release: ReleaseID, thatMayHaveHiddenAGroupNamedBy named: [DebugID], limit: Int
   ) throws -> Listed<(version: String, build: String, lacked: LackedFiles, errors: Int)> {
     let hid = try mayHaveHidden(groupNamedBy: named)
-    let releases = try db.rows(unsymbolicatedBeforeQuery(release, lacking: hid, limit: limit))
+    let releases = try db.rows(
+      unsymbolicatedBeforeQuery(
+        release, lacking: hid, isOfAFile: !named.isEmpty, limit: limit))
     return Listed(
       try releases.reversed().map { row in
         let release: ReleaseID = try row.raw("id")
@@ -294,11 +296,14 @@ func newestLookQuery(inLogOf id: FindingID, of deploy: DeployID?, before entry: 
 }
 
 /// The read of `ReadTx.unsymbolicatedBefore`.
-func unsymbolicatedBeforeQuery(_ release: ReleaseID, lacking hid: SQL, limit: Int) -> SQL {
+func unsymbolicatedBeforeQuery(_ release: ReleaseID, lacking hid: SQL, isOfAFile: Bool, limit: Int)
+  -> SQL
+{
   """
   SELECT releases.id, releases.version, releases.build, SUM(unsymbolicated_minutes.count) AS errors,
   MAX(\(sql: isCut)) AS is_cut, COUNT(*) OVER () AS among \(sql: unsymbolicatedErrors(before: release))
-  AND EXISTS (SELECT 1 FROM json_each(unsymbolicated_minutes.missing, '$.rows') AS file WHERE \(sql: hid))
+  AND (json_array_length(missing, '$.rows') = 0 AND \(sql: lackedAFile) AND \(isOfAFile)
+    OR EXISTS (SELECT 1 FROM json_each(unsymbolicated_minutes.missing, '$.rows') AS file WHERE \(sql: hid)))
   GROUP BY releases.id ORDER BY releases.id DESC LIMIT \(limit)
   """
 }

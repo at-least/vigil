@@ -156,13 +156,17 @@ extension WriteTx {
   }
 
   /// Counts `count` errors that made no group for their release, with the symbol files they lacked, sorted, none where their
-  /// day had no room for the group; answers the release's unsymbolicated errors still counted, these among them, those past `enough` left uncounted: those of
+  /// day had no room for the group. Files whose row would be one more than the day makes (`maxMissingListsPerDay`) are
+  /// not named: the row then says that one was lacked at the least. Answers the release's unsymbolicated errors still counted, these among them, those past `enough` left uncounted: those of
   /// the kept days, as the sweep takes these minutes with the others, so a release keeps `keepFirstPerRelease` more bodies after each
   /// (no rule reads this count).
   public func countUnsymbolicated(
     _ count: Int, of release: ReleaseID, at now: Timestamp, missing: [NamedDebugID], enough: Int
   ) throws -> Int {
-    let listed = Listed(Array(missing.prefix(maxMissingListed)), of: missing.count)
+    var listed = Listed(Array(missing.prefix(maxMissingListed)), of: missing.count)
+    if !missing.isEmpty, try !hasRoomToName(listed, of: release, at: now) {
+      listed = Listed([], of: 1)
+    }
     try db.execute(
       """
       INSERT INTO unsymbolicated_minutes (release_id, minute, missing, count)
@@ -174,6 +178,25 @@ extension WriteTx {
       SELECT SUM(count) FROM (SELECT count FROM unsymbolicated_minutes
       WHERE release_id = \(release.rawValue) LIMIT \(enough))
       """) ?? 0
+  }
+
+  /// Whether the minute has a row of the files, or the project's day has room for one more, which is then taken.
+  private func hasRoomToName(
+    _ files: Listed<NamedDebugID>, of release: ReleaseID, at now: Timestamp
+  ) throws -> Bool {
+    let isNamed = try db.row(
+      """
+      SELECT 1 FROM unsymbolicated_minutes WHERE release_id = \(release.rawValue) AND minute = \(now.minute)
+      AND missing = \(try storedJSON(files))
+      """)
+    guard isNamed == nil else { return true }
+    return try db.execute(
+      """
+      INSERT INTO project_days (project_id, day, rows, bytes, missing_lists)
+      SELECT services.project_id, \(now.day), 0, 0, 1 FROM releases JOIN services ON services.id = releases.service_id
+      WHERE releases.id = \(release.rawValue)
+      ON CONFLICT DO UPDATE SET missing_lists = missing_lists + 1 WHERE missing_lists < \(maxMissingListsPerDay)
+      """) == 1
   }
 
   /// Counts the session the report ended as crashed, with that session's weight, so crashed over sessions is a rate
@@ -307,7 +330,7 @@ extension ReadTx {
   }
 }
 
-/// Whether the error of a row of `unsymbolicated_minutes` lacked more files than the row names.
+/// Whether the errors of a row of `unsymbolicated_minutes` lacked more files than the row names.
 let isCut: SQL = "json_extract(missing, '$.count') > json_array_length(missing, '$.rows')"
 
 /// Whether the errors of a row of `unsymbolicated_minutes` lacked a symbol file: those of any other lacked the room of

@@ -151,7 +151,7 @@ public struct DeployFacts: Equatable, Sendable {
   }
 }
 
-/// A release's unsymbolicated errors that lacked one of `lacked`, sorted.
+/// A release's unsymbolicated errors that lacked one of `lacked`, sorted, or that no row names a file of, of which it is empty.
 public struct UnreadBefore: Equatable, Sendable {
   public var release: ReleaseName
   public var errors: Int

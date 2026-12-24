@@ -267,6 +267,10 @@ func markdown(_ brief: Brief, _ trim: Trim) -> String {
           let lacked = unread.lacked
           // of a longer list the lines of what was cut say it
           let isCutUnsaid = lacked.isAtLeast && lacked.count <= trim.rows
+          guard !lacked.rows.isEmpty else {
+            return
+              "\(releaseText(unread.release)): \(unread.errors), lacking files that vigil has no name of"
+          }
           return "\(releaseText(unread.release)): \(unread.errors), lacking "
             + lacked.rows.prefix(trim.rows).map {
               "\($0.kind.words) \(name($0.id))"
