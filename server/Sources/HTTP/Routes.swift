@@ -42,7 +42,7 @@ struct Routes: Sendable {
     do {
       switch (request.method, path) {
       case (.get, "/health"):
-        return await health()
+        return try await health()
       case (.post, sendRecordsPath), (.post, getSettingsPath):
         return try await ingest(request)
       case (.post, sendServerRecordsPath), (.post, getServerSettingsPath):
@@ -165,7 +165,8 @@ struct Routes: Sendable {
           token: error.token))
       return
     }
-    if error.status == .tooManyRequests {
+    // the rate limit's, which has a line of its own (`RateLimited`)
+    if error.status == .tooManyRequests, !error.isAStrangers {
       return
     }
     var line = Refused(

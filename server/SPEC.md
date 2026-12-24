@@ -1108,7 +1108,8 @@ waits for). `/health` answers `ok` with the backlog (reports waiting, and failed
 journal when the database does not answer: it reads the backlog in a write transaction that writes nothing, since a
 reader's snapshot answers beside a writer that fails, and ingest needs the writer; so it waits while a long write holds
 the writer. Anyone may call it, so the writer is asked once a second at most: its answer, or its failure, stands for the
-calls of the second from when it was asked, and a call that comes while it is asked waits for that answer. Each refusal and decision is one JSON journal line (`ingest: refused` with the `project` once its key named
+calls of the second from when it was asked, and a call that comes while it is asked waits for that answer, `mostWaitingForHealth` of them at the most, as each
+holds a connection: one more is answered 429 (`BUSY`) at once, which says that vigil answers and its writer is busy. Each refusal and decision is one JSON journal line (`ingest: refused` with the `project` once its key named
 one, `ingest: old format refused`, `api: refused` with the `token`'s name once it was read and the `project` the request
 named, `verdict`, `untracked`, `sweep`; `serve: caught up` once the start's passes ran), so a run can be explained from
 the journal. What a caller with no key or token that vigil knows, or with a project's key of the other kind, is refused has
@@ -2177,6 +2178,7 @@ What the server or an SDK needs is taken in this order:
     of `tombstone.proto` it reads, at one AOSP tag: a package and its generated code for them would be most of the
     target), `Reports` (an exit record's crash, hang or kill; the ANR dump's main thread;
     a MetricKit diagnostic's crashed thread), `Symbolicate` (pure, given the symbol files' bytes), the worker, which
+   `healthAnswers429WhileAsManyCallsAsMayWaitForTheWriter`,
     logs how many frames had a symbol file and still got no name (so a reader's gap shows in production) and names
     each file that was there and could not be read, with why (`unreadable_files`), and each with names past what is
     read of one, by length, nesting, what they print or their own budget (`refused_names`), and the `event` tool. Depends on 2, 3, 10. Tests: recorded tombstones, ANR dumps and the iPhone payload; a tombstone

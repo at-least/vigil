@@ -72,9 +72,11 @@ extension Server {
     return try connections.map { try statusAnswered(toHead: [], on: $0) }
   }
 
-  /// Runs `body` with `count` connections open to the server that ask for nothing.
-  public func withSilentConnections<T>(_ count: Int, _ body: () async throws -> T) async throws -> T
-  {
+  /// Runs `body` with `count` connections open to the server that each sent `beginning`, nothing where it is left out, and
+  /// read no answer.
+  public func withSilentConnections<T>(
+    _ count: Int, sending beginning: String = "", _ body: () async throws -> T
+  ) async throws -> T {
     var connections: [Int32] = []
     defer {
       for connection in connections {
@@ -82,7 +84,9 @@ extension Server {
       }
     }
     for _ in 0..<count {
-      connections.append(try connected(toPort: port))
+      let connection = try connected(toPort: port)
+      connections.append(connection)
+      try sendWhole(Array(beginning.utf8), on: connection)
     }
     return try await body()
   }

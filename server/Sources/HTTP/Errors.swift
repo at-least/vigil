@@ -42,7 +42,7 @@ struct APIError: Error {
   /// Why the request's body was not read whole, which has a line of the journal's of its own (`BodyNotRead`).
   var bodyEnd: BodyEnd?
   /// Whether the caller may be anybody: it sent no key or token that vigil knows, or a key of the other kind, or it asked for
-  /// a path or a method that vigil has not, for which none is read.
+  /// `/health`, or for a path or a method that vigil has not, for which none is read.
   var isAStrangers = false
 
   static func parameter(_ code: ErrorCode, _ name: String, _ detail: String) -> APIError {

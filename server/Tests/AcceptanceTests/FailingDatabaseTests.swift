@@ -495,3 +495,65 @@ func aStopInALookIsNoFailureInTheJournal(freeWrites: Int, lookFails: Bool) async
     }
   }
 }
+
+/// Runs `body` while another process holds the database's one writer, as a long write of vigil's own does.
+private func whileTheWriterIsHeld(_ server: Server, _ body: () async throws -> Void) async throws {
+  let holding = server.folder.appending(path: "holding")
+  let release = server.folder.appending(path: "release")
+  let database = server.folder.appending(path: "vigil.db").path
+  // the command ends once `release` is there, and its transaction with it
+  let holder = Task {
+    try await withCheckedThrowingContinuation { ended in
+      Thread.detachNewThread {
+        ended.resume(
+          with: Result {
+            try command([
+              "sqlite3", "-bail", database, "PRAGMA busy_timeout = 10000", "BEGIN IMMEDIATE",
+              ".system touch '\(holding.path)'; until [ -e '\(release.path)' ]; do sleep 0.02; done",
+            ])
+          })
+      }
+    }
+  }
+  let isHeld = try await becomesTrue { FileManager.default.fileExists(atPath: holding.path) }
+  let ran: Result<Void, any Error>
+  do {
+    ran = .success(try await body())
+  } catch {
+    ran = .failure(error)
+  }
+  try Data().write(to: release)
+  _ = try await holder.value
+  guard isHeld else { throw HarnessError(description: "sqlite3 did not come to hold the writer") }
+  try ran.get()
+}
+
+/// Whoever likes calls `/health`, and each call that waits for the writer holds a connection: past a few, one is answered at
+/// once that vigil is there and its writer is not free, and every other route's callers have the connections.
+@Test func healthAnswers429WhileAsManyCallsAsMayWaitForTheWriter() async throws {
+  try await withServer { server in
+    let most = 16
+    try server.clock.advance(seconds: 1)
+    try await whileTheWriterIsHeld(server) {
+      let ask = "GET /health HTTP/1.1\r\nHost: vigil\r\n\r\n"
+      // one of them is a call too many, so the others wait
+      try await server.withSilentConnections(most + 1, sending: ask) {
+        try await waitForJournal(server, #""path":"/health""#)
+        let answer = try await server.send(.get, "/health")
+        #expect(answer.status == 429)
+        #expect(answer.header("Retry-After") == "1")
+        #expect(try errors(answer.body).map(\.code) == ["BUSY"])
+        let line = try server.journal().filter { $0.contains(#""path":"/health""#) }
+        #expect(line.count == 1, "\(line)")
+        #expect(line.first?.contains(#""status":429"#) == true, "\(line)")
+        #expect(line.first?.contains(#""level":"notice""#) == true, "\(line)")
+      }
+    }
+    // the writer is free again
+    let isAnswered = try await becomesTrue {
+      try server.clock.advance(seconds: 1)
+      return try await server.send(.get, "/health").status == 200
+    }
+    #expect(isAnswered)
+  }
+}

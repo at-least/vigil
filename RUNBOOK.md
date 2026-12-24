@@ -693,7 +693,11 @@ An admin command leaves no line of vigil's: `journalctl -g 'Started \[systemd-ru
 names each run, outside `-u vigil`, for as long as the journal is kept.
 
 `/health` answers `ok, N reports waiting` (and `, M failed` when reads failed): near 0 is healthy.
-`vigil status` says so (`reportsWaiting`) once reports wait longer than `backlogStaleAfter`.
+`vigil status` has a `reportsWaiting` line once reports wait longer than `backlogStaleAfter`. `/health` asks the database's
+writer, so while a long write runs it waits, and once `mostWaitingForHealth` calls wait the next is answered 429 at once:
+vigil answers and its writer is busy, so batches wait too, and the box's check fails (`curl -f` exits 22). It is no sign
+that vigil is down, and nothing to restart for; one that lasts past a minute is the write `serve: pass running long` names,
+or somebody's flood of `/health` beside it (`api: refused`, `status` 429). A 503 is a writer that fails (`api: unexpected`).
 
 ## Diagnosis: the database
 

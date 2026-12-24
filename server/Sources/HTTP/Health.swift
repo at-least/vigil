@@ -4,9 +4,13 @@ import Hummingbird
 import Journal
 import Service
 
+/// The most calls of `/health` that wait for the writer at once, each of which holds a connection: a few times what the box's
+/// check and those who look at it have under way. A guess, measured on no box.
+let mostWaitingForHealth = 16
+
 /// `/health`'s newest answer, which stands for a second from when the writer was asked: whoever likes calls `/health` as
 /// often as they like, and each ask is a job of the one writer. A call that comes while the writer is asked waits for that
-/// ask. `serve` owns the one value.
+/// ask, as many as `mostWaitingForHealth`. `serve` owns the one value.
 actor HealthAnswers {
   struct Answer: Equatable {
     var status: HTTPResponse.Status
@@ -16,13 +20,17 @@ actor HealthAnswers {
 
   private var last: (askedAt: Timestamp, answer: Answer)?
   private var asking: Task<Answer, Never>?
+  private var waiting = 0
 
-  /// The answer at `now`, by `ask` where none stands. A clock set back asks anew.
-  func answer(at now: Timestamp, _ ask: @escaping @Sendable () async -> Answer) async -> Answer {
-    if let asking { return await asking.value }
-    if let last, (last.askedAt..<last.askedAt.adding(1_000_000)).contains(now) {
+  /// The answer at `now`, by `ask` where none stands, and nil where as many wait for one as may. A clock set back asks anew.
+  func answer(at now: Timestamp, _ ask: @escaping @Sendable () async -> Answer) async -> Answer? {
+    if asking == nil, let last, (last.askedAt..<last.askedAt.adding(1_000_000)).contains(now) {
       return last.answer
     }
+    guard waiting < mostWaitingForHealth else { return nil }
+    waiting += 1
+    defer { waiting -= 1 }
+    if let asking { return await asking.value }
     let task = Task { await ask() }
     asking = task
     let answer = await task.value
@@ -33,8 +41,15 @@ actor HealthAnswers {
 }
 
 extension Routes {
-  func health() async -> Response {
-    let answer = await healthAnswers.answer(at: clock()) { await askTheWriter() }
+  func health() async throws(APIError) -> Response {
+    guard let answer = await healthAnswers.answer(at: clock(), { await askTheWriter() }) else {
+      throw APIError(
+        status: .tooManyRequests, code: .busy,
+        detail:
+          "the server answers, and \(mostWaitingForHealth) calls of /health wait for its database's writer, which is at "
+          + "another write; ask again after meta.retry_after_seconds",
+        retryAfterSeconds: 1, isAStrangers: true)
+    }
     return response(answer.status, contentType: answer.contentType, answer.body)
   }
 
