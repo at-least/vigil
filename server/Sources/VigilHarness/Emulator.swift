@@ -117,26 +117,20 @@
     } catch {
       result = .failure(error)
     }
-    var faults: [String] = []
-    // it answers 0 where none runs
+    // it answers 0 where none runs, and 1 where the server ends as another's kill-server asked it to before this one was
+    // answered: whether the server is left is told by its process below, and this only says why
+    let killServer = adb.joined(separator: " ") + " kill-server"
+    let ending: String
+    var hasAnswered0 = false
     do {
-      let ending = try run(
+      let ended = try run(
         "/usr/bin/timeout", [adbLimit] + adb + ["kill-server"], environment: variables, in: folder)
-      if ending.end != .exited(0) {
-        faults.append(
-          """
-          \(adb.joined(separator: " ")) kill-server: found \(ending.end) and "\(ending.text)"; wanted exit 0; fix: \
-          `ss -ltnp` names the pid that listens on \(adbPort), the run's adb server: kill <pid>
-          """)
-      }
+      ending = "\(killServer): \(ended.end) and \"\(ended.text)\""
+      hasAnswered0 = ended.end == .exited(0)
     } catch {
-      faults.append(
-        """
-        \(adb.joined(separator: " ")) kill-server, run by /usr/bin/timeout: found \(error); wanted it run and its output \
-        read; fix: of the error not known, look at what it names; `ss -ltnp` names the pid that listens on \(adbPort), \
-        the run's adb server, where it is left: kill <pid>
-        """)
+      ending = "\(killServer), run by /usr/bin/timeout: \(error)"
     }
+    var faults: [String] = []
     do {
       let left = try await stillAlive(startedIn: folder)
       if !left.isEmpty {
@@ -145,15 +139,25 @@
           \(waitedBeforeGivingUp) after the emulator \(script.path) started was ended, found alive of what it and its \
           adb server started:
           \(left.joined(separator: "\n"))
-          wanted: none; fix: kill <pid> for each, and have withEmulator end what it left
+          wanted: none; fix: kill <pid> for each, and have withEmulator end what it left. The adb server was asked to end \
+          by \(ending)
           """)
+      } else if !hasAnswered0 {
+        FileHandle.standardError.write(
+          Data(
+            """
+            withEmulator: the run's adb server was asked to end by \(ending); wanted exited(0). None of what the run \
+            started is left alive, so this fails no test.
+
+            """.utf8))
       }
     } catch {
       faults.append(
         """
         /proc, looked through for what the emulator \(script.path) started and its adb server left alive: found \(error); \
         wanted the environ and cmdline of each process of this account; fix: of the error not known, look at what it \
-        names; `grep -ls \(folder.path) /proc/[0-9]*/environ` lists what is left, by its pid: kill <pid> for each
+        names; `grep -ls \(folder.path) /proc/[0-9]*/environ` lists what is left, by its pid: kill <pid> for each. The adb \
+        server was asked to end by \(ending)
         """)
     }
     do {

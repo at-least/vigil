@@ -65,7 +65,7 @@ private func refuse(
 
 /// An app's key is enough to make any number of groups, of releases and of minutes. The daily pass adds up the week's
 /// groups beside the writer, and of the installs reads those of the groups it is to open; in the write, while every other
-/// waits, it reads no count of a week.
+/// waits, it reads no count of a group's week.
 @Test func theDailyPassReadsOfAHundredThousandGroupsThoseItOpensAlone() async throws {
   try await withStore { store, _ in
     let count: Int64 = 100_000

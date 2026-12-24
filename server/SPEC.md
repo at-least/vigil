@@ -1553,7 +1553,9 @@ installs.
   it among those left out. Nothing opens a finding of a
   slower operation that was left out, or of one reached less: the verdict counts it, and `status` names the call that
   lists the operations over the time the look compared, while all of that is kept. Once its first counts are gone, `status`
-  says that the call lists what was met since, and that nothing tells the slower and the less used ones any longer.
+  says that the call lists what was met since. A slower one is then told by its p95 over that of the releases before it,
+  where the call lists one, as an app's run on after the deploy; one used less is told by nothing, as its runs are compared
+  over whole times.
   `crash_rate` has one subject a service, and `error_returned` those alone whose fix a deploy verified, so neither leaves
   one out.
 - What a look compared is stored with each finding it opens and each it logs a recurrence on, beside the one regression of
@@ -1797,7 +1799,8 @@ installs.
   is invisible to them; this rule is why. The pass reads them beside the writer, in the order it opens them and no more
   than there is room for, each with its events, installs and exposure (`untracked`), as an app's key is enough to make any
   number of groups, releases and minutes. The transaction that opens them asks for the room and of each whether it still
-  waits for the pass, and reads no count of a week. One that fell out there, as a finding or a deploy came between, leaves
+  waits for the pass, and adds up no count of a week: of an operation of a release that is still watched it asks minute by
+  minute, from the deploy on and up to the first that had one, whether it had a problem (`isOperationLeftQuery`). One that fell out there, as a finding or a deploy came between, leaves
   its place to the next day's pass.
 - An unsymbolicated error has no group, so `untracked` never sees it, and no agent can produce a file the release step
   lacks: a service's unsymbolicated errors of the last `untrackedWeek` are a status line from the first (`unsymbolicated`),
@@ -2065,7 +2068,8 @@ Each was met in the Go server this one replaces or in the Swift ports, but 16, w
 
 ## 8. How it is verified
 
-- **Acceptance tests** are the `AcceptanceTests` target and, on macOS alone, `MacAcceptanceTests`, which holds those that
+- **Acceptance tests** are the `AcceptanceTests` target, `AndroidEndToEndTests`, which holds the one that runs an Android
+  emulator, and, on macOS alone, `MacAcceptanceTests`, which holds those that
   need `VigilSDK` (an app's client of the same HTTP surface: its queue and sender against the server) or a simulator.
   What they send, ask and wait for in the same way is `AcceptanceFixtures`. Their only other dependencies are `VigilHarness` (starts the built
   `vigil` binary, server/.build/debug/vigil, which `swift test` builds, by posix_spawn (hazard 15), on a free port with
@@ -2079,7 +2083,7 @@ Each was met in the Go server this one replaces or in the Swift ports, but 16, w
   reads back lines a real device stamped, as the iOS app's does, runs its server on the machine's
   (`withServerOnTheMachinesClock`). At most `testsAtOnce` of the server's tests hold a folder at once (`withFolder`),
   these with their servers and the unit tests that write files alike; the rest wait. The gate's import and manifest checks
-  keep all three targets from Store, Blobs, OneSQLite or a decision target; they run on Linux, where the manifest names
+  keep these targets and `AcceptanceFixtures` from Store, Blobs, OneSQLite or a decision target; they run on Linux, where the manifest names
   the Mac's target for them alone, and refuse a folder of the server's Sources/ or Tests/ that is no target's. They are written from this file.
 - **Each acceptance test is seen failing** on a planted mutation of the code that decides it, before its stage is
   committed.
@@ -2110,7 +2114,7 @@ Each was met in the Go server this one replaces or in the Swift ports, but 16, w
   of e2e/android's Gradle build, and opens a launch as `Vigil.start` does, but for Android's `Context`, which no JVM
   has. Two operations each make a request to a `TracedServer`, which answers one and fails the other: the app's
   operation, the server's spans under it and the server's lines are read back as one trace by the `trace` tool, of each.
-- **Android end to end** on Linux, on an emulator of the run's own (API 34, e2e/android/emulator.sh), AcceptanceTests'
+- **Android end to end** on Linux, on an emulator of the run's own (API 34, e2e/android/emulator.sh), AndroidEndToEndTests'
   `anAndroidAppsCrashesAreBriefedWithTheirFrames`, run when `ANDROID_HOME` is set. VigilHarness's `withEmulator` starts
   the emulator and an adb server for the run alone, ends both when the test passed or failed, and fails the test where a
   process of them is left alive or holds a file open for writing outside the run's folder; its comment says why the adb
@@ -2170,7 +2174,9 @@ Each was met in the Go server this one replaces or in the Swift ports, but 16, w
   where the default one's planning alone takes about 10. The server's tests run on Linux, where
   the server does, as do the repository's checks, the plants and `ReaderFuzz`. macOS builds the server with all its tests
   (hazard 13) and runs what it alone can tell of, its step's targets in one-gate.json, so a new test is Linux's unless it is
-  written into one of those. The servers' SDK's own tests are one step, run
+  written into one of those. `AndroidEndToEndTests` is a step of its own
+  (`android-end-to-end`, whose `why` in one-gate.json has the reason), and OneGate refuses a target that no step
+  names. The servers' SDK's own tests are one step, run
   on both: a user's server runs on Linux and is built and tried on a Mac, where the SDK has code of its own and
   AsyncHTTPClient another client under it. Of the runs that share a home's
   `~/.cache/onegate/locks`, one holds the machine at a time, a second waiting and saying so, as two checkouts' runs
@@ -2472,7 +2478,7 @@ What the server or an SDK needs is taken in this order:
 17. **The Android SDK** (Linux). The generated `Api.generated.kt` (kotlinx-serialization-json and the serialization
     compiler plugin, the SDK's one dependency; no org.json, no JSON text assembled by hand) and its client over
     HttpURLConnection, `launchStart`, the planted version and build; e2e/android/release.sh registers with `version=`
-    and `build=`, read from the APK; the e2e driver is AcceptanceTests'. Depends on 7, 16. Tests: `theSDKsKeepNoBatchPastTheBodyLimit`, `aJavaStackJoinsTheExitRecordOfItsPid`; the emulator test of section 8,
+    and `build=`, read from the APK; the e2e driver is AndroidEndToEndTests'. Depends on 7, 16. Tests: `theSDKsKeepNoBatchPastTheBodyLimit`, `aJavaStackJoinsTheExitRecordOfItsPid`; the emulator test of section 8,
     `anAndroidAppsCrashesAreBriefedWithTheirFrames`.
 18. **The Swift SDK** (macOS). The SDK compiles `VigilWire` and calls its generated client, `launchStart` and
     plain JSON; the iOS e2e app (e2e/ios) and its release step are made. Depends on 7, 16. Tests: `swift test` in

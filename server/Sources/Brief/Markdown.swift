@@ -226,10 +226,15 @@ func markdown(_ brief: Brief, _ trim: Trim) -> String {
         + "unsymbolicated errors still counted, and the files they lacked:\n\n"
       out += fenced(
         unreadBefore.suffix(trim.rows).map { unread in
-          "\(releaseText(unread.release)): \(unread.errors), lacking "
-            + unread.lacked.rows.prefix(trim.rows).map {
+          let lacked = unread.lacked
+          // of a longer list the lines of what was cut say it
+          let isCutUnsaid = lacked.isAtLeast && lacked.count <= trim.rows
+          return "\(releaseText(unread.release)): \(unread.errors), lacking "
+            + lacked.rows.prefix(trim.rows).map {
               "\($0.kind.words) \(name($0.id))"
             }.joined(separator: ", ")
+            + (isCutUnsaid
+              ? ", and an error of it lacked more files than vigil keeps the names of" : "")
         }.joined(separator: "\n"))
     }
   } else {

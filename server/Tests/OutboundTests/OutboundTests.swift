@@ -114,6 +114,24 @@ private func withListener(_ answer: Answer, _ body: (URL) async throws -> Void) 
   }
 }
 
+/// The first connection that fails ends the call with its reason, long before the call's time is over.
+@Test func anAddressWhereNobodyListensIsToldByWhyItCouldNotBeReached() async throws {
+  // a port that the system hands to no program that asks for a free one, so no test beside this one listens there
+  let url = try #require(URL(string: "http://127.0.0.1:1/asked"))
+  let timeout = Duration.seconds(10)
+  let began = ContinuousClock.now
+  let refused = await #expect(throws: OutboundError.self) {
+    try await send(OutboundRequest(method: .get, url: url), timeout: timeout)
+  }
+  let took = ContinuousClock.now - began
+  #expect(took < timeout / 2, "\(took)")
+  guard case .unreachable(url, let reason) = refused else {
+    Issue.record("found \(String(describing: refused)); wanted unreachable, with its reason")
+    return
+  }
+  #expect(reason.contains("refused"), "\(reason)")
+}
+
 @Test func anAnswerPastItsLimitIsGivenUpInItsMidst() async throws {
   // it has no end that is known, and no more of it comes
   var part = Answer.head("Content-Type: text/plain")

@@ -264,7 +264,7 @@ func journalCatalog(_ runbook: RepositoryFile, _ files: [RepositoryFile]) -> [Fi
       continue
     }
     let keys = (match.output.2 ?? "").split(separator: ", ").map {
-      String($0.replacing("`", with: ""))
+      String($0.unicodeScalars.filter { $0 != "`" })
     }
     entries.append(
       CatalogEntry(

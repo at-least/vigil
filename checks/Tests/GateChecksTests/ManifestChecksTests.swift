@@ -246,10 +246,18 @@ private let usersServers =
         .product("VigilSDK"),
       ]),
     Target(
+      name: "AndroidEndToEndTests", type: .test,
+      dependencies: [.byName("AcceptanceFixtures"), .byName("VigilHarness")]),
+    Target(
       name: "AcceptanceFixtures", type: .regular,
       dependencies: [.byName("VigilHarness"), .product("VigilWire")]),
   ]
   #expect(messages(allowed) == [])
+  let store = Target(name: "AndroidEndToEndTests", type: .test, dependencies: [.byName("Store")])
+  #expect(
+    messages([store]).first
+      == "remove \"Store\" from AndroidEndToEndTests's dependencies in Package.swift: AndroidEndToEndTests takes only "
+      + "AcceptanceFixtures and VigilHarness, and goes in through HTTP and the CLI")
   let reaching = [
     Target(name: "Domain", type: .regular, dependencies: []),
     Target(name: "VigilHarness", type: .regular, dependencies: [.byName("Domain")]),

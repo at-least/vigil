@@ -83,8 +83,8 @@ func testsThatRunNowhere(_ files: [RepositoryFile]) -> [Finding] {
     let converter = SourceLocationConverter(fileName: "", tree: tree)
     return left.tests.map { test in
       finding(
-        file.path, converter.location(for: test.name.positionAfterSkippingLeadingTrivia).line,
-        "\(test.name.text) stands under a condition other than the first clause of `#if os(Linux)`, and macOS runs no test "
+        file.path, converter.location(for: test.positionAfterSkippingLeadingTrivia).line,
+        "\(nameOfItsFunction(test) ?? "a `@Test`") stands under a condition other than the first clause of `#if os(Linux)`, and macOS runs no test "
           + "of this target, so where Linux does not meet it the test is run nowhere: where the test is Linux's, write "
           + "`#if os(Linux)` or take the condition away; where it is macOS's, write it into "
           + "server/Tests/MacAcceptanceTests or another target that the step \(step) of \(gatePath) names "
@@ -93,15 +93,23 @@ func testsThatRunNowhere(_ files: [RepositoryFile]) -> [Finding] {
   }
 }
 
-private final class TestsUnderAnotherCondition: SyntaxVisitor {
-  var tests: [FunctionDeclSyntax] = []
+/// Nil where the parser gives the attribute to no function, as it does past an `#if` whose first clause is empty of any.
+private func nameOfItsFunction(_ test: AttributeSyntax) -> String? {
+  var current = Syntax(test)
+  while let parent = current.parent {
+    if let function = parent.as(FunctionDeclSyntax.self) { return function.name.text }
+    current = parent
+  }
+  return nil
+}
 
-  override func visit(_ node: FunctionDeclSyntax) -> SyntaxVisitorContinueKind {
-    let isATest = node.attributes.contains { attribute in
-      let name = attribute.as(AttributeSyntax.self)?.attributeName.trimmedDescription
-      return name == "Test" || name == "Testing.Test"
-    }
-    if isATest, !isLinuxs(Syntax(node)) { tests.append(node) }
+/// Each `@Test` by its own place, as it may stand under a condition without its function.
+private final class TestsUnderAnotherCondition: SyntaxVisitor {
+  var tests: [AttributeSyntax] = []
+
+  override func visit(_ node: AttributeSyntax) -> SyntaxVisitorContinueKind {
+    let isATests = ["Test", "Testing.Test"].contains(node.attributeName.trimmedDescription)
+    if isATests, !isLinuxs(Syntax(node)) { tests.append(node) }
     return .visitChildren
   }
 

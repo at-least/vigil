@@ -245,7 +245,8 @@ private func evidence(
 }
 
 /// A service's newest deploy stands in status until its next one, past the time its counts are kept. The time before it
-/// goes first, and with it what a slower operation is told by; the tools refuse a time that ends before the kept days.
+/// goes first, and once a part of it has, one used less is told no more; a slower one is by any release before that ran on
+/// after the deploy, so also once none of that time is kept. The tools refuse a time that ends before the kept days.
 @Test func whatALookLeftOutIsListedAsFarAsItsCountsAreKept() {
   func said(keptFrom: Timestamp) -> String {
     let decided = Verification.decided(
@@ -268,18 +269,22 @@ private func evidence(
   #expect(
     whole.contains("--to 2026-12-11T00:59:00Z lists these among them, a slower one"), "\(whole)")
   #expect(!whole.contains("no longer"), "\(whole)")
+  let told =
+    ", a slower one by this release's p95 over that of the releases before it, where it lists one; one used less can no "
+    + "longer be told by its runs, as the time before the deploy is not whole"
   for (keptFrom, shown) in [
-    (hour(-3), "2026-12-10T18:59:00Z"), (hour(3), "2026-12-11T00:59:00Z"),
+    (hour(-3), "2026-12-10T18:59:00Z"),
+    // the deploy's own minute, with none before it
+    (hour(0).adding(60_000_000), "2026-12-10T22:00:00Z"),
+    (hour(3), "2026-12-11T00:59:00Z"),
   ] {
     let partly = said(keptFrom: keptFrom)
-    let left =
-      "the counts before \(shown) are no longer kept: vigil groups --project shop --service ios "
-      + "--from 2026-12-10T18:58:00Z --to 2026-12-11T00:59:00Z lists what was met since;"
-    #expect(partly.contains(left), "\(partly)")
-    #expect(
-      partly.contains(
-        "lists what was met since, and a slower one or one used less can no longer be told by it"),
-      "\(partly)")
+    func left(_ tool: String) -> String {
+      "the counts before \(shown) are no longer kept: vigil \(tool) --project shop --service ios "
+        + "--from 2026-12-10T18:58:00Z --to 2026-12-11T00:59:00Z lists what was met since"
+    }
+    #expect(partly.contains(left("groups") + ";"), "\(partly)")
+    #expect(partly.contains("nothing opens one later; " + left("operations") + told), "\(partly)")
     #expect(!partly.contains("these among them"), "\(partly)")
   }
   let past = said(keptFrom: hour(4))

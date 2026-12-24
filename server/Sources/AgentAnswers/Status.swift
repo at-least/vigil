@@ -389,15 +389,17 @@ private enum LeftOut: CaseIterable {
 /// How many of what a deploy found its verdict, or its last look, left with no finding, by what becomes of them: the daily
 /// pass finds a group and an operation that fails, and nothing after the verdict one that is slower or reached less. The
 /// command names the time that the look compared, both sides of the deploy, as a tool reads the last day without it. The
-/// time before the deploy is the first that is no longer kept, and once it goes nothing tells a slower operation; once the
-/// look's own minute has gone too there is no command.
+/// time before the deploy is the first that is no longer kept, and with a part of it gone one used less is told no more, as its
+/// runs are those of whole times. A slower one still is, wherever the command lists a release before: an app's run on after
+/// the deploy, so also once none of the time before it is kept. Once the look's own minute has gone too there is no command.
 private func leftOutWords(
   _ leftOut: [(rule: LookRule, count: Int)], by look: String, at lookedAt: Timestamp,
   of deploy: ComparedDeploy, project: String, service: String
 ) -> [String] {
   let compared = deploy.watched.windowMinutes(at: lookedAt)
-  /// `told` is how a subject is told among what the command lists, and `lost` what is told no more once a part is gone.
-  func lists(_ tool: String, told: String = "", lost: String = "") -> String {
+  /// How a subject is told among what the command lists: while all is kept, and once the time before the deploy is not
+  /// whole.
+  func lists(_ tool: String, told: String = "", toldOfWhatIsLeft: String = "") -> String {
     func at(_ minute: Int64) -> Timestamp { Timestamp(rawValue: minute * 60_000_000) }
     let (from, to) = (at(compared.before.lowerBound), at(compared.after.upperBound))
     guard to >= deploy.keptFrom else {
@@ -407,7 +409,8 @@ private func leftOutWords(
       "vigil \(tool) --project \(project) --service \(service) --from \(shown(from)) --to \(shown(to))"
     guard from >= deploy.keptFrom else {
       return
-        "the counts before \(shown(deploy.keptFrom)) are no longer kept: \(command) lists what was met since\(lost)"
+        "the counts before \(shown(deploy.keptFrom)) are no longer kept: \(command) lists what was met since"
+        + toldOfWhatIsLeft
     }
     return "\(command) lists these among them\(told)"
   }
@@ -427,7 +430,9 @@ private func leftOutWords(
             "operations",
             told:
               ", a slower one by this release's p95 over that of the releases before it, one used less by its fewer runs",
-            lost: ", and a slower one or one used less can no longer be told by it"
+            toldOfWhatIsLeft:
+              ", a slower one by this release's p95 over that of the releases before it, where it lists one; one used less "
+              + "can no longer be told by its runs, as the time before the deploy is not whole"
           )
       }
     return

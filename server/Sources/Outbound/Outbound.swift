@@ -68,6 +68,10 @@ private let client: HTTPClient = {
   configuration.redirectConfiguration = .disallow
   // `send` bounds the whole call, a silence in it too
   configuration.timeout.read = nil
+  // the first connection that fails ends the call with its reason: with the first of these the client would try again until
+  // the call's time is over, and with the second Network.framework would wait for the network to change
+  configuration.connectionPool.retryConnectionEstablishment = false
+  configuration.networkFrameworkWaitForConnectivity = false
   return HTTPClient(eventLoopGroup: HTTPClient.defaultEventLoopGroup, configuration: configuration)
 }()
 
@@ -84,39 +88,48 @@ public func send(
   if let body = request.body {
     outgoing.body = .bytes(body)
   }
-  let sent = outgoing
+  let end = ContinuousClock.now + timeout
   do {
-    return try await withThrowingTaskGroup(of: OutboundResponse.self) { group in
-      group.addTask { try await wholeAnswer(to: sent, at: request.url, limit: answerLimit) }
-      // AsyncHTTPClient's own deadline ends once the answer's head has come
-      group.addTask {
-        try await Task.sleep(for: timeout)
-        throw OutboundError.timedOut(request.url, after: timeout)
-      }
-      defer { group.cancelAll() }
-      guard let first = try await group.next() else {
-        fatalError("the call's two tasks ended with neither an answer nor an error")
-      }
-      return first
-    }
+    // the client's own deadline ends once the answer's head has come
+    let response = try await client.execute(outgoing, deadline: .now() + TimeAmount(timeout))
+    return OutboundResponse(
+      status: Int(response.status.code),
+      headers: response.headers.map { (name: $0.name, value: $0.value) },
+      body: try await wholeBody(of: response, from: request.url, limit: answerLimit, until: end))
   } catch let error as OutboundError {
     throw error
+  } catch let error as HTTPClientError where error == .deadlineExceeded {
+    throw .timedOut(request.url, after: timeout)
+  } catch is PastItsTime {
+    throw .timedOut(request.url, after: timeout)
   } catch {
     throw .unreachable(request.url, reason: String(describing: error))
   }
 }
 
-/// The answer to `request`, which is waited for until the task is cancelled.
-private func wholeAnswer(
-  to request: HTTPClientRequest, at url: URL, limit: Int
-) async throws -> OutboundResponse {
-  let response = try await client.execute(request, deadline: .distantFuture)
-  var body = Data()
-  for try await chunk in response.body {
-    body.append(contentsOf: chunk.readableBytesView)
-    if body.count > limit { throw OutboundError.answerTooLarge(url, limit: limit) }
+private struct PastItsTime: Error {}
+
+/// The body of `response`, read until `end` by a timer beside the reading, as the client sets a body no time.
+private func wholeBody(
+  of response: HTTPClientResponse, from url: URL, limit: Int, until end: ContinuousClock.Instant
+) async throws -> Data {
+  try await withThrowingTaskGroup(of: Data.self) { group in
+    group.addTask {
+      var body = Data()
+      for try await chunk in response.body {
+        body.append(contentsOf: chunk.readableBytesView)
+        if body.count > limit { throw OutboundError.answerTooLarge(url, limit: limit) }
+      }
+      return body
+    }
+    group.addTask {
+      try await Task.sleep(until: end, clock: .continuous)
+      throw PastItsTime()
+    }
+    defer { group.cancelAll() }
+    guard let first = try await group.next() else {
+      fatalError("the reading and its timer ended with neither a body nor an error")
+    }
+    return first
   }
-  return OutboundResponse(
-    status: Int(response.status.code),
-    headers: response.headers.map { (name: $0.name, value: $0.value) }, body: body)
 }
