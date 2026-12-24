@@ -2,6 +2,8 @@ import Foundation
 import Testing
 import VigilHarness
 
+@testable import AcceptanceFixtures
+
 /// Serves with its journal `journal`, and answers whether a batch was stored and health answered, and how serve
 /// ended once the harness stopped it.
 private func servedWithoutItsJournal(_ journal: UnwritableJournal) async throws -> (

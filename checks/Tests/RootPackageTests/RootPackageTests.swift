@@ -40,14 +40,10 @@ private func withoutTheTrait<Found>(
       at: copy.deletingLastPathComponent(), withIntermediateDirectories: true)
     try FileManager.default.copyItem(at: here.appending(path: path), to: copy)
   }
-  _ = try answer(["git", "init", "-q"], in: vigil.path)
-  _ = try answer(["git", "add", "-A"], in: vigil.path)
-  _ = try answer(
-    [
-      "git", "-c", "user.name=test", "-c", "user.email=test@vigil.example", "-c",
-      "commit.gpgsign=false", "commit", "-q", "-m", "the root's package",
-    ], in: vigil.path)
-  let commit = try answer(["git", "rev-parse", "HEAD"], in: vigil.path)
+  try git(["init", "-q"], in: vigil)
+  try git(["add", "-A"], in: vigil)
+  try git(["commit", "-q", "-m", "the root's package"], in: vigil)
+  let commit = try git(["rev-parse", "HEAD"], in: vigil)
 
   let package = folder.appending(path: "taker")
   let sources = package.appending(path: "Sources/Taker")
@@ -70,7 +66,7 @@ private func withoutTheTrait<Found>(
   try FileManager.default.createDirectory(at: temporary, withIntermediateDirectories: false)
   return try body(
     package.path, folder.appending(path: "cache").path,
-    .ofThisProcess(adding: ["TMPDIR": temporary.path]))
+    environmentOfATestsGit(adding: ["TMPDIR": temporary.path]))
 }
 
 /// Each package more would be fetched, and pinned, by every app that takes vigil's SDK.

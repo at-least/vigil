@@ -250,7 +250,8 @@ func testPointers(in spec: String) -> [(line: Int, text: String)] {
     }
     guard isInTests else { continue }
     // every second piece is inside backticks, and a span may go on to the next line (a command's)
-    let pieces = words.split(separator: "`", omittingEmptySubsequences: false)
+    let pieces = words.unicodeScalars.split(separator: "`", omittingEmptySubsequences: false)
+      .map(Substring.init)
     for (index, piece) in pieces.enumerated()
     where (index % 2 == 1) != opensInsideBackticks && isTestName(piece) {
       found.append((line.number, String(piece)))

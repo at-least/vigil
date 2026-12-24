@@ -3,6 +3,8 @@ import Testing
 import VigilHarness
 import VigilWire
 
+@testable import AcceptanceFixtures
+
 func exitRecord(
   reason: Int32, importance: Int32 = 100, pid: Int32, trace: Data? = nil,
   javaStackTrace: String? = nil

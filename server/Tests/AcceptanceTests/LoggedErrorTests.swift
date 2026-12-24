@@ -3,6 +3,8 @@ import Testing
 import VigilHarness
 import VigilWire
 
+@testable import AcceptanceFixtures
+
 /// An error the app logged at a Swift site of its own, as the SDK sends it the first time a launch logs one there.
 func loggedError(_ message: String, line: Int) -> API.LoggedError {
   API.LoggedError(

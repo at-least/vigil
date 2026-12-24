@@ -30,12 +30,14 @@ private let heedsNoSignal = """
 
       let journal = Journal(path: folder.appending(path: "journal").path)
       Thread.detachNewThread {
-        while !journal.text.hasSuffix("\n") { usleep(10_000) }
+        while FileManager.default.contents(atPath: journal.path)?.last != UInt8(ascii: "\n") {
+          usleep(10_000)
+        }
         kill(getpid(), SIGTERM)
       }
       let refused = #expect(throws: Refused.self) {
         try smoke(
-          Box(here: program, data: folder.path), version: "test", journal: journal,
+          Box(here: program, data: folder.path, unit: ""), version: "test", journal: journal,
           errors: folder.appending(path: "stderr").path)
       }
       // the stop alone: a cleanup that was refused its start would say so here
@@ -47,6 +49,62 @@ private let heedsNoSignal = """
       #expect(refusal == ESRCH, "the server \(server) still runs")
     }
   }
+}
+
+/// A server that writes its variables to its errors, and ends the smoke by a line that is no journal's.
+private let saysItsVariables = """
+  #!/bin/sh
+  case "$1" in
+  version) echo "vigil test" ;;
+  serve) env >&2; echo "no JSON" ;;
+  esac
+
+  """
+
+/// A variable of this machine's could refuse a good release or pass a bad one: with `LD_PRELOAD` the loader itself may write
+/// to the standard error that a good server leaves empty.
+@Test func theServerHasTheUnitsVariablesAndNoneOfThisMachines() async {
+  await #expect(processExitsWith: .success) {
+    try withFolder { folder in
+      let program = folder.appending(path: "vigil").path
+      try Data(saysItsVariables.utf8).write(to: URL(fileURLWithPath: program))
+      try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: program)
+      unsafe setenv("LD_PRELOAD", "/nonexistent/one.so", 1)
+      let unit = "[Service]\nEnvironment=ONE=a=b\n#Environment=TWO=c\nUser=vigil\n"
+      let errors = folder.appending(path: "stderr")
+      let refused = #expect(throws: Refused.self) {
+        try smoke(
+          Box(here: program, data: folder.path, unit: unit), version: "test",
+          journal: Journal(path: folder.appending(path: "journal").path), errors: errors.path)
+      }
+      #expect(refused?.description.contains("no JSON") == true, "\(refused?.description ?? "")")
+      let said = try String(contentsOf: errors, encoding: .utf8).split(separator: "\n")
+        // what a shell sets by itself
+        .filter { !$0.contains(/^(?:PWD|OLDPWD|SHLVL|_)=/) }
+      #expect(
+        said.sorted() == [
+          "DATABASE_PATH=\(folder.path)/vigil.db", "LISTEN_ADDR=127.0.0.1:0", "ONE=a=b",
+          "PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/bin",
+          "PUBLIC_URL=https://vigil.example",
+        ])
+    }
+  }
+}
+
+/// systemd takes the quotes off, splits at a space, reads a `\` and a `%` as its own and takes spaces around the `=`:
+/// read as it stands, a good server would get a value that it has nowhere.
+@Test(arguments: [
+  "Environment=\"ONE=a\"", "Environment=ONE='a'", "Environment=ONE=a TWO=b", "Environment=ONE=%n",
+  "Environment=ONE=a\\", "Environment = ONE=a", "Environment=",
+])
+func aLineOfTheUnitThatIsNoPlainAssignmentIsRefused(_ line: String) throws {
+  let refused = #expect(throws: Refused.self) {
+    try Box(
+      here: "/nonexistent/vigil", data: "/nonexistent",
+      unit: "[Service]\n\(line)\nUser=vigil\n")
+  }
+  let said = try #require(refused).description
+  #expect(said.contains("has the line \(line), want one assignment"), "\(said)")
 }
 
 /// A Docker that makes a container, and then hangs: at its removal and at each signal sent into it.
@@ -72,6 +130,7 @@ private let hangsLater = """
       unsafe setenv("PATH", "\(folder.path):\(path)", 1)
       let box = try Box(container: "/nonexistent/vigil", packages: [], secondsToAnswer: 1)
       let errors = folder.appending(path: "stderr").path
+      try Data().write(to: URL(fileURLWithPath: errors))
       let refused = #expect(throws: Refused.self) { try box.askTheServerToEnd(errors: errors) }
       print("refused: \(refused?.description ?? "")")
       box.killTheServer()
@@ -114,7 +173,8 @@ private func refusalOfTheStop(ofA script: String, pid: String = "$$", hasEnded: 
       usleep(1_000)
     }
     do {
-      try stop(server, in: Box(here: "/nonexistent/vigil", data: folder.path), errors: errors)
+      try stop(
+        server, in: Box(here: "/nonexistent/vigil", data: folder.path, unit: ""), errors: errors)
       return nil
     } catch let refused as Refused {
       return refused.description
@@ -131,6 +191,64 @@ private func refusalOfTheStop(ofA script: String, pid: String = "$$", hasEnded: 
       The end of the server's errors:
       the last words
       """)
+}
+
+/// That the server wrote no errors is said of a file that was read: one that is not there is named, with why.
+@Test func errorsThatCannotBeReadAreNotSaidToBeNone() throws {
+  try withFolder { folder in
+    let missing = folder.appending(path: "stderr").path
+    let refused = #expect(throws: Refused.self) {
+      // no pid is there to send a signal to
+      try Box(here: "/nonexistent/vigil", data: folder.path, unit: "")
+        .askTheServerToEnd(errors: missing)
+    }
+    let said = try #require(refused).description
+    #expect(said.contains("\nThe server's errors cannot be read from \(missing): "), "\(said)")
+    #expect(!said.contains("The server wrote no errors"), "\(said)")
+  }
+}
+
+/// The last look at it would find no error line, and the wait for a line would tell of a server that says nothing.
+@Test func aJournalThatCannotBeReadIsRefused() throws {
+  try withFolder { folder in
+    let journal = Journal(path: folder.appending(path: "journal").path)
+    for read in [{ _ = try journal.read() }, { _ = try journal.line(upTo: 20) { _ in true } }] {
+      let said = try #require(#expect(throws: Refused.self) { try read() }).description
+      #expect(
+        said.hasPrefix("the server's journal cannot be read from \(journal.path), "), "\(said)")
+      #expect(said.contains("clears its temporary folder"), "\(said)")
+    }
+    // one that is there is not looked for: a folder in its place, which nobody can read as a file
+    try FileManager.default.createDirectory(
+      atPath: journal.path, withIntermediateDirectories: false)
+    let said = try #require(#expect(throws: Refused.self) { try journal.read() }).description
+    #expect(
+      said.hasSuffix(": mend what the system says of it, and run ReleaseSmoke again"), "\(said)")
+  }
+}
+
+/// A line of the journal that was lost is told of on standard error alone.
+@Test func whatAServerWroteToItsStandardErrorIsRefused() throws {
+  try withFolder { folder in
+    let errors = folder.appending(path: "stderr")
+    try Data().write(to: errors)
+    try refuseWhatStandsOnStandardError(at: errors.path)
+    let lines = (1...9).map { "journal: a line did not encode: \($0)\n" }.joined()
+    try Data(lines.utf8).write(to: errors)
+    let refused = #expect(throws: Refused.self) {
+      try refuseWhatStandsOnStandardError(at: errors.path)
+    }
+    #expect(
+      refused?.description.hasSuffix("run ReleaseSmoke again. It holds:\n\(lines)") == true,
+      "\(refused?.description ?? "")")
+    try FileManager.default.removeItem(at: errors)
+    let missing = #expect(throws: Refused.self) {
+      try refuseWhatStandsOnStandardError(at: errors.path)
+    }
+    #expect(
+      missing?.description.hasPrefix("the server's errors cannot be read from \(errors.path), ")
+        == true)
+  }
 }
 
 /// The command that sends SIGTERM ends otherwise than with 0, as in a container whose server is gone: no end of the

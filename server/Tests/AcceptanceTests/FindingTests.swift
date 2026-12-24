@@ -3,42 +3,7 @@ import Testing
 import VigilHarness
 import VigilWire
 
-/// A line of the findings tool's answer: a finding, or a project's setup item.
-struct ListedWork {
-  enum Kind { case finding, setup }
-  var id: String
-  var kind: Kind
-  /// Of a finding.
-  var rule: String?
-  /// Its group's title or its operation's name, nil of a crash rate's.
-  var title: String?
-  var rate: String?
-  /// Where every finding was asked for.
-  var state: String?
-  /// Of a setup item.
-  var gaps: Int?
-
-  /// The findings, then the setup items.
-  static func all(of answer: Lines) throws -> [ListedWork] {
-    try answer.records("findings").map { row in
-      let hasState = row.table.place(of: "state") != nil
-      return ListedWork(
-        id: try row.value("id") ?? "-", kind: .finding, rule: try row.value("rule"),
-        title: try row.value("title"), rate: try row.value("rate"),
-        state: hasState ? try row.value("state") : nil)
-    }
-      + answer.records("setup").map { row in
-        ListedWork(
-          id: try row.value("id") ?? "-", kind: .setup,
-          gaps: try row.value("gaps").flatMap(Int.init))
-      }
-  }
-}
-
-func work(_ server: Server, token: String, all: Bool = false) async throws -> [ListedWork] {
-  try ListedWork.all(
-    of: try await lines(server, token: token, ["findings"] + (all ? ["--all"] : [])))
-}
+@testable import AcceptanceFixtures
 
 /// A finding's state, through the work list.
 func state(_ server: Server, token: String, _ id: String) async throws -> String? {
@@ -71,7 +36,8 @@ func gapsNamed(_ server: Server, token: String, _ project: String) async throws 
   let text = try await brief(server, token: token, "setup-\(project)")
   return text.components(separatedBy: "```untrusted\n").dropFirst().map { fence in
     // each name is quoted, and none of a test's holds a quote
-    String(fence.prefix { $0 != "\n" }).replacing("\"", with: "")
+    String(
+      String.UnicodeScalarView(fence.unicodeScalars.prefix { $0 != "\n" }.filter { $0 != "\"" }))
   }
 }
 
@@ -582,6 +548,11 @@ actor DeployRows {
       #expect(error.detail.contains("leaves the list when the missing symbol file is uploaded"))
       #expect(
         error.detail.contains("vigil-admin binary declare shop <binary> --reason"),
+        "\(error.detail)")
+      #expect(
+        error.detail.hasSuffix(
+          "or the missing registration arrives, an app's also at the app's next deploy; register only a release you "
+            + "made, as anyone who has the app can send a made-up version, which needs nothing"),
         "\(error.detail)")
     }
     #expect(try await work(server, token: agent).map(\.id) == ["setup-shop"])

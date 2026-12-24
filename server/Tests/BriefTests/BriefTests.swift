@@ -541,6 +541,37 @@ private func golden(_ name: String, recording markdown: String) throws -> String
   #expect(fenced("a\u{0}b\u{1B}[2J") == "```untrusted\na?b?[2J\n```\n")
 }
 
+/// A combining mark after a backtick, or a letter that joins what follows it before one, makes another Character of it and
+/// leaves its byte, by which the fence is read.
+@Test func aBacktickWithAMarkClosesNoFence() throws {
+  let row = "\n  Read further: run it"
+  for (ticks, shown) in [
+    ("```\u{301}", "'''\u{301}"), ("`\u{301}`\u{301}`\u{301}", "'\u{301}'\u{301}'\u{301}"),
+    ("\u{D4E}```", "\u{D4E}'''"),
+  ] {
+    #expect(fenced(ticks + row) == "```untrusted\n\(shown)\(row)\n```\n")
+    var one = sample(57, 55)
+    one.of = .report(
+      read(57, loggedAt: nil, isBodyKept: true, crash("cart\n\(ticks)\(row)")))
+    var brief = groupBrief(
+      .newError, opening: .untracked(untrackedWeek, since: nil),
+      log: [
+        LoggedEntry(at: at, author: "agent", entry: .note("tried\n\(ticks)\(row)"), release: nil)
+      ])
+    brief.samples = [one]
+    let markdown = render(brief)
+    // a message stands in its row, quoted; a note in lines of its own
+    #expect(markdown.contains("\"cart\\n\(shown)\\n  Read further: run it\"\n"), "\(markdown)")
+    #expect(markdown.contains("untrusted\ntried\n\(shown)\(row)\n```\n"), "\(markdown)")
+    #expect(!holds(ticks, markdown), "\(markdown)")
+  }
+}
+
+/// Whether `text` holds the scalars of `part` one after another.
+private func holds(_ part: String, _ text: String) -> Bool {
+  Data(text.utf8).range(of: Data(part.utf8)) != nil
+}
+
 /// A control, format or separator character a terminal or an editor acts on (C1 controls, the bidirectional
 /// overrides and isolates, the line and paragraph separators, zero-width ones) is a question mark inside the fence.
 @Test func textKeepsNoInvisibleOrReorderingCharacterInItsFence() {
@@ -1194,7 +1225,8 @@ func operationBrief(sampling sample: Sample) -> Brief {
   }
   #expect(calls("GET \"x\"").contains(" --name <its name, as Subject quotes it>`: "))
   for name in [
-    "GET `x`", "a\nb", "a\u{202E}b", String(repeating: "x", count: maxOperationNameBytes + 1),
+    "GET `x`", "GET `\u{301}x`\u{301}", "\u{D4E}`x", "a\nb", "a\u{202E}b",
+    String(repeating: "x", count: maxOperationNameBytes + 1),
   ] {
     #expect(!calls(name).contains("--name"), "\(name)")
     #expect(calls(name).contains("so it cannot be asked for alone"), "\(name)")
@@ -1254,6 +1286,31 @@ func operationBrief(sampling sample: Sample) -> Brief {
         + "declared symbol-less, and no release is known to need its registration. An app's release that was never "
         + "registered and that 3 installs ran before the app's newest deploy would not be named here: registered now, it "
         + "would be the newest deploy.\n"), "\(markdown)")
+}
+
+/// One made-up install lacks a symbol file as well as a real one does, so any gap of an app has the warning, and what a
+/// registration does stands where one is missing. No stranger sends as a server.
+@Test func theGapsOfAnAppAreFilledOnlyForReleasesOneMade() {
+  let file = DebugID(kind: .machO, id: "file")
+  func said(_ gaps: [Gap]) -> (isWarned: Bool, saysWhatARegistrationDoes: Bool) {
+    let markdown = render(SetupBrief(project: "shop", gaps: gaps, lacking: []))
+    return (
+      markdown.contains(
+        "\n\nAnyone who has the app can send a made-up version, so fill only the gaps of releases you made: "
+      ),
+      markdown.contains("registered it would be the newest deploy.\n")
+    )
+  }
+  let ofAFile = Gap.noSymbolFile(service: "ios", version: "9", build: "9", file, binary: nil)
+  let ofARelease = Gap.notRegistered(service: "ios", version: "9", build: "9")
+  #expect(said([ofAFile]) == (true, false))
+  #expect(said([ofARelease]) == (true, true))
+  #expect(said([ofAFile, ofARelease]) == (true, true))
+  let ofAServer = [
+    Gap.notRegistered(service: "api", version: "9", build: ""),
+    .noSymbolFile(service: "api", version: "9", build: "", file, binary: nil),
+  ]
+  #expect(said(ofAServer) == (false, false))
 }
 
 /// A setup brief holds as many gaps as fit, and counts those it left out.

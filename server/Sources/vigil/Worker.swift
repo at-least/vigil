@@ -158,7 +158,8 @@ struct NotRead: JournalEvent {
   var reason: String
 }
 
-/// The vigil before this one ended while it read the report, and not by a stop in order: the `times`th reading of it that
+/// The vigil before this one ended while it read the report, and did not take the reading back: it was killed or crashed, or
+/// a stop in order met one of the two cases of RUNBOOK.md's "What a stop and a kill lose". The `times`th reading of it that
 /// ended so, `maxUnendedReadings` at the most.
 struct ReadingUnended: JournalEvent {
   var level: JournalLevel { .error }

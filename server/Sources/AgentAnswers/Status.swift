@@ -388,22 +388,28 @@ private enum LeftOut: CaseIterable {
 
 /// How many of what a deploy found its verdict, or its last look, left with no finding, by what becomes of them: the daily
 /// pass finds a group and an operation that fails, and nothing after the verdict one that is slower or reached less. The
-/// command names the time that the look compared, both sides of the deploy, as a tool reads the last day without it; of a
-/// time that is no longer kept there is none.
+/// command names the time that the look compared, both sides of the deploy, as a tool reads the last day without it. The
+/// time before the deploy is the first that is no longer kept, and once it goes nothing tells a slower operation; once the
+/// look's own minute has gone too there is no command.
 private func leftOutWords(
   _ leftOut: [(rule: LookRule, count: Int)], by look: String, at lookedAt: Timestamp,
   of deploy: ComparedDeploy, project: String, service: String
 ) -> [String] {
   let compared = deploy.watched.windowMinutes(at: lookedAt)
-  func lists(_ tool: String, told: String = "") -> String {
+  /// `told` is how a subject is told among what the command lists, and `lost` what is told no more once a part is gone.
+  func lists(_ tool: String, told: String = "", lost: String = "") -> String {
     func at(_ minute: Int64) -> Timestamp { Timestamp(rawValue: minute * 60_000_000) }
     let (from, to) = (at(compared.before.lowerBound), at(compared.after.upperBound))
     guard to >= deploy.keptFrom else {
       return "the counts it compared are no longer kept, so no command lists these"
     }
-    return
-      "vigil \(tool) --project \(project) --service \(service) --from \(shown(from)) --to \(shown(to)) lists these "
-      + "among them\(told)"
+    let command =
+      "vigil \(tool) --project \(project) --service \(service) --from \(shown(from)) --to \(shown(to))"
+    guard from >= deploy.keptFrom else {
+      return
+        "the counts before \(shown(deploy.keptFrom)) are no longer kept: \(command) lists what was met since\(lost)"
+    }
+    return "\(command) lists these among them\(told)"
   }
   let daily =
     "the daily pass opens those that go on, and only while the project has fewer than \(untrackedPerProject) "
@@ -420,7 +426,8 @@ private func leftOutWords(
           + lists(
             "operations",
             told:
-              ", a slower one by this release's p95 over that of the releases before it, one used less by its fewer runs"
+              ", a slower one by this release's p95 over that of the releases before it, one used less by its fewer runs",
+            lost: ", and a slower one or one used less can no longer be told by it"
           )
       }
     return

@@ -76,24 +76,37 @@ public func check(_ manifest: Manifest, path: String) -> [Finding] {
         refuse(target.name, dependency.name, Role.tracedServerTakesNoOther)
       }
     }
-    if target.name == Role.acceptanceTests {
-      for dependency in target.dependencies
-      where !Role.acceptanceTestsMayTake.contains(dependency.name) {
+    if let mayTake = Role.acceptanceTargetsMayTake[target.name] {
+      for dependency in target.dependencies where !mayTake.contains(dependency.name) {
         refuse(
           target.name, dependency.name,
-          "AcceptanceTests takes only \(Role.acceptanceTestsMayTake.sorted().joined(separator: " and ")), "
-            + "and goes in through HTTP and the CLI")
+          "\(target.name) takes only \(mayTake.sorted().joined(separator: " and ")), and goes in through HTTP and the CLI"
+        )
       }
       for route in reach(from: target.name, in: manifest)
       where isBehindTheEntryPoints(route.last ?? "") {
         refuse(
           target.name, route[1],
-          "AcceptanceTests reaches \(route.last ?? "") through \(route.joined(separator: " → ")), and it reads "
+          "\(target.name) reaches \(route.last ?? "") through \(route.joined(separator: " → ")), and it reads "
             + "back only through HTTP and the CLI")
       }
     }
   }
   return findings
+}
+
+/// Refuses each of `folders`, those that stand in the package's Sources/ and Tests/, that no target of the manifest is of.
+public func foldersOfNoTarget(among folders: [String], _ manifest: Manifest, path: String)
+  -> [Finding]
+{
+  let named = manifest.targets.map(\.folder)
+  return folders.filter { !named.contains($0) }.map {
+    Finding(
+      place: path,
+      message:
+        "\($0) is the folder of no target that \(path) names here, so no check of a target's files reads it: name "
+        + "its target there, or delete it")
+  }
 }
 
 private func isIO(_ name: String) -> Bool {
@@ -102,7 +115,8 @@ private func isIO(_ name: String) -> Bool {
 
 private func isBehindTheEntryPoints(_ name: String) -> Bool {
   name == Role.store || name == Role.blobs || Library(module: name) == .database
-    || (Role.decisionTargets.contains(name) && !Role.acceptanceTestsMayTake.contains(name))
+    || (Role.decisionTargets.contains(name)
+      && !Role.acceptanceTargetsMayTake.values.contains { $0.contains(name) })
 }
 
 /// Every target and product a target depends on, directly or not, each with the route from the target that reaches

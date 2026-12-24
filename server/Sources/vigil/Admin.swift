@@ -154,13 +154,12 @@ extension Settings {
   }
 
   /// What is said of a database whose file was moved away alone, emptied or deleted: `left` is its log, its journal or
-  /// both, in this order, and `file` where its file belongs, which is a link's target where one is at `path`. What is done
-  /// while a vigil still runs on it is RUNBOOK.md's to say.
+  /// both, in this order, and `file` where its file belongs, which is a link's target where one is at `path`. RUNBOOK.md's
+  /// "A log without its database" has the same three ways, of which its second, a log alone that was lost, is none of here.
   private func leftByADatabase(at path: String, file: String, _ left: [String]) -> Mistake {
     let isEmptied = FileManager.default.fileExists(atPath: file)
     var found = stat()
     let isALink = unsafe lstat(path, &found) == 0 && found.st_mode & S_IFMT == S_IFLNK
-    let folder = shellWord(URL(filePath: file).deletingLastPathComponent().path)
     let all = left.joined(separator: " and ")
     let whatIsThere = isEmptied ? "an empty file and no database is" : "no database is"
     let place =
@@ -171,31 +170,30 @@ extension Settings {
       isEmptied
       ? "as it ends it may write the log into that empty file and then delete the log"
       : "it may hold the only whole copy of that database, which is gone once it ends"
-    // vigil's database is in WAL, so a journal is not its own
-    let journalFirst =
-      left.last.flatMap { $0.hasSuffix("-journal") ? $0 : nil }.map {
-        "move \($0) to another folder, as by it SQLite could cut that file to nothing, and "
-      } ?? ""
-    let inPlace = isEmptied ? ", in place of the empty one" : ""
-    // `init` makes no database through a link, and one made in its place may be on another disk than the link led to
-    let putAway = (isEmptied ? [file] : []) + left + (isALink ? [path] : [])
-    let whereANewOneIs =
-      isALink
-      ? ", at \(path) itself, as the link there is moved too (set DATABASE_PATH to \(file) first to have it there)"
-      : ""
+    // vigil's database is in WAL, so a journal is not its own: that, as an empty file, was put there since, and by a
+    // journal SQLite could cut a file that comes back to nothing
+    let isOnlyMoved = !isEmptied && left == [file + "-wal"]
+    let movingBack =
+      isOnlyMoved
+      ? "Where none runs, and files were only moved, within their disk or while no vigil ran, put every one of them back "
+        + "where it was, all together, \(file) among them. Else the database"
+      : "Where none runs, the database"
+    // `init` makes no database through a link
+    let namingTheFile =
+      isALink ? "have DATABASE_PATH name \(file) itself, which the link leads to, then " : ""
+    let putAway = (isEmptied ? [file] : []) + left
     return Mistake(
       words:
         "DATABASE_PATH is \(path), \(place) \(left.count == 1 ? "stands" : "stand") \(all), which may hold the last "
         + "writes of the database that was there, so none is opened or made there. Look first whether a vigil still runs "
-        + "on that database (`pgrep -af 'vigil serve'`): \(whatItsEndLoses), so it is not stopped before what RUNBOOK.md's \"A log "
-        + "without its database\" says is done. Where the file that was last beside \(all) was moved within its disk, "
-        + "or while no vigil ran, \(journalFirst)put that file back at \(file)\(inPlace). For a new database, or for a copy or a backup of "
-        + "the old one, which \(all) would damage, put \(putAway.count == 1 ? "it" : "them") away: "
-        + "`left=\(folder)/left-$(date +%Y%m%dT%H%M%S); mkdir \"$left\" && mv "
-        + "\(putAway.map(shellWord).joined(separator: " ")) \"$left\"/`, in a shell of the user vigil runs as "
-        + "(`runuser -u <user> -- sh`, as root) and not in root's, which would write through a path that this user could "
-        + "have made a link of; then leave that shell and run `vigil-admin init` as root\(whereANewOneIs), or put the "
-        + "copy there as RUNBOOK.md's Restore does")
+        + "on that database (`pgrep -af 'vigil serve'`): \(whatItsEndLoses), so neither it nor the machine is stopped or "
+        + "restarted, no file is moved back and none is given to sqlite3, but RUNBOOK.md's \"A log without its database\" is "
+        + "read. \(movingBack) is RUNBOOK.md's Restore's, from a copy or a backup, which \(all) would damage: "
+        + "Restore puts nothing aside until \(all) \(left.count == 1 ? "is" : "are") renamed, as \"A log without its "
+        + "database\" says. For a new database, \(namingTheFile)"
+        + "move \(putAway.joined(separator: " and ")) to another folder, as the user vigil runs as and not as "
+        + "root, which would write through a path that this user could have made a link of, and then run `vigil-admin init`"
+    )
   }
 
   /// Whether more than an empty file is at `file`: a log or a journal of no bytes holds no write, and a folder there keeps
@@ -453,7 +451,7 @@ extension Settings {
 /// than a letter, and else in single quotes.
 private func shellWord(_ path: String) -> String {
   if path.wholeMatch(of: /[A-Za-z0-9_@%+=:,.\/-]+/) != nil { return path }
-  return "'\(path.replacing("'", with: #"'\''"#))'"
+  return "'\(replacingEach("'", in: path, with: #"'\''"#))'"
 }
 
 /// The clock, read at the entry point: the machine's, or the instant a test's `CLOCK_FILE` holds.
@@ -500,9 +498,12 @@ func words(_ refusal: AdminRefusal) -> Mistake {
         "\(slug) is not deleted yet: the project is there, and some or all of its files, keys and rows may be gone. Mend "
         + "what the error names, if anything, and run vigil-admin project delete \(slug) again, which ends it: \(error)"
     )
-  case .noKey(let key):
+  case .noKey(let length):
+    // what was given is not said again, as it may be a token
     Mistake(
-      words: "no project has the key \(key): vigil-admin key list <project> names a project's keys")
+      words:
+        "no project has the key that was given, of \(length) characters, and a key has \(secretLength): vigil-admin key "
+        + "list <project> prints a project's keys. Nothing was revoked")
   case .tokenExists(let name):
     Mistake(
       words:
@@ -915,22 +916,23 @@ struct ProjectCommand: AsyncParsableCommand {
         The app starts the SDK first thing at launch:
         \(startCalls(url: url, key: key))
 
-        CI's release step, with a ci token (vigil-admin token create <name> --scope ci) as VIGIL_TOKEN:
-          curl --fail-with-body -H "Authorization: Bearer $VIGIL_TOKEN" --data-binary @<symbol file> \\
+        CI's release step, with a ci token (vigil-admin token create <name> --scope ci) as VIGIL_TOKEN. The lines
+        are bash's, which gives curl the token in a file: a program's own words are every user's of the machine to read:
+          curl --fail-with-body -H @<(printf 'Authorization: Bearer %s\\n' "$VIGIL_TOKEN") --data-binary @<symbol file> \\
             "\(url)/api/v1/symbols?project=\(project.slug)"
           # a 413 is the answer of a proxy in front of vigil, never vigil's own: the proxy takes no file so large.
           # Send this one past it, as vigil's RUNBOOK.md says in Install, step 4
           git log --format=%H -n 1000 | curl --fail-with-body \\
-            -H "Authorization: Bearer $VIGIL_TOKEN" --data-binary @- \\
+            -H @<(printf 'Authorization: Bearer %s\\n' "$VIGIL_TOKEN") --data-binary @- \\
             "\(url)/api/v1/releases?project=\(project.slug)&service=<ios|android>&version=<version>&build=<build>"
 
         A server runs in Vigil.run with this, \(serverKeyVariable) in its environment, not in its code, a key that
         vigil-admin key create \(project.slug) --kind server makes:
         \(serverConfiguration(url: url))
 
-        A server's deploy step registers its release before it starts, its version the commit, with no build:
+        A server's deploy step, bash's too, registers its release before it starts, its version the commit, with no build:
           git log --format=%H -n 1000 | curl --fail-with-body \\
-            -H "Authorization: Bearer $VIGIL_TOKEN" --data-binary @- \\
+            -H @<(printf 'Authorization: Bearer %s\\n' "$VIGIL_TOKEN") --data-binary @- \\
             "\(url)/api/v1/releases?project=\(project.slug)&service=<server's name>&version=<version>"
         """)
     }
@@ -1033,16 +1035,88 @@ struct KeyCommand: AsyncParsableCommand {
   struct Revoke: AsyncParsableCommand {
     static let configuration = CommandConfiguration(
       commandName: "revoke",
-      abstract: "Revoke an ingest key: batches sent with it are refused.")
+      abstract:
+        "Revoke the ingest key that is the one line of the input: batches sent with it are refused.",
+      discussion: """
+        From another machine it is run by `ssh -t`: without a terminal it asks nothing, and a Ctrl-C ends the input, so a \
+        key that was typed is revoked.
+        """)
 
-    @Argument(help: "The key.")
-    var key: String
+    @Argument(help: .hidden)
+    var words: [String] = []
 
     func run() async throws {
+      guard words.isEmpty else {
+        throw Mistake(
+          words:
+            "key revoke takes the key as a line of its input, not among its words, which every user of the machine can "
+            + "read: run vigil-admin key revoke alone, and then type the key as a line. Nothing was revoked"
+        )
+      }
+      let isTerminal = isatty(STDIN_FILENO) == 1
+      if isTerminal {
+        // systemd-run, which vigil-admin is, ends alone at a Ctrl-C, and this command would read the terminal on
+        FileHandle.standardError.write(
+          Data(
+            """
+            Type the key to revoke, and then Enter. Ctrl-D, and not Ctrl-C, ends this and revokes nothing; vigil-admin \
+            key list <project>, in another terminal, prints a project's keys.
+
+            """.utf8))
+      }
+      let key = try keyOfTheInput(readsOneLine: isTerminal)
       try await admin { service throws(AdminRefusal) in try await service.revokeKey(key) }
       print("revoked \(key)")
     }
   }
+}
+
+/// The key that is the one line of the input, without the spaces around it. A terminal's input is read to its first line's
+/// end, and any other to its own, as a second key would else go on working with no word of it. No more is read than a
+/// little past a key's length, a page at a time.
+private func keyOfTheInput(readsOneLine: Bool) throws -> String {
+  let most = 2 * secretLength + 2
+  var given = Data()
+  var page = Data(count: 4096)
+  while given.count <= most, !(readsOneLine && given.contains(UInt8(ascii: "\n"))) {
+    let count = unsafe page.withUnsafeMutableBytes {
+      unsafe read(STDIN_FILENO, $0.baseAddress, $0.count)
+    }
+    if count < 0, errno == EINTR { continue }
+    guard count >= 0 else {
+      throw Mistake(
+        words:
+          "the input cannot be read (\(errorWords(errno))): nothing was revoked"
+      )
+    }
+    if count == 0 { break }
+    given.append(page.prefix(count))
+  }
+  let again = "run vigil-admin key revoke, and then type the key as a line. Nothing was revoked"
+  guard !given.isEmpty else { throw Mistake(words: "no key is on the input: \(again)") }
+  let lines = String(decoding: given, as: UTF8.self)
+    .split(omittingEmptySubsequences: false, whereSeparator: \.isNewline)
+    .map { $0.trimmingCharacters(in: .whitespaces) }
+  guard lines.count(where: { !$0.isEmpty }) < 2 else {
+    throw Mistake(
+      words:
+        "more than one line of the input holds something, and one key is revoked at a time: give each in a run of its "
+        + "own. Nothing was revoked")
+  }
+  // Ctrl-D after a key with no Enter
+  guard !readsOneLine || given.contains(UInt8(ascii: "\n")) else {
+    throw Mistake(words: "the line was not ended by Enter: \(again)")
+  }
+  guard given.count <= most else {
+    throw Mistake(
+      words:
+        "the input is longer than a key, which has \(secretLength) characters: \(again)")
+  }
+  guard let key = lines.first, !key.isEmpty else {
+    throw Mistake(
+      words: "the first line of the input is empty, and the key is to be on it: \(again)")
+  }
+  return key
 }
 
 struct BinaryCommand: AsyncParsableCommand {

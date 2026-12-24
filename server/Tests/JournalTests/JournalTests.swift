@@ -37,6 +37,104 @@ struct Stuck: JournalEvent {
   #expect(line == #"{"level":"error","msg":"worker: stopped","time":"1970-01-01T00:00:00.000Z"}"#)
 }
 
+struct Long: JournalEvent {
+  var level: JournalLevel { .info }
+  var msg = "settings: answered"
+  var version: String
+  var names: [String] = []
+  var deploy: Int64 = 9_007_199_254_740_993
+}
+
+/// A terminal that prints the journal acts on C1 controls and on direction marks as on an escape, whichever key they are in.
+@Test func aLineHoldsNoCharacterThatATerminalActsOn() throws {
+  let line = Long(version: "a\u{9B}2J\u{202E}b\u{1B}[0m\u{85}é\tc", names: ["\u{2028}"])
+  let bytes = try written(stamped(line, time: Date(timeIntervalSince1970: 0)))
+  #expect(
+    String(decoding: bytes, as: UTF8.self)
+      == #"{"deploy":9007199254740993,"level":"info","msg":"settings: answered","names":["?"],"time":"1970-01-01T00:00:00.000Z","version":"a?2J?b?[0m?é\tc"}"#
+      + "\n")
+}
+
+/// In a line of any length, as whoever calls has a line written for each call.
+@Test func aCallersTextIsCutInAShortLineToo() throws {
+  func inALine(_ text: String) throws -> String {
+    struct Line: JournalEvent {
+      var level: JournalLevel { .info }
+      var version: CallersText
+      var error: String
+    }
+    let vigils = String(repeating: "v", count: maxCutTextBytes + 1)
+    let line = String(
+      decoding: try written(
+        stamped(
+          Line(version: CallersText(text), error: vigils), time: Date(timeIntervalSince1970: 0))),
+      as: UTF8.self)
+    #expect(line.contains(vigils), "vigil's own text is whole in a line that is not long")
+    return try #require(line.firstMatch(of: /"version":"([^"]*)"/).map { String($0.output.1) })
+  }
+  let most = String(repeating: "a", count: maxCutTextBytes)
+  #expect(try inALine(most) == most)
+  #expect(
+    try inALine(most + "bc") == most.dropLast("…+514 bytes".utf8.count) + "…+15 bytes")
+}
+
+/// A long line's cut leaves a caller's text as it was cut first, or it would say that few bytes were lost where thousands were.
+@Test func aCallersTextInALongLineSaysHowManyOfItsOwnBytesItLost() throws {
+  struct Line: JournalEvent {
+    var level: JournalLevel { .info }
+    var version: CallersText
+    var error: String
+  }
+  let line = Line(
+    version: CallersText(String(repeating: "a", count: 3_900)),
+    error: String(repeating: "v", count: longLineBytes))
+  let said = String(
+    decoding: try written(stamped(line, time: Date(timeIntervalSince1970: 0))), as: UTF8.self)
+  let version = try #require(said.firstMatch(of: /"version":"(a*)…\+(\d+) bytes"/), "\(said)")
+  let lost = try #require(Int(version.output.2))
+  #expect(version.output.1.utf8.count + lost == 3_900)
+  // the line's own cut took place: of its other text too
+  #expect(!said.contains(line.error))
+}
+
+@Test func aLongLineHasItsTextsCutAndIsStillALine() throws {
+  func fitted(_ line: Long) throws -> Data {
+    try withinALine(
+      OneRPCWire.encoder.encode(stamped(line, time: Date(timeIntervalSince1970: 0))))
+  }
+  let short = Long(version: "1.0")
+  #expect(
+    try fitted(short)
+      == OneRPCWire.encoder.encode(stamped(short, time: Date(timeIntervalSince1970: 0))))
+
+  // as long as a line may be with each text whole, its newline among them, and a byte more
+  let bare = try fitted(Long(version: "")).count
+  let whole = Long(version: String(repeating: "a", count: longLineBytes - 1 - bare))
+  #expect(try fitted(whole).count == longLineBytes - 1)
+  let cut = try fitted(Long(version: whole.version + "a"))
+  #expect(cut.count <= bare + maxCutTextBytes, "\(cut.count)")
+
+  // past what is cut by its texts alone: a list of short ones and a number are kept whole
+  let listed = Long(version: "1.0", names: Array(repeating: "name", count: 2_000))
+  #expect(
+    try fitted(listed)
+      == OneRPCWire.encoder.encode(stamped(listed, time: Date(timeIntervalSince1970: 0))))
+
+  // a character of two bytes on the cut's place
+  let long = try fitted(Long(version: "a" + String(repeating: "é", count: 2 << 20), names: ["b"]))
+  #expect(
+    String(decoding: long, as: UTF8.self)
+      == #"{"deploy":9007199254740993,"level":"info","msg":"settings: answered","names":["b"],"time":"1970-01-01T00:00:00.000Z","version":"a"#
+      + String(repeating: "é", count: 247) + "…+\(2 * ((2 << 20) - 247)) bytes\"}")
+
+  let many = Long(version: "1.0", names: Array(repeating: "name", count: 10_000))
+  let uncut = try OneRPCWire.encoder.encode(stamped(many, time: Date(timeIntervalSince1970: 0)))
+  #expect(
+    String(decoding: try fitted(many), as: UTF8.self)
+      == #"{"level":"info","line_bytes":\#(uncut.count),"msg":"settings: answered","time":"1970-01-01T00:00:00.000Z"}"#
+  )
+}
+
 /// Lines past what a pipe takes at once, from as many threads: none is written into another's midst. The reader begins
 /// once every writer has begun, so each of them waits for room with its line half written, or for its turn.
 @Test func linesWrittenAtOnceEachStayWhole() async throws {

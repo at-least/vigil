@@ -1,5 +1,6 @@
-# The iOS end-to-end app, generated into VigilE2E.xcodeproj here by xcodegen on each run (server/Tests/AcceptanceTests/
-# IOSEndToEndTests.swift), and ignored by git, so no generated project is committed or read stale. It takes the SDK as an app does: the root Package.swift.
+# The iOS end-to-end app, generated into VigilE2E.xcodeproj here by xcodegen (one-gate.json's check ios-project, before the check
+# that builds it for server/Tests/MacAcceptanceTests/IOSEndToEndTests.swift), and ignored by git, so no generated project
+# is committed or read stale. It takes the SDK as an app does: the root Package.swift.
 name: VigilE2E
 options:
   deploymentTarget:

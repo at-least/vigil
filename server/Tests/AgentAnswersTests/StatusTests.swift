@@ -240,9 +240,9 @@ private func evidence(
     unsymbolicated: unsymbolicated, pendingReports: pendingReports)
 }
 
-/// A service's newest deploy stands in status until its next one, past the time its counts are kept; the tools refuse a
-/// time that ends before the kept days.
-@Test func whatALookLeftOutIsListedByNoCommandOnceItsCountsAreNoLongerKept() {
+/// A service's newest deploy stands in status until its next one, past the time its counts are kept. The time before it
+/// goes first, and with it what a slower operation is told by; the tools refuse a time that ends before the kept days.
+@Test func whatALookLeftOutIsListedAsFarAsItsCountsAreKept() {
   func said(keptFrom: Timestamp) -> String {
     let decided = Verification.decided(
       verdict: .regressed, evidence: evidence(.none),
@@ -259,8 +259,25 @@ private func evidence(
           slug: "shop", services: [service(newest: deploy(decided, keptFrom: keptFrom))])
       ])
   }
-  // the look was three hours after the deploy, and `--to` is its minute
-  #expect(said(keptFrom: hour(3)).contains(" lists these among them"))
+  // the look was three hours after the deploy, whose minutes it compared with as many before it, and one more of each
+  let whole = said(keptFrom: hour(-3).adding(-60_000_000))
+  #expect(
+    whole.contains("--to 2026-12-11T00:59:00Z lists these among them, a slower one"), "\(whole)")
+  #expect(!whole.contains("no longer"), "\(whole)")
+  for (keptFrom, shown) in [
+    (hour(-3), "2026-12-10T18:59:00Z"), (hour(3), "2026-12-11T00:59:00Z"),
+  ] {
+    let partly = said(keptFrom: keptFrom)
+    let left =
+      "the counts before \(shown) are no longer kept: vigil groups --project shop --service ios "
+      + "--from 2026-12-10T18:58:00Z --to 2026-12-11T00:59:00Z lists what was met since;"
+    #expect(partly.contains(left), "\(partly)")
+    #expect(
+      partly.contains(
+        "lists what was met since, and a slower one or one used less can no longer be told by it"),
+      "\(partly)")
+    #expect(!partly.contains("these among them"), "\(partly)")
+  }
   let past = said(keptFrom: hour(4))
   #expect(!past.contains("--from"), "\(past)")
   #expect(

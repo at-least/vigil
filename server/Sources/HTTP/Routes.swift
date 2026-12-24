@@ -10,7 +10,9 @@ import Tools
 struct Routes: Sendable {
   let service: Service
   let limiter = IngestLimiter()
-  let oldFormat = OldFormatRefusals()
+  let bodies = Bodies()
+  let strangersCalls = StrangersCalls()
+  let healthAnswers = HealthAnswers()
   let version: String
   let reportsStored: @Sendable () -> Void
   /// The time now: main reads the clock and hands it here.
@@ -20,8 +22,8 @@ struct Routes: Sendable {
   static let routes: [(method: HTTPRequest.Method, path: String)] = [
     (.get, "/health"), (.post, sendRecordsPath), (.post, getSettingsPath),
     (.post, sendServerRecordsPath), (.post, getServerSettingsPath), (.post, "/mcp"),
-    (.post, "/api/v1/symbols"),
-    (.post, "/api/v1/releases"), (.post, "/v1/batches"),
+    (.post, symbolsPath),
+    (.post, "/api/v1/releases"), (.post, oldFormatPath),
   ]
 
   /// A HEAD is answered as the GET of its path without the body, so a probe that sends one reads the status a
@@ -30,7 +32,8 @@ struct Routes: Sendable {
     guard request.method == .head else { return await respondWithBody(to: request) }
     var head = request.head
     head.method = .get
-    return await respondWithBody(to: Request(head: head, body: request.body))
+    // of no route that a GET takes is the body read
+    return await respondWithBody(to: Request(head: head, body: RequestBody(buffer: ByteBuffer())))
       .createHeadResponse()
   }
 
@@ -44,12 +47,12 @@ struct Routes: Sendable {
         return try await ingest(request)
       case (.post, sendServerRecordsPath), (.post, getServerSettingsPath):
         return try await ingestServer(request)
-      case (.post, "/v1/batches"):
+      case (.post, oldFormatPath):
         return await refuseOldFormat(request)
       case (.post, "/mcp"):
         let token = try await token(request, scope: .agent)
         return try await naming(token: token) { try await mcp(request, token: token) }
-      case (.post, "/api/v1/symbols"):
+      case (.post, symbolsPath):
         let token = try await token(request, scope: .ci)
         return try await naming(token: token) { try await uploadSymbolFile(request) }
       case (.post, "/api/v1/releases"):
@@ -60,10 +63,9 @@ struct Routes: Sendable {
           request.method.rawValue == tool.method.rawValue
         {
           let token = try await token(request, scope: .agent)
-          let arguments = try await naming(token: token) {
-            try await arguments(of: tool, in: request)
+          let answer = try await naming(token: token) {
+            try await withArguments(of: tool, in: request) { await call(tool, $0, token: token) }
           }
-          let answer = await call(tool, arguments, token: token)
           return response(
             answer.status, contentType: answer.contentType, answer.body,
             retryAfterSeconds: answer.retryAfterSeconds)
@@ -72,7 +74,7 @@ struct Routes: Sendable {
       }
     } catch {
       let refusal = error as? APIError ?? .unexpected(cause: String(describing: error))
-      refused(request, refusal)
+      await refused(request, refusal)
       return refusal.response
     }
   }
@@ -86,29 +88,14 @@ struct Routes: Sendable {
     if !taken.isEmpty {
       return APIError(
         status: .methodNotAllowed, code: .methodNotAllowed,
-        detail: "\(path) takes \(taken.joined(separator: " or ")), not \(method.rawValue)")
+        detail: "\(path) takes \(taken.joined(separator: " or ")), not \(method.rawValue)",
+        isAStrangers: true)
     }
     return APIError(
       status: .notFound, code: .notFound,
       detail:
-        "nothing at \(method.rawValue) \(path): `vigil help` lists the commands, as MCP's "
-        + "tools/list does")
-  }
-
-  func health() async throws -> Response {
-    let backlog: (waiting: Int, failed: Int)
-    do {
-      backlog = try await service.backlog()
-    } catch {
-      throw APIError(
-        status: .serviceUnavailable, code: .serviceUnavailable,
-        detail: "the database does not answer; the server's journal has the cause",
-        cause: String(describing: error))
-    }
-    let text =
-      "ok, \(backlog.waiting) report\(backlog.waiting == 1 ? "" : "s") waiting"
-      + (backlog.failed == 0 ? "" : ", \(backlog.failed) failed") + "\n"
-    return response(.ok, contentType: "text/plain; charset=utf-8", Data(text.utf8))
+        "nothing at \(method.rawValue) \(shownArgument(path)): `vigil help` lists the commands, as MCP's "
+        + "tools/list does", isAStrangers: true)
   }
 
   /// The token a request's `Authorization: Bearer` names, if it has `scope`.
@@ -119,12 +106,14 @@ struct Routes: Sendable {
     guard let secret = bearer(request) else {
       throw APIError(
         status: .unauthorized, code: .notAuthorized,
-        detail: "send a \(scope.rawValue) token as Authorization: Bearer <token> (\(create))")
+        detail: "send a \(scope.rawValue) token as Authorization: Bearer <token> (\(create))",
+        isAStrangers: true)
     }
     guard let token = try await service.token(secret: secret) else {
       throw APIError(
         status: .unauthorized, code: .notAuthorized,
-        detail: "the token is not one vigil knows: vigil-admin token list names the tokens")
+        detail: "the token is not one vigil knows: vigil-admin token list names the tokens",
+        isAStrangers: true)
     }
     guard token.scope == scope else {
       throw APIError(
@@ -151,25 +140,65 @@ struct Routes: Sendable {
     }
   }
 
-  func refused(_ request: Request, _ error: APIError) {
+  /// The journal's line of a body that was not read whole, of the project or the token it came with. One past its route's
+  /// limit has none here: it is refused for what it is, as `Refused` says.
+  func say(_ end: BodyEnd, path: String, project: String? = nil, token: String? = nil) async {
+    let second = clock().rawValue / 1_000_000
+    switch end {
+    case .pastLimit:
+      return
+    case .cutOff(let read):
+      guard let calls = await strangersCalls.count(.body(.cutOff), at: second) else { return }
+      journal(BodyNotRead(msg: .cutOff, path: path, bytes: read, calls: calls))
+    case .tooSlow(let read):
+      guard let calls = await strangersCalls.count(.body(.tooSlow), at: second) else { return }
+      journal(BodyNotRead(msg: .tooSlow, path: path, bytes: read, calls: calls))
+    case .noRoom(let asked, let share, let isProjectAtItsHalf):
+      guard let calls = await strangersCalls.count(.noRoom(share), at: second) else { return }
+      journal(
+        BodyNoRoom(
+          path: path, bytes: asked, share: share, isProjectAtItsHalf: isProjectAtItsHalf,
+          project: project, token: token, calls: calls))
+    }
+  }
+
+  /// The journal's line of a refusal. One that whoever likes makes as many of as they like has one a second at most, as
+  /// journald drops every line of the unit past its rate, the server's own verdicts among them.
+  func refused(_ request: Request, _ error: APIError) async {
     let path = request.uri.path
+    if let end = error.bodyEnd {
+      await say(end, path: path, project: error.project, token: error.token)
+      return
+    }
     let project = error.project ?? request.parameter("project")
     if let cause = error.cause {
       journal(
         Unexpected(
-          method: request.method.rawValue, path: path, error: cause, project: project,
+          method: request.method.rawValue, path: CallersText(path), error: cause,
+          project: project.map(CallersText.init),
           token: error.token))
       return
     }
-    if error.status == .tooManyRequests {
+    // the rate limit's, which has a line of its own (`RateLimited`)
+    if error.status == .tooManyRequests, !error.isAStrangers {
       return
     }
-    journal(
-      Refused(
-        msg: ingestPaths.contains(path) ? .ingest : .api,
-        method: request.method.rawValue,
-        path: path, status: Int(error.status.code), code: error.code, detail: error.detail,
-        project: project, token: error.token))
+    var line = Refused(
+      msg: ingestPaths.contains(path) ? .ingest : .api, method: request.method.rawValue,
+      path: CallersText(path), status: Int(error.status.code), code: error.code,
+      detail: error.detail,
+      project: project.map(CallersText.init),
+      token: error.token)
+    if error.isAStrangers {
+      guard
+        let calls = await strangersCalls.count(
+          .refused(
+            line.msg, status: line.status, path: ownPaths.contains(path) ? path : nil,
+            project: error.project), at: clock().rawValue / 1_000_000)
+      else { return }
+      line.calls = calls
+    }
+    journal(line)
   }
 }
 
@@ -177,6 +206,9 @@ struct Routes: Sendable {
 private let ingestPaths = [
   sendRecordsPath, getSettingsPath, sendServerRecordsPath, getServerSettingsPath,
 ]
+
+/// The paths of vigil's own routes, the tools' among them.
+private let ownPaths = Routes.routes.map(\.path) + tools.map(\.path)
 
 struct Refused: JournalEvent {
   /// Whose call it was: an app's or a server's, or an agent's or CI's.
@@ -188,23 +220,28 @@ struct Refused: JournalEvent {
   var level: JournalLevel { status >= 500 ? .error : .notice }
   var msg: Message
   var method: String
-  var path: String
+  var path: CallersText
   var status: Int
   var code: ErrorCode
+  /// vigil's own words, each text of the caller's in them cut where it is quoted.
   var detail: String
   /// The project the key is of, or the one the request named.
-  var project: String?
+  var project: CallersText?
   /// The token's name.
   var token: String?
+  /// On the lines of a caller that may be anybody (`APIError.isAStrangers`): how many calls of one kind
+  /// (`StrangersCalls.Kind.refused`) were refused since the line before this one, this one among them. The rest says the
+  /// newest.
+  var calls: Int?
 }
 
 struct Unexpected: JournalEvent {
   var level: JournalLevel { .error }
   var msg = "api: unexpected"
   var method: String
-  var path: String
+  var path: CallersText
   var error: String
   /// As `Refused`'s: the project the key is of or the request named, and the token's name once it was read.
-  var project: String?
+  var project: CallersText?
   var token: String?
 }

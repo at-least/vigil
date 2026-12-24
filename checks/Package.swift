@@ -26,15 +26,15 @@ let package = Package(
     // writes both sides of the SDKs' API from one schema
     .package(url: "https://github.com/at-least/one-rpc.git", exact: "0.23.8"),
     // starts the programs they run, and ends each with all it started
-    .package(url: "https://github.com/at-least/process-runner.git", exact: "0.9.0"),
+    .package(url: "https://github.com/at-least/process-runner.git", exact: "0.9.2"),
   ],
   targets: [
     // what is read of the release binary and its journal, from what the tools and the server print
     .target(name: "ReleaseCheck", dependencies: [processRunner], swiftSettings: strict),
     .executableTarget(
       name: "ReleaseSmoke", dependencies: [processRunner, "ReleaseCheck"], swiftSettings: strict),
-    // the one way a test here comes to a folder
-    .target(name: "TestFolder", swiftSettings: strict),
+    // the one way a test here comes to a folder, and to a git that writes in it
+    .target(name: "TestFolder", dependencies: [processRunner], swiftSettings: strict),
     .executableTarget(
       name: "ShellCheckTestdata", dependencies: [processRunner], swiftSettings: strict),
     .testTarget(
@@ -59,6 +59,10 @@ let package = Package(
       swiftSettings: strict),
     .executableTarget(
       name: "RunGateChecks", dependencies: ["GateChecks", processRunner], swiftSettings: strict),
+    .testTarget(
+      name: "RunGateChecksTests",
+      dependencies: ["GateChecks", processRunner, "RunGateChecks", "TestFolder"],
+      swiftSettings: strict),
     .testTarget(name: "GateChecksTests", dependencies: ["GateChecks"], swiftSettings: strict),
     .executableTarget(
       name: "GenerateAPI", dependencies: [.product(name: "OneRPC", package: "one-rpc")],

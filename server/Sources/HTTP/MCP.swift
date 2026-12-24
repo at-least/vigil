@@ -1,7 +1,6 @@
 import Domain
 import Foundation
 import Hummingbird
-import NIOCore
 import Tools
 
 /// MCP's protocol versions, newest first: initialize answers the client's when it is one of these.
@@ -76,6 +75,12 @@ struct RPCError: Error, Encodable {
   var message: String
 }
 
+/// A request that calls no tool for a fault of its body: its id, nil where that did not read, and the error it is answered.
+struct RPCRefusal: Error {
+  var id: RPCID?
+  var error: RPCError
+}
+
 /// A key read from a JSON object's own keys.
 struct AnyKey: CodingKey {
   var stringValue: String
@@ -128,17 +133,37 @@ struct ToolsCallParameters: Decodable {
 }
 
 extension Routes {
-  /// Streamable HTTP with one JSON answer per request; no SSE stream.
+  /// Streamable HTTP with one JSON answer per request; no SSE stream. A request refused for its body is answered in
+  /// JSON-RPC, as a client may show its model no other answer, and is a line of the journal as every refusal is.
   func mcp(_ request: Request, token: APIToken) async throws -> Response {
-    let body: Data
     do {
-      body = try decodableJSON(try await readMCP(request), .takesNoGzip)
-    } catch var refusal as APIError {
-      refusal.token = token.name.rawValue
-      refused(request, refusal)
-      // in JSON-RPC, as any body that is no JSON: a client may show its model no other answer
-      return rpc(nil, error: RPCError(code: parseError, message: "parse error: \(refusal.detail)"))
+      return try await withBody(
+        of: request, upTo: agentCallLimitBytes, owner: .keyed,
+        pastLimit: "an MCP request is at most \(agentCallLimitBytes) bytes"
+      ) { try await answerRPC(try decodableJSON($0, .takesNoGzip), token: token) }
+    } catch let refusal as RPCRefusal {
+      return await refuse(request, refusal, token: token)
+    } catch let refusal as APIError where refusal.status == .badRequest {
+      return await refuse(
+        request,
+        RPCRefusal(
+          id: nil, error: RPCError(code: parseError, message: "parse error: \(refusal.detail)")),
+        token: token)
     }
+  }
+
+  private func refuse(_ request: Request, _ refusal: RPCRefusal, token: APIToken) async -> Response
+  {
+    await refused(
+      request,
+      APIError(
+        status: .badRequest, code: .invalid, detail: refusal.error.message,
+        token: token.name.rawValue))
+    return jsonResponse(
+      .ok, encoded(RPCReply<Empty>(id: refusal.id, result: .failure(refusal.error))))
+  }
+
+  private func answerRPC(_ body: Data, token: APIToken) async throws -> Response {
     let shape =
       #"a request is one JSON object of "jsonrpc": "2.0", an "id" that is a number or a string, and a "method", "#
       + "one of " + RPCMethod.allCases.map(\.rawValue).joined(separator: ", ")
@@ -146,16 +171,16 @@ extension Routes {
     do {
       id = try JSONDecoder().decode(RPCRequestID.self, from: body).id
     } catch DecodingError.dataCorrupted(let context) where context.codingPath.isEmpty {
-      return rpc(
-        nil,
+      throw RPCRefusal(
+        id: nil,
         error: RPCError(
           code: parseError,
           message:
             #"parse error: the body is not JSON: send one JSON-RPC request, {"jsonrpc":"2.0","id":1,"method":"tools/list"}"#
         ))
     } catch {
-      return rpc(
-        nil,
+      throw RPCRefusal(
+        id: nil,
         error: RPCError(code: -32_600, message: "invalid request: \(placeNotRead(error)): \(shape)")
       )
     }
@@ -163,22 +188,23 @@ extension Routes {
     do {
       named = try JSONDecoder().decode(RPCRequestMethod.self, from: body).method
     } catch {
-      return rpc(
-        id,
+      throw RPCRefusal(
+        id: id,
         error: RPCError(code: -32_600, message: "invalid request: \(placeNotRead(error)): \(shape)")
       )
     }
     guard let named else {
       // no notification either: one names its method too
-      return rpc(
-        id, error: RPCError(code: -32_600, message: "invalid request: method is missing: \(shape)"))
+      throw RPCRefusal(
+        id: id,
+        error: RPCError(code: -32_600, message: "invalid request: method is missing: \(shape)"))
     }
     guard let id else {
       return Response(status: .accepted)
     }
     guard let method = RPCMethod(rawValue: named) else {
-      return rpc(
-        id,
+      throw RPCRefusal(
+        id: id,
         error: RPCError(
           code: -32_601,
           message: "method not found: \(shownArgument(named)): the methods answered are "
@@ -207,8 +233,8 @@ extension Routes {
       do {
         call = try JSONDecoder().decode(ToolsCallParameters.self, from: body)
       } catch {
-        return rpc(
-          id,
+        throw RPCRefusal(
+          id: id,
           error: RPCError(
             code: -32_602,
             message:
@@ -216,8 +242,8 @@ extension Routes {
               + "object whose each value is a string, a number, true or false}"))
       }
       guard let tool = tool(named: call.params.name) else {
-        return rpc(
-          id,
+        throw RPCRefusal(
+          id: id,
           error: RPCError(
             code: -32_602,
             message: "no tool is named \(shownArgument(call.params.name)): tools/list names them"))
@@ -232,20 +258,8 @@ extension Routes {
     }
   }
 
-  private func readMCP(_ request: Request) async throws -> Data {
-    do {
-      return Data(try await request.body.collect(upTo: 1 << 20).readableBytesView)
-    } catch is NIOTooManyBytesError {
-      throw APIError(status: .badRequest, code: .invalid, detail: "an MCP request is at most 1 MiB")
-    }
-  }
-
   func rpc(_ id: RPCID?, result: some Encodable) -> Response {
     jsonResponse(.ok, encoded(RPCReply(id: id, result: .success(result))))
-  }
-
-  func rpc(_ id: RPCID?, error: RPCError) -> Response {
-    jsonResponse(.ok, encoded(RPCReply<Empty>(id: id, result: .failure(error))))
   }
 }
 

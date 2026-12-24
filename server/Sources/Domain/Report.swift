@@ -77,9 +77,10 @@ public enum Outcome: String, Equatable, Sendable, Codable, CaseIterable {
   case loggedError
 }
 
-/// What findings' places are parted by (`Settling`, and the daily pass's queries `unnamedGroups` and `unnamedOperations`),
-/// first the one that waits behind no other: an app that logs many errors, or whose operations fail often, holds no
-/// crash back.
+/// What a look's places are parted by (`Settling`), so that an app which logs many errors holds no crash back in a look; and
+/// what the daily pass's queries (`unnamedGroups`, `unnamedOperations`) order one day's candidates by, first the one that
+/// waits behind no other. There a finding that is open holds its place whatever its kind, so a crash that comes later waits
+/// for one to close.
 public enum FaultKind: Int, Equatable, Sendable, CaseIterable {
   case crashOrHang, loggedError, operation
 

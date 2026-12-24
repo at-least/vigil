@@ -3,6 +3,8 @@ import Testing
 import VigilHarness
 import VigilWire
 
+@testable import AcceptanceFixtures
+
 /// What an upload answers: the ids read from inside the file.
 struct Uploaded: Decodable, Equatable {
   struct ID: Decodable, Equatable {

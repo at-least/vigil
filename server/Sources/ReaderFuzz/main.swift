@@ -18,11 +18,10 @@ import Tombstone
 import VigilWire
 
 /// One input may take this much processor time: a spent budget of the largest fixture takes well under it in a debug
-/// build. A crafted input is made as small as shows its fault, but for the two that say beside them which test holds
+/// build. A crafted input is made as small as shows its fault, but for those that say beside them which test holds
 /// theirs, and takes a second or two of it there, as the same work takes more processor time on a busy machine, which one
-/// near the bound would fail for. The clock's time would also
-/// count what other programs of a busy machine run meanwhile; an input that waits for ever is ended by the gate's bound
-/// of the whole run.
+/// near the bound would fail for. The clock's time would also count what other programs of a busy machine run meanwhile;
+/// an input that waits for ever is ended by the gate's bound of the whole run.
 let secondsPerInput: Double = 20
 /// The process may grow this far: a budget's bytes, and room for what the readers keep beside them.
 let maxResidentBytes = maxBytes + 512 << 20
@@ -289,6 +288,8 @@ func crafted() -> [Input] {
     Input(
       kind: .tombstone, name: "tombstone-frames-mappings",
       bytes: Crafted.tombstone(frames: 20_000, mappings: 20_000)),
+    // read with no mapping, so it is the same whether a mapping is parsed once or once a cause: the test
+    // `aMappingIsParsedOnceForAReport` holds that it is once
     Input(
       kind: .javaStack, name: "stack-of-causes",
       bytes: Array(Crafted.stackOfCauses(64, mapID: mapID).utf8)),

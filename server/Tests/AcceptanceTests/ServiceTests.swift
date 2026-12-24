@@ -3,6 +3,8 @@ import Testing
 import VigilHarness
 import VigilWire
 
+@testable import AcceptanceFixtures
+
 @Test func aServiceIsMadeByItsFirstRecordAndSetByTheAdminAlone() async throws {
   try await withServer { server in
     let key = try await createProject(server, "shop")
@@ -133,6 +135,7 @@ import VigilWire
       headers: [(name: "Authorization", value: "Bearer \(ci)")], body: Data(c1.utf8))
     #expect(refused.status == 400)
     let body = String(decoding: refused.body, as: UTF8.self)
-    #expect(body.contains("service is iOS: an app's release is registered as ios or android, and"))
+    #expect(
+      body.contains(#"service is \"iOS\": an app's release is registered as ios or android, and"#))
   }
 }

@@ -3,7 +3,6 @@ import Foundation
 import Hummingbird
 import Journal
 import MarkRuns
-import NIOCore
 import Service
 import Tools
 
@@ -34,7 +33,7 @@ extension Routes {
       guard isName(serviceName) else {
         throw APIError.parameter(
           .invalid, "service",
-          "service is \(serviceName): an app's release is registered as "
+          "service is \(shownArgument(serviceName)): an app's release is registered as "
             + AppPlatform.allCases.map(\.rawValue).joined(separator: " or ")
             + ", and a server's by the name its SDK is configured with: a lower-case letter, then lower-case letters, "
             + "digits and hyphens, at most \(maxNameLength)")
@@ -43,34 +42,28 @@ extension Routes {
       if let build = request.parameter("build") {
         throw APIError.parameter(
           .invalid, "build",
-          "build is \(build.isEmpty ? "empty" : build), and \(serviceName) is a server's service, whose release is its version alone: leave "
+          "build is \(build.isEmpty ? "empty" : shownArgument(build)), and \(serviceName) is a server's service, whose release is its version alone: leave "
             + "build out, or register an app's release as "
             + AppPlatform.allCases.map(\.rawValue).joined(separator: " or "))
       }
       build = ""
     }
-    let body: String
-    do {
-      var bytes = Array(
-        try await request.body.collect(upTo: registrationLimitBytes).readableBytesView)
-      cutLongMarkRuns(inText: &bytes)
-      body = String(decoding: bytes, as: UTF8.self)
-    } catch is NIOTooManyBytesError {
-      throw APIError(
-        status: .badRequest, code: .invalid,
-        detail: "a registration is at most \(registrationLimitBytes) bytes of commits")
-    }
-    let registered: RegisteredRelease
-    do {
-      registered = try await service.register(
-        slug: slug, service: serviceName, version: version, build: build, commits: body,
-        now: clock())
-    } catch {
-      throw words(error)
+    let registered = try await withBody(
+      of: request, upTo: registrationLimitBytes, owner: .keyed,
+      pastLimit: "a registration is at most \(registrationLimitBytes) bytes of commits"
+    ) { body in
+      do throws(RegistrationRefusal) {
+        return try await service.register(
+          slug: slug, service: serviceName, version: version, build: build,
+          commits: String(decoding: withoutLongMarkRuns(inText: body), as: UTF8.self), now: clock())
+      } catch {
+        throw words(error)
+      }
     }
     journal(
       Registered(
-        project: slug, service: serviceName, version: version, build: build,
+        project: slug, service: serviceName, version: CallersText(version),
+        build: CallersText(build),
         commits: registered.commits.count, deploy: registered.deploy?.rawValue))
     return jsonResponse(
       .ok,
@@ -84,13 +77,13 @@ extension Routes {
     case .noProject(let slug):
       APIError(
         status: .notFound, code: .notFound,
-        detail: "no project is named \(slug): vigil-admin project create \(slug) creates it",
+        detail: "no project is named \(shownArgument(slug)): \(creating(slug))",
         parameter: "project")
     case .notACommit(let line, let text):
       APIError(
         status: .badRequest, code: .invalid,
         detail:
-          "line \(line) of the body, \(text), is no commit's SHA: send git log --format=%H, one SHA a line"
+          "line \(line) of the body, \(shownArgument(text)), is no commit's SHA: send git log --format=%H, one SHA a line"
       )
     case .noCommits:
       APIError(
@@ -107,8 +100,8 @@ struct Registered: JournalEvent {
   var msg = "releases: registered"
   var project: String
   var service: String
-  var version: String
-  var build: String
+  var version: CallersText
+  var build: CallersText
   var commits: Int
   /// The deploy it made of an app's release that enough installs ran already.
   var deploy: Int64?

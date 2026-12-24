@@ -9,7 +9,7 @@ import Store
 public enum VerbRefusal: Error, Equatable, Sendable {
   /// The id names no finding.
   case noFinding(String)
-  /// The id is a project's setup item, which no verb moves: it leaves the list when its gaps are filled.
+  /// The id is a project's setup item, which no verb moves: it leaves the list once it has no gap.
   case setupItem(slug: String)
   case refused(Refusal)
   case storage(String)

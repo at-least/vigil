@@ -1,3 +1,4 @@
+import AgentAnswers
 import Domain
 import Foundation
 import Hummingbird
@@ -20,6 +21,7 @@ enum ErrorCode: String, Encodable {
   case serviceUnavailable = "SERVICE_UNAVAILABLE"
   case queryTimeout = "QUERY_TIMEOUT"
   case busy = "BUSY"
+  case incompleteBody = "INCOMPLETE_BODY"
 }
 
 /// A refusal in the one error shape: `errors[]` of status, code, title, detail, `source.parameter` and
@@ -37,6 +39,11 @@ struct APIError: Error {
   /// A failure of the server's own, never sent: the one `api: unexpected` line the route that answers it writes, with
   /// its method and path, which no `words` that makes the refusal knows.
   var cause: String?
+  /// Why the request's body was not read whole, which has a line of the journal's of its own (`BodyNotRead` or `BodyNoRoom`).
+  var bodyEnd: BodyEnd?
+  /// Whether the caller may be anybody: it sent no key or token that vigil knows, or a key of the other kind, or it asked for
+  /// `/health`, or for a path or a method that vigil has not, for which none is read.
+  var isAStrangers = false
 
   static func parameter(_ code: ErrorCode, _ name: String, _ detail: String) -> APIError {
     APIError(status: .badRequest, code: code, detail: detail, parameter: name)
@@ -60,6 +67,17 @@ struct APIError: Error {
   }
 }
 
+/// A text of a caller's as a refusal says it back: a call may hold megabytes of it, and what is no word of vigil's stands
+/// quoted and cut in a refusal as in an answer.
+func shownArgument(_ text: String) -> String {
+  quoted(text, atMost: maxFieldBytes)
+}
+
+/// What makes the project a call named, as the end of its refusal: with the name where one could have it.
+func creating(_ slug: String) -> String {
+  "vigil-admin project create \(isName(slug) ? slug : "<slug>") creates it"
+}
+
 /// JSON through the one encoder; every answer's types are plain values, so encoding cannot fail. Every JSON the
 /// server answers passes here, so no text of a client's or an agent's in one holds a character acted on rather than
 /// shown, whichever field carries it.
@@ -69,40 +87,6 @@ func encoded(_ value: some Encodable) -> Data {
   } catch {
     fatalError("an answer, a \(type(of: value)), cannot be written as JSON: \(error)")
   }
-}
-
-/// `json` with a question mark for each acting character of its strings, written raw or as an escape (`\u001b`,
-/// `\r`), which a reader that decodes the JSON would print as the character. Outside its strings JSON holds none.
-func shownJSON(_ json: Data) -> Data {
-  let bytes = Array(json)
-  var shown: [UInt8] = []
-  shown.reserveCapacity(bytes.count)
-  var index = 0
-  while index < bytes.count {
-    guard bytes[index] == UInt8(ascii: "\\"), index + 1 < bytes.count else {
-      shown.append(bytes[index])
-      index += 1
-      continue
-    }
-    // an escape is read whole, so the `u` after an escaped backslash starts none
-    let escape = bytes[index + 1]
-    var length = 2
-    var isActing = [UInt8(ascii: "b"), UInt8(ascii: "f"), UInt8(ascii: "r")].contains(escape)
-    if escape == UInt8(ascii: "u"), index + 5 < bytes.count,
-      let unit = UInt32(String(decoding: bytes[index + 2...index + 5], as: UTF8.self), radix: 16)
-    {
-      length = 6
-      // a surrogate's half is no scalar; the encoder writes a character past U+FFFF raw, which the last pass reads
-      isActing = Unicode.Scalar(unit).map(isActingCharacter) ?? false
-    }
-    if isActing {
-      shown.append(UInt8(ascii: "?"))
-    } else {
-      shown += bytes[index..<index + length]
-    }
-    index += length
-  }
-  return Data(withoutActingCharacters(String(decoding: shown, as: UTF8.self)).utf8)
 }
 
 func jsonResponse(_ status: HTTPResponse.Status, _ body: Data) -> Response {

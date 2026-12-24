@@ -43,12 +43,26 @@ public struct Server: Sendable {
   /// The process that serves; nil before it is started.
   let serving: Child?
 
-  /// The processor's time the server's process has taken, to the second on Linux, which neither the machine's other work
-  /// nor a wait adds to.
+  /// The processor's time the server's process has taken, which neither the machine's other work nor a wait adds to.
   public func processorTime() throws -> Duration {
     guard let serving else { throw HarnessError(description: "no serve was started") }
     return try serving.processorTime()
   }
+
+  /// How the server's process ended, waited for.
+  public func end() async throws -> ChildEnd? {
+    guard let serving else { throw HarnessError(description: "no serve was started") }
+    return await serving.end
+  }
+
+  #if os(Linux)
+    /// The most bytes of memory the server's process has held at once since it started, as the kernel counts them
+    /// (`VmHWM`). macOS tells it of a child to whoever waits for its end alone, and the harness reads it of a running one.
+    public func peakMemory() throws -> Int {
+      guard let serving else { throw HarnessError(description: "no serve was started") }
+      return try serving.peakMemory()
+    }
+  #endif
 
   /// Ends the server's process with SIGKILL, as a machine out of memory does, in the middle of what it is at.
   public func endAtOnce() async throws {

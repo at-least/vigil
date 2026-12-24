@@ -19,7 +19,9 @@ let copiedBytesPerByte = 8
 /// `... N more` stands for the last N frames of the exception before it, so a cause copies only from one that has all its
 /// frames here. One lacks its outermost where its lines or its copies pass `maxFramesPerException`, where the next copy would
 /// pass `copiedBytesPerByte` times the frame lines read so far, or where its own `... N more` was not followed, as N is more
-/// than there are or as the exception before it lacks its own. It has the frames of its lines and those copied until there.
+/// than there are or as the exception before it lacks its own, or where one of its lines begins as a frame's and is none that
+/// the pattern reads, as the last N of those left may then be others. It has the frames of its lines and those copied until
+/// there.
 func readStackTrace(_ text: String, budget: inout WorkBudget) throws(TooMuchWork)
   -> [SentException]
 {
@@ -59,6 +61,8 @@ func readStackTrace(_ text: String, budget: inout WorkBudget) throws(TooMuchWork
         }
       }
       if left > 0 { wholeFrom = chain.count }
+    } else if !chain.isEmpty, line.hasPrefix("\tat ") {
+      wholeFrom = chain.count
     } else if line.hasPrefix("Caused by: ") {
       guard chain.count <= maxCauses else { break }
       chain.append(header(String(line.dropFirst("Caused by: ".count))))

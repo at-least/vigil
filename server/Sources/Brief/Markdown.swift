@@ -730,19 +730,26 @@ func linesText(
 /// The first `shown` of `gaps`; `lacking` names, for a missing symbol file, the kept reports that lacked it.
 func gapsText(_ gaps: [Gap], project: String, lacking: [Lacking], shown: Int) -> String {
   guard !gaps.isEmpty else { return "None.\n" }
-  let isAnAppsRegistrationMissing = gaps.contains { gap in
-    if case .notRegistered(let service, _, _) = gap {
-      ServiceKind(named: service) == .app
-    } else {
-      false
+  // of each gap of an app that is shown, whether it is of a registration
+  let ofAnApp = gaps.prefix(shown).compactMap { gap -> Bool? in
+    switch gap {
+    case .notRegistered(let service, _, _):
+      ServiceKind(named: service) == .app ? true : nil
+    case .noSymbolFile(let service, _, _, _, _): ServiceKind(named: service) == .app ? false : nil
     }
   }
-  var out =
-    isAnAppsRegistrationMissing
-    ? "\(liveInstalls) production installs or more said that they run each app's release below that was never registered, "
-      + "and anyone who has the app can send a made-up version: register only a release you made. A made-up one needs nothing: "
-      + "its registration leaves the list at the app's next deploy, and a symbol file it lacks stays there.\n\n"
-    : ""
+  var out = ""
+  if !ofAnApp.isEmpty {
+    out +=
+      "Anyone who has the app can send a made-up version, so fill only the gaps of releases you made: a made-up one needs "
+      + "nothing, and a symbol file it lacks stays in the list."
+    if ofAnApp.contains(true) {
+      out +=
+        " \(liveInstalls) production installs or more said that they run each app's release below that was never "
+        + "registered: a made-up one leaves the list at the app's next deploy, and registered it would be the newest deploy."
+    }
+    out += "\n\n"
+  }
   for gap in gaps.prefix(shown) {
     switch gap {
     case .notRegistered(let service, let version, let build):
@@ -949,7 +956,8 @@ func operationCall(_ brief: Brief, _ operation: OperationFacts) -> (call: String
 
 /// Whether Subject quotes an operation's name as it is stored: a line feed is quoted as two other characters.
 func isShownWhole(_ name: String) -> Bool {
-  name.utf8.count <= maxOperationNameBytes && !name.contains { $0 == "`" || $0.isNewline }
+  name.utf8.count <= maxOperationNameBytes
+    && !name.unicodeScalars.contains { $0 == "`" || $0 == "\n" }
     && withoutActingCharacters(name) == name
 }
 
@@ -997,7 +1005,7 @@ func termsText(_ terms: FixTerms, of kind: ServiceKind) -> String {
 /// acted on rather than shown a question mark. In a fence that holds a list each text of a client's is `quoted`, so it
 /// ends no field and begins no row.
 func fenced(_ text: String) -> String {
-  "```untrusted\n\(withoutActingCharacters(text.replacingOccurrences(of: "`", with: "'")))\n```\n"
+  "```untrusted\n\(withoutActingCharacters(replacingEach("`", in: text, with: "'")))\n```\n"
 }
 
 /// The first `bytes` UTF-8 bytes at most of `text`, whole characters, and on a line of its own how many were left out.

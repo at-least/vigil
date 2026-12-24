@@ -2,6 +2,8 @@ import Foundation
 import Testing
 import VigilHarness
 
+@testable import AcceptanceFixtures
+
 @Test func aVerbsTextPastItsLimitIsRefusedInWordsByTheCLIAndMCP() async throws {
   try await withFolder { folder in
     let agent = try await newErrors(folder, exits: [javaCrash(pid: 1, message: "x")])

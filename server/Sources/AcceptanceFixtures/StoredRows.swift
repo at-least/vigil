@@ -1,6 +1,14 @@
 import Foundation
 import VigilHarness
 
+/// The `sql` blocks of RUNBOOK.md, in its order.
+func runbookQueries() throws -> [String] {
+  let runbook = try String(contentsOf: checkout.appending(path: "RUNBOOK.md"), encoding: .utf8)
+  return runbook.components(separatedBy: "```sql\n").dropFirst().compactMap {
+    $0.components(separatedBy: "```").first
+  }
+}
+
 /// The rows of each statement of the one query of RUNBOOK.md that holds `text`, on the server's own database: what an
 /// operator reads there and no agent's answer says, as the exposure of a release or the deploys before the newest.
 func runbookRows(_ server: Server, _ text: String, _ replacing: [(String, String)]) throws -> [Data]

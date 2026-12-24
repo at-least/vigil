@@ -4,6 +4,8 @@
   import Foundation
   import Testing
 
+  @testable import AcceptanceFixtures
+
   /// The Android SDK: the test runs where the environment names it, as `one-gate test` and the Kotlin gate need.
   private let androidHome = ProcessInfo.processInfo.environment["ANDROID_HOME"]
 

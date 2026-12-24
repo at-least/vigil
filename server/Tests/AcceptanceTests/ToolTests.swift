@@ -1,7 +1,10 @@
 import Foundation
 import Testing
 import VigilHarness
+import VigilServerWire
 import VigilWire
+
+@testable import AcceptanceFixtures
 
 @Test func everyRouteAnswersTheErrorShape() async throws {
   try await withServer { server in
@@ -62,6 +65,67 @@ import VigilWire
       let unworded = items.filter { $0.title.isEmpty || $0.detail.isEmpty }
       #expect(unworded.isEmpty, "\(method) \(path)")
     }
+  }
+}
+
+/// A caller that may be anybody makes as many refusals as it likes: those of a second are one line, which says how many and
+/// is the newest's. Each of vigil's own routes has its own line, and each project whose key was sent, so none hides the
+/// refusal of a release step or of another project's app; the paths that are none of vigil's have one together, and a project
+/// that a request names makes none.
+@Test func strangersRefusalsAreALineASecond() async throws {
+  try await withServer { server in
+    let shop = try await createProject(server, "shop")
+    let bank = try await createProject(server, "bank")
+    struct Line: Decodable, Equatable {
+      var msg: String
+      var status: Int
+      var path: String
+      var project: String?
+      var calls: Int?
+    }
+    let sendRecords = "/v1/SendRecords"
+    let sendServerRecords = "/" + VigilServerWire.API.SendServerRecords.path
+    var sent = 0
+    func refuse(_ count: Int) async throws {
+      for _ in 0..<count {
+        for (path, secret, status) in [
+          (sendRecords, "no key", 401), ("/mcp", "no key", 401),
+          ("/api/v1/symbols?project=named-\(sent)", "no key", 401),
+          (sendServerRecords, shop, 403), (sendServerRecords, bank, 403), ("/health", "", 405),
+        ] {
+          let answer = try await server.send(
+            .post, path, headers: [(name: "Authorization", value: "Bearer \(secret)")],
+            body: Data("{}".utf8))
+          #expect(answer.status == status, "\(path)")
+        }
+        #expect(try await server.send(.get, "/nothing/\(sent)").status == 404)
+        sent += 1
+      }
+    }
+    try await refuse(10)
+    try server.clock.advance(seconds: 1)
+    try await refuse(10)
+    let lines = try server.journal().filter { $0.contains("refused") }
+      .map { try JSONDecoder().decode(Line.self, from: Data($0.utf8)) }
+    // the first of the second's: its words are its own, and it counts those of the second before that had no line
+    let ofASecond = { (calls: Int, newest: Int) in
+      [
+        Line(msg: "ingest: refused", status: 401, path: sendRecords, calls: calls),
+        Line(msg: "api: refused", status: 401, path: "/mcp", calls: calls),
+        Line(
+          msg: "api: refused", status: 401, path: "/api/v1/symbols", project: "named-\(newest)",
+          calls: calls),
+        Line(
+          msg: "ingest: refused", status: 403, path: sendServerRecords, project: "shop",
+          calls: calls),
+        Line(
+          msg: "ingest: refused", status: 403, path: sendServerRecords, project: "bank",
+          calls: calls),
+        Line(msg: "api: refused", status: 405, path: "/health", calls: calls),
+        Line(msg: "api: refused", status: 404, path: "/nothing/\(newest)", calls: calls),
+      ]
+    }
+    #expect(lines == ofASecond(1, 0) + ofASecond(10, 10), "\(lines)")
   }
 }
 
@@ -180,6 +244,113 @@ private func listedTools(_ server: Server, token: String) async throws -> [Liste
       #expect(!message.contains("\n"), "\(message.prefix(400))")
       #expect(message.contains(/"\+[0-9]+_bytes/), "\(message.prefix(400))")
     }
+    // the values of the other routes' calls, those of a URL as long as a request's head may be
+    let ci = try await createToken(server, "release-step", scope: "ci")
+    let long = "x " + String(repeating: "a", count: 500_000)
+    let inURL = String(repeating: "a", count: 60_000)
+    let (install, batchID) = (UUID(), UUID())
+    let batch = try makeBatch(start: true, install: install, batchID: batchID)
+    func withLong(_ id: UUID) -> Data {
+      Data(
+        String(decoding: batch, as: UTF8.self)
+          .replacing(id.uuidString.lowercased(), with: long).utf8)
+    }
+    let releases = "/api/v1/releases?project=shop"
+    for (path, secret, headers, body) in [
+      ("/v1/SendRecords", key, [], withLong(batchID)),
+      ("/v1/SendRecords", key, [], withLong(install)),
+      ("/v1/SendRecords", key, [(name: "Content-Encoding", value: inURL)], batch),
+      ("\(releases)&service=ios&version=1&build=1", ci, [], Data(long.utf8)),
+      ("\(releases)&service=\(inURL)&version=1", ci, [], Data()),
+      ("\(releases)&service=shop-api&version=1&build=\(inURL)", ci, [], Data()),
+      ("/api/v1/releases?project=\(inURL)&service=ios&version=1&build=1", ci, [], Data(c1.utf8)),
+      ("/api/v1/symbols?project=\(inURL)", ci, [], Data(long.utf8)),
+      ("/\(inURL)", ci, [], Data(long.utf8)),
+    ] as [(String, String, [(name: String, value: String)], Data)] {
+      let answer = try await server.send(
+        .post, path, headers: [(name: "Authorization", value: "Bearer \(secret)")] + headers,
+        body: body)
+      let call = "\(path.prefix(80)) \(headers.map(\.name))"
+      #expect((400..<500).contains(answer.status), "\(call): \(answer.status)")
+      let detail = try errors(answer.body).first?.detail ?? ""
+      #expect(detail.utf8.count <= 2 << 10, "\(call): \(detail.utf8.count) bytes")
+      // a commit's line is cut before, with no word of how much
+      let isSaid = body != Data(long.utf8) || !path.hasPrefix(releases)
+      if isSaid {
+        #expect(detail.contains(/"\+[0-9]+_bytes/), "\(call): \(detail.prefix(400))")
+      }
+    }
+    // where a line's texts are cut (`longLineBytes` in Journal), the line's end among them
+    #expect(try server.journal().map(\.utf8.count).max() ?? 0 < 4 << 10)
+  }
+}
+
+/// Whoever calls has a line written for each call, so a text of theirs is cut in it though the line is none that is cut for
+/// its length: a version of some thousand bytes, sent as often as a key allows, would fill the journal by itself.
+@Test func eachLineOfACallThatNamesALongTextIsShort() async throws {
+  try await withFolder { folder in
+    let lever = folder.appending(path: "database-fails")
+    try await withServer(in: folder, environment: ["DATABASE_FAILS_WHILE=\(lever.path)"]) {
+      server in
+      let key = try await createProject(server, "shop")
+      let ci = try await createToken(server, "release-step", scope: "ci")
+      // a line with it whole is under `longLineBytes`, past which it would be cut for its length
+      let long = String(repeating: "a", count: 3_000)
+      func expectOneShortLine(
+        _ said: String, status: Int, _ call: () async throws -> Response
+      ) async throws {
+        let before = try server.journal().count
+        #expect(try await call().status == status, "\(said)")
+        let lines = try server.journal().dropFirst(before).filter { $0.contains(said) }
+        #expect(lines.count == 1, "\(said)")
+        #expect(lines.map(\.utf8.count).max() ?? 0 < 1 << 10, "\(lines)")
+      }
+      func register(_ path: String) async throws -> Response {
+        try await server.send(
+          .post, path, headers: [(name: "Authorization", value: "Bearer \(ci)")],
+          body: Data(String(repeating: "c", count: 40).utf8))
+      }
+      for version in [long, String(repeating: "a", count: 40_000)] {
+        try await expectOneShortLine(#""msg":"settings: answered""#, status: 200) {
+          try await getSettings(
+            server, key: key,
+            API.GetSettings.Input(
+              installID: UUID().uuidString.lowercased(), version: version, build: "1",
+              environment: .production, platform: .android(r8MapID: nil)))
+        }
+      }
+      let releases = "/api/v1/releases?project"
+      for (path, said, status) in [
+        ("\(releases)=shop&service=ios&version=\(long)&build=1", "releases: registered", 200),
+        ("\(releases)=shop&service=ios&version=1&build=\(long)", "releases: registered", 200),
+        ("/\(long)", "api: refused", 404),
+        ("/nothing?project=\(long)", "api: refused", 404),
+      ] {
+        // the refusals of all paths that vigil has not have one line a second at most
+        try server.clock.advance(seconds: 1)
+        try await expectOneShortLine("\"msg\":\"\(said)\"", status: status) {
+          try await register(path)
+        }
+      }
+      try Data().write(to: lever)
+      try await expectOneShortLine(#""path":"/api/v1/releases""#, status: 500) {
+        try await register("\(releases)=\(long)&service=ios&version=1&build=1")
+      }
+      try FileManager.default.removeItem(at: lever)
+    }
+  }
+}
+
+/// What a request names reaches the journal as a terminal shows it: U+009B begins an escape as ESC [ does, and U+202E turns
+/// what follows it around.
+@Test func aRefusalsLineHoldsNoCharacterThatATerminalActsOn() async throws {
+  try await withServer { server in
+    let asked = try server.status(
+      ofHead: "GET /nothing?project=%C2%9B2J%E2%80%AEpohs HTTP/1.1\r\nHost: vigil\r\n\r\n")
+    #expect(asked == 404)
+    let refused = try server.journal().filter { $0.contains(#""msg":"api: refused""#) }
+    #expect(refused.count == 1)
+    #expect(refused.first?.contains(#""project":"?2J?pohs""#) == true, "\(refused)")
   }
 }
 
@@ -426,7 +597,7 @@ private func pages(_ server: Server, token: String, _ arguments: [String]) async
 @Test(arguments: [
   (
     body: Data(repeating: UInt8(ascii: " "), count: (1 << 20) + 1),
-    words: "an MCP request is at most 1 MiB"
+    words: "an MCP request is at most 1048576 bytes"
   ),
   (body: Data([0x7B, 0, 0x7D, 0]), words: "send the same JSON in UTF-8"),
 ])
@@ -447,6 +618,34 @@ func anMCPBodyThatIsNotReadIsAnsweredInJSONRPCAndJournaled(body: Data, words: St
     }
     #expect(refused.count == 1, "\(refused)")
     #expect(refused.first?.contains(#""token":"daily-agent""#) == true, "\(refused)")
+    // the refusal's own, though JSON-RPC's answer is a 200
+    #expect(refused.first?.contains(#""status":400"#) == true, "\(refused)")
+  }
+}
+
+/// A request that reads as JSON and asks for nothing that vigil has is refused as one that does not read is.
+@Test(arguments: [
+  "{nojson", "[]", #"{"jsonrpc":"2.0","id":1}"#, #"{"jsonrpc":"2.0","id":1,"method":5}"#,
+  #"{"jsonrpc":"2.0","id":1,"method":"nosuch"}"#,
+  #"{"jsonrpc":"2.0","id":1,"method":"tools/call"}"#,
+  #"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"nosuch"}}"#,
+])
+func eachRequestMCPRefusesIsALineOfTheJournal(body: String) async throws {
+  try await withServer { server in
+    let agent = try await createToken(server, "daily-agent")
+    let answer = try await server.send(
+      .post, "/mcp", headers: [(name: "Authorization", value: "Bearer \(agent)")],
+      body: Data(body.utf8))
+    let said = try rpcError(answer.body).message
+    struct Line: Decodable, Equatable {
+      var path: String
+      var status: Int
+      var detail: String
+      var token: String
+    }
+    let refused = try server.journal().filter { $0.contains(#""msg":"api: refused""#) }
+      .map { try JSONDecoder().decode(Line.self, from: Data($0.utf8)) }
+    #expect(refused == [Line(path: "/mcp", status: 400, detail: said, token: "daily-agent")])
   }
 }
 

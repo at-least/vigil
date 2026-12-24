@@ -344,14 +344,15 @@ let schema: [SQL] = [
   """
   CREATE INDEX "operations_by_origin" ON "operations"("origin_service_id")
   """,
-  // a brief reads a name's samples and its failures' reasons
+  // a brief reads a name's samples, and `status` the newest names past `maxOperationNames`
   """
   CREATE INDEX "operations_by_name" ON "operations"("service_id", "name")
   """,
   """
   CREATE INDEX "operations_by_trace" ON "operations"("trace_id", "service_id")
   """,
-  // the keep rule counts a name's problems of a release and an hour, for each from outside the sample
+  // the keep rule counts a name's problems of a release and an hour, for each from outside the sample; a brief reads the
+  // reasons of a name's failures, and the `operations` tool those of its problems
   """
   CREATE INDEX "operations_problems" ON "operations"("service_id", "name", "release_id", "received_at")
   WHERE "problem" AND "counts"

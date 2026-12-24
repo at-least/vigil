@@ -1,4 +1,6 @@
 import Foundation
+import NIOCore
+import NIOPosix
 import Outbound
 import Testing
 
@@ -12,5 +14,117 @@ import Testing
     (.answerTooLarge(url, limit: 7), "answered more than 7 bytes"),
   ] {
     #expect("\(error)" == "https://vigil.example.com/api/v1/logs \(words)")
+  }
+}
+
+/// What the listener sends on each connection, once anything of a request came.
+private enum Answer {
+  case whole(ByteBuffer)
+  /// `first` at once, and `late` long after the test's own time for it; the connection stays open.
+  case parted(first: ByteBuffer, late: ByteBuffer)
+
+  static func head(_ fields: String) -> ByteBuffer {
+    ByteBuffer(string: "HTTP/1.1 200 OK\r\n\(fields)\r\nConnection: close\r\n\r\n")
+  }
+}
+
+/// Sends the one answer of its connection.
+private final class Answering: ChannelInboundHandler {
+  typealias InboundIn = ByteBuffer
+  typealias OutboundOut = ByteBuffer
+  private let answer: Answer
+  private var isAnswered = false
+
+  init(_ answer: Answer) {
+    self.answer = answer
+  }
+
+  func channelRead(context: ChannelHandlerContext, data: NIOAny) {
+    guard !isAnswered else { return }
+    isAnswered = true
+    switch answer {
+    case .whole(let bytes):
+      // a close before the system has taken it all would drop the rest
+      context.writeAndFlush(wrapOutboundOut(bytes)).assumeIsolated()
+        .whenComplete { _ in context.close(promise: nil) }
+    case .parted(let first, let late):
+      context.writeAndFlush(wrapOutboundOut(first), promise: nil)
+      context.eventLoop.assumeIsolated().scheduleTask(in: .seconds(20)) {
+        context.writeAndFlush(self.wrapOutboundOut(late), promise: nil)
+      }
+    }
+  }
+}
+
+/// Runs `body` with the address of a listener of its own on this machine, which gives each connection `answer`.
+private func withListener(_ answer: Answer, _ body: (URL) async throws -> Void) async throws {
+  let group = MultiThreadedEventLoopGroup(numberOfThreads: 1)
+  do {
+    let listener = try await ServerBootstrap(group: group)
+      .childChannelInitializer { channel in
+        channel.eventLoop.makeCompletedFuture {
+          try channel.pipeline.syncOperations.addHandler(Answering(answer))
+        }
+      }
+      .bind(host: "127.0.0.1", port: 0).get()
+    let port = try #require(listener.localAddress?.port)
+    try await body(try #require(URL(string: "http://127.0.0.1:\(port)/asked?for=this")))
+  } catch {
+    try await group.shutdownGracefully()
+    throw error
+  }
+  // with it the listener closes, and each connection that is open
+  try await group.shutdownGracefully()
+}
+
+@Test func anAnswerArrivesWholeUpToTheLimitAndNoLongerOne() async throws {
+  let sent = Data((0..<300_000).map { UInt8($0 % 251) })
+  var bytes = Answer.head("Content-Length: \(sent.count)\r\nX-Said: twice, once")
+  bytes.writeBytes(sent)
+  try await withListener(.whole(bytes)) { url in
+    let answer = try await send(
+      OutboundRequest(method: .get, url: url), timeout: .seconds(10), answerLimit: sent.count)
+    #expect(answer.status == 200)
+    #expect(answer.header("x-said") == "twice, once")
+    #expect(answer.body == sent)
+    let refused = await #expect(throws: OutboundError.self) {
+      try await send(
+        OutboundRequest(method: .get, url: url), timeout: .seconds(10), answerLimit: sent.count - 1)
+    }
+    #expect(refused?.description.hasSuffix("answered more than 299999 bytes") == true)
+  }
+}
+
+/// The time is the whole answer's: one whose head came and whose body does not is late too.
+@Test func anAnswerThatIsNotWholeInItsTimeIsGivenUp() async throws {
+  let head = Answer.head("Content-Length: 1")
+  let last = ByteBuffer(string: "x")
+  for (first, late) in [
+    (ByteBuffer(), ByteBuffer(bytes: Array(head.readableBytesView) + last.readableBytesView)),
+    (head, last),
+  ] {
+    try await withListener(.parted(first: first, late: late)) { url in
+      let refused = await #expect(throws: OutboundError.self) {
+        try await send(OutboundRequest(method: .get, url: url), timeout: .milliseconds(200))
+      }
+      #expect(
+        refused?.description
+          == "http://127.0.0.1:\(url.port ?? 0)/asked did not answer within 0.2 seconds")
+    }
+  }
+}
+
+@Test func anAnswerPastItsLimitIsGivenUpInItsMidst() async throws {
+  // it has no end that is known, and no more of it comes
+  var part = Answer.head("Content-Type: text/plain")
+  part.writeRepeatingByte(120, count: 1 << 20)
+  try await withListener(.parted(first: part, late: ByteBuffer())) { url in
+    let refused = await #expect(throws: OutboundError.self) {
+      try await send(
+        OutboundRequest(method: .get, url: url), timeout: .seconds(10), answerLimit: 100_000)
+    }
+    #expect(
+      refused?.description
+        == "http://127.0.0.1:\(url.port ?? 0)/asked answered more than 100000 bytes")
   }
 }

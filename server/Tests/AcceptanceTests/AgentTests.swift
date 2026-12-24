@@ -3,20 +3,13 @@ import Testing
 import VigilHarness
 import VigilWire
 
+@testable import AcceptanceFixtures
+
 /// The brief's sections, in order.
 let briefSections = [
   "Verdict", "Suspect commits", "Subject", "Earlier findings",
   "What its events ran on", "Samples", "Missing", "Notes", "Next",
 ]
-
-/// The brief through the CLI, as an agent reads it.
-func brief(_ server: Server, token: String, _ id: String) async throws -> String {
-  let run = try await server.run(["brief", "--id", id], environment: ["VIGIL_TOKEN=\(token)"])
-  guard run.end == .exited(0) else {
-    throw HarnessError(description: "brief \(id): \(run.end) \(run.stdout) \(run.stderr)")
-  }
-  return run.stdout
-}
 
 /// The calls a brief's Next names, each as the words of its arguments; `name` stands for the words that ask for the
 /// operation's name.
@@ -43,9 +36,10 @@ func headings(_ markdown: String) -> [String] {
   var fence: Int?
   var found: [String] = []
   for line in markdown.split(separator: "\n", omittingEmptySubsequences: false) {
-    let ticks = line.prefix { $0 == "`" }.count
+    let scalars = line.unicodeScalars
+    let ticks = scalars.prefix { $0 == "`" }.count
     if let open = fence {
-      if ticks >= open, line.allSatisfy({ $0 == "`" }) {
+      if ticks >= open, ticks == scalars.count {
         fence = nil
       }
     } else if ticks >= 3 {

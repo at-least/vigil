@@ -96,9 +96,13 @@ func parse(_ arguments: [String], for tool: Tool) -> Result<Arguments, Mistake> 
           words: "\(shownBack(word)) is not --<parameter>: the tool takes no positional argument"))
     }
     let name = String(word.dropFirst(2))
-    if let equals = name.firstIndex(of: "=") {
+    // by scalars, as a value may begin with a combining mark
+    let scalars = name.unicodeScalars
+    if let equals = scalars.firstIndex(of: "=") {
       parsed.append(
-        .init(name: String(name[..<equals]), value: String(name[name.index(after: equals)...])))
+        .init(
+          name: String(scalars[..<equals]), value: String(scalars[scalars.index(after: equals)...]))
+      )
     } else if tool.parameter(named: name)?.kind == .flag {
       parsed.append(.init(name: name, value: "true"))
     } else if let value = rest.popFirst() {
