@@ -4,6 +4,7 @@ package vigil.sdk
 
 import java.io.ByteArrayOutputStream
 import java.io.File
+import java.io.IOException
 import java.io.PrintStream
 import java.util.Locale
 import java.util.UUID
@@ -879,6 +880,31 @@ class RecorderTest {
         nextDay.reportExits { emptyList() }
         nextDay.tickNow()
         assertEquals(emptyList<String>(), dir.names().filter { it.startsWith("crash-") })
+    }
+
+    /** The root of a crash's chain is what its reader needs first, and it is printed last. */
+    @Test
+    fun aCrashsRootIsInItsRecordHoweverLongItsStack() {
+        val root = IOException("the disk is full")
+        val crash =
+            IllegalStateException("cart was null", root).apply {
+                stackTrace = Array(9_000) { StackTraceElement("a.B$it", "c", "B.kt", it) }
+            }
+        assertTrue(
+            "the root is past the bound",
+            crash.stackTraceToString().indexOf("Caused by: ") > MAX_STACK_BYTES,
+        )
+        recorder.keepCrash(4711, crash)
+        recorder.start()
+        recorder.reportExits { listOf(exit(4711, nowMs)) }
+        recorder.tickNow()
+        val stack = exitBatches().single().exits.single().javaStackTrace.orEmpty()
+        assertTrue("${stack.length} bytes", stack.toByteArray().size <= MAX_STACK_BYTES)
+        val lines = stack.lines()
+        assertEquals("\tat a.B0.c(B.kt:0)", lines[1])
+        val rootsLine = lines.indexOf("Caused by: java.io.IOException: the disk is full")
+        assertTrue("its root and the root's first frame", rootsLine > 0)
+        assertTrue(lines[rootsLine + 1], lines[rootsLine + 1].startsWith("\tat "))
     }
 
     /**

@@ -439,7 +439,7 @@ record with it, and the running launch cannot know which rates vigil still holds
 after the start. An operation named "" is not recorded, said in a `warn` line,
 `vigil.operation status=refused reason=empty_name`, as vigil refuses one; nor one begun while `maxRunningOperations` others run (a guess,
 measured on no app), `reason=too_many_running`, as an app that never ends one would grow what the SDK keeps of them
-past any bound. A line's message is cut at `maxMessageBytes`, and its logged error's with it. A message, a stack, a value, a reason or a description that an SDK cuts, a server's too, ends in how many bytes went, `+N_bytes`, within its bound, as the server's own cut of one (`sdk/testdata/cuts.json` holds all four to it); a name (an operation's, an attribute's key, a process's) is cut with nothing after it. A line or an operation keeps its first `maxAttributes` attributes ordered by key (by its Unicode scalars as sent, unnormalized: Swift's `<` on a String compares them normalized), as a Swift dictionary keeps no order. Its `traceparent` is
+past any bound. A line's message is cut at `maxMessageBytes`, and its logged error's with it. A message, a value, a reason or a description that an SDK cuts, a server's too, ends in how many bytes went, `+N_bytes`, within its bound, as the server's own cut of one (`sdk/testdata/cuts.json` holds all four to it); a name (an operation's, an attribute's key, a process's) is cut with nothing after it. A line or an operation keeps its first `maxAttributes` attributes ordered by key (by its Unicode scalars as sent, unnormalized: Swift's `<` on a String compares them normalized), as a Swift dictionary keeps no order. Its `traceparent` is
 `00-<trace id>-<span id>-<flags>`, the ids random, the flags `01` for a sampled launch and `00` for any other; its
 `tracestate` is `vigil=s:<service>;r:<rate>` (an app's service is its platform, `ios` or `android`), the rate written as the shortest decimal that reads back as it, in
 plain digits with no trailing zero (`1`, `0.5`, `0.0001`), as `sdk/testdata/sampling.json` holds each SDK to, and it
@@ -566,7 +566,7 @@ same refusal.
   counted in the batch's journal line. But a version, a build and a server's host past `maxReleaseTextBytes` refuse the
   call with a 400, as a cut one would name another release or machine; a report that names such a release of its own is
   left out alone, counted as `unreadable`. What the worker reads of a report is stored in `maxReadReportBytes`:
-  the type and the message of every exception, as the last cause is the root of a stack that was sent whole, then the innermost frame of each, then the next
+  the type and the message of every exception, as the last cause is the root, then the innermost frame of each, then the next
   of each, as far as there is room, with how many of each are left out, which `report` and a brief count and say. It
   is grouped by all of its frames; the bodies are as long as their batch, but for a Java
   stack's `maxStackBytes`, and are read one at a time.
@@ -666,8 +666,11 @@ frame's binary but not whose it is. Android's debuggable build is `debug`, any o
 What the Android SDK reads from the device or the app is read up to a bound, so no batch it seals passes its limit and
 no read holds the app: a line's message, its stack included, is cut at `MAX_MESSAGE_BYTES`, and the launch's lines are
 sealed once they pass `SEAL_BYTES` as well as at `MAX_LINES_PER_BATCH`; a record's trace is read up to
-`MAX_TRACE_BYTES` and left out past it (a cut tombstone reads as nothing); a kept Java stack is cut at
-`MAX_STACK_BYTES`, a record's description and process name at `MAX_VALUE_BYTES`, the launch's version, device
+`MAX_TRACE_BYTES` and left out past it (a cut tombstone reads as nothing); a kept Java stack is cut to
+`MAX_STACK_BYTES` with its root, the last that is printed, in it: each exception keeps its own line and its first frames, a chain of more
+than `MAX_CAUSES` causes its first ones and the root, and a line says how many frames or causes went in its place
+(`boundedStack`; a report's reader counts them, `sdk/testdata/cut-stack.txt`); which frames are kept turns on the frames alone and on no message, as a
+group does; a record's description and process name at `MAX_VALUE_BYTES`, the launch's version, device
 model and OS version at `MAX_FIELD_CHARS`; a summary past Android's 128 bytes is not planted,
 and its records name no release; vigil's error answer is read up to `MAX_ANSWER_BYTES`; a record's trace is read only for
 a record not already queued, as Android returns its whole history at every launch; a record is known by its pid and
@@ -915,7 +918,7 @@ no quote.
   A list shows `maxBriefListRows` at most (a guess, measured on no app), of releases the newest. To fit, the rendering
   keeps fewer samples (the newest last), frames, operations (the sample's own first), lines, notes, gaps and releases
   of the deploys Next names in steps down to a floor every list and text of which is cut by count and bytes; the step before it still shows the newest
-  sample. Of a longer chain than `maxExceptions` the last, the root of a stack that was sent whole, is shown beside the first ones, and the causes between them are counted where
+  sample. Of a longer chain than `maxExceptions` the last, the root, is shown beside the first ones, and the causes between them are counted where
   they stood. An exception's frames are cut to the innermost, where it happened, whoever's it is, then to those known as the
   app's own, then to the innermost of the others, each run of those left out counted where it stood: a platform's stack
   holds a dozen frames of the system between the app's two ends. Known as the app's is a frame of its source, one a
@@ -1484,11 +1487,11 @@ none).
   reads the crashing thread's first `maxFramesPerException` frames and counts the others. Innermost frame first everywhere. A Java stack or an ANR
   dump is read up to `maxFramesPerException` frames an exception (the JVM's MaxJavaStackTraceDepth), and a chain up to its first causes and
   its last, `maxCauses` together. What is past either, and a line that begins as a frame's and does not read as one, is counted where it stood (`framesLeftOut`, `causesLeftOut`), stored with
-  the exception, and both answers say it. The last is the root where all of the stack was sent: one cut at `maxStackBytes`
-  keeps its beginning, so both name it as the last that was sent. Only a cause's
+  the exception, and both answers say it. The last is the root: of a stack past its bound the app's SDK leaves out frames of each
+  exception, or causes before the root, and writes a line in their place, which counts there too (5.1). Only a cause's
   first `... N more` copies frames, those of one trace `copiedBytesPerByte` times the bytes of its frame lines read so
   far at the most, so what a report allocates grows with its bytes and no faster. `... N more` stands for the outermost
-  frames of the exception before it, so a cause copies only from one whose frames are all here; one that a bound cut, one
+  frames of the exception before it, so a cause copies only from one whose frames are all here; one that a bound or the SDK cut, one
   whose own `... N more` could not be followed, and one with a line that begins as a frame's and does not read as one, lacks its outermost or is not known to have them, and so does the cause after it that would copy them
   from it, which is shown and grouped with its own lines alone. The messages count for nothing in it,
   as a crash's frames, and so its group, would then turn on the length of what its message says. A build that gives the

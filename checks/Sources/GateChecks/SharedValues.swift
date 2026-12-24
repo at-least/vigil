@@ -219,10 +219,19 @@ let sharedValues: [SharedValue] =
       constant(kotlin + "Operations.kt", "MAX_VALUE_BYTES"), "maxValueBytes"),
     SharedValue(
       what: "the bytes of a crash's Java stack",
-      why: "ingest cuts what the SDK sends past the server's number, and the frames there are lost",
+      why:
+        "ingest cuts what the SDK sends past the server's number, and the causes there, the root among them, are lost",
       places: [
-        constant(kotlin + "Recorder.kt", "MAX_STACK_BYTES"),
+        constant(kotlin + "JavaStack.kt", "MAX_STACK_BYTES"),
         constant(domain + "Report.swift", "maxStackBytes"),
+      ]),
+    SharedValue(
+      what: "the causes of one exception",
+      why:
+        "a cause that vigil reads no more of would take the room of the others' frames in a stack that the SDK cuts, or one it reads would not be sent",
+      places: [
+        constant(kotlin + "JavaStack.kt", "MAX_CAUSES"),
+        constant("server/Sources/Reports/JavaStack.swift", "maxCauses"),
       ]),
     SharedValue(
       what:

@@ -1870,8 +1870,8 @@ func operationBrief(sampling sample: Sample) -> Brief {
   #expect(markdown.contains("\n(7 more causes)\ncaused by \"Root\"\n"), "\(markdown)")
   #expect(
     markdown.contains(
-      ", and its body the rest; 7 of its causes, those right before the last that was sent, and their frames, which are not counted "
-        + "here, are past what vigil reads of a report\n"), "\(markdown)")
+      ", and its body the rest; 7 of its causes, those right before the last, and their frames, which are not counted "
+        + "here, are past what the app's SDK sends or vigil reads of a stack\n"), "\(markdown)")
 }
 
 /// Where the first release of a group's was swept, Subject names one that met it later.
@@ -1895,7 +1895,9 @@ func operationBrief(sampling sample: Sample) -> Brief {
   let frame = Frame.source(SourceFrame(fileID: "Shop/Cart.swift", function: "save()", line: 1))
   var thrown = Thrown(type: "E", message: nil, frames: [frame, frame])
   thrown.framesLeftOut = 50
-  for (isBodyKept, end) in [(true, "in its body alone"), (false, "its body is no longer kept")] {
+  for (isBodyKept, end) in [
+    (true, "in its body alone where they were sent"), (false, "its body is no longer kept"),
+  ] {
     var one = sample(57, 55)
     one.of = .report(
       read(
@@ -1908,7 +1910,7 @@ func operationBrief(sampling sample: Sample) -> Brief {
     #expect(markdown.contains("\n- report 57: 2 of its 52 frames shown, "), "\(markdown)")
     #expect(
       markdown.contains(
-        "; 50 of them, the outermost of an exception past what vigil keeps, or ones whose line does not read as a frame, are not in the "
+        "; 50 of them, the outermost of an exception past what the app's SDK sends or vigil keeps, or ones whose line does not read as a frame, are not in the "
           + "read report that vigil keeps, and \(end)\n"
       ),
       "\(markdown)")

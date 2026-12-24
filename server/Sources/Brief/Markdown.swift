@@ -768,11 +768,12 @@ func sampleText(_ sample: Sample, of brief: Brief, _ trim: Trim, _ cuts: inout [
           + (report.isBodyKept ? ", and its body the rest" : "")
           + (notKept > 0
             ? "; \(notKept) of them, \(framesNotInAReadReport), "
-              + (report.isBodyKept ? "and in its body alone" : "and its body is no longer kept")
+              + (report.isBodyKept
+                ? "and in its body alone where they were sent" : "and its body is no longer kept")
             : "")
           + (causesNotKept > 0
-            ? "; \(causesNotKept) of its causes, those right before the last that was sent, and their frames, which are not counted "
-              + "here, are past what vigil reads of a report"
+            ? "; \(causesNotKept) of its causes, those right before the last, and their frames, which are not counted "
+              + "here, are past what the app's SDK sends or vigil reads of a stack"
             : ""))
     }
   case .operation(let run):

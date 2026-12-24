@@ -220,7 +220,7 @@ internal class Recorder(
         val crashedAt = text.substringBefore("\n").toLongOrNull() ?: return exit
         return if (atMsOf(exit) >= crashedAt - CLOCK_SLACK_MS) {
             // cut again: a stack an older SDK kept was cut at no bound
-            exit.copy(javaStackTrace = bounded(text.substringAfter("\n"), MAX_STACK_BYTES))
+            exit.copy(javaStackTrace = boundedStack(text.substringAfter("\n"), MAX_STACK_BYTES))
         } else {
             exit
         }
@@ -674,15 +674,9 @@ internal fun keepCrash(dir: File, pid: Long, atMs: Long, throwable: Throwable) {
     try {
         writeAtomically(
             crashFile(dir, pid),
-            "$atMs\n${bounded(throwable.stackTraceToString(), MAX_STACK_BYTES)}".toByteArray(),
+            "$atMs\n${boundedStack(throwable.stackTraceToString(), MAX_STACK_BYTES)}".toByteArray(),
         )
     } catch (e: IOException) {
         System.err.println("vigil could not keep the crash's stack: $e")
     }
 }
-
-/**
- * The most bytes of a kept stack: escaped, it fits beside [MAX_TRACE_BYTES] of trace in base64 in
- * one exit record's batch.
- */
-internal const val MAX_STACK_BYTES = 128 * 1024

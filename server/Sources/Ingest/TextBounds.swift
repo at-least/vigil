@@ -43,9 +43,8 @@ public struct KeptReport: Equatable, Sendable {
   public var debugIDsLeftOut = 0
 }
 
-/// `read` in `maxReadReportBytes`: the type and the message of every exception, as the last cause is the root of a stack that was sent
-/// whole, then the
-/// innermost frame of each, then the next of each, until the room is spent. The types and the messages leave room for frames:
+/// `read` in `maxReadReportBytes`: the type and the message of every exception, as the last cause is the root,
+/// then the innermost frame of each, then the next of each, until the room is spent. The types and the messages leave room for frames:
 /// a chain is read of a Java stack alone, whose messages are in its `maxStackBytes`, and has some 60 types of `maxSourceNameBytes`
 /// at the most. It is grouped by all it was read with.
 public func kept(_ read: Resolved) -> KeptReport {

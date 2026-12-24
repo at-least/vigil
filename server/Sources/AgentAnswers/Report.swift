@@ -104,8 +104,7 @@ public struct ReportAnswer: Sendable {
           .untrusted("message", atMost: maxReportAnswerMessageBytes) { $0.thrown.message },
         ], isCut: exceptions.count < count,
         cut: {
-          "\($0) of \(count) exceptions shown, each cause after what it caused; exception \(count) is the last that was sent, "
-            + "the root unless the stack was cut at its \(maxStackBytes >> 10) KiB"
+          "\($0) of \(count) exceptions shown, each cause after what it caused; exception \(count) is the last, the root"
         }, rest: rest)
       // as a stored report keeps them: the innermost of each, then the next of each, as the last rows are cut first and the
       // root is the last exception
@@ -152,7 +151,7 @@ public struct ReportAnswer: Sendable {
   }
 }
 
-/// The first exceptions of a report and the last, the root of their chain where all of it was sent, `limit` at the most, each with its number in the
+/// The first exceptions of a report and the last, the root of their chain, `limit` at the most, each with its number in the
 /// chain as it was sent.
 public func shownExceptions(of resolved: Resolved, atMost limit: Int) -> [(
   number: Int, thrown: Thrown
@@ -171,7 +170,7 @@ func notKept(of resolved: Resolved) -> String? {
     resolved.causesLeftOut > 0
     ? [
       "\(resolved.causesLeftOut) of its \(resolved.exceptionCount) exceptions, those right before the last, are past what "
-        + "vigil reads of a report, and no count here has their frames"
+        + "the app's SDK sends or vigil reads of a stack, and no count here has their frames"
     ] : []
   let words = causes + (framesNotKept(of: resolved).map { [$0] } ?? [])
   return words.isEmpty ? nil : words.joined(separator: "; ")
@@ -179,7 +178,7 @@ func notKept(of resolved: Resolved) -> String? {
 
 /// Which frames `framesLeftOut` counts, after their number.
 public let framesNotInAReadReport =
-  "the outermost of an exception past what vigil keeps, or ones whose line does not read as a frame, are not in the read report that vigil "
+  "the outermost of an exception past what the app's SDK sends or vigil keeps, or ones whose line does not read as a frame, are not in the read report that vigil "
   + "keeps"
 
 private func framesNotKept(of resolved: Resolved) -> String? {
