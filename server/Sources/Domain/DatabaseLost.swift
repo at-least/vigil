@@ -25,22 +25,20 @@ public struct DatabaseLost: Error, Equatable, Sendable, CustomStringConvertible 
     self.error = error
   }
 
-  /// Why a copy of what vigil has open may lack rows. Nil where nothing failed and the database's file itself was taken from the
-  /// path: one that is still there, as where its log alone was lost, somebody may have written over, and nothing tells it. Nor is
-  /// it nil where another file has the path and the log or its index went too: a program that opens that file reads it with
-  /// vigil's log, and by an older SQLite, as Debian 13's 3.46.1, copies the log into that file as it closes and deletes both.
-  /// The index is one memory for both programs, so vigil then takes the log's rows for ones that its own file has.
+  /// Why a copy of what vigil has open may lack rows. Nil in one state alone: the database's file is gone from its path with no
+  /// other in its place, and no read or write failed. One that is still there somebody may have written over, and nothing tells
+  /// it. Another in its place is read by the program that opens it with vigil's log, whose rows a checkpoint moves into that file
+  /// and deletes nothing: the log's index is one memory for both programs, so vigil takes these rows for ones that its own file
+  /// has.
   public var doubt: String? {
-    let ofTheFile = files.first { !$0.name.hasSuffix("-wal") && !$0.name.hasSuffix("-shm") }?.loss
-    guard let ofTheFile, ofTheFile != .emptied else {
-      return "the database's file is still at its path and may have been written over or cut"
+    switch files.first(where: { !$0.name.hasSuffix("-wal") && !$0.name.hasSuffix("-shm") })?.loss {
+    case nil, .emptied:
+      "the database's file is still at its path and may have been written over or cut"
+    case .replaced:
+      "another file is at the database's path, and a program that opened it may have taken rows of the log"
+    case .missing:
+      error.map { _ in "a read or a write failed as on a file that was written over or cut" }
     }
-    if ofTheFile == .replaced, files.count > 1 {
-      return
-        "another file is at the database's path and its log was lost too, so a program that opened that file may have taken the "
-        + "log's rows"
-    }
-    return error == nil ? nil : "a read or a write failed as on a file that was written over or cut"
   }
 
   /// With SQLite's error, for whoever may read it.

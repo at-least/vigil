@@ -449,15 +449,14 @@ let at = Timestamp(rawValue: 1_765_400_000_000_000)
   #expect(!SymbolFileKind.elf.isAnID(String(repeating: "a", count: 129)))
 }
 
-/// A file that has the database's path in place of vigil's own takes nothing of vigil's by itself, and by a program that opens it
-/// takes vigil's log: the log or its index is then gone too. Files that were all taken away nobody has opened there.
+/// Files that were taken away with no other in their place nobody has opened there. Another file at the path a program may have
+/// opened, whatever became of the log.
 @Test(
   arguments: [
-    ([("vigil.db", .replaced)], nil),
+    ([("vigil.db", .missing)], nil),
     ([("vigil.db", .missing), ("vigil.db-wal", .missing), ("vigil.db-shm", .missing)], nil),
+    ([("vigil.db", .replaced)], "another file"),
     ([("vigil.db", .replaced), ("vigil.db-wal", .missing)], "another file"),
-    ([("vigil.db", .replaced), ("vigil.db-shm", .missing)], "another file"),
-    ([("vigil.db", .replaced), ("vigil.db-wal", .replaced)], "another file"),
     ([("vigil.db", .emptied)], "the database's file is still"),
     ([("vigil.db-wal", .missing)], "the database's file is still"),
     ([], "the database's file is still"),

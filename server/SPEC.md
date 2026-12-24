@@ -188,11 +188,10 @@ ends, whatever comes back to the path, as that lacks what was written since. Fro
   `saved-<time>.db`, beside the database, as the unit lets vigil write nowhere else. It is written as `<that name>.unfinished`,
   has its name once it is whole and flushed, and is never written over. One that fails is made again at SIGUSR1 alone, to a
   new name. Of a file whose pages are gone the copy fails, and no rows are read out of what is left. Of one that was written over
-  by what is a database too it may succeed and lack rows, so the line of the copy says so (`doubt`) where a read or a write failed,
-  and wherever the database's file itself was not taken from its path, as where its log alone was: nothing tells whether it was
-  written over. So it does where another file has the database's path and the log or its index is lost too: a program that
-  writes to that file by an older SQLite, as Debian 13's 3.46.1, copies vigil's log into it and deletes the two as it closes, and
-  vigil then reads none of the log's rows (`DatabaseLost.doubt`). A read that first fails so after the copy has serve make another, whose line has the doubt.
+  by what is a database too it may succeed and lack rows, and so it may where another file has the database's path, as a program that
+  opened that file may have moved the log's rows into it. So the line of the copy says a `doubt` but in one state, that the database's
+  file is gone from its path with no other in its place and no read or write failed (`DatabaseLost.doubt`), and the paths are looked
+  at once more when the copy is made (`Store.doubtOfTheCopy`): a file that came and went between the two looks nothing tells. A read that first fails so after the copy has serve make another, whose line has the doubt.
 - Such a copy goes back in one state alone, that no doubt is said of it, no serve listened since and no other file whose name
   begins with saved- lies there, as it then has all that was answered 2xx. In any other, but where files were only moved or a failed copy can be made again, vigil's maintainer is asked,
   as no file's date, check or newest batch tells which of several has the rows (RUNBOOK.md, "A log without its database").

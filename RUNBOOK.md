@@ -710,8 +710,8 @@ in the next line of that kind, however much later that comes, and by none where 
   files of `BLOB_DIR` that the database's do not, so that start deleted no symbol file, and `project delete` is refused.
 - `database: copied` (`file`, `doubt`?, `not_flushed`?, `duration_ms`): the lost database is saved in `file`. With a `doubt` it
   may lack rows, as the database's file may have been written over or cut, which a read may meet after a copy without one, and vigil
-  then makes another, or as another file has its path and its log is gone too, whose rows a program that opened that file may have
-  taken; it does not go back: vigil is not stopped, and its maintainer is asked.
+  then makes another, or as another file has its path, and a program that opened it may have taken rows of the log; it does not go
+  back: vigil is not stopped, and its maintainer is asked.
   With `not_flushed`, its folder could not be flushed to the disk, and why: a power loss may take the file, so it is brought away
   at once.
 - `serve: pass running long` (`pass`, `started_at_ms`): a pass of the tick (daily or verify) has run past `passRunsLongAfter`. When

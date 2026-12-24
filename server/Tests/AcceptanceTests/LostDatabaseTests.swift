@@ -27,17 +27,23 @@ private func withThreeStored(
   environment: [String] = [], _ body: (Server, _ key: String) async throws -> Void
 ) async throws {
   try await withFolder { folder in
-    var key = ""
-    try await withServer(in: folder) { server in
-      key = try await createProject(server, "shop")
-      try await store([1, 2], server, key: key)
-    }
-    let made = key
-    try await withServer(in: folder, environment: environment) { server in
-      try await waitForTheStartPasses(server)
-      try await store([3], server, key: made, isRead: !environment.contains("WORKER_OFF=1"))
-      try await body(server, made)
-    }
+    try await withThreeStored(in: folder, environment: environment, body)
+  }
+}
+
+private func withThreeStored(
+  in folder: URL, environment: [String], _ body: (Server, _ key: String) async throws -> Void
+) async throws {
+  var key = ""
+  try await withServer(in: folder) { server in
+    key = try await createProject(server, "shop")
+    try await store([1, 2], server, key: key)
+  }
+  let made = key
+  try await withServer(in: folder, environment: environment) { server in
+    try await waitForTheStartPasses(server)
+    try await store([3], server, key: made, isRead: !environment.contains("WORKER_OFF=1"))
+    try await body(server, made)
   }
 }
 
@@ -91,7 +97,7 @@ struct Loss: CustomTestStringConvertible {
   let found: String
   /// The line that puts back what was there.
   var back = ":"
-  /// Whether the copy is said to be in doubt, as the database's file stands where it was.
+  /// Whether the copy is said to be in doubt, as a file is at the database's path.
   var isInDoubt = false
 
   static let deleted = Loss(
@@ -104,7 +110,7 @@ struct Loss: CustomTestStringConvertible {
     testDescription: "replaced by another database",
     line:
       "sqlite3 -init /dev/null new.db 'CREATE TABLE t(a); INSERT INTO t VALUES (1)'; mv new.db vigil.db",
-    found: "vigil.db was replaced by another file")
+    found: "vigil.db was replaced by another file", isInDoubt: true)
   static let ofItsLog = Loss(
     testDescription: "its log deleted", line: "rm vigil.db-wal",
     found: "vigil.db-wal was deleted or moved", isInDoubt: true)
@@ -343,6 +349,52 @@ func aCopyOfAFileThatWasWrittenOverIsSaidToBeInDoubt(_ then: AfterItWasWrittenOv
       #expect(doubt.contains("it does not go back: \(theMaintainerIsAsked)"), "\(doubt)")
       let copy = try #require(copied.file)
       #expect(try rows(copy, "SELECT count(*) FROM api_tokens NOT INDEXED") == "0")
+    }
+  }
+}
+
+/// When another file comes to the path of a database that was found gone.
+enum AnotherFileComes: CaseIterable {
+  case beforeTheCopyIsMade, beforeASecondCopyIsAskedFor
+}
+
+/// A program that opens that file moves the log's rows into it, and the log stays where it is: the copy made after that lacks them,
+/// whole by its check. What was found first says nothing of that file. The lever keeps vigil waiting with the copy.
+@Test(arguments: AnotherFileComes.allCases)
+func aCopyIsInDoubtByAFileThatComesOnceTheLossWasFound(_ comes: AnotherFileComes) async throws {
+  try await withFolder { outer in
+    let lever = outer.appending(path: "lever")
+    try await withThreeStored(in: outer, environment: ["DATABASE_FAILS_WHILE=\(lever.path)"]) {
+      server, key in
+      if comes == .beforeTheCopyIsMade { try Data("copy held".utf8).write(to: lever) }
+      try run("mv vigil.db away.db", in: server.folder)
+      #expect(try await sendRecords(server, key: key, crash(4)).status == 503)
+      if comes == .beforeASecondCopyIsAskedFor {
+        try await waitForJournal(server, #""msg":"database: copied""#)
+        let first = try #require(try databaseLines(server).last)
+        #expect(first.doubt == nil)
+        #expect(try told(of: try #require(first.file)) == theThree)
+      } else {
+        try await waitForJournal(server, #""msg":"database: copying""#)
+      }
+      try run(
+        "cp away.db vigil.db; sqlite3 -init /dev/null vigil.db 'PRAGMA wal_checkpoint'; test -e vigil.db-wal",
+        in: server.folder)
+      if comes == .beforeASecondCopyIsAskedFor {
+        // a copy's name is of its second
+        try server.clock.advance(seconds: 1)
+        try server.askForACopy()
+        try await waitForJournal(server, #""msg":"database: copied""#, count: 2)
+      } else {
+        try FileManager.default.removeItem(at: lever)
+        try await waitForJournal(server, #""msg":"database: copied""#)
+      }
+      let copied = try #require(try databaseLines(server).last)
+      #expect(
+        copied.doubt?.hasPrefix(
+          "another file is at the database's path, and a program that opened it may have taken rows of the log, so this copy may"
+        ) == true, "\(copied)")
+      #expect(try told(of: try #require(copied.file)) == "ok\n2\n2\n")
     }
   }
 }

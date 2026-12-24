@@ -53,7 +53,7 @@ func saveTheLostDatabase(_ service: Service, asks: AsyncStream<Void>, notifier: 
       let notFlushed = try await feeding(notifier) { () async throws(DatabaseNotCopied) in
         try await service.copyDatabase(to: path)
       }
-      let doubt = lost.doubt.map {
+      let doubt = await service.doubtOfTheCopy().map {
         "\($0), so this copy may lack rows or hold older ones, and it does not go back: \(askingTheMaintainer)"
       }
       journal(

@@ -962,18 +962,17 @@ private struct RunbookCommandsTests {
     let line: String
   }
 
+  private static let stood =
+    "the database's file is still at its path and may have been written over or cut"
+  private static let isAnother =
+    "another file is at the database's path, and a program that opened it may have taken rows of the log"
+
   /// "A log without its database" where the copy goes back, by the page's commands in its order: to a vigil that has every batch
   /// that was answered 200, while what lies in the lost one's folder is kept byte for byte.
   @Test(arguments: [
     Loss(testDescription: "deleted", line: "rm vigil.db"),
     Loss(testDescription: "moved", line: "mv vigil.db ../lost.db"),
     Loss(testDescription: "moved with its log", line: "mv vigil.db* .."),
-    Loss(
-      testDescription: "moved, and another in its place",
-      line: "mv vigil.db ../lost.db; cp ../lost.db vigil.db"),
-    Loss(
-      testDescription: "replaced by a backup",
-      line: "sqlite3 -init /dev/null vigil.db 'VACUUM INTO \"new.db\"'; mv new.db vigil.db"),
     Loss(
       testDescription: "deleted, and a journal beside it",
       line: "rm vigil.db; echo x > vigil.db-journal"
@@ -1010,15 +1009,18 @@ private struct RunbookCommandsTests {
     }
   }
 
-  /// A log can be lost with the database's file whole, or written over before by what is a database too: vigil sees no
-  /// difference, so its copy, sound in both, is said to be in doubt and goes back by no way of the page.
+  /// A log can be lost with the database's file whole, or written over before by what is a database too, and another file can
+  /// be put at the path and opened by nobody, or by a program that takes the log's rows into it: vigil sees no difference. So its
+  /// copy, sound in each, is said to be in doubt and goes back by no way of the page.
   @Test(arguments: [
-    ("rm vigil.db-wal", 4), ("echo x > new; mv new vigil.db-wal", 4),
-    ("cp ../backup.db vigil.db; rm vigil.db-wal vigil.db-shm", 2),
+    ("rm vigil.db-wal", 4, stood), ("echo x > new; mv new vigil.db-wal", 4, stood),
+    ("cp ../backup.db vigil.db; rm vigil.db-wal vigil.db-shm", 2, stood),
+    ("mv vigil.db ../lost.db; cp ../lost.db vigil.db", 4, isAnother),
+    ("mv ../backup.db vigil.db", 4, isAnother),
   ])
-  func aCopyMadeWhereTheDatabasesFileStoodDoesNotGoBack(_ loss: String, _ batches: Int)
-    async throws
-  {
+  func aCopyMadeWhereAFileIsAtTheDatabasesPathDoesNotGoBack(
+    _ loss: String, _ batches: Int, _ why: String
+  ) async throws {
     try await withBox { box, key in
       try await box.store(2, key: key)
       try box.run(
@@ -1032,8 +1034,8 @@ private struct RunbookCommandsTests {
       let copied = try #require(look.ofTheDatabase.last)
       #expect(
         copied.doubt?.hasPrefix(
-          "the database's file is still at its path and may have been written over or cut, so this copy may lack rows or "
-            + "hold older ones, and it does not go back: do not stop vigil, and ask its maintainer")
+          "\(why), so this copy may lack rows or hold older ones, and it does not go back: do not stop vigil, and ask its "
+            + "maintainer")
           == true,
         "\(copied)")
       let copy = try #require(copied.file)
@@ -1044,10 +1046,8 @@ private struct RunbookCommandsTests {
     }
   }
 
-  /// A backup is moved to the path under the running vigil, and another program writes to it, which reads it with vigil's log. An
-  /// older SQLite, as Debian 13's 3.46.1, copies that log into the backup as it closes and deletes it, and a newer one sees that
-  /// vigil has the log open: so the two are done here by themselves, whichever `sqlite3` this machine has. vigil's copy then lacks
-  /// what the log had, with `ok` by its check.
+  /// A backup is moved to the path under the running vigil, and another program opens it, which reads it with vigil's log and
+  /// moves the log's rows into it. The log stays where it is, and vigil's copy lacks what it had, with `ok` by its check.
   @Test func aCopyMadeOnceAnotherProgramTookTheLogsRowsDoesNotGoBack() async throws {
     try await withBox { box, key in
       try await box.store(2, key: key)
@@ -1058,16 +1058,18 @@ private struct RunbookCommandsTests {
       try await box.store(2, key: key)
       let taken = try box.run(
         "cd var/lib/vigil && mv ../backup.db vigil.db && sqlite3 -init /dev/null vigil.db 'PRAGMA wal_checkpoint' && "
-          + "rm -f vigil.db-wal vigil.db-shm")
+          + "test -e vigil.db-wal -a -e vigil.db-shm")
       #expect(taken.end == .exited(0), "\(taken.text)")
+      // the database's file, its index and its log
+      let isLost = try box.look().map { $0.hasSuffix(" (deleted)") }
+      #expect(isLost == [true, false, false])
 
       let look = try await box.whatVigilDid()
       #expect(look.copyThatGoesBack == nil)
       let copied = try #require(look.ofTheDatabase.last)
       #expect(
-        copied.doubt?.hasPrefix(
-          "another file is at the database's path and its log was lost too, so a program that opened that file may have taken "
-            + "the log's rows, so this copy may lack rows") == true, "\(copied)")
+        copied.doubt?.hasPrefix("\(Self.isAnother), so this copy may lack rows") == true,
+        "\(copied)")
       let has = try box.run(
         "sqlite3 -init /dev/null -readonly \(try #require(copied.file)) 'PRAGMA integrity_check; SELECT count(*) FROM batches'"
       )
@@ -1083,10 +1085,10 @@ private struct RunbookCommandsTests {
       let backup = "sqlite3 -init /dev/null vigil.db 'VACUUM INTO \"new.db\"'"
       try box.run("cd var/lib/vigil && \(backup)")
       try await box.store(1, key: key)
-      try box.run("cd var/lib/vigil && mv new.db vigil.db")
+      try box.run("rm var/lib/vigil/vigil.db")
       let first = try #require(try await box.whatVigilDid().copyThatGoesBack)
       // SQLite opens no backup with the log of another file beside it
-      try box.run("rm var/lib/vigil/vigil.db-wal var/lib/vigil/vigil.db-shm")
+      try box.run("cd var/lib/vigil && rm vigil.db-wal vigil.db-shm && mv new.db vigil.db")
       let restarted = try box.run("systemctl restart vigil")
       #expect(restarted.end == .exited(0), "\(restarted.text)")
       let started = try box.lookAtALoss()
@@ -1192,6 +1194,9 @@ private struct RunbookCommandsTests {
         try await box.whatVigilDid().ofTheDatabase.last?.msg == "database: copied"
       }
       #expect(isCopied)
+      // of a folder that is back, the files at the paths are vigil's own
+      let copied = try #require(try box.lookAtALoss().ofTheDatabase.last)
+      #expect(copied.doubt == nil, "\(copied)")
     }
   }
 

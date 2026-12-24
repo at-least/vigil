@@ -169,6 +169,21 @@ public final class Store: Sendable {
     }
   }
 
+  /// Why the copy just made of the lost database may lack rows: by what was found first, which stands whatever comes to the
+  /// path, or by another file that has come there since.
+  public func doubtOfTheCopy() async -> String? {
+    if let doubt = lost?.doubt { return doubt }
+    do {
+      let files = try await database.lostFiles()
+      // none where a folder that was moved is back: the files at the paths are those that are open
+      guard !files.isEmpty else { return nil }
+      return DatabaseLost(files: files.map(DatabaseLost.LostFile.init), error: nil).doubt
+    } catch {
+      return
+        "whether another file has come to the database's path could not be looked at (\(error))"
+    }
+  }
+
   /// Runs `body` in one write transaction, committed when it returns and rolled back when it throws. Its closure is
   /// synchronous, so nothing in it waits on the network while it holds the writer.
   public func write<T: Sendable>(_ body: @Sendable (WriteTx) throws -> T) async throws -> T {

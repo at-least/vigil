@@ -23,6 +23,9 @@ extension Service {
   /// What was found lost of the database, nil while nothing was: from then on every write throws it.
   public var databaseLost: DatabaseLost? { store.lost }
 
+  /// Why the copy just made of it may lack rows, nil where it has them all.
+  public func doubtOfTheCopy() async -> String? { await store.doubtOfTheCopy() }
+
   /// Where a copy begun at `now` goes: beside the database, the one folder that the unit lets vigil write, and under a name of
   /// its own second, which nothing else writes: `savedCopy` finds it by that name.
   public func copyPath(at now: Timestamp) -> String {
