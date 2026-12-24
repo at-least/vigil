@@ -82,32 +82,44 @@ private func lines(_ server: Server, _ msg: String) throws -> [String] {
   }
 }
 
-/// At the signal one is read and others wait for it, whole: it is stored, and they are told to come again, at once.
+/// The bodies of a few uploads come whole once vigil was told to stop, all at once: one is read, and stored, while the others
+/// wait for it, which are told to come again.
 @Test func aStopEndsTheWaitsOfTheUploadsAndStoresTheOneThatIsRead() async throws {
   try await withUploads { server, ci in
-    let ids = ["0a", "0b", "0c", "0d", "0e"]
-    let text = String(repeating: "com.example.Cart -> a.b:\n", count: 1_500_000)
-    let answers = try await withThrowingTaskGroup(of: Response.self) { group in
-      for id in ids {
-        group.addTask {
-          try await uploadSymbolFile(server, ci: ci, project: "shop", mapping(id, text))
+    let count = 5
+    // so long that the others are whole before the first is read
+    let body = mapping(
+      "0a", String(repeating: "com.example.Cart -> a.b:\n", count: 1_500_000))
+    let statuses = try await server.statuses(
+      ofPostsAtOnce: count, symbolsPath,
+      headers: [[(name: "Authorization", value: "Bearer \(ci)")]], body: body
+    ) {
+      let areUnderWay = try await becomesTrue { try blobFiles(server).count == count }
+      try #require(areUnderWay)
+      try server.askToStop()
+      // the listening socket is closed at the signal
+      let isStopping = try await becomesTrue {
+        do {
+          try await server.withSilentConnections(1) {}
+          return false
+        } catch is HarnessError {
+          return true
         }
       }
-      try await waitForJournal(server, #""msg":"symbols: stored""#)
-      try server.askToStop()
-      return try await group.reduce(into: []) { $0.append($1) }
+      try #require(isStopping)
     }
     #expect(try await server.end() == .exited(0))
-    let refused = answers.filter { $0.status != 200 }
-    #expect(!refused.isEmpty)
-    #expect(Set(refused.map(\.status)) == [429])
-    for answer in refused {
-      let detail = try errors(answer.body).first?.detail ?? ""
-      #expect(
-        detail.contains("told to stop while this symbol file waited for those before it"),
-        "\(detail)")
+    let refused = statuses.count { $0 == 429 }
+    let stored = statuses.count { $0 == 200 }
+    #expect(stored > 0, "\(statuses)")
+    #expect(refused > 0, "\(statuses)")
+    #expect(stored + refused == count, "\(statuses)")
+    let said = try lines(server, "api: refused").filter {
+      $0.contains("told to stop while this symbol file waited for those before it")
     }
-    #expect(try blobFiles(server).count == answers.count - refused.count)
+    #expect(said.count == refused, "\(said)")
+    // each has the id of the one before it, whose file it deletes
+    #expect(try blobFiles(server).count == 1)
   }
 }
 

@@ -83,7 +83,10 @@ private func deleteInterruptedUploads(_ service: Service) async throws -> Int {
   try await withService { service, _, _ in
     let ids = try await store(mapping("0a", "first"), in: service)
     try service.blobs.deleteSymbolFiles(of: shop)
-    try await store(mapping("0a", "second"), in: service)
+    let stored = try await service.storeSymbolFile(
+      project: shop, now: now, receiving: { append in try append(mapping("0a", "second")) },
+      readingAlone: { read in try read() })
+    #expect(stored.replacedLeft == [])
     #expect(try await read(ids, in: service) == [mapping("0a", "second")])
   }
 }

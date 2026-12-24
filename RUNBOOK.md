@@ -610,7 +610,10 @@ in the next line of that kind, however much later that comes, and by none where 
   write) writes this line alone, and a call answered 500 writes it second. With path `/health` it is the 503: the
   database's writer does not answer; one line for all the calls that had that answer, which stands for a second.
 - `worker: failed` (`report`, `file`, `attempts`, `next_try_at_ms`, `error`): a report's body or symbol file could
-  not be read; it is tried again by itself.
+  not be read; it is tried again by itself, a minute later at first. A symbol file of which `error` says that it does not exist
+  was mostly replaced by an upload as the worker came to it, with a `symbols: stored` beside this line: the next attempt reads
+  the new one. Where the line comes again for the same `file`, the file is missing under `BLOB_DIR` or vigil may not read
+  it: mend what `error` names, or run the release step's upload of it again.
 - `worker: stopped` (`error`): the database failed under the worker; the report stays due.
 - `worker: reading did not end` (`report`, `times`): written before a start's first reading, where the vigil before it was killed or crashed
   while it read this report, for the `times`th time; systemd's own lines before it say how it ended (`oom-kill`,

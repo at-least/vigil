@@ -70,10 +70,12 @@ extension Server {
 
   /// Sends `count` POSTs of `body` on a connection each, the last byte of each once all the others are sent, and answers each
   /// one's status: they are all under way at once, however fast the server is, where `send`'s client takes a few connections at a time. Each has the next of
-  /// `headers`, whose first comes after its last.
+  /// `headers`, whose first comes after its last. `beforeTheLastBytes` runs once the rest of each body is sent.
   public func statuses(
-    ofPostsAtOnce count: Int, _ path: String, headers: [[(name: String, value: String)]], body: Data
-  ) throws -> [Int] {
+    ofPostsAtOnce count: Int, _ path: String, headers: [[(name: String, value: String)]],
+    body: Data,
+    beforeTheLastBytes: () async throws -> Void = {}
+  ) async throws -> [Int] {
     let heads = headers.map { headers in
       "POST \(path) HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Length: \(body.count)\r\n"
         + headers.map { "\($0.name): \($0.value)\r\n" }.joined() + "\r\n"
@@ -89,11 +91,10 @@ extension Server {
       connections.append(connection)
       try sendWhole(Array(heads[number % heads.count].utf8), on: connection)
     }
-    for part in [body.dropLast(), body.suffix(1)] {
-      for connection in connections {
-        try sendWhole(Array(part), on: connection)
-      }
-    }
+    let (most, last) = (Array(body.dropLast()), Array(body.suffix(1)))
+    for connection in connections { try sendWhole(most, on: connection) }
+    try await beforeTheLastBytes()
+    for connection in connections { try sendWhole(last, on: connection) }
     return try connections.map { try statusAnswered(toHead: [], on: $0) }
   }
 

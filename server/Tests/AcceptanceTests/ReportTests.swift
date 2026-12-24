@@ -150,6 +150,35 @@ let mxProbe = "3aa44474-dc71-3f3c-aded-94c8db9fbbbb"
   }
 }
 
+/// An upload may replace a symbol file between the worker's look at which file a row names and its opening of that file: that
+/// read fails, and the next attempt, a minute later, reads the new file.
+@Test func aReportWhoseSymbolFileIsReplacedAsItIsReadIsReadByTheNewOneAMinuteLater() async throws {
+  try await withServer { server in
+    let key = try await createProject(server, "shop")
+    let ci = try await createToken(server, "release-step", scope: "ci")
+    let token = try await createToken(server, "daily-agent")
+    let library = try fixture("symbolicate/libcrasher.so")
+    #expect(try await uploadSymbolFile(server, ci: ci, project: "shop", library).status == 200)
+    // the file that the row names is gone, as it is once the upload that replaced it has deleted it
+    try FileManager.default.removeItem(at: try theSymbolFile(in: server.folder))
+    #expect(
+      try await sendRecords(server, key: key, makeBatch(exits: [try nativeCrash(pid: 7)])).status
+        == 200)
+    try await waitForJournal(server, #""msg":"worker: failed""#)
+    let failed = try server.journal().filter { $0.contains(#""msg":"worker: failed""#) }
+    #expect(failed.count == 1, "\(failed)")
+    #expect(failed.first?.contains("symbol file \(libcrasher)") == true, "\(failed)")
+
+    #expect(try await uploadSymbolFile(server, ci: ci, project: "shop", library).status == 200)
+    #expect(try await !event(server, token: token, 1).isRead)
+    try server.clock.advance(seconds: 60)
+    try await waitForTheFailedReads(server)
+    let read = try await event(server, token: token, 1)
+    let frame = try #require(read.frames.first)
+    #expect(frame.contains(" write_through_null"), "\(frame)")
+  }
+}
+
 @Test func aReportWhoseBodyIsGoneIsRaw() async throws {
   // a server without its worker stores the report, its body is deleted, and the next server's worker reads it
   try await withFolder { folder in
