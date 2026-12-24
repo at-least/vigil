@@ -1,0 +1,56 @@
+https://github.com/at-least/vigil/actions/runs/51629196989
+-- Linux
+server: tests-on-linux failed after 189s: all it printed: /home/runner/.cache/one-gate/failures/gate-3158-17dac7a4/vigil-2026-12-24-171121-69AA.txt
+one-gate test --all --note ended with exit status 1
+the whole output of each program that failed, whose path a line of this note names under /home/runner/.cache/one-gate/failures, is in this run's artifact failures-Linux
+-- its last lines
+er: test-list-server-native passed (5s)
+server: tests-on-linux failed after 189s: all it printed: /home/runner/.cache/one-gate/failures/gate-3158-17dac7a4/vigil-2026-12-24-171121-69AA.txt
+(2556 of the 2578 lines printed are left out, 0 of them marked as a failure's)
+✘ Test anAddressWhereNobodyListensIsToldByWhyItCouldNotBeReached() recorded an issue at OutboundTests.swift:139:3: Expectation failed: took < timeout / 2
+↳ 33.772628036 seconds
+↳ took < timeout / 2 → false
+↳   took → 33.772628036 seconds
+↳     _low → 15325883962290448384
+↳     _high → 1
+↳   timeout / 2 → 5.0 seconds
+↳     _low → 5000000000000000000
+↳     _high → 0
+✘ Test anAddressWhereNobodyListensIsToldByWhyItCouldNotBeReached() failed after 34.934 seconds with 1 issue.
+↳ /// The first connection that fails ends the call with its reason, long before the call's time is over.
+withEmulator: the run's adb server was asked to end by /tmp/vigil-FC7D5305-C24D-4DB5-B091-B25DEFE6F07A/sdk/platform-tools/adb -H 127.0.0.1 -P 27886 kill-server: exited(1) and "error: failed to read response from server
+◇ Test everyCommandThatOpensTheDatabaseKeepsALostOnesLog() started.
+✔ Test everyCommandThatOpensTheDatabaseKeepsALostOnesLog() passed after 0.441 seconds.
+◇ Test rootOpensNothingInAFolderOfVigilsUser() started.
+✔ Test rootOpensNothingInAFolderOfVigilsUser() passed after 0.016 seconds.
+◇ Test everyCommandOfThePageIsGivenByATest() started.
+✔ Test everyCommandOfThePageIsGivenByATest() passed after 0.004 seconds.
+✔ Suite RunbookCommandsTests passed after 187.342 seconds.
+✘ Test run with 1088 tests in 1 suite failed after 187.343 seconds with 1 issue.
+Note: Some test targets reported failures:
+  - vigil-serverPackageTests (Swift Testing)
+swift test ended with exit status 1: mend what failed, as each test target's tests were to run and pass, AcceptanceTests 316, AgentAnswersTests 59, BlobsTests 17, BriefTests 52, CxxDemangleTests 32, DebugInfoTests 63, DomainTests 26, FindingsTests 54, GroupingTests 16, HTTPTests 29, HarnessTests 34, IngestTests 45, JournalTests 9, KeepTests 2, MarkRunsTests 8, OutboundTests 6, ReportsTests 23, Ret
+the tests listed that the output does not show started, 1: SwiftDemangleTests.corpusAnswersAsSwiftDemangle(mode:simplified:). A test writes its lines to a file in blocks, so the last of them are lost when the run is ended: the one that ended it may be among these
+one-gate.json says why tests-on-linux is there: every target but those that a step of their own runs, each named, as OneGate refuses a target of the package that no step names; its tests also build the Kotlin SDK with e2e/trace, start e2e/android/emulator.sh, run RUNBOOK.md's queries and commands and compare the server with deploy/vigil.service
+server: android-end-to-end: 2 tests ran, as swift test list lists them
+server: android-end-to-end passed (161s)
+server: tests-on-macos not run here, as it is left to macOS
+server: fuzz-tests: 2 tests ran, as swift test list lists them
+server: fuzz-tests passed (0s)
+server: fuzz: ReaderFuzz: seed 1798132448, its address space held to 4096 MiB; the input being read is /tmp/vigil-fuzz-1798132448-99E59D14-0FAB-407E-80CF-78689F1052A6/input
+server: fuzz: ReaderFuzz: 426 inputs, seed 1798132448: none aborted, hung or grew past its bounds
+server: fuzz passed (25s)
+kotlin-sdk: detekt passed (17s)
+kotlin-sdk: compile passed (30s)
+kotlin-sdk: unit: 94 tests ran, as sdk/android/src/test declare
+kotlin-sdk: unit passed (6s)
+kotlin-sdk: passed detekt compile unit
+server-sdk: build passed (116s)
+server-sdk: root-build passed (113s)
+server-sdk: test-list-sdk-swift-server passed (1s)
+server-sdk: unit: 131 tests ran, as swift test list lists them
+server-sdk: unit passed (7s)
+server-sdk: passed build root-build test-list-sdk-swift-server unit
+swift-sdk: not run here, as it is left to macOS
+gate: failed at server/tests-on-linux
+gate: its times are noted on 5daf03be2a3d, refs/notes/gate-times/linux: one-gate times compares them
