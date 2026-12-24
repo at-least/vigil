@@ -445,18 +445,21 @@ func initRefusesAPathWhereADatabaseLeftItsLogOrItsJournal(left: [String]) async 
     for part in [
       "vigil: DATABASE_PATH is \(path), where no database is, but beside it",
       paths.joined(separator: " and "), "may hold the last writes",
-      "goes there by RUNBOOK.md's Restore, which puts nothing aside until \(paths.joined(separator: " and "))",
-      "given up, as \"A log without its database\" says", "For a new database, move \(path)",
+      "database is RUNBOOK.md's Restore's, from a copy or a backup",
+      "Restore puts nothing aside until \(paths.joined(separator: " and "))",
+      "renamed, as \"A log without its database\" says", "For a new database, move \(path)",
       "to another folder, as the user vigil runs as and not as root",
       "and then run `vigil-admin init`",
     ] {
       #expect(refused.stderr.contains(part), "lacks \(part): \(refused.stderr)")
     }
-    // a database in WAL has no journal, so the one there is never left beside its file; and nothing is moved to where the
+    // a database in WAL has no journal, so where one is there more than a move was done; and nothing is moved to where the
     // file is now, which leaves DATABASE_PATH with no database
     for (part, isSaid) in [
-      ("no vigil ran, move \(path)-journal to another folder", left.contains("-journal")),
-      ("put that file back at \(path)", true),
+      (
+        "put every one of them back where it was, all together, \(path) among them",
+        left == ["-wal"]
+      ),
       ("under its name", false),
     ] {
       #expect(refused.stderr.contains(part) == isSaid, "\(part): \(refused.stderr)")
@@ -576,16 +579,19 @@ func everyCommandRefusesALogWithoutItsDatabaseAndKeepsIt(
         lost.isEmptied
           ? "write the log into that empty file" : "the only whole copy of that database",
         "so neither it nor the machine is stopped or restarted, no file is moved back and none is given to sqlite3, "
-          + "but RUNBOOK.md's \"A log without its database\" is read. Where none runs, and ",
-        // a file moved to another disk while a vigil ran is a copy, and the log fits no copy
-        "-\(besideAJournal ? "journal" : "wal") was moved within its disk, or while no vigil ran, ",
-        "A copy or a backup, which ",
-        "-\(besideAJournal ? "journal" : "wal") would damage, goes there by RUNBOOK.md's Restore, which puts nothing aside until ",
-        "\(besideAJournal ? "are" : "is") given up, as \"A log without its database\" says",
+          + "but RUNBOOK.md's \"A log without its database\" is read. Where none runs, ",
+        "database is RUNBOOK.md's Restore's, from a copy or a backup, which ",
+        "-\(besideAJournal ? "journal" : "wal") would damage: Restore puts nothing aside until ",
+        "\(besideAJournal ? "are" : "is") renamed, as \"A log without its database\" says",
         "and then run `vigil-admin init`",
       ] {
         #expect(said.contains(part), "\(command) lacks \(part): \(said)")
       }
+      // a file moved to another disk while a vigil ran is a copy, and the log fits no copy; and an empty file, as a
+      // journal, was put there since
+      let saysToMoveBack = said.contains(
+        "only moved, within their disk or while no vigil ran, put every")
+      #expect(saysToMoveBack == (!lost.isEmptied && !besideAJournal), "\(command): \(said)")
       #expect(!said.contains("`vigil-admin init` makes one"), "\(command): \(said)")
       let hasTheFileNamed = said.contains("For a new database, have DATABASE_PATH name /")
       #expect(hasTheFileNamed == lost.isALink, "\(command): \(said)")

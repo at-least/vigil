@@ -279,13 +279,14 @@ AcceptanceTests' RunbookCommandsTests run it with stand-ins for systemd and root
 First, the files that the running vigil has open, each after its size:
 
 ```
-find -L /proc/$(systemctl show --property=MainPID --value vigil)/fd -maxdepth 1 -type f -printf '%s ' -exec readlink {} \; | sort -u
+find -L /proc/$(systemctl show --property=MainPID --value vigil)/fd -maxdepth 1 -type f -printf '%s ' -exec readlink {} \; | sort -u |
+  tee "/root/vigil-look-$(date -u +%Y%m%dT%H%M%S)"
 ```
 
-It prints /var/lib/vigil/vigil.db, vigil.db-shm and vigil.db-wal, and at times a file of blobs/. Where one of the three is
-missing, it is given again, as a vigil just started may not have them open yet. Where one is still missing, has another path or
-`(deleted)` after it, or vigil.db is of 0 bytes, vigil may hold the only whole copy: it is not stopped, and "A log without its
-database" comes first. `/proc/0/fd: No such file or directory` says that vigil does not run.
+It prints /var/lib/vigil/vigil.db, vigil.db-shm and vigil.db-wal, and at times a file of blobs/, and keeps what it printed. Where
+one of the three is missing, it is given again, as a vigil just started may not have them open yet. Where one is still missing, has
+another path or `(deleted)` after it, or vigil.db is of 0 bytes, vigil may hold the only whole copy: it is not stopped, and "A log
+without its database" comes first. `/proc/0/fd: No such file or directory` says that vigil does not run.
 
 ```
 systemctl stop vigil; systemctl show --property=ActiveState,MainPID vigil
@@ -379,8 +380,8 @@ aside. On a new box, Install's steps 1 to 4 and `systemctl enable vigil` come be
    A vigil-aside-<time> may have more than the copy: step 4's look tells, with its name for vigil-ready-<time>, and step 7 has its
    way back. A vigil.db-wal or -journal of more than 0 bytes, with no vigil.db or one of 0 bytes, has the last writes of a file that
    was moved or lost: "A log without its database" comes first. On a box where vigil ran, no vigil.db means, but where this upgrade or
-   restore put it aside, that it was moved or deleted, or that its disk is not mounted (`findmnt <mount point>` then prints
-   nothing): that is settled first, and after a deletion this goes on.
+   restore put it aside, that it was moved or deleted, or, on a box with a disk of its own for vigil, that this is not mounted
+   (`findmnt <mount point>` then prints nothing): that is settled first, and after a deletion this goes on.
 2. A stop, its two commands.
 3. What is there is put aside:
 
@@ -410,7 +411,7 @@ aside. On a new box, Install's steps 1 to 4 and `systemctl enable vigil` come be
    ```
 
    Either prints `ready: /var/lib/vigil-ready-<time>`. The second refuses in silence a link, and a file with a filled -wal or
-   -journal beside it, which is not whole by itself ("A log without its database"). Its blobs/ is empty, and is filled from the
+   -journal beside it, which is not whole by itself and no backup: another one is taken. Its blobs/ is empty, and is filled from the
    archive, in a folder of /root too:
 
    ```
@@ -465,28 +466,28 @@ aside. On a new box, Install's steps 1 to 4 and `systemctl enable vigil` come be
 
 ## A log without its database
 
-The look before a stop finds that vigil runs on another file than /var/lib/vigil/vigil.db, on an emptied one, or with another log
-than the one there: that vigil may hold the only whole copy until it ends. Or no vigil runs, and a log is left without its vigil.db,
-or lies beside a file that is to go back.
+The look before a stop printed something else than the three files at their paths; or no vigil runs, and a filled vigil.db-wal or
+-journal is left without its vigil.db. What is done follows from what the look printed. That is in /root/vigil-look-<time>, which is
+kept until vigil runs on a whole database again: once vigil is stopped, nobody can ask it which files it had open.
 
-- Nobody stops or restarts vigil, nor the box: a deleted file is gone with the last process that has it open.
-- While that vigil runs, nobody moves a file back to the path: it lacks what its log has, and a log that lies there may be another
-  file's.
-- Nobody gives `sqlite3` the path, but by this runbook's commands, which look first whether the file holds anything: where it does
-  not, SQLite deletes the log.
-- Whoever mends it looks first at the files that vigil has open, by the first command of A stop. No way to put a database together
-  from them, or from a file and its log, is given here, as nobody tried one.
-- Without that, `systemctl stop vigil` gives up what that vigil alone has: at worst everything since the last backup. Then Restore's
-  step 4's look, on /var/lib/vigil/vigil.db, tells how much is there. Where the log alone was deleted or replaced, that is all as a
-  rule, as SQLite writes the log into the file at its end.
-- Where no vigil runs, or once it was stopped so, a file that was moved within its disk, or while no vigil ran, goes back first,
-  together with its vigil.db-wal where that was moved too. SQLite does not write the log into a file that was moved when vigil ends:
-  the file alone may lack the last rows, and `integrity_check` says `ok` all the same. With its own log it is whole again, and
-  nothing is given up; where the look showed that log as `(deleted)`, what it alone had went with the stop. A vigil.db-wal at the
-  path is its own and stays there, but where its own was moved too or was `(deleted)`: that one, and any vigil.db-journal, is
-  renamed first, as below, as another file's overwrites the database.
-- Once a log is given up, vigil's user renames it (`runuser -u vigil -- mv /var/lib/vigil/vigil.db-wal /var/lib/vigil/lost-wal`),
-  and Restore puts it aside with the rest.
+Until the stop nothing is moved or opened, and the box is not restarted. Then `systemctl stop vigil`, which gives up each file that
+the look printed as `(deleted)`: no way to save one is given here, as nobody tried one. After it, and until one of these three is
+done, no program opens any of the files: not `sqlite3`, not `vigil-admin`, not a start of vigil. The first that fits is taken:
+
+1. Files were only moved: nothing that the look printed is `(deleted)`, none of the three is of 0 bytes, and nothing was put in their
+   place, a vigil.db-journal neither. Every one that was moved goes back where it was, all of them together. The database is whole
+   and nothing is given up. Where no vigil ran, the look printed nothing, and this fits only where whoever moved the files says that
+   it was within their disk or while no vigil ran.
+2. The look printed /var/lib/vigil/vigil.db, not `(deleted)` and not of 0 bytes: its log alone was lost. SQLite writes the log into
+   the file at its end, but for one that was emptied. A vigil.db-wal that is at the path now, and that the look did not print there,
+   is another file's and is renamed (`runuser -u vigil -- mv /var/lib/vigil/vigil.db-wal /var/lib/vigil/lost-wal`). Then Restore's
+   step 4's look, on /var/lib/vigil/vigil.db, whose newest batch is from shortly before the stop; where it says that this is no copy
+   to go back to, the third is done.
+3. All else: whatever lies at the path and whatever was moved is kept as it is, unopened. A vigil.db-wal is renamed as above, a
+   vigil.db-journal to lost-journal, Restore's step 3 puts the folder aside, and the database is Restore's, from a copy or a backup.
+   What the kept files hold beyond that is looked for later, on copies of them and never on themselves.
+
+After the first or the second, what led here goes on from its stop.
 
 ## Backup
 

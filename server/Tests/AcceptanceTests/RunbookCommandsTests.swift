@@ -69,6 +69,11 @@ private func words(of document: String) throws -> String {
   return text.split(whereSeparator: \.isWhitespace).joined(separator: " ")
 }
 
+/// The three ways of RUNBOOK.md's "A log without its database", in its order.
+private enum WayBack {
+  case movingBack, theFileAlone, restore
+}
+
 /// The commands that a test of this suite gave, which its last test holds to be every one of the page.
 private let given = Mutex<Set<PageCommand>>([])
 
@@ -319,6 +324,49 @@ private struct Box {
       let isOwn = !isEmptied && path.hasPrefix(state.path + "/") && !path.contains(" ")
       return isOwn ? String(path.dropFirst(state.path.count + 1)) : String(line)
     }.filter { !$0.hasPrefix("blobs/") && !$0.hasSuffix(" \(machine.path)/journal") }.sorted()
+  }
+
+  /// The way of "A log without its database" that what the last look kept in /root leads to, and what lies in
+  /// /var/lib/vigil.
+  func wayBack() throws -> WayBack {
+    let kept = try run("cat \"$(ls root/vigil-look-* | tail -n 1)\"").text
+    let lines = kept.split(separator: "\n").filter {
+      $0.contains("/vigil.db") || $0.contains("/lost.db")
+    }
+    try hold(lines.count, 3, "the files that the look kept")
+    // what lies at a name of the three and is none that the look printed was put there
+    let isAlone = try ["vigil.db", "vigil.db-shm", "vigil.db-wal"].allSatisfy { name in
+      let isPrinted = lines.contains { $0.hasSuffix(" \(state.path)/\(name)") }
+      return try isPrinted || run("test -e var/lib/vigil/\(name)").end != .exited(0)
+    }
+    let isAnyLost = lines.contains { $0.hasSuffix(" (deleted)") || $0.hasPrefix("0 ") }
+    if isAlone, !isAnyLost { return .movingBack }
+    let file = lines.first { $0.hasSuffix(" \(state.path)/vigil.db") }
+    return file?.hasPrefix("0 ") == false ? .theFileAlone : .restore
+  }
+
+  /// The page's renaming of a log, and of a journal, where one lies in /var/lib/vigil.
+  func renameTheLogs() throws {
+    let command = "runuser -u vigil -- mv /var/lib/vigil/vigil.db-wal /var/lib/vigil/lost-wal"
+    try hold(
+      try words(of: "RUNBOOK.md").contains("(`\(command)`)"), true, "the page's `\(command)`")
+    for log in ["-wal", "-journal"]
+    where try run("test -e var/lib/vigil/vigil.db\(log)").end == .exited(0) {
+      let given = command.replacing("-wal", with: log)
+      try hold(try run(onThisMachine(given)).end, .exited(0), given)
+    }
+  }
+
+  /// The sums of the files in `folder`, and of those that were moved beside it, by the names that they have once the logs
+  /// are renamed.
+  func lostFiles(in folder: URL) throws -> [String] {
+    try run(
+      "find '\(folder.path)' var/lib -maxdepth 1 -type f -printf '%f ' -exec sha256sum {} \\;"
+    ).text
+      .split(separator: "\n").map { line in
+        line.split(separator: " ").prefix(2).joined(separator: " ").replacing(
+          "vigil.db-wal ", with: "lost-wal ")
+      }.sorted()
   }
 
   /// Restore from the look at the folder that was made ready, or at `folder` of /var/lib, to the last look, which has to
@@ -763,7 +811,7 @@ private struct RunbookCommandsTests {
   }
 
   /// A log with no database beside it, or an emptied one, has the last writes of a file that was moved or lost: Restore
-  /// puts nothing aside until it is given up, and then keeps it.
+  /// puts nothing aside until it is renamed, and then keeps it.
   @Test(arguments: ["mv vigil.db ../lost", "truncate -s 0 vigil.db"], ["-wal", "-journal"])
   func aLogWithoutItsDatabaseIsNotPutAside(_ loss: String, _ log: String) async throws {
     try await withBox { box, key in
@@ -778,13 +826,9 @@ private struct RunbookCommandsTests {
       #expect(refused.end == .exited(1))
       #expect(refused.text == "held by \(box.state.path)/vigil.db\(log)\n")
       #expect(try box.folders() == before)
-      let command = "runuser -u vigil -- mv /var/lib/vigil/vigil.db-wal /var/lib/vigil/lost-wal"
-      let page = try String(contentsOf: checkout.appending(path: "RUNBOOK.md"), encoding: .utf8)
-      #expect(page.contains("`\(command)`"))
-      let given = command.replacing("vigil.db-wal", with: "vigil.db\(log)")
-      #expect(try box.run(box.onThisMachine(given)).end == .exited(0))
+      try box.renameTheLogs()
       try box.give("Restore", "aside=")
-      #expect(try box.run("test -s \(try box.made("aside").path)/lost-wal").end == .exited(0))
+      #expect(try box.run("test -s \(try box.made("aside").path)/lost\(log)").end == .exited(0))
     }
   }
 
@@ -893,57 +937,99 @@ private struct RunbookCommandsTests {
     let testDescription: String
     let line: String
     let printed: String
-    /// What puts the file back once vigil is stopped, as "A log without its database" says; nil where nothing does.
-    var mending: String?
-    /// The batches that the database then has, of the 4 stored, which stand in the log until vigil stops.
-    var batches = 4
+    let way: WayBack
+    /// The line that puts every file that was moved back where it was.
+    var movingBack = ":"
+    /// The batches that vigil stores after that, beside the 4 before it, which stand in the log until vigil stops.
+    var storedAfter = 0
+    /// Whether the look at the file alone finds that it is none to go back to, and the third way is taken.
+    var isNoCopy = false
   }
 
+  /// "A log without its database" by what the look printed: each way back is the page's, done as it says, and has the
+  /// batches that it says; what no way names is kept byte for byte.
   @Test(arguments: [
-    Loss(testDescription: "deleted", line: "rm vigil.db", printed: "vigil.db (deleted)"),
-    Loss(testDescription: "emptied", line: "truncate -s 0 vigil.db", printed: "0 "),
+    Loss(
+      testDescription: "deleted", line: "rm vigil.db", printed: "vigil.db (deleted)", way: .restore),
+    Loss(
+      testDescription: "emptied", line: "truncate -s 0 vigil.db", printed: "0 ", way: .restore),
     Loss(
       testDescription: "moved", line: "mv vigil.db ../lost.db", printed: "/lost.db",
-      mending: "mv ../lost.db vigil.db"),
+      way: .movingBack, movingBack: "mv ../lost.db vigil.db", storedAfter: 1),
     Loss(
       testDescription: "moved with its log", line: "mv vigil.db* ..", printed: "/lib/vigil.db",
-      mending: "mv ../vigil.db* ."),
-    // no word of SQLite's says so: such a database is sound
+      way: .movingBack, movingBack: "mv ../vigil.db* .", storedAfter: 1),
     Loss(
-      testDescription: "moved with its log, and put back alone", line: "mv vigil.db* ..",
-      printed: "/lib/vigil.db", mending: "mv ../vigil.db .", batches: 0),
+      testDescription: "moved with its log, and put back alone",
+      line: "mv vigil.db* ..; mv ../vigil.db .", printed: "/lib/vigil.db-wal", way: .movingBack,
+      movingBack: "mv ../vigil.db-* .", storedAfter: 1),
+    // what is wrong here the look does not print
+    Loss(
+      testDescription: "moved, and another in its place",
+      line: "mv vigil.db ../lost.db; cp ../lost.db vigil.db", printed: "/lost.db", way: .restore),
     Loss(
       testDescription: "moved, and its log deleted", line: "mv vigil.db ../lost.db; rm vigil.db-*",
-      printed: "/lost.db", mending: "mv ../lost.db vigil.db", batches: 0),
+      printed: "/lost.db", way: .restore),
     Loss(
       testDescription: "replaced", line: "cp vigil.db new.db; mv new.db vigil.db",
-      printed: "vigil.db (deleted)"),
+      printed: "vigil.db (deleted)", way: .restore),
+    Loss(
+      testDescription: "replaced by a backup",
+      line: "sqlite3 -init /dev/null vigil.db 'VACUUM INTO \"new.db\"'; mv new.db vigil.db",
+      printed: "vigil.db (deleted)", way: .restore, storedAfter: 3),
     Loss(
       testDescription: "log deleted", line: "rm vigil.db-wal", printed: "vigil.db-wal (deleted)",
-      mending: ":"),
+      way: .theFileAlone, storedAfter: 1),
     Loss(
       testDescription: "log replaced", line: "echo x > new; mv new vigil.db-wal",
-      printed: "vigil.db-wal (deleted)",
-      mending: ":"),
+      printed: "vigil.db-wal (deleted)", way: .theFileAlone, storedAfter: 1),
+    Loss(
+      testDescription: "log emptied", line: "truncate -s 0 vigil.db-wal", printed: "vigil.db-wal",
+      way: .theFileAlone, isNoCopy: true),
   ])
-  func theLookBeforeAStopTellsALostDatabase(_ loss: Loss) async throws {
+  func aLostDatabaseComesBackByWhatTheLookPrinted(_ loss: Loss) async throws {
     try await withBox { box, key in
-      try await box.store(4, key: key)
+      try await box.store(2, key: key)
+      try box.give("Backup", "VACUUM INTO")
+      try await box.store(2, key: key)
       try box.requireTheWholeDatabaseOpen()
       try box.run("cd var/lib/vigil && \(loss.line)")
       let looked = try box.look()
       let isTold = looked.contains { $0.contains(loss.printed) }
-      let ofTheLost = loss.printed.hasPrefix("vigil.db-wal") ? "vigil.db-wal" : "vigil.db"
       #expect(isTold, "\(looked)")
       #expect(looked.count == 3)
-      #expect(!looked.contains(ofTheLost), "\(looked)")
-      if let mending = loss.mending {
-        try box.give("A stop", "systemctl stop")
-        try box.run("cd var/lib/vigil && \(mending)")
-        #expect(try box.batches(in: box.state) == loss.batches)
-        let looked = try box.give("Restore", "integrity_check", ["vigil-ready-<time>": "vigil"])
-        #expect(looked.hasPrefix("ok\n"), "\(looked)")
+      #expect(try box.wayBack() == loss.way, "\(looked)")
+      try await box.store(loss.storedAfter, key: key)
+      try box.give("A stop", "systemctl stop")
+
+      switch loss.way {
+      case .movingBack: try box.run("cd var/lib/vigil && \(loss.movingBack)")
+      case .theFileAlone where !loss.isNoCopy: try box.renameTheLogs()
+      case .theFileAlone, .restore:
+        if loss.isNoCopy {
+          let looked = try box.attempt(
+            "Restore", "integrity_check", ["vigil-ready-<time>": "vigil"]
+          ).text
+          #expect(!looked.hasPrefix("ok\n1\n"), "\(looked)")
+        }
+        let atTheStop = try box.lostFiles(in: box.state)
+        try box.renameTheLogs()
+        // where the file was moved nothing may be left for it to name
+        _ = try box.attempt("Restore", "ls -ld")
+        try box.give("Restore", "aside=")
+        let backup = try box.made("backup").lastPathComponent
+        try box.give("Restore", "file=", ["<the database's file>": "\(backup)/vigil.db"])
+        try box.putInPlace(binary: nil)
+        #expect(try box.batches(in: box.state) == 2)
+        #expect(!atTheStop.isEmpty)
+        #expect(try box.lostFiles(in: try box.made("aside")) == atTheStop)
+        return
       }
+      #expect(try box.batches(in: box.state) == 4 + loss.storedAfter)
+      let sound = try box.give("Restore", "integrity_check", ["vigil-ready-<time>": "vigil"])
+      #expect(sound.hasPrefix("ok\n"), "\(sound)")
+      try box.give("The way back", "reset-failed")
+      try box.requireTheWholeDatabaseOpen()
     }
   }
 

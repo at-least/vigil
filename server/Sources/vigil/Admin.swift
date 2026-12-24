@@ -154,8 +154,8 @@ extension Settings {
   }
 
   /// What is said of a database whose file was moved away alone, emptied or deleted: `left` is its log, its journal or
-  /// both, in this order, and `file` where its file belongs, which is a link's target where one is at `path`. What nobody
-  /// does while a vigil still runs on it RUNBOOK.md says too.
+  /// both, in this order, and `file` where its file belongs, which is a link's target where one is at `path`. RUNBOOK.md's
+  /// "A log without its database" has the same three ways, of which its second, a log alone that was lost, is none of here.
   private func leftByADatabase(at path: String, file: String, _ left: [String]) -> Mistake {
     let isEmptied = FileManager.default.fileExists(atPath: file)
     var found = stat()
@@ -170,12 +170,14 @@ extension Settings {
       isEmptied
       ? "as it ends it may write the log into that empty file and then delete the log"
       : "it may hold the only whole copy of that database, which is gone once it ends"
-    // vigil's database is in WAL, so a journal is not its own
-    let journalFirst =
-      left.last.flatMap { $0.hasSuffix("-journal") ? $0 : nil }.map {
-        "move \($0) to another folder, as by it SQLite could cut that file to nothing, and "
-      } ?? ""
-    let inPlace = isEmptied ? ", in place of the empty one" : ""
+    // vigil's database is in WAL, so a journal is not its own: that, as an empty file, was put there since, and by a
+    // journal SQLite could cut a file that comes back to nothing
+    let isOnlyMoved = !isEmptied && left == [file + "-wal"]
+    let movingBack =
+      isOnlyMoved
+      ? "Where none runs, and files were only moved, within their disk or while no vigil ran, put every one of them back "
+        + "where it was, all together, \(file) among them. Else the database"
+      : "Where none runs, the database"
     // `init` makes no database through a link
     let namingTheFile =
       isALink ? "have DATABASE_PATH name \(file) itself, which the link leads to, then " : ""
@@ -186,10 +188,9 @@ extension Settings {
         + "writes of the database that was there, so none is opened or made there. Look first whether a vigil still runs "
         + "on that database (`pgrep -af 'vigil serve'`): \(whatItsEndLoses), so neither it nor the machine is stopped or "
         + "restarted, no file is moved back and none is given to sqlite3, but RUNBOOK.md's \"A log without its database\" is "
-        + "read. Where none runs, and the file that was last beside \(all) was moved within its disk, or while no vigil ran, "
-        + "\(journalFirst)put that file back at \(file)\(inPlace). A copy or a backup, which \(all) would damage, goes there by "
-        + "RUNBOOK.md's Restore, which puts nothing aside until \(all) \(left.count == 1 ? "is" : "are") given up, as \"A log "
-        + "without its database\" says. For a new database, \(namingTheFile)"
+        + "read. \(movingBack) is RUNBOOK.md's Restore's, from a copy or a backup, which \(all) would damage: "
+        + "Restore puts nothing aside until \(all) \(left.count == 1 ? "is" : "are") renamed, as \"A log without its "
+        + "database\" says. For a new database, \(namingTheFile)"
         + "move \(putAway.joined(separator: " and ")) to another folder, as the user vigil runs as and not as "
         + "root, which would write through a path that this user could have made a link of, and then run `vigil-admin init`"
     )
