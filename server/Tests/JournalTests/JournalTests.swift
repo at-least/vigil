@@ -45,28 +45,51 @@ struct Long: JournalEvent {
   var deploy: Int64 = 9_007_199_254_740_993
 }
 
-@Test func aLinePastWhatJournaldTakesInOneHasItsTextsCutAndIsStillALine() throws {
-  func written(_ line: Long) throws -> Data {
+/// A terminal that prints the journal acts on C1 controls and on direction marks as on an escape, whichever key they are in.
+@Test func aLineHoldsNoCharacterThatATerminalActsOn() throws {
+  let line = Long(version: "a\u{9B}2J\u{202E}b\u{1B}[0m\u{85}é\tc", names: ["\u{2028}"])
+  let bytes = try written(stamped(line, time: Date(timeIntervalSince1970: 0)))
+  #expect(
+    String(decoding: bytes, as: UTF8.self)
+      == #"{"deploy":9007199254740993,"level":"info","msg":"settings: answered","names":["?"],"time":"1970-01-01T00:00:00.000Z","version":"a?2J?b?[0m?é\tc"}"#
+      + "\n")
+}
+
+@Test func aLongLineHasItsTextsCutAndIsStillALine() throws {
+  func fitted(_ line: Long) throws -> Data {
     try withinALine(
       OneRPCWire.encoder.encode(stamped(line, time: Date(timeIntervalSince1970: 0))))
   }
   let short = Long(version: "1.0")
   #expect(
-    try written(short)
+    try fitted(short)
       == OneRPCWire.encoder.encode(stamped(short, time: Date(timeIntervalSince1970: 0))))
 
+  // as long as a line may be with each text whole, its newline among them, and a byte more
+  let bare = try fitted(Long(version: "")).count
+  let whole = Long(version: String(repeating: "a", count: longLineBytes - 1 - bare))
+  #expect(try fitted(whole).count == longLineBytes - 1)
+  let cut = try fitted(Long(version: whole.version + "a"))
+  #expect(cut.count < bare + maxTextBytesOfALongLine + 20, "\(cut.count)")
+
+  // past what is cut by its texts alone: a list of short ones and a number are kept whole
+  let listed = Long(version: "1.0", names: Array(repeating: "name", count: 2_000))
+  #expect(
+    try fitted(listed)
+      == OneRPCWire.encoder.encode(stamped(listed, time: Date(timeIntervalSince1970: 0))))
+
   // a character of two bytes on the cut's place
-  let long = try written(Long(version: "a" + String(repeating: "é", count: 2 << 20), names: ["b"]))
+  let long = try fitted(Long(version: "a" + String(repeating: "é", count: 2 << 20), names: ["b"]))
   #expect(
     String(decoding: long, as: UTF8.self)
       == #"{"deploy":9007199254740993,"level":"info","msg":"settings: answered","names":["b"],"time":"1970-01-01T00:00:00.000Z","version":"a"#
       + String(repeating: "é", count: 255) + "…+\(2 * ((2 << 20) - 255)) bytes\"}")
 
   let many = Long(version: "1.0", names: Array(repeating: "name", count: 10_000))
-  let whole = try OneRPCWire.encoder.encode(stamped(many, time: Date(timeIntervalSince1970: 0)))
+  let uncut = try OneRPCWire.encoder.encode(stamped(many, time: Date(timeIntervalSince1970: 0)))
   #expect(
-    String(decoding: try written(many), as: UTF8.self)
-      == #"{"level":"info","line_bytes":\#(whole.count),"msg":"settings: answered","time":"1970-01-01T00:00:00.000Z"}"#
+    String(decoding: try fitted(many), as: UTF8.self)
+      == #"{"level":"info","line_bytes":\#(uncut.count),"msg":"settings: answered","time":"1970-01-01T00:00:00.000Z"}"#
   )
 }
 

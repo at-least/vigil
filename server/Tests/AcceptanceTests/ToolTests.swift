@@ -254,17 +254,32 @@ private func listedTools(_ server: Server, token: String) async throws -> [Liste
       }
     }
     // what is stored and not refused is said too
-    let answered = try await getSettings(
-      server, key: key,
-      API.GetSettings.Input(
-        installID: UUID().uuidString.lowercased(), version: long, build: "1",
-        environment: .production, platform: .android(r8MapID: nil)))
-    #expect(answered.status == 200)
+    for version in [long, String(long.prefix(40_000))] {
+      let answered = try await getSettings(
+        server, key: key,
+        API.GetSettings.Input(
+          installID: UUID().uuidString.lowercased(), version: version, build: "1",
+          environment: .production, platform: .android(r8MapID: nil)))
+      #expect(answered.status == 200)
+    }
     let journal = try server.journal()
     let answeredLine = journal.filter { $0.contains(#""msg":"settings: answered""#) }
-    #expect(answeredLine.count == 1)
-    // what journald takes in one entry (`maxLineBytes` in Journal), the line's end among them
-    #expect(journal.map(\.utf8.count).max() ?? 0 < 48 << 10)
+    #expect(answeredLine.count == 2)
+    // where a line's texts are cut (`longLineBytes` in Journal), the line's end among them
+    #expect(journal.map(\.utf8.count).max() ?? 0 < 4 << 10)
+  }
+}
+
+/// What a request names reaches the journal as a terminal shows it: U+009B begins an escape as ESC [ does, and U+202E turns
+/// what follows it around.
+@Test func aRefusalsLineHoldsNoCharacterThatATerminalActsOn() async throws {
+  try await withServer { server in
+    let asked = try server.status(
+      ofHead: "GET /nothing?project=%C2%9B2J%E2%80%AEpohs HTTP/1.1\r\nHost: vigil\r\n\r\n")
+    #expect(asked == 404)
+    let refused = try server.journal().filter { $0.contains(#""msg":"api: refused""#) }
+    #expect(refused.count == 1)
+    #expect(refused.first?.contains(#""project":"?2J?pohs""#) == true, "\(refused)")
   }
 }
 

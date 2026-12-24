@@ -1,3 +1,4 @@
+import Domain
 import Foundation
 public import Logging
 import Synchronization
@@ -127,14 +128,21 @@ struct Stamped<Event: Encodable>: Encodable {
 /// longer one, neither of them JSON.
 let maxLineBytes = 48 << 10
 
-/// The most bytes of one text in a line that is past `maxLineBytes`.
+/// The bytes of a line from which its texts are cut, far under `maxLineBytes`: whoever has an app's key has a line written
+/// with a text of theirs for each call, and the journal's room, which its older lines are deleted for, is the box's. Of
+/// vigil's own lines those with a list may be longer, and lose nothing: `worker: symbolicated` names files in texts that are
+/// shorter than `maxTextBytesOfALongLine` each, and a verdict's findings are numbers. A refusal's `detail` keeps its beginning,
+/// which says what was refused.
+let longLineBytes = 4 << 10
+
+/// The most bytes of one text in a line that is past `longLineBytes`.
 let maxTextBytesOfALongLine = 512
 
-/// A line's JSON as the journal takes it: as it is, or, past `maxLineBytes`, with each of its texts cut, which says how
-/// many bytes it lost. One of so many texts that this is not enough keeps its `time`, `level` and `msg`, and says in
-/// `line_bytes` how long it was.
+/// A line's JSON as the journal takes it: as it is, or, past `longLineBytes`, with each of its texts cut, which says how
+/// many bytes it lost. One of so many texts or numbers that it is past `maxLineBytes` even so keeps its `time`, `level` and
+/// `msg`, and says in `line_bytes` how long it was.
 func withinALine(_ json: Data) throws -> Data {
-  guard json.count >= maxLineBytes else { return json }
+  guard json.count >= longLineBytes else { return json }
   let line = cuttingTexts(try JSONSerialization.jsonObject(with: json))
   let cut = try JSONSerialization.data(
     withJSONObject: line, options: [.sortedKeys, .withoutEscapingSlashes])
@@ -170,11 +178,16 @@ private func cuttingTexts(_ value: Any) -> Any {
   }
 }
 
+/// A line as stdout has it: a terminal that prints the journal acts on no character of it, whichever key a caller's text is in.
+func written(_ line: some Encodable) throws -> Data {
+  try shownJSON(withinALine(OneRPCWire.encoder.encode(line))) + [UInt8(ascii: "\n")]
+}
+
 /// The one writer of stdout's lines.
 private func write(_ line: some Encodable) {
   let bytes: Data
   do {
-    bytes = try withinALine(OneRPCWire.encoder.encode(line)) + [UInt8(ascii: "\n")]
+    bytes = try written(line)
   } catch {
     writeOrDrop(Data("journal: a line did not encode: \(error)\n".utf8), to: .standardError)
     return

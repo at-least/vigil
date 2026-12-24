@@ -518,8 +518,13 @@ The other lines that are not JSON are a start's refusal (`vigil: …`, stderr) a
 a library's, at `LOG_LEVEL` or above, its fields in `metadata`.
 
 Each line of vigil's own is below, under its level, as `msg` (its keys; `?` after one a line may leave out). The gate
-compares them with the server's events. A line longer than journald takes as one entry has each long text cut, which ends
-with `…+<n> bytes`; one that is too long even so keeps `time`, `level` and `msg`, with `line_bytes`, how long it was.
+compares them with the server's events. A line longer than `longLineBytes` (server/Sources/Journal/Journal.swift) has each long text cut,
+which ends with `…+<n> bytes`; one that is longer than journald takes as one entry even so keeps `time`, `level` and `msg`,
+with `line_bytes`, how long it was. A `?` in a caller's text may stand for a character that a terminal acts on.
+
+A line with `calls` stands for as many calls of its kind as were refused since the line of that kind before it, and its other
+fields are the newest's: one line a second at most is written of a kind. What was refused after a second's line is counted
+in the next line of that kind, however much later that comes, and by none where vigil stops first.
 
 **error**: the server or what it depends on failed. An `api: refused` or `ingest: refused` (**notice**, below) with a
 `status` of 500 or more is of this level too.

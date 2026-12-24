@@ -1113,8 +1113,9 @@ one, `ingest: old format refused`, `api: refused` with the `token`'s name once i
 named, `verdict`, `untracked`, `sweep`; `serve: caught up` once the start's passes ran), so a run can be explained from
 the journal. What a caller with no key or token that vigil knows, or with a project's key of the other kind, is refused has
 one line a second of each kind, with how many it stands for (`calls`), as journald drops every line of the unit, verdicts
-too, past its rate. No line is longer than journald takes as one entry (`maxLineBytes` in Journal): a longer one has its
-texts cut where it is written. Every line on stdout is JSON with `time` (UTC to the millisecond, `2026-12-11T07:27:18.123Z`, so the lines
+too, past its rate. A line past `longLineBytes` (Journal) has its texts cut where it is written, and one that is past what
+journald takes as one entry even so (`maxLineBytes`) keeps its `time`, `level` and `msg`. No line holds a
+character that a terminal acts on: it is written through what an answer is (`shownJSON`). Every line on stdout is JSON with `time` (UTC to the millisecond, `2026-12-11T07:27:18.123Z`, so the lines
 of one second keep their order), `level` and `msg`; a line the journal does not take (a full disk, a reader gone) is
 dropped, and serve ignores SIGPIPE, so no write of a line ends the server; one line is written at a time, stderr's among
 them, so none is cut by another task's: the server's own lines are typed events

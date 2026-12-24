@@ -140,6 +140,7 @@ let package = Package(
       name: "Journal",
       dependencies: [
         .product(name: "VigilWire", package: "swift"),
+        "Domain",
         .product(name: "Logging", package: "swift-log"),
       ],
       swiftSettings: strict),
