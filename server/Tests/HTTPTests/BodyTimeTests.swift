@@ -106,12 +106,14 @@ func aBodyThatBringsTooLittleInAStretchIsEndedAndItsConnectionClosesBehindTheAns
   #expect(!connection.channel.isActive)
 }
 
-/// The next body on the connection has a whole time of its own.
+/// The next body on the connection has a whole time of its own: each lasts for more than half of one, so that of the first
+/// would end within the second.
 @Test func aBodyThatEndedInItsWholeTimeLeavesTheNextItsOwn() throws {
   let connection = try Connection()
   for _ in 0..<3 {
     try connection.head()
-    for _ in 0..<4 {
+    let began = connection.passed.time
+    while (connection.passed.time - began) * 2 <= wholeBodyTime {
       try connection.body(leastOfAStretch)
       connection.pass(bodyStretch)
     }
@@ -129,7 +131,7 @@ func aBodyThatBringsTooLittleInAStretchIsEndedAndItsConnectionClosesBehindTheAns
 func aBodyWithNoWholeTimeHasTheLeastRateAloneAndIsEndedWhereItStalls(_ path: String) throws {
   let connection = try Connection()
   try connection.head(path)
-  for _ in 0..<100 {
+  while connection.passed.time <= wholeBodyTime * 2 {
     try connection.body(leastOfAStretch)
     connection.pass(bodyStretch)
   }
@@ -143,11 +145,11 @@ func aBodyWithNoWholeTimeHasTheLeastRateAloneAndIsEndedWhereItStalls(_ path: Str
   try connection.head()
   try connection.end()
   // the answer takes long to make
-  connection.pass(bodyStretch * 10)
+  connection.pass(wholeBodyTime)
   #expect(connection.reader.tooSlow == 0)
   try connection.answer()
   #expect(connection.channel.isActive)
-  connection.pass(bodyStretch * 10)
+  connection.pass(wholeBodyTime)
   #expect(connection.channel.isActive)
 }
 

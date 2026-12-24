@@ -134,8 +134,8 @@ let maxLineBytes = 48 << 10
 /// numbers. A refusal's `detail` keeps its beginning, which says what was refused.
 let longLineBytes = 4 << 10
 
-/// The most bytes that are kept of a text that is cut: of a caller's in any line (`CallersText`), and of each in a line that
-/// is past `longLineBytes`.
+/// The most bytes of a text that is cut, with the word of how many it lost: of a caller's in any line (`CallersText`), and of
+/// each in a line that is past `longLineBytes`.
 let maxCutTextBytes = 512
 
 /// A text that whoever calls writes as they like, in a line that they have written as often as they may call: it is cut here,
@@ -154,16 +154,19 @@ public struct CallersText: Encodable {
   }
 }
 
-/// `text` up to `maxCutTextBytes`, which says then how many bytes it lost.
+/// `text`, or its beginning and how many bytes it lost, within `maxCutTextBytes` together: what was cut is not cut again, and
+/// the number stays that of the text's own bytes.
 private func cut(_ text: String) -> String {
+  func lost(_ bytes: Int) -> String { "…+\(bytes) bytes" }
   guard text.utf8.count > maxCutTextBytes else { return text }
-  // a character in the cut's midst is left out whole
-  var end = text.utf8.index(text.startIndex, offsetBy: maxCutTextBytes)
+  // no number of lost bytes has more digits than the text's own; a character in the cut's midst is left out whole
+  let most = maxCutTextBytes - lost(text.utf8.count).utf8.count
+  var end = text.utf8.index(text.startIndex, offsetBy: most)
   while end.samePosition(in: text.unicodeScalars) == nil {
     end = text.utf8.index(before: end)
   }
   let kept = text[..<end]
-  return "\(kept)…+\(text.utf8.count - kept.utf8.count) bytes"
+  return kept + lost(text.utf8.count - kept.utf8.count)
 }
 
 /// A line's JSON as the journal takes it: as it is, or, past `longLineBytes`, with each of its texts cut, which says how

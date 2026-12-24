@@ -80,7 +80,7 @@ let bodyStretch: TimeAmount = .seconds(15)
 ///
 /// Two routes have none (`hasAWholeTime`). A symbol file takes no room, may be large and needs a token. And a build that
 /// sends to `/v1/batches` takes a connection that is closed in its midst as a send that failed, and sends the batch for ever,
-/// while the answer it is to read drops it; the room it holds is nobody else's.
+/// while the answer it is to read drops it; the room it holds is taken from nobody who has a key.
 let wholeBodyTime: TimeAmount = .minutes(10)
 
 /// Whether a body sent to `path` has to be whole within `wholeBodyTime`.

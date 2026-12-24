@@ -1169,7 +1169,7 @@ none).
     share, as one may be larger than all: `symbolFileLimitBytes` bounds one, and nothing how many are sent at once.
   - A body brings `leastBodyBytesPerSecond` over each `bodyStretch` at the least, and is whole within `wholeBodyTime`, but
     for a symbol file, which needs a token, holds no room and may be large, and a body of `/v1/batches`, whose build would
-    send it for ever and whose room is nobody else's. What `wholeBodyTime` loses: the Swift SDK sends its JSON plain, up to a
+    send it for ever and which takes no room from whoever has a key. What `wholeBodyTime` loses: the Swift SDK sends its JSON plain, up to a
     batch's limit, the oldest batch first, and goes on to no other while that one fails. So a phone whose network never brings
     the oldest within the time sends none of those behind it either, and past the queue's limit the SDK deletes some of them.
     The time is a guess, and its comment has the rate that it asks of a batch at the limit. One that fails either, and one the caller
@@ -1180,8 +1180,10 @@ none).
     apps, keep all apps out, by `appBytesHeld / leastBytesHeld` connections that each send a head and no body, all sent anew in
     each `bodyStretch`, by fewer that together bring `appBytesHeld` in each `wholeBodyTime`, which is far more to send, or by gzipped bodies that
     inflate to much (the comment on `appBytesHeld` has the sums); with no key, by `maxConnections` connections that ask for nothing or read no answer, keep every
-    caller out; and with no key, by `mostWaitingForHealth` calls of `/health` while a write runs, have the box's own check
-    answered 429, and whoever has an app's key can make such writes (RUNBOOK.md, of `/health`, says how that is told from a
+    caller out; with no key, by `oldFormatBytesHeld / leastBytesHeld` connections that each send a head to `/v1/batches` and no body,
+    fill the `old_format` share, so an old build's batch is answered 400 unread, and one that still writes it a `bodyStretch` later
+    finds its connection closed and sends it again; and with no key, by `mostWaitingForHealth` calls of `/health` while a write runs,
+    have the box's own check answered 429, and whoever has an app's key can make such writes (RUNBOOK.md, of `/health`, says how that is told from a
     writer that is stuck). What the bounds save is the server's memory, its other callers and what is stored; an address that sends
     too much is the proxy's to refuse.
   - An SDK drops a batch on 400 alone, so it keeps one answered 429 or 408 and sends it again by its backoff, but at a
@@ -1972,9 +1974,10 @@ Each was met in the Go server this one replaces or in the Swift ports, but 16, w
   `pidof` finds neither. A count that is not the expected one, or a group that never comes, prints each stored batch's
   journal line, the activity manager's lines of the app's process starts and deaths, and the exit records.
 - **iOS on a Mac**: a simulator gets no MetricKit, so the Mac runs `swift test` of the SDK, and MacAcceptanceTests'
-  `theIOSAppsReleaseStepAndLaunchReachTheServer` takes the e2e app that two checks of the gate built before it, as a
+  `theIOSAppsReleaseStepAndLaunchReachTheServer` takes the e2e app that checks of the gate built before it, as a
   simulator is one turn of the Mac's, for which other repositories wait: `ios-project` generates it (e2e/ios/project.yml, by
-  xcodegen, into an ignored project) and `ios-app` builds it with the SDK from the root Package.swift. An app that is not
+  xcodegen, into an ignored project), and `ios-app` builds it with the SDK from the root Package.swift, between
+  `ios-app-begun` and `ios-app-built`, which keep the time at which that began. An app that is not
   there or is older than its sources fails the test. The test runs its release step (e2e/ios/release.sh: the
   dSYM's DWARF uploaded, the release registered) against a harness server on the Mac, installs it on the simulator
   `VIGIL_SIMULATOR` names, launches it, and reads its lines back, the error it logged as a group of its `#fileID` and
@@ -2028,6 +2031,10 @@ Each was met in the Go server this one replaces or in the Swift ports, but 16, w
     goes by the names it lists (`swiftNames`, `kotlinNames` in checks/Sources/GateChecks/RepositoryChecks.swift), so a
     way to it by another name is not seen. In each of the two Swift SDKs' tests the one file that gives a test its folder
     may take it.
+  - A test under a condition that Linux does not meet (`#if os(macOS)`, `canImport(Darwin)`) stands in a target that macOS
+    runs, of the server's those of the step `tests-on-macos`: in another it would be run nowhere. The conditions that are read
+    are in the comment of `testsThatRunNowhere` (checks/Sources/GateChecks/MacsHalf.swift).
+  - The iOS app's end-to-end test, where it finds no app built, says how to build one by the gate's own commands.
   - A Swift file whose first line ends `(THIRD_PARTY_NOTICES.md).` is named in THIRD_PARTY_NOTICES.md, by its path,
     a `{A,B}.swift` list or its folder's `*.swift`.
   - No file under a testdata folder holds a home directory's path with an account's name; `shared` stands for one.

@@ -280,23 +280,64 @@ private func listedTools(_ server: Server, token: String) async throws -> [Liste
         #expect(detail.contains(/"\+[0-9]+_bytes/), "\(call): \(detail.prefix(400))")
       }
     }
-    // what is stored and not refused is said too
-    let versions = [long, String(long.prefix(40_000)), String(long.prefix(3_900))]
-    for version in versions {
-      let answered = try await getSettings(
-        server, key: key,
-        API.GetSettings.Input(
-          installID: UUID().uuidString.lowercased(), version: version, build: "1",
-          environment: .production, platform: .android(r8MapID: nil)))
-      #expect(answered.status == 200)
-    }
-    let journal = try server.journal()
-    let answeredLine = journal.filter { $0.contains(#""msg":"settings: answered""#) }
-    #expect(answeredLine.count == versions.count)
-    // a caller's text is cut in a short line too
-    #expect(answeredLine.map(\.utf8.count).max() ?? 0 < 1 << 10)
     // where a line's texts are cut (`longLineBytes` in Journal), the line's end among them
-    #expect(journal.map(\.utf8.count).max() ?? 0 < 4 << 10)
+    #expect(try server.journal().map(\.utf8.count).max() ?? 0 < 4 << 10)
+  }
+}
+
+/// Whoever calls has a line written for each call, so a text of theirs is cut in it though the line is none that is cut for
+/// its length: a version of some thousand bytes, sent as often as a key allows, would fill the journal by itself.
+@Test func eachLineOfACallThatNamesALongTextIsShort() async throws {
+  try await withFolder { folder in
+    let lever = folder.appending(path: "database-fails")
+    try await withServer(in: folder, environment: ["DATABASE_FAILS_WHILE=\(lever.path)"]) {
+      server in
+      let key = try await createProject(server, "shop")
+      let ci = try await createToken(server, "release-step", scope: "ci")
+      // a line with it whole is under `longLineBytes`, past which it would be cut for its length
+      let long = String(repeating: "a", count: 3_000)
+      func expectOneShortLine(
+        _ said: String, status: Int, _ call: () async throws -> Response
+      ) async throws {
+        let before = try server.journal().count
+        #expect(try await call().status == status, "\(said)")
+        let lines = try server.journal().dropFirst(before).filter { $0.contains(said) }
+        #expect(lines.count == 1, "\(said)")
+        #expect(lines.map(\.utf8.count).max() ?? 0 < 1 << 10, "\(lines)")
+      }
+      func register(_ path: String) async throws -> Response {
+        try await server.send(
+          .post, path, headers: [(name: "Authorization", value: "Bearer \(ci)")],
+          body: Data(String(repeating: "c", count: 40).utf8))
+      }
+      for version in [long, String(repeating: "a", count: 40_000)] {
+        try await expectOneShortLine(#""msg":"settings: answered""#, status: 200) {
+          try await getSettings(
+            server, key: key,
+            API.GetSettings.Input(
+              installID: UUID().uuidString.lowercased(), version: version, build: "1",
+              environment: .production, platform: .android(r8MapID: nil)))
+        }
+      }
+      let releases = "/api/v1/releases?project"
+      for (path, said, status) in [
+        ("\(releases)=shop&service=ios&version=\(long)&build=1", "releases: registered", 200),
+        ("\(releases)=shop&service=ios&version=1&build=\(long)", "releases: registered", 200),
+        ("/\(long)", "api: refused", 404),
+        ("/nothing?project=\(long)", "api: refused", 404),
+      ] {
+        // the refusals of all paths that vigil has not have one line a second at most
+        try server.clock.advance(seconds: 1)
+        try await expectOneShortLine("\"msg\":\"\(said)\"", status: status) {
+          try await register(path)
+        }
+      }
+      try Data().write(to: lever)
+      try await expectOneShortLine(#""path":"/api/v1/releases""#, status: 500) {
+        try await register("\(releases)=\(long)&service=ios&version=1&build=1")
+      }
+      try FileManager.default.removeItem(at: lever)
+    }
   }
 }
 
