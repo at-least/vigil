@@ -1025,10 +1025,10 @@ let launch = ReportLaunch(
 
 /// The reads here, of the agents' queries, of a deploy's look and of the daily pass, seek the rows that grow with a
 /// service's days in an index of SPEC section 4 by what each was asked: the table's step in SQLite's plan names the index
-/// and each column the seek holds to. A read is one of them only where it is in this list. Of five, each table's step is
-/// held: of a look's read of its groups (`windowGroupsQuery`), of the daily pass's of the operations and of the
-/// groups no finding names (`unnamedOperationsQuery`, `unnamedGroupsQuery`), each of which goes through the findings in
-/// one list for all it asks of, and of the two of the reports in no group (`keptUngroupedReportsQuery`,
+/// and each column the seek holds to. A read is one of them only where it is in this list. Of some, each table's step is
+/// held: of a look's read of its groups (`windowGroupsQuery`) and of the daily pass's of the operations no finding names
+/// (`unnamedOperationsQuery`, `unnamedOperationQuery`), which go through the findings in one list for all they ask of, of
+/// its reads of the groups none names (`unnamedGroupsQuery`, `unnamedGroupQuery`), and of the two of the reports in no group (`keptUngroupedReportsQuery`,
 /// `newestReportOfAnUnreadableFileQuery`).
 @Test func eachQueryReadsItsRowsThroughAnIndex() async throws {
   try await withStore { store, _ in
@@ -1244,6 +1244,16 @@ let launch = ReportLaunch(
     let ofGroups = "SEARCH groups USING INTEGER PRIMARY KEY (rowid=?)"
     let ofDeploys = "SEARCH deploys USING INDEX sqlite_autoindex_deploys_1 (release_id=?)"
     // a step under CORRELATED is run for each row of the read, and is a seek; one under LIST or MATERIALIZE once
+    let ofNamedOperations = [
+      "LIST", "SCAN findings", "LIST", "SCAN json_each VIRTUAL TABLE INDEX 1:",
+      "CORRELATED", "SEARCH judged USING PRIMARY KEY (service_id=? AND name=?)", ofDeploys,
+    ]
+    let ofNamedGroups = [
+      ofGroups, "CORRELATED",
+      "SEARCH findings USING COVERING INDEX findings_by_group (<expr>=?)", "CORRELATED",
+      "SEARCH error_minutes USING COVERING INDEX sqlite_autoindex_error_minutes_1 (group_id=?)",
+      ofDeploys,
+    ]
     let whole: [(query: SQL, plan: [String])] = [
       (
         dueDeployQuery(DeployID(rawValue: 1)),
@@ -1278,27 +1288,33 @@ let launch = ReportLaunch(
         ]
       ),
       (
-        try unnamedOperationsQuery(project: project, minutes: kept),
+        try unnamedOperationsQuery(project: project, minutes: kept, limit: 3),
         [
           "MATERIALIZE", "SEARCH \(ofOperation)", "LIST", ofServices,
           "LIST",
           "SEARCH operation_names USING COVERING INDEX sqlite_autoindex_operation_names_1 (service_id=?)",
-          "LIST", ofServices, "SCAN CONSTANT ROW",
-          "SCAN findings", "LIST", "SCAN json_each VIRTUAL TABLE INDEX 1:", "SCAN week",
-          "CORRELATED", "SEARCH judged USING PRIMARY KEY (service_id=? AND name=?)", ofDeploys,
-        ]
+          "LIST", ofServices, "SCAN CONSTANT ROW", "SCAN week",
+        ] + ofNamedOperations
       ),
       (
-        unnamedGroupsQuery(project: project, minutes: kept),
+        unnamedGroupsQuery(project: project, minutes: kept, limit: 3),
         [
           "MATERIALIZE", ofWindow, "LIST",
           "SEARCH releases USING COVERING INDEX sqlite_autoindex_releases_1 (service_id=?)",
-          "LIST", ofServices, "SCAN week", ofGroups,
-          "LIST", "SCAN findings USING COVERING INDEX findings_by_group",
-          "CORRELATED",
-          "SEARCH error_minutes USING COVERING INDEX sqlite_autoindex_error_minutes_1 (group_id=?)",
-          ofDeploys,
-        ]
+          "LIST", ofServices, "SCAN week",
+        ] + ofNamedGroups
+      ),
+      (
+        unnamedGroupQuery(group, minutes: kept),
+        [
+          "MATERIALIZE", "SEARCH \(ofGroup)", "LIST",
+          "SEARCH group_releases USING COVERING INDEX sqlite_autoindex_group_releases_1 (group_id=?)",
+          "SCAN week",
+        ] + ofNamedGroups
+      ),
+      (
+        try unnamedOperationQuery(OperationName(service: shop, name: checkout), minutes: kept),
+        ["MATERIALIZE", "SEARCH \(ofOperation)", "SCAN week"] + ofNamedOperations
       ),
     ]
     for (query, expected) in whole {
@@ -2383,8 +2399,8 @@ private let storedLook = (
             origin: service), service: service, release: release, at: now)
       }
       func weeks() throws -> [ServiceID] {
-        try tx.read.unnamedOperationWeeks(
-          project: project, fromMinute: now.minute, toMinute: now.minute
+        try tx.read.unnamedOperations(
+          project: project, minutes: now.minute...now.minute, limit: 9
         ).map(\.service)
       }
       let before = try weeks()
@@ -2426,11 +2442,8 @@ private let storedLook = (
       let new = try tx.group(
         service: service, fingerprint: "n", title: "t", outcome: .crash, release: second)
       for group in [group, new] {
-        try tx.db.execute(
-          """
-          INSERT INTO error_minutes (group_id, release_id, minute, count)
-          VALUES (\(group.rawValue), \(second.rawValue), \(now.minute), 1)
-          """)
+        _ = try tx.countErrors(
+          1, in: group, release: second, instance: "i", launch: nil, at: now)
       }
       for name in ["pay", otherOperations] {
         #expect(try tx.operationName(name, service: service) == name)
@@ -2439,30 +2452,33 @@ private let storedLook = (
             name: name, durationMicroseconds: 100_000, failed: true, overBudget: false, weight: nil,
             origin: service), service: service, release: second, at: now)
       }
-      func held(from: Int64 = now.minute) throws -> [String: Bool] {
-        var held: [String: Bool] = [:]
-        for week in try tx.read.unnamedOperationWeeks(
-          project: project, fromMinute: from, toMinute: from + 9)
-        {
-          held[week.name] = week.isJudgedByAWatchingDeploy
-        }
-        for week in try tx.read.unnamedGroupWeeks(
-          project: project, fromMinute: from, toMinute: from + 9)
-        {
-          held["group \(week.group.rawValue)"] = week.isJudgedByAWatchingDeploy
-        }
-        return held
+      let operations = ["pay", otherOperations]
+      /// What no deploy holds back and no finding names: each as the project's list has it and as it is by itself.
+      func open() throws -> [String] {
+        let minutes = now.minute...now.minute + 9
+        let listed =
+          try tx.read.unnamedGroups(project: project, minutes: minutes, limit: 9).map {
+            "group \($0.rawValue)"
+          } + tx.read.unnamedOperations(project: project, minutes: minutes, limit: 9).map(\.name)
+        let (from, to) = (now, now.adding(9 * 60_000_000))
+        let alone =
+          try [group, new].filter { try tx.read.unnamedWeek(of: $0, from: from, to: to) != nil }
+          .map { "group \($0.rawValue)" }
+          + operations.filter {
+            let operation = OperationName(service: service, name: $0)
+            return try tx.read.unnamedWeek(of: operation, from: from, to: to) != nil
+          }
+        #expect(alone.sorted() == listed.sorted())
+        return listed.sorted()
       }
-      #expect(
-        try held() == ["pay": true, otherOperations: false, "group 1": true, "group 2": true])
+      #expect(try open() == [otherOperations])
       try tx.setVerification(
         .watching(
           nextLookAt: now, waitsFor: [FindingID(rawValue: 1)], newErrorsLeftOut: .none,
           lastLook: nil),
         of: DeployID(rawValue: 2))
       // a group new in its release is opened by its next look, with the commits that may have brought it
-      #expect(
-        try held() == ["pay": false, otherOperations: false, "group 1": false, "group 2": true])
+      #expect(try open() == [otherOperations, "group 1", "pay"])
       // but by none where its last look had no room for all of its kind, whatever else it is yet to judge
       for (leftOut, isHeld) in [
         (NewErrorsLeftOut(crashesAndHangs: 1, loggedErrors: 0), false),
@@ -2471,8 +2487,7 @@ private let storedLook = (
         try tx.setVerification(
           .watching(nextLookAt: now, waitsFor: [], newErrorsLeftOut: leftOut, lastLook: nil),
           of: DeployID(rawValue: 2))
-        #expect(
-          try held() == ["pay": true, otherOperations: false, "group 1": true, "group 2": isHeld])
+        #expect(try open() == [otherOperations] + (isHeld ? [] : ["group 2"]))
       }
       try tx.setVerification(
         .watching(
@@ -2486,20 +2501,19 @@ private let storedLook = (
           operation: OperationName(service: service, name: "pay"), p95BeforeMicroseconds: 100_000,
           p95AfterMicroseconds: 400_000, runs: Sampled(records: 500)),
         deploy: DeployID(rawValue: 1), look: evidence, by: "vigil", at: now)
-      #expect(try held()["pay"] == false)
+      #expect(try open() == [otherOperations, "group 1", "pay"])
       // what came before its deploy's minute is in none of its windows, so no verdict is left to judge it
       try tx.db.execute("UPDATE deploys SET at = \(now.adding(60_000_000).rawValue) WHERE id = 2")
-      #expect(try held()["group 2"] == false)
+      #expect(try open().contains("group 2"))
       try tx.setVerification(.made(firstLookAt: now), of: DeployID(rawValue: 2))
-      let heldByTheWait = try held().filter(\.value).keys.sorted()
-      #expect(heldByTheWait.isEmpty)
+      let all = [otherOperations, "group 1", "group 2", "pay"]
+      #expect(try open() == all)
       // nor is one judged by a deploy that has decided
       try tx.db.execute("UPDATE deploys SET at = \(now.rawValue) WHERE id = 2")
-      #expect(try held()["group 2"] == true)
+      #expect(try !open().contains("group 2"))
       try tx.setVerification(
         .decided(verdict: .pass, evidence: evidence, found: .nothing), of: DeployID(rawValue: 2))
-      let heldByTheDecided = try held().filter(\.value).keys.sorted()
-      #expect(heldByTheDecided.isEmpty)
+      #expect(try open() == all)
       let failures = FindingSubject.operation(service: service, name: "pay", rule: .failureRate)
       #expect(try tx.read.latestFinding(project: project, subject: failures) == nil)
       // the failures a week found and those a verdict finds are one fault, so one finding
@@ -2508,7 +2522,7 @@ private let storedLook = (
         Untracked(
           subject: .operation(service: service, name: "pay"), events: 1, exposure: .whole(4),
           from: now, to: now), by: "vigil", at: now)
-      #expect(try held()["pay"] == nil)
+      #expect(try !open().contains("pay"))
       #expect(
         try tx.read.latestFinding(project: project, subject: failures)?.id == FindingID(rawValue: 2)
       )

@@ -126,12 +126,10 @@ extension ReadTx {
 
   /// The units of the service's exposure in the minutes, over all its releases.
   public func exposedUnits(service: ServiceID, minutes: ClosedRange<Int64>) throws -> Counted {
+    let everyRelease: SQL = "SELECT id FROM releases WHERE service_id = \(service.rawValue)"
     guard
       let row = try db.row(
-        """
-        SELECT \(sql: exposureSums) FROM exposure_minutes WHERE service_id = \(service.rawValue)
-        AND minute BETWEEN \(minutes.lowerBound) AND \(minutes.upperBound)
-        """)
+        exposureQuery(service: service, releases: everyRelease, minutes: minutes))
     else {
       fatalError(
         "the sums of a service's exposure answered no row, where an aggregate with no GROUP BY answers one"

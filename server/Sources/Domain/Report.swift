@@ -77,8 +77,9 @@ public enum Outcome: String, Equatable, Sendable, Codable, CaseIterable {
   case loggedError
 }
 
-/// What findings' places are parted by (`Settling`, `untrackedToOpen`), first the one that waits behind no other: an app
-/// that logs many errors, or whose operations fail often, holds no crash back.
+/// What findings' places are parted by (`Settling`, and the daily pass's queries `unnamedGroups` and `unnamedOperations`),
+/// first the one that waits behind no other: an app that logs many errors, or whose operations fail often, holds no
+/// crash back.
 public enum FaultKind: Int, Equatable, Sendable, CaseIterable {
   case crashOrHang, loggedError, operation
 

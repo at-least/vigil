@@ -737,71 +737,11 @@ func decidedDeploy(
       == "No deploy's release registered the commit. Was it merged and released?")
 }
 
-func week(_ group: Int64, events: Int, installs: Int) -> Untracked {
+private func week(_ group: Int64, events: Int, installs: Int) -> Untracked {
   Untracked(
     subject: .group(
       GroupID(rawValue: group), installs: GroupInstalls(installs: installs, isAtLeast: false)),
     events: events, exposure: .whole(100), from: hours(-168), to: now)
-}
-
-func groupOf(_ week: Untracked) -> Int64? {
-  if case .group(let group, _) = week.subject { group.rawValue } else { nil }
-}
-
-/// An app whose operations fail often holds no crash and no logged error back.
-@Test func theDailyRuleOpensOperationsAfterGroups() {
-  let operation = Untracked(
-    subject: .operation(service: ServiceID(rawValue: 1), name: "checkout"), events: 900,
-    exposure: .whole(1_000), from: hours(-168), to: now)
-  let candidates = [
-    UntrackedCandidate(week: operation, kind: .operation, isJudgedByAWatchingDeploy: false),
-    UntrackedCandidate(
-      week: week(1, events: 1, installs: 1), kind: .loggedError, isJudgedByAWatchingDeploy: false),
-    UntrackedCandidate(
-      week: week(2, events: 1, installs: 1), kind: .crashOrHang, isJudgedByAWatchingDeploy: false),
-  ]
-  #expect(untrackedToOpen(candidates, openUntracked: 0).map(groupOf) == [2, 1, nil])
-  #expect(untrackedToOpen(candidates, openUntracked: 1).map(groupOf) == [2, 1])
-}
-
-@Test func untrackedGroupsOpenMostEventsFirstThreeAtATime() {
-  let candidates = [
-    // one event of one install is enough
-    UntrackedCandidate(
-      week: week(1, events: 1, installs: 1), kind: .crashOrHang, isJudgedByAWatchingDeploy: false),
-    UntrackedCandidate(
-      week: week(2, events: 0, installs: 0), kind: .crashOrHang, isJudgedByAWatchingDeploy: false),
-    UntrackedCandidate(
-      week: week(3, events: 50, installs: 5), kind: .crashOrHang, isJudgedByAWatchingDeploy: true),
-    UntrackedCandidate(
-      week: week(4, events: 10, installs: 5), kind: .crashOrHang, isJudgedByAWatchingDeploy: false
-    ),
-    UntrackedCandidate(
-      week: week(5, events: 10, installs: 2), kind: .crashOrHang, isJudgedByAWatchingDeploy: false
-    ),
-    UntrackedCandidate(
-      week: week(6, events: 11, installs: 1), kind: .crashOrHang, isJudgedByAWatchingDeploy: false
-    ),
-  ]
-  #expect(untrackedToOpen(candidates, openUntracked: 0).compactMap(groupOf) == [6, 4, 5])
-  #expect(untrackedToOpen(candidates, openUntracked: 2).compactMap(groupOf) == [6])
-  #expect(untrackedToOpen(candidates, openUntracked: 3).isEmpty)
-  #expect(
-    untrackedToOpen(Array(candidates.prefix(2)), openUntracked: 0).compactMap(groupOf) == [1])
-}
-
-@Test func theDailyRuleOpensCrashesBeforeLoggedErrors() {
-  let candidates = [
-    UntrackedCandidate(
-      week: week(1, events: 500, installs: 9), kind: .loggedError, isJudgedByAWatchingDeploy: false
-    ),
-    UntrackedCandidate(
-      week: week(2, events: 2, installs: 1), kind: .crashOrHang, isJudgedByAWatchingDeploy: false),
-    UntrackedCandidate(
-      week: week(3, events: 40, installs: 3), kind: .loggedError, isJudgedByAWatchingDeploy: false),
-  ]
-  #expect(untrackedToOpen(candidates, openUntracked: 0).compactMap(groupOf) == [2, 1, 3])
-  #expect(untrackedToOpen(candidates, openUntracked: 2).compactMap(groupOf) == [2])
 }
 
 @Test func aRegressionMeetsTheNewestFindingOfItsSubject() {

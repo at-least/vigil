@@ -390,7 +390,7 @@ private let hour: Int64 = 3_600_000_000
   }
 }
 
-private let nothingSeen = Evidence(
+let nothingSeen = Evidence(
   service: .app, lookedAt: now, before: Exposure(units: .whole(0), crashed: .whole(0)),
   after: Exposure(units: .whole(0), crashed: .whole(0)), unitsToDecide: Sampled(records: 100),
   unsymbolicated: .none, pendingReports: 0)

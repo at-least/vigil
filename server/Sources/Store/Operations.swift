@@ -27,15 +27,6 @@ public struct CountedOperation: Equatable, Sendable {
   }
 }
 
-/// An operation no finding named, with its counts over a week.
-public struct OperationWeek: Equatable, Sendable {
-  public var service: ServiceID
-  public var name: String
-  public var counts: OperationCounts
-  /// It has problems in a release whose deploy, no baseline, may yet open a finding of it (`isYetToJudge`).
-  public var isJudgedByAWatchingDeploy: Bool
-}
-
 /// One release's operations of a name, as a brief lists them.
 public struct OperationOfRelease: Equatable, Sendable {
   public var version: String
@@ -236,27 +227,47 @@ func originRunsQuery(where rows: SQL) -> SQL {
   """
 }
 
-/// The read of the operations of `ReadTx.unnamedOperationWeeks`, in the transaction the daily pass opens findings in. The
-/// week's names with a problem are read first, and by themselves, and the findings once, for the names to take from them.
-func unnamedOperationsQuery(project: ProjectID, minutes: ClosedRange<Int64>) throws -> SQL {
+/// The operations that no finding of their failures names and no watching deploy is yet to judge, of those with a problem
+/// in the minutes among `rows` of `operation_minutes`, as the daily pass takes them: the most problems first, then by
+/// service and name. Those past the cap are one operation, which no deploy's verdict judges.
+private func unnamedOperationsQuery(among rows: SQL, minutes: ClosedRange<Int64>, limit: Int) throws
+  -> SQL
+{
   """
-  WITH week AS MATERIALIZED (SELECT service_id, name FROM operation_minutes
-  WHERE service_id IN (\(sql: servicesOf(project)))
-  AND name IN (SELECT name FROM operation_names WHERE service_id IN (\(sql: servicesOf(project)))
-  UNION SELECT \(otherOperations))
-  AND minute BETWEEN \(minutes.lowerBound) AND \(minutes.upperBound)
-  GROUP BY service_id, name HAVING SUM(problems) > 0
-  EXCEPT SELECT json_extract(subject, '$.operation.service'), json_extract(subject, '$.operation.name') FROM findings
+  WITH week AS MATERIALIZED (SELECT service_id, name, SUM(problems) AS problems FROM operation_minutes
+  WHERE \(sql: rows) AND minute BETWEEN \(minutes.lowerBound) AND \(minutes.upperBound)
+  GROUP BY service_id, name HAVING SUM(problems) > 0)
+  SELECT service_id, name FROM week WHERE (service_id, name) NOT IN (
+  SELECT json_extract(subject, '$.operation.service'), json_extract(subject, '$.operation.name') FROM findings
   WHERE json_extract(subject, '$.operation.rule')
     IN (SELECT value FROM json_each(\(try storedJSON(OperationRule.untracked.ofTheSameFault)))))
-  SELECT service_id, name,
-  name <> \(otherOperations) AND EXISTS (SELECT 1 FROM deploys JOIN operation_minutes AS judged
+  AND (name = \(otherOperations) OR NOT EXISTS (SELECT 1 FROM deploys JOIN operation_minutes AS judged
   ON judged.release_id = deploys.release_id WHERE judged.service_id = week.service_id
   AND judged.name = week.name AND judged.problems > 0 AND deploys.previous_id IS NOT NULL
   AND judged.minute >= \(sql: firstMinuteJudged)
-  AND \(sql: isYetToJudge)) AS judged
-  FROM week ORDER BY service_id, name
+  AND \(sql: isYetToJudge)))
+  ORDER BY week.problems DESC, service_id, name LIMIT \(limit)
   """
+}
+
+/// The read of `ReadTx.unnamedOperations`: the names of operations are sought first, as the table's key has them before
+/// the minute.
+func unnamedOperationsQuery(project: ProjectID, minutes: ClosedRange<Int64>, limit: Int) throws
+  -> SQL
+{
+  try unnamedOperationsQuery(
+    among: """
+      service_id IN (\(sql: servicesOf(project)))
+      AND name IN (SELECT name FROM operation_names WHERE service_id IN (\(sql: servicesOf(project)))
+      UNION SELECT \(otherOperations))
+      """, minutes: minutes, limit: limit)
+}
+
+/// The read of `ReadTx.unnamedWeek` of an operation, in the transaction the daily pass opens its finding in.
+func unnamedOperationQuery(_ operation: OperationName, minutes: ClosedRange<Int64>) throws -> SQL {
+  try unnamedOperationsQuery(
+    among: "service_id = \(operation.service.rawValue) AND name = \(operation.name)",
+    minutes: minutes, limit: 1)
 }
 
 /// The reads of `ReadTx.newestPastTheOperationNames`.
@@ -404,24 +415,31 @@ extension ReadTx {
       problems: WholeCount(problems: try sums["problems"]), durations: durations)
   }
 
-  /// The project's operations no finding of their failures named with a problem in the minutes from `fromMinute` to `toMinute`, by
-  /// service and name. Those past the cap are one operation, which no deploy's verdict judges.
-  public func unnamedOperationWeeks(project: ProjectID, fromMinute: Int64, toMinute: Int64) throws
-    -> [OperationWeek]
+  /// The first `limit` of the project's operations with a problem in the minutes that the daily pass is to open findings
+  /// of: those no finding of their failures names and no watching deploy is yet to judge, in the order it opens them.
+  func unnamedOperations(project: ProjectID, minutes: ClosedRange<Int64>, limit: Int) throws
+    -> [OperationName]
   {
-    try db.rows(
-      unnamedOperationsQuery(project: project, minutes: fromMinute...toMinute)
-    ).map { row in
-      let service: ServiceID = try row.raw("service_id")
-      let name: String = try row["name"]
-      return OperationWeek(
-        service: service, name: name,
-        counts: try operationCounts(
-          where: """
-            service_id = \(service.rawValue) AND name = \(name)
-            AND minute BETWEEN \(fromMinute) AND \(toMinute)
-            """), isJudgedByAWatchingDeploy: try row["judged"])
+    try db.rows(unnamedOperationsQuery(project: project, minutes: minutes, limit: limit)).map {
+      OperationName(service: try $0.raw("service_id"), name: try $0["name"])
     }
+  }
+
+  /// The operation's week from `from` to `to`, while it is one of `unnamedOperations`: nil once a finding of its failures
+  /// names it or a deploy is to judge it.
+  func unnamedWeek(of operation: OperationName, from: Timestamp, to: Timestamp) throws
+    -> Untracked?
+  {
+    let minutes = from.minute...to.minute
+    guard try db.row(unnamedOperationQuery(operation, minutes: minutes)) != nil else { return nil }
+    let counts = try operationCounts(
+      where: """
+        service_id = \(operation.service.rawValue) AND name = \(operation.name)
+        AND minute BETWEEN \(minutes.lowerBound) AND \(minutes.upperBound)
+        """)
+    return Untracked(
+      subject: .operation(service: operation.service, name: operation.name),
+      events: counts.problems.problems, exposure: counts.count, from: from, to: to)
   }
 
   /// The names of the service's operations past `maxOperationNames` that came last, newest first, at most `limit`; nil

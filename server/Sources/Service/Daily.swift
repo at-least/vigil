@@ -14,45 +14,23 @@ public enum DailyDeed: Sendable {
 }
 
 extension Service {
-  /// Once a day: opens the untracked findings, in a write transaction, then sweeps what is past its keeping, the rows
-  /// in a transaction of their own before their days' files. `did` is told each deed once it is committed, so where a
-  /// later step throws, those before it are said all the same.
+  /// Once a day: opens the untracked findings, a project's in a write transaction, then sweeps what is past its keeping,
+  /// the rows in a transaction of their own before their days' files. `did` is told each deed once it is committed, so
+  /// where a later step throws, those before it are said all the same.
   public func dailyPass(now: Timestamp, did: (DailyDeed) -> Void) async throws {
-    let weekFrom = now.adding(-untrackedWeek)
-    let opened = try await store.write { tx in
-      var opened: [(project: String, finding: FindingID, subject: Untracked.Subject)] = []
-      for project in try tx.read.projects() {
-        let groups = try tx.read.unnamedGroupWeeks(
-          project: project.id, fromMinute: weekFrom.minute, toMinute: now.minute
-        ).map {
-          UntrackedCandidate(
-            week: Untracked(
-              subject: .group($0.group, installs: $0.installs), events: $0.events,
-              exposure: $0.units, from: weekFrom, to: now),
-            kind: FaultKind(ofGroup: $0.outcome),
-            isJudgedByAWatchingDeploy: $0.isJudgedByAWatchingDeploy)
+    for project in try await store.read({ tx in try tx.projects() }) {
+      let candidates = try await store.read { tx in
+        try tx.untrackedCandidates(
+          of: project.id, from: now.adding(-untrackedWeek), to: now, mostOpen: untrackedPerProject)
+      }
+      if !candidates.isEmpty {
+        let opened = try await store.write { tx in
+          try tx.openUntracked(candidates, mostOpen: untrackedPerProject, by: vigil)
         }
-        let operations = try tx.read.unnamedOperationWeeks(
-          project: project.id, fromMinute: weekFrom.minute, toMinute: now.minute
-        ).map {
-          UntrackedCandidate(
-            week: Untracked(
-              subject: .operation(service: $0.service, name: $0.name),
-              events: $0.counts.problems.problems, exposure: $0.counts.count, from: weekFrom,
-              to: now),
-            kind: .operation, isJudgedByAWatchingDeploy: $0.isJudgedByAWatchingDeploy)
-        }
-        let toOpen = untrackedToOpen(
-          groups + operations, openUntracked: try tx.read.openUntrackedCount(project: project.id))
-        for week in toOpen {
-          let finding = try tx.openUntracked(project: project.id, week, by: vigil, at: now)
-          opened.append((project.slug, finding, week.subject))
+        for one in opened {
+          did(.opened(project: project.slug, finding: one.finding, subject: one.subject))
         }
       }
-      return opened
-    }
-    for one in opened {
-      did(.opened(project: one.project, finding: one.finding, subject: one.subject))
     }
     let (eventsBefore, aggregatesBefore) = sweepBounds(
       now: now, watching: try await store.read { tx in try tx.watchingDeploys() })

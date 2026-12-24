@@ -2,17 +2,15 @@ public import Domain
 import Foundation
 import OneSQLite
 
-/// A group no finding named, with its counts over a week.
-public struct GroupWeek: Equatable, Sendable {
-  public var group: GroupID
-  public var events: Int
-  public var installs: GroupInstalls
-  /// Its service's exposure over the week: an app's sessions, a server's root operations.
-  public var units: Counted
-  /// A crash, a hang or a logged error.
-  public var outcome: Outcome
-  /// It has events in a release whose deploy, no baseline, may yet open a finding of it (`isYetToJudge`, `isYetToOpenItsNew`).
-  public var isJudgedByAWatchingDeploy: Bool
+/// The groups and the operations of a project's week to open untracked findings of, in the order they are opened in.
+public struct UntrackedCandidates: Equatable, Sendable {
+  var project: ProjectID
+  var from: Timestamp
+  var to: Timestamp
+  var groups: [GroupID] = []
+  var operations: [OperationName] = []
+
+  public var isEmpty: Bool { groups.isEmpty && operations.isEmpty }
 }
 
 /// What one sweep deleted.
@@ -46,52 +44,92 @@ let isLoggedError: SQL = "groups.outcome = \(Outcome.loggedError.rawValue)"
 /// installs met before that is in no window, and no verdict judges it.
 let firstMinuteJudged: SQL = "deploys.at / 60000000"
 
-/// The read of the groups of `ReadTx.unnamedGroupWeeks`, in the transaction the daily pass opens findings in. The groups
-/// with events in the week are read first, and by themselves, and the findings once for all of them.
-func unnamedGroupsQuery(project: ProjectID, minutes: ClosedRange<Int64>) -> SQL {
+/// The groups that no finding names and no watching deploy is yet to judge, of those with events in the minutes among
+/// `rows` of `error_minutes`, as the daily pass takes them: crashes and hangs before logged errors, then the most events
+/// first, then the oldest. Those events are added up first, and by themselves; the `+` lets a finding be sought in
+/// `findings_by_group`, whose values are of no column.
+private func unnamedGroupsQuery(among rows: SQL, minutes: ClosedRange<Int64>, limit: Int) -> SQL {
   """
   WITH week AS MATERIALIZED (SELECT group_id, SUM(count) AS events FROM error_minutes
-  WHERE release_id IN (SELECT id FROM releases WHERE service_id IN (\(sql: servicesOf(project))))
-  AND minute BETWEEN \(minutes.lowerBound) AND \(minutes.upperBound) GROUP BY group_id)
-  SELECT groups.id, groups.service_id, groups.outcome, week.events,
-  EXISTS (SELECT 1 FROM error_minutes JOIN deploys ON deploys.release_id = error_minutes.release_id
+  WHERE \(sql: rows) AND minute BETWEEN \(minutes.lowerBound) AND \(minutes.upperBound) GROUP BY group_id)
+  SELECT groups.id, groups.service_id, week.events FROM week JOIN groups ON groups.id = week.group_id
+  WHERE NOT EXISTS (SELECT 1 FROM findings WHERE json_extract(subject, '$.group.id') = +groups.id)
+  AND NOT EXISTS (SELECT 1 FROM error_minutes JOIN deploys ON deploys.release_id = error_minutes.release_id
   WHERE error_minutes.group_id = groups.id AND deploys.previous_id IS NOT NULL
   AND error_minutes.minute >= \(sql: firstMinuteJudged)
   AND CASE WHEN groups.first_release_id = deploys.release_id THEN \(sql: isYetToOpenItsNew)
-  ELSE \(sql: isYetToJudge) END) AS judged
-  FROM week JOIN groups ON groups.id = week.group_id
-  WHERE groups.id NOT IN (SELECT json_extract(subject, '$.group.id') FROM findings
-  WHERE json_extract(subject, '$.group.id') IS NOT NULL)
-  ORDER BY groups.id
+  ELSE \(sql: isYetToJudge) END)
+  ORDER BY \(sql: isLoggedError), week.events DESC, groups.id LIMIT \(limit)
   """
 }
 
+/// The read of `ReadTx.unnamedGroups`.
+func unnamedGroupsQuery(project: ProjectID, minutes: ClosedRange<Int64>, limit: Int) -> SQL {
+  unnamedGroupsQuery(
+    among:
+      "release_id IN (SELECT id FROM releases WHERE service_id IN (\(sql: servicesOf(project))))",
+    minutes: minutes, limit: limit)
+}
+
+/// The read of `ReadTx.unnamedWeek` of a group, in the transaction the daily pass opens its finding in.
+func unnamedGroupQuery(_ group: GroupID, minutes: ClosedRange<Int64>) -> SQL {
+  unnamedGroupsQuery(
+    among: """
+      group_id = \(group.rawValue)
+      AND release_id IN (SELECT release_id FROM group_releases WHERE group_id = \(group.rawValue))
+      """, minutes: minutes, limit: 1)
+}
+
 extension ReadTx {
-  /// The project's groups no finding named with events in the minutes from `fromMinute` to `toMinute`, by id.
-  public func unnamedGroupWeeks(project: ProjectID, fromMinute: Int64, toMinute: Int64) throws
-    -> [GroupWeek]
+  /// The project's first groups and operations of the week from `from` to `to` to open findings of, as many as it has
+  /// room for under `mostOpen`, in the order of `FaultKind`; where it has none, none of its week is read. An existing
+  /// crash is an agent's work as much as a new one: `mostOpen` bounds the backlog, not a threshold of age or count.
+  public func untrackedCandidates(
+    of project: ProjectID, from: Timestamp, to: Timestamp, mostOpen: Int
+  ) throws -> UntrackedCandidates {
+    let minutes = from.minute...to.minute
+    var candidates = UntrackedCandidates(project: project, from: from, to: to)
+    let room = mostOpen - (try openUntrackedCount(project: project))
+    if room > 0 {
+      candidates.groups = try unnamedGroups(project: project, minutes: minutes, limit: room)
+    }
+    let left = room - candidates.groups.count
+    if left > 0 {
+      candidates.operations = try unnamedOperations(project: project, minutes: minutes, limit: left)
+    }
+    return candidates
+  }
+
+  /// The first `limit` of the project's groups with events in the minutes that the daily pass is to open findings of:
+  /// those no finding names and no watching deploy is yet to judge, in the order it opens them.
+  func unnamedGroups(project: ProjectID, minutes: ClosedRange<Int64>, limit: Int) throws
+    -> [GroupID]
   {
-    // lookup: a service's exposure of the week, one read for all its groups
-    var unitsOf: [ServiceID: Counted] = [:]
-    return try db.rows(
-      unnamedGroupsQuery(project: project, minutes: fromMinute...toMinute)
-    ).map { row in
-      let service: ServiceID = try row.raw("service_id")
-      let read =
-        try unitsOf[service] ?? exposedUnits(service: service, minutes: fromMinute...toMinute)
-      unitsOf[service] = read
-      return GroupWeek(
-        group: try row.raw("id"), events: try row["events"],
-        installs: try groupInstalls(
-          try row.raw("id"),
-          hours: fromMinute.floorDivided(by: 60)...toMinute.floorDivided(by: 60)),
-        units: read,
-        outcome: try row.raw("outcome"), isJudgedByAWatchingDeploy: try row["judged"])
+    try db.rows(unnamedGroupsQuery(project: project, minutes: minutes, limit: limit)).map {
+      try $0.raw("id")
+    }
+  }
+
+  /// The group's week from `from` to `to`, while it is one of `unnamedGroups`: nil once a finding names it or a deploy
+  /// is to judge it.
+  func unnamedWeek(of group: GroupID, from: Timestamp, to: Timestamp) throws -> Untracked? {
+    let minutes = from.minute...to.minute
+    return try db.row(unnamedGroupQuery(group, minutes: minutes)).map { row in
+      Untracked(
+        subject: .group(
+          group,
+          installs: try groupInstalls(
+            group,
+            hours: minutes.lowerBound.floorDivided(by: 60)...minutes.upperBound.floorDivided(by: 60)
+          )),
+        events: try row["events"],
+        exposure: try exposedUnits(service: try row.raw("service_id"), minutes: minutes),
+        from: from, to: to)
     }
   }
 
   /// The project's open untracked findings.
-  public func openUntrackedCount(project: ProjectID) throws -> Int {
+  func openUntrackedCount(project: ProjectID) throws -> Int {
     try db.value(
       """
       SELECT COUNT(*) FROM findings WHERE project_id = \(project.rawValue)
@@ -107,6 +145,21 @@ extension ReadTx {
 }
 
 extension WriteTx {
+  /// Opens the findings of the candidates at the end of their week, each looked at again: since they were read a deploy
+  /// may have been made that is to judge one, or an agent may have reopened a finding.
+  public func openUntracked(_ candidates: UntrackedCandidates, mostOpen: Int, by author: String)
+    throws -> [(finding: FindingID, subject: Untracked.Subject)]
+  {
+    let (project, from, to) = (candidates.project, candidates.from, candidates.to)
+    let room = max(0, mostOpen - (try read.openUntrackedCount(project: project)))
+    let weeks =
+      try candidates.groups.compactMap { try read.unnamedWeek(of: $0, from: from, to: to) }
+      + candidates.operations.compactMap { try read.unnamedWeek(of: $0, from: from, to: to) }
+    return try weeks.prefix(room).map { week in
+      (try openUntracked(project: project, week, by: author, at: to), week.subject)
+    }
+  }
+
   /// Deletes reports, their launches, operations, lines and batches that arrived before `eventsBefore`; the counts of the minutes before
   /// `aggregatesBefore` (installs by its hour) and the tool calls and the services' rows of the days before its day. A body's file is left for
   /// its day's directory to take.
