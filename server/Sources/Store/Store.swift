@@ -17,17 +17,19 @@ public final class Store: Sendable {
     do {
       database = try SQLiteDatabase(path: path, file: .mustExist)
     } catch .noFile {
-      throw StoreError.noFile
+      throw StoreError.noFile(path: path)
     } catch .logWithoutDatabase(_, let log) {
-      throw StoreError.logWithoutDatabase(log: log)
+      throw StoreError.logWithoutDatabase(path: path, log: log)
     } catch .emptyFile {
-      throw StoreError.notADatabase
+      throw StoreError.notADatabase(path: path)
     } catch .cannotOpen(_, let failure) where failure.isNotADatabase {
-      throw StoreError.notADatabase
+      throw StoreError.notADatabase(path: path)
     }
     do {
       let version = try await database.read { tx in try tx.value("PRAGMA user_version") ?? 0 }
-      guard version == schemaVersion else { throw StoreError.otherSchema(version: version) }
+      guard version == schemaVersion else {
+        throw StoreError.otherSchema(path: path, version: version)
+      }
     } catch {
       await database.close()
       throw error
@@ -53,9 +55,9 @@ public final class Store: Sendable {
       }
       await database.close()
     } catch SQLiteError.fileExists {
-      throw StoreError.fileExists
+      throw StoreError.fileExists(path: path)
     } catch SQLiteError.logWithoutDatabase(_, let log) {
-      throw StoreError.logWithoutDatabase(log: log)
+      throw StoreError.logWithoutDatabase(path: path, log: log)
     } catch {
       deleteHalfMade(at: path)
       throw error

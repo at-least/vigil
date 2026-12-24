@@ -20,8 +20,8 @@ private func call(
   var made: DeployID?
   for install in installs {
     let id = "00000000-0000-4000-8000-00000000000\(install)"
-    let (_, deploy) = try await service.settings(
-      for: plan(
+    let (_, deploy) = try await service.recordInstall(
+      answeringSettingsFor: plan(
         API.GetSettings.Input(
           installID: id, version: version, build: "1", environment: .production,
           platform: .ios(API.IOSBuild(executableUUID: id, appBinaries: [])))), project: shop,

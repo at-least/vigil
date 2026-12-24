@@ -272,8 +272,8 @@ struct IngestHandler: OneRPCSignedInHandler {
       throw .refused(APIError(error))
     }
     do throws(IngestFailure) {
-      let (settings, deploy) = try await routes.service.settings(
-        for: plan, project: project.id, now: time)
+      let (settings, deploy) = try await routes.service.recordInstall(
+        answeringSettingsFor: plan, project: project.id, now: time)
       journal(
         SettingsAnswered(
           project: project.slug, service: plan.service.rawValue,
@@ -358,7 +358,7 @@ extension APIError {
     case .rateNotHeld(let parameter, let value):
       self = .parameter(
         .invalid, parameter,
-        "\(parameter) is \(value), a rate the service has not held in the last two days: send at the rate "
+        "\(parameter) is \(value), a rate the service has not held in the last \(rateHeldFor / 86_400_000_000) days: send at the rate "
           + "GetSettings answers")
     case .notAnID(let parameter, let value, let hexDigits):
       self = .parameter(

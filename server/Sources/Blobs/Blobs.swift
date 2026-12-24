@@ -76,26 +76,61 @@ public enum DatedBody: String, Sendable, CaseIterable {
   case reports
 }
 
-/// A folder could not be flushed to the disk, so what was made or renamed in it may not outlast a power loss.
-public struct FlushFailed: Error {
-  public var path: String
-  public var errno: Int32
+/// The system's words for a call that failed.
+public func errorWords(_ code: Int32) -> String {
+  unsafe "\(String(cString: strerror(code))) (errno \(code))"
 }
 
-public struct RenameFailed: Error {
+/// A file or a folder under `BLOB_DIR` that the system failed. Its description names the path, what was tried and what to
+/// do, and is what Foundation gives for the error's words too, which the refusals of `BLOB_DIR` say.
+public protocol BlobError: LocalizedError, CustomStringConvertible {}
+
+extension BlobError {
+  public var errorDescription: String? { description }
+}
+
+/// A folder could not be flushed to the disk, so what was made or renamed in it may not outlast a power loss.
+public struct FlushFailed: BlobError {
   public var path: String
   public var errno: Int32
+
+  public var description: String {
+    "the folder \(path) could not be flushed to the disk (open and fsync): \(errorWords(errno)). What was made in it may be "
+      + "lost with the power, so it is not taken for stored: look at the disk that holds it (df, and dmesg for its "
+      + "errors), and at whether the user vigil runs as may read the folder"
+  }
+}
+
+public struct RenameFailed: BlobError {
+  public var path: String
+  public var errno: Int32
+
+  public var description: String {
+    "a file written whole beside \(path) could not be renamed to it: \(errorWords(errno)). What stood there stands: look at "
+      + "what is at the path, where a folder takes no file's name, and at whether the user vigil runs as may write its "
+      + "folder"
+  }
 }
 
 /// The root could not be opened or locked: no answer to whether another process holds it.
-public struct HoldFailed: Error {
+public struct HoldFailed: BlobError {
   public var path: String
   public var errno: Int32
+
+  public var description: String {
+    "the folder \(path) could not be opened and locked (flock), so whether another vigil runs on it is not known: "
+      + "\(errorWords(errno)). Look at whether the user vigil runs as may read the folder, and give one on a filesystem "
+      + "that takes locks"
+  }
 }
 
 /// The system gave no size for a file that is there.
-public struct NoSize: Error {
+public struct NoSize: BlobError {
   public var path: String
+
+  public var description: String {
+    "the system gave no size for the file \(path), and no reason: look at the filesystem that holds it (dmesg has its errors)"
+  }
 }
 
 /// A body that is whole on the disk under a temporary name, and under its key once it is placed.

@@ -113,8 +113,11 @@ extension Service {
     }
   }
 
-  /// Answers a server's process its settings, its production release a deploy when no record of it came first.
-  public func settings(for process: PlannedProcess, project: ProjectID, now: Timestamp)
+  /// Records a server's process, making the service, its release and its host where they are not there, and the production
+  /// release a deploy when no record of it came first, and answers its settings.
+  public func recordProcess(
+    answeringSettingsFor process: PlannedProcess, project: ProjectID, now: Timestamp
+  )
     async throws -> (ServerSettingsAnswer, deploy: DeployID?)
   {
     try await store.write { tx in

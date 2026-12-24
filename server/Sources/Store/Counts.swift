@@ -4,7 +4,7 @@ import OneSQLite
 
 /// A row a write needs is gone (another process, `project delete`, removed it since it was read), or a read took too
 /// long.
-public enum StoreError: Error, Equatable, Sendable {
+public enum StoreError: Error, Equatable, Sendable, CustomStringConvertible {
   case noDeploy(DeployID)
   /// A read ran past its time limit and was interrupted.
   case timedOut(Duration)
@@ -13,20 +13,56 @@ public enum StoreError: Error, Equatable, Sendable {
   /// DATABASE_FAILS_WHILE's file is there: the tests' failing database.
   case failingByLever(path: String)
   /// No file is at the path a database is opened at.
-  case noFile
+  case noFile(path: String)
   /// The file at the path is missing or empty, and the log (`-wal`) of the database that was there, which may hold its last
   /// writes, stands at `log`: beside the target, where a link is at the path. Nothing was touched.
-  case logWithoutDatabase(log: String)
+  case logWithoutDatabase(path: String, log: String)
   /// Something is at the path a new database is made at.
-  case fileExists
+  case fileExists(path: String)
   /// The file at the path is not SQLite's, or is empty with no log beside it.
-  case notADatabase
+  case notADatabase(path: String)
   /// The database is of another schema than this code's: 0 of a file vigil did not make.
-  case otherSchema(version: Int)
+  case otherSchema(path: String, version: Int)
   /// A report of a batch that is stored once has a dedupe key that is stored already: the batch is not stored.
   case storedTwice(dedupeKey: String)
   /// A column holds no value of the type it stores.
   case unknownValue(column: String, type: String)
+
+  public var description: String {
+    switch self {
+    case .noDeploy(let deploy):
+      "the database has no deploy \(deploy.rawValue), which a look or its write was of: its project was deleted meanwhile "
+        + "(vigil-admin project delete), and then nothing is to be done"
+    case .timedOut(let limit):
+      "a read of the database ran past its limit of \(limit) and was interrupted: ask for less at once, or look at what else "
+        + "the machine does"
+    case .noReader(let waited):
+      "every reader of the database was held for the \(waited) that a read may wait, so it never ran: ask again, and look at "
+        + "what else asks if it comes again"
+    case .failingByLever(let path):
+      "the database fails as the file \(path) is there, the tests' lever DATABASE_FAILS_WHILE: delete the file, and leave the "
+        + "setting out where no test runs"
+    case .noFile(let path):
+      "no file is at \(path), where a database was to be opened: give the path of the one vigil made, or make one there "
+        + "(vigil-admin init)"
+    case .logWithoutDatabase(let path, let log):
+      "the database at \(path) is missing or empty, and its log \(log), which may hold its last writes, is there: nothing was "
+        + "touched. Put the database back beside its log, or move the log away to begin anew"
+    case .fileExists(let path):
+      "a database was to be made at \(path), and something is there, which is not touched: give another path, or move it away"
+    case .notADatabase(let path):
+      "the file at \(path) is no SQLite database, or is empty: give the path of the one vigil made, or put its file back"
+    case .otherSchema(let path, let version):
+      "the database at \(path) is of schema \(version), 0 where vigil did not make it, and this vigil reads \(schemaVersion) "
+        + "alone: run the vigil that made it"
+    case .storedTwice(let key):
+      "a report of a batch not stored before has the key \(key), which a stored one has: the batch is not stored. The key is "
+        + "made of the batch's id and the record's place in it, so look at who sends two batches of one id"
+    case .unknownValue(let column, let type):
+      "a row's \(column) holds what is no \(type): another version of vigil or a hand wrote it, or the file is damaged "
+        + "(PRAGMA integrity_check says so). Look at the values of that column"
+    }
+  }
 }
 
 /// What an upsert sets the count `column` of problems to: the row's with what was to be inserted, `maxStoredCount` at the

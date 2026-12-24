@@ -195,9 +195,12 @@ extension Service {
     }
   }
 
-  /// Answers an install's settings, counting it among its release's installs when production: every install, sampled
-  /// or not, names each release it runs here once, which the deploy rule reads.
-  public func settings(for plan: SettingsPlan, project: ProjectID, now: Timestamp)
+  /// Records that an install runs a release, making the service and the release where they are not there and counting the
+  /// install among the release's when production, and answers its settings: every install, sampled or not, names each
+  /// release it runs here once, which the deploy rule reads.
+  public func recordInstall(
+    answeringSettingsFor plan: SettingsPlan, project: ProjectID, now: Timestamp
+  )
     async throws(IngestFailure) -> (ServiceSettings, deploy: DeployID?)
   {
     do {

@@ -109,8 +109,8 @@ struct ServerIngestHandler: OneRPCSignedInHandler {
       throw .refused(APIError(error))
     }
     do {
-      let (answer, deploy) = try await service.settings(
-        for: process, project: project.id, now: time)
+      let (answer, deploy) = try await service.recordProcess(
+        answeringSettingsFor: process, project: project.id, now: time)
       journal(
         SettingsAnswered(
           project: project.slug, service: process.service,

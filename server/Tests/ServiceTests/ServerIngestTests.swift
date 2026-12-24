@@ -306,12 +306,16 @@ extension Service {
     // the next process of the release, and the first one's next batch, find it deployed
     #expect(try await service.send(batch("b-2", process: process(instance: "i-2"))).deploy == nil)
     #expect(try await service.send(batch("b-3")).deploy == nil)
-    #expect(try await service.settings(for: process(), project: shop, now: now).deploy == nil)
+    #expect(
+      try await service.recordProcess(answeringSettingsFor: process(), project: shop, now: now)
+        .deploy == nil)
     // a debug process's release waits for a production one, whose settings call is enough
     let debug = process(version: "9c1", counts: false)
-    #expect(try await service.settings(for: debug, project: shop, now: now).deploy == nil)
-    let next = try await service.settings(
-      for: process(version: "9c1"), project: shop, now: now.adding(1))
+    #expect(
+      try await service.recordProcess(answeringSettingsFor: debug, project: shop, now: now).deploy
+        == nil)
+    let next = try await service.recordProcess(
+      answeringSettingsFor: process(version: "9c1"), project: shop, now: now.adding(1))
     #expect(next.deploy != nil)
     // a release rolled back to was deployed before, and its records are taken as any
     #expect(try await service.send(batch("b-4")).deploy == nil)
@@ -369,7 +373,7 @@ extension Service {
 
 @Test func aServersProcessKeepsItsHostOnce() async throws {
   try await withService { service, _, _ in
-    _ = try await service.settings(for: process(), project: shop, now: now)
+    _ = try await service.recordProcess(answeringSettingsFor: process(), project: shop, now: now)
     _ = try await service.send(batch(), at: now.adding(1))
     _ = try await service.send(batch("b-2", process: process(instance: "i-2", host: "web-2")))
     #expect(
@@ -389,7 +393,8 @@ extension Service {
       let held = try #require(try tx.read.service(project: shop, name: "ios"))
       try tx.setSettings(held.settings.settingRate(quarter, at: now), of: app)
     }
-    let (answer, _) = try await service.settings(for: process(), project: shop, now: now)
+    let (answer, _) = try await service.recordProcess(
+      answeringSettingsFor: process(), project: shop, now: now)
     #expect(answer.settings.rate == quarter)
     #expect(
       answer.origins == [

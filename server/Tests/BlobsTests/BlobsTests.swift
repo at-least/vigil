@@ -115,9 +115,14 @@ extension Blobs {
   try await withFolder { root in
     let blobs = Blobs(root: root)
     let key = BlobKey(rawValue: "reports/none")
-    #expect(throws: (any Error).self) { try blobs.read(key) }
-    #expect(throws: (any Error).self) { try blobs.readBytes(key) }
-    #expect(throws: (any Error).self) { try blobs.size(of: key) }
+    func thrown(_ read: () throws -> Void) -> CocoaError.Code? {
+      #expect(throws: CocoaError.self) { try read() }?.code
+    }
+    let ofReads = [
+      thrown { _ = try blobs.read(key) }, thrown { _ = try blobs.readBytes(key) },
+      thrown { _ = try blobs.size(of: key) },
+    ]
+    #expect(ofReads == Array(repeating: .fileReadNoSuchFile, count: 3))
   }
 }
 
@@ -163,7 +168,14 @@ extension Blobs {
     let key = BlobKey(rawValue: "symbols/1/elf/abc")
     // a folder with a file in it stands where the body goes, so the rename over it fails
     try blobs.write(Data(), to: BlobKey(rawValue: "symbols/1/elf/abc/inside"))
-    #expect(throws: RenameFailed.self) { try blobs.write(Data("a symbol file".utf8), to: key) }
+    let failed = #expect(throws: RenameFailed.self) {
+      try blobs.write(Data("a symbol file".utf8), to: key)
+    }
+    // the path, what was tried and the system's words, by either way an error is written
+    let said = "beside \(blobs.url(of: key).path) could not be renamed to it: "
+    #expect(
+      failed.map(String.init(describing:))?.contains(said + errorWords(failed?.errno ?? 0)) == true)
+    #expect(failed?.localizedDescription == failed?.description)
     let folder = blobs.url(of: key).deletingLastPathComponent().path
     #expect(try FileManager.default.contentsOfDirectory(atPath: folder) == ["abc"])
   }

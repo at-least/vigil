@@ -45,7 +45,8 @@ private func batch(_ version: String, died: String) throws -> IngestPlan {
 @Test func aDaysCallsMakeAMostOfReleasesThatNobodyRegistered() async throws {
   try await withService { service, _, _ in
     for version in 0..<maxNewReleasesPerDay {
-      _ = try await service.settings(for: call("\(version)"), project: shop, now: now)
+      _ = try await service.recordInstall(
+        answeringSettingsFor: call("\(version)"), project: shop, now: now)
     }
     func refusal(_ body: () async throws -> Void) async -> String {
       do {
@@ -59,7 +60,8 @@ private func batch(_ version: String, died: String) throws -> IngestPlan {
     }
     func settings(_ version: String, at time: Timestamp = now) async -> String {
       await refusal {
-        _ = try await service.settings(for: call(version), project: shop, now: time)
+        _ = try await service.recordInstall(
+          answeringSettingsFor: call(version), project: shop, now: time)
       }
     }
     func send(_ version: String, died: String) async -> String {

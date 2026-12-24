@@ -81,7 +81,7 @@ extension Settings {
     _ = try writableBlobs(place)
     do {
       try await Store.make(at: path)
-    } catch StoreError.logWithoutDatabase(let log) {
+    } catch StoreError.logWithoutDatabase(_, let log) {
       throw leftByADatabase(at: path, log: log)
     } catch {
       throw Mistake(
@@ -142,7 +142,7 @@ extension Settings {
     // nothing, and what else it is refused for the caller says
     do {
       await (try await Store(path: path)).close()
-    } catch StoreError.logWithoutDatabase(let log) {
+    } catch StoreError.logWithoutDatabase(_, let log) {
       throw leftByADatabase(at: path, log: log)
     } catch {}
   }
@@ -364,14 +364,14 @@ extension Settings {
       return store
     } catch let mistake as Mistake {
       throw mistake
-    } catch StoreError.logWithoutDatabase(let log) {
+    } catch StoreError.logWithoutDatabase(_, let log) {
       throw leftByADatabase(at: path, log: log)
     } catch StoreError.notADatabase {
       throw Mistake(
         words:
           "DATABASE_PATH is \(path), not a database vigil made: name vigil's own file, or, to start on an empty "
           + "one, \(startingANewOne)")
-    } catch StoreError.otherSchema(let version) {
+    } catch StoreError.otherSchema(_, let version) {
       throw Mistake(
         words:
           "DATABASE_PATH is \(path), a database of schema \(version), and this vigil reads schema "

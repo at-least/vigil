@@ -1721,7 +1721,15 @@ final class QueryEnd: Sendable {
     // a directory where SQLite keeps its log: the file is made, and the tables are not
     try FileManager.default.createDirectory(
       atPath: path + "-wal", withIntermediateDirectories: false)
-    await #expect(throws: (any Error).self) { try await Store.make(at: path) }
+    let failed = await #expect(throws: SQLiteError.self) { try await Store.make(at: path) }
+    guard case .cannotOpen(path, let failure)? = failed else {
+      Issue.record(
+        "the making is to fail as SQLite cannot open \(path), and gave \(String(describing: failed))"
+      )
+      return
+    }
+    // SQLITE_IOERR: the log is no file
+    #expect(failure.code == 10, "\(failure)")
     #expect(!FileManager.default.fileExists(atPath: path))
   }
 }
@@ -1796,10 +1804,10 @@ func aLogWithoutItsDatabaseIsRefusedAndKept(_ left: LeftOfADatabase) async throw
     let log =
       unsafe String(cString: real) + "/" + URL(filePath: file).lastPathComponent + "-wal"
     for _ in 1...2 {
-      await #expect(throws: StoreError.logWithoutDatabase(log: log)) {
+      await #expect(throws: StoreError.logWithoutDatabase(path: lost, log: log)) {
         try await Store.make(at: lost)
       }
-      await #expect(throws: StoreError.logWithoutDatabase(log: log)) {
+      await #expect(throws: StoreError.logWithoutDatabase(path: lost, log: log)) {
         _ = try await Store(path: lost)
       }
     }
@@ -1814,7 +1822,7 @@ func aLogWithoutItsDatabaseIsRefusedAndKept(_ left: LeftOfADatabase) async throw
 @Test func makingADatabaseWhereOneIsTouchesNothing() async throws {
   try await withStore { store, path in
     _ = try await store.write { tx in try tx.insertProject(slug: "a") }
-    await #expect(throws: StoreError.fileExists) { try await Store.make(at: path) }
+    await #expect(throws: StoreError.fileExists(path: path)) { try await Store.make(at: path) }
     let projects = try await withStore(at: path) { reopened in
       try await reopened.read { tx in try tx.projects() }
     }
@@ -1825,7 +1833,7 @@ func aLogWithoutItsDatabaseIsRefusedAndKept(_ left: LeftOfADatabase) async throw
 @Test func openingWhereNoDatabaseIsMakesNone() async throws {
   try await withFolder { folder in
     let path = folder.appending(path: "vigil.db").path
-    await #expect(throws: StoreError.noFile) { _ = try await Store(path: path) }
+    await #expect(throws: StoreError.noFile(path: path)) { _ = try await Store(path: path) }
     #expect(!FileManager.default.fileExists(atPath: path))
   }
 }
@@ -1834,7 +1842,7 @@ func aLogWithoutItsDatabaseIsRefusedAndKept(_ left: LeftOfADatabase) async throw
   try await withFolder { folder in
     let path = folder.appending(path: "vigil.db").path
     try Data().write(to: URL(filePath: path))
-    await #expect(throws: StoreError.notADatabase) { _ = try await Store(path: path) }
+    await #expect(throws: StoreError.notADatabase(path: path)) { _ = try await Store(path: path) }
     #expect(try Data(contentsOf: URL(filePath: path)).isEmpty)
   }
 }
@@ -1842,7 +1850,9 @@ func aLogWithoutItsDatabaseIsRefusedAndKept(_ left: LeftOfADatabase) async throw
 @Test func aDatabaseOfAnotherSchemaIsRefused() async throws {
   try await withStore { store, path in
     _ = try await store.write { tx in try tx.db.execute("PRAGMA user_version = 2") }
-    await #expect(throws: StoreError.otherSchema(version: 2)) { _ = try await Store(path: path) }
+    await #expect(throws: StoreError.otherSchema(path: path, version: 2)) {
+      _ = try await Store(path: path)
+    }
   }
 }
 

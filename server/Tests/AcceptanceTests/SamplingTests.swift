@@ -54,7 +54,7 @@ func answeredSettings(_ response: Response) throws -> API.Settings {
     let refusal = try errors(forged.body)
     #expect(refusal.map(\.source) == [ErrorItem.Source(parameter: "launch.rate")])
     #expect(
-      refusal.first?.detail.contains("a rate the service has not held in the last two days")
+      refusal.first?.detail.contains("a rate the service has not held in the last 2 days")
         == true, "\(refusal)")
     let outside = try await sendRecords(
       server, key: key,
