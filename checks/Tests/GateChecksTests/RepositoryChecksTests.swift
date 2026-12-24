@@ -204,7 +204,7 @@ func aKeysRefusalNamesAFixThatIsSound(_ text: String, _ fix: String) {
 /// In a file, on an input, in an environment, in a comparison and in a sentence.
 @Test(arguments: [
   ("a.sh", "curl -H @<(printf '\(header) %s\\n' \"$TOKEN\")"),
-  ("a.swift", "try attempt(words + [\"-H\", \"@-\"], given: \"\(header) \\(key)\")"),
+  ("a.swift", "command(words + [\"-H\", \"@-\"], given: \"\(header) \\(key)\")"),
   ("a.swift", "#expect(asked == \"\(header) \\(key)\")"),
   ("a.md", "the key as `\(header) <key>`"),
   ("a.sh", "\(tokenIs)\"$TOKEN\" vigil status"),

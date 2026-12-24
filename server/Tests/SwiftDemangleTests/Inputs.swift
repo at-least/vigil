@@ -131,11 +131,11 @@ func demangleTree(_ name: String) throws(Failure) -> Node {
   return try demangleTree(name, budget: &budget)
 }
 
-/// Bounded by a second, since swift-demangle has inputs it never returns on.
-func demangleWithin(_ name: String, _ options: DemangleOptions) async -> Result<
+/// Nil where it does not end, since swift-demangle has inputs it never returns on.
+func demangleOnThePool(_ name: String, _ options: DemangleOptions) async -> Result<
   String, DemangleError
 >? {
-  await onCooperativePool(within: .seconds(1)) {
+  await onCooperativePool {
     Result { () throws(DemangleError) in try demangle(name, options: options) }
   }
 }

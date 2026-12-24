@@ -210,11 +210,11 @@ let at = Timestamp(rawValue: 1_765_400_000_000_000)
 @Test func aBinomialChanceIsTheSameFromEitherSide() {
   let tosses = [1.0, 6, 16, 26, 31, 32].map { $0 / 32 }
   for (k, chance) in tosses.enumerated() {
-    #expect(abs(binomialAtMost(k, of: 5, odds: 1) - chance) < 1e-12)
+    #expect(abs(binomialAtMost(k, of: 5, odds: 1).chance - chance) < 1e-12)
   }
-  #expect(abs(binomialAtMost(0, of: 3, odds: 1.0 / 3) - 27.0 / 64) < 1e-12)
-  #expect(binomialAtMost(1_000_000, of: 1_000_010, odds: 1e-9) == 1)
-  #expect(binomialAtMost(10, of: 1_000_000, odds: 1) == 0)
+  #expect(abs(binomialAtMost(0, of: 3, odds: 1.0 / 3).chance - 27.0 / 64) < 1e-12)
+  #expect(binomialAtMost(1_000_000, of: 1_000_010, odds: 1e-9).chance == 1)
+  #expect(binomialAtMost(10, of: 1_000_000, odds: 1).chance == 0)
 }
 
 /// The runs a verdict waits for: those whose half would show the fall, or as many as tell the return though it runs a
@@ -224,7 +224,9 @@ let at = Timestamp(rawValue: 1_765_400_000_000_000)
   let runs = predictedRunsThatShowAReturn(from: 17, of: 35)
   func shows(_ runs: Double) -> Bool {
     binomialAtMost(
-      17, of: 17 + Int(holding: (runs - runs.squareRoot()).rounded(.down)), odds: 35 / runs) < 0.01
+      17, of: 17 + Int(holding: (runs - runs.squareRoot()).rounded(.down)), odds: 35 / runs
+    )
+    .chance < 0.01
   }
   #expect(runs > 40)
   #expect(shows(runs))
@@ -311,15 +313,20 @@ let at = Timestamp(rawValue: 1_765_400_000_000_000)
   }
 }
 
-/// A sum of the counts servers say may be of trillions, whose spread alone is millions: no term is summed for them, and
-/// the sixty chances of an exposure that shows a fall take no time a write is held for.
-@Test func aChanceOfTrillionsIsAskedAtOnce() {
-  let started = ContinuousClock.now
-  #expect(poissonAtMost(10_000_000_000_000, 1e13).terms == 0)
-  #expect(abs(exposureThatShowsAFall(to: 10_000_000_000_000, from: 10_000_000_000_000) - 1) < 1e-5)
-  #expect(predictedRunsThatShowAReturn(from: 10_000_000_000_000, of: 1e13) > 0)
-  let took = ContinuousClock.now - started
-  #expect(took < .seconds(1), "\(took)")
+/// A sum of the counts servers say may be of trillions, whose spread alone is millions, and a write is held while its chances
+/// are asked: no term is summed at their own spread, and at each odds that an exposure which shows a fall and the runs which
+/// show a return are looked for by, no more than ten spreads of the most variance that is.
+@Test func aChanceOfTrillionsSumsFewTerms() {
+  let trillions = 10_000_000_000_000
+  #expect(poissonAtMost(trillions, 1e13).terms == 0)
+  #expect(binomialAtMost(trillions, of: 2 * trillions, odds: 1).terms == 0)
+  for tenths in -90...120 {
+    let odds = pow(10, Double(tenths) / 10)
+    let terms = binomialAtMost(trillions, of: 2 * trillions, odds: odds).terms
+    #expect(Double(terms) <= 10 * maxSummedVariance.squareRoot(), "\(terms) at the odds \(odds)")
+  }
+  #expect(abs(exposureThatShowsAFall(to: trillions, from: trillions) - 1) < 1e-5)
+  #expect(predictedRunsThatShowAReturn(from: trillions, of: 1e13) > 0)
 }
 
 /// Where a tail is no longer summed, on either side of the mean and as far out as the least chance a rule asks for, its
@@ -366,7 +373,7 @@ let at = Timestamp(rawValue: 1_765_400_000_000_000)
       let tail = summed(
         k, mean: mean, first: first, next: { Double(n - $0) * odds / Double($0 + 1) },
         before: { Double($0) / (Double(n - $0 + 1) * odds) })
-      let chance = binomialAtMost(k, of: n, odds: odds)
+      let chance = binomialAtMost(k, of: n, odds: odds).chance
       let found = spreads < 0 ? chance : 1 - chance
       #expect(abs(found / tail - 1) < 0.006, "\(k) of \(n): \(found) for \(tail)")
     }
@@ -374,8 +381,9 @@ let at = Timestamp(rawValue: 1_765_400_000_000_000)
   // so many that the digits of their factorials are lost, few of which are on one side
   let trillions = 100_000_000_000_000
   let atMostThree = exp(-1) * (1 + 1 + 1 / 2.0 + 1 / 6.0)
-  #expect(abs(binomialAtMost(3, of: trillions, odds: 1e-14) - atMostThree) < 1e-9)
-  #expect(abs(binomialAtMost(trillions - 4, of: trillions, odds: 1e14) - (1 - atMostThree)) < 1e-9)
+  #expect(abs(binomialAtMost(3, of: trillions, odds: 1e-14).chance - atMostThree) < 1e-9)
+  let allButThree = binomialAtMost(trillions - 4, of: trillions, odds: 1e14).chance
+  #expect(abs(allButThree - (1 - atMostThree)) < 1e-9)
 }
 
 /// A time an answer wrote is the next call's argument as it stands, and no other form is taken for another time.

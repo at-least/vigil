@@ -55,12 +55,22 @@ public struct Server: Sendable {
     return await serving.end
   }
 
+  /// When the server's process ended, however late the task that waited for its `end` goes on; nil while it runs.
+  public var endedAt: ContinuousClock.Instant? { serving?.endedAt }
+
   #if os(Linux)
     /// The most bytes of memory the server's process has held at once since it started, as the kernel counts them
     /// (`VmHWM`). macOS tells it of a child to whoever waits for its end alone, and the harness reads it of a running one.
     public func peakMemory() throws -> Int {
       guard let serving else { throw HarnessError(description: "no serve was started") }
       return try serving.peakMemory()
+    }
+
+    /// The bytes the server's process has written since it started, to files, sockets and pipes, as the kernel counts them
+    /// (`wchar`): one written over counts each time. macOS counts none of a process.
+    public func writtenBytes() throws -> Int {
+      guard let serving else { throw HarnessError(description: "no serve was started") }
+      return try serving.writtenBytes()
     }
   #endif
 
@@ -177,12 +187,6 @@ public func request(
     timeout: hangLimit)
   return Response(status: answer.status, headers: answer.headers, body: answer.body)
 }
-
-/// How long one command the harness runs may take, serve may take to listen, and a request to be answered: there to end
-/// what hangs, which never ends, so far past what any honest run takes. A batch of thousands of reports flushes each to the
-/// disk, which other work on the machine makes many times slower. GitHub's Mac of 3 cores has stalled for over a minute in which no test
-/// ended, and a 30 s limit stopped `vigil project create` there.
-let hangLimit: Duration = .seconds(120)
 
 public struct Run: Sendable {
   public var end: ChildEnd

@@ -38,7 +38,7 @@ private func kinds(of name: String) -> Set<Kind> {
 @Test func theRecordedNamesBuildEveryKind() async throws {
   let names = try recordedNames()
   let built = try #require(
-    await onCooperativePool(within: .seconds(60)) {
+    await onCooperativePool {
       names.reduce(into: Set<Kind>()) { $0.formUnion(kinds(of: $1)) }
     })
   let missing = Set(Kind.allCases).subtracting(built)

@@ -28,7 +28,7 @@ private let answerModes: [(names: String, answers: String, options: DemangleOpti
 ]
 
 private func answer(_ name: String, _ options: DemangleOptions) async -> String? {
-  switch await demangleWithin(name, options) {
+  switch await demangleOnThePool(name, options) {
   case .success(let s): s
   case .failure: name
   case nil: nil
@@ -48,7 +48,7 @@ func swiftDemangleAnswersTheSame(mode: Int) async throws {
   for a in answers {
     let got = await answer(a.input, options)
     if a.expected == "<no answer>" || knownDifference(a.input, recorded: a.expected) {
-      #expect(got != nil, "\(file):\(a.lineNo) \(a.input.prefix(200)): no answer within a second")
+      #expect(got != nil, "\(file):\(a.lineNo) \(a.input.prefix(200)): no answer")
       continue
     }
     #expect(got == a.expected, "\(file):\(a.lineNo) \(a.input.prefix(200))")

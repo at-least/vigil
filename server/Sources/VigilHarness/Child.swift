@@ -113,6 +113,7 @@ final class Child: Sendable {
   /// Each wait for the end is kept by a number of its own, so a cancelled wait takes away its own and no other.
   private struct State {
     var ended: ChildEnd?
+    var endedAt: ContinuousClock.Instant?
     // lookup: each wait resumed by its number, and at the end all of them with one answer, in any order
     var waits: [Int: CheckedContinuation<ChildEnd?, Never>] = [:]
     var nextWait = 0
@@ -134,6 +135,7 @@ final class Child: Sendable {
       let (end, waits) = state.withLock { state in
         let end = reap(pid)
         state.ended = end
+        state.endedAt = .now
         defer { state.waits = [:] }
         return (end, state.waits.values)
       }
@@ -145,6 +147,12 @@ final class Child: Sendable {
 
   var isRunning: Bool {
     state.withLock { $0.ended == nil }
+  }
+
+  /// When it ended, by the thread that waits for it: a task that asks for its `end` may go on much later, where every thread
+  /// of the tasks' pool is busy. Nil while it runs.
+  var endedAt: ContinuousClock.Instant? {
+    state.withLock { $0.endedAt }
   }
 
   #if os(Linux)
@@ -184,6 +192,17 @@ final class Child: Sendable {
         throw HarnessError(description: "/proc/\(pid)/status says no VmHWM: \(status)")
       }
       return peak << 10
+    }
+
+    func writtenBytes() throws -> Int {
+      let counts = try String(contentsOfFile: "/proc/\(pid)/io", encoding: .utf8)
+      // "wchar: 323934931"
+      let written = counts.split(separator: "\n").first { $0.hasPrefix("wchar:") }?
+        .split(separator: " ").last.flatMap { Int($0) }
+      guard let written else {
+        throw HarnessError(description: "/proc/\(pid)/io says no wchar: \(counts)")
+      }
+      return written
     }
   #else
     /// As macOS's `ps` says it, `[[days-]hours:]minutes:seconds`, with hundredths.

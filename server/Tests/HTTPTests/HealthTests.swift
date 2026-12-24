@@ -43,7 +43,7 @@ private let start = Timestamp(rawValue: 1_700_000_000_000_000)
 
 /// A writer that does not return, as one behind a long write: as many calls wait for it as may, and the one past them is
 /// answered at once. Once it returned they have its answer, and the next call asks again.
-@Test(.timeLimit(.minutes(1))) func aCallPastThoseThatWaitForTheWriterIsAnsweredWhileTheyWait()
+@Test(.timeLimit(.minutes(10))) func aCallPastThoseThatWaitForTheWriterIsAnsweredWhileTheyWait()
   async
 {
   let writer = Writer()

@@ -365,8 +365,8 @@ private func waitForState(_ notify: FakeNotifySocket, _ state: String, count: In
   }
 }
 
-/// A sweep may take longer than the watchdog's time, as after a long stop: serve feeds it after each page, where a tick
-/// feeds it once a second and only once its passes ended.
+/// A sweep may take longer than the watchdog's time, as after a long stop: serve feeds it after each page. The lever has the
+/// sweep wait in its midst, where no tick feeds it, as a tick does so only once its passes have ended.
 @Test func eachPageOfTheSweepFeedsTheWatchdog() async throws {
   try await withFolder { folder in
     try await withServer(in: folder) { server in
@@ -374,23 +374,29 @@ private func waitForState(_ notify: FakeNotifySocket, _ state: String, count: In
       _ = try command([
         "sqlite3", "-bail", server.folder.appending(path: "vigil.db").path,
         """
-        WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 120000)
+        WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 60000)
         INSERT INTO batches SELECT 1, i, i FROM n
         """,
       ])
     }
+    let lever = lever(in: folder)
+    let freeWrites = 10
+    try Data("held \(freeWrites)".utf8).write(to: lever.file)
     try await withFakeNotifySocket(in: folder) { notify in
-      try await withServer(in: folder, environment: ["NOTIFY_SOCKET=\(notify.path)"]) { server in
-        let began = ContinuousClock.now
+      let settings = ["NOTIFY_SOCKET=\(notify.path)", lever.setting]
+      try await withServer(in: folder, environment: settings) { server in
+        // the free writes are pages, but for one that the worker may have made
+        try await waitForState(notify, "WATCHDOG=1", count: freeWrites - 1)
+        let hasSwept = try server.journal().contains { $0.contains(#""msg":"sweep""#) }
+        #expect(!hasSwept, "the sweep ended, so ticks may have fed as many")
+        try FileManager.default.removeItem(at: lever.file)
         try await waitForTheStartPasses(server)
         let line = try server.journal().first { $0.contains(#""msg":"sweep""#) }
         let sweep = try JSONDecoder().decode(SweepLine.self, from: Data(try #require(line).utf8))
-        #expect(sweep.batches == 120_000)
-        #expect(sweep.pages >= 30, "too few to tell them from the ticks")
+        #expect(sweep.batches == 60_000)
+        #expect(sweep.pages > freeWrites)
         #expect(sweep.longestStep > 0)
         #expect(sweep.duration >= sweep.longestStep)
-        try await waitForState(notify, "WATCHDOG=1", count: sweep.pages)
-        #expect(ContinuousClock.now - began < .seconds(sweep.pages), "the ticks fed as many")
       }
     }
   }

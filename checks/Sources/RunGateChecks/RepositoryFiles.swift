@@ -45,37 +45,31 @@ func repositoryFiles(in repository: String, environment: ProgramEnvironment) thr
 private func listed(by words: [String], in repository: String, environment: ProgramEnvironment)
   throws -> [String]
 {
-  // its warnings are read apart from its paths, so each goes to a file
-  let scratch = FileManager.default.temporaryDirectory
-    .appending(path: "vigil-run-gate-checks-\(UUID().uuidString)")
-  try FileManager.default.createDirectory(at: scratch, withIntermediateDirectories: false)
-  defer {
-    do {
-      try FileManager.default.removeItem(at: scratch)
-    } catch {
-      print("RunGateChecks: \(scratch.path) is left: \(error)")
-    }
+  let end: End
+  let output: String
+  let errors: String
+  do {
+    (end, output, errors) = try attempt(words, in: repository, environment: environment)
+  } catch {
+    throw Refused(
+      "\(error). Where that is that the output is no UTF-8, change nothing in this check: a file's name holds such a byte. "
+        + "`git -c core.quotePath=true ls-files --cached --others --exclude-standard | grep '^\"'` lists the names that git "
+        + "quotes, that one among them: rename the file, or delete it or have git ignore it where it is none of the "
+        + "repository's")
   }
-  let (output, errors) = (scratch.appending(path: "output"), scratch.appending(path: "errors"))
-  let end = try Running(
-    words, in: repository, environment: environment, output: .file(output.path),
-    errors: .file(errors.path)
-  ).wait()
-  let said = String(decoding: try Data(contentsOf: errors), as: UTF8.self)
   let command = words.joined(separator: " ")
   guard end == .exited(0) else {
     throw Refused(
-      "\(said)\(command) ended with \(end): mend what git says; where that is that this is no git repository, run "
-        + "RunGateChecks from the repository's root")
+      "\(errors)\nMend what git says; where that is that this is no git repository, run RunGateChecks from the "
+        + "repository's root. \(command) ended with \(end)")
   }
-  guard said.isEmpty else {
+  guard errors.isEmpty else {
     throw Refused(
       "\(command) warned as it listed the repository's files, so it may have left out some, which no check would read: "
         + "give this process the right to enter a folder that git could not open, or delete that folder where it is none "
-        + "of the repository's, and mend whatever else git says: \(said)")
+        + "of the repository's, and mend whatever else git says: \(errors)")
   }
-  return String(decoding: try Data(contentsOf: output), as: UTF8.self).split(separator: "\0")
-    .map(String.init)
+  return output.split(separator: "\0").map(String.init)
 }
 
 /// What to do with a file that cannot be read, whichever list names it.

@@ -206,23 +206,40 @@ private actor Calls {
   func add() { count += 1 }
 }
 
-@Test func workThatRunsLongIsSaidOnceWhileItRunsAndQuickWorkNever() async throws {
-  let slow = Calls()
-  let saidWhileRunning = await saying(
-    after: .milliseconds(50), { await slow.add() },
-    while: {
-      // the work returns only once it was said, or at a bound a loaded machine does not reach
-      for _ in 0..<3_000 where await slow.count == 0 {
-        try? await Task.sleep(for: .milliseconds(10))
-      }
-      return await slow.count
-    })
-  #expect(saidWhileRunning == 1)
-  try await Task.sleep(for: .milliseconds(200))
-  #expect(await slow.count == 1)
+/// What the watcher's task holds for as long as it runs.
+private final class HeldByTheWatcher: Sendable {}
 
-  let quick = Calls()
-  await saying(after: .seconds(2), { await quick.add() }, while: {})
-  try await Task.sleep(for: .seconds(3))
-  #expect(await quick.count == 0)
+/// How often `saying` said that `work`, which is given what counts it, ran past `limit`: counted once its watcher has ended,
+/// after which nothing is said.
+private func timesSaid(after limit: Duration, while work: (Calls) async -> Void) async throws -> Int
+{
+  let calls = Calls()
+  weak var watcher: HeldByTheWatcher?
+  do {
+    let held = HeldByTheWatcher()
+    watcher = held
+    let say = { @Sendable in
+      _ = held
+      await calls.add()
+    }
+    await saying(after: limit, say, while: { await work(calls) })
+  }
+  while watcher != nil {
+    try await Task.sleep(for: .milliseconds(10))
+  }
+  return await calls.count
+}
+
+/// The slow work returns once it was said and no sooner, and the quick one an hour before its limit, whose watcher ends with
+/// it: how fast the machine is changes neither.
+@Test(.timeLimit(.minutes(10)))
+func workThatRunsLongIsSaidOnceWhileItRunsAndQuickWorkNever() async throws {
+  let slow = try await timesSaid(after: .milliseconds(50)) { calls in
+    while await calls.count == 0, !Task.isCancelled {
+      try? await Task.sleep(for: .milliseconds(10))
+    }
+  }
+  #expect(slow == 1)
+  let quick = try await timesSaid(after: .seconds(3_600)) { _ in }
+  #expect(quick == 0)
 }

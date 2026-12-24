@@ -89,20 +89,20 @@ private func withoutTheTrait<Found>(
 
 /// The first error is the one its reader mends, and `no such module` names no trait. DESIGN.md gives the same line.
 @Test func aServerThatForgotTheTraitIsToldTheLineToWrite() throws {
-  let (end, text) = try withoutTheTrait("VigilServer") { package, cache, environment in
-    try attempt(
+  let (end, log) = try withoutTheTrait("VigilServer") { package, cache, environment in
+    try attemptInOneLog(
       ["swift", "build", "--package-path", package, "--cache-path", cache], environment: environment
     )
   }
-  #expect(end != .exited(0))
+  #expect(end == .exited(1), "swift build ended with \(end)")
   let line =
     #".package(url: "https://github.com/at-least/vigil", exact: "<version>", traits: ["Server"])"#
   // an app that chose this product and a build at the repository's own root end at the same error
   #expect(
-    text.contains(
+    log.contains(
       "In your Package.swift write: \(line) for a server; an app takes the product VigilSDK instead; in vigil's own "
-        + "repository, build with: swift build --target VigilServer --traits Server"), "\(text)")
-  #expect(!text.contains("no such module"), "\(text)")
+        + "repository, build with: swift build --target VigilServer --traits Server"), "\(log)")
+  #expect(!log.contains("no such module"), "\(log)")
   let design = try String(contentsOf: here.appending(path: "DESIGN.md"), encoding: .utf8)
   #expect(design.contains(line), "DESIGN.md, A server's setup, gives another line")
 }

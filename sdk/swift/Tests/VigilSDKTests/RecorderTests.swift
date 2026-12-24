@@ -5,6 +5,9 @@ import VigilWire
 
 @testable import VigilSDK
 
+/// The interval of a timer that ticks after each test's end.
+private let neverTicks: TimeInterval = 3_600
+
 private struct Recording {
   let sender = FakeSender()
   let clock = Clock()
@@ -12,7 +15,7 @@ private struct Recording {
 
   func recorder(
     dir: URL? = nil, version: String = "2.2", limits: LogQueue.Limits = .app,
-    tickInterval: TimeInterval = Recorder.tickInterval, heldBy held: HeldSender? = nil,
+    tickInterval: TimeInterval = neverTicks, heldBy held: HeldSender? = nil,
     uptime: Clock? = nil
   ) throws -> Recorder {
     let clock = clock

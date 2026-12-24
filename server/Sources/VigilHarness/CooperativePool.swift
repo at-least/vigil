@@ -1,27 +1,15 @@
-import Synchronization
-
-/// On the cooperative pool, whose stack the server demangles on; a body that never returns keeps its thread until the
-/// test process exits.
-public func onCooperativePool<T: Sendable>(
-  within limit: Duration, _ body: @escaping @Sendable () -> T
-)
-  async
-  -> T?
-{
-  let answered = Mutex(false)
-  return await withCheckedContinuation { (continuation: CheckedContinuation<T?, Never>) in
-    let answer = { @Sendable (value: T?) in
-      if answered.withLock({ first in
-        defer { first = true }
-        return !first
-      }) {
-        continuation.resume(returning: value)
-      }
-    }
-    Task.detached { answer(body()) }
-    Task.detached {
-      try? await Task.sleep(for: limit)
-      answer(nil)
-    }
+/// What `body` answers on the cooperative pool, whose stack the server demangles on; nil where it has not returned within
+/// `hangLimit`. A body that never returns keeps its thread until the test process exits.
+public func onCooperativePool<T: Sendable>(_ body: @escaping @Sendable () -> T) async -> T? {
+  let (answers, answer) = AsyncStream.makeStream(of: T.self)
+  Task.detached {
+    answer.yield(body())
+    answer.finish()
   }
+  let limit = Task.detached {
+    try await Task.sleep(for: hangLimit)
+    answer.finish()
+  }
+  defer { limit.cancel() }
+  return await answers.first { _ in true }
 }

@@ -258,8 +258,8 @@ private func settings(_ server: Server, key: String, process: API.ServerProcess)
 }
 
 /// Every minute of a week and of a deploy's day holds the most a row does, trillions of problems together: a look that
-/// judges the fixes of both, a daily pass and each answer over them end within the time a write may hold the database,
-/// where chances summed term by term take longer than that.
+/// judges the fixes of both, a daily pass and each answer over them take the processor for a small part of the time a write
+/// may hold the database, where chances summed term by term take longer than that.
 @Test func countsAtTheirBoundHoldNoLookPassOrAnswer() async throws {
   let credentials = Credentials()
   /// The most a row holds, of each count of the release whose `version` it is, in each of the minutes `from` that many
@@ -304,15 +304,14 @@ private func settings(_ server: Server, key: String, process: API.ServerProcess)
   func answers(in folder: URL, at offset: Int64, then: (Server) async throws -> Void) async throws {
     try await withServer(in: folder, clockOffsetSeconds: offset) { server in
       let agent = await credentials.agent
-      let started = ContinuousClock.now
       try await waitForTheStartPasses(server)
       for asked in [
         ["status"], ["findings", "--all"], ["brief", "--id", "1"], ["brief", "--id", "2"],
       ] {
         try await must(server, token: agent, asked)
       }
-      let took = ContinuousClock.now - started
-      #expect(took < .seconds(10), "\(offset) s after the start: \(took)")
+      let took = try server.processorTime()
+      #expect(took < .seconds(3), "of the processor, \(offset) s after the start: \(took)")
       for stopped in ["verify: failed", "verify: stopped", "daily: stopped"] {
         let isStopped = try server.journal().contains { $0.contains(#""msg":"\#(stopped)""#) }
         #expect(!isStopped, "\(stopped)")

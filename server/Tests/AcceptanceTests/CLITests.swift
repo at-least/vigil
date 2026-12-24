@@ -224,11 +224,16 @@ func aKeyIsAskedForAtATerminal() async throws {
       try outcome(
         [
           "bash", "-c",
-          // the terminal stays open after what is typed, as a person's does
-          #"{ printf "$GIVEN"; sleep 5; } | script --quiet --return --command '"$VIGIL" key revoke' /dev/null"#,
+          // the terminal stays open after what is typed, as a person's does, until the command has ended
+          #"""
+          { printf "$GIVEN"; until [ -e "$ENDED" ]; do sleep 0.05; done; } | script --quiet --return --command \
+            '"$VIGIL" key revoke; end=$?; : >"$ENDED"; exit $end' /dev/null
+          """#,
         ],
         environment: [
-          "GIVEN": given, "VIGIL": checkout.appending(path: "server/.build/debug/vigil").path,
+          "GIVEN": given,
+          "ENDED": server.folder.appending(path: "ended-\(UUID().uuidString)").path,
+          "VIGIL": checkout.appending(path: "server/.build/debug/vigil").path,
           "DATABASE_PATH": server.folder.appending(path: "vigil.db").path,
           "BLOB_DIR": server.folder.appending(path: "blobs").path,
         ])

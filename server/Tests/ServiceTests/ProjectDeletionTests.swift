@@ -150,7 +150,8 @@ private func reportBodies(_ service: Service) throws -> [String] {
 
 /// The command is a process of its own beside serve: a write of serve's that waits asks for the writer again at most 100 ms
 /// after it did (OneSQLite's `BusyWait`), so between two pages the command leaves it free for longer. None of the project's
-/// keys is left after the first. A deletion that is ended midway leaves the project, which the same command then deletes.
+/// keys is left after the first. A deletion that is ended midway, here between two pages, where the lever has it wait for its
+/// end, leaves the project, which the same command then deletes.
 @Test func aProjectIsDeletedInPagesBesideServesWrites() async throws {
   try await withService { service, app, _ in
     try await service.store.write { tx in
@@ -159,8 +160,12 @@ private func reportBodies(_ service: Service) throws -> [String] {
         _ = try tx.insertBatch(project: shop, service: app, batchID: "\(batch)", at: now)
       }
     }
+    let root = service.blobs.root
+    let held = root.appending(path: "database-fails")
+    try Data("held 2".utf8).write(to: held)
     let command = Service(
-      store: try await Store(path: service.blobs.root.appending(path: "vigil.db").path),
+      store: try await Store(
+        path: root.appending(path: "vigil.db").path, failingWhileFileAt: held.path),
       blobs: service.blobs)
     func isBegun() async throws -> Bool {
       try await service.store.storedRows("ingest_keys", ["key"]).isEmpty
@@ -170,6 +175,7 @@ private func reportBodies(_ service: Service) throws -> [String] {
     try await service.store.write { tx in _ = try tx.insertProject(slug: "meanwhile") }
     deletion.cancel()
     await #expect(throws: AdminRefusal.self) { try await deletion.value }
+    try FileManager.default.removeItem(at: held)
     #expect(try await service.project(slug: "shop") != nil)
     let began = ContinuousClock.now
     let rest = try await command.deleteProject(slug: "shop")

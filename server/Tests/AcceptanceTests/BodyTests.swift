@@ -295,12 +295,11 @@ private struct SlowApps {
         sending: Data("{".utf8)
       ) {
         try await waitForJournal(server, #""status":401"#)
-        let clock = ContinuousClock()
-        let asked = clock.now
+        let asked = ContinuousClock.now
         try server.askToStop()
         #expect(try await server.end() == .exited(0))
-        // under two stretches, which it would take were the stop no matter to the body
-        #expect(clock.now - asked < .seconds(25))
+        // under two stretches, which it would take were the stop no matter to the body, and 10 s past the one it takes
+        #expect(try #require(server.endedAt) - asked < .seconds(25))
       }
     }
     #expect(
