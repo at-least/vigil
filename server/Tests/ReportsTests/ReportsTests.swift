@@ -149,6 +149,21 @@ let stack = """
   }
 }
 
+/// Of the causes that are not kept one may lack its outermost frames, and the one after it have all of its own: the root copies
+/// from that one still.
+@Test func theRootCopiesItsFramesThoughACauseThatIsNotKeptLacksItsOwn() throws {
+  let whole = Array(repeating: frameLines(0..<3), count: maxCauses)
+  let causes =
+    whole + [
+      frameLines(0..<1) + "\t... 9 more\n", frameLines(10..<13),
+      frameLines(20..<21) + "\t... 2 more\n",
+    ]
+  let read = try framesRead(frameLines(0..<3), causes: causes)
+  #expect(read.count == maxCauses + 1)
+  let expected = try framesRead(frameLines(20..<21) + frameLines(11..<13), causes: [])
+  #expect(read.last == expected[0])
+}
+
 /// The frame lines of the numbers `places`, each of another method and of 65 bytes.
 private func frameLines(_ places: Range<Int>) -> String {
   places.map { place in
