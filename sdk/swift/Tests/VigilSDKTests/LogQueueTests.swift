@@ -25,6 +25,24 @@ import VigilWire
   #expect(Set(batches.map(\.batchID)).count == 2)
 }
 
+/// An operation that a killed launch began and whose line cannot be read is left out, and counted with the lines that cannot
+/// be.
+@Test(.ownFolder) func aRunningOperationThatCannotBeReadIsCounted() throws {
+  let dir = try temporaryDirectory()
+  let killed = LogQueue(dir: dir)
+  _ = try killed.open(launch: launch("2.1"))
+  try killed.begin(
+    Begun(
+      name: "sync", traceID: String(repeating: "1", count: 32),
+      spanID: String(repeating: "2", count: 16), startMs: 5, attributes: []))
+  let running = dir.appending(path: "operations.running")
+  try (Data(contentsOf: running) + Data(#"{"name":"check"#.utf8)).write(to: running)
+  try cutLineAtTheEnd(of: dir, Array(#"{"at"#.utf8))
+  let next = LogQueue(dir: dir)
+  #expect(try next.open(launch: launch("2.2")).unreadable == 2)
+  #expect(try sealed(next).flatMap(\.operations).map(\.name) == ["sync"])
+}
+
 /// ü is two bytes: a cut between them is no line either.
 @Test(.ownFolder) func aTailCutInsideACharacterIsLeftOutAndCounted() throws {
   let dir = try temporaryDirectory()

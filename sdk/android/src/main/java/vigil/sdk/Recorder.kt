@@ -229,7 +229,7 @@ internal class Recorder(
      * no record took in a day is of a process Android kept no record of.
      */
     private fun forgetKeptStacks(exits: List<AndroidExit>) {
-        for (kept in dir.listFiles { f -> f.name.startsWith("crash-") }.orEmpty()) {
+        for (kept in filesIn(dir).filter { it.name.startsWith("crash-") }) {
             // a stack being written is a file beside its own, crash-<pid>.tmp
             val pid = kept.name.removePrefix("crash-").toLongOrNull() ?: continue
             val crashedAt = kept.readText().substringBefore("\n").toLongOrNull()
@@ -237,7 +237,7 @@ internal class Recorder(
                 crashedAt != null &&
                     exits.any { it.pid == pid && atMsOf(it) >= crashedAt - CLOCK_SLACK_MS }
             if (taken || crashedAt == null || now() - crashedAt > KEPT_STACK_MAX_AGE_MS) {
-                kept.delete()
+                deleteOrThrow(kept)
             }
         }
     }
@@ -524,7 +524,7 @@ internal class Recorder(
             queue.read(file)?.let {
                 return Call.Send(it, file)
             }
-            file.delete()
+            deleteOrThrow(file)
             append(
                 Severity.WARN,
                 "vigil.send status=refused reason=the file holds no batch this SDK reads",
@@ -564,7 +564,7 @@ internal class Recorder(
             }
 
             is Call.Send -> {
-                call.file.delete()
+                deleteOrThrow(call.file)
                 val of = call.batch.launch
                 if (of.version == launch.version && of.build == launch.build) keep(settings)
             }
@@ -580,7 +580,7 @@ internal class Recorder(
             }
 
             is Call.Send -> {
-                call.file.delete()
+                deleteOrThrow(call.file)
                 if (refusalsSaid.add(reason)) {
                     append(Severity.WARN, "vigil.send status=refused reason=$reason", null, now())
                 }

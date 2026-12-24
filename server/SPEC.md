@@ -455,7 +455,8 @@ one tag for both platforms). `start` never fails the app: a disk failure stops r
 none of whether or not they could be deleted, said in that line alone; a line logged before `start` is dropped with one line; a failed send is
 reported once per failure streak. A null where an app's Java gives one for a text is written as `null`, and one for the attributes is none, as an exception's message is often null in the app's own `catch` block. What the device does never fails the app; one mistake in the app's own code
 does, at its first run: a second `start` ends the app (Android throws IllegalStateException, iOS traps), since a second
-recorder on the queue would seal the first's lines and count a second session. Only a disk that cannot be written stops recording (a file of the SDK's it cannot delete, too, where one left would be sent again: the operations running), or an `install_id` that is there and
+recorder on the queue would seal the first's lines and count a second session. Only a disk that fails stops recording: one that cannot be written, a file of the SDK's it cannot delete, as one left would be
+sent again, a folder it cannot list, as it is no empty queue (what `java.io.File` answers by a false or a null, the Android SDK's Files.kt throws), or an `install_id` that is there and
 does not read now (a disk's error, or iOS before the first unlock after a restart, which keeps an app's files closed): that
 file stays, as it may hold the id, and a later launch reads it. An `install_id` that was read and is no lowercase UUID
 (empty, cut), or a directory in its place, is replaced by a new id on both platforms, said in
@@ -519,7 +520,7 @@ what it deleted in one `warn` line of the same words on both, so one query reads
 payload on iOS, an exit record on Android, and a logged error or a problem operation on both. That line is a log line
 of the app like any other and goes with the oldest batches too: the trim that takes it counts it as one line, and the
 numbers it carried are told no more. So what these lines say together is the least that was lost. A `warn` line also says the lines a previous launch left unreadable (a
-last line cut by a kill, a launch file it cannot decode). An iOS executable linked without an LC_UUID ends the app at `start`, as an Info.plist without
+last line cut by a kill, a launch file it cannot decode), and among them the operations it was running. An iOS executable linked without an LC_UUID ends the app at `start`, as an Info.plist without
 a version or a build, or with an empty one or one past `maxReleaseTextBytes`, does: no dSYM could be found for its frames, and vigil refuses a launch
 that names such a release with 400, every batch of it, which nobody at the app would be told. An Android app with no `versionName`, or an empty one, throws at `start` for the
 same refusal.

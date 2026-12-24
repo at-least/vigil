@@ -4,7 +4,6 @@ package vigil.sdk
 
 import java.io.File
 import java.io.FileOutputStream
-import java.io.IOException
 import java.util.Locale
 import java.util.UUID
 import kotlinx.serialization.KSerializer
@@ -112,13 +111,14 @@ internal class LogQueue(private val dir: File, private val limits: Limits) {
      * Opens the queue for this launch of the process [pid], whose batches say [launch], and, where
      * it is sampled, seals its first batch, the launch's start, at [nowMs]: a launch outside the
      * sample counts no session. The lines a previous launch left in `current.lines` are sealed
-     * under that launch's, and the result is that seal's.
+     * under that launch's, and the result is that seal's, with the operations running then that
+     * could not be read counted among its unreadable lines.
      */
     fun open(launch: Launch, nowMs: Long, pid: Long): SealResult {
-        dir.mkdirs()
+        makeFolder(dir)
         deleteCutWrites(nowMs)
         // a killed launch's held problems go as they were written, with the count they had then
-        for (held in dir.listFiles { f -> f.name.endsWith(HELD) }.orEmpty()) {
+        for (held in filesIn(dir).filter { it.name.endsWith(HELD) }) {
             release(held, count = 1)
         }
         val left =
@@ -140,7 +140,7 @@ internal class LogQueue(private val dir: File, private val limits: Limits) {
         // before this launch is kept as current: a kill between the batch and the running file's
         // deletion records them again under the same launch before, and vigil keeps the first of
         // one span it is sent
-        recordNotEnded()
+        val unreadableOperations = recordNotEnded()
         writeAtomically(
             currentLaunch,
             OneRPCJson.encodeToString(serializer<Launch>(), launch).toByteArray(),
@@ -148,7 +148,7 @@ internal class LogQueue(private val dir: File, private val limits: Limits) {
         writeAtomically(currentPid, pid.toString().toByteArray())
         openCurrent()
         if (launch.sampled) writeBatch(launchStart = true)
-        return left
+        return left.copy(unreadableLines = left.unreadableLines + unreadableOperations)
     }
 
     /**
@@ -157,8 +157,8 @@ internal class LogQueue(private val dir: File, private val limits: Limits) {
      * as a write (another process's crash stack too) takes milliseconds.
      */
     private fun deleteCutWrites(nowMs: Long) {
-        for (file in dir.listFiles { f -> f.name.endsWith(".tmp") }.orEmpty()) {
-            if (nowMs - file.lastModified() > CUT_WRITE_AGE_MS) file.delete()
+        for (file in filesIn(dir).filter { it.name.endsWith(".tmp") }) {
+            if (nowMs - file.lastModified() > CUT_WRITE_AGE_MS) deleteOrThrow(file)
         }
     }
 
@@ -166,10 +166,12 @@ internal class LogQueue(private val dir: File, private val limits: Limits) {
      * Records each operation the launch before began and never ended as `failed("not ended")`,
      * under [underTheLaunchBefore], its duration running to the last line the device kept if that
      * came after its start, else 0: under a sampled launch as a batch each, else as problems, one a
-     * name with how many, each with the lines before it.
+     * name with how many, each with the lines before it. Returns how many could not be read, which
+     * are recorded as nothing.
      */
-    private fun recordNotEnded() {
-        val notEnded = readLines(running, serializer<Begun>()).values
+    private fun recordNotEnded(): Int {
+        val left = readLines(running, serializer<Begun>())
+        val notEnded = left.values
         if (notEnded.isNotEmpty()) {
             val under = underTheLaunchBefore()
             val lastAt = previousContext.lastOrNull()?.at?.toEpochMilliseconds()
@@ -190,15 +192,9 @@ internal class LogQueue(private val dir: File, private val limits: Limits) {
                 }
             }
         }
-        deleteRunning()
-    }
-
-    /**
-     * A `operations.running` left behind would send its operations as not ended at every launch
-     * after: one that cannot be deleted is a disk failure, which stops the recorder.
-     */
-    private fun deleteRunning() {
-        if (!running.delete() && running.exists()) throw IOException("delete $running")
+        // left behind, they would be sent as not ended at every launch after
+        deleteOrThrow(running)
+        return left.unreadable
     }
 
     /**
@@ -206,7 +202,7 @@ internal class LogQueue(private val dir: File, private val limits: Limits) {
      * next launch would send as not ended.
      */
     fun forgetRunning() {
-        deleteRunning()
+        deleteOrThrow(running)
     }
 
     /** Keeps [begun] in `operations.running` until [ended] writes the file again without it. */
@@ -220,7 +216,7 @@ internal class LogQueue(private val dir: File, private val limits: Limits) {
      */
     fun ended(stillRunning: Collection<Begun>) {
         if (stillRunning.isEmpty()) {
-            deleteRunning()
+            deleteOrThrow(running)
         } else {
             writeAtomically(
                 running,
@@ -285,7 +281,7 @@ internal class LogQueue(private val dir: File, private val limits: Limits) {
             (if (sealing == null) logs.size + operations.size else 0) +
                 lines.unreadable +
                 operationLines.unreadable
-        currentOperations.delete()
+        deleteOrThrow(currentOperations)
         openCurrent()
         return SealResult(sealed = sealed, unreadableLines = unreadable)
     }
@@ -364,13 +360,13 @@ internal class LogQueue(private val dir: File, private val limits: Limits) {
     fun release(held: File, count: Long) {
         val sealed = File(held.path.removeSuffix(HELD))
         if (sealed.exists()) {
-            held.delete()
+            deleteOrThrow(held)
             return
         }
         val batch = read(held)
         if (batch == null || count == 1L) {
             // as it was written; one that cannot be read is refused at its send, as any such file
-            if (!held.renameTo(sealed)) throw IOException("rename $held to $sealed")
+            renameOrThrow(held, sealed)
             return
         }
         val counted =
@@ -390,7 +386,7 @@ internal class LogQueue(private val dir: File, private val limits: Limits) {
             sealed,
             OneRPCJson.encodeToString(serializer<SendRecords.Input>(), counted).toByteArray(),
         )
-        held.delete()
+        deleteOrThrow(held)
     }
 
     /**
@@ -568,8 +564,7 @@ internal class LogQueue(private val dir: File, private val limits: Limits) {
     /** Oldest first: a name starts with the time it was sealed, then its count in this launch. */
     fun batches(): List<File> = batchFiles().sortedBy { it.name }
 
-    private fun batchFiles(): List<File> =
-        dir.listFiles { f -> f.name.endsWith(".batch") }.orEmpty().toList()
+    private fun batchFiles(): List<File> = filesIn(dir).filter { it.name.endsWith(".batch") }
 
     /** The batch [batch] holds, or null for a file that holds none this SDK reads. */
     fun read(batch: File): SendRecords.Input? =
@@ -591,7 +586,7 @@ internal class LogQueue(private val dir: File, private val limits: Limits) {
         var dropped = Dropped()
         for (batch in batches().filter { it.length() > limits.batch }) {
             dropped += heldBy(batch)
-            batch.delete()
+            deleteOrThrow(batch)
         }
         return dropped
     }
@@ -619,7 +614,7 @@ internal class LogQueue(private val dir: File, private val limits: Limits) {
             if (total <= limits.queue) break
             total -= batch.length()
             dropped += heldBy(batch)
-            batch.delete()
+            deleteOrThrow(batch)
         }
         return dropped
     }
@@ -652,10 +647,10 @@ internal class LogQueue(private val dir: File, private val limits: Limits) {
 
     private fun openCurrent() {
         out?.close()
-        current.delete()
+        // empties it: a line sealed and left in place would be sealed again under another batchID
+        out = FileOutputStream(current)
         pendingRecords = 0
         pendingBytes = 0
-        out = FileOutputStream(current, true)
     }
 }
 
@@ -675,12 +670,6 @@ internal fun <T> readOrNull(text: String, serializer: KSerializer<T>, nameOfTheW
  * Where it is known, the field, and then what is wrong there; the whole is for its caller to name.
  */
 private fun OneRPCMisfit.inWords() = listOfNotNull(place, problem).joinToString(": ")
-
-internal fun writeAtomically(file: File, bytes: ByteArray) {
-    val tmp = File(file.path + ".tmp")
-    tmp.writeBytes(bytes)
-    if (!tmp.renameTo(file)) throw IOException("rename $tmp to $file")
-}
 
 /** An exit record of Android's history: a pid Android gives out again dies at another time. */
 internal data class ExitKey(val pid: Long, val atMs: Long) {

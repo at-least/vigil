@@ -463,8 +463,8 @@ public object Vigil {
             }
             val replaced = file.exists()
             // a file is replaced as the new one is renamed into place, so another process that
-            // reads meanwhile meets no gap; a directory that stays fails that rename
-            if (file.isDirectory) file.deleteRecursively()
+            // reads meanwhile meets no gap
+            if (file.isDirectory) deleteOrThrow(file)
             StoredInstallId(writtenInstallId(file), replaced)
         }
     }
@@ -492,7 +492,7 @@ public object Vigil {
      * together, and two that each wrote an id would race on `install_id.tmp`, or keep two ids.
      */
     private fun <T> holdingInstallIdLock(dir: File, body: () -> T): T {
-        dir.mkdirs()
+        makeFolder(dir)
         RandomAccessFile(File(dir, "install_id.lock"), "rw").use { file ->
             val lock = file.channel.lock()
             try {

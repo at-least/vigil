@@ -50,7 +50,7 @@ internal data class KeptSettings(
         fun forget(dir: File) {
             // a directory in its place goes too: the answer's settings are written there next
             val kept = file(dir)
-            if (kept.exists() && !kept.deleteRecursively()) throw IOException("delete $kept")
+            deleteOrThrow(kept)
         }
 
         /**

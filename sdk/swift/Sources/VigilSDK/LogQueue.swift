@@ -75,7 +75,7 @@ final class LogQueue {
 
   /// Opens the queue for `launch`, which every batch of this launch names, and answers how many lines a previous
   /// launch left that could not be read (a partial last line, the process died writing it, or every line when the
-  /// launch they were written under cannot be read) and how many it left past a batch's limit, never
+  /// launch they were written under cannot be read; the operations running then count among them) and how many it left past a batch's limit, never
   /// written. A killed launch's held problems are released as they were written, its lines sealed under it, and the
   /// operations it never ended recorded.
   func open(launch: API.Launch) throws -> (unreadable: Int, tooLarge: Int) {
@@ -108,7 +108,7 @@ final class LogQueue {
     self.launch = launch
     // before this launch is kept as current: a kill between the batch and the running file's deletion records them
     // again under the same launch before, and vigil keeps the first of one span it is sent
-    try recordNotEnded(under: Self.underTheLaunchBefore(before, running: launch))
+    unreadable += try recordNotEnded(under: Self.underTheLaunchBefore(before, running: launch))
     try json(launch).write(to: currentLaunch, options: .atomic)
     return (unreadable, tooLarge)
   }
@@ -278,11 +278,9 @@ final class LogQueue {
   /// Records each operation the launch before began and never ended as `failed("not ended")`, under `under`, its
   /// duration running to the last line the device kept if that came after its start, else 0: under a sampled launch
   /// as a batch of its operations, else as problems, one a name with how many, each with the lines before it.
-  private func recordNotEnded(under: API.Launch) throws {
-    guard FileManager.default.fileExists(atPath: running.path) else { return }
-    let notEnded = try Data(contentsOf: running).split(separator: UInt8(ascii: "\n")).compactMap {
-      try? JSONDecoder().decode(Begun.self, from: Data($0))
-    }
+  /// Answers how many could not be read, which are recorded as nothing.
+  private func recordNotEnded(under: API.Launch) throws -> Int {
+    let (notEnded, unreadable) = try readJSONLines(running, as: Begun.self)
     let context = try readLines(ring).lines
     let lastAt = context.last.map { milliseconds($0.at) }
     let records = notEnded.map { begun in
@@ -312,6 +310,7 @@ final class LogQueue {
     // one left behind would send its operations as not ended at every launch after: one that cannot be deleted is a
     // disk failure, which stops the recorder
     try removeIfPresent(running)
+    return unreadable
   }
 
   /// Forgets the operations running: the recorder stopped, and they will end unrecorded, which the next launch would

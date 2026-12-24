@@ -199,6 +199,35 @@ class SendUnderWayTest {
     }
 
     /**
+     * A batch that vigil refused and that cannot be deleted is a disk failure: left in place, it
+     * would be sent again and again.
+     */
+    @Test
+    fun aBatchThatCannotBeDeletedIsSentOnce() {
+        var sent = 0
+        val sender = senderOf {
+            dir.setWritable(false)
+            sent++
+            // a second send would go on without end
+            if (sent == 1) Sent.Refused("no such release") else Sent.Later("sent again")
+        }
+        val recorder = launch(sender = sender)
+        try {
+            recorder.start()
+            recorder.settle()
+        } finally {
+            dir.setWritable(true)
+        }
+        assertEquals(1, sent)
+        assertEquals(
+            listOf("vigil stopped recording: java.io.IOException: delete ${queuedFile()}"),
+            errLines().filter { it.startsWith("vigil stopped") },
+        )
+    }
+
+    private fun queuedFile() = File(dir, dir.names().single { it.endsWith(".batch") })
+
+    /**
      * An answer that comes after a disk failure stopped the recorder does nothing: the batch stays
      * for the next launch, no settings are kept and nothing more is sent.
      */

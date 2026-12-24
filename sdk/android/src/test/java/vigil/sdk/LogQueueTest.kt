@@ -299,6 +299,46 @@ class LogQueueTest {
         )
     }
 
+    /**
+     * A file that cannot be deleted is no file gone: a trim counts nothing that is still there, and
+     * operations sealed are not sealed again under another batchID. A folder that cannot be listed
+     * is no empty queue, after which nothing would ever be sent.
+     */
+    @Test
+    fun aFileThatCannotBeDeletedAndAFolderThatCannotBeListedAreFailures() {
+        val q = LogQueue(dir, noLimits.copy(queue = 1))
+        q.open(launch("219"), nowMs = 10, pid = 1)
+        try {
+            dir.setWritable(false)
+            assertThrows(IOException::class.java) { q.trim(beingSent = null) }
+            assertEquals("the start stayed", 1, q.batches().size)
+            dir.setReadable(false)
+            assertThrows(IOException::class.java) { q.batches() }
+        } finally {
+            dir.setReadable(true)
+            dir.setWritable(true)
+        }
+    }
+
+    /**
+     * An operation that a killed launch began and whose line cannot be read is left out, and
+     * counted with the lines that cannot be.
+     */
+    @Test
+    fun aRunningOperationThatCannotBeReadIsCounted() {
+        val killed = LogQueue(dir, noLimits)
+        killed.open(launch("219"), nowMs = 10, pid = 1)
+        killed.begin(Begun("sync", "1".repeat(32), "2".repeat(16), 5, emptyList()))
+        File(dir, "operations.running").appendBytes("""{"name":"sy""".toByteArray())
+        File(dir, "current.lines").appendBytes("{\"at".toByteArray())
+        val next = LogQueue(dir, noLimits)
+        assertEquals(2, next.open(launch("220"), nowMs = 20, pid = 1).unreadableLines)
+        assertEquals(
+            listOf("sync"),
+            next.batches().flatMap { b -> next.readBack(b).operations.map { it.name } },
+        )
+    }
+
     @Test
     fun aWriteThatCannotReplaceTheFileIsAnIOException() {
         val taken = File(dir, "install_id")
