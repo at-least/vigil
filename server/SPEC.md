@@ -1919,7 +1919,7 @@ Each was met in the Go server this one replaces or in the Swift ports, but 16, w
   runs on Debian 13 alone and refuses one that loads a library of a package (`dpkg -S`) outside the run section of
   debian/packages.txt, needs a glibc symbol newer than Debian 13's, looks for a library in a home directory, or
   says another version than the checkout's; then `init` makes its database in an empty directory, and there, under
-  the unit's umask, serve listens, the database is 0640, a project is created, RUNBOOK.md's
+  the unit's umask, with the unit's variables and none of the machine's, serve listens, the database is 0640, a project is created, RUNBOOK.md's
   deploy-check batch is answered 200 and an old format's 400, `/health` and the status tool (asked with a token made there) answer, SIGTERM ends it
   with 0, the journal holds no line of the level `error` or `critical` (swift-log's, which a library may write), and its
   standard error holds nothing, where serve says that a line of the journal is lost. `--in-debian` adds the same run

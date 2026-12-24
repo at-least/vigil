@@ -64,7 +64,8 @@ func theSmokesKeyAndTokenAreInNoProgramsWords() async throws {
         let path = try #require(ProcessInfo.processInfo.environment["PATH"])
         unsafe setenv("PATH", "\(folder.path):\(path)", 1)
         try smoke(
-          Box(here: folder.appending(path: "vigil").path, data: folder.path), version: "test",
+          Box(here: folder.appending(path: "vigil").path, data: folder.path, unit: ""),
+          version: "test",
           journal: Journal(path: folder.appending(path: "journal").path),
           errors: folder.appending(path: "stderr").path)
         func read(_ name: String) throws -> String {

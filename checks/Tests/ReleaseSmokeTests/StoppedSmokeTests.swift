@@ -37,7 +37,7 @@ private let heedsNoSignal = """
       }
       let refused = #expect(throws: Refused.self) {
         try smoke(
-          Box(here: program, data: folder.path), version: "test", journal: journal,
+          Box(here: program, data: folder.path, unit: ""), version: "test", journal: journal,
           errors: folder.appending(path: "stderr").path)
       }
       // the stop alone: a cleanup that was refused its start would say so here
@@ -47,6 +47,46 @@ private let heedsNoSignal = """
       // 0 where a process of that number is there
       let refusal = kill(server, 0) == 0 ? 0 : errno
       #expect(refusal == ESRCH, "the server \(server) still runs")
+    }
+  }
+}
+
+/// A server that writes its variables to its errors, and ends the smoke by a line that is no journal's.
+private let saysItsVariables = """
+  #!/bin/sh
+  case "$1" in
+  version) echo "vigil test" ;;
+  serve) env >&2; echo "no JSON" ;;
+  esac
+
+  """
+
+/// A variable of this machine's could refuse a good release or pass a bad one: with `LD_PRELOAD` the loader itself may write
+/// to the standard error that a good server leaves empty.
+@Test func theServerHasTheUnitsVariablesAndNoneOfThisMachines() async {
+  await #expect(processExitsWith: .success) {
+    try withFolder { folder in
+      let program = folder.appending(path: "vigil").path
+      try Data(saysItsVariables.utf8).write(to: URL(fileURLWithPath: program))
+      try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: program)
+      unsafe setenv("LD_PRELOAD", "/nonexistent/one.so", 1)
+      let unit = "[Service]\nEnvironment=ONE=a=b\n#Environment=TWO=c\nUser=vigil\n"
+      let errors = folder.appending(path: "stderr")
+      let refused = #expect(throws: Refused.self) {
+        try smoke(
+          Box(here: program, data: folder.path, unit: unit), version: "test",
+          journal: Journal(path: folder.appending(path: "journal").path), errors: errors.path)
+      }
+      #expect(refused?.description.contains("no JSON") == true, "\(refused?.description ?? "")")
+      let said = try String(contentsOf: errors, encoding: .utf8).split(separator: "\n")
+        // what a shell sets by itself
+        .filter { !$0.contains(/^(?:PWD|OLDPWD|SHLVL|_)=/) }
+      #expect(
+        said.sorted() == [
+          "DATABASE_PATH=\(folder.path)/vigil.db", "LISTEN_ADDR=127.0.0.1:0", "ONE=a=b",
+          "PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin",
+          "PUBLIC_URL=https://vigil.example",
+        ])
     }
   }
 }
@@ -117,7 +157,8 @@ private func refusalOfTheStop(ofA script: String, pid: String = "$$", hasEnded: 
       usleep(1_000)
     }
     do {
-      try stop(server, in: Box(here: "/nonexistent/vigil", data: folder.path), errors: errors)
+      try stop(
+        server, in: Box(here: "/nonexistent/vigil", data: folder.path, unit: ""), errors: errors)
       return nil
     } catch let refused as Refused {
       return refused.description
@@ -142,7 +183,8 @@ private func refusalOfTheStop(ofA script: String, pid: String = "$$", hasEnded: 
     let missing = folder.appending(path: "stderr").path
     let refused = #expect(throws: Refused.self) {
       // no pid is there to send a signal to
-      try Box(here: "/nonexistent/vigil", data: folder.path).askTheServerToEnd(errors: missing)
+      try Box(here: "/nonexistent/vigil", data: folder.path, unit: "")
+        .askTheServerToEnd(errors: missing)
     }
     let said = try #require(refused).description
     #expect(said.contains("\nThe server's errors cannot be read from \(missing): "), "\(said)")
@@ -175,13 +217,14 @@ private func refusalOfTheStop(ofA script: String, pid: String = "$$", hasEnded: 
     let errors = folder.appending(path: "stderr")
     try Data().write(to: errors)
     try refuseWhatStandsOnStandardError(at: errors.path)
-    try Data("journal: a line did not encode: x\n".utf8).write(to: errors)
+    let lines = (1...9).map { "journal: a line did not encode: \($0)\n" }.joined()
+    try Data(lines.utf8).write(to: errors)
     let refused = #expect(throws: Refused.self) {
       try refuseWhatStandsOnStandardError(at: errors.path)
     }
     #expect(
-      refused?.description.hasSuffix(
-        "\nThe end of the server's errors:\njournal: a line did not encode: x") == true)
+      refused?.description.hasSuffix("run ReleaseSmoke again. It holds:\n\(lines)") == true,
+      "\(refused?.description ?? "")")
     try FileManager.default.removeItem(at: errors)
     let missing = #expect(throws: Refused.self) {
       try refuseWhatStandsOnStandardError(at: errors.path)
