@@ -377,7 +377,7 @@ private struct SlowApps {
       }
       let before = try server.peakMemory()
       let isGzipped = flood == .oneTextGzipped
-      let statuses = try server.statuses(
+      let statuses = try await server.statuses(
         ofPostsAtOnce: count, "/v1/SendRecords",
         headers: keys.map {
           bearer($0) + (isGzipped ? [(name: "Content-Encoding", value: "gzip")] : [])

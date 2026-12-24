@@ -563,3 +563,123 @@ private func whileTheWriterIsHeld(_ server: Server, _ body: () async throws -> V
     #expect(isAnswered)
   }
 }
+
+/// The operator reads what an agent was told where the agent's own output is not at hand, and never the words it searched for.
+@Test func aRefusedToolCallSaysWhyInTheJournalAndNeverTheTextSearchedFor() async throws {
+  struct Line: Decodable, Equatable {
+    var outcome: String
+    var detail: String?
+    var parameter: String?
+    var project: String?
+    var service: String?
+    var from: String?
+    var to: String?
+    var searched: [String]?
+
+    enum CodingKeys: String, CodingKey {
+      case outcome, detail, parameter, project, service, from, to
+      case searched = "searched_text_left_out"
+    }
+  }
+  try await withFolder { folder in
+    let lever = lever(in: folder)
+    try await withServer(in: folder, environment: [lever.setting]) { server in
+      _ = try await createProject(server, "shop")
+      let agent = try await createToken(server, "daily-agent")
+      let ofShop = ["logs", "--project", "shop", "--service", "android"]
+      /// The refusal's detail, and the line of the call.
+      func call(_ arguments: [String]) async throws -> (told: String?, line: Line) {
+        let answer = try await server.run(arguments, environment: ["VIGIL_TOKEN=\(agent)"])
+        let calls = try server.journal().filter { $0.contains(#""msg":"tool""#) }
+        let line = calls.last ?? "no call is journaled"
+        #expect(!line.contains("hunter2"), "\(line)")
+        let isAnswered = answer.end == .exited(0)
+        let told = isAnswered ? nil : try errors(Data(answer.stdout.utf8)).first?.detail
+        return (told, try JSONDecoder().decode(Line.self, from: Data(line.utf8)))
+      }
+      let answered = try await call(["status"])
+      #expect(answered.line == Line(outcome: "ok"))
+
+      // refused for the very text that it searched for
+      let unsplit = try await call(ofShop + ["--attr", "hunter2", "--severity", "warn"])
+      let wanted =
+        "not <key>=<value>: the attribute's key as a line of logs shows it, an equals sign, and the whole of its value"
+      #expect(unsplit.told == "attr is \"hunter2\", \(wanted)")
+      #expect(
+        unsplit.line
+          == Line(
+            outcome: "PARAMETER_ERROR.INVALID", detail: "attr is \(wanted)", parameter: "attr",
+            searched: ["attr"]))
+      let noProject = try await call([
+        "groups", "--project", "nowhere", "--service", "android",
+      ])
+      #expect(noProject.told?.contains("nowhere") == true)
+      #expect(
+        noProject.line
+          == Line(outcome: "NOT_FOUND", detail: noProject.told, parameter: "project"))
+
+      let from = shownTime(runStartMilliseconds - 3_600_000)
+      let to = shownTime(runStartMilliseconds)
+      for (says, outcome) in [("late", "QUERY_TIMEOUT"), ("crowded", "BUSY")] {
+        try Data(says.utf8).write(to: lever.file)
+        let refused = try await call(
+          ofShop + ["--from", from, "--to", to, "--text", "hunter2", "--attr", "user=hunter2"])
+        #expect(refused.told != nil)
+        #expect(
+          refused.line
+            == Line(
+              outcome: outcome, detail: refused.told, project: "shop", service: "android",
+              from: from, to: to, searched: ["attr", "text"]))
+        // what was left out is no argument of the call's
+        let ofStatus = try await call(["status"])
+        #expect(ofStatus.line == Line(outcome: outcome, detail: ofStatus.told))
+      }
+    }
+  }
+}
+
+/// systemd kills a serve whose tick stands still, and the journal's last line before says which pass it stood in.
+@Test(arguments: [
+  // the daily pass comes a day after the start's, and the first look at a deploy an hour after it
+  (pass: "daily", isDeployed: false, after: 24 * hourSeconds),
+  (pass: "verify", isDeployed: true, after: 2 * hourSeconds),
+])
+func aPassThatDoesNotReturnIsNamedInTheJournal(pass: String, isDeployed: Bool, after: Int64)
+  async throws
+{
+  struct Line: Decodable {
+    var level: String
+    var pass: String
+    var started: Int64
+
+    enum CodingKeys: String, CodingKey {
+      case level, pass
+      case started = "started_at_ms"
+    }
+  }
+  try await withFolder { folder in
+    let lever = lever(in: folder)
+    try await withServer(in: folder, environment: [lever.setting]) { server in
+      let key = try await createProject(server, "shop")
+      if isDeployed {
+        try await launches(server, key: key, version: "1.0", count: 3)
+        try await launches(server, key: key, version: "2.0", count: 3)
+      }
+      try await waitForJournal(server, #""msg":"serve: caught up""#)
+      // each write waits from here on
+      try Data("held 0".utf8).write(to: lever.file)
+      try server.clock.advance(seconds: after)
+      let startedAt = try server.clock.milliseconds()
+      let isSaid = try await becomesTrue(within: 3 * pollsBeforeGivingUp) {
+        try server.journal().contains { $0.contains(#""msg":"serve: pass running long""#) }
+      }
+      #expect(isSaid)
+      let said = try server.journal().filter { $0.contains(#""msg":"serve: pass running long""#) }
+      #expect(said.count == 1, "\(said)")
+      let line = try JSONDecoder().decode(Line.self, from: Data((said.first ?? "").utf8))
+      #expect(line.level == "warning")
+      #expect(line.pass == pass)
+      #expect(line.started == startedAt)
+    }
+  }
+}

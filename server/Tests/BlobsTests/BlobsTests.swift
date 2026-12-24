@@ -8,15 +8,9 @@ import VigilHarness
 @testable import Blobs
 
 extension Blobs {
-  /// Places a body under its key, over the one that stands there, as an upload does.
-  fileprivate func write(_ bytes: some DataProtocol, to key: BlobKey) throws {
-    let body = try writeBeside(key, bytes)
-    do {
-      try body.place()
-    } catch {
-      body.discard()
-      throw error
-    }
+  /// Writes one body, and waits for it here.
+  fileprivate func write(_ bytes: Data, to key: BlobKey) throws {
+    try writeOnThisThread(unnamed: [(key: key, bytes: bytes)])
   }
 }
 
@@ -43,15 +37,14 @@ extension Blobs {
   }
 }
 
-@Test func aBodyIsReadAsWrittenAndLeavesNoTemporaryFile() async throws {
+@Test func aBodyIsReadAsWrittenAndStandsAlone() async throws {
   try await withFolder { root in
     let blobs = Blobs(root: root)
     let key = BlobKey(rawValue: "reports/1/2026/12/10/21/b1")
-    try blobs.write(Data("first".utf8), to: key)
-    try blobs.write(Data("second, longer".utf8), to: key)
-    #expect(try blobs.read(key) == Data("second, longer".utf8))
-    #expect(try blobs.readBytes(key) == Array("second, longer".utf8))
-    #expect(try blobs.size(of: key) == 14)
+    try blobs.write(Data("a body".utf8), to: key)
+    #expect(try blobs.read(key) == Data("a body".utf8))
+    #expect(try blobs.readBytes(key) == Array("a body".utf8))
+    #expect(try blobs.size(of: key) == 6)
     let folder = blobs.url(of: key).deletingLastPathComponent().path
     #expect(try FileManager.default.contentsOfDirectory(atPath: folder) == ["b1"])
   }
@@ -129,7 +122,7 @@ extension Blobs {
     let blobs = Blobs(root: root)
     let key = BlobKey(rawValue: "symbols/1/elf/long")
     let body = (0..<(5 << 19 + 7)).map { UInt8(truncatingIfNeeded: $0 &* 31 >> 3) }
-    try blobs.write(body, to: key)
+    try blobs.write(Data(body), to: key)
     #expect(try blobs.readBytes(key) == body)
   }
 }
@@ -185,43 +178,132 @@ extension Blobs {
   }
 }
 
-@Test func aWriteThatFailsLeavesNoTemporaryFile() async throws {
+@Test func theSymbolFilesThatNoRowNamesAreDeletedAndNoOther() async throws {
   try await withFolder { root in
     let blobs = Blobs(root: root)
-    let key = BlobKey(rawValue: "symbols/1/elf/abc")
-    // a folder with a file in it stands where the body goes, so the rename over it fails
-    try blobs.write(Data(), to: BlobKey(rawValue: "symbols/1/elf/abc/inside"))
-    let failed = #expect(throws: RenameFailed.self) {
-      try blobs.write(Data("a symbol file".utf8), to: key)
+    let (named, unnamed) = (
+      try blobs.newSymbolFile(of: ProjectID(rawValue: 1)).key,
+      try blobs.newSymbolFile(of: ProjectID(rawValue: 2)).key
+    )
+    let report = BlobKey(rawValue: "reports/1/2026/12/10/21/b1")
+    try blobs.write(Data(), to: report)
+    let said = try deleteSymbolFiles(blobs) { $0 == named }
+    #expect(said == ["1"])
+    #expect(blobs.exists(named))
+    #expect(!blobs.exists(unnamed))
+    // the folder of a project that has none left goes too
+    let folders = try FileManager.default.contentsOfDirectory(
+      atPath: root.appending(path: "symbols").path)
+    #expect(folders == ["1"])
+    // a dated body goes with its day
+    #expect(blobs.exists(report))
+    let ofNoFolder = Blobs(root: root.appending(path: "none"))
+    let saidOfNoFolder = try deleteSymbolFiles(ofNoFolder) { _ in false }
+    #expect(saidOfNoFolder == ["0"])
+  }
+}
+
+/// What `Blobs.deleteSymbolFiles` answers, then what it says of each file and each folder that it went past.
+private func deleteSymbolFiles(_ blobs: Blobs, unless isNamed: (BlobKey) throws -> Bool) throws
+  -> [String]
+{
+  var past: [String] = []
+  let deleted = try blobs.deleteSymbolFiles(
+    unless: isNamed, left: { file, _ in past.append("left \(file.rawValue)") },
+    unread: { folder, _ in past.append("unread \(folder.rawValue)") })
+  return ["\(deleted)"] + past
+}
+
+/// A file that cannot be deleted and a folder that cannot be read keep none of the others.
+@Test func aSymbolFileThatCannotBeDeletedIsToldOfAndTheRestAreDeleted() async throws {
+  try await withFolder { root in
+    let blobs = Blobs(root: root)
+    let files = try (1...4).map {
+      try blobs.newSymbolFile(of: ProjectID(rawValue: Int64($0))).key.rawValue
     }
-    // the path, what was tried and the system's words, by either way an error is written
-    let said = "beside \(blobs.url(of: key).path) could not be renamed to it: "
-    #expect(
-      failed.map(String.init(describing:))?.contains(said + errorWords(failed?.errno ?? 0)) == true)
-    #expect(failed?.localizedDescription == failed?.description)
-    let folder = blobs.url(of: key).deletingLastPathComponent().path
-    #expect(try FileManager.default.contentsOfDirectory(atPath: folder) == ["abc"])
+    let modes = [1: 0o555, 3: 0o300]
+    func set(_ mode: Int, _ project: Int) throws {
+      try FileManager.default.setAttributes(
+        [.posixPermissions: mode],
+        ofItemAtPath: root.appending(path: "symbols/\(project)").path)
+    }
+    for (project, mode) in modes { try set(mode, project) }
+    defer { for project in modes.keys { try? set(0o755, project) } }
+    let said = try deleteSymbolFiles(blobs) { _ in false }
+    #expect(said == ["2", "left \(files[0])", "unread symbols/3"])
   }
 }
 
-@Test func theTemporaryFilesAKilledUploadLeftAreDeleted() async throws {
+/// A `project delete` beside the start may take a file between the look at its folder and its deletion.
+@Test func aSymbolFileThatIsGoneByThenCountsAsDeleted() async throws {
   try await withFolder { root in
     let blobs = Blobs(root: root)
-    try blobs.write(Data(), to: BlobKey(rawValue: "symbols/1/elf/abc"))
-    try blobs.write(Data(), to: BlobKey(rawValue: "symbols/1/elf/.abc.6F1C"))
-    try blobs.write(Data(), to: BlobKey(rawValue: "symbols/2/r8Mapping/.abcd1234.77AA"))
-    try blobs.write(Data(), to: BlobKey(rawValue: "reports/1/2026/12/10/21/.b1.6F1C"))
-    #expect(try blobs.deleteInterruptedSymbolFileWrites() == 2)
-    #expect(blobs.exists(BlobKey(rawValue: "symbols/1/elf/abc")))
-    #expect(!blobs.exists(BlobKey(rawValue: "symbols/1/elf/.abc.6F1C")))
-    #expect(!blobs.exists(BlobKey(rawValue: "symbols/2/r8Mapping/.abcd1234.77AA")))
-    // a dated body's goes with its day
-    #expect(blobs.exists(BlobKey(rawValue: "reports/1/2026/12/10/21/.b1.6F1C")))
-    #expect(try Blobs(root: root.appending(path: "none")).deleteInterruptedSymbolFileWrites() == 0)
+    let project = ProjectID(rawValue: 1)
+    _ = try blobs.newSymbolFile(of: project)
+    let said = try deleteSymbolFiles(blobs) { _ in
+      try blobs.deleteSymbolFiles(of: project)
+      return false
+    }
+    #expect(said == ["1"])
   }
 }
 
-@Test func theSweepLeavesNoEmptyMonthOrYear() async throws {
+/// A project's deletion goes through a folder whose files their uploads discard at that time, and through one whose bodies the
+/// worker deletes or that go with their day in the daily pass: so many that some go between the look at the folder and their own deletion.
+@Test func aProjectsFilesAreDeletedBesideWhoDeletesTheSameFiles() async throws {
+  try await withFolder { root in
+    let blobs = Blobs(root: root)
+    let project = ProjectID(rawValue: 1)
+    let count = 2_000
+    let uploads = try (0..<count).map { _ in try blobs.newSymbolFile(of: project) }
+    let bodies = (0..<count).map {
+      BlobKey.dated(.reports, project: project, at: Timestamp(rawValue: 0), name: "\($0)")
+    }
+    func writeBodies() throws {
+      try blobs.write(Data(), to: bodies[0])
+      // without the flushes of `write`, which take seconds of so many
+      for body in bodies { try Data().write(to: blobs.url(of: body)) }
+    }
+    try writeBodies()
+    try await withThrowingTaskGroup { group in
+      group.addTask { for upload in uploads.reversed() { upload.discard() } }
+      group.addTask { try blobs.deleteSymbolFiles(of: project) }
+      try await group.waitForAll()
+      group.addTask { for body in bodies.reversed() { try blobs.delete(body) } }
+      group.addTask { try blobs.deleteDatedBodies(of: project) }
+      try await group.waitForAll()
+      try writeBodies()
+      group.addTask { try blobs.deleteDays(before: 1) {} }
+      group.addTask { try blobs.deleteDatedBodies(of: project) }
+      try await group.waitForAll()
+    }
+    let left = try ["symbols", "reports"].flatMap {
+      try FileManager.default.contentsOfDirectory(atPath: root.appending(path: $0).path)
+    }
+    #expect(left == [])
+  }
+}
+
+/// Read back as it was written, longer than a part it is read by, and once replaced as it then is.
+@Test func aNewSymbolFileHoldsWhatWasAppendedOrWhatReplacedIt() async throws {
+  try await withFolder { root in
+    let blobs = Blobs(root: root)
+    let file = try blobs.newSymbolFile(of: ProjectID(rawValue: 1))
+    let part = (0..<(1 << 20 + 7)).map { UInt8(truncatingIfNeeded: $0 &* 31 >> 3) }
+    try file.append(part)
+    try file.append(part)
+    #expect(try file.bytes() == part + part)
+    try file.replace(with: [1, 2, 3])
+    #expect(try file.bytes() == [1, 2, 3])
+    try file.flushBytes()
+    try file.flushName()
+    #expect(try blobs.readBytes(file.key) == [1, 2, 3])
+    file.discard()
+    #expect(!blobs.exists(file.key))
+  }
+}
+
+@Test func theSweepLeavesNoEmptyMonthOrYearThatIsOver() async throws {
   try await withFolder { root in
     let blobs = Blobs(root: root)
     let day: Int64 = 86_400_000_000
@@ -267,8 +349,8 @@ extension Blobs {
   }
 }
 
-/// A body may be on its way into a month and a year that are not over, so a sweep that empties one leaves its folder: to look
-/// whether it is empty and then to remove it would take a body that was placed between the two.
+/// A body may be on its way into a month and a year that are not over, so a sweep that empties one leaves its folder: a write
+/// that found the folder there would have none to write in.
 @Test func theSweepLeavesTheFoldersOfAMonthAndAYearThatAreNotOver() async throws {
   try await withFolder { root in
     let blobs = Blobs(root: root)

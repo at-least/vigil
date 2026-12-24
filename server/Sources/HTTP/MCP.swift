@@ -218,7 +218,18 @@ extension Routes {
         }
         var params: Parameters?
       }
-      let asked = (try? JSONDecoder().decode(Initialize.self, from: body))?.params?.protocolVersion
+      let asked: String?
+      do {
+        asked = try JSONDecoder().decode(Initialize.self, from: body).params?.protocolVersion
+      } catch {
+        throw RPCRefusal(
+          id: id,
+          error: RPCError(
+            code: -32_602,
+            message:
+              #"initialize: \#(placeNotRead(error)): params is {"protocolVersion": the version the client speaks, a "#
+              + #"string as "\#(mcpVersions[0])"}"#))
+      }
       return rpc(
         id,
         result: InitializeResult(
@@ -325,7 +336,7 @@ struct ToolsList: Encodable {
         for parameter in parameters {
           let type =
             switch parameter.kind {
-            case .text, .prose, .time, .choice: "string"
+            case .text, .searched, .prose, .time, .choice: "string"
             case .integer, .count: "integer"
             case .flag: "boolean"
             }
@@ -334,7 +345,7 @@ struct ToolsList: Encodable {
           case .choice(let words): property.words = words
           case .count(let range):
             (property.minimum, property.maximum) = (range.lowerBound, range.upperBound)
-          case .text, .prose, .integer, .time, .flag: break
+          case .text, .searched, .prose, .integer, .time, .flag: break
           }
           try container.encode(
             property,

@@ -68,8 +68,9 @@ private let client: HTTPClient = {
   configuration.redirectConfiguration = .disallow
   // `send` bounds the whole call, a silence in it too
   configuration.timeout.read = nil
-  // the first connection that fails ends the call with its reason: with the first of these the client would try again until
-  // the call's time is over, and with the second Network.framework would wait for the network to change
+  // the first connection that fails ends the call with its reason. Left on, `retryConnectionEstablishment` has the client try
+  // again until the call's time is over, and `networkFrameworkWaitForConnectivity` has Network.framework wait for the network
+  // to change
   configuration.connectionPool.retryConnectionEstablishment = false
   configuration.networkFrameworkWaitForConnectivity = false
   return HTTPClient(eventLoopGroup: HTTPClient.defaultEventLoopGroup, configuration: configuration)

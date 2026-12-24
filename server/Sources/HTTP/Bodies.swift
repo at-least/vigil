@@ -57,7 +57,7 @@ let appBytesHeld = 32 << 20
 let appBytesHeldOfAProject = appBytesHeld / 2
 
 /// The most bytes held at once of the calls with a server's key or a token, whose batches have an app's limit. The symbol files of CI are not
-/// counted: one may be larger than all of this, and would keep every server and agent out while it comes.
+/// counted: one may be larger than all of this, and goes to the disk as it comes (`Uploads`).
 let keyedBytesHeld = 32 << 20
 
 /// The same of the bodies of `/v1/batches`, none of which is kept: each takes `leastBytesHeld`, so this bounds how many are
@@ -167,24 +167,12 @@ struct Bodies: Sendable {
     try refusePastLimit(request, limit)
     return try await room.holding(leastBytesHeld, of: owner) { held in
       var bytes = Data()
-      try await read(request, upTo: limit) { part async throws(BodyEnd) in
+      try await read(request, upTo: limit) { part in
         try await held.grow(to: bytes.count + part.readableBytes)
         bytes.append(contentsOf: part.readableBytesView)
       }
       return try await answer(bytes)
     }
-  }
-
-  /// Reads a file of at most `limit` bytes, which no share counts: each part is appended as it arrives to one array sized by
-  /// the length declared, so the file is held once, never as the collected body and its copy beside it.
-  func readingAFile(_ request: Request, upTo limit: Int) async throws -> [UInt8] {
-    let declared = try refusePastLimit(request, limit)
-    var bytes: [UInt8] = []
-    bytes.reserveCapacity(declared ?? 0)
-    try await read(request, upTo: limit) {
-      bytes.append(contentsOf: $0.readableBytesView)
-    }
-    return bytes
   }
 
   /// Reads a body to its end, or to `limit`, and drops each part as it comes: it takes the least of its share alone, and none
@@ -196,35 +184,35 @@ struct Bodies: Sendable {
     }
   }
 
-  /// Refuses a request that declares more than `limit` before a byte is read, and answers the length it declares, nil where
-  /// it is sent in chunks.
-  @discardableResult
-  private func refusePastLimit(_ request: Request, _ limit: Int) throws(BodyEnd) -> Int? {
-    guard request.headers[.transferEncoding] == nil else { return nil }
+  /// Refuses a request that declares more than `limit`, before a byte is read. One sent in chunks declares nothing.
+  func refusePastLimit(_ request: Request, _ limit: Int) throws(BodyEnd) {
     // a request that declares neither has no body
-    guard let length = request.headers[.contentLength] else { return 0 }
+    guard request.headers[.transferEncoding] == nil, let length = request.headers[.contentLength]
+    else { return }
     // HTTP's parser takes digits alone, and more of them than an Int holds
     guard let declared = Int(length), declared <= limit else { throw .pastLimit }
-    return declared
   }
 
-  private func read(
-    _ request: Request, upTo limit: Int, _ part: (ByteBuffer) async throws(BodyEnd) -> Void
+  /// Reads a body to its end, or to `limit`, and gives `part` each part as it comes. No share counts what `part` keeps.
+  func read(
+    _ request: Request, upTo limit: Int, _ part: (ByteBuffer) async throws -> Void
   ) async throws {
     var read = 0
-    do {
-      for try await bytes in request.body {
-        read += bytes.readableBytes
-        guard read <= limit else { throw BodyEnd.pastLimit }
-        try await part(bytes)
+    var parts = request.body.makeAsyncIterator()
+    while true {
+      let next: ByteBuffer?
+      do {
+        next = try await parts.next()
+      } catch is BodyTooSlow {
+        throw BodyEnd.tooSlow(read: read)
+      } catch {
+        // the connection's own failure, or what is no HTTP where the body goes on: the caller's either way
+        throw BodyEnd.cutOff(read: read)
       }
-    } catch let end as BodyEnd {
-      throw end
-    } catch is BodyTooSlow {
-      throw BodyEnd.tooSlow(read: read)
-    } catch {
-      // the connection's own failure, or what is no HTTP where the body goes on: the caller's either way
-      throw BodyEnd.cutOff(read: read)
+      guard let next else { return }
+      read += next.readableBytes
+      guard read <= limit else { throw BodyEnd.pastLimit }
+      try await part(next)
     }
   }
 }
@@ -240,14 +228,8 @@ extension Routes {
     }
   }
 
-  /// `Bodies.readingAFile`, worded as `withBody` words it.
-  func file(of request: Request, upTo limit: Int, pastLimit: String) async throws -> [UInt8] {
-    try await wordingItsEnd(pastLimit: pastLimit) {
-      try await bodies.readingAFile(request, upTo: limit)
-    }
-  }
-
-  private func wordingItsEnd<Read>(
+  /// Runs `read`, each end of a body that it throws in words, as `withBody` does.
+  func wordingItsEnd<Read>(
     pastLimit: String, _ read: () async throws -> Read
   ) async throws -> Read {
     do {
@@ -276,8 +258,8 @@ extension APIError {
         status: .requestTimeout, code: .incompleteBody,
         detail:
           "the body did not come in its time, \(read) bytes of it alone: it brings \(leastBodyBytesPerSecond) bytes a second "
-          + "at the least, is whole within \(wholeBodyTime.nanoseconds / 1_000_000_000) seconds, but for a symbol file, and "
-          + "ends soon after the server is told to stop: send the request again",
+          + "at the least, is whole within \(wholeBodyTime.nanoseconds / 1_000_000_000) seconds, a symbol file within "
+          + "\(wholeUploadTime.nanoseconds / 1_000_000_000), and ends soon after the server is told to stop: send the request again",
         bodyEnd: end)
     case .noRoom(_, _, let isProjectAtItsHalf):
       let whose = isProjectAtItsHalf ? "of one project's apps" : "with keys and tokens of this kind"

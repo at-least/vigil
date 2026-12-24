@@ -45,6 +45,36 @@ struct Long: JournalEvent {
   var deploy: Int64 = 9_007_199_254_740_993
 }
 
+/// The error names the field, which nothing else in the journal would tell.
+@Test func anEventThatJSONDoesNotHoldIsALineThatNamesItAndTheField() throws {
+  struct Rated: JournalEvent {
+    enum Message: String, Encodable {
+      case decided = "verify: decided"
+    }
+    struct Rates: Encodable {
+      var before = Double.nan
+    }
+    var level: JournalLevel { .info }
+    var msg = Message.decided
+    var rates = Rates()
+  }
+  struct Line: Decodable {
+    var level: String
+    var msg: String
+    var time: String
+    var event: String
+    var error: String
+  }
+  let bytes = writtenOrWhyNot(stamped(Rated(), time: Date(timeIntervalSince1970: 0)))
+  #expect(bytes.last == UInt8(ascii: "\n"))
+  let line = try JSONDecoder().decode(Line.self, from: bytes)
+  #expect(line.level == "error")
+  #expect(line.msg == "journal: line not encoded")
+  #expect(line.time == "1970-01-01T00:00:00.000Z")
+  #expect(line.event == "verify: decided")
+  #expect(line.error.contains("rates.before"), "\(line.error)")
+}
+
 /// A terminal that prints the journal acts on C1 controls and on direction marks as on an escape, whichever key they are in.
 @Test func aLineHoldsNoCharacterThatATerminalActsOn() throws {
   let line = Long(version: "a\u{9B}2J\u{202E}b\u{1B}[0m\u{85}é\tc", names: ["\u{2028}"])
@@ -60,6 +90,7 @@ struct Long: JournalEvent {
   func inALine(_ text: String) throws -> String {
     struct Line: JournalEvent {
       var level: JournalLevel { .info }
+      var msg = "releases: registered"
       var version: CallersText
       var error: String
     }
@@ -82,6 +113,7 @@ struct Long: JournalEvent {
 @Test func aCallersTextInALongLineSaysHowManyOfItsOwnBytesItLost() throws {
   struct Line: JournalEvent {
     var level: JournalLevel { .info }
+    var msg = "releases: registered"
     var version: CallersText
     var error: String
   }

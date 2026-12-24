@@ -94,10 +94,9 @@ func aShareHoldsItsMostAndNoByteMoreAndTheOthersTheirOwn(owner: BodyOwner) async
     BodyShare.keyed.most >= max(2 * batchLimitBytes, agentCallLimitBytes, registrationLimitBytes))
 }
 
-/// The bodies that the shares read at once, and the calls of `/health` that wait for the writer, leave connections for what
-/// has no body.
+/// The bodies that the shares read at once, the uploads, and the calls of `/health` that wait for the writer, leave connections for what has no body.
 @Test func theBodiesReadAtOnceHoldFewerConnectionsThanThereAre() {
   let shares = [BodyShare.apps, .keyed, .oldFormat]
   let bodies = shares.map(\.most).reduce(0, +) / leastBytesHeld
-  #expect(bodies + mostWaitingForHealth < maxConnections, "\(bodies)")
+  #expect(bodies + mostUploads + mostWaitingForHealth < maxConnections, "\(bodies)")
 }

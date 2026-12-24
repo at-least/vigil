@@ -625,8 +625,8 @@ let launch = ReportLaunch(
     let elf = DebugID(kind: .elf, id: "ebd9")
     try await store.write { tx in
       _ = try tx.insertProject(slug: "a")
-      try tx.upsertSymbolFile(project: project, debugID: elf, blobKey: "symbols/1/old", at: now)
-      try tx.upsertSymbolFile(project: project, debugID: elf, blobKey: "symbols/1/ebd9", at: now)
+      _ = try tx.setSymbolFile("symbols/1/old", answersFor: [elf], project: project, at: now)
+      _ = try tx.setSymbolFile("symbols/1/ebd9", answersFor: [elf], project: project, at: now)
     }
     let found = try await store.read { tx in
       try tx.symbolFiles(
@@ -634,6 +634,30 @@ let launch = ReportLaunch(
         ids: [elf, DebugID(kind: .machO, id: "ebd9"), DebugID(kind: .elf, id: "x")])
     }
     #expect(found == [StoredSymbolFile(debugID: elf, blobKey: "symbols/1/ebd9")])
+  }
+}
+
+/// A file that answers for two ids goes once the last of them is another's, and not before.
+@Test func aSymbolFileIsReplacedOnceNoIdNamesIt() async throws {
+  try await withStore { store, _ in
+    let (first, second) = (DebugID(kind: .machO, id: "0a"), DebugID(kind: .machO, id: "0b"))
+    func set(_ key: String, _ ids: [DebugID]) async throws -> [String] {
+      try await store.write { tx in
+        try tx.setSymbolFile(key, answersFor: ids, project: project, at: now)
+      }
+    }
+    _ = try await store.write { tx in try tx.insertProject(slug: "a") }
+    #expect(try await set("universal", [first, second]) == [])
+    #expect(try await set("of-first", [first]) == [])
+    let isNamedStill = try await store.read { tx in try tx.namesSymbolFile("universal") }
+    #expect(isNamedStill)
+    #expect(try await set("of-both", [first, second]) == ["of-first", "universal"])
+    let isNamedAtTheEnd = try await store.read { tx in try tx.namesSymbolFile("universal") }
+    #expect(!isNamedAtTheEnd)
+    let plan = try await store.storedValues(
+      ["detail"], "EXPLAIN QUERY PLAN \(sql: symbolFileNamedQuery("universal"))")
+    let usesTheIndex = plan.joined().contains { $0.contains("symbol_files_by_blob_key") }
+    #expect(usesTheIndex, "\(plan)")
   }
 }
 
@@ -818,9 +842,7 @@ private func files(_ ids: ClosedRange<Int>) -> [DebugID] {
     try count(files(31...40), 1)
     try lookSees(LackedFiles(first, of: 30, isAtLeast: true))
     func upload(_ files: [DebugID]) throws {
-      for file in files {
-        try tx.upsertSymbolFile(project: project, debugID: file, blobKey: "s", at: now)
-      }
+      _ = try tx.setSymbolFile("s", answersFor: files, project: project, at: now)
     }
     try upload(files(1...39))
     let week = try #require(
@@ -886,7 +908,7 @@ private func files(_ ids: ClosedRange<Int>) -> [DebugID] {
           "\(week.awaited) of \(week.missing.rows.map(\.id).joined(separator: " ")), \(week.missing.count)"
       }
       #expect(try lacked() == "3 of aa bb cc, 3")
-      try tx.upsertSymbolFile(project: project, debugID: shop, blobKey: "s", at: now)
+      _ = try tx.setSymbolFile("s", answersFor: [shop], project: project, at: now)
       #expect(try lacked() == "2 of bb cc aa, 3")
       _ = try tx.declareSymbolless("libvendor.so", project: project, reason: "x", at: now)
       #expect(try lacked() == "2 of bb cc aa, 3")
@@ -913,7 +935,7 @@ private func files(_ ids: ClosedRange<Int>) -> [DebugID] {
         to: other)
       // one that no production install ran and that named nothing
       _ = try tx.ensureRelease(service: service, version: "3", build: "1", at: now)
-      try tx.upsertSymbolFile(project: project, debugID: all[0], blobKey: "s", at: now)
+      _ = try tx.setSymbolFile("s", answersFor: [all[0]], project: project, at: now)
       _ = try tx.declareSymbolless("libvendor.so", project: project, reason: "x", at: now)
       func releases(from day: Int64, limit: Int = 3) throws -> [ProductionRelease] {
         try tx.read.productionReleases(

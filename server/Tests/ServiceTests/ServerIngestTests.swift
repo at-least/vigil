@@ -1099,19 +1099,17 @@ private func ingest(_ plan: IngestPlan, by service: Service) async throws -> Ing
     let blobs = Blobs(root: folder.appending(path: "blobs"))
     let service = Service(
       store: try await Store(path: path, failingWhileFileAt: lever.path), blobs: blobs)
-    let id = DebugID(kind: .elf, id: "abc")
-    let key = BlobKey.symbolFile(id, project: shop)
     do {
       _ = try await service.store.write { tx in try tx.insertProject(slug: "shop") }
-      try await service.storeSymbolFile([1], ids: [id], project: shop, now: now)
+      try await store(mapping("abc", "first"), in: service)
+      let stored = try symbolFiles(service)
+      #expect(stored.count == 1)
       try Data("writes".utf8).write(to: lever)
       await #expect(throws: StoreError.self) {
-        try await service.storeSymbolFile([2], ids: [id], project: shop, now: now)
+        try await store(mapping("abc", "second"), in: service)
       }
-      #expect(try blobs.read(key) == Data([1]))
-      let names = try FileManager.default.contentsOfDirectory(
-        atPath: blobs.root.appending(path: key.rawValue).deletingLastPathComponent().path)
-      #expect(names == ["abc"])
+      #expect(try symbolFiles(service) == stored)
+      #expect(try blobs.read(BlobKey(rawValue: stored[0])) == mapping("abc", "first"))
     } catch {
       await service.close()
       throw error

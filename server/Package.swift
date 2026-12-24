@@ -138,8 +138,8 @@ let package = Package(
     .target(
       name: "Service",
       dependencies: [
-        "AgentAnswers", "Budget", "Store", "Blobs", "Ingest", "Reports", "Symbolicate", "Grouping",
-        "Keep", "Verify",
+        "AgentAnswers", "Budget", "Store", "Blobs", "Ingest", "MarkRuns", "Reports", "Symbolicate",
+        "Grouping", "Keep", "Verify",
         "Findings",
         "Setup", "Brief", "Domain",
         .product(name: "VigilWire", package: "swift"),
@@ -175,7 +175,7 @@ let package = Package(
     .target(
       name: "HTTP",
       dependencies: [
-        "AgentAnswers", "Budget", "Service", "Ingest", "MarkRuns", "Symbolicate", "Setup", "Domain",
+        "AgentAnswers", "Service", "Ingest", "MarkRuns", "Symbolicate", "Setup", "Domain",
         "Tools", "Journal", "CZlib",
         .product(name: "Logging", package: "swift-log"),
         .product(name: "VigilWire", package: "swift"),

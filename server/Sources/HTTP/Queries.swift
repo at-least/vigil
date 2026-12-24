@@ -157,10 +157,12 @@ extension Routes {
     guard let given = arguments["attr"] else { return nil }
     let scalars = given.unicodeScalars
     guard let equals = scalars.firstIndex(of: "="), equals != scalars.startIndex else {
-      throw .parameter(
-        .invalid, "attr",
-        "attr is \(shownArgument(given)), not <key>=<value>: the attribute's key as a line of logs shows it, an equals sign, and the "
-          + "whole of its value")
+      let wanted =
+        "not <key>=<value>: the attribute's key as a line of logs shows it, an equals sign, and the whole of its value"
+      var refusal = APIError.parameter(
+        .invalid, "attr", "attr is \(shownArgument(given)), \(wanted)")
+      refusal.detailInTheJournal = "attr is \(wanted)"
+      throw refusal
     }
     return Attribute(
       key: String(scalars[..<equals]), value: String(scalars[scalars.index(after: equals)...]))

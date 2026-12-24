@@ -166,8 +166,7 @@ private func whyPastItsBudget(_ line: ReadLine) throws -> Substring {
       server, ci: ci, project: "shop", mapping("A -> a:\n    void m() -> a\n"))
     try #require(upload.status == 200)
     // the disk holds none of the bytes the file is made longer by
-    let stored = try FileHandle(
-      forWritingTo: server.folder.appending(path: "blobs/symbols/1/r8Mapping/\(mapID)"))
+    let stored = try FileHandle(forWritingTo: try theSymbolFile(in: server.folder))
     try stored.truncate(atOffset: 1 << 40)
     try stored.close()
 

@@ -114,6 +114,18 @@ private func withListener(_ answer: Answer, _ body: (URL) async throws -> Void) 
   }
 }
 
+/// `localhost` is ::1 and 127.0.0.1, and nobody listens on the first: the refusal of one address is no failure of the call while
+/// another is left. A machine whose `localhost` is 127.0.0.1 alone has no such address, and this holds nothing there.
+@Test func aNameOfWhichOneAddressRefusesIsReachedByAnother() async throws {
+  var bytes = Answer.head("Content-Length: 1")
+  bytes.writeString("x")
+  try await withListener(.whole(bytes)) { url in
+    let named = try #require(URL(string: "http://localhost:\(url.port ?? 0)/asked"))
+    let answer = try await send(OutboundRequest(method: .get, url: named), timeout: .seconds(10))
+    #expect(answer.body == Data("x".utf8))
+  }
+}
+
 /// The first connection that fails ends the call with its reason, long before the call's time is over.
 @Test func anAddressWhereNobodyListensIsToldByWhyItCouldNotBeReached() async throws {
   // a port that the system hands to no program that asks for a free one, so no test beside this one listens there

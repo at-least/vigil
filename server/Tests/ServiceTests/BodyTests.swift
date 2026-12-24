@@ -192,7 +192,9 @@ private struct NotStored: Error {}
     }
     let sent = Task { try await serve.ingest(plan("a"), project: shop, now: now) }
     let areThere = try await becomesTrue {
-      try bodies(under: service.blobs.root).count == 2 * mostKeptTogether
+      // a file is there before its bytes are
+      let sizes = try bodies(under: service.blobs.root).values.map { $0[1] }
+      return sizes.count == 2 * mostKeptTogether && !sizes.contains("Optional(0)")
     }
     #expect(areThere)
     let before = try bodies(under: service.blobs.root)

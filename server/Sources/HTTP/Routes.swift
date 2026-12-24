@@ -12,6 +12,7 @@ struct Routes: Sendable {
   let limiter = IngestLimiter()
   let bodies = Bodies()
   let batchPlanner = BatchPlanner()
+  let uploads = Uploads()
   let strangersCalls = StrangersCalls()
   let healthAnswers = HealthAnswers()
   let version: String
@@ -181,7 +182,7 @@ struct Routes: Sendable {
       return
     }
     // the rate limit's, which has a line of its own (`RateLimited`)
-    if error.status == .tooManyRequests, !error.isAStrangers {
+    if error.status == .tooManyRequests, ingestPaths.contains(path), !error.isAStrangers {
       return
     }
     var line = Refused(

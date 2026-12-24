@@ -71,7 +71,7 @@ extension Routes {
     let started = ContinuousClock.now
     let time = clock()
     let answer: ToolAnswer
-    var outcome = "ok"
+    var refused: APIError?
     do {
       try check(arguments, of: tool)
       answer = try await run(tool.name, arguments, token: token.name, now: time)
@@ -83,13 +83,13 @@ extension Routes {
             method: tool.method.rawValue, path: CallersText(tool.path), error: cause,
             project: arguments["project"].map(CallersText.init), token: token.name.rawValue))
       }
-      outcome = refusal.code.rawValue
+      refused = refusal
       answer = ToolAnswer(
         status: refusal.status, body: refusal.body, contentType: "application/json",
         retryAfterSeconds: refusal.retryAfterSeconds)
     }
     // a verb that wrote counted itself in its own transaction; a refused one wrote nothing
-    if tool.method == .get || outcome != "ok" {
+    if tool.method == .get || refused != nil {
       do {
         try await service.countToolCall(
           tool: tool.name.rawValue, token: token.name, bytes: answer.body.count, now: time)
@@ -101,13 +101,10 @@ extension Routes {
             project: arguments["project"].map(CallersText.init), token: token.name.rawValue))
       }
     }
-    let duration = ContinuousClock.now - started
     journal(
       ToolCalled(
-        tool: tool.name.rawValue, token: token.name.rawValue,
-        durationMs: duration.components.seconds * 1_000 + duration.components.attoseconds
-          / 1_000_000_000_000_000,
-        outcome: outcome, bytes: answer.body.count))
+        tool, arguments, token: token.name, took: ContinuousClock.now - started, refused: refused,
+        bytes: answer.body.count))
     return answer
   }
 
@@ -176,7 +173,7 @@ extension Routes {
       case .flag where value != "true" && value != "false":
         throw .parameter(
           .invalid, parameter.name, "\(parameter.name) is \(shown), not true or false")
-      case .text, .prose, .integer, .count, .time, .choice, .flag:
+      case .text, .searched, .prose, .integer, .count, .time, .choice, .flag:
         break
       }
     }
@@ -294,9 +291,44 @@ struct ToolCalled: JournalEvent {
   var outcome: String
   /// The answer's, a refusal's too.
   var bytes: Int
+  /// What a refused call was told, in vigil's own words, each text of the caller's in them cut where it is quoted, and one
+  /// that was searched for left out.
+  var detail: String?
+  var parameter: String?
+  /// These four of a `QUERY_TIMEOUT` and a `BUSY` alone, for which the database had no time: each as it was given, and nil
+  /// where it was left out.
+  var project: CallersText?
+  var service: CallersText?
+  var from: CallersText?
+  var to: CallersText?
+  /// Of a refused call, the arguments given that search for a text, by name: the text itself is in no line.
+  var searchedTextLeftOut: [String]?
+
+  init(
+    _ tool: Tool, _ arguments: Arguments, token: TokenName, took duration: Duration,
+    refused: APIError?, bytes: Int
+  ) {
+    self.tool = tool.name.rawValue
+    self.token = token.rawValue
+    durationMs =
+      duration.components.seconds * 1_000 + duration.components.attoseconds / 1_000_000_000_000_000
+    outcome = refused?.code.rawValue ?? "ok"
+    self.bytes = bytes
+    guard let refused else { return }
+    detail = refused.detailInTheJournal ?? refused.detail
+    parameter = refused.parameter
+    if [.queryTimeout, .busy].contains(refused.code) {
+      func given(_ name: String) -> CallersText? { arguments[name].map(CallersText.init) }
+      (project, service) = (given("project"), given("service"))
+      (from, to) = (given("from"), given("to"))
+    }
+    let searched = tool.parameters.filter { $0.kind == .searched && arguments[$0.name] != nil }
+    if !searched.isEmpty { searchedTextLeftOut = searched.map(\.name) }
+  }
 
   enum CodingKeys: String, CodingKey {
-    case msg, tool, token, outcome, bytes
+    case msg, tool, token, outcome, bytes, detail, parameter, project, service, from, to
     case durationMs = "duration_ms"
+    case searchedTextLeftOut = "searched_text_left_out"
   }
 }

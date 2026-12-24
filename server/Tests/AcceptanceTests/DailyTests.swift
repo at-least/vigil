@@ -313,7 +313,6 @@ func findingOne(_ folder: URL) async throws -> String {
 
 @Test func aFailedReadIsReadAgainAMinuteLaterWhileServeRuns() async throws {
   try await withFolder { folder in
-    let file = folder.appending(path: "blobs/symbols/1/elf/\(libcrasher)")
     let agent = try await withServer(in: folder) { server in
       let key = try await createProject(server, "shop")
       let ci = try await createToken(server, "release-step", scope: "ci")
@@ -321,14 +320,16 @@ func findingOne(_ folder: URL) async throws -> String {
         try await uploadSymbolFile(
           server, ci: ci, project: "shop", fixture("symbolicate/libcrasher.so")
         ).status == 200)
-      try FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: file.path)
+      try FileManager.default.setAttributes(
+        [.posixPermissions: 0o000], ofItemAtPath: try theSymbolFile(in: folder).path)
       #expect(
         try await sendRecords(server, key: key, makeBatch(exits: [try nativeCrash(pid: 7)])).status
           == 200)
       try await waitForJournal(server, #""msg":"worker: failed""#)
       return try await createToken(server, "daily-agent")
     }
-    try FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: file.path)
+    try FileManager.default.setAttributes(
+      [.posixPermissions: 0o644], ofItemAtPath: try theSymbolFile(in: folder).path)
     // the read is due again a minute after it failed, which comes while serve runs
     try await withServer(in: folder, clockOffsetSeconds: 59) { server in
       try await waitForTheStartPasses(server)

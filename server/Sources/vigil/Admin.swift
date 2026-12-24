@@ -495,9 +495,16 @@ func words(_ refusal: AdminRefusal) -> Mistake {
   case .projectNotDeleted(let slug, let error):
     Mistake(
       words:
-        "\(slug) is not deleted yet: the project is there, and some or all of its files, keys and rows may be gone. Mend "
-        + "what the error names, if anything, and run vigil-admin project delete \(slug) again, which ends it: \(error)"
+        "\(slug) is not deleted yet: the project is there, and some or all of its reports' bodies, keys and rows may be "
+        + "gone. Mend what the error names, if anything, and run vigil-admin project delete \(slug) again, which ends it: \(error)"
     )
+  case .symbolFilesLeft(let slug, let error):
+    Mistake(
+      words:
+        "\(slug) is deleted, its rows and keys too, but not all of its symbol files, which nobody needs and no command comes "
+        + "to again. Mend what the error names, and systemctl restart vigil deletes them; of each that it cannot delete "
+        + "either, the journal has a line, serve: symbol file not deleted, and of a folder that it cannot read, "
+        + "serve: symbol folder not read: \(error)")
   case .noKey(let length):
     // what was given is not said again, as it may be a token
     Mistake(
@@ -624,7 +631,9 @@ struct Serve: AsyncParsableCommand {
   private func serve(_ service: Service, settings: Settings) async throws {
     let (host, port) = try settings.listenHostAndPort()
     try settings.holdBlobs(of: service)
-    let interrupted = try service.deleteInterruptedUploads()
+    let interrupted = try await service.deleteInterruptedUploads(
+      left: { journal(SymbolFileNotDeleted(file: $0.file, error: $0.error)) },
+      unread: { journal(SymbolFolderNotRead(folder: $0.file, error: $0.error)) })
     if interrupted > 0 {
       journal(InterruptedUploadsDeleted(files: interrupted))
     }
@@ -837,7 +846,33 @@ struct PassRunningLong: JournalEvent {
   }
 }
 
-/// Symbol file uploads a kill ended midway left temporary files, which this start deleted.
+/// A symbol file that no row names and that this start could not delete: vigil serves all the same.
+struct SymbolFileNotDeleted: JournalEvent {
+  var level: JournalLevel { .error }
+  var msg = "serve: symbol file not deleted"
+  /// Its place under `BLOB_DIR`.
+  var file: String
+  var error: String
+  var fix =
+    "nobody needs the file, and vigil serves all the same: mend what error names, as the rights of the folder that holds "
+    + "it, and the next start deletes it"
+}
+
+/// A folder of symbol files whose names this start could not read, so what no row names in it stays: vigil serves all the
+/// same.
+struct SymbolFolderNotRead: JournalEvent {
+  var level: JournalLevel { .error }
+  var msg = "serve: symbol folder not read"
+  /// Its place under `BLOB_DIR`.
+  var folder: String
+  var error: String
+  var fix =
+    "give the user that vigil runs as the folder and all in it, as uploads and reports need it too, and the next start "
+    + "deletes the files in it that nobody needs"
+}
+
+/// Symbol files that no row names, as a kill ended their upload or their deletion, or as that deletion failed: this start
+/// deleted them.
 struct InterruptedUploadsDeleted: JournalEvent {
   var level: JournalLevel { .info }
   var msg = "serve: interrupted uploads deleted"
@@ -922,7 +957,7 @@ struct ProjectCommand: AsyncParsableCommand {
             "\(url)/api/v1/symbols?project=\(project.slug)"
           # a 413 is the answer of a proxy in front of vigil, never vigil's own: the proxy takes no file so large.
           # Send this one past it, as vigil's RUNBOOK.md says in Install, step 4
-          git log --format=%H -n 1000 | curl --fail-with-body \\
+          \(gitLogOfARelease) | curl --fail-with-body \\
             -H @<(printf 'Authorization: Bearer %s\\n' "$VIGIL_TOKEN") --data-binary @- \\
             "\(url)/api/v1/releases?project=\(project.slug)&service=<ios|android>&version=<version>&build=<build>"
 
@@ -931,7 +966,7 @@ struct ProjectCommand: AsyncParsableCommand {
         \(serverConfiguration(url: url))
 
         A server's deploy step, bash's too, registers its release before it starts, its version the commit, with no build:
-          git log --format=%H -n 1000 | curl --fail-with-body \\
+          \(gitLogOfARelease) | curl --fail-with-body \\
             -H @<(printf 'Authorization: Bearer %s\\n' "$VIGIL_TOKEN") --data-binary @- \\
             "\(url)/api/v1/releases?project=\(project.slug)&service=<server's name>&version=<version>"
         """)
@@ -948,7 +983,8 @@ struct ProjectCommand: AsyncParsableCommand {
 
     func run() async throws {
       print(
-        "deleting \(slug), its files, then its keys and rows, \(rowsAPage) at a time: this may take minutes"
+        "deleting \(slug): its reports' bodies, then its keys and rows, \(rowsAPage) at a time, then its symbol files. This "
+          + "may take minutes"
       )
       let began = ContinuousClock.now
       let deleted = try await admin { service throws(AdminRefusal) in

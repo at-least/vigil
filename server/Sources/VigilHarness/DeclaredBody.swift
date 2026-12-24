@@ -17,6 +17,27 @@ extension Server {
         + headers.map { "\($0.name): \($0.value)\r\n" }.joined() + "\r\n")
   }
 
+  /// The status that a POST is answered whose body is `chunk`, `count` times, each sent as a chunk of its own: it declares no
+  /// length. The answer may come before the last of them is sent.
+  public func statusOfPost(
+    _ path: String, headers: [(name: String, value: String)], inChunksOf chunk: Data, count: Int
+  ) throws -> Int {
+    let connection = try connected(toPort: port)
+    defer { close(connection) }
+    let lines = headers.map { "\($0.name): \($0.value)\r\n" }.joined()
+    try sendWhole(
+      Array(
+        "POST \(path) HTTP/1.1\r\nHost: 127.0.0.1\r\nTransfer-Encoding: chunked\r\n\(lines)\r\n"
+          .utf8),
+      on: connection)
+    let framed =
+      Array("\(String(chunk.count, radix: 16))\r\n".utf8) + Array(chunk) + Array("\r\n".utf8)
+    for _ in 0..<count {
+      try sendWhole(framed, on: connection)
+    }
+    return try statusAnswered(toHead: Array("0\r\n\r\n".utf8), on: connection)
+  }
+
   /// Runs `body` while `count` POSTs that each declare a body of `length` bytes, and send `beginning` alone of it, are under
   /// way at the server, as ones over a slow line are; each ends in the midst of its body once `body` returns. A GET is
   /// sent before each in the same bytes, and answered before `body` runs: the server then has the POST's head too.
@@ -49,10 +70,12 @@ extension Server {
 
   /// Sends `count` POSTs of `body` on a connection each, the last byte of each once all the others are sent, and answers each
   /// one's status: they are all under way at once, however fast the server is, where `send`'s client takes a few connections at a time. Each has the next of
-  /// `headers`, whose first comes after its last.
+  /// `headers`, whose first comes after its last. `beforeTheLastBytes` runs once the rest of each body is sent.
   public func statuses(
-    ofPostsAtOnce count: Int, _ path: String, headers: [[(name: String, value: String)]], body: Data
-  ) throws -> [Int] {
+    ofPostsAtOnce count: Int, _ path: String, headers: [[(name: String, value: String)]],
+    body: Data,
+    beforeTheLastBytes: () async throws -> Void = {}
+  ) async throws -> [Int] {
     let heads = headers.map { headers in
       "POST \(path) HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Length: \(body.count)\r\n"
         + headers.map { "\($0.name): \($0.value)\r\n" }.joined() + "\r\n"
@@ -68,11 +91,10 @@ extension Server {
       connections.append(connection)
       try sendWhole(Array(heads[number % heads.count].utf8), on: connection)
     }
-    for part in [body.dropLast(), body.suffix(1)] {
-      for connection in connections {
-        try sendWhole(Array(part), on: connection)
-      }
-    }
+    let (most, last) = (Array(body.dropLast()), Array(body.suffix(1)))
+    for connection in connections { try sendWhole(most, on: connection) }
+    try await beforeTheLastBytes()
+    for connection in connections { try sendWhole(last, on: connection) }
     return try connections.map { try statusAnswered(toHead: [], on: $0) }
   }
 

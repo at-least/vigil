@@ -7,9 +7,12 @@ import Store
 public enum AdminRefusal: Error, Equatable, Sendable {
   case projectExists(slug: String)
   case noProject(slug: String)
-  /// A file or the database failed as the project was deleted: the project is there, with what is left of its files, keys
+  /// A file or the database failed as the project was deleted: the project is there, with what is left of its bodies, keys
   /// and rows, and the same command run again ends the deletion.
   case projectNotDeleted(slug: String, String)
+  /// The project is deleted, but a file failed as its symbol files were: the next start of serve deletes what it can of the
+  /// rest.
+  case symbolFilesLeft(slug: String, String)
   case noKey(length: Int)
   case tokenExists(name: String)
   case noToken(name: String)
@@ -87,9 +90,10 @@ extension Service {
     }
   }
 
-  /// Deletes the project's files, keys and rows, the rows `rowsAPage` at a time, and its own row last, so the project is
-  /// there until all else of it is gone, and a deletion that failed or was killed midway is ended by the same command run
-  /// again.
+  /// Deletes the project's files, keys and rows. The dated bodies go first, then the rows, `rowsAPage` at a time, and the
+  /// project's own row last, so the project is there until all of those are gone, and a deletion that failed or was killed
+  /// before that is ended by the same command run again. The symbol files go after the rows, as every other of theirs does
+  /// (`storeSymbolFile`): what a kill leaves of them no row names, and a start deletes it.
   public func deleteProject(slug: String) async throws(AdminRefusal) -> Deletion {
     try await admin {
       let project = try await existing(slug)
@@ -97,7 +101,7 @@ extension Service {
       let clock = ContinuousClock()
       do {
         // most of them before the last transaction, which holds the writer
-        try blobs.deleteBodies(of: project.id)
+        try blobs.deleteDatedBodies(of: project.id)
         var began = clock.now
         func ended() { deletion.longestPage = max(deletion.longestPage, clock.now - began) }
         while true {
@@ -114,14 +118,19 @@ extension Service {
         let blobs = self.blobs
         began = clock.now
         try await store.write { tx in
-          // and those that came since: an upload places its file in a write transaction, so after this one, where its
+          // and those that came since: a batch places its bodies in a write transaction, so after this one, where its
           // project is gone, it places none
-          try blobs.deleteBodies(of: project.id)
+          try blobs.deleteDatedBodies(of: project.id)
           try tx.deleteProject(project.id)
         }
         ended()
       } catch {
         throw AdminRefusal.projectNotDeleted(slug: slug, String(describing: error))
+      }
+      do {
+        try blobs.deleteSymbolFiles(of: project.id)
+      } catch {
+        throw AdminRefusal.symbolFilesLeft(slug: slug, String(describing: error))
       }
       return deletion
     }

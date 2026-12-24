@@ -727,6 +727,14 @@ private func rpcError(_ body: Data) throws -> (id: Int64?, code: Int, message: S
       badArgument.message
         == "tools/call: \"params.arguments.project\" does not read: params is {\"name\": a tool tools/list names, "
         + "\"arguments\": an object whose each value is a string, a number, true or false}")
+    let badVersion = try await sent(
+      #"{"jsonrpc":"2.0","id":4,"method":"initialize","params":{"protocolVersion":5}}"#)
+    #expect(badVersion.id == 4)
+    #expect(badVersion.code == -32_602)
+    #expect(
+      badVersion.message
+        == #"initialize: "params.protocolVersion" does not read: params is {"protocolVersion": the version the client "#
+        + #"speaks, a string as "2025-11-25"}"#)
     let noParams = try await sent(#"{"jsonrpc":"2.0","id":3,"method":"tools/call"}"#)
     #expect(noParams.id == 3)
     #expect(noParams.code == -32_602)

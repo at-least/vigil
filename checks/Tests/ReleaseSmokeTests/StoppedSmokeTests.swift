@@ -227,13 +227,13 @@ private func refusalOfTheStop(ofA script: String, pid: String = "$$", hasEnded: 
   }
 }
 
-/// A line of the journal that was lost is told of on standard error alone.
+/// What a library says there is in no line of the journal.
 @Test func whatAServerWroteToItsStandardErrorIsRefused() throws {
   try withFolder { folder in
     let errors = folder.appending(path: "stderr")
     try Data().write(to: errors)
     try refuseWhatStandsOnStandardError(at: errors.path)
-    let lines = (1...9).map { "journal: a line did not encode: \($0)\n" }.joined()
+    let lines = (1...9).map { "vigil: no version information available: \($0)\n" }.joined()
     try Data(lines.utf8).write(to: errors)
     let refused = #expect(throws: Refused.self) {
       try refuseWhatStandsOnStandardError(at: errors.path)
