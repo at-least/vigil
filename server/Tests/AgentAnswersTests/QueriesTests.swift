@@ -118,6 +118,10 @@ private func rows(_ answer: String) -> [String] {
     #expect(answer.contains(partial + "; no data: "), "\(answer)")
     #expect(rows(answer) == [], "\(answer)")
   }
+  #expect(
+    answers[3].contains(
+      "clock: none was sent, or it came when the project's day was full (vigil status)"),
+    "\(answers[3])")
   for past in [
     GroupsAnswer(of: of, releases: [], groups: [], skipped: 9).text,
     OperationsAnswer(of: of, releases: [], operations: [], skipped: 9).text,

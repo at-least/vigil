@@ -1543,6 +1543,12 @@ private func files(_ ids: ClosedRange<Int>) -> [DebugID] {
           ]
         ),
         (
+          errorsLackingAFileQuery(of: shop, minutes: 1...2),
+          [
+            "unsymbolicated_minutes USING INDEX sqlite_autoindex_unsymbolicated_minutes_1 (release_id=? AND minute>? AND minute<?)"
+          ]
+        ),
+        (
           lackedFilesQuery(by: ofItsWeek, limit: maxMissingListed),
           [
             "unsymbolicated_minutes USING COVERING INDEX sqlite_autoindex_unsymbolicated_minutes_1 (release_id=? AND minute>? AND minute<?)"
@@ -2994,8 +3000,8 @@ private let storedLook = (
     let day: Int64 = 86_400_000_000
     @Sendable func use(_ rows: Int, sampled: Int = 0) -> DayUse {
       var use = DayUse.none
-      use.add(rows: sampled, bytes: 10 * sampled, sampledAt: .whole)
-      use.add(rows: rows - sampled, bytes: 0, sampledAt: nil)
+      use.add(rows: sampled, bytes: 10 * sampled, isSampled: true)
+      use.add(rows: rows - sampled, bytes: 0, isSampled: false)
       return use
     }
     try await store.write { tx in
@@ -3034,7 +3040,7 @@ private let storedLook = (
     var day = ProjectDay(day: now.day)
     return uses.map { rows, bytes in
       var use = DayUse.none
-      use.add(rows: rows, bytes: bytes, sampledAt: nil)
+      use.add(rows: rows, bytes: bytes, isSampled: false)
       return day.add(use, at: now)
     }
   }

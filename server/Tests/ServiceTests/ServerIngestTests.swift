@@ -951,7 +951,7 @@ private func ingest(_ plan: IngestPlan, by service: Service) async throws -> Ing
     #expect(days.map(\.rate) == [half, quarter])
     #expect(
       days.map(\.use.rows) == [
-        Portion(all: 3, sampled: 3, whole: 6), Portion(all: 12, sampled: 6, whole: 24),
+        Portion(all: 3, sampled: 3), Portion(all: 12, sampled: 6),
       ])
   }
 }
@@ -986,7 +986,7 @@ private func ingest(_ plan: IngestPlan, by service: Service) async throws -> Ing
     let days = try await service.store.read { tx in try tx.serviceDays(now.day, of: shop) }
     // of the sample: both operations, the line beside the first and the launch's own; then a report, its batch's launch and
     // its line of each, and the operation from outside the sample with its line
-    #expect(days.map(\.use.rows) == [Portion(all: 12, sampled: 4, whole: 8)])
+    #expect(days.map(\.use.rows) == [Portion(all: 12, sampled: 4)])
   }
 }
 
@@ -1016,7 +1016,7 @@ private func ingest(_ plan: IngestPlan, by service: Service) async throws -> Ing
     let days = try await service.store.read { tx in try tx.serviceDays(now.day, of: shop) }
     #expect(
       days.map(\.use.rows) == [
-        Portion(all: 2, sampled: 2, whole: 4), Portion(all: 3, sampled: 3, whole: 12),
+        Portion(all: 2, sampled: 2), Portion(all: 3, sampled: 3),
       ])
   }
 }

@@ -128,6 +128,9 @@ public func shownLines(_ lines: [QueriedLine], limit: Int) -> [QueriedLine] {
   return (grave + others).sorted().map { lines[$0] }
 }
 
+/// Why a row is not stored that was sent, as each query that answers of single rows says it.
+let orWhenTheDayWasFull = "or it came when the project's day was full (vigil status)"
+
 /// What `trace` answers: a trace's operations as a tree, its errors and its lines, across the services it reached.
 public struct TraceAnswer: Sendable {
   public var project: String
@@ -163,7 +166,8 @@ public struct TraceAnswer: Sendable {
     guard let start = starts.min() else {
       answer.remark(
         "no data: no operation, line or error of the trace is stored in the project; one that arrived is kept "
-          + "\(keptDays) days, and of a trace outside the sample its problems alone are sent")
+          + "\(keptDays) days, and of a trace outside the sample its problems alone are sent, \(orWhenTheDayWasFull)"
+      )
       return answer
     }
     let end =
@@ -182,7 +186,8 @@ public struct TraceAnswer: Sendable {
         .prefix(min(limit.operations, maxTraceErrorRows)))
     if operations.contains(where: { $0.parent == .missing }) {
       answer.remark(
-        "parent ? is an operation not stored: still to arrive, or outside the sample and no problem"
+        "parent ? is an operation not stored: still to arrive, or outside the sample and no problem, "
+          + orWhenTheDayWasFull
       )
     }
     if operations.contains(where: { $0.parent == .ring }) {

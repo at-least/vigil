@@ -263,9 +263,9 @@ private struct ServerBatchWrite {
   /// The bodies that a row names.
   private(set) var named: [BlobKey] = []
 
-  /// Adds a row of `origin`'s, sampled at `rate`, nil of one that comes whatever it is.
-  private mutating func addRow(bytes: Int, sampledAt rate: SamplingRate?, origin: ServiceID) {
-    used[origin, default: .none].add(rows: 1, bytes: bytes, sampledAt: rate)
+  /// Adds a row of `origin`'s, which came as it was sampled, or whatever the rate where not `isSampled`.
+  private mutating func addRow(bytes: Int, isSampled: Bool, origin: ServiceID) {
+    used[origin, default: .none].add(rows: 1, bytes: bytes, isSampled: isSampled)
   }
 
   /// A part in the sample is stored whole. One outside it is stored whole while the keep rule keeps one of its problems,
@@ -305,7 +305,7 @@ private struct ServerBatchWrite {
     for line in part.lines where keeps {
       try insert(
         line.line, weight: serverWeight(isProblem: line.error != nil, sampledAt: taken.sampledAt),
-        contextOf: nil, sampledAt: taken.sampledAt, origin: originID)
+        contextOf: nil, isSampled: taken.sampledAt != nil, origin: originID)
     }
   }
 
@@ -327,7 +327,7 @@ private struct ServerBatchWrite {
     if let error, error.keepsBody || !process.counts {
       for line in loose.before {
         try insert(
-          line, weight: Estimated(weight: 0), contextOf: .report(error.id), sampledAt: nil,
+          line, weight: Estimated(weight: 0), contextOf: .report(error.id), isSampled: false,
           origin: service.id)
       }
     }
@@ -337,7 +337,7 @@ private struct ServerBatchWrite {
     }
     try insert(
       loose.line.line, weight: serverWeight(isProblem: error != nil, sampledAt: taken.sampledAt),
-      contextOf: nil, sampledAt: taken.sampledAt, origin: service.id)
+      contextOf: nil, isSampled: taken.sampledAt != nil, origin: service.id)
   }
 
   /// Stores a line of the SDK's own.
@@ -347,7 +347,7 @@ private struct ServerBatchWrite {
       return
     }
     try insert(
-      line, weight: Estimated(weight: 1), contextOf: nil, sampledAt: nil, origin: service.id)
+      line, weight: Estimated(weight: 1), contextOf: nil, isSampled: false, origin: service.id)
   }
 
   /// Counts the problems past those its process sent whole. A debug process's count toward nothing.
@@ -368,14 +368,13 @@ private struct ServerBatchWrite {
   }
 
   private mutating func insert(
-    _ line: Line, weight: Estimated, contextOf: StoredContext?, sampledAt rate: SamplingRate?,
-    origin: ServiceID
+    _ line: Line, weight: Estimated, contextOf: StoredContext?, isSampled: Bool, origin: ServiceID
   ) throws {
     let bytes = try tx.insertLine(
       line, weight: weight, contextOf: contextOf, service: service.id, release: release,
       instance: process.instance, counts: process.counts, receivedAt: now)
     stored.lines += 1
-    addRow(bytes: bytes, sampledAt: rate, origin: origin)
+    addRow(bytes: bytes, isSampled: isSampled, origin: origin)
   }
 
   /// How a record is taken, nil for what is not stored.
@@ -434,7 +433,7 @@ private struct ServerBatchWrite {
       traceID: trace, blobKey: keeps ? error.body?.rawValue : nil, counts: process.counts)
     stored.reports += 1
     addRow(
-      bytes: bytes + (keeps ? logged.error.body.count : 0), sampledAt: nil, origin: origin)
+      bytes: bytes + (keeps ? logged.error.body.count : 0), isSampled: false, origin: origin)
     return (id, keeps)
   }
 
@@ -467,7 +466,7 @@ private struct ServerBatchWrite {
         service: service.id, release: release, instance: process.instance, receivedAt: now)
       guard let inserted else { return }
       stored.operations += 1
-      addRow(bytes: inserted.bytes, sampledAt: rate, origin: origin)
+      addRow(bytes: inserted.bytes, isSampled: rate != nil, origin: origin)
     } else if try tx.read.isStored(operation.span, of: service.id) {
       return
     }

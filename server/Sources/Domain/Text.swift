@@ -121,6 +121,11 @@ func listed(_ numbers: [String], naming: Int) -> String {
 /// A setup item's id is this and the project's slug.
 public let setupPrefix = "setup-"
 
+/// Why an unsymbolicated error may have lacked no file that is missing, as each text that tells of such errors says it after
+/// "missing or could not be read".
+public let orOnAFullDay =
+  "or the error came when the project's day stored counts alone, when no symbol file is read"
+
 /// The deploys `unsettledFixWords` names: the first `naming` of each kind.
 public func deploysNamed(_ unsettled: [UnsettledFix], naming: Int) -> [DeployID] {
   var named: [DeployID] = []
@@ -154,7 +159,7 @@ public func unsettledFixWords(
     sentences.append(
       "\(deploys(unread.map(\.deploy))) held the commit, but \(unread.count == 1 ? "its window" : "their windows") "
         + "held unsymbolicated errors, any of which may be the error it fixed: vigil brief --id "
-        + "\(setupPrefix)\(project) names the missing symbol files.")
+        + "\(setupPrefix)\(project) names the missing symbol files, \(orOnAFullDay).")
   }
   let pending = unsettled.compactMap { one -> (DeployID, Int)? in
     if case .pendingReports(let reports) = one.why { (one.deploy, reports) } else { nil }

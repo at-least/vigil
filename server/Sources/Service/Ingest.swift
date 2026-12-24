@@ -115,18 +115,17 @@ extension Service {
         var used = DayUse.none
         // a report comes whatever the rate, and the lines beside it; the rest of a launch in the sample would be left out
         // with it, past the keep rule, though it is a problem
-        let sampledAt = plan.sampled ? plan.rate : nil
         var insertions: [ReportInsertion] = []
         if !keys.isEmpty {
           let (launch, bytes) = try tx.insertLaunch(
             plan.launch, service: service, release: release, at: now)
-          used.add(rows: 1, bytes: bytes, sampledAt: nil)
+          used.add(rows: 1, bytes: bytes, isSampled: false)
           for (report, key) in zip(plan.reports, keys) {
             let insertion = try insertReport(
               report, body: key, of: plan, launch: launch, service: service, release: release,
               now: now, tx: tx)
             if insertion.id != nil {
-              used.add(rows: 1, bytes: report.body.count, sampledAt: nil)
+              used.add(rows: 1, bytes: report.body.count, isSampled: false)
             }
             insertions.append(insertion)
           }
@@ -183,7 +182,7 @@ extension Service {
               service: service, release: release, instance: plan.instance, receivedAt: now)
           operationIDs.append(inserted?.id)
           if let inserted {
-            used.add(rows: 1, bytes: inserted.bytes, sampledAt: sampledAt)
+            used.add(rows: 1, bytes: inserted.bytes, isSampled: plan.sampled)
             if problem {
               problemTraces.insert(operation.span.traceID)
             }
@@ -244,7 +243,7 @@ extension Service {
             receivedAt: now)
           stored.lines += 1
           let isOfReport = if case .report = context { true } else { false }
-          used.add(rows: 1, bytes: bytes, sampledAt: isOfReport ? nil : sampledAt)
+          used.add(rows: 1, bytes: bytes, isSampled: plan.sampled && !isOfReport)
         }
         stored.dayReached = try tx.addToDay(
           [(origin: service, use: used)], of: service, project: project, day, at: now)

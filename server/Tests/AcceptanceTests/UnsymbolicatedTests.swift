@@ -386,7 +386,8 @@ func platformCrash(_ number: Int, version: String, build: String? = nil) throws 
       let words = try #require(after.first?.words)
       #expect(
         words.hasPrefix(
-          "in no group and no finding: 1 error of 7 days, which lacked 1 symbol file, 1 still missing: "
+          "in no group and no finding: 1 error of 7 days, which lacked 1 symbol file (or the error came when the project's day "
+            + "stored counts alone, when no symbol file is read), 1 still missing: "
         ))
       #expect(after.first?.names == "elf \(libcrasher)")
       #expect(words.contains("vigil brief --id setup-shop"))

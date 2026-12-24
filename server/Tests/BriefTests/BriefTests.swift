@@ -62,14 +62,11 @@ func sample(_ id: Int64, _ minutes: Int64) -> Sample {
     of: .report(read(id, loggedAt: nil, isBodyKept: true, crash("cart \(id) is gone"))),
     receivedAt: time(minutes), release: release,
     instance: "0f8e2c1a-1111-4222-8333-944455556666", trace: nil,
-    lines: .ofItsInstance([
-      SampleLine(
-        at: time(minutes - 2), severity: "info", message: "cart opened"
-      ),
-      SampleLine(
-        at: time(minutes - 1), severity: "error",
-        message: "save failed"),
-    ]))
+    lines: .ofItsInstance(
+      [
+        SampleLine(at: time(minutes - 2), severity: "info", message: "cart opened"),
+        SampleLine(at: time(minutes - 1), severity: "error", message: "save failed"),
+      ], dayFullSince: nil))
 }
 
 /// The sessions after the deploy, a quarter of them sampled.
@@ -193,10 +190,9 @@ func run(
     trace: SampleTrace(
       id: traceID, span: "a", operations: traced(outcome, reason, milliseconds, minutes),
       hasMore: false),
-    lines: .ofItsInstance([
-      SampleLine(
-        at: time(minutes - 2), severity: "info", message: "tapped pay")
-    ]))
+    lines: .ofItsInstance(
+      [SampleLine(at: time(minutes - 2), severity: "info", message: "tapped pay")],
+      dayFullSince: nil))
 }
 
 func operationCounts(_ runs: Int, failed: Int, problems: Int, milliseconds: Int64)
@@ -666,8 +662,9 @@ private func holds(_ part: String, _ text: String) -> Bool {
         receivedAt: at, release: name, instance: "0f8e2c1a-1111-4222-8333-944455556666",
         trace: wideTrace,
         lines: .ofItsInstance(
-          (0..<15).map { _ in SampleLine(at: at, severity: "info", message: long) }))
-    }, unsampled: UnsampledDay(since: at, count: .max),
+          (0..<15).map { _ in SampleLine(at: at, severity: "info", message: long) },
+          dayFullSince: nil))
+    }, unsampled: UnsampledDay(since: at, count: .max, unsymbolicated: .max),
     gaps: Gaps(
       (0..<1_000).map { _ in
         Gap.noSymbolFile(
@@ -764,7 +761,8 @@ private func holds(_ part: String, _ text: String) -> Bool {
           durationMicroseconds: .max, outcome: .failed, reason: long,
           attributes: Array(repeating: Attribute(key: long, value: long), count: 1_000),
           isProblem: true)),
-      receivedAt: at, release: name, instance: long, trace: wideTrace, lines: .ofItsInstance([]))
+      receivedAt: at, release: name, instance: long, trace: wideTrace,
+      lines: .ofItsInstance([], dayFullSince: nil))
   }
   let operation = render(huge)
   #expect(operation.utf8.count <= maxBriefBytes)
@@ -1077,13 +1075,16 @@ let untrackedWeek = Untracked(
               ])
           ]))), receivedAt: at, release: ReleaseName(version: crafted, build: crafted),
     instance: "i",
-    trace: trace, lines: .ofItsInstance([SampleLine(at: at, severity: "info", message: crafted)]))
+    trace: trace,
+    lines: .ofItsInstance(
+      [SampleLine(at: at, severity: "info", message: crafted)], dayFullSince: nil))
   let ofRun = Sample(
     of: .operation(
       OperationRun(
         id: OperationID(rawValue: 1), startedAt: at, durationMicroseconds: 1, outcome: .failed,
         reason: crafted, attributes: [Attribute(key: crafted, value: crafted)], isProblem: true)),
-    receivedAt: at, release: release, instance: "i", trace: nil, lines: .ofItsInstance([]))
+    receivedAt: at, release: release, instance: "i", trace: nil,
+    lines: .ofItsInstance([], dayFullSince: nil))
   var brief = groupBrief(.newError, opening: .untracked(untrackedWeek, since: nil))
   brief.samples = [ofReport, ofRun]
   brief.group?.title = crafted
@@ -1126,7 +1127,8 @@ let untrackedWeek = Untracked(
     one.of = .report(read(id, loggedAt: nil, isBodyKept: true, crash))
     one.lines = .ofItsInstance(
       Array(
-        repeating: SampleLine(at: at, severity: "info", message: wide), count: sampleLines))
+        repeating: SampleLine(at: at, severity: "info", message: wide), count: sampleLines),
+      dayFullSince: nil)
     return one
   }
   var brief = groupBrief(.newError, opening: .untracked(untrackedWeek, since: nil))
@@ -1878,7 +1880,8 @@ func operationBrief(sampling sample: Sample) -> Brief {
   func cutOf(_ lines: Int) -> String {
     var one = sample(57, 55)
     one.lines = .ofItsInstance(
-      (0..<lines).map { SampleLine(at: at, severity: "info", message: "line \($0)") })
+      (0..<lines).map { SampleLine(at: at, severity: "info", message: "line \($0)") },
+      dayFullSince: nil)
     var brief = groupBrief(.newError, opening: .untracked(untrackedWeek, since: nil))
     brief.samples = [one]
     return render(brief)
@@ -1898,7 +1901,7 @@ func operationBrief(sampling sample: Sample) -> Brief {
   let look = Opening.look(Look(deploy: deploy, evidence: evidence(), found: newError(12)))
   var group = groupBrief(.newError, opening: look)
   #expect(!render(group).contains("No sample is of"))
-  group.unsampled = UnsampledDay(since: at, count: 9)
+  group.unsampled = UnsampledDay(since: at, count: 9, unsymbolicated: 0)
   #expect(
     render(group).contains(
       "\n## Samples\n\nNo sample is of the 9 events of the group that came between \(shown(at)) and 24:00 UTC"
@@ -1906,14 +1909,36 @@ func operationBrief(sampling sample: Sample) -> Brief {
   group.samples = []
   #expect(
     render(group).contains("\n## Samples\n\nNone.\n\nNo sample is of the 9 events of the group"))
+  let unread =
+    "Errors of the service that came between \(shown(at)) and 24:00 UTC and needed a symbol file: 3. None is read when the "
+    + "project's day stores counts alone, so they may be of this group and are counted in none.\n"
+  group.unsampled = UnsampledDay(since: at, count: 9, unsymbolicated: 3)
+  #expect(render(group).contains("counted and not stored. " + unread))
+  group.unsampled = UnsampledDay(since: at, count: 0, unsymbolicated: 3)
+  #expect(render(group).contains("None.\n\n" + unread))
   func operation(_ rule: OperationRule) -> String {
     var brief = operationBrief(samples: [])
     brief.subject = .operation(service: ServiceID(rawValue: 1), name: "checkout", rule: rule)
-    brief.unsampled = UnsampledDay(since: at, count: 9)
+    brief.unsampled = UnsampledDay(since: at, count: 9, unsymbolicated: 0)
     return render(brief)
   }
   #expect(operation(.failureRate).contains("No sample is of the 9 problems of the operation"))
   #expect(operation(.duration).contains("the 9 runs of the operation that were no problem"))
+}
+
+@Test func aSampleWithNoLinesSaysWhereTheDayStoredNone() {
+  func lines(fullSince: Timestamp?) -> String {
+    var one = sample(57, 55)
+    one.lines = .ofItsInstance([], dayFullSince: fullSince)
+    var brief = groupBrief(.newError, opening: .untracked(untrackedWeek, since: nil))
+    brief.samples = [one]
+    return render(brief)
+  }
+  #expect(lines(fullSince: nil).contains("minutes before it arrived:\n\nNone.\n"))
+  #expect(
+    lines(fullSince: at).contains(
+      "minutes before it arrived:\n\nNone is stored: since \(shown(at)) the project's day was full and stored only the lines "
+        + "that come with a problem, and those of the sample come apart from it.\n"))
 }
 
 @Test func aBriefSaysWhatTheValuesCountedTogetherAre() {

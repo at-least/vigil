@@ -144,7 +144,7 @@ func unsymbolicatedText(_ unsymbolicated: Unsymbolicated, rows: Int) -> String {
     : ""
   return
     "\(unsymbolicated.errors) errors of the release in that window made no group: each was read while a "
-    + "symbol file of the app's own was missing or could not be read, so this window shows neither that the "
+    + "symbol file of the app's own was missing or could not be read, \(orOnAFullDay), so this window shows neither that the "
     + "release is clean nor that a fix worked. The files they lacked:\n\n\(fenced(ids))\n\(more)"
 }
 
@@ -255,7 +255,7 @@ func markdown(_ brief: Brief, _ trim: Trim) -> String {
     if !unreadBefore.isEmpty {
       out +=
         "\nIt may be older than its first release: errors of earlier releases were read without a symbol file "
-        + "of this group's frames (one that names them now, or one of a binary declared symbol-less since), so "
+        + "of this group's frames (one that names them now, or one of a binary declared symbol-less since, \(orOnAFullDay)), so "
         + "they made no group and may be this one. Each release, its "
         + "unsymbolicated errors still counted, and the files they lacked:\n\n"
       out += fenced(
@@ -397,7 +397,7 @@ func markdown(_ brief: Brief, _ trim: Trim) -> String {
   return out
 }
 
-/// Why no sample is of a day's last events.
+/// Why no sample is of a day's last events, and which others may be of the group and are in none.
 func unsampledText(_ day: UnsampledDay, _ subject: FindingSubject) -> String {
   let counted =
     switch subject {
@@ -405,9 +405,19 @@ func unsampledText(_ day: UnsampledDay, _ subject: FindingSubject) -> String {
       rule.isOfProblems ? "problems of the operation" : "runs of the operation that were no problem"
     case .group, .crashRate: "events of the group"
     }
-  return
-    "No sample is of the \(day.count) \(counted) that came between \(shown(day.since)) and 24:00 UTC: "
-    + "the project's day was full, so they are counted and not stored.\n"
+  let time = "that came between \(shown(day.since)) and 24:00 UTC"
+  var sentences: [String] = []
+  if day.count > 0 {
+    sentences.append(
+      "No sample is of the \(day.count) \(counted) \(time): the project's day was full, so they are counted and not stored."
+    )
+  }
+  if day.unsymbolicated > 0 {
+    sentences.append(
+      "Errors of the service \(time) and needed a symbol file: \(day.unsymbolicated). None is read when the project's day "
+        + "stores counts alone, so they may be of this group and are counted in none.")
+  }
+  return sentences.joined(separator: " ") + "\n"
 }
 
 /// The deploys whose looks saw the subject again and found no rise: the newest with its release, the others counted, as
@@ -770,8 +780,14 @@ func linesText(
   _ sample: Sample, _ subject: String, instance: String, _ trim: Trim, _ cuts: inout [String]
 ) -> String {
   let (heading, rows): (String, [String])
+  var none = "None.\n"
   switch sample.lines {
-  case .ofItsInstance(let all):
+  case .ofItsInstance(let all, let fullSince):
+    if let fullSince {
+      none =
+        "None is stored: since \(shown(fullSince)) the project's day was full and stored only the lines that come with a "
+        + "problem, and those of the sample come apart from it.\n"
+    }
     let end =
       switch sample.of {
       case .report(let report): report.loggedAt == nil ? "it arrived" : "it was logged"
@@ -801,7 +817,7 @@ func linesText(
     }
   }
   return "\n\(heading):\n\n"
-    + (rows.isEmpty ? "None.\n" : fenced(rows.joined(separator: "\n")))
+    + (rows.isEmpty ? none : fenced(rows.joined(separator: "\n")))
 }
 
 /// The first `shown` of `gaps`; `lacking` names, for a missing symbol file, the kept reports that lacked it.

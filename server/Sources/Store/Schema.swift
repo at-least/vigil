@@ -59,7 +59,7 @@ let schema: [SQL] = [
   )
   """,
   // what a day's batches of the service stored, by the service whose rate sampled it, which `status` tells of a full day:
-  // `sampled_` what a lower rate would have left out, `whole_` how much that would have been at a rate of 1
+  // `sampled_` what a lower rate would have left out
   """
   CREATE TABLE "service_days" (
     "service_id" INTEGER NOT NULL REFERENCES "services"("id") ON DELETE CASCADE,
@@ -67,10 +67,8 @@ let schema: [SQL] = [
     "origin_service_id" INTEGER NOT NULL REFERENCES "services"("id") ON DELETE CASCADE,
     "rows" INTEGER NOT NULL,
     "sampled_rows" INTEGER NOT NULL,
-    "whole_rows" REAL NOT NULL,
     "bytes" INTEGER NOT NULL,
     "sampled_bytes" INTEGER NOT NULL,
-    "whole_bytes" REAL NOT NULL,
     PRIMARY KEY ("service_id", "day", "origin_service_id")
   )
   """,

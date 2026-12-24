@@ -75,17 +75,21 @@ public struct Brief: Equatable, Sendable {
   }
 }
 
-/// What came of a finding's subject once the project's day stored nothing more of its kind: it is counted, and none of it
-/// can be a sample.
+/// What came of a finding's subject, or may have, once the project's day stored nothing more of its kind: it is counted, and
+/// none of it can be a sample.
 public struct UnsampledDay: Equatable, Sendable {
   /// When the day's bound was reached. The day it was reached on ends it.
   public var since: Timestamp
   /// The group's events, or the operation's problems or its other runs, as its rule is of, counted from the minute after it.
   public var count: Int
+  /// Of a group, the errors of its service in the same time that lacked a symbol file: they are in no group, and any of them
+  /// may be of this one.
+  public var unsymbolicated: Int
 
-  public init(since: Timestamp, count: Int) {
+  public init(since: Timestamp, count: Int, unsymbolicated: Int) {
     self.since = since
     self.count = count
+    self.unsymbolicated = unsymbolicated
   }
 }
 
@@ -349,8 +353,9 @@ public struct SampleTrace: Equatable, Sendable {
 /// The lines beside a sample.
 public enum SampleLines: Equatable, Sendable {
   /// Its instance's last before it, oldest first, and one more than `sampleLines` where more stand before them: an app's
-  /// install does one person's work, so they lead to it.
-  case ofItsInstance([SampleLine])
+  /// install does one person's work, so they lead to it. `dayFullSince` is when the project's day stopped to store everything,
+  /// where the sample came after it.
+  case ofItsInstance([SampleLine], dayFullSince: Timestamp?)
   /// Its trace's in every service, by time: a server's process works for many at once, and its last lines are mostly
   /// other requests'.
   case ofItsTrace([QueriedLine])

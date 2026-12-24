@@ -680,8 +680,8 @@ in the next line of that kind, however much later that comes, and by none where 
 - `ingest: day full` (`project`, `service`, `batch`, `stores`, `detail`): the first batch that brought its project's day
   (UTC) to a bound of what it stores: `stores` is `problemsAlone` from the next batch on, and at the day's whole number
   `countsAlone` (server/SPEC.md 6.3). One line for each bound a day. Everything is counted all the same. `status` has the
-  line `dayFull`, which says which service sent the most, as `service` here is only the one that brought the last of it,
-  and what holds such a day.
+  line `dayFull`, which says which service stored the most, as `service` here is only the one that brought the last of it,
+  and what lowers it.
 - `ingest: refused` (`method`, `path`, `status`, `code`, `detail`, `project`?, `token`?, `calls`?): a batch or a settings
   call refused; `project` once the key named one. A 400 is a batch the SDK then drops for good. With `calls`, one with no
   key vigil knows (401) or with the project's key of the other kind (403): of those one line a second at most for each

@@ -165,63 +165,40 @@ public struct FullDayFacts: Equatable, Sendable {
   }
 }
 
-/// Which of a project's two bounds a day comes nearer to.
-public enum DayBound: Equatable, Sendable {
-  case rows, bytes
-
-  /// What a project stores of it in a day.
-  public var most: Int {
-    switch self {
-    case .rows: rowsPerProjectDay
-    case .bytes: bytesPerProjectDay
-    }
-  }
-
-  func portion(of use: DayUse) -> Portion {
-    switch self {
-    case .rows: use.rows
-    case .bytes: use.bytes
-    }
-  }
-}
-
-/// A day that did not store everything that a project's services sent, what filled it and what would have held it.
+/// A day that did not store everything that a project's services sent, and what filled it.
 public struct FullDay: Equatable, Sendable {
-  public var day: Int64
+  /// What it stored, less the bodies that the worker has dropped since.
+  public var day: ProjectDay
   public var problemsAloneSince: Timestamp
-  public var countsAloneSince: Timestamp?
-  /// The bound that the day is fuller of, and what it stored of it.
-  public var bound: DayBound
-  public var stored: Int
-  /// The service that sent the most of that, and how much.
-  public var service: String
-  public var servicesOwn: Int
-  /// The service whose rate sampled the most of it, and its rate now.
-  public var origin: String
-  public var rate: SamplingRate
-  /// The rate of `origin` that holds a day of the same pace in `shareForEverything`; nil where none does, as what comes
-  /// whatever that rate is passes it alone.
-  public var rateToHold: SamplingRate?
+  /// It holds less than the bound that it reached: bodies filled it that the worker has dropped since.
+  public var isOfDroppedBodies: Bool
+  /// The service that stored the most rows, and the one that stored the most bytes where that is another.
+  public var most: [FullDaySender]
 
   public init(
-    day: Int64, problemsAloneSince: Timestamp, countsAloneSince: Timestamp?, bound: DayBound,
-    stored: Int, service: String, servicesOwn: Int, origin: String, rate: SamplingRate,
-    rateToHold: SamplingRate?
+    day: ProjectDay, problemsAloneSince: Timestamp, isOfDroppedBodies: Bool, most: [FullDaySender]
   ) {
     self.day = day
     self.problemsAloneSince = problemsAloneSince
-    self.countsAloneSince = countsAloneSince
-    self.bound = bound
-    self.stored = stored
+    self.isOfDroppedBodies = isOfDroppedBodies
+    self.most = most
+  }
+}
+
+/// What a service stored of a full day.
+public struct FullDaySender: Equatable, Sendable {
+  public var service: String
+  public var use: DayUse
+  /// The service whose rate sampled the most of it, and its rate now.
+  public var origin: String
+  public var rate: SamplingRate
+
+  public init(service: String, use: DayUse, origin: String, rate: SamplingRate) {
     self.service = service
-    self.servicesOwn = servicesOwn
+    self.use = use
     self.origin = origin
     self.rate = rate
-    self.rateToHold = rateToHold
   }
-
-  /// Whether the rate that `origin` has now holds a day as full.
-  public var isMended: Bool { rateToHold.map { rate.rawValue <= $0.rawValue } ?? false }
 }
 
 /// What only the server knows, which the status tool answers: what no finding holds as work, or what keeps a
@@ -244,8 +221,7 @@ public enum StatusLine: Equatable, Sendable {
   /// The service has more operation names than `maxOperationNames`: those past them, `newest` the last to arrive, are
   /// counted together as `otherOperations`.
   case tooManyOperationNames(StatusPlace, newest: [String])
-  /// The project's day did not store all that came: today, until it is over, or else yesterday, until the rate is one that
-  /// would have held it.
+  /// The project's day did not store all that came: today or else yesterday.
   case dayFull(StatusPlace, FullDay)
   /// The app's calls named as many new releases on the day as one may make unregistered (`maxNewReleasesPerDay`): each call
   /// whose own release is one more is refused until the day is over.
@@ -292,10 +268,7 @@ public func standingStatus(backlog: Backlog, projects: [ProjectFacts], now: Time
     if project.services.isEmpty {
       lines.append(.noSignal(whole))
     }
-    // what a day did not store is missing all day, whatever mends the next
-    if let full = project.fullDays.lazy.compactMap({ fullDay($0, now: now) }).first(where: {
-      $0.day == now.day || !$0.isMended
-    }) {
+    if let full = project.fullDays.lazy.compactMap(fullDay).first {
       lines.append(.dayFull(whole, full))
     }
     for service in project.services {
@@ -351,61 +324,30 @@ private func standing(_ service: ServiceFacts, at place: StatusPlace, now: Times
 }
 
 /// What a full day says: nil of one that stored everything.
-func fullDay(_ facts: FullDayFacts, now: Timestamp) -> FullDay? {
+func fullDay(_ facts: FullDayFacts) -> FullDay? {
   let day = facts.day
   guard let since = day.problemsAloneSince else { return nil }
-  let bound: DayBound =
-    Double(day.rows) / Double(rowsPerProjectDay) >= Double(day.bytes) / Double(bytesPerProjectDay)
-    ? .rows : .bytes
-  /// What each service of the name that `name` gives stored, and of those the one of the most.
-  func most(by name: (ServiceDay) -> String, _ amount: (Portion) -> Int) -> (
-    name: String, use: DayUse
-  )? {
-    var uses: [(name: String, use: DayUse)] = []
-    for one in facts.services {
-      if let held = uses.firstIndex(where: { $0.name == name(one) }) {
-        uses[held].use = uses[held].use + one.use
-      } else {
-        uses.append((name(one), one.use))
-      }
+  /// The service that stored the most of `portion`, the first by name of two alike.
+  func most(_ portion: KeyPath<DayUse, Portion>) -> FullDaySender? {
+    let names = Set(facts.services.map(\.service)).sorted()
+    let senders = names.compactMap { name -> FullDaySender? in
+      let rows = facts.services.filter { $0.service == name }
+      guard
+        let origin = rows.max(by: {
+          $0.use[keyPath: portion].sampled < $1.use[keyPath: portion].sampled
+        })
+      else { return nil }
+      return FullDaySender(
+        service: name, use: rows.reduce(.none) { $0 + $1.use }, origin: origin.origin,
+        rate: origin.rate)
     }
-    return uses.max {
-      let (a, b) = (amount(bound.portion(of: $0.use)), amount(bound.portion(of: $1.use)))
-      return (a, $1.name) < (b, $0.name)
+    return senders.max {
+      ($0.use[keyPath: portion].all, $1.service) < ($1.use[keyPath: portion].all, $0.service)
     }
   }
-  guard let sender = most(by: \.service, \.all), let origin = most(by: \.origin, \.sampled),
-    let rate = facts.services.first(where: { $0.origin == origin.name })?.rate
-  else { return nil }
-  let all = facts.services.reduce(DayUse.none) { $0 + $1.use }
-  let rates = [DayBound.rows, .bytes].map {
-    rateToHold($0.portion(of: origin.use), among: $0.portion(of: all), of: $0, day, now: now)
-  }
+  let (ofRows, ofBytes) = (most(\.rows), most(\.bytes))
   return FullDay(
-    day: day.day, problemsAloneSince: since, countsAloneSince: day.countsAloneSince, bound: bound,
-    stored: bound == .rows ? day.rows : day.bytes, service: sender.name,
-    servicesOwn: bound.portion(of: sender.use).all, origin: origin.name, rate: rate,
-    rateToHold: rates.contains(nil)
-      ? nil : rates.compactMap(\.self).min { $0.rawValue < $1.rawValue })
-}
-
-/// The rate at which what `origin`'s rate sampled, beside the rest of `all`, takes `shareForEverything` of the bound in a
-/// whole day: what is sampled came until the day stored problems alone, and what comes whatever the rate until it
-/// stored counts alone, so each is taken to go on for the day at the pace that it had until then.
-private func rateToHold(
-  _ origin: Portion, among all: Portion, of bound: DayBound, _ day: ProjectDay, now: Timestamp
-) -> SamplingRate? {
-  let length: Int64 = 86_400_000_000
-  /// How much longer than until `end` the day is. One that was full within its first second had a pace of a second.
-  func pace(until end: Timestamp) -> Double {
-    Double(length) / Double(max(1_000_000, end.rawValue - day.day * length))
-  }
-  let end = min(now, Timestamp(rawValue: (day.day + 1) * length))
-  let sampled = origin.whole * pace(until: day.problemsAloneSince ?? end)
-  let others = Double(all.all - origin.sampled) * pace(until: day.countsAloneSince ?? end)
-  let room = Double(bound.most) * shareForEverything - others
-  guard room > 0 else { return nil }
-  // nothing of it is sampled: any rate holds it
-  guard sampled > 0 else { return .whole }
-  return SamplingRate(rawValue: min(1, room / sampled))
+    day: day, problemsAloneSince: since,
+    isOfDroppedBodies: day.used < (day.countsAloneSince == nil ? shareForEverything : 1),
+    most: [ofRows, ofBytes?.service == ofRows?.service ? nil : ofBytes].compactMap(\.self))
 }

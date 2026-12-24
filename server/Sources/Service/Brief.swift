@@ -101,12 +101,15 @@ private func finding(_ id: FindingID, _ tx: ReadTx, now: Timestamp) throws -> Br
       }
     }
     // one more than is shown says that more stand before them
+    let lines = try tx.lastLines(
+      project: finding.projectID, instance: sample.instance,
+      from: sample.linesUntil.adding(-sampleLinesWindow), to: sample.linesUntil,
+      limit: sampleLines + 1
+    ).map { SampleLine(at: $0.at, severity: $0.severity.rawValue, message: $0.message) }
+    let fullSince = try tx.projectDay(sample.receivedAt.day, of: finding.projectID)
+      .problemsAloneSince
     sample.lines = .ofItsInstance(
-      try tx.lastLines(
-        project: finding.projectID, instance: sample.instance,
-        from: sample.linesUntil.adding(-sampleLinesWindow), to: sample.linesUntil,
-        limit: sampleLines + 1
-      ).map { SampleLine(at: $0.at, severity: $0.severity.rawValue, message: $0.message) })
+      lines, dayFullSince: fullSince.flatMap { $0 <= sample.receivedAt ? $0 : nil })
     return sample
   }
   var named: [ReleaseName] = opening.look.map { [$0.deploy.release] } ?? []
@@ -128,7 +131,7 @@ private func finding(_ id: FindingID, _ tx: ReadTx, now: Timestamp) throws -> Br
                 id: report.id, loggedAt: report.loggedAt, isBodyKept: report.isBodyKept,
                 appBinaries: AppBinaries(report.appBinaries), resolved: report.resolved)),
             receivedAt: report.receivedAt, release: release, instance: report.instance, trace: nil,
-            lines: .ofItsInstance([])), traceID: report.traceID, span: nil))
+            lines: .ofItsInstance([], dayFullSince: nil)), traceID: report.traceID, span: nil))
     }
     let namedBy = reports.flatMap { $0.resolved.exceptions }.flatMap(\.frames).compactMap {
       frame -> DebugID? in
@@ -190,7 +193,7 @@ private func finding(_ id: FindingID, _ tx: ReadTx, now: Timestamp) throws -> Br
                 durationMicroseconds: run.durationMicroseconds, outcome: run.outcome,
                 reason: run.reason, attributes: run.attributes, isProblem: run.isProblem)),
             receivedAt: run.receivedAt, release: release, instance: run.instance, trace: nil,
-            lines: .ofItsInstance([])), traceID: run.traceID, span: run.spanID))
+            lines: .ofItsInstance([], dayFullSince: nil)), traceID: run.traceID, span: run.spanID))
     }
   }
   var crashesByGroup: Listed<GroupLine> = []
@@ -222,7 +225,7 @@ private func finding(_ id: FindingID, _ tx: ReadTx, now: Timestamp) throws -> Br
     seenAgain: seenAgain, group: group, operation: operation, earlier: earlier,
     crashesByGroup: crashesByGroup,
     ranOn: ranOn, samples: samples,
-    unsampled: try unsampledDay(of: finding.subject, project: finding.projectID, tx, now: now),
+    unsampled: try unsampledDay(of: finding, tx, now: now),
     gaps: gaps,
     log: try log.map { line in
       LoggedEntry(
@@ -237,22 +240,29 @@ private func finding(_ id: FindingID, _ tx: ReadTx, now: Timestamp) throws -> Br
 
 /// The newest kept day that brought more of the subject than it stored. A crash rate's brief has no sample.
 private func unsampledDay(
-  of subject: FindingSubject, project: ProjectID, _ tx: ReadTx, now: Timestamp
+  of finding: StoredFinding, _ tx: ReadTx, now: Timestamp
 ) throws -> UnsampledDay? {
-  for day in try tx.fullDays(of: project, from: now.day - Int64(keptDays)) {
-    func unsampled(since: Timestamp?, count: (ClosedRange<Int64>) throws -> Int) rethrows
-      -> UnsampledDay?
-    {
+  for day in try tx.fullDays(of: finding.projectID, from: now.day - Int64(keptDays)) {
+    func unsampled(
+      since: Timestamp?, count: (ClosedRange<Int64>) throws -> Int,
+      unsymbolicated: (ClosedRange<Int64>) throws -> Int = { _ in 0 }
+    ) rethrows -> UnsampledDay? {
       let last = (day.day + 1) * 1_440 - 1
       guard let since, since.minute < last else { return nil }
-      let count = try count(since.minute + 1...last)
-      return count > 0 ? UnsampledDay(since: since, count: count) : nil
+      let minutes = since.minute + 1...last
+      let (count, unsymbolicated) = (try count(minutes), try unsymbolicated(minutes))
+      return count + unsymbolicated > 0
+        ? UnsampledDay(since: since, count: count, unsymbolicated: unsymbolicated) : nil
     }
     let found: UnsampledDay? =
-      switch subject {
+      switch finding.subject {
       case .crashRate: nil
       case .group(let group, _):
-        try unsampled(since: day.countsAloneSince) { try tx.events(of: group, minutes: $0) }
+        try unsampled(since: day.countsAloneSince) {
+          try tx.events(of: group, minutes: $0)
+        } unsymbolicated: {
+          try tx.errorsLackingAFile(of: finding.serviceID, minutes: $0)
+        }
       case .operation(let service, let name, let rule):
         try unsampled(since: rule.isOfProblems ? day.countsAloneSince : day.problemsAloneSince) {
           try tx.runs(

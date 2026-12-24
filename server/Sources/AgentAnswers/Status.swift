@@ -353,7 +353,7 @@ private func verdictWords(_ deploy: ComparedDeploy, project: String, service: St
   }
   if evidence.unsymbolicated.errors > 0 {
     words.append(
-      "\(counted(evidence.unsymbolicated.errors, "error")) in its window lacked a symbol file: vigil brief --id "
+      "\(counted(evidence.unsymbolicated.errors, "error")) in its window lacked a symbol file, \(orOnAFullDay): vigil brief --id "
         + setupPrefix + project)
   }
   if evidence.pendingReports > 0 {
@@ -516,7 +516,7 @@ private struct StandingLine {
       names = missing.rows.prefix(maxNamedFiles).map { "\($0.kind.rawValue) \($0.id)" }
       words =
         "in no group and no finding: \(counted(unread.errors, "error")) of \(untrackedWeek / 86_400_000_000) days, which "
-        + "lacked \(atLeast)\(counted(missing.count, "symbol file"))"
+        + "lacked \(atLeast)\(counted(missing.count, "symbol file")) (\(orOnAFullDay))"
         + (missing.count > maxNamedFiles ? ", the first of them named" : "")
         + ((1..<missing.count).contains(unread.awaited) ? ", those still missing first" : "")
         + (unread.awaited == 0
@@ -583,45 +583,47 @@ private struct StandingLine {
   }
 }
 
-/// What a project's full day left out and still counts, what filled it, and what mends it.
+/// What a project's full day left out and still counts, what filled it, and what lowers it.
 private func fullDayWords(_ full: FullDay, project: String) -> String {
-  let day = shown(Timestamp(rawValue: full.day * 86_400_000_000)).prefix(10)
-  let problems = "only problems with the lines that come with them"
+  let day = shown(Timestamp(rawValue: full.day.day * 86_400_000_000)).prefix(10)
   let since =
-    full.countsAloneSince.map {
-      "nothing that came since \(shown($0)) is stored, and from \(shown(full.problemsAloneSince)) till then \(problems)"
-    } ?? "since \(shown(full.problemsAloneSince)) \(problems) are stored"
+    full.day.countsAloneSince.map {
+      "nothing that came since \(shown($0)) is stored, and from \(shown(full.problemsAloneSince)) till then only problems"
+    } ?? "since \(shown(full.problemsAloneSince)) only problems are stored"
   let unread =
-    full.countsAloneSince == nil
-    ? "" : " (a crash that needs a symbol file for its release alone, in no group)"
-  let (amount, own) =
-    switch full.bound {
-    case .rows: ("\(full.stored) rows of the \(rowsPerProjectDay)", "\(full.servicesOwn) rows")
-    case .bytes:
-      (
-        "\(full.stored >> 20) MiB of the \(bytesPerProjectDay >> 20)",
-        "\(full.servicesOwn >> 20) MiB"
-      )
-    }
-  let rate =
-    if let held = full.rateToHold {
-      full.isMended
-        ? "the rate of \(full.origin) now, \(full.rate.rawValue), holds such a day"
-        : "vigil-admin service set \(project) \(full.origin) --rate \(roundedDown(held)) would hold such a day, where its "
-          + "rate now is \(full.rate.rawValue)"
-    } else {
-      "no rate of \(full.origin) holds such a day, as what comes whatever it is passes it alone"
-    }
+    full.day.countsAloneSince == nil
+    ? ""
+    : " (but a crash whose frames need a symbol file is counted for its release, in no group, so it opens no finding)"
   return
-    "\(day) until 24:00 UTC: \(since), at \(amount) that a project stores in a day. Sessions, crashes, errors, groups, "
-    + "operations, installs and deploys are all counted\(unread). \(full.service) sent the most, \(own): \(rate). Where it "
-    + "is more than the service should send, a loop in it logs, or somebody else has its key (vigil-admin key create, then "
-    + "key revoke)"
+    "\(day) until 24:00 UTC: \(since), with the lines that come with them (a crash of an install in the sample comes "
+    + "without the lines before it), at \(amount(full.day.rows, full.day.bytes)) of the "
+    + "\(amount(rowsPerProjectDay, bytesPerProjectDay)) that a project stores in a day. "
+    + (full.isOfDroppedBodies
+      ? "Bodies filled it that are dropped since, so it holds less than what filled it. " : "")
+    + "Sessions, crashes, errors, groups, operations, installs and deploys are all counted\(unread). "
+    + full.most.map { senderWords($0, of: full, project: project) }.joined(separator: ". ")
 }
 
-/// A rate to set, two digits of it, rounded down as the rows are to stay under.
-private func roundedDown(_ rate: SamplingRate) -> String {
-  var scale = 1.0
-  while rate.rawValue * scale < 10 { scale *= 10 }
-  return "\((rate.rawValue * scale).rounded(.down) / scale)"
+/// What the service stored of the day, of it what a lower rate lowers, and what else may lower it.
+private func senderWords(_ sender: FullDaySender, of full: FullDay, project: String) -> String {
+  let (rows, bytes) = (sender.use.rows, sender.use.bytes)
+  let isAlone = full.most.count == 1
+  let what = isAlone ? "rows and bytes" : sender == full.most.first ? "rows" : "bytes"
+  let mending =
+    switch ServiceKind(named: sender.service) {
+    case .server:
+      "a loop in it logs, or somebody else has its key: vigil-admin key create \(project) --kind server, give the server the "
+        + "new key, then vigil-admin key revoke"
+    case .app:
+      "a loop in it logs, or somebody sends with the key that every copy of the app holds; do not revoke it, as that stops "
+        + "every installed build"
+    }
+  return
+    "\(sender.service) stored the most \(what), \(amount(rows.all, bytes.all)): \(amount(rows.sampled, bytes.sampled)) are lines "
+    + "and operations of the sample, which a lower rate lowers (the rate of \(sender.origin), \(sender.rate.rawValue) now, "
+    + "sampled the most of them: vigil-admin service set \(project) \(sender.origin) --rate <rate>), and "
+    + "\(amount(rows.all - rows.sampled, bytes.all - bytes.sampled)) reports with what comes whatever the rate, which none "
+    + "lowers. Where that is more than \(sender.service) should send, \(mending)"
 }
+
+private func amount(_ rows: Int, _ bytes: Int) -> String { "\(rows) rows and \(bytes >> 20) MiB" }

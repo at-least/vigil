@@ -523,7 +523,8 @@ func unsettledFindings(_ server: Server, _ credentials: Credentials) async throw
       let brief = try await brief(server, token: await credentials.agent, "1")
       let held =
         "Deploys 3 and 4 held the commit, but their windows held unsymbolicated errors, any of which may be "
-        + "the error it fixed: vigil brief --id setup-shop names the missing symbol files."
+        + "the error it fixed: vigil brief --id setup-shop names the missing symbol files, "
+        + "or the error came when the project's day stored counts alone, when no symbol file is read."
       for (surface, text) in [("the status tool", line), ("the brief", brief)] {
         #expect(text.contains(held), "\(surface): \(text)")
         #expect(!text.contains("Was it merged and released?"), "\(surface): \(text)")

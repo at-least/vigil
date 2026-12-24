@@ -35,7 +35,7 @@ first release: "1.9" ("200")
 "2.0" ("212"): 12
 ```
 
-It may be older than its first release: errors of earlier releases were read without a symbol file of this group's frames (one that names them now, or one of a binary declared symbol-less since), so they made no group and may be this one. Each release, its unsymbolicated errors still counted, and the files they lacked:
+It may be older than its first release: errors of earlier releases were read without a symbol file of this group's frames (one that names them now, or one of a binary declared symbol-less since, or the error came when the project's day stored counts alone, when no symbol file is read), so they made no group and may be this one. Each release, its unsymbolicated errors still counted, and the files they lacked:
 
 ```untrusted
 "1.9" ("200"): 3, lacking an R8 mapping "7d1e0f4b"

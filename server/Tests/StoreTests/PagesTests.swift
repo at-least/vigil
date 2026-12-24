@@ -57,7 +57,7 @@ extension WriteTx {
       _ = try operationName("pay", service: service)
       try db.execute(
         """
-        INSERT INTO service_days VALUES (\(service.rawValue), \(start.day), \(app.rawValue), 1, 1, 1, 1, 1, 1)
+        INSERT INTO service_days VALUES (\(service.rawValue), \(start.day), \(app.rawValue), 1, 1, 1, 1)
         """)
       for batch in 0..<batches {
         let at = start.adding(Int64(batch) * minute)

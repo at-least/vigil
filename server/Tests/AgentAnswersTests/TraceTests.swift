@@ -171,12 +171,28 @@ private func shape(_ operations: [TracedOperation]) -> [String] {
   )
 }
 
+@Test func aParentThatIsNotStoredMayHaveComeOnAFullDay() {
+  let answer = TraceAnswer(
+    project: "shop", id: "0a",
+    trace: QueriedTrace(
+      operations: [operation("b", in: "a", at: 1)], lines: [], errors: [], hasMore: false)
+  ).text
+  #expect(
+    answer.contains(
+      "parent ? is an operation not stored: still to arrive, or outside the sample and no problem, or it came when the "
+        + "project's day was full (vigil status)"), "\(answer)")
+}
+
 @Test func aTraceWithNothingStoredSaysNoData() {
   let answer = TraceAnswer(
     project: "shop", id: "0a",
     trace: QueriedTrace(operations: [], lines: [], errors: [], hasMore: false)
   ).text
   #expect(answer.hasPrefix("trace project=shop id=0a; no data: "), "\(answer)")
+  #expect(
+    answer.contains(
+      "its problems alone are sent, or it came when the project's day was full (vigil status)"),
+    "\(answer)")
   #expect(!answer.contains("\n"))
 }
 

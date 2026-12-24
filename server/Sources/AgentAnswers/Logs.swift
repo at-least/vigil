@@ -57,7 +57,8 @@ public struct LogsAnswer: Sendable {
     }
     if lines.isEmpty {
       answer.remark(
-        "no data: no such line is stored at a time of the window by its instance's clock")
+        "no data: no such line is stored at a time of the window by its instance's clock: none was sent, "
+          + orWhenTheDayWasFull)
     }
     // the one line asked for is shown whole, as far as an answer holds it
     let isLone = limit == 1

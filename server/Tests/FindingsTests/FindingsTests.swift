@@ -723,7 +723,7 @@ func decidedDeploy(
   #expect(
     unsettledFixWords(unsettled, project: "shop", naming: maxListedNumbers)
       == "Deploys 3 and 9 held the commit, but their windows held unsymbolicated errors, any of which may be the error it "
-      + "fixed: vigil brief --id setup-shop names the missing symbol files. Deploy 8 held the commit, but decided "
+      + "fixed: vigil brief --id setup-shop names the missing symbol files, \(orOnAFullDay). Deploy 8 held the commit, but decided "
       + "with reports still to be read (3), any of which may be of the error it fixed: one read since is an event of "
       + "its group, which vigil groups --group lists, and while reads fail vigil status has a reportsFailed line. Deploy 4 "
       + "held the commit, but "

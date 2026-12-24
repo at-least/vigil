@@ -4,6 +4,7 @@ import Domain
 import Foundation
 import Reports
 import Testing
+import VigilHarness
 import VigilWire
 
 @testable import Findings
@@ -27,12 +28,13 @@ private let shares: [(rows: Int, bytes: Int)] = [
 extension Service {
   /// Counts rows and bytes on the day of the project's app, as batches before the test's.
   fileprivate func use(
-    rows: Int, bytes: Int, of project: ProjectID = shop, at time: Timestamp = now
+    rows: Int, bytes: Int, isSampled: Bool = true, of project: ProjectID = shop,
+    at time: Timestamp = now
   ) async throws {
     try await store.write { tx in
       let app = try tx.ensureService(project: project, name: "android").id
       var use = DayUse.none
-      use.add(rows: rows, bytes: bytes, sampledAt: .whole)
+      use.add(rows: rows, bytes: bytes, isSampled: isSampled)
       _ = try tx.addToDay(
         [(app, use)], of: app, project: project, tx.read.projectDay(time.day, of: project), at: time
       )
@@ -153,7 +155,13 @@ func pastTheShareForEverythingADayStoresProblemsWithTheirLinesAlone(_ full: (row
       [crash(1), line("before it", contextOf: 0)], sampled: false)
     #expect(crashed.reports == 1)
     #expect(crashed.lines == 1)
-    #expect(try service.bodies() == 1)
+    // an install in the sample names no lines of a crash, so they went with the flood
+    let inTheSample = try await service.send([
+      line("before it"), crash(2, at: at.addingTimeInterval(1)),
+    ])
+    #expect(inTheSample.reports == 1)
+    #expect(inTheSample.lines == 0)
+    #expect(try service.bodies() == 2)
     _ = try await service.symbolicateNext(now: now)
     #expect(try await service.count("groups") == 1)
   }
@@ -358,7 +366,7 @@ func aCrashPastTheDaysWholeNumberIsCountedInItsReleaseAndGroup(_ full: (rows: In
   }
 }
 
-/// A full day is told by `status`, with the service that sent most, and by the brief of a group whose newest events have no
+/// A full day is told by `status`, with the service that stored most, and by the brief of a group whose newest events have no
 /// sample.
 @Test func aFullDayIsToldByTheStatusAndByTheBriefOfAGroupItLeftNoSampleOf() async throws {
   try await withService { service, _, _ in
@@ -385,13 +393,104 @@ func aCrashPastTheDaysWholeNumberIsCountedInItsReleaseAndGroup(_ full: (rows: In
     _ = try await service.send(
       [2, 3].map { crash($0, at: at.addingTimeInterval(Double($0))) }, at: later)
     let full = try await fullDays(at: later)
-    #expect(full.map(\.service) == ["android"])
+    let senders = full.flatMap(\.most)
+    #expect(senders.map(\.service) == ["android"])
     #expect(full.map(\.problemsAloneSince) == [now])
-    #expect(full.map(\.countsAloneSince) == [now])
+    #expect(full.map(\.day.countsAloneSince) == [now])
     let brief = try await service.brief("1", now: later)
     #expect(
       brief.contains("No sample is of the 2 events of the group that came between"), "\(brief)")
     // the day after tells of the day before, and the brief for as long as its events are kept
     #expect(try await service.brief("1", now: later.adding(3 * day)).contains("No sample is of"))
+  }
+}
+
+extension Service {
+  /// The lines of `status` that begin with `name`.
+  fileprivate func told(_ name: String, at time: Timestamp) async throws -> [String] {
+    statusText(try await status(slug: "shop", now: time), of: "shop").split(separator: "\n")
+      .map(String.init).filter { $0.hasPrefix(name) }
+  }
+
+  /// Opens a finding of the group, as the daily pass does.
+  fileprivate func openFinding(of group: Int64) async throws {
+    try await store.write { tx in
+      _ = try tx.openUntracked(
+        project: shop,
+        Untracked(
+          subject: .group(
+            GroupID(rawValue: group), installs: GroupInstalls(installs: 1, isAtLeast: false)),
+          events: 1, exposure: .whole(1), from: now.adding(-untrackedWeek), to: now),
+        by: "vigil", at: now)
+    }
+  }
+}
+
+/// The bodies that the worker drops give their bytes back, and what came meanwhile is missing all the same.
+@Test func aDayThatBodiesFilledIsToldThoughTheyAreDropped() async throws {
+  try await withService { service, _, _ in
+    try await service.use(rows: 1, bytes: bytesPerProjectDay, isSampled: false)
+    try await service.use(rows: 1, bytes: -bytesPerProjectDay / 2, isSampled: false)
+    for later in [now, now.adding(day)] {
+      let told = try await service.told("dayFull", at: later)
+      #expect(told.count == 1)
+      #expect(
+        told.first?.contains(" Bodies filled it that are dropped since, ") == true, "\(told)")
+    }
+    #expect(try await service.told("dayFull", at: now.adding(2 * day)) == [])
+  }
+}
+
+/// A crash whose frames need a file is counted for its release on a day that stores counts alone, its file there or not: what
+/// tells of it says no more than that, and the brief of a group that it may be of says that it is in none.
+@Test func aCrashThatNeedsASymbolFileOnAFullDayIsSaidToBeInNoGroup() async throws {
+  try await withService { service, _, _ in
+    _ = try await service.send([crash(1)])
+    _ = try await service.symbolicateNext(now: now)
+    try await service.openFinding(of: 1)
+    try await service.use(rows: rowsPerProjectDay, bytes: 0)
+    let later = now.adding(600_000_000)
+    _ = try await service.send(
+      [crash(3, file: "r8-map-id-" + String(repeating: "7", count: 64))], at: later)
+    let full = try await service.told("dayFull", at: later)
+    #expect(
+      full.first?.contains(
+        "(but a crash whose frames need a symbol file is counted for its release, in no group, so it opens no finding)"
+      )
+        == true, "\(full)")
+    let unread = try await service.told("unsymbolicated", at: later)
+    #expect(
+      unread.first?.contains(
+        "or the error came when the project's day stored counts alone, when no symbol file is read")
+        == true,
+      "\(unread)")
+    let brief = try await service.brief("1", now: later)
+    #expect(
+      brief.contains(
+        "24:00 UTC and needed a symbol file: 1. None is read when the project's day stores counts alone, so they may be of "
+          + "this group and are counted in none."), "\(brief)")
+  }
+}
+
+/// An install in the sample names no lines that led to its crash, so a day that stores problems alone has none for it, and
+/// its brief says so where it would else say that there were none.
+@Test func aSampledInstallsCrashOnAFullDayHasNoLinesAndTheBriefSaysWhy() async throws {
+  try await withService { service, _, _ in
+    try await service.use(rows: shares[0].rows, bytes: 0)
+    let stored = try await service.send([line("before it"), crash(1)])
+    #expect(stored.reports == 1)
+    #expect(stored.lines == 0)
+    _ = try await service.symbolicateNext(now: now)
+    try await service.openFinding(of: 1)
+    let brief = try await service.brief("1", now: now)
+    #expect(
+      brief.contains(
+        "\n\nNone is stored: since 2024-10-04T12:00:00Z the project's day was full and stored only the lines that come "
+          + "with a problem, and those of the sample come apart from it.\n"),
+      "\(brief)")
+    let told = try await service.told("dayFull", at: now)
+    #expect(
+      told.first?.contains("a crash of an install in the sample comes without the lines before it")
+        == true, "\(told)")
   }
 }

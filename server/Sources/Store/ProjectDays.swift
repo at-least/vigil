@@ -22,8 +22,8 @@ extension ReadTx {
   public func serviceDays(_ day: Int64, of project: ProjectID) throws -> [ServiceDay] {
     try db.rows(
       """
-      SELECT services.name AS service, origins.name AS origin, origins.settings, rows, sampled_rows, whole_rows,
-      bytes, sampled_bytes, whole_bytes FROM services
+      SELECT services.name AS service, origins.name AS origin, origins.settings, rows, sampled_rows, bytes, sampled_bytes
+      FROM services
       CROSS JOIN service_days ON service_days.service_id = services.id AND service_days.day = \(day)
       JOIN services AS origins ON origins.id = service_days.origin_service_id
       WHERE services.project_id = \(project.rawValue) ORDER BY services.name, origins.name
@@ -33,11 +33,8 @@ extension ReadTx {
       return ServiceDay(
         service: try row["service"], origin: try row["origin"], rate: settings.rate,
         use: DayUse(
-          rows: Portion(
-            all: try row["rows"], sampled: try row["sampled_rows"], whole: try row["whole_rows"]),
-          bytes: Portion(
-            all: try row["bytes"], sampled: try row["sampled_bytes"], whole: try row["whole_bytes"])
-        ))
+          rows: Portion(all: try row["rows"], sampled: try row["sampled_rows"]),
+          bytes: Portion(all: try row["bytes"], sampled: try row["sampled_bytes"])))
     }
   }
 }
@@ -52,6 +49,11 @@ extension ReadTx {
       """) ?? 0
   }
 
+  /// The errors of the service's releases in the minutes that are in no group for want of a symbol file.
+  public func errorsLackingAFile(of service: ServiceID, minutes: ClosedRange<Int64>) throws -> Int {
+    try db.value(errorsLackingAFileQuery(of: service, minutes: minutes)) ?? 0
+  }
+
   /// The operation's problems of the minutes, or with `areProblems` false its sampled runs that were none.
   public func runs(
     service: ServiceID, name: String, areProblems: Bool, minutes: ClosedRange<Int64>
@@ -63,6 +65,15 @@ extension ReadTx {
       AND minute BETWEEN \(minutes.lowerBound) AND \(minutes.upperBound)
       """) ?? 0
   }
+}
+
+/// The read of `ReadTx.errorsLackingAFile`.
+func errorsLackingAFileQuery(of service: ServiceID, minutes: ClosedRange<Int64>) -> SQL {
+  """
+  SELECT COALESCE(SUM(count), 0) FROM unsymbolicated_minutes
+  WHERE release_id IN (SELECT id FROM releases WHERE service_id = \(service.rawValue))
+  AND minute BETWEEN \(minutes.lowerBound) AND \(minutes.upperBound)
+  """
 }
 
 /// The read of `ReadTx.projectDay`.
@@ -95,13 +106,11 @@ extension WriteTx {
     for (origin, use) in stored {
       try db.execute(
         """
-        INSERT INTO service_days (service_id, day, origin_service_id, rows, sampled_rows, whole_rows, bytes,
-        sampled_bytes, whole_bytes)
+        INSERT INTO service_days (service_id, day, origin_service_id, rows, sampled_rows, bytes, sampled_bytes)
         VALUES (\(service.rawValue), \(day.day), \(origin.rawValue), \(use.rows.all), \(use.rows.sampled),
-        \(use.rows.whole), \(use.bytes.all), \(use.bytes.sampled), \(use.bytes.whole))
+        \(use.bytes.all), \(use.bytes.sampled))
         ON CONFLICT DO UPDATE SET rows = rows + excluded.rows, sampled_rows = sampled_rows + excluded.sampled_rows,
-        whole_rows = whole_rows + excluded.whole_rows, bytes = bytes + excluded.bytes,
-        sampled_bytes = sampled_bytes + excluded.sampled_bytes, whole_bytes = whole_bytes + excluded.whole_bytes
+        bytes = bytes + excluded.bytes, sampled_bytes = sampled_bytes + excluded.sampled_bytes
         """)
     }
     var day = day

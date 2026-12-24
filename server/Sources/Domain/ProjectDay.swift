@@ -64,6 +64,11 @@ public struct ProjectDay: Equatable, Sendable {
     self.init(day: day, rows: 0, bytes: 0, problemsAloneSince: nil, countsAloneSince: nil)
   }
 
+  /// How much of the bound that it is fuller of the day holds, of 1.
+  public var used: Double {
+    max(Double(rows) / Double(rowsPerProjectDay), Double(bytes) / Double(bytesPerProjectDay))
+  }
+
   public var room: DayRoom {
     if countsAloneSince != nil { return .countsAlone }
     return problemsAloneSince != nil ? .problemsAlone : .everything
@@ -73,8 +78,6 @@ public struct ProjectDay: Equatable, Sendable {
   public mutating func add(_ use: DayUse, at now: Timestamp) -> [DayRoom] {
     rows += use.rows.all
     bytes += use.bytes.all
-    let used = max(
-      Double(rows) / Double(rowsPerProjectDay), Double(bytes) / Double(bytesPerProjectDay))
     var reached: [DayRoom] = []
     if problemsAloneSince == nil, used >= shareForEverything {
       problemsAloneSince = now
@@ -97,28 +100,21 @@ public struct Portion: Equatable, Sendable {
   /// Those of them that came with an install or a trace in the sample, a debug build's too, but for its
   /// reports.
   public var sampled: Int
-  /// How many `sampled` would have been at a rate of 1.
-  public var whole: Double
 
-  public static let none = Portion(all: 0, sampled: 0, whole: 0)
+  public static let none = Portion(all: 0, sampled: 0)
 
-  public init(all: Int, sampled: Int, whole: Double) {
+  public init(all: Int, sampled: Int) {
     self.all = all
     self.sampled = sampled
-    self.whole = whole
   }
 
-  /// Adds what came only as it was sampled at `rate`, nil for what comes whatever it is.
-  mutating func add(_ amount: Int, sampledAt rate: SamplingRate?) {
+  mutating func add(_ amount: Int, isSampled: Bool) {
     all += amount
-    if let rate {
-      sampled += amount
-      whole += Double(amount) * Estimated(sampledAt: rate).weight
-    }
+    sampled += isSampled ? amount : 0
   }
 
   static func + (a: Portion, b: Portion) -> Portion {
-    Portion(all: a.all + b.all, sampled: a.sampled + b.sampled, whole: a.whole + b.whole)
+    Portion(all: a.all + b.all, sampled: a.sampled + b.sampled)
   }
 }
 
@@ -134,10 +130,10 @@ public struct DayUse: Equatable, Sendable {
     self.bytes = bytes
   }
 
-  /// Adds rows with their bytes that came only as they were sampled at `rate`, nil for rows that come whatever it is.
-  public mutating func add(rows: Int, bytes: Int, sampledAt rate: SamplingRate?) {
-    self.rows.add(rows, sampledAt: rate)
-    self.bytes.add(bytes, sampledAt: rate)
+  /// Adds rows with their bytes, which came as they were sampled, or whatever the rate where not `isSampled`.
+  public mutating func add(rows: Int, bytes: Int, isSampled: Bool) {
+    self.rows.add(rows, isSampled: isSampled)
+    self.bytes.add(bytes, isSampled: isSampled)
   }
 
   public static func + (a: DayUse, b: DayUse) -> DayUse {

@@ -55,15 +55,15 @@ private func sending(
     standingStatus(backlog: quiet, projects: [project], now: now) == [.tooManyDebugIDs(ios, full)])
 }
 
-/// What a service stored of a day: rows sampled at `rate`, beside `others` that come whatever it is, a byte each.
+/// What a service stored of a day: `sampled` rows by the rate of `origin`, beside `others` that come whatever it is, a byte each.
 private func stored(
-  _ service: String, by origin: String? = nil, now rateNow: SamplingRate, _ sampled: Int,
-  at rate: SamplingRate, others: Int = 0
+  _ service: String, by origin: String? = nil, now rate: SamplingRate = .whole, _ sampled: Int,
+  others: Int = 0, bytesEach: Int = 1
 ) -> ServiceDay {
   var use = DayUse.none
-  use.add(rows: sampled, bytes: sampled, sampledAt: rate)
-  use.add(rows: others, bytes: others, sampledAt: nil)
-  return ServiceDay(service: service, origin: origin ?? service, rate: rateNow, use: use)
+  use.add(rows: sampled, bytes: sampled * bytesEach, isSampled: true)
+  use.add(rows: others, bytes: others * bytesEach, isSampled: false)
+  return ServiceDay(service: service, origin: origin ?? service, rate: rate, use: use)
 }
 
 private let hour: Int64 = 3_600_000_000
@@ -83,70 +83,53 @@ private func full(
 }
 
 /// A server whose app sends it most of its traces lowers what it stores by the app's rate, not its own.
-@Test func aFullDayNamesTheServiceThatSentMostAndTheRateOfTheOriginOfMostOfIt() throws {
+@Test func aFullDayNamesTheServiceThatStoredMostAndTheOriginOfMostOfIt() throws {
   let quarter = try #require(SamplingRate(rawValue: 0.25))
-  let end = Timestamp(rawValue: (now.day + 1) * 24 * hour)
   let found = try #require(
     fullDay(
       full([
-        stored("api", now: .whole, 50_000, at: .whole),
-        stored("api", by: "ios", now: quarter, 600_000, at: quarter),
-        stored("ios", now: quarter, 100_000, at: quarter),
-      ]), now: end))
-  #expect(found.service == "api")
-  #expect(found.servicesOwn == 650_000)
-  #expect(found.origin == "ios")
-  #expect(found.rate == quarter)
-  #expect(found.bound == .rows)
-  #expect(found.stored == 750_000)
-  // in a quarter of the day 700,000 rows at a rate of 1/4 are 11,200,000 a day at 1, and the server's own took 50,000
-  #expect(found.rateToHold == SamplingRate(rawValue: 0.0625))
+        stored("api", 50_000, others: 9),
+        stored("api", by: "ios", now: quarter, 600_000),
+        stored("ios", now: quarter, 100_000),
+      ])))
+  let ofApi = DayUse(
+    rows: Portion(all: 650_009, sampled: 650_000), bytes: Portion(all: 650_009, sampled: 650_000))
+  #expect(
+    found.most == [FullDaySender(service: "api", use: ofApi, origin: "ios", rate: quarter)])
+  #expect(!found.isOfDroppedBodies)
 }
 
-/// What comes whatever the rate went on until nothing was stored, and where it fills a day alone no rate holds it.
-@Test func noRateHoldsADayThatReportsFill() throws {
-  let reports = stored("ios", now: .whole, 10, at: .whole, others: rowsPerProjectDay)
-  let end = Timestamp(rawValue: (now.day + 1) * 24 * hour)
-  #expect(try #require(fullDay(full([reports], countsAlone: 12), now: end)).rateToHold == nil)
-  let none = stored("ios", now: .whole, 0, at: .whole, others: rowsPerProjectDay)
-  #expect(try #require(fullDay(full([none], countsAlone: 12), now: end)).rateToHold == nil)
-}
-
-/// Its bytes are the bound that a day is told by where it is fuller of them, and the rate holds both.
-@Test func aDayFullOfBytesIsToldByItsBytes() throws {
-  var use = DayUse.none
-  use.add(rows: 1_000, bytes: bytesPerProjectDay, sampledAt: .whole)
+/// Many short rows of one service and few long ones of another each fill a day.
+@Test func aFullDayNamesTheServiceOfTheMostBytesBesideTheOneOfTheMostRows() throws {
   let found = try #require(
-    fullDay(
-      full([ServiceDay(service: "ios", origin: "ios", rate: .whole, use: use)], hours: 24),
-      now: now.adding(48 * hour)))
-  #expect(found.bound == .bytes)
-  #expect(found.stored == bytesPerProjectDay)
-  #expect(found.rateToHold == SamplingRate(rawValue: shareForEverything))
+    fullDay(full([stored("api", 700_000), stored("ios", 50_000, bytesEach: 1_000)])))
+  #expect(found.most.map(\.service) == ["api", "ios"])
 }
 
-/// What today did not store is missing till it is over, whatever mends the next. Yesterday's is told until the rate is one
-/// that would have held it: the day's rows stay and say what they would have been at a rate of 1, so a rate lowered enough is not
-/// asked to be lowered again.
-@Test func aFullDayIsToldWhileItLastsAndThenTillTheRateIsLowEnough() throws {
-  let tenth = try #require(SamplingRate(rawValue: 0.1))
-  let half = try #require(SamplingRate(rawValue: 0.5))
-  func day(_ rate: SamplingRate, daysAgo: Int64) -> FullDayFacts {
-    // the whole share in a quarter of the day: a quarter of it holds
-    full([stored("ios", now: rate, 750_000, at: .whole)], daysAgo: daysAgo)
+/// A bound that was reached stays so, though the bodies that reached it are dropped.
+@Test func aFullDayThatHoldsLessThanItsBoundWasFilledByBodiesThatAreDroppedSince() throws {
+  func isOfDroppedBodies(_ rows: Int, countsAlone: Int64? = nil) throws -> Bool {
+    try #require(fullDay(full([stored("ios", rows)], countsAlone: countsAlone))).isOfDroppedBodies
   }
+  #expect(try !isOfDroppedBodies(750_000))
+  #expect(try isOfDroppedBodies(749_999))
+  #expect(try !isOfDroppedBodies(1_000_000, countsAlone: 12))
+  #expect(try isOfDroppedBodies(999_999, countsAlone: 12))
+}
+
+@Test func aFullDayIsToldTheDayItIsAndTheNext() {
   func days(_ days: [FullDayFacts]) -> [Int64] {
     var project = sending("shop")
     project.fullDays = days
     return standingStatus(backlog: quiet, projects: [project], now: now).compactMap {
-      if case .dayFull(shop, let full) = $0 { full.day } else { nil }
+      if case .dayFull(shop, let full) = $0 { full.day.day } else { nil }
     }
   }
-  #expect(try #require(fullDay(day(half, daysAgo: 1), now: now)).rateToHold?.rawValue == 0.25)
-  #expect(days([day(half, daysAgo: 1)]) == [now.day - 1])
-  #expect(days([day(tenth, daysAgo: 1)]) == [])
-  #expect(days([day(tenth, daysAgo: 0)]) == [now.day])
-  #expect(days([day(half, daysAgo: 0), day(half, daysAgo: 1)]) == [now.day])
+  let (today, yesterday) = (
+    full([stored("ios", 750_000)]), full([stored("ios", 750_000)], daysAgo: 1)
+  )
+  #expect(days([yesterday]) == [now.day - 1])
+  #expect(days([today, yesterday]) == [now.day])
   #expect(days([]) == [])
 }
 

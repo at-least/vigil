@@ -112,7 +112,7 @@ One name per concept, in code, SQL, CLI and JSON alike.
 | sampling | which instances (an app's, by its install id) or traces (a server's, by a number drawn where one begins) send what is not a problem; a record's **weight** is the inverse of the rate it was sampled at, and a problem's is 1; a record is **sampled** when its install or trace was, a problem's too, and only sampled records are an operation's rate rules' population (6.3); a trace's decision is made where it begins and followed, at its rate, by every service it reaches, and the service whose rate made it is the record's **origin** |
 | exposure | what a rate is over: an app's sessions, a server's root operations, each estimated by weight |
 | group | the errors with one fingerprint in a service |
-| unsymbolicated error | an error read while a symbol file its deciding frames need was missing or unreadable: it joins no group and is counted for its release (6.2) |
+| unsymbolicated error | an error read while a symbol file its deciding frames need was missing or unreadable, or on a day that reads none (6.3): it joins no group and is counted for its release (6.2) |
 | live | an app's release that `liveInstalls` production installs ran, its testers' included |
 | deploy | an app's release that is registered and live, from whichever came last on, or a server's release at its first production record or settings call; with its commit range |
 | verification | the window after a deploy, over its exposure, ending in a verdict: pass, regressed or inconclusive |
@@ -175,7 +175,7 @@ itself and no `-wal` beside it.
 SQLite is enough because what is written is bounded: by sampling, a service's rows a day grow with its rate and its
 problems, not with its traffic, and whatever comes, a project stores `rowsPerProjectDay` rows and `bytesPerProjectDay`
 bytes a day at the most (6.3), as an app's key is in every copy of the app. The status's `dayFull` says of a day that did
-not store everything which rate would have. The reads that `eachQueryReadsItsRowsThroughAnIndex` lists, of the agents' queries, of a deploy's
+not store everything who stored the most of it, and what lowers that. The reads that `eachQueryReadsItsRowsThroughAnIndex` lists, of the agents' queries, of a deploy's
 look and of the daily pass, each seek what grows with a service's days in an index by what they ask (a service, a group,
 a name, a trace, a time), so their cost is those rows and never the table's. The findings, of which a fault has a few and
 an event none, are gone through whole where a read asks of many groups or names: once for all the groups of a look, once
@@ -332,16 +332,15 @@ one after it. Of a batch of 200 lines and 60 operations, stored beside 300,000 l
   (project_id, day): what the project's batches stored on the day (UTC), its apps' and its servers' together, by which
   each next one is stored, and when the day reached each of its bounds (6.3). A batch reads and writes the one row by its
   key, in its own transaction; the worker adds what it read of a report, and takes off a body it does not keep.
-- `service_days(service_id, day, origin_service_id, rows, sampled_rows, whole_rows, bytes, sampled_bytes, whole_bytes)`:
+- `service_days(service_id, day, origin_service_id, rows, sampled_rows, bytes, sampled_bytes)`:
   the same by service, and by the service whose rate sampled it, written with it, once a batch for each such service.
   The `sampled_` ones count what
   came with an install or a trace in the sample. A report's row and the lines beside it are not among them, nor are a
   process's own lines, which come whatever the rate, nor a problem operation from outside the sample with its context,
   which come only while the keep rule keeps them (6.3). A lower rate leaves out its share of them, but for the few
   problems an hour of each name that the keep rule then keeps from outside. A debug build's are counted as any other's,
-  as the SDKs sample it at the same rate. The `whole_` ones are how much that would have been at a rate of 1, which gives
-  what each other rate would have left of it, so the rate that `dayFull` advises (5.3) holds though the rate was changed
-  since. A line's row holds no origin and no rate, so both are counted when it is stored.
+  as the SDKs sample it at the same rate. A line's row holds no origin and no rate, so both are counted when it is
+  stored.
 - `findings(id, project_id, subject JSON, state JSON, opened_at, evidence JSON)`, indexed by project_id, as are the open ones alone,
   the fixed ones by id and a group's by the group's id, `evidence` a `FindingEvidence` (the deploy whose look opened it with the regression it found
   and the rate it found, or the untracked subject's week), and `finding_log(id, finding_id, at, author, entry JSON)`,
@@ -765,11 +764,12 @@ no quote.
   gaps the release steps left, at least so many where a release lacks more than are read of it, by the setup item's id), `tooManyOperationNames` (a service past `maxOperationNames`, with its newest
   names counted as `(other)`) and `dayFull` (a project's day that did
   not store all that came, 6.3: since when it stored problems alone, and nothing; what is counted all the same; the
-  service that sent the most of it; and the rate that holds such a day, of the origin whose traces made most of it, as a
-  server's rows from an app's traces are lowered by the app's rate, not its own). That rate is the one at which a whole day,
-  at the pace that the day had until it reached each bound, takes `shareForEverything` of it. Today is told until it is
-  over, as what it did not store is missing whatever mends the next, and else yesterday until the rate that origin has now
-  would have held it. Where no rate does, or the service should send less, a loop in it logs or somebody else has its key.
+  service that stored the most rows and the one that stored the most bytes; how much of that a lower rate lowers, and the
+  origin whose rate sampled the most of it, as a server's rows from an app's traces are lowered by the app's rate, not its
+  own; and what to do where the service should send less). It works out no rate that would hold such a day: that hangs on
+  how the day would have gone on, which nothing measures. The newer of today and yesterday is told, whatever was mended
+  since, as what it did not store is missing all the same; a day that bodies filled which the worker has dropped since says
+  so, as it holds less than its bound. An app's key is never to be revoked for it, which stops every installed build.
   `tooManyNewReleases` is an app on which
   the calls of today or yesterday named `maxNewReleasesPerDay` new releases that nobody registered, the newer of the two
   days, said beside `noSignal` too, as its first batch may be the refused one: until the day is over each call whose own
@@ -1503,7 +1503,7 @@ deploys a release, is a count row, never capped, swept with the rest after `kept
 installs.
 
 - **The rate** is a service's, set by `service set` (5.5): 1 for a new service, every install or trace sampled, until
-  its project's day is full (below), when `status` says so with the rate that would hold it. Nothing lowers it by itself: a rate
+  its project's day is full (below), when `status` says so with how much of it a lower rate lowers. Nothing lowers it by itself: a rate
   that moves on its own would make the window before and the window after differ in what was sampled, and a test's power with
   it. An app's settings reach an install within a day (5.1), a server's process within a day too (5.4); vigil
   never samples again at ingest, so a record's weight is the one it was sent with.
@@ -1539,7 +1539,8 @@ installs.
   `rowsPerProjectDay` rows and `bytesPerProjectDay` bytes a day (UTC), whose comments (server/Sources/Domain/ProjectDay.swift)
   say what a row and a byte are. Once `shareForEverything` of either is used, the rest is set aside for problems: an app's
   reports and problem operations with the lines in their trace or sent as their context, and a server's part or line that
-  holds a problem, whole. Past either, nothing of a batch is stored but its id, by which one sent again is told, and its
+  holds a problem, whole. An install in the sample sends no line as a crash's context, as it sends every line by itself: so
+  its crash comes without the lines before it, which `dayFull` and the crash's sample in a brief say. Past either, nothing of a batch is stored but its id, by which one sent again is told, and its
   counts. A bound that was reached stays so till the day is over. A line's message that no operation or error holds is
   counted nowhere, and is gone.
   - Everything is counted as on any day: sessions, installs, deploys, crashes, errors, groups with their releases, and
@@ -1549,13 +1550,16 @@ installs.
     else wait on the disk for the worker, which reads one at a time, and any number with it. One whose deciding frames need
     no file is counted in its group; any other as an unsymbolicated error of its release is (6.2), with the files it
     lacked and its session crashed, whether those files were uploaded or not. So no crash's count is lost, no wrong group is
-    made, and a look whose window holds one neither passes nor verifies a fix, as it says of any unsymbolicated error.
+    made. The cost: a verdict of a full day misses what a symbol file would have named. Such a crash opens no finding,
+    and its deploy does not pass, nor does a look verify a fix by it, as of any unsymbolicated error. So `dayFull` says it,
+    each text that says an error lacked a file says that it may have come on such a day, and the brief of a group counts
+    those of its service that came since the newest such day was full, as any of them may be of the group.
   - An app's reports are taken by the day as it was before their bodies were written, which is before the writer is held,
     and the batch that reaches a bound is stored whole: what a day stores past the number is that batch and the reports'
     bodies then under way, `appBytesHeldOfAProject` of them at the most.
   - What still grows in a full day is what is counted: a row of `batches` for each batch, and a count's for each new
-    group, release, name and minute. A report that comes in two batches of a full day is counted twice, as the first left no
-    row that holds its dedupe key.
+    group, release, name and minute. A report counted on a full day that comes again in another batch, that day or later,
+    is counted again, as the first left no row that holds its dedupe key.
 - Every report that is stored has a row, and every report is counted. Its body is kept for a group's first `keepFirstPerRelease` events in each
   release (new_error and the brief's first sample read them; those a server only counted are among them) and
   `keepPerHour` an hour, the first ones counted among them (the brief's newest sample); past those it is deleted after
