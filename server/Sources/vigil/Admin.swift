@@ -495,9 +495,12 @@ func words(_ refusal: AdminRefusal) -> Mistake {
         "\(slug) is not deleted: its rows and keys are there, and some or all of its files may be gone. Mend what the "
         + "error names, if anything, and run vigil-admin project delete \(slug) again, which ends it: \(error)"
     )
-  case .noKey(let key):
+  case .noKey(let length):
+    // what was given is not said again, as it may be a token
     Mistake(
-      words: "no project has the key \(key): vigil-admin key list <project> names a project's keys")
+      words:
+        "no project has the key that was given, of \(length) characters, and a key has \(secretLength): vigil-admin key "
+        + "list <project> prints a project's keys. Nothing was revoked")
   case .tokenExists(let name):
     Mistake(
       words:
@@ -1013,7 +1016,8 @@ struct KeyCommand: AsyncParsableCommand {
     static let configuration = CommandConfiguration(
       commandName: "revoke",
       abstract:
-        "Revoke the ingest key that is a line of the input: batches sent with it are refused.")
+        "Revoke the ingest key that is the one line of the input: batches sent with it are refused."
+    )
 
     @Argument(help: .hidden)
     var words: [String] = []
@@ -1026,22 +1030,70 @@ struct KeyCommand: AsyncParsableCommand {
             + "read: run vigil-admin key revoke alone, and then type the key as a line. Nothing was revoked"
         )
       }
-      if isatty(STDIN_FILENO) == 1 {
+      let isTerminal = isatty(STDIN_FILENO) == 1
+      if isTerminal {
+        // systemd-run, which vigil-admin is, ends alone at a Ctrl-C, and this command would read the terminal on
         FileHandle.standardError.write(
           Data(
-            "Type the key to revoke, and then Enter. vigil-admin key list <project> prints a project's keys.\n"
-              .utf8))
+            """
+            Type the key to revoke, and then Enter. Ctrl-D, and not Ctrl-C, ends this and revokes nothing; vigil-admin \
+            key list <project>, in another terminal, prints a project's keys.
+
+            """.utf8))
       }
-      let key = readLine()?.trimmingCharacters(in: .whitespaces) ?? ""
-      guard !key.isEmpty else {
-        throw Mistake(
-          words:
-            "no key is on the input: run vigil-admin key revoke, and then type the key as a line")
-      }
+      let key = try keyOfTheInput(readsOneLine: isTerminal)
       try await admin { service throws(AdminRefusal) in try await service.revokeKey(key) }
       print("revoked \(key)")
     }
   }
+}
+
+/// The key that is the one line of the input, without the spaces around it. A terminal's input is read to its first line's
+/// end, and any other to its own, as a second key would else go on working with no word of it. No more is read than a
+/// little past a key's length, a page at a time.
+private func keyOfTheInput(readsOneLine: Bool) throws -> String {
+  let most = 2 * secretLength + 2
+  var given = Data()
+  var page = Data(count: 4096)
+  while given.count <= most, !(readsOneLine && given.contains(UInt8(ascii: "\n"))) {
+    let count = unsafe page.withUnsafeMutableBytes {
+      unsafe read(STDIN_FILENO, $0.baseAddress, $0.count)
+    }
+    if count < 0, errno == EINTR { continue }
+    guard count >= 0 else {
+      throw Mistake(
+        words:
+          "the input cannot be read (\(errorWords(errno))): nothing was revoked"
+      )
+    }
+    if count == 0 { break }
+    given.append(page.prefix(count))
+  }
+  let again = "run vigil-admin key revoke, and then type the key as a line. Nothing was revoked"
+  guard !given.isEmpty else { throw Mistake(words: "no key is on the input: \(again)") }
+  let lines = String(decoding: given, as: UTF8.self)
+    .split(omittingEmptySubsequences: false, whereSeparator: \.isNewline)
+    .map { $0.trimmingCharacters(in: .whitespaces) }
+  guard lines.count(where: { !$0.isEmpty }) < 2 else {
+    throw Mistake(
+      words:
+        "more than one line of the input holds something, and one key is revoked at a time: give each in a run of its "
+        + "own. Nothing was revoked")
+  }
+  // Ctrl-D after a key with no Enter
+  guard !readsOneLine || given.contains(UInt8(ascii: "\n")) else {
+    throw Mistake(words: "the line was not ended by Enter: \(again)")
+  }
+  guard given.count <= most else {
+    throw Mistake(
+      words:
+        "the input is longer than a key, which has \(secretLength) characters: \(again)")
+  }
+  guard let key = lines.first, !key.isEmpty else {
+    throw Mistake(
+      words: "the first line of the input is empty, and the key is to be on it: \(again)")
+  }
+  return key
 }
 
 struct BinaryCommand: AsyncParsableCommand {

@@ -26,10 +26,14 @@ public struct Service: Sendable {
   }
 }
 
-/// 32 random bytes as lowercase hex: an ingest key or an API token.
+/// How many characters an ingest key or an API token has, each a lower-case hex digit.
+public let secretLength = 64
+
+/// Random bytes as lowercase hex: an ingest key or an API token.
 func makeSecret() -> String {
   var generator = SystemRandomNumberGenerator()
-  return lowercaseHex((0..<32).map { _ in UInt8.random(in: .min ... .max, using: &generator) })
+  return lowercaseHex(
+    (0..<secretLength / 2).map { _ in UInt8.random(in: .min ... .max, using: &generator) })
 }
 
 /// A token is stored by its SHA-256, so the database never holds one that works.
