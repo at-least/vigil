@@ -232,10 +232,10 @@ class LogQueueTest {
         q.open(launch("219"), nowMs = 10, pid = 1)
         val now = 1_765_400_000_000L
         val future = exitOf(pid = 1, atMs = now + 3L * 365 * 24 * 3600 * 1000, reason = 4)
-        assertEquals(1, q.appendExits(listOf(future)))
+        assertEquals(1, q.appendExits(historyOf(future)))
         val later = exitOf(pid = 2, atMs = now + 60_000, reason = 4)
-        assertEquals(1, q.appendExits(listOf(future, later)))
-        assertEquals(0, q.appendExits(listOf(future, later)))
+        assertEquals(1, q.appendExits(historyOf(future, later)))
+        assertEquals(0, q.appendExits(historyOf(future, later)))
         assertEquals(setOf(ExitKey.of(future), ExitKey.of(later)), q.queuedExits())
     }
 
@@ -249,7 +249,7 @@ class LogQueueTest {
         q.open(launch("219"), nowMs = 10, pid = 1)
         Thread.sleep(2)
         q.appendExits(
-            listOf(exitOf(pid = 1, atMs = 20, reason = 4, traceBase64 = "A".repeat(4000))),
+            historyOf(exitOf(pid = 1, atMs = 20, reason = 4, traceBase64 = "A".repeat(4000))),
         )
         Thread.sleep(2)
         q.append(line("x".repeat(4000)))

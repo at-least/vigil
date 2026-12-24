@@ -636,7 +636,7 @@ class RecorderTest {
         answer = Sent.Later("offline")
         recorder.start()
         recorder.reportExits {
-            listOf(
+            historyOf(
                 exit(4800, 2_000).copy(traceBase64 = trace),
                 exit(4801, 3_000).copy(traceBase64 = trace),
             )
@@ -814,7 +814,7 @@ class RecorderTest {
     @Test
     fun anExitRecordIsSentOnceInABatchOfItsOwnByTheLaunchThatReadIt() {
         recorder.start()
-        recorder.reportExits { listOf(exit(4800, 2_000), exit(4711, 1_000, release = null)) }
+        recorder.reportExits { historyOf(exit(4800, 2_000), exit(4711, 1_000, release = null)) }
         recorder.tickNow()
         assertEquals(
             listOf(listOf(exit(4711, 1_000, release = null)), listOf(exit(4800, 2_000))),
@@ -831,7 +831,7 @@ class RecorderTest {
         val next = launch("220")
         next.start()
         next.reportExits {
-            listOf(
+            historyOf(
                 exit(4900, 3_000, release = PlantedRelease("219", "219")),
                 exit(4800, 2_000),
                 exit(4711, 1_000, release = null),
@@ -848,6 +848,33 @@ class RecorderTest {
             "220",
             exitBatches()[2].launch.version,
         )
+    }
+
+    /**
+     * The traces of Android's whole history, megabytes each, are not held together: a record is on
+     * the disk before the next one's trace is read, oldest first, and that of one queued before is
+     * never read.
+     */
+    @Test
+    fun eachExitRecordIsQueuedBeforeTheNextOnesTraceIsRead() {
+        recorder.start()
+        recorder.settle()
+        val queuedAtEachRead = mutableListOf<Int>()
+        val history = {
+            (16L downTo 1L).map { pid ->
+                ExitRecord(exit(pid, 1_000 * pid).copy(traceBase64 = null)) {
+                    queuedAtEachRead += dir.names().count { it.endsWith(".batch") }
+                    "ACJtYWluIg=="
+                }
+            }
+        }
+        recorder.reportExits(history)
+        recorder.tickNow()
+        assertEquals((0..15).toList(), queuedAtEachRead)
+        assertEquals((1L..16L).toList(), exitBatches().map { it.exits.single().pid })
+        recorder.reportExits(history)
+        recorder.tickNow()
+        assertEquals("read again", 16, queuedAtEachRead.size)
     }
 
     /**
@@ -904,7 +931,9 @@ class RecorderTest {
         val anotherProcessOfThatPidBefore = exitOf(4711, nowMs - 60_000, 6)
         val next = launch("220")
         next.start()
-        next.reportExits { listOf(killedWhileItsCrashDialogShowed, anotherProcessOfThatPidBefore) }
+        next.reportExits {
+            historyOf(killedWhileItsCrashDialogShowed, anotherProcessOfThatPidBefore)
+        }
         next.tickNow()
         val stacks = sent.flatMap { it.exits }.associate { it.reason to it.javaStackTrace }
         val kept = stacks[9L].orEmpty()
@@ -931,7 +960,7 @@ class RecorderTest {
         val third = launch("220")
         third.start()
         third.reportExits {
-            listOf(late, killedWhileItsCrashDialogShowed, anotherProcessOfThatPidBefore)
+            historyOf(late, killedWhileItsCrashDialogShowed, anotherProcessOfThatPidBefore)
         }
         third.tickNow()
         val lateStack = exitBatches().last().exits.single().javaStackTrace.orEmpty()
@@ -964,7 +993,7 @@ class RecorderTest {
         )
         recorder.keepCrash(4711, crash)
         recorder.start()
-        recorder.reportExits { listOf(exit(4711, nowMs)) }
+        recorder.reportExits { historyOf(exit(4711, nowMs)) }
         recorder.tickNow()
         val stack = exitBatches().single().exits.single().javaStackTrace.orEmpty()
         assertTrue("${stack.length} bytes", stack.toByteArray().size <= MAX_STACK_BYTES)

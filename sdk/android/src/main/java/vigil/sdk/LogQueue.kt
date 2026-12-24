@@ -499,17 +499,23 @@ internal class LogQueue(private val dir: File, private val limits: Limits) {
      * Android returns its whole bounded history at every launch, so `exits_queued` keeps the
      * records of that history, by pid and time: a high-water time would hide every record after one
      * a wrong clock stamped in the future. Each record is a batch of its own: an ANR's trace is
-     * every thread's stack, and [trim] drops whole batches.
+     * every thread's stack, and [trim] drops whole batches. [complete] gives a record what else the
+     * SDK kept of its process, once its trace was read; it is written and let go before the next
+     * one's trace is read, as together they would fill a heap.
      *
      * The records are written after the batches: a process that dies between the two queues them
      * again at its next launch, and vigil stores a record once. A file that cannot be read (an
      * empty one, as was met for `install_id`) queues the whole history again for the same reason.
      */
-    fun appendExits(exits: List<AndroidExit>): Int {
+    fun appendExits(
+        records: List<ExitRecord>,
+        complete: (AndroidExit) -> AndroidExit = { it },
+    ): Int {
         val queued = queuedExits()
-        val fresh = exits.filter { ExitKey.of(it) !in queued }.sortedBy { atMsOf(it) }
+        val fresh = records.filter { ExitKey.of(it.exit) !in queued }.sortedBy { atMsOf(it.exit) }
         var sent = 0
-        for (exit in fresh) {
+        for (record in fresh) {
+            val exit = complete(record.exit.copy(traceBase64 = record.trace()))
             val under =
                 if (exit.pid == previousPid) {
                     underTheLaunchBefore()
@@ -528,7 +534,10 @@ internal class LogQueue(private val dir: File, private val limits: Limits) {
         if (fresh.isNotEmpty()) {
             writeAtomically(
                 exitsQueued,
-                exits.map(ExitKey::of).joinToString("\n") { "${it.pid} ${it.atMs}" }.toByteArray(),
+                records
+                    .map { ExitKey.of(it.exit) }
+                    .joinToString("\n") { "${it.pid} ${it.atMs}" }
+                    .toByteArray(),
             )
         }
         return sent

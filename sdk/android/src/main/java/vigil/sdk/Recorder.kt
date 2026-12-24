@@ -186,23 +186,23 @@ internal class Recorder(
 
     /**
      * Queues what Android recorded of the processes before this one. [read] runs on the recorder's
-     * thread, not the caller's: Android answers it over IPC with traces of megabytes, and the
-     * caller is the app's main thread at launch. An exception leaving this thread would end the
-     * app, so what Android throws is one line and no records. [read] is given the records already
-     * queued, whose traces it need not read.
+     * thread, not the caller's: Android answers it over IPC, and the caller is the app's main
+     * thread at launch. An exception leaving this thread would end the app, so what Android throws
+     * is one line and no records. A record's trace is read as the queue comes to it, and that of
+     * one queued before never.
      */
-    fun reportExits(read: (Set<ExitKey>) -> List<AndroidExit>) {
+    fun reportExits(read: () -> List<ExitRecord>) {
         executor.execute {
             run {
-                val exits =
+                val records =
                     try {
-                        read(queue.queuedExits())
+                        read()
                     } catch (e: RuntimeException) {
                         System.err.println("vigil could not read Android's exit records: $e")
                         return@run
                     }
-                queue.appendExits(exits.map(::withItsStack))
-                forgetKeptStacks(exits)
+                queue.appendExits(records, ::withItsStack)
+                forgetKeptStacks(records.map { it.exit })
                 // a crash is sent at once, not at the first tick, which a launch crashing again
                 // never reaches
                 send()

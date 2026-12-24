@@ -124,6 +124,11 @@ internal fun exitOf(
         traceBase64 = traceBase64,
     )
 
+/** Android's history of [exits], whose traces are read as the queue comes to each. */
+internal fun historyOf(vararg exits: AndroidExit): List<ExitRecord> = exits.map { exit ->
+    ExitRecord(exit.copy(traceBase64 = null)) { exit.traceBase64 }
+}
+
 internal fun launchOf(
     version: String,
     build: String = "1",

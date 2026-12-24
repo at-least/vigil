@@ -239,7 +239,7 @@ class SamplingTest {
 
         val next = launch(pid = 2)
         next.reportExits {
-            listOf(
+            historyOf(
                 exitOf(1, nowMs, reason = 4),
                 exitOf(7, nowMs - 9, reason = 4),
                 // swiped away while in the background: no problem, and not sent outside the sample
@@ -334,7 +334,7 @@ class SamplingTest {
         answer = Sent.Stored(settingsOf(0.9))
         val second = launch(pid = 2)
         second.reportExits {
-            listOf(exitOf(1, nowMs, reason = 4), exitOf(9, nowMs - 9, reason = 4))
+            historyOf(exitOf(1, nowMs, reason = 4), exitOf(9, nowMs - 9, reason = 4))
         }
         second.tickNow()
         val crashes = sentNow().filter { it.exits.isNotEmpty() }
@@ -349,7 +349,7 @@ class SamplingTest {
 
         // the second launch was sampled at 1, the third at 0.9: the crash goes under the third
         val third = launch(pid = 3)
-        third.reportExits { listOf(exitOf(2, nowMs, reason = 4)) }
+        third.reportExits { historyOf(exitOf(2, nowMs, reason = 4)) }
         third.settle()
         val last = sentNow().last { it.exits.isNotEmpty() }
         assertEquals(listOf(2L), last.exits.map { it.pid })

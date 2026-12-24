@@ -68,7 +68,7 @@ class LaunchTest {
         for (pid in 1L..2L) {
             val r = launch()
             r.start()
-            r.reportExits { listOf(exitOf(pid, nowMs - 1_000, reason = 4, traceBase64 = trace)) }
+            r.reportExits { historyOf(exitOf(pid, nowMs - 1_000, reason = 4, traceBase64 = trace)) }
             r.settle()
             nowMs += 5_000
         }
@@ -79,7 +79,7 @@ class LaunchTest {
         for (pid in 3L..10L) {
             val r = launch()
             r.start()
-            r.reportExits { listOf(exitOf(pid, nowMs - 1_000, reason = 4, traceBase64 = trace)) }
+            r.reportExits { historyOf(exitOf(pid, nowMs - 1_000, reason = 4, traceBase64 = trace)) }
             r.settle()
             nowMs += 5_000
             assertTrue(
@@ -164,7 +164,7 @@ class LaunchTest {
 
         val next = launch()
         next.start()
-        next.reportExits { listOf(exitOf(5001, nowMs + 100, reason = 4)) }
+        next.reportExits { historyOf(exitOf(5001, nowMs + 100, reason = 4)) }
         next.settle()
         val record = sent.flatMap { it.exits }.single()
         assertTrue(

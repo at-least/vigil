@@ -122,7 +122,7 @@ public object Vigil {
             // before anything else of the launch: a process that dies right after start is the
             // one whose release matters most
             plantRelease(am, release)
-            r.reportExits { queued -> readExits(am, queued) }
+            r.reportExits { readExits(am) }
         }
         Thread.setDefaultUncaughtExceptionHandler(
             CrashHandler(Thread.getDefaultUncaughtExceptionHandler()) { thread, e ->

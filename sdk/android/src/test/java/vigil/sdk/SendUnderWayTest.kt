@@ -155,7 +155,7 @@ class SendUnderWayTest {
         val recorder = launch()
         recorder.start()
         val ask = held.next()
-        recorder.reportExits { listOf(exitOf(7, nowMs, reason = 4)) }
+        recorder.reportExits { historyOf(exitOf(7, nowMs, reason = 4)) }
         recorder.drain(10_000)
         assertEquals(listOf(emptyList(), listOf(7L)), queued().map { b -> b.exits.map { it.pid } })
         ask.answer(storedAtOne)
@@ -237,7 +237,7 @@ class SendUnderWayTest {
         recorder.start()
         held.next().answer(storedAtOne)
         val start = held.next()
-        recorder.reportExits { listOf(exitOf(7, nowMs, reason = 4)) }
+        recorder.reportExits { historyOf(exitOf(7, nowMs, reason = 4)) }
         recorder.stop(IOException("No space left on device"))
         recorder.drain(10_000)
         start.answer(Sent.Stored(settingsOf(0.5)))
@@ -286,7 +286,7 @@ class SendUnderWayTest {
         val recorder = launch()
         recorder.start()
         val ask = held.next()
-        recorder.reportExits { listOf(exitOf(7, nowMs, reason = 4)) }
+        recorder.reportExits { historyOf(exitOf(7, nowMs, reason = 4)) }
         recorder.drain(10_000)
         ask.answer(Sent.Later("offline"))
         recorder.settle()
