@@ -7,7 +7,7 @@ private let thisFile = "checks/Sources/GateChecks/BodyLimits.swift"
 
 /// Each constant of HTTP whose name ends `LimitBytes` bounds a body, and a limit that no test sends a body of may refuse
 /// what it should take, or take what it should refuse. So each is used by name in a test that sends to a server, whose own
-/// number it is there. What that test does with it, its reader judges.
+/// number it is there. What that test does with it the check does not see.
 func limitsNoTestMeets(_ files: [RepositoryFile]) -> [Finding] {
   func swift(under folder: String) -> [RepositoryFile] {
     files.filter { $0.path.hasPrefix(folder) && $0.fileExtension == ".swift" }

@@ -371,7 +371,8 @@ private final class Checker: SyntaxVisitor {
         node,
         "\(node.trimmedDescription) reads a request's body beside \(bodiesFile), whose one reader bounds its bytes, its "
           + "time and the room it takes, and tells one cut off from a whole one: take it by "
-          + "withBody(of:upTo:share:pastLimit:_:), or by file(of:upTo:pastLimit:) a symbol file")
+          + "withBody(of:upTo:owner:pastLimit:_:), or, a body that goes to the disk as it comes, by bodies.read(_:upTo:_:) "
+          + "within wordingItsEnd(pastLimit:_:)")
     }
     refuseType(named: name, at: node)
     if isDecision {
