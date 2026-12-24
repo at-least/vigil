@@ -72,13 +72,17 @@ import VigilWire
       == "vigil dropped an operation begun before Vigil.start")
 }
 
-/// An Info.plist's version or build that is empty is none, as vigil refuses a launch that names an empty one with 400:
-/// `start` ends the app at once, as it does for one with none.
-@Test func anEmptyVersionOrBuildIsNone() {
+/// An Info.plist's version or build that vigil refuses every batch of a launch for, by 400, is none: an empty one, and one
+/// past 1,024 bytes. `start` ends the app at once, as it does for one with none.
+@Test func aVersionOrBuildThatVigilRefusesIsNone() {
   #expect(Vigil.release("CFBundleVersion", in: ["CFBundleVersion": "219"]) == "219")
   #expect(Vigil.release("CFBundleVersion", in: ["CFBundleVersion": ""]) == nil)
   #expect(Vigil.release("CFBundleShortVersionString", in: ["CFBundleVersion": "219"]) == nil)
   #expect(Vigil.release("CFBundleVersion", in: nil) == nil)
+  // 341 characters of three bytes, and one of one
+  let longest = String(repeating: "購", count: 341) + "1"
+  #expect(Vigil.release("CFBundleVersion", in: ["CFBundleVersion": longest]) == longest)
+  #expect(Vigil.release("CFBundleVersion", in: ["CFBundleVersion": longest + "1"]) == nil)
 }
 
 /// A second `start` traps before it opens anything: a second recorder on the queue would seal the first's lines and

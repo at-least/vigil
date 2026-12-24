@@ -39,7 +39,7 @@ import os
 /// for the launch and says so in one line of the system log. A `log` or an
 /// `operation` before `start` does not either: it is dropped, said once. A second
 /// `start`, `installID` before `start`, an Info.plist without a version
-/// or a build, and an executable linked without an LC_UUID end the app.
+/// or a build that vigil takes, and an executable linked without an LC_UUID end the app.
 ///
 /// Only the app records: in an app extension (a `.appex` bundle) `start`
 /// records nothing and says so in one line of the system log, and `log` and
@@ -322,14 +322,19 @@ public enum Vigil: Sendable {
 
   private static func info(_ key: String) -> String {
     guard let value = release(key, in: Bundle.main.infoDictionary) else {
-      fatalError("Info.plist has no \(key), or an empty one, which vigil refuses")
+      fatalError(
+        "Info.plist has no \(key), or an empty one, or one of more than \(maxReleaseTextBytes) bytes, which vigil refuses"
+      )
     }
     return value
   }
 
-  /// `key`'s value in the Info.plist `info`: nil where it has none, or an empty one, which vigil refuses with 400.
+  /// `key`'s value in the Info.plist `info`: nil where it has none, or an empty one or one past `maxReleaseTextBytes`,
+  /// with which vigil refuses every batch by 400. It is not cut, as a cut one names another release.
   static func release(_ key: String, in info: [String: Any]?) -> String? {
-    guard let value = info?[key] as? String, !value.isEmpty else { return nil }
+    guard let value = info?[key] as? String, !value.isEmpty,
+      value.utf8.count <= maxReleaseTextBytes
+    else { return nil }
     return value
   }
 

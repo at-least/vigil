@@ -514,8 +514,8 @@ payload on iOS, an exit record on Android, and a logged error or a problem opera
 of the app like any other and goes with the oldest batches too: the trim that takes it counts it as one line, and the
 numbers it carried are told no more. So what these lines say together is the least that was lost. A `warn` line also says the lines a previous launch left unreadable (a
 last line cut by a kill, a launch file it cannot decode). An iOS executable linked without an LC_UUID ends the app at `start`, as an Info.plist without
-a version or a build, or with an empty one, does: no dSYM could be found for its frames, and vigil refuses a launch
-that names an empty release with 400. An Android app with no `versionName`, or an empty one, throws at `start` for the
+a version or a build, or with an empty one or one past `maxReleaseTextBytes`, does: no dSYM could be found for its frames, and vigil refuses a launch
+that names such a release with 400, every batch of it, which nobody at the app would be told. An Android app with no `versionName`, or an empty one, throws at `start` for the
 same refusal.
 
 - **One source.** The API is a OneRPC schema under sdk/swift/Schema/v1, plain Swift no target compiles: `SendRecords`'
@@ -560,7 +560,7 @@ same refusal.
   has a copy of an app has its key, and what is read later by a count of rows (a page of `logs`, a trace, the reports a
   setup brief searches) is only then of a bounded size. Where an SDK bounds a text too, the bound is that SDK's own or above it, which
   the gate holds, so what an SDK cut is not cut again, and ends as a text cut here does. No SDK bounds a name of the source (a file, a function, a class, a
-  method, a binary), and the Swift SDK of an app neither its version nor its build, so an honest app's may be past the bound
+  method, a binary), so an honest app's may be past the bound
   here. A longer text is cut at a scalar and ends in how many bytes went,
   `+N_bytes`, all within its bound, and the attributes past `maxAttributes` of a line or an operation are left out and
   counted in the batch's journal line. But a version, a build and a server's host past `maxReleaseTextBytes` refuse the

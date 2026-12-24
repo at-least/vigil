@@ -113,3 +113,6 @@ let maxNameBytes = 128
 
 /// The most bytes of an attribute's value or a failure's reason: a guess, measured on no app.
 let maxValueBytes = 1_024
+
+/// The most bytes of the app's version and of its build, vigil's own limit.
+let maxReleaseTextBytes = 1_024

@@ -242,10 +242,10 @@ let sharedValues: [SharedValue] =
         constant(bounds, "maxReleaseTextBytes"),
       ]),
     SharedValue(
-      what: "the bytes of a server's version and host",
-      why:
-        "the servers' SDK would start with one vigil refuses every batch of, or refuse one vigil takes",
+      what: "the bytes of an iOS app's version and build, and of a server's version and host",
+      why: "an SDK would start with one vigil refuses every batch of, or refuse one vigil takes",
       places: [
+        constant(swift + "Operations.swift", "maxReleaseTextBytes"),
         constant(serverSDK, "maxSetUpBytes"), constant(bounds, "maxReleaseTextBytes"),
       ]),
     bothSDKs(
