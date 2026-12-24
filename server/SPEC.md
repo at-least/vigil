@@ -1215,7 +1215,9 @@ none).
 ### 6.1 Ingest
 
 - An app's batch is one write transaction: its `batches` row, its session, its release and installs, its lines and
-  operations, its reports, whose bodies are on the disk before it begins (section 4). What was answered 2xx survives a crash. A batch already stored is answered
+  operations, its reports, whose bodies are on the disk before it begins (section 4), those of the apps' keys on one queue
+  and those of the servers' on another (`Blobs.writing(by:)`), as any number of small batches may come by an app's key, and a
+  server's behind their flushes would be past the time its SDK gives a request. What was answered 2xx survives a crash. A batch already stored is answered
   200 and changes nothing. A server's batch is the same, its records of one process; its origins are looked up by name
   and never made, as a server's batch would else make an app's service.
 - A call of an app that names a release which its service does not hold makes it, but past `maxNewReleasesPerDay` (a guess,

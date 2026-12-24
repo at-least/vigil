@@ -195,16 +195,25 @@ private func create(_ file: URL, holding bytes: some DataProtocol) throws {
   try handle.close()
 }
 
-/// Where the reports' bodies are written, one batch's after another's: a flush holds its thread, and the threads that serve
-/// every request are as few as the machine's cores.
-private let bodyWriting = DispatchQueue(label: "vigil.bodies")
-
 /// The files under `BLOB_DIR`.
 public struct Blobs: Sendable {
   public let root: URL
+  /// Where the reports' bodies are written, one batch's after another's: a flush holds its thread, and the threads that serve
+  /// every request are as few as the machine's cores.
+  private let appsWriting = DispatchQueue(label: "vigil.bodies.apps")
+  private let serversWriting = DispatchQueue(label: "vigil.bodies.servers")
 
   public init(root: URL) {
     self.root = root
+  }
+
+  /// The queue of the bodies that a kind of key sends: apart, as any number of batches may come by the key that every copy
+  /// of an app holds, and a server's SDK gives a request up after `requestTimeout`.
+  func writing(by kind: IngestKeyKind) -> DispatchQueue {
+    switch kind {
+    case .app: appsWriting
+    case .server: serversWriting
+    }
   }
 
   func url(of key: BlobKey) -> URL {
@@ -219,11 +228,13 @@ public struct Blobs: Sendable {
   /// Writes bodies under keys made for them, which no row names yet, so no file stands there and one that a kill cuts short
   /// is read by nobody. Each is flushed to the disk, and then each folder that holds them, once: when this returns no power
   /// loss takes one, but where a folder on the way was found unflushed (`folderMaking`), and a row may name it. A failure
-  /// deletes those written.
-  public func write(unnamed bodies: [(key: BlobKey, bytes: Data)]) async throws {
+  /// deletes those written. `kind` is of the key that sent them.
+  public func write(unnamed bodies: [(key: BlobKey, bytes: Data)], by kind: IngestKeyKind)
+    async throws
+  {
     guard !bodies.isEmpty else { return }
     try await withCheckedThrowingContinuation { (written: CheckedContinuation<Void, any Error>) in
-      bodyWriting.async {
+      writing(by: kind).async {
         written.resume(with: Result { try writeOnThisThread(unnamed: bodies) })
       }
     }

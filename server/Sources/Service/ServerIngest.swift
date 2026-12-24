@@ -57,11 +57,13 @@ extension Service {
     -> (ServerIngestOutcome, ServerSettingsAnswer)
   {
     let errors = try ReadErrors(plan, project: project, now: now)
-    try await blobs.write(unnamed: errors.bodies)
+    try await blobs.write(unnamed: errors.bodies, by: .server)
     let keys = errors.bodies.map(\.key)
     do {
-      let (outcome, answer, named) = try await write(
+      let (outcome, answer, bodies) = try await write(
         plan, errors: errors, project: project, now: now)
+      // lookup: asked of each body that was written
+      let named = Set(bodies)
       blobs.discard(unnamed: keys.filter { !named.contains($0) })
       return (outcome, answer)
     } catch {

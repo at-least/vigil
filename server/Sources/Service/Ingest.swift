@@ -55,7 +55,7 @@ extension Service {
     }
     let keys = bodies.map(\.key)
     do {
-      try await blobs.write(unnamed: bodies)
+      try await blobs.write(unnamed: bodies, by: .app)
     } catch {
       throw .unexpected(error)
     }

@@ -1,3 +1,4 @@
+import Dispatch
 import Domain
 import Foundation
 import Synchronization
@@ -56,6 +57,28 @@ extension Blobs {
   }
 }
 
+/// Whoever has an app may send batches without end, each of whose flushes takes milliseconds: they stand before one another
+/// alone, and before no server's, whose SDK gives a request up.
+@Test func aServersBodiesWaitForNoApps() async throws {
+  try await withFolder { root in
+    let blobs = Blobs(root: root)
+    func body(_ name: String) -> [(key: BlobKey, bytes: Data)] {
+      [(key: BlobKey(rawValue: "reports/1/2026/12/10/21/\(name)"), bytes: Data("b".utf8))]
+    }
+    let isAppsHeld = DispatchSemaphore(value: 0)
+    blobs.writing(by: .app).async { isAppsHeld.wait() }
+    let app = Task { try await blobs.write(unnamed: body("app"), by: .app) }
+    let server = Task { try await blobs.write(unnamed: body("server"), by: .server) }
+    let isWritten = try await becomesTrue { blobs.exists(body("server")[0].key) }
+    let isAppsWritten = blobs.exists(body("app")[0].key)
+    isAppsHeld.signal()
+    _ = await (app.result, server.result)
+    #expect(isWritten)
+    #expect(!isAppsWritten)
+    #expect(blobs.exists(body("app")[0].key))
+  }
+}
+
 /// A batch's bodies stand in the folder of their hour: it is flushed once, after the last of them, and not once for each.
 @Test func theBodiesOfABatchFlushTheirFolderOnce() async throws {
   try await withFolder { root in
@@ -94,7 +117,7 @@ extension Blobs {
     let bodies = (0..<4).map {
       (key: BlobKey(rawValue: "\(folder)/b\($0)"), bytes: Data("body".utf8))
     }
-    await #expect(throws: CocoaError.self) { try await blobs.write(unnamed: bodies) }
+    await #expect(throws: CocoaError.self) { try await blobs.write(unnamed: bodies, by: .app) }
     #expect(
       try FileManager.default.contentsOfDirectory(atPath: root.appending(path: folder).path) == [])
   }
