@@ -124,6 +124,10 @@ import VigilHarness
     #expect(said == ["1"])
     #expect(blobs.exists(named))
     #expect(!blobs.exists(unnamed))
+    // the folder of a project that has none left goes too
+    let folders = try FileManager.default.contentsOfDirectory(
+      atPath: root.appending(path: "symbols").path)
+    #expect(folders == ["1"])
     // a dated body goes with its day
     #expect(blobs.exists(report))
     let ofNoFolder = Blobs(root: root.appending(path: "none"))
@@ -178,7 +182,7 @@ private func deleteSymbolFiles(_ blobs: Blobs, unless isNamed: (BlobKey) throws 
 }
 
 /// A project's deletion goes through a folder whose files their uploads discard at that time, and through one whose bodies the
-/// worker deletes: so many that some go between the look at the folder and their own deletion.
+/// worker deletes or that go with their day in the daily pass: so many that some go between the look at the folder and their own deletion.
 @Test func aProjectsFilesAreDeletedBesideWhoDeletesTheSameFiles() async throws {
   try await withFolder { root in
     let blobs = Blobs(root: root)
@@ -188,14 +192,21 @@ private func deleteSymbolFiles(_ blobs: Blobs, unless isNamed: (BlobKey) throws 
     let bodies = (0..<count).map {
       BlobKey.dated(.reports, project: project, at: Timestamp(rawValue: 0), name: "\($0)")
     }
-    try blobs.write(Data(), to: bodies[0])
-    // without the flushes of `write`, which take seconds of so many
-    for body in bodies { try Data().write(to: blobs.url(of: body)) }
+    func writeBodies() throws {
+      try blobs.write(Data(), to: bodies[0])
+      // without the flushes of `write`, which take seconds of so many
+      for body in bodies { try Data().write(to: blobs.url(of: body)) }
+    }
+    try writeBodies()
     try await withThrowingTaskGroup { group in
       group.addTask { for upload in uploads.reversed() { upload.discard() } }
       group.addTask { try blobs.deleteSymbolFiles(of: project) }
       try await group.waitForAll()
       group.addTask { for body in bodies.reversed() { try blobs.delete(body) } }
+      group.addTask { try blobs.deleteDatedBodies(of: project) }
+      try await group.waitForAll()
+      try writeBodies()
+      group.addTask { try blobs.deleteDays(before: 1) {} }
       group.addTask { try blobs.deleteDatedBodies(of: project) }
       try await group.waitForAll()
     }
@@ -271,8 +282,8 @@ private func deleteSymbolFiles(_ blobs: Blobs, unless isNamed: (BlobKey) throws 
   }
 }
 
-/// A body may be on its way into a month and a year that are not over, so a sweep that empties one leaves its folder: to look
-/// whether it is empty and then to remove it would take a body that was placed between the two.
+/// A body may be on its way into a month and a year that are not over, so a sweep that empties one leaves its folder: a write
+/// that found the folder there would have none to write in.
 @Test func theSweepLeavesTheFoldersOfAMonthAndAYearThatAreNotOver() async throws {
   try await withFolder { root in
     let blobs = Blobs(root: root)

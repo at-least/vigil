@@ -503,7 +503,8 @@ func words(_ refusal: AdminRefusal) -> Mistake {
       words:
         "\(slug) is deleted, its rows and keys too, but not all of its symbol files, which nobody needs and no command comes "
         + "to again. Mend what the error names, and systemctl restart vigil deletes them; of each that it cannot delete "
-        + "either, the journal has a line, serve: symbol file not deleted: \(error)")
+        + "either, the journal has a line, serve: symbol file not deleted, and of a folder that it cannot read, "
+        + "serve: symbol folder not read: \(error)")
   case .noKey(let length):
     // what was given is not said again, as it may be a token
     Mistake(
@@ -870,8 +871,8 @@ struct SymbolFolderNotRead: JournalEvent {
     + "deletes the files in it that nobody needs"
 }
 
-/// Symbol files that no row names, as a kill ended their upload or came before an upload deleted what it replaced: this
-/// start deleted them.
+/// Symbol files that no row names, as a kill ended their upload or their deletion, or as that deletion failed: this start
+/// deleted them.
 struct InterruptedUploadsDeleted: JournalEvent {
   var level: JournalLevel { .info }
   var msg = "serve: interrupted uploads deleted"

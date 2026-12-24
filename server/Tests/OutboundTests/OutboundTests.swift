@@ -115,7 +115,7 @@ private func withListener(_ answer: Answer, _ body: (URL) async throws -> Void) 
 }
 
 /// `localhost` is ::1 and 127.0.0.1, and nobody listens on the first: the refusal of one address is no failure of the call while
-/// another is left.
+/// another is left. A machine whose `localhost` is 127.0.0.1 alone has no such address, and this holds nothing there.
 @Test func aNameOfWhichOneAddressRefusesIsReachedByAnother() async throws {
   var bytes = Answer.head("Content-Length: 1")
   bytes.writeString("x")

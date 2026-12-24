@@ -271,6 +271,11 @@ public struct Blobs: Sendable {
         try deleteFile(place)
       }
     }
+    try deleteIfEmpty(folder)
+  }
+
+  /// Deletes a folder that holds nothing, and leaves one that holds something.
+  private func deleteIfEmpty(_ folder: URL) throws {
     guard unsafe rmdir(folder.path) != 0 else { return }
     let failure = errno
     guard [ENOENT, ENOTEMPTY, EEXIST].contains(failure) else {
@@ -317,7 +322,8 @@ public struct Blobs: Sendable {
   }
 
   /// Deletes the symbol files that `isNamed` says no row names, answering how many, one that a `project delete` deleted
-  /// first among them. It ends at none that it cannot delete: `left` is told of each, and `unread` of each folder whose names
+  /// first among them. It ends at none that it cannot delete: `left` is told of each, a project's folder that nothing is left in
+  /// among them, and `unread` of each folder whose names
   /// it could not read, with why, and what `isNamed` throws alone is thrown. Only `serve` at its start may call it, as an
   /// upload in flight has one.
   public func deleteSymbolFiles(
@@ -336,13 +342,25 @@ public struct Blobs: Sendable {
     }
     var deleted = 0
     for project in keys(in: BlobKey(rawValue: BlobKey.symbols)) {
-      for file in keys(in: project) where try !isNamed(file) {
+      var isEmptied = true
+      for file in keys(in: project) {
+        guard try !isNamed(file) else {
+          isEmptied = false
+          continue
+        }
         do {
           try delete(file)
           deleted += 1
         } catch {
           left(file, error)
+          isEmptied = false
         }
+      }
+      guard isEmptied else { continue }
+      do {
+        try deleteIfEmpty(url(of: project))
+      } catch {
+        left(project, error)
       }
     }
     return deleted
@@ -394,27 +412,20 @@ public struct Blobs: Sendable {
                 daysSinceEpoch(year: y, month: m, day: d) < day
               else { continue }
               try Task.checkCancellation()
-              try FileManager.default.removeItem(
-                at: projectFolder.appending(path: "\(year)/\(month)/\(date)"))
+              try deleteFolder(projectFolder.appending(path: "\(year)/\(month)/\(date)"))
               deleted()
             }
             // a month or a year is tried once all of it is before `day`, whichever pass emptied it: a body may be on its way
-            // into one that is not over, and would go with the folder
+            // into one that is not over, and would find no folder to be written in
             if daysSinceEpoch(year: m == 12 ? y + 1 : y, month: m % 12 + 1, day: 1) <= day {
-              try removeIfEmpty(projectFolder.appending(path: "\(year)/\(month)"))
+              try deleteIfEmpty(projectFolder.appending(path: "\(year)/\(month)"))
             }
           }
           if daysSinceEpoch(year: y + 1, month: 1, day: 1) <= day {
-            try removeIfEmpty(projectFolder.appending(path: year))
+            try deleteIfEmpty(projectFolder.appending(path: year))
           }
         }
       }
-    }
-  }
-
-  private func removeIfEmpty(_ folder: URL) throws {
-    if try names(in: folder).isEmpty {
-      try FileManager.default.removeItem(at: folder)
     }
   }
 

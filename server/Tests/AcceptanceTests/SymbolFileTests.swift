@@ -154,7 +154,8 @@ struct Uploaded: Decodable, Equatable {
         deleted.stderr.contains(
           "shop is deleted, its rows and keys too, but not all of its symbol files, which nobody needs and no command comes "
             + "to again. Mend what the error names, and systemctl restart vigil deletes them; of each that it cannot delete "
-            + "either, the journal has a line, serve: symbol file not deleted: "),
+            + "either, the journal has a line, serve: symbol file not deleted, and of a folder that it cannot read, "
+            + "serve: symbol folder not read: "),
         "\(deleted.stderr)")
       #expect(try await server.run(["key", "list", "shop"]).end == .exited(2))
       #expect(try blobFiles(server).count == 1)

@@ -336,9 +336,10 @@ deletes its file (a full disk would stay full of a large upload that no row name
 its day. Whether a symbol file stays, the rows alone tell: it stays while one of them names it. The upload that takes a
 file's last id from it deletes it once its own transaction is committed, one that no row came to name deletes its own, a project's
 deletion deletes the project's once its rows are gone, and
-`serve` deletes at its start each file under `symbols/` that no row names, which is what a kill leaves of any of them
-(`serve: interrupted uploads deleted`). One that it cannot delete it names in the journal and goes on, as nobody needs the
-file (`serve: symbol file not deleted`). It holds a lock of `BLOB_DIR` until it ends, and a second `serve` there is refused,
+`serve` deletes at its start each file under `symbols/` that no row names, which is what a kill, or a deletion that
+failed, leaves of any of them (`serve: interrupted uploads deleted`). One that it cannot delete it names in the journal and goes on,
+as nobody needs the file (`serve: symbol file not deleted`), and so it does with a folder that it cannot read (`serve: symbol
+folder not read`). It holds a lock of `BLOB_DIR` until it ends, and a second `serve` there is refused,
 as it would delete the first's uploads in flight. What vigil creates is its user's and group's to read and no one else's: every command sets its umask to 027
 at the entry (the admin commands run outside the unit and its `UMask=`) and sets the database, its `-wal` and `-shm`
 to 0640 when it opens them, so a file made readable by all is private from the next command on. The database holds
@@ -615,7 +616,8 @@ such a file.
   One past them is answered 429 (`BUSY`, `Retry-After`) unread, and so is one that still waits to be read at a stop; the words tell who
   runs the release step to run it again, as its curl ends with the answer printed. An upload that stalls, that is not whole
   within `wholeUploadTime` or whose caller goes away in its midst, loses its place, the first by the least rate of every body
-  (6.1), so none is kept from another project's release step for longer than that time.
+  (6.1), so no body holds a place for longer than that time. The reading of its ids comes after it, and its caller may
+  take a place again.
   A proxy in front of vigil may take less than vigil does and answer a large file with a 413 of its own: no answer of
   vigil's to an upload is a 413, its own refusal of a file past the limit being a 400, so nothing in the journal tells
   of it. `project create` says so beside the call it prints, and RUNBOOK.md's Install step 4 gives the way past the

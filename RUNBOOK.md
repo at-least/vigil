@@ -562,7 +562,8 @@ another machine.
   the deletion's, and calls for nothing: do not run the registration that an `unregistered` line or the setup item gives. Or the
   project is gone with its keys and rows, `no project is named` it, and some or all of its symbol files are left, as they go
   last: nobody needs them, no command comes to them again, and the next start deletes them (`serve: interrupted uploads
-  deleted`), or says of each that it cannot delete either why (`serve: symbol file not deleted`).
+  deleted`), or says of each that it cannot delete either why (`serve: symbol file not deleted`), and of a folder of them that it cannot read
+  (`serve: symbol folder not read`).
 - A full disk: ingest answers 500 (the SDK keeps its batch and sends it again), reads go on, and with
   space back it goes on without a restart.
 
@@ -695,8 +696,9 @@ in the next line of that kind, however much later that comes, and by none where 
   (`mostWaitingForHealth`, server/Sources/HTTP/Health.swift) waited for the database's writer. So is a 429 of `/api/v1/symbols`: as many uploads as may be (`mostUploads`,
   server/Sources/HTTP/Symbols.swift) were under way, or vigil stopped while this one waited for others' ids to be read, and nothing of it is stored: its
   release step is run again. Such a 429 that goes on for longer than a release step takes to upload its files means that uploads that come
-  slowly hold the places: as root, `find /var/lib/vigil/blobs/symbols -type f -mmin -1 -ls` lists those under way, each
-  with its size so far and, as its folder, its project's id, and a second time how much each has grown. Each ends at `wholeUploadTime` at the latest
+  slowly hold the places: as root, `find /var/lib/vigil/blobs/symbols -type f -mmin -1 -ls` lists the files
+  written in the last minute, each with its size and, as its folder, its project's id. One that has grown when the command is given a
+  second time is still coming, and the others came whole. An upload that still comes ends at `wholeUploadTime` at the latest
   (`body: too slow`), and `systemctl restart vigil` ends them within a `bodyStretch`: nothing of them is kept, and what sent them has to stop,
   or it takes the places again. MCP answers a body that it refuses 200 with a JSON-RPC error, and writes this
   line with `status` 400 and the error's words. A release step's missing part
@@ -808,7 +810,8 @@ in the next line of that kind, however much later that comes, and by none where 
 - `serve: listening` (`host`, `port`?, `version`): serve takes calls from here on, with the commit the binary was built from.
 - `serve: caught up`: the start's passes ran; of more deploys due than `looksPerPass`, the next ticks look at the rest.
 - `serve: interrupted uploads deleted` (`files`): the symbol files that the database did not name, deleted at the start: of uploads a
-  kill cut midway, and those that were being deleted as it came.
+  kill cut midway, those that were being deleted as it came, and those that an upload, a `project delete` or an earlier start
+  could not delete.
 
 An admin command leaves no line of vigil's: `journalctl -g 'Started \[systemd-run\] /opt/vigil/bin/vigil '`
 names each run, outside `-u vigil`, for as long as the journal is kept.
