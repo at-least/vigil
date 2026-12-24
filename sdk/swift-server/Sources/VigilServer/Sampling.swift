@@ -87,9 +87,9 @@ struct RunningTraces: Sendable {
   var count: Int { traces.count }
 
   /// Of the root that began first, where roots of one trace were each carried a sampling of its own: nil once it was decided
-  /// `runningFollowedFor` ago.
+  /// `maxHeldTrace` ago.
   func sampling(of traceID: String, at now: ContinuousClock.Instant) -> Sampling? {
-    traces[traceID].flatMap { now - $0.decidedAt < runningFollowedFor ? $0.sampling : nil }
+    traces[traceID].flatMap { now - $0.decidedAt < maxHeldTrace ? $0.sampling : nil }
   }
 
   /// A root of the trace begins by `sampling`, which the ones after it follow where there is none to follow yet.

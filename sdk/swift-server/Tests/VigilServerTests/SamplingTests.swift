@@ -133,33 +133,53 @@ func aServerFollowsTheEntryOfTheServerBeforeItInTheSampleAndOutOfIt(isSampled: B
   #expect(recorder.sent().isEmpty)
 }
 
-/// A client may name one trace for all it asks, and its requests never cease to overlap: a rate that was changed reaches
-/// them, and so do settings that came after the first.
-@Test(arguments: [settings(rate: 1), nil])
-func aTraceThatRunsWithoutAnEndIsDrawnForAgain(_ first: API.ServerSettings?) {
+/// A client may name one trace for all it asks, and its requests never cease to overlap: all of them would go by the first
+/// one's draw, and be nothing or, each at its weight, far more than there were.
+@Test func overlappingRequestsOfOneTraceAreDrawnForAgainOnceATraceIsHeldNoLonger() {
   let clock = Clock()
-  let recorder = makeRecorder(first, clock: clock, draw: 0.2)
-  let tracer = VigilTracer(recorder: recorder)
-  func begin() -> VigilSpan {
-    let headers = ["traceparent": "00-\(callersTrace)-00f067aa0ba902b7-00"]
-    return tracer.startSpan("GET /cart", context: extracted(headers, by: tracer))
+  // of each ten the first is drawn into the sample and out of it in turn, and the nine after it the other way
+  let draws = Draws((0..<40).map { ($0 / 10 % 2 == 0) == ($0 % 10 == 0) ? 0.2 : 0.8 })
+  let recorder = makeRecorder(settings(rate: 0.5), clock: clock, draws: draws)
+  // ten for each time that a trace is held, each begun before the one before it ends
+  let sampled = overlapping(recorder, clock, count: 40, every: maxHeldTrace / 10).map {
+    $0.sampledAt != nil
   }
-  var running = begin()
-  recorder.with { $0.take(settings(rate: 0.25), at: $1) }
-  /// The rate that the next request is sampled at, as the one before it ends after it began.
-  func next(after wait: Duration) -> Double? {
-    clock.advance(by: wait)
-    let begun = begin()
-    running.end()
-    running = begun
-    return begun.context.localSpan?.sampling.sampledAt
-  }
-  #expect(next(after: runningFollowedFor - .seconds(1)) == first?.rate)
-  #expect(next(after: .seconds(1)) == 0.25)
-  recorder.with { $0.take(settings(rate: 0.5), at: $1) }
-  #expect(next(after: runningFollowedFor - .seconds(1)) == 0.25, "from the last decision on")
-  running.end()
+  #expect(
+    sampled == [0, 1, 2, 3].flatMap { Array(repeating: $0 % 2 == 0, count: 10) },
+    "each ten by the draw of its first")
   #expect(recorder.with { recording, _ in recording.running.count } == 0)
+}
+
+/// With no settings it has no rate, and what follows it is in no estimate: a server is started anew at each deploy.
+@Test func aRequestBegunBeforeTheSettingsDecidesForItsTraceNoLongerThanATraceIsHeld() {
+  let clock = Clock()
+  let recorder = makeRecorder(nil, clock: clock, draw: 0.2)
+  let rates = overlapping(
+    recorder, clock, count: 12, every: maxHeldTrace / 10,
+    afterTheFirst: { recorder.with { $0.take(settings(rate: 0.5), at: $1) } }
+  ).map(\.sampledAt)
+  #expect(rates == Array(repeating: nil, count: 10) + [0.5, 0.5])
+}
+
+/// The samplings of `count` requests of one trace, `every` so long, each ended after the next has begun.
+private func overlapping(
+  _ recorder: Recorder, _ clock: Clock, count: Int, every: Duration,
+  afterTheFirst: () -> Void = {}
+) -> [Sampling] {
+  let tracer = VigilTracer(recorder: recorder)
+  let headers = ["traceparent": "00-\(callersTrace)-00f067aa0ba902b7-00"]
+  var samplings: [Sampling] = []
+  var running: VigilSpan?
+  for n in 0..<count {
+    let begun = tracer.startSpan("GET /cart", context: extracted(headers, by: tracer))
+    running?.end()
+    running = begun
+    if let sampling = begun.context.localSpan?.sampling { samplings.append(sampling) }
+    if n == 0 { afterTheFirst() }
+    clock.advance(by: every)
+  }
+  running?.end()
+  return samplings
 }
 
 /// A server that runs on after the last send keeps nothing of what it is asked then either.

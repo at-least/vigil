@@ -31,7 +31,9 @@ let contextLines = 50
 /// The most bytes of those lines as they are sent: past it the oldest are left out. A guess, measured on no server.
 let maxContextBytes = 1 << 20
 
-/// How long a trace is held while its local root runs: a guess, measured on no server.
+/// How long a trace is held while its local root runs, and how long its sampling is followed by the trace's other requests
+/// here: a client may name one trace for all it asks, whose requests never cease to overlap. A guess, measured on no
+/// server.
 let maxHeldTrace: Duration = .seconds(60)
 
 /// The most spans and lines of a trace held: a guess, measured on no server.
@@ -44,11 +46,6 @@ let maxHeldBytes = 1 << 20
 /// The traces a minute sent whole, from outside the sample, for one site's logged errors, and for one operation's
 /// problems: a guess, measured on no server.
 let problemTracesPerMinute = 5
-
-/// How long the sampling of a trace that runs here is followed by its other requests: far over what those of one trace
-/// take, and an end to it where a client names one trace for all it asks, whose requests may never cease to overlap. A
-/// guess, measured on no server.
-let runningFollowedFor: Duration = .seconds(60 * 60)
 
 /// The most operations whose problems of a minute are told apart, and as many sites of logged errors, one for each severity
 /// it logs at: far over a real server's. A guess, measured on no server.

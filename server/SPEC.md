@@ -956,7 +956,9 @@ app's, as any app binary holds an app key and one forged record would make a ser
   fraction, which an app's SDK writes), so a sampled install's request is sampled on every server it reaches, at the
   app's rate and with the app's service as its origin, and a flag of 0 sends its problems alone there too. The entry is
   followed only when its rate is one that service of the project held in the last `rateHeldFor`, as vigil's last answer
-  said: any caller can send headers, and a forged rate would be a forged weight. A trace with no such entry, or one not
+  said: any caller can send headers, and a forged rate would be a forged weight. A true rate is no proof of who wrote it,
+  which is known and not prevented: whoever knows one, as each third party that a server calls reads it in `tracestate`,
+  chooses by the flag whether its requests are in the sample. A trace with no such entry, or one not
   followed (a flag set by another vendor's tracer, a rate no service has), is decided by the server itself, its trace id
   kept: by one number drawn for the request from the system's generator, sampled where it is under the server's rate, with
   the server as its origin. The trace id decides nothing, as the caller chooses it: one that could put its requests into
@@ -964,12 +966,14 @@ app's, as any app binary holds an app key and one forged record would make a ser
   which fail make one. A trace of which a request runs in the process already is not drawn for again: another of its
   requests that carries no entry to follow goes by the running one's sampling, so a caller that makes two at once, or a
   service that calls back and keeps no `tracestate`, leaves no trace with a part missing. The process holds a trace's
-  sampling for that no longer than its requests run, and follows it for `runningFollowedFor` at most (a guess, measured on
-  no server), as a client may name one trace for all it asks and a changed rate has to reach it. What is lost, and known:
-  where a foreign trace reaches two servers with no server of the project before them, or one server twice with nothing
-  of it running there in between, each draws for itself, and one may keep its part where the other does not; and the
-  requests of one trace that overlap are in the sample or out of it together, which moves no estimate but makes them less
-  than as many samples. The trace's outgoing `tracestate` carries the
+  sampling for that no longer than its requests run, and follows it for `maxHeldTrace` at most, as
+  long as a trace is held whole: a client may name one trace for all it asks, whose requests never cease to overlap. What
+  is lost, and known: where a foreign trace reaches two servers with no server of the project before them, or two
+  processes of one, as each process keeps its own running traces, each draws for itself, and one may keep its part where
+  the other does not. So may two requests of one trace in one process, where nothing of it ran there in between, or where
+  the first has been open for longer than `maxHeldTrace` and the trace comes back without its entry. The requests of one trace that overlap are in the sample or out of it together, so
+  they are fewer samples than their number; and those which follow a request begun before the settings came are in no
+  estimate, for `maxHeldTrace` at most. The trace's outgoing `tracestate` carries the
   server's entry on, first, and the other vendors' entries in their order, within `maxEntries`, the most entries the
   recommendation allows, and `maxTracestateBytes`, the bytes it has every participant pass on at least, as a caller's
   header may be of any length: where some must go, whole ones do, those over
@@ -996,7 +1000,8 @@ app's, as any app binary holds an app key and one forged record would make a ser
   many operations as a caller makes up, and each would be sent whole and then be a record that pushes real ones out of the
   queue. The operations past them are one together for each origin, `(other)`, under the same cap, and counted by that
   name, which is vigil's own for those past `maxOperationNames`, so no deploy judges them; one of the server's own that first fails in a minute whose
-  places a caller took is among them, and known by name again in the next. The errors of the sites past
+  places a caller took is among them, and known by name again in each
+  later minute whose places are not taken before it fails, as a caller may take them again. The errors of the sites past
   them are one together under the cap too; past it they are in no count, as a count names a site and none stands for the
   rest, and a `warn` line of the SDK's own says how many at the minute's end, `vigil.problem status=dropped
   reason=too_many_sites dropped_payloads=N`. An error logged in no span and
