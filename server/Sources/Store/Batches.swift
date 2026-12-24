@@ -58,21 +58,30 @@ extension WriteTx {
     return held
   }
 
-  /// The release's id, made where the service has none of the name.
-  public func ensureRelease(service: ServiceID, version: String, build: String) throws -> ReleaseID
-  {
-    let held: Int64? = try db.value(
+  /// The release's id, made where the service has none of the name, and said to be named on the day of `now`: written once
+  /// a day, as every batch and settings call names its own.
+  public func ensureRelease(
+    service: ServiceID, version: String, build: String, at now: Timestamp
+  ) throws -> ReleaseID {
+    let held = try db.row(
       """
-      SELECT id FROM releases
+      SELECT id, seen_day FROM releases
       WHERE service_id = \(service.rawValue) AND version = \(version) AND build = \(build)
       """)
-    return ReleaseID(
-      rawValue: try held
-        ?? db.insert(
+    guard let held else {
+      return ReleaseID(
+        rawValue: try db.insert(
           """
-          INSERT INTO releases (service_id, version, build)
-          VALUES (\(service.rawValue), \(version), \(build))
+          INSERT INTO releases (service_id, version, build, made_day, seen_day)
+          VALUES (\(service.rawValue), \(version), \(build), \(now.day), \(now.day))
           """))
+    }
+    let id: ReleaseID = try held.raw("id")
+    let seen: Int64 = try held["seen_day"]
+    if seen < now.day {
+      try db.execute("UPDATE releases SET seen_day = \(now.day) WHERE id = \(id.rawValue)")
+    }
+    return id
   }
 
   /// Records the binaries a launch of the release listed as the app's own, once: every launch of a build lists the

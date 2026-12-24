@@ -70,8 +70,18 @@ let schema: [SQL] = [
     "commits" JSONTEXT,
     "app_binaries" JSONTEXT,
     "debug_ids" INTEGER NOT NULL DEFAULT 0,
+    "made_day" INTEGER NOT NULL,
+    "seen_day" INTEGER NOT NULL,
     UNIQUE ("service_id", "version", "build")
   )
+  """,
+  // the sweep asks for those that no call named for the kept days, beside every one that did
+  """
+  CREATE INDEX "releases_unregistered" ON "releases"("seen_day") WHERE \(sql: isUnregistered)
+  """,
+  // a call that names a new one asks how many were new that day, and `status` of the last two days
+  """
+  CREATE INDEX "releases_unregistered_by_day" ON "releases"("service_id", "made_day") WHERE \(sql: isUnregistered)
   """,
   // the debug ids of the app's own a release named: a row each, as every report of a release may name one more, and
   // `releases.debug_ids` says how many there are, so that adding one reads no other

@@ -173,7 +173,8 @@ let launch = ReportLaunch(
       _ = try tx.insertProject(slug: "a")
       _ = try tx.ensureService(project: project, name: "ios")
       return try [[r8], [elf, r8]].map { named in
-        let release = try tx.ensureRelease(service: service, version: "1.4.0", build: "212")
+        let release = try tx.ensureRelease(
+          service: service, version: "1.4.0", build: "212", at: now)
         let ids = named.map { NamedDebugID($0, binary: nil) }
         #expect(try tx.addDebugIDs(ids, to: release) == 0)
         return release
@@ -207,7 +208,7 @@ let launch = ReportLaunch(
     let release = try await store.write { tx in
       _ = try tx.insertProject(slug: "a")
       _ = try tx.ensureService(project: project, name: "android")
-      return try tx.ensureRelease(service: service, version: "1", build: "1")
+      return try tx.ensureRelease(service: service, version: "1", build: "1", at: now)
     }
     // a batch each names the ids of the one before and one of its own
     let leftOut = try await store.write { tx in
@@ -281,7 +282,7 @@ let launch = ReportLaunch(
     let madeItLive = try await store.write { tx in
       _ = try tx.insertProject(slug: "a")
       _ = try tx.ensureService(project: project, name: "ios")
-      let release = try tx.ensureRelease(service: service, version: "1", build: "1")
+      let release = try tx.ensureRelease(service: service, version: "1", build: "1", at: now)
       return try [1, 2, 1, 3, 4].map { try tx.addInstall($0, to: release, at: now) }
     }
     // the fourth is not kept: a row more would only grow with users
@@ -301,7 +302,8 @@ let launch = ReportLaunch(
         let service = try tx.ensureService(project: project, name: name).id
         for (version, at) in [("1", now), ("2", later)] {
           _ = try tx.insertDeploy(
-            of: try tx.ensureRelease(service: service, version: version, build: ""), at: at,
+            of: try tx.ensureRelease(service: service, version: version, build: "", at: now),
+            at: at,
             range: .unknown(reason: .notRegistered),
             verification: .made(firstLookAt: at.adding(3_600_000_000)))
         }
@@ -326,8 +328,8 @@ let launch = ReportLaunch(
     try await store.write { tx in
       _ = try tx.insertProject(slug: "a")
       _ = try tx.ensureService(project: project, name: "ios")
-      let first = try tx.ensureRelease(service: service, version: "1", build: "1")
-      let second = try tx.ensureRelease(service: service, version: "2", build: "2")
+      let first = try tx.ensureRelease(service: service, version: "1", build: "1", at: now)
+      let second = try tx.ensureRelease(service: service, version: "2", build: "2", at: now)
       _ = try tx.insertDeploy(
         of: first, at: now, range: .unknown(reason: .baseline),
         verification: .made(firstLookAt: now))
@@ -360,7 +362,7 @@ let launch = ReportLaunch(
     let exposure = try await store.write { tx in
       _ = try tx.insertProject(slug: "a")
       _ = try tx.ensureService(project: project, name: "ios")
-      let release = try tx.ensureRelease(service: service, version: "1", build: "1")
+      let release = try tx.ensureRelease(service: service, version: "1", build: "1", at: now)
       // one install sampled at 1, one at a quarter
       try tx.countUnit(service: service, release: release, at: now, weight: Estimated(weight: 1))
       try tx.countUnit(service: service, release: release, at: now, weight: Estimated(weight: 4))
@@ -394,7 +396,7 @@ let launch = ReportLaunch(
     let stored = try await store.write { tx in
       _ = try tx.insertProject(slug: "a")
       _ = try tx.ensureService(project: project, name: "ios")
-      let release = try tx.ensureRelease(service: service, version: "1", build: "1")
+      let release = try tx.ensureRelease(service: service, version: "1", build: "1", at: now)
       return try ["k1", "k1", "k2"].map {
         try tx.insertReport(
           service: service, release: release, instance: "i1", at: now, kind: .androidExit,
@@ -422,7 +424,7 @@ let launch = ReportLaunch(
     try await store.write { tx in
       _ = try tx.insertProject(slug: "a")
       _ = try tx.ensureService(project: project, name: "ios")
-      let release = try tx.ensureRelease(service: service, version: "1", build: "1")
+      let release = try tx.ensureRelease(service: service, version: "1", build: "1", at: now)
       try tx.insertLine(
         Line(
           at: now, severity: .warn, message: "card declined",
@@ -468,7 +470,7 @@ let launch = ReportLaunch(
     try await store.write { tx in
       _ = try tx.insertProject(slug: "a")
       _ = try tx.ensureService(project: project, name: "ios")
-      let release = try tx.ensureRelease(service: service, version: "1", build: "1")
+      let release = try tx.ensureRelease(service: service, version: "1", build: "1", at: now)
       let report = try #require(
         try tx.insertReport(
           service: service, release: release, instance: "i", at: now, kind: .androidExit,
@@ -531,7 +533,7 @@ let launch = ReportLaunch(
       _ = try tx.ensureService(project: project, name: "ios")
       try tx.insertIngestKey("k", project: project, kind: .app, at: now)
       _ = try tx.insertBatch(project: project, service: service, batchID: "b", at: now)
-      _ = try tx.ensureRelease(service: service, version: "1", build: "1")
+      _ = try tx.ensureRelease(service: service, version: "1", build: "1", at: now)
       try tx.deleteProject(project)
     }
     let left = try await store.storedValues(
@@ -550,7 +552,7 @@ let launch = ReportLaunch(
     try await store.write { tx in
       _ = try tx.insertProject(slug: "a")
       _ = try tx.ensureService(project: project, name: "ios")
-      let release = try tx.ensureRelease(service: service, version: "1", build: "1")
+      let release = try tx.ensureRelease(service: service, version: "1", build: "1", at: now)
       for key in ["k1", "k2"] {
         _ = try tx.insertReport(
           service: service, release: release, instance: "i1", at: now, kind: .androidExit,
@@ -583,7 +585,7 @@ let launch = ReportLaunch(
     try await store.write { tx in
       _ = try tx.insertProject(slug: "a")
       _ = try tx.ensureService(project: project, name: "ios")
-      let release = try tx.ensureRelease(service: service, version: "1", build: "1")
+      let release = try tx.ensureRelease(service: service, version: "1", build: "1", at: now)
       for id in ids {
         _ = try tx.insertReport(
           service: service, release: release, instance: "i1", at: now, kind: .androidExit,
@@ -637,7 +639,7 @@ let launch = ReportLaunch(
     let counted = try await store.write { tx in
       _ = try tx.insertProject(slug: "a")
       _ = try tx.ensureService(project: project, name: "ios")
-      let release = try tx.ensureRelease(service: service, version: "1", build: "1")
+      let release = try tx.ensureRelease(service: service, version: "1", build: "1", at: now)
       let group = try tx.group(
         service: service, fingerprint: "f", title: "t", outcome: .crash, release: release)
       #expect(
@@ -653,7 +655,7 @@ let launch = ReportLaunch(
     #expect(installs == GroupInstalls(installs: installsPerHour, isAtLeast: true))
     // a release's cap is its own: the next one's install is kept in an hour whose cap the first reached
     let ofNext = try await store.write { tx in
-      let next = try tx.ensureRelease(service: service, version: "2", build: "2")
+      let next = try tx.ensureRelease(service: service, version: "2", build: "2", at: now)
       _ = try tx.countError(report(0, next), in: GroupID(rawValue: 1))
       return try tx.read.groupInstalls(
         GroupID(rawValue: 1), hours: now.hour...now.hour, release: next)
@@ -678,7 +680,7 @@ let launch = ReportLaunch(
     let counted = try await store.write { tx in
       _ = try tx.insertProject(slug: "a")
       _ = try tx.ensureService(project: project, name: "ios")
-      let release = try tx.ensureRelease(service: service, version: "1", build: "1")
+      let release = try tx.ensureRelease(service: service, version: "1", build: "1", at: now)
       func report(_ id: Int64, minutesLater: Int64) -> WaitingReport {
         WaitingReport(
           id: ReportID(rawValue: id), projectID: project, serviceID: service, releaseID: release,
@@ -728,7 +730,7 @@ let launch = ReportLaunch(
     let lacked = try await store.write { tx in
       _ = try tx.insertProject(slug: "a")
       _ = try tx.ensureService(project: project, name: "ios")
-      let release = try tx.ensureRelease(service: service, version: "1", build: "1")
+      let release = try tx.ensureRelease(service: service, version: "1", build: "1", at: now)
       for (index, file) in files.reversed().enumerated() {
         // the first of all is lacked by two errors, and is one file
         try tx.db.execute(
@@ -759,7 +761,7 @@ private func withUnsymbolicatedErrors(
       _ = try tx.insertProject(slug: "a")
       _ = try tx.ensureService(project: project, name: "ios")
       for version in 1...releases {
-        _ = try tx.ensureRelease(service: service, version: "\(version)", build: "1")
+        _ = try tx.ensureRelease(service: service, version: "\(version)", build: "1", at: now)
       }
       try body(tx) { missing, release in
         let report = WaitingReport(
@@ -875,7 +877,7 @@ private func files(_ ids: ClosedRange<Int>) -> [DebugID] {
     try await store.write { tx in
       _ = try tx.insertProject(slug: "a")
       _ = try tx.ensureService(project: project, name: "ios")
-      let release = try tx.ensureRelease(service: service, version: "1", build: "1")
+      let release = try tx.ensureRelease(service: service, version: "1", build: "1", at: now)
       let deploy = try tx.insertDeploy(
         of: release, at: now, range: .unknown(reason: .baseline),
         verification: .made(firstLookAt: now))
@@ -931,7 +933,7 @@ private func files(_ ids: ClosedRange<Int>) -> [DebugID] {
       _ = try tx.insertProject(slug: "a")
       _ = try tx.ensureService(project: project, name: "ios")
       let releases = try ["1", "2"].map {
-        try tx.ensureRelease(service: service, version: $0, build: "")
+        try tx.ensureRelease(service: service, version: $0, build: "", at: now)
       }
       let deploy = try tx.insertDeploy(
         of: releases[1], at: now, range: .unknown(reason: .baseline),
@@ -975,8 +977,8 @@ private func files(_ ids: ClosedRange<Int>) -> [DebugID] {
     let kept = try await store.write { tx in
       _ = try tx.insertProject(slug: "a")
       _ = try tx.ensureService(project: project, name: "ios")
-      let release = try tx.ensureRelease(service: service, version: "1", build: "1")
-      let other = try tx.ensureRelease(service: service, version: "2", build: "2")
+      let release = try tx.ensureRelease(service: service, version: "1", build: "1", at: now)
+      let other = try tx.ensureRelease(service: service, version: "2", build: "2", at: now)
       for (key, of) in [("k1", release), ("k2", release), ("k3", release), ("k4", other)] {
         _ = try tx.insertReport(
           service: service, release: of, instance: "i1", at: now, kind: .androidExit,
@@ -1003,7 +1005,7 @@ private func files(_ ids: ClosedRange<Int>) -> [DebugID] {
     try await store.write { tx in
       _ = try tx.insertProject(slug: "a")
       _ = try tx.ensureService(project: project, name: "ios")
-      let release = try tx.ensureRelease(service: service, version: "1", build: "1")
+      let release = try tx.ensureRelease(service: service, version: "1", build: "1", at: now)
       let group = try tx.group(
         service: service, fingerprint: "f", title: "t", outcome: .crash, release: release)
       for id: Int64 in [1, 2] {
@@ -1041,9 +1043,9 @@ private func files(_ ids: ClosedRange<Int>) -> [DebugID] {
     try await store.write { tx in
       _ = try tx.insertProject(slug: "a")
       _ = try tx.ensureService(project: project, name: "ios")
-      let sender = try tx.ensureRelease(service: service, version: "3", build: "3")
-      let listed = try tx.ensureRelease(service: service, version: "2", build: "2")
-      let unlisted = try tx.ensureRelease(service: service, version: "1", build: "1")
+      let sender = try tx.ensureRelease(service: service, version: "3", build: "3", at: now)
+      let listed = try tx.ensureRelease(service: service, version: "2", build: "2", at: now)
+      let unlisted = try tx.ensureRelease(service: service, version: "1", build: "1", at: now)
       try tx.setAppBinaries(["Old"], of: listed)
       // what another launch of the sender's own release listed first does not stand for this one's
       try tx.setAppBinaries(["Other"], of: sender)
@@ -1070,7 +1072,7 @@ private func files(_ ids: ClosedRange<Int>) -> [DebugID] {
     try await store.write { tx in
       _ = try tx.insertProject(slug: "a")
       _ = try tx.ensureService(project: project, name: "ios")
-      let release = try tx.ensureRelease(service: service, version: "1", build: "1")
+      let release = try tx.ensureRelease(service: service, version: "1", build: "1", at: now)
       for arrival in [now, now.adding(1)] {
         let id = try tx.insertLaunch(launch, service: service, release: release, at: arrival)
         _ = try tx.insertReport(
@@ -1091,7 +1093,7 @@ private func files(_ ids: ClosedRange<Int>) -> [DebugID] {
     try await store.write { tx in
       _ = try tx.insertProject(slug: "a")
       _ = try tx.ensureService(project: project, name: "ios")
-      let release = try tx.ensureRelease(service: service, version: "1", build: "1")
+      let release = try tx.ensureRelease(service: service, version: "1", build: "1", at: now)
       for key in ["k1", "k2"] {
         _ = try tx.insertReport(
           service: service, release: release, instance: "i1", at: now, kind: .androidExit,
@@ -1125,7 +1127,7 @@ private func files(_ ids: ClosedRange<Int>) -> [DebugID] {
     let lines = try await store.write { tx in
       _ = try tx.insertProject(slug: "a")
       _ = try tx.ensureService(project: project, name: "ios")
-      let release = try tx.ensureRelease(service: service, version: "1", build: "1")
+      let release = try tx.ensureRelease(service: service, version: "1", build: "1", at: now)
       let mine = [
         Line(at: at(99), severity: .info, message: "before the window"),
         Line(at: at(101), severity: .info, message: "first"),
@@ -1496,7 +1498,7 @@ private func files(_ ids: ClosedRange<Int>) -> [DebugID] {
         _ = try tx.insertProject(slug: slug)
         let of = ProjectID(rawValue: slug == "a" ? 1 : 2)
         let id = try tx.ensureService(project: of, name: name).id
-        services.append((id, try tx.ensureRelease(service: id, version: "1", build: "1")))
+        services.append((id, try tx.ensureRelease(service: id, version: "1", build: "1", at: now)))
       }
       let group = try tx.group(
         service: services[0].id, fingerprint: "f", title: "t", outcome: .crash,
@@ -1535,7 +1537,7 @@ private func files(_ ids: ClosedRange<Int>) -> [DebugID] {
     let found = try await store.write { tx -> (all: [Int64?], ids: [Int64]) in
       _ = try tx.insertProject(slug: "shop")
       let service = try tx.ensureService(project: ProjectID(rawValue: 1), name: "ios").id
-      let release = try tx.ensureRelease(service: service, version: "1", build: "1")
+      let release = try tx.ensureRelease(service: service, version: "1", build: "1", at: now)
       let file = DebugID(kind: .elf, id: "c0ffee")
       func add(_ naming: Naming, minute: Int64) throws -> Int64 {
         let words = #""unreadable":{"_0":1}"#
@@ -1976,7 +1978,7 @@ private let storedLook = (
     let (findings, release) = try await store.write { tx in
       _ = try tx.insertProject(slug: "a")
       _ = try tx.ensureService(project: project, name: "ios")
-      let release = try tx.ensureRelease(service: service, version: "1", build: "1")
+      let release = try tx.ensureRelease(service: service, version: "1", build: "1", at: now)
       let deploy = try tx.insertDeploy(
         of: release, at: now, range: .unknown(reason: .baseline),
         verification: .made(firstLookAt: now))
@@ -2036,7 +2038,7 @@ private let storedLook = (
     try await store.write { tx in
       _ = try tx.insertProject(slug: "a")
       _ = try tx.ensureService(project: project, name: "ios")
-      let release = try tx.ensureRelease(service: service, version: "1", build: "1")
+      let release = try tx.ensureRelease(service: service, version: "1", build: "1", at: now)
       let deploy = try tx.insertDeploy(
         of: release, at: now, range: .unknown(reason: .baseline),
         verification: .made(firstLookAt: now))
@@ -2113,8 +2115,8 @@ private let storedLook = (
     try await store.write { tx in
       _ = try tx.insertProject(slug: "a")
       _ = try tx.ensureService(project: project, name: "ios")
-      let first = try tx.ensureRelease(service: service, version: "1", build: "1")
-      let second = try tx.ensureRelease(service: service, version: "2", build: "2")
+      let first = try tx.ensureRelease(service: service, version: "1", build: "1", at: now)
+      let second = try tx.ensureRelease(service: service, version: "2", build: "2", at: now)
       for fingerprint in ["f", "g"] {
         let group = try tx.group(
           service: service, fingerprint: fingerprint, title: "t", outcome: .crash, release: first)
@@ -2158,7 +2160,7 @@ private let storedLook = (
     let read = try await store.write { tx in
       _ = try tx.insertProject(slug: "a")
       _ = try tx.ensureService(project: project, name: "ios")
-      let release = try tx.ensureRelease(service: service, version: "1", build: "1")
+      let release = try tx.ensureRelease(service: service, version: "1", build: "1", at: now)
       let group = try tx.group(
         service: service, fingerprint: "f", title: "t", outcome: .crash, release: release)
       let ids = try (0..<3).map { _ in
@@ -2242,7 +2244,7 @@ private let storedLook = (
         // a release that registered other commits, or none, holds no fix
         others: try [
           tx.register(service: ios, version: "2", build: "2", commits: [other], at: now),
-          tx.ensureRelease(service: ios, version: "3", build: "3"),
+          tx.ensureRelease(service: ios, version: "3", build: "3", at: now),
         ].map { try tx.read.fixedFindings(service: ios, heldBy: $0).map(\.finding.id) },
         expected: [fixed[ios] ?? [], fixed[android] ?? []],
         // another release of the same service would count before the deploy; the other service's does not
@@ -2264,7 +2266,7 @@ private let storedLook = (
     let listed = try await store.write { tx in
       _ = try tx.insertProject(slug: "a")
       _ = try tx.ensureService(project: project, name: "ios")
-      let release = try tx.ensureRelease(service: service, version: "1", build: "1")
+      let release = try tx.ensureRelease(service: service, version: "1", build: "1", at: now)
       let outcomes: [Outcome] = [.loggedError, .crash, .hang]
       for (index, outcome) in outcomes.enumerated() {
         let group = try tx.group(
@@ -2319,7 +2321,7 @@ private let storedLook = (
     let pending = try await store.write { tx in
       _ = try tx.insertProject(slug: "a")
       _ = try tx.ensureService(project: project, name: "ios")
-      let release = try tx.ensureRelease(service: service, version: "1", build: "1")
+      let release = try tx.ensureRelease(service: service, version: "1", build: "1", at: now)
       for (key, counts) in [("debug", false), ("production", true)] {
         _ = try tx.insertReport(
           service: service, release: release, instance: "i", at: now, kind: .androidExit,
@@ -2339,7 +2341,7 @@ private let storedLook = (
     let pending = try await store.write { tx in
       _ = try tx.insertProject(slug: "a")
       _ = try tx.ensureService(project: project, name: "ios")
-      let release = try tx.ensureRelease(service: service, version: "1", build: "1")
+      let release = try tx.ensureRelease(service: service, version: "1", build: "1", at: now)
       for minute in now.minute - 2...now.minute + 1 {
         _ = try tx.insertReport(
           service: service, release: release, instance: "i",
@@ -2363,8 +2365,8 @@ private let storedLook = (
     let windows = try await store.write { tx in
       _ = try tx.insertProject(slug: "a")
       _ = try tx.ensureService(project: project, name: "ios")
-      let first = try tx.ensureRelease(service: service, version: "1", build: "1")
-      let second = try tx.ensureRelease(service: service, version: "2", build: "2")
+      let first = try tx.ensureRelease(service: service, version: "1", build: "1", at: now)
+      let second = try tx.ensureRelease(service: service, version: "2", build: "2", at: now)
       func count(
         _ name: String, _ release: ReleaseID, at time: Timestamp, failed: Bool = false,
         overBudget: Bool = false, weight: Double? = 4
@@ -2427,7 +2429,7 @@ private let storedLook = (
       let ios = try tx.ensureService(project: project, name: "ios").id
       let android = try tx.ensureService(project: project, name: "android").id
       for (service, minutes) in [(ios, [0, 5, 10]), (android, [5])] as [(ServiceID, [Int64])] {
-        let release = try tx.ensureRelease(service: service, version: "1", build: "1")
+        let release = try tx.ensureRelease(service: service, version: "1", build: "1", at: now)
         for minute in minutes {
           try tx.countUnit(
             service: service, release: release, at: now.adding(minute * 60_000_000),
@@ -2449,7 +2451,7 @@ private let storedLook = (
       let service = try tx.ensureService(project: project, name: "api").id
       let made = try [10, 9, 12].map { minute in
         try tx.insertDeploy(
-          of: try tx.ensureRelease(service: service, version: "\(minute)", build: ""),
+          of: try tx.ensureRelease(service: service, version: "\(minute)", build: "", at: now),
           at: now.adding(minute * 60_000_000), range: .unknown(reason: .notRegistered),
           verification: .made(firstLookAt: now))
       }
@@ -2471,7 +2473,7 @@ private let storedLook = (
       let lowered = try storedJSON(ServiceSettings.initial.settingRate(tenth, at: now))
       try tx.db.execute("UPDATE services SET settings = \(lowered) WHERE id = \(ios.rawValue)")
       let releases = try ["1", "2"].map {
-        try tx.ensureRelease(service: api, version: $0, build: "")
+        try tx.ensureRelease(service: api, version: $0, build: "", at: now)
       }
       let later = now.adding(600_000_000)
       #expect(try tx.operationName("pay", service: api) == "pay")
@@ -2524,7 +2526,7 @@ private let storedLook = (
       let settings = ServiceSettings.initial.settingRate(tenth, at: now.adding(-2 * rateHeldFor))
         .settingRate(.whole, at: raised)
       try tx.setSettings(settings, of: api)
-      let release = try tx.ensureRelease(service: api, version: "1", build: "")
+      let release = try tx.ensureRelease(service: api, version: "1", build: "", at: now)
       return try [now, raised.adding(rateHeldFor + hour)].flatMap { began in
         try tx.read.operationOrigins(
           service: api, name: "pay", release: release,
@@ -2545,7 +2547,7 @@ private let storedLook = (
         try tx.ensureService(project: project, name: $0).id
       }
       for service in services {
-        let release = try tx.ensureRelease(service: service, version: "1", build: "1")
+        let release = try tx.ensureRelease(service: service, version: "1", build: "1", at: now)
         let name = try tx.operationName("pay", service: service)
         try tx.countOperation(
           CountedOperation(
@@ -2583,8 +2585,8 @@ private let storedLook = (
     try await store.write { tx in
       _ = try tx.insertProject(slug: "a")
       _ = try tx.ensureService(project: project, name: "ios")
-      let first = try tx.ensureRelease(service: service, version: "1", build: "1")
-      let second = try tx.ensureRelease(service: service, version: "2", build: "2")
+      let first = try tx.ensureRelease(service: service, version: "1", build: "1", at: now)
+      let second = try tx.ensureRelease(service: service, version: "2", build: "2", at: now)
       _ = try tx.insertDeploy(
         of: first, at: now, range: .unknown(reason: .baseline),
         verification: .made(firstLookAt: now))
@@ -2738,7 +2740,7 @@ private let storedLook = (
       #expect(try tx.read.newestDeploy(of: ios) == nil)
       var releases: [ReleaseID] = []
       for (service, version) in [(ios, "1"), (ios, "2"), (api, "9")] {
-        let release = try tx.ensureRelease(service: service, version: version, build: "")
+        let release = try tx.ensureRelease(service: service, version: version, build: "", at: now)
         releases.append(release)
         _ = try tx.insertDeploy(
           of: release, at: now, range: .unknown(reason: .notRegistered),
@@ -2810,7 +2812,7 @@ private let storedLook = (
     try await store.write { tx in
       _ = try tx.insertProject(slug: "a")
       _ = try tx.ensureService(project: project, name: "ios")
-      let release = try tx.ensureRelease(service: service, version: "1", build: "1")
+      let release = try tx.ensureRelease(service: service, version: "1", build: "1", at: now)
       for (name, runs, failed) in [
         ("browse", 9, 0), ("add", 3, 0), ("pay", 2, 2), ("log in", 5, 1),
       ] {
@@ -2840,7 +2842,7 @@ private let storedLook = (
     try await store.write { tx in
       _ = try tx.insertProject(slug: "a")
       _ = try tx.ensureService(project: project, name: "ios")
-      let release = try tx.ensureRelease(service: service, version: "1", build: "1")
+      let release = try tx.ensureRelease(service: service, version: "1", build: "1", at: now)
       for (title, events) in [("one", 1), ("three", 3), ("two", 2)] {
         let group = try tx.group(
           service: service, fingerprint: title, title: title, outcome: .crash, release: release)
@@ -2871,7 +2873,7 @@ private let storedLook = (
     try await store.write { tx in
       _ = try tx.insertProject(slug: "a")
       _ = try tx.ensureService(project: project, name: "shop-api")
-      let release = try tx.ensureRelease(service: service, version: "1", build: "")
+      let release = try tx.ensureRelease(service: service, version: "1", build: "", at: now)
       let group = try tx.group(
         service: service, fingerprint: "one", title: "one", outcome: .loggedError, release: release)
       for (count, isHeld) in [(maxStoredCount - 1, false), (1, true), (maxStoredCount, true)] {
@@ -2914,7 +2916,7 @@ private func storedOperation(_ trace: String, span: Int, reason: String?) -> Sto
     let reasons = try await store.write { tx in
       _ = try tx.insertProject(slug: "a")
       _ = try tx.ensureService(project: project, name: "ios")
-      let release = try tx.ensureRelease(service: service, version: "1", build: "1")
+      let release = try tx.ensureRelease(service: service, version: "1", build: "1", at: now)
       for (index, reason) in ["http 500", "timeout", "timeout"].enumerated() {
         _ = try tx.insertOperation(
           storedOperation("t\(index)", span: index, reason: reason), service: service,
@@ -2936,7 +2938,7 @@ private func storedOperation(_ trace: String, span: Int, reason: String?) -> Sto
       for (slug, rows) in [("a", 1), ("b", maxTraceRows + 1)] {
         let project = try #require(try tx.insertProject(slug: slug))
         let service = try tx.ensureService(project: project, name: "ios").id
-        let release = try tx.ensureRelease(service: service, version: "1", build: "1")
+        let release = try tx.ensureRelease(service: service, version: "1", build: "1", at: now)
         for index in 0..<rows {
           _ = try tx.insertOperation(
             storedOperation("0a", span: index, reason: slug), service: service, release: release,
@@ -2968,7 +2970,7 @@ private func storedOperation(_ trace: String, span: Int, reason: String?) -> Sto
     let pages = try await store.write { tx in
       _ = try tx.insertProject(slug: "a")
       _ = try tx.ensureService(project: project, name: "ios")
-      let release = try tx.ensureRelease(service: service, version: "1", build: "1")
+      let release = try tx.ensureRelease(service: service, version: "1", build: "1", at: now)
       for (severity, message) in [
         (Severity.info, "a"), (.warn, "b"), (.error, "c"), (.info, "d"), (.warn, "e"),
       ] {

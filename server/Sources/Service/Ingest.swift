@@ -71,8 +71,7 @@ extension Service {
         if plan.sampled, !settings.holds(plan.rate, at: now) {
           throw IngestRefusal.rateNotHeld(parameter: "launch.rate", value: plan.rate.rawValue)
         }
-        let release = try tx.ensureRelease(
-          service: service, version: plan.release.version, build: plan.release.build)
+        let release = try tx.ensureAppRelease(plan.release, of: service, at: now)
         if plan.counts, !plan.launch.appBinaries.isEmpty {
           try tx.setAppBinaries(plan.launch.appBinaries, of: release)
         }
@@ -190,6 +189,7 @@ extension Service {
       return (outcome, settings)
     } catch {
       blobs.discard(unnamed: keys)
+      if error is TooManyNewReleases { throw .tooManyNewReleases }
       guard let refusal = error as? IngestRefusal else { throw .unexpected(error) }
       throw .refused(refusal)
     }
@@ -197,15 +197,18 @@ extension Service {
 
   /// Answers an install's settings, counting it among its release's installs when production: every install, sampled
   /// or not, names each release it runs here once, which the deploy rule reads.
-  public func settings(for plan: SettingsPlan, project: ProjectID, now: Timestamp) async throws
-    -> (ServiceSettings, deploy: DeployID?)
+  public func settings(for plan: SettingsPlan, project: ProjectID, now: Timestamp)
+    async throws(IngestFailure) -> (ServiceSettings, deploy: DeployID?)
   {
-    try await store.write { tx in
-      let held = try tx.ensureService(project: project, name: plan.service.rawValue)
-      let release = try tx.ensureRelease(
-        service: held.id, version: plan.release.version, build: plan.release.build)
-      let deploy = plan.counts ? try tx.countInstall(plan.instance, of: release, at: now) : nil
-      return (held.settings, deploy)
+    do {
+      return try await store.write { tx in
+        let held = try tx.ensureService(project: project, name: plan.service.rawValue)
+        let release = try tx.ensureAppRelease(plan.release, of: held.id, at: now)
+        let deploy = plan.counts ? try tx.countInstall(plan.instance, of: release, at: now) : nil
+        return (held.settings, deploy)
+      }
+    } catch {
+      throw error is TooManyNewReleases ? .tooManyNewReleases : .unexpected(error)
     }
   }
 }
@@ -213,10 +216,27 @@ extension Service {
 /// Why `ingest` stored nothing: the batch refused, or the store failed.
 public enum IngestFailure: Error {
   case refused(IngestRefusal)
+  /// It names a new release past the day's `maxNewReleasesPerDay`: to be sent again, as nothing is wrong with it.
+  case tooManyNewReleases
   case unexpected(any Error)
 }
 
+/// A release named past the day's `maxNewReleasesPerDay`, which ends the transaction of the call that named it.
+private struct TooManyNewReleases: Error {}
+
 extension WriteTx {
+  /// The release that an app's call names, made where the service has none of the name and the day has room for one more: one
+  /// that is held, as each that was registered is, is taken whatever the day made.
+  func ensureAppRelease(_ name: ReleaseName, of service: ServiceID, at now: Timestamp) throws
+    -> ReleaseID
+  {
+    guard
+      try read.hasRelease(service: service, name)
+        || read.unregisteredReleases(of: service, madeOn: now.day) < maxNewReleasesPerDay
+    else { throw TooManyNewReleases() }
+    return try ensureRelease(service: service, version: name.version, build: name.build, at: now)
+  }
+
   /// Counts a production install among its app's release's, and makes the release a deploy where it was the last that one
   /// lacked: answers the deploy made.
   func countInstall(_ instance: String, of release: ReleaseID, at now: Timestamp) throws
@@ -266,8 +286,7 @@ private func insertReport(
   let reportRelease =
     report.release == plan.release
     ? release
-    : try tx.ensureRelease(
-      service: service, version: report.release.version, build: report.release.build)
+    : try tx.ensureAppRelease(report.release, of: service, at: now)
   return try tx.insertReport(
     service: service, release: reportRelease, instance: plan.instance, at: now,
     kind: report.kind, dedupeKey: report.dedupeKey, loggedAt: report.loggedAt,

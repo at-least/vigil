@@ -214,6 +214,11 @@ func aClientsTextInTheStatusEndsNoFieldAndBeginsNoLine(crafted: String) throws {
       "no rate holds them, as 1100000 are reports, problems from outside the sample, a process's own"
     ),
     (
+      .tooManyNewReleases(place, day: now.day),
+      "tooManyNewReleases shop api - 200 new releases on 2026-12-10 that nobody registered, the most of a day: until it "
+        + "was over, each call that named one more was answered 429, which an SDK sends again. "
+    ),
+    (
       .unsettledFix(
         StatusPlace(project: "shop", service: nil), finding: FindingID(rawValue: 4),
         commit: CommitSHA(rawValue: String(repeating: "c9", count: 20)), declaredAt: now, []),

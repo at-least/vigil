@@ -1,0 +1,103 @@
+public import Domain
+import OneSQLite
+
+/// A release of an app's that nobody registered: any copy of the app may name one, and only one that CI registered becomes
+/// a deploy. A server's, whose build is empty, is its deploy all the same. The partial index `releases_unregistered` and
+/// the queries that use it say it in the same words.
+let isUnregistered: SQL = "registered_at IS NULL AND build <> ''"
+
+extension WriteTx {
+  /// Deletes the next page of the releases that nobody registered, that no call named since `day` began and that no finding's
+  /// group was met in, with what hangs on them, `rows` rows at the most: nil once none is left. Their events and counts are
+  /// swept before them, being older than their last call. A group first met in one is from then on first met in the first
+  /// of its other releases, and goes where it has none.
+  func sweepReleases(before day: Int64, rows: Int) throws -> Swept? {
+    let going: [Int64] = try db.rows(releasesNobodyNamed(since: day, limit: rows)).map {
+      try $0["id"]
+    }
+    guard !going.isEmpty else { return nil }
+    let releases = idsListed(try storedJSON(going))
+    var swept = Swept()
+    var left = rows
+    func delete(_ statement: SQL) throws -> Int {
+      let deleted = left > 0 ? try db.execute(statement) : 0
+      left -= deleted
+      return deleted
+    }
+    _ = try delete(
+      ReferringTable(name: "group_releases", column: "release_id").deletion(
+        of: releases, limit: left))
+    guard left > 0 else { return swept }
+    let met: [Int64] = try db.rows(groupsFirstMet(in: releases, limit: left)).map { try $0["id"] }
+    let groups = idsListed(try storedJSON(met))
+    left -= try db.execute(groupsMovedOn(groups))
+    // those that moved on are of another release now
+    let gone: SQL =
+      "SELECT id FROM groups WHERE id IN (\(sql: groups)) AND first_release_id IN (\(sql: releases))"
+    _ = try delete(
+      ReferringTable(name: "group_shares", column: "group_id").deletion(of: gone, limit: left))
+    guard left > 0 else { return swept }
+    swept.groups = try delete("DELETE FROM groups WHERE id IN (\(sql: gone) LIMIT \(left))")
+    for table in ofARelease {
+      _ = try delete(table.deletion(of: releases, limit: left))
+    }
+    guard left > 0 else { return swept }
+    swept.releases = try delete(
+      "DELETE FROM releases WHERE id IN (\(sql: releases) LIMIT \(left))")
+    return swept
+  }
+}
+
+/// What a release has beside its events and counts, which are swept, and its groups.
+let ofARelease: [ReferringTable] = [
+  .init(name: "release_installs", column: "release_id"),
+  .init(name: "release_debug_ids", column: "release_id", key: "release_id, kind, debug_id"),
+]
+
+/// The ids of a JSON list, as rows.
+func idsListed(_ json: String) -> SQL { "SELECT value FROM json_each(\(json))" }
+
+/// The releases that a page of `sweepReleases` takes. What the findings name is read once and from their side, as they are
+/// few and a release may have any number of groups.
+func releasesNobodyNamed(since day: Int64, limit: Int) -> SQL {
+  """
+  WITH named AS MATERIALIZED (SELECT group_releases.release_id FROM findings CROSS JOIN group_releases
+  ON group_releases.group_id = json_extract(findings.subject, '$.group.id'))
+  SELECT id FROM releases INDEXED BY releases_unregistered WHERE \(sql: isUnregistered) AND seen_day < \(day)
+  AND id NOT IN (SELECT release_id FROM named) LIMIT \(limit)
+  """
+}
+
+func groupsFirstMet(in releases: SQL, limit: Int) -> SQL {
+  "SELECT id FROM groups WHERE first_release_id IN (\(sql: releases)) LIMIT \(limit)"
+}
+
+/// Of groups whose rows of `group_releases` in the releases that go are deleted already.
+func groupsMovedOn(_ groups: SQL) -> SQL {
+  """
+  UPDATE groups SET first_release_id = (SELECT MIN(release_id) FROM group_releases WHERE group_id = groups.id)
+  WHERE id IN (\(sql: groups)) AND EXISTS (SELECT 1 FROM group_releases WHERE group_id = groups.id)
+  """
+}
+
+extension ReadTx {
+  public func hasRelease(service: ServiceID, _ name: ReleaseName) throws -> Bool {
+    try db.row(
+      """
+      SELECT 1 FROM releases WHERE service_id = \(service.rawValue) AND version = \(name.version) AND build = \(name.build)
+      """) != nil
+  }
+
+  /// How many releases of the service that nobody has registered were first named on the day.
+  public func unregisteredReleases(of service: ServiceID, madeOn day: Int64) throws -> Int {
+    try db.value(unregisteredReleasesQuery(of: service, madeOn: day)) ?? 0
+  }
+}
+
+/// The read of `ReadTx.unregisteredReleases`, of an index's entries alone: `maxNewReleasesPerDay` at the most.
+func unregisteredReleasesQuery(of service: ServiceID, madeOn day: Int64) -> SQL {
+  """
+  SELECT COUNT(*) FROM releases INDEXED BY releases_unregistered_by_day WHERE \(sql: isUnregistered)
+  AND service_id = \(service.rawValue) AND made_day = \(day)
+  """
+}

@@ -542,6 +542,14 @@ private struct StandingLine {
         }
           ?? "no rate holds them, as \(past.otherRows) are reports, problems from outside the sample, a process's own "
           + "lines or other services' traces, which come whatever the rate of \(past.origin)")
+    case .tooManyNewReleases(let place, let day):
+      name = "tooManyNewReleases"
+      self.place = place
+      words =
+        "\(maxNewReleasesPerDay) new releases on \(shown(Timestamp(rawValue: day * 86_400_000_000)).prefix(10)) that nobody "
+        + "registered, the most of a day: until it was over, each call that named one more was answered 429, which an SDK "
+        + "sends again. Anyone who has the app can send made-up versions. A release you made is taken at once when it is "
+        + "registered, as its release step does"
     case .unsettledFix(let place, let finding, let commit, let declaredAt, let unsettled):
       name = "unsettledFix"
       self.place = place

@@ -124,7 +124,10 @@ func standingLines(_ tx: ReadTx, of projects: [DeployedProject], now: Timestamp)
           },
           newestPastTheNames: try tx.newestPastTheOperationNames(
             of: service.id, minutes: week, limit: maxNewestNames),
-          rowsByDay: try tx.rowsByDay(of: service.id, from: now.day - 1))
+          rowsByDay: try tx.rowsByDay(of: service.id, from: now.day - 1),
+          fullOfNewReleases: try [now.day, now.day - 1].first { day in
+            try tx.unregisteredReleases(of: service.id, madeOn: day) >= maxNewReleasesPerDay
+          })
       },
       fixes: fixed.filter { $0.projectID == project.id }.map {
         FixFacts(

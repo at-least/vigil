@@ -18,7 +18,8 @@ private func sending(
     services: [
       ServiceFacts(
         name: "ios", lastBatchAt: now.adding(-secondsAgo * 1_000_000), hasDeploy: hasDeploy,
-        unregistered: nil, unsymbolicatedWeek: nil, newestPastTheNames: nil, rowsByDay: [])
+        unregistered: nil, unsymbolicatedWeek: nil, newestPastTheNames: nil, rowsByDay: [],
+        fullOfNewReleases: nil)
     ], fixes: fixes, setupGaps: setupGaps)
 }
 
@@ -28,6 +29,15 @@ private func sending(
   #expect(
     standingStatus(backlog: quiet, projects: [project], now: now) == [
       .tooManyOperationNames(ios, newest: ["GET /orders/17"])
+    ])
+}
+
+@Test func aDayFullOfNewReleasesIsAStatusLine() {
+  var project = sending("shop")
+  project.services[0].fullOfNewReleases = now.day - 1
+  #expect(
+    standingStatus(backlog: quiet, projects: [project], now: now) == [
+      .tooManyNewReleases(ios, day: now.day - 1)
     ])
 }
 
@@ -210,7 +220,7 @@ private func rows(_ sampled: Int, at rate: SamplingRate, others: Int = 0) -> Row
       ServiceFacts(
         name: "api", lastBatchAt: nil, hasDeploy: false, unregistered: nil,
         unsymbolicatedWeek: .none,
-        newestPastTheNames: nil, rowsByDay: [])
+        newestPastTheNames: nil, rowsByDay: [], fullOfNewReleases: nil)
     ], fixes: [], setupGaps: 0)
   let stale = FixFacts(
     finding: FindingID(rawValue: 2), rule: .anyEvent, commit: commit,

@@ -144,7 +144,8 @@ extension WriteTx {
   {
     try addInstance(process.instance, host: process.host, of: service, at: now)
     let release = try ensureRelease(
-      service: service, version: process.release.version, build: process.release.build)
+      service: service, version: process.release.version, build: process.release.build,
+      at: now)
     guard process.counts, try !read.isDeployed(release) else { return (release, nil) }
     return (release, try makeDeploy(of: release, at: now))
   }

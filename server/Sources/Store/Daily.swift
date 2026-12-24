@@ -11,6 +11,10 @@ public struct Swept: Equatable, Sendable {
   public var minutes = 0
   /// Of `group_installs`: an install that met a group in an hour.
   public var installs = 0
+  /// Those nobody registered and no call named for the kept days.
+  public var releases = 0
+  /// Those that were met in such releases alone.
+  public var groups = 0
 
   public init() {}
 
@@ -21,6 +25,8 @@ public struct Swept: Equatable, Sendable {
     sum.batches += page.batches
     sum.minutes += page.minutes
     sum.installs += page.installs
+    sum.releases += page.releases
+    sum.groups += page.groups
   }
 }
 
@@ -181,7 +187,8 @@ extension WriteTx {
 
   /// Deletes the next page of what is past its keeping: the reports, their launches, operations, lines and batches that
   /// arrived before `eventsBefore`, and after the last of them the counts of the minutes before `aggregatesBefore`
-  /// (installs by its hour). Nil once no such row is left: that call deletes the tool calls and the services' rows of the
+  /// (installs by its hour), and then the releases that nobody registered and no call named since both times, with their
+  /// groups (`sweepReleases`). Nil once no such row is left: that call deletes the tool calls and the services' rows of the
   /// days before its day, and the operations' names that no count is left of. A body's file is left for its day's
   /// directory to take.
   public func sweepPage(eventsBefore: Timestamp, aggregatesBefore: Timestamp, rows: Int) throws
@@ -192,6 +199,8 @@ extension WriteTx {
     }
     let counts = try sweepCounts(before: aggregatesBefore, rows: rows)
     if counts != Swept() { return counts }
+    let named = min(eventsBefore, aggregatesBefore).day
+    if let releases = try sweepReleases(before: named, rows: rows) { return releases }
     for statement in lastSwept(before: aggregatesBefore) { try db.execute(statement) }
     return nil
   }

@@ -237,6 +237,7 @@ struct IngestHandler: OneRPCSignedInHandler {
     } catch {
       switch error {
       case .refused(let refusal): throw .refused(APIError(refusal))
+      case .tooManyNewReleases: throw .refused(tooManyNewReleases(at: time))
       case .unexpected(let error): throw .unexpected(error)
       }
     }
@@ -269,7 +270,7 @@ struct IngestHandler: OneRPCSignedInHandler {
     } catch {
       throw .refused(APIError(error))
     }
-    do {
+    do throws(IngestFailure) {
       let (settings, deploy) = try await routes.service.settings(
         for: plan, project: project.id, now: time)
       journal(
@@ -279,9 +280,27 @@ struct IngestHandler: OneRPCSignedInHandler {
           build: CallersText(plan.release.build), counts: plan.counts, deploy: deploy?.rawValue))
       return API.GetSettings.Output(settings: wire(settings))
     } catch {
-      throw .unexpected(error)
+      switch error {
+      case .refused(let refusal): throw .refused(APIError(refusal))
+      case .tooManyNewReleases: throw .refused(tooManyNewReleases(at: time))
+      case .unexpected(let error): throw .unexpected(error)
+      }
     }
   }
+}
+
+/// The refusal of a call that names a new release past the day's most: 429, as an SDK keeps what is answered so and sends it
+/// again. Whoever has the app may have named the others, so the journal counts such calls as it does any stranger's.
+private func tooManyNewReleases(at time: Timestamp) -> APIError {
+  let day: Int64 = 86_400_000_000
+  let left = (time.day + 1) * day - time.rawValue
+  return APIError(
+    status: .tooManyRequests, code: .busy,
+    detail:
+      "this call names a new release, and today's calls named \(maxNewReleasesPerDay) others that nobody registered, the "
+      + "most of a day (UTC): register the release and its calls are taken at once, or send again after "
+      + "meta.retry_after_seconds, when the day is over",
+    retryAfterSeconds: Int(left / 1_000_000) + 1, isAStrangers: true)
 }
 
 /// The settings as the wire says them.

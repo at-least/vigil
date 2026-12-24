@@ -180,7 +180,7 @@ words, and `init` refuses any path that holds a file. Nothing is changed, and th
 a vigil still runs, "A log without its database" comes first. The journal of a first start, each line one JSON object:
 
 ```
-{"batches":0,"days":0,"duration_ms":0,"installs":0,"level":"info","lines":0,"longest_step_ms":0,"minutes":0,"msg":"sweep","operations":0,"pages":0,"reports":0,"time":"2026-12-11T10:18:29.172Z"}
+{"batches":0,"days":0,"duration_ms":0,"groups":0,"installs":0,"level":"info","lines":0,"longest_step_ms":0,"minutes":0,"msg":"sweep","operations":0,"pages":0,"releases":0,"reports":0,"time":"2026-12-11T10:18:29.172Z"}
 {"level":"info","msg":"serve: caught up","time":"2026-12-11T10:18:29.173Z"}
 {"host":"127.0.0.1","level":"info","msg":"serve: listening","port":9003,"time":"2026-12-11T10:18:29.220Z","version":"03fc2c40"}
 ```
@@ -268,7 +268,7 @@ WHERE r.instance = 'dec0de00-0000-4000-8000-000000000001';
 ```
 
 and the journal has `ingest: stored` with `"reports":1,"session":false`, then `worker: symbolicated`. Each check
-leaves a `releases` row `deploy-check` of its build, which nothing sweeps.
+leaves a `releases` row `deploy-check` of its build, which the sweep takes once no call named it for the kept days.
 
 ## A stop
 
@@ -637,7 +637,9 @@ in the next line of that kind, however much later that comes, and by none where 
   call refused; `project` once the key named one. A 400 is a batch the SDK then drops for good. With `calls`, one with no
   key vigil knows (401) or with the project's key of the other kind (403): of those one line a second at most for each
   `status`, `path` and project of the key. A 403's `project` is the one whose key it is. A 401's line cannot say whose key it
-  was, as vigil does not know it: send one call with the key at hand, and a 401 says that it is that one.
+  was, as vigil does not know it: send one call with the key at hand, and a 401 says that it is that one. A 429 with `calls`
+  is of an app's calls that named a new release past the day's `maxNewReleasesPerDay`: `status` has the line
+  `tooManyNewReleases` of it, and nothing is lost where the real releases are registered.
 - `ingest: refused` (`project`, `key`, `limit`, `detail`): a 429, past the requests a second with the project's keys of
   that kind (`key`, `app` or `server`). A second's first is written, the rest of that second are not.
 - `ingest: old format refused` (`path`, `status`, `answered`): installed builds of an SDK from before `SendRecords`
@@ -768,8 +770,9 @@ in the next line of that kind, however much later that comes, and by none where 
 - `verify: pass` (`looked`): the looks a tick made, `looksPerPass` at the most: the next tick makes the rest of those due.
 - `untracked` (`project`, `finding`, `group`?, `operation`?): one for each finding the daily pass opened, of a group or
   of an operation's name.
-- `sweep` (`reports`, `operations`, `lines`, `batches`, `minutes`, `installs`, `pages`, `days`, `duration_ms`,
-  `longest_step_ms`): what the daily pass deleted, once a day: rows, in how many transactions (`pages`), and `days`, how
+- `sweep` (`reports`, `operations`, `lines`, `batches`, `minutes`, `installs`, `releases`, `groups`, `pages`, `days`, `duration_ms`,
+  `longest_step_ms`): what the daily pass deleted, once a day: rows (`releases` are apps' that nobody
+  registered and no call named for the kept days, `groups` those met in such alone), in how many transactions (`pages`), and `days`, how
   many days' folders of bodies; and how long it took. The watchdog is fed after each page and folder, so it is
   `longest_step_ms`, the longest of them with its wait for the writer, that must stay far under `WatchdogSec`
   (deploy/vigil.service). One that a stop or a failure ended after its first page says what it came to, one that ended before that writes no line,

@@ -200,8 +200,11 @@ one after it. Of a batch of 200 lines and 60 operations, stored beside 300,000 l
   no install that asked before both. A replaced rate stays in the row past that time, as a deploy's volume is judged by
   those held when its window began (`leastRate`), however late its look; every reader goes by the time. Nothing drops
   one, so the list grows by one entry at each change of the rate, and the journal's `service: set` line prints it whole.
-- `releases(id, service_id, version, build, live_at NULL, registered_at NULL, commits JSON NULL, app_binaries JSON NULL)`,
-  `UNIQUE(service_id, version, build)`; a server's release has no build, kept as `''`. `app_binaries` is the binaries a
+- `releases(id, service_id, version, build, live_at NULL, registered_at NULL, commits JSON NULL, app_binaries JSON NULL,
+  debug_ids, made_day, seen_day)`, `UNIQUE(service_id, version, build)`; a server's release has no build, kept as `''`.
+  `made_day` is the day of the call that first named it and `seen_day` the last on which one did (written once a day): any
+  copy of an app may name a release, so the calls of a day make `maxNewReleasesPerDay` of an app at the most that nobody
+  registered, and one that nobody registers goes once no call named it for the kept days (6.3). `app_binaries` is the binaries a
   production launch of the release listed (`platform.ios.appBinaries`, kept as `batch_launches` keeps them), recorded once: a
   diagnostic of the release is grouped by them whichever build's launch sends it.
 - `release_debug_ids(release_id, kind, debug_id, binary NULL)`, primary key (release_id, kind, debug_id): every debug id
@@ -216,7 +219,7 @@ one after it. Of a batch of 200 lines and 60 operations, stored beside 300,000 l
   `worker: symbolicated` count those left out for either reason. Which of them the project has a file of is asked of
   `symbol_files` by each key when a setup item is read, and stored nowhere.
 - `release_installs(release_id, install)`: an app release's first `liveInstalls` production installs, the rule's whole
-  need, the last of which sets its `live_at`, so it holds no more rows a release and is never swept (it has no time to
+  need, the last of which sets its `live_at`, so it holds no more rows a release, which go with the release alone (it has no time to
   sweep by, and those installs added again after a sweep would make the release live anew). `install` is the first 8 bytes of the SHA-256 of the
   release's id and the install's, as an integer (`installDigest`): it tells a new install from one seen before, names
   no install and links none across releases, so it may be kept past `keptDays`, as it must be.
@@ -724,7 +727,10 @@ no quote.
   the rate that would have kept it under, of the origin whose traces made most of its rows: a server's rows from an
   app's traces are lowered by the app's rate, not its own), the newer of today and yesterday, and none once the rate
   that origin has now would have held it. The rate is said to have held the day but for the few problems an hour of each
-  name that are kept at any rate. At most `maxStatusBytes` (a guess, measured on no app): the projects with the most to
+  name that are kept at any rate.
+  `tooManyNewReleases` is an app on which
+  the calls of today or yesterday named `maxNewReleasesPerDay` new releases that nobody registered, the newer of the two
+  days: until it was over every other new one was refused (6.1). At most `maxStatusBytes` (a guess, measured on no app): the projects with the most to
   say are one line each until the rest fit, naming `status --project <slug>`, which answers that project whole, under
   the bound of every query's answer. Of more projects than have a line each the head line says how many are not shown,
   and that no call lists them.
@@ -1200,6 +1206,13 @@ none).
   operations, its reports, whose bodies are on the disk before it begins (section 4). What was answered 2xx survives a crash. A batch already stored is answered
   200 and changes nothing. A server's batch is the same, its records of one process; its origins are looked up by name
   and never made, as a server's batch would else make an app's service.
+- A call of an app that names a release which its service does not hold makes it, but past `maxNewReleasesPerDay` (a guess,
+  measured on no app) of a day (UTC) that nobody registered: the batch or the settings call is then answered 429 (`BUSY`,
+  `Retry-After` the time until the day is over) and leaves nothing, whether it is the call's own release or one that a report
+  of it names. The rate limit does not do this: a batch may name a release with each of its reports, so a second of calls
+  within it could make thousands. A release that is held is taken whatever the day made, and so is one that is registered,
+  before its first call or after a refusal: the release step alone keeps a real one free of what a stranger named. An SDK
+  keeps what is answered so and sends it again by its backoff. A server's release is not counted, as an app's key names none.
 - 429 (`BUSY`) past `callsPerProjectPerSecond` requests a second per project and kind of key (a flood with the key any
   app binary holds shuts out no server), from an actor `serve` owns; the first refusal of a second is logged.
 - One type reads every request's body (`Bodies` in server/Sources/HTTP/Bodies.swift), up to the bound of its route, whose
@@ -1453,7 +1466,8 @@ installs.
   the other minutes, and `keepPerHour` an hour), for whoever fills the gap to read. The keep rule is a pure function of
   the counts.
 - Rules and counts read only the aggregates, never report, line or operation rows, so a sweep cannot make a group look
-  resolved: `group_releases` is never swept, or a swept count would read as new and open a false new_error.
+  resolved: a row of `group_releases` goes with its release alone, or a swept count would read as new and open a false
+  new_error.
 - Distinct installs are an exact set of up to `installsPerHour` per group, release and hour, said as at least that many
   past it (section 4): no rule needs more than a small exact count, so no HyperLogLog.
 - Reports, their launches, bodies, lines, operations, batches and their counts (the count minutes, the installs' hours, `service_days`,
@@ -1461,6 +1475,13 @@ installs.
   `rowsAPage` at a time, then each older day's directory of bodies (`<kind>/<project>/YYYY/MM/DD`, walked as the directories that exist). The sweep never deletes a minute an undecided verification still reads
   (`earliestMinuteRead`, the window before of a look at its window's end): that bound holds it, whether the sweep runs
   before a look or after it. Symbol files are never swept: an old build stays on phones for months.
+- After the counts go the releases of apps that nobody registered and no call named since the bound of both began
+  (`sweepReleases`): of a longer keeping there is no need, as their events and counts are gone by the same `keptDays`. With
+  each go its installs, its debug ids and its rows of `group_releases`. A group that was first met in one is first met in the
+  first of its other releases from then on, and one that has no other goes too, with its shares: met again it is new, as nothing is left of it. A release that a finding's group
+  was met in stays, as the brief names it, and so do a registered one and a server's, which are deploys that later ones are
+  compared with. What a page reads beside what it deletes is the findings, and the entries of `releases_unregistered` of the
+  releases that they keep.
 - A page of the sweep is a transaction, so between two of them a batch that waits has the writer, a stop is heard and the
   watchdog is fed, and what a stop or a kill leaves is the next pass's. No reader meets half of a thing between two: a page
   takes the rows of every table that arrived before one time, so what is left is what a whole sweep to that time leaves,

@@ -76,6 +76,11 @@ public struct DebugID: Hashable, Sendable, Codable, Comparable {
 /// a setup item's brief reads them all. A guess, measured on no app.
 public let maxDebugIDsPerRelease = 1_000
 
+/// The most releases of an app that its calls make in a day (UTC) while nobody registers them: an app has some a day at the
+/// most, its testers' builds among them, and a stranger with its key could else make 100 with every batch, a report naming
+/// each. A guess, measured on no app.
+public let maxNewReleasesPerDay = 200
+
 /// A debug id a release named, with the file name of the binary a report's frame said it is of: nil for an R8
 /// mapping's and for an id only a launch named.
 public struct NamedDebugID: Hashable, Sendable, Codable, Comparable {

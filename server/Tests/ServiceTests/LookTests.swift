@@ -23,7 +23,7 @@ private let hour: Int64 = 3_600_000_000
       // the later a deploy was made here, the longer its look is due
       for index in 0..<deploys {
         let app = try tx.ensureService(project: shop, name: "app\(index)").id
-        let release = try tx.ensureRelease(service: app, version: "1", build: "")
+        let release = try tx.ensureRelease(service: app, version: "1", build: "", at: now)
         _ = try tx.makeDeploy(of: release, at: now.adding(-Int64(index) * 60_000_000))
       }
     }
@@ -76,12 +76,12 @@ private let hour: Int64 = 3_600_000_000
     let deploy = try await made.store.write { tx in
       _ = try tx.insertProject(slug: "shop")
       let ios = try tx.ensureService(project: shop, name: "ios").id
-      let before = try tx.ensureRelease(service: ios, version: "1", build: "")
+      let before = try tx.ensureRelease(service: ios, version: "1", build: "", at: now)
       let baseline = try tx.makeDeploy(of: before, at: now.adding(-24 * hour))
       try tx.setVerification(
         .decided(verdict: .inconclusive(reason: .baseline), evidence: nothingSeen, found: .nothing),
         of: baseline)
-      let release = try tx.ensureRelease(service: ios, version: "2", build: "")
+      let release = try tx.ensureRelease(service: ios, version: "2", build: "", at: now)
       let deploy = try tx.makeDeploy(of: release, at: now)
       for id in 1...groups {
         let group = try tx.group(
@@ -157,7 +157,7 @@ private let hour: Int64 = 3_600_000_000
   try await withService { service, app, _ in
     let release = try await service.store.write { tx in
       let releases = try ["1", "2"].map {
-        try tx.ensureRelease(service: app, version: $0, build: "")
+        try tx.ensureRelease(service: app, version: $0, build: "", at: now)
       }
       let baseline = try tx.makeDeploy(of: releases[0], at: now.adding(-24 * hour))
       try tx.setVerification(
@@ -201,7 +201,7 @@ private let hour: Int64 = 3_600_000_000
     let lookedAt = now.adding(hour)
     let releases = try await service.store.write { tx in
       try ["1", "2", "3"].map {
-        try tx.ensureRelease(service: server, version: $0, build: "")
+        try tx.ensureRelease(service: server, version: $0, build: "", at: now)
       }
     }
     let watched = try await service.store.write { tx in
@@ -230,7 +230,7 @@ private let hour: Int64 = 3_600_000_000
     let lookedAt = now.adding(adoptionDeadline)
     let (deploy, finding) = try await service.store.write { tx in
       let releases = [
-        try tx.ensureRelease(service: app, version: "1", build: ""),
+        try tx.ensureRelease(service: app, version: "1", build: "", at: now),
         try tx.register(service: app, version: "2", build: "", commits: [commit], at: now),
       ]
       let baseline = try tx.makeDeploy(of: releases[0], at: now.adding(-24 * hour))
@@ -264,7 +264,7 @@ private let hour: Int64 = 3_600_000_000
 @Test func aBaselineFindsNoneOfItsNewErrors() async throws {
   try await withService { service, app, _ in
     try await service.store.write { tx in
-      let release = try tx.ensureRelease(service: app, version: "1", build: "")
+      let release = try tx.ensureRelease(service: app, version: "1", build: "", at: now)
       _ = try tx.makeDeploy(of: release, at: now)
       for index in 0...maxNamedOfAGroupKind {
         let group = try tx.group(
@@ -296,7 +296,7 @@ private let hour: Int64 = 3_600_000_000
     let count = maxNamedOfARule + 2
     let finding = try await service.store.write { tx in
       let releases = try ["1", "2"].map {
-        try tx.ensureRelease(service: app, version: $0, build: "")
+        try tx.ensureRelease(service: app, version: $0, build: "", at: now)
       }
       let baseline = try tx.makeDeploy(of: releases[0], at: now.adding(-24 * hour))
       try tx.setVerification(
@@ -348,7 +348,7 @@ private let hour: Int64 = 3_600_000_000
   try await withService { service, app, _ in
     try await service.store.write { tx in
       for (version, sessions, at) in [("1", 1_000, now.adding(-1)), ("2", 12, now)] {
-        let release = try tx.ensureRelease(service: app, version: version, build: "")
+        let release = try tx.ensureRelease(service: app, version: version, build: "", at: now)
         let deploy = try tx.makeDeploy(of: release, at: at)
         // the window before holds the first release's sessions, whose verdict is none's here
         if version == "1" { try tx.setNextLook(now.adding(30 * 24 * hour), of: deploy) }

@@ -475,7 +475,7 @@ extension Service {
   try await withService { service, app, _ in
     let id = ReportID(rawValue: 1)
     try await service.store.write { tx in
-      let release = try tx.ensureRelease(service: app, version: "1.0", build: "1")
+      let release = try tx.ensureRelease(service: app, version: "1.0", build: "1", at: now)
       _ = try tx.insertReport(
         service: app, release: release, instance: "i-1", at: now, kind: .androidExit,
         dedupeKey: "k", loggedAt: nil, blobKey: "k", counts: true,
@@ -1069,7 +1069,7 @@ private func ingest(_ plan: IngestPlan, by service: Service) async throws -> Ing
     let listed = ReportLaunch(
       osVersion: "26.1", deviceModel: "iPhone17,1", appBinaries: ["Shop"], sampledAt: .whole)
     try await service.store.write { tx in
-      let release = try tx.ensureRelease(service: app, version: "1", build: "1")
+      let release = try tx.ensureRelease(service: app, version: "1", build: "1", at: now)
       let group = try tx.group(
         service: app, fingerprint: "f", title: "t", outcome: .crash, release: release)
       let id = try #require(
@@ -1111,7 +1111,7 @@ private func ingest(_ plan: IngestPlan, by service: Service) async throws -> Ing
     try await service.store.write { tx in
       for index in 1...5 {
         let id = try tx.ensureService(project: shop, name: "s\(index)").id
-        let release = try tx.ensureRelease(service: id, version: "1", build: "")
+        let release = try tx.ensureRelease(service: id, version: "1", build: "", at: now)
         _ = try tx.insertDeploy(
           of: release, at: now, range: .unknown(reason: .baseline),
           verification: .made(firstLookAt: now))
@@ -1164,7 +1164,7 @@ private func ingest(_ plan: IngestPlan, by service: Service) async throws -> Ing
       for (name, hoursApart) in [("near", 1), ("far", 30)] {
         let id = try tx.ensureService(project: shop, name: name).id
         for (version, at) in [("1", now), ("2", now.adding(Int64(hoursApart) * hour))] {
-          let release = try tx.ensureRelease(service: id, version: version, build: "")
+          let release = try tx.ensureRelease(service: id, version: version, build: "", at: now)
           _ = try tx.insertDeploy(
             of: release, at: at, range: .unknown(reason: .baseline),
             verification: .made(firstLookAt: at))

@@ -24,7 +24,7 @@ private func week(of group: Int64) -> Untracked {
 private func fill(_ tx: borrowing WriteTx, groups: Int) throws {
   _ = try tx.insertProject(slug: "a")
   _ = try tx.ensureService(project: project, name: "ios")
-  _ = try tx.ensureRelease(service: service, version: "1", build: "1")
+  _ = try tx.ensureRelease(service: service, version: "1", build: "1", at: now)
   try tx.db.execute(
     """
     WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < \(groups))
@@ -72,7 +72,7 @@ private func refuse(
     try await store.write { tx in
       try fill(tx, groups: Int(count))
       // a later release's deploy, so the write asks what it is to judge
-      let next = try tx.ensureRelease(service: service, version: "2", build: "2")
+      let next = try tx.ensureRelease(service: service, version: "2", build: "2", at: now)
       _ = try tx.insertDeploy(
         of: release, at: now, range: .unknown(reason: .baseline),
         verification: .made(firstLookAt: now))
@@ -132,7 +132,7 @@ private func refuse(
     let found = try await weeks(store)
     #expect(found == [week(of: 1)])
     let (watched, left) = try await store.write { tx in
-      let first = try tx.ensureRelease(service: service, version: "0", build: "0")
+      let first = try tx.ensureRelease(service: service, version: "0", build: "0", at: now)
       _ = try tx.insertDeploy(
         of: first, at: now.adding(-3_600_000_000), range: .unknown(reason: .baseline),
         verification: .made(firstLookAt: now))

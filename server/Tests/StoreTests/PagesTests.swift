@@ -23,8 +23,8 @@ extension WriteTx {
     let app = try ensureService(project: project, name: "ios").id
     let api = try ensureService(project: project, name: "api").id
     try insertIngestKey("key of \(slug)", project: project, kind: .app, at: start)
-    let release = try ensureRelease(service: app, version: "1", build: "1")
-    let ofServer = try self.ensureRelease(service: api, version: "1", build: "")
+    let release = try ensureRelease(service: app, version: "1", build: "1", at: start)
+    let ofServer = try self.ensureRelease(service: api, version: "1", build: "", at: start)
     let deploy = try db.insert(
       """
       INSERT INTO deploys (release_id, at, range, verification) VALUES (\(release.rawValue), 1, '{}', '{}')
@@ -391,7 +391,7 @@ private func reads(_ store: Store, _ statement: SQL) async throws -> [String] {
       try tx.db.execute(
         """
         WITH RECURSIVE n(i) AS (SELECT 2 UNION ALL SELECT i + 1 FROM n WHERE i < 40)
-        INSERT INTO releases (service_id, version, build) SELECT 1, 'made ' || i, '' FROM n
+        INSERT INTO releases (service_id, version, build, made_day, seen_day) SELECT 1, 'made ' || i, '', 1, 1 FROM n
         """)
       try tx.db.execute(
         """

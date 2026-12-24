@@ -102,10 +102,14 @@ public struct ServiceFacts: Sendable {
   public var newestPastTheNames: [String]?
   /// The rows of today and yesterday, the newest day first.
   public var rowsByDay: [DayOfRows]
+  /// Of an app, the newer of today and yesterday on which its calls named `maxNewReleasesPerDay` new releases that nobody
+  /// has registered.
+  public var fullOfNewReleases: Int64?
 
   public init(
     name: String, lastBatchAt: Timestamp?, hasDeploy: Bool, unregistered: UnregisteredReleases?,
-    unsymbolicatedWeek: UnsymbolicatedWeek?, newestPastTheNames: [String]?, rowsByDay: [DayOfRows]
+    unsymbolicatedWeek: UnsymbolicatedWeek?, newestPastTheNames: [String]?, rowsByDay: [DayOfRows],
+    fullOfNewReleases: Int64?
   ) {
     self.name = name
     self.lastBatchAt = lastBatchAt
@@ -114,6 +118,7 @@ public struct ServiceFacts: Sendable {
     self.unsymbolicatedWeek = unsymbolicatedWeek
     self.newestPastTheNames = newestPastTheNames
     self.rowsByDay = rowsByDay
+    self.fullOfNewReleases = fullOfNewReleases
   }
 }
 
@@ -193,6 +198,9 @@ public enum StatusLine: Equatable, Sendable {
   case tooManyOperationNames(StatusPlace, newest: [String])
   /// The service stored more rows a day than `rowsPerDayBudget`: the newest such day of today and yesterday.
   case rowsPastBudget(StatusPlace, RowsPastBudget)
+  /// The app's calls named as many new releases on the day as one may make unregistered (`maxNewReleasesPerDay`): each call
+  /// that named one more was refused until the day was over.
+  case tooManyNewReleases(StatusPlace, day: Int64)
   /// A fix declared at `declaredAt`, past `fixStaleAfter`, that no deploy settled and none that could still watches:
   /// the decided deploys that held its commit, each with why it settled nothing.
   case unsettledFix(
@@ -207,7 +215,8 @@ public enum StatusLine: Equatable, Sendable {
     case .noSignal(let place), .staleSignal(let place, _), .noDeploy(let place),
       .unregistered(let place, _), .unsymbolicated(let place, _),
       .tooManyOperationNames(let place, _),
-      .rowsPastBudget(let place, _), .unsettledFix(let place, _, _, _, _), .setupGap(let place, _):
+      .rowsPastBudget(let place, _), .tooManyNewReleases(let place, _),
+      .unsettledFix(let place, _, _, _, _), .setupGap(let place, _):
       place.project
     }
   }
@@ -271,6 +280,9 @@ private func standing(_ service: ServiceFacts, at place: StatusPlace, now: Times
   }
   if let past = service.rowsByDay.lazy.compactMap(rowsPastBudget).first {
     lines.append(.rowsPastBudget(place, past))
+  }
+  if let day = service.fullOfNewReleases {
+    lines.append(.tooManyNewReleases(place, day: day))
   }
   return lines
 }

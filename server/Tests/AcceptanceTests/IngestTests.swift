@@ -86,6 +86,43 @@ import VigilWire
   }
 }
 
+/// What an SDK is told of a new release past the day's most, and the journal, which writes no line a call: whoever has the
+/// app makes them.
+@Test func aNewReleasePastTheDaysMostIsAnswered429TillTheDayIsOver() async throws {
+  try await withServer { server in
+    let key = try await createProject(server, "shop")
+    #expect(try await getSettings(server, key: key, settingsCall()).status == 200)
+    try command([
+      "sqlite3", "-bail", server.folder.appending(path: "vigil.db").path,
+      """
+      WITH RECURSIVE made(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM made WHERE i < 199)
+      INSERT INTO releases (service_id, version, build, made_day, seen_day)
+      SELECT service_id, 'made up ' || i, build, made_day, seen_day FROM releases, made
+      """,
+    ])
+    for _ in 0..<3 {
+      let refused = try await sendRecords(
+        server, key: key, try makeBatch(start: true, version: "2.0"))
+      #expect(refused.status == 429)
+      let refusal = try errors(refused.body)
+      #expect(refusal.map(\.code) == ["BUSY"])
+      #expect(
+        refusal.first?.detail.hasPrefix(
+          "this call names a new release, and today's calls named 200")
+          == true, "\(refusal)")
+      let wait = try #require(refused.header("Retry-After").flatMap(Int.init))
+      #expect((1...86_400).contains(wait))
+    }
+    let held = try await sendRecords(server, key: key, try makeBatch(start: true))
+    #expect(held.status == 200)
+    try await waitForJournal(server, #""msg":"ingest: refused""#)
+    let lines = try server.journal().filter { $0.contains(#""msg":"ingest: refused""#) }
+    // serve's clock stands still, so all three are of one second
+    #expect(lines.count == 1, "\(lines)")
+    #expect(lines.first?.contains(#""status":429"#) == true, "\(lines)")
+  }
+}
+
 @Test func aBatchPastTheBodyLimitIsRefused() async throws {
   try await withServer { server in
     let key = try await createProject(server, "shop")
