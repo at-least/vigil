@@ -8,15 +8,11 @@ let agent = TokenName(rawValue: "daily-agent")
 let commit = CommitSHA(rawValue: "c9c9c9c")
 let group = GroupID(rawValue: 1)
 
-@Test func eachStateMovesOrIsRefusedByEachEvent() throws {
+@Test func eachStateMovesOrIsRefusedByEachOfAnAgentsEvents() throws {
   let fixed = FindingState.fixed(commit: commit, declaredAt: now, by: agent)
   let verified = FindingState.verified(byDeploy: DeployID(rawValue: 4), at: now)
   let dismissed = FindingState.dismissed(reason: "a tester's device", by: agent, at: now)
   #expect(try next(.open, .fix(commit: commit, by: agent), now: now) == fixed)
-  #expect(try next(fixed, .verify(byDeploy: DeployID(rawValue: 4)), now: now) == verified)
-  #expect(try next(fixed, .recur, now: now) == .open)
-  #expect(try next(.open, .recur, now: now) == .open)
-  #expect(try next(.open, .verify(byDeploy: DeployID(rawValue: 4)), now: now) == .open)
   #expect(
     try next(verified, .dismiss(reason: "a tester's device", by: agent), now: now) == dismissed)
   #expect(try next(dismissed, .reopen, now: now) == .open)
@@ -29,6 +25,20 @@ let group = GroupID(rawValue: 1)
   }
   #expect(throws: Refusal.dismissalOfADismissedFinding) {
     try next(dismissed, .dismiss(reason: "again", by: agent), now: now)
+  }
+}
+
+/// A verdict moves by a fix, which only a fixed finding's state holds.
+@Test func aVerdictMovesAFixedFindingAlone() throws {
+  let fix = try #require(DeclaredFix(.fixed(commit: commit, declaredAt: now, by: agent)))
+  let later = now.adding(1)
+  let deploy = DeployID(rawValue: 4)
+  #expect(fix.verified(byDeploy: deploy, at: later) == .verified(byDeploy: deploy, at: later))
+  #expect(fix.recurred() == .open)
+  for state in [
+    .open, .verified(byDeploy: deploy, at: now), .dismissed(reason: "x", by: agent, at: now),
+  ] as [FindingState] {
+    #expect(DeclaredFix(state) == nil, "\(state)")
   }
 }
 
@@ -609,7 +619,7 @@ func judgeFix(_ found: FindingEvidence, _ operation: OperationCounts, sessions: 
   #expect(afterDismissal(of: new, regression: again) == .note)
   let crashes = opened(crashRate(after: 20, expected: 5))
   #expect(
-    afterDismissal(of: crashes, regression: regression(1)) == .openAnew)
+    afterDismissal(of: crashes, regression: crashRate(after: 40, expected: 5)) == .openAnew)
 }
 
 /// A fix of a finding whose group, if it is of one, holds errors of `outcome`.

@@ -22,6 +22,22 @@ public enum FindingState: Equatable, Sendable, Codable {
   }
 }
 
+/// A fix as a fixed finding's state holds it. It is made of a fixed state alone, so what moves a finding by it (a verdict,
+/// which verifies or reopens it) is asked of no other.
+public struct DeclaredFix: Equatable, Sendable {
+  public let commit: CommitSHA
+  public let declaredAt: Timestamp
+  public let by: TokenName
+
+  /// Nil of a finding in any other state.
+  public init?(_ state: FindingState) {
+    guard case .fixed(let commit, let declaredAt, let by) = state else { return nil }
+    self.commit = commit
+    self.declaredAt = declaredAt
+    self.by = by
+  }
+}
+
 /// What opened a finding.
 public enum FindingEvidence: Equatable, Sendable, Codable {
   /// A deploy's look found it.

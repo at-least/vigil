@@ -146,8 +146,9 @@ enum FindingLogEntry: Codable {
 }
 ```
 
-A transition is one pure function, `next(_ state:, _ event:, now:) throws(Refusal) -> FindingState`. Each refusal
+An agent's transition is one pure function, `next(_ state:, _ event:, now:) throws(Refusal) -> FindingState`. Each refusal
 (`fix` of a commit already deployed, `reopen` of a finding not dismissed) is a case of `Refusal`, worded once at the API.
+A verdict's two are functions of `DeclaredFix`, which is made of a fixed finding's state alone, so a verdict moves no other.
 Every subject is verified by a deploy, so no finding verifies itself.
 
 A count is never a bare `Int` where sampling made it an estimate: what was received and what it stands for are two

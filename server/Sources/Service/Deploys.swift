@@ -210,6 +210,7 @@ private func settle(
 /// A fixed finding whose commit a deploy's release holds, with what the window after held of its subject.
 private struct BroughtFix {
   var finding: StoredFinding
+  var fix: DeclaredFix
   var seen: SubjectSeen
 }
 
@@ -222,7 +223,7 @@ private func broughtFixes(
   // deploy, and an old build deployed after a newer one holds none of the newer one's commits
   let held = try tx.read.registeredCommits(of: deploy.releaseID) ?? []
   return try tx.read.fixedFindings(service: deploy.serviceID).compactMap { finding in
-    guard case .fixed(let commit, _, _) = finding.state, held.contains(commit) else { return nil }
+    guard let fix = DeclaredFix(finding.state), held.contains(fix.commit) else { return nil }
     var seen = SubjectSeen()
     switch finding.subject {
     case .group(let group, _):
@@ -238,7 +239,7 @@ private func broughtFixes(
       }
     case .crashRate: break
     }
-    return BroughtFix(finding: finding, seen: seen)
+    return BroughtFix(finding: finding, fix: fix, seen: seen)
   }
 }
 
@@ -247,21 +248,20 @@ private func judge(
   _ fix: BroughtFix, of deploy: DueDeploy, evidence: Evidence, now: Timestamp, tx: WriteTx
 ) throws {
   let finding = fix.finding
-  let event: FindingEvent
+  let state: FindingState
   let judgment = judgeFix(
     of: finding.subject, evidence: finding.evidence, outcome: finding.groupOutcome, by: deploy.id,
     seen: evidence, held: fix.seen)
   switch judgment {
   case .waiting: return
-  case .verified: event = .verify(byDeploy: deploy.id)
+  case .verified: state = fix.fix.verified(byDeploy: deploy.id, at: now)
   case .recurred:
-    event = .recur
+    state = fix.fix.recurred()
     // an earlier look may have logged it with a new or returned error
     if try !tx.read.hasSettled(finding.id, by: deploy.id) {
       try tx.log(.recurred(evidence, deploy: deploy.id), on: finding.id, by: vigil, at: now)
     }
   }
-  let state = try next(finding.state, event, now: now)
   try tx.move(finding.id, to: state, by: vigil, at: now)
 }
 
