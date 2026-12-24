@@ -105,7 +105,8 @@ func unnamed(_ binary: String, _ naming: (DebugID) -> Naming, function: String? 
 }
 
 @Test func anErrorWhoseDecidingFramesLackTheirSymbolFileMakesNoGroup() {
-  let missing = DebugID(kind: .elf, id: shopLibrary)
+  let missing = NamedDebugID(
+    DebugID(kind: .elf, id: shopLibrary), binary: binaryName(shopLibrary))
   // the unwinder's name is not the file's: the frame would be told otherwise once the file arrives
   let crashed = crash(
     "SIGSEGV", nil,
@@ -161,7 +162,7 @@ func unnamed(_ binary: String, _ naming: (DebugID) -> Naming, function: String? 
   let frames = (0..<6).map { java("android.os.Handler", "step\($0)") } + [obfuscated]
   #expect(
     grouped(crash("a.b.E", nil, frames), appBinaries: [], symbolless: [])
-      == .unsymbolicated(missing: [mapping]))
+      == .unsymbolicated(missing: [NamedDebugID(mapping, binary: nil)]))
   #expect(groupKey(of: crash("a.b.E", nil, Array(frames.dropLast())), appBinaries: []) != nil)
 }
 
@@ -198,7 +199,8 @@ func unnamed(_ binary: String, _ naming: (DebugID) -> Naming, function: String? 
     "SIGSEGV", nil, [native(vendor, nil, offset: 0x11), native(vendor, nil, offset: 0x20)])
   #expect(
     grouped(a, appBinaries: [], symbolless: [])
-      == .unsymbolicated(missing: [DebugID(kind: .machO, id: vendor)]))
+      == .unsymbolicated(
+        missing: [NamedDebugID(DebugID(kind: .machO, id: vendor), binary: "libvendor.so")]))
   let key = try #require(groupKey(of: a, appBinaries: [], symbolless: ["libvendor.so"]))
   // the install's folder is no part of the name
   #expect(groupKey(of: moved, appBinaries: [], symbolless: ["libvendor.so"]) == key)
@@ -213,7 +215,11 @@ func unnamed(_ binary: String, _ naming: (DebugID) -> Naming, function: String? 
     [native("/data/app/x/libvendor.so", nil), native("/data/app/x/libshop.so", nil)])
   #expect(
     grouped(report, appBinaries: [], symbolless: ["libvendor.so"])
-      == .unsymbolicated(missing: [DebugID(kind: .machO, id: "/data/app/x/libshop.so")]))
+      == .unsymbolicated(
+        missing: [
+          NamedDebugID(
+            DebugID(kind: .machO, id: "/data/app/x/libshop.so"), binary: "libshop.so")
+        ]))
 }
 
 @Test func aBinarysNameIsItsFileNameWithoutItsPath() {
@@ -263,7 +269,8 @@ func swiftSite(_ fileID: String, _ function: String, line: Int) -> Frame {
     ],
     outcome: .loggedError)
   #expect(
-    grouped(unread, appBinaries: [], symbolless: []) == .unsymbolicated(missing: [mapping]))
+    grouped(unread, appBinaries: [], symbolless: [])
+      == .unsymbolicated(missing: [NamedDebugID(mapping, binary: nil)]))
   let read = crash(
     "error", "x", [java("shop.Checkout", "pay", line: 3), java("shop.Logs", "error", line: 9)],
     outcome: .loggedError)

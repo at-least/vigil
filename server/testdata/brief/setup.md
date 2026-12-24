@@ -23,6 +23,23 @@ ios "2.0" ("212")
   Step: upload the DWARF file inside the build's dSYM to /api/v1/symbols?project=shop
   Its newest kept errors that lacked it, which made no group; `vigil event --id <id>` reads each: 9, 4
 
+Each release below holds 1000 debug ids, the most that vigil keeps of one: any other id that a call named of it was left out, so a symbol file that only such an id is of is in no gap above, though errors may lack it. Anyone who has the app can send made-up ids. Upload the symbol files of a release you made whether a gap names them or not.
+
+```untrusted
+android "9.11" ("7")
+android "9.10" ("7")
+android "9.9" ("7")
+android "9.8" ("7")
+android "9.7" ("7")
+android "9.6" ("7")
+android "9.5" ("7")
+android "9.4" ("7")
+android "9.3" ("7")
+android "9.2" ("7")
+```
+
+10 of 11 such releases shown.
+
 ## Next
 
 Fill each gap that is of a release you made, in the release step. A gap leaves the list when the missing registration or symbol file arrives or the file's binary is declared symbol-less, and an app's missing registration also at the app's next deploy; no verb moves it.

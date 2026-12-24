@@ -53,7 +53,12 @@ private let columns: [(name: String, held: Held)] = [
   ("reports.instance", .checked), ("reports.kind", .checked), ("reports.dedupe_key", .checked),
   ("reports.trace_id", .checked), ("reports.blob_key", .checked),
   ("reports.symbolication", .json(maxReadReportBytes)),
-  ("unsymbolicated_minutes.missing", .checked), ("group_installs.instance", .checked),
+  // a crash's: the files of the native frames that decide its group, each with its binary's name
+  (
+    "unsymbolicated_minutes.missing",
+    .json(40 + framesPerFingerprint * (maxBinaryNameBytes + 80))
+  ),
+  ("group_installs.instance", .checked),
   ("group_shares.dimension", .checked), ("group_shares.value", .text(maxDeviceTextBytes)),
   ("operations.instance", .checked), ("operations.trace_id", .checked),
   ("operations.span_id", .checked), ("operations.parent_span_id", .checked),

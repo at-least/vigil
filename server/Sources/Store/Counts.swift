@@ -153,8 +153,8 @@ extension WriteTx {
   /// release's unsymbolicated errors still counted, this one among them, those past `enough` left uncounted: those of
   /// the kept days, as the sweep takes these minutes with the others, so a release keeps `keepFirstPerRelease` more bodies after each
   /// (no rule reads this count).
-  public func countUnsymbolicated(_ report: WaitingReport, missing: [DebugID], enough: Int) throws
-    -> Int
+  public func countUnsymbolicated(_ report: WaitingReport, missing: [NamedDebugID], enough: Int)
+    throws -> Int
   {
     let listed = Listed(Array(missing.prefix(maxMissingListed)), of: missing.count)
     try db.execute(
@@ -243,33 +243,36 @@ extension ReadTx {
   public func unsymbolicated(release: ReleaseID, minutes: ClosedRange<Int64>) throws
     -> Unsymbolicated
   {
-    try unsymbolicated(in: "release_id = \(release.rawValue)", minutes: minutes, gaps: []).map {
+    try unsymbolicated(
+      in: "release_id = \(release.rawValue)", minutes: minutes, missingFirst: "0"
+    ).map {
       Unsymbolicated(errors: $0.errors, missing: $0.missing)
     } ?? .none
   }
 
-  /// The unsymbolicated errors of every release of the service in the minutes, with the symbol files they lacked, those
-  /// among `gaps` first, how many of them are, and the minute of the newest error; nil where there is none.
+  /// The unsymbolicated errors of every release of the project's service in the minutes, with the symbol files they lacked,
+  /// those still missing first (`isMissingFile`), how many of them are, and the minute of the newest error; nil where there
+  /// is none.
   public func unsymbolicated(
-    service: ServiceID, minutes: ClosedRange<Int64>, gaps: [DebugID]
+    service: ServiceID, of project: ProjectID, minutes: ClosedRange<Int64>
   ) throws -> (errors: Int, missing: LackedFiles, awaited: Int, lastMinute: Int64)? {
     try unsymbolicated(
       in: "release_id IN (SELECT id FROM releases WHERE service_id = \(service.rawValue))",
-      minutes: minutes, gaps: gaps)
+      minutes: minutes, missingFirst: isMissingLackedFile(of: project))
   }
 
   /// The files are ranked and counted by the query, as an app's key is enough to name any number of them. Of those that a
   /// row counts and does not name nobody knows which another row has too, so the most that one row has is the least there
   /// are.
   private func unsymbolicated(
-    in releases: SQL, minutes: ClosedRange<Int64>, gaps: [DebugID]
+    in releases: SQL, minutes: ClosedRange<Int64>, missingFirst isMissing: SQL
   ) throws -> (errors: Int, missing: LackedFiles, awaited: Int, lastMinute: Int64)? {
     let rows: SQL =
       "\(sql: releases) AND minute BETWEEN \(minutes.lowerBound) AND \(minutes.upperBound)"
     guard let sums = try db.row(unsymbolicatedQuery(rows)), let errors = try sums["errors"] as Int?
     else { return nil }
     let files = try db.rows(
-      lackedFilesQuery(by: rows, first: try storedJSON(gaps), limit: maxMissingListed))
+      lackedFilesQuery(by: rows, first: isMissing, limit: maxMissingListed))
     return (
       errors: errors,
       missing: LackedFiles(
@@ -311,17 +314,39 @@ func unsymbolicatedQuery(_ rows: SQL) -> SQL {
   """
 }
 
+/// Whether the project has no symbol file of the `kind` and the `id`, and has not declared the `binary` that a frame named
+/// it by, NULL where none did, symbol-less: the one meaning of a missing file, for a release's debug id and for a file that
+/// an error lacked, whose id its release may have no room for (`maxDebugIDsPerRelease`).
+func isMissingFile(of project: ProjectID, kind: SQL, id: SQL, binary: SQL) -> SQL {
+  """
+  (NOT EXISTS (SELECT 1 FROM symbol_files WHERE project_id = \(project.rawValue) AND kind = \(sql: kind)
+  AND debug_id = \(sql: id)) AND NOT EXISTS (SELECT 1 FROM symbolless_binaries
+  WHERE project_id = \(project.rawValue) AND name = \(sql: binary)))
+  """
+}
+
+/// Whether a file of `lackedFilesQuery` is missing still.
+func isMissingLackedFile(of project: ProjectID) -> SQL {
+  isMissingFile(
+    of: project, kind: "json_extract(named, '$.kind')", id: "json_extract(named, '$.id')",
+    binary: "json_extract(named, '$.binary')")
+}
+
+/// The file that `named`, a row's file with the binary's name that a frame said, is by its id alone, as JSON.
+func fileAlone(_ named: SQL) -> SQL { "json_remove(\(sql: named), '$.binary')" }
+
 /// The first `limit` of the different symbol files that the `rows` of `unsymbolicated_minutes` name and `asked` holds of
-/// (of each, as `file`), those of the JSON list `gaps` first, then by kind and id, with how many there are and how many
-/// are of `gaps`.
+/// (of each, as `file.value`), those first of which `isMissing` holds (of each, as `named`), then by kind and id, with how
+/// many there are and how many `isMissing` holds of. One that two errors named by two binaries is one file, missing where
+/// either is.
 func lackedFilesQuery(
-  by rows: SQL, that asked: SQL = "TRUE", first gaps: String = "[]", limit: Int
+  by rows: SQL, that asked: SQL = "TRUE", first isMissing: SQL = "0", limit: Int
 ) -> SQL {
   """
-  WITH lacked AS MATERIALIZED (SELECT DISTINCT file.value AS file
+  WITH lacked AS MATERIALIZED (SELECT DISTINCT file.value AS named
   FROM unsymbolicated_minutes, json_each(unsymbolicated_minutes.missing, '$.rows') AS file
   WHERE \(sql: rows) AND \(sql: asked)),
-  told AS (SELECT file, file IN (SELECT value FROM json_each(\(gaps))) AS is_awaited FROM lacked)
+  told AS (SELECT \(sql: fileAlone("named")) AS file, MAX(\(sql: isMissing)) AS is_awaited FROM lacked GROUP BY 1)
   SELECT file, COUNT(*) OVER () AS among, SUM(is_awaited) OVER () AS awaited FROM told
   ORDER BY is_awaited DESC, json_extract(file, '$.kind'), json_extract(file, '$.id') LIMIT \(limit)
   """

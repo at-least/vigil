@@ -295,7 +295,8 @@ func unsymbolicatedBeforeQuery(_ release: ReleaseID, lacking hid: SQL, limit: In
 /// a frame of the group (`named`: one that names it now, or one its declared symbol-less binary never gets), by its id; and
 /// any R8 mapping when a mapping names one, since each build has a mapping of its own id, so the same crash lacked another.
 private func mayHaveHidden(groupNamedBy named: [DebugID]) throws -> SQL {
-  let isOfAFrame: SQL = "file.value IN (SELECT value FROM json_each(\(try storedJSON(named))))"
+  let isOfAFrame: SQL =
+    "\(sql: fileAlone("file.value")) IN (SELECT value FROM json_each(\(try storedJSON(named))))"
   return named.contains { $0.kind == .r8Mapping }
     ? """
     (\(sql: isOfAFrame) OR json_extract(file.value, '$.kind') = \(SymbolFileKind.r8Mapping.rawValue))

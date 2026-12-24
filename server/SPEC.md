@@ -216,8 +216,10 @@ one after it. Of a batch of 200 lines and 60 operations, stored beside 300,000 l
   id that has not the form of its kind (`SymbolFileKind.isAnID`: a UUID, or hex digits) is left out, as no build gives one:
   its frame stands as that of a binary without an id. A release holds `maxDebugIDsPerRelease` at the most, of which
   `releases.debug_ids` is the count, so that adding one more reads no other; the journal's `ingest: stored` and
-  `worker: symbolicated` count those left out for either reason. Which of them the project has a file of is asked of
-  `symbol_files` by each key when a setup item is read, and stored nowhere.
+  `worker: symbolicated` count those left out for either reason, and `status` and the setup item name the releases that
+  hold as many as one may (5.3). Which of them the project has a file of is asked of `symbol_files` by each key when
+  `status` or a setup item is read, and stored nowhere: SQL counts those that are missing and gives the first `maxGaps` of
+  each release, as any copy of an app may name the most of each of the most new releases of every day.
 - `release_installs(release_id, install)`: an app release's first `liveInstalls` production installs, the rule's whole
   need, the last of which sets its `live_at`, so it holds no more rows a release, which go with the release alone (it has no time to
   sweep by, and those installs added again after a sweep would make the release live anew). `install` is the first 8 bytes of the SHA-256 of the
@@ -296,7 +298,8 @@ one after it. Of a batch of 200 lines and 60 operations, stored beside 300,000 l
   (`WholeCount`), as every problem is sent and weighs 1 and a logged error's `count` feeds none (5.1):
   `error_minutes(group, release, minute, count)`, `group_releases(group, release, events)`,
   `unsymbolicated_minutes(release, minute, missing JSON, count)` (the unsymbolicated errors, by the sorted symbol files
-  each lacked, the first `maxMissingListed` of them and how many they were, as an app's key is enough to send an error that
+  each lacked, with the binary's file name that a frame said, by which a file is known to be of a declared symbol-less one
+  whether its release had room for its id or not, the first `maxMissingListed` of them and how many they were, as an app's key is enough to send an error that
   lacks any number: what adds them up says how many files were lacked "at least" where a row names fewer than it counts,
   and an earlier release's error that lacked a file past those is not said to have hidden a group), `group_installs(group, hour, release, instance)`, an hour's of a release capped at `installsPerHour`,
   `group_shares(group, dimension, value, count)` over `os_version` and `device_model`, `operation_minutes(service, name,
@@ -711,8 +714,9 @@ no quote.
   as work, decided from values by `standingStatus` (the `Findings` target) and each worded once: `reportsWaiting`
   (reports waiting longer than `backlogStaleAfter`), `reportsFailed` (reports whose read failed), `unsymbolicated` (a
   service's unsymbolicated errors of the last `untrackedWeek`, with how many files they lacked and the first
-  `maxNamedFiles` of them, those still a gap first, both numbers "at least" where an error lacked more than its row names
-  (`isAtLeast`), of which nobody knows whether they are missing; it names the setup item's brief while that lists one of them, the
+  `maxNamedFiles` of them, those still missing first (`isMissingFile`: the project has no file of the id, and its binary is
+  not declared symbol-less, asked of the file itself, as a release that is full has no gap of it), both numbers "at least" where an error lacked more than its row names
+  (`isAtLeast`), of which nobody knows whether they are missing; it names the setup item's brief while one is missing, the
   newest kept report that a file which was there and could not be read left unread, where there is one, as until that is
   mended the file may leave its release's later crashes unread too, and the report's `event` says why, and once none is
   missing says that these errors stay unread and when the line goes, 6.5), `noSignal` (nothing ever arrived
@@ -730,7 +734,10 @@ no quote.
   name that are kept at any rate.
   `tooManyNewReleases` is an app on which
   the calls of today or yesterday named `maxNewReleasesPerDay` new releases that nobody registered, the newer of the two
-  days: until it was over every other new one was refused (6.1). At most `maxStatusBytes` (a guess, measured on no app): the projects with the most to
+  days: until it was over every other new one was refused (6.1). `tooManyDebugIDs` names the last met of a service's releases
+  that hold `maxDebugIDsPerRelease` debug ids and that a call named in the last `untrackedWeek`: any other id was left out,
+  so a file that only such an id is of is in no gap, and a release step uploads its files whether a gap names them or not.
+  At most `maxStatusBytes` (a guess, measured on no app): the projects with the most to
   say are one line each until the rest fit, naming `status --project <slug>`, which answers that project whole, under
   the bound of every query's answer. Of more projects than have a line each the head line says how many are not shown,
   and that no call lists them.
@@ -754,7 +761,8 @@ no quote.
 - **The setup item** is `setup-<project slug>`. A gap is a production release's (one a production instance sent; a
   batch of another environment names no debug id, as a debug build's binaries are not the release step's): an app's
   live release with no registration, no deploy made since it was live, a server's deploy with none, or
-  a debug id of the app's own with no symbol file. Its brief lists each gap with the step that fills it, the project's name in the step's URL. An
+  a debug id of the app's own with no symbol file. Its brief lists each gap with the step that fills it, the project's name in the step's URL,
+  and the releases that `tooManyDebugIDs` counts, whose other files it cannot name. An
   app's gap may be of a version that someone who has the app made up, a missing symbol file after one install that says
   so, and registered it would be the newest deploy: the brief says so, and that the gaps to fill are those of releases the
   agent made. The registration such a one lacks is no
@@ -2425,7 +2433,7 @@ What the server or an SDK needs is taken in this order:
     `aMissingSymbolFilesGapSaysBothWaysOutAndADeclaredBinaryIsNoGap`,
     `aBinaryIsDeclaredListedAndUndeclaredByTheAdminAlone`, and the units
     `aCrashInADeclaredSymbollessBinaryIsGroupedByItsNameAndOffsets`,
-    `aDeclaredBinaryBesideOneThatLacksItsFileStillMakesNoGroup`, `aDeclaredSymbollessBinaryIsNoGap`,
+    `aDeclaredBinaryBesideOneThatLacksItsFileStillMakesNoGroup`, `aLackedFileIsMissingTillItIsUploadedOrItsBinaryDeclared`,
     `aGapOfABinaryThatCanBeDeclaredSaysBothWaysOut`.
 13. **Deploys and verification.** The registration route and commit ranges, `Verify` written to section 6.4, the
     verification pass, findings opened by verdicts. Depends on 12. Tests:

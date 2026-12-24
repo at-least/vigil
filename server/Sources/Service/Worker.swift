@@ -144,10 +144,7 @@ extension Service {
       if waiting.counts {
         kept.debugIDsLeftOut += try tx.addDebugIDs(
           appDebugIDs(of: read.resolved, appBinaries: appBinaries, symbolless: symbolless)
-            .map {
-              NamedDebugID(
-                $0.debugID, binary: $0.binary.map { bounded($0, to: maxBinaryNameBytes) })
-            }, to: waiting.releaseID)
+            .map(\.withItsNameBounded), to: waiting.releaseID)
         step = .symbolicated(id, read, kept: kept)
       }
       return try settle(
@@ -195,7 +192,7 @@ extension Service {
     case .unsymbolicated(let missing):
       keeps = keepsBody(
         reportsInRelease: try tx.countUnsymbolicated(
-          report, missing: missing, enough: keepFirstPerRelease + 1),
+          report, missing: missing.map(\.withItsNameBounded), enough: keepFirstPerRelease + 1),
         keptThisHour: try tx.read.keptUnsymbolicatedBodies(
           of: report.releaseID, inHourOf: report.receivedAt, besides: report.id,
           enough: keepPerHour))
@@ -213,5 +210,12 @@ extension Service {
       try tx.dropBodyAndContext(of: report.id)
     }
     return !keeps
+  }
+}
+
+extension NamedDebugID {
+  /// With its binary's name at `maxBinaryNameBytes` at the most, as it is stored.
+  fileprivate var withItsNameBounded: NamedDebugID {
+    NamedDebugID(debugID, binary: binary.map { bounded($0, to: maxBinaryNameBytes) })
   }
 }

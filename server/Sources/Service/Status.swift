@@ -106,15 +106,16 @@ func standingLines(_ tx: ReadTx, of projects: [DeployedProject], now: Timestamp)
   let fixed = try tx.fixedFindings()
   let week = now.adding(-untrackedWeek).minute...now.minute
   let facts = try projects.map { project, services in
-    let gaps = try setupGaps(of: project.id, tx)
+    let releases = try productionReleases(of: project.id, tx, now: now)
+    let gaps = setupGaps(of: releases)
     return ProjectFacts(
       slug: project.slug,
       services: try services.map { service, newest in
         ServiceFacts(
           name: service.name, lastBatchAt: service.lastBatchAt, hasDeploy: newest != nil,
-          unregistered: unregistered(gaps, of: service.name, project: project.slug),
+          unregistered: unregistered(gaps.rows, of: service.name, project: project.slug),
           unsymbolicatedWeek: try tx.unsymbolicated(
-            service: service.id, minutes: week, gaps: missingFiles(gaps, of: service.name)
+            service: service.id, of: project.id, minutes: week
           ).map {
             UnsymbolicatedWeek(
               errors: $0.errors, missing: $0.missing, awaited: $0.awaited,
@@ -127,7 +128,7 @@ func standingLines(_ tx: ReadTx, of projects: [DeployedProject], now: Timestamp)
           rowsByDay: try tx.rowsByDay(of: service.id, from: now.day - 1),
           fullOfNewReleases: try [now.day, now.day - 1].first { day in
             try tx.unregisteredReleases(of: service.id, madeOn: day) >= maxNewReleasesPerDay
-          })
+          }, fullReleases: fullReleases(releases, of: service.name))
       },
       fixes: fixed.filter { $0.projectID == project.id }.map {
         FixFacts(
@@ -162,9 +163,13 @@ private func unregistered(_ gaps: [Gap], of service: String, project: String)
   }
 }
 
-/// The symbol files a release step of the service still owes.
-private func missingFiles(_ gaps: [Gap], of service: String) -> [DebugID] {
-  gaps.compactMap { gap in
-    if case .noSymbolFile(service, _, _, let file, _) = gap { file } else { nil }
+/// The service's releases that hold as many debug ids as one may, nil of none.
+private func fullReleases(_ releases: [ProductionRelease], of service: String)
+  -> Listed<ReleaseName>?
+{
+  let full = releases.filter { $0.isFull && $0.service == service }.map {
+    ReleaseName(version: $0.version, build: $0.build)
   }
+  return full.isEmpty
+    ? nil : Listed(full.suffix(maxNewestNames).reversed(), of: full.count)
 }

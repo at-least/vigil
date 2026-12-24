@@ -199,7 +199,8 @@ func aClientsTextInTheStatusEndsNoFieldAndBeginsNoLine(crafted: String) throws {
     (
       .unsymbolicated(place, week),
       #"unsymbolicated shop api "elf c0ffee" in no group and no finding: 2 errors of 7 days, which lacked 1 symbol "#
-        + "file, 1 still missing: vigil brief --id setup-shop lists them, each with its step, as many as a brief holds"
+        + "file, 1 still missing: vigil brief --id setup-shop lists those among the first 1000 debug ids of their "
+        + "release, each with its step, as many as a brief holds"
     ),
     (.tooManyOperationNames(place, newest: ["GET /a/1", "b"]), #"api "GET /a/1","b" past 200 "#),
     // rounded down, as the rows are to stay under
@@ -212,6 +213,13 @@ func aClientsTextInTheStatusEndsNoFieldAndBeginsNoLine(crafted: String) throws {
     (
       past(nil),
       "no rate holds them, as 1100000 are reports, problems from outside the sample, a process's own"
+    ),
+    (
+      .tooManyDebugIDs(place, Listed([ReleaseName(version: "3.0", build: "9")], of: 2)),
+      #"tooManyDebugIDs shop api "3.0 (9)" 2 releases, the last met named, with 1000 debug ids, the most that vigil "#
+        + "keeps of one: any other id that a call named of them was left out, so a symbol file that only such an id is of is "
+        + "in no gap of the setup item, though errors may lack it. Anyone who has the app can send made-up ids. Upload the "
+        + "symbol files of a release you made whether a gap names them or not"
     ),
     (
       .tooManyNewReleases(place, day: now.day),
@@ -442,8 +450,8 @@ private func evidence(
     line(awaited: 1)
       == #"unsymbolicated shop api "elf file1","elf file2","elf file3" in no group and no finding: 7 errors of 7 days, "#
       + "which lacked 5 symbol files, the first of them named, those still missing first, 1 still missing: vigil brief "
-      + "--id setup-shop lists them, each with its step, "
-      + "as many as a brief holds")
+      + "--id setup-shop lists those among the first 1000 debug ids of their release, each with its step, as many as a "
+      + "brief holds")
   // some missing and some not, however few
   let fewer = line(2, awaited: 1)
   #expect(
@@ -466,7 +474,7 @@ private func evidence(
   let both = line(awaited: 1, unreadable: ReportID(rawValue: 7))
   #expect(
     both.hasSuffix(
-      "vigil brief --id setup-shop lists them, each with its step, as many as a brief holds"
+      "of their release, each with its step, as many as a brief holds"
         + unreadable), "\(both)")
 }
 
@@ -484,7 +492,7 @@ private func evidence(
   #expect(
     some.contains(
       "which lacked at least 30 symbol files, the first of them named, those still missing first, at least 20 still "
-        + "missing: vigil brief --id setup-shop lists them"), "\(some)")
+        + "missing: vigil brief --id setup-shop lists those"), "\(some)")
   let none = line(30, isAtLeast: true, awaited: 0)
   #expect(
     none.contains(

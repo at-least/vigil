@@ -1,33 +1,42 @@
 import AgentAnswers
 import Brief
-import Domain
+public import Domain
 import Findings
 import Setup
 import Store
 
 extension Service {
   /// The brief of a finding (its number) or of a project's setup item (`setup-<slug>`), as Markdown.
-  public func brief(_ id: String) async throws(QueryRefusal) -> String {
+  public func brief(_ id: String, now: Timestamp) async throws(QueryRefusal) -> String {
     if id.hasPrefix(setupPrefix) {
       let slug = String(id.dropFirst(setupPrefix.count))
       let setup = try await query { tx -> SetupBrief? in
         guard let project = try tx.project(slug: slug) else { return nil }
-        let gaps = try setupGaps(of: project.id, tx)
+        let releases = try productionReleases(of: project.id, tx, now: now)
+        let gaps = setupGaps(of: releases)
         let kept = try tx.keptUngroupedReports(project: project.id, limit: lackingSearchLimit)
-        return SetupBrief(project: slug, gaps: gaps, lacking: lacking(gaps, among: kept))
+        return SetupBrief(
+          project: slug, gaps: gaps, lacking: lacking(gaps.rows.prefix(maxGaps), among: kept),
+          full: releases.filter(\.isFull).map {
+            FullRelease(
+              service: $0.service, release: ReleaseName(version: $0.version, build: $0.build))
+          })
       }
       guard let setup else { throw .noFinding(id) }
       return render(setup)
     }
     guard let number = Int64(id) else { throw .noFinding(id) }
-    guard let brief = try await query({ tx in try finding(FindingID(rawValue: number), tx) })
+    guard
+      let brief = try await query({ tx in
+        try finding(FindingID(rawValue: number), tx, now: now)
+      })
     else { throw .noFinding(id) }
     return render(brief)
   }
 }
 
 /// A finding's brief, read on one snapshot.
-private func finding(_ id: FindingID, _ tx: ReadTx) throws -> Brief? {
+private func finding(_ id: FindingID, _ tx: ReadTx, now: Timestamp) throws -> Brief? {
   guard let (finding, project) = try tx.findingOfProject(id) else { return nil }
   let log = try tx.findingLog(id, newest: maxLogEntries)
   func existing(_ deploy: DeployID) throws -> DeployFacts {
@@ -195,13 +204,11 @@ private func finding(_ id: FindingID, _ tx: ReadTx) throws -> Brief? {
       id: $0.id, subject: $0.subject, state: $0.state,
       release: try $0.state.verifiedBy.map { try existing($0).release })
   }
-  let gaps = try setupGaps(of: finding.projectID, tx).filter { gap in
-    switch gap {
-    case .notRegistered(let gapService, let version, let build),
-      .noSymbolFile(let gapService, let version, let build, _, _):
-      gapService == service && named.contains(ReleaseName(version: version, build: build))
-    }
-  }
+  let gaps = setupGaps(
+    of: try productionReleases(of: finding.projectID, tx, now: now).filter {
+      $0.service == service
+        && named.contains(ReleaseName(version: $0.version, build: $0.build))
+    })
   let rule = fixRule(of: finding.evidence, outcome: finding.groupOutcome)
   var unsettled: [UnsettledFix] = []
   if case .fixed(let commit, let declaredAt, _) = finding.state {
@@ -240,8 +247,9 @@ let lackingSearchLimit = 200
 
 /// For each missing symbol file of `gaps`, the newest `maxLackingReports` of `kept` (newest first) one of whose
 /// frames lacked it.
-func lacking(_ gaps: [Gap], among kept: [(id: ReportID, symbolication: Symbolication)]) -> [Lacking]
-{
+func lacking(
+  _ gaps: some Sequence<Gap>, among kept: [(id: ReportID, symbolication: Symbolication)]
+) -> [Lacking] {
   var files: [DebugID] = []
   for gap in gaps {
     if case .noSymbolFile(_, _, _, let file, _) = gap, !files.contains(file) {

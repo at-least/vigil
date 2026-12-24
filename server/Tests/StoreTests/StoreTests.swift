@@ -689,10 +689,12 @@ let launch = ReportLaunch(
           counts: true, launch: launch, attempts: 0, unendedReadings: 0)
       }
       return [
-        try tx.countUnsymbolicated(report(1, minutesLater: 0), missing: [library], enough: 9),
-        try tx.countUnsymbolicated(report(2, minutesLater: 0), missing: [library], enough: 9),
         try tx.countUnsymbolicated(
-          report(3, minutesLater: 5), missing: [library, mapping], enough: 9),
+          report(1, minutesLater: 0), missing: [named(library)], enough: 9),
+        try tx.countUnsymbolicated(
+          report(2, minutesLater: 0), missing: [named(library)], enough: 9),
+        try tx.countUnsymbolicated(
+          report(3, minutesLater: 5), missing: [named(library), named(mapping)], enough: 9),
       ]
     }
     #expect(counted == [1, 2, 3])
@@ -736,7 +738,7 @@ let launch = ReportLaunch(
         try tx.db.execute(
           """
           INSERT INTO unsymbolicated_minutes (release_id, minute, missing, count)
-          VALUES (\(release.rawValue), \(index), \(try storedJSON(Listed([file, files[0]].sorted(), of: 2))), 3)
+          VALUES (\(release.rawValue), \(index), \(try storedJSON(Listed([file, files[0]].sorted().map { named($0) }, of: 2))), 3)
           """)
       }
       return try tx.read.unsymbolicated(release: release, minutes: 0...Int64(files.count))
@@ -769,10 +771,16 @@ private func withUnsymbolicatedErrors(
           releaseID: ReleaseID(rawValue: release), instance: "i", receivedAt: now,
           kind: .androidExit, blobKey: "r", counts: true, launch: launch, attempts: 0,
           unendedReadings: 0)
-        _ = try tx.countUnsymbolicated(report, missing: missing.sorted(), enough: 9)
+        _ = try tx.countUnsymbolicated(
+          report, missing: missing.sorted().map { named($0) }, enough: 9)
       }
     }
   }
+}
+
+/// The file as a frame of `binary` lacks it.
+private func named(_ file: DebugID, binary: String? = "libshop.so") -> NamedDebugID {
+  NamedDebugID(file, binary: binary)
 }
 
 private func files(_ ids: ClosedRange<Int>) -> [DebugID] {
@@ -790,16 +798,23 @@ private func files(_ ids: ClosedRange<Int>) -> [DebugID] {
     }
     try count(files(1...30), 1)
     try count(files(1...30), 1)
-    let named = files(1...maxMissingListed)
-    try lookSees(LackedFiles(named, of: 30, isAtLeast: true))
+    let first = files(1...maxMissingListed)
+    try lookSees(LackedFiles(first, of: 30, isAtLeast: true))
     let stored: Int? = try tx.db.value(
       "SELECT MAX(length(json(missing))) FROM unsymbolicated_minutes")
-    #expect(try stored == storedJSON(Listed(named, of: 30)).count)
+    let listed = Listed(first.map { named($0) }, of: 30)
+    #expect(try stored == storedJSON(listed).count)
     // ten that an error beside it lacked: some of them may be the ten that the first row counts and does not name
     try count(files(31...40), 1)
-    try lookSees(LackedFiles(named, of: 30, isAtLeast: true))
+    try lookSees(LackedFiles(first, of: 30, isAtLeast: true))
+    func upload(_ files: [DebugID]) throws {
+      for file in files {
+        try tx.upsertSymbolFile(project: project, debugID: file, blobKey: "s", at: now)
+      }
+    }
+    try upload(files(1...39))
     let week = try #require(
-      try tx.read.unsymbolicated(service: service, minutes: minutes, gaps: files(40...41)))
+      try tx.read.unsymbolicated(service: service, of: project, minutes: minutes))
     #expect(week.errors == 3)
     #expect(
       week.missing
@@ -808,7 +823,8 @@ private func files(_ ids: ClosedRange<Int>) -> [DebugID] {
       "the one still missing first")
     #expect(week.awaited == 1)
     #expect(week.lastMinute == now.minute)
-    let uploaded = try tx.read.unsymbolicated(service: service, minutes: minutes, gaps: [])
+    try upload(files(40...40))
+    let uploaded = try tx.read.unsymbolicated(service: service, of: project, minutes: minutes)
     #expect(uploaded?.awaited == 0)
     #expect(uploaded?.missing.isAtLeast == true)
   }
@@ -824,10 +840,84 @@ private func files(_ ids: ClosedRange<Int>) -> [DebugID] {
     #expect(
       try tx.read.unsymbolicated(release: ReleaseID(rawValue: 1), minutes: minutes).missing
         == lacked)
-    let week = try tx.read.unsymbolicated(
-      service: service, minutes: minutes, gaps: files(1...25))
+    let week = try tx.read.unsymbolicated(service: service, of: project, minutes: minutes)
     #expect(week?.missing == lacked)
     #expect(week?.awaited == 25, "those past the listed ones too")
+  }
+}
+
+/// A file is missing where the project has none of it and has not declared its binary symbol-less, whether its release had
+/// room for its id or not; one that two errors named by two binaries is one file, missing while one of the two is no
+/// declared one.
+@Test func aLackedFileIsMissingTillItIsUploadedOrItsBinaryDeclared() async throws {
+  try await withStore { store, _ in
+    try await store.write { tx in
+      _ = try tx.insertProject(slug: "a")
+      _ = try tx.ensureService(project: project, name: "android")
+      let release = try tx.ensureRelease(service: service, version: "1", build: "1", at: now)
+      let (shop, vendor, mapping) = (
+        DebugID(kind: .elf, id: "aa"), DebugID(kind: .elf, id: "bb"),
+        DebugID(kind: .r8Mapping, id: "cc")
+      )
+      for missing in [
+        [named(shop), named(vendor, binary: "libvendor.so")],
+        [named(vendor, binary: "libother.so"), named(mapping, binary: nil)],
+      ] {
+        _ = try tx.countUnsymbolicated(
+          WaitingReport(
+            id: ReportID(rawValue: 1), projectID: project, serviceID: service, releaseID: release,
+            instance: "i", receivedAt: now, kind: .androidExit, blobKey: "r", counts: true,
+            launch: launch, attempts: 0, unendedReadings: 0), missing: missing, enough: 9)
+      }
+      func lacked() throws -> String {
+        let week = try #require(
+          try tx.read.unsymbolicated(
+            service: service, of: project, minutes: now.minute...now.minute))
+        return
+          "\(week.awaited) of \(week.missing.rows.map(\.id).joined(separator: " ")), \(week.missing.count)"
+      }
+      #expect(try lacked() == "3 of aa bb cc, 3")
+      try tx.upsertSymbolFile(project: project, debugID: shop, blobKey: "s", at: now)
+      #expect(try lacked() == "2 of bb cc aa, 3")
+      _ = try tx.declareSymbolless("libvendor.so", project: project, reason: "x", at: now)
+      #expect(try lacked() == "2 of bb cc aa, 3")
+      _ = try tx.declareSymbolless("libother.so", project: project, reason: "x", at: now)
+      #expect(try lacked() == "1 of cc aa bb, 3")
+    }
+  }
+}
+
+/// Any copy of an app may name as many ids of a release as it is kept with: they are counted, and the first few alone read.
+@Test func aReleasesMissingFilesAreCountedAndTheFirstOfThemListed() async throws {
+  try await withStore { store, _ in
+    try await store.write { tx in
+      _ = try tx.insertProject(slug: "a")
+      _ = try tx.ensureService(project: project, name: "android")
+      let all = files(1...maxDebugIDsPerRelease)
+      let full = try tx.ensureRelease(service: service, version: "1", build: "1", at: now)
+      _ = try tx.addDebugIDs(all.map { named($0) }, to: full)
+      let other = try tx.ensureRelease(
+        service: service, version: "2", build: "1", at: now.adding(86_400_000_000))
+      _ = try tx.addDebugIDs(
+        [named(all[0]), named(all[1], binary: nil), named(all[2], binary: "libvendor.so")],
+        to: other)
+      // one that no production install ran and that named nothing
+      _ = try tx.ensureRelease(service: service, version: "3", build: "1", at: now)
+      try tx.upsertSymbolFile(project: project, debugID: all[0], blobKey: "s", at: now)
+      _ = try tx.declareSymbolless("libvendor.so", project: project, reason: "x", at: now)
+      func releases(from day: Int64) throws -> [ProductionRelease] {
+        try tx.read.productionReleases(project: project, missing: 3, seenFrom: day)
+      }
+      let found = try releases(from: now.day)
+      #expect(found.map(\.version) == ["1", "2"])
+      let firstOfFull = all[1...3].map { named($0) }
+      #expect(
+        found.map(\.missing) == [
+          Listed(firstOfFull, of: maxDebugIDsPerRelease - 1), [named(all[1], binary: nil)],
+        ])
+      #expect(found.map(\.isFull) == [true, false])
+      #expect(try releases(from: now.day + 1).map(\.isFull) == [false, false], "no call named it")
+    }
   }
 }
 
@@ -1413,7 +1503,36 @@ private func files(_ ids: ClosedRange<Int>) -> [DebugID] {
       ] + ofYetToJudge + [
         "SEARCH error_minutes USING COVERING INDEX sqlite_autoindex_error_minutes_1 (group_id=? AND release_id=? AND minute>?)"
       ]
+    let ofMissingFiles = [
+      "CORRELATED",
+      "SEARCH symbol_files USING COVERING INDEX sqlite_autoindex_symbol_files_1 (project_id=? AND kind=? AND debug_id=?)",
+      "CORRELATED",
+      "SEARCH symbolless_binaries USING COVERING INDEX sqlite_autoindex_symbolless_binaries_1 (project_id=? AND name=?)",
+    ]
+    let ofDebugIDs =
+      ["CORRELATED", "SEARCH ids USING PRIMARY KEY (release_id=?)"] + ofMissingFiles
     let whole: [(query: SQL, plan: [String])] = [
+      (
+        lackedFilesQuery(
+          by: ofItsWeek, first: isMissingLackedFile(of: project), limit: maxMissingListed),
+        [
+          "MATERIALIZE",
+          "SEARCH unsymbolicated_minutes USING COVERING INDEX sqlite_autoindex_unsymbolicated_minutes_1 (release_id=? AND minute>? AND minute<?)",
+          "LIST",
+          "SEARCH releases USING COVERING INDEX sqlite_autoindex_releases_1 (service_id=?)",
+          "SCAN file VIRTUAL TABLE INDEX 3:", "SCAN lacked",
+        ] + ofMissingFiles + ["SCAN told", "SCAN (subquery-7)"]
+      ),
+      (
+        productionReleasesQuery(project, missing: 20, seenFrom: 1),
+        [
+          ofServices, "SEARCH releases USING INDEX sqlite_autoindex_releases_1 (service_id=?)",
+          "SEARCH deploys USING INDEX sqlite_autoindex_deploys_1 (release_id=?) LEFT-JOIN",
+          "CORRELATED",
+          "SEARCH release_installs USING COVERING INDEX sqlite_autoindex_release_installs_1 (release_id=?)",
+          "SCAN (subquery-10)",
+        ] + ofDebugIDs + ofDebugIDs + ["SCAN (subquery-6)"]
+      ),
       (
         dueDeployQuery(DeployID(rawValue: 1)),
         ["deploys", "releases", "services"].map {

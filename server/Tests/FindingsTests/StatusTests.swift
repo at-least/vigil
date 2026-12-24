@@ -19,7 +19,7 @@ private func sending(
       ServiceFacts(
         name: "ios", lastBatchAt: now.adding(-secondsAgo * 1_000_000), hasDeploy: hasDeploy,
         unregistered: nil, unsymbolicatedWeek: nil, newestPastTheNames: nil, rowsByDay: [],
-        fullOfNewReleases: nil)
+        fullOfNewReleases: nil, fullReleases: nil)
     ], fixes: fixes, setupGaps: setupGaps)
 }
 
@@ -39,6 +39,14 @@ private func sending(
     standingStatus(backlog: quiet, projects: [project], now: now) == [
       .tooManyNewReleases(ios, day: now.day - 1)
     ])
+}
+
+@Test func releasesFullOfDebugIDsAreAStatusLine() {
+  var project = sending("shop")
+  let full: Listed = [ReleaseName(version: "2.0", build: "212")]
+  project.services[0].fullReleases = full
+  #expect(
+    standingStatus(backlog: quiet, projects: [project], now: now) == [.tooManyDebugIDs(ios, full)])
 }
 
 /// Rows sampled at `rate`, beside `others` that come whatever it is.
@@ -220,7 +228,8 @@ private func rows(_ sampled: Int, at rate: SamplingRate, others: Int = 0) -> Row
       ServiceFacts(
         name: "api", lastBatchAt: nil, hasDeploy: false, unregistered: nil,
         unsymbolicatedWeek: .none,
-        newestPastTheNames: nil, rowsByDay: [], fullOfNewReleases: nil)
+        newestPastTheNames: nil, rowsByDay: [], fullOfNewReleases: nil,
+        fullReleases: nil)
     ], fixes: [], setupGaps: 0)
   let stale = FixFacts(
     finding: FindingID(rawValue: 2), rule: .anyEvent, commit: commit,

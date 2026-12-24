@@ -11,14 +11,13 @@ public struct ReleaseFacts: Equatable, Sendable {
   public var isRegistered: Bool
   /// An app's, live before its service's newest deploy was made.
   public var isReplaced: Bool
-  /// The debug ids of the app's own the release named, sorted, each with its binary's file name when a frame said it.
-  public var debugIDs: [NamedDebugID]
-  /// Those of `debugIDs` a symbol file answers.
-  public var uploaded: [DebugID]
+  /// The debug ids of the app's own the release named that have no symbol file, and whose binary is not declared
+  /// symbol-less: the first of them, sorted, each with its binary's file name when a frame said it, and how many there are.
+  public var missing: Listed<NamedDebugID>
 
   public init(
     service: String, version: String, build: String, isLive: Bool, isRegistered: Bool,
-    isReplaced: Bool, debugIDs: [NamedDebugID], uploaded: [DebugID]
+    isReplaced: Bool, missing: Listed<NamedDebugID>
   ) {
     self.service = service
     self.version = version
@@ -26,8 +25,20 @@ public struct ReleaseFacts: Equatable, Sendable {
     self.isLive = isLive
     self.isRegistered = isRegistered
     self.isReplaced = isReplaced
-    self.debugIDs = debugIDs
-    self.uploaded = uploaded
+    self.missing = missing
+  }
+}
+
+/// A release that holds as many debug ids as one may (`maxDebugIDsPerRelease`): what else names one of it is left out, so a
+/// file of the app's own that only such an id is of is in no gap.
+public struct FullRelease: Equatable, Sendable {
+  /// The release's service's name.
+  public var service: String
+  public var release: ReleaseName
+
+  public init(service: String, release: ReleaseName) {
+    self.service = service
+    self.release = release
   }
 }
 
@@ -41,10 +52,10 @@ public enum Gap: Equatable, Sendable {
   case noSymbolFile(service: String, version: String, build: String, DebugID, binary: String?)
 }
 
-/// The gaps of a project's production releases, in the order given, a release's registration before its files. An
-/// id of a binary among `symbolless`, the project's declared symbol-less binaries, is no gap.
-public func gaps(_ releases: [ReleaseFacts], symbolless: [String]) -> [Gap] {
-  releases.flatMap { release -> [Gap] in
+/// The gaps of a project's production releases, in the order given, a release's registration before its files, and how many
+/// there are with the missing files that a release counts and does not list.
+public func gaps(_ releases: [ReleaseFacts]) -> Listed<Gap> {
+  let listed = releases.flatMap { release -> [Gap] in
     // an app's old release registered now would be its newest deploy; and a version that made-up calls named leaves the
     // list at the app's next deploy
     let isOwed =
@@ -56,16 +67,15 @@ public func gaps(_ releases: [ReleaseFacts], symbolless: [String]) -> [Gap] {
       release.isLive && !release.isRegistered && isOwed
       ? [.notRegistered(service: release.service, version: release.version, build: release.build)]
       : []
-    let files = release.debugIDs.filter { named in
-      !release.uploaded.contains(named.debugID)
-        && !(named.binary.map(symbolless.contains) ?? false)
-    }.map {
+    let files = release.missing.rows.map {
       Gap.noSymbolFile(
         service: release.service, version: release.version, build: release.build, $0.debugID,
         binary: $0.binary)
     }
     return registration + files
   }
+  let unlisted = releases.reduce(0) { $0 + $1.missing.count - $1.missing.rows.count }
+  return Listed(listed, of: listed.count + unlisted)
 }
 
 extension Gap {

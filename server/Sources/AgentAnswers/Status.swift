@@ -518,8 +518,9 @@ private struct StandingLine {
             + (missing.isAtLeast
               ? ". An error lacked more files than vigil keeps the names of, and whether those are missing is not known"
               : "")
-          : ", \(atLeast)\(unread.awaited) still missing: vigil brief --id \(setupPrefix)\(place.project) lists them, "
-            + "each with its step, as many as a brief holds")
+          : ", \(atLeast)\(unread.awaited) still missing: vigil brief --id \(setupPrefix)\(place.project) lists "
+            + "those among the first \(maxDebugIDsPerRelease) debug ids of their release, each with its step, as many as a "
+            + "brief holds")
         + (unread.newestUnreadable.map {
           ". A file that was there could not be read, and until that is mended it may leave its release's later crashes "
             + "unread too: vigil event --id \($0.rawValue), the newest error it left unread, says why (does_not_parse, "
@@ -555,6 +556,17 @@ private struct StandingLine {
         + "registered, the most of a day: until it was over, each call that named one more was answered 429, which an SDK "
         + "sends again. Anyone who has the app can send made-up versions. A release you made is taken at once when it is "
         + "registered, as its release step does"
+    case .tooManyDebugIDs(let place, let releases):
+      name = "tooManyDebugIDs"
+      self.place = place
+      names = releases.rows.map { releaseText(version: $0.version, build: $0.build) }
+      let isOne = releases.count == 1
+      words =
+        "\(counted(releases.count, "release"))\(releases.count > releases.rows.count ? ", the last met named," : "") "
+        + "with \(maxDebugIDsPerRelease) debug ids, the most that vigil keeps of one: any other id that a call named of "
+        + "\(isOne ? "it" : "them") was left out, so a symbol file that only such an id is of is in no gap of the setup "
+        + "item, though errors may lack it. Anyone who has the app can send made-up ids. Upload the symbol files of a "
+        + "release you made whether a gap names them or not"
     case .unsettledFix(let place, let finding, let commit, let declaredAt, let unsettled):
       name = "unsettledFix"
       self.place = place

@@ -195,7 +195,7 @@ extension Routes {
       return .lines(try await findings(arguments, now: now))
     case .brief:
       do {
-        return .markdown(try await service.brief(arguments["id"] ?? ""))
+        return .markdown(try await service.brief(arguments["id"] ?? "", now: now))
       } catch {
         throw words(error, narrower: [])
       }

@@ -73,7 +73,7 @@ public struct DebugID: Hashable, Sendable, Codable, Comparable {
 
 /// The most debug ids a release is kept with, the first that its launches and reports name: an app has one for each binary of
 /// its own, of which `maxAppBinaries` are kept, so this is twice those. Any copy of an app may name others without end, and
-/// a setup item's brief reads them all. A guess, measured on no app.
+/// `status` and a setup item count those with no symbol file. A guess, measured on no app.
 public let maxDebugIDsPerRelease = 1_000
 
 /// The most releases of an app that its calls make in a day (UTC) while nobody registers them: an app has some a day at the

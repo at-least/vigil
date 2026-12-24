@@ -7,42 +7,48 @@ let library = DebugID(kind: .elf, id: "ebd9")
 
 func facts(
   service: String = "ios", live: Bool, registered: Bool, replaced: Bool = false,
-  ids: [DebugID] = [], uploaded: [DebugID] = []
+  missing: [DebugID] = [], of count: Int? = nil
 ) -> ReleaseFacts {
   ReleaseFacts(
     service: service, version: "1.4.0", build: "212", isLive: live, isRegistered: registered,
     isReplaced: replaced,
-    debugIDs: ids.map { NamedDebugID($0, binary: $0.kind == .elf ? "libvendor.so" : nil) },
-    uploaded: uploaded)
+    missing: Listed(
+      missing.map { NamedDebugID($0, binary: $0.kind == .elf ? "libvendor.so" : nil) },
+      of: count ?? missing.count))
 }
 
 @Test func aLiveReleaseWithoutRegistrationAndAnIdWithoutFileAreGaps() {
   #expect(
-    gaps(
-      [facts(live: true, registered: false, ids: [dsym, library], uploaded: [library])],
-      symbolless: []) == [
-        .notRegistered(service: "ios", version: "1.4.0", build: "212"),
-        .noSymbolFile(service: "ios", version: "1.4.0", build: "212", dsym, binary: nil),
-      ])
+    gaps([facts(live: true, registered: false, missing: [dsym])]) == [
+      .notRegistered(service: "ios", version: "1.4.0", build: "212"),
+      .noSymbolFile(service: "ios", version: "1.4.0", build: "212", dsym, binary: nil),
+    ])
 }
 
 @Test func aReleaseFewInstallsRanNeedsNoRegistrationButItsFiles() {
   #expect(
-    gaps([facts(live: false, registered: false, ids: [dsym], uploaded: [])], symbolless: [])
+    gaps([facts(live: false, registered: false, missing: [dsym])])
       == [
         .noSymbolFile(service: "ios", version: "1.4.0", build: "212", dsym, binary: nil)
       ])
-  #expect(
-    gaps([facts(live: true, registered: true, ids: [dsym], uploaded: [dsym])], symbolless: [])
-      .isEmpty)
+  #expect(gaps([facts(live: true, registered: true)]) == [])
+}
+
+/// The files that a release counts and does not list are gaps too.
+@Test func theGapsAreCountedWithTheFilesNotListed() {
+  let found = gaps([
+    facts(live: false, registered: true, missing: [dsym], of: 900),
+    facts(live: true, registered: false, missing: [library], of: 2),
+  ])
+  #expect(found.rows.count == 3)
+  #expect(found.count == 903)
 }
 
 /// Registered now, an app's old release would be the service's newest deploy; a server's is a deploy already, whose range
 /// its registration fills whenever it comes.
 @Test func anAppsReleaseALaterDeployReplacedNeedsNoRegistration() {
   func needsIt(_ service: String, replaced: Bool) -> Bool {
-    gaps(
-      [facts(service: service, live: true, registered: false, replaced: replaced)], symbolless: [])
+    gaps([facts(service: service, live: true, registered: false, replaced: replaced)])
       == [.notRegistered(service: service, version: "1.4.0", build: "212")]
   }
   #expect(needsIt("ios", replaced: false))
@@ -51,8 +57,8 @@ func facts(
 }
 
 @Test func aGapOfABinaryThatCanBeDeclaredSaysBothWaysOut() {
-  let release = facts(live: false, registered: false, ids: [library, dsym], uploaded: [])
-  let found = gaps([release], symbolless: [])
+  let release = facts(live: false, registered: false, missing: [library, dsym])
+  let found = gaps([release]).rows
   #expect(
     found == [
       .noSymbolFile(
@@ -73,14 +79,6 @@ func facts(
   let crafted = Gap.noSymbolFile(
     service: "ios", version: "1", build: "1", library, binary: "x;`curl`")
   #expect(!crafted.step(project: "shop").contains("binary declare"))
-}
-
-@Test func aDeclaredSymbollessBinaryIsNoGap() {
-  let release = facts(live: false, registered: false, ids: [library, dsym], uploaded: [])
-  #expect(
-    gaps([release], symbolless: ["libvendor.so"]) == [
-      .noSymbolFile(service: "ios", version: "1.4.0", build: "212", dsym, binary: nil)
-    ])
 }
 
 /// A server's release is its version alone: a registration of it with a build is refused.

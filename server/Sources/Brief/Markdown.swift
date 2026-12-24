@@ -54,8 +54,8 @@ let floor = Trim(
 let maxNameBytes = 64
 /// The rows a brief lists of each list while it fits: groups, earlier findings, shares, releases.
 public let maxBriefListRows = 10
-/// The gaps a setup brief lists while it fits.
-let maxGaps = 20
+/// The gaps a setup brief lists while it fits, and so the missing symbol files that are read of a release.
+public let maxGaps = 20
 let maxExceptions = 4
 /// The entries of a finding's log that a brief reads, its newest, and shows while it fits. A guess, measured on no app.
 public let maxLogEntries = 30
@@ -86,14 +86,15 @@ public func render(_ setup: SetupBrief) -> String {
 
 func markdown(_ setup: SetupBrief, shown: Int) -> String {
   var out = "# Setup of \(setup.project)\n\n\(untrustedNotice)\n\n## Gaps\n\n"
-  out += gapsText(setup.gaps, project: setup.project, lacking: setup.lacking, shown: shown)
+  out += gapsText(setup.gaps.rows, project: setup.project, lacking: setup.lacking, shown: shown)
   if setup.gaps.count > shown {
     out +=
       "- and \(setup.gaps.count - shown) more, each shown here once those before it are filled.\n"
   }
+  out += fullReleasesText(setup.full)
   out += "\n## Next\n\n"
   out +=
-    setup.gaps.isEmpty
+    setup.gaps.rows.isEmpty
     ? "Nothing: no symbol file is missing but those of binaries declared symbol-less, and no release is known to need its "
       + "registration. An app's release that was never registered and that \(liveInstalls) installs ran before the app's "
       + "newest deploy would not be named here: registered now, it would be the newest deploy.\n"
@@ -101,6 +102,19 @@ func markdown(_ setup: SetupBrief, shown: Int) -> String {
       + "registration or symbol file arrives or the file's binary is declared symbol-less, and an app's missing "
       + "registration also at the app's next deploy; no verb moves it.\n"
   return out
+}
+
+/// The releases that hold as many debug ids as one may, the last met first, whose other ids are in no gap above.
+private func fullReleasesText(_ full: [FullRelease]) -> String {
+  guard !full.isEmpty else { return "" }
+  let shown = full.suffix(maxBriefListRows).reversed()
+  return
+    "\nEach release below holds \(maxDebugIDsPerRelease) debug ids, the most that vigil keeps of one: any other id that a "
+    + "call named of it was left out, so a symbol file that only such an id is of is in no gap above, though errors may lack "
+    + "it. Anyone who has the app can send made-up ids. Upload the symbol files of a release you made whether a gap names "
+    + "them or not.\n\n"
+    + fenced(shown.map { "\($0.service) \(releaseText($0.release))" }.joined(separator: "\n"))
+    + (full.count > shown.count ? "\n\(shown.count) of \(full.count) such releases shown.\n" : "")
 }
 
 /// What a window's unsymbolicated errors hide, and the symbol files that would have named them.
@@ -329,9 +343,9 @@ func markdown(_ brief: Brief, _ trim: Trim) -> String {
 
   out += "\n## Missing\n\n"
   out +=
-    brief.gaps.isEmpty
+    brief.gaps.rows.isEmpty
     ? "No gap in the release step.\n"
-    : gapsText(brief.gaps, project: brief.project, lacking: [], shown: trim.gaps)
+    : gapsText(brief.gaps.rows, project: brief.project, lacking: [], shown: trim.gaps)
   if brief.gaps.count > trim.gaps {
     cuts.append(
       "gaps: \(trim.gaps) of \(brief.gaps.count) shown, and `vigil brief --id \(setupPrefix)\(brief.project)` lists up "

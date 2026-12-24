@@ -1,4 +1,5 @@
 public import AgentAnswers
+import Brief
 public import Domain
 import Findings
 public import Foundation
@@ -48,7 +49,9 @@ extension Service {
         }, isCut: isCut,
         setup: isCut
           ? []
-          : try projects.map { ($0.slug, try setupGaps(of: $0.id, tx).count) }.filter { $0.1 > 0 })
+          : try projects.map {
+            ($0.slug, setupGaps(of: try productionReleases(of: $0.id, tx, now: now)).count)
+          }.filter { $0.1 > 0 })
     }
   }
 
@@ -135,13 +138,21 @@ private func move(
   return state
 }
 
-/// The project's setup gaps, from its production releases and its declared symbol-less binaries as they are now.
-func setupGaps(of project: ProjectID, _ tx: ReadTx) throws -> [Gap] {
+/// The project's production releases as they are now, each with as many of its missing symbol files as a setup brief shows,
+/// and whether it holds as many debug ids as one may and was named in the last `untrackedWeek`.
+func productionReleases(of project: ProjectID, _ tx: ReadTx, now: Timestamp) throws
+  -> [ProductionRelease]
+{
+  try tx.productionReleases(
+    project: project, missing: maxGaps, seenFrom: now.adding(-untrackedWeek).day)
+}
+
+/// The setup gaps of the releases.
+func setupGaps(of releases: [ProductionRelease]) -> Listed<Gap> {
   gaps(
-    try tx.productionReleases(project: project).map {
+    releases.map {
       ReleaseFacts(
         service: $0.service, version: $0.version, build: $0.build, isLive: $0.isLive,
-        isRegistered: $0.isRegistered, isReplaced: $0.isReplaced, debugIDs: $0.debugIDs,
-        uploaded: $0.uploaded)
-    }, symbolless: try tx.symbollessBinaries(project: project).map(\.name))
+        isRegistered: $0.isRegistered, isReplaced: $0.isReplaced, missing: $0.missing)
+    })
 }

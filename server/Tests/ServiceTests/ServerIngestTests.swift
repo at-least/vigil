@@ -1103,7 +1103,7 @@ private func ingest(_ plan: IngestPlan, by service: Service) async throws -> Ing
           exposure: .whole(1),
           from: now.adding(-untrackedWeek), to: now), by: "vigil", at: now)
     }
-    let brief = try await service.brief("1")
+    let brief = try await service.brief("1", now: now)
     #expect(brief.contains("\n  \"Shop +0x23\""), "\(brief)")
     #expect(!brief.contains("\"UIKitCore +0x22\""), "\(brief)")
   }

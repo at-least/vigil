@@ -30,7 +30,7 @@ public struct Brief: Equatable, Sendable {
   /// The group's first read report and its newest, or the operation's first run and its newest, oldest first.
   public var samples: [Sample]
   /// The release step's gaps of the releases the brief names.
-  public var gaps: [Gap]
+  public var gaps: Listed<Gap>
   /// The `maxLogEntries` newest entries of the finding's log, oldest first, of all it has.
   public var log: Listed<LoggedEntry>
   /// What a window that holds its fix must show.
@@ -45,7 +45,7 @@ public struct Brief: Equatable, Sendable {
     state: FindingState, openedAt: Timestamp, opening: Opening, seenAgain: SeenAgain?,
     group: GroupFacts?,
     operation: OperationFacts?, earlier: Listed<EarlierFinding>,
-    crashesByGroup: Listed<GroupLine>, ranOn: Listed<Share>, samples: [Sample], gaps: [Gap],
+    crashesByGroup: Listed<GroupLine>, ranOn: Listed<Share>, samples: [Sample], gaps: Listed<Gap>,
     log: Listed<LoggedEntry>, fixTerms: FixTerms,
     unsettledFix: [UnsettledFix], unsettledReleases: [DeployRelease]
   ) {
@@ -429,14 +429,18 @@ public struct LoggedEntry: Equatable, Sendable {
 /// A project's setup item as an agent reads it.
 public struct SetupBrief: Equatable, Sendable {
   public var project: String
-  public var gaps: [Gap]
+  /// The first of them, `maxGaps` at the least where there are as many.
+  public var gaps: Listed<Gap>
   /// For a missing symbol file, the newest reports whose bodies are kept that lacked it.
   public var lacking: [Lacking]
+  /// The releases that hold as many debug ids as one may, by id.
+  public var full: [FullRelease]
 
-  public init(project: String, gaps: [Gap], lacking: [Lacking]) {
+  public init(project: String, gaps: Listed<Gap>, lacking: [Lacking], full: [FullRelease]) {
     self.project = project
     self.gaps = gaps
     self.lacking = lacking
+    self.full = full
   }
 }
 

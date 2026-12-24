@@ -499,7 +499,10 @@ let briefs: [(name: String, markdown: String)] = {
             Lacking(
               file: DebugID(kind: .machO, id: "3aa44474"),
               reports: [ReportID(rawValue: 9), ReportID(rawValue: 4)])
-          ]))
+          ],
+          full: (1...11).map {
+            FullRelease(service: "android", release: ReleaseName(version: "9.\($0)", build: "7"))
+          }))
     ),
   ]
 }()
@@ -664,10 +667,12 @@ private func holds(_ part: String, _ text: String) -> Bool {
         lines: .ofItsInstance(
           (0..<15).map { _ in SampleLine(at: at, severity: "info", message: long) }))
     },
-    gaps: (0..<1_000).map { _ in
-      Gap.noSymbolFile(
-        service: "ios", version: long, build: long, DebugID(kind: .machO, id: long), binary: binary)
-    },
+    gaps: Listed(
+      (0..<1_000).map { _ in
+        Gap.noSymbolFile(
+          service: "ios", version: long, build: long, DebugID(kind: .machO, id: long),
+          binary: binary)
+      }, of: 1_000),
     log: Listed(
       (0..<maxLogEntries).map {
         LoggedEntry(at: time(Int64($0)), author: agent.rawValue, entry: .note(long), release: nil)
@@ -1226,7 +1231,8 @@ func operationBrief(sampling sample: Sample) -> Brief {
 /// Each gap left out is counted, though nothing else is.
 @Test func aBriefSaysTheGapsItLeftOut() {
   var brief = groupBrief(.newError, opening: .untracked(untrackedWeek, since: nil))
-  brief.gaps = (0..<11).map { .notRegistered(service: "android", version: "\($0)", build: "1") }
+  brief.gaps = Listed(
+    (0..<11).map { .notRegistered(service: "android", version: "\($0)", build: "1") }, of: 11)
   let markdown = render(brief)
   #expect(
     markdown.contains(
@@ -1316,7 +1322,7 @@ func operationBrief(sampling sample: Sample) -> Brief {
 
 /// A project with no gap may have an app's release that was never registered and that a later deploy replaced.
 @Test func aSetupBriefWithNoGapSaysWhichUnregisteredReleaseItDoesNotName() {
-  let markdown = render(SetupBrief(project: "shop", gaps: [], lacking: []))
+  let markdown = render(SetupBrief(project: "shop", gaps: [], lacking: [], full: []))
   #expect(
     markdown.hasSuffix(
       "## Gaps\n\nNone.\n\n## Next\n\nNothing: no symbol file is missing but those of binaries "
@@ -1329,8 +1335,8 @@ func operationBrief(sampling sample: Sample) -> Brief {
 /// registration does stands where one is missing. No stranger sends as a server.
 @Test func theGapsOfAnAppAreFilledOnlyForReleasesOneMade() {
   let file = DebugID(kind: .machO, id: "file")
-  func said(_ gaps: [Gap]) -> (isWarned: Bool, saysWhatARegistrationDoes: Bool) {
-    let markdown = render(SetupBrief(project: "shop", gaps: gaps, lacking: []))
+  func said(_ gaps: Listed<Gap>) -> (isWarned: Bool, saysWhatARegistrationDoes: Bool) {
+    let markdown = render(SetupBrief(project: "shop", gaps: gaps, lacking: [], full: []))
     return (
       markdown.contains(
         "\n\nAnyone who has the app can send a made-up version, so fill only the gaps of releases you made: "
@@ -1343,8 +1349,8 @@ func operationBrief(sampling sample: Sample) -> Brief {
   #expect(said([ofAFile]) == (true, false))
   #expect(said([ofARelease]) == (true, true))
   #expect(said([ofAFile, ofARelease]) == (true, true))
-  let ofAServer = [
-    Gap.notRegistered(service: "api", version: "9", build: ""),
+  let ofAServer: Listed<Gap> = [
+    .notRegistered(service: "api", version: "9", build: ""),
     .noSymbolFile(service: "api", version: "9", build: "", file, binary: nil),
   ]
   #expect(said(ofAServer) == (false, false))
@@ -1353,16 +1359,17 @@ func operationBrief(sampling sample: Sample) -> Brief {
 /// A setup brief holds as many gaps as fit, and counts those it left out.
 @Test func aSetupBriefFitsItsBoundAndCountsTheGapsLeftOut() throws {
   let wide = String(repeating: "`", count: 5_000)
-  let gaps = (0..<40).map {
-    Gap.noSymbolFile(
-      service: "ios", version: "\($0)", build: wide, DebugID(kind: .machO, id: wide),
-      binary: String(repeating: "b", count: maxBinaryNameBytes))
-  }
-  let markdown = render(SetupBrief(project: "shop", gaps: gaps, lacking: []))
+  let gaps = Listed(
+    (0..<40).map {
+      Gap.noSymbolFile(
+        service: "ios", version: "\($0)", build: wide, DebugID(kind: .machO, id: wide),
+        binary: String(repeating: "b", count: maxBinaryNameBytes))
+    }, of: 940)
+  let markdown = render(SetupBrief(project: "shop", gaps: gaps, lacking: [], full: []))
   #expect(markdown.utf8.count <= maxBriefBytes)
   let shown = markdown.split(separator: "\n").count { $0.hasPrefix("- No symbol file: ") }
   #expect((2..<maxGaps).contains(shown))
-  #expect(markdown.contains("\n- and \(40 - shown) more, each shown here once "), "\(markdown)")
+  #expect(markdown.contains("\n- and \(940 - shown) more, each shown here once "), "\(markdown)")
 }
 
 /// A deploy's look that saw a crash again and found no rise of it brought no suspect. The newest is said with its release
@@ -1629,7 +1636,7 @@ func operationBrief(sampling sample: Sample) -> Brief {
         entry: .note(String(repeating: "n", count: 4_000)), release: nil)
     })
   brief.samples = [one]
-  brief.gaps = Array(repeating: brief.gaps[0], count: 3)
+  brief.gaps = Listed(Array(repeating: brief.gaps.rows[0], count: 3), of: 3)
   let markdown = render(brief)
   #expect(markdown.utf8.count <= maxBriefBytes)
   #expect(markdown.contains("\n### Report 57, "), "\(markdown)")
