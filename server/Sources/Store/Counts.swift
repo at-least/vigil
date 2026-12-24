@@ -92,8 +92,9 @@ extension WriteTx {
     guard isCounted == 1 else { return nil }
     return try db.row(
       """
-      INSERT INTO groups (service_id, fingerprint, title, outcome, first_release_id, seen_day)
-      VALUES (\(service.rawValue), \(fingerprint), \(title), \(outcome.rawValue), \(release.rawValue), \(now.day))
+      INSERT INTO groups (service_id, fingerprint, title, outcome, first_release_id, made_at, seen_day)
+      VALUES (\(service.rawValue), \(fingerprint), \(title), \(outcome.rawValue), \(release.rawValue),
+      \(now.rawValue), \(now.day))
       RETURNING id
       """)?.raw("id")
   }

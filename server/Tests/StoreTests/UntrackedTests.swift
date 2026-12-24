@@ -28,8 +28,8 @@ private func fill(_ tx: borrowing WriteTx, groups: Int) throws {
   try tx.db.execute(
     """
     WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < \(groups))
-    INSERT INTO groups (service_id, fingerprint, title, outcome, first_release_id, seen_day)
-    SELECT 1, i, 't', iif(i % 2, 'crash', 'loggedError'), 1, 1 FROM n
+    INSERT INTO groups (service_id, fingerprint, title, outcome, first_release_id, made_at, seen_day)
+    SELECT 1, i, 't', iif(i % 2, 'crash', 'loggedError'), 1, 1, 1 FROM n
     """)
   try tx.db.execute(
     "INSERT INTO error_minutes SELECT id, 1, \(now.minute - 1), id FROM groups")

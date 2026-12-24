@@ -197,6 +197,7 @@ let schema: [SQL] = [
     "outcome" TEXT NOT NULL,
     "first_release_id" INTEGER NOT NULL REFERENCES "releases"("id") ON DELETE CASCADE,
     "first_release_is_swept" INTEGER NOT NULL DEFAULT 0,
+    "made_at" INTEGER NOT NULL,
     "seen_day" INTEGER NOT NULL,
     UNIQUE ("service_id", "fingerprint")
   )

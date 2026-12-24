@@ -208,16 +208,21 @@ func markdown(_ brief: Brief, _ trim: Trim) -> String {
   let unreadBefore = brief.group?.unreadBefore.rows ?? []
   let pastTheDaysGroups = brief.group?.pastTheDaysGroupsBefore.rows ?? []
   if let deploy = brief.opening.look?.deploy {
-    if !unreadBefore.isEmpty || !pastTheDaysGroups.isEmpty {
-      out +=
-        "No commit of this deploy is a suspect yet: the error may be older than its release (Subject, below, says "
-        + "which earlier errors are in no group). What follows is only what the deploy brought.\n\n"
-    }
     switch deploy.range {
     case .known(let commits) where commits.isEmpty:
       out += "None: the deploy's registration holds no commit after the previous deploy's.\n"
     case .known(let commits):
-      out += "The commits the deploy brought, newest first:\n\n"
+      let olderErrors = [
+        pastTheDaysGroups.isEmpty
+          ? nil : "came when their day had made its \(maxNewGroupsPerDay) new groups",
+        unreadBefore.isEmpty ? nil : "were read without a symbol file",
+      ].compactMap(\.self)
+      out +=
+        "The commits the deploy brought, newest first"
+        + (olderErrors.isEmpty
+          ? ":\n\n"
+          : ". These commits are the suspects, unless the error is one of those that Subject, below, counts, which "
+            + "\(olderErrors.joined(separator: " or ")).\n\n")
       out += commits.prefix(trim.commits).map { "- \($0.rawValue)\n" }.joined()
       if commits.count > trim.commits {
         cuts.append(
@@ -273,10 +278,6 @@ func markdown(_ brief: Brief, _ trim: Trim) -> String {
           let lacked = unread.lacked
           // of a longer list the lines of what was cut say it
           let isCutUnsaid = lacked.isAtLeast && lacked.count <= trim.rows
-          guard !lacked.rows.isEmpty else {
-            return
-              "\(releaseText(unread.release)): \(unread.errors), lacking files that vigil has no name of"
-          }
           return "\(releaseText(unread.release)): \(unread.errors), lacking "
             + lacked.rows.prefix(trim.rows).map {
               "\($0.kind.words) \(name($0.id))"
@@ -292,12 +293,6 @@ func markdown(_ brief: Brief, _ trim: Trim) -> String {
       out += fenced(
         pastTheDaysGroups.suffix(trim.rows).map { "\(releaseText($0.release)): \($0.errors)" }
           .joined(separator: "\n"))
-    }
-    // one that a finding names is not forgotten
-    if case .group(_, .newError) = brief.subject, brief.earlier.count == 0 {
-      out +=
-        "\nAn error that no finding named is forgotten \(keptDays) days after its last event, so an earlier release may have "
-        + "met this one before that.\n"
     }
   } else {
     out += "The service's crash rate: the crashed sessions of those sampled.\n"

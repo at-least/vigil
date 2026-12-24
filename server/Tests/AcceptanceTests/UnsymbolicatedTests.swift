@@ -509,12 +509,12 @@ func platformCrash(_ number: Int, version: String, build: String? = nil) throws 
   #expect(late.contains(#"first release: "3.0" ("3.0")"#))
   #expect(late.contains("It may be older than its first release"), "\(late)")
   #expect(late.contains(#""2.0" ("2.0"): 3, lacking an R8 mapping "\#(anrMapID)""#), "\(late)")
-  #expect(late.contains("No commit of this deploy is a suspect yet"))
+  #expect(late.contains("These commits are the suspects, unless the error is one of"))
   // a crash whose frames no symbol file names is new in 3.0, its range the suspects
   let new = try #require(briefs.first { !$0.contains("com.example.Cart") })
   #expect(!new.contains("It may be older than its first release"))
   #expect(new.contains("The commits the deploy brought, newest first:\n\n- \(c9)"), "\(new)")
-  #expect(!new.contains("No commit of this deploy is a suspect yet"))
+  #expect(!new.contains("These commits are the suspects, unless the error is one of"))
 }
 
 /// A crash of a release no install of which reached the server (an exit record of the release before an update) names

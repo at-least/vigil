@@ -275,7 +275,7 @@ one after it. Of a batch of 200 lines and 60 operations, stored beside 300,000 l
   lives. The cost, stated: that process sends the one unanswered batch until it is stored, so all it records meanwhile
   waits behind it, the oldest of it dropped past `maxRecorderBytes`, and a stop or a deploy of the server loses the batch
   and what waited.
-- `groups(id, service_id, fingerprint, title, outcome, first_release_id, first_release_is_swept, seen_day,
+- `groups(id, service_id, fingerprint, title, outcome, first_release_id, first_release_is_swept, made_at, seen_day,
   UNIQUE(service_id, fingerprint))`, `seen_day` the last on which an event of it was counted (written once a day), by which it
   is swept (6.3),
   `first_release_id` the release of its first production report, or where that one was swept, as
@@ -315,7 +315,7 @@ one after it. Of a batch of 200 lines and 60 operations, stored beside 300,000 l
   lacks any number: what adds them up says how many files were lacked "at least" where a row names fewer than it counts,
   and an earlier release's error that lacked a file past those is not said to have hidden a group; a project's day makes
   `maxMissingListsPerDay` such rows, past which an error is counted in the release's one row of the minute that names none
-  of what it lacked, which any group that a file names may have had), `group_installs(group, hour, release, instance)`, an hour's of a release capped at `installsPerHour`,
+  of what it lacked), `group_installs(group, hour, release, instance)`, an hour's of a release capped at `installsPerHour`,
   `group_shares(group, dimension, value, count)` over `os_version` and `device_model`, the first `maxShareValues` values of
   each and the rest counted as `(other)`, as any copy of an app sends any text as either, `operation_minutes(service, name,
   minute, release, origin, count, failed, over_budget, durations JSON, problems)`, kept in its key's order (`WITHOUT
@@ -1576,12 +1576,15 @@ installs.
     opens no finding and its deploy does not pass, and one that comes again the next day makes its group then. `status` says
     so (`tooManyNewGroups`). The cost: who has an app's key can use the groups of a day up, and until the day is over a new
     crash of the app or its server is in none, and the first release to send it on a later day has it as new, whose brief
-    counts the errors of the releases before that may be it.
+    counts the errors of the releases before that may be it (6.2).
   - So the day bounds what is stored, and what is counted has a row a minute at the most: one for each group in each release
     (`error_minutes`), for each name in each release by each origin (`operation_minutes`) and for each release
     (`exposure_minutes`), of `maxNewGroupsPerDay` groups, `maxOperationNames` names and `maxNewReleasesPerDay` releases of an
     app. The lists of files that errors lacked are as many as whoever sends them makes up, so a day names
-    `maxMissingListsPerDay` of them. The ids of batches alone have no such number: a row of `batches` takes 126 bytes, 2.2 GB in a day of 200 calls a second, which is
+    `maxMissingListsPerDay` of them. The cost: each list takes a place in each minute of a release that lacks it, as each is a
+    row of the disk, so four releases that each lack one file and crash in each minute take every place before 21:00 UTC, and
+    then no file that another app of the project lacks is named until the day is over. On a day that stores counts alone,
+    files that were uploaded count as lacked too. The setup item lists what the release steps left out all the same. The ids of batches alone have no such number: a row of `batches` takes 126 bytes, 2.2 GB in a day of 200 calls a second, which is
     what `callsPerProjectPerSecond` lets one kind of key send.
   - The cost of the day itself: an app's key is in every copy of the app, and whoever has it can send what fills the share
     for everything within a minute, and the quarter set aside for problems too. Until midnight UTC the project then has no
@@ -1773,12 +1776,15 @@ installs.
     before the group's first still count unsymbolicated errors that lacked a file of the group's frames
     (`mayHaveHidden` in Store/Brief.swift: a file that names them now or one their symbol-less binary was declared without, by its id,
     so the first release after a declaration is not blamed for the vendor's old crash; or any R8 mapping where a
-    mapping names them, each build's having an id of its own), Subject lists those releases with their counts and files, and Suspect commits says no commit of
-    the deploy is a suspect yet. So do they where releases before it still count errors whose day had no room for their group
-    (6.3), any of which may be of this one. It is read from `unsymbolicated_minutes` when the brief is, so it goes with those
+    mapping names them, each build's having an id of its own), Subject lists those releases with their counts and files, and so it does those
+    that count errors whose day had no room for their group (6.3), any of which may be of this one. Only errors of the
+    minutes before the group was made (`groups.made_at`) are counted, as a later one would have joined it, and only this
+    rule's brief says so, as the group of any other is known to be older. The deploy's commits stay the suspects, unless the
+    error is one of those counted, which Suspect commits says. An error whose row names none of the files it lacked, as its
+    day had named so many (6.3), is not among them: anyone with the app's key can bring such rows about, and they would
+    blame every later group on an earlier release. It is read from `unsymbolicated_minutes` when the brief is, so it goes with those
     minutes' sweep. A group that no finding names is forgotten `keptDays` days after its last event (6.3), so an error that comes
-    back after that reads as new in the release that has it then, whose commits the brief names as suspects: Subject of
-    such a finding says that an earlier release may have met it, unless an earlier finding names the group, which kept it.
+    back after that reads as new in the release that has it then, whose commits the brief names as suspects.
   - `error_returned`: a group with a verified finding that has reports in this release, which holds the fix.
   - `error_rate`: a group's count `rose` over what its count in the window before predicts, `(before + 1) /
     exposure_before × exposure_after` (+1 smoothed, so a group absent before is not infinitely surprising).

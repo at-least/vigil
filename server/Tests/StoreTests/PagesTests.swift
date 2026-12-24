@@ -396,8 +396,8 @@ private func reads(_ store: Store, _ statement: SQL) async throws -> [String] {
         """)
       try tx.db.execute(
         """
-        INSERT INTO groups (service_id, fingerprint, title, outcome, first_release_id, seen_day)
-        SELECT 1, 'made ' || id, 't', 'crash', id, 1 FROM releases WHERE version LIKE 'made %'
+        INSERT INTO groups (service_id, fingerprint, title, outcome, first_release_id, made_at, seen_day)
+        SELECT 1, 'made ' || id, 't', 'crash', id, 1, 1 FROM releases WHERE version LIKE 'made %'
         """)
       for statement: SQL in [
         "INSERT INTO group_shares SELECT id, 'os', '17', 1 FROM groups WHERE title = 't' AND fingerprint LIKE 'made %'",

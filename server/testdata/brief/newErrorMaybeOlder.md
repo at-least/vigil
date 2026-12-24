@@ -18,9 +18,7 @@ The deployed release:
 
 ## Suspect commits
 
-No commit of this deploy is a suspect yet: the error may be older than its release (Subject, below, says which earlier errors are in no group). What follows is only what the deploy brought.
-
-The commits the deploy brought, newest first:
+The commits the deploy brought, newest first. These commits are the suspects, unless the error is one of those that Subject, below, counts, which were read without a symbol file.
 
 - c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2
 

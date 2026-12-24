@@ -859,26 +859,46 @@ func whole<Row>(_ rows: [Row]) -> Listed<Row> {
       "- files a release's unread errors lacked: 10 shown of at least 11\n"), "\(least)")
 }
 
-/// An error that no group had room for on an earlier release's day was not brought by the release whose look found it new.
-@Test func anErrorPastTheGroupsOfAnEarlierDayLeavesNoCommitASuspect() {
-  let markdown = render(
-    groupBrief(
-      .newError,
-      opening: .look(Look(deploy: deploy, evidence: evidence(), found: newError(12))),
-      pastTheDaysGroups: (1...11).map {
-        PastTheDaysGroups(release: ReleaseName(version: "0.\($0)", build: ""), errors: $0)
-      }))
+/// The deploy's commits stay its suspects where earlier errors may be of the group, as most often one of them brought it.
+@Test func theCommitsAreTheSuspectsUnlessTheErrorIsAnEarlierOne() {
+  func said(unread: [UnreadBefore] = [], pastTheDay: Int = 0) -> String {
+    render(
+      groupBrief(
+        .newError,
+        opening: .look(Look(deploy: deploy, evidence: evidence(), found: newError(12))),
+        unreadBefore: unread,
+        pastTheDaysGroups: (0..<pastTheDay).map {
+          PastTheDaysGroups(release: ReleaseName(version: "0.\($0 + 1)", build: ""), errors: $0 + 1)
+        }))
+  }
+  func suspects(_ why: String) -> String {
+    "\n## Suspect commits\n\nThe commits the deploy brought, newest first\(why)\n\n- c2c2"
+  }
+  let unless =
+    ". These commits are the suspects, unless the error is one of those that Subject, below, counts, which "
+  let unread = [
+    UnreadBefore(release: before, errors: 3, lacked: [DebugID(kind: .r8Mapping, id: "7d1e0f4b")])
+  ]
+  let past = said(pastTheDay: 11)
   #expect(
-    markdown.contains(
-      "\n## Suspect commits\n\nNo commit of this deploy is a suspect yet: the error may be older than its release (Subject, "
-        + "below, says which earlier errors are in no group)."), "\(markdown)")
-  #expect(markdown.contains("\n\"0.2\": 2\n"), "\(markdown)")
-  #expect(!markdown.contains("\n\"0.1\": 1\n"), "\(markdown)")
+    past.contains(suspects(unless + "came when their day had made its 1000 new groups.")),
+    "\(past)")
+  #expect(past.contains("\n\"0.2\": 2\n"), "\(past)")
+  #expect(!past.contains("\n\"0.1\": 1\n"), "\(past)")
   #expect(
-    markdown.contains(
+    past.contains(
       "- releases before the group's with errors whose day had no room for their group: the newest 10 of 11 shown\n"
     ),
-    "\(markdown)")
+    "\(past)")
+  let both = said(unread: unread, pastTheDay: 1)
+  #expect(
+    both.contains(
+      suspects(
+        unless
+          + "came when their day had made its 1000 new groups or were read without a symbol file.")),
+    "\(both)")
+  let neither = said()
+  #expect(neither.contains(suspects(":")), "\(neither)")
 }
 
 /// Of the files that a cut row names, those alone that may have hidden the group are listed, so a short list may be cut too.
@@ -896,16 +916,11 @@ func whole<Row>(_ rows: [Row]) -> Listed<Row> {
           UnreadBefore(
             release: ReleaseName(version: "0.2", build: "2"), errors: 5,
             lacked: [DebugID(kind: .r8Mapping, id: "whole")]),
-          UnreadBefore(
-            release: ReleaseName(version: "0.3", build: "3"), errors: 6,
-            lacked: LackedFiles([], of: 1, isAtLeast: true)),
         ]))
   }
   let cut = said(isAtLeast: true)
   #expect(cut.contains("\"ours\"\(past)\n"), "\(cut)")
   #expect(!cut.contains("\"whole\"\(past)"), "\(cut)")
-  #expect(
-    cut.contains("\n\"0.3\" (\"3\"): 6, lacking files that vigil has no name of\n"), "\(cut)")
   let whole = said(isAtLeast: false)
   #expect(!whole.contains(past), "\(whole)")
 }
@@ -1968,20 +1983,6 @@ func operationBrief(sampling sample: Sample) -> Brief {
   }
   #expect(operation(.failureRate).contains("No sample is of the 9 problems of the operation"))
   #expect(operation(.duration).contains("the 9 runs of the operation that were no problem"))
-}
-
-/// A group that no finding names goes with its last event's day, and one met after that is a new one.
-@Test func aNewErrorMayBeOneThatWasForgotten() {
-  let forgotten =
-    "\nAn error that no finding named is forgotten \(keptDays) days after its last event, so an earlier release may have "
-    + "met this one before that.\n"
-  let look = Opening.look(Look(deploy: deploy, evidence: evidence(), found: newError(12)))
-  var first = groupBrief(.newError, opening: look)
-  #expect(!render(first).contains(forgotten), "an earlier finding named it, so it was not")
-  first.earlier = []
-  #expect(render(first).contains(forgotten))
-  first.subject = .group(id: GroupID(rawValue: 3), rule: .errorRate)
-  #expect(!render(first).contains(forgotten))
 }
 
 @Test func aSetupBriefSaysWhenAGapLeavesTheList() {

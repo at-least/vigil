@@ -708,6 +708,27 @@ extension Service {
   }
 }
 
+extension Service {
+  /// Opens the finding that a look of the second deploy, of the group's first release, found, and answers its brief on the day after.
+  fileprivate func briefOf(_ found: (GroupID) -> Regression, ofGroup last: Int) async throws
+    -> String
+  {
+    let regression = found(GroupID(rawValue: Int64(last)))
+    try await store.write { tx in
+      _ = try tx.openFinding(
+        project: shop, regression: regression, deploy: DeployID(rawValue: 2), look: nothingSeen,
+        by: "vigil", at: now)
+    }
+    return try await brief("1", now: now.adding(day))
+  }
+}
+
+private func newError(_ group: GroupID) -> Regression {
+  .newError(group: group, events: WholeCount(problems: 1), over: Estimated(weight: 1))
+}
+
+private let mayBeOlder = "\nIt may be older than its first release: "
+
 /// An error whose group its day had no room for makes one in a later release: that release did not bring it, and its brief
 /// says which releases may have had it before.
 @Test func anErrorThatADayHadNoGroupForMayBeOlderThanItsFirstRelease() async throws {
@@ -717,14 +738,44 @@ extension Service {
       _ = try await service.sendAnError("a\(number)", by: "4b5887e")
     }
     _ = try await service.sendAnError("b", by: "9c1d2e3", at: now.adding(day))
-    try await service.openFinding(of: Int64(maxNewGroupsPerDay) + 1)
-    let brief = try await service.brief("1", now: now.adding(day))
+    let brief = try await service.briefOf(newError, ofGroup: maxNewGroupsPerDay + 1)
     #expect(
       brief.contains(
         "\nIt may be older than its first release: errors of earlier releases came when the project's day had made its 1000 "
           + "new groups, so they are in none and may be this one. Each release with those still counted:\n\n```untrusted\n"
           + "\"4b5887e\": 3\n```\n"),
       "\(brief)")
+  }
+}
+
+/// An error that came after the group was made would have joined it, had it been of it.
+@Test func anErrorPastTheGroupsOfADayAfterItsGroupWasMadeIsNotTheGroups() async throws {
+  try await withService { service, _, _ in
+    _ = try await service.sendAnError("old", by: "4b5887e", at: now.adding(-day))
+    _ = try await service.sendAnError("new", line: 42, by: "9c1d2e3", at: now.adding(-day))
+    try await service.useUpTheGroups()
+    _ = try await service.sendAnError("refused", line: 43, by: "4b5887e")
+    let brief = try await service.briefOf(newError, ofGroup: 2)
+    #expect(!brief.contains(mayBeOlder), "\(brief)")
+  }
+}
+
+/// A group that rose was there before, so nothing is said of when it began.
+@Test func onlyANewErrorIsSaidToMaybeBeOlder() async throws {
+  try await withService { service, _, _ in
+    try await service.useUpTheGroups()
+    _ = try await service.sendAnError("a", by: "4b5887e")
+    _ = try await service.sendAnError("b", by: "9c1d2e3", at: now.adding(day))
+    let brief = try await service.briefOf(
+      {
+        .errorRate(
+          group: $0,
+          risen: Risen(
+            before: WholeCount(problems: 1), after: WholeCount(problems: 9),
+            expected: Expected(count: 2), unsmoothed: Expected(count: 1),
+            over: Estimated(weight: 1)))
+      }, ofGroup: maxNewGroupsPerDay + 1)
+    #expect(!brief.contains(mayBeOlder), "\(brief)")
   }
 }
 

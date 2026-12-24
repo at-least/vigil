@@ -136,13 +136,32 @@ private func finding(_ id: FindingID, _ tx: ReadTx, now: Timestamp) throws -> Br
             lines: .ofItsInstance([], dayFullSince: nil)), traceID: report.traceID, span: nil,
           sampled: report.isSampled))
     }
-    let namedBy = reports.flatMap { $0.resolved.exceptions }.flatMap(\.frames).compactMap {
-      frame -> DebugID? in
-      // a frame read without its file in a grouped report is a declared symbol-less binary's, or past the deciding
-      // five: errors that lacked that file before may be this group as well
-      switch frame.naming {
-      case .named(let file), .noSymbolFile(let file): file
-      case .asSent, .unnamed, .unreadable: nil
+    var unreadBefore: Listed<UnreadBefore> = []
+    var pastTheDaysGroupsBefore: Listed<PastTheDaysGroups> = []
+    // an error from before its group was made may be of it, which the other rules' groups are known to be older than
+    if case .group(_, .newError) = finding.subject {
+      let namedBy = reports.flatMap { $0.resolved.exceptions }.flatMap(\.frames).compactMap {
+        frame -> DebugID? in
+        // a frame read without its file in a grouped report is a declared symbol-less binary's, or past the deciding
+        // five: errors that lacked that file before may be this group as well
+        switch frame.naming {
+        case .named(let file), .noSymbolFile(let file): file
+        case .asSent, .unnamed, .unreadable: nil
+        }
+      }
+      unreadBefore = try tx.unsymbolicatedBefore(
+        facts.firstRelease, madeAt: facts.madeAt, thatMayHaveHiddenAGroupNamedBy: namedBy,
+        limit: maxBriefListRows
+      ).map {
+        UnreadBefore(
+          release: ReleaseName(version: $0.version, build: $0.build), errors: $0.errors,
+          lacked: $0.lacked)
+      }
+      pastTheDaysGroupsBefore = try tx.errorsPastTheDaysGroups(
+        before: facts.firstRelease, madeAt: facts.madeAt, limit: maxBriefListRows
+      ).map {
+        PastTheDaysGroups(
+          release: ReleaseName(version: $0.version, build: $0.build), errors: $0.errors)
       }
     }
     group = GroupFacts(
@@ -151,19 +170,7 @@ private func finding(_ id: FindingID, _ tx: ReadTx, now: Timestamp) throws -> Br
       byRelease: facts.byRelease.map {
         (ReleaseName(version: $0.version, build: $0.build), $0.events)
       },
-      unreadBefore: try tx.unsymbolicatedBefore(
-        facts.firstRelease, thatMayHaveHiddenAGroupNamedBy: namedBy, limit: maxBriefListRows
-      ).map {
-        UnreadBefore(
-          release: ReleaseName(version: $0.version, build: $0.build), errors: $0.errors,
-          lacked: $0.lacked)
-      },
-      pastTheDaysGroupsBefore: try tx.errorsPastTheDaysGroups(
-        before: facts.firstRelease, limit: maxBriefListRows
-      ).map {
-        PastTheDaysGroups(
-          release: ReleaseName(version: $0.version, build: $0.build), errors: $0.errors)
-      })
+      unreadBefore: unreadBefore, pastTheDaysGroupsBefore: pastTheDaysGroupsBefore)
   }
   if case .operation(let service, let name, let rule) = finding.subject {
     func nameOf(_ service: ServiceID) throws -> String {
