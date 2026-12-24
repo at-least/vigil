@@ -28,11 +28,12 @@ struct Recording: Sendable {
   }
 
   let service: String
-  /// A number in [0, 1) drawn for each line written in no span, as such a line has no trace to be sampled by.
+  /// A number in [0, 1), drawn for each local root that begins here and for each line written in no span.
   private let draw: @Sendable () -> Double
   private(set) var queue: Queue
   private var settings: HeldSettings?
   private var held = HeldTraces()
+  private(set) var running = RunningTraces()
   /// The last `contextLines` lines of the process, oldest first, and whether each was sent as sampled.
   private var ring: [(line: API.ContextLine, isSampled: Bool)] = []
   private var minuteBegan: ContinuousClock.Instant
@@ -74,22 +75,33 @@ struct Recording: Sendable {
     settings.flatMap { now - $0.answeredAt <= rateHeldFor ? $0 : nil }
   }
 
-  func sampling(
-    traceID: String, carried: VigilEntry?, isFlagged: Bool, at now: ContinuousClock.Instant
-  ) -> Sampling {
-    VigilServer.sampling(
-      traceID: traceID, carried: carried, isFlagged: isFlagged, service: service,
-      settings: settings(at: now))
-  }
-
   // MARK: What the server does
 
   mutating func give(for bootstrap: Bootstrap) {
     given.insert(bootstrap)
   }
 
+  /// A local root of the trace begins, whose sampling this answers: `end` or `leave` is called for it once.
+  mutating func begin(
+    traceID: String, carried: VigilEntry?, isFlagged: Bool, at now: ContinuousClock.Instant
+  ) -> Sampling {
+    let sampling = VigilServer.sampling(
+      carried: carried, isFlagged: isFlagged, running: running.sampling(of: traceID),
+      service: service, settings: settings(at: now), draw: draw())
+    running.begin(traceID, sampling)
+    return sampling
+  }
+
+  /// The span is gone, and will not end.
+  mutating func leave(_ place: LocalSpan) {
+    if place.spanID == place.root {
+      running.end(place.traceID)
+    }
+  }
+
   /// A span's end: it is held with its trace, which goes when the span is the trace's root here.
   mutating func end(_ span: API.Span, _ place: LocalSpan, at now: ContinuousClock.Instant) {
+    leave(place)
     hasRecorded = true
     if isClosed { return }
     var span = span

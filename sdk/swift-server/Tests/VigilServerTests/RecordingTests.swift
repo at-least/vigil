@@ -5,7 +5,7 @@ import VigilServerWire
 
 @testable import VigilServer
 
-/// A trace of a rate no trace is under: what is sent of it is sent as a problem.
+/// A rate that `makeRecorder` draws no number under: what is sent of a trace is sent as a problem.
 private let unsampled = settings(rate: 0.000_001)
 
 /// Held until its root here ends, then whole for a problem anywhere in it.
@@ -157,7 +157,7 @@ private let unsampled = settings(rate: 0.000_001)
     settings(rate: 1, origins: [API.OriginRates(service: "android", rates: [0.25])]))
   for _ in 0..<(problemTracesPerMinute + 2) {
     recorder.request(
-      traceparent: "00-\(halfTrace)-00f067aa0ba902b7-00", tracestate: "vigil=s:android;r:0.25",
+      traceparent: "00-\(callersTrace)-00f067aa0ba902b7-00", tracestate: "vigil=s:android;r:0.25",
       failed: true)
   }
   recorder.with { $0.finish(at: $1) }
@@ -212,13 +212,15 @@ private let unsampled = settings(rate: 0.000_001)
 
 /// With the lines of the process before it, whatever they were written in, and none that is stored of itself.
 @Test func anErrorInNoSpanTakesTheLinesBeforeIt() throws {
-  let recorder = makeRecorder(unsampled)
+  let recorder = makeRecorder(
+    settings(rate: 0.000_001, origins: [API.OriginRates(service: "android", rates: [1])]))
   let first = 5
   for n in 0..<(contextLines + first) {
     recorder.log("line \(n)")
   }
-  let sampled = "00-00000000000000000000000000000001-00f067aa0ba902b7-01"
-  recorder.request(traceparent: sampled) { recorder.log("of a sampled trace", in: $0) }
+  recorder.request(
+    traceparent: "00-\(callersTrace)-00f067aa0ba902b7-01", tracestate: "vigil=s:android;r:1"
+  ) { recorder.log("of a sampled trace", in: $0) }
   recorder.request { recorder.log("of a trace", in: $0) }
   _ = recorder.sent()
   recorder.log("no stock", .error)
@@ -366,7 +368,7 @@ private let unsampled = settings(rate: 0.000_001)
 /// Two requests of one trace are two roots here, each held until its own end.
 @Test func twoRequestsOfOneTraceAreHeldApart() {
   let recorder = makeRecorder(settings(rate: 1))
-  let caller = "00-00000000000000000000000000000001-00f067aa0ba902b7-01"
+  let caller = "00-\(callersTrace)-00f067aa0ba902b7-01"
   recorder.request("first", traceparent: caller) { request in
     recorder.log("of the first", in: request)
     recorder.request("second", traceparent: caller)

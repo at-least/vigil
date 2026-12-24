@@ -5,8 +5,8 @@ import VigilServerWire
 
 @testable import VigilServer
 
-/// A trace whose first 8 bytes are a half of 2^64: sampled at a rate above 0.5, and not at 0.5.
-let halfTrace = "80000000000000000000000000000001"
+/// The trace a caller names, where a test needs one.
+let callersTrace = "4bf92f3577b34da6a3ce929d0e0e4736"
 
 /// The service every test's process is of.
 let shop = "shop-api"
@@ -31,13 +31,39 @@ final class Clock: Sendable {
   }
 }
 
-/// A recorder on `clock` that holds `answer`, every line it samples by itself drawn `draw`.
+/// The numbers a recorder draws, in their order and then from the first again.
+final class Draws: Sendable {
+  private let numbers: [Double]
+  private let drawn = Mutex(0)
+
+  init(_ numbers: [Double]) {
+    self.numbers = numbers
+  }
+
+  /// How many were drawn.
+  var count: Int { drawn.withLock { $0 } }
+
+  func next() -> Double {
+    drawn.withLock {
+      defer { $0 += 1 }
+      return numbers[$0 % numbers.count]
+    }
+  }
+}
+
+/// A recorder on `clock` that holds `answer`, every root and every line in no span that it samples by itself drawn `draw`.
 func makeRecorder(
   _ answer: API.ServerSettings? = settings(), clock: Clock = Clock(), draw: Double = 0.999,
   limit: Int = maxRecorderBytes
 ) -> Recorder {
+  makeRecorder(answer, clock: clock, draws: Draws([draw]), limit: limit)
+}
+
+func makeRecorder(
+  _ answer: API.ServerSettings?, clock: Clock = Clock(), draws: Draws, limit: Int = maxRecorderBytes
+) -> Recorder {
   let recorder = Recorder(
-    service: shop, limit: limit, now: { clock.now }, draw: { draw })
+    service: shop, limit: limit, now: { clock.now }, draw: { draws.next() })
   if let answer {
     recorder.with { $0.take(answer, at: $1) }
   }

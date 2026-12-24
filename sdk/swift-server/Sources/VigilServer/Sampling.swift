@@ -50,26 +50,48 @@ struct HeldSettings: Sendable {
   }
 }
 
-/// The sampling of a trace that begins in this process, or comes to it, by the settings it holds: the one `carried` says,
-/// where its rate is one vigil holds of the service it names, and else this service's own, by the trace's id.
+/// The sampling of a trace where a local root of it begins, by the settings the process holds: the one `carried` says, where
+/// its rate is one vigil holds of the service it names; else the one of `running`, a root of the trace that runs here
+/// already; and else this service's own, by `draw`, a number in [0, 1) drawn for this root. The trace's id is not asked for,
+/// as a caller chooses it.
 func sampling(
-  traceID: String, carried: VigilEntry?, isFlagged: Bool, service: String, settings: HeldSettings?
+  carried: VigilEntry?, isFlagged: Bool, running: Sampling?, service: String,
+  settings: HeldSettings?, draw: Double
 ) -> Sampling {
-  guard let settings else { return Sampling(origin: service, rate: nil, isSampled: false) }
-  if let carried, settings.holds(carried.rate, of: carried.service) {
+  if let carried, let settings, settings.holds(carried.rate, of: carried.service) {
     return Sampling(origin: carried.service, rate: carried.rate, isSampled: isFlagged)
   }
-  return Sampling(
-    origin: service, rate: settings.rate, isSampled: fraction(ofTrace: traceID) < settings.rate)
+  if let running { return running }
+  guard let settings else { return Sampling(origin: service, rate: nil, isSampled: false) }
+  return Sampling(origin: service, rate: settings.rate, isSampled: draw < settings.rate)
 }
 
-/// Where a trace falls in [0, 1): its id's first 8 bytes, read big-endian and unsigned, over 2^64, so every server
-/// samples it alike.
-func fraction(ofTrace traceID: String) -> Double {
-  // an id is 32 hex digits wherever one is made or read
-  let prefix = UInt64(traceID.prefix(16), radix: 16) ?? 0
-  // a Double holds 53 of the 64 bits, and the last ids would round up to 1, outside a sample of all
-  return min(Double(prefix) / 18_446_744_073_709_551_616.0, 1.0.nextDown)
+/// The sampling of each trace that a local root of runs here, so that one which enters the process twice at the same time is
+/// sampled once. It holds a trace no longer than a span of the server's own is there, and takes a small part of that span's
+/// room.
+struct RunningTraces: Sendable {
+  private struct Running {
+    let sampling: Sampling
+    var roots: Int
+  }
+
+  // lookup: by the trace's id
+  private var traces: [String: Running] = [:]
+
+  var count: Int { traces.count }
+
+  /// Of the root that began first, where roots of one trace were each carried a sampling of its own.
+  func sampling(of traceID: String) -> Sampling? { traces[traceID]?.sampling }
+
+  mutating func begin(_ traceID: String, _ sampling: Sampling) {
+    traces[traceID, default: Running(sampling: sampling, roots: 0)].roots += 1
+  }
+
+  mutating func end(_ traceID: String) {
+    guard var running = traces.removeValue(forKey: traceID) else { return }
+    running.roots -= 1
+    if running.roots > 0 { traces[traceID] = running }
+  }
 }
 
 extension API.ServerSeverity {

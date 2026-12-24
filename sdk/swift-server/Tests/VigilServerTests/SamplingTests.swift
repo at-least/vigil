@@ -5,32 +5,136 @@ import VigilServerWire
 
 @testable import VigilServer
 
-/// By the trace id's first 8 bytes alone, the same on every server that holds the same rate, and none sampled at a rate
-/// its fraction is not under.
-@Test func aTraceIsSampledAlikeOnEveryServer() {
-  let cases: [(traceID: String, fraction: Double)] = [
-    ("00000000000000008000000000000000", 0),
-    ("40000000000000000000000000000001", 0.25),
-    (halfTrace, 0.5),
-    ("c0000000000000000000000000000001", 0.75),
-    ("ff000000000000000000000000000000", 0.99609375),
-    // of the 64 bits a Double holds 53, and a rate of 1 samples this one too
-    ("ffffffffffffffffffffffffffffffff", 1.0.nextDown),
-  ]
-  for (traceID, expected) in cases {
-    #expect(fraction(ofTrace: traceID) == expected)
-    for rate in [0.25, 0.5, 0.50001, 1] {
-      let held = HeldSettings(settings(rate: rate), answeredAt: .now)
-      let sampled = ["shop-api", "billing"].map {
-        sampling(traceID: traceID, carried: nil, isFlagged: false, service: $0, settings: held)
+/// A caller that could put its requests into the sample would have each count for 1/rate of them: many that succeed hide a
+/// regression, and many that fail make one.
+@Test(arguments: [
+  "00000000000000000000000000000001", "ffffffffffffffffffffffffffffffff", callersTrace,
+])
+func aCallersTraceIDDecidesNothing(_ traceID: String) {
+  let requests = 1_000
+  for (rate, expected) in [(0.001, 1), (0.25, 250), (0.5, 500), (1, 1_000)] {
+    // each of as many equal parts of [0, 1) once, in no order of their size
+    let draws = Draws((0..<requests).map { Double($0 * 7 % requests) / Double(requests) })
+    let recorder = makeRecorder(settings(rate: rate), draws: draws)
+    for flag in ["00", "01"] {
+      for _ in 0..<requests {
+        recorder.request(traceparent: "00-\(traceID)-00f067aa0ba902b7-\(flag)")
       }
+      let sent = recorder.sent().parts
+      #expect(sent.count == expected, "at \(rate), flagged \(flag)")
       #expect(
-        sampled == [
-          Sampling(origin: "shop-api", rate: rate, isSampled: expected < rate),
-          Sampling(origin: "billing", rate: rate, isSampled: expected < rate),
-        ], "\(traceID) at \(rate)")
+        sent.allSatisfy { $0.traceID == traceID && $0.sampledAt == rate && $0.origin == shop })
     }
+    #expect(draws.count == requests * 2, "one for each request")
   }
+}
+
+/// A trace that begins here is drawn for as one a caller names is.
+@Test func aTraceThatBeginsHereIsSampledByItsDraw() {
+  let recorder = makeRecorder(settings(rate: 0.5), draws: Draws([0.499, 0.5]))
+  for name in ["first", "second", "third", "fourth"] {
+    recorder.request(name)
+  }
+  #expect(recorder.sent().parts.flatMap(\.spans).map(\.name) == ["first", "third"])
+}
+
+/// One trace over several servers is whole or absent, each part of it at the rate of the first: what each would draw for
+/// itself says the opposite.
+@Test(arguments: [true, false])
+func aServerFollowsTheEntryOfTheServerBeforeItInTheSampleAndOutOfIt(isSampled: Bool) {
+  let origins = [
+    API.OriginRates(service: shop, rates: [0.25]),
+    API.OriginRates(service: "billing", rates: [0.75]),
+  ]
+  let first = makeRecorder(settings(rate: 0.25, origins: origins), draw: isSampled ? 0.249 : 0.25)
+  let later = [0.75, 0.75].map {
+    makeRecorder(settings(rate: $0, origins: origins), draw: isSampled ? 0.999 : 0)
+  }
+  let servers = [first] + later
+  var headers = ["traceparent": "00-\(callersTrace)-00f067aa0ba902b7-\(isSampled ? "00" : "01")"]
+  var spans: [VigilSpan] = []
+  for server in servers {
+    let tracer = VigilTracer(recorder: server)
+    let span = tracer.startSpan("GET /cart", context: extracted(headers, by: tracer))
+    spans.append(span)
+    headers = injected(span.context, by: tracer)
+    #expect(headers["traceparent"]?.hasSuffix(isSampled ? "-01" : "-00") == true)
+    #expect(headers["tracestate"] == "vigil=s:shop-api;r:0.25")
+  }
+  for span in spans {
+    span.end()
+  }
+  for server in servers {
+    let parts = server.sent().parts
+    #expect(parts.map(\.sampledAt) == (isSampled ? [0.25] : []))
+    #expect(parts.map(\.origin) == (isSampled ? [shop] : []))
+    #expect(parts.map(\.traceID) == (isSampled ? [callersTrace] : []))
+  }
+}
+
+/// A caller of another vendor's may make two requests of one trace at once, and a service that keeps no `tracestate` may
+/// call back: each drawn for by itself would leave a trace with a part missing.
+@Test func requestsOfOneTraceAtTheSameTimeAreSampledAlike() {
+  let draws = Draws([0.1, 0.9, 0.9, 0.9, 0.1])
+  let recorder = makeRecorder(settings(rate: 0.5), draws: draws)
+  let tracer = VigilTracer(recorder: recorder)
+  func begin(_ name: String) -> VigilSpan {
+    let headers = ["traceparent": "00-\(callersTrace)-00f067aa0ba902b7-00"]
+    return tracer.startSpan(name, context: extracted(headers, by: tracer))
+  }
+  func sent() -> [String] { recorder.sent().parts.flatMap(\.spans).map(\.name) }
+  let first = begin("first")
+  let second = begin("second")
+  first.end()
+  // the first is over, and the trace runs on in the second
+  let third = begin("third")
+  second.end()
+  third.end()
+  #expect(sent() == ["first", "second", "third"])
+
+  // none of it runs here any more
+  let fourth = begin("fourth")
+  let fifth = begin("fifth")
+  fifth.end()
+  fourth.end()
+  #expect(sent().isEmpty)
+  #expect(recorder.with { recording, _ in recording.running.count } == 0)
+}
+
+/// One that began here, and comes back without vigil's entry, is the same trace.
+@Test func aTraceThatComesBackWithoutItsEntryIsSampledAsItWas() throws {
+  let recorder = makeRecorder(settings(rate: 0.5), draws: Draws([0.1, 0.9]))
+  let tracer = VigilTracer(recorder: recorder)
+  let span = tracer.startSpan("GET /cart", context: .topLevel)
+  let traceparent = try #require(injected(span.context, by: tracer)["traceparent"])
+  recorder.request("GET /price", traceparent: traceparent)
+  span.end()
+  #expect(
+    recorder.sent().parts.flatMap(\.spans).map(\.name) == ["GET /price", "GET /cart"])
+}
+
+/// Settings that come between two requests of one trace make no part of it sampled, where the other could not be.
+@Test func aTraceBegunBeforeTheSettingsStaysOutsideTheSample() {
+  let recorder = makeRecorder(nil, draw: 0)
+  let caller = "00-\(callersTrace)-00f067aa0ba902b7-00"
+  recorder.request("first", traceparent: caller) { _ in
+    recorder.with { $0.take(settings(rate: 1), at: $1) }
+    recorder.request("second", traceparent: caller)
+  }
+  #expect(recorder.sent().isEmpty)
+  recorder.request("third", traceparent: caller)
+  #expect(recorder.sent().parts.flatMap(\.spans).map(\.name) == ["third"])
+}
+
+/// Memory does not follow the spans a library never ends, and the next request of such a trace is drawn for.
+@Test func aRequestNeverEndedKeepsNothingOfItsTrace() {
+  let recorder = makeRecorder(settings(rate: 0.5), draws: Draws([0.9, 0.1]))
+  let tracer = VigilTracer(recorder: recorder)
+  let headers = ["traceparent": "00-\(callersTrace)-00f067aa0ba902b7-00"]
+  _ = tracer.startSpan("lost", context: extracted(headers, by: tracer))
+  #expect(recorder.with { recording, _ in recording.running.count } == 0)
+  recorder.request("next", traceparent: headers["traceparent"])
+  #expect(recorder.sent().parts.flatMap(\.spans).map(\.name) == ["next"])
 }
 
 /// The app's flag is followed at the app's rate, sampled or not, whatever the server's own rate would say.
@@ -38,14 +142,14 @@ import VigilServerWire
   let recorder = makeRecorder(
     settings(rate: 1, origins: [API.OriginRates(service: "android", rates: [0.1, 0.25])]))
   recorder.request(
-    traceparent: "00-\(halfTrace)-00f067aa0ba902b7-01", tracestate: "vigil=s:android;r:0.25")
+    traceparent: "00-\(callersTrace)-00f067aa0ba902b7-01", tracestate: "vigil=s:android;r:0.25")
   let part = try #require(recorder.sent().parts.first)
   #expect(part.origin == "android")
   #expect(part.sampledAt == 0.25)
-  #expect(part.traceID == halfTrace)
+  #expect(part.traceID == callersTrace)
   #expect(part.spans.map(\.parent) == [.remote(API.ParentSpan(spanID: "00f067aa0ba902b7"))])
 
-  let unsampled = "00-\(halfTrace)-00f067aa0ba902b7-00"
+  let unsampled = "00-\(callersTrace)-00f067aa0ba902b7-00"
   recorder.request(traceparent: unsampled, tracestate: "vigil=s:android;r:0.25")
   #expect(recorder.sent().isEmpty)
   recorder.request(traceparent: unsampled, tracestate: "vigil=s:android;r:0.25", failed: true)
@@ -57,7 +161,7 @@ import VigilServerWire
 /// Any caller can send headers: a forged rate would be a forged weight.
 @Test func aCarriedRateNoAppHasIsDecidedByTheServer() throws {
   let recorder = makeRecorder(
-    settings(rate: 0.75, origins: [API.OriginRates(service: "android", rates: [0.25])]))
+    settings(rate: 0.75, origins: [API.OriginRates(service: "android", rates: [0.25])]), draw: 0.5)
   for forged in [
     "vigil=s:android;r:0.000001", "vigil=s:ios;r:0.25", "vigil=s:android;r:nan", "vigil=s:android",
     "vigil=",
@@ -65,23 +169,24 @@ import VigilServerWire
     // the flag of a trace not followed says nothing either way
     for flag in ["00", "01"] {
       recorder.request(
-        traceparent: "00-\(halfTrace)-00f067aa0ba902b7-\(flag)", tracestate: forged)
+        traceparent: "00-\(callersTrace)-00f067aa0ba902b7-\(flag)", tracestate: forged)
       let part = try #require(recorder.sent().parts.first, "\(forged) \(flag)")
       #expect(part.origin == shop)
       #expect(part.sampledAt == 0.75)
-      #expect(part.traceID == halfTrace, "its id is kept")
+      #expect(part.traceID == callersTrace, "its id is kept")
     }
   }
 }
 
 @Test func aFlagWithoutVigilsEntryIsDecidedByTheServer() throws {
-  let recorder = makeRecorder(settings(rate: 0.5))
-  let flagged = "00-\(halfTrace)-00f067aa0ba902b7-01"
-  recorder.request(traceparent: flagged)
-  recorder.request(traceparent: flagged, tracestate: "rojo=00f067aa0ba902b7")
-  #expect(recorder.sent().isEmpty, "at half the traces, one at a half is outside the sample")
-  recorder.request(traceparent: "00-40000000000000000000000000000001-00f067aa0ba902b7-00")
-  let part = try #require(recorder.sent().parts.first)
+  let flagged = "00-\(callersTrace)-00f067aa0ba902b7-01"
+  let outside = makeRecorder(settings(rate: 0.5), draw: 0.5)
+  outside.request(traceparent: flagged)
+  outside.request(traceparent: flagged, tracestate: "rojo=00f067aa0ba902b7")
+  #expect(outside.sent().isEmpty)
+  let sampled = makeRecorder(settings(rate: 0.5), draw: 0.499)
+  sampled.request(traceparent: "00-\(callersTrace)-00f067aa0ba902b7-00")
+  let part = try #require(sampled.sent().parts.first)
   #expect(part.origin == shop)
   #expect(part.sampledAt == 0.5)
 }
@@ -93,14 +198,14 @@ import VigilServerWire
     API.OriginRates(service: "billing", rates: [0.25]),
   ]
   let shopTracer = VigilTracer(
-    recorder: makeRecorder(settings(rate: 0.75, origins: origins)))
+    recorder: makeRecorder(settings(rate: 0.75, origins: origins), draw: 0.5))
   let billing = makeRecorder(settings(rate: 0.25, origins: origins))
   let headers = [
-    "traceparent": "00-\(halfTrace)-00f067aa0ba902b7-00", "tracestate": "rojo=1,congo=2",
+    "traceparent": "00-\(callersTrace)-00f067aa0ba902b7-00", "tracestate": "rojo=1,congo=2",
   ]
   let span = shopTracer.startSpan("GET /cart", context: extracted(headers, by: shopTracer))
   let onward = injected(span.context, by: shopTracer)
-  #expect(onward["traceparent"] == "00-\(halfTrace)-\(span.context.localSpan?.spanID ?? "")-01")
+  #expect(onward["traceparent"] == "00-\(callersTrace)-\(span.context.localSpan?.spanID ?? "")-01")
   #expect(onward["tracestate"] == "vigil=s:shop-api;r:0.75,rojo=1,congo=2")
   billing.request(traceparent: onward["traceparent"], tracestate: onward["tracestate"])
   #expect(billing.sent().parts.map(\.origin) == [shop])
@@ -110,7 +215,7 @@ import VigilServerWire
 /// A request made in a span inside the server's own, as a query's is, carries what the caller's other vendors wrote.
 @Test func aCallersEntriesGoOnFromASpanInsideTheRequests() {
   let tracer = VigilTracer(recorder: makeRecorder(settings(rate: 1)))
-  let headers = ["traceparent": "00-\(halfTrace)-00f067aa0ba902b7-00", "tracestate": "rojo=1"]
+  let headers = ["traceparent": "00-\(callersTrace)-00f067aa0ba902b7-00", "tracestate": "rojo=1"]
   let request = tracer.startSpan("GET /cart", context: extracted(headers, by: tracer))
   let query = tracer.startSpan("SELECT cart", context: request.context)
   #expect(injected(query.context, by: tracer)["tracestate"] == "vigil=s:shop-api;r:1,rojo=1")
@@ -122,7 +227,9 @@ import VigilServerWire
 @Test func aCallersEntriesGoOnWithinTheRecommendationsBounds() throws {
   let tracer = VigilTracer(recorder: makeRecorder(settings(rate: 1)))
   func onward(_ tracestate: String) throws -> [String] {
-    let headers = ["traceparent": "00-\(halfTrace)-00f067aa0ba902b7-00", "tracestate": tracestate]
+    let headers = [
+      "traceparent": "00-\(callersTrace)-00f067aa0ba902b7-00", "tracestate": tracestate,
+    ]
     let request = extracted(headers, by: tracer)
     let span = tracer.startSpan("GET /cart", context: request)
     defer { span.end() }
@@ -176,7 +283,7 @@ func aTracestateOfMarksTakesNoTimeAndIsNone(_ place: MarkedPlace) throws {
     settings(rate: 1, origins: services.map { API.OriginRates(service: $0, rates: [0.25, 1]) }))
   let tracer = VigilTracer(recorder: recorder)
   let headers = [
-    "traceparent": "00-\(halfTrace)-00f067aa0ba902b7-00", "tracestate": place.tracestate,
+    "traceparent": "00-\(callersTrace)-00f067aa0ba902b7-00", "tracestate": place.tracestate,
   ]
   var onward: [String?] = []
   let taken = processorTime {
@@ -192,7 +299,7 @@ func aTracestateOfMarksTakesNoTimeAndIsNone(_ place: MarkedPlace) throws {
   let part = try #require(recorder.sent().parts.first)
   #expect(part.origin == shop)
   #expect(part.sampledAt == 1)
-  #expect(part.traceID == halfTrace)
+  #expect(part.traceID == callersTrace)
 }
 
 /// They are taken and asked while every logger call waits, as a caller's headers are.
@@ -204,7 +311,7 @@ func aTracestateOfMarksTakesNoTimeAndIsNone(_ place: MarkedPlace) throws {
   let taken = processorTime {
     recorder.with { $0.take(answer, at: $1) }
     recorder.request(
-      traceparent: "00-\(halfTrace)-00f067aa0ba902b7-00", tracestate: "vigil=s:android;r:0.25")
+      traceparent: "00-\(callersTrace)-00f067aa0ba902b7-00", tracestate: "vigil=s:android;r:0.25")
   }
   // far over what a look at the names' bytes takes, and far under one hash or comparison of such a String
   #expect(taken < .milliseconds(50))
@@ -215,7 +322,7 @@ func aTracestateOfMarksTakesNoTimeAndIsNone(_ place: MarkedPlace) throws {
 @Test func aCallersTracestateIsReadByTheRecommendationsBytesAndWithinABound() {
   func read(_ tracestate: String) -> RemoteSpan {
     RemoteSpan(
-      traceparent: TraceParent(traceID: halfTrace, spanID: "00f067aa0ba902b7", isSampled: true),
+      traceparent: TraceParent(traceID: callersTrace, spanID: "00f067aa0ba902b7", isSampled: true),
       tracestate: tracestate)
   }
   let android = VigilEntry(service: "android", rate: 0.25)
@@ -251,7 +358,9 @@ func aTracestateOfMarksTakesNoTimeAndIsNone(_ place: MarkedPlace) throws {
 @Test func aRequestPassedOnInNoSpanKeepsItsTracestateAsItCame() {
   let tracer = VigilTracer(recorder: makeRecorder(settings(rate: 1)))
   func passedOn(_ tracestate: String) -> String? {
-    let headers = ["traceparent": "00-\(halfTrace)-00f067aa0ba902b7-01", "tracestate": tracestate]
+    let headers = [
+      "traceparent": "00-\(callersTrace)-00f067aa0ba902b7-01", "tracestate": tracestate,
+    ]
     let passed = injected(extracted(headers, by: tracer), by: tracer)
     #expect(passed["traceparent"] == headers["traceparent"])
     return passed["tracestate"]
@@ -270,7 +379,7 @@ func aTracestateOfMarksTakesNoTimeAndIsNone(_ place: MarkedPlace) throws {
   let recorder = makeRecorder(nil, clock: clock, draw: 0)
   let tracer = VigilTracer(recorder: recorder)
   let entry = "vigil=s:android;r:1"
-  recorder.request(traceparent: "00-\(halfTrace)-00f067aa0ba902b7-01", tracestate: entry) {
+  recorder.request(traceparent: "00-\(callersTrace)-00f067aa0ba902b7-01", tracestate: entry) {
     let onward = injected($0, by: tracer)
     #expect(onward["traceparent"]?.hasSuffix("-00") == true)
     #expect(onward["tracestate"] == nil)
@@ -294,20 +403,20 @@ func aTracestateOfMarksTakesNoTimeAndIsNone(_ place: MarkedPlace) throws {
 
 /// Only what the W3C recommendation has a receiver read.
 @Test func aTraceparentOfAnotherShapeBeginsATrace() {
-  let good = "00-\(halfTrace)-00f067aa0ba902b7-01"
+  let good = "00-\(callersTrace)-00f067aa0ba902b7-01"
   #expect(
     TraceParent(good)
-      == TraceParent(traceID: halfTrace, spanID: "00f067aa0ba902b7", isSampled: true))
+      == TraceParent(traceID: callersTrace, spanID: "00f067aa0ba902b7", isSampled: true))
   #expect(TraceParent(good)?.header == good)
-  #expect(TraceParent("cc-\(halfTrace)-00f067aa0ba902b7-01-later")?.isSampled == true)
-  #expect(TraceParent("00-\(halfTrace)-00f067aa0ba902b7-03")?.isSampled == true)
-  #expect(TraceParent("00-\(halfTrace)-00f067aa0ba902b7-02")?.isSampled == false)
+  #expect(TraceParent("cc-\(callersTrace)-00f067aa0ba902b7-01-later")?.isSampled == true)
+  #expect(TraceParent("00-\(callersTrace)-00f067aa0ba902b7-03")?.isSampled == true)
+  #expect(TraceParent("00-\(callersTrace)-00f067aa0ba902b7-02")?.isSampled == false)
   for bad in [
-    "", "00", "\(good)-later", "ff-\(halfTrace)-00f067aa0ba902b7-01",
-    "00-\(halfTrace.dropLast())-00f067aa0ba902b7-01", "00-\(halfTrace)0-00f067aa0ba902b7-01",
+    "", "00", "\(good)-later", "ff-\(callersTrace)-00f067aa0ba902b7-01",
+    "00-\(callersTrace.dropLast())-00f067aa0ba902b7-01", "00-\(callersTrace)0-00f067aa0ba902b7-01",
     "00-\(String(repeating: "0", count: 32))-00f067aa0ba902b7-01",
-    "00-\(halfTrace)-0000000000000000-01", "00-\(halfTrace)-00F067AA0BA902B7-01",
-    "00-\(halfTrace)-00f067aa0ba902b7-0x",
+    "00-\(callersTrace)-0000000000000000-01", "00-\(callersTrace)-00F067AA0BA902B7-01",
+    "00-\(callersTrace)-00f067aa0ba902b7-0x",
   ] {
     #expect(TraceParent(bad) == nil, "\(bad)")
   }
@@ -315,14 +424,14 @@ func aTracestateOfMarksTakesNoTimeAndIsNone(_ place: MarkedPlace) throws {
 
 /// It is read before any sign-in, as a `tracestate` is, and is as long as the caller made it.
 @Test func aLongTraceparentTakesNoTime() {
-  let good = "cc-\(halfTrace)-00f067aa0ba902b7-01"
+  let good = "cc-\(callersTrace)-00f067aa0ba902b7-01"
   var read: [TraceParent?] = []
   let taken = processorTime {
     read = [marked(""), "\(good)\(marked(""))", "\(good)-\(marked(""))"].map { TraceParent($0) }
   }
   // far over what the header's first bytes take, and far under one pass over the marks by Characters
   #expect(taken < .milliseconds(50))
-  #expect(read.map { $0?.traceID } == [nil, nil, halfTrace])
+  #expect(read.map { $0?.traceID } == [nil, nil, callersTrace])
 }
 
 /// sdk/testdata/sampling.json, which Python wrote apart from every SDK.
@@ -343,7 +452,7 @@ func aTracestateOfMarksTakesNoTimeAndIsNone(_ place: MarkedPlace) throws {
     let entry = VigilEntry(service: "ios", rate: vector.rate)
     #expect(entry.text == "vigil=s:ios;r:\(vector.text)")
     let caller = RemoteSpan(
-      traceparent: TraceParent(traceID: halfTrace, spanID: "00f067aa0ba902b7", isSampled: true),
+      traceparent: TraceParent(traceID: callersTrace, spanID: "00f067aa0ba902b7", isSampled: true),
       tracestate: "a=1, \(entry.text),b=2")
     #expect(caller.entry == entry)
     #expect(caller.otherEntries == ["a=1", "b=2"])

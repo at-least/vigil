@@ -26,7 +26,7 @@ struct VigilTracer: Tracer {
       place = LocalSpan(
         traceID: trace.traceID, spanID: spanID, root: spanID,
         sampling: recorder.with {
-          $0.sampling(
+          $0.begin(
             traceID: trace.traceID, carried: caller.entry, isFlagged: trace.isSampled, at: $1)
         }, otherEntries: caller.otherEntries)
       parent = .remote(API.ParentSpan(spanID: trace.spanID))
@@ -35,7 +35,7 @@ struct VigilTracer: Tracer {
       place = LocalSpan(
         traceID: traceID, spanID: spanID, root: spanID,
         sampling: recorder.with {
-          $0.sampling(traceID: traceID, carried: nil, isFlagged: false, at: $1)
+          $0.begin(traceID: traceID, carried: nil, isFlagged: false, at: $1)
         }, otherEntries: [])
       parent = nil
     }
@@ -117,6 +117,13 @@ final class VigilSpan: Tracing.Span {
     begun = recorder.now()
     lead = nanoseconds(from: startedAt, to: DefaultTracerClock.now.nanosecondsSinceEpoch)
     state = Mutex(State(name: name))
+  }
+
+  /// One never ended runs no more once the server has let go of it.
+  deinit {
+    if !state.withLock({ $0.isEnded }) {
+      recorder.with { recording, _ in recording.leave(place) }
+    }
   }
 
   var operationName: String {

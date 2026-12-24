@@ -108,7 +108,7 @@ One name per concept, in code, SQL, CLI and JSON alike.
 | logged error | a line at or above its service's threshold (`error` unless set), sent as a report of its own with its **site**, where it was logged: Swift's `#fileID`, `#function` and `#line`, the JVM's stack past the SDK, or a server's logger call's `file`, `function` and `line`; its **event** is an app's launch that logged it (sent once a launch with its count) or a server's one occurrence (5.4) |
 | error | a report that is a crash, a hang or a logged error; a kill is a report, not an error, and a crashed session when the user could see the process (6.2); a logged error crashes no session |
 | problem | what is always sent, whatever the sampling: an error, a kill the user saw, a failed operation, an operation past its time budget |
-| sampling | which instances (an app's, by its install id) or traces (a server's, by trace id) send what is not a problem; a record's **weight** is the inverse of the rate it was sampled at, and a problem's is 1; a record is **sampled** when its install or trace was, a problem's too, and only sampled records are an operation's rate rules' population (6.3); a trace's decision is made where it begins and followed, at its rate, by every service it reaches, and the service whose rate made it is the record's **origin** |
+| sampling | which instances (an app's, by its install id) or traces (a server's, by a number drawn where one begins) send what is not a problem; a record's **weight** is the inverse of the rate it was sampled at, and a problem's is 1; a record is **sampled** when its install or trace was, a problem's too, and only sampled records are an operation's rate rules' population (6.3); a trace's decision is made where it begins and followed, at its rate, by every service it reaches, and the service whose rate made it is the record's **origin** |
 | exposure | what a rate is over: an app's sessions, a server's root operations, each estimated by weight |
 | group | the errors with one fingerprint in a service |
 | unsymbolicated error | an error read while a symbol file its deciding frames need was missing or unreadable: it joins no group and is counted for its release (6.2) |
@@ -956,8 +956,15 @@ app's, as any app binary holds an app key and one forged record would make a ser
   followed only when its rate is one that service of the project held in the last `rateHeldFor`, as vigil's last answer
   said: any caller can send headers, and a forged rate would be a forged weight. A trace with no such entry, or one not
   followed (a flag set by another vendor's tracer, a rate no service has), is decided by the server itself, its trace id
-  kept: by its trace id's first 8 bytes, as a fraction, under the server's rate, the same test on every server, so a
-  trace is sampled on all of them or none, with the server as its origin, and its outgoing `tracestate` carries the
+  kept: by one number drawn for the request from the system's generator, sampled where it is under the server's rate, with
+  the server as its origin. The trace id decides nothing, as the caller chooses it: one that could put its requests into
+  the sample would have each stand for the inverse of the rate, so that many which succeed hide a regression and many
+  which fail make one. A trace of which a request runs in the process already is not drawn for again: another of its
+  requests that carries no entry to follow goes by the running one's sampling, so a caller that makes two at once, or a
+  service that calls back and keeps no `tracestate`, leaves no trace with a part missing. The process holds a trace's
+  sampling for that no longer than its requests run. What is lost, and known: where a foreign trace reaches two servers
+  with no server of the project before them, or one server twice with nothing of it running there in between, each draws
+  for itself, and one may keep its part where the other does not. The trace's outgoing `tracestate` carries the
   server's entry on, first, and the other vendors' entries in their order, within `maxEntries`, the most entries the
   recommendation allows, and `maxTracestateBytes`, the bytes it has every participant pass on at least, as a caller's
   header may be of any length: where some must go, whole ones do, those over
@@ -989,7 +996,7 @@ app's, as any app binary holds an app key and one forged record would make a ser
   `maxContextBytes` are left out; each keeps the span it was
   written in; one sent as sampled is left out, as it is stored of itself, and one sent as another problem's context is
   sent again, as it may be deleted with that one, so a line of a trace sent later may be stored twice, once of weight
-  0), and else by the rate on a number drawn for it: it has no id every server would hash alike, and it stands for itself.
+  0), and else by the rate on a number drawn for it, as it has no trace whose sampling it could go by, and it stands for itself.
 - A server's deploy step registers its release (5.2) with `service=` and `version=` its commit; no build.
 
 ### 5.5 Server admin
@@ -1207,7 +1214,8 @@ installs.
   whose sample changed between the two, counts one crash where its session was not counted, or not where it was, a cost
   stated), and `failure_rate`, `duration` and `volume` the sampled operations (a failure an install or a trace outside
   the sample sent is in its name's `problems`, never in theirs, 6.1), each origin's a population of its own: whether an
-  install or a trace is sampled is a hash of its id, which nothing about its outcome moves, so within one origin the
+  install is sampled is a hash of its id, and a trace that a server begins a number drawn as it begins, and nothing about
+  its outcome moves either, so within one origin the
   sampled operations' failure share and durations are the whole's, at any rate and across a rate changed between the
   windows. A server's operations mix origins (its own traces and each app's), whose shares of the sample move with their
   rates, so a rule reads each origin apart and sums: `rose` (6.4) takes the failures sampled against the sum of each
@@ -2202,7 +2210,7 @@ What the server or an SDK needs is taken in this order:
 25. **The servers' SDK.** `VigilServer` in sdk/swift-server, which takes
     `serverSDKPackages` alone (the gate's dependency check holding it to that list, and its gate part on Linux and on macOS) and which a
     server takes by this repository's git URL with the trait `Server`, an app pinning none of those packages: its `LogHandler`, `Tracer` and `Instrument`, the held trace, sampling at the local root
-    by a followed `vigil=` entry or the trace id, the per-minute cap on problem traces and its count records, the
+    by a followed `vigil=` entry, a request of the trace that runs there or a number drawn, the per-minute cap on problem traces and its count records, the
     bounded in-memory queue and ring, and sends that make no record of their own. The servers' API (5.4). Ingest of
     server batches, whose key's kind the path tells before the body is read: services of kind `server`, their instances'
     hosts, a release a deploy at its first production record or settings call, the registration's `service=`, root
@@ -2219,7 +2227,8 @@ What the server or an SDK needs is taken in this order:
     `aServerBatchWithoutAVersionIsRefused`, `aServerBatchWithAnAppsKeyIsRefused`,
     `aSpanAnAppsOperationMadeIsStillAServersRoot`, `aServersVolumeIsJudgedOnAWholeWindowAlone`,
     `aTraceSampledOnOneServerIsSampledOnEvery`, `aProblemsTraceIsSentWholeWhateverTheRate`,
-    `aTraceIsSampledAlikeOnEveryServer`, `anAppsFailedRequestAndTheServersLinesAreOneTrace`,
+    `aCallersTraceIDDecidesNothing`, `aServerFollowsTheEntryOfTheServerBeforeItInTheSampleAndOutOfIt`,
+    `requestsOfOneTraceAtTheSameTimeAreSampledAlike`, `anAppsFailedRequestAndTheServersLinesAreOneTrace`,
     `aServerDeployDecidesAtTheEndOfItsWindow`, `aServerSendsAFewProblemTracesAMinuteAndCountsTheRest`,
     `aSampledTraceIsSentWholePastTheProblemCap`, `aCarriedRateNoAppHasIsDecidedByTheServer`,
     `aFlagWithoutVigilsEntryIsDecidedByTheServer`, `aServersOperationsAreJudgedByOriginAndSummed`,
