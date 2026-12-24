@@ -428,7 +428,7 @@ func unsettledFindings(_ server: Server, _ credentials: Credentials) async throw
   try await timeline(
     findingOneOfTwo(credentials) { server in
       try await must(server, token: await credentials.agent, ["fix", "--id", "1", "--commit", c9])
-      // 3.0 decides before any registration names its commits, so it judges no fix
+      // 3.0's registration names other commits than c9 until its verdict, so that judges no fix by c9
       try await launches(server, key: await credentials.key, version: "3.0", count: 110)
     } + [
       (

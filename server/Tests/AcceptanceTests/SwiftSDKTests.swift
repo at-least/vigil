@@ -126,6 +126,7 @@
         #expect(
           try await uploadSymbolFile(server, ci: ci, project: "shop", fixture("ios/MXProbe.dwarf"))
             .status == 200)
+        try await releaseStep(server, key: key, version: "0.9", build: "6", platform: probe)
         for _ in 0..<4 {
           let device = try Device(server, key: key, version: "0.9", build: "6", platform: probe)
           device.recorder.start()
@@ -136,6 +137,7 @@
       // the payload names its own release, 1.0 build 7
       try await withServer(in: folder, clockOffsetSeconds: hourSeconds) { server in
         let key = try #require(try await keyOf(server))
+        try await releaseStep(server, key: key, version: "1.0", build: "7", platform: probe)
         for index in 0..<4 {
           let device = try Device(server, key: key, version: "1.0", build: "7", platform: probe)
           device.recorder.start()

@@ -2232,7 +2232,7 @@ What the server or an SDK needs is taken in this order:
     `aCrashFromATestFlightTesterOpensAFinding`,
     `aRisingGroupIsErrorRate`, `aDoubledCrashRateIsCrashRate`, `aServersClockStandsStillUntilTheTestMovesIt`, `aReleasesFirstLaunchesCountInItsWindowThoughTheMachinesMinuteEndsBetweenThem`,
     `aHaltedRolloutEndsInconclusive`,
-    `anAppsReleaseThatRanUnregisteredIsADeployFromItsRegistrationOn`, `noDataIsNeverAPass`, `aReturnInAnOlderDeployStillWatchingOpensNothing`,
+    `anAppsReleaseThatRanUnregisteredIsADeployFromItsRegistrationOn`, `aLateRegistrationFillsTheRange`, `noDataIsNeverAPass`, `aReturnInAnOlderDeployStillWatchingOpensNothing`,
     `anOldBuildWithoutTheFixOpensNoReturn`, `aGroupCrashingInTwoLiveReleasesHasOneFinding`,
     `aRisingGroupWithAnUntrackedFindingHasOneFinding`, `aDeployWithAnUnsymbolicatedCrashInItsWindowCannotPass`,
     `aVerdictInconclusiveForTooFewSessionsStillNamesItsUnsymbolicatedErrors`,
