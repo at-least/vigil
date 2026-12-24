@@ -63,6 +63,8 @@ private func refusal(in repository: URL) -> String {
         #expect(said.hasPrefix("cannot read link.md, which git lists, "), "\(said)")
         // an editor's lock is a link to nowhere, which nobody added
         #expect(said.contains("delete it or have git ignore it"), "\(said)")
+        // what was found and the mend are read before the system's words
+        #expect(said.contains("take it out of the repository. The system says: "), "\(said)")
       }
     }
   }
@@ -92,14 +94,17 @@ private func withNoRight(to folder: URL, _ work: () throws -> Void) throws {
 
 private let rootEnters: Comment = "root enters a folder with no right to it"
 
-/// git says of each file in a folder that may not be entered that it is deleted, as it cannot look, and that it could not.
+/// git says of each file in a folder that may not be entered that it is deleted, as it cannot look, and warns that it could
+/// not.
 @Test(.enabled(if: geteuid() != 0, rootEnters))
 func aFileInAFolderWithNoRightToItIsRefused() throws {
   try withRepository { repository in
     try withNoRight(to: repository.appending(path: "sdk")) {
       let said = refusal(in: repository)
-      #expect(!said.hasPrefix("not refused"), "\(said)")
-      #expect(said.contains("sdk/b.md"), "\(said)")
+      #expect(
+        said.hasPrefix("git ls-files -z --deleted warned as it listed the repository's files, "),
+        "\(said)")
+      #expect(said.contains("cannot lstat 'sdk/b.md'"), "\(said)")
     }
   }
 }
@@ -178,6 +183,9 @@ func anUntrackedFolderWithNoRightToItIsRefused() throws {
       unsafe setenv("GIT_DIR", hooks.appending(path: ".git").path, 1)
       unsafe setenv("GIT_WORK_TREE", hooks.path, 1)
       unsafe setenv("GIT_INDEX_FILE", hooks.appending(path: ".git/index").path, 1)
+      // a machine's language, in which git would say what a test looks for
+      unsafe setenv("LC_ALL", "de_DE.UTF-8", 1)
+      #expect(try answer(["printenv", "LC_ALL"], environment: environmentOfATestsGit()) == "C")
       try withRepository { repository in
         let read = try paths(in: repository)
         #expect(read == ["a.md", "sdk/b.md"])
@@ -223,26 +231,44 @@ func aTargetsFolderWithNoRightToItOrToOneInItIsRefused() throws {
   }
 }
 
-/// An editor's lock in a target's folder is read by this and by the repository's files, whichever comes first.
-@Test func aTargetsFileThatCannotBeReadIsRefusedWithTheMendOfAnyFile() throws {
+/// git is not asked for a target's files, so a mend by its ignored files is none.
+@Test func aTargetsFileThatCannotBeReadIsRefusedWithAMendThatFitsIt() throws {
   try withFolder { folder in
     try FileManager.default.createSymbolicLink(
-      atPath: folder.appending(path: ".#a.swift").path, withDestinationPath: "nowhere")
+      atPath: folder.appending(path: "a.swift").path, withDestinationPath: "nowhere")
     let said = try #require(
       #expect(throws: Refused.self) {
         try sourceFiles(
           ofTarget: "A", isTest: false, in: folder.path, manifestPath: "Package.swift")
       }
     ).description
-    #expect(said.hasPrefix("cannot read \(folder.path)/.#a.swift, "), "\(said)")
-    #expect(said.contains("delete it or have git ignore it"), "\(said)")
+    #expect(
+      said.hasPrefix(
+        "cannot read \(folder.path)/a.swift, so no check would read it: where it is none of the repository's, delete it; "
+      ),
+      "\(said)")
+    #expect(said.contains("write it anew as that. The system says: "), "\(said)")
   }
 }
 
-/// Whether `refused` names the target's folder first and ends with where it is said.
+/// SwiftPM builds no file whose name, or whose folder's, begins with a dot, as an editor's lock, a link to nowhere.
+@Test func aNameOfATargetThatBeginsWithADotIsPassedOver() throws {
+  try withFolder { folder in
+    try write("a", to: folder.appending(path: "in/a.swift"))
+    try write("b", to: folder.appending(path: ".in/b.swift"))
+    try FileManager.default.createSymbolicLink(
+      atPath: folder.appending(path: "in/.#a.swift").path, withDestinationPath: "nowhere")
+    let read = try sourceFiles(
+      ofTarget: "A", isTest: false, in: folder.path, manifestPath: "Package.swift")
+    #expect(read.map(\.path) == [folder.path + "/in/a.swift"])
+  }
+}
+
+/// Whether `refused` names the target's folder first, and where it is said before the system's words.
 private func isOfTheFolder(_ folder: URL, _ refused: Refused?) -> Bool {
   refused?.description.hasPrefix("cannot read the folder \(folder.path) of the target A, ") == true
-    && refused?.description.hasSuffix("correct the target's `path` in server/Package.swift") == true
+    && refused?.description.contains(
+      "correct the target's `path` in server/Package.swift. The system says: ") == true
 }
 
 /// one-gate.json refuses a run that ends without it.
