@@ -677,7 +677,7 @@ no quote.
 
 - **One tool table** (the `Tools` target), read by both the CLI (`vigil <tool> --<parameter> <value>`, with `VIGIL_URL`
   and `VIGIL_TOKEN`) and MCP (`POST /mcp`, an agent token), and the one function that answers a call serves both. MCP
-  keeps numbers as written (a whole number read as Int64, another through Decimal). An argument is taken as it was given
+  reads each number through Decimal, which keeps the digits it was written in, up to 38. An argument is taken as it was given
   and never trimmed, as a name, an attribute and a line's text may begin or end in a space. The CLI prints the answer's
   body, and exits 2 for a refusal the call caused (a 4xx), 1 for the server's or the network's. Each tool's description
   is one or two sentences, as every session holds them all; how an answer is read (`readingAnswers`) is said once, in
@@ -2049,16 +2049,18 @@ Each was met in the Go server this one replaces or in the Swift ports, but 16, w
       `CallersJSON` of a tool's call and of an MCP request, once, before the first decoding. The answer is a 400 with why,
       which an SDK drops its batch on, and MCP's is JSON-RPC's parse error.
     - What nests deeper than that function takes, a MetricKit payload, and what is read a line at a time within a budget, a
-      header of an R8 mapping, by types whose whole numbers are each a `WholeNumber` (Domain), read as a Double. One of 2^53
-      or more, in a field that is read, is refused with the payload or the header it stands in, as a Double holds the nearest number there and no
-      longer the one written, and no real offset, signal or line is as large: the report is `raw(notAMetricKitPayload)`, and
-      the header names nothing.
+      header of an R8 mapping, by types whose whole numbers are each a `WholeNumber` (Domain), read as a Decimal, which holds
+      each number of 64 bits as it was written. What is no whole number, or none its field has room for, loses the least
+      that it can: a payload's signal, exception type or thread that did not crash is left out alone, and the report
+      does not say so; a frame's offset of the thread that crashed leaves it `raw(notAMetricKitPayload)`; a header with a
+      line that is no whole number of 0 to UInt64.max names nothing, and a line past Int.max up to there is left out alone.
     What vigil wrote itself, by its encoder and from values it had read (an exit record and a logged error as stored, a
     column of the database), is decoded as it is: no number in it is spelled as a caller spelled it. Held by the gate: a
-    swift-syntax check refuses `JSONDecoder()` under Sources/ but in the functions that `decodersMayStand`
-    (checks/Sources/GateChecks/SourceChecks.swift) names, each with why it may stand, and in what reads the tests' own
-    server. It does not see the types that such a function decodes: `ReaderFuzz` gives both readers such numbers, and tests
-    send them to each route, and to a start that finds one stored.
+    swift-syntax check refuses the name `JSONDecoder`, as a type or in an expression, under Sources/ but in the functions
+    that `decodersMayStand` (checks/Sources/GateChecks/SourceChecks.swift) names, each with how often it stands there and
+    why it may, and in what reads the tests' own server; and it refuses an entry of that list which no file meets. It does
+    not see the types that such a function decodes: `ReaderFuzz` gives both readers such numbers, and tests send them to
+    each route, to ingest in every number of a recorded payload, and to a start that finds one stored.
 
 ## 8. How it is verified
 

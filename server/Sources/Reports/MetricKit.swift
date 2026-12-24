@@ -8,19 +8,27 @@ import MarkRuns
 private struct Payload: Decodable {
   struct CrashDiagnostic: Decodable {
     struct MetaData: Decodable {
-      var exceptionType: WholeNumber<Int>?
-      var signal: WholeNumber<Int>?
+      var exceptionType: Readable<WholeNumber<Int>>?
+      var signal: Readable<WholeNumber<Int>>?
       var terminationReason: String?
     }
     struct Tree: Decodable {
       struct Stack: Decodable {
         var threadAttributed: Bool?
-        var callStackRootFrames: Path?
+        var callStackRootFrames: Readable<Path>?
       }
       var callStacks: [Stack]?
     }
     var diagnosticMetaData: MetaData?
     var callStackTree: Tree?
+  }
+  /// A field that a crash may be told without: nil where it is there and cannot be read, which loses it alone.
+  struct Readable<Value: Decodable>: Decodable {
+    var value: Value?
+
+    init(from decoder: any Decoder) {
+      value = try? Value(from: decoder)
+    }
   }
   /// The frames of a crash's stack, which is one path: the root is the innermost frame, its one subFrame its caller. Another
   /// root or subFrame is not read. A loop goes down the path, as a type that holds itself takes the thread's stack at each
@@ -69,11 +77,15 @@ func readDiagnostic(_ body: Data) throws(Unresolved) -> SentReport {
     return SentReport(outcome: .other, unreadTrace: nil, exceptions: [])
   }
   let meta = crash.diagnosticMetaData
-  let signal = meta?.signal.map { signals[$0.value] ?? String($0.value) }
+  let signal = meta?.signal?.value.map { signals[$0.value] ?? String($0.value) }
   let message = [signal, meta?.terminationReason].compactMap { $0 }.joined(separator: ": ")
-  let path = crash.callStackTree?.callStacks?.first { $0.threadAttributed == true }?
-    .callStackRootFrames?.frames
-  let frames = (path ?? []).enumerated().map { index, frame in
+  let stack = crash.callStackTree?.callStacks?.first { $0.threadAttributed == true }?
+    .callStackRootFrames
+  if let stack, stack.value == nil {
+    // the crash is told by the frames of this one thread
+    throw .notAMetricKitPayload
+  }
+  let frames = (stack?.value?.frames ?? []).enumerated().map { index, frame in
     SentFrame.native(
       SentNativeFrame(
         binary: frame.binaryName,
@@ -84,7 +96,8 @@ func readDiagnostic(_ body: Data) throws(Unresolved) -> SentReport {
     outcome: .crash, unreadTrace: nil,
     exceptions: [
       SentException(
-        type: meta?.exceptionType.map { machExceptions[$0.value] ?? String($0.value) } ?? "crash",
+        type: meta?.exceptionType?.value.map { machExceptions[$0.value] ?? String($0.value) }
+          ?? "crash",
         message: message.isEmpty ? nil : message, frames: frames)
     ])
 }

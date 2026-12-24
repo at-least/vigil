@@ -121,8 +121,9 @@ import Testing
   }
 }
 
-/// A header whose line is no whole number under 2^53 is no header, as one is that does not read: Foundation's decoder would
-/// end the process at the last of these, at each report that names the mapping.
+/// A header with a line that is no whole number of 0 to UInt64.max is no header, as one is that does not read: Foundation's
+/// decoder would end the process at the last of these, at each report that names the mapping. A line past Int.max up to
+/// there is left out alone.
 @Test func aHeadersNumberIsReadWholeOrTheHeaderIsNot() throws {
   func lines(_ number: String) throws -> [[Int: Int]] {
     let mapping = try parse(Crafted.mappingOfAnOutlinesLine(number, mapID: "ab"))
@@ -130,8 +131,10 @@ import Testing
   }
   #expect(try lines("5") == [[1: 5]])
   #expect(try lines("1e2") == [[1: 100]])
-  #expect(try lines("9007199254740991") == [[1: 9_007_199_254_740_991]])
-  for number in ["1.5", "-1", "9007199254740992", Crafted.numberThatEndsADecoder] {
-    #expect(try lines(number) == [[:]], "\(number)")
+  #expect(try lines("9223372036854775807") == [[1: .max]])
+  #expect(try lines("9223372036854775808,\"2\":7") == [[2: 7]])
+  #expect(try lines("18446744073709551615,\"2\":7") == [[2: 7]])
+  for number in ["1.5", "-1", "18446744073709551616", Crafted.numberThatEndsADecoder] {
+    #expect(try lines("\(number),\"2\":7") == [[:]], "\(number)")
   }
 }

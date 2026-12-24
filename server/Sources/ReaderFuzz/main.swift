@@ -298,6 +298,10 @@ func crafted() -> [Input] {
       bytes: Array(
         Crafted.metricKitPayload(frames: 1, signal: Crafted.numberThatEndsADecoder).utf8)),
     Input(
+      kind: .metricKit, name: "payload-of-an-exception-type-that-ends-a-decoder",
+      bytes: Array(
+        Crafted.metricKitPayload(frames: 1, exceptionType: Crafted.numberThatEndsADecoder).utf8)),
+    Input(
       kind: .metricKit, name: "payload-of-the-deepest-frames",
       bytes: Array(Crafted.metricKitPayload(frames: 253).utf8)),
     Input(

@@ -13,7 +13,7 @@ import VigilWire
 @Test func aJSONThatWouldEndTheDecoderIsRefusedByEachRoute() async throws {
   let costly = [
     ("a number with an exponent and more than 100 characters", Crafted.numberThatEndsADecoder),
-    ("not JSON", #""\u12""#),
+    ("not JSON", #""\u12""#), ("not JSON", "\"\0\""),
     (
       "nested deeper than 64",
       String(repeating: "[", count: 65) + String(repeating: "]", count: 65)
@@ -55,6 +55,7 @@ import VigilWire
         if call.path == "/mcp" {
           #expect(text.contains(#""code":-32700"#), "\(text)")
           #expect(text.contains(#""id":null"#), "\(text)")
+          #expect(text.contains(#"send one JSON-RPC request, as {\"jsonrpc\""#), "\(text)")
         }
       }
     }
@@ -62,8 +63,9 @@ import VigilWire
   }
 }
 
-/// A diagnostic whose payload would end the decoder's process is a text of its batch, which is stored before it is read. One
-/// that stands in the database as vigil starts is told as one it cannot read, at the first reading, and the next is read.
+/// A diagnostic whose payload would end the decoder's process is a text of its batch, whose release ingest reads and which
+/// is stored before the rest of it is read. One that stands in the database as vigil starts is told as one it cannot read,
+/// at the first reading, and the next is read.
 @Test func aStoredReportWhoseNumberWouldEndTheDecoderIsToldAndHoldsNoOther() async throws {
   try await withFolder { folder in
     let hold = folder.appending(path: "hold")
@@ -72,9 +74,12 @@ import VigilWire
     try await withServer(in: folder, environment: lever) { server in
       let key = try await createProject(server, "shop")
       let payload = Crafted.metricKitPayload(frames: 1, offset: Crafted.numberThatEndsADecoder)
+      // each number that MetricKit writes, whether vigil reads its field today or not
+      let everyNumber = String(decoding: try fixture("ios/crash-diagnostic.json"), as: UTF8.self)
+        .replacing(/" : [0-9]+/, with: "\" : \(Crafted.numberThatEndsADecoder)")
       let batch = try makeBatch(
         exits: [javaCrash(pid: 1, message: "x")],
-        diagnostics: [payload, payload + " ", Crafted.metricKitPayload(frames: 253)])
+        diagnostics: [payload, everyNumber, Crafted.metricKitPayload(frames: 253)])
       #expect(try await sendRecords(server, key: key, batch).status == 200)
       let isHeld = try await becomesTrue { try isBeingRead(server, report: 1) }
       try #require(isHeld)

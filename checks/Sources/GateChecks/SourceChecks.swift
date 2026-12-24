@@ -18,7 +18,7 @@ public struct SourceFile: Sendable {
 
 /// The syntax checks of server/SPEC.md section 7: imports, the transaction escapes, a for-in over a FileManager
 /// enumerator, a closure in a macro's argument inside a closure and a program run outside the harness in every file;
-/// Dictionary types, `JSONEncoder()` and a `JSONDecoder()` in a place not listed in sources; clock reads and a network call in a decision target's sources;
+/// Dictionary types and `JSONEncoder()` in sources; clock reads and a network call in a decision target's sources;
 /// a loop that does not draw from its budget in a budgeted reader's sources; a request's body read in HTTP outside its
 /// one reader. `manifest` is the package's that declares
 /// the file's target, read from `manifestPath`, which a refused import names.
@@ -27,8 +27,85 @@ public func check(_ file: SourceFile, in manifest: Manifest, at manifestPath: St
   let tree = Parser.parse(source: file.text)
   let checker = Checker(file: file, manifest: manifest, manifestPath: manifestPath, tree: tree)
   checker.walk(tree)
-  checker.refuseListedDecodersNotMet()
   return checker.findings
+}
+
+/// The check of JSONDecoder, over all the files at once: the name stands in the server's sources only where
+/// `decodersMayStand` names the place, and there as many times as it says, so that an entry whose file or function is
+/// gone is refused too.
+public func checkDecoders(_ files: [SourceFile]) -> [Finding] {
+  let list = "decodersMayStand of checks/Sources/GateChecks/SourceChecks.swift"
+  var findings: [Finding] = []
+  // lookup: a place's by its name, as the list is read
+  var met: [String: [String]] = [:]
+  for file in files
+  where !file.isTest && !decodeForTheTests.contains(file.target) && !isOneRPCGenerated(file)
+    && file.text.contains("JSONDecoder")
+  {
+    let tree = Parser.parse(source: file.text)
+    let converter = SourceLocationConverter(fileName: file.path, tree: tree)
+    let source = "\(file.target)/\(file.path.split(separator: "/").last ?? "")"
+    for token in tree.tokens(viewMode: .sourceAccurate)
+    where token.identifier?.name == "JSONDecoder" {
+      let location = token.startLocation(converter: converter)
+      let at = "\(file.path):\(location.line):\(location.column)"
+      let refusal: String
+      if let function = functionAround(token) {
+        let place = "\(source) \(function)"
+        if decodersMayStand[place] != nil {
+          met[place, default: []].append(at)
+          continue
+        }
+        refusal =
+          "JSONDecoder stands in \(place), which \(list) does not name. \(howToDecode). Then add \"\(place)\" to the "
+          + "list with how many times it names JSONDecoder and why it may stand"
+      } else {
+        refusal =
+          "JSONDecoder stands in \(source) in no function: \(list) admits one by the function that names it, and what "
+          + "stands in none cannot be told from any other of its file. Move it into a function of its own, which makes the "
+          + "decoder and decodes with it, and see that one's refusal. \(howToDecode)"
+      }
+      findings.append(Finding(place: at, message: refusal))
+    }
+  }
+  for (place, listed) in decodersMayStand.sorted(by: { $0.key < $1.key }) {
+    let places = met[place] ?? []
+    let fix: String
+    if places.count < listed.times {
+      fix =
+        "where the file or the function was renamed, write its new name; where a decoder is gone, "
+        + (places.isEmpty ? "remove the entry" : "write \(places.count)")
+    } else if places.count > listed.times {
+      fix =
+        "\(places.joined(separator: ", ")): where the entry's reason holds for each, write "
+        + "\(places.count); where it does not for one, take that one out. \(howToDecode)"
+    } else {
+      continue
+    }
+    findings.append(
+      Finding(
+        place: "checks/Sources/GateChecks/SourceChecks.swift",
+        message:
+          "decodersMayStand lists \"\(place)\" with JSONDecoder named \(listed.times)x, and it is named \(places.count)x "
+          + "there: \(fix)"))
+  }
+  return findings
+}
+
+private let howToDecode =
+  "Foundation's ends the process at some numbers where an Int goes and at JSON nested deep. In HTTP decode a caller's "
+  + "JSON by CallersJSON(_:).decoded(as:). Elsewhere give each whole number of a stranger's JSON the type WholeNumber of "
+  + "Domain, and let no type hold itself; JSON that vigil's own encoder wrote, or of which texts alone are read, is "
+  + "decoded as it is"
+
+/// The name of the function that holds `node`, the innermost.
+private func functionAround(_ node: some SyntaxProtocol) -> String? {
+  var parent = node.parent
+  while let current = parent {
+    if let function = current.as(FunctionDeclSyntax.self) { return function.name.text }
+    parent = current.parent
+  }
+  return nil
 }
 
 /// OneRPC's output from sdk/swift/Schema, held by OneRPC's own tests and by GenerateAPITests, which fails while a
@@ -149,22 +226,30 @@ private let programTypes: Set<String> = ["Process", "NSTask"]
 /// The one file of HTTP that reads a request's body.
 private let bodiesFile = "Bodies.swift"
 
-/// Where a source of the server makes a JSONDecoder, by its target and file and the function it stands in, each with why
-/// Foundation's decoder does not end the process there (server/SPEC.md section 7, hazard 19). What is a caller's goes through
-/// the first, which asks OneRPCWire.whyCostly(json:).
-// lookup: a place's by its name
-private let decodersMayStand: [String: String] = [
-  "HTTP/Callers.swift decoded": "CallersJSON asked whyCostly(json:) of the bytes as it was made",
-  "Ingest/Plan.swift planDiagnostic":
-    "a release is read as texts alone, and its types nest a few levels",
-  "Reports/MetricKit.swift readDiagnostic":
-    "each number is a WholeNumber, and a loop goes down the frames, which nest deeper than whyCostly(json:) takes",
-  "Reports/Report.swift read":
-    "ingest wrote the body by OneRPCWire.encoder, from values it had read",
-  "Retrace/Mapping.swift read":
-    "each number of a header is a WholeNumber, and its types nest a few levels",
-  "Store/Records.swift decoded":
-    "Store wrote the column by OneRPCWire.encoder, from values it had read",
+/// Where a source of the server names JSONDecoder, as a type or in an expression, by its target and file and the function
+/// it stands in: how many times, and why Foundation's decoder does not end the process there (server/SPEC.md section 7,
+/// hazard 19). What is a caller's goes through the first, which asks OneRPCWire.whyCostly(json:).
+// lookup: a place's by its name, sorted where all are read
+private let decodersMayStand: [String: (times: Int, why: String)] = [
+  "HTTP/Callers.swift decoded": (
+    1, "CallersJSON asked whyCostly(json:) of the bytes as it was made"
+  ),
+  "Ingest/Plan.swift planDiagnostic": (
+    1, "a release is read as texts alone, and its types nest a few levels"
+  ),
+  "Reports/MetricKit.swift readDiagnostic": (
+    1,
+    "each number is a WholeNumber, and a loop goes down the frames, which nest deeper than whyCostly(json:) takes"
+  ),
+  "Reports/Report.swift read": (
+    2, "ingest wrote the body by OneRPCWire.encoder, from values it had read"
+  ),
+  "Retrace/Mapping.swift r8Header": (
+    1, "each number of a header is a WholeNumber, and its types nest a few levels"
+  ),
+  "Store/Records.swift decoded": (
+    1, "Store wrote the column by OneRPCWire.encoder, from values it had read"
+  ),
 ]
 
 /// The targets that read what the tests' own server and tools wrote, and are no part of the server.
@@ -202,9 +287,6 @@ private final class Checker: SyntaxVisitor {
     converter = SourceLocationConverter(fileName: file.path, tree: tree)
     super.init(viewMode: .all)
   }
-
-  /// The places of the file that make a JSONDecoder, as `decodersMayStand` names one.
-  var decodersMet: Set<String> = []
 
   var isSource: Bool { !file.isTest }
   var isDecision: Bool { isSource && Role.decisionTargets.contains(file.target) }
@@ -665,47 +747,7 @@ private final class Checker: SyntaxVisitor {
         "JSONEncoder() is made only by VigilWire's generated OneRPCWire.encoder, which sorts keys and writes / "
           + "bare: use OneRPCWire.encoder")
     }
-    if isSource, type == "JSONDecoder", !decodeForTheTests.contains(file.target) {
-      let fileName = file.path.split(separator: "/").last ?? ""
-      let place = "\(file.target)/\(fileName) \(functionAround(node) ?? "of no function")"
-      decodersMet.insert(place)
-      if decodersMayStand[place] == nil {
-        refuse(
-          node,
-          "JSONDecoder() stands in \(place), which decodersMayStand of checks/Sources/GateChecks/SourceChecks.swift does "
-            + "not name: Foundation's ends the process at some numbers where an Int goes and at JSON nested deep. In HTTP "
-            + "decode a caller's JSON by CallersJSON(_:).decoded(as:). Elsewhere give each whole number of a stranger's "
-            + "JSON the type WholeNumber of Domain, and let no type hold itself; JSON that vigil's own encoder wrote, or of "
-            + "which texts alone are read, is decoded as it is. Then add \"\(place)\" to the list with why it may stand"
-        )
-      }
-    }
     return .visitChildren
-  }
-
-  /// Refuses a place of this file that `decodersMayStand` names and that makes no JSONDecoder: another one written there
-  /// later would stand by a reason that is not its own.
-  func refuseListedDecodersNotMet() {
-    let fileName = file.path.split(separator: "/").last ?? ""
-    let listed = decodersMayStand.keys.filter { $0.hasPrefix("\(file.target)/\(fileName) ") }
-    for place in listed.sorted() where isSource && !decodersMet.contains(place) {
-      findings.append(
-        Finding(
-          place: "\(file.path):1:1",
-          message:
-            "decodersMayStand of checks/Sources/GateChecks/SourceChecks.swift names \"\(place)\", where no JSONDecoder() "
-            + "stands: remove it from the list"))
-    }
-  }
-
-  /// The name of the function that holds `node`, the innermost.
-  func functionAround(_ node: some SyntaxProtocol) -> String? {
-    var parent = node.parent
-    while let current = parent {
-      if let function = current.as(FunctionDeclSyntax.self) { return function.name.text }
-      parent = current.parent
-    }
-    return nil
   }
 
   // Swift 6.4.3 gives a closure in a macro's argument, written inside a closure, the mangled name of the next closure
