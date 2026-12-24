@@ -20,6 +20,10 @@ final class Recorder: Sendable {
   /// writes again; the next launch sends each one never ended in a batch of its own, which `maxAttributes` attributes
   /// of `maxNameBytes` and `maxValueBytes` keep under a batch's limit however JSON escapes them.
   static let maxRunningOperations = 100
+  /// The most bytes of the app's calls that wait for the disk: a guess, measured on no app.
+  static let maxWaitingBytes = 4 << 20
+  /// What a call that waits holds beside its texts, so that empty ones are bounded too: a guess.
+  static let callBytes = 256
 
   let installID: String
   private let launch: API.Launch
@@ -31,6 +35,17 @@ final class Recorder: Sendable {
   private let sender: any Sender
   /// Locked on `queue` alone, so no caller waits for it.
   private let recording: Mutex<Recording>
+  /// The app's threads count here as the queue does: a call of the app's returns at once, so it can wait for no task and
+  /// no actor to say whether there is room, and a stream bounds how many wait and not their bytes.
+  private let waiting = Mutex(Waiting())
+
+  /// What the app's calls gave `queue` and it has not written yet, in bytes, and how many calls were dropped as past
+  /// `maxWaitingBytes`: an app that logs faster than the disk writes would else hold its lines in memory until the
+  /// system ends it.
+  private struct Waiting {
+    var bytes = 0
+    var dropped = 0
+  }
 
   init(
     dir: URL, launch: API.Launch, sender: any Sender, now: @escaping @Sendable () -> Date,
@@ -99,28 +114,47 @@ final class Recorder: Sendable {
     let at = now()
     let attributes = VigilSDK.attributes(of: attributes)
     let message = bounded(message, to: maxMessageBytes)
-    queue.async {
-      self.run {
-        try $0.append(severity, message, at: at, attributes: attributes, inside: $0.running.last)
-        guard let site, severity.wire.rank >= $0.launch.threshold.rank else { return }
-        if let index = $0.held.firstIndex(where: { $0.problem == .site(site) }) {
-          $0.held[index].count += 1
-          return
-        }
-        guard $0.reportedSites.insert(site).inserted else { return }
-        // the times the site comes until the tick are counted into it there
-        let logged = API.LoggedError(
-          at: at, severity: severity.wire, message: message, count: 1, site: .swift(site))
-        if let file = try $0.items.hold(.loggedError(logged)) {
-          $0.held.append(Held(problem: .site(site), file: file, count: 1))
-        } else {
-          try $0.append(
-            .warn,
-            "vigil.queue status=too_large "
-              + "dropped_logged_error_message_bytes=\(message.utf8.count)", at: $0.now())
-        }
+    give(message.utf8.count + bytes(of: attributes)) {
+      try $0.append(severity, message, at: at, attributes: attributes, inside: $0.running.last)
+      guard let site, severity.wire.rank >= $0.launch.threshold.rank else { return }
+      if let index = $0.held.firstIndex(where: { $0.problem == .site(site) }) {
+        $0.held[index].count += 1
+        return
+      }
+      guard $0.reportedSites.insert(site).inserted else { return }
+      // the times the site comes until the tick are counted into it there
+      let logged = API.LoggedError(
+        at: at, severity: severity.wire, message: message, count: 1, site: .swift(site))
+      if let file = try $0.items.hold(.loggedError(logged)) {
+        $0.held.append(Held(problem: .site(site), file: file, count: 1))
+      } else {
+        try $0.append(
+          .warn,
+          "vigil.queue status=too_large "
+            + "dropped_logged_error_message_bytes=\(message.utf8.count)", at: $0.now())
       }
     }
+  }
+
+  /// Gives `queue` the `work` of a call of the app's whose texts take `bytes`, and answers whether it did: past what may
+  /// wait the call is dropped, which the next tick says.
+  @discardableResult
+  private func give(_ bytes: Int, _ work: @escaping @Sendable (inout Recording) throws -> Void)
+    -> Bool
+  {
+    let size = bytes + Self.callBytes
+    let hasRoom = waiting.withLock {
+      let hasRoom = $0.bytes + size <= Self.maxWaitingBytes
+      if hasRoom { $0.bytes += size } else { $0.dropped += 1 }
+      return hasRoom
+    }
+    if hasRoom {
+      queue.async {
+        self.run(work)
+        self.waiting.withLock { $0.bytes -= size }
+      }
+    }
+    return hasRoom
   }
 
   /// Begins the operation `name` (`Vigil.operation`): its ids now, its record on the recorder's queue, which keeps it
@@ -134,19 +168,17 @@ final class Recorder: Sendable {
     let begun = Begun(
       name: cutBytes(name, to: maxNameBytes), traceID: ids.traceID, spanID: ids.spanID,
       startMs: milliseconds(start), attributes: VigilSDK.attributes(of: attributes))
-    queue.async {
-      self.run {
-        if begun.name.isEmpty {
-          try $0.append(.warn, "vigil.operation status=refused reason=empty_name", at: start)
-        } else if $0.running.count >= Self.maxRunningOperations {
-          try $0.append(
-            .warn,
-            "vigil.operation status=refused reason=too_many_running running=\($0.running.count)",
-            at: start)
-        } else {
-          $0.running.append(begun)
-          try $0.items.begin(begun)
-        }
+    let isGiven = give(begun.name.utf8.count + bytes(of: begun.attributes)) {
+      if begun.name.isEmpty {
+        try $0.append(.warn, "vigil.operation status=refused reason=empty_name", at: start)
+      } else if $0.running.count >= Self.maxRunningOperations {
+        try $0.append(
+          .warn,
+          "vigil.operation status=refused reason=too_many_running running=\($0.running.count)",
+          at: start)
+      } else {
+        $0.running.append(begun)
+        try $0.items.begin(begun)
       }
     }
     return Vigil.Operation(
@@ -154,14 +186,17 @@ final class Recorder: Sendable {
       // a launch sampled by no settings has no budgets, and its rate is no rate vigil set
       tracestate: budgets.map { _ in tracestate(rate: launch.rate) }
     ) { outcome in
-      let durationMs = self.elapsedMs() - startElapsedMs
-      self.queue.async { self.run { try $0.ended(begun, outcome, durationMs: durationMs) } }
+      // the end of one that waits or runs is dropped by no bound: it would stay running, and there are no more of them
+      // than of those
+      guard isGiven else { return }
+      let record = begun.record(outcome, durationMs: self.elapsedMs() - startElapsedMs, count: 1)
+      self.queue.async { self.run { try $0.ended(begun, record) } }
     }
   }
 
   /// Queues each MetricKit diagnostic payload, as Apple wrote it, as a batch of its own (a hang's call stack tree
   /// alone runs to megabytes, and `trim` drops whole batches), with its context outside the sample, and ticks: a crash
-  /// is sent without waiting for the timer.
+  /// is sent without waiting for the timer. None is dropped for what waits: they are few, and Apple hands each over once.
   func report(diagnostics: [Data]) {
     queue.async {
       self.run {
@@ -178,6 +213,13 @@ final class Recorder: Sendable {
         try self.tick(&$0)
       }
     }
+  }
+
+  /// Holds the recorder's queue while `calls` runs, for tests of what waits for it.
+  func whileHeld(_ calls: () -> Void) {
+    queue.suspend()
+    calls()
+    queue.resume()
   }
 
   /// Waits until the recorder's queue has done what was asked of it before, for tests: a send may still be under way.
@@ -212,7 +254,11 @@ final class Recorder: Sendable {
   /// this tick sealed once it is answered.
   private func tick(_ recording: inout Recording) throws {
     try recording.sealPending()
-    try recording.trim()
+    try recording.trim(
+      droppedCalls: waiting.withLock {
+        defer { $0.dropped = 0 }
+        return $0.dropped
+      })
     guard recording.sending == nil else { return }
     guard let first = try recording.nextCall() else { return }
     recording.sending = Task {
@@ -247,6 +293,10 @@ final class Recorder: Sendable {
     dispatchPrecondition(condition: .onQueue(queue))
     return recording.withLock { $0.run(work) }
   }
+}
+
+private func bytes(of attributes: [API.Attribute]) -> Int {
+  attributes.reduce(0) { $0 + $1.key.utf8.count + $1.value.utf8.count }
 }
 
 /// A call of the API, which the recorder makes one at a time.
@@ -370,14 +420,13 @@ private struct Recording {
     }
   }
 
-  /// Records `begun`'s end: a sampled launch's every operation goes with its lines; one outside the sample sends its
+  /// Records `begun`'s end, `record`: a sampled launch's every operation goes with its lines; one outside the sample sends its
   /// problems alone, the first of each name a launch, held until the tick with the times its name was a problem
   /// meanwhile, as a logged error is.
-  mutating func ended(_ begun: Begun, _ outcome: Vigil.Outcome, durationMs: Int64) throws {
+  mutating func ended(_ begun: Begun, _ record: API.Operation) throws {
     // one refused never ran, and a second end finds it gone
     guard let index = running.firstIndex(where: { $0.spanID == begun.spanID }) else { return }
     running.remove(at: index)
-    let record = begun.record(outcome, durationMs: durationMs, count: 1)
     if launch.sampled {
       // the record first: a kill between the two leaves it ended and still running, and vigil keeps the first of one
       // span it is sent, the ended one sealed before
@@ -415,9 +464,10 @@ private struct Recording {
   /// Whether a failure's backoff waits: nothing is sent until it ends.
   var backsOff: Bool { nextSendAtMs.map { elapsedMs() < $0 } ?? false }
 
-  /// Deletes the oldest batches past the queue's limit, but for the one being sent, and says what went.
-  mutating func trim() throws {
-    let dropped = try items.trim(beingSent: beingSent)
+  /// Deletes the oldest batches past the queue's limit, but for the one being sent, and says what went, the
+  /// `droppedCalls` of the app's, of which too much waited, among the lines.
+  mutating func trim(droppedCalls: Int) throws {
+    let dropped = try items.trim(beingSent: beingSent) + LogQueue.Dropped(lines: droppedCalls)
     if !dropped.isEmpty {
       try append(
         .warn,

@@ -519,7 +519,10 @@ what it deleted in one `warn` line of the same words on both, so one query reads
 `vigil.queue status=full dropped_lines=N dropped_payloads=M dropped_starts=K`, a payload being a MetricKit
 payload on iOS, an exit record on Android, and a logged error or a problem operation on both. That line is a log line
 of the app like any other and goes with the oldest batches too: the trim that takes it counts it as one line, and the
-numbers it carried are told no more. So what these lines say together is the least that was lost. A `warn` line also says the lines a previous launch left unreadable (a
+numbers it carried are told no more. So what these lines say together is the least that was lost. So does the same line say, among its
+`dropped_lines`, the calls of the app's (a line, an operation's begin) that were dropped as more than `maxWaitingBytes` of them waited for the
+disk: an app that logs faster than it writes would else hold its lines in memory until the system ends it. An operation's end is
+dropped by no bound, nor is a crash's own line, a MetricKit payload or an exit record. A `warn` line also says the lines a previous launch left unreadable (a
 last line cut by a kill, a launch file it cannot decode), and among them the operations it was running. An iOS executable linked without an LC_UUID ends the app at `start`, as an Info.plist without
 a version or a build, or with an empty one or one past `maxReleaseTextBytes`, does: no dSYM could be found for its frames, and vigil refuses a launch
 that names such a release with 400, every batch of it, which nobody at the app would be told. An Android app with no `versionName`, or an empty one, throws at `start` for the

@@ -21,6 +21,7 @@ import vigil.sdk.api.LogLine
 import vigil.sdk.api.LogSeverity
 import vigil.sdk.api.LogSite
 import vigil.sdk.api.LoggedError
+import vigil.sdk.api.Operation as OperationRecord
 import vigil.sdk.api.SendRecords
 import vigil.sdk.api.Settings
 
@@ -112,6 +113,24 @@ internal class Recorder(
 
     val installId: String
         get() = launch.installID
+
+    /** The calls of the app's that [executor] has not come to. */
+    private val waiting = Waiting()
+
+    /**
+     * Gives [executor] the [work] of a call of the app's whose texts take [bytes], and returns
+     * whether it did: past what may wait the call is dropped, which the next tick says, unless it
+     * is a [crash]'s, the last the process makes.
+     */
+    private fun give(bytes: Int, crash: Boolean = false, work: () -> Unit): Boolean {
+        val size = bytes + CALL_BYTES
+        if (!waiting.take(size, always = crash)) return false
+        executor.execute {
+            run(work)
+            waiting.giveBack(size)
+        }
+        return true
+    }
 
     private fun run(work: () -> Unit) {
         if (stopped) return
@@ -258,30 +277,29 @@ internal class Recorder(
         attributes: Map<String, String?>? = emptyMap(),
     ) {
         val at = now()
-        val message = given.toString()
+        // cut here: what waits for the recorder's thread is held to a bound too
+        val message = bounded(given.toString(), MAX_MESSAGE_BYTES)
         // read now: the app may change its map once this returns
         val kept = attributesOf(attributes)
-        executor.execute {
-            run {
-                append(severity, message, throwable, at, kept, running.values.lastOrNull())
-                if (site == null) return@run
-                val held = heldSites[site.frames]
-                if (held != null) {
-                    held.count++
-                } else if (reportedSites.add(site.frames)) {
-                    val logged =
-                        LoggedError(
-                            at = Instant.fromEpochMilliseconds(at),
-                            severity = severity.wire,
-                            message = bounded(message, MAX_MESSAGE_BYTES),
-                            // the times the site comes until the tick are counted into it there
-                            count = 1,
-                            site = LogSite.jvm(site),
-                        )
-                    // one past a batch's limit is said at the next send, as a batch of lines is
-                    queue.hold(BatchRecord.loggedError(logged))?.let {
-                        heldSites[site.frames] = Held(it, count = 1)
-                    }
+        give(bytesOf(message) + bytesOf(kept), crash = throwable != null) {
+            append(severity, message, throwable, at, kept, running.values.lastOrNull())
+            if (site == null) return@give
+            val held = heldSites[site.frames]
+            if (held != null) {
+                held.count++
+            } else if (reportedSites.add(site.frames)) {
+                val logged =
+                    LoggedError(
+                        at = Instant.fromEpochMilliseconds(at),
+                        severity = severity.wire,
+                        message = message,
+                        // the times the site comes until the tick are counted into it there
+                        count = 1,
+                        site = LogSite.jvm(site),
+                    )
+                // one past a batch's limit is said at the next send, as a batch of lines is
+                queue.hold(BatchRecord.loggedError(logged))?.let {
+                    heldSites[site.frames] = Held(it, count = 1)
                 }
             }
         }
@@ -325,8 +343,8 @@ internal class Recorder(
                 startMs = startMs,
                 attributes = attributesOf(attributes),
             )
-        executor.execute {
-            run {
+        val isGiven =
+            give(bytesOf(begun.name) + bytesOf(begun.attributes)) {
                 if (begun.name.isEmpty()) {
                     append(
                         Severity.WARN,
@@ -349,25 +367,27 @@ internal class Recorder(
                     queue.begin(begun)
                 }
             }
-        }
         return Vigil.Operation(
             traceparent = ids.traceparent(sampled = launch.sampled),
             tracestate = budgets?.let { tracestate(launch.rate) },
         ) { outcome ->
-            val durationMs = elapsedMs() - startElapsedMs
-            executor.execute { run { ended(begun, outcome, durationMs) } }
+            // the end of one that waits or runs is dropped by no bound: it would stay running, and
+            // there are no more of them than of those
+            if (isGiven) {
+                val record = begun.record(outcome, elapsedMs() - startElapsedMs, count = 1)
+                executor.execute { run { ended(begun, record) } }
+            }
         }
     }
 
     /**
-     * Records [begun]'s end: a sampled launch's every operation goes with its lines; one outside
-     * the sample sends its problems alone, the first of each name a launch, held until the tick
-     * with the times its name was a problem meanwhile, as a logged error is.
+     * Records [begun]'s end, [record]: a sampled launch's every operation goes with its lines; one
+     * outside the sample sends its problems alone, the first of each name a launch, held until the
+     * tick with the times its name was a problem meanwhile, as a logged error is.
      */
-    private fun ended(begun: Begun, outcome: Vigil.Outcome, durationMs: Long) {
+    private fun ended(begun: Begun, record: OperationRecord) {
         // one refused never ran, and a second end finds none
         if (running.remove(begun.spanID) == null) return
-        val record = begun.record(outcome, durationMs, count = 1)
         if (launch.sampled) {
             // the record first: a kill between the two leaves it ended and still running, and
             // vigil keeps the first of one span it is sent, the ended one sealed before
@@ -457,9 +477,9 @@ internal class Recorder(
     }
 
     /**
-     * Says what a trim deleted, if anything. The words are the Swift SDK's, so one query reads both
-     * platforms' trims: Android's payloads are its exit records, as iOS's are its MetricKit
-     * payloads.
+     * Says what a trim deleted and what calls were dropped as too much waited, if any. The words
+     * are the Swift SDK's, so one query reads both platforms' trims: Android's payloads are its
+     * exit records, as iOS's are its MetricKit payloads.
      */
     private fun sayFull(dropped: LogQueue.Dropped) {
         if (!dropped.isEmpty()) {
@@ -488,7 +508,8 @@ internal class Recorder(
      */
     private fun send() {
         sayTooLarge()
-        sayFull(queue.trim(beingSent = (underWay as? Call.Send)?.file))
+        val trimmed = queue.trim(beingSent = (underWay as? Call.Send)?.file)
+        sayFull(trimmed + LogQueue.Dropped(lines = waiting.takeDropped()))
         if (underWay == null) makeNextCall()
     }
 
@@ -637,6 +658,45 @@ internal class Recorder(
         const val CLOCK_SLACK_MS = 1_000L
         const val KEPT_STACK_MAX_AGE_MS = 24 * 60 * 60 * 1000L
     }
+}
+
+/**
+ * What the app's calls gave the recorder's thread and it has not written yet, in bytes, and how
+ * many calls were dropped as past [MAX_WAITING_BYTES]: an app that logs faster than the disk writes
+ * would else hold its lines in memory until Android ends it.
+ */
+private class Waiting {
+    // the app's threads count here as the recorder's does: a call of the app's returns at once, so
+    // it cannot ask the recorder's thread whether there is room, and an executor's queue bounds
+    // how many wait and not their bytes
+    private val lock = Any()
+    private var bytes = 0L
+    private var dropped = 0
+
+    /** Whether there is room for [size] more, which is then taken; [always] takes it past all. */
+    fun take(size: Int, always: Boolean): Boolean =
+        synchronized(lock) {
+            val hasRoom = always || bytes + size <= MAX_WAITING_BYTES
+            if (hasRoom) bytes += size else dropped++
+            hasRoom
+        }
+
+    fun giveBack(size: Int) = synchronized(lock) { bytes -= size }
+
+    /** How many calls were dropped since the last call, which counts from zero again. */
+    fun takeDropped(): Int = synchronized(lock) { dropped.also { dropped = 0 } }
+}
+
+/** The most bytes of the app's calls that wait for the disk: a guess, measured on no app. */
+private const val MAX_WAITING_BYTES = 4L shl 20
+
+/** What a call that waits holds beside its texts, so that empty ones are bounded too: a guess. */
+private const val CALL_BYTES = 256
+
+private fun bytesOf(text: String): Int = text.toByteArray().size
+
+private fun bytesOf(attributes: List<Attribute>): Int = attributes.sumOf {
+    bytesOf(it.key) + bytesOf(it.value)
 }
 
 /** A call of the API, which the recorder makes one at a time. */

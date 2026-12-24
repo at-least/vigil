@@ -273,6 +273,14 @@ let sharedValues: [SharedValue] =
       constant(kotlin + "Recorder.kt", "MAX_RUNNING_OPERATIONS"),
       constant(swift + "Recorder.swift", "maxRunningOperations")),
     bothSDKs(
+      "the bytes of the app's calls that wait for the disk",
+      constant(kotlin + "Recorder.kt", "MAX_WAITING_BYTES"),
+      constant(swift + "Recorder.swift", "maxWaitingBytes")),
+    bothSDKs(
+      "the bytes a call that waits counts beside its texts",
+      constant(kotlin + "Recorder.kt", "CALL_BYTES"),
+      constant(swift + "Recorder.swift", "callBytes")),
+    bothSDKs(
       "the longest wait after a failed send",
       constant(kotlin + "Recorder.kt", "MAX_BACKOFF_MS"),
       constant(swift + "Recorder.swift", "maxBackoff", unit: 1_000)),

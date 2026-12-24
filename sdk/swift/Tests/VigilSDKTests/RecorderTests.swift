@@ -350,6 +350,36 @@ extension String {
   #expect(recording.sender.sent.count == 2, "a stored batch is deleted")
 }
 
+/// An app that logs faster than the disk writes holds no more of its lines in memory than a bound: the calls past it are
+/// dropped, an operation's begin among them, and the tick says how many. Each line here takes 1,024 bytes and what a call
+/// holds beside its texts, 256.
+@Test(.ownFolder) func theCallsThatWaitForTheDiskAreBounded() async throws {
+  let recording = Recording()
+  let recorder = try recording.recorder()
+  recorder.start()
+  await recorder.settle()
+  let line = String(repeating: "x", count: 1_024)
+  recorder.whileHeld {
+    for _ in 0..<100_000 { recorder.log(.info, line, site: site) }
+    // what is left of the bound is less than its attribute takes
+    recorder.begin("checkout", attributes: ["cart": line]).end()
+  }
+  // the first says what was dropped, in a line that the second sends
+  await recorder.tickNow()
+  await recorder.tickNow()
+  let written = (4 << 20) / (1_024 + 256)
+  let messages = recording.sender.sent.flatMap(\.messages)
+  #expect(messages.count { $0 == line } == written)
+  #expect(
+    messages.filter { $0 != line } == [
+      "vigil.queue status=full dropped_lines=\(100_001 - written) dropped_payloads=0 dropped_starts=0"
+    ])
+  #expect(recording.sender.sent.flatMap(\.operations).isEmpty, "no begin, no end")
+  recorder.log(.info, "the room is given back", site: site)
+  await recorder.tickNow()
+  #expect(recording.sender.sent.last?.messages == ["the room is given back"])
+}
+
 /// vigil cuts a message past the most, so a longer one is cut here, where it is written, and says how much went: the
 /// line's and its logged error's.
 @Test(.ownFolder) func aLongMessageIsCutByItsBytes() async throws {

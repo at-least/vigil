@@ -750,6 +750,55 @@ class RecorderTest {
         busy.countDown()
     }
 
+    /**
+     * An app that logs faster than the disk writes holds no more of its lines in memory than a
+     * bound: the calls past it are dropped, an operation's begin among them, and the tick says how
+     * many. Each line here takes 1,024 bytes and what a call holds beside its texts, 256.
+     */
+    @Test
+    fun theCallsThatWaitForTheDiskAreBounded() {
+        recorder.start()
+        recorder.settle()
+        val busy = CountDownLatch(1)
+        threads.first().writing.execute { busy.await() }
+        val line = "x".repeat(1_024)
+        repeat(100_000) { info(line) }
+        // what is left of the bound is less than its attribute takes
+        val dropped = recorder.begin("checkout", mapOf("cart" to line))
+        busy.countDown()
+        dropped.end()
+        // the first says what was dropped, in a line that the second sends
+        repeat(2) { recorder.tickNow() }
+        val written = (4 shl 20) / (1_024 + 256)
+        assertEquals(
+            mapOf(
+                "x" to written,
+                "vigil.queue status=full dropped_lines=${100_001 - written} " +
+                    "dropped_payloads=0 dropped_starts=0" to 1,
+            ),
+            sent.flatMap { it.messages() }.groupingBy { if (it == line) "x" else it }.eachCount(),
+        )
+        assertEquals("no begin, no end", 0, sent.sumOf { it.operations.size })
+        info("the room is given back")
+        recorder.tickNow()
+        assertEquals(listOf("the room is given back"), sent.last().messages())
+    }
+
+    /** A crash's line is the last its process logs, and before Android 11 all it leaves. */
+    @Test
+    fun aCrashsLineIsWrittenWhateverWaits() {
+        recorder.start()
+        recorder.settle()
+        val busy = CountDownLatch(1)
+        threads.first().writing.execute { busy.await() }
+        // empty ones last, which leave no room for a line of any length
+        for (line in listOf("x".repeat(1_024), "")) repeat(5_000) { info(line) }
+        recorder.log(Severity.FATAL, "vigil.crash thread=main", IllegalStateException(), null)
+        busy.countDown()
+        recorder.tickNow()
+        assertEquals(1, sent.flatMap { it.messages() }.count { it.startsWith("vigil.crash") })
+    }
+
     private fun exit(
         pid: Long,
         atMs: Long,
