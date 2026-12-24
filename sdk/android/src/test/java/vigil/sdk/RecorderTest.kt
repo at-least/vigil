@@ -42,12 +42,16 @@ class RecorderTest {
     @Volatile private var answer: Sent = storedAtOne
 
     @Volatile private var nowMs = 1_000_000L
+
+    /** The monotonic clock of the launches that a test gives it. */
+    @Volatile private var uptimeMs = 0L
     private val threads = mutableListOf<LaunchThreads>()
 
     /** A launch of the app over the one directory: a second call is the next launch. */
     private fun launch(
         version: String,
         own: LaunchThreads = LaunchThreads(),
+        elapsedMs: () -> Long = { nowMs },
     ): Recorder {
         threads += own
         return Recorder(
@@ -58,7 +62,7 @@ class RecorderTest {
                 answer
             },
             { nowMs },
-            { nowMs },
+            elapsedMs,
             own.writing,
             own.sending,
             PID,
@@ -226,6 +230,30 @@ class RecorderTest {
             sent.toSet(),
         )
         assertEquals(true to emptyList<LogLine>(), sent[0].launchStart to sent[0].logs)
+    }
+
+    /**
+     * The wait after a failed send is measured by the monotonic clock: the device's date set right,
+     * a day back or a day on, neither holds a send up nor sends sooner.
+     */
+    @Test
+    fun theWaitAfterAFailedSendIsNotMeasuredByTheDevicesDate() {
+        val day = 24 * 60 * 60 * 1000L
+        answer = Sent.Later("unavailable")
+        for (step in listOf(-day, day)) {
+            sent.clear()
+            uptimeMs = 0
+            val failing = launch("219", elapsedMs = { uptimeMs })
+            failing.start()
+            failing.settle()
+            nowMs += step
+            uptimeMs = 29_999
+            failing.tickNow()
+            assertEquals("30 s have not passed, the date $step ms off", 1, sent.size)
+            uptimeMs = 30_000
+            failing.tickNow()
+            assertEquals("30 s have passed, the date $step ms off", 2, sent.size)
+        }
     }
 
     /** A refused batch is deleted, said in a warn line once a launch for each reason. */

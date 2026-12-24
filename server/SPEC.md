@@ -501,9 +501,8 @@ whether vigil answers, fails or has not answered yet, so neither an app that log
 launches that each end before their first answer fill a device. The batch being sent is never among them, as its answer
 alone deletes it, but its bytes count. The Android SDK deletes the oldest batches past one batch's limit together, only
 after a send that failed and each time it would send while the backoff waits, so what it keeps has no bound while no
-send fails. The Swift SDK waits
-the backoff out by a monotonic clock, so a device's date set back holds no send up; the Android SDK waits by that
-date, and one set back holds its sends up for as long. Each SDK awaits vigil's answer beside the queue or the thread
+send fails. Each SDK waits the backoff out by a monotonic clock, so a device's date set back holds no send up, and awaits
+vigil's answer beside the queue or the thread
 that writes, one call at a time: a line, an operation's begin and end and a platform's report that come while a send is
 under way are on the disk before its answer (hazard 17), and a batch sealed meanwhile goes after it without waiting for
 the next tick.

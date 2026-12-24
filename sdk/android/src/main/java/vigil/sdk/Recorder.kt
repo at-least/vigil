@@ -40,8 +40,8 @@ import vigil.sdk.api.Settings
  * [kept] is the settings the launch was sampled by, read once by [Vigil.open]: null where none were
  * kept or none could be read, and the launch asks for them. [budgets] is each operation's time
  * budget by name from those settings, null where the launch samples by none ([Sampling.budgets]).
- * [elapsedMs] is a monotonic clock an operation's duration is read by, as the wall clock [now] can
- * step back while one runs.
+ * [elapsedMs] is a monotonic clock an operation's duration and the wait after a failed send are
+ * read by, as the wall clock [now] can step back meanwhile.
  */
 internal class Recorder(
     private val dir: File,
@@ -57,7 +57,12 @@ internal class Recorder(
 ) {
     private val queue = LogQueue(dir, BATCH_LIMIT_BYTES)
     private var failures = 0
-    private var nextSendAtMs = 0L
+
+    /**
+     * When a failure's backoff ends, by [elapsedMs]: waited out by [now], a device's date set back
+     * a day would hold every send up for that day. Null before the launch's first failure.
+     */
+    private var nextSendAtMs: Long? = null
     private var stopped = false
 
     /** The call of the API whose answer has not come: there is one at most. */
@@ -489,8 +494,11 @@ internal class Recorder(
     private fun send() {
         sayTooLarge()
         if (underWay != null) return
-        if (now() < nextSendAtMs) trimWhileUnsent() else makeNextCall()
+        if (backsOff()) trimWhileUnsent() else makeNextCall()
     }
+
+    /** Whether a failure's backoff waits: nothing is sent until it ends. */
+    private fun backsOff() = nextSendAtMs?.let { elapsedMs() < it } ?: false
 
     /** Has the sending thread make the next call, where there is one, and take its answer back. */
     private fun makeNextCall() {
@@ -516,7 +524,7 @@ internal class Recorder(
      * which ends the streak of failures.
      */
     private fun nextCall(): Call? {
-        if (now() < nextSendAtMs) return null
+        if (backsOff()) return null
         if (settingsDue) return Call.Ask(callFor(launch))
         for (file in queue.batches()) {
             // a file that holds no batch this SDK reads is deleted as vigil would refuse it, said
@@ -595,7 +603,7 @@ internal class Recorder(
         }
         failures++
         nextSendAtMs =
-            now() +
+            elapsedMs() +
                 minOf(MAX_BACKOFF_MS, TICK_SECONDS * 1000L shl minOf(failures - 1, BACKOFF_STEPS))
         trimWhileUnsent()
     }
