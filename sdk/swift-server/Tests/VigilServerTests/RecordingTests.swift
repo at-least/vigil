@@ -291,6 +291,78 @@ private let unsampled = settings(rate: 0.000_001)
   #expect(outside.sent().parts.map(\.lines.count) == [1], "a later part with a problem is sent")
 }
 
+/// The held traces and the queue are under one limit, so memory does not follow how many requests are open.
+@Test(arguments: [0.000_001, 1]) func manyTracesHeldAtOnceStayWithinTheLimit(rate: Double) {
+  let recorder = makeRecorder(settings(rate: rate))
+  let tracer = VigilTracer(recorder: recorder)
+  // each byte is six as it is sent, by which a trace is measured, and the test reads a sixth of what it holds
+  let long = String(repeating: "\u{1}", count: (64 << 10) / 6)
+  var most = 0
+  var running: [VigilSpan] = []
+  for _ in 0..<200 {
+    let span = tracer.startSpan("GET /cart", context: .topLevel)
+    running.append(span)
+    // one line less than a trace's own bound
+    for _ in 1..<(maxHeldBytes / (64 << 10)) {
+      recorder.log(long, in: span.context)
+      most = max(most, recorder.with { recording, _ in recording.bytes })
+    }
+  }
+  #expect(most <= maxRecorderBytes, "at rate \(rate)")
+  #expect(most > maxRecorderBytes * 9 / 10, "at rate \(rate)")
+  for span in running {
+    span.end()
+  }
+  recorder.with { $0.finish(at: $1) }
+  #expect(recorder.with { recording, _ in recording.bytes } <= maxRecorderBytes)
+}
+
+/// The trace held longest goes as one past its time does, sent or left on what it holds, and the others are held on.
+@Test func theOldestTraceMakesRoomForTheOthers() {
+  /// What is sent of three requests, the first the largest, and what they had at their most.
+  func run(limit: Int) -> (sent: [[String]], most: Int) {
+    let recorder = makeRecorder(unsampled, limit: limit)
+    let tracer = VigilTracer(recorder: recorder)
+    let requests = (1...3).map { tracer.startSpan("\($0)", context: .topLevel) }
+    for (request, line) in [(0, "a"), (1, "b"), (0, "c"), (0, "d"), (0, "e"), (2, "f")] {
+      recorder.log(line, in: requests[request].context)
+    }
+    let most = recorder.with { recording, _ in recording.bytes }
+    recorder.log("g", in: requests[1].context)
+    var sent: [[String]] = []
+    for request in requests {
+      recorder.log("no stock", .error, in: request.context)
+      request.end()
+      sent += recorder.sent().parts.map { $0.lines.map(\.line.message) }
+    }
+    return (sent, most)
+  }
+  let whole = run(limit: maxRecorderBytes)
+  let last = [["b", "g", "no stock"], ["f", "no stock"]]
+  #expect(whole.sent == [["a", "c", "d", "e", "no stock"]] + last)
+  #expect(run(limit: whole.most).sent == [["no stock"]] + last)
+}
+
+/// A vigil that does not answer leaves the queue full, and a request's lines go with its problem all the same.
+@Test func aFullQueueReleasesNoHeldTrace() {
+  let one = API.ServerRecord.line(
+    API.LooseLine(line: logged("0").line, errorSite: nil, sampledAt: 1, before: [])
+  ).wireBytes
+  let recorder = makeRecorder(settings(rate: 1), draw: 0, limit: one * 40)
+  for _ in 0..<50 {
+    recorder.log("0")
+  }
+  recorder.request { request in
+    for n in 0..<5 {
+      recorder.log("\(n)", in: request)
+      recorder.log("0")
+    }
+  }
+  let sent = recorder.sent()
+  #expect(sent.parts.map { $0.lines.map(\.line.message) } == [["0", "1", "2", "3", "4"]])
+  #expect(sent.loose.count > 20)
+}
+
 /// Two requests of one trace are two roots here, each held until its own end.
 @Test func twoRequestsOfOneTraceAreHeldApart() {
   let recorder = makeRecorder(settings(rate: 1))

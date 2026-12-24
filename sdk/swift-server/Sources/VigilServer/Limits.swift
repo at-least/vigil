@@ -45,8 +45,10 @@ let maxHeldBytes = 1 << 20
 /// problems: a guess, measured on no server.
 let problemTracesPerMinute = 5
 
-/// The most bytes of the records waiting to be sent, as they are sent: a guess, measured on no server.
-let serverQueueBytes = 64 << 20
+/// The most bytes of what a process records and has not yet sent, as they are sent: its held traces and its queue together,
+/// the batch on its way among it. Beside it are kept the last `contextLines` lines of the process, and for each site and
+/// operation with a problem in a minute its counts, with the first message of a site past its cap. A guess, measured on no server.
+let maxRecorderBytes = 64 << 20
 
 /// How often the queue is sent: a guess, measured on no server.
 let sendInterval: Duration = .seconds(5)

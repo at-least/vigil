@@ -34,10 +34,10 @@ final class Clock: Sendable {
 /// A recorder on `clock` that holds `answer`, every line it samples by itself drawn `draw`.
 func makeRecorder(
   _ answer: API.ServerSettings? = settings(), clock: Clock = Clock(), draw: Double = 0.999,
-  queueBytes: Int = serverQueueBytes
+  limit: Int = maxRecorderBytes
 ) -> Recorder {
   let recorder = Recorder(
-    service: shop, queueBytes: queueBytes, now: { clock.now }, draw: { draw })
+    service: shop, limit: limit, now: { clock.now }, draw: { draw })
   if let answer {
     recorder.with { $0.take(answer, at: $1) }
   }

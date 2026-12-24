@@ -235,7 +235,7 @@ them all again.
   read or group is a fault of vigil's (`ServerErrorNotGrouped`), which no record a server may send meets: the batch is
   answered 500, the journal names the site, and the batch is stored whole once vigil is mended, where its process still
   lives. The cost, stated: that process sends the one unanswered batch until it is stored, so all it records meanwhile
-  waits behind it, the oldest of it dropped past `serverQueueBytes`, and a stop or a deploy of the server loses the batch
+  waits behind it, the oldest of it dropped past `maxRecorderBytes`, and a stop or a deploy of the server loses the batch
   and what waited.
 - `groups(id, service_id, fingerprint, title, outcome, first_release_id, UNIQUE(service_id, fingerprint))`,
   `first_release_id` the release of its first production report, which new_error reads: the fingerprint is the
@@ -884,10 +884,11 @@ What is outside the sample with no problem is not stored, whoever said it was; t
 are changed without a deploy; until it has them it sends its problems alone. Its queue is in memory, sent each
 `sendInterval` and at a graceful stop, for `stopTimeout` at most: a process that dies loses the records of its last
 seconds, as a server's own crash is not vigil's to see (9). A batch vigil did not answer as stored, its whole answer
-within `requestTimeout`, is sent again as it was, under its own id, after a wait that doubles to `maxBackoff`; one it refused is dropped. The queue holds at most
-`serverQueueBytes` (a guess, measured on no server), the batch on its way among them, each record counted at no less than
-the bytes it is sent as: past it the
-oldest records go, and a `warn` line of its own at the head of the next batch says what went in the apps' words,
+within `requestTimeout`, is sent again as it was, under its own id, after a wait that doubles to `maxBackoff`; one it refused is dropped. The queue and
+the traces held (below) have at most `maxRecorderBytes` together (a guess, measured on no server), the batch on its way
+among them, each record counted at no less than the bytes it is sent as. Past it the larger of the two gives way: where
+that is the held traces, the one held longest is sent or left on what it holds, as one past its time is; and else the
+queue's oldest records go, and a `warn` line of its own at the head of the next batch says what went in the apps' words,
 `vigil.queue status=full dropped_lines=N dropped_payloads=M dropped_starts=0`, so one query reads every SDK's trims.
 No trim takes that line, as it is in no queue, but it goes with its batch where vigil refuses that or a stop loses it, so
 here too the numbers are the least that was lost. A
@@ -977,8 +978,8 @@ app's, as any app binary holds an app key and one forged record would make a ser
   outside the sample is under the same cap of its site, and past it counted the same; a sampled one is sent whatever the
   cap, as a sampled trace is. A sampled trace is sent whole whatever the cap, as
   `failure_rate`'s population is the sampled traces and a cap on them would bias it. A trace held past `maxHeldTrace`,
-  or of `maxHeldRecords` records or `maxHeldBytes` bytes (guesses, measured on no server), is sent or left on what it
-  holds; what follows keeps its sampling, and a later part that holds a problem is sent all the same. A line written in no span is sent when it is a
+  or of `maxHeldRecords` records or `maxHeldBytes` bytes (guesses, measured on no server), or the oldest where all that
+  is held and waits is past `maxRecorderBytes`, is sent or left on what it holds; what follows keeps its sampling, and a later part that holds a problem is sent all the same. A line written in no span is sent when it is a
   problem, with the last `contextLines` lines of the process before it (a ring in memory, of which the oldest past
   `maxContextBytes` are left out; each keeps the span it was
   written in; one sent as sampled is left out, as it is stored of itself, and one sent as another problem's context is

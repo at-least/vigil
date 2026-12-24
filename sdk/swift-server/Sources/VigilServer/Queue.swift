@@ -2,7 +2,8 @@ import Foundation
 import VigilServerWire
 
 /// The records waiting to be sent, in memory, at most `limit` bytes of them as they are sent, those of the batch being
-/// sent among them: past it the oldest go, and the next batch says what went.
+/// sent among them: past it the oldest go, and the next batch says what went. `Recording` holds it and the traces not yet
+/// in it to the one limit together.
 struct Queue: Sendable {
   struct Waiting {
     var record: API.ServerRecord
@@ -31,9 +32,14 @@ struct Queue: Sendable {
     let bytes = record.wireBytes
     waiting.append(Waiting(record: record, bytes: bytes))
     waitingBytes += bytes
-    while self.bytes > limit, let oldest = popFirst() {
-      dropped.count(oldest.record)
-    }
+    while self.bytes > limit, dropOldest() {}
+  }
+
+  /// Lets the oldest that waits go, which the next batch says: false where none waits.
+  mutating func dropOldest() -> Bool {
+    guard let oldest = popFirst() else { return false }
+    dropped.count(oldest.record)
+    return true
   }
 
   /// The oldest records, as many as `bytesAtMost` holds and one at least, until `finishBatch` still counted in what the
