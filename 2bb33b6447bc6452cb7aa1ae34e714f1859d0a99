@@ -1,0 +1,50 @@
+https://github.com/at-least/vigil/actions/runs/51500376821
+-- Linux
+server: tests-on-linux failed after 202s: all it printed: /home/runner/.cache/one-gate/failures/gate-3263-7b2ea910/vigil-2026-12-24-033959-E665.txt
+one-gate test --all --note ended with exit status 1
+the whole output of each program that failed, whose path a line of this note names under /home/runner/.cache/one-gate/failures, is in this run's artifact failures-Linux
+-- its last lines
+e than the
+↳ /// launch's: their bodies are flushed to the disk one by one, some thousands in seconds.
+✘ Test aServersBatchOfMarkRunsTakesWhatItsSizeDoes() recorded an issue at MarkRunTests.swift:97:2: Caught error: cannot start /bin/ps -o time= -p 34910: No such file or directory
+✘ Test aServersBatchOfMarkRunsTakesWhatItsSizeDoes() failed after 66.912 seconds with 1 issue.
+↳ /// A server's batch whose every kind of record holds runs, refused and stored alike.
+✘ Test aStrangersHeadOfMarkRunsTakesWhatItsSizeDoes() recorded an issue at MarkRunTests.swift:195:2: Caught error: cannot start /bin/ps -o time= -p 41856: No such file or directory
+✘ Test aStrangersHeadOfMarkRunsTakesWhatItsSizeDoes() failed after 78.553 seconds with 1 issue.
+↳ /// A request's head, as long as one may be: the path and `Authorization`, read before any key is known, and a batch's
+↳ /// `Content-Encoding`, read after it. A body sent with no key's leave is not read at all. `Connection` is no head here: Hummingbird, and not vigil, compares it, as a String
+↳ /// (server/SPEC.md 5.1).
+✔ Test aServersNextDeployHasTheOneBeforeLookedAtAtOnce() passed after 80.723 seconds.
+✔ Test answersAndRowIdsAreTheSameInTwoProcesses() passed after 81.182 seconds.
+✔ Test anAdbServerThatEndsBeforeAndroidHasBootedIsNamedAtOnce() passed after 81.200 seconds.
+✔ Test aDeclaredSymbollessBinarysCrashIsAGroupAndItsDeployVerifiesAFix() passed after 82.714 seconds.
+✔ Test statusLeadsToWhyAnUploadedFileNamedNothing() passed after 82.908 seconds.
+✔ Test anAppsFailedRequestAndTheServersLinesAreOneTrace() passed after 95.645 seconds.
+✔ Test anAndroidAppsCrashesAreBriefedWithTheirFrames() passed after 200.780 seconds.
+✘ Test run with 926 tests in 0 suites failed after 200.789 seconds with 7 issues.
+Note: Some test targets reported failures:
+  - vigil-serverPackageTests (Swift Testing)
+swift test ended with exit status 1: mend what failed, as each test target's tests were to run and pass, AcceptanceTests 262, AgentAnswersTests 57, BlobsTests 11, BriefTests 46, CxxDemangleTests 32, DebugInfoTests 63, DomainTests 26, FindingsTests 56, GroupingTests 16, HarnessTests 29, IngestTests 45, JournalTests 4, KeepTests 2, MarkRunsTests 8, OutboundTests 1, ReaderFuzzTests 2, ReportsTests 17
+the tests started and not ended: aWriteThatThrowsLeavesNothing()
+the tests listed that the output does not show started, 1: SwiftDemangleTests.corpusAnswersAsSwiftDemangle(mode:simplified:). A test writes its lines to a file in blocks, so the last of them are lost when the run is ended: the one that ended it may be among these
+one-gate.json says why tests-on-linux is there: its end-to-end tests build an app of each SDK, and one runs the queries of RUNBOOK.md; a test of the readings that end vigil reads StartLimitBurst of deploy/vigil.service; Linux builds no test of the Swift SDK and its iOS app
+server: tests-on-macos not run here, as it is left to macOS
+server: fuzz-tests: 2 tests ran, as swift test list lists them
+server: fuzz-tests passed (0s)
+server: fuzz: ReaderFuzz: seed 1798083603, its address space held to 4096 MiB; the input being read is /tmp/vigil-fuzz-1798083603-E5C605DD-131B-4ACF-A29D-9886731D25D4/input
+server: fuzz: ReaderFuzz: 582 inputs, seed 1798083603: none aborted, hung or grew past its bounds
+server: fuzz passed (21s)
+kotlin-sdk: detekt passed (16s)
+kotlin-sdk: compile passed (25s)
+kotlin-sdk: unit: 94 tests ran, as sdk/android/src/test declare
+kotlin-sdk: unit passed (5s)
+kotlin-sdk: passed detekt compile unit
+server-sdk: build passed (87s)
+server-sdk: root-build passed (89s)
+server-sdk: test-list-sdk-swift-server passed (1s)
+server-sdk: unit: 93 tests ran, as swift test list lists them
+server-sdk: unit passed (1s)
+server-sdk: passed build root-build test-list-sdk-swift-server unit
+swift-sdk: not run here, as it is left to macOS
+gate: failed at server/tests-on-linux
+gate: its times are noted on 2bb33b6447bc, refs/notes/gate-times/linux: one-gate times compares them
