@@ -86,8 +86,13 @@ func aWarningDoesNotSpoilTheStatusAndAStatusThatIsNoneIsToldWhole() async {
         }
         #expect(
           refused?.description
-            == "why\n\(first)\nok\nvigil status, the binary's own HTTP client, "
-            + "did not answer as it should: it ended with exit status \(end)")
+            == """
+            vigil status, the binary's own HTTP client, is to end with exit status 0 and an answer whose first line is status.
+            Its errors: why
+            Its answer: \(first)
+            ok
+            It ended with exit status \(end)
+            """)
       }
     } catch {
       Issue.record("\(error)")

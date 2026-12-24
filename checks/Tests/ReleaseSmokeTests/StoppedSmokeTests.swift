@@ -191,9 +191,16 @@ private func timesAsked(_ asked: URL) throws -> Int {
   return try String(contentsOf: asked, encoding: .utf8).split(separator: "\n").count
 }
 
+/// Whether no process is of the number that a script wrote to the file `number`.
+private func hasEnded(theProcessOf number: URL) throws -> Bool {
+  let text = try String(contentsOf: number, encoding: .utf8)
+  let process = try #require(pid_t(text.trimmingCharacters(in: .whitespacesAndNewlines)))
+  return kill(process, 0) == -1 && errno == ESRCH
+}
+
 /// A server that is let go of with no word is asked by SIGTERM first, and nothing tells what of it may still run: one that
-/// was sent none was ended by the call that tells it.
-@Test func aServerOfARefusedSmokeIsKilledByTheCallThatSaysWhatIsLeft() async {
+/// is killed and was sent none was ended by the call that tells it.
+@Test func aServerOfARefusedSmokeIsKilledWithNoSIGTERMBefore() async {
   // in a process of its own: a program that another test starts as this writes the script keeps it from being run
   await #expect(processExitsWith: .success) {
     try withFolder { folder in
@@ -218,29 +225,34 @@ private func timesAsked(_ asked: URL) throws -> Int {
       }
       #expect(refused?.description.contains("no JSON") == true, "\(refused?.description ?? "")")
       #expect(try timesAsked(asked) == 0)
+      #expect(try hasEnded(theProcessOf: folder.appending(path: "pid")))
     }
   }
 }
 
 /// As at a refused smoke.
-@Test func aServerOfARefusedStopIsKilledByTheCallThatSaysWhatIsLeft() throws {
+@Test func aServerOfARefusedStopIsKilledWithNoSIGTERMButTheStops() throws {
   try withFolder { folder in
     let notSent = folder.appending(path: "asked-where-the-signal-is-not-sent")
+    let number = folder.appending(path: "number")
+    let onceReady = "echo $$ >\(number.path); echo ready >&2"
     // no process has this number, which is above the largest of either system
     _ = try refusalOfTheStop(
-      ofA: writesDownEachSIGTERM(to: notSent, onceReady: "echo ready >&2"), pid: "99999999",
+      ofA: writesDownEachSIGTERM(to: notSent, onceReady: onceReady), pid: "99999999",
       hasEnded: false)
     #expect(try timesAsked(notSent) == 0)
+    #expect(try hasEnded(theProcessOf: number))
 
     let heedless = folder.appending(path: "asked-by-the-stop")
     let refused = try refusalOfTheStop(
-      ofA: writesDownEachSIGTERM(to: heedless, onceReady: "echo ready >&2"), hasEnded: false,
+      ofA: writesDownEachSIGTERM(to: heedless, onceReady: onceReady), hasEnded: false,
       timeToEnd: .milliseconds(500))
     #expect(
       refused?.hasPrefix("serve did not end within 0.5 seconds of SIGTERM\n") == true,
       "\(refused ?? "")")
     // the stop's own, which a slow machine's shell may not have come to
     #expect(try timesAsked(heedless) <= 1)
+    #expect(try hasEnded(theProcessOf: number))
   }
 }
 

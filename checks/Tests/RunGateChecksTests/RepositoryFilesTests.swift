@@ -169,7 +169,8 @@ func anUntrackedFolderWithNoRightToItIsRefused() throws {
 }
 
 #if os(Linux)
-  /// macOS makes no file of such a name. The command that the refusal gives finds it.
+  /// macOS makes no file of such a name. The command that the refusal gives finds it, and `git add -A` once it is renamed
+  /// has git list the new name alone, where git had the old one.
   @Test func aNameThatIsNoUTF8IsRefusedWithTheWayToFindIt() throws {
     try withRepository { repository in
       let folder = repository.path
@@ -177,12 +178,27 @@ func anUntrackedFolderWithNoRightToItIsRefused() throws {
         ["bash", "-c", #": >"$1"/$'c\xff.md'"#, "bash", folder], output: .ofThisProcess,
         errors: .ofThisProcess)
       let said = refusal(in: repository)
-      #expect(said.contains("its output is no UTF-8"), "\(said)")
-      #expect(said.contains("change nothing in this check"), "\(said)")
       let command = try #require(said.firstMatch(of: /`(git [^`]*)`/)?.output.1)
       let named = try answer(
         ["bash", "-c", String(command)], in: folder, environment: environmentOfATestsGit())
       #expect(named == #""c\377.md""#)
+      let mend = try #require(
+        said.firstMatch(
+          of:
+            /Where git ended with exit status 0 and its output is no UTF-8, change nothing in this check.*/
+        ),
+        "\(said)"
+      ).output
+      try git(["add", "-A"], in: repository)
+      try git(["commit", "-q", "-m", "c"], in: repository)
+      #expect(refusal(in: repository).hasSuffix(mend))
+      try run(
+        ["bash", "-c", #"mv "$1"/$'c\xff.md' "$1"/c.md"#, "bash", folder], output: .ofThisProcess,
+        errors: .ofThisProcess)
+      #expect(refusal(in: repository).hasSuffix(mend))
+      #expect(mend.contains("run `git add -A` after that"), "\(said)")
+      try git(["add", "-A"], in: repository)
+      #expect(try paths(in: repository) == ["a.md", "c.md", "sdk/b.md"])
     }
   }
 #endif

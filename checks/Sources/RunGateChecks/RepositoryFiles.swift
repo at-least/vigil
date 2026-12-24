@@ -52,10 +52,11 @@ private func listed(by words: [String], in repository: String, environment: Prog
     (end, output, errors) = try attempt(words, in: repository, environment: environment)
   } catch {
     throw Refused(
-      "\(error). Where that is that the output is no UTF-8, change nothing in this check: a file's name holds such a byte. "
-        + "`git -c core.quotePath=true ls-files --cached --others --exclude-standard | grep '^\"'` lists the names that git "
-        + "quotes, that one among them: rename the file, or delete it or have git ignore it where it is none of the "
-        + "repository's")
+      "\(error). Where git ended with exit status 0 and its output is no UTF-8, change nothing in this check: a file's name "
+        + "holds such a byte. `git -c core.quotePath=true ls-files --cached --others --exclude-standard | grep '^\"'` lists "
+        + "the names that git quotes, that one among them: rename the file, or, where it is none of the repository's, delete "
+        + "it or have git ignore it. Where git has the file, or had it and it is deleted already, run `git add -A` after "
+        + "that: git lists the old name until then")
   }
   let command = words.joined(separator: " ")
   guard end == .exited(0) else {

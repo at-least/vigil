@@ -419,8 +419,12 @@ private func askEverything(
   // an answer's first line is its tool's name
   guard end == .exited(0), output.hasPrefix("status\n") else {
     throw Refused(
-      "\(saidOnErrors)\n\(output)\nvigil status, the binary's own HTTP client, did not answer as it should: it ended "
-        + "with \(end)")
+      """
+      vigil status, the binary's own HTTP client, is to end with exit status 0 and an answer whose first line is status.
+      Its errors: \(saidOnErrors)
+      Its answer: \(output)
+      It ended with \(end)
+      """)
   }
   let stored = try journal.line(upTo: .seconds(5)) { $0.msg == "ingest: stored" && $0.reports == 1 }
   guard stored != nil else {
