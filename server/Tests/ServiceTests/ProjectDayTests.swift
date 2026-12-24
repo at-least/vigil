@@ -615,9 +615,9 @@ extension Service {
 
 extension Service {
   /// A server's batch of one logged error, whose line is `line`.
-  fileprivate func sendAnError(_ id: String, line: Int = 41, at time: Timestamp = now) async throws
-    -> StoredServerBatch
-  {
+  fileprivate func sendAnError(
+    _ id: String, line: Int = 41, by version: String = "4b5887e", at time: Timestamp = now
+  ) async throws -> StoredServerBatch {
     let error = PlannedLoggedError(
       error: LoggedError(
         atMilliseconds: now.milliseconds, severity: .error, message: "no stock", count: 1,
@@ -627,7 +627,7 @@ extension Service {
     let plan = ServerPlan(
       batchID: id,
       process: PlannedProcess(
-        service: "shop-api", release: ReleaseName(version: "4b5887e", build: ""), counts: true,
+        service: "shop-api", release: ReleaseName(version: version, build: ""), counts: true,
         instance: "i-1", host: "web-1"),
       parts: [],
       looseLines: [
@@ -642,12 +642,10 @@ extension Service {
   }
 }
 
-/// The groups of a day end while its rows have room: an error whose group would be one more is stored with its body and
-/// counted for its release, an app's and a server's, and `status` says so that day and the next.
-@Test func anErrorPastTheDaysNewGroupsIsStoredAndCountedInNone() async throws {
-  try await withService { service, _, _ in
-    _ = try await service.sendAnError("a", line: 41)
-    try await service.store.write { tx in
+extension Service {
+  /// Makes the groups that the project's day has room for yet, of a release of the app.
+  fileprivate func useUpTheGroups() async throws {
+    try await store.write { tx in
       let app = try tx.ensureService(project: shop, name: "android").id
       let release = try tx.ensureRelease(service: app, version: "1", build: "1", at: now)
       while try tx.read.newGroups(on: now.day, of: shop) < maxNewGroupsPerDay {
@@ -656,6 +654,35 @@ extension Service {
           release: release, at: now)
       }
     }
+  }
+}
+
+/// An error whose group its day had no room for makes one in a later release: that release did not bring it, and its brief
+/// says which releases may have had it before.
+@Test func anErrorThatADayHadNoGroupForMayBeOlderThanItsFirstRelease() async throws {
+  try await withService { service, _, _ in
+    try await service.useUpTheGroups()
+    for number in 1...3 {
+      _ = try await service.sendAnError("a\(number)", by: "4b5887e")
+    }
+    _ = try await service.sendAnError("b", by: "9c1d2e3", at: now.adding(day))
+    try await service.openFinding(of: Int64(maxNewGroupsPerDay) + 1)
+    let brief = try await service.brief("1", now: now.adding(day))
+    #expect(
+      brief.contains(
+        "\nIt may be older than its first release: errors of earlier releases came when the project's day had made its 1000 "
+          + "new groups, so they are in none and may be this one. Each release with those still counted:\n\n```untrusted\n"
+          + "\"4b5887e\": 3\n```\n"),
+      "\(brief)")
+  }
+}
+
+/// The groups of a day end while its rows have room: an error whose group would be one more is stored with its body and
+/// counted for its release, an app's and a server's, and `status` says so that day and the next.
+@Test func anErrorPastTheDaysNewGroupsIsStoredAndCountedInNone() async throws {
+  try await withService { service, _, _ in
+    _ = try await service.sendAnError("a", line: 41)
+    try await service.useUpTheGroups()
     _ = try await service.send([crash(1)])
     _ = try await service.symbolicateNext(now: now)
     for number in 1...4 {

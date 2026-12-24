@@ -310,6 +310,10 @@ extension ReadTx {
 /// Whether the error of a row of `unsymbolicated_minutes` lacked more files than the row names.
 let isCut: SQL = "json_extract(missing, '$.count') > json_array_length(missing, '$.rows')"
 
+/// Whether the errors of a row of `unsymbolicated_minutes` lacked a symbol file: those of any other lacked the room of
+/// their day for one more group.
+let lackedAFile: SQL = "(json_extract(missing, '$.count') > 0)"
+
 /// The sums of the unsymbolicated errors that the `rows` of `unsymbolicated_minutes` count, of the most files that one of
 /// them lacked, and whether one lacked more than its row names (`maxMissingListed`).
 func unsymbolicatedQuery(_ rows: SQL) -> SQL {

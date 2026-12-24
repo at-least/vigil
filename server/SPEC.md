@@ -1569,7 +1569,8 @@ installs.
     more is stored as any other and counted as an unsymbolicated one is, for its release with no file that it lacked: it
     opens no finding and its deploy does not pass, and one that comes again the next day makes its group then. `status` says
     so (`tooManyNewGroups`). The cost: who has an app's key can use the groups of a day up, and until the day is over a new
-    crash of the app or its server is in none.
+    crash of the app or its server is in none, and the first release to send it on a later day has it as new, whose brief
+    counts the errors of the releases before that may be it.
   - So the day bounds what is stored, and what is counted is bounded by its numbers: `maxNewReleasesPerDay` releases of an
     app, `maxOperationNames` names, `maxNewGroupsPerDay` groups, each with a count's row a minute at the most. The ids of
     batches alone have no such number: a row of `batches` takes 126 bytes, 2.2 GB in a day of 200 calls a second, which is
@@ -1764,7 +1765,8 @@ installs.
     (`mayHaveHidden` in Store/Brief.swift: a file that names them now or one their symbol-less binary was declared without, by its id,
     so the first release after a declaration is not blamed for the vendor's old crash; or any R8 mapping where a
     mapping names them, each build's having an id of its own), Subject lists those releases with their counts and files, and Suspect commits says no commit of
-    the deploy is a suspect yet. It is read from `unsymbolicated_minutes` when the brief is, so it goes with those
+    the deploy is a suspect yet. So do they where releases before it still count errors whose day had no room for their group
+    (6.3), any of which may be of this one. It is read from `unsymbolicated_minutes` when the brief is, so it goes with those
     minutes' sweep. A group that no finding names is forgotten `keptDays` days after its last event (6.3), so an error that comes
     back after that reads as new in the release that has it then, whose commits the brief names as suspects: Subject of
     such a finding says that an earlier release may have met it.

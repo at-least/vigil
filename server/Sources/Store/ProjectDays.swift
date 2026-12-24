@@ -79,7 +79,7 @@ func errorsLackingAFileQuery(of service: ServiceID, minutes: ClosedRange<Int64>)
   """
   SELECT COALESCE(SUM(count), 0) FROM unsymbolicated_minutes
   WHERE release_id IN (SELECT id FROM releases WHERE service_id = \(service.rawValue))
-  AND minute BETWEEN \(minutes.lowerBound) AND \(minutes.upperBound) AND json_extract(missing, '$.count') > 0
+  AND minute BETWEEN \(minutes.lowerBound) AND \(minutes.upperBound) AND \(sql: lackedAFile)
   """
 }
 

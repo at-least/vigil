@@ -106,7 +106,8 @@ func evidence(pendingReports: Int = 0) -> Evidence {
 
 func groupBrief(
   _ rule: GroupRule, opening: Opening, state: FindingState = .open, log: [LoggedEntry] = [],
-  unsettledFix: [UnsettledFix] = [], unreadBefore: [UnreadBefore] = []
+  unsettledFix: [UnsettledFix] = [], unreadBefore: [UnreadBefore] = [],
+  pastTheDaysGroups: [PastTheDaysGroups] = []
 ) -> Brief {
   let group = GroupID(rawValue: 3)
   return Brief(
@@ -116,7 +117,8 @@ func groupBrief(
     group: GroupFacts(
       id: group, title: "java.lang.IllegalStateException: cart is gone", firstRelease: before,
       isFirstReleaseSwept: false,
-      byRelease: [(before, 2), (release, 12)], unreadBefore: whole(unreadBefore)), operation: nil,
+      byRelease: [(before, 2), (release, 12)], unreadBefore: whole(unreadBefore),
+      pastTheDaysGroupsBefore: whole(pastTheDaysGroups)), operation: nil,
     earlier: [
       EarlierFinding(
         id: FindingID(rawValue: 2), subject: .group(id: group, rule: .newError),
@@ -640,7 +642,9 @@ private func holds(_ part: String, _ text: String) -> Bool {
             lacked: LackedFiles(
               Array(repeating: DebugID(kind: .machO, id: long), count: 1_000), of: 1_000,
               isAtLeast: true)),
-          count: 1_000))),
+          count: 1_000)),
+      pastTheDaysGroupsBefore: whole(
+        Array(repeating: PastTheDaysGroups(release: name, errors: 1), count: 1_000))),
     operation: nil,
     earlier: whole(
       (0..<1_000).map {
@@ -845,6 +849,28 @@ func whole<Row>(_ rows: [Row]) -> Listed<Row> {
   #expect(
     least.contains(
       "- files a release's unread errors lacked: 10 shown of at least 11\n"), "\(least)")
+}
+
+/// An error that no group had room for on an earlier release's day was not brought by the release whose look found it new.
+@Test func anErrorPastTheGroupsOfAnEarlierDayLeavesNoCommitASuspect() {
+  let markdown = render(
+    groupBrief(
+      .newError,
+      opening: .look(Look(deploy: deploy, evidence: evidence(), found: newError(12))),
+      pastTheDaysGroups: (1...11).map {
+        PastTheDaysGroups(release: ReleaseName(version: "0.\($0)", build: ""), errors: $0)
+      }))
+  #expect(
+    markdown.contains(
+      "\n## Suspect commits\n\nNo commit of this deploy is a suspect yet: the error may be older than its release (Subject, "
+        + "below, says which earlier errors are in no group)."), "\(markdown)")
+  #expect(markdown.contains("\n\"0.2\": 2\n"), "\(markdown)")
+  #expect(!markdown.contains("\n\"0.1\": 1\n"), "\(markdown)")
+  #expect(
+    markdown.contains(
+      "- releases before the group's with errors whose day had no room for their group: the newest 10 of 11 shown\n"
+    ),
+    "\(markdown)")
 }
 
 /// Of the files that a cut row names, those alone that may have hidden the group are listed, so a short list may be cut too.

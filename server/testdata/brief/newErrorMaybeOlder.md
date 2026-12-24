@@ -18,7 +18,7 @@ The deployed release:
 
 ## Suspect commits
 
-No commit of this deploy is a suspect yet: the error may be older than its release (Subject, below, says which earlier errors could not be read). What follows is only what the deploy brought.
+No commit of this deploy is a suspect yet: the error may be older than its release (Subject, below, says which earlier errors are in no group). What follows is only what the deploy brought.
 
 The commits the deploy brought, newest first:
 

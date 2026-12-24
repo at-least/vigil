@@ -154,6 +154,12 @@ private func finding(_ id: FindingID, _ tx: ReadTx, now: Timestamp) throws -> Br
         UnreadBefore(
           release: ReleaseName(version: $0.version, build: $0.build), errors: $0.errors,
           lacked: $0.lacked)
+      },
+      pastTheDaysGroupsBefore: try tx.errorsPastTheDaysGroups(
+        before: facts.firstRelease, limit: maxBriefListRows
+      ).map {
+        PastTheDaysGroups(
+          release: ReleaseName(version: $0.version, build: $0.build), errors: $0.errors)
       })
   }
   if case .operation(let service, let name, let rule) = finding.subject {

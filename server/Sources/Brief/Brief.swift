@@ -164,6 +164,17 @@ public struct UnreadBefore: Equatable, Sendable {
   }
 }
 
+/// A release's errors whose day had no room for their group.
+public struct PastTheDaysGroups: Equatable, Sendable {
+  public var release: ReleaseName
+  public var errors: Int
+
+  public init(release: ReleaseName, errors: Int) {
+    self.release = release
+    self.errors = errors
+  }
+}
+
 public struct GroupFacts: Equatable, Sendable {
   public var id: GroupID
   /// The client's exception and message.
@@ -178,10 +189,14 @@ public struct GroupFacts: Equatable, Sendable {
   /// them now, or one of a binary declared symbol-less since): they made no group and may be this one, which is then older than its first release.
   /// By release, of a list that was cut the newest.
   public var unreadBefore: Listed<UnreadBefore>
+  /// The errors of releases before its first whose day had no room for their group: they may be this one too. By release, of a
+  /// list that was cut the newest.
+  public var pastTheDaysGroupsBefore: Listed<PastTheDaysGroups>
 
   public init(
     id: GroupID, title: String, firstRelease: ReleaseName, isFirstReleaseSwept: Bool,
-    byRelease: [(release: ReleaseName, events: Int)], unreadBefore: Listed<UnreadBefore>
+    byRelease: [(release: ReleaseName, events: Int)], unreadBefore: Listed<UnreadBefore>,
+    pastTheDaysGroupsBefore: Listed<PastTheDaysGroups>
   ) {
     self.id = id
     self.title = title
@@ -189,12 +204,14 @@ public struct GroupFacts: Equatable, Sendable {
     self.isFirstReleaseSwept = isFirstReleaseSwept
     self.byRelease = byRelease
     self.unreadBefore = unreadBefore
+    self.pastTheDaysGroupsBefore = pastTheDaysGroupsBefore
   }
 
   public static func == (a: GroupFacts, b: GroupFacts) -> Bool {
     a.id == b.id && a.title == b.title && a.firstRelease == b.firstRelease
       && a.isFirstReleaseSwept == b.isFirstReleaseSwept
       && a.unreadBefore == b.unreadBefore
+      && a.pastTheDaysGroupsBefore == b.pastTheDaysGroupsBefore
       && a.byRelease.map(\.release) == b.byRelease.map(\.release)
       && a.byRelease.map(\.events) == b.byRelease.map(\.events)
   }

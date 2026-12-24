@@ -200,11 +200,12 @@ func markdown(_ brief: Brief, _ trim: Trim) -> String {
 
   out += "\n## Suspect commits\n\n"
   let unreadBefore = brief.group?.unreadBefore.rows ?? []
+  let pastTheDaysGroups = brief.group?.pastTheDaysGroupsBefore.rows ?? []
   if let deploy = brief.opening.look?.deploy {
-    if !unreadBefore.isEmpty {
+    if !unreadBefore.isEmpty || !pastTheDaysGroups.isEmpty {
       out +=
         "No commit of this deploy is a suspect yet: the error may be older than its release (Subject, below, says "
-        + "which earlier errors could not be read). What follows is only what the deploy brought.\n\n"
+        + "which earlier errors are in no group). What follows is only what the deploy brought.\n\n"
     }
     switch deploy.range {
     case .known(let commits) where commits.isEmpty:
@@ -274,6 +275,14 @@ func markdown(_ brief: Brief, _ trim: Trim) -> String {
               ? ", and an error of it lacked more files than vigil keeps the names of" : "")
         }.joined(separator: "\n"))
     }
+    if !pastTheDaysGroups.isEmpty {
+      out +=
+        "\nIt may be older than its first release: errors of earlier releases came when the project's day had made its "
+        + "\(maxNewGroupsPerDay) new groups, so they are in none and may be this one. Each release with those still counted:\n\n"
+      out += fenced(
+        pastTheDaysGroups.suffix(trim.rows).map { "\(releaseText($0.release)): \($0.errors)" }
+          .joined(separator: "\n"))
+    }
     if case .group(_, .newError) = brief.subject {
       out +=
         "\nAn error that no finding named is forgotten \(keptDays) days after its last event, so an earlier release may have "
@@ -291,6 +300,11 @@ func markdown(_ brief: Brief, _ trim: Trim) -> String {
     if let (shown, count) = cutOf(group.unreadBefore, trim) {
       cuts.append(
         "releases before the group's with unread errors: the newest \(shown) of \(count) shown")
+    }
+    if let (shown, count) = cutOf(group.pastTheDaysGroupsBefore, trim) {
+      cuts.append(
+        "releases before the group's with errors whose day had no room for their group: the newest \(shown) of \(count) shown"
+      )
     }
     let lacked = group.unreadBefore.rows.suffix(trim.rows).map(\.lacked)
     if let most = lacked.map(\.count).max(), most > trim.rows {

@@ -173,6 +173,18 @@ extension ReadTx {
       }, of: try among(releases))
   }
 
+  /// Of its service's releases before `release`, the newest `limit` that have errors still counted whose day had no room for
+  /// their group (`maxNewGroupsPerDay`), by release, each with those errors.
+  public func errorsPastTheDaysGroups(before release: ReleaseID, limit: Int) throws
+    -> Listed<(version: String, build: String, errors: Int)>
+  {
+    let releases = try db.rows(errorsPastTheDaysGroupsQuery(before: release, limit: limit))
+    return Listed(
+      try releases.reversed().map {
+        (version: try $0["version"], build: try $0["build"], errors: try $0["errors"])
+      }, of: try among(releases))
+  }
+
   /// The crash and hang groups with events in `release`, most first, at most `limit` of them: a crash rate's brief lists
   /// them, and a logged error ends no session.
   public func crashGroups(ofReleaseOf deploy: DeployID, limit: Int) throws -> Listed<BriefGroup> {
@@ -285,12 +297,27 @@ func newestLookQuery(inLogOf id: FindingID, of deploy: DeployID?, before entry: 
 func unsymbolicatedBeforeQuery(_ release: ReleaseID, lacking hid: SQL, limit: Int) -> SQL {
   """
   SELECT releases.id, releases.version, releases.build, SUM(unsymbolicated_minutes.count) AS errors,
-  MAX(\(sql: isCut)) AS is_cut, COUNT(*) OVER () AS among FROM unsymbolicated_minutes
-  JOIN releases ON releases.id = unsymbolicated_minutes.release_id
-  WHERE releases.service_id = (SELECT service_id FROM releases WHERE id = \(release.rawValue))
-  AND releases.id < \(release.rawValue)
+  MAX(\(sql: isCut)) AS is_cut, COUNT(*) OVER () AS among \(sql: unsymbolicatedErrors(before: release))
   AND EXISTS (SELECT 1 FROM json_each(unsymbolicated_minutes.missing, '$.rows') AS file WHERE \(sql: hid))
   GROUP BY releases.id ORDER BY releases.id DESC LIMIT \(limit)
+  """
+}
+
+/// The read of `ReadTx.errorsPastTheDaysGroups`.
+func errorsPastTheDaysGroupsQuery(before release: ReleaseID, limit: Int) -> SQL {
+  """
+  SELECT releases.version, releases.build, SUM(unsymbolicated_minutes.count) AS errors,
+  COUNT(*) OVER () AS among \(sql: unsymbolicatedErrors(before: release)) AND NOT \(sql: lackedAFile)
+  GROUP BY releases.id ORDER BY releases.id DESC LIMIT \(limit)
+  """
+}
+
+/// The rows of `unsymbolicated_minutes` of the releases of its service before `release`, with those releases.
+private func unsymbolicatedErrors(before release: ReleaseID) -> SQL {
+  """
+  FROM unsymbolicated_minutes JOIN releases ON releases.id = unsymbolicated_minutes.release_id
+  WHERE releases.service_id = (SELECT service_id FROM releases WHERE id = \(release.rawValue))
+  AND releases.id < \(release.rawValue)
   """
 }
 

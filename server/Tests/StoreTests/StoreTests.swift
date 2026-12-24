@@ -1570,6 +1570,12 @@ private func files(_ ids: ClosedRange<Int>) -> [DebugID] {
           ]
         ),
         (
+          errorsPastTheDaysGroupsQuery(before: one, limit: 10),
+          [
+            "unsymbolicated_minutes USING INDEX sqlite_autoindex_unsymbolicated_minutes_1 (release_id=?)"
+          ]
+        ),
+        (
           newestPastTheOperationNamesQuery(service: shop),
           ["operations USING INDEX operations_by_name (service_id=? AND name=?)"]
         ),
