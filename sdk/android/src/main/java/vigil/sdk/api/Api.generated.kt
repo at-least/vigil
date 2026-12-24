@@ -178,10 +178,14 @@ private const val ONERPC_TRUE_OR_FALSE = "true or false"
 /** A number as JSON spells it: toDouble takes 1f and toBigDecimal +1. */
 private val ONERPC_NUMBER = "-?(0|[1-9][0-9]*)([.][0-9]+)?([eE][+-]?[0-9]+)?".toRegex()
 
+/** The most characters of a whole number from 2^53 on: Int64's ends have 20 as digits alone. */
+private const val ONERPC_LONGEST_WHOLE = 100
+
 /**
  * 5, and 5.0 and 5e0, which are the same JSON number and which Swift reads as 5 too. Swift reads a
  * number as a Double first, so 5.0000000000000001 is 5; from 2^53 on, where a Double skips whole
- * numbers, it reads the digits.
+ * numbers, it reads the digits. A BigDecimal takes the square of a text's length to make, so none
+ * is made of a number that no Long holds, nor of a text longer than [ONERPC_LONGEST_WHOLE].
  */
 private fun whole(text: String): Long? {
     val near = text.takeIf(ONERPC_NUMBER::matches)?.toDouble() ?: return null
@@ -189,8 +193,11 @@ private fun whole(text: String): Long? {
     if (near > -twoTo53 && near < twoTo53) {
         return near.toLong().takeIf { it.toDouble() == near }
     }
+    // the Double nearest to 2^63 - 1 is 2^63
+    val twoTo63 = 9223372036854775808.0
+    val isShort = text.length <= ONERPC_LONGEST_WHOLE && near >= -twoTo63 && near <= twoTo63
     return try {
-        text.toBigDecimalOrNull()?.longValueExact()
+        text.takeIf { isShort }?.toBigDecimalOrNull()?.longValueExact()
     } catch (expected: ArithmeticException) {
         null
     }
@@ -270,11 +277,11 @@ internal sealed class OneRPCCallException(message: String) : Exception(message)
 
 /**
  * The input is one JSON cannot hold (a Double that is no number, a time outside the years -9999 to
- * 9999); nothing was sent.
+ * 9999) or one nested deeper than is read; nothing was sent.
  */
 internal class OneRPCUnwritableInput(public val method: String) :
     OneRPCCallException(
-        "$method's input is not written as JSON: a Double in it is no number, or a time is outside the years -9999 to 9999",
+        "$method's input is not written as JSON: a Double in it is no number, a time is outside the years -9999 to 9999, or it is $ONERPC_NESTED_TOO_DEEP",
     )
 
 /**
@@ -288,10 +295,10 @@ internal class OneRPCRefused(
 ) : OneRPCCallException("$method was answered $status")
 
 /**
- * The body is not JSON of what its status says it holds: a 200's the method's output, another's the
- * error body, and [why] says where. Whatever its status, a 200 too, the method is not known to have
- * run: a proxy may have answered for the server. The message quotes nothing of the body, which may
- * hold a token.
+ * The body is not JSON of what its status says it holds, a 200's the method's output, another's the
+ * error body, or it is nested deeper than is read, and [why] says where. Whatever its status, a 200
+ * too, the method is not known to have run: a proxy may have answered for the server. The message
+ * quotes nothing of the body, which may hold a token.
  */
 internal class OneRPCUnreadableAnswer(
     public val method: String,
@@ -312,25 +319,61 @@ private fun <O> answer(response: OneRPCResponse, method: String, serializer: KSe
     return read(response, method, serializer)
 }
 
-private fun <T> read(response: OneRPCResponse, method: String, serializer: KSerializer<T>): T =
-    try {
+/**
+ * The most objects and arrays that stand open at once in a JSON that is read, as in Swift, whose
+ * smallest stack sets it. The library recurses, and a type that holds itself through a list lets
+ * the body say how deep: past the stack it throws a StackOverflowError, which is no Exception.
+ */
+private const val ONERPC_MOST_NESTED = 64
+
+private const val ONERPC_NESTED_TOO_DEEP = "nested deeper than $ONERPC_MOST_NESTED"
+
+/** Whether [json] is nested past [ONERPC_MOST_NESTED]. A bracket in a string opens nothing. */
+private fun isNestedTooDeep(json: String): Boolean {
+    var nested = 0
+    var isInString = false
+    var isEscaped = false
+    for (character in json) {
+        when {
+            isEscaped -> isEscaped = false
+            isInString -> {
+                isEscaped = character == '\\'
+                isInString = character != '"'
+            }
+            character == '"' -> isInString = true
+            character == '{' || character == '[' -> nested += 1
+            character == '}' || character == ']' -> nested -= 1
+        }
+        if (nested > ONERPC_MOST_NESTED) return true
+    }
+    return false
+}
+
+private fun <T> read(response: OneRPCResponse, method: String, serializer: KSerializer<T>): T {
+    if (isNestedTooDeep(response.body)) {
+        val why = OneRPCMisfit(null, ONERPC_NESTED_TOO_DEEP)
+        throw OneRPCUnreadableAnswer(method, response, why)
+    }
+    return try {
         OneRPCJson.decodeFromString(serializer, response.body)
     } catch (e: IllegalArgumentException) {
         // no cause: the library's message quotes the body
         val why = oneRPCWhyUnread(e, response.body, serializer)
         throw OneRPCUnreadableAnswer(method, response, why)
     }
+}
 
 /**
  * Why [body] was not read, of the [error] that OneRPCJson.decodeFromString threw for it with
- * [serializer]: what a call's [OneRPCUnreadableAnswer] says of the same body. The error's own
- * message may hold the body, so a log takes this and never that message. It quotes nothing of the
- * body where [serializer] is of the schema's types; of a class the app wrote itself, a value or a
- * key of a Map that is written as the library's own path can name the place, and a kind there that
- * was not refused; of a key in a Map<String, …> the place alone, where what is refused is no enum
- * class's constant. A value that holds "at path: $" and a [' after it looks like such a key, and is
- * told with its place and no kind. It is for a text alone: the path in an error of
- * decodeFromJsonElement begins at the innermost object.
+ * [serializer]: what a call's [OneRPCUnreadableAnswer] says of the same body, but of one nested
+ * deeper than a call reads, which a call refuses before it is read. The error's own message may
+ * hold the body, so a log takes this and never that message. It quotes nothing of the body where
+ * [serializer] is of the schema's types; of a class the app wrote itself, a value or a key of a Map
+ * that is written as the library's own path can name the place, and a kind there that was not
+ * refused; of a key in a Map<String, …> the place alone, where what is refused is no enum class's
+ * constant. A value that holds "at path: $" and a [' after it looks like such a key, and is told
+ * with its place and no kind. It is for a text alone: the path in an error of decodeFromJsonElement
+ * begins at the innermost object.
  */
 @OptIn(kotlinx.serialization.ExperimentalSerializationApi::class)
 internal fun oneRPCWhyUnread(
@@ -512,13 +555,17 @@ private fun SerialDescriptor.reached(path: String, json: JsonElement?): List<One
     return further.ifEmpty { listOf(OneRPCReached("", this, json, null)) }
 }
 
-private fun <I> body(input: I, method: String, serializer: KSerializer<I>): String =
-    try {
-        OneRPCJson.encodeToString(serializer, input)
-    } catch (expected: IllegalArgumentException) {
-        // no cause: an older kotlinx.serialization quotes the input in its message
-        throw OneRPCUnwritableInput(method)
-    }
+private fun <I> body(input: I, method: String, serializer: KSerializer<I>): String {
+    val json =
+        try {
+            OneRPCJson.encodeToString(serializer, input)
+        } catch (expected: IllegalArgumentException) {
+            // no cause: an older kotlinx.serialization quotes the input in its message
+            throw OneRPCUnwritableInput(method)
+        }
+    if (isNestedTooDeep(json)) throw OneRPCUnwritableInput(method)
+    return json
+}
 
 /** What the answer of a method with no output is read as: a JSON object, whatever its keys. */
 @Serializable private data object OneRPCNothing

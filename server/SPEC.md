@@ -555,8 +555,10 @@ same refusal.
   past its bound on size, as JSON-RPC's parse error (-32700).
 - **OneRPC refuses a run too**, with a 400 for a method's body that holds one in a key, or in the value of a field whose
   values the schema lists (`environment`, a severity, an outcome), by a count of its own (`OneRPCWire.whyCostly`); it
-  takes one in any other text. The cut comes before it and leaves nothing it refuses, which a test holds, so no crash is
-  refused for a run.
+  takes one in any other text. The cut comes before it and leaves no run it refuses, which a test holds, so no crash is
+  refused for a run. By the same function it refuses a body that would end the process that decodes it (hazard 19), before
+  it is decoded: one nested deep, and one with a long number with an exponent. No SDK sends either: a batch's types nest a
+  few levels, what an app or a platform wrote stands in it as text, and an encoder writes a number in a few digits.
 - **The answer** to a stored batch, now or before, is 200 with its `batchID` and the settings. An SDK takes nothing
   else for stored: a 200 without the `batchID` is the answer of something in front of vigil (Caddy gives an empty
   one where no route matches), which stored nothing, and the batch waits as after a 5xx. Deleting it would lose every
@@ -1956,7 +1958,7 @@ write their lines.
 
 ## 7. Hazards, and what makes each impossible
 
-Each was met in the Go server this one replaces or in the Swift ports, but 16, which the sampling invites, and 17, which is the apps' SDKs'; the mechanism and the layer that holds it are part of the design.
+Each was met in the Go server this one replaces or in the Swift ports, but 16, which the sampling invites, 17, which is the apps' SDKs', and 19, which is Foundation's; the mechanism and the layer that holds it are part of the design.
 
 1. **Map order.** Rows inserted, lines printed or keys encoded in a dictionary's order differ between runs; Swift's
    `Dictionary` order is seeded per process. An accumulator that is written, printed or encoded is an
@@ -2031,7 +2033,9 @@ Each was met in the Go server this one replaces or in the Swift ports, but 16, w
     stack limit's default); SwiftDemangle and CxxDemangle are built optimized in every configuration (as MarkRuns is, for its time), since an
     unoptimized printer's frame is tens of kilobytes: the stack a test measures is the server's. A MetricKit payload's
     frames nest as JSON, which Foundation's JSONDecoder refuses past 512 levels: a crashed thread deeper than 253
-    frames leaves its payload `raw(notAMetricKitPayload)`, and no coder of JSON is written here. A tombstone's
+    frames leaves its payload `raw(notAMetricKitPayload)`, and no coder of JSON is written here. The reader goes down the
+    frames by a loop, as a type that holds itself takes stack at each: the deepest payload is read on 512 KiB, what a
+    thread of the pool has on macOS, which a test holds. A tombstone's
     reader refuses a group, which no tombstone holds, rather than nest with it, held by a group refused at the depth of
     one and of a million. The other readers' bounds are held by tests of the deepest input each accepts and one level
     more, run on the pool. The bounds were measured against Linux's
@@ -2079,7 +2083,7 @@ Each was met in the Go server this one replaces or in the Swift ports, but 16, w
     sections inflate to `maxInflatedSectionBytes` together, units read `.debug_abbrev` once, a LEB128 is at most `maxLEB128Bytes`, CxxDemangle
     prints at most `maxOutputBytes`, a GNU build id is at most `maxBuildIDBytes`, one obfuscated frame retraces to at most `maxFramesPerFrame` and an exception keeps at most
     `maxFramesPerException` frames. Held by a test of each bound, and of each input once crafted to abort or
-    hang a reader (`CraftedInputs`, which the readers' tests build), and by the gate: a swift-syntax check refuses a
+    hang a reader (`CraftedInputs`, which the readers' tests and the acceptance tests build), and by the gate: a swift-syntax check refuses a
     `for`, `while` or `repeat` loop in DebugInfo, Retrace, Reports, Symbolicate or the Tombstone reader whose body does
     not open with a plain `try budget.step(…)` (DebugInfo's and the Tombstone reader's `try budget.draw(…)`, of steps),
     so every turn draws, and a
@@ -2095,7 +2099,7 @@ Each was met in the Go server this one replaces or in the Swift ports, but 16, w
     10 ns of a release build, as it was measured to in the crafted files; `ReaderFuzz`'s bound of an input's time
     alone is held. Iteration by another closure (`map`, `filter`) or by recursion is held by the crafted inputs' tests
     and by `ReaderFuzz`, an executable target the gate runs after the tests: the crafted inputs, then 5 s of random mutations of server/testdata's fixtures (a bit, a byte, a large integer, an inflated
-    LEB128, a cut, a repeated run), each through the entries the worker and the upload call (a mapping also through
+    LEB128, a cut, a repeated run, and in a payload or a mapping a number that ends a decoder, hazard 19), each through the entries the worker and the upload call (a mapping also through
     `symbolicate`, with a report of 64 causes naming it), a new seed each run, with `SWIFT_DETERMINISTIC_HASHING` set so
     one repeats; its watchdog fails the gate when one input takes more than 20 s of processor time or the process grows past `maxBytes` and 512
     MiB resident (checked after each input as well), leaving the input; on Linux it caps its own address space at
@@ -2195,6 +2199,26 @@ Each was met in the Go server this one replaces or in the Swift ports, but 16, w
     An acceptance test sends each number of the two schemas, whose fields it reads, at the ends of what its field holds,
     then a look, a daily pass and every query read what was stored.
 
+19. **A JSON that ends its decoder's process.** Foundation's JSONDecoder stops the process, with no error to catch, at some
+    long numbers with an exponent where an integer of 64 bits goes, or an enum or a time read as one, on Linux and macOS;
+    a Double, a Decimal or an Int32 there is read or refused. And it takes stack for each level that a JSON nests and a type
+    follows. A report is stored before it is read, so one such would end each start that reads it again, until it is given
+    up (6.2). So whatever a stranger wrote is decoded in one of two ways:
+    - A request's body only once `OneRPCWire.whyCostly(json:)` found nothing in it: OneRPC asks it of a method's own, and
+      `CallersJSON` of a tool's call and of an MCP request, once, before the first decoding. The answer is a 400 with why,
+      which an SDK drops its batch on, and MCP's is JSON-RPC's parse error.
+    - What nests deeper than that function takes, a MetricKit payload, and what is read a line at a time within a budget, a
+      header of an R8 mapping, by types whose whole numbers are each a `WholeNumber` (Domain), read as a Double. One of 2^53
+      or more, in a field that is read, is refused with the payload or the header it stands in, as a Double holds the nearest number there and no
+      longer the one written, and no real offset, signal or line is as large: the report is `raw(notAMetricKitPayload)`, and
+      the header names nothing.
+    What vigil wrote itself, by its encoder and from values it had read (an exit record and a logged error as stored, a
+    column of the database), is decoded as it is: no number in it is spelled as a caller spelled it. Held by the gate: a
+    swift-syntax check refuses `JSONDecoder()` under Sources/ but in the functions that `decodersMayStand`
+    (checks/Sources/GateChecks/SourceChecks.swift) names, each with why it may stand, and in what reads the tests' own
+    server. It does not see the types that such a function decodes: `ReaderFuzz` gives both readers such numbers, and tests
+    send them to each route, and to a start that finds one stored.
+
 ## 8. How it is verified
 
 - **Acceptance tests** are the `AcceptanceTests` target, `AndroidEndToEndTests`, which holds the one that runs an Android
@@ -2204,7 +2228,8 @@ Each was met in the Go server this one replaces or in the Swift ports, but 16, w
   `vigil` binary, server/.build/debug/vigil, which `swift test` builds, by posix_spawn (hazard 15), on a free port with
   a SQLite file and a `BLOB_DIR` of the test's own, and runs systemd's notify socket in process, on POSIX sockets, as
   only HTTP and Outbound take NIO), `VigilWire` and `VigilServerWire` (to build an app's and a server's batches),
-  `VigilServer` and the `Tracing` it is called by (a server's client of that surface); each target's are
+  `VigilServer` and the `Tracing` it is called by (a server's client of that surface), and `CraftedInputs` (bytes that a
+  reader once failed on); each target's are
   `acceptanceTargetsMayTake` (checks/Sources/GateChecks/Roles.swift). They go in
   through HTTP and the CLI and read back through them, or, what no tool answers, by RUNBOOK.md's queries on the
   run's database. Every process of a test's folder reads the test's own clock

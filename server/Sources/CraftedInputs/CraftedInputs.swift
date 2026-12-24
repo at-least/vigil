@@ -1,7 +1,8 @@
 import CZlib
 
-/// Inputs built to make a reader do more work than their size warrants, without a budget: allocations or loops that grow
-/// with the square of their bytes, or doubles with every few of them. The readers' tests and ReaderFuzz read them.
+/// Inputs built to make a reader do more work than their size warrants, without a budget (allocations or loops that grow
+/// with the square of their bytes, or double with every few of them), or to end the process of a JSONDecoder. The readers'
+/// tests, the acceptance tests and ReaderFuzz read them.
 public enum Crafted {
   /// A C++ name of `levels` closures whose two parameters are each the closure before: 14 bytes a level at most, and a
   /// walk that looks into each visits 2^levels.
@@ -549,6 +550,32 @@ public enum Crafted {
   public static func mappingOfEmptyHeaders(count: Int, mapID: String) -> [UInt8] {
     Array("# pg_map_id: \(mapID)\nA -> a:\n".utf8)
       + Array(String(repeating: "#{}\n", count: count).utf8)
+  }
+
+  /// A number at which Foundation's JSONDecoder ends the process, with no error to catch, where an integer of 64 bits
+  /// goes: 138 characters, whose Double is 2^53.
+  public static let numberThatEndsADecoder =
+    "0." + String(repeating: "0", count: 115) + "9007199254740993e131"
+
+  /// An R8 mapping (`# pg_map_id: mapID`) of one method whose header gives an outline's position this number for its line.
+  public static func mappingOfAnOutlinesLine(_ line: String, mapID: String) -> [UInt8] {
+    Array(
+      ("# pg_map_id: \(mapID)\nA -> a:\n    1:1:void m():7:7 -> a\n"
+        + "# {\"id\":\"com.android.tools.r8.outlineCallsite\",\"positions\":{\"1\":\(line)}}\n")
+        .utf8)
+  }
+
+  /// A MetricKit payload of one crash, whose attributed thread is `frames` frames, each the one before's only subFrame, with
+  /// these numbers as the payload spells them. JSONDecoder reads one of 253 frames, 512 levels of JSON, and none deeper.
+  public static func metricKitPayload(
+    frames: Int, offset: String = "1", exceptionType: String = "1", signal: String = "11"
+  ) -> String {
+    let frame = #"{"binaryName":"App","offsetIntoBinaryTextSegment":\#(offset)"#
+    return
+      #"{"crashDiagnostics":[{"diagnosticMetaData":{"exceptionType":\#(exceptionType),"signal":\#(signal)},"#
+      + #""callStackTree":{"callStacks":[{"threadAttributed":true,"callStackRootFrames":["#
+      + String(repeating: frame + #","subFrames":["#, count: frames - 1) + frame + "}"
+      + String(repeating: "]}", count: frames - 1) + "]}]}}]}"
   }
 
   /// An R8 mapping (`# pg_map_id: mapID`) of `classes` classes with `members` members each.

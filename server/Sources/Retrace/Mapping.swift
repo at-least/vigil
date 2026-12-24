@@ -1,6 +1,7 @@
 // Copyright (c) 2017 Sentry (https://sentry.io) and individual contributors; BSD-3-Clause (THIRD_PARTY_NOTICES.md).
 
 public import Budget
+import Domain
 import Foundation
 import MarkRuns
 
@@ -152,8 +153,8 @@ private struct MappingReading {
         for (position, line) in positions {
           try budget.step(1 + position.utf8.count)
           if let position = decimal(position.utf8) {
-            // wraps past Int.max, as the upstream's cast does, rather than dropping the position
-            lines[position] = Int(truncatingIfNeeded: line)
+            // under 2^53, which an Int holds
+            lines[position] = Int(line.value)
           }
         }
         if !lines.isEmpty {
@@ -554,7 +555,7 @@ private enum R8Header: Decodable {
   case synthesized
   case outline
   // lookup: read into a table by position
-  case outlineCallsite([String: UInt64])
+  case outlineCallsite([String: WholeNumber<UInt64>])
   case rewriteFrame(conditions: [String], actions: [String])
 
   private struct Key: CodingKey {
@@ -582,7 +583,7 @@ private enum R8Header: Decodable {
       self = .outline
     case "com.android.tools.r8.outlineCallsite":
       // lookup: read into a table by position
-      let positions = try field("positions", empty: [String: UInt64]())
+      let positions = try field("positions", empty: [String: WholeNumber<UInt64>]())
       if container.contains(Key(stringValue: "outline")) {
         _ = try field("outline", empty: "")
       }

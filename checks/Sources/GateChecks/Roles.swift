@@ -70,14 +70,16 @@ public enum Role {
     "TracedServer takes only \(tracedServerMayTake.sorted().joined(separator: " and ")), as the user's server it stands "
     + "for does, and is no part of vigil: remove the other"
   /// What each target of the acceptance tests may take. VigilSDK and VigilServer are an app's and a server's client of the
-  /// same HTTP surface, Tracing what the second is called by, and the two wires are the bodies' types.
+  /// same HTTP surface, Tracing what the second is called by, the two wires are the bodies' types, and CraftedInputs makes bytes
+  /// that a reader once failed on.
   // lookup: a target's by its name
   static let acceptanceTargetsMayTake: [String: Set<String>] = [
     acceptanceTests: [
-      acceptanceFixtures, "Tracing", harness, "VigilServer", "VigilServerWire", "VigilWire",
+      acceptanceFixtures, "CraftedInputs", "Tracing", harness, "VigilServer", "VigilServerWire",
+      "VigilWire",
     ],
     androidEndToEndTests: [acceptanceFixtures, harness],
-    macAcceptanceTests: [acceptanceFixtures, harness, "VigilSDK", "VigilWire"],
+    macAcceptanceTests: [acceptanceFixtures, "CraftedInputs", harness, "VigilSDK", "VigilWire"],
     acceptanceFixtures: [harness, "VigilWire"],
   ]
 }

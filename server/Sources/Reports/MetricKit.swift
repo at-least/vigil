@@ -9,8 +9,8 @@ import MarkRuns
 private struct Payload: Decodable {
   struct CrashDiagnostic: Decodable {
     struct MetaData: Decodable {
-      var exceptionType: Int?
-      var signal: Int?
+      var exceptionType: WholeNumber<Int>?
+      var signal: WholeNumber<Int>?
       var terminationReason: String?
     }
     struct Tree: Decodable {
@@ -23,7 +23,7 @@ private struct Payload: Decodable {
   struct Attributed: Decodable {
     struct Stack: Decodable {
       var threadAttributed: Bool?
-      var callStackRootFrames: First<Node>?
+      var callStackRootFrames: Path?
     }
     var stack: Stack?
 
@@ -48,12 +48,36 @@ private struct Payload: Decodable {
       element = list.isAtEnd ? nil : try list.decode(Element.self)
     }
   }
-  /// Recursive, and bounded: JSONDecoder refuses JSON nested past 512 levels, two of them a frame (253 frames).
-  final class Node: Decodable {
-    let binaryUUID: String?
-    let binaryName: String
-    let offsetIntoBinaryTextSegment: UInt64
-    let subFrames: First<Node>?
+  /// The frames of a crash's stack, which is one path: the root is the innermost frame, its one subFrame its caller. Another
+  /// root or subFrame is not read. A loop goes down the path, as a type that holds itself takes the thread's stack at each
+  /// frame: at 253 of them more, in a debug build, than the 512 KiB of a thread of Swift's concurrency on macOS.
+  struct Path: Decodable {
+    struct Frame {
+      var binaryUUID: String?
+      var binaryName: String
+      var offset: UInt64
+    }
+    private enum Key: CodingKey {
+      case binaryUUID, binaryName, offsetIntoBinaryTextSegment, subFrames
+    }
+    var frames: [Frame] = []
+
+    init(from decoder: any Decoder) throws {
+      var next = try decoder.unkeyedContainer()
+      // bounded: JSONDecoder refuses JSON nested past 512 levels, two of them a frame (253 frames)
+      while !next.isAtEnd {
+        let frame = try next.nestedContainer(keyedBy: Key.self)
+        frames.append(
+          Frame(
+            binaryUUID: try frame.decodeIfPresent(String.self, forKey: .binaryUUID),
+            binaryName: try frame.decode(String.self, forKey: .binaryName),
+            offset: try frame.decode(
+              WholeNumber<UInt64>.self, forKey: .offsetIntoBinaryTextSegment
+            ).value))
+        guard try frame.contains(.subFrames) && !frame.decodeNil(forKey: .subFrames) else { return }
+        next = try frame.nestedUnkeyedContainer(forKey: .subFrames)
+      }
+    }
   }
   var crashDiagnostics: First<CrashDiagnostic>?
 }
@@ -169,30 +193,25 @@ func readDiagnostic(_ body: Data, budget: inout WorkBudget) throws(Unresolved) -
     return SentReport(outcome: .other, unreadTrace: nil, exceptions: [])
   }
   let meta = crash.diagnosticMetaData
-  let signal = meta?.signal.map { signals[$0] ?? String($0) }
+  let signal = meta?.signal.map { signals[$0.value] ?? String($0.value) }
   let message = [signal, meta?.terminationReason].compactMap { $0 }.joined(separator: ": ")
-  // a crash's stack is one path: the root is the innermost frame, its one subFrame its caller
   var frames: [SentFrame] = []
   var debugIDsLeftOut = 0
-  var node = crash.callStackTree?.callStacks?.stack?.callStackRootFrames?.element
-  // bounded: JSONDecoder refuses JSON nested past 512 levels, two of them a frame
-  while let frame = node {
+  // bounded: `Path` has a frame for every two of the JSON's levels, which JSONDecoder bounds
+  for frame in crash.callStackTree?.callStacks?.stack?.callStackRootFrames?.frames ?? [] {
     let id = frame.binaryUUID.flatMap { DebugID(kind: .machO, sent: $0.lowercased()) }
     if frame.binaryUUID != nil, id == nil { debugIDsLeftOut += 1 }
     frames.append(
       .native(
         SentNativeFrame(
-          binary: frame.binaryName,
-          debugID: id,
-          offset: frame.offsetIntoBinaryTextSegment, isReturnAddress: !frames.isEmpty,
-          function: nil)))
-    node = frame.subFrames?.element
+          binary: frame.binaryName, debugID: id, offset: frame.offset,
+          isReturnAddress: !frames.isEmpty, function: nil)))
   }
   return SentReport(
     outcome: .crash, unreadTrace: nil,
     exceptions: [
       SentException(
-        type: meta?.exceptionType.map { machExceptions[$0] ?? String($0) } ?? "crash",
+        type: meta?.exceptionType.map { machExceptions[$0.value] ?? String($0.value) } ?? "crash",
         message: message.isEmpty ? nil : message, frames: frames)
     ], debugIDsLeftOut: debugIDsLeftOut)
 }

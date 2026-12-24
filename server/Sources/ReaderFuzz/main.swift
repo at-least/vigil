@@ -285,6 +285,24 @@ func crafted() -> [Input] {
     Input(
       kind: .mapping, name: "mapping-of-blank-lines",
       bytes: Crafted.mappingOfBlankLines(lines: 20_000, mapID: mapID)),
+    // a decoder that reads one of these numbers as an integer ends the process at once, whatever the budget
+    Input(
+      kind: .mapping, name: "mapping-of-a-number-that-ends-a-decoder",
+      bytes: Crafted.mappingOfAnOutlinesLine(Crafted.numberThatEndsADecoder, mapID: mapID)),
+    Input(
+      kind: .metricKit, name: "payload-of-an-offset-that-ends-a-decoder",
+      bytes: Array(
+        Crafted.metricKitPayload(frames: 1, offset: Crafted.numberThatEndsADecoder).utf8)),
+    Input(
+      kind: .metricKit, name: "payload-of-a-signal-that-ends-a-decoder",
+      bytes: Array(
+        Crafted.metricKitPayload(frames: 1, signal: Crafted.numberThatEndsADecoder).utf8)),
+    Input(
+      kind: .metricKit, name: "payload-of-the-deepest-frames",
+      bytes: Array(Crafted.metricKitPayload(frames: 253).utf8)),
+    Input(
+      kind: .metricKit, name: "payload-of-frames-past-the-deepest",
+      bytes: Array(Crafted.metricKitPayload(frames: 100_000).utf8)),
     Input(
       kind: .tombstone, name: "tombstone-frames-mappings",
       bytes: Crafted.tombstone(frames: 20_000, mappings: 20_000)),
@@ -375,14 +393,24 @@ let large: [UInt64] = [
   0x1_0000_0000, 0x4000_0000, 0x10000, 0,
 ]
 
+func isDigit(_ byte: UInt8) -> Bool { (UInt8(ascii: "0")...UInt8(ascii: "9")).contains(byte) }
+
 /// A few of the edits a corrupt or crafted file holds: a bit, a byte, a large integer, an inflated LEB128, a cut, a
-/// repeated run.
+/// repeated run, and in a JSON a number that ends a decoder.
 func mutated(_ input: Input, random: inout Random) -> Input {
   var bytes = input.bytes
   if bytes.isEmpty || random.below(12) == 0 {
     return Input(
       kind: input.kind, name: input.name + " cut",
       bytes: Array(bytes.prefix(random.below(bytes.count + 1))))
+  }
+  // a number of a JSON, or of a mapping, is at times one that ends a decoder
+  if [.metricKit, .mapping].contains(input.kind), random.below(4) == 0 {
+    let from = random.below(bytes.count)
+    if let start = bytes[from...].firstIndex(where: isDigit) {
+      let end = bytes[start...].firstIndex { !isDigit($0) } ?? bytes.endIndex
+      bytes.replaceSubrange(start..<end, with: Crafted.numberThatEndsADecoder.utf8)
+    }
   }
   for _ in 0..<(1 + random.below(6)) {
     let at = random.below(bytes.count)
