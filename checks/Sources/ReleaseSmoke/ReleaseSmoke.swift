@@ -9,9 +9,9 @@ import ReleaseCheck
 /// unit does (umask 027, the settings of vigil.env), creates a project, sends RUNBOOK.md's deploy-check batch and
 /// one to /v1/batches, reads /health, asks the status tool through the binary's own CLI, and stops it with SIGTERM.
 /// curl sends every other request: the CLI's is the one that runs the release build's HTTP client before the box, and
-/// the journal holds no error line. With `inDebian` the binary runs alone in a bare
-/// debian:trixie container holding only the run section's packages, as an account without rights; that needs Docker and
-/// Debian's mirror.
+/// the journal holds no line of the level error or critical, and the server's standard error nothing. With `inDebian` the
+/// binary runs alone in a bare debian:trixie container holding only the run section's packages, as an account without
+/// rights; that needs Docker and Debian's mirror.
 func releaseSmoke(inDebian: Bool) throws {
   let binary = URL(fileURLWithPath: "bin/vigil-linux-amd64").path
   let version = try answer(["scripts/release-version.sh"])
@@ -217,17 +217,8 @@ struct Box {
 struct Journal {
   let path: String
 
-  /// What the server wrote so far. A file that cannot be read is refused, as nothing is then known of what the server
-  /// logged: one that is not there too, as it is made before the server begins.
-  func read() throws -> Data {
-    do {
-      return try Data(contentsOf: URL(fileURLWithPath: path))
-    } catch {
-      throw Refused(
-        "the server's journal cannot be read from \(path), so it is not known what the server logged: \(error): look for "
-          + "what else on this machine clears its temporary folder, and run ReleaseSmoke again")
-    }
-  }
+  /// What the server wrote so far. A file that is not there is refused too, as it is made before the server begins.
+  func read() throws -> Data { try written(asIts: "journal", to: path) }
 
   /// The first line `isWanted` takes, waited for up to `seconds`, or nil. A container's output comes through docker,
   /// some time after the server wrote it.
@@ -267,6 +258,35 @@ func smoke(_ box: Box, version: String, journal: Journal, errors: String) throws
   }
   try stop(server, in: box, errors: errors)
   try refuseErrors(inJournal: journal.read())
+  try refuseWhatStandsOnStandardError(at: errors)
+}
+
+/// Refuses what a server that has ended wrote to its standard error, the file at `path`. A good one writes nothing there:
+/// serve and the libraries it runs write to the journal, and the one line that a serve which goes on writes there says that
+/// a line of the journal is lost, which the journal then does not show.
+func refuseWhatStandsOnStandardError(at path: String) throws {
+  guard try written(asIts: "errors", to: path).isEmpty else {
+    throw Refused(
+      "something stands on the server's standard error, where a good run writes nothing: serve says there that a line of its "
+        + "journal is lost, and docker what went wrong with a container. Mend what it says, and run ReleaseSmoke again\n"
+        + theErrors(at: path))
+  }
+}
+
+/// What the server wrote as its `what` to the file at `path`, which is refused where it cannot be read, as nothing is then
+/// known of what the server wrote.
+private func written(asIts what: String, to path: String) throws -> Data {
+  do {
+    return try Data(contentsOf: URL(fileURLWithPath: path))
+  } catch {
+    let isMissing = (error as? CocoaError)?.code == .fileReadNoSuchFile
+    throw Refused(
+      "the server's \(what) cannot be read from \(path), so it is not known what the server wrote there: \(error): "
+        + (isMissing
+          ? "look for what else on this machine clears its temporary folder"
+          : "mend what the system says of it")
+        + ", and run ReleaseSmoke again")
+  }
 }
 
 /// Asks the server to end by SIGTERM, and refuses one that does not end with 0 by it within 10 s. Where this refuses

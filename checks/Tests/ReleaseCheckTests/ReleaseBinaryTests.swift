@@ -21,16 +21,34 @@ import Testing
   #expect(
     try libraries(inLdd: text + "\n\t/opt/lib/libf.so (0x4)")
       == ["/lib/x86_64-linux-gnu/libz.so.1", "/lib64/ld.so", "/opt/lib/libf.so"])
+  // a path with a space in it is one library's
+  #expect(
+    try libraries(inLdd: "\tlibz.so.1 => /opt/my lib/libz.so.1 (0x2)") == ["/opt/my lib/libz.so.1"])
   #expect(throws: Refused.self) { try libraries(inLdd: "\tlibcurl.so.4 => not found") }
 }
 
-/// A binary linked statically, and an `ldd` that says what it found in other words: neither says that every library is
-/// a package's.
-@Test func anLddThatNamesNoLibraryIsRefused() {
-  for text in ["\tstatically linked", "\tlibz.so.1 at /lib/x86_64-linux-gnu/libz.so.1", ""] {
-    let refused = #expect(throws: Refused.self) { try libraries(inLdd: text) }
-    #expect(refused?.description.hasPrefix("ldd names no library of the binary") == true)
-    #expect(refused?.description.hasSuffix("It said:\n\(text)") == true)
+/// A binary linked statically, a library found by a path that is not from the root, and an `ldd` that says what it found
+/// in other words: none says that every library is a package's, also beside a line that is read.
+@Test func aLineOfLddsThatGivesNoPathIsRefused() throws {
+  let read = "\t/lib64/ld.so (0x3)\n"
+  for (text, line) in [
+    ("\tstatically linked", "statically linked"),
+    (read + "\tlibq.so => ./libq.so (0x3)", "libq.so => ./libq.so (0x3)"),
+    (read + "\tlibz.so.1 at /lib/libz.so.1", "libz.so.1 at /lib/libz.so.1"),
+  ] {
+    let said = try #require(#expect(throws: Refused.self) { try libraries(inLdd: text) })
+      .description
+    #expect(
+      said.hasPrefix("ldd says a line that gives no path from the root, `\(line)`, "), "\(said)")
+    #expect(said.hasSuffix("ldd said:\n\(text)"), "\(said)")
+  }
+}
+
+@Test func anLddThatNamesNoLibraryIsRefused() throws {
+  for text in ["", "\tlinux-vdso.so.1 (0x1)"] {
+    let said = try #require(#expect(throws: Refused.self) { try libraries(inLdd: text) })
+      .description
+    #expect(said.hasPrefix("ldd names no library of the binary, "), "\(said)")
   }
 }
 
@@ -47,11 +65,16 @@ private func refusal(ofJournal text: String, byte: UInt8 = UInt8(ascii: "?")) ->
   }
 }
 
-@Test func aJournalsErrorLineIsRefused() throws {
+/// The server's own lines go no higher than `error`; swift-log, by which a library writes, has `critical` above it.
+@Test func aJournalsLineOfALevelThatTellsOfAFailureIsRefused() throws {
   try refuseErrors(inJournal: Data((#"{"level":"warning","msg":"x"}"# + "\n" + sweep).utf8))
-  #expect(
-    refusal(ofJournal: #"{"level":"error","msg":"worker: failed"}"# + "\n")
-      .hasPrefix("the journal has an error line, [\"worker: failed\"]"))
+  for level in ["error", "critical"] {
+    let said = refusal(ofJournal: sweep + #"{"level":"\#(level)","msg":"worker: failed"}"# + "\n")
+    #expect(
+      said.hasPrefix(
+        "the journal has a line of the level error or critical, [\"\(level): worker: failed\"]:\n"),
+      "\(said)")
+  }
   #expect(
     refusal(ofJournal: "Fatal error: x\n")
       == "the journal holds a line that is no JSON line of the server's: Fatal error: x")

@@ -1880,9 +1880,10 @@ Each was met in the Go server this one replaces or in the Swift ports, but 16, w
   says another version than the checkout's; then `init` makes its database in an empty directory, and there, under
   the unit's umask, serve listens, the database is 0640, a project is created, RUNBOOK.md's
   deploy-check batch is answered 200 and an old format's 400, `/health` and the status tool (asked with a token made there) answer, SIGTERM ends it
-  with 0 and the journal holds no `error` line. `--in-debian` adds the same run alone in a bare `debian:trixie`
-  container holding only the run section's packages, as an account without rights; RUNBOOK.md's install
-  step runs it before the binary is copied. Neither is part of the gate: the release build takes 20 s when nothing
+  with 0, the journal holds no line of the level `error` or `critical` (swift-log's, which a library may write), and its
+  standard error holds nothing, where serve says that a line of the journal is lost. `--in-debian` adds the same run
+  alone in a bare `debian:trixie` container holding only the run section's packages, as an account without rights;
+  RUNBOOK.md's install step runs it before the binary is copied. Neither is part of the gate: the release build takes 20 s when nothing
   changed, 1.5 to 2 minutes after a change to a base module and 3 to 4 from nothing, so a break only the release
   configuration shows is found by ReleaseSmoke, not at a commit's gate.
 - **The gate** is one-gate.json, run by OneGate's command (github.com/at-least/one-gate): `one-gate test` before each

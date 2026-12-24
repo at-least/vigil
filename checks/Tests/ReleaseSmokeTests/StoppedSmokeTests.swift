@@ -146,7 +146,6 @@ private func refusalOfTheStop(ofA script: String, pid: String = "$$", hasEnded: 
     }
     let said = try #require(refused).description
     #expect(said.contains("\nThe server's errors cannot be read from \(missing): "), "\(said)")
-    #expect(said.contains("No such file or directory"), "\(said)")
     #expect(!said.contains("The server wrote no errors"), "\(said)")
   }
 }
@@ -159,8 +158,37 @@ private func refusalOfTheStop(ofA script: String, pid: String = "$$", hasEnded: 
       let said = try #require(#expect(throws: Refused.self) { try read() }).description
       #expect(
         said.hasPrefix("the server's journal cannot be read from \(journal.path), "), "\(said)")
-      #expect(said.contains("No such file or directory"), "\(said)")
+      #expect(said.contains("clears its temporary folder"), "\(said)")
     }
+    // one that is there is not looked for: a folder in its place, which nobody can read as a file
+    try FileManager.default.createDirectory(
+      atPath: journal.path, withIntermediateDirectories: false)
+    let said = try #require(#expect(throws: Refused.self) { try journal.read() }).description
+    #expect(
+      said.hasSuffix(": mend what the system says of it, and run ReleaseSmoke again"), "\(said)")
+  }
+}
+
+/// A line of the journal that was lost is told of on standard error alone.
+@Test func whatAServerWroteToItsStandardErrorIsRefused() throws {
+  try withFolder { folder in
+    let errors = folder.appending(path: "stderr")
+    try Data().write(to: errors)
+    try refuseWhatStandsOnStandardError(at: errors.path)
+    try Data("journal: a line did not encode: x\n".utf8).write(to: errors)
+    let refused = #expect(throws: Refused.self) {
+      try refuseWhatStandsOnStandardError(at: errors.path)
+    }
+    #expect(
+      refused?.description.hasSuffix(
+        "\nThe end of the server's errors:\njournal: a line did not encode: x") == true)
+    try FileManager.default.removeItem(at: errors)
+    let missing = #expect(throws: Refused.self) {
+      try refuseWhatStandsOnStandardError(at: errors.path)
+    }
+    #expect(
+      missing?.description.hasPrefix("the server's errors cannot be read from \(errors.path), ")
+        == true)
   }
 }
 

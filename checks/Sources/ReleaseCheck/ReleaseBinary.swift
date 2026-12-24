@@ -3,19 +3,32 @@ import ProcessRunner
 
 // What is read of the release binary and of its server's journal, from what the tools and the server print.
 
-/// The paths of the libraries `ldd` found for a binary, one it names by its path alone among them, as the loader. A library it did not find is refused, and a text that names none:
-/// the release binary loads glibc's at least.
+/// The paths of the libraries `ldd` found for a binary, one it names by its path alone among them, as the loader. Each
+/// line is read: the kernel's own `linux-vdso`, which is no file, is passed over, and a library that was not found, any
+/// other line that gives no path from the root, and a text that names no library are refused, as the release binary loads
+/// glibc's at least.
 public func libraries(inLdd text: String) throws -> [String] {
   if text.contains("not found") {
     throw Refused("the binary needs a library this machine lacks:\n\(text)")
   }
-  let found = text.matches(of: /\s(\/\S+) \(0x/).map { String($0.1) }
+  func refused(_ what: String) -> Refused {
+    Refused(
+      "\(what), so it is not known what the box has to hold. Where the binary was linked statically, build it with "
+        + "scripts/release-build.sh, which does not do that; where a library's path is not from the root, build the "
+        + "binary with no such folder in its RUNPATH (`readelf -d` shows it); where ldd says a path in other words than "
+        + "`/<path> (0x…)`, `libraries(inLdd:)` in checks/Sources/ReleaseCheck/ReleaseBinary.swift is to read them. ldd "
+        + "said:\n\(text)")
+  }
+  var found: [String] = []
+  for line in text.split(separator: "\n") where !line.contains(/^\s*linux-vdso\S* \(0x/) {
+    guard let path = line.wholeMatch(of: /\s*(?:.* => )?(\/.+) \(0x[0-9a-f]+\)/)?.1 else {
+      throw refused(
+        "ldd says a line that gives no path from the root, `\(line.trimmingPrefix(/\s+/))`")
+    }
+    found.append(String(path))
+  }
   guard !found.isEmpty else {
-    throw Refused(
-      "ldd names no library of the binary, which loads glibc's at least, so it is not known what the box has to hold: it "
-        + "was linked statically, which scripts/release-build.sh does not do, or ldd says it in other words than `/<path> (0x…)`, "
-        + "which `libraries(inLdd:)` in checks/Sources/ReleaseCheck/ReleaseBinary.swift is then to read. It said:\n\(text)"
-    )
+    throw refused("ldd names no library of the binary, which loads glibc's at least")
   }
   return found
 }
@@ -66,8 +79,9 @@ public func journalLines(_ journal: Data) throws -> [JournalLine] {
   }
 }
 
-/// Refuses the journal of a server that has ended where it holds an error line, and where not all of it is lines: one
-/// with none, as the server says at least that it listens, and one whose last line has no end.
+/// Refuses the journal of a server that has ended where a line of it is of the level `error`, or of `critical`, which
+/// swift-log has above it and a library may write, and where not all of it is lines: one with none, as the server says
+/// at least that it listens, and one whose last line has no end.
 public func refuseErrors(inJournal journal: Data) throws {
   let lines = try journalLines(journal)
   let text = String(decoding: journal, as: UTF8.self)
@@ -76,8 +90,10 @@ public func refuseErrors(inJournal journal: Data) throws {
       "the journal of the server, which has ended, is empty or ends inside a line, so it is not known whether it logged an "
         + "error: look for what cut its last write short, as a full disk here. It holds:\n\(text)")
   }
-  let errors = lines.filter { $0.level == "error" }
+  let errors = lines.filter { ["error", "critical"].contains($0.level) }
   guard errors.isEmpty else {
-    throw Refused("the journal has an error line, \(errors.map(\.msg)):\n\(text)")
+    throw Refused(
+      "the journal has a line of the level error or critical, \(errors.map { "\($0.level): \($0.msg)" }):\n\(text)"
+    )
   }
 }
