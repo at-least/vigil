@@ -224,9 +224,11 @@ func aKeyIsAskedForAtATerminal() async throws {
       try outcome(
         [
           "bash", "-c",
-          // the terminal stays open after what is typed, as a person's does, until the command has ended
+          // the terminal stays open after what is typed, as a person's does, until the command has ended, or for `hangLimit`
+          // where it reads on
           #"""
-          { printf "$GIVEN"; until [ -e "$ENDED" ]; do sleep 0.05; done; } | script --quiet --return --command \
+          { printf "$GIVEN"; for _ in {1..\#(pollsBeforeGivingUp)}; do [ ! -e "$ENDED" ] || break; sleep 0.05; done; } | \
+            script --quiet --return --command \
             '"$VIGIL" key revoke; end=$?; : >"$ENDED"; exit $end' /dev/null
           """#,
         ],

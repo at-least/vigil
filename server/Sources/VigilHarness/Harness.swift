@@ -311,7 +311,7 @@ func listeningPort(of program: String, _ output: URL, errors: URL, serving: Chil
         description:
           "\(program) exited before it listened; \(whatWasWritten(to: [output, errors]))")
     }
-    try await Task.sleep(for: pollEvery)
+    try await pause(for: pollEvery)
   }
   throw HarnessError(
     description:

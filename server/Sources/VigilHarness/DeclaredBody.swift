@@ -1,4 +1,5 @@
 public import Foundation
+import Synchronization
 
 #if canImport(Glibc)
   import Glibc
@@ -39,33 +40,39 @@ extension Server {
   }
 
   /// Runs `body` while `count` POSTs that each declare a body of `length` bytes, and send `beginning` alone of it, are under
-  /// way at the server, as ones over a slow line are; each ends in the midst of its body once `body` returns. A GET is
-  /// sent before each in the same bytes, and answered before `body` runs: the server then has the POST's head too.
+  /// way at the server, as ones over a slow line are; each ends in the midst of its body once `body` returns, which runs on
+  /// threads of its own. A GET is sent before each in the same bytes, and answered before `body` runs: the server then has the
+  /// POST's head too.
+  ///
+  /// The server ends a body that brings too little within its `bodyStretch` (server/Sources/HTTP/Connections.swift). With
+  /// `fedUpTo`, each brings what is asked for until it has sent that many bytes, less than it declares.
   public func whilePosting<T>(
     _ path: String, declaringBytes length: Int, headers: [(name: String, value: String)],
-    sending beginning: Data = Data(), count: Int = 1, _ body: () async throws -> T
+    sending beginning: Data = Data(), fedUpTo most: Int = 0, count: Int = 1,
+    _ body: () async throws -> T
   ) async throws -> T {
     let lines = headers.map { "\($0.name): \($0.value)\r\n" }.joined()
     let post = Array(
       ("GET /health HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n"
         + "POST \(path) HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Length: \(length)\r\n\(lines)\r\n")
         .utf8)
-    var connections: [Int32] = []
-    defer {
-      for connection in connections {
-        close(connection)
-      }
-    }
+    let posts = HeldPosts(fedUpTo: most)
+    defer { posts.end() }
     for _ in 0..<count {
       let connection = try connected(toPort: port)
-      connections.append(connection)
-      let status = try statusAnswered(toHead: post, on: connection)
-      guard status == 200 else {
-        throw HarnessError(description: "/health answered \(status) before the POST to \(path)")
+      do {
+        let status = try statusAnswered(toHead: post, on: connection)
+        guard status == 200 else {
+          throw HarnessError(description: "/health answered \(status) before the POST to \(path)")
+        }
+        try sendWhole(Array(beginning), on: connection)
+      } catch {
+        close(connection)
+        throw error
       }
-      try sendWhole(Array(beginning), on: connection)
+      posts.hold(connection, sent: beginning.count)
     }
-    return try await body()
+    return try await onThreadsOfItsOwn(body)
   }
 
   /// Sends `count` POSTs of `body` on a connection each, the last byte of each once all the others are sent, and answers each
@@ -148,6 +155,60 @@ extension Server {
   }
 }
 
+/// What a body that is held is fed at once, and how often: more than the server asks of one for a `bodyStretch`, 15 KiB in
+/// 15 s, at least once in each, though the thread come seconds late.
+private let feed = [UInt8](repeating: UInt8(ascii: " "), count: 16 << 10)
+private let feedEvery: Duration = .seconds(10)
+
+/// The connections of POSTs in the midst of their bodies, fed by a thread of its own until they are ended. A lock, as that thread
+/// waits for no task.
+private final class HeldPosts: Sendable {
+  private struct State {
+    var connections: [(connection: Int32, sent: Int)] = []
+    var isEnded = false
+  }
+
+  private let state = Mutex(State())
+
+  init(fedUpTo most: Int) {
+    guard most > 0 else { return }
+    Thread.detachNewThread { [self] in
+      while feedEach(upTo: most) {
+        Thread.sleep(forTimeInterval: Double(feedEvery.components.seconds))
+      }
+    }
+  }
+
+  func hold(_ connection: Int32, sent: Int) {
+    state.withLock { $0.connections.append((connection, sent)) }
+  }
+
+  func end() {
+    state.withLock { state in
+      for (connection, _) in state.connections { close(connection) }
+      state = State(isEnded: true)
+    }
+  }
+
+  /// Feeds each that has not sent `most` bytes, and answers whether they are held still. One that the server has ended or refused
+  /// takes nothing, and is passed over: `MSG_NOSIGNAL` has such a write fail, and not end this process.
+  private func feedEach(upTo most: Int) -> Bool {
+    state.withLock { state in
+      for index in state.connections.indices {
+        let (connection, sent) = state.connections[index]
+        let part = feed.prefix(max(0, most - sent))
+        guard !part.isEmpty else { continue }
+        let count = part.withUnsafeBytes {
+          unsafe send(
+            connection, $0.baseAddress, $0.count, Int32(MSG_DONTWAIT) | Int32(MSG_NOSIGNAL))
+        }
+        state.connections[index].sent += max(0, count)
+      }
+      return !state.isEnded
+    }
+  }
+}
+
 /// A connection to the port of this machine, which the caller closes.
 private func connected(toPort port: Int) throws -> Int32 {
   #if canImport(Glibc)
@@ -185,7 +246,7 @@ private func sendWhole(_ bytes: [UInt8], on connection: Int32) throws {
   while sent < bytes.count {
     let count = bytes.withUnsafeBytes { all in
       let rest = unsafe UnsafeRawBufferPointer(rebasing: all[sent...])
-      return unsafe send(connection, rest.baseAddress, rest.count, 0)
+      return unsafe send(connection, rest.baseAddress, rest.count, Int32(MSG_NOSIGNAL))
     }
     guard count > 0 else {
       throw HarnessError(

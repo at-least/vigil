@@ -1,3 +1,5 @@
+import Dispatch
+
 /// How long the harness waits for what must come: a program's end, serve's listening, an answer, a line of the journal. It is
 /// there to end what hangs, which never ends, so far past what any honest run takes that no machine's speed meets it: the
 /// whole step that runs the server's tests takes some 200 s on GitHub's Linux machine of 4 processors, and a call there has
@@ -18,7 +20,19 @@ public func becomesTrue(
 ) async throws -> Bool {
   for _ in 0..<polls {
     if try await condition() { return true }
-    try await Task.sleep(for: pollEvery)
+    try await pause(for: pollEvery)
   }
   return false
 }
+
+/// Waits for `time`, as `Task.sleep` does, but for no thread of the tasks' pool: the end of that one's wait is a job of the pool,
+/// behind all that others have waiting there. A task that was cancelled is told so once the time is over.
+public func pause(for time: Duration) async throws {
+  await withCheckedContinuation { ended in
+    ends.asyncAfter(deadline: .now() + .nanoseconds(Int(time / .nanoseconds(1)))) { ended.resume() }
+  }
+  try Task.checkCancellation()
+}
+
+/// Has a thread of its own whenever it has work, as each serial queue does.
+private let ends = DispatchQueue(label: "vigil.harness.pause")

@@ -6,8 +6,8 @@ import VigilWire
 @testable import AcceptanceFixtures
 
 // server/SPEC.md 4 (`batch_launches`) says what a launch is kept with, and that it is stored once for its batch: a batch
-// crafted at its full size, as many reports as it is kept with beside a launch as long as it holds, is held to the bytes and
-// the processor's time it takes.
+// crafted at its full size, as many reports as it is kept with beside a launch as long as it holds, is held to the bytes it
+// has the server write, and those of crashes to the processor's time that reading them takes too.
 
 /// As many reports as a batch is kept with (`maxReportsPerBatch` in Ingest).
 private let maxReportsKept = 100
@@ -70,11 +70,13 @@ private func databaseBytes(_ server: Server) throws -> Int {
           "at":\(runStartMilliseconds),"description":"\(description)","processName":"","pid":\(place)}}
           """
       }
-      let (bytes, time) = (try databaseBytes(server), try server.processorTime())
+      let bytes = try databaseBytes(server)
+      #if os(Linux)
+        let bytesWritten = try server.writtenBytes()
+      #endif
       let answer = try await sendRecords(server, key: key, body, gzipped: true)
       #expect(answer.status == 200, "\(String(decoding: answer.body.prefix(400), as: UTF8.self))")
       let written = try databaseBytes(server) - bytes
-      let took = try server.processorTime() - time
       let stored = try server.journal().first { $0.contains(#""msg":"ingest: stored""#) } ?? ""
       #expect(stored.contains(#""reports":\#(maxReportsKept),"#), "\(stored)")
       #expect(stored.contains(#""unreadable":\#(reports - maxReportsKept)"#), "\(stored)")
@@ -82,8 +84,11 @@ private func databaseBytes(_ server: Server) throws -> Int {
       #expect(stored.contains(#""device_texts_cut":2,"#), "\(stored)")
       // the list of binaries is stored for the batch and for each release, and once a report it would be 12 MB
       #expect(written < batchLimitBytes / 2, "\(written)")
-      // some 2 s, and many minutes where the launch is written with each report
-      #expect(took < .seconds(60), "\(took)")
+      #if os(Linux)
+        // what is written over too: some 0.5 MB, and 44 MB where the launch is written with each report
+        let everyWrite = try server.writtenBytes() - bytesWritten
+        #expect(everyWrite < batchLimitBytes, "\(everyWrite)")
+      #endif
     }
   }
 }
@@ -150,6 +155,8 @@ private func databaseBytes(_ server: Server) throws -> Int {
       // on the machine makes the one or the other slower
       #expect(ofAll.written < ofFew.written * 2 * all / few, "\(found)")
       #expect(ofAll.took < ofFew.took * 4 * all / few, "\(found)")
+      // what is alike for each report of both is in neither of these two: each batch writes some 10 MB, twice its full size
+      #expect(ofAll.written < 4 * all * batchLimitBytes, "\(found)")
     }
   }
 #endif

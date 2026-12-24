@@ -19,13 +19,18 @@ private func withUploads<T>(_ body: (Server, _ ci: String) async throws -> T) as
   }
 }
 
+/// What an upload that is held declares past its beginning, and is fed less than: 16 KiB each 10 s for longer than
+/// `hangLimit`.
+private let fedAtTheMost = 1 << 20
+
 /// Runs `body` while `count` uploads have each sent `beginning` of a body that is longer.
 private func whileUploading<T>(
   _ server: Server, ci: String, count: Int, beginning: Data, _ body: () async throws -> T
 ) async throws -> T {
   try await server.whilePosting(
-    symbolsPath, declaringBytes: beginning.count + 1,
-    headers: [(name: "Authorization", value: "Bearer \(ci)")], sending: beginning, count: count
+    symbolsPath, declaringBytes: beginning.count + fedAtTheMost,
+    headers: [(name: "Authorization", value: "Bearer \(ci)")], sending: beginning,
+    fedUpTo: beginning.count + fedAtTheMost - 1, count: count
   ) {
     let haveBegun = try await becomesTrue { try blobFiles(server).count == count }
     try #require(haveBegun)
@@ -153,13 +158,14 @@ private func lines(_ server: Server, _ msg: String) throws -> [String] {
       let before = try server.peakMemory()
       let body = largeMapping("0a", 64 * mebibyte)
       try await server.whilePosting(
-        symbolsPath, declaringBytes: body.count + 1,
-        headers: [(name: "Authorization", value: "Bearer \(ci)")], sending: body
+        symbolsPath, declaringBytes: body.count + fedAtTheMost,
+        headers: [(name: "Authorization", value: "Bearer \(ci)")], sending: body,
+        fedUpTo: body.count + fedAtTheMost - 1
       ) {
         let isOnTheDisk = try await becomesTrue {
           guard let file = try? theSymbolFile(in: server.folder) else { return false }
-          return try FileManager.default.attributesOfItem(atPath: file.path)[.size] as? Int
-            == body.count
+          let bytes = try FileManager.default.attributesOfItem(atPath: file.path)[.size] as? Int
+          return try #require(bytes) >= body.count
         }
         #expect(isOnTheDisk)
         let peak = try server.peakMemory()

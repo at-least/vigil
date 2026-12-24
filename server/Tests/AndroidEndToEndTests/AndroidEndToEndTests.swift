@@ -36,9 +36,17 @@ private func processesHeld(in dump: String) -> [Substring]? {
   /// The Android SDK: the test runs where the environment names it, as `one-gate test` and the Kotlin gate need.
   private let androidHome = ProcessInfo.processInfo.environment["ANDROID_HOME"]
 
-  /// How many times each of these waits asks Android, half a second apart, before it takes what it waits for as never
-  /// coming: ten minutes, and what the askings take.
-  private let askingsBeforeGivingUp = 1_200
+  /// Asks Android again and again, half a second apart, until `isThere` answers true, and answers whether it did within
+  /// `hangLimit` by the clock: one asking may take ten seconds, a dump that runs past dumpsys's own time.
+  private func androidComesTo(_ isThere: () throws -> Bool) async throws -> Bool {
+    let clock = ContinuousClock()
+    let deadline = clock.now + hangLimit
+    while clock.now < deadline {
+      if try isThere() { return true }
+      try await pause(for: .milliseconds(500))
+    }
+    return false
+  }
 
   /// Waits until Android's exit records of the e2e app name `crashes` crashes and its activity manager holds no process
   /// of the app. The next launch sends what Android recorded, and its `am start -S` stops the app first. A stop writes
@@ -48,20 +56,17 @@ private func processesHeld(in dump: String) -> [Substring]? {
   private func waitForTheCrash(adb: [String], _ crashes: Int) async throws {
     var records = ""
     var dump = ""
-    for _ in 0..<askingsBeforeGivingUp {
+    let isThere = try await androidComesTo {
       records = try command(
         adb + ["shell", "dumpsys", "activity", "exit-info", package])
       dump = try command(adb + ["shell", "dumpsys", "activity", "processes", package])
-      if records.components(separatedBy: "(APP CRASH(").count - 1 == crashes,
-        processesHeld(in: dump) == []
-      {
-        return
-      }
-      try await Task.sleep(for: .milliseconds(500))
+      return records.components(separatedBy: "(APP CRASH(").count - 1 == crashes
+        && processesHeld(in: dump) == []
     }
+    if isThere { return }
     throw HarnessError(
       description: """
-        after the launch, at the last of \(askingsBeforeGivingUp) askings half a second apart: found, of \(package), \
+        \(hangLimit) after the launch: found, of \(package), \
         the exit records and the activity manager's dump of its processes below; wanted \(crashes) crashes, APP CRASH, in the first, and in the second its heading, ACTIVITY MANAGER RUNNING \
         PROCESSES, no DUMP TIMEOUT and no ProcessRecord of the app; fix: a crash that is missing was recorded with another \
         reason, or its process still runs; a dump that is not whole is of an Android too slow to write it: look at the \
@@ -77,14 +82,14 @@ private func processesHeld(in dump: String) -> [Substring]? {
   /// comes before the app has them, and the next launch's `am start -S` would end it without.
   private func waitForTheKeptSettings(adb: [String]) async throws {
     var said = ""
-    for _ in 0..<askingsBeforeGivingUp {
+    let isThere = try await androidComesTo {
       said = try command(adb + ["logcat", "-d", "-s", "System.err:W"])
-      if said.contains("vigil kept the settings it asked for") { return }
-      try await Task.sleep(for: .milliseconds(500))
+      return said.contains("vigil kept the settings it asked for")
     }
+    if isThere { return }
     throw HarnessError(
       description:
-        "\(askingsBeforeGivingUp) askings after the first launch \(package) has not said it kept its settings; its "
+        "\(hangLimit) after the first launch \(package) has not said it kept its settings; its "
         + "System.err:\n\(said)"
     )
   }
@@ -112,15 +117,15 @@ private func processesHeld(in dump: String) -> [Substring]? {
       """)
     let made = before.count { $0 == process }
     try command(adb + ["shell", "cmd", "uimode", "night", "yes"])
-    for _ in 0..<askingsBeforeGivingUp {
-      if try creations().count(where: { $0 == process }) > made { return }
-      try await Task.sleep(for: .milliseconds(500))
+    let isThere = try await androidComesTo {
+      try creations().count(where: { $0 == process }) > made
     }
+    if isThere { return }
     let relaunches = try command(adb + ["logcat", "-d", "-b", "events"]).split(separator: "\n")
       .filter { $0.contains(package) && $0.contains("wm_relaunch") }
     throw HarnessError(
       description: """
-        \(askingsBeforeGivingUp) askings after the night mode was turned on, onCreate of \(package).MainActivity \
+        \(hangLimit) after the night mode was turned on, onCreate of \(package).MainActivity \
         has not returned once more in the process \(process): found \(made) lines wm_on_create_called of it in Android's events, as before; wanted one \
         more; fix: where Android asked the app to, by a line wm_relaunch below, have onCreate return when it runs again \
         in one process: the crash log below holds what it threw. Where there is no such line the fix is not known: look \

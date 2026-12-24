@@ -314,16 +314,18 @@ let at = Timestamp(rawValue: 1_765_400_000_000_000)
 }
 
 /// A sum of the counts servers say may be of trillions, whose spread alone is millions, and a write is held while its chances
-/// are asked: no term is summed at their own spread, and at each odds that an exposure which shows a fall and the runs which
-/// show a return are looked for by, no more than ten spreads of the most variance that is.
+/// are asked: no term is summed at their own spread, nor at the odds that an exposure which shows a fall is looked for by, and at
+/// each of the runs that show a return are looked for by, no more than ten spreads of the most variance that is.
 @Test func aChanceOfTrillionsSumsFewTerms() {
   let trillions = 10_000_000_000_000
   #expect(poissonAtMost(trillions, 1e13).terms == 0)
   #expect(binomialAtMost(trillions, of: 2 * trillions, odds: 1).terms == 0)
-  for tenths in -90...120 {
-    let odds = pow(10, Double(tenths) / 10)
-    let terms = binomialAtMost(trillions, of: 2 * trillions, odds: odds).terms
-    #expect(Double(terms) <= 10 * maxSummedVariance.squareRoot(), "\(terms) at the odds \(odds)")
+  var runs = 40.0
+  while runs < 1e9 {
+    let seen = Int(holding: (runs - runs.squareRoot()).rounded(.down))
+    let terms = binomialAtMost(trillions, of: trillions + seen, odds: 1e13 / runs).terms
+    #expect(Double(terms) <= 10 * maxSummedVariance.squareRoot(), "\(terms) for \(runs) runs")
+    runs *= 1.1
   }
   #expect(abs(exposureThatShowsAFall(to: trillions, from: trillions) - 1) < 1e-5)
   #expect(predictedRunsThatShowAReturn(from: trillions, of: 1e13) > 0)

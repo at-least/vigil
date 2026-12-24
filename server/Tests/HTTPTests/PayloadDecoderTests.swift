@@ -17,11 +17,11 @@ import VigilWire
 @testable import Service
 
 extension PayloadDecoder {
-  /// Is at it, as with a payload that takes long to decode, from `began` until `ends`; whether that came within 10 seconds,
-  /// so that what waits for this fails its test and does not hold it.
+  /// Is at it, as with a payload that takes long to decode, from `began` until `ends`; whether that came within `hangLimit`, so
+  /// that what waits for this fails its test and does not hold it.
   fileprivate func decode(began: DispatchSemaphore, until ends: DispatchSemaphore) -> Bool {
     began.signal()
-    return ends.wait(timeout: .now() + 10) == .success
+    return ends.wait(timeout: .now() + .seconds(Int(hangLimit.components.seconds))) == .success
   }
 }
 

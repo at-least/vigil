@@ -502,7 +502,9 @@ func aStopInALookIsNoFailureInTheJournal(freeWrites: Int, lookFails: Bool) async
   }
 }
 
-/// Runs `body` while another process holds the database's one writer, as a long write of vigil's own does.
+/// Runs `body` while another process holds the database's one writer, as a long write of vigil's own does. A write that waits for
+/// it gives up after ten seconds (OneSQLite's `busyTimeout`), so `body`, and the writer's release after it, run on threads of their
+/// own.
 func whileTheWriterIsHeld(_ server: Server, _ body: () async throws -> Void) async throws {
   let holding = server.folder.appending(path: "holding")
   let release = server.folder.appending(path: "release")
@@ -522,13 +524,16 @@ func whileTheWriterIsHeld(_ server: Server, _ body: () async throws -> Void) asy
     }
   }
   let isHeld = try await becomesTrue { FileManager.default.fileExists(atPath: holding.path) }
-  let ran: Result<Void, any Error>
-  do {
-    ran = .success(try await body())
-  } catch {
-    ran = .failure(error)
+  let ran = try await onThreadsOfItsOwn {
+    let ran: Result<Void, any Error>
+    do {
+      ran = .success(try await body())
+    } catch {
+      ran = .failure(error)
+    }
+    try Data().write(to: release)
+    return ran
   }
-  try Data().write(to: release)
   _ = try await holder.value
   guard isHeld else { throw HarnessError(description: "sqlite3 did not come to hold the writer") }
   try ran.get()

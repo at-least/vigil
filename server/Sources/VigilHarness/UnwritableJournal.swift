@@ -87,7 +87,7 @@ func waitForHealth(
   let deadline = clock.now + limit
   while serving.isRunning, clock.now < deadline {
     if (try? await server.send(.get, "/health"))?.status == 200 { return }
-    try await Task.sleep(for: pollEvery)
+    try await pause(for: pollEvery)
   }
   // whether it ended, taken before serve.err is read: an end seen after would come with a text read before serve's
   // last lines

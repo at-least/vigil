@@ -285,7 +285,6 @@
     atServerOf adb: [String], environment: [String], in folder: URL
   ) -> AdbServer {
     let command = (adb + ["devices"]).joined(separator: " ")
-    func log() -> String { whatWasWritten(to: [folder.appending(path: "adb.\(getuid()).log")]) }
     let asked: (end: ChildEnd, text: String)
     do {
       asked = try run(
@@ -295,7 +294,7 @@
         """
         whether the run's adb server had ended is not known: \(command), run by /usr/bin/timeout: found \(error); \
         wanted it run and its output read; fix: of the error not known, look at what it names
-        \(log())
+        \(adbLog(in: folder))
         """)
     }
     switch asked.end {
@@ -309,16 +308,21 @@
         emulator; fix: what it wrote, below, says why. "killed by remote request" is a client's kill-server, or a client \
         of another version of adb, which "callchain" names with what ran it: have it name another port. Nothing there of \
         an end is a signal's: the kernel's at a memory limit (`journalctl -k`), or a kill by pid or name
-        \(log())
+        \(adbLog(in: folder))
         """)
     default:
       return .notKnown(
         """
         the run's adb server did not answer: \(command): found \(asked.end) and "\(asked.text)"; wanted exit 0; fix: \
         exited(124) is timeout's, after \(adbLimit) s: look at the machine's load
-        \(log())
+        \(adbLog(in: folder))
         """)
     }
+  }
+
+  /// What the run's adb server wrote to its log, for a refusal, as the run's folder is deleted before one is read.
+  private func adbLog(in folder: URL) -> String {
+    whatWasWritten(to: [folder.appending(path: "adb.\(getuid()).log")])
   }
 
   /// Starts the run's adb server, and refuses a port at which one answered already: another's, which its owner ends.
@@ -333,8 +337,9 @@
         description: """
           \(adb.joined(separator: " ")) start-server: found \(started.end) and "\(started.text)"; wanted exit 0 and \
           "daemon started successfully", a server of this run's own at 127.0.0.1:\(port); fix: where another program took \
-          the port since it was found free, run the test again; exited(124) is timeout's, \
-          after \(adbStartLimit) s: look at the machine's load
+          the port since it was found free, run the test again; exited(124) is timeout's, after \(adbStartLimit) s, which \
+          only a hang meets: read the adb server's log and what holds port \(port)
+          \(adbLog(in: folder))
           """)
     }
   }
@@ -380,7 +385,7 @@
         seen =
           "\(serial) answers getprop sys.boot_completed with \(asked.end) and \"\(asked.text)\""
       }
-      try await Task.sleep(for: .milliseconds(500))
+      try await pause(for: .milliseconds(500))
     }
     throw HarnessError(
       description: """

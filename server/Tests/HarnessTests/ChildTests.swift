@@ -63,6 +63,18 @@ import Testing
   }
 }
 
+/// Runs `body` and stops `child`, which would run on for an hour, whether `body` returned or threw.
+func stopping<T>(_ child: Child, after body: () async throws -> T) async throws -> T {
+  let ran: Result<T, any Error>
+  do {
+    ran = .success(try await body())
+  } catch {
+    ran = .failure(error)
+  }
+  await child.stop()
+  return try ran.get()
+}
+
 /// The child is a shell that works for a while and then says by its own `times` what it took, once it waits; its program's
 /// name has a bracket and spaces, which stand in /proc beside the numbers.
 @Test func aChildsProcessorTimeIsWhatItSaysOfItself() async throws {
@@ -78,13 +90,14 @@ import Testing
         "trap 'kill $!; exit 0' TERM; i=0; while [ $i -lt 400000 ]; do i=$((i + 1)); done; times; sleep 3600 & wait",
       ],
       environment: ["PATH=/usr/bin:/bin"], output: output + ".out", errorOutput: output + ".err")
-    var said = ""
-    _ = try await becomesTrue {
-      said = try String(contentsOfFile: output + ".out", encoding: .utf8)
-      return said.count { $0 == "\n" } == 2
+    let (said, took) = try await stopping(child) {
+      var said = ""
+      _ = try await becomesTrue {
+        said = try String(contentsOfFile: output + ".out", encoding: .utf8)
+        return said.count { $0 == "\n" } == 2
+      }
+      return (said, try child.processorTime())
     }
-    let took = try child.processorTime()
-    await child.stop()
     // the shell's own line, "0m0.310000s 0m0.020000s": its user's time and the system's
     let own = try #require(said.split(separator: "\n").first, "the child said nothing")
     let seconds = own.matches(of: /(\d+)m([\d.]+)s/).compactMap { part in
@@ -108,11 +121,12 @@ import Testing
     let child = try Child(
       "/bin/sh", ["-c", "trap 'kill $!; sleep 1; exit 0' TERM; echo ready; sleep 3600 & wait"],
       environment: [], output: output + ".out", errorOutput: output + ".err")
-    try #require(try await says("ready", output + ".out"), "the child did not start")
-    let waiting = Task { await child.end }
-    waiting.cancel()
-    #expect(await waiting.value == nil)
-    await child.stop()
+    try await stopping(child) {
+      try #require(try await says("ready", output + ".out"), "the child did not start")
+      let waiting = Task { await child.end }
+      waiting.cancel()
+      #expect(await waiting.value == nil)
+    }
     #expect(!child.isRunning)
     #expect(await child.end == .exited(0))
   }

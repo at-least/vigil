@@ -17,10 +17,13 @@ import Testing
     let sleeping = try Child(
       "/bin/sh", ["-c", "echo 'serve: a line of its own standard error' >&2; exec sleep 3600"],
       environment: [], output: output.appendingPathExtension("out").path, errorOutput: errors.path)
-    try await waitUntil(errors, holds: "serve: a line of its own standard error")
-    let server = Server(url: address.url, folder: folder, standingClock: nil, serving: nil)
-    let refusal = await #expect(throws: HarnessError.self) {
-      try await waitForHealth(server, serving: sleeping, errors: errors, within: .milliseconds(200))
+    let refusal = try await stopping(sleeping) {
+      try await waitUntil(errors, holds: "serve: a line of its own standard error")
+      let server = Server(url: address.url, folder: folder, standingClock: nil, serving: nil)
+      return await #expect(throws: HarnessError.self) {
+        try await waitForHealth(
+          server, serving: sleeping, errors: errors, within: .milliseconds(200))
+      }
     }
     #expect(
       refusal?.description.contains("did not answer /health") == true,
@@ -28,7 +31,6 @@ import Testing
     #expect(
       refusal?.description.contains("serve: a line of its own standard error") == true,
       "\(String(describing: refusal))")
-    await sleeping.stop()
   }
 }
 

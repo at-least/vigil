@@ -44,6 +44,14 @@ private func batchAtTheLimit() throws -> Data {
   ])
 }
 
+/// Sends `body`, one past 4 MiB, and answers its status. The client that `send` uses hands such a one on from a job of the tasks'
+/// pool, for which it could wait longer than the server gives a body that brings nothing.
+private func statusOfALongBody(
+  _ server: Server, _ path: String = "/v1/SendRecords", key: String, _ body: Data
+) async throws -> Int? {
+  try await server.statuses(ofPostsAtOnce: 1, path, headers: [bearer(key)], body: body).first
+}
+
 /// A caller that goes away in the midst of its body is no failure of the server's, whichever route it was sent to: the
 /// journal says it as a notice, with the route and how much of it came.
 @Test func aBodyThatIsCutOffIsANoticeAndNoFailure() async throws {
@@ -114,10 +122,10 @@ func serversBatch(textOf bytes: Int, isAnError: Bool = false) throws -> Data {
       "/v1/SendRecords", declaringBytes: batchLimitBytes, headers: bearer(key),
       sending: Data("{".utf8), count: 2 * bytesHeld / batchLimitBytes
     ) {
-      let ofAnother = try await sendRecords(server, key: another, large)
-      #expect(ofAnother.status == 200)
-      let ofItsOwn = try await sendRecords(server, key: key, large)
-      #expect(ofItsOwn.status == 200)
+      let ofAnother = try await statusOfALongBody(server, key: another, large)
+      #expect(ofAnother == 200)
+      let ofItsOwn = try await statusOfALongBody(server, key: key, large)
+      #expect(ofItsOwn == 200)
     }
     // and none of them was refused for want of room, whatever ended it: a machine too slow to store both batches within
     // `bodyStretch` has them ended as too slow
@@ -127,8 +135,8 @@ func serversBatch(textOf bytes: Int, isAnError: Bool = false) throws -> Data {
 }
 
 /// What the tests of a full share send: each body that comes slowly holds the least of a body, and one more than fits is
-/// sent, so the line of the one refused says that the others hold theirs. They hold it for two of `bodyStretch` in HTTP, as
-/// each begins with what the first one asks (`leastBodyBytesPerSecond`), which is far less than the least it holds.
+/// sent, so the line of the one refused says that the others hold theirs. Each is fed until it has brought all that it holds, as it
+/// would take more room past that: it holds it for six of `bodyStretch` in HTTP, 90 s, which the calls between have beside it.
 private struct SlowApps {
   let server: Server
   static let least = 128 << 10
@@ -137,7 +145,8 @@ private struct SlowApps {
   func sending<T>(_ key: String, _ count: Int, _ body: () async throws -> T) async throws -> T {
     try await server.whilePosting(
       "/v1/SendRecords", declaringBytes: batchLimitBytes, headers: bearer(key),
-      sending: Data(repeating: UInt8(ascii: " "), count: 16 << 10), count: count, body)
+      sending: Data(repeating: UInt8(ascii: " "), count: 16 << 10), fedUpTo: Self.least,
+      count: count, body)
   }
 
   /// The lines that say there was no room, once there are `count`, the clock then a second on, so the next refusal has its
@@ -172,10 +181,10 @@ private struct SlowApps {
       #expect(refusal.map(\.code) == ["BUSY"])
       #expect(refusal.first?.detail.contains("of one project's apps") == true, "\(refusal)")
       #expect(refused.body.range(of: Data(#""retry_after_seconds":1"#.utf8)) != nil)
-      #expect(try await sendRecords(server, key: bank, large).status == 200)
+      #expect(try await statusOfALongBody(server, key: bank, large) == 200)
     }
     let isStored = try await becomesTrue {
-      try await sendRecords(server, key: shop, large).status == 200
+      try await statusOfALongBody(server, key: shop, large) == 200
     }
     #expect(isStored)
   }
@@ -208,10 +217,9 @@ private struct SlowApps {
             "POST /v1/SendRecords HTTP/1.1\r\nHost: vigil\r\nAuthorization: Bearer \(news)\r\n"
             + "Content-Length: 9223372036854775808\r\n\r\n")
         #expect(past == 400)
-        let stored = try await server.send(
-          .post, "/" + VigilServerWire.API.SendServerRecords.path, headers: bearer(serverKey),
-          body: ofAServer)
-        #expect(stored.status == 200, "\(String(decoding: stored.body, as: UTF8.self))")
+        let stored = try await statusOfALongBody(
+          server, "/" + VigilServerWire.API.SendServerRecords.path, key: serverKey, ofAServer)
+        #expect(stored == 200)
         #expect(try await !mcpCall(server, token: agent, #"{"name":"status"}"#).isError)
         #expect(try await server.send(.get, "/health").status == 200)
       }
@@ -242,7 +250,7 @@ private struct SlowApps {
       let gzipped = try await slow.noRoom(before + 1).last
       #expect(gzipped?.bytes == batchLimitBytes)
       #expect(gzipped?.isProjectAtItsHalf == true)
-      #expect(try await sendRecords(server, key: shop, large).status == 429)
+      #expect(try await statusOfALongBody(server, key: shop, large) == 429)
       #expect(
         try await slow.noRoom(before + 2).last == slow.line("shop", isProjectAtItsHalf: true))
     }
@@ -259,7 +267,7 @@ private struct SlowApps {
     let large = try batchAtTheLimit()
     try await server.whilePosting(
       "/v1/batches", declaringBytes: batchLimitBytes, headers: [], sending: Data("{".utf8),
-      count: 300
+      fedUpTo: batchLimitBytes - 1, count: 300
     ) {
       try await waitForJournal(server, #""msg":"body: no room""#)
       #expect(
@@ -270,7 +278,7 @@ private struct SlowApps {
         ])
       let refused = try await server.send(.post, "/v1/batches", body: Data("{}".utf8))
       #expect(refused.status == 400)
-      #expect(try await sendRecords(server, key: key, large).status == 200)
+      #expect(try await statusOfALongBody(server, key: key, large) == 200)
       let ofAServer = try await server.send(
         .post, "/" + VigilServerWire.API.SendServerRecords.path, headers: bearer(serverKey),
         body: serversBatch(textOf: 100))

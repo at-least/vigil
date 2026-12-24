@@ -65,11 +65,15 @@
     } ?? false
 
   /// Runs `body` with a stand-in for the emulator's script, whose Android has booted at once, and one for adb, whose
-  /// server is a sleep that `killServer` is to end and whose `adb devices` ends with `devicesEnd`. The script holds `outside`.emulator
-  /// open for writing and the server `outside`.adb, and the script is killed 2 s after `ending` is there, as a booted
-  /// emulator takes that long to end once asked.
+  /// server is a sleep that `startServer` starts and `killServer` is to end, and whose `adb devices` ends with `devicesEnd`.
+  /// The script holds `outside`.emulator open for writing and the server `outside`.adb, and the script is killed 2 s after
+  /// `ending` is there, as a booted emulator takes that long to end once asked.
   private func withStandIn(
-    devicesEnd: Int = 0, killServer: String = #"kill "$(cat "$TMPDIR/server.pid")""#,
+    startServer: String = """
+    sleep 3600 3>"$OUTSIDE.adb" &
+    echo $! >"$TMPDIR/server.pid"
+    echo daemon started successfully
+    """, devicesEnd: Int = 0, killServer: String = #"kill "$(cat "$TMPDIR/server.pid")""#,
     pollsForEnds: Int = pollsBeforeGivingUp,
     _ body: (_ ending: URL) async throws -> Void
   ) async throws {
@@ -98,9 +102,7 @@
           #!/bin/sh
           case "$*" in
             *start-server)
-              sleep 3600 3>"$OUTSIDE.adb" &
-              echo $! >"$TMPDIR/server.pid"
-              echo daemon started successfully
+              \(startServer)
               ;;
             *kill-server) \(killServer) ;;
             *devices) exit \(devicesEnd) ;;
@@ -110,6 +112,14 @@
         ),
       ] {
         try writeProgram(text, to: file)
+      }
+      // a server that `killServer` did not end, or that no refusal named, is told by OUTSIDE in its environment
+      defer {
+        for left in (try? processes(startedIn: folder)) ?? [] {
+          if let pid = left.split(separator: " ").first.flatMap({ Int32($0) }) {
+            kill(pid, SIGKILL)
+          }
+        }
       }
       try await withEmulator(
         script, sdk: sdk.path,
@@ -267,6 +277,22 @@
     }
   }
 
+  /// The run's folder, and the server's log in it, are deleted before the refusal is read.
+  @Test func anAdbServerThatDoesNotStartIsRefusedWithItsLog() async throws {
+    let refusal = await #expect(throws: HarnessError.self) {
+      try await withStandIn(
+        startServer: #"echo "the server's own words" >"$TMPDIR/adb.$(id -u).log"; exit 124"#
+      ) { _ in }
+    }
+    let said = refusal?.description ?? ""
+    #expect(
+      said.contains(
+        "exited(124) is timeout's, after 600 s, which only a hang meets: read the adb server's log and what holds port "
+      ),
+      "\(said)")
+    #expect(said.contains("holds:\nthe server's own words"), "\(said)")
+  }
+
   @Test func anAdbServerLeftAliveIsRefusedWithWhatItsEndAnswered() async throws {
     let refusal = await #expect(throws: HarnessError.self) {
       try await withStandIn(killServer: "echo rejected; exit 1", pollsForEnds: 20) { _ in }
@@ -275,7 +301,6 @@
     let left = said.split(separator: "\n").filter { $0.hasSuffix(" sleep 3600 ") }
       .compactMap { $0.split(separator: " ").first.flatMap { Int32($0) } }
     #expect(left.count == 1, "\(said)")
-    for pid in left { kill(pid, SIGKILL) }
     #expect(said.contains(" kill-server: exited(1) and \"rejected"), "\(said)")
   }
 
@@ -416,13 +441,14 @@
         emulatorScript, [folder.path], environment: environment,
         output: folder.appending(path: "script.out").path, errorOutput: errorOutput.path)
       var found: [String] = []
-      let isRunning = try await becomesTrue {
-        found = try processes(startedIn: folder)
-        return found.contains { $0.hasSuffix(" sleep 3600 ") }
+      try await stopping(child) {
+        let isRunning = try await becomesTrue {
+          found = try processes(startedIn: folder)
+          return found.contains { $0.hasSuffix(" sleep 3600 ") }
+        }
+        let written = try String(contentsOf: errorOutput, encoding: .utf8)
+        #expect(isRunning, "the folder's processes: \(found); the script wrote: \(written)")
       }
-      let written = try String(contentsOf: errorOutput, encoding: .utf8)
-      #expect(isRunning, "the folder's processes: \(found); the script wrote: \(written)")
-      await child.stop()
       #expect(await child.end == .exited(128 + SIGTERM))
       found = try processes(startedIn: folder)
       #expect(found.isEmpty, "alive once the script has ended: \(found)")
