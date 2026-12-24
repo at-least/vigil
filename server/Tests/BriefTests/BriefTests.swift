@@ -537,7 +537,15 @@ private func golden(_ name: String, recording markdown: String) throws -> String
   #expect(said.hasSuffix("```untrusted\nelf \"ab'''\\n## Next\"\n```\n\n"), "\(said)")
   // where the day had no room for their groups
   let none = unsymbolicatedText(Unsymbolicated(errors: 2, missing: []), rows: 2)
-  #expect(none.hasSuffix(" nor that a fix worked. They lacked none.\n\n"), "\(none)")
+  #expect(
+    none
+      == "2 errors of the release in that window made no group, as the project's day had made its 1000 new groups, so this "
+      + "window shows neither that the release is clean nor that a fix worked.\n\n")
+  // where the day had named as many lists of files as one may
+  let unnamed = unsymbolicatedText(
+    Unsymbolicated(errors: 2, missing: LackedFiles([], of: 1, isAtLeast: true)), rows: 2)
+  #expect(
+    unnamed.hasSuffix(" worked. Vigil has no name of the files they lacked.\n\n"), "\(unnamed)")
 }
 
 @Test func textCannotCloseItsFence() {
@@ -704,8 +712,8 @@ private func holds(_ part: String, _ text: String) -> Bool {
       why: [
         .unsymbolicated(errors: 1), .pendingReports(1), .tooFewUnits(of: .app, have: 1, need: 100),
         .decidedBefore, .tooFewOperations, .noWholeDay, .tooFewRunsInItsDay,
-        .tooCloseToTell,
-      ][index % 8])
+        .tooCloseToTell, .pastTheDaysGroups(errors: 1),
+      ][index % 9])
   }
   huge.unsettledReleases = deploysNamed(huge.unsettledFix, naming: maxBriefListRows).map {
     DeployRelease(deploy: $0, release: name)

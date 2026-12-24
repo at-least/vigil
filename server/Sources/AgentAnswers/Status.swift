@@ -352,9 +352,12 @@ private func verdictWords(_ deploy: ComparedDeploy, project: String, service: St
     }
   }
   if evidence.unsymbolicated.errors > 0 {
+    let errors = evidence.unsymbolicated.errors
     words.append(
-      "\(counted(evidence.unsymbolicated.errors, "error")) in its window lacked a symbol file, \(orOnAFullDay): vigil brief --id "
-        + setupPrefix + project)
+      evidence.unsymbolicated.missing.count == 0
+        ? "\(counted(errors, "error")) in its window \(errors == 1 ? "is" : "are") in no group, \(asTheDayHadMadeItsGroups)"
+        : "\(counted(errors, "error")) in its window lacked a symbol file, \(orOnAFullDay): vigil brief --id "
+          + setupPrefix + project)
   }
   if evidence.pendingReports > 0 {
     words.append(
@@ -514,23 +517,27 @@ private struct StandingLine {
       let missing = unread.missing
       let atLeast = missing.isAtLeast ? "at least " : ""
       names = missing.rows.prefix(maxNamedFiles).map { "\($0.kind.rawValue) \($0.id)" }
+      guard missing.count > 0 else {
+        words =
+          "in no group and no finding: \(counted(unread.errors, "error")) of \(untrackedWeek / 86_400_000_000) days, "
+          + "\(asTheDayHadMadeItsGroups). This line goes at \(shown(unread.endsAt))"
+        return
+      }
       words =
         "in no group and no finding: \(counted(unread.errors, "error")) of \(untrackedWeek / 86_400_000_000) days, which "
         + "lacked \(atLeast)\(counted(missing.count, "symbol file")) (\(orOnAFullDay))"
         + (missing.count > maxNamedFiles ? ", the first of them named" : "")
         + (unread.awaited > 0 && unread.awaited < missing.count
           ? ", those still missing first" : "")
-        + (missing.count == 0
-          ? ""
-          : unread.awaited == 0
-            ? ": none \(missing.isAtLeast ? "that vigil has the name of " : "")is missing now, as each was uploaded, "
-              + "before these errors or since, or its binary declared symbol-less"
-              + (missing.isAtLeast
-                ? ". An error lacked more files than vigil keeps the names of, and whether those are missing is not known"
-                : "")
-            : ", \(atLeast)\(unread.awaited) still missing: vigil brief --id \(setupPrefix)\(place.project) lists "
-              + "those among the first \(maxDebugIDsPerRelease) debug ids of their release, each with its step, as many as a "
-              + "brief holds")
+        + (unread.awaited == 0
+          ? ": none \(missing.isAtLeast ? "that vigil has the name of " : "")is missing now, as each was uploaded, "
+            + "before these errors or since, or its binary declared symbol-less"
+            + (missing.isAtLeast
+              ? ". An error lacked more files than vigil keeps the names of, and whether those are missing is not known"
+              : "")
+          : ", \(atLeast)\(unread.awaited) still missing: vigil brief --id \(setupPrefix)\(place.project) lists "
+            + "those among the first \(maxDebugIDsPerRelease) debug ids of their release, each with its step, as many as a "
+            + "brief holds")
         + (unread.newestUnreadable.map {
           ". A file that was there could not be read, and until that is mended it may leave its release's later crashes "
             + "unread too: vigil report --id \($0.rawValue), the newest error it left unread, says why (does_not_parse, "
@@ -555,8 +562,8 @@ private struct StandingLine {
       words =
         "\(maxNewGroupsPerDay) new groups on \(shown(Timestamp(rawValue: day * 86_400_000_000)).prefix(10)), the most of a day: "
         + "until 24:00 UTC an error whose group would be one more is counted for its release, in no group, so it opens no "
-        + "finding, and a deploy whose window holds one does not pass. It is stored as any other, and the next day makes the "
-        + "group of one that comes again. A group is made for each different stack or place in the source, so an app or a "
+        + "finding, and a deploy whose window holds one does not pass. No call lists it, but a logged error's line in vigil "
+        + "logs, and the next day makes the group of one that comes again. A group is made for each different stack or place in the source, so an app or a "
         + "server has a few new ones a day: anyone who has the app can send made-up crashes, and vigil groups lists the groups"
     case .tooManyNewReleases(let place, let day):
       name = "tooManyNewReleases"

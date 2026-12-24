@@ -271,12 +271,12 @@ public struct Evidence: Equatable, Sendable, Codable {
   }
 }
 
-/// A release's unsymbolicated errors in a window: each is a crash, a hang or a logged error whose own frames a symbol
-/// file of the release would name, read while that file was missing or unreadable, so it made no group: a window that
-/// holds one shows neither that the release is clean nor that a fix worked.
+/// A release's unsymbolicated errors in a window: each is a crash, a hang or a logged error that made no group, as a symbol
+/// file of the release that would name its own frames was missing or unreadable when it was read, or as its day had made
+/// `maxNewGroupsPerDay` groups: a window that holds one shows neither that the release is clean nor that a fix worked.
 public struct Unsymbolicated: Equatable, Sendable, Codable {
   public var errors: Int
-  /// The symbol files they lacked when they were read, sorted.
+  /// The symbol files they lacked when they were read, sorted; none where each was past its day's groups.
   public var missing: LackedFiles
 
   public init(errors: Int, missing: LackedFiles) {

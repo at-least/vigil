@@ -119,8 +119,11 @@ public struct UnsettledFix: Equatable, Sendable, Codable {
   public var why: Why
 
   public enum Why: Equatable, Sendable, Codable {
-    /// Its window held errors that made no group, any of which may be the error the fix was for.
+    /// Its window held errors that made no group, some for want of a symbol file, any of which may be the error the fix was
+    /// for.
     case unsymbolicated(errors: Int)
+    /// So it did, and none of them lacked a file: their day had made its groups (`maxNewGroupsPerDay`).
+    case pastTheDaysGroups(errors: Int)
     /// Its window held reports still to be read when it was decided, any of which may be of the error the fix was for.
     case pendingReports(Int)
     /// Its window held `have` of its service's units, an app's sessions or a server's root operations, of the `need` this
@@ -143,6 +146,7 @@ public struct UnsettledFix: Equatable, Sendable, Codable {
     var kind: Why {
       switch self {
       case .unsymbolicated: .unsymbolicated(errors: 0)
+      case .pastTheDaysGroups: .pastTheDaysGroups(errors: 0)
       case .pendingReports: .pendingReports(0)
       case .tooFewUnits(let kind, _, _): .tooFewUnits(of: kind, have: 0, need: 0)
       case .tooFewOperations, .noWholeDay, .tooFewRunsInItsDay, .tooCloseToTell, .decidedBefore:

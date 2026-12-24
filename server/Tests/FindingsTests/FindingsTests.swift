@@ -678,7 +678,7 @@ func hours(_ count: Int64) -> Timestamp {
 /// `pendingReports`.
 func decidedDeploy(
   _ id: Int64, registered: Int64?, looked: Int64, sessions: Counted, unsymbolicated: Int = 0,
-  pendingReports: Int = 0
+  lacking missing: LackedFiles = [DebugID(kind: .elf, id: "c0ffee")], pendingReports: Int = 0
 ) -> FixDeploy {
   FixDeploy(
     deploy: DeployID(rawValue: id), registeredAt: registered.map(hours),
@@ -689,7 +689,7 @@ func decidedDeploy(
         before: Exposure(units: .whole(0), crashed: .whole(0)),
         after: Exposure(units: sessions, crashed: .whole(0)),
         unitsToDecide: Sampled(records: 100),
-        unsymbolicated: Unsymbolicated(errors: unsymbolicated, missing: []),
+        unsymbolicated: Unsymbolicated(errors: unsymbolicated, missing: missing),
         pendingReports: pendingReports), found: .nothing))
 }
 
@@ -707,6 +707,8 @@ func decidedDeploy(
       // it also had reports to read: the files an agent can upload are the reason given
       decidedDeploy(
         9, registered: 2, looked: 4, sessions: .whole(280), unsymbolicated: 4, pendingReports: 3),
+      decidedDeploy(
+        10, registered: 2, looked: 4, sessions: .whole(280), unsymbolicated: 2, lacking: []),
       FixDeploy(
         deploy: DeployID(rawValue: 7), registeredAt: hours(9),
         verification: .made(firstLookAt: hours(10))),
@@ -719,12 +721,15 @@ func decidedDeploy(
       UnsettledFix(deploy: DeployID(rawValue: 6), why: .decidedBefore),
       UnsettledFix(deploy: DeployID(rawValue: 8), why: .pendingReports(3)),
       UnsettledFix(deploy: DeployID(rawValue: 9), why: .unsymbolicated(errors: 4)),
+      UnsettledFix(deploy: DeployID(rawValue: 10), why: .pastTheDaysGroups(errors: 2)),
     ])
   #expect(
     unsettledFixWords(unsettled, project: "shop", naming: maxListedNumbers)
       == "Deploys 3 and 9 held the commit, but their windows held unsymbolicated errors (a symbol file was missing or could "
       + "not be read, \(orOnAFullDay)), any of which may be the error it "
-      + "fixed: vigil brief --id setup-shop names the missing symbol files. Deploy 8 held the commit, but decided "
+      + "fixed: vigil brief --id setup-shop names the missing symbol files. Deploy 10 held the "
+      + "commit, but its window held errors that are in no group, as the project's day had made its 1000 new groups, any of "
+      + "which may be the error it fixed. Deploy 8 held the commit, but decided "
       + "with reports still to be read (3), any of which may be of the error it fixed: one read since is an event of "
       + "its group, which vigil groups --group lists, and while reads fail vigil status has a reportsFailed line. Deploy 4 "
       + "held the commit, but "

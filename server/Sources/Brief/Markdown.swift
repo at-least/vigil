@@ -135,6 +135,11 @@ private func fullReleasesText(_ full: [FullRelease]) -> String {
 /// What a window's unsymbolicated errors hide, and the symbol files that would have named them.
 func unsymbolicatedText(_ unsymbolicated: Unsymbolicated, rows: Int) -> String {
   guard unsymbolicated.errors > 0 else { return "" }
+  let errors = "\(unsymbolicated.errors) errors of the release in that window made no group"
+  let hides = "so this window shows neither that the release is clean nor that a fix worked."
+  guard unsymbolicated.missing.count > 0 else {
+    return "\(errors), \(asTheDayHadMadeItsGroups), \(hides)\n\n"
+  }
   let shown = unsymbolicated.missing.rows.prefix(rows)
   let ids = shown.map { "\($0.kind.rawValue) \(name($0.id))" }.joined(
     separator: "\n")
@@ -144,11 +149,12 @@ func unsymbolicatedText(_ unsymbolicated: Unsymbolicated, rows: Int) -> String {
       + "shown.\n\n"
     : ""
   let files =
-    shown.isEmpty ? "They lacked none.\n\n" : "The files they lacked:\n\n\(fenced(ids))\n\(more)"
+    shown.isEmpty
+    ? "Vigil has no name of the files they lacked.\n\n"
+    : "The files they lacked:\n\n\(fenced(ids))\n\(more)"
   return
-    "\(unsymbolicated.errors) errors of the release in that window made no group: each was read while a "
-    + "symbol file of the app's own was missing or could not be read, \(orOnAFullDay), so this window shows neither that the "
-    + "release is clean nor that a fix worked. \(files)"
+    "\(errors): each was read while a symbol file of the app's own was missing or could not be read, \(orOnAFullDay), \(hides) "
+    + files
 }
 
 /// Says how many reports the look's counts leave out as still to be read, or nothing when none was.

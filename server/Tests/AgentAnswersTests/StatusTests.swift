@@ -225,16 +225,15 @@ func aClientsTextInTheStatusEndsNoFieldAndBeginsNoLine(crafted: String) throws {
         place,
         UnsymbolicatedWeek(
           errors: 2, missing: [], awaited: 0, lastMinute: now.minute - 1, newestUnreadable: nil)),
-      "unsymbolicated shop api - in no group and no finding: 2 errors of 7 days, which lacked 0 symbol files (or the error "
-        + "came when the project's day stored counts alone, when no symbol file is read, or had made its 1000 new groups). "
-        + "These errors stay unread, and this line goes at "
+      "unsymbolicated shop api - in no group and no finding: 2 errors of 7 days, as the project's day had made its 1000 new "
+        + "groups. This line goes at 2026-12-17T21:59:00Z"
     ),
     (
       .tooManyNewGroups(StatusPlace(project: "shop", service: nil), day: now.day),
       "tooManyNewGroups shop - - 1000 new groups on 2026-12-10, the most of a day: until 24:00 UTC an error whose group "
         + "would be one more is counted for its release, in no group, so it opens no finding, and a deploy whose window holds "
-        + "one does not pass. It is stored as any other, and the next day makes the group of one that comes again. A group "
-        + "is made for each different stack or place in the source, so an app or a server has a few new ones a day: anyone "
+        + "one does not pass. No call lists it, but a logged error's line in vigil logs, and the next day makes the group of "
+        + "one that comes again. A group is made for each different stack or place in the source, so an app or a server has a few new ones a day: anyone "
         + "who has the app can send made-up crashes, and vigil groups lists the groups"
     ),
     (.tooManyOperationNames(place, newest: ["GET /a/1", "b"]), #"api "GET /a/1","b" past 200 "#),
@@ -496,6 +495,12 @@ private func evidence(
     (
       decided(.inconclusive(reason: .unsymbolicated), unsymbolicated: lacked), "inconclusive",
       "3 errors in its window lacked a symbol file, \(orOnAFullDay): vigil brief --id setup-shop"
+    ),
+    (
+      decided(
+        .inconclusive(reason: .unsymbolicated),
+        unsymbolicated: Unsymbolicated(errors: 3, missing: [])), "inconclusive",
+      "3 errors in its window are in no group, as the project's day had made its 1000 new groups"
     ),
     (
       decided(.pass, pendingReports: 1), "pass",

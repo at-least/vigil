@@ -130,6 +130,10 @@ public let orOnADayThatReadsNone =
 public let orOnAFullDay =
   "\(orOnADayThatReadsNone), or had made its \(maxNewGroupsPerDay) new groups"
 
+/// Why errors that lacked no symbol file are in no group: the one cause there is.
+public let asTheDayHadMadeItsGroups =
+  "as the project's day had made its \(maxNewGroupsPerDay) new groups"
+
 /// The deploys `unsettledFixWords` names: the first `naming` of each kind.
 public func deploysNamed(_ unsettled: [UnsettledFix], naming: Int) -> [DeployID] {
   var named: [DeployID] = []
@@ -164,6 +168,15 @@ public func unsettledFixWords(
       "\(deploys(unread.map(\.deploy))) held the commit, but \(unread.count == 1 ? "its window" : "their windows") "
         + "held unsymbolicated errors (a symbol file was missing or could not be read, \(orOnAFullDay)), any of which may be "
         + "the error it fixed: vigil brief --id \(setupPrefix)\(project) names the missing symbol files."
+    )
+  }
+  let ungrouped = unsettled.filter {
+    if case .pastTheDaysGroups = $0.why { true } else { false }
+  }
+  if !ungrouped.isEmpty {
+    sentences.append(
+      "\(deploys(ungrouped.map(\.deploy))) held the commit, but \(ungrouped.count == 1 ? "its window" : "their windows") "
+        + "held errors that are in no group, \(asTheDayHadMadeItsGroups), any of which may be the error it fixed."
     )
   }
   let pending = unsettled.compactMap { one -> (DeployID, Int)? in
