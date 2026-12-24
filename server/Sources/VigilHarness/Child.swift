@@ -220,10 +220,13 @@ final class Child: Sendable {
   }
 
   /// Asks it to end with SIGTERM.
-  func askToStop() {
+  func askToStop() { send(SIGTERM) }
+
+  /// Sends it `signal` where it has not ended, as its number may be another process's since.
+  func send(_ signal: Int32) {
     state.withLock { state in
       if state.ended == nil {
-        kill(pid, SIGTERM)
+        kill(pid, signal)
       }
     }
   }

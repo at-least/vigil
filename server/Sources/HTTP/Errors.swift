@@ -44,6 +44,8 @@ struct APIError: Error {
   /// Whether the caller may be anybody: it sent no key or token that vigil knows, or a key of the other kind, or it asked for
   /// `/health`, or for a path or a method that vigil has not, for which none is read.
   var isAStrangers = false
+  /// Whether it is for the loss of the database, which the journal says once and not at each call.
+  var isOfALostDatabase = false
 
   static func parameter(_ code: ErrorCode, _ name: String, _ detail: String) -> APIError {
     APIError(status: .badRequest, code: code, detail: detail, parameter: name)
@@ -115,7 +117,7 @@ enum BatchFailure: OneRPCFailure {
   var answer: APIError {
     switch self {
     case .refused(let error): error
-    case .unexpected(let error): .unexpected(cause: String(describing: error))
+    case .unexpected(let error): APIError(of: error)
     }
   }
   var status: Int { Int(answer.status.code) }
@@ -127,6 +129,22 @@ enum BatchFailure: OneRPCFailure {
 }
 
 extension APIError {
+  /// The answer to what a route threw: a refusal's own, a lost database's, or that of any other error of the server's.
+  init(of error: any Error) {
+    switch error {
+    case let refusal as APIError: self = refusal
+    case let lost as DatabaseLost: self.init(lost)
+    default: self = .unexpected(cause: String(describing: error))
+    }
+  }
+
+  /// A 503, on which an SDK keeps its batch.
+  init(_ lost: DatabaseLost) {
+    self.init(
+      status: .serviceUnavailable, code: .serviceUnavailable,
+      detail: "\(lost.words): \(DatabaseLost.whatToDo)", isOfALostDatabase: true)
+  }
+
   /// The answer to an error of the server's own, whose cause is journaled and not sent.
   static func unexpected(cause: String) -> APIError {
     APIError(

@@ -1,19 +1,32 @@
-import Domain
+public import Domain
 import Foundation
 import OneSQLite
 import Synchronization
 
-/// The SQLite file, the one way to it: a write is one transaction (`write`), a read one snapshot (`read`).
+/// The SQLite file, the one way to it: a write is one transaction (`write`), a read one snapshot (`read`). Each write first
+/// asks whether the files at the path are still those that are open here, and none is made from the first that finds one
+/// lost.
 public final class Store: Sendable {
   private let database: SQLiteDatabase
+  /// As it was opened.
+  public let path: String
+  /// What was found lost first, which stands until the process ends: a file that comes back lacks what was written since. A
+  /// lock, as the body of a write reads it, which the writer's thread calls and no task awaits.
+  private let firstLoss = Mutex<DatabaseLost?>(nil)
+  private let whenLost: @Sendable () -> Void
   /// The tests' lever on a database that fails, is slow, or holds its writes under a running server, while a file is at
   /// this path: its text picks which, as `leverText` says.
   private let failingWhileFileAt: String?
   private let writesBegun = Mutex(0)
 
-  /// Opens the database `make` made at `path`.
-  public init(path: String, failingWhileFileAt: String? = nil) async throws {
+  /// Opens the database `make` made at `path`. `whenLost` is called once, as a file of it is found lost.
+  public init(
+    path: String, failingWhileFileAt: String? = nil,
+    whenLost: @escaping @Sendable () -> Void = {}
+  ) async throws {
+    self.path = path
     self.failingWhileFileAt = failingWhileFileAt
+    self.whenLost = whenLost
     do {
       database = try SQLiteDatabase(path: path, file: .mustExist)
     } catch .noFile {
@@ -71,9 +84,90 @@ public final class Store: Sendable {
   }
 
   /// Returns once the calls already made have run and the file alone is the whole database: without it the last writes
-  /// are left in the `-wal` file beside it, for the next open to read.
+  /// are left in the `-wal` file beside it, for the next open to read. A database that was found lost stays open until the
+  /// process ends: its close would write the log into a file that was emptied, and delete the log at the path, which may be
+  /// another's.
   public func close() async {
+    guard lost == nil else {
+      // held for good, as the end of its last holder closes it too
+      _ = unsafe Unmanaged.passRetained(database)
+      return
+    }
     await database.close()
+  }
+
+  /// What was found lost of the database, nil while nothing was.
+  public var lost: DatabaseLost? { firstLoss.withLock { $0 } }
+
+  private func refuseALostOne() throws {
+    if let lost { throw lost }
+  }
+
+  /// Asks the system whether the files at the path are those that are open here. It takes some microseconds, and waits where
+  /// every reader has a read under way, as it is one of them that is asked.
+  public func lookForItsFiles() async throws {
+    try refuseALostOne()
+    let files = try await database.lostFiles()
+    guard files.isEmpty else {
+      throw lose(.files(files.map(DatabaseLost.LostFile.init)))
+    }
+  }
+
+  /// Keeps `found` where nothing was found before, and answers what was found first.
+  private func lose(_ found: DatabaseLost.Found) -> DatabaseLost {
+    let (first, isNew) = firstLoss.withLock { first in
+      if let first { return (first, false) }
+      let lost = DatabaseLost(found)
+      first = lost
+      return (lost, true)
+    }
+    if isNew { whenLost() }
+    return first
+  }
+
+  /// `call`, whose failure is the loss where it is one that a file gives which was written over or cut, as `lostFiles()` sees
+  /// neither: it says more where the file was emptied, and a read met it before the next write asked.
+  private func tellingALoss<T>(_ call: () async throws -> T) async throws -> T {
+    do {
+      return try await call()
+    } catch SQLiteError.failed(let failure) where failure.isOfNoDatabasesPages {
+      let files: [SQLiteLostFile]
+      do {
+        files = try await database.lostFiles()
+      } catch {
+        throw lose(
+          .noDatabasesPages(
+            error: "\(failure.words), and its files could not be looked at: \(error)"))
+      }
+      throw lose(
+        files.isEmpty
+          ? .noDatabasesPages(error: failure.words)
+          : .files(files.map(DatabaseLost.LostFile.init)))
+    }
+  }
+
+  /// Writes the whole of a database that was found lost into a new file at `path`, once the writes under way have ended; those
+  /// that wait are refused. Reads go on beside it, by one reader less. Answers why its folder could not be flushed where the
+  /// copy is whole all the same: a later flush that succeeds tells nothing of what that one lost.
+  public func writeCopy(to path: String) async throws(CopyFailed) -> String? {
+    while leverText == copyHeld {
+      // nothing cancels a copy, and where something did, it would go on
+      try? await Task.sleep(for: .milliseconds(10))
+    }
+    do {
+      // the writer answers it once each write called before has ended, and takes no lock for it that another process may hold
+      _ = try await database.pagesWritten()
+      try await database.writeCopy(to: path)
+      return nil
+    } catch SQLiteError.cannotWriteCopy(_, let failure)
+      where failure.extendedCode == folderNotFlushed
+    {
+      return failure.words
+    } catch SQLiteError.cannotWriteCopy(_, let failure) {
+      throw CopyFailed(reason: failure.words, lacksPages: failure.isOfNoDatabasesPages)
+    } catch {
+      throw CopyFailed(reason: String(describing: error), lacksPages: false)
+    }
   }
 
   /// Runs `body` in one write transaction, committed when it returns and rolled back when it throws. Its closure is
@@ -87,12 +181,19 @@ public final class Store: Sendable {
   /// cancels a stop.
   public func writeAtAStop<T: Sendable>(_ body: @Sendable (WriteTx) throws -> T) async throws -> T {
     try failByLever(reading: false)
-    return try await database.write { tx in try body(WriteTx(db: tx)) }
+    try await lookForItsFiles()
+    return try await tellingALoss {
+      try await database.write { tx in
+        // asked again on the writer's thread: the copy lacks a write that waited for those before it until it was begun
+        try refuseALostOne()
+        return try body(WriteTx(db: tx))
+      }
+    }
   }
 
   /// What DATABASE_FAILS_WHILE's file says while it is there: `writes` fails the writes alone, `late` no read or
   /// write but answers a read with a time limit as one that ran past it, `crowded` the same as one no reader was free
-  /// for, `held <n>` none but keeps each write after
+  /// for, `copy held` none but keeps the copy of a lost database waiting, `held <n>` none but keeps each write after
   /// the store's first n waiting until the file says otherwise or its task is cancelled, and any other text fails
   /// every one.
   private var leverText: String? {
@@ -115,7 +216,8 @@ public final class Store: Sendable {
   }
 
   private func failByLever(reading: Bool) throws {
-    guard let failingWhileFileAt, let text = leverText, !["late", "crowded"].contains(text),
+    guard let failingWhileFileAt, let text = leverText,
+      !["late", "crowded", copyHeld].contains(text),
       !text.hasPrefix("held ")
     else { return }
     if !reading || text != "writes" {
@@ -126,7 +228,9 @@ public final class Store: Sendable {
   /// Runs `body` on a snapshot, beside the writer.
   public func read<T: Sendable>(_ body: @Sendable (ReadTx) throws -> T) async throws -> T {
     try failByLever(reading: true)
-    return try await database.read { tx in try body(ReadTx(db: tx)) }
+    return try await tellingALoss {
+      try await database.read { tx in try body(ReadTx(db: tx)) }
+    }
   }
 
   /// Runs `body` on a snapshot, interrupted past `limit`, counted from the call: an agent's question that would hold a
@@ -141,7 +245,9 @@ public final class Store: Sendable {
     }
     try failByLever(reading: true)
     do {
-      return try await database.read(within: limit) { tx in try body(ReadTx(db: tx)) }
+      return try await tellingALoss {
+        try await database.read(within: limit) { tx in try body(ReadTx(db: tx)) }
+      }
     } catch SQLiteError.timedOut(let sql, _) {
       throw sql == nil ? StoreError.noReader(waited: limit) : .timedOut(limit)
     }
@@ -190,6 +296,44 @@ public final class Store: Sendable {
   }
 }
 
+/// What DATABASE_FAILS_WHILE's file says for a copy that waits.
+private let copyHeld = "copy held"
+
+/// No whole copy of the database was written.
+public struct CopyFailed: Error {
+  public var reason: String
+  /// Whether pages are gone that no other call gives back, so that the next copy fails as this one did.
+  public var lacksPages: Bool
+}
+
+/// SQLite's SQLITE_IOERR_DIR_FSYNC, which the package gives a copy that is whole and stays.
+private let folderNotFlushed: Int32 = 1_290
+
+/// SQLite's SQLITE_IOERR_SHORT_READ: the file ends before a page that it is to hold.
+private let shortRead: Int32 = 522
+
+extension DatabaseLost.LostFile {
+  fileprivate init(_ file: SQLiteLostFile) {
+    let loss: Loss =
+      switch file.loss {
+      case .missing: .missing
+      case .replaced: .replaced
+      case .emptied: .emptied
+      }
+    self.init(name: String(file.path.split(separator: "/").last ?? ""), loss: loss)
+  }
+}
+
+extension SQLiteFailure {
+  /// Whether it is one that a file gives which something else than SQLite wrote over or cut.
+  fileprivate var isOfNoDatabasesPages: Bool {
+    isCorrupt || isNotADatabase || extendedCode == shortRead
+  }
+
+  /// SQLite's words or the package's own, without the package's advice: RUNBOOK.md has what is done here.
+  fileprivate var words: String { "\(message) (\(extendedCode))" }
+}
+
 public struct SchemaColumn: Hashable, Sendable {
   public var table: String
   public var name: String
@@ -207,6 +351,11 @@ public struct WriteTx {
 /// A read on one snapshot: only `Store.read` and a `WriteTx` make one.
 public struct ReadTx {
   let db: SQLiteReadTx
+
+  /// The reports that are stored, whether they were read or not.
+  public func reportCount() throws -> Int {
+    try db.value("SELECT count(*) FROM reports") ?? 0
+  }
 
   /// The one integer a query answers, for tests.
   func count(_ sql: SQL) throws -> Int {

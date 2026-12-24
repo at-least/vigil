@@ -12,6 +12,7 @@ public enum VerbRefusal: Error, Equatable, Sendable {
   /// The id is a project's setup item, which no verb moves: it leaves the list once it has no gap.
   case setupItem(slug: String)
   case refused(Refusal)
+  case databaseLost(DatabaseLost)
   case storage(String)
 }
 
@@ -116,6 +117,8 @@ extension Service {
       }
     } catch let refusal as VerbRefusal {
       throw refusal
+    } catch let lost as DatabaseLost {
+      throw .databaseLost(lost)
     } catch {
       throw .storage(String(describing: error))
     }

@@ -12,8 +12,8 @@ extension Settings {
   /// The service the admin commands and serve work on: the database and the blob directory `init` made, the database
   /// opened and the blob directory seen to take a file, so a path the service cannot use is refused here, by its
   /// setting's name, and not at the first batch. A path where nothing is is refused, never made, so a path written
-  /// wrong never starts an empty database.
-  func service() async throws -> Service {
+  /// wrong never starts an empty database. `whenLost` is called once, as a file of the database is found lost.
+  func service(whenLost: @escaping @Sendable () -> Void) async throws -> Service {
     let path = try requireDatabasePath()
     try await refuseWhatIsNoFile(at: path)
     let files = FileManager.default
@@ -46,7 +46,8 @@ extension Settings {
     }
     let blobs = try writableBlobs(place)
     return Service(
-      store: try await openStore(at: path), blobs: blobs, readingHeldWhileFileAt: readingHeldWhile)
+      store: try await openStore(at: path, whenLost: whenLost), blobs: blobs,
+      readingHeldWhileFileAt: readingHeldWhile)
   }
 
   /// What `init` makes: the blob directory, seen to take a file, and then the database, so a refusal leaves no
@@ -87,7 +88,7 @@ extension Settings {
       throw Mistake(
         words: "DATABASE_PATH is \(path), where SQLite could not make a database: \(error)")
     }
-    await (try await openStore(at: path)).close()
+    await (try await openStore(at: path, whenLost: {})).close()
     return (path, place.root)
   }
 
@@ -155,7 +156,7 @@ extension Settings {
 
   /// What is said of a database whose file was moved away alone, emptied or deleted: `left` is its log, its journal or
   /// both, in this order, and `file` where its file belongs, which is a link's target where one is at `path`. RUNBOOK.md's
-  /// "A log without its database" has the same three ways, of which its second, a log alone that was lost, is none of here.
+  /// "A log without its database" has the same ways where no vigil runs.
   private func leftByADatabase(at path: String, file: String, _ left: [String]) -> Mistake {
     let isEmptied = FileManager.default.fileExists(atPath: file)
     var found = stat()
@@ -347,10 +348,13 @@ extension Settings {
   }
 
   /// Opens the database at `path`, and keeps it from others' reading.
-  private func openStore(at path: String) async throws -> Store {
+  private func openStore(at path: String, whenLost: @escaping @Sendable () -> Void) async throws
+    -> Store
+  {
     let files = FileManager.default
     do {
-      let store = try await Store(path: path, failingWhileFileAt: databaseFailsWhile)
+      let store = try await Store(
+        path: path, failingWhileFileAt: databaseFailsWhile, whenLost: whenLost)
       // a file made before the umask was set, or copied in, may be readable by all
       for file in [path, path + "-wal", path + "-shm"] where files.fileExists(atPath: file) {
         guard unsafe chmod(file, 0o640) == 0 else {
@@ -552,9 +556,13 @@ func words(_ refusal: AdminRefusal) -> Mistake {
   }
 }
 
-/// Runs `body` on the service the settings name, and closes it however `body` ends.
-func withService<T>(_ settings: Settings, _ body: (Service) async throws -> T) async throws -> T {
-  let service = try await settings.service()
+/// Runs `body` on the service the settings name, and closes it however `body` ends. `whenLost` is called once, as a file of
+/// the database is found lost: an admin command says it by the error it ends with.
+func withService<T>(
+  _ settings: Settings, whenLost: @escaping @Sendable () -> Void = {},
+  _ body: (Service) async throws -> T
+) async throws -> T {
+  let service = try await settings.service(whenLost: whenLost)
   do {
     let answer = try await body(service)
     await service.close()
@@ -618,10 +626,35 @@ struct Serve: AsyncParsableCommand {
     // serve
     signal(SIGPIPE, SIG_IGN)
     let settings = entrySettings
-    try await withService(settings) { service in try await serve(service, settings: settings) }
+    let notifier = settings.notifySocket.map(SystemdNotifier.init)
+    // one that comes while a copy is made waits, and stands for all that come until then
+    let (asks, ask) = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
+    let askForACopy: @Sendable () -> Void = { ask.yield() }
+    callAtEachCopySignal(askForACopy)
+    try await withService(settings, whenLost: askForACopy) { service in
+      async let saved: Void = saveTheLostDatabase(service, asks: asks, notifier: notifier)
+      let ended: Result<Void, any Error>
+      do {
+        try await serve(service, settings: settings, notifier: notifier)
+        // the close writes too, and nothing may have since a file was lost in the stop
+        try await service.lookForTheDatabasesFiles()
+        ended = .success(())
+      } catch is DatabaseLost {
+        // saved below, and said by its own line
+        ended = .success(())
+      } catch {
+        ended = .failure(error)
+      }
+      // the copy under way is waited for, and that of a loss that the stop's own write found
+      ask.finish()
+      await saved
+      try ended.get()
+    }
   }
 
-  private func serve(_ service: Service, settings: Settings) async throws {
+  private func serve(_ service: Service, settings: Settings, notifier: SystemdNotifier?)
+    async throws
+  {
     let (host, port) = try settings.listenHostAndPort()
     try settings.holdBlobs(of: service)
     let interrupted = try service.deleteInterruptedUploads()
@@ -631,7 +664,6 @@ struct Serve: AsyncParsableCommand {
     if !settings.testLevers.isEmpty {
       journal(TestLeversSet(levers: settings.testLevers))
     }
-    let notifier = settings.notifySocket.map(SystemdNotifier.init)
     let (wakes, wake) = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
     // ends at the signal to stop, or once either task below has ended without one
     let (stops, stop) = AsyncStream<Never>.makeStream()
@@ -696,6 +728,12 @@ func runPasses(
   var declared: [DeclaredBinary]?
   var settings: [ProjectServiceSettings]?
   while !Task.isCancelled {
+    // no pass runs on a lost database, and the watchdog is fed all the same: its kill would end the last that has the file
+    guard service.databaseLost == nil else {
+      notify("WATCHDOG=1", by: notifier)
+      try await Task.sleep(for: .seconds(1))
+      continue
+    }
     if now() >= nextDaily {
       // a pass the database or the disk stopped is run again within the hour, not a day on
       let isDone = await watched(
@@ -721,7 +759,7 @@ func runPasses(
 }
 
 /// Tells systemd `state`, journaling why where its socket did not take it.
-private func notify(_ state: String, by notifier: SystemdNotifier?) {
+func notify(_ state: String, by notifier: SystemdNotifier?) {
   guard let notifier else { return }
   do throws(SystemdNotifier.NotTaken) {
     try notifier.send(state)

@@ -105,10 +105,7 @@ public struct UnplacedBody: Sendable {
   /// Renames the file over its key, and flushes the folder that holds the name, so a body placed outlasts a power loss,
   /// but where a folder on the way to it was found unflushed (`folderMaking`).
   public func place() throws {
-    guard unsafe rename(temporary.path, target.path) == 0 else {
-      throw RenameFailed(path: target.path, errno: errno)
-    }
-    try flush(folder: target.deletingLastPathComponent())
+    try Blobs.place(temporary, at: target)
   }
 
   /// Deletes the file, where it was not placed: a full disk stays full while a body that never got its name lies there.
@@ -155,6 +152,15 @@ public struct Blobs: Sendable {
 
   func url(of key: BlobKey) -> URL {
     root.appending(path: key.rawValue)
+  }
+
+  /// Renames a file that is whole on the disk to `target` in the same folder, and flushes that folder: `FlushFailed` where the
+  /// file has its name and a power loss may take it back.
+  public static func place(_ file: URL, at target: URL) throws {
+    guard unsafe rename(file.path, target.path) == 0 else {
+      throw RenameFailed(path: target.path, errno: errno)
+    }
+    try flush(folder: target.deletingLastPathComponent())
   }
 
   /// Makes the root, where it is not there.

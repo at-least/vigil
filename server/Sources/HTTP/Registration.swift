@@ -89,6 +89,8 @@ extension Routes {
       APIError(
         status: .badRequest, code: .invalid,
         detail: "the body holds no commit: send git log --format=%H -n 1000")
+    case .databaseLost(let lost):
+      APIError(lost)
     case .storage(let error):
       .unexpected(cause: error)
     }

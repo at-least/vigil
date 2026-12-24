@@ -48,6 +48,7 @@ public enum RegistrationRefusal: Error, Equatable, Sendable {
   /// A line of the body is no commit's whole SHA; `line` counts from 1.
   case notACommit(line: Int, text: String)
   case noCommits
+  case databaseLost(DatabaseLost)
   case storage(String)
 }
 
@@ -72,13 +73,13 @@ extension Service {
       do {
         let seen = try await store.read { tx in try seen(of: deploy, now: now, tx: tx) }
         outcome = .looked(try await store.write { tx in try concludeLook(seen, now: now, tx: tx) })
-      } catch let stop as CancellationError {
+      } catch let stop where stop is CancellationError || stop is DatabaseLost {
         throw stop
       } catch let failure {
         do {
           // looked at again with the next hour's, not each second
           try await store.write { tx in try tx.setNextLook(now.adding(lookEvery), of: deploy) }
-        } catch let stop as CancellationError {
+        } catch let stop where stop is CancellationError || stop is DatabaseLost {
           throw stop
         } catch {
           throw LookNotPutOff(
@@ -113,6 +114,8 @@ extension Service {
       return RegisteredRelease(commits: commits, deploy: deploy)
     } catch let refusal as RegistrationRefusal {
       throw refusal
+    } catch let lost as DatabaseLost {
+      throw .databaseLost(lost)
     } catch {
       throw .storage(String(describing: error))
     }

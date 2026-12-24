@@ -76,6 +76,12 @@ public struct Server: Sendable {
     serving.askToStop()
   }
 
+  /// Asks the server's process for another copy of its lost database, as `systemctl kill --signal=SIGUSR1` does.
+  public func askForACopy() throws {
+    guard let serving else { throw HarnessError(description: "no serve was started") }
+    serving.send(SIGUSR1)
+  }
+
   /// The clock every vigil process of this server reads, for the test to read and move: refused on a server that
   /// runs on the machine's.
   public var clock: ServerClock {

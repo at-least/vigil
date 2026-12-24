@@ -23,6 +23,8 @@ public enum QueryRefusal: Error, Equatable, Sendable {
   case timedOut
   /// The read never ran: other reads held every reader for `queryTimeLimit`, or the call was cancelled first.
   case neverRan
+  /// A read met what is lost of the database.
+  case databaseLost(DatabaseLost)
   /// The database or a body did not read: the server's fault, its error for the journal.
   case storage(String)
 }
@@ -88,6 +90,8 @@ extension Service {
       throw .neverRan
     } catch is CancellationError {
       throw .neverRan
+    } catch let lost as DatabaseLost {
+      throw .databaseLost(lost)
     } catch {
       throw .storage(String(describing: error))
     }

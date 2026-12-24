@@ -59,6 +59,10 @@ extension Routes {
     let backlog: (waiting: Int, failed: Int)
     do {
       backlog = try await service.backlog()
+    } catch let lost as DatabaseLost {
+      let refusal = APIError(lost)
+      return HealthAnswers.Answer(
+        status: refusal.status, contentType: "application/json", body: refusal.body)
     } catch {
       journal(
         Unexpected(

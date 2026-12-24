@@ -32,6 +32,8 @@ func work(_ service: Service, wakes: AsyncStream<Void>, until stops: AsyncStream
     // sender likes and the worker reads a report to its end, and systemd kills a stop that takes long
     do {
       try await service.takeBackReading()
+    } catch is DatabaseLost {
+      // `database: lost` says it once, for this and each pass
     } catch {
       journal(ReadingNotTakenBack(error: String(describing: error)))
     }
@@ -48,6 +50,8 @@ private func countUnendedReading(_ service: Service, wakes: AsyncStream<Void>) a
       return true
     } catch is CancellationError {
       return false
+    } catch is DatabaseLost {
+      return false
     } catch {
       journal(WorkerStopped(error: String(describing: error)))
     }
@@ -63,6 +67,8 @@ func drain(_ service: Service) async {
     do {
       step = try await service.symbolicateNext(now: now())
     } catch is CancellationError {
+      return
+    } catch is DatabaseLost {
       return
     } catch {
       journal(WorkerStopped(error: String(describing: error)))
@@ -159,7 +165,7 @@ struct NotRead: JournalEvent {
 }
 
 /// The vigil before this one ended while it read the report, and did not take the reading back: it was killed or crashed, or
-/// a stop in order met one of the two cases of RUNBOOK.md's "What a stop and a kill lose". The `times`th reading of it that
+/// a stop in order met a case of RUNBOOK.md's "What a stop and a kill lose". The `times`th reading of it that
 /// ended so, `maxUnendedReadings` at the most.
 struct ReadingUnended: JournalEvent {
   var level: JournalLevel { .error }
@@ -216,6 +222,8 @@ func verify(_ service: Service) async {
     }
   } catch is CancellationError {
     return
+  } catch is DatabaseLost {
+    return
   } catch {
     journal(VerifyStopped(error: String(describing: error)))
     return
@@ -257,6 +265,8 @@ func daily(_ service: Service, wentOn: () -> Void) async -> Bool {
   do {
     try await service.dailyPass(now: now(), did: { journal($0) }, wentOn: wentOn)
   } catch is CancellationError {
+    return false
+  } catch is DatabaseLost {
     return false
   } catch {
     journal(DailyStopped(error: String(describing: error)))

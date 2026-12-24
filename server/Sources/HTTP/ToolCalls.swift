@@ -76,7 +76,7 @@ extension Routes {
       try check(arguments, of: tool)
       answer = try await run(tool.name, arguments, token: token.name, now: time)
     } catch {
-      let refusal = error as? APIError ?? .unexpected(cause: String(describing: error))
+      let refusal = APIError(of: error)
       if let cause = refusal.cause {
         journal(
           Unexpected(
@@ -93,6 +93,8 @@ extension Routes {
       do {
         try await service.countToolCall(
           tool: tool.name.rawValue, token: token.name, bytes: answer.body.count, now: time)
+      } catch is DatabaseLost {
+        // the journal says it once, as it was found
       } catch {
         journal(
           Unexpected(
@@ -246,6 +248,8 @@ extension Routes {
         "the window from \(shown(window.from)) to \(shown(window.to)) is longer than the "
           + "\(maxLogsWindow / 3_600_000_000) hours one logs answer reads: give --to "
           + "\(shown(window.from.adding(maxLogsWindow))), or a later --from")
+    case .databaseLost(let lost):
+      APIError(lost)
     case .storage(let error):
       .unexpected(cause: error)
     case .timedOut:
