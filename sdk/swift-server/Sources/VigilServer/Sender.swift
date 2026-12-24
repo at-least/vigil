@@ -32,6 +32,8 @@ actor Sender<Transport: OneRPCSignedInTransport> where Transport.Failure: Custom
   /// first, the second, the fourth and so on, with their count: the line that says one is in a batch, which may be
   /// refused too.
   private var refusals = 0
+  private let startedAt: ContinuousClock.Instant
+  private var hasLookedForBootstraps = false
 
   init(
     recorder: Recorder, process: API.ServerProcess, address: String, transport: Transport,
@@ -42,7 +44,8 @@ actor Sender<Transport: OneRPCSignedInTransport> where Transport.Failure: Custom
     self.address = address
     self.transport = transport
     self.say = say
-    nextSendAt = recorder.now()
+    startedAt = recorder.now()
+    nextSendAt = startedAt
   }
 
   /// Until its task is cancelled.
@@ -60,6 +63,10 @@ actor Sender<Transport: OneRPCSignedInTransport> where Transport.Failure: Custom
   /// batch.
   func round() async {
     recorder.with { $0.tick(at: $1) }
+    if !hasLookedForBootstraps, recorder.now() - startedAt >= bootstrapWait {
+      hasLookedForBootstraps = true
+      sayMissingBootstraps()
+    }
     guard recorder.now() >= nextSendAt else { return }
     guard await askWhereDue() else { return }
     while let attempt = await sendNext() {
@@ -72,6 +79,18 @@ actor Sender<Transport: OneRPCSignedInTransport> where Transport.Failure: Custom
         recorder.with { $0.tick(at: $1) }
       }
     }
+  }
+
+  /// One line where nothing was recorded since the start and a call of the server's set-up was not seen: vigil knows of
+  /// such a server that it sends nothing, as one with no traffic, and not why.
+  func sayMissingBootstraps() {
+    let missing = recorder.missingBootstraps()
+    if missing.isEmpty { return }
+    say(
+      "no log line and no span was recorded since the start: "
+        + missing.map(\.fact).joined(separator: " and ")
+        + ". A server has one such call in all, first in the body of try await Vigil.run(configuration) { vigil in ... }, "
+        + "before anything logs or makes a span: " + missing.map(\.call).joined(separator: " and "))
   }
 
   /// A stop's sends: everything recorded, tried once each, all of it within `limit`. What cannot go is lost, and said, and

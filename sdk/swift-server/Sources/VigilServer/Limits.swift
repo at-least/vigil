@@ -59,6 +59,10 @@ let maxBackoff: Duration = .seconds(60)
 /// How long one request to vigil may take, from its connection to its answer's last byte.
 let requestTimeout: Duration = .seconds(10)
 
+/// How long after its start a server that recorded nothing is told which of its set-up's calls are missing: it makes them
+/// before it serves.
+let bootstrapWait: Duration = .seconds(60)
+
 /// How long the sends of a stop may take together: a deploy step waits for the process to end.
 let stopTimeout: Duration = .seconds(10)
 

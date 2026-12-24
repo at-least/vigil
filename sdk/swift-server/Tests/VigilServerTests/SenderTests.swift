@@ -109,6 +109,36 @@ private func refusal(_ detail: String) -> String {
   #expect(vigil.settingsCalls == 1)
 }
 
+/// vigil sees such a server as one with no traffic, so it is told on standard error, once, a minute after its start. One
+/// that is set up is not, however quiet.
+@Test(
+  arguments: [[], [.logging], [.tracing], [.logging, .tracing]] as [Set<Bootstrap>], [false, true])
+func aServerThatForgotABootstrapIsToldAfterAMinute(_ made: Set<Bootstrap>, records: Bool) async {
+  let clock = Clock()
+  let recorder = makeRecorder(nil, clock: clock)
+  let vigil = Vigil(recorder: recorder)
+  if made.contains(.logging) { _ = vigil.logHandler }
+  if made.contains(.tracing) { _ = vigil.tracer }
+  let said = Said()
+  let sender = makeSender(recorder, ScriptedVigil(settings: settings(rate: 1)), said)
+  if records {
+    // a line outside the sample, which no batch holds
+    recorder.log("asked")
+  }
+  clock.advance(by: bootstrapWait - .seconds(1))
+  await sender.round()
+  #expect(said.all.isEmpty, "the server may start for as long")
+  for _ in 0..<3 {
+    clock.advance(by: .seconds(1))
+    await sender.round()
+  }
+  let missing = records ? [] : Bootstrap.allCases.filter { !made.contains($0) }
+  #expect(said.all.count == (missing.isEmpty ? 0 : 1))
+  for bootstrap in Bootstrap.allCases {
+    #expect((said.all.first ?? "").contains(bootstrap.call) == missing.contains(bootstrap))
+  }
+}
+
 /// Each batch's answer brings them, so a process that sends asks no more; one with nothing to send asks daily.
 @Test func theSettingsAreAskedForAgainADayAfterTheLastAnswer() async {
   let clock = Clock()

@@ -46,16 +46,24 @@ public struct Vigil: Sendable {
   private let recorder: Recorder
 
   /// For `InstrumentationSystem.bootstrap`.
-  public var tracer: some Tracer { VigilTracer(recorder: recorder) }
+  public var tracer: some Tracer {
+    recorder.with { recording, _ in recording.give(for: .tracing) }
+    return VigilTracer(recorder: recorder)
+  }
 
   /// For `LoggingSystem.bootstrap`, beside the handler the server logs to.
-  public var logHandler: some LogHandler { VigilLogHandler(recorder: recorder) }
+  public var logHandler: some LogHandler {
+    recorder.with { recording, _ in recording.give(for: .logging) }
+    return VigilLogHandler(recorder: recorder)
+  }
 
   /// Runs `body`, the whole of the server's life: it bootstraps logging and tracing with what it is given, and serves.
   /// What is recorded is sent every few seconds, and once more when `body` has returned or thrown, which may take
   /// `stopTimeout`. It throws what `body` throws, and `SetUpRefusal` before it calls `body` where vigil would
-  /// refuse what the process sends. What the SDK cannot do while it runs fails nothing of the server's: it is a line on
-  /// standard error, or a `warn` line of its own in vigil.
+  /// refuse what the process sends. Where nothing was recorded and `body` did not bootstrap logging or tracing with
+  /// what it is given, a line on standard error says so, a minute after the start and when `body` has returned. What the
+  /// SDK cannot do while it runs fails nothing of the server's: it is a line on standard error, or a `warn` line of its own
+  /// in vigil.
   ///
   /// It changes how the process takes one signal, SIGPIPE, which a write to a pipe or a socket whose reader has gone
   /// raises, and whose default is to end the process. On Linux the whole process ignores it from the call on, after `run`
@@ -95,6 +103,10 @@ public struct Vigil: Sendable {
     }
     // in a task of its own: a server is stopped by cancelling the task this runs in, and a cancelled one sends nothing
     await Task {
+      // a body that threw may have ended before it came to its calls
+      if case .success = outcome {
+        await sender.sayMissingBootstraps()
+      }
       await sender.finish()
       do {
         try await client.shutdown()

@@ -1,5 +1,6 @@
 import AsyncHTTPClient
 import Foundation
+import Logging
 import Synchronization
 import Testing
 import Tracing
@@ -147,6 +148,51 @@ private func runToALoss(url: String) async throws {
     span.setStatus(SpanStatus(code: .error, message: "no stock"))
     span.end()
   }
+}
+
+/// What the process of an exit test wrote on its standard error.
+private func said(_ result: ExitTest.Result?) -> String {
+  String(decoding: result?.standardErrorContent ?? [], as: UTF8.self)
+}
+
+/// The set-up that DESIGN.md asks for, but for its two calls, compiles and serves.
+@Test func aServerThatForgotItsBootstrapsIsToldAtItsEnd() async {
+  let result = await #expect(
+    processExitsWith: .success, observing: [\.standardErrorContent]
+  ) {
+    try await Vigil.run(configuration()) { _ in }
+  }
+  for bootstrap in Bootstrap.allCases {
+    #expect(said(result).contains(bootstrap.call), "\(said(result))")
+  }
+}
+
+/// It made no Logger, at which alone `LoggingSystem` asks for the handler it was given.
+@Test func aQuietServerThatIsSetUpIsToldOfNoBootstrap() async {
+  let result = await #expect(
+    processExitsWith: .success, observing: [\.standardErrorContent]
+  ) {
+    try await Vigil.run(configuration()) { vigil in
+      LoggingSystem.bootstrap { label in
+        MultiplexLogHandler([StreamLogHandler.standardError(label: label), vigil.logHandler])
+      }
+      InstrumentationSystem.bootstrap(vigil.tracer)
+    }
+  }
+  #expect(!said(result).contains("bootstrap"), "\(said(result))")
+}
+
+/// It may have failed at what it does before them.
+@Test func aServerThatThrewIsToldOfNoBootstrap() async {
+  struct NoDatabase: Error {}
+  let result = await #expect(
+    processExitsWith: .success, observing: [\.standardErrorContent]
+  ) {
+    await #expect(throws: NoDatabase.self) {
+      try await Vigil.run(configuration()) { _ in throw NoDatabase() }
+    }
+  }
+  #expect(!said(result).contains("bootstrap"), "\(said(result))")
 }
 
 /// The collector of the server's log has died: a line to a pipe with no reader raises SIGPIPE, which ends a process that

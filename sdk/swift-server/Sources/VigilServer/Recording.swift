@@ -42,6 +42,10 @@ struct Recording: Sendable {
   private var counted: [Subject: Counted] = [:]
   /// The keys of `counted`, in the order each was first met.
   private var countedSubjects: [Subject] = []
+  /// Whether a line or a span was recorded since the start, sent or not.
+  private(set) var hasRecorded = false
+  /// What the server asked its `Vigil` for, by the call it is for.
+  private(set) var given: Set<Bootstrap> = []
   /// The last send is over, as `Vigil.run` is about to return: a record of a server that runs on is dropped, which else
   /// would wait for a send that never comes.
   private var isClosed = false
@@ -80,8 +84,13 @@ struct Recording: Sendable {
 
   // MARK: What the server does
 
+  mutating func give(for bootstrap: Bootstrap) {
+    given.insert(bootstrap)
+  }
+
   /// A span's end: it is held with its trace, which goes when the span is the trace's root here.
   mutating func end(_ span: API.Span, _ place: LocalSpan, at now: ContinuousClock.Instant) {
+    hasRecorded = true
     if isClosed { return }
     var span = span
     span.isPastBudget =
@@ -94,6 +103,7 @@ struct Recording: Sendable {
   }
 
   mutating func log(_ logged: LoggedLine, at now: ContinuousClock.Instant) {
+    hasRecorded = true
     if isClosed { return }
     record(logged, at: now)
     makeRoom(at: now)

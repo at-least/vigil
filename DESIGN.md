@@ -94,7 +94,9 @@ server/Sources/TracedServer/Main.swift is a whole one, with Hummingbird, which v
   the version the root Package.swift gives or a later one of the same major version. Each of the two bootstraps is done
   once in a process, so a server that has another tracer gives it up. What makes the spans is the framework's own
   middleware, `TracingMiddleware` of Hummingbird, added first; a piece of work inside a request that is worth its own
-  count and time is a `withSpan`.
+  count and time is a `withSpan`. A server that forgot a bootstrap builds and serves, and `vigil status` says of it
+  that no batch ever arrived, as of one with no traffic: where nothing was recorded, a line on its standard error names
+  the missing call, a minute after the start and as `Vigil.run` ends.
 - The process ends by a graceful stop: `runService()` returns at a SIGTERM, and `Vigil.run` then sends what is left. One
   that calls `exit` loses the last seconds.
 - A request to another server of the project carries its trace where its client is handed one: AsyncHTTPClient takes the

@@ -895,7 +895,12 @@ here too the numbers are the least that was lost. A
 refused batch, and a refused call for the settings, is such a line too, in the apps' words; a batch's with how many were
 refused since the start, and only at each doubling of that count, as its reason names a record's place and value and may
 be a new one each time. What vigil cannot be told, as
-it does not answer (a send that fails, once a streak, and what a stop lost), is a line on the process's standard error. A round of sends ends with the batch that took all that
+it does not answer (a send that fails, once a streak, and what a stop lost), is a line on the process's standard error. So
+is a bootstrap the server forgot, as vigil sees such a server ask for its settings and send nothing: its status says that
+no batch ever arrived (`noSignal`), as of one with no traffic, and no setup gap names it. Where neither a line nor a span was recorded, the line gives the missing
+calls to write, `bootstrapWait` after the start and as `Vigil.run` ends, but where the body threw, as it may have ended
+before them. A quiet server that is set up is known by having asked its `Vigil` for the handler and the tracer, and is
+told nothing. A round of sends ends with the batch that took all that
 waited, and what is recorded meanwhile waits for the next, so a server that records without a pause sends each
 `sendInterval` all the same. A logger call and a span's
 end hand their record over and return: neither waits on the queue, the network or a lock held across a send, and neither
