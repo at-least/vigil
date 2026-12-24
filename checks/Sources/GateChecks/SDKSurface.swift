@@ -61,7 +61,7 @@ func sdkSurfaces(_ files: [RepositoryFile]) -> [Finding] {
 /// Every declaration of the servers' SDK a server can name, all of its set-up, whose use DESIGN.md shows (A server's
 /// setup), each as often as it is declared: one with other parameters is written again. Behind them, what a type of them
 /// says it conforms to: `Codable` alone gives a server an `encode(to:)` that writes the configuration's key.
-private let serverSDKDeclarations = [
+let serverSDKDeclarations = [
   "Vigil", "Vigil.run", "Vigil.stopTimeout", "Vigil.tracer", "Vigil.logHandler",
   "Vigil.Configuration", "Vigil.Configuration.init", "Vigil.Configuration.url",
   "Vigil.Configuration.key", "Vigil.Configuration.service", "Vigil.Configuration.version",
@@ -87,9 +87,10 @@ private let serverSDKDeclarations = [
 
 /// A server's code calls swift-log and swift-distributed-tracing, and names no span or handler of the SDK's: whatever else
 /// is public, a type, a member or what an extension adds to another package's type, is one more name a server may come to
-/// hold, which no later version could change. A conformance is read where a type of the set-up or an extension of one says
-/// it, whether or not the protocol is public: what an extension says of another package's type is not.
-func serverSDKSurface(_ files: [RepositoryFile]) -> [Finding] {
+/// hold, which no later version could change. The set-up is what `setUp` lists, as `serverSDKDeclarations` does. A conformance
+/// is read where a type that the files declare public, or an extension of one, says it, whether or not the protocol is
+/// public: what an extension says of another package's type is not.
+func serverSDKSurface(_ files: [RepositoryFile], setUp: [String]) -> [Finding] {
   let sources = files.filter {
     $0.path.hasPrefix(serverSDKFolder) && $0.fileExtension == ".swift"
   }
@@ -104,24 +105,24 @@ func serverSDKSurface(_ files: [RepositoryFile]) -> [Finding] {
     ]
   }
   let list = "serverSDKDeclarations in checks/Sources/GateChecks/SDKSurface.swift"
+  let read = sources.map { (path: $0.path, declarations: swiftDeclarations($0.text)) }
+  let names = Set(read.flatMap { $0.declarations.names.map(\.name) })
   // each name with every place that shows it, in the order of the files
   var shown: [(name: String, places: [(path: String, line: Int)])] = []
-  for file in sources {
-    let read = swiftDeclarations(file.text)
-    let conformances = read.conformances.map {
+  for (path, declarations) in read {
+    let conformances = declarations.conformances.map {
       // an extension may name the type with its module
       (type: String($0.type.trimmingPrefix("VigilServer.")), name: $0.name, line: $0.line)
-    }.filter { serverSDKDeclarations.contains($0.type) }
-      .map { (name: "\($0.type): \($0.name)", line: $0.line) }
-    for (name, line) in read.names + conformances {
+    }.filter { names.contains($0.type) }.map { (name: "\($0.type): \($0.name)", line: $0.line) }
+    for (name, line) in declarations.names + conformances {
       if let known = shown.firstIndex(where: { $0.name == name }) {
-        shown[known].places.append((file.path, line))
+        shown[known].places.append((path, line))
       } else {
-        shown.append((name, [(file.path, line)]))
+        shown.append((name, [(path, line)]))
       }
     }
   }
-  var missing = serverSDKDeclarations
+  var missing = setUp
   var findings: [Finding] = []
   for (name, places) in shown {
     let listed = missing.count { $0 == name }
@@ -142,7 +143,10 @@ func serverSDKSurface(_ files: [RepositoryFile]) -> [Finding] {
           + (name.contains(": ")
             ? "take what stands after the colon away from the type, as what a public protocol brings it is public"
             : "take `public` away (a server is given a `some Tracer` and a `some LogHandler`)")
-          + ", or add it to \(list) where a server sets vigil up by it"))
+          + ", or add it to \(list) where a server sets vigil up by it"
+          + (name.contains(": ")
+            ? ", or where the protocol is not public, which shows a server nothing and which this check does not tell"
+            : "")))
   }
   return findings
     + missing.map {
@@ -154,84 +158,50 @@ func serverSDKSurface(_ files: [RepositoryFile]) -> [Finding] {
     }
 }
 
-/// What the Swift SDK declares so that an app's queue has the limits `Limits.app` names, a batch's of them
-/// VigilWire's: the SDK's tests give limits of their own, so none fails when an app's batch is held to another number.
-private let swiftBatchLimits = [
-  (
-    file: "LogQueue.swift", type: ["LogQueue", "Limits"], name: "app",
-    argument: "batch: batchLimitBytes"
-  ),
-  (
-    file: "LogQueue.swift", type: ["LogQueue"], name: "init", argument: "limits: Limits = .app"
-  ),
-  (
-    file: "Recorder.swift", type: ["Recorder"], name: "init",
-    argument: "limits: LogQueue.Limits = .app"
-  ),
-]
-
 /// An SDK seals no batch past ingest's limit, or every such batch is refused and its lines are lost: the Swift SDK holds
-/// one to VigilWire's own constant, and the Android SDK's number is compared with it (`sharedValues`). Each is read of the
-/// declaration, in whichever file of the SDK, so a comment that says it stands for none; and no call gives `limits:` but
-/// `limits: limits` in the types whose own default is held here. Not read are a declaration inside `#if` and a local value
-/// that is given the name `limits` there.
+/// one to VigilWire's own constant, and the Android SDK's number is compared with it (`sharedValues`). The SDK's tests give
+/// limits of their own, so none fails when an app's batch is held to another number. A value of `LogQueue.Limits` is made by
+/// its initializer alone, so it is enough that each argument `batch:` in the SDK is that constant, wherever a value goes from
+/// there. Not seen is another initializer of the type, which assigns `self.batch` itself.
 func swiftLimits(_ files: [RepositoryFile]) -> [Finding] {
+  let wanted = "batchLimitBytes"
   let sources = files.filter { $0.path.hasPrefix(swiftSDKFolder) && $0.fileExtension == ".swift" }
+  var count = 0
   var findings: [Finding] = []
-  for (file, type, name, argument) in swiftBatchLimits {
-    let label = String(argument.prefix { $0 != ":" })
-    func said(_ given: String) -> String {
-      "declares \((type + [name]).joined(separator: ".")) with \(given), want `\(argument)`: hold an app's batches to "
-        + "VigilWire's number, which ingest refuses a batch past, or correct swiftBatchLimits in "
-        + "checks/Sources/GateChecks/SDKSurface.swift if it moved"
-    }
-    let declared = sources.flatMap { source in
-      swiftArguments(label, of: name, in: type, source.text).map { (source.path, $0.line, $0.text) }
-    }
-    if declared.isEmpty {
-      findings.append(Finding(place: swiftSDKFolder + file, message: said("no `\(label):`")))
-    }
-    for (path, line, text) in declared where text != argument {
-      findings.append(finding(path, line, said("`\(text)`")))
+  for source in sources {
+    let tree = Parser.parse(source: source.text)
+    let batches = BatchArguments(viewMode: .sourceAccurate)
+    batches.walk(tree)
+    count += batches.arguments.count
+    let converter = SourceLocationConverter(fileName: "", tree: tree)
+    for argument in batches.arguments where argument.expression.trimmedDescription != wanted {
+      findings.append(
+        finding(
+          source.path, converter.location(for: argument.positionAfterSkippingLeadingTrivia).line,
+          "gives `batch: \(argument.expression.trimmedDescription)`, want `batch: \(wanted)`, VigilWire's number, which "
+            + "ingest refuses an app's batch past: write that, or give the argument another name where it is no batch's "
+            + "limit"))
     }
   }
+  guard count > 0 else {
+    return [
+      Finding(
+        place: swiftSDKFolder,
+        message:
+          "gives no argument `batch:`, want `batch: \(wanted)` where the limits of an app's queue are made, so the check of "
+          + "them reads none: write it, or correct swiftLimits in checks/Sources/GateChecks/SDKSurface.swift if they are "
+          + "made otherwise")
+    ]
+  }
   return findings
-    + sources.flatMap { source in
-      let tree = Parser.parse(source: source.text)
-      let given = GivenLimits(viewMode: .sourceAccurate)
-      given.walk(tree)
-      let converter = SourceLocationConverter(fileName: "", tree: tree)
-      return given.arguments.map {
-        finding(
-          source.path, converter.location(for: $0.positionAfterSkippingLeadingTrivia).line,
-          "gives a call `limits: \($0.expression.trimmedDescription)`, want no `limits:` there, as an app's batches are held "
-            + "to LogQueue.Limits.app, VigilWire's number, which ingest refuses a batch past: leave it out, or, in "
-            + "\(typesWithLimits.joined(separator: " and ")), pass on the initializer's own by `limits: limits`"
-        )
-      }
-    }
 }
 
-/// The types whose initializer's `limits` is held to its default by `swiftBatchLimits`.
-private let typesWithLimits = swiftBatchLimits.filter { $0.name == "init" }.map {
-  $0.type.joined(separator: ".")
-}
-
-/// The arguments `limits:` of every call, but `limits: limits` in `typesWithLimits`.
-private final class GivenLimits: SyntaxVisitor {
+/// The arguments `batch:` of every call.
+private final class BatchArguments: SyntaxVisitor {
   var arguments: [LabeledExprSyntax] = []
 
   override func visit(_ node: LabeledExprSyntax) -> SyntaxVisitorContinueKind {
-    let around = sequence(first: Syntax(node), next: \.parent).lazy
-      .compactMap { $0.asProtocol((any DeclGroupSyntax).self) }.first
-    let type =
-      around?.as(ExtensionDeclSyntax.self)?.extendedType.trimmedDescription
-      ?? around?.asProtocol((any NamedDeclSyntax).self)?.name.text ?? ""
-    if node.label?.text == "limits",
-      node.expression.trimmedDescription != "limits" || !typesWithLimits.contains(type)
-    {
-      arguments.append(node)
-    }
+    if node.label?.text == "batch" { arguments.append(node) }
     return .visitChildren
   }
 }
@@ -486,51 +456,6 @@ func swiftDeclarations(_ source: String) -> (
     surface.names.map { ($0.name, converter.location(for: $0.position).line) },
     surface.conformances.map { ($0.type, $0.name, converter.location(for: $0.position).line) }
   )
-}
-
-/// What the declarations `name` of the type at the path `type` in `source` give for the argument `label`, with its line:
-/// an initializer's parameter with its type and its default, a property's argument of the call that makes its value.
-private func swiftArguments(
-  _ label: String, of name: String, in type: [String], _ source: String
-) -> [(line: Int, text: String)] {
-  /// The members of the type at `path` among `declarations`, those of its extensions too.
-  func members(ofTypeAt path: ArraySlice<String>, in declarations: [DeclSyntax]) -> [DeclSyntax] {
-    if path.isEmpty { return declarations }
-    return declarations.flatMap { declaration -> [DeclSyntax] in
-      let names =
-        declaration.as(ExtensionDeclSyntax.self)?.extendedType.trimmedDescription
-        .split(separator: ".").map(String.init)
-        ?? declaration.asProtocol((any NamedDeclSyntax).self).map { [$0.name.text] } ?? []
-      guard !names.isEmpty, path.starts(with: names),
-        let group = declaration.asProtocol((any DeclGroupSyntax).self)
-      else { return [] }
-      return members(
-        ofTypeAt: path.dropFirst(names.count), in: group.memberBlock.members.map(\.decl))
-    }
-  }
-  let tree = Parser.parse(source: source)
-  let converter = SourceLocationConverter(fileName: "", tree: tree)
-  func given(_ node: some SyntaxProtocol, _ value: String) -> (line: Int, text: String) {
-    (converter.location(for: node.positionAfterSkippingLeadingTrivia).line, "\(label): \(value)")
-  }
-  let declarations = tree.statements.compactMap { $0.item.as(DeclSyntax.self) }
-  return members(ofTypeAt: type[...], in: declarations).flatMap { declaration in
-    if name == "init" {
-      return declaration.as(InitializerDeclSyntax.self)?.signature.parameterClause.parameters
-        .filter { $0.firstName.text == label }
-        .map {
-          given(
-            $0,
-            $0.type.trimmedDescription
-              + ($0.defaultValue.map { " = \($0.value.trimmedDescription)" } ?? ""))
-        } ?? []
-    }
-    return declaration.as(VariableDeclSyntax.self)?.bindings
-      .filter { $0.pattern.trimmedDescription == name }
-      .compactMap { $0.initializer?.value.as(FunctionCallExprSyntax.self) }
-      .flatMap { $0.arguments.filter { $0.label?.text == label } }
-      .map { given($0, $0.expression.trimmedDescription) } ?? []
-  }
 }
 
 private final class SwiftSurface: SyntaxVisitor {

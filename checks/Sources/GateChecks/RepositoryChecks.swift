@@ -45,7 +45,8 @@ public func check(_ files: [RepositoryFile]) async -> [Finding] {
   let checks: [@Sendable ([RepositoryFile]) -> [Finding]] = [
     ownerMarks, otherSymbolFileNames, unnoticedPorts, accountsInFixtures, sentryInBuildFiles,
     sdkDependencies, serverSDKPins, gateDependencies, sdkSurfaces, swiftLimits, sharedValueChecks,
-    constantsInDocuments, danglingPointers, runbook, serverSDKSurface, adminCommands,
+    constantsInDocuments, danglingPointers, runbook,
+    { serverSDKSurface($0, setUp: serverSDKDeclarations) }, adminCommands,
     testFolders, swiftSDKWaits, hazardNumbers, keysInWords,
   ]
   // side by side: one after another they took 1.6 s of the gate

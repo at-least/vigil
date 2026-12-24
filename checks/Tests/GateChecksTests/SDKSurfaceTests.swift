@@ -332,124 +332,52 @@ private func twoSDKs(
 @Test func aSwiftBatchHeldToAnotherNumberThanTheWiresIsRefused() {
   let queue = "sdk/swift/Sources/VigilSDK/LogQueue.swift"
   let recorder = "sdk/swift/Sources/VigilSDK/Recorder.swift"
-  let vigil = "sdk/swift/Sources/VigilSDK/Vigil.swift"
   func findings(
     app: String = "static let app = Limits(batch: batchLimitBytes, queue: 9)",
-    queueLimits: String = "limits: Limits = .app",
-    recorderLimits: String = "limits: LogQueue.Limits = .app", more: String = "",
-    passed: String = "limits: limits", call: String = "Recorder(tick: 2)"
+    items: String = "LogQueue(dir: dir, limits: limits)"
   ) -> [Finding] {
     swiftLimits([
       RepositoryFile(
-        path: queue,
-        text: """
-          final class LogQueue {
-            struct Limits {
-              let batch: Int
-              \(app)
-            }
-            init(dir: URL, \(queueLimits)) {}
-          }
-          \(more)
-          """),
-      RepositoryFile(
-        path: recorder,
-        text: """
-          final class Recorder {
-            init(
-              \(recorderLimits), tick: Int = 1
-            ) {
-              items = LogQueue(dir: dir, \(passed))
-            }
-          }
-          """),
-      RepositoryFile(path: vigil, text: "enum Vigil {\n  let recorder = \(call)\n}"),
+        path: queue, text: "struct Limits {\n  let batch: Int\n  let queue: Int\n  \(app)\n}"),
+      RepositoryFile(path: recorder, text: "let limits = Limits.app\nlet items = \(items)"),
     ])
   }
-  func said(_ place: String, _ declared: String, _ wanted: String) -> [Finding] {
+  func said(_ place: String, _ given: String) -> [Finding] {
     [
       Finding(
         place: place,
         message:
-          "declares \(declared), want `\(wanted)`: hold an app's batches to VigilWire's number, which ingest refuses a "
-          + "batch past, or correct swiftBatchLimits in checks/Sources/GateChecks/SDKSurface.swift if it moved"
-      )
+          "gives `batch: \(given)`, want `batch: batchLimitBytes`, VigilWire's number, which ingest refuses an app's batch "
+          + "past: write that, or give the argument another name where it is no batch's limit")
     ]
   }
   #expect(findings() == [])
-  // the declaration is read, however its lines are broken
+  // the argument is read, however its lines are broken
   #expect(
-    findings(app: "static let app = Limits(\n  batch: batchLimitBytes,\n  queue: 9)") == [])
-  // a line that says it in a comment, beside a declaration that says another
+    findings(app: "static let app = Limits(\n    batch: batchLimitBytes,\n    queue: 9)") == [])
+  // limits that were made elsewhere are handed on under any label
+  for handed in ["limits: .app", "limits: self.limits", "limits: limits"] {
+    #expect(findings(items: "LogQueue(dir: dir, \(handed))") == [], "\(handed)")
+  }
+  // a comment that says it, beside an argument that is another
   #expect(
     findings(
       app:
-        "// static let app = Limits(batch: batchLimitBytes, queue: 9)\n    static let app = Limits(batch: 1 << 20, queue: 9)"
-    )
-      == said(
-        queue + ":5", "LogQueue.Limits.app with `batch: 1 << 20`", "batch: batchLimitBytes"))
-  #expect(
-    findings(queueLimits: "/* limits: Limits = .app */ limits: Limits")
-      == said(queue + ":6", "LogQueue.init with `limits: Limits`", "limits: Limits = .app"))
-  #expect(
-    findings(
-      recorderLimits:
-        "// limits: LogQueue.Limits = .app\n    limits: LogQueue.Limits = LogQueue.Limits(batch: 1, queue: 4)"
-    )
-      == said(
-        recorder + ":4",
-        "Recorder.init with `limits: LogQueue.Limits = LogQueue.Limits(batch: 1, queue: 4)`",
-        "limits: LogQueue.Limits = .app"))
-  // an extension declares it as the type does
-  #expect(
-    findings(
-      app: "",
-      more:
-        "extension LogQueue.Limits { static let app = Limits(batch: batchLimitBytes, queue: 9) }")
-      == [])
-  #expect(
-    findings(more: "extension LogQueue { convenience init(limits: Limits = Limits(batch: 1)) {} }")
-      == said(
-        queue + ":8", "LogQueue.init with `limits: Limits = Limits(batch: 1)`",
-        "limits: Limits = .app"))
-  // in another file of the SDK
-  #expect(
-    findings(
-      call:
-        "0\n}\nextension Recorder {\n  convenience init(limits: LogQueue.Limits = .init(batch: 1)) {}"
-    )
-      == said(
-        vigil + ":5", "Recorder.init with `limits: LogQueue.Limits = .init(batch: 1)`",
-        "limits: LogQueue.Limits = .app"))
-  // a call that gives limits of its own, by whatever name it is made, and one that has none to pass on
-  func given(_ place: String, _ argument: String) -> [Finding] {
-    [
-      Finding(
-        place: place,
-        message:
-          "gives a call `\(argument)`, want no `limits:` there, as an app's batches are held to LogQueue.Limits.app, "
-          + "VigilWire's number, which ingest refuses a batch past: leave it out, or, in LogQueue and Recorder, pass "
-          + "on the initializer's own by `limits: limits`")
-    ]
+        "// Limits(batch: batchLimitBytes, queue: 9)\n  static let app = Limits(batch: 1 << 20, queue: 9)"
+    ) == said(queue + ":5", "1 << 20"))
+  // by whatever name the limits are made, and in whichever file
+  for made in ["Limits(batch: 1, queue: 4)", ".init(\n  batch: 1, queue: 4)"] {
+    #expect(
+      findings(items: "LogQueue(limits: \(made))")
+        == said(recorder + (made.contains("\n") ? ":3" : ":2"), "1"), "\(made)")
   }
-  #expect(
-    findings(passed: "limits: Limits(batch: 1)")
-      == given(recorder + ":5", "limits: Limits(batch: 1)"))
-  #expect(
-    findings(call: ".init(\n  limits: .init(batch: 1, queue: 4), tick: 2)")
-      == given(vigil + ":3", "limits: .init(batch: 1, queue: 4)"))
-  #expect(findings(call: "Recorder(limits: limits)") == given(vigil + ":2", "limits: limits"))
-  // whose own default no row of swiftBatchLimits holds
-  #expect(
-    findings(
-      call:
-        "0\n}\nstruct Other {\n  init(limits: LogQueue.Limits = .init(batch: 1)) { LogQueue(limits: limits) }"
-    ) == given(vigil + ":5", "limits: limits"))
-  // a file that is gone, or declares it no more
-  #expect(swiftLimits([]).map(\.place) == [queue, queue, recorder])
-  #expect(
-    findings(app: "// static let app = Limits(batch: batchLimitBytes, queue: 9)")
-      == said(queue, "LogQueue.Limits.app with no `batch:`", "batch: batchLimitBytes"))
+  // none is read of a comment, nor of a file that is gone
+  for read in [
+    findings(app: "// static let app = Limits(batch: batchLimitBytes, queue: 9)"), swiftLimits([]),
+  ] {
+    #expect(read.map(\.place) == ["sdk/swift/Sources/VigilSDK/"])
+    #expect(read.first?.message.hasPrefix("gives no argument `batch:`, ") == true)
+  }
 }
 
 @Test func theCheckOfTheSurfaceSaysItReadsTooLittle() {
@@ -461,40 +389,21 @@ private func twoSDKs(
 /// any other name: a member of a type it has, or of another package's.
 @Test func theServersSDKShowsAServerItsSetUpAlone() {
   let folder = "sdk/swift-server/Sources/VigilServer/"
-  func findings(_ more: String) -> [Finding] {
-    let setUp = """
-      public struct Vigil: Sendable {
-        public struct Configuration: Sendable {
-          public enum Environment: Sendable { case production, debug }
-          public var url: URL
-          public var key, service, version, host: String
-          public var environment: Environment
-          public init(url: URL) {}
-        }
-        public var tracer: some Tracer { VigilTracer() }
-        public var logHandler: some LogHandler { VigilLogHandler() }
+  let vigil = RepositoryFile(
+    path: folder + "Vigil.swift",
+    text: """
+      public struct Vigil {
+        public struct Configuration: Sendable {}
         public static func run() {}
-        public static let stopTimeout: Duration = .seconds(10)
       }
-      extension Vigil.Configuration: CustomStringConvertible, CustomDebugStringConvertible,
-        CustomReflectable
-      {
-        public var description: String { "" }
-        public var debugDescription: String { "" }
-        public var customMirror: Mirror { Mirror(self, children: []) }
-      }
-      public enum SetUpRefusal: Error, Equatable, CustomStringConvertible {
-        public enum Setting: Sendable { case key, version, host }
-        case notAURL(String), namesAUser, notAServersName(String), empty(Setting), notAKey
-        case tooLong(Setting, bytes: Int, most: Int)
-        public var description: String { "" }
-      }
-      """
-    return serverSDKSurface([
-      // in the order that git lists them in
-      RepositoryFile(path: folder + "Tracer.swift", text: more),
-      RepositoryFile(path: folder + "Vigil.swift", text: setUp),
-    ])
+      """)
+  let setUp = [
+    "Vigil", "Vigil.Configuration", "Vigil.Configuration: Sendable", "Vigil.run",
+  ]
+  func findings(_ more: String) -> [Finding] {
+    // in the order that git lists them in
+    serverSDKSurface(
+      [RepositoryFile(path: folder + "Tracer.swift", text: more), vigil], setUp: setUp)
   }
   /// The line of Tracer.swift and the name of each finding.
   func shown(_ more: String) -> [String] {
@@ -506,7 +415,7 @@ private func twoSDKs(
   #expect(shown("struct VigilTracer: Tracer { func end() {} }") == [])
   // each at its line, by the name its file gives it
   #expect(
-    shown("import Tracing\n\npublic struct VigilTracer: Tracer {}\npublic typealias Span = Int")
+    shown("import Tracing\n\npublic struct VigilTracer {}\npublic typealias Span = Int")
       == ["Tracer.swift:3 VigilTracer", "Tracer.swift:4 Span"])
   #expect(
     shown("extension Logger {\n  public func vigil() {}\n}") == ["Tracer.swift:2 Logger.vigil"])
@@ -519,7 +428,7 @@ private func twoSDKs(
       Finding(
         place: folder + "Tracer.swift:1",
         message:
-          "shows a server Vigil.run 2 times, at \(folder)Tracer.swift:1 and \(folder)Vigil.swift:11, where its "
+          "shows a server Vigil.run 2 times, at \(folder)Tracer.swift:1 and \(folder)Vigil.swift:3, where its "
           + "set-up names 1: of the rest, take `public` away (a server is given a `some Tracer` and a `some LogHandler`), "
           + "or add it to serverSDKDeclarations in checks/Sources/GateChecks/SDKSurface.swift where a server sets vigil "
           + "up by it")
@@ -528,7 +437,7 @@ private func twoSDKs(
   #expect(
     shown("public func flush() {}\npublic func flush(now: Bool) {}")
       == ["Tracer.swift:1 flush 2 times"])
-  // what a type of it is said to conform to, which gives it public members; another type's is not read
+  // what a public type is said to conform to, which gives it public members; another package's is not read
   #expect(
     findings("extension String: Sized {}\nextension Vigil.Configuration: Codable {}") == [
       Finding(
@@ -536,11 +445,16 @@ private func twoSDKs(
         message:
           "shows a server Vigil.Configuration: Codable, which is none of its set-up: take what stands after the colon away "
           + "from the type, as what a public protocol brings it is public, or add it to serverSDKDeclarations in "
-          + "checks/Sources/GateChecks/SDKSurface.swift where a server sets vigil up by it")
+          + "checks/Sources/GateChecks/SDKSurface.swift where a server sets vigil up by it, or where the protocol is not "
+          + "public, which shows a server nothing and which this check does not tell")
     ])
   #expect(
     shown("extension VigilServer.Vigil.Configuration: Codable {}")
       == ["Tracer.swift:1 Vigil.Configuration: Codable"])
+  // a type that is not listed yet is told of whole, so that one round lists it
+  #expect(
+    shown("public struct Span: Codable {}\nextension Span: Sized {}")
+      == ["Tracer.swift:1 Span", "Tracer.swift:1 Span: Codable", "Tracer.swift:2 Span: Sized"])
   #expect(
     findings("public func flush() {}").map(\.message) == [
       "shows a server flush, which is none of its set-up: take `public` away (a server is given a `some Tracer` and a "
@@ -548,14 +462,9 @@ private func twoSDKs(
         + "a server sets vigil up by it"
     ])
   // a name of the set-up that is there no more
-  let missing = serverSDKSurface([
-    RepositoryFile(path: folder + "Vigil.swift", text: "public struct Vigil {}")
-  ])
-  #expect(Set(missing.map(\.place)) == [folder])
-  #expect(
-    missing.map { $0.message.prefix { $0 != "," } }.prefix(2) == [
-      "shows a server no Vigil.run", "shows a server no Vigil.stopTimeout",
-    ])
+  let missing = serverSDKSurface([vigil], setUp: setUp + ["Vigil.tracer"])
+  #expect(missing.map(\.place) == [folder])
+  #expect(missing.first?.message.hasPrefix("shows a server no Vigil.tracer, ") == true)
   // a check that reads no source says that, and no name that it misses
-  #expect(serverSDKSurface([]).map(\.place) == ["git ls-files"])
+  #expect(serverSDKSurface([], setUp: setUp).map(\.place) == ["git ls-files"])
 }
