@@ -172,7 +172,8 @@ public func servedTheDay(_ own: Estimated, of all: Estimated) -> Bool {
   own.weight > 0 && own.weight >= (1 - mostServedByOthers) * all.weight
 }
 
-/// When a deploy's verification first looks: an hour after it, as at the deploy its release has three sessions.
+/// When a deploy's verification first looks: an hour after it, as at the deploy its release may have no more than
+/// `liveInstalls` installs.
 public func firstLook(deployedAt: Timestamp) -> Timestamp {
   deployedAt.adding(lookEvery)
 }

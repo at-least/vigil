@@ -1518,7 +1518,8 @@ func crashRate(_ service: ServiceID) -> Regression {
       unsmoothed: Expected(count: 3.3), over: Sampled(records: 110)))
 }
 
-/// What each rule finds is in a finding's evidence, in its log and in its deploy's verdict: three columns of JSON.
+/// What each rule finds is in a finding's evidence, in its log and in its deploy's verdict: three columns of JSON. The
+/// code that writes a label reads it too, so the JSON itself is compared with what a database already holds.
 @Test func eachOfTheEightRegressionsIsReadBackFromItsThreeColumnsAsItWasWritten() async throws {
   let group = GroupID(rawValue: 1)
   let pay = OperationName(service: service, name: "pay")
@@ -1532,22 +1533,43 @@ func crashRate(_ service: ServiceID) -> Regression {
           failed: Sampled(records: 9)),
         leastRate: try #require(SamplingRate(rawValue: 0.25))))
   ]
-  let written: [Regression] = [
-    newError(group), errorReturned(group), errorRate(group), crashRate(service),
-    .failureRate(
-      operation: pay,
-      risen: Risen(
-        before: Sampled(records: 2), after: Sampled(records: 9), expected: Expected(count: 0.9),
-        unsmoothed: Expected(count: 0.6), over: Sampled(records: 30)), origins: origins),
-    .duration(
-      operation: pay, p95BeforeMicroseconds: 412_300, p95AfterMicroseconds: 1_380_000,
-      runs: Sampled(records: 500)),
-    .volume(
-      operation: pay, before: Sampled(records: 900), after: Sampled(records: 12),
-      expected: Expected(count: 358.6), sessions: Sampled(records: 412)),
-    .dailyVolume(
-      operation: pay, before: Sampled(records: 100), after: Sampled(records: 7),
-      expected: Expected(count: 25), days: origins),
+  let written: [(Regression, json: String)] = [
+    (newError(group), #"{"newError":{"events":1,"group":1,"over":4}}"#),
+    (errorReturned(group), #"{"errorReturned":{"before":2,"events":1,"group":1,"over":4}}"#),
+    (
+      errorRate(group),
+      #"{"errorRate":{"group":1,"risen":{"after":30,"before":1,"expected":2,"over":100.5,"unsmoothed":1}}}"#
+    ),
+    (
+      crashRate(service),
+      #"{"crashRate":{"risen":{"after":20,"before":3,"expected":4.4,"over":110,"unsmoothed":3.3},"service":1}}"#
+    ),
+    (
+      .failureRate(
+        operation: pay,
+        risen: Risen(
+          before: Sampled(records: 2), after: Sampled(records: 9), expected: Expected(count: 0.9),
+          unsmoothed: Expected(count: 0.6), over: Sampled(records: 30)), origins: origins),
+      #"{"failureRate":{"operation":{"name":"pay","service":1},"origins":[{"after":{"leastRate":0.25,"origin":2,"runs":{"count":{"estimated":120,"sampled":30},"failed":9}},"before":{"count":{"estimated":100,"sampled":100},"failed":2}}],"risen":{"after":9,"before":2,"expected":0.9,"over":30,"unsmoothed":0.6}}}"#
+    ),
+    (
+      .duration(
+        operation: pay, p95BeforeMicroseconds: 412_300, p95AfterMicroseconds: 1_380_000,
+        runs: Sampled(records: 500)),
+      #"{"duration":{"operation":{"name":"pay","service":1},"p95AfterMicroseconds":1380000,"p95BeforeMicroseconds":412300,"runs":500}}"#
+    ),
+    (
+      .volume(
+        operation: pay, before: Sampled(records: 900), after: Sampled(records: 12),
+        expected: Expected(count: 358.6), sessions: Sampled(records: 412)),
+      #"{"volume":{"after":12,"before":900,"expected":358.6,"operation":{"name":"pay","service":1},"sessions":412}}"#
+    ),
+    (
+      .dailyVolume(
+        operation: pay, before: Sampled(records: 100), after: Sampled(records: 7),
+        expected: Expected(count: 25), days: origins),
+      #"{"dailyVolume":{"after":7,"before":100,"days":[{"after":{"leastRate":0.25,"origin":2,"runs":{"count":{"estimated":120,"sampled":30},"failed":9}},"before":{"count":{"estimated":100,"sampled":100},"failed":2}}],"expected":25,"operation":{"name":"pay","service":1}}}"#
+    ),
   ]
   try await withStore { store, _ in
     let evidence = Evidence(
@@ -1558,7 +1580,7 @@ func crashRate(_ service: ServiceID) -> Regression {
     let verification = Verification.decided(
       verdict: .regressed, evidence: evidence,
       found: Found(
-        regressions: written,
+        regressions: written.map(\.0),
         counts: LookRule.allCases.map { RuleCount(rule: $0, found: 2, leftOut: 1) }))
     let (findings, release) = try await store.write { tx in
       _ = try tx.insertProject(slug: "a")
@@ -1574,14 +1596,20 @@ func crashRate(_ service: ServiceID) -> Regression {
       try tx.setVerification(verification, of: deploy)
       let findings = try written.map {
         try tx.openFinding(
-          project: project, regression: $0, deploy: deploy, look: evidence, by: "vigil", at: now)
+          project: project, regression: $0.0, deploy: deploy, look: evidence, by: "vigil", at: now)
       }
       return (findings, release)
     }
     let deploy = try await store.read { tx in try tx.newestDeploy(of: service) }
     #expect(deploy?.release == release)
     #expect(deploy?.verification == verification)
-    for (regression, id) in zip(written, findings) {
+    for ((regression, json), id) in zip(written, findings) {
+      let stored = try await store.storedValues(
+        ["evidence"], "SELECT json(evidence) AS evidence FROM findings WHERE id = \(id.rawValue)")
+      #expect(
+        stored == [[#"TEXT {"regression":{"_0":\#(json),"deploy":1}}"#]],
+        "the stored form of a regression changed: once a server runs, that takes a schema version and a migration"
+      )
       let (finding, log) = try await store.read { tx in
         (try tx.finding(id), try tx.findingLog(id).map(\.entry))
       }

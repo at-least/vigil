@@ -154,11 +154,8 @@ Every subject is verified by a deploy, so no finding verifies itself.
 
 A count is never a bare `Int` where sampling made it an estimate: what was received and what it stands for are two
 types (`Sampled`, the records sampled, which a test's power reads; `Estimated`, their weights' sum, which a rate
-reads), so a rule cannot divide the one by the other's exposure. What a rule found keeps them apart: `Regression` has a
-case for each rule, with the numbers that rule compared and those that a fix's judgement or a brief reads beside them,
-and none that no reader reads for that rule, each in its population or its unit and by a label of its own. The
-label names it in the JSON of a finding's evidence and log and of a deploy's verdict, and the compiler asks every
-reader for each rule.
+reads), so a rule cannot divide the one by the other's exposure. What a rule found (`Regression`) keeps them apart too:
+section 7, hazard 16.
 
 ## 4. The data
 
@@ -1829,11 +1826,14 @@ Each was met in the Go server this one replaces or in the Swift ports, but 16, w
     to another or to `Int` but by a named property, and a rule's `rose` takes a count only with an expectation of its
     own population: `Expected<Sampled>` of what was sampled over the sessions sampled (crash_rate), `Expected<Estimated>`
     of a whole count over the estimated sessions (error_rate). So it is held from the rule to each reader of what it
-    found, through the database: `Regression`'s case for the rule stores each number as its type, a p95 by a name that
-    says its unit, and a rise (`Risen`) stores its count beside an expectation and an exposure of the one population
+    found, through the database: `Regression` has a case for each rule, with the numbers that rule compared and those
+    that a fix's judgement or a brief reads beside them, and none that no reader reads for that rule. Each is stored as
+    its type, a p95 by a name that says its unit, under a label of its own in the JSON of a finding's evidence and log
+    and of a deploy's verdict, and the compiler asks every reader for each rule. A rise (`Risen`) stores its count beside an expectation and an exposure of the one population
     that count is over (`RateCount`), so a dismissal's level, a fix's rate and a brief's words put no number back into a
-    population, but for a volume's fix, which judges an app's sessions and a server's runs by one arithmetic and takes
-    both as weights (`VolumeSeen`). And by tests of each rule at a rate under 1. A problem from outside
+    population, but in two places: a volume's fix, which judges an app's sessions and a server's runs by one arithmetic
+    and takes both as weights (`VolumeSeen`), and the daily pass's week of an operation, whose estimated runs are taken
+    as no fewer than its problems, each of them a run (`fixRule`). And by tests of each rule at a rate under 1. A problem from outside
     the sample read as one of it is the same mistake once more: the count rows keep the sampled records' counts apart
     from the problems' (`operation_minutes`' `problems`), and the rules' tests run at a rate under 1 with failures from
     installs not sampled and a rate changed between the windows.

@@ -177,7 +177,7 @@ public struct Evidence: Equatable, Sendable, Codable {
   public var service: JudgedService
   /// The look that decided: the window after runs from the deploy to it, the window before is as long.
   public var lookedAt: Timestamp
-  /// The project's other releases in the window before the deploy.
+  /// The service's other releases in the window before the deploy.
   public var before: Exposure
   /// The deployed release in the window after it.
   public var after: Exposure
@@ -278,8 +278,8 @@ public struct Exposure: Equatable, Sendable, Codable {
   }
 }
 
-/// What a deploy's look found: a case for each rule, with the numbers that rule compared and those its readers say or judge a
-/// fix by beside them, each in its population or its unit. The daily pass's rule is none of them, as it compares nothing (`Untracked`).
+/// What a deploy's look found, a case for each rule (server/SPEC.md section 7, hazard 16). The daily pass's rule is none of
+/// them, as it compares nothing (`Untracked`).
 public enum Regression: Equatable, Sendable, Codable {
   /// A group's events in the first release that has it, over the estimated units of the window after.
   case newError(group: GroupID, events: WholeCount, over: Estimated)
