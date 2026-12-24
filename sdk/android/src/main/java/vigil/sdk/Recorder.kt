@@ -308,12 +308,18 @@ internal class Recorder(
     /**
      * Waits up to [timeoutMs] for the lines logged so far to reach the disk, and the held logged
      * errors and operations to be batches with their counts: a crashing process ends after it. A
-     * timeout or an interrupt ends the wait and is not said: the process is ending.
+     * timeout or an interrupt ends the wait, said in one line on System.err.
      */
     fun drain(timeoutMs: Long) {
         runCatching {
             executor.submit { run(::releaseHeld) }.get(timeoutMs, TimeUnit.MILLISECONDS)
         }
+            .onFailure {
+                System.err.println(
+                    "vigil waited up to $timeoutMs ms for the lines logged to reach the disk, " +
+                        "and the last may be lost: $it",
+                )
+            }
     }
 
     /**

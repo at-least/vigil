@@ -738,7 +738,10 @@ class RecorderTest {
         )
     }
 
-    /** A crashing process is not held past the timeout by a recorder that is stuck. */
+    /**
+     * A crashing process is not held past the timeout by a recorder that is stuck, and one line
+     * says that what it logged last may be lost.
+     */
     @Test(timeout = 10_000)
     fun drainReturnsAtItsTimeoutWhenTheRecorderIsBusy() {
         recorder.start()
@@ -747,6 +750,13 @@ class RecorderTest {
         info("vigil.crash thread=main")
         recorder.drain(50)
         assertEquals("the recorder was still busy when drain returned", 1L, busy.count)
+        assertEquals(
+            listOf(
+                "vigil waited up to 50 ms for the lines logged to reach the disk, " +
+                    "and the last may be lost: java.util.concurrent.TimeoutException",
+            ),
+            errLines(),
+        )
         busy.countDown()
     }
 
