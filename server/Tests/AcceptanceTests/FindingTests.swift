@@ -548,6 +548,11 @@ actor DeployRows {
       #expect(
         error.detail.contains("vigil-admin binary declare shop <binary> --reason"),
         "\(error.detail)")
+      #expect(
+        error.detail.hasSuffix(
+          "or the missing registration arrives, an app's also at the app's next deploy; register only a release you "
+            + "made, as anyone who has the app can send a made-up version, which needs nothing"),
+        "\(error.detail)")
     }
     #expect(try await work(server, token: agent).map(\.id) == ["setup-shop"])
     let unknown = try await verb(

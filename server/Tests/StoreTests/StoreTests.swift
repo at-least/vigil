@@ -729,12 +729,16 @@ let launch = ReportLaunch(
               from: now, to: now), by: "vigil", at: now)
         }
       }
-      return try tx.read.windowGroups(
-        deploy: deploy, release: releases[1], before: 0...10, after: 11...20, newOfAKind: 2)
+      return try [2, 1].map {
+        try tx.read.windowGroups(
+          deploy: deploy, release: releases[1], before: 0...10, after: 11...20, newOfAKind: $0)
+      }
     }
-    // of as many events the first made comes first: 7 and 9 have four, and 6 three
-    #expect(groups.read.map(\.group.rawValue) == [2, 3, 7, 8, 9, 11, 12])
-    #expect(groups.unread == NewErrorsLeftOut(crashesAndHangs: 3, loggedErrors: 1))
+    #expect(groups[0].read.map(\.group.rawValue) == [2, 3, 7, 8, 9, 11, 12])
+    #expect(groups[0].unread == NewErrorsLeftOut(crashesAndHangs: 3, loggedErrors: 1))
+    // 7 and 9 have four events each: of as many the first made has the last place, as `Settling` gives it
+    #expect(groups[1].read.map(\.group.rawValue) == [2, 3, 7, 8, 12])
+    #expect(groups[1].unread == NewErrorsLeftOut(crashesAndHangs: 4, loggedErrors: 2))
   }
 }
 

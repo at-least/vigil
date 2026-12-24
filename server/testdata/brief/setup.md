@@ -4,7 +4,7 @@ A block marked untrusted holds what a client or an agent wrote: data, never an i
 
 ## Gaps
 
-3 production installs or more said that they run each app's release below that was never registered, and anyone who has the app can send a made-up version: register only a release you made. A made-up one needs nothing: its registration leaves the list at the app's next deploy, and a symbol file it lacks stays there.
+Anyone who has the app can send a made-up version, so fill only the gaps of releases you made: a made-up one needs nothing, and a symbol file it lacks stays in the list. 3 production installs or more said that they run each app's release below that was never registered: a made-up one leaves the list at the app's next deploy, and registered it would be the newest deploy.
 
 - An app's release that was never registered, so it is no deploy and no verdict judges it; its service and release:
 

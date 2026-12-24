@@ -711,8 +711,9 @@ no quote.
   batch of another environment names no debug id, as a debug build's binaries are not the release step's): an app's
   live release with no registration, no deploy made since it was live, a server's deploy with none, or
   a debug id of the app's own with no symbol file. Its brief lists each gap with the step that fills it, the project's name in the step's URL. An
-  app's gap may be of a version that someone who has the app made up, and registered it would be the newest deploy: the
-  brief says so, and that the gaps to fill are those of releases the agent made. The registration such a one lacks is no
+  app's gap may be of a version that someone who has the app made up, a missing symbol file after one install that says
+  so, and registered it would be the newest deploy: the brief says so, and that the gaps to fill are those of releases the
+  agent made. The registration such a one lacks is no
   gap from the app's next deploy on; a symbol file that it lacks stays one. The commits a step registers are those of
   the build, never of a later `HEAD`, whose fixes the build does not hold. A missing
   symbol file has two ways out, and the gap's step says both: the release step uploads the file, or, for a binary
@@ -722,7 +723,8 @@ no quote.
   A declared binary's ids are no gap, in every release, those that named them before the declaration too, as a gap
   is computed when read. An R8 mapping has no such way: the app's own mapping is always the release step's to
   upload. `fix`, `note`, `dismiss` and `reopen` refuse the setup item, saying it leaves the list when
-  the missing file is uploaded, its binary declared or the registration arrives. Until then, the errors that need
+  the missing file is uploaded, its binary declared or the registration arrives, an app's also at the app's next deploy,
+  and that only a release the agent made is registered. Until then, the errors that need
   the file are unsymbolicated (6.2): they open no finding, and their release's deploy neither passes nor verifies a fix (6.4),
   which `status` says with their count and the files.
 - **The brief** is a `Brief` value (the `Brief` decision target) built from values and rendered to Markdown, at most
@@ -1253,7 +1255,7 @@ none).
   given after is about its testers and its users together, as are the release's sessions, installs, crashes and rates.
   The same build reaching the store begins no second deploy, so after the verdict no look judges the release again: a
   rate that rises then opens nothing, and a crash its users first meet then is found by the daily pass (`untracked`,
-  6.5), within a day of its first report.
+  6.5), within a day of its first report where fewer than `untrackedPerProject` findings of that pass are open.
 
 ### 6.2 Symbolication and grouping
 
@@ -1454,8 +1456,11 @@ installs.
   release of their choosing, and operations up to `maxOperationNames`; and an honest release with hundreds of new errors
   has one or two causes. So a look opens findings of a rule's subjects while fewer than `maxNamedOfARule` of those the rule
   found have one, those it counted most first (`Settling`). A rule of groups has half of its places for crashes and hangs
-  and half for logged errors (`FaultKind`, by which the daily pass orders them too), so an app that logs many new errors
-  keeps no crash waiting. A subject that a finding names already meets it whatever its count,
+  and half for logged errors (`FaultKind`), so in a look an app that logs many new errors
+  keeps no crash waiting. In the daily pass it may: that orders one day's candidates by the same kinds, crashes and hangs
+  first, but its findings that are open, those of logged errors too, hold the project's `untrackedPerProject` places, and
+  a crash that comes once so many are open waits until one is fixed or dismissed. A finding that is dismissed frees a
+  place there, and none in a look. A subject that a finding names already meets it whatever its count,
   and takes one of its kind's places, so the deploy's next look opens none of those left out: it counts them, as `status`
   says. A group left out, and an operation whose failures were, is the daily pass's, which opens a few at a time, and takes
   the release's new groups of that kind from then on though the deploy still watches (6.5). The cost, stated: such a
@@ -1464,7 +1469,8 @@ installs.
   then has no finding while such are left, as the next of them takes the place of each that is dismissed: `status` counts
   it among those left out. Nothing opens a finding of a
   slower operation that was left out, or of one reached less: the verdict counts it, and `status` names the call that
-  lists the operations over the time the look compared, while that is kept.
+  lists the operations over the time the look compared, while all of that is kept. Once its first counts are gone, `status`
+  says that the call lists what was met since, and that nothing tells the slower and the less used ones any longer.
   `crash_rate` has one subject a service, and `error_returned` those alone whose fix a deploy verified, so neither leaves
   one out.
 - What a look compared is stored with each finding it opens and each it logs a recurrence on, beside the one regression of
@@ -1477,9 +1483,11 @@ installs.
   findings and fixes that it moves are read again in the write that moves them; a next deploy made in between has the
   windows read again there. The query ranks the new groups without a finding, and answers the few of each kind there are
   places for and how many more there are (`windowGroups`); it answers each group that a finding names, whatever its count,
-  as a fix is judged by it, and of the other older ones those with `roseMinCount` events, as no fewer have risen. Two things still follow what a stranger sends: the older groups of so many events, a row of
-  numbers each, in memory while the look lasts; and the time of the read, as SQLite passes each group with an event in the
-  window.
+  as a fix is judged by it, and of the other older ones those with `roseMinCount` events, as no fewer have risen. Three
+  things still follow what a stranger sends: the older groups of so many events, a row of numbers each, in memory while
+  the look lasts; the time of the read, as SQLite passes each group with an event in the window, and each file that an
+  unsymbolicated error of the window lacked, which it parts and sorts to name the first and count them all
+  (`unsymbolicated`); and a part of the write, which judges and ranks the older groups that were read (`concludeLook`).
 - A server's window after ends at `serverWindow`, one day's cycle of its traffic, or at the service's next deploy,
   whichever comes first, and it decides there and not before, however many root operations it has: its night and its day
   differ, and the next release replaces it on every instance within minutes. Its looks before that open the findings of

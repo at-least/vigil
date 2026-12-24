@@ -1248,6 +1248,31 @@ func operationBrief(sampling sample: Sample) -> Brief {
         + "would be the newest deploy.\n"), "\(markdown)")
 }
 
+/// One made-up install lacks a symbol file as well as a real one does, so any gap of an app has the warning, and what a
+/// registration does stands where one is missing. No stranger sends as a server.
+@Test func theGapsOfAnAppAreFilledOnlyForReleasesOneMade() {
+  let file = DebugID(kind: .machO, id: "file")
+  func said(_ gaps: [Gap]) -> (isWarned: Bool, saysWhatARegistrationDoes: Bool) {
+    let markdown = render(SetupBrief(project: "shop", gaps: gaps, lacking: []))
+    return (
+      markdown.contains(
+        "\n\nAnyone who has the app can send a made-up version, so fill only the gaps of releases you made: "
+      ),
+      markdown.contains("registered it would be the newest deploy.\n")
+    )
+  }
+  let ofAFile = Gap.noSymbolFile(service: "ios", version: "9", build: "9", file, binary: nil)
+  let ofARelease = Gap.notRegistered(service: "ios", version: "9", build: "9")
+  #expect(said([ofAFile]) == (true, false))
+  #expect(said([ofARelease]) == (true, true))
+  #expect(said([ofAFile, ofARelease]) == (true, true))
+  let ofAServer = [
+    Gap.notRegistered(service: "api", version: "9", build: ""),
+    .noSymbolFile(service: "api", version: "9", build: "", file, binary: nil),
+  ]
+  #expect(said(ofAServer) == (false, false))
+}
+
 /// A setup brief holds as many gaps as fit, and counts those it left out.
 @Test func aSetupBriefFitsItsBoundAndCountsTheGapsLeftOut() throws {
   let wide = String(repeating: "`", count: 5_000)
