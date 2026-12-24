@@ -10,7 +10,8 @@ public enum AdminRefusal: Error, Equatable, Sendable {
   /// A file or the database failed as the project was deleted: the project is there, with what is left of its bodies, keys
   /// and rows, and the same command run again ends the deletion.
   case projectNotDeleted(slug: String, String)
-  /// The project is deleted, but a file failed as its symbol files were: the next start of serve deletes what is left.
+  /// The project is deleted, but a file failed as its symbol files were: the next start of serve deletes what it can of the
+  /// rest.
   case symbolFilesLeft(slug: String, String)
   case noKey(length: Int)
   case tokenExists(name: String)

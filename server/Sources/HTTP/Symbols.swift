@@ -145,8 +145,8 @@ extension Routes {
       throw APIError(notTaken)
     }
     let ids = stored.ids
-    if let left = stored.replacedLeft {
-      journal(ReplacedSymbolFileLeft(project: slug, file: left.key, error: left.error))
+    for left in stored.replacedLeft {
+      journal(ReplacedSymbolFileLeft(project: slug, file: left.file, error: left.error))
     }
     journal(SymbolFileStored(project: slug, symbolFiles: ids.map(StoredID.init)))
     return jsonResponse(.ok, encoded(SymbolFileAnswer(symbolFiles: ids.map(StoredID.init))))
@@ -171,7 +171,8 @@ extension APIError {
   }
 }
 
-/// The upload is stored, and the file it replaced could not be deleted: the next start of serve does that.
+/// The upload is stored, and a file it replaced could not be deleted: a line for each. The next start of serve tries again,
+/// and says so where it cannot either.
 struct ReplacedSymbolFileLeft: JournalEvent {
   var level: JournalLevel { .error }
   var msg = "symbols: replaced file not deleted"

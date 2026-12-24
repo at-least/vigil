@@ -101,6 +101,12 @@ public struct NotMade: Error {
   public var errno: Int32
 }
 
+/// A folder that nothing was left in could not be deleted.
+public struct FolderNotDeleted: Error {
+  public var path: String
+  public var errno: Int32
+}
+
 /// A symbol file as its upload writes it, under the key its rows will name. Until they do it is nobody's: whoever made it
 /// discards it where no row comes to name it, and `Blobs.deleteSymbolFiles` finds what a kill left.
 public struct NewSymbolFile: Sendable {
@@ -240,18 +246,54 @@ public struct Blobs: Sendable {
     return try NewSymbolFile(key, at: url)
   }
 
-  /// Deletes the project's dated bodies.
+  /// Deletes the project's dated bodies, but those that a batch brings meanwhile.
   public func deleteDatedBodies(of project: ProjectID) throws {
-    for key in DatedBody.allCases.map({ BlobKey.folder($0.rawValue, of: project) })
-    where exists(key) {
-      try delete(key)
+    for kind in DatedBody.allCases {
+      try deleteFolder(url(of: BlobKey.folder(kind.rawValue, of: project)))
     }
   }
 
-  /// Deletes the project's symbol files, once no row names one: `deleteSymbolFiles` finds what a kill leaves of them.
+  /// Deletes the project's symbol files, once no row names one: `deleteSymbolFiles` finds what a kill leaves of them. One
+  /// that comes meanwhile is its upload's to discard, as the project is gone.
   public func deleteSymbolFiles(of project: ProjectID) throws {
-    let key = BlobKey.folder(BlobKey.symbols, of: project)
-    if exists(key) { try delete(key) }
+    try deleteFolder(url(of: BlobKey.folder(BlobKey.symbols, of: project)))
+  }
+
+  /// Deletes a folder with what is in it, a file at a time, as others delete there and write there meanwhile (an upload
+  /// discards its file, the worker deletes a body): `removeItem` of the folder throws where a file that it saw is gone. Here
+  /// that counts as deleted, and a folder that something came to meanwhile stays with it.
+  private func deleteFolder(_ folder: URL) throws {
+    for name in try names(in: folder) {
+      let place = folder.appending(path: name)
+      if try isFolder(place) {
+        try deleteFolder(place)
+      } else {
+        try deleteFile(place)
+      }
+    }
+    guard unsafe rmdir(folder.path) != 0 else { return }
+    let failure = errno
+    guard [ENOENT, ENOTEMPTY, EEXIST].contains(failure) else {
+      throw FolderNotDeleted(path: folder.path, errno: failure)
+    }
+  }
+
+  /// Whether a folder stands there, and not a link to one; false where nothing does.
+  private func isFolder(_ place: URL) throws -> Bool {
+    do {
+      let type = try FileManager.default.attributesOfItem(atPath: place.path)[.type]
+      return type as? FileAttributeType == .typeDirectory
+    } catch let error as CocoaError where error.code == .fileReadNoSuchFile {
+      return false
+    }
+  }
+
+  private func deleteFile(_ file: URL) throws {
+    do {
+      try FileManager.default.removeItem(at: file)
+    } catch let error as CocoaError where error.code == .fileNoSuchFile {
+      // as good as deleted here
+    }
   }
 
   /// Writes and deletes a file in the root, throwing where a body could not be written: a root that does not exist
@@ -274,17 +316,33 @@ public struct Blobs: Sendable {
     return false
   }
 
-  /// Deletes the symbol files that `isNamed` says no row names, answering how many. Only `serve` at its start may call it,
-  /// as an upload in flight has one.
-  public func deleteSymbolFiles(unless isNamed: (BlobKey) throws -> Bool) throws -> Int {
+  /// Deletes the symbol files that `isNamed` says no row names, answering how many, one that a `project delete` deleted
+  /// first among them. It ends at none that it cannot delete: `left` is told of each, and `unread` of each folder whose names
+  /// it could not read, with why, and what `isNamed` throws alone is thrown. Only `serve` at its start may call it, as an
+  /// upload in flight has one.
+  public func deleteSymbolFiles(
+    unless isNamed: (BlobKey) throws -> Bool, left: (BlobKey, any Error) -> Void,
+    unread: (BlobKey, any Error) -> Void
+  ) throws -> Int {
+    func keys(in folder: BlobKey) -> [BlobKey] {
+      do {
+        return try names(in: url(of: folder)).map {
+          BlobKey(rawValue: "\(folder.rawValue)/\($0)")
+        }
+      } catch {
+        unread(folder, error)
+        return []
+      }
+    }
     var deleted = 0
-    let symbols = root.appending(path: BlobKey.symbols)
-    for project in try names(in: symbols) {
-      for name in try names(in: symbols.appending(path: project)) {
-        let key = BlobKey(rawValue: "\(BlobKey.symbols)/\(project)/\(name)")
-        guard try !isNamed(key) else { continue }
-        try delete(key)
-        deleted += 1
+    for project in keys(in: BlobKey(rawValue: BlobKey.symbols)) {
+      for file in keys(in: project) where try !isNamed(file) {
+        do {
+          try delete(file)
+          deleted += 1
+        } catch {
+          left(file, error)
+        }
       }
     }
     return deleted
@@ -315,8 +373,9 @@ public struct Blobs: Sendable {
     FileManager.default.fileExists(atPath: url(of: key).path)
   }
 
+  /// Deletes a body; one that is gone already counts as deleted.
   public func delete(_ key: BlobKey) throws {
-    try FileManager.default.removeItem(at: url(of: key))
+    try deleteFile(url(of: key))
   }
 
   /// Deletes the dated bodies' directories (`<kind>/<project>/YYYY/MM/DD`) of the days before `day`, days since the
@@ -360,12 +419,15 @@ public struct Blobs: Sendable {
     }
   }
 
-  /// The names in a folder, sorted; none when it does not exist.
+  /// The names in a folder, sorted; none where nothing stands there, or what is no folder.
   private func names(in folder: URL) throws -> [String] {
-    var isFolder: ObjCBool = false
-    guard unsafe FileManager.default.fileExists(atPath: folder.path, isDirectory: &isFolder),
-      isFolder.boolValue
-    else { return [] }
-    return try FileManager.default.contentsOfDirectory(atPath: folder.path).sorted()
+    do {
+      return try FileManager.default.contentsOfDirectory(atPath: folder.path).sorted()
+    } catch let error as CocoaError {
+      let isNoFolder =
+        error.code == .fileReadNoSuchFile || (error.underlying as? POSIXError)?.code == .ENOTDIR
+      guard isNoFolder else { throw error }
+      return []
+    }
   }
 }

@@ -9,11 +9,22 @@ import Symbolicate
 /// The project a symbol file was uploaded to was deleted before the file was stored.
 public struct ProjectDeleted: Error {}
 
-/// What an upload stored: the ids read from inside its file, and the first replaced file that could not be deleted, which no
-/// row names, with why.
+/// What an upload stored: the ids read from inside its file, and the files it replaced that could not be deleted.
 public struct StoredUpload: Sendable {
   public var ids: [DebugID]
-  public var replacedLeft: (key: String, error: String)?
+  public var replacedLeft: [SymbolFileLeft] = []
+}
+
+/// A symbol file that no row names, so nobody needs it, and that could not be deleted: its place under `BLOB_DIR`, and why.
+/// Of a folder of symbol files, one whose names could not be read.
+public struct SymbolFileLeft: Equatable, Sendable {
+  public var file: String
+  public var error: String
+
+  init(_ key: BlobKey, _ error: any Error) {
+    file = key.rawValue
+    self.error = String(describing: error)
+  }
 }
 
 extension Service {
@@ -28,12 +39,19 @@ extension Service {
   }
 
   /// Deletes the symbol files that no row names, answering how many: what an upload killed midway left, what one was
-  /// replacing and what a project's deletion was deleting as it was killed. Only `serve` calls it, at its start, once it holds the blobs, as an upload in flight to
+  /// replacing and what a project's deletion was deleting as it was killed. `left` is told of each that could not be deleted
+  /// and `unread` of each folder of them that could not be read, which end nothing: vigil serves without. Only `serve` calls it, at its start, once it holds the blobs, as an upload in flight to
   /// another has such a file.
-  public func deleteInterruptedUploads() async throws -> Int {
+  public func deleteInterruptedUploads(
+    left: @escaping @Sendable (SymbolFileLeft) -> Void,
+    unread: @escaping @Sendable (SymbolFileLeft) -> Void
+  ) async throws -> Int {
     let blobs = self.blobs
     return try await store.read { tx in
-      try blobs.deleteSymbolFiles { try tx.namesSymbolFile($0.rawValue) }
+      try blobs.deleteSymbolFiles(
+        unless: { try tx.namesSymbolFile($0.rawValue) },
+        left: { key, error in left(SymbolFileLeft(key, error)) },
+        unread: { folder, error in unread(SymbolFileLeft(folder, error)) })
     }
   }
 
@@ -69,12 +87,12 @@ extension Service {
       throw error
     }
     var stored = StoredUpload(ids: ids)
-    for key in replaced.map(BlobKey.init(rawValue:)) where blobs.exists(key) {
+    for key in replaced.map(BlobKey.init(rawValue:)) {
       do {
         try blobs.delete(key)
       } catch {
         // stored all the same, so the caller is answered that
-        stored.replacedLeft = stored.replacedLeft ?? (key.rawValue, String(describing: error))
+        stored.replacedLeft.append(SymbolFileLeft(key, error))
       }
     }
     return stored

@@ -65,10 +65,17 @@ private func read(_ ids: [DebugID], in service: Service) async throws -> [Data] 
     try service.blobs.newSymbolFile(of: shop).append(mapping("0a"))
     try service.blobs.newSymbolFile(of: ProjectID(rawValue: 7)).append(mapping("0b"))
     #expect(try symbolFiles(service).count == 3)
-    #expect(try await service.deleteInterruptedUploads() == 2)
+    #expect(try await deleteInterruptedUploads(service) == 2)
     #expect(try symbolFiles(service) == named)
-    #expect(try await service.deleteInterruptedUploads() == 0)
+    #expect(try await deleteInterruptedUploads(service) == 0)
   }
+}
+
+/// The deletion of a start that goes past no file and no folder.
+private func deleteInterruptedUploads(_ service: Service) async throws -> Int {
+  try await service.deleteInterruptedUploads(
+    left: { Issue.record("a file could not be deleted: \($0)") },
+    unread: { Issue.record("a folder could not be read: \($0)") })
 }
 
 /// A file that the disk holds no longer, as a backup may lack one, is no reason to refuse the upload that brings it back.
@@ -81,29 +88,33 @@ private func read(_ ids: [DebugID], in service: Service) async throws -> [Data] 
   }
 }
 
-/// An upload is stored once its rows are, so a replaced file that cannot be deleted is told of beside its ids: the next start
-/// deletes it.
-@Test func aReplacedFileThatStaysIsToldOfAndTheUploadIsStored() async throws {
+/// An upload is stored once its rows are, so the replaced files that cannot be deleted are told of beside its ids, each: the
+/// next start tries them again.
+@Test func theReplacedFilesThatStayAreToldOfAndTheUploadIsStored() async throws {
   try await withService { service, _, _ in
-    try await store(mapping("0a", "first"), in: service)
-    let old = try #require(try symbolFiles(service).first)
-    // a folder in its place, whose own folder gives nothing up
-    let place = service.blobs.root.appending(path: old)
-    try FileManager.default.removeItem(at: place)
-    try FileManager.default.createDirectory(
-      at: place.appending(path: "held/in"), withIntermediateDirectories: true)
-    try FileManager.default.setAttributes(
-      [.posixPermissions: 0o555], ofItemAtPath: place.appending(path: "held").path)
+    let (whole, slices) = try universalFile()
+    for slice in slices { try await store(slice, in: service) }
+    let old = try symbolFiles(service)
+    #expect(old.count == 2)
+    // a folder in the place of each, whose own folder gives nothing up
+    let held = old.map { service.blobs.root.appending(path: "\($0)/held") }
+    for folder in held {
+      try FileManager.default.removeItem(at: folder.deletingLastPathComponent())
+      try FileManager.default.createDirectory(
+        at: folder.appending(path: "in"), withIntermediateDirectories: true)
+      try FileManager.default.setAttributes([.posixPermissions: 0o555], ofItemAtPath: folder.path)
+    }
     defer {
-      try? FileManager.default.setAttributes(
-        [.posixPermissions: 0o755], ofItemAtPath: place.appending(path: "held").path)
+      for folder in held {
+        try? FileManager.default.setAttributes(
+          [.posixPermissions: 0o755], ofItemAtPath: folder.path)
+      }
     }
     let stored = try await service.storeSymbolFile(
-      project: shop, now: now, receiving: { append in try append(mapping("0a", "second")) },
+      project: shop, now: now, receiving: { append in try append(whole) },
       readingAlone: { read in try read() })
-    #expect(stored.ids == [DebugID(kind: .r8Mapping, id: "0a")])
-    #expect(stored.replacedLeft?.key == old)
-    #expect(try await read(stored.ids, in: service) == [mapping("0a", "second")])
+    #expect(stored.replacedLeft.map(\.file).sorted() == old.sorted())
+    #expect(try await read(stored.ids, in: service) == [whole, whole])
   }
 }
 

@@ -337,7 +337,8 @@ its day. Whether a symbol file stays, the rows alone tell: it stays while one of
 file's last id from it deletes it once its own transaction is committed, one that no row came to name deletes its own, a project's
 deletion deletes the project's once its rows are gone, and
 `serve` deletes at its start each file under `symbols/` that no row names, which is what a kill leaves of any of them
-(`serve: interrupted uploads deleted`). It holds a lock of `BLOB_DIR` until it ends, and a second `serve` there is refused,
+(`serve: interrupted uploads deleted`). One that it cannot delete it names in the journal and goes on, as nobody needs the
+file (`serve: symbol file not deleted`). It holds a lock of `BLOB_DIR` until it ends, and a second `serve` there is refused,
 as it would delete the first's uploads in flight. What vigil creates is its user's and group's to read and no one else's: every command sets its umask to 027
 at the entry (the admin commands run outside the unit and its `UMask=`) and sets the database, its `-wal` and `-shm`
 to 0640 when it opens them, so a file made readable by all is private from the next command on. The database holds
@@ -2368,7 +2369,9 @@ What the server or an SDK needs is taken in this order:
     Depends on 1, 9. Tests: `eachKindOfSymbolFileIsFoundByItsId`, `aMappingWithoutAMapIdIsRefused`,
     `aSymbolFileDeclaredPastTheLimitIsRefusedUnread`, `aSymbolFileSentInChunksIsRefusedWhereItPassesTheLimit`,
     `aUniversalFileStandsOnceAndGoesWithItsLastId`, `aStartDeletesTheFilesThatNoRowNames`,
-    `anUploadReplacesAFileThatIsGone`, `aReplacedFileThatStaysIsToldOfAndTheUploadIsStored`,
+    `aSymbolFileThatCannotBeDeletedIsToldOfAndTheRestAreDeleted`, `aSymbolFileThatIsGoneByThenCountsAsDeleted`,
+    `aProjectsFilesAreDeletedBesideWhoDeletesTheSameFiles`,
+    `anUploadReplacesAFileThatIsGone`, `theReplacedFilesThatStayAreToldOfAndTheUploadIsStored`,
     `aDeletionTakesTheSymbolFilesOnceNoRowNamesThem`, `theSymbolFilesThatADeletionLeavesAreDeletedAtTheNextStart`,
     `anUploadWhoseProjectIsDeletedAsItComesLeavesNoFile`, `anUploadIsStoredBesideOneThatStillComes`,
     `uploadsAreReadOneAtATimeInTheOrderTheyCameWhole`,

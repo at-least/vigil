@@ -120,14 +120,89 @@ import VigilHarness
     )
     let report = BlobKey(rawValue: "reports/1/2026/12/10/21/b1")
     try blobs.write(Data(), to: report)
-    let deleted = try blobs.deleteSymbolFiles { $0 == named }
-    #expect(deleted == 1)
+    let said = try deleteSymbolFiles(blobs) { $0 == named }
+    #expect(said == ["1"])
     #expect(blobs.exists(named))
     #expect(!blobs.exists(unnamed))
     // a dated body goes with its day
     #expect(blobs.exists(report))
-    let ofNoFolder = try Blobs(root: root.appending(path: "none")).deleteSymbolFiles { _ in false }
-    #expect(ofNoFolder == 0)
+    let ofNoFolder = Blobs(root: root.appending(path: "none"))
+    let saidOfNoFolder = try deleteSymbolFiles(ofNoFolder) { _ in false }
+    #expect(saidOfNoFolder == ["0"])
+  }
+}
+
+/// What `Blobs.deleteSymbolFiles` answers, then what it says of each file and each folder that it went past.
+private func deleteSymbolFiles(_ blobs: Blobs, unless isNamed: (BlobKey) throws -> Bool) throws
+  -> [String]
+{
+  var past: [String] = []
+  let deleted = try blobs.deleteSymbolFiles(
+    unless: isNamed, left: { file, _ in past.append("left \(file.rawValue)") },
+    unread: { folder, _ in past.append("unread \(folder.rawValue)") })
+  return ["\(deleted)"] + past
+}
+
+/// A file that cannot be deleted and a folder that cannot be read keep none of the others.
+@Test func aSymbolFileThatCannotBeDeletedIsToldOfAndTheRestAreDeleted() async throws {
+  try await withFolder { root in
+    let blobs = Blobs(root: root)
+    let files = try (1...4).map {
+      try blobs.newSymbolFile(of: ProjectID(rawValue: Int64($0))).key.rawValue
+    }
+    let modes = [1: 0o555, 3: 0o300]
+    func set(_ mode: Int, _ project: Int) throws {
+      try FileManager.default.setAttributes(
+        [.posixPermissions: mode],
+        ofItemAtPath: root.appending(path: "symbols/\(project)").path)
+    }
+    for (project, mode) in modes { try set(mode, project) }
+    defer { for project in modes.keys { try? set(0o755, project) } }
+    let said = try deleteSymbolFiles(blobs) { _ in false }
+    #expect(said == ["2", "left \(files[0])", "unread symbols/3"])
+  }
+}
+
+/// A `project delete` beside the start may take a file between the look at its folder and its deletion.
+@Test func aSymbolFileThatIsGoneByThenCountsAsDeleted() async throws {
+  try await withFolder { root in
+    let blobs = Blobs(root: root)
+    let project = ProjectID(rawValue: 1)
+    _ = try blobs.newSymbolFile(of: project)
+    let said = try deleteSymbolFiles(blobs) { _ in
+      try blobs.deleteSymbolFiles(of: project)
+      return false
+    }
+    #expect(said == ["1"])
+  }
+}
+
+/// A project's deletion goes through a folder whose files their uploads discard at that time, and through one whose bodies the
+/// worker deletes: so many that some go between the look at the folder and their own deletion.
+@Test func aProjectsFilesAreDeletedBesideWhoDeletesTheSameFiles() async throws {
+  try await withFolder { root in
+    let blobs = Blobs(root: root)
+    let project = ProjectID(rawValue: 1)
+    let count = 2_000
+    let uploads = try (0..<count).map { _ in try blobs.newSymbolFile(of: project) }
+    let bodies = (0..<count).map {
+      BlobKey.dated(.reports, project: project, at: Timestamp(rawValue: 0), name: "\($0)")
+    }
+    try blobs.write(Data(), to: bodies[0])
+    // without the flushes of `write`, which take seconds of so many
+    for body in bodies { try Data().write(to: blobs.url(of: body)) }
+    try await withThrowingTaskGroup { group in
+      group.addTask { for upload in uploads.reversed() { upload.discard() } }
+      group.addTask { try blobs.deleteSymbolFiles(of: project) }
+      try await group.waitForAll()
+      group.addTask { for body in bodies.reversed() { try blobs.delete(body) } }
+      group.addTask { try blobs.deleteDatedBodies(of: project) }
+      try await group.waitForAll()
+    }
+    let left = try ["symbols", "reports"].flatMap {
+      try FileManager.default.contentsOfDirectory(atPath: root.appending(path: $0).path)
+    }
+    #expect(left == [])
   }
 }
 

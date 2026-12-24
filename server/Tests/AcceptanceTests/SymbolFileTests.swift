@@ -135,11 +135,12 @@ struct Uploaded: Decodable, Equatable {
 }
 
 /// The symbol files go once the project's rows are gone, so what a folder keeps of them no command comes to again, and a
-/// start does.
+/// start does. One whose folder still keeps it serves all the same, and names it.
 @Test func theSymbolFilesThatADeletionLeavesAreDeletedAtTheNextStart() async throws {
   try await withFolder { folder in
     let files = FileManager.default
     let place = folder.appending(path: "blobs/symbols/1").path
+    defer { try? files.setAttributes([.posixPermissions: 0o755], ofItemAtPath: place) }
     try await withServer(in: folder) { server in
       _ = try await createProject(server, "shop")
       let ci = try await createToken(server, "release-step", scope: "ci")
@@ -148,16 +149,29 @@ struct Uploaded: Decodable, Equatable {
       #expect(upload.status == 200)
       try files.setAttributes([.posixPermissions: 0o555], ofItemAtPath: place)
       let deleted = try await server.run(["project", "delete", "shop"])
-      try files.setAttributes([.posixPermissions: 0o755], ofItemAtPath: place)
       #expect(deleted.end == .exited(2), "\(deleted.stdout)")
       #expect(
         deleted.stderr.contains(
-          "shop is deleted, its rows and keys too, but not all of its symbol files, which no command comes to again. Mend "
-            + "what the error names, and systemctl restart vigil deletes what is left: "),
+          "shop is deleted, its rows and keys too, but not all of its symbol files, which nobody needs and no command comes "
+            + "to again. Mend what the error names, and systemctl restart vigil deletes them; of each that it cannot delete "
+            + "either, the journal has a line, serve: symbol file not deleted: "),
         "\(deleted.stderr)")
       #expect(try await server.run(["key", "list", "shop"]).end == .exited(2))
       #expect(try blobFiles(server).count == 1)
     }
+    try await withServer(in: folder) { server in
+      let left = try blobFiles(server)
+      #expect(left.count == 1)
+      let said = try server.journal().filter { $0.contains("serve: symbol file not deleted") }
+      #expect(said.count == 1, "\(said)")
+      let name = try #require(left.first?.split(separator: "/").last)
+      for part in [#""level":"error""#, String(name), "Permission denied", #""fix":"nobody needs"#]
+      {
+        #expect(said.first?.contains(part) == true, "\(said)")
+      }
+      #expect(try await createProject(server, "another").isEmpty == false)
+    }
+    try files.setAttributes([.posixPermissions: 0o755], ofItemAtPath: place)
     try await withServer(in: folder) { server in
       #expect(try blobFiles(server).isEmpty)
       let said = try server.journal().filter { $0.contains("serve: interrupted uploads deleted") }

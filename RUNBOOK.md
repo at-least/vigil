@@ -561,7 +561,8 @@ another machine.
   replaced them are gone, and reports whose body is missing (`worker: not read`, `bodyMissing`). Every line of that project is
   the deletion's, and calls for nothing: do not run the registration that an `unregistered` line or the setup item gives. Or the
   project is gone with its keys and rows, `no project is named` it, and some or all of its symbol files are left, as they go
-  last: no command comes to them again, and the next start deletes them (`serve: interrupted uploads deleted`).
+  last: nobody needs them, no command comes to them again, and the next start deletes them (`serve: interrupted uploads
+  deleted`), or says of each that it cannot delete either why (`serve: symbol file not deleted`).
 - A full disk: ingest answers 500 (the SDK keeps its batch and sends it again), reads go on, and with
   space back it goes on without a restart.
 
@@ -626,7 +627,14 @@ in the next line of that kind, however much later that comes, and by none where 
 - `journal: line not encoded` (`event`, `error`): a line whose `msg` is `event` held what JSON does not, as a number that is
   none, and was lost: `error` names its field. It is a fault of vigil's code, and what the line was to say was done.
 - `symbols: replaced file not deleted` (`project`, `file`, `error`): an upload is stored, and the file it took the place of, under
-  `BLOB_DIR`, could not be deleted. The next start deletes it; `error` says what to mend.
+  `BLOB_DIR`, could not be deleted: a line for each such file. Nobody needs it, and nothing waits for it. `error` says what to
+  mend, and the next start deletes it; where that cannot either, it says so (`serve: symbol file not deleted`) and goes on.
+- `serve: symbol file not deleted` (`file`, `error`, `fix`): the start found a symbol file under `BLOB_DIR` that the database does not
+  name, as an upload or a `project delete` left it, and could not delete it: a line for each such file. vigil serves all the
+  same, and the file takes its room on the disk until a start after `error` is mended.
+- `serve: symbol folder not read` (`folder`, `error`, `fix`): the start could not read the names in a folder of symbol files under
+  `BLOB_DIR`, so what the database does not name there stays. vigil serves all the same, but uploads to that project and reports
+  that need its symbol files may fail (`api: unexpected`, `worker: failed`).
 - `daily: stopped` (`error`): the database or the disk failed under the daily pass; it runs again an hour later. What it
   did before has its lines, `untracked` and `sweep`.
 - `systemd: notify failed` (`state`, `socket`, `error`): serve could not reach systemd's socket; the watchdog will
