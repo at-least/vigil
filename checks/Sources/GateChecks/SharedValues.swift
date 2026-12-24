@@ -249,6 +249,10 @@ let sharedValues: [SharedValue] =
       constant(swift + "LogQueue.swift", "contextLines"),
       constant(serverSDK, "contextLines")),
     bothSDKs(
+      "the batches at their limit that a device keeps",
+      text(kotlin + "LogQueue.kt", #"QUEUE_LIMIT_BYTES = (\d+) \* BATCH_LIMIT_BYTES"#),
+      text(swift + "LogQueue.swift", #"queueLimitBytes = (\d+) \* batchLimitBytes"#)),
+    bothSDKs(
       "the reason of an operation a killed launch never ended",
       constant(kotlin + "LogQueue.kt", "NOT_ENDED"), constant(swift + "LogQueue.swift", "notEnded")),
     bothSDKs(

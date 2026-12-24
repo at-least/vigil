@@ -79,7 +79,7 @@ internal fun isProblem(operation: OperationRecord, budgets: Map<String, Long>?):
 
 /**
  * The app's attributes, the first [MAX_ATTRIBUTES] ordered by key, each key and value cut to the
- * bytes vigil takes: a line or an operation stays far under a batch's cap. The order is the key's
+ * bytes vigil takes: a line or an operation stays far under a batch's limit. The order is the key's
  * code points as sent, unnormalized, which the Swift SDK compares its keys' scalars by (a Swift
  * dictionary keeps no order of its own): a Kotlin String compares by UTF-16 units, and a Swift
  * String with < compares canonically equivalent keys alike.

@@ -52,6 +52,7 @@ class RecorderTest {
         version: String,
         own: LaunchThreads = LaunchThreads(),
         elapsedMs: () -> Long = { nowMs },
+        limits: LogQueue.Limits = LogQueue.Limits.APP,
     ): Recorder {
         threads += own
         return Recorder(
@@ -68,6 +69,7 @@ class RecorderTest {
             PID,
             null,
             null,
+            limits,
         )
     }
 
@@ -196,7 +198,7 @@ class RecorderTest {
     }
 
     /**
-     * The wait doubles from the tick's 30 s to its 30 min cap, and every retry is the batch as
+     * The wait doubles from the tick's 30 s to its longest, 30 min, and every retry is the batch as
      * sealed.
      */
     @Test
@@ -486,16 +488,18 @@ class RecorderTest {
     }
 
     /**
-     * Past 5 MiB of batches vigil cannot take now the oldest is deleted, and a line says how many
-     * lines went with it: 2.75 MiB and 2 MiB fit, 0.75 MiB more does not.
+     * Past the queue's limit, here 5 MiB, the oldest of the batches vigil cannot take now is
+     * deleted, and a line says how many lines went with it: 2.75 MiB and 2 MiB fit, 0.75 MiB more
+     * does not.
      */
     @Test
-    fun unsentBatchesPast5MiBDropTheOldestAndALineCountsItsLines() {
+    fun aQueuePastItsLimitIsTrimmedWhileVigilCannotBeReached() {
         val mib = 1 shl 20
         plantBatch(1, lines = 2, bytes = mib * 11 / 4, letter = 'a')
         plantBatch(2, lines = 1, bytes = 2 * mib, letter = 'c')
         plantBatch(3, lines = 1, bytes = mib * 3 / 4, letter = 'd')
         answer = Sent.Later("unavailable")
+        recorder = launch("219", limits = LogQueue.Limits(BATCH_LIMIT_BYTES, queue = 5L * mib))
         recorder.start()
         recorder.tickNow()
         sent.clear()
@@ -528,8 +532,8 @@ class RecorderTest {
         // the batch past the limit is the newer: deleting the oldest first would take both
         plantBatch(1, lines = 1, bytes = limit, letter = 'b')
         plantBatch(2, lines = 1, bytes = limit + 1, letter = 'a')
-        val queue = LogQueue(dir, BATCH_LIMIT_BYTES)
-        assertEquals(LogQueue.Dropped(lines = 1), queue.dropPastCap())
+        val queue = LogQueue(dir, LogQueue.Limits.APP)
+        assertEquals(LogQueue.Dropped(lines = 1), queue.dropTooLarge())
         assertEquals(listOf(BATCH_LIMIT_BYTES), queue.batches().map { it.length() })
 
         queue.batches().single().delete()
@@ -614,10 +618,14 @@ class RecorderTest {
         assertEquals("op=nav to=login", lineBatches().single().messages().last())
     }
 
-    /** While vigil takes them, every batch is sent, whatever they come to together. */
+    /**
+     * Two exit records that a launch reports together, each under a batch's limit and past it
+     * together, both arrive, though vigil could not be reached at first.
+     */
     @Test
-    fun twoLargeExitRecordsAreBothSentWhileVigilTakesThem() {
+    fun exitRecordsPastABatchsLimitTogetherAllArrive() {
         val trace = "A".repeat(MAX_TRACE_BYTES * 4 / 3)
+        answer = Sent.Later("offline")
         recorder.start()
         recorder.reportExits {
             listOf(
@@ -625,6 +633,14 @@ class RecorderTest {
                 exit(4801, 3_000).copy(traceBase64 = trace),
             )
         }
+        recorder.tickNow()
+        assertEquals("the start, which failed", listOf(true), sent.map { it.launchStart })
+        assertTrue(
+            "the two are past a batch's limit together",
+            dir.listFiles().orEmpty().sumOf { it.length() } > BATCH_LIMIT_BYTES,
+        )
+        answer = storedAtOne
+        nowMs += 30_000
         recorder.tickNow()
         assertEquals(listOf(4800L, 4801L), exitBatches().map { it.exits.single().pid })
     }

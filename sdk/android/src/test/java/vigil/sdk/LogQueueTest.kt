@@ -29,15 +29,15 @@ class LogQueueTest {
     private fun LogQueue.readBack(batch: File) = checkNotNull(read(batch))
 
     /**
-     * A problem outside the sample goes with its context while the batch fits the cap, and without
-     * it past the cap: the problem is worth more than the lines before it, and a batch past the cap
-     * is never sent.
+     * A problem outside the sample goes with its context while the batch fits its limit, and
+     * without it past the limit: the problem is worth more than the lines before it, and a batch
+     * past its limit is never sent.
      */
     @Test
-    fun aContextThatWouldPassTheCapIsLeftOutAndTheProblemSent() {
+    fun aContextThatWouldPassTheLimitIsLeftOutAndTheProblemSent() {
         val logged = loggedAt(5)
         for ((lineChars, contextLines) in listOf(10 to 3, 2_000 to 0)) {
-            val q = LogQueue(folder.newFolder(), 4_000)
+            val q = LogQueue(folder.newFolder(), noLimits.copy(batch = 4_000))
             q.open(launch("219").copy(sampled = false), nowMs = 10, pid = 1)
             repeat(3) { q.append(line("x".repeat(lineChars))) }
             q.release(
@@ -54,26 +54,27 @@ class LogQueueTest {
 
     /**
      * A held problem's count, written 1, is rewritten at its release: the batch was written with
-     * room for the count's widest, so no count carries it past the cap, where it would be dropped
-     * unsent. Each width of context is tried, so one lands within a count's digits of the cap.
+     * room for the count's widest, so no count carries it past a batch's limit, where it would be
+     * dropped unsent. Each width of context is tried, so one lands within a count's digits of the
+     * limit.
      */
     @Test
-    fun aCountedBatchStaysWithinTheCap() {
-        val cap = 4_000L
+    fun aCountedBatchStaysWithinItsLimit() {
+        val limit = 4_000L
         val past =
             (900..1_400).filter { lineChars ->
                 val own = folder.newFolder()
-                val q = LogQueue(own, cap)
+                val q = LogQueue(own, noLimits.copy(batch = limit))
                 q.open(launch("219").copy(sampled = false), nowMs = 10, pid = 1)
                 repeat(3) { q.append(line("x".repeat(lineChars))) }
                 val held = checkNotNull(q.hold(BatchRecord.loggedError(loggedAt(5))))
                 q.release(held, count = Long.MAX_VALUE)
                 val sizes = q.batches().map { it.length() }
                 own.deleteRecursively()
-                sizes.any { it > cap }
+                sizes.any { it > limit }
             }
         assertEquals(
-            "the widths of context whose counted batch passed the cap",
+            "the widths of context whose counted batch passed its limit",
             emptyList<Int>(),
             past,
         )
@@ -85,14 +86,14 @@ class LogQueueTest {
      */
     @Test
     fun aCountedBatchOutlivesItsHeldFile() {
-        val q = LogQueue(dir, Long.MAX_VALUE)
+        val q = LogQueue(dir, noLimits)
         q.open(launch("219").copy(sampled = false), nowMs = 10, pid = 1)
         val held =
             checkNotNull(q.hold(BatchRecord.loggedError(loggedAt(5)))) { "the problem was held" }
         val body = held.readBytes()
         q.release(held, count = 3)
         held.writeBytes(body)
-        val next = LogQueue(dir, Long.MAX_VALUE)
+        val next = LogQueue(dir, noLimits)
         next.open(launch("219").copy(sampled = false), nowMs = 20, pid = 2)
         assertEquals(
             listOf(3L),
@@ -107,13 +108,13 @@ class LogQueueTest {
      */
     @Test
     fun aKilledLaunchsLinesAreSealedUnderItsOwnReleaseByTheNext() {
-        val first = LogQueue(dir, Long.MAX_VALUE)
+        val first = LogQueue(dir, noLimits)
         first.open(launch("219"), nowMs = 10, pid = 1)
         first.append(line("a"))
         first.append(line("b"))
         File(dir, "current.lines").appendBytes("{\"at".toByteArray())
 
-        val second = LogQueue(dir, Long.MAX_VALUE)
+        val second = LogQueue(dir, noLimits)
         val left = second.open(launch("220"), nowMs = 20, pid = 1)
         assertEquals(LogQueue.SealResult(sealed = true, unreadableLines = 1), left)
         second.append(line("c"))
@@ -141,7 +142,7 @@ class LogQueueTest {
     fun linesOfALaunchThatCannotBeReadAreDroppedAndCounted() {
         File(dir, "current.launch").writeText("""{"install_id":"install-1","release":"1.2+34"}""")
         File(dir, "current.lines").writeText("""{"at":1,"severity":"info","message":"x"}""" + "\n")
-        val q = LogQueue(dir, Long.MAX_VALUE)
+        val q = LogQueue(dir, noLimits)
         assertEquals(
             LogQueue.SealResult(sealed = false, unreadableLines = 1),
             q.open(launch("220"), nowMs = 20, pid = 1),
@@ -154,8 +155,8 @@ class LogQueueTest {
 
     /** A batch vigil would refuse for its size is never sealed. */
     @Test
-    fun aBatchPastTheCapIsNeverSealed() {
-        val q = LogQueue(dir, 1024)
+    fun aBatchPastItsLimitIsNeverSealed() {
+        val q = LogQueue(dir, noLimits.copy(batch = 1024))
         q.open(launch("219"), nowMs = 10, pid = 1)
         q.append(line("a".repeat(1024)))
         assertEquals(LogQueue.SealResult(sealed = false, unreadableLines = 0), q.seal())
@@ -168,27 +169,28 @@ class LogQueueTest {
     }
 
     /**
-     * A batch exactly at the cap is sealed, as vigil takes one at its limit; a byte past it is not.
+     * A batch exactly at its limit is sealed, as vigil takes one at its limit; a byte past it is
+     * not.
      */
     @Test
-    fun aBatchAtTheCapIsSealedAndOneAByteShortOfRoomIsNot() {
-        val measure = LogQueue(folder.newFolder(), Long.MAX_VALUE)
+    fun aBatchAtItsLimitIsSealedAndOneAByteShortOfRoomIsNot() {
+        val measure = LogQueue(folder.newFolder(), noLimits)
         measure.open(launch("219"), nowMs = 10, pid = 1)
         measure.append(line("x".repeat(500)))
         measure.seal()
         val size = measure.batches().maxOf { it.length() }
-        for ((cap, sealed) in listOf(size to true, size - 1 to false)) {
-            val q = LogQueue(folder.newFolder(), cap)
+        for ((limit, sealed) in listOf(size to true, size - 1 to false)) {
+            val q = LogQueue(folder.newFolder(), noLimits.copy(batch = limit))
             q.open(launch("219"), nowMs = 10, pid = 1)
             q.append(line("x".repeat(500)))
-            assertEquals("a cap of $cap bytes", sealed, q.seal().sealed)
+            assertEquals("a limit of $limit bytes", sealed, q.seal().sealed)
         }
     }
 
     /** Batches sealed within one millisecond still come back in the order they were sealed. */
     @Test
     fun batchesComeBackInTheOrderTheyWereSealed() {
-        val q = LogQueue(dir, Long.MAX_VALUE)
+        val q = LogQueue(dir, noLimits)
         q.open(launch("219"), nowMs = 10, pid = 1)
         val sealed = (1..300).map { "line $it" }
         for (body in sealed) {
@@ -202,8 +204,8 @@ class LogQueueTest {
     }
 
     @Test
-    fun trimDeletesTheOldestBatchesPastTheCap() {
-        val q = LogQueue(dir, Long.MAX_VALUE)
+    fun trimDeletesTheOldestBatchesPastTheQueuesLimit() {
+        val q = LogQueue(dir, noLimits)
         q.open(launch("219"), nowMs = 10, pid = 1)
         q.batches().single().delete()
         q.append(line("old"))
@@ -212,11 +214,11 @@ class LogQueueTest {
         q.append(line("new"))
         q.seal()
         val newest = q.batches().last()
-        val capped = LogQueue(dir, newest.length())
-        assertEquals(LogQueue.Dropped(lines = 1), capped.trim())
+        val keepingOne = LogQueue(dir, noLimits.copy(queue = newest.length()))
+        assertEquals(LogQueue.Dropped(lines = 1), keepingOne.trim(beingSent = null))
         assertEquals(
             listOf("new"),
-            capped.batches().map { capped.readBack(it).logs.single().message },
+            keepingOne.batches().map { keepingOne.readBack(it).logs.single().message },
         )
     }
 
@@ -226,7 +228,7 @@ class LogQueueTest {
      */
     @Test
     fun aRecordStampedInTheFutureHidesNoLaterRecord() {
-        val q = LogQueue(dir, Long.MAX_VALUE)
+        val q = LogQueue(dir, noLimits)
         q.open(launch("219"), nowMs = 10, pid = 1)
         val now = 1_765_400_000_000L
         val future = exitOf(pid = 1, atMs = now + 3L * 365 * 24 * 3600 * 1000, reason = 4)
@@ -243,7 +245,7 @@ class LogQueueTest {
      */
     @Test
     fun trimDeletesLinesBeforeStartsAndCrashesAndCountsEachKind() {
-        val q = LogQueue(dir, Long.MAX_VALUE)
+        val q = LogQueue(dir, noLimits)
         q.open(launch("219"), nowMs = 10, pid = 1)
         Thread.sleep(2)
         q.appendExits(
@@ -255,12 +257,13 @@ class LogQueueTest {
         val exitBatch = q.batches().single { q.readBack(it).exits.isNotEmpty() }
         val startBatch = q.batches().single { q.readBack(it).launchStart }
         // room for the exit record's batch and the start's, not the line's
-        val capped = LogQueue(dir, exitBatch.length() + startBatch.length())
-        assertEquals(LogQueue.Dropped(lines = 1), capped.trim())
+        val keepingTwo =
+            LogQueue(dir, noLimits.copy(queue = exitBatch.length() + startBatch.length()))
+        assertEquals(LogQueue.Dropped(lines = 1), keepingTwo.trim(beingSent = null))
         // room for the exit record's alone: the older batch, the start's, goes
-        val tighter = LogQueue(dir, exitBatch.length())
-        assertEquals(LogQueue.Dropped(starts = 1), tighter.trim())
-        assertEquals(listOf(exitBatch.name), tighter.batches().map { it.name })
+        val keepingOne = LogQueue(dir, noLimits.copy(queue = exitBatch.length()))
+        assertEquals(LogQueue.Dropped(starts = 1), keepingOne.trim(beingSent = null))
+        assertEquals(listOf(exitBatch.name), keepingOne.batches().map { it.name })
     }
 
     /**
@@ -289,7 +292,7 @@ class LogQueueTest {
         cut.setLastModified(now - 120_000)
         val underWay = File(dir, "crash-7.tmp")
         underWay.writeText("1")
-        LogQueue(dir, Long.MAX_VALUE).open(launch("219"), nowMs = now, pid = 1)
+        LogQueue(dir, noLimits).open(launch("219"), nowMs = now, pid = 1)
         assertEquals(
             listOf("crash-7.tmp"),
             dir.names().filter { it.endsWith(".tmp") },

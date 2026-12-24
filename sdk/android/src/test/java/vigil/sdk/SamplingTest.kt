@@ -573,7 +573,7 @@ class SamplingTest {
         second.begin("sync", emptyMap())
         killTheLastLaunch()
         launch(pid = 3).tickNow()
-        // a batch each: together they could pass the cap
+        // a batch each: together they could pass a batch's limit
         assertEquals(
             listOf(listOf("pay"), listOf("sync")),
             sentNow()

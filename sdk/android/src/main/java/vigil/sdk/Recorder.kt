@@ -54,8 +54,9 @@ internal class Recorder(
     private val pid: Long,
     private val kept: KeptSettings?,
     private val budgets: Map<String, Long>?,
+    limits: LogQueue.Limits,
 ) {
-    private val queue = LogQueue(dir, BATCH_LIMIT_BYTES)
+    private val queue = LogQueue(dir, limits)
     private var failures = 0
 
     /**
@@ -148,9 +149,10 @@ internal class Recorder(
                         now(),
                     )
                 }
-                sayFull(queue.dropPastCap())
+                sayFull(queue.dropTooLarge())
                 // a launch that dies before its first tick (an app crashing at start) still sends
-                // its start and what earlier launches left, and trims what they grew past the cap
+                // its start and what earlier launches left, and trims what they grew past the
+                // queue's limit
                 send()
             }
         }
@@ -279,7 +281,7 @@ internal class Recorder(
                             count = 1,
                             site = LogSite.jvm(site),
                         )
-                    // one past the cap is said at the next send, as a batch of lines is
+                    // one past a batch's limit is said at the next send, as a batch of lines is
                     queue.hold(BatchRecord.loggedError(logged))?.let {
                         heldSites[site.frames] = Held(it, count = 1)
                     }
@@ -442,7 +444,9 @@ internal class Recorder(
         settle()
     }
 
-    /** One line for the batches never sealed as past the cap, if any were since the last. */
+    /**
+     * One line for the batches never sealed as past a batch's limit, if any were since the last.
+     */
     private fun sayTooLarge() {
         val dropped = queue.takeTooLarge()
         if (dropped > 0) {
@@ -456,16 +460,9 @@ internal class Recorder(
     }
 
     /**
-     * Deletes the oldest batches past the cap while vigil cannot take them, and says how many lines
-     * went: while it can, every batch is sent, a launch's two large exit records too.
-     */
-    private fun trimWhileUnsent() {
-        sayFull(queue.trim())
-    }
-
-    /**
-     * The words are the Swift SDK's, so one query reads both platforms' trims: Android's payloads
-     * are its exit records, as iOS's are its MetricKit payloads.
+     * Says what a trim deleted, if anything. The words are the Swift SDK's, so one query reads both
+     * platforms' trims: Android's payloads are its exit records, as iOS's are its MetricKit
+     * payloads.
      */
     private fun sayFull(dropped: LogQueue.Dropped) {
         if (!dropped.isEmpty()) {
@@ -487,18 +484,16 @@ internal class Recorder(
     }
 
     /**
-     * Sends what is queued, unless a failure's backoff waits: the oldest past the cap are deleted
-     * then. While a call is under way the sending is left to it: its answer brings the next, of
-     * what was sealed meanwhile too.
+     * Deletes the oldest batches past the queue's limit, whether vigil answers, fails or has not
+     * answered yet, as an app that logs faster than its batches go and launches that each end
+     * before their first answer fail no send; then sends what is queued. While a call is under way
+     * the sending is left to it: its answer brings the next, of what was sealed meanwhile too.
      */
     private fun send() {
         sayTooLarge()
-        if (underWay != null) return
-        if (backsOff()) trimWhileUnsent() else makeNextCall()
+        sayFull(queue.trim(beingSent = (underWay as? Call.Send)?.file))
+        if (underWay == null) makeNextCall()
     }
-
-    /** Whether a failure's backoff waits: nothing is sent until it ends. */
-    private fun backsOff() = nextSendAtMs?.let { elapsedMs() < it } ?: false
 
     /** Has the sending thread make the next call, where there is one, and take its answer back. */
     private fun makeNextCall() {
@@ -524,7 +519,7 @@ internal class Recorder(
      * which ends the streak of failures.
      */
     private fun nextCall(): Call? {
-        if (backsOff()) return null
+        if (nextSendAtMs?.let { elapsedMs() < it } == true) return null
         if (settingsDue) return Call.Ask(callFor(launch))
         for (file in queue.batches()) {
             // a file that holds no batch this SDK reads is deleted as vigil would refuse it, said
@@ -605,7 +600,6 @@ internal class Recorder(
         nextSendAtMs =
             elapsedMs() +
                 minOf(MAX_BACKOFF_MS, TICK_SECONDS * 1000L shl minOf(failures - 1, BACKOFF_STEPS))
-        trimWhileUnsent()
     }
 
     /** Keeps [settings] for the next launch, answered now to the running launch's release. */

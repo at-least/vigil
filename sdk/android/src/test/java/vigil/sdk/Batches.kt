@@ -142,6 +142,9 @@ internal fun launchOf(
         threshold = LogSeverity.error,
     )
 
+/** The limits of a queue that no test fills. */
+internal val noLimits = LogQueue.Limits(batch = Long.MAX_VALUE, queue = Long.MAX_VALUE)
+
 /** Settings as `vigil-admin service set` writes them, no budget unless named. */
 internal fun settingsOf(
     rate: Double,

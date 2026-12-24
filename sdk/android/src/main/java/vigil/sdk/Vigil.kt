@@ -399,6 +399,7 @@ public object Vigil {
                 pid,
                 kept,
                 sampling.budgets,
+                LogQueue.Limits.APP,
             )
         if (diskFailure == null) r.start() else r.stop(diskFailure)
         if (stored.replaced) {

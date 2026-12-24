@@ -6,6 +6,7 @@ import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.IOException
 import java.io.PrintStream
+import kotlinx.serialization.serializer
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Rule
@@ -13,7 +14,9 @@ import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import org.junit.rules.Timeout
 import vigil.sdk.Vigil.Severity
+import vigil.sdk.api.LogLine
 import vigil.sdk.api.SendRecords
+import vigil.sdk.api.oneRPCRead
 
 /**
  * What the recorder does while a call to vigil is under way, whose answer comes when the test says.
@@ -37,7 +40,11 @@ class SendUnderWayTest {
      * A sampled launch of the app over the one directory: a second call is the next launch. It
      * keeps no settings, so it asks for them first.
      */
-    private fun launch(pid: Long = 1, sender: Sender = held): Recorder {
+    private fun launch(
+        pid: Long = 1,
+        sender: Sender = held,
+        limits: LogQueue.Limits = LogQueue.Limits.APP,
+    ): Recorder {
         val own = LaunchThreads()
         threads += own
         return Recorder(
@@ -51,6 +58,7 @@ class SendUnderWayTest {
             pid,
             null,
             null,
+            limits,
         )
     }
 
@@ -71,7 +79,7 @@ class SendUnderWayTest {
 
     /** The batches in the folder, as a send would read them. */
     private fun queued(): List<SendRecords.Input> {
-        val queue = LogQueue(dir, BATCH_LIMIT_BYTES)
+        val queue = LogQueue(dir, noLimits)
         return queue.batches().map { checkNotNull(queue.read(it)) }
     }
 
@@ -268,5 +276,104 @@ class SendUnderWayTest {
         }
         recorder.settle()
         assertEquals(4, held.count)
+    }
+
+    /** Logs line [n], which makes a batch of about 2 KB, and has a tick seal it. */
+    private fun Recorder.logABatch(n: Int) {
+        log(Severity.INFO, "line $n $filler", null, null)
+        tickWrites()
+    }
+
+    /** The lines of each batch in the folder, without what fills them. */
+    private fun queuedLines() = queued().map { it.lines() }
+
+    private fun SendRecords.Input.lines() = logs.map { it.message.removeSuffix(" $filler") }
+
+    /** A launch whose queue takes four batches of [logABatch] and no fifth, its start sent. */
+    private fun launchOfFourBatches(): Recorder {
+        val recorder = launch(limits = fourBatches)
+        recorder.start()
+        repeat(2) { held.next().answer(storedAtOne) }
+        recorder.settle()
+        return recorder
+    }
+
+    /**
+     * While a send is under way each tick still holds the queue to its limit: the oldest batches go
+     * but the one being sent, which its answer alone deletes and whose bytes count, and a line says
+     * what went.
+     */
+    @Test
+    fun aQueuePastItsLimitIsTrimmedAroundTheBatchBeingSent() {
+        val recorder = launchOfFourBatches()
+        recorder.logABatch(1)
+        val first = held.next()
+        for (n in 2..5) recorder.logABatch(n)
+        assertEquals(
+            listOf(listOf("line 1"), listOf("line 3"), listOf("line 4"), listOf("line 5")),
+            queuedLines(),
+        )
+        recorder.logABatch(6)
+        val full = "vigil.queue status=full dropped_lines=1 dropped_payloads=0 dropped_starts=0"
+        assertEquals(
+            listOf(listOf("line 1"), listOf("line 4"), listOf("line 5"), listOf(full, "line 6")),
+            queuedLines(),
+        )
+        first.answer(storedAtOne)
+        for (lines in listOf(listOf("line 4"), listOf("line 5"), listOf(full, "line 6"))) {
+            val sent = held.next()
+            assertEquals(lines, sent.batch?.lines())
+            assertEquals("the one before was deleted by its answer", lines, queuedLines().first())
+            sent.answer(storedAtOne)
+        }
+        recorder.settle()
+    }
+
+    /**
+     * A batch whose send failed is protected no longer: inside the backoff it goes as the oldest.
+     */
+    @Test
+    fun aBatchWhoseSendFailedGoesWithTheOldest() {
+        val recorder = launchOfFourBatches()
+        recorder.logABatch(1)
+        held.next().answer(Sent.Later("offline"))
+        recorder.settle()
+        for (n in 2..5) recorder.logABatch(n)
+        assertEquals((2..5).map { listOf("line $it") }, queuedLines())
+        assertEquals("nothing is sent inside the backoff", 3, held.count)
+    }
+
+    /**
+     * A queue that launches ended before their first answer left past its limit is held to it by
+     * the start's own tick, before vigil answers anything.
+     */
+    @Test
+    fun aQueueLeftPastItsLimitIsTrimmedAtTheStart() {
+        val before = LogQueue(dir, noLimits)
+        before.open(launchOf("218").copy(sampled = true), nowMs = nowMs, pid = 1)
+        before.batches().single().delete()
+        for (n in 1..6) {
+            before.append(lineOf("line $n $filler"))
+            before.seal()
+        }
+        val recorder = launch(pid = 2, limits = fourBatches)
+        recorder.start()
+        assertEquals("the settings call, which nothing has answered", null, held.next().batch)
+        // apart, as a batch's name has the millisecond it was sealed in, which may be one for both
+        val (starts, lines) = queued().partition { it.launchStart }
+        assertEquals("the launch's own start", 1, starts.size)
+        assertEquals((3..6).map { listOf("line $it") }, lines.map { it.lines() })
+        assertEquals(
+            listOf("vigil.queue status=full dropped_lines=2 dropped_payloads=0 dropped_starts=0"),
+            File(dir, "current.lines").readLines().map { line ->
+                oneRPCRead(line, serializer<LogLine>(), "a line").message
+            },
+        )
+    }
+
+    private companion object {
+        /** What carries a line to about 2 KB as a batch. */
+        val filler = "x".repeat(1_500)
+        val fourBatches = LogQueue.Limits(batch = 4_096, queue = 9_000)
     }
 }
