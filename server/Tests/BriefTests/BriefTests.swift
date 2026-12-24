@@ -840,6 +840,30 @@ func whole<Row>(_ rows: [Row]) -> Listed<Row> {
       "- files a release's unread errors lacked: 10 shown of at least 11\n"), "\(least)")
 }
 
+/// Of the files that a cut row names, those alone that may have hidden the group are listed, so a short list may be cut too.
+@Test func aBriefSaysOfAListAsShortAsThoseShownThatItIsCut() {
+  let past = ", and an error of it lacked more files than vigil keeps the names of"
+  func said(isAtLeast: Bool) -> String {
+    render(
+      groupBrief(
+        .newError, opening: .untracked(untrackedWeek, since: nil),
+        unreadBefore: [
+          UnreadBefore(
+            release: ReleaseName(version: "0.1", build: "1"), errors: 4,
+            lacked: LackedFiles(
+              [DebugID(kind: .r8Mapping, id: "ours")], of: 1, isAtLeast: isAtLeast)),
+          UnreadBefore(
+            release: ReleaseName(version: "0.2", build: "2"), errors: 5,
+            lacked: [DebugID(kind: .r8Mapping, id: "whole")]),
+        ]))
+  }
+  let cut = said(isAtLeast: true)
+  #expect(cut.contains("\"ours\"\(past)\n"), "\(cut)")
+  #expect(!cut.contains("\"whole\"\(past)"), "\(cut)")
+  let whole = said(isAtLeast: false)
+  #expect(!whole.contains(past), "\(whole)")
+}
+
 @Test func tenthsKeepTheSignOfANegativeValue() {
   #expect(tenths(-0.4) == "-0.4")
   #expect(tenths(-1.25) == "-1.3")
