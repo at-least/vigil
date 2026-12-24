@@ -443,7 +443,8 @@ func initRefusesAPathWhereADatabaseLeftItsLogOrItsJournal(left: [String]) async 
     for part in [
       "vigil: DATABASE_PATH is \(path), where no database is, but beside it",
       paths.joined(separator: " and "), "may hold the last writes",
-      "goes there by RUNBOOK.md's Restore", "For a new database, move \(path)",
+      "goes there by RUNBOOK.md's Restore, which puts nothing aside until \(paths.joined(separator: " and "))",
+      "given up, as \"A log without its database\" says", "For a new database, move \(path)",
       "to another folder, as the user vigil runs as and not as root",
       "and then run `vigil-admin init`",
     ] {
@@ -577,7 +578,8 @@ func everyCommandRefusesALogWithoutItsDatabaseAndKeepsIt(
         // a file moved to another disk while a vigil ran is a copy, and the log fits no copy
         "-\(besideAJournal ? "journal" : "wal") was moved within its disk, or while no vigil ran, ",
         "A copy or a backup, which ",
-        "-\(besideAJournal ? "journal" : "wal") would damage, goes there by RUNBOOK.md's Restore",
+        "-\(besideAJournal ? "journal" : "wal") would damage, goes there by RUNBOOK.md's Restore, which puts nothing aside until ",
+        "\(besideAJournal ? "are" : "is") given up, as \"A log without its database\" says",
         "and then run `vigil-admin init`",
       ] {
         #expect(said.contains(part), "\(command) lacks \(part): \(said)")

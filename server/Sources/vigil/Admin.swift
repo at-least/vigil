@@ -188,7 +188,8 @@ extension Settings {
         + "restarted, no file is moved back and none is given to sqlite3, but RUNBOOK.md's \"A log without its database\" is "
         + "read. Where none runs, and the file that was last beside \(all) was moved within its disk, or while no vigil ran, "
         + "\(journalFirst)put that file back at \(file)\(inPlace). A copy or a backup, which \(all) would damage, goes there by "
-        + "RUNBOOK.md's Restore, which puts all that is there aside. For a new database, \(namingTheFile)"
+        + "RUNBOOK.md's Restore, which puts nothing aside until \(all) \(left.count == 1 ? "is" : "are") given up, as \"A log "
+        + "without its database\" says. For a new database, \(namingTheFile)"
         + "move \(putAway.joined(separator: " and ")) to another folder, as the user vigil runs as and not as "
         + "root, which would write through a path that this user could have made a link of, and then run `vigil-admin init`"
     )

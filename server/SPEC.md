@@ -160,15 +160,17 @@ reader for each rule.
 
 ## 4. The data
 
-SQLite through OneSQLite, which carries its own SQLite. A row's columns are read by name into the type the place asks for,
-an id, a time or a plain enum by its raw value (`SQLiteRow.raw`, which refuses a value the type does not hold) and any
-other value of ours by its Codable JSON (`SQLiteRow.json`; written through `OneRPCWire.encoder`, declared `JSONTEXT`, so
-hazard 7's test tells it from text). Times are `Timestamp`, Int64 microseconds, so a nanosecond `Date` never meets a
-microsecond column. The schema is version 1, its statements in Schema.swift run in one write with
-`PRAGMA user_version = 1`, by `init` alone; every other command refuses a file of another version, 0 being a file
-vigil did not make. No database is in use before
-the switch, so version 1 is edited in place until then. Every command closes the database before it ends
-(`Store.close`), which leaves every write in the file itself and no `-wal` beside it.
+SQLite through OneSQLite, which carries its own SQLite. A row's columns are read by name into the type the place asks
+for, an id, a time or a plain enum by its raw value (`SQLiteRow.raw`, which refuses a value the type does not hold) and
+any other value of ours by its Codable JSON (`SQLiteRow.json`; written through `OneRPCWire.encoder`, declared
+`JSONTEXT`, so hazard 7's test tells it from text). Times are `Timestamp`, Int64 microseconds, so a nanosecond `Date`
+never meets a microsecond column. The schema is version 1, its statements in Schema.swift run in one write with
+`PRAGMA user_version = 1`, by `init` alone; every other command refuses a file of another version, 0 being a file vigil
+did not make. No database is in use before the switch, so version 1 is edited in place until then. A change of the JSON
+that a column holds is a change of the schema, though no statement of it changes: before the switch its commit says, on
+one line, `former JSON is not read`, by which RUNBOOK.md's Upgrade finds it, and after the switch the version goes up
+with a migration. Every command closes the database before it ends (`Store.close`), which leaves every write in the file
+itself and no `-wal` beside it.
 
 SQLite is enough because sampling bounds what is written: a service's rows a day grow with its rate and its problems,
 not with its traffic, and its rate is lowered where they grow past what a day should hold (5.5, the status's

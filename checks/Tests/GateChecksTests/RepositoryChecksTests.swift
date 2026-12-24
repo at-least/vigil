@@ -167,8 +167,8 @@ func aKeysRefusalNamesItsForm(_ text: String, _ said: String) {
   #expect(isSaid == [true], "\(found)")
 }
 
-/// sudo, systemd-run and ssh hand on no variable of their caller's, and `systemd-run -E` shows it to every user, so each program has a fix of its own, and none is
-/// what the check refuses.
+/// sudo, systemd-run and ssh hand on no variable of their caller's, and `systemd-run -E` shows it to every user, so each
+/// program has a fix of its own, and none is what the check refuses.
 @Test(arguments: [
   ("env \(tokenIs)$T v", "\(tokenIs)… <program>"),
   ("docker run -e \(tokenIs)$T v", "\(tokenIs)… docker run -e VIGIL_TOKEN …"),

@@ -61,6 +61,12 @@ private func runbookCommands() throws -> [PageCommand] {
   return commands
 }
 
+/// A document's words, by which a sentence is found whole wherever its lines end.
+private func words(of document: String) throws -> String {
+  let text = try String(contentsOf: checkout.appending(path: document), encoding: .utf8)
+  return text.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+}
+
 /// The commands that a test of this suite gave, which its last test holds to be every one of the page.
 private let given = Mutex<Set<PageCommand>>([])
 
@@ -73,8 +79,11 @@ private struct Box {
   var isStrict = false
   private var programs: [String: String] {
     let path = ProcessInfo.processInfo.environment["PATH"] ?? ""
-    return ["PATH": "\(machine.path)/bin:\(path)"]
+    // a box's clock may be of any zone
+    return ["PATH": "\(machine.path)/bin:\(path)", "TZ": "UTC-8"]
   }
+  /// The day and the hour of the clock of `date`'s stand-in in UTC, as step 4's look prints the newest batch's time.
+  private static let hour = "20270115T08"
   var state: URL { machine.appending(path: "var/lib/vigil") }
 
   init(at machine: URL) throws {
@@ -213,6 +222,7 @@ private struct Box {
     let said = ran.text
     let kinds = said.matches(of: /vigil-(copy|aside|ready|backup)-(\S+)/)
     if ran.end == .exited(0), let made = kinds.last, said.contains(/^[a-z ]+: \//) {
+      try hold(String(made.output.2.prefix(Self.hour.count)), Self.hour, "a name's time in UTC")
       try Data(made.output.2.utf8).write(to: timeFile(of: made.output.1))
     }
     return ran
@@ -269,21 +279,22 @@ private struct Box {
       try give("A stop", "systemctl stop"), "MainPID=0\nActiveState=inactive\n", "a stop")
   }
 
-  /// What Upgrade's look prints last of a binary of /opt/vigil or /root and a database of /var/lib, once it ended well.
-  func schemaLook(binary: String, database: String = "vigil") throws -> Substring? {
+  /// The lines that Upgrade's look prints of a binary of /opt/vigil or /root and a database of /var/lib, once it ended
+  /// well.
+  func schemaLook(binary: String, database: String = "vigil") throws -> [Substring]? {
     let ran = try attempt(
       "Upgrade", "same schema",
       [
         onThisMachine("/opt/vigil/bin/vigil.new;"): onThisMachine("\(binary);"),
         onThisMachine("/var/lib/vigil/vigil.db;"): onThisMachine("/var/lib/\(database)/vigil.db;"),
       ])
-    return ran.end == .exited(0) ? ran.text.split(separator: "\n").last : nil
+    return ran.end == .exited(0) ? ran.text.split(separator: "\n") : nil
   }
 
   /// Refuses a binary that has not the schema of a database.
   private func requireSameSchema(binary: String, database: String = "vigil") throws {
     try hold(
-      try schemaLook(binary: binary, database: database), "same schema",
+      try schemaLook(binary: binary, database: database), ["same schema"],
       "the look at \(binary) and \(database)")
   }
 
@@ -408,6 +419,8 @@ private struct Box {
     try run("rm synced")
     try give("The way back", "vigil-replaced")
     try requireFlushed("\(machine.path)/opt/vigil/bin/vigil.new")
+    let kept = try run("ls opt/vigil/bin/vigil-replaced-\(Self.hour)*")
+    try hold(kept.end, .exited(0), "the replaced binary under a time in UTC, \(kept.text)")
     try hold(try installed(), "# the old one\n", "the binary after the way back")
     try give("The way back", "reset-failed")
   }
@@ -472,7 +485,7 @@ private struct RunbookCommandsTests {
         echo 'DROP INDEX findings_open;
         CREATE INDEX findings_open ON findings(project_id) WHERE state IS NOT NULL;' > changes
         """)
-      #expect(try box.schemaLook(binary: "/opt/vigil/bin/vigil.new") == "another schema")
+      #expect(try box.schemaLook(binary: "/opt/vigil/bin/vigil.new")?.last == "another schema")
       try box.stop()
       try box.give("Upgrade", "copy=")
       try box.give("Restore", "aside=")
@@ -490,9 +503,11 @@ private struct RunbookCommandsTests {
       try await box.store(3, key: try box.createProject())
 
       let copy = try box.made("copy").lastPathComponent
-      #expect(try box.schemaLook(binary: "/root/\(copy)/vigil") == "another schema")
+      #expect(try box.schemaLook(binary: "/root/\(copy)/vigil")?.last == "another schema")
       let first = try pageCommand("vigil-replaced")
-      #expect(first.prose.contains("After `another schema` nothing below is done"))
+      #expect(
+        first.prose.hasPrefix("Where this upgrade put a folder aside, nothing below is done:"),
+        "\(first.prose)")
       try box.stop()
       try box.give("Restore", "aside=")
       try box.putInPlace(aside, binary: "/root/\(copy)/vigil")
@@ -502,19 +517,33 @@ private struct RunbookCommandsTests {
     }
   }
 
-  /// What was not compared is neither the same nor another.
+  /// What was not compared is neither the same nor another, and what differs is printed: an index that somebody made by
+  /// hand is told by it from a schema that a binary cannot use.
   @Test(arguments: [
-    ("sqlite3 var/lib/vigil/vigil.db 'PRAGMA user_version = 2'", "another schema"),
-    ("sqlite3 var/lib/vigil/vigil.db 'ALTER TABLE lines ADD COLUMN more TEXT'", "another schema"),
-    ("sqlite3 var/lib/vigil/vigil.db 'DROP INDEX findings_fixed'", "another schema"),
+    ("sqlite3 var/lib/vigil/vigil.db 'PRAGMA user_version = 2'", ["< 2", "> 1"]),
+    (
+      "sqlite3 var/lib/vigil/vigil.db 'DROP INDEX findings_fixed'",
+      ["> CREATE INDEX \"findings_fixed\""]
+    ),
+    (
+      "sqlite3 var/lib/vigil/vigil.db 'CREATE INDEX by_hand ON lines(at)'",
+      ["< CREATE INDEX by_hand ON lines(at)"]
+    ),
     ("rm opt/vigil/bin/vigil", nil),
     ("systemctl stop vigil; rm var/lib/vigil/vigil.db", nil),
   ])
-  func aLookTellsAnotherSchemaFromAFailure(_ change: String, _ said: Substring?) async throws {
-    try await withBox { box, _ in
-      #expect(try box.schemaLook(binary: "/opt/vigil/bin/vigil") == "same schema")
-      try box.run(change)
-      #expect(try box.schemaLook(binary: "/opt/vigil/bin/vigil") == said)
+  func aLookTellsAnotherSchemaFromAFailure(_ change: String, _ differing: [String]?) async throws {
+    // a shell that ends at a command that fails does not end at the difference
+    try await withBox(isStrict: true) { box, _ in
+      #expect(try box.schemaLook(binary: "/opt/vigil/bin/vigil") == ["same schema"])
+      let changed = try box.run(change)
+      #expect(changed.end == .exited(0), "\(changed.text)")
+      let said = try box.schemaLook(binary: "/opt/vigil/bin/vigil")
+      #expect(said?.last == (differing == nil ? nil : "another schema"))
+      for line in differing ?? [] {
+        let isPrinted = said?.contains { $0.hasPrefix(line) }
+        #expect(isPrinted == true, "\(line) is not in \(said ?? [])")
+      }
     }
   }
 
@@ -539,6 +568,8 @@ private struct RunbookCommandsTests {
       } else {
         let made = try box.give("Backup", "VACUUM INTO")
         let backup = try box.made("backup")
+        let flushed = try box.run("cat synced").text
+        #expect(flushed.contains("\(backup.path)/blobs.tar.gz\n"), "\(flushed)")
         #expect(made == "backed up: \(backup.path) with vigil old\n")
         let left = try FileManager.default.contentsOfDirectory(atPath: box.state.path)
           .filter { $0.hasPrefix("backup-") }
@@ -632,7 +663,7 @@ private struct RunbookCommandsTests {
       #expect(try box.installed() == "# the old one\n")
       let rename = try pageCommand("--no-copy /var/lib/vigil-ready")
       #expect(
-        rename.prose.contains("goes back by The way back's first command"),
+        rename.prose.contains("goes back by The way back's `ln` command"),
         "the page gives the copy its name before its binary is in place: \(rename.prose)")
 
       // a folder that holds anything is neither replaced nor taken for the copy's, and is put aside by the same steps
@@ -700,8 +731,19 @@ private struct RunbookCommandsTests {
       #expect(ran.end == .exited(1))
       #expect(!ran.text.contains("backed up"), "\(ran.text)")
       // a file that changed as it was read is no fault
-      try box.run("printf '#!/bin/sh\nexit 1\n' > bin/tar")
+      try box.run("printf '#!/bin/sh\necho archive; exit 1\n' > bin/tar")
       #expect(try box.give("Backup", "VACUUM INTO").contains("backed up: "))
+      // the shell ends with tar's own 1 where the archive's file cannot be made: here its name, as soon as the binary is
+      // copied, is a link into a folder that is not there
+      try box.run(
+        """
+        printf '#!/bin/sh\n/usr/bin/cp "$@" && ln -s /nowhere/archive "${3%%/*}/blobs.tar.gz"\n' > bin/cp
+        chmod +x bin/cp
+        """)
+      let unmade = try box.attempt("Backup", "VACUUM INTO")
+      #expect(unmade.text.contains("blobs.tar.gz: No such file"), "\(unmade.text)")
+      #expect(unmade.end == .exited(1))
+      #expect(!unmade.text.contains("backed up"), "\(unmade.text)")
     }
   }
 
@@ -764,6 +806,37 @@ private struct RunbookCommandsTests {
       try box.give("Restore", "aside=")
       #expect(try box.batches(in: try box.made("aside")) == 2)
     }
+  }
+
+  /// A Ctrl-C ends the look for such a process before it has said anything, which is no word that there is none.
+  @Test func nothingIsCopiedOrPutAsideWhereTheLookForAProcessWasEnded() async throws {
+    try await withBox { box, _ in
+      try box.stop()
+      try box.run("printf '#!/bin/sh\nkill $PPID\n' > bin/find")
+      let before = try box.folders()
+      for (section, part) in [("Upgrade", "copy="), ("Restore", "aside=")] {
+        let ran = try box.attempt(section, part)
+        #expect(ran.end != .exited(0), "\(section): \(ran.text)")
+        #expect(try box.folders() == before, "\(section)")
+      }
+    }
+  }
+
+  /// A connection that breaks before a command's answer leaves its reader with no word that it was done, and the folder
+  /// that it renamed holds the only database.
+  @Test(arguments: [
+    "a vigil-copy-, vigil-ready- or vigil-backup-<time> that it began is deleted, and it is given again",
+    "A vigil-aside-<time> is never deleted for this, as it is the database itself",
+    "where the vigil-ready-<time> is gone, it was done",
+  ])
+  func thePageNamesWhatIsDeletedOnceACommandGaveNoAnswer(_ rule: String) throws {
+    #expect(try words(of: "RUNBOOK.md").contains(rule))
+  }
+
+  /// The look at a schema compares no JSON: the page finds a change of it by the words that server/SPEC.md has its commit say.
+  @Test(arguments: ["RUNBOOK.md", "server/SPEC.md"])
+  func aChangeOfStoredJSONIsFoundByItsCommitsWords(_ document: String) throws {
+    #expect(try words(of: document).contains("former JSON is not read"))
   }
 
   /// A backup of a file that took the lost one's place says that it was made, and lacks what vigil stored since.
@@ -873,7 +946,7 @@ private struct RunbookCommandsTests {
         /'[^']*'/, with: "''"
       )
       .replacing("\\\n", with: " ")
-      for command in ofRoot.split(separator: /&&|\|\||[;\n{}]|\$\(/).map(String.init) {
+      for command in ofRoot.split(separator: /&&|\|\||[;\n{}]|\$\(|<\(/).map(String.init) {
         let words = command.split(whereSeparator: \.isWhitespace)
         let isNamed = words.contains { word in
           ["/var/lib/", "$ready", "$aside", "$database"].contains { word.contains($0) }
@@ -884,6 +957,8 @@ private struct RunbookCommandsTests {
       }
       for redirect in ofRoot.matches(of: /(?:^|[^<>&])[<>]\s*"?([^\s"&);]+)/) {
         let target = redirect.output.1
+        // `<(` names no file: what it runs was looked at above
+        if target.hasPrefix("(") { continue }
         let ofRootsOwn = ["/root/", "$copy/", "$backup/", "$made/"]
         if target == "/dev/null" || ofRootsOwn.contains(where: { target.hasPrefix($0) }) {
           continue
