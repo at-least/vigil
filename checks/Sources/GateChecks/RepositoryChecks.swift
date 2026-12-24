@@ -244,10 +244,14 @@ func otherSymbolFileNames(_ files: [RepositoryFile]) -> [Finding] {
 /// token among them: an `Authorization` header as a word of `-H`, or kept in a variable or first in a list, from where it
 /// becomes one; curl's own word for a token; and a key's variable that is set among the words of another program.
 ///
-/// It reads one line, and those that a `\` joins to it, and knows no shell. So it does not tell a header that a function
-/// takes and gives on, a list of words that goes on over lines, a key's variable by another name, one that another program
-/// than those of `programsThatSet` is given, a separator that no blank or quote shows (`$(…)`, `{ …; }`), or a program
-/// whose name stands in a variable.
+/// It reads one line, and those that a `\` joins to it, up to `longestLine` before the variable, and knows no shell. So it
+/// does not tell a header that a function takes and gives on, a list of words that goes on over lines, a key's variable by
+/// another name, one that another program than those of `programsThatSet` is given, or a program whose name stands in a
+/// variable; and `environment:` anywhere before the variable clears it.
+///
+/// It may refuse a sound line too, as it takes neither `$(…)`, `` `…` ``, `>(…)` nor `{ …; }` for a command of its own, and
+/// a word that is a program's name for that program wherever the command has it. Such a line is written in two: the inner
+/// command first, on a line of its own, its output kept in a file or a variable that the second one takes.
 func keysInWords(_ files: [RepositoryFile]) -> [Finding] {
   let why =
     "puts a key in a program's words, which every user of the machine can read while it runs: "
@@ -270,9 +274,7 @@ func keysInWords(_ files: [RepositoryFile]) -> [Finding] {
         programWhoseWordsSet(name, at: start, in: file.bytes).map {
           (
             start,
-            "\(name) is set among the words of \($0): set it for the program itself (\(name)=… <program>, with no env "
-              + "before it; docker takes its own by -e \(name) alone), or have it read from the input: "
-              + "IFS= read -r \(name) && export \(name)"
+            "\(name) is set among the words of \($0.program): write \($0.fix(name))"
           )
         }
       }
@@ -301,56 +303,113 @@ private func wayToBeAWord(headerAt start: Int, in bytes: [UInt8]) -> String? {
   let after = String(
     decoding: bytes[start...].dropFirst("authorization:".count).prefix(10), as: UTF8.self)
   guard after.contains(/^\\?\s*bearer/.ignoresCase()),
-    before.contains(/(?:[^=!]=\s*(?:\$?["'])?|\[\s*["'])$/)
+    before.contains(/(?:[^=!]=\s*(?:\$?["'])?|\[\s*["']|=\(\s*(?:\$?["'])?)$/)
   else { return nil }
   return "a header is kept in a variable or a list, from where it becomes a word"
 }
 
-/// The programs that set a variable for another by their words, or have a shell run them.
-private let programsThatSet = "env|ssh|docker|sudo|systemd-run"
-
-/// The program among whose words the variable `name` is set at `start`; nil where it is set for the program itself.
-private func programWhoseWordsSet(_ name: String, at start: Int, in bytes: [UInt8]) -> String? {
-  // the line, with those before it that a backslash goes on from
-  let lines = String(decoding: bytes[..<start].suffix(400), as: UTF8.self)
-    .replacing("\\\n", with: " ").split(separator: "\n", omittingEmptySubsequences: false)
-  let value = String(
-    decoding: bytes[start...].dropFirst(name.utf8.count + 1).prefix(2), as: UTF8.self)
-  return programThatSets(after: lines.last ?? "", isExpanded: value.contains(/^"?\$/))
+/// A program that sets a variable for another by its words, or has a shell run them.
+private struct ProgramThatSets: Sendable {
+  let program: String
+  /// How the variable of a name is handed on instead, with the program's words free of it.
+  let fix: @Sendable (_ name: String) -> String
 }
 
-/// The program whose words the end of `before` stands in. `isExpanded` is whether a shell puts the value there, which in
-/// single quotes is not the shell that reads this line but the one that is handed what the quotes hold.
-private func programThatSets(after before: Substring, isExpanded: Bool) -> String? {
+private let programsThatSet = [
+  ProgramThatSets(program: "env") { "\($0)=… <program>" },
+  ProgramThatSets(program: "docker") { "\($0)=… docker run -e \($0) …" },
+  ProgramThatSets(program: "sudo") { "\($0)=… sudo --preserve-env=\($0) <program>" },
+  ProgramThatSets(program: "systemd-run") { "\($0)=… systemd-run -E \($0) <program>" },
+  // its own environment stays on this machine
+  ProgramThatSets(program: "ssh") {
+    "ssh <host> 'IFS= read -r \($0) && export \($0) && <program>' <<<\"$\($0)\""
+  },
+]
+
+/// A line is read from its start, and from this many bytes before the variable where it is longer, which none is that
+/// anybody wrote.
+private let longestLine = 1 << 16
+
+/// The program among whose words the variable `name` is set at `start`; nil where it is set for the program itself.
+private func programWhoseWordsSet(_ name: String, at start: Int, in bytes: [UInt8])
+  -> ProgramThatSets?
+{
+  let (lineEnd, backslash) = (UInt8(ascii: "\n"), UInt8(ascii: "\\"))
+  var first = start
+  while first > 0, start - first < longestLine,
+    bytes[first - 1] != lineEnd || (first > 1 && bytes[first - 2] == backslash)
+  { first -= 1 }
+  let line = String(decoding: bytes[first..<start], as: UTF8.self).replacing("\\\n", with: " ")
+  let value = String(
+    decoding: bytes[start...].dropFirst(name.utf8.count + 1).prefix(8), as: UTF8.self)
+  return programThatSets(after: line, value: value)
+}
+
+/// The program whose words the end of `before` stands in, where `value` comes next. A value that the shell which reads
+/// this line hands on as it stands, in single quotes or behind a `\`, is judged as the shell reads it that it is handed to.
+private func programThatSets(after before: String, value: String) -> ProgramThatSets? {
   var quote: Character?
   // what follows the last separator that is not quoted, and what follows the quote that is open
   var command = before.startIndex
   var quoted = before.startIndex
+  // the command that a `<(` stands in, which goes on after its `)`
+  var outer: String.Index?
+  // whether the word of a `<<<` is being read, which is the input and no word
+  var isInput = false
   var at = before.startIndex
   while at < before.endIndex {
     let next = before.index(after: at)
+    let rest = before[at...]
     switch (before[at], quote) {
     case ("\\", nil), ("\\", "\""):
       at = next < before.endIndex ? before.index(after: next) : next
       continue
     case ("'", nil), ("\"", nil): (quote, quoted) = (before[at], next)
     case (let ending, let open?) where ending == open: quote = nil
-    case (";", nil), ("|", nil): command = next
-    case ("&", nil) where before[next...].first == "&": command = before.index(after: next)
+    case ("<", nil) where rest.hasPrefix("<<<"):
+      isInput = true
+      at = rest.dropFirst(3).firstIndex { $0 != " " } ?? before.endIndex
+      continue
+    case ("<", nil) where rest.hasPrefix("<("):
+      (outer, command) = (command, before.index(after: next))
+    case (")", nil):
+      if let resumed = outer { (command, outer) = (resumed, nil) }
+    case (" ", nil): isInput = false
+    case (";", nil), ("|", nil): (command, isInput) = (next, false)
+    // no `>&`, `<&` or `&>`, and no `&output` of Swift's
+    case ("&", nil)
+    where !(before[..<at].last.map { "<>".contains($0) } ?? false)
+      && (before[next...].first.map { " &".contains($0) } ?? true):
+      (command, isInput) = (next, false)
     default: break
     }
     at = next
   }
-  if quote == "'", isExpanded { return programThatSets(after: before[quoted...], isExpanded: true) }
+  guard !isInput else { return nil }
+  if quote == "'", value.contains(/^[\\"]*\$/) {
+    return programThatSets(after: String(before[quoted...]), value: value)
+  }
+  if quote == "\"", value.contains(/^(?:\\")?\\\$/) {
+    return programThatSets(
+      after: unescaped(String(before[quoted...])), value: unescaped(value))
+  }
   let words = String(before[command...])
   // what a function is given as the environment is no word
-  guard !words.contains("environment:"),
-    let pattern = try? Regex(
-      #"(?:^|[^.\w])(?:(\#(programsThatSet))\b|((?:ba|da|z|k)?sh)\b["',\s]+(?:-\w+["',\s]+)*-\w*c\b)"#
-    ),
-    let found = words.firstMatch(of: pattern)
-  else { return nil }
-  return (found.output[1].substring ?? found.output[2].substring).map(String.init)
+  guard !words.contains("environment:") else { return nil }
+  // a name before `:` or `=` is a variable's or an argument's
+  for word in words.matches(of: /(?:^|[^.\w])([a-z]+(?:-run)?)\b(?!\s*[:=])/) {
+    if let known = programsThatSet.first(where: { $0.program == word.output.1 }) { return known }
+  }
+  // an option may take a word of its own, as `-o pipefail` does
+  let ofAShell =
+    /(?:^|[^.\w])((?:ba|da|z|k)?sh)\b["',\s]+(?:[-+]+\w[\w-]*["',\s]+(?:[^\-+\s"',][^\s"',]*["',\s]+)?)*-\w*c\b/
+  guard let shell = words.firstMatch(of: ofAShell).map({ String($0.output.1) }) else { return nil }
+  return ProgramThatSets(program: shell) { "\($0)=… \(shell) -c '<program>'" }
+}
+
+/// What double quotes make of `text`.
+private func unescaped(_ text: String) -> String {
+  text.replacing(/\\([\\"$`])/) { $0.output.1 }
 }
 
 // MARK: - The notices
