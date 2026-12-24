@@ -46,7 +46,7 @@ extension Routes {
         "POST \(tool.path) takes its parameters as the body's JSON object, not in the URL")
     }
     return try await withBody(
-      of: request, upTo: agentCallLimitBytes, share: .keyed,
+      of: request, upTo: agentCallLimitBytes, owner: .keyed,
       pastLimit:
         "the body is past \(agentCallLimitBytes) bytes, more than any \(tool.name.rawValue) holds"
     ) { sent in

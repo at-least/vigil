@@ -22,7 +22,7 @@ struct Routes: Sendable {
   static let routes: [(method: HTTPRequest.Method, path: String)] = [
     (.get, "/health"), (.post, sendRecordsPath), (.post, getSettingsPath),
     (.post, sendServerRecordsPath), (.post, getServerSettingsPath), (.post, "/mcp"),
-    (.post, "/api/v1/symbols"),
+    (.post, symbolsPath),
     (.post, "/api/v1/releases"), (.post, "/v1/batches"),
   ]
 
@@ -52,7 +52,7 @@ struct Routes: Sendable {
       case (.post, "/mcp"):
         let token = try await token(request, scope: .agent)
         return try await naming(token: token) { try await mcp(request, token: token) }
-      case (.post, "/api/v1/symbols"):
+      case (.post, symbolsPath):
         let token = try await token(request, scope: .ci)
         return try await naming(token: token) { try await uploadSymbolFile(request) }
       case (.post, "/api/v1/releases"):
@@ -140,13 +140,26 @@ struct Routes: Sendable {
     }
   }
 
-  /// The journal's line of a body that was not read whole, none of one past its route's limit.
-  func say(_ end: BodyEnd, path: String) async {
-    guard let line = BodyNotRead(end, path: path),
-      let calls = await strangersCalls.count(
-        .body(line.msg, line.share), at: clock().rawValue / 1_000_000)
-    else { return }
-    journal(line.of(calls: calls))
+  /// The journal's line of a body that was not read whole, of the project or the token it came with. One past its route's
+  /// limit has none here: it is refused for what it is, as `Refused` says.
+  func say(_ end: BodyEnd, path: String, project: String? = nil, token: String? = nil) async {
+    let second = clock().rawValue / 1_000_000
+    switch end {
+    case .pastLimit:
+      return
+    case .cutOff(let read):
+      guard let calls = await strangersCalls.count(.body(.cutOff), at: second) else { return }
+      journal(BodyNotRead(msg: .cutOff, path: path, bytes: read, calls: calls))
+    case .tooSlow(let read):
+      guard let calls = await strangersCalls.count(.body(.tooSlow), at: second) else { return }
+      journal(BodyNotRead(msg: .tooSlow, path: path, bytes: read, calls: calls))
+    case .noRoom(let asked, let share, let isProjectAtItsHalf):
+      guard let calls = await strangersCalls.count(.noRoom(share), at: second) else { return }
+      journal(
+        BodyNoRoom(
+          path: path, bytes: asked, share: share, isProjectAtItsHalf: isProjectAtItsHalf,
+          project: project, token: token, calls: calls))
+    }
   }
 
   /// The journal's line of a refusal. One that whoever likes makes as many of as they like has one a second at most, as
@@ -154,7 +167,7 @@ struct Routes: Sendable {
   func refused(_ request: Request, _ error: APIError) async {
     let path = request.uri.path
     if let end = error.bodyEnd {
-      await say(end, path: path)
+      await say(end, path: path, project: error.project, token: error.token)
       return
     }
     let project = error.project ?? request.parameter("project")
@@ -176,7 +189,9 @@ struct Routes: Sendable {
     if error.isAStrangers {
       guard
         let calls = await strangersCalls.count(
-          .refused(line.msg, status: line.status), at: clock().rawValue / 1_000_000)
+          .refused(
+            line.msg, status: line.status, path: ownPaths.contains(path) ? path : nil,
+            project: error.project), at: clock().rawValue / 1_000_000)
       else { return }
       line.calls = calls
     }
@@ -188,6 +203,9 @@ struct Routes: Sendable {
 private let ingestPaths = [
   sendRecordsPath, getSettingsPath, sendServerRecordsPath, getServerSettingsPath,
 ]
+
+/// The paths of vigil's own routes, the tools' among them.
+private let ownPaths = Routes.routes.map(\.path) + tools.map(\.path)
 
 struct Refused: JournalEvent {
   /// Whose call it was: an app's or a server's, or an agent's or CI's.
@@ -207,8 +225,9 @@ struct Refused: JournalEvent {
   var project: String?
   /// The token's name.
   var token: String?
-  /// On the lines of a caller with no key or token that vigil knows, or with a key of the other kind: how many calls of
-  /// one `msg` and `status` were refused since the line before this one, this one among them. The rest says the newest.
+  /// On the lines of a caller that may be anybody (`APIError.isAStrangers`): how many calls of one kind
+  /// (`StrangersCalls.Kind.refused`) were refused since the line before this one, this one among them. The rest says the
+  /// newest.
   var calls: Int?
 }
 

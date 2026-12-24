@@ -41,7 +41,7 @@ extension Routes {
     let time = clock()
     let project = try await admitCaller(request, kind: .server, at: time)
     return try await naming(project: project.slug) {
-      try await withBatch(of: request, share: .keyed) { body in
+      try await withBatch(of: request, owner: .keyed) { body in
         let answer = await oneRPCAnswer(
           verb: request.method.rawValue, path: request.uri.path, body: body,
           signedOut: NoSignedOutServerMethod(),

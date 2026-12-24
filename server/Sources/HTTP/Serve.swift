@@ -23,9 +23,7 @@ public func serve(
     responder: CallbackResponder { (request: Request, _: BasicRequestContext) in
       await api.respond(to: request)
     },
-    server: .http1(
-      configuration: HTTP1Channel.Configuration(
-        additionalChannelHandlers: [BodyTime()], idleTimeout: idleTimeout)),
+    server: .http1(configuration: channelConfiguration()),
     configuration: ApplicationConfiguration(
       address: .hostname(host, port: port),
       availableConnectionsDelegate: OpenConnections(clock: clock)),

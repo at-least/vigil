@@ -1,5 +1,6 @@
 import Foundation
 import HTTPTypes
+import HummingbirdCore
 import NIOCore
 import NIOEmbedded
 import NIOHTTPTypes
@@ -26,20 +27,26 @@ private final class Reader: ChannelInboundHandler {
   }
 }
 
+/// The time that went on at a connection.
+private final class Passed {
+  var time = TimeAmount.zero
+}
+
 /// One connection, whose time goes on as the test says.
 private struct Connection {
   let channel = EmbeddedChannel()
   let reader = Reader()
+  let passed = Passed()
 
   init() throws {
     try channel.pipeline.syncOperations.addHandlers([BodyTime(), reader])
     try channel.connect(to: SocketAddress(ipAddress: "127.0.0.1", port: 1)).wait()
   }
 
-  func head() throws {
+  func head(_ path: String = "/mcp") throws {
     try channel.writeInbound(
       HTTPRequestPart.head(
-        HTTPRequest(method: .post, scheme: "http", authority: "vigil", path: "/mcp")))
+        HTTPRequest(method: .post, scheme: "http", authority: "vigil", path: path)))
   }
 
   func body(_ bytes: Int) throws {
@@ -57,6 +64,7 @@ private struct Connection {
 
   func pass(_ time: TimeAmount) {
     channel.embeddedEventLoop.advanceTime(by: time)
+    passed.time = passed.time + time
   }
 }
 
@@ -80,9 +88,45 @@ func aBodyThatBringsTooLittleInAStretchIsEndedAndItsConnectionClosesBehindTheAns
   #expect(!connection.channel.isActive)
 }
 
-@Test func aBodyMayTakeAsLongAsItLikesAtTheLeastRateAndIsEndedWhereItStalls() throws {
+/// A body is whole within its whole time, however much it brings, so none holds its room for longer.
+@Test func aBodyIsEndedAtItsWholeTimeHoweverMuchItBrings() throws {
   let connection = try Connection()
   try connection.head()
+  while connection.passed.time + bodyStretch < wholeBodyTime {
+    try connection.body(leastOfAStretch * 10)
+    connection.pass(bodyStretch)
+  }
+  try connection.body(leastOfAStretch * 10)
+  connection.pass(wholeBodyTime - connection.passed.time - aMoment)
+  #expect(connection.reader.tooSlow == 0)
+  connection.pass(aMoment)
+  #expect(connection.reader.tooSlow == 1)
+  #expect(connection.channel.isActive)
+  try connection.answer()
+  #expect(!connection.channel.isActive)
+}
+
+/// The next body on the connection has a whole time of its own.
+@Test func aBodyThatEndedInItsWholeTimeLeavesTheNextItsOwn() throws {
+  let connection = try Connection()
+  for _ in 0..<3 {
+    try connection.head()
+    for _ in 0..<4 {
+      try connection.body(leastOfAStretch)
+      connection.pass(bodyStretch)
+    }
+    try connection.end()
+    try connection.answer()
+    connection.pass(bodyStretch)
+  }
+  #expect(connection.channel.isActive)
+  #expect(connection.reader.tooSlow == 0)
+}
+
+/// A symbol file is large and takes no room: it may take as long as it likes at the least rate, and is ended where it stalls.
+@Test func aSymbolFileHasTheLeastRateAloneAndIsEndedWhereItStalls() throws {
+  let connection = try Connection()
+  try connection.head("/api/v1/symbols?project=shop")
   for _ in 0..<100 {
     try connection.body(leastOfAStretch)
     connection.pass(bodyStretch)
@@ -111,6 +155,24 @@ func aBodyThatBringsTooLittleInAStretchIsEndedAndItsConnectionClosesBehindTheAns
   try connection.answer()
   #expect(connection.channel.isActive)
   try connection.body(leastOfAStretch * 10)
+  connection.pass(bodyStretch - aMoment)
+  #expect(connection.channel.isActive)
+  connection.pass(aMoment)
+  #expect(!connection.channel.isActive)
+  #expect(connection.reader.tooSlow == 0)
+}
+
+/// An answer given just before the body's whole time is over is read by a caller that still sends: the stretch is whole.
+@Test func whatStillComesOfABodyAnsweredLateHasItsStretchPastTheWholeTime() throws {
+  let connection = try Connection()
+  try connection.head()
+  while connection.passed.time + bodyStretch < wholeBodyTime {
+    try connection.body(leastOfAStretch)
+    connection.pass(bodyStretch)
+  }
+  try connection.body(leastOfAStretch)
+  connection.pass(wholeBodyTime - connection.passed.time - aMoment)
+  try connection.answer()
   connection.pass(bodyStretch - aMoment)
   #expect(connection.channel.isActive)
   connection.pass(aMoment)
@@ -156,6 +218,17 @@ func aBodyThatBringsTooLittleInAStretchIsEndedAndItsConnectionClosesBehindTheAns
   #expect(connection.reader.tooSlow == 0)
   connection.pass(aMoment)
   #expect(connection.reader.tooSlow == 1)
+}
+
+/// What `serve` gives each connection: a time of its own for the bodies on it, and the idle time.
+@Test func eachConnectionHasABodyTimeOfItsOwnAndTheIdleTime() throws {
+  let configuration = channelConfiguration()
+  #expect(configuration.idleTimeout == idleTimeout)
+  let handlers = [configuration, configuration].map {
+    $0.additionalChannelHandlers().compactMap { $0 as? BodyTime }
+  }
+  #expect(handlers.map(\.count) == [1, 1])
+  #expect(handlers[0].first !== handlers[1].first)
 }
 
 /// Caddy keeps a connection to vigil open for 2 minutes by its default, and sends a POST that vigil closes on no second time.

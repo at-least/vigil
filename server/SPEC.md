@@ -1113,8 +1113,12 @@ holds a connection: one more is answered 429 (`BUSY`) at once, which says that v
 one, `ingest: old format refused`, `api: refused` with the `token`'s name once it was read and the `project` the request
 named, `verdict`, `untracked`, `sweep`; `serve: caught up` once the start's passes ran), so a run can be explained from
 the journal. What a caller with no key or token that vigil knows, or with a project's key of the other kind, is refused has
-one line a second of each kind, with how many it stands for (`calls`), as journald drops every line of the unit, verdicts
-too, past its rate. A line past `longLineBytes` (Journal) has its texts cut where it is written, and one that is past what
+one line a second of each kind, as journald drops every line of the unit, verdicts too, past its rate. The kind is the
+`msg`, the `status`, the path where it is one of vigil's own routes and the project where the key is one's, so no
+stranger's refusal hides a release step's or another project's; that of a body not read whole is its `msg` alone, and the
+share where there was no room. A line stands for all of its kind since the line
+before it (`calls`), however long ago that was, and says the newest's words; those that no line has said when vigil stops are
+said by none. A line past `longLineBytes` (Journal) has its texts cut where it is written, and one that is past what
 journald takes as one entry even so (`maxLineBytes`) keeps its `time`, `level` and `msg`. No line holds a
 character that a terminal acts on: it is written through what an answer is (`shownJSON`). Every line on stdout is JSON with `time` (UTC to the millisecond, `2026-12-11T07:27:18.123Z`, so the lines
 of one second keep their order), `level` and `msg`; a line the journal does not take (a full disk, a reader gone) is
@@ -1142,28 +1146,40 @@ none).
   app binary holds shuts out no server), from an actor `serve` owns; the first refusal of a second is logged.
 - One type reads every request's body (`Bodies` in server/Sources/HTTP/Bodies.swift), up to the bound of its route, whose
   words name it, and ends it in one of five ways: its bytes, past the bound (400), cut off, too slow, or no room for it.
-  - The bytes held at once are bounded in two shares, `appBytesHeld` for the apps' keys and `keyedBytesHeld` for the calls
-    with a server's key or a token, so a flood with the key any app binary holds shuts out no server, agent or release
-    step. A body takes its room before it is read, by the length it declares or else its route's bound, a gzipped one what
-    it says that it inflates to as well, and gives it back once its answer is made. One there is no room for is answered
-    429 (`BUSY`, `Retry-After` as the rate limit's) unread, but for a gzipped one whose inflated size is what does not fit:
-    the stream says that size at its end alone. The body of `/v1/batches` is dropped part by part and takes the
-    least a body takes (`leastBytesHeld`). Whoever has an app's key, or sends to that route, can still hold the apps' share
-    with bodies as slow as is allowed: what the bounds save is the server, its other callers and what is stored. A symbol file takes no room of either share, as one may be larger than both:
-    `symbolFileLimitBytes` bounds one, and nothing how many are sent at once.
-  - A body brings `leastBodyBytesPerSecond` over each `bodyStretch` at the least. One that does not, and one the caller
-    ends before its declared end, is answered 408 (`INCOMPLETE_BODY`), and the connection of the first is closed. A stop
-    leaves a body one stretch more, so it ends within the unit's `TimeoutStopSec`; what still comes of a body whose
-    request is answered has as long.
-  - An SDK drops a batch on 400 alone, so it keeps one answered 429 or 408 and sends it again by its backoff. A CI step's
+  - The bytes held at once are bounded in three shares: `appBytesHeld` for the apps' keys, `keyedBytesHeld` for the calls
+    with a server's key or a token, and `oldFormatBytesHeld` for `/v1/batches`, which asks for no key. So a flood with the key any
+    app binary holds shuts out no server, agent or release step, and one of bodies sent with no key takes no room from anyone who has a key. The apps
+    of one project hold `appBytesHeldOfAProject` at the most, so the key of one app shuts out that project's apps alone.
+  - A body takes its room as it comes and never by the length it declares, which costs its caller nothing to say:
+    `leastBytesHeld` before it is read, and as much again each time it has brought more than it holds. A gzipped one takes
+    what it says that it inflates to before a byte of that is made, which the stream says at its end alone. A body gives
+    its room back once its answer is made. One that finds none, in its midst too, is answered 429 (`BUSY`, `Retry-After` as
+    the rate limit's). The body of `/v1/batches` is dropped part by part and takes `leastBytesHeld` alone; that route answers
+    400 however its body ends, so that the build which sends there drops the batch. A symbol file takes no room of any
+    share, as one may be larger than all: `symbolFileLimitBytes` bounds one, and nothing how many are sent at once.
+  - A body brings `leastBodyBytesPerSecond` over each `bodyStretch` at the least, and is whole within `wholeBodyTime`, but
+    for a symbol file, which needs a token, holds no room and may be large. One that fails either, and one the caller
+    ends before its end, is answered 408 (`INCOMPLETE_BODY`), and the connection of the first is closed. A stop
+    leaves a body one stretch more, a symbol file too, so it ends within the unit's `TimeoutStopSec`; what still comes of a
+    body whose request is answered has as long.
+  - What a stranger can still do: with the key of one app, keep that project's apps out; with the keys of two projects'
+    apps, keep all apps out, by `appBytesHeld / leastBytesHeld` connections that each send a head and no body, all sent anew in
+    each `bodyStretch`, by fewer that together bring `appBytesHeld` in each `wholeBodyTime`, or by gzipped bodies that
+    inflate to much (the comment on `appBytesHeld` has the sums); and with no key, by `maxConnections` connections that ask for nothing or read no answer, keep every
+    caller out. What the bounds save is the server's memory, its other callers and what is stored; an address that sends
+    too much is the proxy's to refuse.
+  - An SDK drops a batch on 400 alone, so it keeps one answered 429 or 408 and sends it again by its backoff, but at a
+    server's own stop: its SDK then sends what is left once more, within `Vigil.stopTimeout`, gives up what does not go, and says on
+    standard error how much that was. A CI step's
     curl ends with the answer printed and does not send again: the step is run again. An agent reads the words and when to
     ask again in the error shape, over MCP as an HTTP status too, as none of it is an answer to a request of JSON-RPC's.
   - Each of the last three ends is a notice of its own (`body: cut off`, `body: too slow`, `body: no room`), never an
     `api: unexpected`: it is the caller's or the network's doing.
-- At most `maxConnections` connections are open at once, more than both shares' bodies hold, so `/health` answers the
-  box's own check while those are all being read. Past them vigil accepts none: a caller, that check among them, waits
+- At most `maxConnections` connections are open at once, more than all shares' bodies and the calls of `/health` that wait
+  hold, so `/health` answers the box's own check while those are all being read. Past them vigil accepts none: a caller, that check among them, waits
   unanswered until one closes, and the journal says `serve: connections full`. One with no request on it, or with a head
-  that does not end, is closed after `idleTimeout`, longer than Caddy keeps one open to vigil between two requests.
+  that does not end, is closed after `idleTimeout`, longer than Caddy keeps one open to vigil between two requests; one
+  whose caller does not read its answer stays open until that caller closes it.
 - A report's release is the one it names (an exit record's planted release, a diagnostic's own version and build),
   and the launch's when it names none (a version or a build left out or empty).
 - A production batch or settings call adds its install to `release_installs`; the `liveInstalls`th distinct install
@@ -1232,8 +1248,8 @@ none).
   dump is read up to `maxFramesPerException` frames an exception (the JVM's MaxJavaStackTraceDepth) and `maxCauses` causes, and only a cause's
   first `... N more` copies frames, those of one trace `copiedBytesPerByte` times the bytes of its frame lines read so
   far at the most, so what a report allocates grows with its bytes and no faster. `... N more` stands for the outermost
-  frames of the exception before it, so a cause copies only from one whose frames are all here; one that a bound cut, or
-  whose own `... N more` could not be followed, lacks its outermost, and so does the cause after it that would copy them
+  frames of the exception before it, so a cause copies only from one whose frames are all here; one that a bound cut, one
+  whose own `... N more` could not be followed, and one with a line that begins as a frame's and does not read as one, lacks its outermost or is not known to have them, and so does the cause after it that would copy them
   from it, which is shown and grouped with its own lines alone. The messages count for nothing in it,
   as a crash's frames, and so its group, would then turn on the length of what its message says. A build that gives the
   frames names of another length may still move where the copies stop, in a trace past the bound.
@@ -2058,8 +2074,8 @@ tests that hold it; an acceptance test is seen failing on a planted mutation bef
 dependencies are these and no other (held by the gate's manifest check, whose list a stage adds a package's URL to),
 each added by the stage that first needs it: zstd's own SwiftPM package (3), swift-syntax (6, in checks/ alone), OneRPC
 (7, in checks/ alone, which generates the API's code), OneSQLite (8), swift-collections (where an ordered accumulator is
-first written), Hummingbird 2, swift-http-types and swift-nio (named for the types of Hummingbird's and
-AsyncHTTPClient's answers that HTTP and Outbound read, and for the address of a caller in TracedServer),
+first written), Hummingbird 2, swift-http-types and swift-nio (HTTP takes its bytes, addresses, times and errors, and its channel's handlers, by which it bounds a
+body's time; Outbound the head and the bytes of AsyncHTTPClient's answers; TracedServer the address of a caller),
 swift-nio-extras (NIO's own, already built for Hummingbird: the parts of a request as they pass through a connection, by
 which HTTP bounds a body's time),
 swift-argument-parser and swift-crypto (SHA-256 of a token and a diagnostic; Apple's, already built for
@@ -2157,9 +2173,12 @@ What the server or an SDK needs is taken in this order:
    `tool-calls`, and the first tool, `logs`. Also `VigilHarness` and `AcceptanceTests`. Depends on 8.
    Tests: `aBatchSentAgainIsStoredOnce` (its lines, read with `logs`), `aLineOfAnUnknownSeverityIsLeftOut`,
    `aBurstPastTheRateLimitIsAnswered429`, `anOldSDKsBatchIsAnswered400SoItsBuildDropsIt`,
-   `aBatchPastTheBodyLimitIsRefused`, `aBodyPastItsShareOfTheRoomIsSentAgainLaterAndTheOtherShareIsWhole`,
+   `aBatchPastTheBodyLimitIsRefused`, `theAppsOfOneProjectFillTheirHalfOfTheRoomAndNoMore`,
+   `theAppsOfTwoProjectsFillTheirShareAlone`, `aBatchThatFindsNoRoomInItsMidstIsSentAgainLater`,
+   `slowBodiesOfTheGreatestDeclaredLengthLeaveABatchItsRoom`, `bodiesOfTheOldFormatInAnyNumberLeaveTheOthersTheirRoom`,
    `aBodyThatIsCutOffIsANoticeAndNoFailure`, `aStopEndsThoughBodiesStall`, `aConnectionPastTheMostWaitsForAnother`,
    `theMemoryOfAFloodOfBatchesIsItsShares`, `theWriterIsAskedOnceForAllTheCallsOfASecond`,
+   `healthAnswers429WhileAsManyCallsAsMayWaitForTheWriter`,
    `strangersRefusalsAreALineASecond`, `cliMistakesAreAnsweredInTheirWords`, `aToolsCallThatIsRedirectedIsFollowedNowhere`,
    `aSettingServeCannotStartOnIsRefusedNamingItAndItsFix`, `aPathWrittenWrongIsRefusedAndNeverMadeAnEmptyDatabase`,
    `initNamesWhatStandsWhereTheDatabaseIsWanted`, `projectCreateNeedsAPublicURLAppsCanReach`,
@@ -2178,7 +2197,6 @@ What the server or an SDK needs is taken in this order:
     of `tombstone.proto` it reads, at one AOSP tag: a package and its generated code for them would be most of the
     target), `Reports` (an exit record's crash, hang or kill; the ANR dump's main thread;
     a MetricKit diagnostic's crashed thread), `Symbolicate` (pure, given the symbol files' bytes), the worker, which
-   `healthAnswers429WhileAsManyCallsAsMayWaitForTheWriter`,
     logs how many frames had a symbol file and still got no name (so a reader's gap shows in production) and names
     each file that was there and could not be read, with why (`unreadable_files`), and each with names past what is
     read of one, by length, nesting, what they print or their own budget (`refused_names`), and the `event` tool. Depends on 2, 3, 10. Tests: recorded tombstones, ANR dumps and the iPhone payload; a tombstone

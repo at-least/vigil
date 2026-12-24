@@ -34,8 +34,9 @@ let package = Package(
     // Swift has no official HTTP server library; Hummingbird 2 on SwiftNIO, which the HTTP target imports, and
     // TracedServer, as a user's server does
     .package(url: "https://github.com/hummingbird-project/hummingbird.git", exact: "2.29.0"),
-    // the base of Hummingbird and AsyncHTTPClient, named for its types HTTP reads (a body past its limit, the bound
-    // port), Outbound does (an answer's headers, status and bytes) and TracedServer does (its caller's address)
+    // the base of Hummingbird and AsyncHTTPClient, named for its types: HTTP takes its bytes, its addresses, times and
+    // errors, and its channel's handlers, by which it bounds a body's time; Outbound an answer's head and bytes;
+    // TracedServer its caller's address
     .package(url: "https://github.com/apple/swift-nio.git", exact: "2.106.0"),
     // NIO's own companion, already built for Hummingbird: the parts of a request and of an answer as they pass through a
     // connection, which HTTP's time of a body reads
@@ -139,8 +140,8 @@ let package = Package(
     .target(
       name: "Journal",
       dependencies: [
-        .product(name: "VigilWire", package: "swift"),
         "Domain",
+        .product(name: "VigilWire", package: "swift"),
         .product(name: "Logging", package: "swift-log"),
       ],
       swiftSettings: strict),
@@ -168,6 +169,7 @@ let package = Package(
         "HTTP", "Domain", "VigilHarness",
         .product(name: "VigilWire", package: "swift"),
         .product(name: "HTTPTypes", package: "swift-http-types"),
+        .product(name: "HummingbirdCore", package: "hummingbird"),
         .product(name: "NIOCore", package: "swift-nio"),
         .product(name: "NIOEmbedded", package: "swift-nio"),
         .product(name: "NIOHTTPTypes", package: "swift-nio-extras"),

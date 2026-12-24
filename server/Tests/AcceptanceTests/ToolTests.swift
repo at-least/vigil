@@ -1,6 +1,7 @@
 import Foundation
 import Testing
 import VigilHarness
+import VigilServerWire
 import VigilWire
 
 @Test func everyRouteAnswersTheErrorShape() async throws {
@@ -65,25 +66,38 @@ import VigilWire
   }
 }
 
-/// A caller with no key vigil knows makes as many refusals as it likes: those of a second are one line, which says how
-/// many, the newest's path and why.
+/// A caller that may be anybody makes as many refusals as it likes: those of a second are one line, which says how many and
+/// is the newest's. Each of vigil's own routes has its own line, and each project whose key was sent, so none hides the
+/// refusal of a release step or of another project's app; the paths that are none of vigil's have one together, and a project
+/// that a request names makes none.
 @Test func strangersRefusalsAreALineASecond() async throws {
   try await withServer { server in
+    let shop = try await createProject(server, "shop")
+    let bank = try await createProject(server, "bank")
     struct Line: Decodable, Equatable {
       var msg: String
       var status: Int
       var path: String
+      var project: String?
       var calls: Int?
     }
+    let sendRecords = "/v1/SendRecords"
+    let sendServerRecords = "/" + VigilServerWire.API.SendServerRecords.path
+    var sent = 0
     func refuse(_ count: Int) async throws {
       for _ in 0..<count {
-        #expect(
-          try await server.send(
-            .post, "/v1/SendRecords", headers: [(name: "Authorization", value: "Bearer no key")],
-            body: Data("{}".utf8)
-          ).status == 401)
-        #expect(try await server.send(.get, "/nothing").status == 404)
-        #expect(try await server.send(.post, "/health").status == 405)
+        for (path, secret, status) in [
+          (sendRecords, "no key", 401), ("/mcp", "no key", 401),
+          ("/api/v1/symbols?project=named-\(sent)", "no key", 401),
+          (sendServerRecords, shop, 403), (sendServerRecords, bank, 403), ("/health", "", 405),
+        ] {
+          let answer = try await server.send(
+            .post, path, headers: [(name: "Authorization", value: "Bearer \(secret)")],
+            body: Data("{}".utf8))
+          #expect(answer.status == status, "\(path)")
+        }
+        #expect(try await server.send(.get, "/nothing/\(sent)").status == 404)
+        sent += 1
       }
     }
     try await refuse(10)
@@ -91,14 +105,25 @@ import VigilWire
     try await refuse(10)
     let lines = try server.journal().filter { $0.contains("refused") }
       .map { try JSONDecoder().decode(Line.self, from: Data($0.utf8)) }
-    let ofASecond = { (calls: Int) in
+    // the first of the second's: its words are its own, and it counts those of the second before that had no line
+    let ofASecond = { (calls: Int, newest: Int) in
       [
-        Line(msg: "ingest: refused", status: 401, path: "/v1/SendRecords", calls: calls),
-        Line(msg: "api: refused", status: 404, path: "/nothing", calls: calls),
+        Line(msg: "ingest: refused", status: 401, path: sendRecords, calls: calls),
+        Line(msg: "api: refused", status: 401, path: "/mcp", calls: calls),
+        Line(
+          msg: "api: refused", status: 401, path: "/api/v1/symbols", project: "named-\(newest)",
+          calls: calls),
+        Line(
+          msg: "ingest: refused", status: 403, path: sendServerRecords, project: "shop",
+          calls: calls),
+        Line(
+          msg: "ingest: refused", status: 403, path: sendServerRecords, project: "bank",
+          calls: calls),
         Line(msg: "api: refused", status: 405, path: "/health", calls: calls),
+        Line(msg: "api: refused", status: 404, path: "/nothing/\(newest)", calls: calls),
       ]
     }
-    #expect(lines == ofASecond(1) + ofASecond(10), "\(lines)")
+    #expect(lines == ofASecond(1, 0) + ofASecond(10, 10), "\(lines)")
   }
 }
 

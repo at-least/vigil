@@ -31,11 +31,15 @@ actor StrangersCalls {
   enum Kind: Hashable {
     /// A batch sent to /v1/batches.
     case oldFormat
-    case body(BodyNotRead.Message, BodyShare?)
-    case refused(Refused.Message, status: Int)
+    case body(BodyNotRead.Message)
+    case noRoom(BodyShare)
+    /// `path` is one of vigil's own, nil of what is none of them, and `project` the one the caller's key is of, never one
+    /// that the request names: whoever likes makes no kind more, and none hides the refusal of another route's or project's
+    /// caller.
+    case refused(Refused.Message, status: Int, path: String?, project: String?)
   }
 
-  // lookup: a kind's tally, one for each of the few kinds
+  // lookup: a kind's tally, one for each kind there is: vigil's routes and its projects bound them
   private var tallies: [Kind: RefusalTally] = [:]
 
   /// Counts a refusal answered in `second`, and answers the count to journal unless a line of that second said one.
@@ -57,7 +61,7 @@ extension Routes {
     // the body is read to its end, each part dropped as it comes: HttpURLConnection, still writing a queue of megabytes
     // when the answer closes the connection, throws, which that SDK takes as a failed send and tries again
     do {
-      try await bodies.dropping(request, upTo: batchLimitBytes, of: .apps)
+      try await bodies.dropping(request, upTo: batchLimitBytes, of: .oldFormat)
     } catch {
       // the answer is the same, and the journal says how the body ended, which is all that `dropping` throws
       if let end = error as? BodyEnd {
@@ -128,7 +132,7 @@ extension Routes {
     let time = clock()
     let project = try await admitCaller(request, kind: .app, at: time)
     return try await naming(project: project.slug) {
-      try await withBatch(of: request, share: .apps) { body in
+      try await withBatch(of: request, owner: .app(of: project.id)) { body in
         let answer = await oneRPCAnswer(
           verb: request.method.rawValue, path: request.uri.path, body: body,
           signedOut: NoSignedOutMethod(), signedIn: IngestHandler(routes: self, time: time)
@@ -158,7 +162,7 @@ extension Routes {
   /// Answers a batch or a settings call by its body's JSON, inflated when gzipped, at most `batchLimitBytes` either way.
   /// What it inflates to takes its room too, by the size its gzip says, before a byte of it is made.
   func withBatch(
-    of request: Request, share: BodyShare, _ answer: (Data) async throws -> Response
+    of request: Request, owner: BodyOwner, _ answer: (Data) async throws -> Response
   ) async throws -> Response {
     let isGzip: Bool
     switch request.headers[.contentEncoding] {
@@ -173,7 +177,7 @@ extension Routes {
     let pastLimit =
       "the batch is past the \(batchLimitBytes)-byte limit, which every SDK holds a batch to: drop it"
     return try await withBody(
-      of: request, upTo: batchLimitBytes, share: share, pastLimit: pastLimit
+      of: request, upTo: batchLimitBytes, owner: owner, pastLimit: pastLimit
     ) { body in
       guard isGzip else { return try await answer(try decodableJSON(body, .batchAsSent)) }
       let size: Int
@@ -183,7 +187,7 @@ extension Routes {
         throw APIError(error)
       }
       guard size <= batchLimitBytes else { throw BodyEnd.pastLimit }
-      return try await bodies.room.holding(size, of: share) {
+      return try await bodies.room.holding(size, of: owner) { _ in
         let inflated: Data
         do throws(NotGzip) {
           inflated = try gunzip(body, to: size)

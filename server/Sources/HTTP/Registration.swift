@@ -49,7 +49,7 @@ extension Routes {
       build = ""
     }
     let commits = try await withBody(
-      of: request, upTo: registrationLimitBytes, share: .keyed,
+      of: request, upTo: registrationLimitBytes, owner: .keyed,
       pastLimit: "a registration is at most \(registrationLimitBytes) bytes of commits"
     ) { body in
       do throws(RegistrationRefusal) {

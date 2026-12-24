@@ -16,7 +16,8 @@ func inflatedSize(of compressed: Data) throws(NotGzip) -> Int {
   return compressed.suffix(4).reversed().reduce(0) { $0 << 8 | Int($1) }
 }
 
-/// Inflates a gzip stream with the system's zlib to the `size` bytes that it says it inflates to, refusing any other.
+/// Inflates a gzip stream with the system's zlib to the `size` bytes that it says it inflates to, refusing any other: zlib
+/// holds the stream to its trailer, and nothing may follow it, as the size is read of the last bytes sent.
 func gunzip(_ compressed: Data, to size: Int) throws(NotGzip) -> Data {
   var stream = unsafe z_stream()
   // 16 + MAX_WBITS: a gzip header and trailer around the deflate stream
@@ -46,8 +47,8 @@ func gunzip(_ compressed: Data, to size: Int) throws(NotGzip) -> Data {
         ?? (inflated > size
           ? "it inflates past the \(size) bytes its trailer says" : "the gzip stream ends early"))
   }
-  guard inflated == size else {
-    throw NotGzip(why: "it inflates to \(inflated) bytes, and its trailer says \(size)")
+  guard unsafe stream.avail_in == 0 else {
+    throw unsafe NotGzip(why: "\(stream.avail_in) bytes follow the gzip stream's end")
   }
   output.removeLast()
   return output

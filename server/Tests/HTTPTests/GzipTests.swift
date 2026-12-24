@@ -26,6 +26,16 @@ import VigilHarness
   }
 }
 
+/// The size is the last stream's, and the bytes were the first's: of two streams none is taken for the whole.
+@Test func aGzipStreamThatAnotherFollowsIsRefused() throws {
+  let stream = try gzip(Data(repeating: 7, count: 1 << 10))
+  let another = try gzip(Data(repeating: 7, count: 1 << 11))
+  for sent in [stream + stream, stream + another, another + stream] {
+    let size = try inflatedSize(of: sent)
+    #expect(throws: NotGzip.self) { try gunzip(sent, to: size) }
+  }
+}
+
 @Test func whatIsNoWholeGzipStreamIsRefused() throws {
   let compressed = try gzip(Data(repeating: 7, count: 1 << 10))
   #expect(throws: NotGzip.self) { try inflatedSize(of: Data("{}".utf8)) }

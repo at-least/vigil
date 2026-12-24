@@ -138,7 +138,7 @@ extension Routes {
   func mcp(_ request: Request, token: APIToken) async throws -> Response {
     do {
       return try await withBody(
-        of: request, upTo: agentCallLimitBytes, share: .keyed,
+        of: request, upTo: agentCallLimitBytes, owner: .keyed,
         pastLimit: "an MCP request is at most \(agentCallLimitBytes) bytes"
       ) { try await answerRPC(try decodableJSON($0, .takesNoGzip), token: token) }
     } catch let refusal as RPCRefusal {

@@ -471,10 +471,12 @@ restore, vigil does this with such a row:
 ## What a stop and a kill lose
 
 - `systemctl stop` (SIGTERM): nothing. serve exits 0 once the requests under way, the write
-  under way (the daily sweep's is the longest) and the report being read have ended: mostly within a second, and up to
-  `TimeoutStopSec` (deploy/vigil.service) where a report is long to read, past which systemd kills it. A body that a caller
+  under way (the daily sweep's is the longest), the batches that were read whole and wait for the writer, and the report
+  being read have ended: mostly within a second, and up to
+  `TimeoutStopSec` (deploy/vigil.service) where a report is long to read, past which systemd kills it: a
+  batch that still waits then was not answered, so its SDK sends it again. A body that a caller
   is still sending has `bodyStretch` (server/Sources/HTTP/Connections.swift) from the signal, and is then answered 408: an
-  SDK sends its batch again.
+  SDK sends its batch again. A symbol file has no longer: a release step whose upload a stop ended is run again.
   Reports still waiting are read at the next start, as is one whose reading the stop cut off, and that counts nothing
   against it: serve takes the reading back at the signal. In two cases it counts as one that ended vigil. Where the
   database takes no write then, a full disk's, the journal says `worker: reading not taken back`. Where a write under way
@@ -561,7 +563,7 @@ in the next line of that kind, however much later that comes, and by none where 
   `passRunsLongAfter`. When systemd then writes `Watchdog timeout` (after 180 s without a tick) and kills serve, this
   line names the pass that did not return.
 - `serve: connections full` (`connections`, `times`): as many connections are open as vigil takes (`maxConnections`), so a
-  caller waits unanswered until one closes, `/health` and the box's own check of it among them. At most one line a second,
+  caller waits unanswered until one closes, `/health` and the box's own check of it among them: a check that times out. At most one line a second,
   `times` how often it came to that since the line before. `ss -Htnp state established '( sport = :9003 )'` names who holds
   them: Caddy, for its callers, whose addresses are Caddy's to say.
 - `serve: test levers set` (`levers`): vigil.env holds a setting only tests give; remove it.
@@ -571,31 +573,40 @@ in the next line of that kind, however much later that comes, and by none where 
 - `ingest: refused` (`method`, `path`, `status`, `code`, `detail`, `project`?, `token`?, `calls`?): a batch or a settings
   call refused; `project` once the key named one. A 400 is a batch the SDK then drops for good. With `calls`, one with no
   key vigil knows (401) or with the project's key of the other kind (403): of those one line a second at most for each
-  `status`, `calls` how many were refused since the line before, and the rest is the newest's. To find whose key is wrong
-  among many, read `path` and `detail` over some seconds, or send one call with the key at hand: its answer says the same.
+  `status`, `path` and project of the key. A 403's `project` is the one whose key it is. A 401's line cannot say whose key it
+  was, as vigil does not know it: send one call with the key at hand, and a 401 says that it is that one.
 - `ingest: refused` (`project`, `key`, `limit`, `detail`): a 429, past the requests a second with the project's keys of
   that kind (`key`, `app` or `server`). A second's first is written, the rest of that second are not.
 - `ingest: old format refused` (`path`, `status`, `answered`): installed builds of an SDK from before `SendRecords`
   are sending to `/v1/batches`; each is answered 400 so the build drops the batch and stops. At most one line a
   second, `answered` the calls since the line before. Expected for months after an app moved to `SendRecords`, and
   nothing to fix on the box.
-- `body: cut off` (`path`, `bytes`, `share`?, `calls`): a caller went away before its body's end, or went on with what is no
-  HTTP, `bytes` of it read, as a phone that loses its network does. An SDK sends its batch again. Of this line and the two below at most one a
-  second is written, `calls` how many ended so since the line before, and the rest is the newest's.
-- `body: too slow` (`path`, `bytes`, `share`?, `calls`): a body brought less than `leastBodyBytesPerSecond` over a
-  `bodyStretch` (server/Sources/HTTP/Connections.swift), or was still coming a stretch after vigil was told to stop. It was
-  answered 408 and its connection closed; an SDK sends its batch again.
-- `body: no room` (`path`, `bytes`, `share`?, `calls`): the bodies of that `share` (`apps`: the apps' keys; `keyed`: a
-  server's key, or a token of an agent's or CI's) took all the room there is for them, and one that asked for `bytes` more
-  was answered 429. An SDK sends its batch again; a release step ends with the answer printed and is run again. Many of
-  these for long, with `ingest: stored` lines beside them, are more than the box takes; with none, somebody holds bodies
-  open.
+- `body: cut off` (`path`, `bytes`, `calls`): a caller went away before its body's end, or went on with what is no
+  HTTP, `bytes` of it read, as a phone that loses its network does. An SDK sends its batch again. One line a second at most.
+- `body: too slow` (`path`, `bytes`, `calls`): a body brought less than `leastBodyBytesPerSecond` over a
+  `bodyStretch` (server/Sources/HTTP/Connections.swift), was not whole within `wholeBodyTime`, which a symbol file may
+  pass, or was still coming a stretch after vigil was told to stop. It was
+  answered 408 and its connection closed. An SDK sends its batch again; a release step ends with the answer printed and is
+  run again. One line a second at most.
+- `body: no room` (`path`, `bytes`, `share`, `project_at_its_half`, `project`?, `token`?, `calls`): the bodies of that
+  `share` (`apps`: the apps' keys; `keyed`: a server's key, or a token of an agent's or CI's; `old_format`: `/v1/batches`)
+  took all the room there is for them, and one that asked for `bytes` more was answered 429. `project` and `token` say whose
+  call was refused, not who holds the room; but with `project_at_its_half` true the share has room, and the apps of that same
+  project hold as much of it as one project's may. An SDK sends its batch again; a release step ends with
+  the answer printed and is run again. Many of these for long, with `ingest: stored` lines beside them, are more than the
+  box takes; with none, somebody holds bodies open. One line a second at most for each `share`.
+
+  Of these three, a body of `/v1/batches` was answered 400 whatever ended it, as that route answers all.
 - `api: refused` (`method`, `path`, `status`, `code`, `detail`, `project`?, `token`?, `calls`?): an agent's or CI's call
   refused, or one of nobody's; `token` once it was read, `project` when the request named one. With `calls`, one with no
   token vigil knows (401) or for what vigil has not (404 of a path, 405 of a method): of those one line a second at most
-  for each `status`, as `ingest: refused` has. MCP answers a body that it refuses 200 with a JSON-RPC error, and writes this
+  for each `status` and `path`, and one for all the paths that vigil has not. A 429 of `/health` is such a line too: as many calls as may
+  (`mostWaitingForHealth`, server/Sources/HTTP/Health.swift) waited for the database's writer. MCP answers a body that it refuses 200 with a JSON-RPC error, and writes this
   line with `status` 400 and the error's words. A release step's missing part
-  that vigil refused is one of these lines, or an `api: unexpected` one where the server failed; with neither, it never reached vigil: it was
+  that vigil refused is one of these lines, a `body:` one, or an `api: unexpected` one where the server failed. Where a line of that
+  second with `calls`, whatever it counts, has the step's path or is a `body:` one, it may be another's: the step's call may be counted in it,
+  in the next such line, or in none where vigil stopped first, and the step's own output says what it was answered. Only
+  with none of the three kinds in that second did it never reach vigil: it was
   not sent, or a proxy in front of vigil answered it (a 413: Install, step 4).
 
 **info**: what was stored and decided.

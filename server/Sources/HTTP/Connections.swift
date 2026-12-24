@@ -14,9 +14,11 @@ let idleTimeout: TimeAmount = .minutes(3)
 
 /// The most connections open at once, but for up to three more, as NIO accepts four at a time. Past it vigil accepts none: a caller's waits, connected and unanswered, in the
 /// system's queue until one closes, `/health`'s among them, and past that queue's length it does not connect. The bodies
-/// that the two shares read hold fewer than it (`leastBytesHeld`). What else holds one for a while is bounded by time alone:
-/// one that asks for nothing by `idleTimeout`, what still comes of a body that was refused by `bodyStretch`, and a symbol
-/// file by its rate; `/health` waits as long as a write holds the writer. It is under 1,024, the files a systemd service may have open where its unit
+/// that the shares read hold fewer than it (`leastBytesHeld`), and so do the calls of `/health` that wait for the writer
+/// (`mostWaitingForHealth`). What else holds one is bounded by time alone: one that asks for nothing by `idleTimeout`, what
+/// still comes of a body that was refused by `bodyStretch`, and a symbol file by its rate. By nothing is an answer whose
+/// caller does not read it, `/health`'s among them, which stays until that caller closes. So whoever holds this many keeps
+/// every other caller out, with no key: what stops them is the proxy's to do. It is under 1,024, the files a systemd service may have open where its unit
 /// says nothing, less what the database and the bodies' files take. A guess, measured on no server.
 let maxConnections = 768
 
@@ -69,12 +71,17 @@ let leastBodyBytesPerSecond = 1 << 10
 /// on no phone.
 let bodyStretch: TimeAmount = .seconds(15)
 
+/// The most time for a whole body, whatever it brings, so a slow one gives its room back: a batch at its limit comes within
+/// it at 350 kbit/s, and one that a slower network sends is ended, kept by its SDK and sent again, on a better network as may be. A
+/// symbol file has none, as it takes no room, may be large and needs a token. A guess, measured on no phone.
+let wholeBodyTime: TimeAmount = .minutes(2)
+
 /// What a request's body ends with where it did not come in its time.
 struct BodyTooSlow: Error {}
 
 /// A connection's time of the bodies sent on it, owned by the connection and touched on its event loop alone. A body that brings
-/// fewer than `leastBodyBytesPerSecond` in a stretch is ended: whoever reads it is told `BodyTooSlow`, and the connection
-/// closes behind the answer. What still comes of a body once its request is answered, which Hummingbird reads on to its end,
+/// fewer than `leastBodyBytesPerSecond` in a stretch, or is not whole within `wholeBodyTime`, is ended: whoever reads it is
+/// told `BodyTooSlow`, and the connection closes behind the answer. What still comes of a body once its request is answered, which Hummingbird reads on to its end,
 /// has one stretch, whatever it brings, and so has every body once the server stops.
 final class BodyTime: ChannelDuplexHandler, RemovableChannelHandler {
   typealias InboundIn = HTTPRequestPart
@@ -94,19 +101,27 @@ final class BodyTime: ChannelDuplexHandler, RemovableChannelHandler {
   /// Whether its reader was told that it is too slow.
   private var isEnded = false
   private var stretch: Scheduled<Void>?
+  /// The end of the newest body's whole time, none of a symbol file's.
+  private var whole: Scheduled<Void>?
 
   func channelRead(context: ChannelHandlerContext, data: NIOAny) {
     switch unwrapInboundIn(data) {
-    case .head:
+    case .head(let request):
       requests += 1
       isBodyComing = true
       isLastStretch = isStopping
       beginStretch(context)
+      whole?.cancel()
+      if URI(request.path ?? "/").path != symbolsPath {
+        whole = context.eventLoop.assumeIsolated().scheduleTask(in: wholeBodyTime) {
+          self.endBody(context)
+        }
+      }
     case .body(let part):
       arrived += part.readableBytes
     case .end:
       isBodyComing = false
-      stretch?.cancel()
+      endTimes()
     }
     context.fireChannelRead(data)
   }
@@ -128,6 +143,7 @@ final class BodyTime: ChannelDuplexHandler, RemovableChannelHandler {
     }
     if isBodyComing {
       isLastStretch = true
+      whole?.cancel()
       beginStretch(context)
     }
     context.write(data, promise: promise)
@@ -145,12 +161,17 @@ final class BodyTime: ChannelDuplexHandler, RemovableChannelHandler {
   }
 
   func channelInactive(context: ChannelHandlerContext) {
-    stretch?.cancel()
+    endTimes()
     context.fireChannelInactive()
   }
 
   func handlerRemoved(context: ChannelHandlerContext) {
+    endTimes()
+  }
+
+  private func endTimes() {
     stretch?.cancel()
+    whole?.cancel()
   }
 
   private func beginStretch(_ context: ChannelHandlerContext) {
@@ -167,6 +188,11 @@ final class BodyTime: ChannelDuplexHandler, RemovableChannelHandler {
       beginStretch(context)
       return
     }
+    endBody(context)
+  }
+
+  private func endBody(_ context: ChannelHandlerContext) {
+    endTimes()
     guard answers < requests else {
       context.close(promise: nil)
       return
@@ -174,4 +200,11 @@ final class BodyTime: ChannelDuplexHandler, RemovableChannelHandler {
     isEnded = true
     context.fireErrorCaught(BodyTooSlow())
   }
+}
+
+/// How `serve` sets up each connection.
+func channelConfiguration() -> HTTP1Channel.Configuration {
+  // the handlers are made anew for each connection: the argument is a closure
+  HTTP1Channel.Configuration(
+    additionalChannelHandlers: [BodyTime()], idleTimeout: idleTimeout)
 }

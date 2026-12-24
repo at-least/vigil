@@ -47,27 +47,31 @@ extension Server {
     return try await body()
   }
 
-  /// Sends `count` POSTs of `body` on a connection each, the heads of all before a byte of any body, and answers each one's
-  /// status: they are all under way at once, where `send`'s client takes a few connections at a time.
+  /// Sends `count` POSTs of `body` on a connection each, the last byte of each once all the others are sent, and answers each
+  /// one's status: they are all under way at once, however fast the server is, where `send`'s client takes a few connections at a time. Each has the next of
+  /// `headers`, whose first comes after its last.
   public func statuses(
-    ofPostsAtOnce count: Int, _ path: String, headers: [(name: String, value: String)], body: Data
+    ofPostsAtOnce count: Int, _ path: String, headers: [[(name: String, value: String)]], body: Data
   ) throws -> [Int] {
-    let head =
+    let heads = headers.map { headers in
       "POST \(path) HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Length: \(body.count)\r\n"
-      + headers.map { "\($0.name): \($0.value)\r\n" }.joined() + "\r\n"
+        + headers.map { "\($0.name): \($0.value)\r\n" }.joined() + "\r\n"
+    }
     var connections: [Int32] = []
     defer {
       for connection in connections {
         close(connection)
       }
     }
-    for _ in 0..<count {
+    for number in 0..<count {
       let connection = try connected(toPort: port)
       connections.append(connection)
-      try sendWhole(Array(head.utf8), on: connection)
+      try sendWhole(Array(heads[number % heads.count].utf8), on: connection)
     }
-    for connection in connections {
-      try sendWhole(Array(body), on: connection)
+    for part in [body.dropLast(), body.suffix(1)] {
+      for connection in connections {
+        try sendWhole(Array(part), on: connection)
+      }
     }
     return try connections.map { try statusAnswered(toHead: [], on: $0) }
   }
@@ -97,6 +101,13 @@ extension Server {
     let connection = try connected(toPort: port)
     defer { close(connection) }
     return try statusAnswered(toHead: Array(head.utf8), on: connection)
+  }
+
+  /// Sends `beginning` on a connection of its own and closes it.
+  public func cutOff(after beginning: String) throws {
+    let connection = try connected(toPort: port)
+    defer { close(connection) }
+    try sendWhole(Array(beginning.utf8), on: connection)
   }
 
   private var port: Int {
