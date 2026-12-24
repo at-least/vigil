@@ -82,10 +82,10 @@ struct Box {
   private let environment: ProgramEnvironment
   private let shell: [String]
   private let container: String?
-  /// The seconds a program that ends the server or removes the container may take, which hangs where Docker does. Docker
+  /// How long a program that ends the server or removes the container may take, which hangs where Docker does. Docker
   /// does either within a few seconds, a loaded machine's too. After a closed terminal nobody sends the second signal
   /// that would end a cleanup, so this bound alone does.
-  private let secondsToAnswer: Int
+  private let timeToAnswer: Duration
 
   /// `unit` is the text of deploy/vigil.service.
   init(here binary: String, data: String, unit: String) throws {
@@ -95,10 +95,10 @@ struct Box {
     environment = .only(try variables(givenByTheUnit: unit))
     shell = ["sh", "-c"]
     container = nil
-    secondsToAnswer = 60
+    timeToAnswer = .seconds(60)
   }
 
-  init(container binary: String, packages: [String], secondsToAnswer: Int = 60) throws {
+  init(container binary: String, packages: [String], timeToAnswer: Duration = .seconds(60)) throws {
     let name = "vigil-release-smoke-\(getpid())"
     program = "/vigil"
     data = "/data"
@@ -107,20 +107,22 @@ struct Box {
     // -i, or the line that `command(_:given:in:)` gives does not reach the box's shell
     shell = ["docker", "exec", "-i", "-u", "65534:65534", name, "sh", "-c"]
     container = name
-    self.secondsToAnswer = secondsToAnswer
+    self.timeToAnswer = timeToAnswer
     do {
       // a stop during it may leave the container made
       _ = try answer([
         "docker", "run", "-d", "--rm", "--name", name, "-p", "127.0.0.1::9003", "-v",
         "\(binary):/vigil:ro", "debian:trixie", "sleep", "600",
       ])
-      let made = try attempt([
+      let (end, log) = try attemptInOneLog([
         "docker", "exec", name, "sh", "-c",
         "apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends "
           + packages.joined(separator: " ") + " && mkdir /data && chown 65534:65534 /data",
       ])
-      guard made.end == .exited(0) else {
-        throw Refused("the run section's packages did not install in debian:trixie:\n\(made.text)")
+      guard end == .exited(0) else {
+        throw Refused(
+          "\(log)\nthe run section's packages did not install in debian:trixie: docker exec ended with \(end)"
+        )
       }
     } catch {
       remove()
@@ -134,18 +136,14 @@ struct Box {
     let first: String
     let why: String
     do {
-      let (end, said) = try attempt(
-        ["docker", "rm", "-f", container], stoppingAfter: secondsToAnswer,
-        atASignal: .runsAsCleanup)
+      let (end, log) = try attemptInOneLog(
+        ["docker", "rm", "-f", container], stoppingAfter: timeToAnswer, atASignal: .runsAsCleanup)
       switch end {
       case .exited(0): return
-      case .stopped:
-        first = "once Docker answers"
-        why = noAnswer(having: said)
-      case .exited, .signaled:
-        first = "once what docker says here is mended"
-        why = "docker rm ended with \(end): \(said)"
+      case .stoppedByThisProcess: first = "once Docker answers"
+      case .exited, .signaled: first = "once what docker says here is mended"
       }
+      why = "docker rm \(whatItSaid(log))ended with \(end)"
     } catch {
       // `docker run` may have failed before it made one, as where Docker is missing
       first = "once docker can be started"
@@ -160,72 +158,65 @@ struct Box {
   /// with 0, with what it said and the end of the server's own errors, at the path `errors`: the signal may never have
   /// been sent, as where the server is gone already, and an end of the server's is then not seen to be by it.
   func askTheServerToEnd(errors: String) throws {
-    let (end, said) = try signalServer("TERM", atASignal: .endsAsWork)
+    let (end, log) = try signalServer("TERM", atASignal: .endsAsWork)
+    let how = "The command that sends it \(whatItSaid(log))ended with \(end)"
     switch end {
     case .exited(0): return
     case .exited, .signaled:
+      throw Refused("\(theErrors(at: errors))\nThe server was not sent SIGTERM. \(how)")
+    case .stoppedByThisProcess:
       throw Refused(
-        "the server was not sent SIGTERM: the command that sends it ended with \(end): \(said)\n\(theErrors(at: errors))"
-      )
-    case .stopped:
-      throw Refused(
-        "the server was not seen to stop on SIGTERM: \(noAnswer(having: said)), when the command that sends it was run. "
-          + "\(container == nil ? "Run" : "Once Docker answers, run") ReleaseSmoke again\n\(theErrors(at: errors))"
-      )
+        "\(theErrors(at: errors))\nThe server was not seen to stop on SIGTERM: "
+          + "\(container == nil ? "run" : "once Docker answers, run") ReleaseSmoke again. \(how)")
     }
   }
 
-  /// Ends the server, as a part of the cleanup, which goes on where that fails: a container's is then ended as the
-  /// container is removed.
-  func killTheServer() {
+  /// Ends the server in a container, as a part of the cleanup, which goes on where that fails: it is then ended as the
+  /// container is removed. One that runs here is the program itself, which `endHere(_:)` ends.
+  func killTheServerInAContainer() {
+    guard let container else { return }
     let why: String
     do {
-      let (end, said) = try signalServer("KILL", atASignal: .runsAsCleanup)
-      switch end {
+      let (end, log) = try signalServer("KILL", atASignal: .runsAsCleanup)
       // otherwise than with 0 too, as where the server is gone already
-      case .exited: return
-      case .stopped: why = noAnswer(having: said)
-      case .signaled: why = "\(end): \(said)"
-      }
+      if case .exited = end { return }
+      why = "the command that sends it \(whatItSaid(log))ended with \(end)"
     } catch {
       why = "\(error)"
     }
     print(
-      "release-smoke: the server was not seen to be ended by SIGKILL: \(why)"
-        + (container.map { ". The container \($0), whose removal ends it too, is removed next" }
-          ?? ""))
+      "release-smoke: the server was not seen to be ended by SIGKILL, and the container \(container), whose removal ends it "
+        + "too, is removed next: \(why)")
   }
 
-  /// What did not answer where a program ran past its bound, having `said` something or nothing.
-  private func noAnswer(having said: String) -> String {
-    "\(container == nil ? "the shell" : "Docker") did not answer within \(secondsToAnswer) s"
-      + (said.isEmpty ? "" : ", and had said: \(said)")
-  }
+  /// What a program printed, before how it ended: that comes last, as the words of a stop are several sentences.
+  private func whatItSaid(_ log: String) -> String { log.isEmpty ? "" : "said: \(log), and " }
 
   /// Sends `signal` to the server by the pid serve's shell wrote: in a container the program run here is docker exec,
   /// which passes no signal on.
   private func signalServer(_ signal: String, atASignal: AtASignal) throws -> (
-    end: End, text: String
+    end: End, log: String
   ) {
-    try attempt(
+    try attemptInOneLog(
       words("kill -\(signal) $(cat \(data)/pid)"), environment: environment,
-      stoppingAfter: secondsToAnswer, atASignal: atASignal)
+      stoppingAfter: timeToAnswer, atASignal: atASignal)
   }
 
   /// `script` as the command a shell in the box runs.
   private func words(_ script: String) -> [String] { shell + [script] }
 
-  /// What a shell in the box prints of `script`, its errors apart; refused where it does not end with 0.
-  func said(by script: String) throws -> String {
-    try answer(words(script), environment: environment)
+  /// What a shell in the box prints of `script`, without its errors, with `line` on its input where one is given; refused
+  /// where it does not end with 0.
+  func said(by script: String, given line: String? = nil) throws -> String {
+    // a script that reads no input may end before a line is written to it, which would fail
+    guard let line else { return try answer(words(script), environment: environment) }
+    let given = command(words(script), given: line, in: environment)
+    return try answer(given.words, environment: given.environment)
   }
 
-  /// How a shell in the box ends `script`, and all it prints, with `line` on its input where one is given.
-  func outcome(of script: String, given line: String? = nil) throws -> (end: End, text: String) {
-    // a script that reads no input may end before a line is written to it, which would fail
-    guard let line else { return try attempt(words(script), environment: environment) }
-    let given = command(words(script), given: line, in: environment)
-    return try attempt(given.words, environment: given.environment)
+  /// How a shell in the box ends `script`, and all it prints, to be shown.
+  func outcome(of script: String) throws -> (end: End, log: String) {
+    try attemptInOneLog(words(script), environment: environment)
   }
 
   /// A shell in the box that runs `script` on.
@@ -272,10 +263,10 @@ struct Journal {
   /// What the server wrote so far. A file that is not there is refused too, as it is made before the server begins.
   func read() throws -> Data { try written(asIts: "journal", to: path) }
 
-  /// The first line `isWanted` takes, waited for up to `seconds`, or nil. A container's output comes through docker,
+  /// The first line `isWanted` takes, waited for up to `time`, or nil. A container's output comes through docker,
   /// some time after the server wrote it.
-  func line(upTo seconds: Double, where isWanted: (JournalLine) -> Bool) throws -> JournalLine? {
-    let limit = ContinuousClock.now + .seconds(seconds)
+  func line(upTo time: Duration, where isWanted: (JournalLine) -> Bool) throws -> JournalLine? {
+    let limit = ContinuousClock.now + time
     while true {
       if let line = try journalLines(read()).first(where: isWanted) { return line }
       if ContinuousClock.now > limit { return nil }
@@ -293,9 +284,9 @@ func smoke(_ box: Box, version: String, journal: Journal, errors: String) throws
   guard said == "vigil \(version)" else {
     throw Refused("`vigil version` says '\(said)', not 'vigil \(version)'")
   }
-  let made = try box.outcome(of: "\(settings) \(box.program) init")
-  guard made.end == .exited(0) else {
-    throw Refused("init did not make the database: \(made.text)")
+  let (end, log) = try box.outcome(of: "\(settings) \(box.program) init")
+  guard end == .exited(0) else {
+    throw Refused("\(log)\ninit did not make the database: it ended with \(end)")
   }
 
   let server = try box.start(
@@ -304,8 +295,8 @@ func smoke(_ box: Box, version: String, journal: Journal, errors: String) throws
   do {
     try askEverything(box, settings: settings, version: version, journal: journal, errors: errors)
   } catch {
-    // the server, given up unwaited as this throws, is waited for
-    box.killTheServer()
+    box.killTheServerInAContainer()
+    endHere(server)
     throw error
   }
   try stop(server, in: box, errors: errors)
@@ -342,23 +333,44 @@ private func written(asIts what: String, to path: String) throws -> Data {
   }
 }
 
-/// Asks the server to end by SIGTERM, and refuses one that does not end with 0 by it within 10 s. Where this refuses
-/// before the server's end is seen, the server is given up unwaited, which ends one that runs here, and a container's
-/// goes with the container's removal.
-func stop(_ server: consuming Running, in box: Box, errors: String) throws {
-  // looked for before the signal: one that ended here takes the signal all the same until its end is taken
-  if let end = try server.howItEnded() {
-    throw Refused(
-      "serve ended by itself with \(end), before it was sent SIGTERM\n\(theErrors(at: errors))")
+/// Ends what runs here of a server that the smoke gives up, as a part of the cleanup: the server itself, or the docker exec
+/// that passes on what one in a container writes. Says what of it may still run.
+func endHere(_ server: consuming Running) {
+  do {
+    if case .stoppedByThisProcess(let stop) = try server.killThenEndWhatItStarted(),
+      let left = stop.mayStillRun
+    {
+      print("release-smoke: the server was killed. \(left)")
+    }
+  } catch {
+    // one that had ended by itself first, and left something that may still run
+    print("release-smoke: what the server left was not seen to be ended: \(error)")
   }
-  try box.askTheServerToEnd(errors: errors)
-  switch try server.wait(upTo: 10) {
+}
+
+/// Asks the server to end by SIGTERM, and refuses one that does not end with 0 by it within 10 s. Where this refuses
+/// before the server's end is seen, what runs here of the server is ended, and a container's goes with the container's
+/// removal.
+func stop(_ server: consuming Running, in box: Box, errors: String) throws {
+  do {
+    // looked for before the signal: one that ended here takes the signal all the same until its end is taken
+    if let end = try server.howItEnded() {
+      throw Refused(
+        "serve ended by itself with \(end), before it was sent SIGTERM\n\(theErrors(at: errors))")
+    }
+    try box.askTheServerToEnd(errors: errors)
+  } catch {
+    endHere(server)
+    throw error
+  }
+  switch try server.wait(upTo: .seconds(10)) {
   case .ended(let end):
     guard end == .exited(0) else {
       throw Refused("serve ended with \(end) after SIGTERM, not 0\n\(theErrors(at: errors))")
     }
-  case .running:
-    box.killTheServer()
+  case .running(let still):
+    box.killTheServerInAContainer()
+    endHere(still)
     throw Refused("serve did not end within 10 s of SIGTERM\n\(theErrors(at: errors))")
   }
 }
@@ -385,7 +397,8 @@ private func theEnd(ofThe what: String, at path: String) -> String {
 private func askEverything(
   _ box: Box, settings: String, version: String, journal: Journal, errors: String
 ) throws {
-  guard let listening = try journal.line(upTo: 20, where: { $0.msg == "serve: listening" }),
+  guard
+    let listening = try journal.line(upTo: .seconds(20), where: { $0.msg == "serve: listening" }),
     let port = listening.port
   else {
     throw Refused(
@@ -416,16 +429,15 @@ private func askEverything(
     throw Refused("token create printed no token")
   }
   // the server's own port, as the box's shell reaches it
-  let asked = try box.outcome(
-    of:
+  let answered = try box.said(
+    by:
       "IFS= read -r VIGIL_TOKEN && export VIGIL_TOKEN && VIGIL_URL=http://127.0.0.1:\(port) exec \(box.program) status",
     given: String(secret))
   // an answer's first line is its tool's name
-  guard asked.end == .exited(0), asked.text.hasPrefix("status\n") else {
-    throw Refused(
-      "vigil status, the binary's own HTTP client, answered \(asked.end): \(asked.text)")
+  guard answered.hasPrefix("status\n") else {
+    throw Refused("vigil status, the binary's own HTTP client, answered: \(answered)")
   }
-  let stored = try journal.line(upTo: 5) { $0.msg == "ingest: stored" && $0.reports == 1 }
+  let stored = try journal.line(upTo: .seconds(5)) { $0.msg == "ingest: stored" && $0.reports == 1 }
   guard stored != nil else {
     throw Refused("the journal has no ingest: stored line with the batch's report")
   }

@@ -7,6 +7,7 @@ import Testing
 
 /// A server and a curl that answer the smoke as it wants, each of which writes down the words of every process there is,
 /// as Linux has them, each word ended by a zero byte.
+/// Its status warns on its errors, which are no part of the answer that the smoke reads.
 /// `$1` is the folder both are made in, and the key and the token they give hold `$2`, made for the run, as another
 /// process may name whatever is written here.
 private let making = """
@@ -21,7 +22,7 @@ private let making = """
   init) : >"$DATABASE_PATH"; chmod 640 "$DATABASE_PATH" ;;
   "project create android") echo "created android, ingest key key-$secret" ;;
   "token create release-smoke") echo "token release-smoke (agent): token-$secret" ;;
-  status) echo status; echo ok; echo "asked with $VIGIL_TOKEN" >>"${0%/*}/asked" ;;
+  status) echo "a warning" >&2; echo status; echo ok; echo "asked with $VIGIL_TOKEN" >>"${0%/*}/asked" ;;
   serve)
     echo '{"level":"info","msg":"serve: listening","port":9003,"version":"test"}'
     echo '{"level":"info","msg":"ingest: stored","reports":1}'

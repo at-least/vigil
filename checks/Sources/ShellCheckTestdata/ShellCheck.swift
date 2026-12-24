@@ -11,9 +11,10 @@ func shellCheckTestdata(of repository: String, environment: ProgramEnvironment) 
     throw Refused(
       "git lists no script in server/testdata or sdk/testdata: delete this check, which reads none")
   }
-  let (end, text) = try attempt(["shellcheck", "-x", "-P", "SCRIPTDIR"] + scripts, in: repository)
+  let (end, log) = try attemptInOneLog(
+    ["shellcheck", "-x", "-P", "SCRIPTDIR"] + scripts, in: repository)
   guard end == .exited(0) else {
-    throw Refused("\(text)\nshellcheck ended with \(end) over \(scripts.count) scripts")
+    throw Refused("\(log)\nshellcheck over \(scripts.count) scripts ended with \(end)")
   }
   return scripts.count
 }
