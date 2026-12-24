@@ -42,13 +42,16 @@ internal object OneRPCTimeSerializer : KSerializer<kotlin.time.Instant> {
         PrimitiveSerialDescriptor("OneRPCTime", PrimitiveKind.LONG)
 
     override fun serialize(encoder: Encoder, value: kotlin.time.Instant) {
+        val json = encoder.ofJson()
         val milliseconds = value.toEpochMilliseconds()
         // a half goes away from 1970, as Swift rounds it
         val half = if (milliseconds < 0) 500_001 else 500_000
         val pastTheHalf = value.nanosecondsOfSecond % 1_000_000 >= half
         val nearest = if (pastTheHalf) milliseconds + 1 else milliseconds
-        require(nearest in ONERPC_TIMES) { "a time is outside the years -9999 to 9999" }
-        encoder.encodeLong(nearest)
+        if (nearest !in ONERPC_TIMES) {
+            throw OneRPCValueNotWritten("a time outside the years -9999 to 9999")
+        }
+        json.encodeLong(nearest)
     }
 
     override fun deserialize(decoder: Decoder): kotlin.time.Instant =
@@ -64,7 +67,7 @@ private object OneRPCLongSerializer : KSerializer<Long> {
         PrimitiveSerialDescriptor("OneRPCLong", PrimitiveKind.LONG)
 
     override fun serialize(encoder: Encoder, value: Long) {
-        encoder.encodeLong(value)
+        encoder.ofJson().encodeLong(value)
     }
 
     override fun deserialize(decoder: Decoder): Long =
@@ -76,7 +79,11 @@ private object OneRPCDoubleSerializer : KSerializer<Double> {
         PrimitiveSerialDescriptor("OneRPCDouble", PrimitiveKind.DOUBLE)
 
     override fun serialize(encoder: Encoder, value: Double) {
-        encoder.encodeDouble(value)
+        val json = encoder.ofJson()
+        if (!value.isFinite()) {
+            throw OneRPCValueNotWritten("expected a number JSON can hold, found NaN or an infinity")
+        }
+        json.encodeDouble(value)
     }
 
     override fun deserialize(decoder: Decoder): Double =
@@ -95,12 +102,33 @@ private object OneRPCBooleanSerializer : KSerializer<Boolean> {
         PrimitiveSerialDescriptor("OneRPCBoolean", PrimitiveKind.BOOLEAN)
 
     override fun serialize(encoder: Encoder, value: Boolean) {
-        encoder.encodeBoolean(value)
+        encoder.ofJson().encodeBoolean(value)
     }
 
     override fun deserialize(decoder: Decoder): Boolean =
         decoder.literal(ONERPC_TRUE_OR_FALSE) { it.toBooleanStrictOrNull() }
 }
+
+/**
+ * This encoder, where it is that of [OneRPCJson], or of another Json, or the one that looks for a
+ * place. Another format's is refused before a value is written that nothing would read, as
+ * [Decoder.ofJson] refuses it too.
+ */
+private fun Encoder.ofJson(): Encoder =
+    takeIf { it is kotlinx.serialization.json.JsonEncoder || it is OneRPCPlaceNotWritten }
+        ?: throw anotherFormat(this)
+
+/** This decoder, where it is that of [OneRPCJson] or of another Json. */
+private fun Decoder.ofJson(): JsonDecoder = this as? JsonDecoder ?: throw anotherFormat(this)
+
+private fun anotherFormat(coder: Any) =
+    kotlinx.serialization.SerializationException(
+        "a type of OneRPC's is written and read as JSON alone, and ${coder.javaClass.name} is of another format: use OneRPCJson",
+    )
+
+/** What a value that JSON cannot hold is refused with here: a [OneRPCMisfit] takes [problem]. */
+private class OneRPCValueNotWritten(val problem: String) :
+    kotlinx.serialization.SerializationException(problem)
 
 /**
  * What a value is refused with here, in place of the library's own refusal, whose message quotes
@@ -116,7 +144,7 @@ private class OneRPCValueNotRead(val problem: String, path: String) :
  * decodeLong, decodeDouble and decodeBoolean take it.
  */
 private fun <T : Any> Decoder.literal(wanted: String, value: (text: String) -> T?): T {
-    val element = (this as JsonDecoder).decodeJsonElement()
+    val element = ofJson().decodeJsonElement()
     val text = (element as? JsonPrimitive)?.takeUnless { it.isString }?.content
     text?.let(value)?.let {
         return it
@@ -238,51 +266,61 @@ internal data class OneRPCResponse(public val status: Int, public val body: Stri
 }
 
 /**
- * Sends one request, its verb, path and body, and returns the answer, whatever the status; send
- * throws when it has no answer to return. Its requests are the Get and SignedOut methods', called
- * before sign-in: they take no token.
+ * Sends one request, its verb, path and body, and returns the answer, whatever the status. send
+ * throws where it returns none: no answer came, or one came that it would not read, as one of more
+ * bytes than it takes. Its requests are the Get and SignedOut methods', called before sign-in: they
+ * take no token.
  */
 internal fun interface OneRPCSignedOutTransport {
     public suspend fun send(request: OneRPCRequest): OneRPCResponse
 }
 
 /**
- * Sends one request, its verb, path and body, and returns the answer, whatever the status; send
- * throws when it has no answer to return. Its requests are the SignedIn methods': each carries what
- * tells the server who calls.
+ * Sends one request, its verb, path and body, and returns the answer, whatever the status. send
+ * throws where it returns none: no answer came, or one came that it would not read, as one of more
+ * bytes than it takes. Its requests are the SignedIn methods': each carries what tells the server
+ * who calls.
  */
 internal fun interface OneRPCSignedInTransport {
     public suspend fun send(request: OneRPCRequest): OneRPCResponse
 }
 
 /**
- * Why a body does not fit the schema. Neither part quotes a value of the body, which may be a
- * secret.
+ * Why a body, or another JSON, does not fit what goes there. No part quotes a value of it, which
+ * may be a secret.
  */
 internal data class OneRPCMisfit(
     /**
-     * The field, by the body's JSON keys: note.tags[1]. Null when it is the body itself, or none is
-     * known. In a body that is not JSON it is the field reached, where there is one.
+     * The field, by the JSON's keys: note.tags[1]. Null when it is the whole itself, or none is
+     * known. In a text that is not JSON it is the field reached, where there is one.
      */
     public val place: String?,
     /** What is wrong there, with no place in it: expected a string, found a number. */
     public val problem: String,
+    /**
+     * What the whole is that [place] is a field of: the body, where a method's is read or written,
+     * and else what the caller of [oneRPCWhyUnread] calls it, as the catalog. It is there with a
+     * place and without one.
+     */
+    public val nameOfTheWhole: String,
 ) {
-    /** note.origin.app: missing, or with no place, the body: not JSON of what goes there. */
-    override fun toString(): String = "${place ?: "the body"}: $problem"
+    /**
+     * note.origin.app: missing, or with no place, the name of the whole: the body: not JSON of what
+     * goes there.
+     */
+    override fun toString(): String = "${place ?: nameOfTheWhole}: $problem"
 }
 
 /** What a method's client function throws, besides what send threw. */
 internal sealed class OneRPCCallException(message: String) : Exception(message)
 
 /**
- * The input is one JSON cannot hold (a Double that is no number, a time outside the years -9999 to
- * 9999) or one nested deeper than is read; nothing was sent.
+ * The input holds a Double that is no number or a time outside the years -9999 to 9999, which JSON
+ * cannot hold, or it is nested deeper than is read; nothing was sent. [why] says which, and the
+ * field where one is known. The message quotes nothing of the input, which may hold a token.
  */
-internal class OneRPCUnwritableInput(public val method: String) :
-    OneRPCCallException(
-        "$method's input is not written as JSON: a Double in it is no number, a time is outside the years -9999 to 9999, or it is $ONERPC_NESTED_TOO_DEEP",
-    )
+internal class OneRPCUnwritableInput(public val method: String, public val why: OneRPCMisfit) :
+    OneRPCCallException("$method's input is not written as JSON: $why")
 
 /**
  * The server answered with another status than 200 and the schema's error body. The message quotes
@@ -328,6 +366,9 @@ private const val ONERPC_MOST_NESTED = 64
 
 private const val ONERPC_NESTED_TOO_DEEP = "nested deeper than $ONERPC_MOST_NESTED"
 
+/** What the calls below name the whole of a [OneRPCMisfit]. */
+private const val ONERPC_THE_BODY = "the body"
+
 /** Whether [json] is nested past [ONERPC_MOST_NESTED]. A bracket in a string opens nothing. */
 private fun isNestedTooDeep(json: String): Boolean {
     var nested = 0
@@ -351,37 +392,50 @@ private fun isNestedTooDeep(json: String): Boolean {
 
 private fun <T> read(response: OneRPCResponse, method: String, serializer: KSerializer<T>): T {
     if (isNestedTooDeep(response.body)) {
-        val why = OneRPCMisfit(null, ONERPC_NESTED_TOO_DEEP)
+        val why = OneRPCMisfit(null, ONERPC_NESTED_TOO_DEEP, ONERPC_THE_BODY)
         throw OneRPCUnreadableAnswer(method, response, why)
     }
     return try {
         OneRPCJson.decodeFromString(serializer, response.body)
     } catch (e: IllegalArgumentException) {
         // no cause: the library's message quotes the body
-        val why = oneRPCWhyUnread(e, response.body, serializer)
+        val why = oneRPCWhyUnread(e, response.body, serializer, ONERPC_THE_BODY)
         throw OneRPCUnreadableAnswer(method, response, why)
     }
 }
 
 /**
  * Why [body] was not read, of the [error] that OneRPCJson.decodeFromString threw for it with
- * [serializer]: what a call's [OneRPCUnreadableAnswer] says of the same body, but of one nested
- * deeper than a call reads, which a call refuses before it is read. The error's own message may
- * hold the body, so a log takes this and never that message. It quotes nothing of the body where
- * [serializer] is of the schema's types; of a class the app wrote itself, a value or a key of a Map
- * that is written as the library's own path can name the place, and a kind there that was not
- * refused; of a key in a Map<String, …> the place alone, where what is refused is no enum class's
- * constant. A value that holds "at path: $" and a [' after it looks like such a key, and is told
- * with its place and no kind. It is for a text alone: the path in an error of decodeFromJsonElement
- * begins at the innermost object.
+ * [serializer]. It is for a document and for what the app stored, as well as for a method's body.
+ *
+ * A call's [OneRPCUnreadableAnswer] says the same of its body, which it names the body. Of one
+ * nested deeper than a call reads it says that alone, as the call refuses it before it is read.
+ *
+ * A log takes this and never the error's own message, which may hold the text.
+ *
+ * [nameOfTheWhole] is what the caller calls the text, "the catalog". It is printed where no place
+ * in the text is known: the catalog: not JSON of what goes there.
+ *
+ * Where [serializer] is of the schema's types, nothing of the text is quoted.
+ *
+ * Where it is of a class that the app wrote itself, a part of the text may be quoted: a value in
+ * it, or a key of a Map, that is written like a path in kotlinx.serialization's own messages ("at
+ * path: $.name") can be taken for the place. A kind told there is that of a value which was not
+ * refused.
+ *
+ * It is for a text alone. The path in an error of decodeFromJsonElement begins at the innermost
+ * object, so the place would be wrong.
  */
 @OptIn(kotlinx.serialization.ExperimentalSerializationApi::class)
 internal fun oneRPCWhyUnread(
     error: IllegalArgumentException,
     body: String,
     serializer: KSerializer<*>,
+    nameOfTheWhole: String,
 ): OneRPCMisfit {
-    if (body.isEmpty()) return OneRPCMisfit(null, "empty, where a JSON object goes")
+    if (body.isEmpty()) {
+        return OneRPCMisfit(null, "empty, where a JSON object goes", nameOfTheWhole)
+    }
     // only the schema's own names and the indices are taken of the path in the message: a value can
     // hold a text that looks like a path
     val told = error.message.orEmpty().substringBefore("\nJSON input:")
@@ -420,7 +474,7 @@ internal fun oneRPCWhyUnread(
             json == null -> "not JSON of what goes there"
             else -> "a value the field cannot hold"
         }
-    return OneRPCMisfit(place.removePrefix(".").ifEmpty { null }, problem)
+    return OneRPCMisfit(place.removePrefix(".").ifEmpty { null }, problem, nameOfTheWhole)
 }
 
 /**
@@ -559,12 +613,62 @@ private fun <I> body(input: I, method: String, serializer: KSerializer<I>): Stri
     val json =
         try {
             OneRPCJson.encodeToString(serializer, input)
-        } catch (expected: IllegalArgumentException) {
-            // no cause: an older kotlinx.serialization quotes the input in its message
-            throw OneRPCUnwritableInput(method)
+        } catch (refused: OneRPCValueNotWritten) {
+            val place = OneRPCPlaceNotWritten().find(input, serializer)
+            val why = OneRPCMisfit(place, refused.problem, ONERPC_THE_BODY)
+            throw OneRPCUnwritableInput(method, why)
         }
-    if (isNestedTooDeep(json)) throw OneRPCUnwritableInput(method)
+    if (isNestedTooDeep(json)) {
+        val why = OneRPCMisfit(null, ONERPC_NESTED_TOO_DEEP, ONERPC_THE_BODY)
+        throw OneRPCUnwritableInput(method, why)
+    }
     return json
+}
+
+/**
+ * Goes through a value as the library's encoder does, which tells no path, and writes nothing:
+ * where a [OneRPCValueNotWritten] stops it, it stands at the place. Used once a write has failed.
+ */
+@OptIn(kotlinx.serialization.ExperimentalSerializationApi::class)
+private class OneRPCPlaceNotWritten : kotlinx.serialization.encoding.AbstractEncoder() {
+    override val serializersModule = OneRPCJson.serializersModule
+
+    /** A step for each object and list that is open, to the field or item it is at. */
+    private val steps = mutableListOf<String>()
+
+    /** The place of the first value of [input] that JSON cannot hold; null of [input] itself. */
+    fun <I> find(input: I, serializer: KSerializer<I>): String? =
+        try {
+            encodeSerializableValue(serializer, input)
+            null
+        } catch (expected: OneRPCValueNotWritten) {
+            steps.joinToString("").removePrefix(".").ifEmpty { null }
+        }
+
+    override fun beginStructure(
+        descriptor: SerialDescriptor,
+    ): kotlinx.serialization.encoding.CompositeEncoder {
+        steps += ""
+        return this
+    }
+
+    override fun encodeElement(descriptor: SerialDescriptor, index: Int): Boolean {
+        val isList = descriptor.kind == kotlinx.serialization.descriptors.StructureKind.LIST
+        steps[steps.lastIndex] = if (isList) "[$index]" else ".${descriptor.getElementName(index)}"
+        return true
+    }
+
+    override fun endStructure(descriptor: SerialDescriptor) {
+        steps.removeAt(steps.lastIndex)
+    }
+
+    override fun encodeNull() {
+        // it is no value that is refused
+    }
+
+    override fun encodeValue(value: Any) {
+        // the serializer of a value that is refused has thrown before this
+    }
 }
 
 /** What the answer of a method with no output is read as: a JSON object, whatever its keys. */
@@ -830,7 +934,7 @@ internal sealed interface Platform {
             }
 
         override fun serialize(encoder: Encoder, value: Platform) {
-            encoder.encodeStructure(descriptor) {
+            encoder.ofJson().encodeStructure(descriptor) {
                 when (value) {
                     is Platform.ios -> encodeSerializableElement(descriptor, 0, serializer<IOSBuild>(), value.value)
                     is Platform.android -> encodeSerializableElement(descriptor, 1, serializer<AndroidBuild>(), value.value)
@@ -839,7 +943,7 @@ internal sealed interface Platform {
         }
 
         override fun deserialize(decoder: Decoder): Platform =
-            decoder.decodeStructure(descriptor) {
+            decoder.ofJson().decodeStructure(descriptor) {
                 var read: Platform? = null
                 var first = CompositeDecoder.DECODE_DONE
                 var hasAnother = false
@@ -883,7 +987,7 @@ internal sealed interface LogSite {
             }
 
         override fun serialize(encoder: Encoder, value: LogSite) {
-            encoder.encodeStructure(descriptor) {
+            encoder.ofJson().encodeStructure(descriptor) {
                 when (value) {
                     is LogSite.swift -> encodeSerializableElement(descriptor, 0, serializer<SwiftSite>(), value.value)
                     is LogSite.jvm -> encodeSerializableElement(descriptor, 1, serializer<JVMSite>(), value.value)
@@ -892,7 +996,7 @@ internal sealed interface LogSite {
         }
 
         override fun deserialize(decoder: Decoder): LogSite =
-            decoder.decodeStructure(descriptor) {
+            decoder.ofJson().decodeStructure(descriptor) {
                 var read: LogSite? = null
                 var first = CompositeDecoder.DECODE_DONE
                 var hasAnother = false
@@ -948,7 +1052,7 @@ internal sealed interface BatchRecord {
             }
 
         override fun serialize(encoder: Encoder, value: BatchRecord) {
-            encoder.encodeStructure(descriptor) {
+            encoder.ofJson().encodeStructure(descriptor) {
                 when (value) {
                     is BatchRecord.line -> encodeSerializableElement(descriptor, 0, serializer<LogLine>(), value.value)
                     is BatchRecord.operation -> encodeSerializableElement(descriptor, 1, serializer<Operation>(), value.value)
@@ -960,7 +1064,7 @@ internal sealed interface BatchRecord {
         }
 
         override fun deserialize(decoder: Decoder): BatchRecord =
-            decoder.decodeStructure(descriptor) {
+            decoder.ofJson().decodeStructure(descriptor) {
                 var read: BatchRecord? = null
                 var first = CompositeDecoder.DECODE_DONE
                 var hasAnother = false

@@ -96,19 +96,27 @@ func places(
   #expect(places("let e = JSONEncoder.init()", target: "VigilWire") == ["1:9"])
   #expect(
     places("func makeJSONEncoder() -> JSONEncoder {\n  JSONEncoder()\n}", target: "VigilWire")
-      == ["2:3"])
-  #expect(places("let e = Foundation.JSONEncoder()") == ["1:9"])
-  #expect(places("let e: JSONEncoder = .init()") == ["1:22"])
+      == ["1:27", "2:3"])
+  #expect(places("let e = Foundation.JSONEncoder()") == ["1:20"])
+  #expect(places("let e: JSONEncoder = .init()") == ["1:8"])
+  #expect(places("let make = JSONEncoder.init") == ["1:12"])
+  #expect(places("typealias E = JSONEncoder") == ["1:15"])
+  #expect(places("let e = `JSONEncoder`()") == ["1:9"])
+  #expect(places("// a JSONEncoder\nlet e = \"JSONEncoder\"") == [])
+  let made = SourceFile(
+    path: "F.swift", target: "Verify", isTest: false, text: "let e = JSONEncoder()")
+  let refusal = check(made, in: manifest, at: "server/Package.swift").first?.message
+  #expect(refusal?.contains("write try OneRPCWire.json(of: value, nameOfTheWhole: ") == true)
 }
 
 /// A list of the tests' own, and the files that it names, each as it says.
 // lookup: a place's by its name, as the check takes it
 private let listed: [String: (times: Int, why: String)] = [
-  "HTTP/Callers.swift decoded": (1, "the bytes were asked"),
+  "Store/Records.swift decoded": (1, "vigil wrote the column"),
   "Reports/Report.swift read": (2, "vigil wrote it"),
 ]
 private let asListed = [
-  decoding("HTTP", "Callers.swift", "decoded"),
+  decoding("Store", "Records.swift", "decoded"),
   decoding("Reports", "Report.swift", "read", "(JSONDecoder(), JSONDecoder())"),
 ]
 
@@ -126,8 +134,8 @@ private func decoding(
 
 @Test(arguments: [
   // another file, another target, another function of a file that is listed
-  decoding("HTTP", "MCP.swift", "decoded"), decoding("Ingest", "Callers.swift", "decoded"),
-  decoding("HTTP", "Callers.swift", "bearer"),
+  decoding("Store", "Brief.swift", "decoded"), decoding("Ingest", "Records.swift", "decoded"),
+  decoding("Store", "Records.swift", "json"),
   decoding("HTTP", "MCP.swift", "mcp", "JSONDecoder.init()"),
   decoding("HTTP", "MCP.swift", "mcp", "JSONDecoder.init"),
   decoding("HTTP", "MCP.swift", "mcp", "Foundation.JSONDecoder()"),
@@ -139,7 +147,9 @@ func aJSONDecoderStandsOnlyInAFunctionThatTheListNames(_ file: SourceFile) throw
   #expect(refusal.place.hasPrefix("\(file.path):3:"))
   #expect(
     refusal.message.contains(
-      "CallersJSON(_:wanted:).decoded(as:) and name no JSONDecoder: that needs no entry."))
+      "Write try readCallersJSON(T.self, of: sent) { why in <the refusal> } of a caller's body in HTTP, and elsewhere try OneRPCWire.read(T.self, from: json, nameOfTheWhole: \"the file\"), and name no JSONDecoder: that needs no entry."
+    ))
+  #expect(refusal.message.contains("cut a stranger's JSON by withoutLongMarkRuns(inJSON:)"))
   #expect(
     refusal.message.contains("; only where a JSONDecoder still stands, add \"\(file.target)/"))
 }
@@ -175,7 +185,7 @@ func aJSONDecoderOfNoFunctionIsToBeMovedIntoOne(_ member: String) throws {
   // its file renamed or deleted
   let gone = refusals(Array(asListed.dropFirst()))
   #expect(gone.map(\.place) == ["checks/Sources/GateChecks/SourceChecks.swift"])
-  #expect(gone.first?.message.contains("\"HTTP/Callers.swift decoded\"") == true)
+  #expect(gone.first?.message.contains("\"Store/Records.swift decoded\"") == true)
   #expect(gone.first?.message.contains("named 0x there: ") == true)
   // another function of that name in the file
   var twice = asListed
@@ -184,7 +194,7 @@ func aJSONDecoderOfNoFunctionIsToBeMovedIntoOne(_ member: String) throws {
   #expect(more.count == 1, "\(more)")
   #expect(
     more.first?.message.contains(
-      "named 2x there: server/Sources/HTTP/Callers.swift:3:13, server/Sources/HTTP/Callers.swift:7:30: where the entry's reason (the bytes were asked) holds"
+      "named 2x there: server/Sources/Store/Records.swift:3:13, server/Sources/Store/Records.swift:7:30: where the entry's reason (vigil wrote the column) holds"
     )
       == true, "\(more)")
 }
@@ -513,6 +523,14 @@ func aJSONDecoderOfNoFunctionIsToBeMovedIntoOne(_ member: String) throws {
   #expect(places(renamed, path: "Sources/HTTP/A.swift", target: "HTTP") == ["2:5", "4:11"])
   // an answer's
   #expect(places("let sent = answer.body", path: "Sources/HTTP/A.swift", target: "HTTP") == [])
+}
+
+/// Its marks are cut where it is read, so nothing of HTTP reads one beside it.
+@Test func aCallersJSONIsReadByItsOneFunctionAlone() {
+  let reading = "let a = try OneRPCWire.read(A.self, from: sent, nameOfTheWhole: \"the body\")"
+  #expect(places(reading, path: "Sources/HTTP/MCP.swift", target: "HTTP") == ["1:13"])
+  #expect(places(reading, path: "Sources/HTTP/Callers.swift", target: "HTTP") == [])
+  #expect(places(reading, path: "Sources/Verify/A.swift", target: "Verify") == [])
 }
 
 @Test func theEnvironmentIsReadOnlyAtTheEntry() {

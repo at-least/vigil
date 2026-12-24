@@ -102,10 +102,10 @@ func makeBatch(
     logs.map { .line($0) } + operations.map { .operation($0) } + exits.map { .androidExit($0) }
     + diagnostics.map { .metricKitDiagnostic(API.MetricKitDiagnostic(payloadJSON: $0)) }
     + logged.map { .loggedError($0) }
-  return try OneRPCWire.encoder.encode(
-    API.SendRecords.Input(
+  return try OneRPCWire.json(
+    of: API.SendRecords.Input(
       batchID: batchID.uuidString.lowercased(), launch: launch, launchStart: start,
-      records: records))
+      records: records), nameOfTheWhole: "the batch")
 }
 
 func sendRecords(_ server: Server, key: String, _ body: Data, gzipped: Bool = false) async throws

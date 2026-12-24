@@ -679,8 +679,10 @@ in the next line of that kind, however much later that comes, and by none where 
   the look's and the write's: a deploy whose row takes no write stops the pass so each second. What the looks before it
   opened or decided has its line (`verify: found`, `verdict`), and so has one that failed; a look that found nothing has
   none, and no `verify: pass` counts any of them.
-- `journal: line not encoded` (`event`, `error`): a line whose `msg` is `event` held what JSON does not, as a number that is
-  none, and was lost: `error` names its field. It is a fault of vigil's code, and what the line was to say was done.
+- `journal: line not encoded` (`event`, `error`): a line whose `msg` is `event` held what vigil does not
+  write as JSON, and was lost: a number that is none, whose field `error` names, which is a fault of vigil's code; or a key
+  of a library's metadata with more than 30 combining marks in a row, or more than 64 levels, for which `error` names no
+  field. What the line was to say was done.
 - `symbols: replaced file not deleted` (`project`, `file`, `error`): an upload is stored, and the file it took the place of, under
   `BLOB_DIR`, could not be deleted: a line for each such file. The database names it no more, and nothing waits for it. `error` says what to
   mend, and the next start deletes it, but beside a saved-<time>.db or a saved-<time>.db.unfinished; where that cannot either, it says so (`serve: symbol file not deleted`) and goes on.

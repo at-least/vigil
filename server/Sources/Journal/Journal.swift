@@ -211,11 +211,14 @@ private func cuttingTexts(_ value: Any) -> Any {
 
 /// A line as stdout has it: a terminal that prints the journal acts on no character of it, whichever key a caller's text is in.
 func written(_ line: some Encodable) throws -> Data {
-  try shownJSON(withinALine(OneRPCWire.encoder.encode(line))) + [UInt8(ascii: "\n")]
+  try shownJSON(withinALine(OneRPCWire.json(of: line, nameOfTheWhole: "the line"))) + [
+    UInt8(ascii: "\n")
+  ]
 }
 
-/// A line that JSON does not hold, as a number that is none: the event is lost but for its `msg`, and the error names the
-/// field. Its own values are texts, which always encode.
+/// A line that `OneRPCWire.json` refuses: the event is lost but for its `msg`. The error names the field of a number that is
+/// none, and no field of a library's metadata with a key of more than 30 combining marks in a row or with more than 64
+/// levels. Its own values are texts, which always encode.
 struct LineNotEncoded<Message: Encodable>: JournalEvent {
   var level: JournalLevel { .error }
   var msg = "journal: line not encoded"

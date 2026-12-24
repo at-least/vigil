@@ -3,9 +3,9 @@ import Foundation
 import OneSQLite
 import VigilWire
 
-/// The JSON a stored enum's column holds, through the one encoder.
-func storedJSON(_ value: some Encodable) throws -> String {
-  String(decoding: try OneRPCWire.encoder.encode(value), as: UTF8.self)
+/// The JSON that a column holds, of a type of Domain's: a text that a caller sent is a value in it, and never a key.
+func storedJSON<T: Encodable>(_ value: T) throws -> String {
+  String(decoding: try OneRPCWire.json(of: value, nameOfTheWhole: "the \(T.self)"), as: UTF8.self)
 }
 
 extension WriteTx {

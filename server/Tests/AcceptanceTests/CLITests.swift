@@ -45,6 +45,26 @@ import VigilHarness
   }
 }
 
+/// A verb's names are the keys of its body, and JSON with such a run in a key is written by none: the name is refused where it
+/// was typed, a query's too, and the command ends by its own word and no signal.
+@Test(arguments: ["fix", "logs"])
+func aNameOfMoreMarksThanAKeyMayHoldIsRefusedAsAMistake(tool: String) async throws {
+  try await withServer { server in
+    let token = try await createToken(server, "daily-agent")
+    let name = "a" + String(repeating: "\u{301}", count: 31)
+    for given in [["--\(name)", "x"], ["--\(name)=x"], ["--id", "F1", "--\(name)", "x"]] {
+      let run = try await server.run([tool] + given, environment: ["VIGIL_TOKEN=\(token)"])
+      #expect(run.end == .exited(2), "\(given): \(run.stderr)")
+      #expect(
+        run.stderr.hasPrefix(
+          "vigil \(tool): the name \"--\(name)\": more than 30 combining marks in a row, which no parameter's has\n"
+        ),
+        "\(given): \(run.stderr)")
+      #expect(run.stderr.contains("usage: vigil \(tool)"), "\(run.stderr)")
+    }
+  }
+}
+
 /// On the box an admin command is run as vigil-admin; serve and version are the binary's own.
 @Test func anAdminCommandsUsageNamesItAsItIsRunOnTheBox() async throws {
   try await withServer { server in

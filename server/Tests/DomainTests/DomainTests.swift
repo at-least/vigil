@@ -5,7 +5,7 @@ import VigilWire
 @testable import Domain
 
 func json(_ value: some Encodable) throws -> String {
-  String(decoding: try OneRPCWire.encoder.encode(value), as: UTF8.self)
+  String(decoding: try OneRPCWire.json(of: value, nameOfTheWhole: "the value"), as: UTF8.self)
 }
 
 let sha = CommitSHA(rawValue: "4c17d73f")
@@ -52,7 +52,7 @@ let at = Timestamp(rawValue: 1_765_400_000_000_000)
     .dismissed(reason: "a test device", by: token, at: at),
   ]
   let read = try JSONDecoder().decode(
-    [FindingState].self, from: try OneRPCWire.encoder.encode(states))
+    [FindingState].self, from: try OneRPCWire.json(of: states, nameOfTheWhole: "the value"))
   #expect(read == states)
 }
 

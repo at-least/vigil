@@ -53,7 +53,8 @@ struct KeptSettings: Codable, Equatable, Sendable {
 
   /// Keeps `kept` whole (beside, then renamed): a kill leaves the one before.
   static func write(_ kept: KeptSettings, in dir: URL) throws {
-    try OneRPCWire.encoder.encode(kept).write(to: file(in: dir), options: .atomic)
+    try OneRPCWire.json(of: kept, nameOfTheWhole: "the kept settings")
+      .write(to: file(in: dir), options: .atomic)
   }
 }
 

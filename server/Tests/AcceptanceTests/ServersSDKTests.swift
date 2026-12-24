@@ -157,7 +157,8 @@ private func makeService(_ server: Server, key: String, _ service: String, rate:
       let answer = try await server.send(
         .post, "/" + API.GetServerSettings.path,
         headers: [(name: "Authorization", value: "Bearer \(key)")],
-        body: try OneRPCWire.encoder.encode(API.GetServerSettings.Input(process: process)))
+        body: try OneRPCWire.json(
+          of: API.GetServerSettings.Input(process: process), nameOfTheWhole: "the call"))
       #expect(answer.status == (isTaken ? 200 : 400), "vigil of \"\(name)\"")
       var starts = true
       do {

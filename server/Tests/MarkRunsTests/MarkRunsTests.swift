@@ -211,12 +211,24 @@ private struct SeededNumbers: RandomNumberGenerator {
   }
 }
 
+/// Any JSON, of which it looks at no part: what does not read as this, OneRPC refuses before it decodes it.
+private struct AnyJSON: Decodable {}
+
+private func whyUnread(_ json: String) -> OneRPCMisfit? {
+  do throws(OneRPCMisfit) {
+    _ = try OneRPCWire.read(AnyJSON.self, from: Data(json.utf8), nameOfTheWhole: "the JSON")
+    return nil
+  } catch {
+    return error
+  }
+}
+
 /// What OneRPC says of a text and of the JSON it is a key and a value of, written plainly and in escapes, each as the cut
 /// gives it back; empty where it takes them all.
 private func refusals(of text: String) throws -> [String] {
   let plain = try String(decoding: JSONEncoder().encode([text: [text]]), as: UTF8.self)
-  let whyText = cutText(text).map { OneRPCWire.whyCostly(text: $0) }
-  let whyJSON = [plain, escaped(plain)].map { OneRPCWire.whyCostly(json: cutJSON($0)) }
+  let whyText = cutText(text).map { OneRPCWire.whyCostly(text: $0, nameOfTheWhole: "the text") }
+  let whyJSON = [plain, escaped(plain)].map { whyUnread(cutJSON($0)) }
   return (whyText + whyJSON).compactMap { $0.map { "\($0)" } }
 }
 
@@ -248,7 +260,7 @@ private func refusals(of text: String) throws -> [String] {
       }
     }
     let text = String(made)
-    if OneRPCWire.whyCostly(text: text) != nil { costly += 1 }
+    if OneRPCWire.whyCostly(text: text, nameOfTheWhole: "the text") != nil { costly += 1 }
     let refused = try refusals(of: text)
     #expect(refused == [], "\(made.map { String($0.value, radix: 16) })")
   }

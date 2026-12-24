@@ -1,13 +1,13 @@
 {
-  "originHash" : "f99e9e9fcda53d34c2a3827187d7d5d189aee593820c00a6cdeee9cedb7871ab",
+  "originHash" : "4dbabbb327c4013974f5f72a39a2247eeeec4883491dbe44fd2787f34baae1d7",
   "pins" : [
     {
       "identity" : "one-rpc",
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/at-least/one-rpc.git",
       "state" : {
-        "revision" : "a8bca799fbe218e4c70cebe73288e9ffc16c14f5",
-        "version" : "0.24.0"
+        "revision" : "981cea51f4511d81abdd35ac14e8842d525797a7",
+        "version" : "0.25.0"
       }
     },
     {

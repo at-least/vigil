@@ -54,9 +54,6 @@ final class LogQueue {
   private let currentOperations: URL
   private let ring: URL
   private let running: URL
-  /// The generated client's own encoder (keys sorted, `/` bare), so a batch is held to its limit as the bytes
-  /// `sendRecords` sends, which encodes it again.
-  private let encoder = OneRPCWire.encoder
   private var out: FileHandle?
   private var launch: API.Launch?
   /// The lines and operations `seal` would take.
@@ -112,14 +109,14 @@ final class LogQueue {
     // before this launch is kept as current: a kill between the batch and the running file's deletion records them
     // again under the same launch before, and vigil keeps the first of one span it is sent
     try recordNotEnded(under: Self.underTheLaunchBefore(before, running: launch))
-    try encoder.encode(launch).write(to: currentLaunch, options: .atomic)
+    try json(launch).write(to: currentLaunch, options: .atomic)
     return (unreadable, tooLarge)
   }
 
   /// Appends `line` to `current.items`, sealing the records before it first when they would pass a batch's share; the
   /// encoder escapes a newline, so a newline ends each line. Answers the records that sealing found too large to keep.
   func append(_ line: API.LogLine) throws -> Int {
-    let bytes = try encoder.encode(line) + Data("\n".utf8)
+    let bytes = try json(line) + Data("\n".utf8)
     var tooLarge = try sealBeforePassing(bytes.count)
     // the seal opened the file anew
     guard let out else { fatalError("LogQueue.append before open") }
@@ -131,11 +128,17 @@ final class LogQueue {
   /// Appends a sampled launch's ended operation to `current.operations`, sealed with its lines, as `append` does a
   /// line.
   func append(_ operation: API.Operation) throws -> Int {
-    let bytes = try encoder.encode(operation) + Data("\n".utf8)
+    let bytes = try json(operation) + Data("\n".utf8)
     var tooLarge = try sealBeforePassing(bytes.count)
     try appendBytes(bytes, to: currentOperations)
     tooLarge += try counted(bytes.count)
     return tooLarge
+  }
+
+  /// As the generated client writes it (keys sorted, `/` bare), so a batch is held to its limit as the bytes `sendRecords`
+  /// sends, which writes it again.
+  private func json<T: Encodable>(_ value: T) throws(OneRPCMisfit) -> Data {
+    try OneRPCWire.json(of: value, nameOfTheWhole: "the \(T.self)")
   }
 
   private func sealBeforePassing(_ bytes: Int) throws -> Int {
@@ -180,7 +183,7 @@ final class LogQueue {
     let kept = (try readLines(ring).lines + lines).suffix(Self.contextLines)
     var body = Data()
     for line in kept {
-      body += try encoder.encode(line) + Data("\n".utf8)
+      body += try json(line) + Data("\n".utf8)
     }
     try body.write(to: ring, options: .atomic)
   }
@@ -239,13 +242,13 @@ final class LogQueue {
         return $0
       }
     }
-    try encoder.encode(batch).write(to: sealed, options: .atomic)
+    try json(batch).write(to: sealed, options: .atomic)
     try FileManager.default.removeItem(at: held)
   }
 
   /// Keeps `begun` in `operations.running` until `ended` writes the file again without it.
   func begin(_ begun: Begun) throws {
-    try appendBytes(try encoder.encode(begun) + Data("\n".utf8), to: running)
+    try appendBytes(try json(begun) + Data("\n".utf8), to: running)
   }
 
   /// An operation ended: `operations.running` is written again with the ones `stillRunning` alone, so it holds no more
@@ -257,7 +260,7 @@ final class LogQueue {
     }
     var body = Data()
     for begun in stillRunning {
-      body += try encoder.encode(begun) + Data("\n".utf8)
+      body += try json(begun) + Data("\n".utf8)
     }
     try body.write(to: running, options: .atomic)
   }
@@ -420,7 +423,7 @@ final class LogQueue {
           : "a launch outside the sample sealed a line of itself")
     }
     let id = UUID()
-    let body = try encoder.encode(
+    let body = try json(
       API.SendRecords.Input(
         batchID: id.uuidString.lowercased(), launch: launch, launchStart: start,
         records: logs.map { .line($0) } + operations.map { .operation($0) } + reports))

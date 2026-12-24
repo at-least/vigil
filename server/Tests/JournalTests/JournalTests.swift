@@ -16,8 +16,9 @@ struct Port: CustomStringConvertible {
   ]
   let record = Record(msg: "Server started", label: "hummingbird", metadata: MetadataJSON(metadata))
   let line = String(
-    decoding: try OneRPCWire.encoder.encode(
-      Stamped(event: record, time: Date(timeIntervalSince1970: 0), level: "notice")),
+    decoding: try OneRPCWire.json(
+      of: Stamped(event: record, time: Date(timeIntervalSince1970: 0), level: "notice"),
+      nameOfTheWhole: "the line"),
     as: UTF8.self)
   #expect(
     line == #"{"label":"hummingbird","level":"notice","metadata":{"hosts":["a","b"],"id":"7","#
@@ -32,7 +33,8 @@ struct Stuck: JournalEvent {
 
 @Test func anEventIsStampedWithItsOwnLevel() throws {
   let line = String(
-    decoding: try OneRPCWire.encoder.encode(stamped(Stuck(), time: Date(timeIntervalSince1970: 0))),
+    decoding: try OneRPCWire.json(
+      of: stamped(Stuck(), time: Date(timeIntervalSince1970: 0)), nameOfTheWhole: "the line"),
     as: UTF8.self)
   #expect(line == #"{"level":"error","msg":"worker: stopped","time":"1970-01-01T00:00:00.000Z"}"#)
 }
@@ -43,6 +45,28 @@ struct Long: JournalEvent {
   var version: String
   var names: [String] = []
   var deploy: Int64 = 9_007_199_254_740_993
+}
+
+/// The line in place of one that is not encoded.
+private struct NotEncoded: Decodable {
+  var level: String
+  var msg: String
+  var time: String
+  var event: String
+  var error: String
+}
+
+/// A library's metadata has its own keys, of which `OneRPCWire.json` refuses one: its error tells what, and no field.
+@Test func aLibrarysKeyThatNoJSONIsWrittenWithIsALineThatNamesItsEvent() throws {
+  let key = "a" + String(repeating: "\u{301}", count: 31)
+  let record = Record(
+    msg: "Server started", label: "hummingbird", metadata: MetadataJSON([key: "x"]))
+  let bytes = writtenOrWhyNot(
+    Stamped(event: record, time: Date(timeIntervalSince1970: 0), level: "notice"))
+  let line = try JSONDecoder().decode(NotEncoded.self, from: bytes)
+  #expect(line.msg == "journal: line not encoded")
+  #expect(line.event == "Server started")
+  #expect(line.error == "the line: a key with more than 30 combining marks in a row")
 }
 
 /// The error names the field, which nothing else in the journal would tell.
@@ -58,16 +82,9 @@ struct Long: JournalEvent {
     var msg = Message.decided
     var rates = Rates()
   }
-  struct Line: Decodable {
-    var level: String
-    var msg: String
-    var time: String
-    var event: String
-    var error: String
-  }
   let bytes = writtenOrWhyNot(stamped(Rated(), time: Date(timeIntervalSince1970: 0)))
   #expect(bytes.last == UInt8(ascii: "\n"))
-  let line = try JSONDecoder().decode(Line.self, from: bytes)
+  let line = try JSONDecoder().decode(NotEncoded.self, from: bytes)
   #expect(line.level == "error")
   #expect(line.msg == "journal: line not encoded")
   #expect(line.time == "1970-01-01T00:00:00.000Z")
@@ -132,12 +149,14 @@ struct Long: JournalEvent {
 @Test func aLongLineHasItsTextsCutAndIsStillALine() throws {
   func fitted(_ line: Long) throws -> Data {
     try withinALine(
-      OneRPCWire.encoder.encode(stamped(line, time: Date(timeIntervalSince1970: 0))))
+      OneRPCWire.json(
+        of: stamped(line, time: Date(timeIntervalSince1970: 0)), nameOfTheWhole: "the line"))
   }
   let short = Long(version: "1.0")
   #expect(
     try fitted(short)
-      == OneRPCWire.encoder.encode(stamped(short, time: Date(timeIntervalSince1970: 0))))
+      == OneRPCWire.json(
+        of: stamped(short, time: Date(timeIntervalSince1970: 0)), nameOfTheWhole: "the line"))
 
   // as long as a line may be with each text whole, its newline among them, and a byte more
   let bare = try fitted(Long(version: "")).count
@@ -150,7 +169,8 @@ struct Long: JournalEvent {
   let listed = Long(version: "1.0", names: Array(repeating: "name", count: 2_000))
   #expect(
     try fitted(listed)
-      == OneRPCWire.encoder.encode(stamped(listed, time: Date(timeIntervalSince1970: 0))))
+      == OneRPCWire.json(
+        of: stamped(listed, time: Date(timeIntervalSince1970: 0)), nameOfTheWhole: "the line"))
 
   // a character of two bytes on the cut's place
   let long = try fitted(Long(version: "a" + String(repeating: "é", count: 2 << 20), names: ["b"]))
@@ -160,7 +180,8 @@ struct Long: JournalEvent {
       + String(repeating: "é", count: 247) + "…+\(2 * ((2 << 20) - 247)) bytes\"}")
 
   let many = Long(version: "1.0", names: Array(repeating: "name", count: 10_000))
-  let uncut = try OneRPCWire.encoder.encode(stamped(many, time: Date(timeIntervalSince1970: 0)))
+  let uncut = try OneRPCWire.json(
+    of: stamped(many, time: Date(timeIntervalSince1970: 0)), nameOfTheWhole: "the line")
   #expect(
     String(decoding: try fitted(many), as: UTF8.self)
       == #"{"level":"info","line_bytes":\#(uncut.count),"msg":"settings: answered","time":"1970-01-01T00:00:00.000Z"}"#

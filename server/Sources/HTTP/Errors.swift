@@ -82,14 +82,14 @@ func creating(_ slug: String) -> String {
   "vigil-admin project create \(isName(slug) ? slug : "<slug>") creates it"
 }
 
-/// JSON through the one encoder; every answer's types are plain values, so encoding cannot fail. Every JSON the
-/// server answers passes here, so no text of a client's or an agent's in one holds a character acted on rather than
-/// shown, whichever field carries it.
+/// An answer's JSON. Its types are vigil's own, whose keys and whose depth no caller chooses, and every text of a caller's
+/// in one is a value, so there is none that `OneRPCWire.json` refuses. Every JSON the server answers passes here, so no text
+/// of a client's or an agent's in one holds a character acted on rather than shown, whichever field carries it.
 func encoded(_ value: some Encodable) -> Data {
   do {
-    return shownJSON(try OneRPCWire.encoder.encode(value))
+    return shownJSON(try OneRPCWire.json(of: value, nameOfTheWhole: "the \(type(of: value))"))
   } catch {
-    fatalError("an answer, a \(type(of: value)), cannot be written as JSON: \(error)")
+    fatalError("an answer is not written as JSON: \(error)")
   }
 }
 

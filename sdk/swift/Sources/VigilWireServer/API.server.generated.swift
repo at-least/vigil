@@ -72,11 +72,11 @@ public enum OneRPCUnanswered: Hashable, Sendable {
   case noSuchMethod(path: String)
   /// The method is sent with another verb than allowed, the one it has.
   case wrongVerb(method: String, allowed: OneRPCVerb)
-  /// The body is not the method's input as JSON, or OneRPCWire.whyCostly(json:) refuses it: why.place is the field, nil
-  /// when there is none to name.
+  /// The body is not the method's input as JSON, or OneRPCWire.read refuses it before it decodes it: why.place is the
+  /// field, nil when there is none to name.
   case unreadableInput(method: String, why: OneRPCMisfit)
   /// The handler's output is one JSON cannot hold (a Double that is no number, a time outside the years -9999 to 9999) or
-  /// one that OneRPCWire.json(of:) refuses as nested too deep: the server's fault.
+  /// one that OneRPCWire.json(of:nameOfTheWhole:) refuses as nested too deep: the server's fault.
   case unwritableOutput(method: String, why: OneRPCMisfit)
 
   /// The status oneRPCAnswer answers it with.
@@ -122,10 +122,11 @@ private func hasAnErrorBody(_ status: Int) -> Bool {
 private func writtenError(_ body: OneRPCErrorBody, status: Int) -> (
   response: OneRPCResponse, unwritableErrorBody: OneRPCMisfit?
 ) {
-  do {
-    return (OneRPCResponse(status: status, body: try OneRPCWire.json(of: body)), nil)
+  do throws(OneRPCMisfit) {
+    let json = try OneRPCWire.json(of: body, nameOfTheWhole: "the body")
+    return (OneRPCResponse(status: status, body: json), nil)
   } catch {
-    return (OneRPCResponse(status: 500, body: Data("{}".utf8)), OneRPCWire.whyUnwritten(error))
+    return (OneRPCResponse(status: 500, body: Data("{}".utf8)), error)
   }
 }
 
@@ -264,24 +265,20 @@ private enum OneRPCAnswerError<Failure: OneRPCFailure>: Error {
 
   private static func input<Input: Decodable>(_ body: Data, of method: String) throws(Self) -> Input
   {
-    if let why = OneRPCWire.whyCostly(json: body) {
-      throw .unanswered(.unreadableInput(method: method, why: why))
-    }
-    do {
-      return try JSONDecoder().decode(Input.self, from: body)
+    do throws(OneRPCMisfit) {
+      return try OneRPCWire.read(Input.self, from: body, nameOfTheWhole: "the body")
     } catch {
-      let why = OneRPCWire.whyUnread(error, of: body)
-      throw .unanswered(.unreadableInput(method: method, why: why))
+      throw .unanswered(.unreadableInput(method: method, why: error))
     }
   }
 
   private static func output<Output: Encodable>(_ output: Output, of method: String) throws(Self)
     -> Data
   {
-    do {
-      return try OneRPCWire.json(of: output)
+    do throws(OneRPCMisfit) {
+      return try OneRPCWire.json(of: output, nameOfTheWhole: "the body")
     } catch {
-      throw .unanswered(.unwritableOutput(method: method, why: OneRPCWire.whyUnwritten(error)))
+      throw .unanswered(.unwritableOutput(method: method, why: error))
     }
   }
 }
