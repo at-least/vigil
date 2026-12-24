@@ -638,7 +638,7 @@ compares them with the server's events.
   `pending_reports` the window's production reports still to be read at the verdict (waiting, or a failed read due
   again; none the worker gave up on, `worker: not read`), whose crashes are in none of its counts,
   so it verifies no fix.
-- `verify: pass` (`looked`): the looks a tick made.
+- `verify: pass` (`looked`): the looks a tick made, `looksPerPass` at the most: the next tick makes the rest of those due.
 - `untracked` (`project`, `finding`, `group`?, `operation`?): one for each finding the daily pass opened, of a group or
   of an operation's name.
 - `sweep` (`reports`, `operations`, `lines`, `batches`, `minutes`, `days`): what the daily pass deleted, once a day: rows,

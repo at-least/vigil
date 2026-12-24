@@ -39,15 +39,19 @@ public enum RegistrationRefusal: Error, Equatable, Sendable {
   case storage(String)
 }
 
+/// The most deploys one pass looks at, a guess: the tick feeds the watchdog after them, and as many looks at a busy
+/// service, some 2 s each where one may decide (server/SPEC.md 6.4), stay far under `WatchdogSec` (deploy/vigil.service).
+let looksPerPass = 10
+
 extension Service {
-  /// Looks at each deploy whose verification is due at `now`, each in a write transaction of its own: sets its next
-  /// look and opens the findings of the new and returned errors it sees, or decides it, settles each regression of
+  /// Looks at the deploys whose verification is due at `now`, the longest due first and `looksPerPass` at the most (the
+  /// next tick's pass looks at the rest), each in a write transaction of its own: sets its next look and opens the findings of the new and returned errors it sees, or decides it, settles each regression of
   /// its verdict with the findings of its subject, and judges the fixes it brought. A deploy whose look fails is
   /// looked at again an hour later, and the next is looked at. `did` is told each deploy's outcome once it is committed,
   /// a failed look's next one too, so where a later one ends the pass, those before it are said all the same. A failed
   /// look whose next one cannot be written ends the pass with a `LookNotPutOff`.
   public func verifyDue(now: Timestamp, did: (VerifyOutcome) -> Void) async throws {
-    for deploy in try await store.read({ tx in try tx.dueDeploys(now: now) }) {
+    for deploy in try await store.read({ tx in try tx.dueDeploys(now: now, limit: looksPerPass) }) {
       let outcome: VerifyOutcome
       do {
         outcome = .looked(
@@ -221,9 +225,8 @@ private func broughtFixes(
 ) throws -> [BroughtFix] {
   // the build holds the fix only when its own registered commits do: a range says what changed since the previous
   // deploy, and an old build deployed after a newer one holds none of the newer one's commits
-  let held = try tx.read.registeredCommits(of: deploy.releaseID) ?? []
-  return try tx.read.fixedFindings(service: deploy.serviceID).compactMap { finding in
-    guard let fix = DeclaredFix(finding.state), held.contains(fix.commit) else { return nil }
+  try tx.read.fixedFindings(service: deploy.serviceID, heldBy: deploy.releaseID).map {
+    finding, fix in
     var seen = SubjectSeen()
     switch finding.subject {
     case .group(let group, _):

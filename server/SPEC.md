@@ -208,8 +208,9 @@ them all again.
   release's id and the install's, as an integer (`installDigest`): it tells a new install from one seen before, names
   no install and links none across releases, so it may be kept past `keptDays`, as it must be.
 - `deploys(id, release_id, at, previous_id NULL, range JSON, verification JSON)`, where `range` is
-  `known([CommitSHA])` or `unknown(reason)` and `verification` is `watching(nextLookAt)` or `decided(Verdict,
-  Evidence)`.
+  `known([CommitSHA])` or `unknown(reason)` and `verification` a `Verification`. No deploy is ever swept, so what is asked
+  each second and at each look is found through an index: those that watch by when they look next, and the deploy after
+  one by `previous_id`.
 - `batches(project_id, batch_id, received_at)`, primary key (project_id, batch_id): a batch, an app's or a server's, is
   stored once.
 - `batch_launches(id, service_id, release_id, received_at, launch JSON)`: what the launch of an app's batch that sent reports
@@ -1587,7 +1588,7 @@ installs.
 `serve` runs one TaskGroup: the HTTP server, the symbolication worker (woken by ingest and by the tick), and one tick a
 second that runs, in order, the daily pass (untracked, then the sweep; at start and every 24 h, and an hour after one the database or the disk
 stopped, `daily: stopped`), the verifications whose
-`nextLookAt` passed, wakes the
+`nextLookAt` passed, the longest due first and `looksPerPass` at the most, as the next tick takes the rest, wakes the
 worker for a failed read come due, and feeds the systemd watchdog, so a stuck pass stops the feeding; a pass still
 running after `passRunsLongAfter` is journaled by a task of its own (`serve: pass running long`, its name and
 start), so the line before systemd's `Watchdog timeout` names the pass that did not return. The order is

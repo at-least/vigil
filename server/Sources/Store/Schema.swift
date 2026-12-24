@@ -109,6 +109,15 @@ let schema: [SQL] = [
     "verification" JSONTEXT NOT NULL
   )
   """,
+  // each second asks for the deploys whose look is due, and the status and the daily pass for those that watch, beside every
+  // deploy there ever was, as none is swept
+  """
+  CREATE INDEX "deploys_watching" ON "deploys"(\(sql: nextLookAt)) WHERE \(sql: isWatching)
+  """,
+  // a look reads when the deploy after its own was made
+  """
+  CREATE INDEX "deploys_by_previous" ON "deploys"("previous_id")
+  """,
   """
   CREATE TABLE "batches" (
     "project_id" INTEGER NOT NULL REFERENCES "projects"("id") ON DELETE CASCADE,

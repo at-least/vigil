@@ -123,25 +123,23 @@ extension WriteTx {
   public func insertDeploy(
     of release: ReleaseID, at now: Timestamp, range: CommitRange, verification: Verification
   ) throws -> DeployID {
-    let previous: DeployID? = try db.row(
+    let previous = try db.row(
       """
-      SELECT deploys.id FROM deploys JOIN releases ON releases.id = deploys.release_id
-      WHERE releases.service_id = (SELECT service_id FROM releases WHERE id = \(release.rawValue))
+      SELECT deploys.id, services.kind FROM deploys JOIN releases ON releases.id = deploys.release_id
+      JOIN services ON services.id = releases.service_id
+      WHERE services.id = (SELECT service_id FROM releases WHERE id = \(release.rawValue))
       ORDER BY deploys.id DESC LIMIT 1
-      """)?.raw("id")
+      """
+    ).map { (id: try $0.raw("id") as DeployID, kind: try $0.raw("kind") as ServiceKind) }
     let id = try db.insert(
       """
       INSERT INTO deploys (release_id, at, previous_id, range, verification)
-      VALUES (\(release.rawValue), \(now.rawValue), \(previous?.rawValue), \(try storedJSON(range)),
+      VALUES (\(release.rawValue), \(now.rawValue), \(previous?.id.rawValue), \(try storedJSON(range)),
       \(try storedJSON(verification)))
       """)
-    try db.execute(
-      """
-      UPDATE deploys SET verification = json_set(verification, '$.watching.nextLookAt', \(now.rawValue))
-      WHERE id = \(previous?.rawValue) AND json_extract(verification, '$.watching') IS NOT NULL
-      AND (SELECT kind FROM services JOIN releases ON releases.service_id = services.id
-      WHERE releases.id = \(release.rawValue)) = \(ServiceKind.server.rawValue)
-      """)
+    if let previous, previous.kind == .server {
+      try setNextLook(now, of: previous.id)
+    }
     return DeployID(rawValue: id)
   }
 

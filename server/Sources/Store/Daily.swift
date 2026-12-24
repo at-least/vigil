@@ -47,7 +47,7 @@ func unnamedGroupsQuery(project: ProjectID, minutes: ClosedRange<Int64>) -> SQL 
   WHERE error_minutes.group_id = groups.id AND deploys.previous_id IS NOT NULL
   AND error_minutes.minute >= \(sql: firstMinuteJudged)
   AND (\(sql: isYetToJudge) OR (groups.first_release_id = deploys.release_id
-  AND json_extract(deploys.verification, '$.watching') IS NOT NULL))) AS judged
+  AND \(sql: isWatching)))) AS judged
   FROM week JOIN groups ON groups.id = week.group_id
   WHERE groups.id NOT IN (SELECT json_extract(subject, '$.group.id') FROM findings
   WHERE json_extract(subject, '$.group.id') IS NOT NULL)
@@ -85,19 +85,13 @@ extension ReadTx {
       """
       SELECT COUNT(*) FROM findings WHERE project_id = \(project.rawValue)
       AND 'untracked' IN (json_extract(subject, '$.group.rule'), json_extract(subject, '$.operation.rule'))
-      AND json_extract(state, '$.open') IS NOT NULL
+      AND \(sql: isOpen)
       """) ?? 0
   }
 
   /// The deploys still watching, oldest first.
   public func watchingDeploys() throws -> [WatchedDeploy] {
-    try db.rows(
-      """
-      SELECT \(sql: watchedColumns) FROM deploys JOIN releases ON releases.id = deploys.release_id
-      JOIN services ON services.id = releases.service_id
-      WHERE json_extract(deploys.verification, '$.watching') IS NOT NULL ORDER BY deploys.at
-      """
-    ).map(WatchedDeploy.init(row:))
+    try db.rows(watchingDeploysQuery).map(WatchedDeploy.init(row:))
   }
 }
 
@@ -133,6 +127,12 @@ extension WriteTx {
       reports: reports, operations: operations, lines: lines, batches: batches, minutes: minutes)
   }
 }
+
+/// The read of `ReadTx.watchingDeploys`, which the daily pass and each status make.
+let watchingDeploysQuery: SQL = """
+  SELECT \(sql: watchedColumns) FROM deploys JOIN releases ON releases.id = deploys.release_id
+  JOIN services ON services.id = releases.service_id WHERE \(sql: isWatching) ORDER BY deploys.at
+  """
 
 /// The write of `WriteTx.sweep` that deletes the launches: SQLite looks for a report of each, by its foreign key.
 func launchesSwept(before time: Timestamp) -> SQL {

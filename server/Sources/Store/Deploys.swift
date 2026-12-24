@@ -46,6 +46,21 @@ extension WatchedDeploy {
   }
 }
 
+/// When a watching deploy looks next, as the index over the watching ones holds it: SQLite uses that index for a query of
+/// the same words alone, so each query says them by these names.
+let nextLookAt: SQL = "json_extract(verification, '$.watching.nextLookAt')"
+
+/// A watching deploy's row, as the partial index over them says it.
+let isWatching: SQL = "\(sql: nextLookAt) IS NOT NULL"
+
+/// The commits the release registered, none of one never registered: asked of in SQL, as they may be megabytes.
+func registeredCommits(of release: ReleaseID) -> SQL {
+  """
+  SELECT registered.value FROM releases, json_each(releases.commits) AS registered
+  WHERE releases.id = \(release.rawValue)
+  """
+}
+
 /// The ids of the service's releases but `release`.
 func otherReleases(of service: ServiceID, than release: ReleaseID) -> SQL {
   "SELECT id FROM releases WHERE service_id = \(service.rawValue) AND id <> \(release.rawValue)"
@@ -61,27 +76,16 @@ func exposureQuery(service: ServiceID, releases: SQL, minutes: ClosedRange<Int64
 }
 
 extension ReadTx {
-  /// The deploys still watching whose next look is due at `now`, by id.
-  public func dueDeploys(now: Timestamp) throws -> [DeployID] {
-    try db.rows(
-      """
-      SELECT id FROM deploys WHERE json_extract(verification, '$.watching.nextLookAt') <= \(now.rawValue)
-      ORDER BY id
-      """
-    ).map { try $0.raw("id") }
+  /// The deploys still watching whose next look is due at `now`, the longest due first, at most `limit`.
+  public func dueDeploys(now: Timestamp, limit: Int) throws -> [DeployID] {
+    try db.rows(dueDeploysQuery(now: now, limit: limit)).map { try $0.raw("id") }
   }
 
   /// The deploy as its look reads it, in the look's own transaction: the service's next deploy may have been made since
   /// the due ones were read, and ends its window.
   public func dueDeploy(_ id: DeployID) throws -> DueDeploy {
     guard
-      let row = try db.row(
-        """
-        SELECT deploys.id, services.project_id, releases.service_id, deploys.release_id,
-        \(sql: watchedColumns) FROM deploys
-        JOIN releases ON releases.id = deploys.release_id JOIN services ON services.id = releases.service_id
-        WHERE deploys.id = \(id.rawValue)
-        """)
+      let row = try db.row(dueDeployQuery(id))
     else { throw StoreError.noDeploy(id) }
     return DueDeploy(
       id: try row.raw("id"), projectID: try row.raw("project_id"),
@@ -141,13 +145,7 @@ extension ReadTx {
 
   /// The deploy of `release` and the one after it, the deploys whose range its registration decides.
   public func deploysRangedBy(release: ReleaseID) throws -> [DeployID] {
-    try db.rows(
-      """
-      SELECT id FROM deploys WHERE release_id = \(release.rawValue) UNION
-      SELECT id FROM deploys WHERE previous_id IN (SELECT id FROM deploys WHERE release_id = \(release.rawValue))
-      ORDER BY id
-      """
-    ).map { try $0.raw("id") }
+    try db.rows(deploysRangedByQuery(release)).map { try $0.raw("id") }
   }
 
   public func rangeInputs(of deploy: DeployID) throws -> RangeInputs {
@@ -185,7 +183,7 @@ extension WriteTx {
     try db.execute(
       """
       UPDATE deploys SET verification = json_set(verification, '$.watching.nextLookAt', \(time.rawValue))
-      WHERE id = \(deploy.rawValue) AND json_extract(verification, '$.watching') IS NOT NULL
+      WHERE id = \(deploy.rawValue) AND \(sql: isWatching)
       """)
   }
 
@@ -242,6 +240,33 @@ extension WriteTx {
   }
 }
 
+/// The read of `ReadTx.dueDeploys`, made each second beside every deploy there ever was.
+func dueDeploysQuery(now: Timestamp, limit: Int) -> SQL {
+  """
+  SELECT id FROM deploys WHERE \(sql: isWatching) AND \(sql: nextLookAt) <= \(now.rawValue)
+  ORDER BY \(sql: nextLookAt), id LIMIT \(limit)
+  """
+}
+
+/// The read of `ReadTx.dueDeploy`.
+func dueDeployQuery(_ id: DeployID) -> SQL {
+  """
+  SELECT deploys.id, services.project_id, releases.service_id, deploys.release_id,
+  \(sql: watchedColumns) FROM deploys
+  JOIN releases ON releases.id = deploys.release_id JOIN services ON services.id = releases.service_id
+  WHERE deploys.id = \(id.rawValue)
+  """
+}
+
+/// The read of `ReadTx.deploysRangedBy`.
+func deploysRangedByQuery(_ release: ReleaseID) -> SQL {
+  """
+  SELECT id FROM deploys WHERE release_id = \(release.rawValue) UNION
+  SELECT id FROM deploys WHERE previous_id IN (SELECT id FROM deploys WHERE release_id = \(release.rawValue))
+  ORDER BY id
+  """
+}
+
 /// The read of `ReadTx.groupWindowCounts`, in the transaction a look moves findings in. The groups with events are read
 /// first, and by themselves, and the findings once for all of them: the groups whose newest is a verified error are a list
 /// SQLite makes once and seeks each group in.
@@ -265,8 +290,7 @@ func groupWindowCountsQuery(
   -- the build holds the fix that was verified: an old build that never did brings no return
   AND (SELECT json_extract(entry, '$.moved._0.fixed.commit') FROM finding_log WHERE finding_id = findings.id
   AND json_extract(entry, '$.moved._0.fixed.commit') IS NOT NULL ORDER BY id DESC LIMIT 1)
-  IN (SELECT registered.value FROM releases, json_each(releases.commits) AS registered
-  WHERE releases.id = \(release.rawValue))) AS was_verified,
+  IN (\(sql: registeredCommits(of: release)))) AS was_verified,
   (SELECT COALESCE(SUM(count), 0) FROM error_minutes WHERE group_id = groups.id
   AND release_id <> \(release.rawValue)
   AND minute BETWEEN \(before.lowerBound) AND \(before.upperBound)) AS before,

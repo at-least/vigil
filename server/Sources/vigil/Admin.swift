@@ -680,7 +680,8 @@ func words(_ failure: ListenFailure, listenAddress: String) -> Mistake {
   }
 }
 
-/// Each second, in this order: the daily pass at start and every 24 hours, the verifications due, and the worker woken for a failed read come due; then the watchdog is fed. What is due is read from the domain rows,
+/// Each second, in this order: the daily pass at start and every 24 hours, the verifications due (`looksPerPass` at the
+/// most, and the next second's the rest), and the worker woken for a failed read come due; then the watchdog is fed. What is due is read from the domain rows,
 /// so a start's pass is the ordinary one. What a start alone does is done outside these passes: `serve` deletes the
 /// uploads that were cut off before it listens, and the worker, before its first pass, counts the reading that the vigil
 /// before this one did not end (`countUnendedReading`).

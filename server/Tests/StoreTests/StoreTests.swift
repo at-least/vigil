@@ -253,7 +253,7 @@ let launch = ReportLaunch(
             verification: .watching(nextLookAt: at.adding(3_600_000_000), waitsFor: []))
         }
         return (
-          try tx.read.dueDeploys(now: later).map { try tx.read.dueDeploy($0) },
+          try tx.read.dueDeploys(now: later, limit: 10).map { try tx.read.dueDeploy($0) },
           try tx.read.watchingDeploys()
         )
       }
@@ -1017,8 +1017,23 @@ let launch = ReportLaunch(
           ["operation_minutes USING PRIMARY KEY (service_id=? AND name=?)"]
         ),
         // no finding is sought: the index holds those that are fixed alone, and each of them is read
-        (fixedFindingsQuery(service: nil), ["findings USING INDEX findings_fixed"]),
-        (fixedFindingsQuery(service: shop), ["findings USING INDEX findings_fixed"]),
+        (everyFixedFindingQuery, ["findings USING INDEX findings_fixed"]),
+        (
+          fixedFindingsQuery(service: shop, heldBy: one), ["findings USING INDEX findings_fixed"]
+        ),
+        (
+          dueDeploysQuery(now: now, limit: 10),
+          ["deploys USING COVERING INDEX deploys_watching (<expr><?)"]
+        ),
+        (watchingDeploysQuery, ["deploys USING INDEX deploys_watching"]),
+        (
+          deploysRangedByQuery(one),
+          [
+            "deploys USING COVERING INDEX sqlite_autoindex_deploys_1 (release_id=?)",
+            "deploys USING COVERING INDEX deploys_by_previous (previous_id=?)",
+            "deploys USING COVERING INDEX sqlite_autoindex_deploys_1 (release_id=?)",
+          ]
+        ),
         (
           try latestFindingQuery(project: project, subject: .group(id: group, rule: .newError)),
           ["findings USING INDEX findings_by_group (<expr>=?)"]
@@ -1047,6 +1062,13 @@ let launch = ReportLaunch(
     let ofDeploys = "SEARCH deploys USING INDEX sqlite_autoindex_deploys_1 (release_id=?)"
     // a step under CORRELATED is run for each row of the read, and is a seek; one under LIST or MATERIALIZE once
     let whole: [(query: SQL, plan: [String])] = [
+      (
+        dueDeployQuery(DeployID(rawValue: 1)),
+        ["deploys", "releases", "services"].map {
+          "SEARCH \($0) USING INTEGER PRIMARY KEY (rowid=?)"
+        }
+          + ["CORRELATED", "SEARCH next USING INDEX deploys_by_previous (previous_id=?)"]
+      ),
       (
         keptUngroupedReportsQuery(service: shop, limit: 10),
         ["SEARCH reports USING INDEX reports_ungrouped (service_id=?)"]
@@ -1679,6 +1701,7 @@ func crashRate(_ service: ServiceID) -> Regression {
   try await withStore { store, _ in
     let agent = TokenName(rawValue: "a")
     let commit = try #require(CommitSHA(sha: String(repeating: "c9", count: 20)))
+    let other = try #require(CommitSHA(sha: String(repeating: "d8", count: 20)))
     let evidence = Evidence(
       service: .app, lookedAt: now, before: Exposure(units: .whole(0), crashed: .whole(0)),
       after: Exposure(units: .whole(0), crashed: .whole(0)),
@@ -1690,8 +1713,11 @@ func crashRate(_ service: ServiceID) -> Regression {
       let android = try tx.ensureService(project: project, name: "android").id
       #expect(try tx.ensureService(project: project, name: "ios").id == ios)
       var fixed: [ServiceID: [FindingID]] = [:]
+      var releases: [ServiceID: ReleaseID] = [:]
       for service in [ios, android] {
-        let release = try tx.release(service: service, version: "1", build: "1", debugIDs: [])
+        let release = try tx.register(
+          service: service, version: "1", build: "1", commits: [commit], at: now)
+        releases[service] = release
         try tx.countUnit(service: service, release: release, at: now, weight: Estimated(weight: 1))
         let group = try tx.group(
           service: service, fingerprint: "f", title: "t", outcome: .crash, release: release)
@@ -1720,7 +1746,15 @@ func crashRate(_ service: ServiceID) -> Regression {
       let minute = now.rawValue / 60_000_000
       let window = minute...minute
       return (
-        fixed: try [ios, android].map { try tx.read.fixedFindings(service: $0).map(\.id) },
+        fixed: try [ios, android].map {
+          try tx.read.fixedFindings(service: $0, heldBy: try #require(releases[$0])).map(
+            \.finding.id)
+        },
+        // a release that registered other commits, or none, holds no fix
+        others: try [
+          tx.register(service: ios, version: "2", build: "2", commits: [other], at: now),
+          tx.release(service: ios, version: "3", build: "3", debugIDs: []),
+        ].map { try tx.read.fixedFindings(service: ios, heldBy: $0).map(\.finding.id) },
         expected: [fixed[ios] ?? [], fixed[android] ?? []],
         // another release of the same service would count before the deploy; the other service's does not
         before: try tx.read.exposures(
@@ -1729,6 +1763,7 @@ func crashRate(_ service: ServiceID) -> Regression {
       )
     }
     #expect(read.fixed == read.expected)
+    #expect(read.others == [[], []])
     #expect(read.before == .whole(1))
   }
 }

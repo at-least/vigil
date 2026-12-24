@@ -91,16 +91,12 @@ extension ReadTx {
       ?? false
   }
 
-  /// The fixed findings of the service's subjects, by id: a deploy judges its own service's fixes alone, as a
-  /// project's apps register the same commits.
-  public func fixedFindings(service: ServiceID) throws -> [StoredFinding] {
-    try db.rows(fixedFindingsQuery(service: service)).map(StoredFinding.init(row:))
-  }
-
-  /// The release's registered commits, nil when it was never registered.
-  public func registeredCommits(of release: ReleaseID) throws -> [CommitSHA]? {
-    try db.value("SELECT commits FROM releases WHERE id = \(release.rawValue)")
-      .map { try decoded([CommitSHA].self, $0) }
+  /// The fixed findings of the service's subjects whose commit `release` registered, by id: a deploy judges its own
+  /// service's fixes alone, as a project's apps register the same commits.
+  public func fixedFindings(service: ServiceID, heldBy release: ReleaseID) throws -> [(
+    finding: StoredFinding, fix: DeclaredFix
+  )] {
+    try db.rows(fixedFindingsQuery(service: service, heldBy: release)).map(fixedFinding)
   }
 
   /// The service's deploy whose release registered `commit`, if any did.
@@ -134,7 +130,7 @@ extension ReadTx {
     -> [(StoredFinding, project: String)]
   {
     let started: SQL =
-      all ? "" : "AND json_extract(state, '$.open') IS NOT NULL"
+      all ? "" : "AND \(sql: isOpen)"
     return try db.rows(
       """
       SELECT \(sql: findingColumns), projects.slug FROM findings
