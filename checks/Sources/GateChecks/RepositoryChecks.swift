@@ -241,23 +241,65 @@ func otherSymbolFileNames(_ files: [RepositoryFile]) -> [Finding] {
 // MARK: - Keys in a program's words
 
 /// A program's words are every user's of the machine to read while it runs, so no text shows or runs one with a key or a
-/// token among them: an `Authorization` header is no word of `-H`, in a shell's lines and in a list of words alike, and no
-/// shell variable, which is kept to be one.
+/// token among them. Told are, in a shell's lines and in a list of words alike: an `Authorization` header as a word of
+/// `-H`, in a variable or first in a list, each of which is kept to be a word; a token's variable that is set for a
+/// program by another one's words; and curl's own word for a token. Not told is a key by a name that says nothing of it, as
+/// in a header that a function takes and gives on, or in a list of words that goes on over lines.
 func keysInWords(_ files: [RepositoryFile]) -> [Finding] {
+  let why =
+    "puts a key in a program's words, which every user of the machine can read while it runs: "
+  let inAFile =
+    "give curl the header in a file, as bash does by -H @<(printf 'Authorization: Bearer %s\\n' \"$VIGIL_TOKEN\"), or on "
+    + "its input by -H @-"
+  // in two parts, as this file is read by the check too
+  let ofCurl = "--oauth2" + "-bearer"
   var findings: [Finding] = []
   for file in files where !file.isRecordedOrOthers {
-    for start in file.bytes.offsets(of: "Authorization: Bearer ") {
-      let before = String(decoding: file.bytes[..<start].suffix(40), as: UTF8.self)
-      guard before.contains(/(?:(?:-H|--header)["']?,?[\s=\\]*|\w=)["']$/) else { continue }
-      findings.append(
-        finding(
-          file.path, file.bytes.line(of: start),
-          "puts a key in a program's words, which every user of the machine can read while it runs: give curl the "
-            + "header in a file, as bash does by -H @<(printf 'Authorization: Bearer %s\\n' \"$VIGIL_TOKEN\"), or on "
-            + "its input by -H @-"))
-    }
+    let found =
+      file.bytes.offsets(of: "authorization:", foldingCase: true)
+      .filter { isAWord(headerAt: $0, in: file.bytes) }.map { ($0, inAFile) }
+      + file.bytes.offsets(of: ofCurl).map { ($0, inAFile) }
+      + ["VIGIL_TOKEN", "VIGIL_KEY"].flatMap { name in
+        file.bytes.offsets(of: name + "=").filter { isSetByWords(at: $0, name, in: file.bytes) }.map
+        {
+          (
+            $0,
+            "set \(name) for the program itself (\(name)=… <program>, with no env before it; docker takes its own by "
+              + "-e \(name) alone), or have it read from the input: IFS= read -r \(name) && export \(name)"
+          )
+        }
+      }
+    findings += found.map { finding(file.path, file.bytes.line(of: $0.0), why + $0.1) }
   }
   return findings
+}
+
+/// Whether the header that begins at `start` is a word of `-H` or `--header`, quoted or not, or one that holds a key and is
+/// kept in a variable or first in a list.
+private func isAWord(headerAt start: Int, in bytes: [UInt8]) -> Bool {
+  let before = String(decoding: bytes[..<start].suffix(40), as: UTF8.self)
+  if before.contains(/(?:^|[\s"'\[,])(?:-\w*H|--header)["']?,?[\s=\\]*["']?$/) { return true }
+  let after = String(
+    decoding: bytes[start...].dropFirst("authorization:".count).prefix(10), as: UTF8.self)
+  return after.contains(/^\\?\s*bearer/.ignoresCase())
+    && before.contains(/(?:[^=!]=\s*["']?|\[\s*["'])$/)
+}
+
+/// Whether the variable `name` that is set at `start` is so by the words of a program that sets it for another or hands
+/// them to a shell. What a shell reads in single quotes is no key where it is another variable or a command.
+private func isSetByWords(at start: Int, _ name: String, in bytes: [UInt8]) -> Bool {
+  // the line, with those before it that a backslash goes on from
+  let lines = String(decoding: bytes[..<start].suffix(400), as: UTF8.self)
+    .replacing("\\\n", with: " ").split(separator: "\n", omittingEmptySubsequences: false)
+  let before = lines.last ?? ""
+  guard
+    before.contains(
+      /\b(?:env|ssh|docker|sudo|systemd-run)\b|\b(?:ba|da)?sh\b["',\s]+-\w*c\b/)
+  else { return false }
+  let value = String(
+    decoding: bytes[start...].dropFirst(name.utf8.count + 1).prefix(2), as: UTF8.self)
+  let isInSingleQuotes = !before.count { $0 == "'" }.isMultiple(of: 2)
+  return !(isInSingleQuotes && value.contains(/^"?\$/))
 }
 
 // MARK: - The notices

@@ -87,20 +87,50 @@ private func repositoryWithOneName() -> [RepositoryFile] {
     ])
 }
 
-@Test func aKeyInAProgramsWordsIsRefused() {
-  // in two parts, as this file is read by the check too
-  let header = "Authorization: " + "Bearer"
-  let files = [
-    RepositoryFile(path: "a.sh", text: "url=x\nauth=\"\(header) $TOKEN\"\ncurl -H \"$auth\"\n"),
-    RepositoryFile(path: "b.md", text: "curl -X POST \\\n  -H \\\n  '\(header) <key>'\n"),
-    RepositoryFile(path: "c.swift", text: "words += [\"-H\", \"\(header) \\(key)\"]\n"),
-    RepositoryFile(path: "d.sh", text: "curl --header=\"\(header) $TOKEN\"\n"),
-    // a file, an input and a sentence
-    RepositoryFile(path: "e.sh", text: "curl -H @<(printf '\(header) %s\\n' \"$TOKEN\")\n"),
-    RepositoryFile(path: "f.swift", text: "try given(\"\(header) \\(key)\")\n"),
-    RepositoryFile(path: "g.md", text: "the key as `\(header) <key>`\n"),
-  ]
-  #expect(keysInWords(files).map(\.place) == ["a.sh:2", "b.md:3", "c.swift:1", "d.sh:1"])
+// each in two parts, as this file is read by the check too
+private let header = "Authorization: " + "Bearer"
+private let tokenIs = "VIGIL_TOKEN" + "="
+
+@Test(arguments: [
+  ("a.sh", "curl -H \"\(header) $TOKEN\""),
+  ("a.md", "-H \\\n  '\(header) <key>'"),
+  ("a.sh", "curl --header=\"\(header) $TOKEN\""),
+  ("a.sh", "curl -sSH '\(header.lowercased()) <key>'"),
+  ("a.sh", "curl -H \(header.replacing(" ", with: "\\ "))\\ $TOKEN"),
+  ("a.swift", "words += [\"-H\", \"\(header) \\(key)\"]"),
+  // kept to be a word
+  ("a.sh", "auth=\"\(header) $TOKEN\""),
+  ("a.swift", "let auth = \"\(header) \\(key)\""),
+  ("a.swift", "words + [\"\(header) \\(key)\"]"),
+  ("a.sh", "curl --oauth2" + "-bearer \"$TOKEN\""),
+  // set by the words of another program
+  ("a.sh", "env \(tokenIs)\"$TOKEN\" vigil status"),
+  ("a.sh", "ssh box \\\n  \"\(tokenIs)$TOKEN vigil status\""),
+  ("a.sh", "docker run -e VIGIL_KEY" + "=\"$KEY\" vigil"),
+  ("a.sh", "docker exec box sh -c \"\(tokenIs)$(cat token) vigil status\""),
+  ("a.swift", "[\"sh\", \"-c\", \"\(tokenIs)\\(token) vigil status\"]"),
+  ("a.md", "ssh box '\(tokenIs)<token> vigil status'"),
+])
+func aKeyInAProgramsWordsIsRefused(_ path: String, _ text: String) {
+  let found = keysInWords([RepositoryFile(path: path, text: "one line\n\(text)\n")])
+  #expect(found.count == 1, "\(text)")
+  #expect(found.allSatisfy { $0.message.hasPrefix("puts a key in a program's words") })
+}
+
+/// In a file, on an input, in an environment, in a comparison and in a sentence.
+@Test(arguments: [
+  ("a.sh", "curl -H @<(printf '\(header) %s\\n' \"$TOKEN\")"),
+  ("a.swift", "try attempt(words + [\"-H\", \"@-\"], given: \"\(header) \\(key)\")"),
+  ("a.swift", "#expect(asked == \"\(header) \\(key)\")"),
+  ("a.md", "the key as `\(header) <key>`"),
+  ("a.sh", "\(tokenIs)\"$TOKEN\" vigil status"),
+  ("a.swift", "run([\"status\"], environment: [\"\(tokenIs)\\(token)\"])"),
+  ("a.sh", "docker run -e VIGIL_TOKEN vigil"),
+  ("a.sh", "ssh box '\(tokenIs)$(cat token) vigil status'"),
+  ("a.sh", "sh -c 'IFS= read -r VIGIL_TOKEN && export VIGIL_TOKEN && vigil status'"),
+])
+func aKeyInNoProgramsWordsIsSound(_ path: String, _ text: String) {
+  #expect(keysInWords([RepositoryFile(path: path, text: text + "\n")]) == [], "\(text)")
 }
 
 @Test func aPortedSwiftFileTheNoticesDoNotNameIsRefused() {
