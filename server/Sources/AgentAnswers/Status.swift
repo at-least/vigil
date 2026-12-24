@@ -499,25 +499,28 @@ private struct StandingLine {
     case .unsymbolicated(let place, let unread):
       name = "unsymbolicated"
       self.place = place
-      let files = unread.awaited + unread.settled
-      names = files.prefix(maxNamedFiles).map { "\($0.kind.rawValue) \($0.id)" }
+      let missing = unread.missing
+      let atLeast = missing.isAtLeast ? "at least " : ""
+      names = missing.rows.prefix(maxNamedFiles).map { "\($0.kind.rawValue) \($0.id)" }
       words =
         "in no group and no finding: \(counted(unread.errors, "error")) of \(untrackedWeek / 86_400_000_000) days, which "
-        + "lacked \(unread.unnamed > 0 ? "at least " : "")"
-        + counted(files.count + unread.unnamed, "symbol file")
-        + (files.count > maxNamedFiles ? ", the first of them named" : "")
-        + (unread.awaited.isEmpty || unread.settled.isEmpty ? "" : ", those still missing first")
-        + (unread.awaited.isEmpty
-          ? ": none is missing now, as each was uploaded, before these errors or since, or its binary declared "
-            + "symbol-less"
-          : ", \(unread.awaited.count) still missing: vigil brief --id \(setupPrefix)\(place.project) lists them, "
+        + "lacked \(atLeast)\(counted(missing.count, "symbol file"))"
+        + (missing.count > maxNamedFiles ? ", the first of them named" : "")
+        + ((1..<missing.count).contains(unread.awaited) ? ", those still missing first" : "")
+        + (unread.awaited == 0
+          ? ": none \(missing.isAtLeast ? "that vigil has the name of " : "")is missing now, as each was uploaded, "
+            + "before these errors or since, or its binary declared symbol-less"
+            + (missing.isAtLeast
+              ? ". An error lacked more files than vigil keeps the names of, and whether those are missing is not known"
+              : "")
+          : ", \(atLeast)\(unread.awaited) still missing: vigil brief --id \(setupPrefix)\(place.project) lists them, "
             + "each with its step, as many as a brief holds")
         + (unread.newestUnreadable.map {
           ". A file that was there could not be read, and until that is mended it may leave its release's later crashes "
             + "unread too: vigil event --id \($0.rawValue), the newest error it left unread, says why (does_not_parse, "
             + "has_no_slice_of_its_id or past_its_budget)"
         } ?? "")
-        + (unread.awaited.isEmpty
+        + (unread.awaited == 0
           ? ". These errors stay unread, and this line goes at \(shown(unread.endsAt))" : "")
     case .tooManyOperationNames(let place, let newest):
       name = "tooManyOperationNames"

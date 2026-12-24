@@ -227,17 +227,39 @@ public struct Evidence: Equatable, Sendable, Codable {
 /// holds one shows neither that the release is clean nor that a fix worked.
 public struct Unsymbolicated: Equatable, Sendable, Codable {
   public var errors: Int
-  /// The symbol files they lacked when they were read, sorted: the first `maxMissingListed` of them, as each look's
-  /// evidence stores them and an app's key is enough to send an error that lacks any file. Their count is exact while
-  /// all are listed, and past that the least there are (`unsymbolicated_minutes`).
-  public var missing: Listed<DebugID>
+  /// The symbol files they lacked when they were read, sorted.
+  public var missing: LackedFiles
 
-  public init(errors: Int, missing: Listed<DebugID>) {
+  public init(errors: Int, missing: LackedFiles) {
     self.errors = errors
     self.missing = missing
   }
 
   public static let none = Unsymbolicated(errors: 0, missing: [])
+}
+
+/// The symbol files that unsymbolicated errors lacked: the first `maxMissingListed` of those that their rows name, as an
+/// app's key is enough to send errors that lack any number, and how many there are.
+public struct LackedFiles: Equatable, Sendable, Codable {
+  public var rows: [DebugID]
+  /// How many different files they lacked, or where `isAtLeast` the least that can be.
+  public var count: Int
+  /// An error lacked more files than its row of `unsymbolicated_minutes` names, and nobody knows which of those another
+  /// error lacked too.
+  public var isAtLeast: Bool
+
+  public init(_ rows: [DebugID], of count: Int, isAtLeast: Bool) {
+    self.rows = rows
+    self.count = count
+    self.isAtLeast = isAtLeast
+  }
+}
+
+/// A list held whole, of errors whose rows name every file.
+extension LackedFiles: ExpressibleByArrayLiteral {
+  public init(arrayLiteral rows: DebugID...) {
+    self.init(rows, of: rows.count, isAtLeast: false)
+  }
 }
 
 /// The symbol files a look's evidence names, more than a brief shows, and those a row of `unsymbolicated_minutes` does,

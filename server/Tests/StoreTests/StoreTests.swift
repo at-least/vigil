@@ -689,48 +689,127 @@ let launch = ReportLaunch(
     }
     #expect(lacked.errors == 3 * files.count)
     #expect(
-      lacked.missing == Listed(Array(files.prefix(maxMissingListed)), of: files.count))
+      lacked.missing
+        == LackedFiles(
+          Array(files.prefix(maxMissingListed)), of: files.count, isAtLeast: false))
   }
 }
 
-/// An app's key is enough to send one error that lacks any number of files: its row names the first of them alone and
-/// counts them, and a look and the status say that they are so many at the least.
-@Test func aRowOfUnsymbolicatedErrorsNamesTheFirstFilesOneLacked() async throws {
+/// A project with a release of its service `ios` for each of `releases`, and the count of an error that lacked files.
+private func withUnsymbolicatedErrors(
+  releases: Int64,
+  _ body:
+    @Sendable (WriteTx, _ count: (_ missing: [DebugID], _ release: Int64) throws -> Void) throws ->
+    Void
+) async throws {
   try await withStore { store, _ in
-    let release = ReleaseID(rawValue: 1)
-    let files = (1...1_000).map { DebugID(kind: .elf, id: "\(1_000 + $0)") }
-    let named = Array(files.prefix(maxMissingListed))
-    let other = DebugID(kind: .r8Mapping, id: "0a")
-    let minutes = now.minute...now.minute
     try await store.write { tx in
       _ = try tx.insertProject(slug: "a")
       _ = try tx.ensureService(project: project, name: "ios")
-      _ = try tx.release(service: service, version: "1", build: "1", debugIDs: [])
-      let next = try tx.release(service: service, version: "2", build: "1", debugIDs: [])
-      func count(_ missing: [DebugID]) throws {
-        let report = WaitingReport(
-          id: ReportID(rawValue: 1), projectID: project, serviceID: service, releaseID: release,
-          instance: "i", receivedAt: now, kind: .androidExit, blobKey: "r", counts: true,
-          launch: launch, attempts: 0, unendedReadings: 0)
-        _ = try tx.countUnsymbolicated(report, missing: missing, enough: 9)
+      for version in 1...releases {
+        _ = try tx.release(service: service, version: "\(version)", build: "1", debugIDs: [])
       }
-      try count(files)
-      try count(files)
-      #expect(
-        try tx.read.unsymbolicated(release: release, minutes: minutes)
-          == Unsymbolicated(errors: 2, missing: Listed(named, of: 1_000)))
-      try count([other])
-      #expect(
-        try tx.read.unsymbolicatedBefore(next).map(\.lacked) == [[other], named])
+      try body(tx) { missing, release in
+        let report = WaitingReport(
+          id: ReportID(rawValue: 1), projectID: project, serviceID: service,
+          releaseID: ReleaseID(rawValue: release), instance: "i", receivedAt: now,
+          kind: .androidExit, blobKey: "r", counts: true, launch: launch, attempts: 0,
+          unendedReadings: 0)
+        _ = try tx.countUnsymbolicated(report, missing: missing.sorted(), enough: 9)
+      }
     }
-    let stored = try await store.storedValues(
-      ["bytes"], "SELECT MAX(length(json(missing))) AS bytes FROM unsymbolicated_minutes")
-    #expect(try stored == [["INTEGER \(storedJSON(Listed(named, of: 1_000)).count)"]])
-    let week = try await store.read { tx in
-      try tx.unsymbolicated(service: service, minutes: minutes)
+  }
+}
+
+private func files(_ ids: ClosedRange<Int>) -> [DebugID] {
+  ids.map { DebugID(kind: .elf, id: "\(1_000 + $0)") }
+}
+
+/// An app's key is enough to send one error that lacks any number of files: its row names the first of them alone and
+/// counts them, and a look and the status say that they are so many at the least, though the other rows name as many.
+@Test func aRowOfUnsymbolicatedErrorsNamesTheFirstFilesOneLacked() async throws {
+  try await withUnsymbolicatedErrors(releases: 1) { tx, count in
+    let release = ReleaseID(rawValue: 1)
+    let minutes = now.minute...now.minute
+    func lookSees(_ missing: LackedFiles) throws {
+      #expect(try tx.read.unsymbolicated(release: release, minutes: minutes).missing == missing)
     }
-    #expect(week?.errors == 3)
-    #expect(week?.missing == Listed(named + [other], of: 1_000))
+    try count(files(1...30), 1)
+    try count(files(1...30), 1)
+    let named = files(1...maxMissingListed)
+    try lookSees(LackedFiles(named, of: 30, isAtLeast: true))
+    let stored: Int? = try tx.db.value(
+      "SELECT MAX(length(json(missing))) FROM unsymbolicated_minutes")
+    #expect(try stored == storedJSON(Listed(named, of: 30)).count)
+    // ten that an error beside it lacked: some of them may be the ten that the first row counts and does not name
+    try count(files(31...40), 1)
+    try lookSees(LackedFiles(named, of: 30, isAtLeast: true))
+    let week = try #require(
+      try tx.read.unsymbolicated(service: service, minutes: minutes, gaps: files(40...41)))
+    #expect(week.errors == 3)
+    #expect(
+      week.missing
+        == LackedFiles(
+          files(40...40) + files(1...maxMissingListed - 1), of: 30, isAtLeast: true),
+      "the one still missing first")
+    #expect(week.awaited == 1)
+    #expect(week.lastMinute == now.minute)
+    let uploaded = try tx.read.unsymbolicated(service: service, minutes: minutes, gaps: [])
+    #expect(uploaded?.awaited == 0)
+    #expect(uploaded?.missing.isAtLeast == true)
+  }
+}
+
+/// Rows that name every file their errors lacked leave the count exact, however many more than a look lists there are.
+@Test func filesThatErrorsLackedAFewEachAreCountedExactly() async throws {
+  try await withUnsymbolicatedErrors(releases: 1) { tx, count in
+    for file in stride(from: 1, to: 25, by: 2) { try count(files(file...file + 1), 1) }
+    try count(files(25...25), 1)
+    let lacked = LackedFiles(files(1...maxMissingListed), of: 25, isAtLeast: false)
+    let minutes = now.minute...now.minute
+    #expect(
+      try tx.read.unsymbolicated(release: ReleaseID(rawValue: 1), minutes: minutes).missing
+        == lacked)
+    let week = try tx.read.unsymbolicated(
+      service: service, minutes: minutes, gaps: files(1...25))
+    #expect(week?.missing == lacked)
+    #expect(week?.awaited == 25, "those past the listed ones too")
+  }
+}
+
+/// Each release before the group's own is one line of its brief, with the errors that lacked a file of the group's frames.
+@Test func anEarlierErrorMayBeAGroupOnlyByAFileThatNamesItNow() async throws {
+  try await withUnsymbolicatedErrors(releases: 4) { tx, count in
+    let library = DebugID(kind: .elf, id: "ebd996")
+    let mapping = DebugID(kind: .r8Mapping, id: "aa")
+    let earlierMappings = ["bb", "cc"].map { DebugID(kind: .r8Mapping, id: $0) }
+    let otherLibrary = DebugID(kind: .elf, id: "c0ffee")
+    try count([library, otherLibrary], 1)
+    try count([library], 1)
+    try count([otherLibrary], 1)
+    try count([earlierMappings[0], otherLibrary], 2)
+    try count([earlierMappings[1]], 2)
+    try count([library], 3)
+    // the group's own release
+    try count([library, mapping], 4)
+    func hid(by named: [DebugID], limit: Int = 9) throws -> [String] {
+      let found = try tx.read.unsymbolicatedBefore(
+        ReleaseID(rawValue: 4), thatMayHaveHiddenAGroupNamedBy: named, limit: limit)
+      return found.rows.map {
+        "\($0.version): \($0.errors) \($0.lacked.rows.map(\.id)) of \($0.lacked.count)"
+      } + ["of \(found.count)"]
+    }
+    #expect(
+      try hid(by: [library]) == [#"1: 2 ["ebd996"] of 1"#, #"3: 1 ["ebd996"] of 1"#, "of 2"])
+    // each build's mapping has an id of its own: an earlier build's crash lacked another
+    #expect(try hid(by: [mapping]) == [#"2: 2 ["bb", "cc"] of 2"#, "of 1"])
+    #expect(try hid(by: []) == ["of 0"])
+    #expect(try hid(by: [library], limit: 1) == [#"3: 1 ["ebd996"] of 1"#, "of 2"], "the newest")
+    try count((10...39).map { DebugID(kind: .r8Mapping, id: "\($0)") }, 1)
+    let ofMappings = try tx.read.unsymbolicatedBefore(
+      ReleaseID(rawValue: 4), thatMayHaveHiddenAGroupNamedBy: [mapping], limit: 9)
+    #expect(ofMappings.rows.map(\.lacked.count) == [maxMissingListed, 2])
+    #expect(ofMappings.rows.map(\.lacked.isAtLeast) == [true, false], "one row lacked 30")
   }
 }
 
@@ -1069,6 +1148,10 @@ let launch = ReportLaunch(
         before: 9)
     }
     let kept = now.minute - 1_440...now.minute
+    let ofItsWeek: SQL = """
+      release_id IN (SELECT id FROM releases WHERE service_id = \(shop.rawValue))
+      AND minute BETWEEN \(kept.lowerBound) AND \(kept.upperBound)
+      """
     let one = ReleaseID(rawValue: 1)
     let ofOperationsRelease =
       "operation_minutes USING INDEX operation_minutes_by_release (release_id=? AND service_id=? AND name=?"
@@ -1166,16 +1249,22 @@ let launch = ReportLaunch(
           ["lines USING INDEX lines_by_time (service_id=? AND at>? AND at<?)"]
         ),
         (
-          unsymbolicatedQuery(service: shop, minutes: kept),
+          unsymbolicatedQuery(ofItsWeek),
           [
             "unsymbolicated_minutes USING INDEX sqlite_autoindex_unsymbolicated_minutes_1 (release_id=? AND minute>? AND minute<?)"
+          ]
+        ),
+        (
+          lackedFilesQuery(by: ofItsWeek, limit: maxMissingListed),
+          [
+            "unsymbolicated_minutes USING COVERING INDEX sqlite_autoindex_unsymbolicated_minutes_1 (release_id=? AND minute>? AND minute<?)"
           ]
         ),
         (isPastTheOperationNamesQuery(service: shop, minutes: kept), [ofOperation]),
         (sampled.first, ["reports USING INDEX reports_by_group (group_id=?)"]),
         (sampled.newest, ["reports USING INDEX reports_by_group (group_id=?)"]),
         (
-          unsymbolicatedBeforeQuery(one),
+          unsymbolicatedBeforeQuery(one, lacking: "TRUE", limit: 10),
           [
             "unsymbolicated_minutes USING INDEX sqlite_autoindex_unsymbolicated_minutes_1 (release_id=?)"
           ]
@@ -1750,10 +1839,11 @@ private let storedLook = (
       crashed: Counted(sampled: Sampled(records: 9), estimated: Estimated(weight: 36))),
     unitsToDecide: Sampled(records: 100),
     unsymbolicated: Unsymbolicated(
-      errors: 7, missing: Listed([DebugID(kind: .r8Mapping, id: "4c17")], of: 2)),
+      errors: 7,
+      missing: LackedFiles([DebugID(kind: .r8Mapping, id: "4c17")], of: 2, isAtLeast: true)),
     pendingReports: 4),
   json:
-    #"{"after":{"crashed":{"estimated":36,"sampled":9},"units":{"estimated":240,"sampled":60}},"before":{"crashed":{"estimated":20,"sampled":5},"units":{"estimated":320,"sampled":80}},"lookedAt":1796939940123456,"pendingReports":4,"service":{"app":{}},"unitsToDecide":100,"unsymbolicated":{"errors":7,"missing":{"count":2,"rows":[{"id":"4c17","kind":"r8Mapping"}]}}}"#
+    #"{"after":{"crashed":{"estimated":36,"sampled":9},"units":{"estimated":240,"sampled":60}},"before":{"crashed":{"estimated":20,"sampled":5},"units":{"estimated":320,"sampled":80}},"lookedAt":1796939940123456,"pendingReports":4,"service":{"app":{}},"unitsToDecide":100,"unsymbolicated":{"errors":7,"missing":{"count":2,"isAtLeast":true,"rows":[{"id":"4c17","kind":"r8Mapping"}]}}}"#
 )
 
 /// What each rule finds is in a finding's evidence, in its log and in its deploy's verdict: three columns of JSON. The

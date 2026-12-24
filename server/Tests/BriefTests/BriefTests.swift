@@ -118,7 +118,7 @@ func groupBrief(
     state: state, openedAt: time(60), opening: opening, seenAgain: nil,
     group: GroupFacts(
       id: group, title: "java.lang.IllegalStateException: cart is gone", firstRelease: before,
-      byRelease: [(before, 2), (release, 12)], unreadBefore: unreadBefore), operation: nil,
+      byRelease: [(before, 2), (release, 12)], unreadBefore: whole(unreadBefore)), operation: nil,
     earlier: [
       EarlierFinding(
         id: FindingID(rawValue: 2), subject: .group(id: group, rule: .newError),
@@ -412,7 +412,8 @@ let briefs: [(name: String, markdown: String)] = {
           opening: .look(Look(deploy: deploy, evidence: evidence(), found: newError)),
           unreadBefore: [
             UnreadBefore(
-              release: before, errors: 3, lacked: [DebugID(kind: .r8Mapping, id: "7d1e0f4b")])
+              release: before, errors: 3,
+              lacked: [DebugID(kind: .r8Mapping, id: "7d1e0f4b")])
           ]))
     ),
     (
@@ -606,8 +607,9 @@ private func holds(_ part: String, _ text: String) -> Bool {
   lacking.pendingReports = .max
   lacking.unsymbolicated = Unsymbolicated(
     errors: 1_000,
-    missing: Listed(
-      (0..<maxMissingListed).map { DebugID(kind: .elf, id: "\($0)\(long)") }, of: 1_000))
+    missing: LackedFiles(
+      (0..<maxMissingListed).map { DebugID(kind: .elf, id: "\($0)\(long)") }, of: 1_000,
+      isAtLeast: true))
   let slug = String(repeating: "s", count: maxNameLength)
   let wideTrace = SampleTrace(
     id: traceID, span: "0",
@@ -628,10 +630,14 @@ private func holds(_ part: String, _ text: String) -> Bool {
     group: GroupFacts(
       id: group, title: long, firstRelease: name,
       byRelease: Array(repeating: (name, 1), count: 1_000),
-      unreadBefore: Array(
-        repeating: UnreadBefore(
-          release: name, errors: 1,
-          lacked: Array(repeating: DebugID(kind: .machO, id: long), count: 1_000)), count: 1_000)),
+      unreadBefore: whole(
+        Array(
+          repeating: UnreadBefore(
+            release: name, errors: 1,
+            lacked: LackedFiles(
+              Array(repeating: DebugID(kind: .machO, id: long), count: 1_000), of: 1_000,
+              isAtLeast: true)),
+          count: 1_000))),
     operation: nil,
     earlier: whole(
       (0..<1_000).map {
@@ -812,7 +818,8 @@ func whole<Row>(_ rows: [Row]) -> Listed<Row> {
     .newError, opening: .untracked(untrackedWeek, since: nil),
     unreadBefore: (1...11).map {
       UnreadBefore(
-        release: ReleaseName(version: "0.\($0)", build: "\($0)"), errors: $0, lacked: lacked)
+        release: ReleaseName(version: "0.\($0)", build: "\($0)"), errors: $0,
+        lacked: LackedFiles(lacked, of: lacked.count, isAtLeast: false))
     })
   brief.group?.byRelease = []
   let markdown = render(brief)
@@ -821,10 +828,16 @@ func whole<Row>(_ rows: [Row]) -> Listed<Row> {
       "- releases before the group's with unread errors: the newest 10 of 11 shown\n"),
     "\(markdown)")
   #expect(
-    markdown.contains("- files a release's unread errors lacked: the first 10 shown of up to 11\n"),
+    markdown.contains("- files a release's unread errors lacked: 10 shown of up to 11\n"),
     "\(markdown)")
   #expect(!markdown.contains("\"0.1\" (\"1\"): 1"), "\(markdown)")
   #expect(!markdown.contains("file11"), "\(markdown)")
+  // of one release an error lacked more than its row names
+  brief.group?.unreadBefore.rows[10].lacked.isAtLeast = true
+  let least = render(brief)
+  #expect(
+    least.contains(
+      "- files a release's unread errors lacked: 10 shown of at least 11\n"), "\(least)")
 }
 
 @Test func tenthsKeepTheSignOfANegativeValue() {
@@ -1356,19 +1369,20 @@ func operationBrief(sampling sample: Sample) -> Brief {
       + "its release:\n\n```untrusted\n\"3.7\" (\"9\")\n```\n")
 }
 
-/// A look lists as many files as it stores, and of more knows the least there are alone: one error's row names as many,
-/// and nobody knows which of the rest another's has too.
+/// A look lists as many files as it stores and counts the rest, so of those that its errors lacked a few each the count is
+/// exact. Where one error lacked more than its row names, the count is the least there are, however many are listed.
 @Test func theFilesPastThoseALookListsAreSaidAsTheLeastThereAre() {
-  func text(_ listed: Int, of count: Int) -> String {
+  func text(_ listed: Int, of count: Int, isAtLeast: Bool) -> String {
     unsymbolicatedText(
       Unsymbolicated(
         errors: 1,
-        missing: Listed((0..<listed).map { DebugID(kind: .elf, id: "\($0)") }, of: count)),
+        missing: LackedFiles(
+          (0..<listed).map { DebugID(kind: .elf, id: "\($0)") }, of: count, isAtLeast: isAtLeast)),
       rows: 2)
   }
-  #expect(text(3, of: 3).hasSuffix("\n2 of 3 files shown.\n\n"))
-  #expect(text(3, of: 1_000).hasSuffix("\n2 of at least 1000 files shown.\n\n"))
-  #expect(!text(2, of: 2).contains("files shown"))
+  #expect(text(20, of: 25, isAtLeast: false).hasSuffix("\n2 of 25 files shown.\n\n"))
+  #expect(text(20, of: 30, isAtLeast: true).hasSuffix("\n2 of at least 30 files shown.\n\n"))
+  #expect(!text(2, of: 2, isAtLeast: false).contains("files shown"))
 }
 
 /// The Verdict shows one deploy with its release, and Notes gives that of each other.

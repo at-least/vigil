@@ -759,20 +759,6 @@ private func week(_ group: Int64, events: Int, installs: Int) -> Untracked {
   #expect(settled(dismissed, sessions: 400) == .logRecurrence)
 }
 
-@Test func anEarlierErrorMayBeAGroupOnlyByAFileThatNamesItNow() {
-  let library = DebugID(kind: .elf, id: "ebd996")
-  let mapping = DebugID(kind: .r8Mapping, id: "aa")
-  let earlierMapping = DebugID(kind: .r8Mapping, id: "bb")
-  let otherLibrary = DebugID(kind: .elf, id: "c0ffee")
-  #expect(mayHaveHidden(groupNamedBy: [library], lacked: [library, otherLibrary]) == [library])
-  // each build's mapping has an id of its own: an earlier build's crash lacked another
-  #expect(
-    mayHaveHidden(groupNamedBy: [mapping], lacked: [earlierMapping, otherLibrary])
-      == [earlierMapping])
-  #expect(mayHaveHidden(groupNamedBy: [library], lacked: [earlierMapping, otherLibrary]) == [])
-  #expect(mayHaveHidden(groupNamedBy: [], lacked: [library, earlierMapping]) == [])
-}
-
 @Test func theWordsOfAnUnsettledFixNameTenDeploysOfEachKindAndCountTheRest() {
   let unsettled = (1...12).map {
     UnsettledFix(

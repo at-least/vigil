@@ -147,12 +147,3 @@ public func settlement(
     }
   }
 }
-
-/// Of the symbol files earlier errors lacked, those that may have kept this group's errors from being read: a file
-/// of a frame of the group (`named`: one that names it now, or one its declared symbol-less binary never gets), by
-/// its id; and any R8 mapping when a mapping names one, since each build has
-/// a mapping of its own id, so the same crash lacked another.
-public func mayHaveHidden(groupNamedBy named: [DebugID], lacked: [DebugID]) -> [DebugID] {
-  let isRetraced = named.contains { $0.kind == .r8Mapping }
-  return lacked.filter { named.contains($0) || (isRetraced && $0.kind == .r8Mapping) }
-}

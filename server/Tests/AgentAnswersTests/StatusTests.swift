@@ -161,8 +161,7 @@ func aClientsTextInTheStatusEndsNoFieldAndBeginsNoLine(crafted: String) throws {
   let place = StatusPlace(project: "shop", service: "api")
   let library = DebugID(kind: .elf, id: "c0ffee")
   let week = UnsymbolicatedWeek(
-    errors: 2, missing: [library], lastMinute: now.minute - 1,
-    newestUnreadable: nil, gaps: [library])
+    errors: 2, missing: [library], awaited: 1, lastMinute: now.minute - 1, newestUnreadable: nil)
   let quarter = try #require(SamplingRate(rawValue: 0.25))
   func past(_ held: Double?) -> StatusLine {
     .rowsPastBudget(
@@ -418,36 +417,30 @@ private func evidence(
 /// gap, and may leave later crashes unread too until that is mended, so where there is one the line names the report that
 /// says why.
 @Test func unsymbolicatedErrorsNameTheReportThatSaysWhyAFileCouldNotBeRead() {
-  let files = (1...5).map { DebugID(kind: .elf, id: "file\($0)") }
-  func line(awaiting gaps: [DebugID], unreadable: ReportID? = nil, lacked: Int? = nil) -> String {
+  let place = StatusPlace(project: "shop", service: "api")
+  func line(
+    _ files: Int = 5, isAtLeast: Bool = false, awaited: Int, unreadable: ReportID? = nil
+  ) -> String {
+    let named = (1...min(files, maxMissingListed)).map { DebugID(kind: .elf, id: "file\($0)") }
     let week = UnsymbolicatedWeek(
-      errors: 7, missing: Listed(files, of: lacked ?? files.count), lastMinute: now.minute - 1,
-      newestUnreadable: unreadable,
-      gaps: gaps)
-    let answer = text([.unsymbolicated(StatusPlace(project: "shop", service: "api"), week)], [])
+      errors: 7, missing: LackedFiles(named, of: files, isAtLeast: isAtLeast), awaited: awaited,
+      lastMinute: now.minute - 1, newestUnreadable: unreadable)
+    let answer = text([.unsymbolicated(place, week)], [])
     return answer.split(separator: "\n").last.map(String.init) ?? ""
   }
   #expect(
-    line(awaiting: [files[4]])
-      == #"unsymbolicated shop api "elf file5","elf file1","elf file2" in no group and no finding: 7 errors of 7 days, "#
+    line(awaited: 1)
+      == #"unsymbolicated shop api "elf file1","elf file2","elf file3" in no group and no finding: 7 errors of 7 days, "#
       + "which lacked 5 symbol files, the first of them named, those still missing first, 1 still missing: vigil brief "
       + "--id setup-shop lists them, each with its step, "
       + "as many as a brief holds")
-  // an error that lacked more than its row names says the least there are
-  #expect(
-    line(awaiting: [files[4]], lacked: 1_000).contains(
-      ", which lacked at least 1000 symbol files, the first of them named, "))
   // some missing and some not, however few
-  let two = UnsymbolicatedWeek(
-    errors: 7, missing: [files[0], files[1]], lastMinute: now.minute - 1,
-    newestUnreadable: nil, gaps: [files[1]])
-  let fewer = text([.unsymbolicated(StatusPlace(project: "shop", service: "api"), two)], [])
-  #expect(fewer.contains(#" "elf file2","elf file1" "#), "\(fewer)")
+  let fewer = line(2, awaited: 1)
   #expect(
     fewer.contains("lacked 2 symbol files, those still missing first, 1 still missing: "),
     "\(fewer)")
-  #expect(!line(awaiting: files).contains("those still missing first"), "all of them are missing")
-  let settled = line(awaiting: [])
+  #expect(!line(awaited: 5).contains("those still missing first"), "all of them are missing")
+  let settled = line(awaited: 0)
   #expect(!settled.contains("vigil brief"), "\(settled)")
   let missing =
     "none is missing now, as each was uploaded, before these errors or since, or its binary declared symbol-less"
@@ -457,14 +450,45 @@ private func evidence(
     ". A file that was there could not be read, and until that is mended it may leave its release's later crashes unread "
     + "too: vigil event --id 7, the newest error it left unread, says why (does_not_parse, has_no_slice_of_its_id or "
     + "past_its_budget)"
-  let there = line(awaiting: [], unreadable: ReportID(rawValue: 7))
+  let there = line(awaited: 0, unreadable: ReportID(rawValue: 7))
   #expect(there.hasSuffix(missing + unreadable + goes), "\(there)")
   // of files still missing beside one that could not be read, the line leads to both
-  let both = line(awaiting: [files[4]], unreadable: ReportID(rawValue: 7))
+  let both = line(awaited: 1, unreadable: ReportID(rawValue: 7))
   #expect(
     both.hasSuffix(
       "vigil brief --id setup-shop lists them, each with its step, as many as a brief holds"
         + unreadable), "\(both)")
+}
+
+/// An error that lacked more files than its row names leaves the count the least there are, however many files the other
+/// rows name; and that none of the named is missing says nothing of the rest. A count that is exact is said as it is.
+@Test func whatIsKnownOfTheFilesACutRowLackedIsSaidAsTheLeast() {
+  func line(_ files: Int, isAtLeast: Bool, awaited: Int) -> String {
+    let named = (1...maxMissingListed).map { DebugID(kind: .elf, id: "file\($0)") }
+    let week = UnsymbolicatedWeek(
+      errors: 7, missing: LackedFiles(named, of: files, isAtLeast: isAtLeast), awaited: awaited,
+      lastMinute: now.minute - 1, newestUnreadable: nil)
+    return text([.unsymbolicated(StatusPlace(project: "shop", service: "api"), week)], [])
+  }
+  let some = line(30, isAtLeast: true, awaited: 20)
+  #expect(
+    some.contains(
+      "which lacked at least 30 symbol files, the first of them named, those still missing first, at least 20 still "
+        + "missing: vigil brief --id setup-shop lists them"), "\(some)")
+  let none = line(30, isAtLeast: true, awaited: 0)
+  #expect(
+    none.contains(
+      "which lacked at least 30 symbol files, the first of them named: none that vigil has the name of is missing now, as "
+        + "each was uploaded, before these errors or since, or its binary declared symbol-less. An error lacked more files "
+        + "than vigil keeps the names of, and whether those are missing is not known. These errors stay unread"
+    ),
+    "\(none)")
+  for awaited in [0, 25] {
+    let exact = line(25, isAtLeast: false, awaited: awaited)
+    #expect(exact.contains("which lacked 25 symbol files, the first of them named"), "\(exact)")
+    #expect(!exact.contains("at least"), "\(exact)")
+    #expect(!exact.contains("not known"), "\(exact)")
+  }
 }
 
 /// The row of one service's newest deploy, by field.

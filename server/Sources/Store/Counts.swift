@@ -170,55 +170,44 @@ extension WriteTx {
 }
 
 extension ReadTx {
-  /// The release's unsymbolicated errors in the minutes, as a look's evidence holds them: the files they lacked are ranked
-  /// and counted by the query, as an app's key is enough to name any number of them. Of those that a row counts and does
-  /// not name nobody knows which another row has too, so the most that one row has is the least there are.
+  /// The release's unsymbolicated errors in the minutes, as a look's evidence holds them.
   public func unsymbolicated(release: ReleaseID, minutes: ClosedRange<Int64>) throws
     -> Unsymbolicated
   {
-    let ofWindow: SQL = """
-      release_id = \(release.rawValue) AND minute BETWEEN \(minutes.lowerBound) AND \(minutes.upperBound)
-      """
-    guard
-      let sums = try db.row(
-        """
-        SELECT SUM(count) AS errors, MAX(json_extract(missing, '$.count')) AS most
-        FROM unsymbolicated_minutes WHERE \(sql: ofWindow)
-        """), let errors = try sums["errors"] as Int?, let most = try sums["most"] as Int?
-    else { return .none }
-    let files = try db.rows(
-      """
-      WITH lacked AS MATERIALIZED (SELECT DISTINCT file.value AS file
-      FROM unsymbolicated_minutes, json_each(unsymbolicated_minutes.missing, '$.rows') AS file WHERE \(sql: ofWindow))
-      SELECT file, (SELECT COUNT(*) FROM lacked) AS files FROM lacked
-      ORDER BY json_extract(file, '$.kind'), json_extract(file, '$.id') LIMIT \(maxMissingListed)
-      """)
-    return Unsymbolicated(
-      errors: errors,
-      missing: Listed(
-        try files.map { try $0.json("file") }, of: max(most, try files.first?["files"] ?? 0)))
+    try unsymbolicated(in: "release_id = \(release.rawValue)", minutes: minutes, gaps: []).map {
+      Unsymbolicated(errors: $0.errors, missing: $0.missing)
+    } ?? .none
   }
 
-  /// The unsymbolicated errors of every release of the service in the minutes, with the symbol files that their rows name,
-  /// of the least there are, and the minute of the newest; nil where there is none.
-  public func unsymbolicated(service: ServiceID, minutes: ClosedRange<Int64>) throws
-    -> (errors: Int, missing: Listed<DebugID>, lastMinute: Int64)?
-  {
-    let rows = try db.rows(unsymbolicatedQuery(service: service, minutes: minutes))
-    // lookup: stored sorted below
-    var missing: Set<DebugID> = []
-    var most = 0
-    var errors = 0
-    var last: Int64?
-    for row in rows {
-      let listed: Listed<DebugID> = try row.json("missing")
-      missing.formUnion(listed.rows)
-      most = max(most, listed.count)
-      errors += try row["errors"] as Int
-      last = max(last ?? .min, try row["last"])
-    }
-    let named = missing.sorted()
-    return last.map { (errors, Listed(named, of: max(most, named.count)), $0) }
+  /// The unsymbolicated errors of every release of the service in the minutes, with the symbol files they lacked, those
+  /// among `gaps` first, how many of them are, and the minute of the newest error; nil where there is none.
+  public func unsymbolicated(
+    service: ServiceID, minutes: ClosedRange<Int64>, gaps: [DebugID]
+  ) throws -> (errors: Int, missing: LackedFiles, awaited: Int, lastMinute: Int64)? {
+    try unsymbolicated(
+      in: "release_id IN (SELECT id FROM releases WHERE service_id = \(service.rawValue))",
+      minutes: minutes, gaps: gaps)
+  }
+
+  /// The files are ranked and counted by the query, as an app's key is enough to name any number of them. Of those that a
+  /// row counts and does not name nobody knows which another row has too, so the most that one row has is the least there
+  /// are.
+  private func unsymbolicated(
+    in releases: SQL, minutes: ClosedRange<Int64>, gaps: [DebugID]
+  ) throws -> (errors: Int, missing: LackedFiles, awaited: Int, lastMinute: Int64)? {
+    let rows: SQL =
+      "\(sql: releases) AND minute BETWEEN \(minutes.lowerBound) AND \(minutes.upperBound)"
+    guard let sums = try db.row(unsymbolicatedQuery(rows)), let errors = try sums["errors"] as Int?
+    else { return nil }
+    let files = try db.rows(
+      lackedFilesQuery(by: rows, first: try storedJSON(gaps), limit: maxMissingListed))
+    return (
+      errors: errors,
+      missing: LackedFiles(
+        try files.map { try $0.json("file") }, of: max(try sums["most"], try among(files)),
+        isAtLeast: try sums["is_cut"]),
+      awaited: try files.first?["awaited"] ?? 0, lastMinute: try sums["last"]
+    )
   }
 
   /// The release's unsymbolicated errors but `report` that arrived in `time`'s hour and keep their bodies, those past
@@ -240,13 +229,32 @@ extension ReadTx {
   }
 }
 
-/// The read of a service's `ReadTx.unsymbolicated`.
-func unsymbolicatedQuery(service: ServiceID, minutes: ClosedRange<Int64>) -> SQL {
+/// Whether the error of a row of `unsymbolicated_minutes` lacked more files than the row names.
+let isCut: SQL = "json_extract(missing, '$.count') > json_array_length(missing, '$.rows')"
+
+/// The sums of the unsymbolicated errors that the `rows` of `unsymbolicated_minutes` count, of the most files that one of
+/// them lacked, and whether one lacked more than its row names (`maxMissingListed`).
+func unsymbolicatedQuery(_ rows: SQL) -> SQL {
   """
-  SELECT missing, SUM(count) AS errors, MAX(minute) AS last FROM unsymbolicated_minutes
-  JOIN releases ON releases.id = unsymbolicated_minutes.release_id
-  WHERE releases.service_id = \(service.rawValue)
-  AND minute BETWEEN \(minutes.lowerBound) AND \(minutes.upperBound) GROUP BY missing ORDER BY missing
+  SELECT SUM(count) AS errors, MAX(minute) AS last, MAX(json_extract(missing, '$.count')) AS most,
+  MAX(\(sql: isCut)) AS is_cut
+  FROM unsymbolicated_minutes WHERE \(sql: rows)
+  """
+}
+
+/// The first `limit` of the different symbol files that the `rows` of `unsymbolicated_minutes` name and `asked` holds of
+/// (of each, as `file`), those of the JSON list `gaps` first, then by kind and id, with how many there are and how many
+/// are of `gaps`.
+func lackedFilesQuery(
+  by rows: SQL, that asked: SQL = "TRUE", first gaps: String = "[]", limit: Int
+) -> SQL {
+  """
+  WITH lacked AS MATERIALIZED (SELECT DISTINCT file.value AS file
+  FROM unsymbolicated_minutes, json_each(unsymbolicated_minutes.missing, '$.rows') AS file
+  WHERE \(sql: rows) AND \(sql: asked)),
+  told AS (SELECT file, file IN (SELECT value FROM json_each(\(gaps))) AS is_awaited FROM lacked)
+  SELECT file, COUNT(*) OVER () AS among, SUM(is_awaited) OVER () AS awaited FROM told
+  ORDER BY is_awaited DESC, json_extract(file, '$.kind'), json_extract(file, '$.id') LIMIT \(limit)
   """
 }
 

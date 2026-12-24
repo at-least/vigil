@@ -130,13 +130,13 @@ public struct DeployFacts: Equatable, Sendable {
   }
 }
 
-/// A release's unsymbolicated errors that lacked `lacked`.
+/// A release's unsymbolicated errors that lacked one of `lacked`, sorted.
 public struct UnreadBefore: Equatable, Sendable {
   public var release: ReleaseName
   public var errors: Int
-  public var lacked: [DebugID]
+  public var lacked: LackedFiles
 
-  public init(release: ReleaseName, errors: Int, lacked: [DebugID]) {
+  public init(release: ReleaseName, errors: Int, lacked: LackedFiles) {
     self.release = release
     self.errors = errors
     self.lacked = lacked
@@ -152,11 +152,12 @@ public struct GroupFacts: Equatable, Sendable {
   public var byRelease: [(release: ReleaseName, events: Int)]
   /// The errors of releases before its first that were read without a symbol file of its frames (one that names
   /// them now, or one of a binary declared symbol-less since): they made no group and may be this one, which is then older than its first release.
-  public var unreadBefore: [UnreadBefore]
+  /// By release, of a list that was cut the newest.
+  public var unreadBefore: Listed<UnreadBefore>
 
   public init(
     id: GroupID, title: String, firstRelease: ReleaseName,
-    byRelease: [(release: ReleaseName, events: Int)], unreadBefore: [UnreadBefore]
+    byRelease: [(release: ReleaseName, events: Int)], unreadBefore: Listed<UnreadBefore>
   ) {
     self.id = id
     self.title = title

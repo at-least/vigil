@@ -109,10 +109,10 @@ func unsymbolicatedText(_ unsymbolicated: Unsymbolicated, rows: Int) -> String {
   let shown = unsymbolicated.missing.rows.prefix(rows)
   let ids = shown.map { "\($0.kind.rawValue) \(name($0.id))" }.joined(
     separator: "\n")
-  let isEveryFileListed = unsymbolicated.missing.count == unsymbolicated.missing.rows.count
   let more =
     unsymbolicated.missing.count > shown.count
-    ? "\(shown.count) of \(isEveryFileListed ? "" : "at least ")\(unsymbolicated.missing.count) files shown.\n\n"
+    ? "\(shown.count) of \(unsymbolicated.missing.isAtLeast ? "at least " : "")\(unsymbolicated.missing.count) files "
+      + "shown.\n\n"
     : ""
   return
     "\(unsymbolicated.errors) errors of the release in that window made no group: each was read while a "
@@ -168,7 +168,7 @@ func markdown(_ brief: Brief, _ trim: Trim) -> String {
   }
 
   out += "\n## Suspect commits\n\n"
-  let unreadBefore = brief.group?.unreadBefore ?? []
+  let unreadBefore = brief.group?.unreadBefore.rows ?? []
   if let deploy = brief.opening.look?.deploy {
     if !unreadBefore.isEmpty {
       out +=
@@ -227,7 +227,7 @@ func markdown(_ brief: Brief, _ trim: Trim) -> String {
       out += fenced(
         unreadBefore.suffix(trim.rows).map { unread in
           "\(releaseText(unread.release)): \(unread.errors), lacking "
-            + unread.lacked.prefix(trim.rows).map {
+            + unread.lacked.rows.prefix(trim.rows).map {
               "\($0.kind.words) \(name($0.id))"
             }.joined(separator: ", ")
         }.joined(separator: "\n"))
@@ -241,17 +241,16 @@ func markdown(_ brief: Brief, _ trim: Trim) -> String {
       cuts.append(
         "releases of the group: the newest \(trim.rows) of \(group.byRelease.count) shown")
     }
-    if group.unreadBefore.count > trim.rows {
+    if let (shown, count) = cutOf(group.unreadBefore, trim) {
       cuts.append(
-        "releases before the group's with unread errors: the newest \(trim.rows) of "
-          + "\(group.unreadBefore.count) shown")
+        "releases before the group's with unread errors: the newest \(shown) of \(count) shown")
     }
-    if let most = group.unreadBefore.suffix(trim.rows).map(\.lacked.count).max(),
-      most > trim.rows
-    {
+    let lacked = group.unreadBefore.rows.suffix(trim.rows).map(\.lacked)
+    if let most = lacked.map(\.count).max(), most > trim.rows {
+      let isAtLeast = lacked.contains(where: \.isAtLeast)
       cuts.append(
-        "files a release's unread errors lacked: the first \(trim.rows) shown of up to \(most)"
-      )
+        "files a release's unread errors lacked: \(trim.rows) shown of "
+          + "\(isAtLeast ? "at least" : "up to") \(most)")
     }
   }
   if let operation = brief.operation {

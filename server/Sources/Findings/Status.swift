@@ -51,30 +51,25 @@ public let rowsPerDayBudget = 1_000_000
 /// A service's unsymbolicated errors of the last `untrackedWeek`.
 public struct UnsymbolicatedWeek: Equatable, Sendable {
   public var errors: Int
-  /// The symbol files they lacked that are still a gap of the release step, sorted.
-  public var awaited: [DebugID]
-  /// Those that are none any more: uploaded, though perhaps no file that can be read, or their binary declared
-  /// symbol-less.
-  public var settled: [DebugID]
-  /// How many more they lacked at the least, of which none is named.
-  public var unnamed: Int
+  /// The symbol files they lacked, those first that are still a gap of the release step. Each other that a row names is
+  /// none any more: uploaded, though perhaps no file that can be read, or its binary declared symbol-less.
+  public var missing: LackedFiles
+  /// How many of those that the rows name are still a gap.
+  public var awaited: Int
   /// The newest of them that keeps its body and has a frame whose symbol file was there and could not be read; nil of
   /// none.
   public var newestUnreadable: ReportID?
   /// When the newest of them is as old as `untrackedWeek`.
   public var endsAt: Timestamp
 
-  /// The `errors`, the last of them in `lastMinute`, that lacked the symbol files `missing`, where the release
-  /// step's gaps still name `gaps`.
+  /// The `errors`, the last of them in `lastMinute`.
   public init(
-    errors: Int, missing: Listed<DebugID>, lastMinute: Int64, newestUnreadable: ReportID?,
-    gaps: [DebugID]
+    errors: Int, missing: LackedFiles, awaited: Int, lastMinute: Int64, newestUnreadable: ReportID?
   ) {
     self.errors = errors
+    self.missing = missing
+    self.awaited = awaited
     self.newestUnreadable = newestUnreadable
-    awaited = missing.rows.filter(gaps.contains)
-    settled = missing.rows.filter { !gaps.contains($0) }
-    unnamed = missing.count - missing.rows.count
     endsAt = Timestamp(rawValue: (lastMinute + 1) * 60_000_000).adding(untrackedWeek)
   }
 }

@@ -683,7 +683,8 @@ no quote.
   as work, decided from values by `standingStatus` (the `Findings` target) and each worded once: `reportsWaiting`
   (reports waiting longer than `backlogStaleAfter`), `reportsFailed` (reports whose read failed), `unsymbolicated` (a
   service's unsymbolicated errors of the last `untrackedWeek`, with how many files they lacked and the first
-  `maxNamedFiles` of them, those still a gap first; it names the setup item's brief while that lists one of them, the
+  `maxNamedFiles` of them, those still a gap first, both numbers "at least" where an error lacked more than its row names
+  (`isAtLeast`), of which nobody knows whether they are missing; it names the setup item's brief while that lists one of them, the
   newest kept report that a file which was there and could not be read left unread, where there is one, as until that is
   mended the file may leave its release's later crashes unread too, and the report's `event` says why, and once none is
   missing says that these errors stay unread and when the line goes, 6.5), `noSignal` (nothing ever arrived
@@ -1569,7 +1570,7 @@ installs.
     grouped one, so the first release after a symbol file arrives reads as new for a crash older than it: the rule
     still opens the finding (a new crash must not be hidden), and the brief says what is known. Where releases
     before the group's first still count unsymbolicated errors that lacked a file of the group's frames
-    (`mayHaveHidden`: a file that names them now or one their symbol-less binary was declared without, by its id,
+    (`mayHaveHidden` in Store/Brief.swift: a file that names them now or one their symbol-less binary was declared without, by its id,
     so the first release after a declaration is not blamed for the vendor's old crash; or any R8 mapping where a
     mapping names them, each build's having an id of its own), Subject lists those releases with their counts and files, and Suspect commits says no commit of
     the deploy is a suspect yet. It is read from `unsymbolicated_minutes` when the brief is, so it goes with those

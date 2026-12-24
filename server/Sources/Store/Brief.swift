@@ -146,17 +146,28 @@ extension ReadTx {
       firstBuild: try row["build"], byRelease: byRelease)
   }
 
-  /// The unsymbolicated errors still counted of its service's releases before `release`, by release and the files
-  /// they lacked, of each error those that its row names.
-  public func unsymbolicatedBefore(_ release: ReleaseID) throws
-    -> [(version: String, build: String, lacked: [DebugID], errors: Int)]
-  {
-    try db.rows(unsymbolicatedBeforeQuery(release)).map {
-      (
-        version: try $0["version"], build: try $0["build"],
-        lacked: (try $0.json("missing") as Listed<DebugID>).rows, errors: try $0["errors"]
-      )
-    }
+  /// Of its service's releases before `release`, the newest `limit` whose unsymbolicated errors still counted may be of a
+  /// group whose frames the files `named` are of (`mayHaveHidden`), by release, each with those errors and the first
+  /// `maxMissingListed` of the files that may have hidden it, of each error those that its row names.
+  public func unsymbolicatedBefore(
+    _ release: ReleaseID, thatMayHaveHiddenAGroupNamedBy named: [DebugID], limit: Int
+  ) throws -> Listed<(version: String, build: String, lacked: LackedFiles, errors: Int)> {
+    let hid = try mayHaveHidden(groupNamedBy: named)
+    let releases = try db.rows(unsymbolicatedBeforeQuery(release, lacking: hid, limit: limit))
+    return Listed(
+      try releases.reversed().map { row in
+        let release: ReleaseID = try row.raw("id")
+        let files = try db.rows(
+          lackedFilesQuery(
+            by: "release_id = \(release.rawValue)", that: hid, limit: maxMissingListed))
+        return (
+          version: try row["version"], build: try row["build"],
+          lacked: LackedFiles(
+            try files.map { try $0.json("file") }, of: try among(files),
+            isAtLeast: try row["is_cut"]),
+          errors: try row["errors"]
+        )
+      }, of: try among(releases))
   }
 
   /// The crash and hang groups with events in `release`, most first, at most `limit` of them: a crash rate's brief lists
@@ -268,16 +279,27 @@ func newestLookQuery(inLogOf id: FindingID, of deploy: DeployID?, before entry: 
 }
 
 /// The read of `ReadTx.unsymbolicatedBefore`.
-func unsymbolicatedBeforeQuery(_ release: ReleaseID) -> SQL {
+func unsymbolicatedBeforeQuery(_ release: ReleaseID, lacking hid: SQL, limit: Int) -> SQL {
   """
-  SELECT releases.version, releases.build, unsymbolicated_minutes.missing,
-  SUM(unsymbolicated_minutes.count) AS errors FROM unsymbolicated_minutes
+  SELECT releases.id, releases.version, releases.build, SUM(unsymbolicated_minutes.count) AS errors,
+  MAX(\(sql: isCut)) AS is_cut, COUNT(*) OVER () AS among FROM unsymbolicated_minutes
   JOIN releases ON releases.id = unsymbolicated_minutes.release_id
   WHERE releases.service_id = (SELECT service_id FROM releases WHERE id = \(release.rawValue))
   AND releases.id < \(release.rawValue)
-  GROUP BY releases.id, unsymbolicated_minutes.missing
-  ORDER BY releases.id, unsymbolicated_minutes.missing
+  AND EXISTS (SELECT 1 FROM json_each(unsymbolicated_minutes.missing, '$.rows') AS file WHERE \(sql: hid))
+  GROUP BY releases.id ORDER BY releases.id DESC LIMIT \(limit)
   """
+}
+
+/// Whether `file`, a symbol file that an earlier error lacked, may have kept an error of a group from being read: a file of
+/// a frame of the group (`named`: one that names it now, or one its declared symbol-less binary never gets), by its id; and
+/// any R8 mapping when a mapping names one, since each build has a mapping of its own id, so the same crash lacked another.
+private func mayHaveHidden(groupNamedBy named: [DebugID]) throws -> SQL {
+  let isOfAFrame: SQL = "file.value IN (SELECT value FROM json_each(\(try storedJSON(named))))"
+  return named.contains { $0.kind == .r8Mapping }
+    ? """
+    (\(sql: isOfAFrame) OR json_extract(file.value, '$.kind') = \(SymbolFileKind.r8Mapping.rawValue))
+    """ : isOfAFrame
 }
 
 /// The reads of `ReadTx.sampleReports`, each in the order of the index by group and arrival, so that of a group's reports,

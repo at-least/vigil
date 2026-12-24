@@ -134,15 +134,13 @@ private func finding(_ id: FindingID, _ tx: ReadTx) throws -> Brief? {
       byRelease: facts.byRelease.map {
         (ReleaseName(version: $0.version, build: $0.build), $0.events)
       },
-      unreadBefore: try tx.unsymbolicatedBefore(facts.firstRelease)
-        .compactMap { unread in
-          let hid = mayHaveHidden(groupNamedBy: namedBy, lacked: unread.lacked)
-          return hid.isEmpty
-            ? nil
-            : UnreadBefore(
-              release: ReleaseName(version: unread.version, build: unread.build),
-              errors: unread.errors, lacked: hid)
-        })
+      unreadBefore: try tx.unsymbolicatedBefore(
+        facts.firstRelease, thatMayHaveHiddenAGroupNamedBy: namedBy, limit: maxBriefListRows
+      ).map {
+        UnreadBefore(
+          release: ReleaseName(version: $0.version, build: $0.build), errors: $0.errors,
+          lacked: $0.lacked)
+      })
   }
   if case .operation(let service, let name, let rule) = finding.subject {
     func nameOf(_ service: ServiceID) throws -> String {
