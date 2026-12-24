@@ -5,6 +5,56 @@ import Store
 import Symbolicate
 import Verify
 
+/// The worker: reads the reports due at each of `wakes` until `stops` ends. First it counts the reading that the vigil
+/// before this one did not end, at the next of `wakes` again where the database fails, and none is read before that.
+func work(_ service: Service, wakes: AsyncStream<Void>, until stops: AsyncStream<Never>) async {
+  await withTaskGroup { worker in
+    worker.addTask {
+      for await _ in stops {}
+      return false
+    }
+    worker.addTask { await countUnendedReading(service, wakes: wakes) }
+    let hasCounted = await worker.next() ?? false
+    if hasCounted {
+      worker.addTask {
+        await drain(service)
+        for await _ in wakes {
+          await drain(service)
+        }
+        return false
+      }
+      _ = await worker.next()
+    }
+    worker.cancelAll()
+    // a mark this vigil has not counted is the one before's, for the next start to count
+    guard hasCounted else { return }
+    // at the signal, and not once the requests under way or the worker have ended: a request may take as long as its
+    // sender likes and the worker reads a report to its end, and systemd kills a stop that takes long
+    do {
+      try await service.takeBackReading()
+    } catch {
+      journal(ReadingNotTakenBack(error: String(describing: error)))
+    }
+  }
+}
+
+/// Counts the reading that the vigil before this one did not end, if any, and answers whether it did so before a stop.
+private func countUnendedReading(_ service: Service, wakes: AsyncStream<Void>) async -> Bool {
+  for await _ in wakes {
+    do {
+      if let unended = try await service.countUnendedReading() {
+        journal(ReadingUnended(report: unended.report.rawValue, times: unended.times))
+      }
+      return true
+    } catch is CancellationError {
+      return false
+    } catch {
+      journal(WorkerStopped(error: String(describing: error)))
+    }
+  }
+  return false
+}
+
 /// Symbolicates the reports due in id order until none is, or the database fails; then the report stays due for the
 /// next pass: each batch with a report wakes one, and `runPasses` at each of its rounds.
 func drain(_ service: Service) async {
@@ -106,6 +156,23 @@ struct NotRead: JournalEvent {
   var msg = "worker: not read"
   var report: Int64
   var reason: String
+}
+
+/// The vigil before this one ended while it read the report, and not by a stop in order: the `times`th reading of it that
+/// ended so, `maxUnendedReadings` at the most.
+struct ReadingUnended: JournalEvent {
+  var level: JournalLevel { .error }
+  var msg = "worker: reading did not end"
+  var report: Int64
+  var times: Int
+}
+
+/// The database failed at a stop: where a report was being read, the next start counts that reading as one that ended
+/// vigil.
+struct ReadingNotTakenBack: JournalEvent {
+  var level: JournalLevel { .error }
+  var msg = "worker: reading not taken back"
+  var error: String
 }
 
 struct Deleted: JournalEvent {

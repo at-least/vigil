@@ -194,8 +194,12 @@ private func lever(in folder: URL) -> (file: URL, setting: String) {
   }
 }
 
-/// Where a stop finds the server: its daily pass, the first at a start, or its worker, 20 writes on.
-@Test(arguments: [(freeWrites: 0, inWorker: false), (freeWrites: 20, inWorker: true)])
+/// Where a stop finds the server: its daily pass, the first at a start, or its worker, 20 writes on,
+/// where the one or the other of what a report writes waits: that its reading begins, or what was read.
+@Test(arguments: [
+  (freeWrites: 0, inWorker: false), (freeWrites: 20, inWorker: true),
+  (freeWrites: 21, inWorker: true),
+])
 func aStopIsNoFailureInTheJournal(freeWrites: Int, inWorker: Bool) async throws {
   try await withFolder { folder in
     try await withServer(in: folder, environment: ["WORKER_OFF=1"]) { server in

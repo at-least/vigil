@@ -80,6 +80,12 @@ public final class Store: Sendable {
   /// synchronous, so nothing in it waits on the network while it holds the writer.
   public func write<T: Sendable>(_ body: @Sendable (WriteTx) throws -> T) async throws -> T {
     try await waitWhileHeld()
+    return try await writeAtAStop(body)
+  }
+
+  /// `write` for what a stop stores once it has cancelled the passes: the lever's `held` holds it not, as nothing
+  /// cancels a stop.
+  public func writeAtAStop<T: Sendable>(_ body: @Sendable (WriteTx) throws -> T) async throws -> T {
     try failByLever(reading: false)
     return try await database.write { tx in try body(WriteTx(db: tx)) }
   }

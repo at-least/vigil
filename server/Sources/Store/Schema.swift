@@ -153,6 +153,8 @@ let schema: [SQL] = [
     "blob_key" TEXT,
     "symbolication" JSONTEXT NOT NULL,
     "next_try_at" INTEGER,
+    "is_being_read" INTEGER NOT NULL DEFAULT 0,
+    "unended_readings" INTEGER NOT NULL DEFAULT 0,
     "counts" INTEGER NOT NULL,
     "launch_id" INTEGER REFERENCES "batch_launches"("id"),
     "group_id" INTEGER REFERENCES "groups"("id") ON DELETE SET NULL,
@@ -167,6 +169,10 @@ let schema: [SQL] = [
   // queue's query reads this index and parses no report's JSON
   """
   CREATE INDEX "reports_failed" ON "reports"("id") WHERE "next_try_at" IS NOT NULL
+  """,
+  // a start asks for the reading that the vigil before it did not end, beside every report kept
+  """
+  CREATE INDEX "reports_being_read" ON "reports"("id") WHERE "is_being_read"
   """,
   // the worker counts a group's kept bodies an hour for each report it settles
   """

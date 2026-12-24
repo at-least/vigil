@@ -39,6 +39,9 @@ public enum Unresolved: String, Error, Equatable, Sendable, Codable, CaseIterabl
   /// Reading the body took more work than a report of its size needs, or its symbol files together are larger than a
   /// report's may be.
   case tooMuchWork
+  /// Its reading began as often as one may and never ended: vigil ended first each time, killed or crashed, as where the
+  /// reading takes more memory than the machine has.
+  case neverEnded
 }
 
 /// A file a report's reading needs.

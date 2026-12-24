@@ -192,11 +192,26 @@ final class Child: Sendable {
     }
   }
 
-  /// Asks it to end with SIGTERM, and waits until it has, whether or not the calling task is cancelled.
-  func stop() async {
+  /// Asks it to end with SIGTERM.
+  func askToStop() {
     state.withLock { state in
       if state.ended == nil {
         kill(pid, SIGTERM)
+      }
+    }
+  }
+
+  /// Asks it to end with SIGTERM, and waits until it has, whether or not the calling task is cancelled.
+  func stop() async {
+    askToStop()
+    _ = await Task { await self.end }.value
+  }
+
+  /// Ends it with SIGKILL, which it cannot answer, and waits until it has.
+  func endAtOnce() async {
+    state.withLock { state in
+      if state.ended == nil {
+        kill(pid, SIGKILL)
       }
     }
     _ = await Task { await self.end }.value

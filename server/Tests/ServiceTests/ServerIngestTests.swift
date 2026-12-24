@@ -470,6 +470,36 @@ extension Service {
   }
 }
 
+/// A stop may come while it is being stored that a reading begins: what a stop stores waits for that, and takes it back.
+@Test func aStopTakesBackAReadingThatIsJustBeginning() async throws {
+  try await withService { service, app, _ in
+    let id = ReportID(rawValue: 1)
+    try await service.store.write { tx in
+      let release = try tx.release(service: app, version: "1.0", build: "1", debugIDs: [])
+      _ = try tx.insertReport(
+        service: app, release: release, instance: "i-1", at: now, kind: .androidExit,
+        dedupeKey: "k", loggedAt: nil, blobKey: "k", counts: true,
+        launch: tx.insertLaunch(
+          ReportLaunch(osVersion: "14", deviceModel: "Pixel 8", appBinaries: [], sampledAt: .whole),
+          service: app, release: release, at: now))
+    }
+    let (begun, begin) = AsyncStream<Void>.makeStream()
+    async let beginning: Void = service.store.write { tx in
+      try tx.beginReading(of: id)
+      begin.finish()
+      // the write goes on for longer than a stop that asked first whether a reading is on takes to have its answer
+      for _ in 0..<20_000 {
+        try tx.beginReading(of: id)
+      }
+    }
+    for await _ in begun {}
+    try await service.takeBackReading()
+    try await beginning
+    let isRead = try await service.store.read { tx in try tx.reportBeingRead() }
+    #expect(isRead == nil)
+  }
+}
+
 /// Grouped by its site, in the transaction that stores it: it lacks no symbol file, so it waits for no worker.
 @Test func aServersLoggedErrorIsGroupedAsItIsStored() async throws {
   try await withService { service, _, _ in
@@ -1041,7 +1071,7 @@ private func ingest(_ plan: IngestPlan, by service: Service) async throws -> Ing
         WaitingReport(
           id: id, projectID: shop, serviceID: app, releaseID: release, instance: "i-1",
           receivedAt: now, kind: .metricKitDiagnostic, blobKey: "r", counts: true, launch: listed,
-          attempts: 0), in: group)
+          attempts: 0, unendedReadings: 0), in: group)
       _ = try tx.openUntracked(
         project: shop,
         Untracked(

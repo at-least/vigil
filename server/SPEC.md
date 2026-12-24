@@ -215,7 +215,7 @@ them all again.
   all the same: a frame in a binary left out is read as the platform's are, and the journal's `ingest: stored` counts
   what was left out. It is swept with its reports.
 - `reports(id, service_id, release_id, instance, received_at, kind, dedupe_key, logged_at NULL, trace_id NULL,
-  blob_key NULL, symbolication JSON, next_try_at NULL, group_id NULL, counts, launch_id NULL, UNIQUE(service_id, dedupe_key))`. `logged_at` is a
+  blob_key NULL, symbolication JSON, next_try_at NULL, is_being_read, unended_readings, group_id NULL, counts, launch_id NULL, UNIQUE(service_id, dedupe_key))`. `logged_at` is a
   logged error's own time, the instance's, which a brief's sample reads its instance's lines back from (5.3); a
   platform's report has none. `counts` is whether its sender was in production, an app's launch or a server's process:
   no other report counts toward sessions, groups and rules (6.1). `launch_id` is the launch that sent it, which
@@ -230,9 +230,10 @@ them all again.
   logged error, an app's or a server's: unique in the report's service, as an install's id and a payload are the
   sender's own words, which two projects' apps may repeat. `symbolication` is `waiting`, `done(Resolved)` (the worker read the report: its outcome, and
   its error's exceptions with their frames, each frame saying what its symbol file named), `raw(Unresolved)` (the body
-  is no report the server reads, or its file is gone) or `failed(FailedRead)` (a file it needs could not be read: which,
+  is no report the server reads, its file is gone, or its readings ended vigil, 6.2) or `failed(FailedRead)` (a file it needs could not be read: which,
   the attempts, and when it is read again, which `next_try_at` repeats, written with it, so the queue's query reads a
-  plain index and parses no JSON); the table is the symbolication queue. A server's logged error never waits in it: its
+  plain index and parses no JSON); the table is the symbolication queue. `is_being_read` stands while the worker reads the
+  report, and `unended_readings` counts the readings that vigil ended before they did (6.2). A server's logged error never waits in it: its
   site needs no symbol file, so ingest reads, groups and counts it in the transaction that stores it. One it could not
   read or group is a fault of vigil's (`ServerErrorNotGrouped`), which no record a server may send meets: the batch is
   answered 500, the journal names the site, and the batch is stored whole once vigil is mended, where its process still
@@ -1042,7 +1043,9 @@ whatever the machine's speed; never set on the box), `DATABASE_FAILS_WHILE` (an 
 every write of a process's database fails, and every read too unless the file's text is `writes`; with the text `late`
 nothing fails, and a read with a time limit is answered as one that ran past it; with `crowded` the same, as one no
 reader was free for; with `held <n>` nothing fails, and each write after the process's first n waits until its pass is
-stopped; so a test sees a running server's database fail, time out, wait and answer again; never set on the box),
+stopped, but for what the stop itself stores (6.2); so a test sees a running server's database fail, time out, wait and answer again; never set on the box),
+`READING_HELD_WHILE` (an absolute path: while a file is there each reading of a report waits once it is stored that it
+began, so a test ends or stops serve in the middle of one; never set on the box),
 `LISTEN_ADDR` (its default is `defaultListenAddress`; port 0 takes a free one, which the journal's `serve: listening`
 line names), `PUBLIC_URL` (which `project create` prints the SDKs' and CI's calls with, and `key list` the SDKs') and
 `NOTIFY_SOCKET` (systemd's: `READY=1` once serve listens, `WATCHDOG=1` after each tick's passes, which `WatchdogSec`
@@ -1115,6 +1118,18 @@ none).
   attempt up to a day, and the tick wakes the worker each second, so a due one is read without a batch. A body whose
   file is gone is `raw`, and so is one whose reading costs more than its budget (`tooMuchWork`, hazard 10). A failure of
   the database ends the pass (`worker: stopped`), and the report stays due.
+- **A report whose reading ends vigil is not read for ever.** A reading that takes more memory than the machine has, or
+  meets a fault that stops the process, stores nothing, so the next start would read the same report first again, for
+  good. So that a reading begins is stored before it does (`is_being_read`), and is cleared by what the reading stores.
+  A start that finds it standing counts one more of `unended_readings` before its worker reads any
+  (`worker: reading did not end`; where the database takes no write, at the next tick that it does), and a report
+  that has `maxUnendedReadings` of them is not read again: it is `raw(neverEnded)`, its body dropped as every raw
+  report's is, and the queue goes on. One end alone gives up no report, as it may be another's doing; the count is never reset. A stop
+  in order (SIGTERM: `systemctl stop`, an upgrade) is none: serve takes the reading back at the signal, before the requests
+  under way and the worker have ended, since a request takes as long as its sender does, the worker reads on to the
+  report's end, and systemd kills a stop past `TimeoutStopSec`. A reading that never ends while
+  vigil runs would hold the queue all the same, with no time limit to end it; none is known, as every reader's work has
+  a bound (hazard 10).
 - A MetricKit payload's first crash diagnostic is read: no payload holding two, or a hang diagnostic, has been seen.
 - A logged error is read as one exception: its type is its severity, its message the instance's, its frames its site,
   a Swift site (an app's or a server's) one frame that needs no symbol file and a JVM site's frames retraced as a

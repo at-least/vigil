@@ -315,7 +315,7 @@ let launch = ReportLaunch(
         id: ReportID(rawValue: 1), projectID: project, serviceID: service, releaseID: release,
         instance: "i", receivedAt: now, kind: .androidExit, blobKey: "r", counts: true,
         launch: launch,
-        attempts: 0)
+        attempts: 0, unendedReadings: 0)
       try tx.countCrashedSession(report, weight: Estimated(weight: 4))
       let minute = now.minute
       return try tx.read.exposures(
@@ -522,6 +522,40 @@ let launch = ReportLaunch(
   }
 }
 
+/// Of a report whose reading ended and could not be stored, the next reading's beginning says it is read no more: one
+/// report at the most is said to be read, and only that one is counted.
+@Test func oneReportAtTheMostIsBeingRead() async throws {
+  try await withStore { store, _ in
+    let ids = [ReportID(rawValue: 1), ReportID(rawValue: 2)]
+    try await store.write { tx in
+      _ = try tx.insertProject(slug: "a")
+      _ = try tx.ensureService(project: project, name: "ios")
+      let release = try tx.release(service: service, version: "1", build: "1", debugIDs: [])
+      for id in ids {
+        _ = try tx.insertReport(
+          service: service, release: release, instance: "i1", at: now, kind: .androidExit,
+          dedupeKey: "k\(id.rawValue)", loggedAt: nil, blobKey: "reports/k\(id.rawValue)",
+          counts: true, launch: tx.insertLaunch(of: release))
+      }
+    }
+    for id in ids.reversed() {
+      try await store.write { tx in try tx.beginReading(of: id) }
+    }
+    let isRead = try await store.read { tx in try tx.reportBeingRead() }
+    #expect(isRead == ids[0])
+    let counted = try await store.write { tx in try tx.countUnendedReading() }
+    #expect(counted?.report == ids[0])
+    #expect(counted?.times == 1)
+    let countedAgain = try await store.write { tx in try tx.countUnendedReading() }
+    #expect(countedAgain == nil)
+    for sql in [reportBeingReadQuery, noReportBeingRead, unendedReadingCounted] {
+      let plan = try await store.storedValues(["detail"], "EXPLAIN QUERY PLAN \(sql: sql)")
+      let isSought = plan.flatMap { $0 }.contains { $0.contains("reports_being_read") }
+      #expect(isSought, "\(plan)")
+    }
+  }
+}
+
 @Test func symbolFilesAreFoundByIdAndKind() async throws {
   try await withStore { store, _ in
     let elf = DebugID(kind: .elf, id: "ebd9")
@@ -545,7 +579,7 @@ let launch = ReportLaunch(
       WaitingReport(
         id: ReportID(rawValue: Int64(index + 1)), projectID: project, serviceID: service,
         releaseID: release, instance: "i\(index)", receivedAt: now, kind: .androidExit,
-        blobKey: "r\(index)", counts: true, launch: launch, attempts: 0)
+        blobKey: "r\(index)", counts: true, launch: launch, attempts: 0, unendedReadings: 0)
     }
     let counted = try await store.write { tx in
       _ = try tx.insertProject(slug: "a")
@@ -597,7 +631,7 @@ let launch = ReportLaunch(
           id: ReportID(rawValue: id), projectID: project, serviceID: service, releaseID: release,
           instance: "i1",
           receivedAt: now.adding(minutesLater * minute), kind: .androidExit, blobKey: "r\(id)",
-          counts: true, launch: launch, attempts: 0)
+          counts: true, launch: launch, attempts: 0, unendedReadings: 0)
       }
       return [
         try tx.countUnsymbolicated(report(1, minutesLater: 0), missing: [library], enough: 9),
@@ -1554,7 +1588,8 @@ func aLogWithoutItsDatabaseIsRefusedAndKept(_ left: LeftOfADatabase) async throw
         let report = WaitingReport(
           id: ReportID(rawValue: service.rawValue), projectID: project, serviceID: service,
           releaseID: release, instance: "i", receivedAt: now, kind: .androidExit,
-          blobKey: "r\(service.rawValue)", counts: true, launch: launch, attempts: 0)
+          blobKey: "r\(service.rawValue)", counts: true, launch: launch, attempts: 0,
+          unendedReadings: 0)
         _ = try tx.countError(report, in: group)
         let byGroup = try tx.openUntracked(
           project: project,
@@ -1611,7 +1646,7 @@ func aLogWithoutItsDatabaseIsRefusedAndKept(_ left: LeftOfADatabase) async throw
           releaseID: release,
           instance: "i", receivedAt: now, kind: .androidExit, blobKey: "r\(index)", counts: true,
           launch: launch,
-          attempts: 0)
+          attempts: 0, unendedReadings: 0)
         _ = try tx.countError(report, in: group)
       }
       let deploy = try tx.insertDeploy(
@@ -2180,7 +2215,8 @@ func aLogWithoutItsDatabaseIsRefusedAndKept(_ left: LeftOfADatabase) async throw
             WaitingReport(
               id: ReportID(rawValue: Int64(index + 1)), projectID: project, serviceID: service,
               releaseID: release, instance: "i", receivedAt: now, kind: .androidExit,
-              blobKey: "r\(index)", counts: true, launch: launch, attempts: 0), in: group)
+              blobKey: "r\(index)", counts: true, launch: launch, attempts: 0, unendedReadings: 0),
+            in: group)
         }
       }
     }

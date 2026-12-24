@@ -19,6 +19,11 @@ public enum WorkerStep: Equatable, Sendable {
   case deleted(ReportID)
 }
 
+/// How many readings of a report may end vigil before it is given up as `neverEnded`. One may be ended by something else (a
+/// kill, a power cut, uploads that took the memory), so it loses no crash; and there are fewer than the starts systemd makes
+/// in a row (`StartLimitBurst` in deploy/vigil.service), so vigil gets past such a report before it is left stopped.
+public let maxUnendedReadings = 3
+
 /// A file of a report's that could not be read.
 struct FileUnread: Error {
   var file: ReportFile
@@ -29,7 +34,8 @@ extension Service {
   /// Reads the oldest report due, names its frames with the project's symbol files and stores what it read; nil when
   /// none is due. A body that is gone, or that takes more work than a body of its size needs, leaves the report raw;
   /// another file that cannot be read marks it failed, its body kept, to be read again later; a failure of the
-  /// database throws, and the report stays due.
+  /// database throws, and the report stays due. That a reading begins is stored before it does; a report whose readings
+  /// ended vigil `maxUnendedReadings` times is not read again and left raw.
   public func symbolicateNext(now: Timestamp) async throws -> WorkerStep? {
     guard let waiting = try await store.read({ tx in try tx.nextDueReport(now: now) }) else {
       return nil
@@ -39,8 +45,14 @@ extension Service {
       try tx.symbollessBinaries(project: waiting.projectID).map(\.name)
     }
     let appBinaries = AppBinaries(waiting.launch.appBinaries)
+    let isGivenUp = waiting.unendedReadings >= maxUnendedReadings
+    if !isGivenUp {
+      try await store.write { tx in try tx.beginReading(of: waiting.id) }
+      try await waitWhileHeld()
+    }
     let step: WorkerStep
     do {
+      guard !isGivenUp else { throw Unresolved.neverEnded }
       let body = try readFile(.body, waiting.blobKey, blobs.read)
       var budget = WorkBudget(reading: body.count)
       let sent = try Reports.read(waiting.kind, body: body, budget: &budget)
@@ -93,6 +105,27 @@ extension Service {
       try? blobs.delete(BlobKey(rawValue: waiting.blobKey))
     }
     return written
+  }
+
+  /// Counts the reading that the vigil before this one began and that ended it, before the worker begins one of its own;
+  /// answers its report, and how many of its readings ended so.
+  public func countUnendedReading() async throws -> (report: ReportID, times: Int)? {
+    guard try await store.read({ tx in try tx.reportBeingRead() }) != nil else { return nil }
+    return try await store.write { tx in try tx.countUnendedReading() }
+  }
+
+  /// Takes back that a reading began, where one is on as vigil stops in order: no fault of its report's ends that one.
+  /// The worker is cancelled first, so no reading begins after this. It is written without asking whether one is on: a
+  /// read beside the writer does not see the beginning that is being stored, and this write waits for that one.
+  public func takeBackReading() async throws {
+    try await store.writeAtAStop { tx in try tx.takeBackReading() }
+  }
+
+  /// Waits while the tests' lever is there, until a stop cancels the worker.
+  private func waitWhileHeld() async throws {
+    while let path = readingHeldWhileFileAt, FileManager.default.fileExists(atPath: path) {
+      try await Task.sleep(for: .milliseconds(10))
+    }
   }
 
   /// Stores what was read of the report, answering whether its body goes.

@@ -50,6 +50,18 @@ public struct Server: Sendable {
     return try serving.processorTime()
   }
 
+  /// Ends the server's process with SIGKILL, as a machine out of memory does, in the middle of what it is at.
+  public func endAtOnce() async throws {
+    guard let serving else { throw HarnessError(description: "no serve was started") }
+    await serving.endAtOnce()
+  }
+
+  /// Asks the server's process to stop in order, as systemd does, and does not wait until it has.
+  public func askToStop() throws {
+    guard let serving else { throw HarnessError(description: "no serve was started") }
+    serving.askToStop()
+  }
+
   /// The clock every vigil process of this server reads, for the test to read and move: refused on a server that
   /// runs on the machine's.
   public var clock: ServerClock {

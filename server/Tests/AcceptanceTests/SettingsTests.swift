@@ -205,6 +205,7 @@ import VigilServer
       ),
       (["WORKER_OFF=true"], ["WORKER_OFF is true, not 1: leave it out"]),
       (["DATABASE_FAILS_WHILE=relative"], ["DATABASE_FAILS_WHILE is relative, not an absolute"]),
+      (["READING_HELD_WHILE=relative"], ["READING_HELD_WHILE is relative, not an absolute"]),
       (["LOG_LEVEL=verbose"], ["LOG_LEVEL is verbose, not one of trace, debug"]),
     ]
     for (settings, words) in cases {
