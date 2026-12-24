@@ -182,7 +182,7 @@ private func full(
 @Test func oneUnsymbolicatedErrorOfTheWeekIsAStatusLine() {
   let week = UnsymbolicatedWeek(
     errors: 1, missing: [DebugID(kind: .elf, id: "c0ffee")], awaited: 1, lastMinute: now.minute,
-    newestUnreadable: ReportID(rawValue: 7))
+    newestUnreadable: ReportID(rawValue: 7), areReleasesUnread: false)
   func lines(_ week: UnsymbolicatedWeek?) -> [StatusLine] {
     var project = sending("shop")
     project.services[0].unsymbolicatedWeek = week

@@ -55,17 +55,21 @@ public struct UnsymbolicatedWeek: Equatable, Sendable {
   /// The newest of them that keeps its body and has a frame whose symbol file was there and could not be read; nil of
   /// none.
   public var newestUnreadable: ReportID?
+  /// Of some releases of the service no gap was read, so files of theirs that are missing are in no setup item.
+  public var areReleasesUnread: Bool
   /// When the newest of them is as old as `untrackedWeek`.
   public var endsAt: Timestamp
 
   /// The `errors`, the last of them in `lastMinute`.
   public init(
-    errors: Int, missing: LackedFiles, awaited: Int, lastMinute: Int64, newestUnreadable: ReportID?
+    errors: Int, missing: LackedFiles, awaited: Int, lastMinute: Int64, newestUnreadable: ReportID?,
+    areReleasesUnread: Bool
   ) {
     self.errors = errors
     self.missing = missing
     self.awaited = awaited
     self.newestUnreadable = newestUnreadable
+    self.areReleasesUnread = areReleasesUnread
     endsAt = Timestamp(rawValue: (lastMinute + 1) * 60_000_000).adding(untrackedWeek)
   }
 }

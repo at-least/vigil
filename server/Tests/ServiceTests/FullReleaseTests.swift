@@ -93,21 +93,36 @@ private let shop = ProjectID(rawValue: 1)
             enough: 9)
         }
       }
+      // all of this one's releases are read
+      let other = try tx.ensureService(project: shop, name: "ios").id
+      _ = try tx.insertBatch(project: shop, service: other, batchID: "b-2", at: now)
+      let release = try tx.ensureRelease(service: other, version: "1", build: "1", at: now)
+      _ = try tx.addDebugIDs([NamedDebugID(library, binary: "libshop.so")], to: release)
+      _ = try tx.countUnsymbolicated(
+        1, of: release, at: now, missing: [NamedDebugID(library, binary: "libshop.so")], enough: 9)
     }
     let status = try await service.status(slug: nil, now: now)
     #expect(status.releasesUnread == 5)
-    let text = statusText(status, of: "shop")
-    #expect(
-      text.contains(
-        ", as many as a brief holds, but for a release that was not read for gaps, whose files no call lists with their steps"
-      ), "\(text)")
+    let said = statusText(status, of: "shop").split(separator: "\n").filter {
+      $0.hasPrefix("unsymbolicated ")
+    }
+    let ends = [
+      "unsymbolicated shop android":
+        ", as many as a brief holds, but for a release that was not read for gaps, whose files no call lists with their steps",
+      "unsymbolicated shop ios": ", as many as a brief holds",
+    ]
+    #expect(said.count == 2)
+    for (start, end) in ends {
+      let isSaid = said.contains { $0.hasPrefix(start) && $0.hasSuffix(end) }
+      #expect(isSaid, "\(said)")
+    }
     let counted = status.lines.compactMap {
       if case .setupGap(_, let gaps, true) = $0 { gaps } else { nil }
     }
     #expect(
-      counted == [maxReleasesRead * (maxGaps + 1)],
+      counted == [maxReleasesRead * (maxGaps + 1) + 1],
       "a release's ids are read to one more than are shown")
-    let unread = "nobody registered: 5 older ones are not read"
+    let unread = "then the newest: 5 others are not read"
     let work = try await service.workList(all: false, after: nil, limit: 10, now: now).text
     #expect(work.contains(unread), "\(work)")
     let brief = try await service.brief("setup-shop", now: now)
@@ -138,8 +153,8 @@ private let shop = ProjectID(rawValue: 1)
   }
 }
 
-/// A server deployed often has more releases in the kept days than are read, and nothing is missed of one that a later
-/// release replaced on every machine: only one that still sends is counted among those not read.
+/// A server deployed often has more releases in the kept days than are read, and one of which nothing came since the day
+/// of its newest deploy is not counted among those not read: only one that still sends is.
 @Test func aReplacedReleaseOfAServerIsNotCountedAmongThoseNotRead() async throws {
   try await withService { service, _, server in
     func deploy(_ version: Int, at time: Timestamp) async throws {

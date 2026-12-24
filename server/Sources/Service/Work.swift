@@ -155,18 +155,19 @@ func setupItems(of lines: [StatusLine]) -> [WorkAnswer.SetupItem] {
   return items
 }
 
-/// The newest production releases of the project's `services` that a call named in the kept days, as they are now, by id, and how many more there are: a call
-/// reads them once and hands them on.
+/// The newest production releases of the project's `services` that a call named in the kept days, as they are now, by id,
+/// and each service that has more with how many: a call reads them once and hands them on.
 func newestReleases(
   of project: ProjectID, services: [ServiceID], _ tx: ReadTx, now: Timestamp
-) throws -> (read: [ProductionRelease], unread: Int) {
+) throws -> (read: [ProductionRelease], unread: [(service: ServiceID, count: Int)]) {
   var read: [ProductionRelease] = []
-  var unread = 0
+  var unread: [(service: ServiceID, count: Int)] = []
   let keptFrom = now.day - Int64(keptDays)
   for service in services {
     read += try productionReleases(
       .newest(maxReleasesRead, keptFrom: keptFrom), of: service, project: project, tx, now: now)
-    unread += try tx.releasesUnread(of: service, newest: maxReleasesRead, keptFrom: keptFrom)
+    let count = try tx.releasesUnread(of: service, newest: maxReleasesRead, keptFrom: keptFrom)
+    if count > 0 { unread.append((service, count)) }
   }
   return (read.sorted { $0.id.rawValue < $1.id.rawValue }, unread)
 }

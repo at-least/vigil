@@ -786,9 +786,9 @@ in the next line of that kind, however much later that comes, and by none where 
 - `worker: symbolicated` (`report`, `outcome`, `named`, `unnamed`, `unreadable`, `no_symbol_file`, `unread_trace`?,
   `unreadable_files`?, `more_unreadable_files`?, `refused_names`?, `more_refused_names`?,
   `frames_left_out`?, `debug_ids_left_out`?): a report read. The last counts the ids of binaries in it that are left out,
-  as an app's batch has them. The one before it counts the frames, the outermost of each exception, that are not stored,
-  as they are past `maxFramesPerException` (server/Sources/Domain/Report.swift) or `maxReadReportBytes`
-  (server/Sources/Ingest/TextBounds.swift): its body has all, while it is kept. The two lists
+  as an app's batch has them. The one before it counts the frames that are not stored: the outermost of an
+  exception, past `maxFramesPerException` (server/Sources/Domain/Report.swift) or `maxReadReportBytes`
+  (server/Sources/Ingest/TextBounds.swift), or ones whose line begins as a frame's and does not read as one. The report's body has all, while it is kept. The two lists
   hold the first `maxListedFiles` (server/Sources/vigil/Worker.swift) files each, and the `more_` counts how many are
   left out; `report` has every file that could not be read of the frames that are stored, as far as its answer has room. `unread_trace` when a native
   crash's exit record gave no frames (why, a case of `UnreadTrace` in server/Sources/Domain/Report.swift);

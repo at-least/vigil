@@ -163,7 +163,8 @@ func aClientsTextInTheStatusEndsNoFieldAndBeginsNoLine(crafted: String) throws {
   let place = StatusPlace(project: "shop", service: "api")
   let library = DebugID(kind: .elf, id: "c0ffee")
   let week = UnsymbolicatedWeek(
-    errors: 2, missing: [library], awaited: 1, lastMinute: now.minute - 1, newestUnreadable: nil)
+    errors: 2, missing: [library], awaited: 1, lastMinute: now.minute - 1, newestUnreadable: nil,
+    areReleasesUnread: false)
   let quarter = try #require(SamplingRate(rawValue: 0.25))
   typealias Sender = (service: String, origin: String?, rows: Int, mebibytes: Int)
   /// A day of `rows` with `mebibytes`, of which `ofRows` sent the most rows and `ofBytes` the most bytes, a quarter of each
@@ -227,7 +228,8 @@ func aClientsTextInTheStatusEndsNoFieldAndBeginsNoLine(crafted: String) throws {
       .unsymbolicated(
         place,
         UnsymbolicatedWeek(
-          errors: 2, missing: [], awaited: 0, lastMinute: now.minute - 1, newestUnreadable: nil)),
+          errors: 2, missing: [], awaited: 0, lastMinute: now.minute - 1, newestUnreadable: nil,
+          areReleasesUnread: false)),
       "unsymbolicated shop api - in no group and no finding: 2 errors of 7 days, as the project's day had made its 1000 new "
         + "groups. This line goes at 2026-12-17T21:59:00Z"
     ),
@@ -286,7 +288,7 @@ func aClientsTextInTheStatusEndsNoFieldAndBeginsNoLine(crafted: String) throws {
         place,
         UnsymbolicatedWeek(
           errors: 2, missing: LackedFiles([], of: 1, isAtLeast: true), awaited: 0,
-          lastMinute: now.minute - 1, newestUnreadable: nil)),
+          lastMinute: now.minute - 1, newestUnreadable: nil, areReleasesUnread: false)),
       "unsymbolicated shop api - in no group and no finding: 2 errors of 7 days, which lacked symbol files that vigil has no "
         + "name of, as the project's day had named its 5000 lists of them: vigil brief --id setup-shop lists what the release "
         + "steps left out. These errors stay unread, and this line goes at 2026-12-17T21:59:00Z"
@@ -553,7 +555,7 @@ private func evidence(
     let named = (1...min(files, maxMissingListed)).map { DebugID(kind: .elf, id: "file\($0)") }
     let week = UnsymbolicatedWeek(
       errors: 7, missing: LackedFiles(named, of: files, isAtLeast: isAtLeast), awaited: awaited,
-      lastMinute: now.minute - 1, newestUnreadable: unreadable)
+      lastMinute: now.minute - 1, newestUnreadable: unreadable, areReleasesUnread: false)
     let answer = text([.unsymbolicated(place, week)], [])
     return answer.split(separator: "\n").last.map(String.init) ?? ""
   }
@@ -597,7 +599,7 @@ private func evidence(
     let named = (1...maxMissingListed).map { DebugID(kind: .elf, id: "file\($0)") }
     let week = UnsymbolicatedWeek(
       errors: 7, missing: LackedFiles(named, of: files, isAtLeast: isAtLeast), awaited: awaited,
-      lastMinute: now.minute - 1, newestUnreadable: nil)
+      lastMinute: now.minute - 1, newestUnreadable: nil, areReleasesUnread: false)
     return text([.unsymbolicated(StatusPlace(project: "shop", service: "api"), week)], [])
   }
   let some = line(30, isAtLeast: true, awaited: 20)
@@ -693,8 +695,8 @@ private func row(_ deploy: ComparedDeploy) -> [String] {
   }
   #expect(
     said(5_800).contains(
-      "; gaps are read of the newest 200 releases of a service that are registered or a server's and of the newest 200 that "
-        + "nobody registered: 5800 older ones are not read, so what they lack is in no gap, and no "
+      "; gaps are read of the newest 200 releases of a service that are registered or a server's, and of 200 that nobody "
+        + "registered, those with 3 installs or more first, then the newest: 5800 others are not read, so what they lack is in no gap, and no "
         + "unregistered or tooManyDebugIDs line names them"),
     "\(said(5_800))")
   #expect(!said(0).contains("gaps are read"))

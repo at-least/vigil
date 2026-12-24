@@ -642,7 +642,7 @@ func briefFrameText(_ frame: Frame) -> String {
   return frameText(.native(native))
 }
 
-/// A report's release and outcome, then the first exceptions and the root, each with its frames, the innermost first, those
+/// A report's release and outcome, then the first exceptions and the last, each with its frames, the innermost first, those
 /// left out counted where they stood, exceptions as frames, and at the end the symbol files that named none of the shown, by the numbers their frames have.
 func reportText(_ report: ReadReport, of release: ReleaseName, _ trim: Trim) -> (
   framesShown: Int, text: String

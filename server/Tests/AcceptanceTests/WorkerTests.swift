@@ -117,7 +117,7 @@ private func deepStack(root: String) -> String {
         "\(answer)")
       #expect(
         answer.contains(
-          "; 801 of its 2400 frames, the outermost of each exception and those whose line does not read as a frame, are not "
+          "; 801 of its 2400 frames, the outermost of an exception past what vigil keeps, or ones whose line does not read as a frame, are not "
             + "in the read report that vigil keeps, and a "
             + "symbol file that only they lacked is not named: 200 of exception 1, 200 of exception 2, 200 of exception "
             + "3, 201 of exception 4; cut: "), "\(answer)")
@@ -128,8 +128,9 @@ private func deepStack(root: String) -> String {
       #expect(brief.contains("\n  (594 more frames)\n"), "\(brief)")
       #expect(
         brief.contains(
-          ", and its body the rest; 801 of them, the outermost of each exception and those whose line does not read as a "
-            + "frame, are not in the read report that vigil keeps, and in its body alone\n"),
+          ", and its body the rest; 801 of them, the outermost of an exception past what vigil keeps, or ones whose line "
+            + "does not read as a frame, are not in the read report that vigil keeps, and in its body alone\n"
+        ),
         "\(brief)")
     }
   }

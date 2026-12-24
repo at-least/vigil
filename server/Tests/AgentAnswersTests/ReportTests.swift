@@ -177,7 +177,7 @@ func aReportShowsTheRootsInnermostFrameWhateverIsCut(count: Int) {
   let answer = answered(.done(read), body: nil)
   #expect(
     answer.contains(
-      "; 27 of its 37 frames, the outermost of each exception and those whose line does not read as a frame, are not in "
+      "; 27 of its 37 frames, the outermost of an exception past what vigil keeps, or ones whose line does not read as a frame, are not in "
         + "the read report that vigil keeps, and a symbol file that only they lacked is not named: 3 of exception 2, 3 of exception 3, 3 of exception 4, 3 of exception "
         + "5, 3 of exception 6, 3 of exception 7, 3 of exception 10, 6 of those not shown; "
     ),

@@ -111,7 +111,7 @@ func standingLines(_ tx: ReadTx, of projects: [DeployedProject], now: Timestamp)
   let facts = try projects.map { project, services in
     let (releases, unreadOfIt) = try newestReleases(
       of: project.id, services: services.map(\.service.id), tx, now: now)
-    unread += unreadOfIt
+    unread += unreadOfIt.reduce(0) { $0 + $1.count }
     let gaps = setupGaps(of: releases)
     return ProjectFacts(
       slug: project.slug,
@@ -126,7 +126,8 @@ func standingLines(_ tx: ReadTx, of projects: [DeployedProject], now: Timestamp)
               errors: $0.errors, missing: $0.missing, awaited: $0.awaited,
               lastMinute: $0.lastMinute,
               newestUnreadable: try tx.newestReportOfAnUnreadableFile(
-                service: service.id, since: week.lowerBound))
+                service: service.id, since: week.lowerBound),
+              areReleasesUnread: unreadOfIt.contains { $0.service == service.id })
           },
           newestPastTheNames: try tx.newestPastTheOperationNames(
             of: service.id, minutes: week, limit: maxNewestNames),

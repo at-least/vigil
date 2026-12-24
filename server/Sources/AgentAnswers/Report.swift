@@ -179,7 +179,7 @@ func notKept(of resolved: Resolved) -> String? {
 
 /// Which frames `framesLeftOut` counts, after their number.
 public let framesNotInAReadReport =
-  "the outermost of each exception and those whose line does not read as a frame, are not in the read report that vigil "
+  "the outermost of an exception past what vigil keeps, or ones whose line does not read as a frame, are not in the read report that vigil "
   + "keeps"
 
 private func framesNotKept(of resolved: Resolved) -> String? {

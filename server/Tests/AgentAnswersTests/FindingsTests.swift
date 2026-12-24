@@ -239,7 +239,7 @@ private func answer(
         + "in no gap: its tooManyDebugIDs line in vigil status names the release"), "\(full)")
   #expect(
     full.contains(
-      ": 1 older one is not read, so what it lacks is in no gap, and no unregistered or tooManyDebugIDs line names it;"
+      ": 1 other is not read, so what it lacks is in no gap, and no unregistered or tooManyDebugIDs line names it;"
     ),
     "\(full)")
   let more = answer([], setup: [.init(project: "shop", gaps: 21, isAtLeast: true)]).text

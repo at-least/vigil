@@ -232,7 +232,9 @@ extension ReadTx {
   }
 
   /// How many releases of the service `.newest(most, keptFrom:)` does not read of those named since, but for those of a
-  /// server that no call named since the day of its newest deploy, which replaced them on every machine.
+  /// server that no call named since the day of its newest deploy: a server that is deployed often has many. All that is
+  /// known of such a one is that nothing of it came after that day: its missing registration is owed still, and that and the
+  /// files that it lacks are told nowhere.
   public func releasesUnread(of service: ServiceID, newest most: Int, keptFrom: Int64) throws -> Int
   {
     try db.value(releasesUnreadQuery(of: service, newest: most, keptFrom: keptFrom)) ?? 0

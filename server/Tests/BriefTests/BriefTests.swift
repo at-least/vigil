@@ -1438,8 +1438,8 @@ func operationBrief(sampling sample: Sample) -> Brief {
   let markdown = render(SetupBrief(project: "shop", gaps: [], lacking: [], full: [], unread: 3))
   #expect(
     markdown.contains(
-      "None.\n\nGaps are read of the newest 200 releases of a service that are registered or a server's and of the newest "
-        + "200 that nobody registered: 3 older ones are not read, so what they lack is in no gap, and no unregistered or "
+      "None.\n\nGaps are read of the newest 200 releases of a service that are registered or a server's, and of 200 "
+        + "that nobody registered, those with 3 installs or more first, then the newest: 3 others are not read, so what they lack is in no gap, and no unregistered or "
         + "tooManyDebugIDs line names them.\n\n## Next\n\n"
         + "Nothing of the releases read: no symbol file is missing"), "\(markdown)")
 }
@@ -1897,7 +1897,7 @@ func operationBrief(sampling sample: Sample) -> Brief {
     #expect(markdown.contains("\n- report 57: 2 of its 52 frames shown, "), "\(markdown)")
     #expect(
       markdown.contains(
-        "; 50 of them, the outermost of each exception and those whose line does not read as a frame, are not in the "
+        "; 50 of them, the outermost of an exception past what vigil keeps, or ones whose line does not read as a frame, are not in the "
           + "read report that vigil keeps, and \(end)\n"
       ),
       "\(markdown)")

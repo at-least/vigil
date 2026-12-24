@@ -21,7 +21,7 @@ extension Service {
           full: releases.filter(\.isFull).map {
             FullRelease(
               service: $0.service, release: ReleaseName(version: $0.version, build: $0.build))
-          }, unread: unread)
+          }, unread: unread.reduce(0) { $0 + $1.count })
       }
       guard let setup else { throw .noFinding(id) }
       return render(setup)

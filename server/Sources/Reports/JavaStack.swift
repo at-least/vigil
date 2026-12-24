@@ -2,7 +2,7 @@ import Budget
 import Domain
 import Foundation
 
-/// The most causes read of one exception: the first of them and the last, which is the root.
+/// The most causes read of one exception: the first of them and the last, which is the root of a stack that was sent whole.
 let maxCauses = 64
 
 /// The most bytes of frames that the `... N more` lines of a trace copy, for each byte of the frame lines above them: each
@@ -23,7 +23,7 @@ let copiedBytesPerByte = 8
 /// the pattern reads, as the last N of those left may then be others. It has the frames of its lines and those copied until
 /// there, and says how many more it has: its own lines past the bound or that do not read, and those that its `... N more` stands for, no more
 /// than the exception before it has.
-/// Past `maxCauses` the cause before the newest gives way to it, so the root is read however long the chain is, and says how
+/// Past `maxCauses` the cause before the newest gives way to it, so the last is read however long the chain is, and says how
 /// many causes are missing before it.
 func readStackTrace(_ text: String, budget: inout WorkBudget) throws(TooMuchWork)
   -> [SentException]

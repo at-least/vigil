@@ -223,8 +223,10 @@ one after it. Of a batch of 200 lines and 60 operations, stored beside 300,000 l
   `status` or a setup item is read, and stored nowhere: SQL gives the first `maxGaps` missing of each release and whether it
   lacks more, and reads its ids no further, so an answer says "at least" there. A call reads them of a service's newest
   `maxReleasesRead` releases that are registered or a server's (`releases_registered`) and of as many that nobody registered,
-  the live ones first (`releases_unregistered_by_day`), of those that a call named in the kept days, and says how many older ones it
-  did not read, but for a server's that no call named since its newest deploy's day, as that replaced them: any copy of an app may name the most ids of
+  the live ones first (`releases_unregistered_by_day`), of those that a call named in the kept days, and says how many others it
+  did not read, but for a server's that no call named since its newest deploy's day, as one that is deployed often has many. All that is known of such
+  a one is that nothing of it came after that day. The cost: its missing registration, which is owed still, and the files that it lacks are told
+  nowhere. Any copy of an app may name the most ids of
   each of the most new releases of every day, and keep them all from the sweep (6.3), as every
   call that names one again renews its day. What renews it cannot be its own installs' calls alone: a plain call names any
   release as its own, and an exit record of a build whose last own launch is nearly the kept days ago would leave its crash
@@ -535,7 +537,7 @@ same refusal.
   counted in the batch's journal line. But a version, a build and a server's host past `maxReleaseTextBytes` refuse the
   call with a 400, as a cut one would name another release or machine; a report that names such a release of its own is
   left out alone, counted as `unreadable`. What the worker reads of a report is stored in `maxReadReportBytes`:
-  the type and the message of every exception, as the last cause is the root, then the innermost frame of each, then the next
+  the type and the message of every exception, as the last cause is the root of a stack that was sent whole, then the innermost frame of each, then the next
   of each, as far as there is room, with how many of each are left out, which `report` and a brief count and say. It
   is grouped by all of its frames; the bodies are as long as their batch, but for a Java
   stack's `maxStackBytes`, and are read one at a time.
@@ -786,7 +788,7 @@ no quote.
   release is one more is refused, and the install's later batches wait behind it (6.1). `tooManyDebugIDs` names the last met of a service's releases
   that hold `maxDebugIDsPerRelease` debug ids and that a call named in the last `untrackedWeek`: any other id was left out,
   so a file that only such an id is of is in no gap, and a release step uploads its files whether a gap names them or not.
-  The head line says of how many older releases no gap was read (section 4).
+  The head line says of how many releases no gap was read (section 4).
   At most `maxStatusBytes` (a guess, measured on no app): the projects with the most to
   say are one line each until the rest fit, naming `status --project <slug>`, which answers that project whole, under
   the bound of every query's answer. Of more projects than have a line each the head line says how many are not shown,
@@ -881,7 +883,7 @@ no quote.
   A list shows `maxBriefListRows` at most (a guess, measured on no app), of releases the newest. To fit, the rendering
   keeps fewer samples (the newest last), frames, operations (the sample's own first), lines, notes, gaps and releases
   of the deploys Next names in steps down to a floor every list and text of which is cut by count and bytes; the step before it still shows the newest
-  sample. Of a longer chain than `maxExceptions` the root is shown beside the first ones, and the causes between them are counted where
+  sample. Of a longer chain than `maxExceptions` the last, the root of a stack that was sent whole, is shown beside the first ones, and the causes between them are counted where
   they stood. An exception's frames are cut to the innermost, where it happened, whoever's it is, then to those known as the
   app's own, then to the innermost of the others, each run of those left out counted where it stood: a platform's stack
   holds a dozen frames of the system between the app's two ends. Known as the app's is a frame of its source, one a
@@ -921,7 +923,7 @@ no quote.
     `maxLogsPage` (the window, the page and its bound are each a guess, measured on no app); the next starts at the time
     of the first line left out, past how many at that time were read. A long message is cut in a page, and shown to
     `maxLoneLineBytes` alone.
-  - `report --id`: a report's exceptions, of a longer chain than it shows the first and the root, each by its number in the chain, and
+  - `report --id`: a report's exceptions, of a longer chain than it shows the first and the last, each by its number in the chain, and
     their frames, the innermost of each, then the next of each, so what is cut at the end is no cause's place of failure; with the symbol files that left a frame unnamed, those of the frames
     shown first and then those of every other frame of the report, of which the ones that could not be read stand before
     the rest, as `status` sends its reader here for them, and which give way to the frames where the answer has no
@@ -1440,7 +1442,7 @@ none).
   and debuggerd writes none) are no tombstone. `keptTombstone` copies what it keeps as it came, and the worker
   reads the crashing thread's first `maxFramesPerException` frames and counts the others. Innermost frame first everywhere. A Java stack or an ANR
   dump is read up to `maxFramesPerException` frames an exception (the JVM's MaxJavaStackTraceDepth), and a chain up to its first causes and
-  its last, the root, `maxCauses` together. What is past either, and a line that begins as a frame's and does not read as one, is counted where it stood (`framesLeftOut`, `causesLeftOut`), stored with
+  its last, `maxCauses` together. What is past either, and a line that begins as a frame's and does not read as one, is counted where it stood (`framesLeftOut`, `causesLeftOut`), stored with
   the exception, and both answers say it. The last is the root where all of the stack was sent: one cut at `maxStackBytes`
   keeps its beginning, so both name it as the last that was sent. Only a cause's
   first `... N more` copies frames, those of one trace `copiedBytesPerByte` times the bytes of its frame lines read so
