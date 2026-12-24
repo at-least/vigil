@@ -147,15 +147,6 @@ func aLostDatabaseIsSavedInOneCopyAndTakesNoReport(_ loss: Loss) async throws {
     #expect(try copies(in: server.folder) == [URL(filePath: copy).lastPathComponent])
     #expect(try told(of: copy) == theThree)
 
-    // no body is written first, for which a full disk may have no room
-    try run("chmod -R a-w blobs/reports", in: server.folder)
-    #expect(try await sendRecords(server, key: key, crash(4)).status == 503)
-    let withAnError = try await server.send(
-      .post, "/" + sendServerRecordsPath, headers: bearer(serverKey),
-      body: try serversBatch(textOf: 1, isAnError: true))
-    #expect(withAnError.status == 503)
-    try run("chmod -R u+w blobs/reports", in: server.folder)
-
     // each other kind of call that writes
     let settings = try await getSettings(server, key: key, settingsCall())
     #expect(settings.status == 503)
@@ -211,6 +202,44 @@ func aLostDatabaseIsSavedInOneCopyAndTakesNoReport(_ loss: Loss) async throws {
       let after = try? Data(contentsOf: server.folder.appending(path: "vigil.db"))
       #expect(after == before, "the file at the path is another's")
     }
+  }
+}
+
+/// A call that brings a body.
+enum BringsABody: CaseIterable {
+  case batch, serversBatchWithAnError, symbolFile
+}
+
+/// The copy needs the room of the disk that the body would take. The call is the first to come after the loss, and the folder of
+/// the bodies takes no file, so one that is written before the look at the database's files fails with a 500.
+@Test(arguments: BringsABody.allCases)
+func aBodyThatComesOnceTheDatabaseIsLostIsWrittenNowhere(_ call: BringsABody) async throws {
+  try await withThreeStored { server, key in
+    let ci = try await createToken(server, "release-step", scope: "ci")
+    let serverKey = try await createServerKey(server, "shop")
+    try run("chmod -R a-w blobs; rm vigil.db*", in: server.folder)
+    let answer: Response
+    do {
+      answer =
+        switch call {
+        case .batch: try await sendRecords(server, key: key, crash(4))
+        case .serversBatchWithAnError:
+          try await server.send(
+            .post, "/" + sendServerRecordsPath,
+            headers: [(name: "Authorization", value: "Bearer \(serverKey)")],
+            body: try serversBatch(textOf: 1, isAnError: true))
+        case .symbolFile:
+          try await uploadSymbolFile(
+            server, ci: ci, project: "shop", mappingNamed(anrMapID, "a.b -> c:\n"))
+        }
+    } catch {
+      try run("chmod -R u+w blobs", in: server.folder)
+      throw error
+    }
+    try run("chmod -R u+w blobs", in: server.folder)
+    let words = String(decoding: answer.body, as: UTF8.self)
+    #expect(answer.status == 503, "\(words)")
+    #expect(words.contains("vigil.db was deleted or moved"), "\(words)")
   }
 }
 
@@ -390,6 +419,18 @@ func aCopyOfAFileThatWasWrittenOverIsSaidToBeInDoubt(_ then: AfterItWasWrittenOv
     let whole = try databaseLines(server).filter { $0.msg == "database: copied" }.compactMap(\.file)
     #expect(Set(whole).count == 2)
     for copy in whole { #expect(try told(of: copy) == theThree) }
+
+    // one more in the second of the last: that copy stays, and is no fault to mend
+    try server.askForACopy()
+    try await waitForJournal(server, #""msg":"database: not copied""#, count: 2)
+    let refused = try #require(try databaseLines(server).last)
+    let last = try #require(whole.last)
+    #expect(refused.error == "something is at \(last) already, and is not written over")
+    let fix = try #require(refused.fix)
+    #expect(fix.contains("leave that file as it is"), "\(fix)")
+    #expect(fix.contains("`systemctl kill --signal=SIGUSR1 vigil` given again"), "\(fix)")
+    #expect(!fix.contains("mend"), "\(fix)")
+    #expect(try told(of: last) == theThree)
   }
 }
 
@@ -521,6 +562,10 @@ func aStartInAFolderWhoseNamesCannotBeReadIsRefusedByWords(_ hasADatabase: Bool)
       let start = "vigil: nothing of another is deleted: a vigil that lost its database saved "
       #expect(refused.stderr.hasPrefix(start), "\(refused.stderr)")
       #expect(refused.stderr.contains("/\(copy), whose rows may name files"), "\(refused.stderr)")
+      #expect(
+        refused.stderr.contains(
+          "; the copy may hold another's data too, which this command never deletes: the copy itself is deleted by hand once "
+            + "nobody goes back to it"), "\(refused.stderr)")
       #expect(try blobFiles(server).count == 1)
       #expect(try await server.run(["key", "list", "another"]).end == .exited(0))
 

@@ -77,7 +77,7 @@ private struct DatabaseLine: Decodable {
   var doubt: String?
 }
 
-/// The look of the page's "A log without its database": the journal's lines, and each copy of vigil's that lies there.
+/// The look of the page's "A log without its database": the journal's lines, and each file there whose name begins with saved-.
 private struct LookAtALoss {
   var lines: [DatabaseLine]
   var copies: [String]
@@ -368,7 +368,7 @@ private struct Box {
     return LookAtALoss(
       lines: try said.filter { $0.contains(#""msg":""#) }
         .map { try JSONDecoder().decode(DatabaseLine.self, from: Data($0.utf8)) },
-      copies: said.compactMap { $0.firstMatch(of: /^-.* (saved-[0-9T]+\.db)$/) }
+      copies: said.compactMap { $0.firstMatch(of: /^-.* (saved-\S+)$/) }
         .map { "\(state.path)/\($0.output.1)" })
   }
 
@@ -1044,6 +1044,37 @@ private struct RunbookCommandsTests {
     }
   }
 
+  /// A backup is moved to the path under the running vigil, and another program writes to it, which reads it with vigil's log. An
+  /// older SQLite, as Debian 13's 3.46.1, copies that log into the backup as it closes and deletes it, and a newer one sees that
+  /// vigil has the log open: so the two are done here by themselves, whichever `sqlite3` this machine has. vigil's copy then lacks
+  /// what the log had, with `ok` by its check.
+  @Test func aCopyMadeOnceAnotherProgramTookTheLogsRowsDoesNotGoBack() async throws {
+    try await withBox { box, key in
+      try await box.store(2, key: key)
+      try box.run(
+        "cd var/lib/vigil && sqlite3 -init /dev/null vigil.db 'VACUUM INTO \"../backup.db\"'")
+      // what is stored so far is in the file, and what comes is in the log
+      try box.run("systemctl restart vigil")
+      try await box.store(2, key: key)
+      let taken = try box.run(
+        "cd var/lib/vigil && mv ../backup.db vigil.db && sqlite3 -init /dev/null vigil.db 'PRAGMA wal_checkpoint' && "
+          + "rm -f vigil.db-wal vigil.db-shm")
+      #expect(taken.end == .exited(0), "\(taken.text)")
+
+      let look = try await box.whatVigilDid()
+      #expect(look.copyThatGoesBack == nil)
+      let copied = try #require(look.ofTheDatabase.last)
+      #expect(
+        copied.doubt?.hasPrefix(
+          "another file is at the database's path and its log was lost too, so a program that opened that file may have taken "
+            + "the log's rows, so this copy may lack rows") == true, "\(copied)")
+      let has = try box.run(
+        "sqlite3 -init /dev/null -readonly \(try #require(copied.file)) 'PRAGMA integrity_check; SELECT count(*) FROM batches'"
+      )
+      #expect(has.text.hasSuffix("ok\n2\n"), "\(has.text)")
+    }
+  }
+
   /// A vigil that lost its database, was started again on what lay at the path and lost that too has saved two copies, of
   /// which each has rows that the other lacks: the page has neither go back.
   @Test func afterASecondLossNoCopyGoesBack() async throws {
@@ -1052,8 +1083,10 @@ private struct RunbookCommandsTests {
       let backup = "sqlite3 -init /dev/null vigil.db 'VACUUM INTO \"new.db\"'"
       try box.run("cd var/lib/vigil && \(backup)")
       try await box.store(1, key: key)
-      try box.run("cd var/lib/vigil && rm vigil.db-wal vigil.db-shm; mv new.db vigil.db")
+      try box.run("cd var/lib/vigil && mv new.db vigil.db")
       let first = try #require(try await box.whatVigilDid().copyThatGoesBack)
+      // SQLite opens no backup with the log of another file beside it
+      try box.run("rm var/lib/vigil/vigil.db-wal var/lib/vigil/vigil.db-shm")
       let restarted = try box.run("systemctl restart vigil")
       #expect(restarted.end == .exited(0), "\(restarted.text)")
       let started = try box.lookAtALoss()
@@ -1070,6 +1103,12 @@ private struct RunbookCommandsTests {
       #expect(look.lines.last?.msg == "database: copied", "none has served since")
       #expect(look.copies == [first, second.file].compactMap(\.self).sorted())
       #expect(look.copyThatGoesBack == nil)
+
+      // nor beside a part of a copy, as a kill in the midst of the first one's making leaves
+      try box.run("mv \(first) \(first).unfinished")
+      #expect(try box.lookAtALoss().copyThatGoesBack == nil)
+      try box.run("rm \(first).unfinished")
+      #expect(try box.lookAtALoss().copyThatGoesBack == second.file)
     }
   }
 
@@ -1293,13 +1332,13 @@ private struct RunbookCommandsTests {
       "A `database: copying` with no line after it is waited for while vigil runs",
       "that `fix` is done where it can be",
       "nothing is ever copied over them, and where it was done neither of the two ways below is",
-      "Where Restore's step 3 has put the folder aside already, Restore goes on from its step 4 with the copy in /root.",
-      "**The copy goes back** where the journal's last `database:` line is `database: copied` with no `doubt`, no `serve: listening` stands after it, and its `file` is the only saved-<time>.db in /var/lib/vigil: it has all that was answered 2xx",
+      "**The copy goes back** where the journal's last `database:` line is `database: copied` with no `doubt`, no `serve: listening` stands after it, and no other file whose name begins with saved- lies in /var/lib/vigil: it has all that was answered 2xx",
       "It is brought to /root",
       "Then vigil is stopped: `\(stop)`",
       "A filled log or journal with no vigil.db, or one of 0 bytes, is renamed",
       "Then Restore from its step 3 on",
-      "**Files that were only moved go back** where no vigil runs, no saved-<time>.db lies there, they were moved within their disk or while none ran, vigil has not started since, and nothing was put in their place",
+      "**Files that were only moved go back** where no vigil runs, no saved-<time>.db lies there, they were moved within their disk or while none ran, nothing has opened the database since (a start that was refused has not), and nothing was put in their place",
+      "A saved-<time>.db.unfinished there is a part of a copy, and is deleted before that start, but for one that a `database: not copied` names.",
       "**In every other state nothing is stopped, started, moved, opened or deleted, and vigil's maintainer is asked** by an issue at https://github.com/at-least/vigil/issues, with what the look printed, and never with a file of the database, which holds users' data",
     ] {
       let found = try #require(

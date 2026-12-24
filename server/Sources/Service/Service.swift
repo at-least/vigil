@@ -18,7 +18,8 @@ public struct Service: Sendable {
     self.readingHeldWhileFileAt = readingHeldWhileFileAt
   }
 
-  /// Throws `DatabaseLost` where a file of the database was lost, as before a stop closes it, which writes into its file.
+  /// Throws `DatabaseLost` where a file of the database was lost: before a stop closes it, which writes into its file, and
+  /// before a batch's bodies or a symbol file are written, which would take the room of the disk that the copy needs.
   public func lookForTheDatabasesFiles() async throws {
     try await store.lookForItsFiles()
   }

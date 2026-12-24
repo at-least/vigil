@@ -156,9 +156,9 @@ PUBLIC_URL=https://vigil.example.com
   (server/Sources/HTTP/Connections.swift) at times sends a request on one that vigil is closing, and answers it with a 502:
   give it a shorter time. Caddy's default (`keepalive` of `reverse_proxy`) is shorter.
 - Optional: `BLOB_DIR` (default blobs/ beside the database; elsewhere it needs `ReadWritePaths=` in step 3's drop-in; it is
-  one database's alone, as a start deletes every symbol file in it that its database does not name, but beside a saved-<time>.db),
-  `LISTEN_ADDR` (default 127.0.0.1:9003), `LOG_LEVEL` (the libraries' records: trace, debug, info, notice, warning,
-  error or critical; default notice).
+  one database's alone, as a start deletes every symbol file in it that its database does not name, but beside a saved-<time>.db
+  or a saved-<time>.db.unfinished), `LISTEN_ADDR` (default 127.0.0.1:9003), `LOG_LEVEL` (the libraries' records: trace, debug,
+  info, notice, warning, error or critical; default notice).
 - Never `CLOCK_FILE`, `WORKER_OFF`, `DATABASE_FAILS_WHILE` or `READING_HELD_WHILE`: they are the tests' levers,
   and serve writes `serve: test levers set` (warning) when one is set.
 - A setting vigil cannot work with stops the start with one line on stderr, exit 2:
@@ -514,11 +514,9 @@ while vigil runs. After a `database: not copied` whose `fix` names `systemctl ki
 A file written over in its place (`cp`), a cut log, or an emptied file with bytes again is seen only once a read or a write fails
 of it: so nothing is ever copied over them, and where it was done neither of the two ways below is.
 
-Where Restore's step 3 has put the folder aside already, Restore goes on from its step 4 with the copy in /root.
-
 **The copy goes back** where the journal's last `database:` line is `database: copied` with no `doubt`, no `serve: listening`
-stands after it, and its `file` is the only saved-<time>.db in /var/lib/vigil: it has all that was answered 2xx. It is brought to
-/root, which prints `brought`:
+stands after it, and no other file whose name begins with saved- lies in /var/lib/vigil: it has all that was answered 2xx. It is
+brought to /root, which prints `brought`:
 
 ```
 runuser -u vigil -- test -s /var/lib/vigil/saved-<time>.db &&
@@ -536,8 +534,10 @@ runuser -u vigil -- sh -c 'cd /var/lib/vigil || exit; test -s vigil.db || for lo
 Then Restore from its step 3 on, with that copy as the backup and the blobs/ of the folder that was put aside.
 
 **Files that were only moved go back** where no vigil runs, no saved-<time>.db lies there, they were moved within their disk or
-while none ran, vigil has not started since, and nothing was put in their place, a vigil.db-journal neither: all of them together.
-Then Restore's step 4's look, on /var/lib/vigil/vigil.db, and The way back's last command.
+while none ran, nothing has opened the database since (a start that was refused has not), and nothing was put in their place, a
+vigil.db-journal neither: all of them together. Then Restore's step 4's look, on /var/lib/vigil/vigil.db, and The way back's last
+command. A saved-<time>.db.unfinished there is a part of a copy, and is deleted before that start, but for one that a
+`database: not copied` names.
 
 **In every other state nothing is stopped, started, moved, opened or deleted, and vigil's maintainer is asked** by an issue at
 https://github.com/at-least/vigil/issues, with what the look printed, and never with a file of the database, which holds users'
@@ -584,7 +584,7 @@ another machine.
 - Either while a file of the database is lost ("A log without its database"): all that vigil stored and that is in no whole
   copy. A stop waits for the copy under way, however long that takes, as vigil asks systemd for more time each second, and makes
   none again that failed. A kill midway leaves a saved-<time>.db.unfinished, and at times a saved-<time>.db.unfinished-journal beside
-  it: they are a part of a copy, and are deleted by hand once the database is back, but for one that a `database: not copied` names.
+  it.
 - A kill -9, a power loss, a watchdog kill: nothing that was answered 2xx, but for a power loss soon after a kill that
   came between the making of a folder and its flush, or after a flush of it that failed (server/SPEC.md, section 4). A
   batch, its session, its counts and its reports are one transaction, and a waiting report is read at the next start, but
@@ -592,7 +592,7 @@ another machine.
   its body deleted (`worker: not read`, `neverEnded`).
   What can stay behind is a body file whose transaction never committed, which its day's sweep deletes, and a symbol
   file that the database does not name, of an upload cut midway, one that another replaced or a deleted project's, which the next start deletes
-  (`serve: interrupted uploads deleted`); beside a saved-<time>.db, whose rows may name it, no start does. An upload that was not answered is sent again.
+  (`serve: interrupted uploads deleted`); beside a saved-<time>.db or a saved-<time>.db.unfinished, whose rows may name it, no start does. An upload that was not answered is sent again.
 - A `project delete` killed, or stopped by a file or the database, ends in one of two ways, and the same command run again tells
   which. The project is there, and some or all of its reports' bodies, keys and rows may be gone, so its apps may be refused
   already: then that command ends the deletion. Until then, and while
@@ -683,7 +683,7 @@ in the next line of that kind, however much later that comes, and by none where 
   none, and was lost: `error` names its field. It is a fault of vigil's code, and what the line was to say was done.
 - `symbols: replaced file not deleted` (`project`, `file`, `error`): an upload is stored, and the file it took the place of, under
   `BLOB_DIR`, could not be deleted: a line for each such file. The database names it no more, and nothing waits for it. `error` says what to
-  mend, and the next start deletes it, but beside a saved-<time>.db; where that cannot either, it says so (`serve: symbol file not deleted`) and goes on.
+  mend, and the next start deletes it, but beside a saved-<time>.db or a saved-<time>.db.unfinished; where that cannot either, it says so (`serve: symbol file not deleted`) and goes on.
 - `serve: symbol file not deleted` (`file`, `error`, `fix`): the start found a symbol file under `BLOB_DIR` that the database does not
   name, as an upload or a `project delete` left it, and could not delete it: a line for each such file. vigil serves all the
   same, and the file takes its room on the disk until a start after `error` is mended.
@@ -708,7 +708,8 @@ in the next line of that kind, however much later that comes, and by none where 
   files of `BLOB_DIR` that the database's do not, so that start deleted no symbol file, and `project delete` is refused.
 - `database: copied` (`file`, `doubt`?, `not_flushed`?, `duration_ms`): the lost database is saved in `file`. With a `doubt` it
   may lack rows, as the database's file may have been written over or cut, which a read may meet after a copy without one, and vigil
-  then makes another; it does not go back: vigil is not stopped, and its maintainer is asked.
+  then makes another, or as another file has its path and its log is gone too, whose rows a program that opened that file may have
+  taken; it does not go back: vigil is not stopped, and its maintainer is asked.
   With `not_flushed`, its folder could not be flushed to the disk, and why: a power loss may take the file, so it is brought away
   at once.
 - `serve: pass running long` (`pass`, `started_at_ms`): a pass of the tick (daily or verify) has run past `passRunsLongAfter`. When

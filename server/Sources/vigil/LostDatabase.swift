@@ -63,14 +63,24 @@ func saveTheLostDatabase(_ service: Service, asks: AsyncStream<Void>, notifier: 
     } catch {
       journal(
         DatabaseNotCopiedLine(
-          error: error.reason,
-          fix: error.lacksPages
-            ? "pages of the database are gone, and vigil alone may still have the rows of them: \(askingTheMaintainer)"
-            : "do not stop vigil, which alone has the rows: mend what the error names, as by making room on the disk; a folder "
-              + "that was moved is moved back, as one made anew is read-only to this vigil. Then `\(askingForACopy)` has it "
-              + "make another copy",
+          error: error.reason, fix: fix(of: error.cause),
           durationMs: milliseconds(clock.now - began)))
     }
+  }
+}
+
+/// What a person does once no copy was made.
+private func fix(of cause: DatabaseNotCopied.Cause) -> String {
+  switch cause {
+  case .pagesAreGone:
+    "pages of the database are gone, and vigil alone may still have the rows of them: \(askingTheMaintainer)"
+  case .nameIsTaken:
+    "do not stop vigil, and leave that file as it is, as it may be the copy begun in the same second. `\(askingForACopy)` "
+      + "given again has vigil make another, by the name of a later second"
+  case .other:
+    "do not stop vigil, which alone has the rows: mend what the error names, as by making room on the disk; a folder "
+      + "that was moved is moved back, as one made anew is read-only to this vigil. Then `\(askingForACopy)` has it "
+      + "make another copy"
   }
 }
 

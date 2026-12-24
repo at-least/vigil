@@ -204,9 +204,9 @@ extension Settings {
     let isOnlyMoved = !isEmptied && left == [file + "-wal"]
     let movingBack =
       isOnlyMoved
-      ? "Where none runs, files were only moved, within their disk or while no vigil ran, and vigil has not started since "
-        + "(a refusal like this one is no start), put every one of them back where it was, all together, \(file) among "
-        + "them. Else ask vigil's maintainer, as it says"
+      ? "Where none runs, files were only moved, within their disk or while no vigil ran, and nothing has opened the "
+        + "database since (a start that was refused has not), put every one of them back where it was, all together, "
+        + "\(file) among them. Else ask vigil's maintainer, as it says"
       : "Where none runs, ask vigil's maintainer, as it says"
     // `init` makes no database through a link
     let namingTheFile =
@@ -532,7 +532,9 @@ func words(_ refusal: AdminRefusal) -> Mistake {
     Mistake(
       words:
         "nothing of \(slug) is deleted: a vigil that lost its database saved \(copy), whose rows may name files that this would "
-        + "delete: \(whetherACopyGoesBack). Give this command again once it lies there no more")
+        + "delete: \(whetherACopyGoesBack). Give this command again once it lies there no more; the copy may hold \(slug)'s "
+        + "data too, which this command never deletes: the copy itself is deleted by hand once nobody goes back to it"
+    )
   case .projectNotDeleted(let slug, let error):
     Mistake(
       words:

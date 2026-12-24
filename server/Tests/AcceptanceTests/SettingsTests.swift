@@ -586,8 +586,8 @@ func everyCommandRefusesALogWithoutItsDatabaseAndKeepsIt(
       // a file moved to another disk while a vigil ran is a copy, and the log fits no copy; and an empty file, as a
       // journal, was put there since
       let saysToMoveBack = said.contains(
-        "files were only moved, within their disk or while no vigil ran, and vigil has not started since (a refusal like "
-          + "this one is no start), put every")
+        "files were only moved, within their disk or while no vigil ran, and nothing has opened the database since (a start "
+          + "that was refused has not), put every")
       let isOnlyMoved = !lost.isEmptied && !besideAJournal
       #expect(saysToMoveBack == isOnlyMoved, "\(command): \(said)")
       #expect(!said.contains("`vigil-admin init` makes one"), "\(command): \(said)")

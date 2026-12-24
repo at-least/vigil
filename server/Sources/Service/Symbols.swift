@@ -69,6 +69,7 @@ extension Service {
     receiving receive: (_ append: (Data) throws -> Void) async throws -> Void,
     readingAlone readAlone: (_ read: () throws -> [DebugID]) async throws -> [DebugID]
   ) async throws -> StoredUpload {
+    try await lookForTheDatabasesFiles()
     let file = try blobs.newSymbolFile(of: project)
     let ids: [DebugID]
     let replaced: [String]

@@ -446,3 +446,23 @@ let at = Timestamp(rawValue: 1_765_400_000_000_000)
   #expect(!SymbolFileKind.elf.isAnID("ebd996d6 "))
   #expect(!SymbolFileKind.elf.isAnID(String(repeating: "a", count: 129)))
 }
+
+/// A file that has the database's path in place of vigil's own takes nothing of vigil's by itself, and by a program that opens it
+/// takes vigil's log: the log or its index is then gone too. Files that were all taken away nobody has opened there.
+@Test(
+  arguments: [
+    ([("vigil.db", .replaced)], nil),
+    ([("vigil.db", .missing), ("vigil.db-wal", .missing), ("vigil.db-shm", .missing)], nil),
+    ([("vigil.db", .replaced), ("vigil.db-wal", .missing)], "another file"),
+    ([("vigil.db", .replaced), ("vigil.db-shm", .missing)], "another file"),
+    ([("vigil.db", .replaced), ("vigil.db-wal", .replaced)], "another file"),
+    ([("vigil.db", .emptied)], "the database's file is still"),
+    ([("vigil.db-wal", .missing)], "the database's file is still"),
+    ([], "the database's file is still"),
+  ] as [([(String, DatabaseLost.LostFile.Loss)], String?)])
+func aCopyIsInDoubtWhereTheLogsRowsMayBeGone(
+  _ lost: [(String, DatabaseLost.LostFile.Loss)], _ doubt: String?
+) {
+  let found = DatabaseLost(files: lost.map { .init(name: $0.0, loss: $0.1) }, error: nil).doubt
+  #expect(found?.hasPrefix(doubt ?? "") == doubt.map { _ in true }, "\(found ?? "none")")
+}

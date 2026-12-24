@@ -65,7 +65,7 @@ extension Service {
     var counted: [ReportToCount] = []
     let roomBefore: DayRoom
     do {
-      try refuseWhereTheDatabaseIsLost()
+      try await lookForTheDatabasesFiles()
       roomBefore = try await store.read { tx in try tx.projectDay(now.day, of: project).room }
       if roomBefore.stores(isOfAProblem: true) {
         bodies = plan.reports.map { (key: .report(project: project, at: now), bytes: $0.body) }

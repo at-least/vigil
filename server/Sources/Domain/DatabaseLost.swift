@@ -26,13 +26,19 @@ public struct DatabaseLost: Error, Equatable, Sendable, CustomStringConvertible 
   }
 
   /// Why a copy of what vigil has open may lack rows. Nil where nothing failed and the database's file itself was taken from the
-  /// path: one that is still there, as where its log alone was lost, somebody may have written over, and nothing tells it.
+  /// path: one that is still there, as where its log alone was lost, somebody may have written over, and nothing tells it. Nor is
+  /// it nil where another file has the path and the log or its index went too: a program that opens that file reads it with
+  /// vigil's log, and by an older SQLite, as Debian 13's 3.46.1, copies the log into that file as it closes and deletes both.
+  /// The index is one memory for both programs, so vigil then takes the log's rows for ones that its own file has.
   public var doubt: String? {
-    let isTaken = files.contains {
-      $0.loss != .emptied && !$0.name.hasSuffix("-wal") && !$0.name.hasSuffix("-shm")
-    }
-    if !isTaken {
+    let ofTheFile = files.first { !$0.name.hasSuffix("-wal") && !$0.name.hasSuffix("-shm") }?.loss
+    guard let ofTheFile, ofTheFile != .emptied else {
       return "the database's file is still at its path and may have been written over or cut"
+    }
+    if ofTheFile == .replaced, files.count > 1 {
+      return
+        "another file is at the database's path and its log was lost too, so a program that opened that file may have taken the "
+        + "log's rows"
     }
     return error == nil ? nil : "a read or a write failed as on a file that was written over or cut"
   }

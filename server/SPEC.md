@@ -174,8 +174,9 @@ itself and no `-wal` beside it.
 
 A file of the database may be deleted, moved, replaced or emptied while serve has it open, and SQLite then goes on in what
 nobody finds again. So each write asks first, by OneSQLite's `lostFiles`, whether the files at the paths are still those that
-are open (`Store.lookForItsFiles`), `/health` asks by its own write, and a stop before it closes the database; nothing asks by
-a timer. What was written over in its place or cut has the same files: it is found where a read or a write fails of it, and
+are open (`Store.lookForItsFiles`), a batch before its bodies are written and an upload before its file is, as they would take
+the room of the disk that the copy below needs, `/health` by its own write, and a stop before it closes the database; nothing
+asks by a timer. What was written over in its place or cut has the same files: it is found where a read or a write fails of it, and
 not before (RUNBOOK.md says what follows). The first loss found is the Store's alone (`lost`) and stands until the process
 ends, whatever comes back to the path, as that lacks what was written since. From then on:
 
@@ -189,9 +190,11 @@ ends, whatever comes back to the path, as that lacks what was written since. Fro
   new name. Of a file whose pages are gone the copy fails, and no rows are read out of what is left. Of one that was written over
   by what is a database too it may succeed and lack rows, so the line of the copy says so (`doubt`) where a read or a write failed,
   and wherever the database's file itself was not taken from its path, as where its log alone was: nothing tells whether it was
-  written over (`DatabaseLost.doubt`). A read that first fails so after the copy has serve make another, whose line has the doubt.
-- Such a copy goes back in one state alone, that no doubt is said of it, no serve listened since and no other copy lies there, as it
-  then has all that was answered 2xx. In any other, but where files were only moved or a failed copy can be made again, vigil's maintainer is asked,
+  written over. So it does where another file has the database's path and the log or its index is lost too: a program that
+  writes to that file by an older SQLite, as Debian 13's 3.46.1, copies vigil's log into it and deletes the two as it closes, and
+  vigil then reads none of the log's rows (`DatabaseLost.doubt`). A read that first fails so after the copy has serve make another, whose line has the doubt.
+- Such a copy goes back in one state alone, that no doubt is said of it, no serve listened since and no other file whose name
+  begins with saved- lies there, as it then has all that was answered 2xx. In any other, but where files were only moved or a failed copy can be made again, vigil's maintainer is asked,
   as no file's date, check or newest batch tells which of several has the rows (RUNBOOK.md, "A log without its database").
 - A copy that lies beside the database may be the last to have rows, and these may name files of `BLOB_DIR` that the database's do
   not: each start says so (`database: copy not restored`) and deletes no symbol file, `project delete` is refused, as its id may be

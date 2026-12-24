@@ -5,9 +5,16 @@ import Store
 
 /// No whole copy of a lost database has its name.
 public struct DatabaseNotCopied: Error, Equatable, Sendable {
+  public enum Cause: Equatable, Sendable {
+    /// Pages of the database are gone, so that no other copy is whole either.
+    case pagesAreGone
+    /// A file is at the copy's name, as that of a copy begun in the same second is.
+    case nameIsTaken
+    case other
+  }
+
   public var reason: String
-  /// Whether pages of the database are gone, so that no other copy is whole either.
-  public var lacksPages: Bool
+  public var cause: Cause
 }
 
 extension Service {
@@ -15,12 +22,6 @@ extension Service {
 
   /// What was found lost of the database, nil while nothing was: from then on every write throws it.
   public var databaseLost: DatabaseLost? { store.lost }
-
-  /// Throws what was found lost before a batch's bodies are written: the write after them would refuse the batch, and they would
-  /// take the room of the disk that the copy needs.
-  func refuseWhereTheDatabaseIsLost() throws {
-    if let databaseLost { throw databaseLost }
-  }
 
   /// Where a copy begun at `now` goes: beside the database, the one folder that the unit lets vigil write, and under a name of
   /// its own second, which nothing else writes: `savedCopy` finds it by that name.
@@ -39,14 +40,15 @@ extension Service {
     var found = stat()
     guard unsafe lstat(path, &found) != 0 else {
       throw DatabaseNotCopied(
-        reason: "something is at \(path) already, and is not written over", lacksPages: false)
+        reason: "something is at \(path) already, and is not written over", cause: .nameIsTaken)
     }
     let unfinished = path + ".unfinished"
     let notFlushed: String?
     do {
       notFlushed = try await store.writeCopy(to: unfinished)
     } catch {
-      throw DatabaseNotCopied(reason: error.reason, lacksPages: error.lacksPages)
+      throw DatabaseNotCopied(
+        reason: error.reason, cause: error.lacksPages ? .pagesAreGone : .other)
     }
     do {
       try Blobs.place(URL(filePath: unfinished), at: URL(filePath: path))
@@ -57,7 +59,7 @@ extension Service {
       throw DatabaseNotCopied(
         reason:
           "a whole copy is at \(unfinished), and could not be given its name: \(error)",
-        lacksPages: false)
+        cause: .other)
     }
   }
 }

@@ -59,7 +59,7 @@ extension Service {
   public func ingest(_ plan: ServerPlan, project: ProjectID, now: Timestamp) async throws
     -> (ServerIngestOutcome, ServerSettingsAnswer)
   {
-    try refuseWhereTheDatabaseIsLost()
+    try await lookForTheDatabasesFiles()
     let roomBefore = try await store.read { tx in try tx.projectDay(now.day, of: project).room }
     let errors = try ReadErrors(
       plan, project: project, storesBodies: roomBefore.stores(isOfAProblem: true), now: now)
