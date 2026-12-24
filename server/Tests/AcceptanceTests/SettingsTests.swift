@@ -591,7 +591,8 @@ func everyCommandRefusesALogWithoutItsDatabaseAndKeepsIt(
       // journal, was put there since
       let saysToMoveBack = said.contains(
         "only moved, within their disk or while no vigil ran, put every")
-      #expect(saysToMoveBack == (!lost.isEmptied && !besideAJournal), "\(command): \(said)")
+      let isOnlyMoved = !lost.isEmptied && !besideAJournal
+      #expect(saysToMoveBack == isOnlyMoved, "\(command): \(said)")
       #expect(!said.contains("`vigil-admin init` makes one"), "\(command): \(said)")
       let hasTheFileNamed = said.contains("For a new database, have DATABASE_PATH name /")
       #expect(hasTheFileNamed == lost.isALink, "\(command): \(said)")

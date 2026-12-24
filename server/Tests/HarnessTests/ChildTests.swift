@@ -95,8 +95,8 @@ import Testing
     #expect(
       itsOwn > .milliseconds(50), "it worked too little for the comparison to say anything: \(own)")
     let differ = took - itsOwn
-    #expect(
-      differ > .milliseconds(-30) && differ < .milliseconds(200), "\(took), and it says \(own)")
+    let isNear = (Duration.milliseconds(-30)...Duration.milliseconds(200)).contains(differ)
+    #expect(isNear, "\(took), and it says \(own)")
   }
 }
 
