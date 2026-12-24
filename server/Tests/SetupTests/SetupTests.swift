@@ -7,14 +7,13 @@ let library = DebugID(kind: .elf, id: "ebd9")
 
 func facts(
   service: String = "ios", live: Bool, registered: Bool, replaced: Bool = false,
-  missing: [DebugID] = [], of count: Int? = nil
+  missing: [DebugID] = [], lacksMore: Bool = false
 ) -> ReleaseFacts {
   ReleaseFacts(
     service: service, version: "1.4.0", build: "212", isLive: live, isRegistered: registered,
     isReplaced: replaced,
-    missing: Listed(
-      missing.map { NamedDebugID($0, binary: $0.kind == .elf ? "libvendor.so" : nil) },
-      of: count ?? missing.count))
+    missing: missing.map { NamedDebugID($0, binary: $0.kind == .elf ? "libvendor.so" : nil) },
+    lacksMore: lacksMore)
 }
 
 @Test func aLiveReleaseWithoutRegistrationAndAnIdWithoutFileAreGaps() {
@@ -34,14 +33,16 @@ func facts(
   #expect(gaps([facts(live: true, registered: true)]) == [])
 }
 
-/// The files that a release counts and does not list are gaps too.
+/// A release that lacks more files than it lists has one gap more at the least.
 @Test func theGapsAreCountedWithTheFilesNotListed() {
   let found = gaps([
-    facts(live: false, registered: true, missing: [dsym], of: 900),
-    facts(live: true, registered: false, missing: [library], of: 2),
+    facts(live: false, registered: true, missing: [dsym], lacksMore: true),
+    facts(live: true, registered: false, missing: [library]),
   ])
   #expect(found.rows.count == 3)
-  #expect(found.count == 903)
+  #expect(found.count == 4)
+  #expect(found.isAtLeast)
+  #expect(!gaps([facts(live: true, registered: false, missing: [library])]).isAtLeast)
 }
 
 /// Registered now, an app's old release would be the service's newest deploy; a server's is a deploy already, whose range

@@ -76,6 +76,12 @@ public struct DebugID: Hashable, Sendable, Codable, Comparable {
 /// `status` and a setup item count those with no symbol file. A guess, measured on no app.
 public let maxDebugIDsPerRelease = 1_000
 
+/// The most releases of a service whose gaps one call reads of each of two kinds, the newest of each: those that a release step
+/// registered, or a server's, and those that nobody registered, so that no number of either keeps the other out. Any copy of
+/// an app may name `maxDebugIDsPerRelease` ids of each of `maxNewReleasesPerDay` new releases a day and keep them all from the
+/// sweep, and a day's fit in it. A guess, measured on no app.
+public let maxReleasesRead = 200
+
 /// The most releases of an app that its calls make in a day (UTC) while nobody registers them: an app has some a day at the
 /// most, its testers' builds among them, and a stranger with its key could else make 100 with every batch, a report naming
 /// each. A guess, measured on no app.

@@ -10,14 +10,15 @@ import Store
 public enum VerbRefusal: Error, Equatable, Sendable {
   /// The id names no finding.
   case noFinding(String)
-  /// The id is a project's setup item, which no verb moves: it leaves the list once it has no gap.
+  /// The id is a project's setup item, which no verb moves: it leaves the list once it has no gap
+  /// and no release of its project is full.
   case setupItem(slug: String)
   case refused(Refusal)
   case storage(String)
 }
 
 extension Service {
-  /// What an agent can start now (open findings, and each project's setup item while it has a gap),
+  /// What an agent can start now (open findings, and each project's setup item while it has a gap or a full release),
   /// or with `all` every finding beside the setup items: the findings after `after`, at most `limit`, and the setup
   /// items once no finding is left.
   public func workList(all: Bool, after: FindingID?, limit: Int, now: Timestamp)
@@ -27,11 +28,11 @@ extension Service {
       let found = try tx.findings(all: all, after: after, limit: limit + 1)
       let projects = try tx.projects()
       let isCut = found.count > limit
+      let standing = try standingLines(
+        tx, of: try projects.map { try withNewestDeploys($0, tx) }, now: now)
       return WorkAnswer(
         isOfAll: all, after: after,
-        statusLines: try standingLines(
-          tx, of: try projects.map { try withNewestDeploys($0, tx) }, now: now
-        ).count,
+        statusLines: standing.lines.count,
         findings: try found.prefix(limit).map { finding, project in
           guard let service = try tx.serviceName(finding.serviceID) else {
             throw QueryRefusal.storage(
@@ -47,11 +48,7 @@ extension Service {
             id: finding.id, project: project, service: service, evidence: finding.evidence,
             state: finding.state, title: title, openedAt: finding.openedAt)
         }, isCut: isCut,
-        setup: isCut
-          ? []
-          : try projects.map {
-            ($0.slug, setupGaps(of: try productionReleases(of: $0.id, tx, now: now)).count)
-          }.filter { $0.1 > 0 })
+        setup: isCut ? [] : setupItems(of: standing.lines), releasesUnread: standing.unread)
     }
   }
 
@@ -138,21 +135,58 @@ private func move(
   return state
 }
 
-/// The project's production releases as they are now, each with as many of its missing symbol files as a setup brief shows,
-/// and whether it holds as many debug ids as one may and was named in the last `untrackedWeek`.
-func productionReleases(of project: ProjectID, _ tx: ReadTx, now: Timestamp) throws
-  -> [ProductionRelease]
-{
+/// The projects that have a setup item, by the lines that `status` answers of them, so that the two agree: with the gaps of a
+/// `setupGap`, or with none where a release that holds the most of debug ids is all there is.
+func setupItems(of lines: [StatusLine]) -> [WorkAnswer.SetupItem] {
+  var items: [WorkAnswer.SetupItem] = []
+  for line in lines {
+    switch line {
+    case .setupGap(let place, let gaps, let isAtLeast):
+      items.removeAll { $0.project == place.project }
+      items.append(.init(project: place.project, gaps: gaps, isAtLeast: isAtLeast))
+    case .tooManyDebugIDs(let place, _):
+      if items.last?.project != place.project {
+        items.append(.init(project: place.project, gaps: 0, isAtLeast: false))
+      }
+    default:
+      continue
+    }
+  }
+  return items
+}
+
+/// The newest production releases of the project's `services` as they are now, by id, and how many more there are: a call
+/// reads them once and hands them on.
+func newestReleases(
+  of project: ProjectID, services: [ServiceID], _ tx: ReadTx, now: Timestamp
+) throws -> (read: [ProductionRelease], unread: Int) {
+  var read: [ProductionRelease] = []
+  var unread = 0
+  for service in services {
+    read += try productionReleases(
+      .newest(maxReleasesRead), of: service, project: project, tx, now: now)
+    unread += try tx.releasesUnread(of: service, newest: maxReleasesRead)
+  }
+  return (read.sorted { $0.id.rawValue < $1.id.rawValue }, unread)
+}
+
+/// The `asked` production releases of the service as they are now, each with as many of its missing symbol files as a setup
+/// brief shows, and whether it holds as many debug ids as one may and was named in the last `untrackedWeek`.
+func productionReleases(
+  _ asked: ReleasesAsked, of service: ServiceID, project: ProjectID, _ tx: ReadTx, now: Timestamp
+) throws -> [ProductionRelease] {
   try tx.productionReleases(
-    project: project, missing: maxGaps, seenFrom: now.adding(-untrackedWeek).day)
+    asked, of: service, project: project, missing: maxGaps,
+    seenFrom: now.adding(-untrackedWeek).day)
 }
 
 /// The setup gaps of the releases.
-func setupGaps(of releases: [ProductionRelease]) -> Listed<Gap> {
+func setupGaps(of releases: [ProductionRelease]) -> Gaps {
   gaps(
     releases.map {
       ReleaseFacts(
         service: $0.service, version: $0.version, build: $0.build, isLive: $0.isLive,
-        isRegistered: $0.isRegistered, isReplaced: $0.isReplaced, missing: $0.missing)
+        isRegistered: $0.isRegistered, isReplaced: $0.isReplaced, missing: $0.missing,
+        lacksMore: $0.lacksMore)
     })
 }

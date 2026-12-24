@@ -81,7 +81,8 @@ extension Routes {
           "\(setupPrefix)\(slug) is \(slug)'s setup item, which \(verb.rawValue) does not move: it leaves the "
           + "list when the missing symbol file is uploaded, its binary is declared symbol-less (\(declareCommand(project: slug, binary: "<binary>"))) "
           + "or the missing registration arrives, an app's also at the app's next deploy; register only a release you made, "
-          + "as anyone who has the app can send a made-up version, which needs nothing",
+          + "as anyone who has the app can send a made-up version, which needs nothing. While a release holds as many debug "
+          + "ids as vigil keeps, the item stays until no call has named that release for a week",
         parameter: "id")
     case .refused(let refusal):
       APIError(status: .conflict, code: .state, detail: words(refusal), parameter: "id")

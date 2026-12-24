@@ -83,6 +83,10 @@ let schema: [SQL] = [
   """
   CREATE INDEX "releases_unregistered_by_day" ON "releases"("service_id", "made_day") WHERE \(sql: isUnregistered)
   """,
+  // the gaps are read of a service's newest releases, beside every other there ever was, as none of these is swept
+  """
+  CREATE INDEX "releases_registered" ON "releases"("service_id") WHERE \(sql: isRegisteredOrAServers)
+  """,
   // the debug ids of the app's own a release named: a row each, as every report of a release may name one more, and
   // `releases.debug_ids` says how many there are, so that adding one reads no other
   """

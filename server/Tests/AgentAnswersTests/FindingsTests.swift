@@ -45,11 +45,11 @@ private func finding(
 
 private func answer(
   _ findings: [WorkAnswer.Finding], all: Bool = false, after: Int64? = nil, isCut: Bool = false,
-  setup: [(project: String, gaps: Int)] = []
+  setup: [WorkAnswer.SetupItem] = [], unread: Int = 0
 ) -> WorkAnswer {
   WorkAnswer(
     isOfAll: all, after: after.map(FindingID.init(rawValue:)), statusLines: 0, findings: findings,
-    isCut: isCut, setup: setup)
+    isCut: isCut, setup: setup, releasesUnread: unread)
 }
 
 /// Each rule's rate is over what the rule counts: a group's events over the sessions they stand for, a crash rate and an
@@ -94,7 +94,8 @@ private func answer(
           events: WholeCount(problems: 3), over: Estimated(weight: 60)))),
   ]
   #expect(
-    answer(rows, setup: [(project: "shop", gaps: 2)]).text == """
+    answer(rows, setup: [WorkAnswer.SetupItem(project: "shop", gaps: 2, isAtLeast: false)]).text
+      == """
       findings; no status line stands; rate a>b: b is what the deploy's look found after it, and a what the time before predicts for as long; newError, errorRate, errorReturned: the group's events per session or root operation; crashRate: crashed sessions per sampled session; failureRate: the share of the operation's sampled runs that failed or passed their budget; duration: the operation's p95; volume: the operation's runs sampled; 12+ is at least 12, where a count stopped at the most it holds
       findings: id project service rule opened rate title(untrusted)
       1 shop ios newError 2026-12-10T21:59:00Z 0%>3% "cart is gone"
@@ -120,7 +121,10 @@ private func answer(
       == "findings cursor=7; no status line stands; no data: no finding after 7 is open and no release step left a gap: "
       + "vigil findings reads from the first")
   #expect(
-    answer([], all: true, after: 7, setup: [(project: "shop", gaps: 2)]).text == """
+    answer(
+      [], all: true, after: 7,
+      setup: [WorkAnswer.SetupItem(project: "shop", gaps: 2, isAtLeast: false)]
+    ).text == """
       findings all=true cursor=7; no status line stands; no finding after 7 exists: vigil findings --all reads from the first
       setup: id project gaps
       setup-shop shop 2
@@ -178,7 +182,9 @@ private func answer(
   #expect(open.contains("cut: 50 findings shown"))
   let long = (1...150).map { finding($0, crash, title: String(repeating: "t", count: 150)) }
   // the setup items, all of them left out, come after the findings that are
-  let all = answer(long, all: true, setup: [(project: "shop", gaps: 1)]).text
+  let all = answer(
+    long, all: true, setup: [WorkAnswer.SetupItem(project: "shop", gaps: 1, isAtLeast: false)]
+  ).text
   #expect(all.utf8.count <= maxAnswerBytes)
   let ids = all.split(separator: "\n").compactMap { line in
     line.split(separator: " ").first.flatMap { Int($0) }
@@ -192,13 +198,17 @@ private func answer(
 @Test func setupItemsLeftOutAreReadAfterTheLastFinding() {
   let crash = newError(over: 100)
   let rows = (1...50).map { finding($0, crash, title: String(repeating: "t", count: 200)) }
-  let setup = (1...300).map { (project: "a-project-with-a-gap-\($0)", gaps: 1) }
+  let setup = (1...300).map {
+    WorkAnswer.SetupItem(project: "a-project-with-a-gap-\($0)", gaps: 1, isAtLeast: false)
+  }
   let cut = answer(rows, setup: setup).text
   #expect(cut.contains("\n50 shop ios "))
   #expect(cut.contains(" of 300 setup items shown"))
   #expect(cut.split(separator: "\n").last == "next: vigil findings --cursor 50")
   let alone = answer([], setup: setup).text
-  #expect(alone.contains(" of 300 setup items shown: vigil status has a setupGap line of each"))
+  #expect(
+    alone.contains(
+      " of 300 setup items shown: vigil status has a setupGap or a tooManyDebugIDs line of each"))
   #expect(alone.split(separator: "\n").last == "next: vigil status")
 }
 
@@ -215,5 +225,24 @@ private func answer(
 @Test func aPredictedCountPastEveryIntIsAnswered() async {
   await #expect(processExitsWith: .success) {
     #expect(answer([finding(5, volume(expected: 1e300))]).text.contains(" \(Int.max)>4_runs "))
+  }
+}
+
+/// An item of no gap is there for a release that holds the most of debug ids, and one whose gaps were not all counted says
+/// so; no answer with either says that no release step left a gap.
+@Test func aSetupItemSaysWhyItStandsWithNoGap() {
+  let full = answer([], setup: [.init(project: "shop", gaps: 0, isAtLeast: false)], unread: 1).text
+  #expect(full.contains("\nsetup-shop shop 0"), "\(full)")
+  #expect(
+    full.contains(
+      "; a setup item of 0 gaps has a release that holds as many debug ids as vigil keeps, so a file may be missing that is "
+        + "in no gap: its tooManyDebugIDs line in vigil status names the release"), "\(full)")
+  #expect(full.contains(": 1 older one is not read, so what it lacks is in no gap"), "\(full)")
+  let more = answer([], setup: [.init(project: "shop", gaps: 21, isAtLeast: true)]).text
+  #expect(more.contains("\nsetup-shop shop 21+"), "\(more)")
+  #expect(more.contains("; 12+ is at least 12, "), "\(more)")
+  #expect(!more.contains("a setup item of 0 gaps"))
+  for text in [full, more] {
+    #expect(!text.contains("no release step left a gap"), "\(text)")
   }
 }

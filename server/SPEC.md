@@ -218,8 +218,14 @@ one after it. Of a batch of 200 lines and 60 operations, stored beside 300,000 l
   `releases.debug_ids` is the count, so that adding one more reads no other; the journal's `ingest: stored` and
   `worker: symbolicated` count those left out for either reason, and `status` and the setup item name the releases that
   hold as many as one may (5.3). Which of them the project has a file of is asked of `symbol_files` by each key when
-  `status` or a setup item is read, and stored nowhere: SQL counts those that are missing and gives the first `maxGaps` of
-  each release, as any copy of an app may name the most of each of the most new releases of every day.
+  `status` or a setup item is read, and stored nowhere: SQL gives the first `maxGaps` missing of each release and whether it
+  lacks more, and reads its ids no further, so an answer says "at least" there. A call reads them of a service's newest
+  `maxReleasesRead` releases that are registered or a server's (`releases_registered`) and of as many that nobody registered
+  (`releases_unregistered_by_day`), and says how many older ones it did not read: any copy of an app may name the most ids of
+  each of the most new releases of every day, and keep them all from the sweep (6.3), as every
+  call that names one again renews its day. What renews it cannot be its own installs' calls alone: a plain call names any
+  release as its own, and an exit record of a build whose last own launch is nearly the kept days ago would leave its crash
+  to the next sweep.
 - `release_installs(release_id, install)`: an app release's first `liveInstalls` production installs, the rule's whole
   need, the last of which sets its `live_at`, so it holds no more rows a release, which go with the release alone (it has no time to
   sweep by, and those installs added again after a sweep would make the release live anew). `install` is the first 8 bytes of the SHA-256 of the
@@ -730,8 +736,8 @@ no quote.
   deploy, with the release step's call that registers the last met, and that only one the agent made is registered, as
   anyone who has the app can send a made-up version; one that was live before the newest deploy
   was made is left out, as registered now it would be the newest, and as a version that made-up calls named leaves the line
-  so at the app's next deploy; 6.1 says which release this leaves unnamed), `unsettledFix` (a fix no deploy settled, 6.5), `setupGap` (a release
-  step's gaps, by the setup item's id), `tooManyOperationNames` (a service past `maxOperationNames`, with its newest
+  so at the app's next deploy; 6.1 says which release this leaves unnamed), `unsettledFix` (a fix no deploy settled, 6.5), `setupGap` (how many
+  gaps the release steps left, at least so many where a release lacks more than are read of it, by the setup item's id), `tooManyOperationNames` (a service past `maxOperationNames`, with its newest
   names counted as `(other)`) and `rowsPastBudget` (a service that stored more rows a day than `rowsPerDayBudget`, with
   the rate that would have kept it under, of the origin whose traces made most of its rows: a server's rows from an
   app's traces are lowered by the app's rate, not its own), the newer of today and yesterday, and none once the rate
@@ -743,13 +749,15 @@ no quote.
   release is one more is refused, and the install's later batches wait behind it (6.1). `tooManyDebugIDs` names the last met of a service's releases
   that hold `maxDebugIDsPerRelease` debug ids and that a call named in the last `untrackedWeek`: any other id was left out,
   so a file that only such an id is of is in no gap, and a release step uploads its files whether a gap names them or not.
+  The head line says of how many older releases no gap was read (section 4).
   At most `maxStatusBytes` (a guess, measured on no app): the projects with the most to
   say are one line each until the rest fit, naming `status --project <slug>`, which answers that project whole, under
   the bound of every query's answer. Of more projects than have a line each the head line says how many are not shown,
   and that no call lists them.
 - **Work**: `findings [--all] [--cursor <id>]` begins with one line saying how many status lines stand, read with
   `status` and never repeated here, as a session calls both, and lists what an agent can start now: open findings, and
-  each project's setup item while it has a gap; one line a finding (id, project, service, rule, opened, its rate, its
+  each project's setup item while it has a gap or a line `tooManyDebugIDs` of `status` stands of it, both of one reading, so
+  that the two answers agree; one line a finding (id, project, service, rule, opened, its rate, its
   state with `--all`, subject's title); the rate is its evidence's, of the deploy's look it stands for (6.5): what the
   time before predicted and what the look found, of what the rule counts over, or of a duration and a volume the two
   values, and of the daily pass's week, before it opened the finding, the one it found; the head line says so of the
@@ -768,7 +776,8 @@ no quote.
   batch of another environment names no debug id, as a debug build's binaries are not the release step's): an app's
   live release with no registration, no deploy made since it was live, a server's deploy with none, or
   a debug id of the app's own with no symbol file. Its brief lists each gap with the step that fills it, the project's name in the step's URL,
-  and the releases that `tooManyDebugIDs` counts, whose other files it cannot name. An
+  and the releases that `tooManyDebugIDs` counts, whose other files it cannot name: while there is one, the item stands
+  with no gap too, and says that a file may be missing. An
   app's gap may be of a version that someone who has the app made up, a missing symbol file after one install that says
   so, and registered it would be the newest deploy: the brief says so, and that the gaps to fill are those of releases the
   agent made. The registration such a one lacks is no
@@ -782,7 +791,8 @@ no quote.
   is computed when read. An R8 mapping has no such way: the app's own mapping is always the release step's to
   upload. `fix`, `note`, `dismiss` and `reopen` refuse the setup item, saying it leaves the list when
   the missing file is uploaded, its binary declared or the registration arrives, an app's also at the app's next deploy,
-  and that only a release the agent made is registered. Until then, the errors that need
+  that only a release the agent made is registered, and that a full release keeps the item until no call has named it for a
+  week. Until then, the errors that need
   the file are unsymbolicated (6.2): they open no finding, and their release's deploy neither passes nor verifies a fix (6.4),
   which `status` says with their count and the files.
 - **The brief** is a `Brief` value (the `Brief` decision target) built from values and rendered to Markdown, at most

@@ -89,19 +89,33 @@ func markdown(_ setup: SetupBrief, shown: Int) -> String {
   out += gapsText(setup.gaps.rows, project: setup.project, lacking: setup.lacking, shown: shown)
   if setup.gaps.count > shown {
     out +=
-      "- and \(setup.gaps.count - shown) more, each shown here once those before it are filled.\n"
+      "- and \(setup.gaps.isAtLeast ? "at least " : "")\(setup.gaps.count - shown) more, each shown here once those before it are filled.\n"
   }
   out += fullReleasesText(setup.full)
+  if let unread = unreadReleasesWords(setup.unread) {
+    out += "\n\(unread.prefix(1).uppercased() + unread.dropFirst()).\n"
+  }
   out += "\n## Next\n\n"
+  guard !setup.gaps.rows.isEmpty else { return out + nothingToFillText(setup) }
   out +=
-    setup.gaps.rows.isEmpty
-    ? "Nothing: no symbol file is missing but those of binaries declared symbol-less, and no release is known to need its "
-      + "registration. An app's release that was never registered and that \(liveInstalls) installs ran before the app's "
-      + "newest deploy would not be named here: registered now, it would be the newest deploy.\n"
-    : "Fill each gap that is of a release you made, in the release step. A gap leaves the list when the missing "
-      + "registration or symbol file arrives or the file's binary is declared symbol-less, and an app's missing "
-      + "registration also at the app's next deploy; no verb moves it.\n"
+    "Fill each gap that is of a release you made, in the release step. A gap leaves the list when the missing "
+    + "registration or symbol file arrives or the file's binary is declared symbol-less, and an app's missing "
+    + "registration also at the app's next deploy; no verb moves it.\n"
   return out
+}
+
+/// What to do where no gap is known, which is nothing only where no release holds as many debug ids as one may.
+private func nothingToFillText(_ setup: SetupBrief) -> String {
+  guard setup.full.isEmpty else {
+    return
+      "No gap is known, but the releases above hold as many debug ids as vigil keeps, so a file may be missing that is in no "
+      + "gap: `vigil status` names those that errors lacked. Upload the symbol files of each release you made.\n"
+  }
+  return
+    "Nothing\(setup.unread > 0 ? " of the releases read" : ""): no symbol file is missing but those of binaries declared "
+    + "symbol-less, and no release is known to need its registration. An app's release that was never registered and that "
+    + "\(liveInstalls) installs ran before the app's newest deploy would not be named here: registered now, it would be the "
+    + "newest deploy.\n"
 }
 
 /// The releases that hold as many debug ids as one may, the last met first, whose other ids are in no gap above.
@@ -351,7 +365,7 @@ func markdown(_ brief: Brief, _ trim: Trim) -> String {
     : gapsText(brief.gaps.rows, project: brief.project, lacking: [], shown: trim.gaps)
   if brief.gaps.count > trim.gaps {
     cuts.append(
-      "gaps: \(trim.gaps) of \(brief.gaps.count) shown, and `vigil brief --id \(setupPrefix)\(brief.project)` lists up "
+      "gaps: \(trim.gaps) of \(brief.gaps.isAtLeast ? "at least " : "")\(brief.gaps.count) shown, and `vigil brief --id \(setupPrefix)\(brief.project)` lists up "
         + "to \(maxGaps) of the project's")
   }
   if !cuts.isEmpty {

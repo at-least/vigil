@@ -887,8 +887,9 @@ private func files(_ ids: ClosedRange<Int>) -> [DebugID] {
   }
 }
 
-/// Any copy of an app may name as many ids of a release as it is kept with: they are counted, and the first few alone read.
-@Test func aReleasesMissingFilesAreCountedAndTheFirstOfThemListed() async throws {
+/// Any copy of an app may name as many ids of a release as it is kept with: the first few missing are read, and that there
+/// are more, which are not counted.
+@Test func aReleasesFirstMissingFilesAreReadAndThatThereAreMore() async throws {
   try await withStore { store, _ in
     try await store.write { tx in
       _ = try tx.insertProject(slug: "a")
@@ -905,18 +906,58 @@ private func files(_ ids: ClosedRange<Int>) -> [DebugID] {
       _ = try tx.ensureRelease(service: service, version: "3", build: "1", at: now)
       try tx.upsertSymbolFile(project: project, debugID: all[0], blobKey: "s", at: now)
       _ = try tx.declareSymbolless("libvendor.so", project: project, reason: "x", at: now)
-      func releases(from day: Int64) throws -> [ProductionRelease] {
-        try tx.read.productionReleases(project: project, missing: 3, seenFrom: day)
+      func releases(from day: Int64, limit: Int = 3) throws -> [ProductionRelease] {
+        try tx.read.productionReleases(
+          .newest(9), of: service, project: project, missing: limit, seenFrom: day)
       }
       let found = try releases(from: now.day)
       #expect(found.map(\.version) == ["1", "2"])
-      let firstOfFull = all[1...3].map { named($0) }
-      #expect(
-        found.map(\.missing) == [
-          Listed(firstOfFull, of: maxDebugIDsPerRelease - 1), [named(all[1], binary: nil)],
-        ])
+      let first = all[1...3].map { named($0) }
+      #expect(found.map(\.missing) == [first, [named(all[1], binary: nil)]])
+      #expect(found.map(\.lacksMore) == [true, false])
+      let whole = try releases(from: now.day, limit: maxDebugIDsPerRelease - 1)
+      #expect(whole.map(\.lacksMore) == [false, false])
       #expect(found.map(\.isFull) == [true, false])
       #expect(try releases(from: now.day + 1).map(\.isFull) == [false, false], "no call named it")
+    }
+  }
+}
+
+/// A stranger may name new releases day after day and keep them all: the newest of those that nobody registered are read,
+/// and the newest of the registered beside them, so that no number of either keeps the other out.
+@Test func theNewestReleasesOfEachKindAreReadAndTheOthersCounted() async throws {
+  try await withStore { store, _ in
+    try await store.write { tx in
+      _ = try tx.insertProject(slug: "a")
+      _ = try tx.ensureService(project: project, name: "android")
+      let api = try tx.ensureService(project: project, name: "api").id
+      func make(_ version: String, day: Int64, registered: Bool) throws {
+        let at = now.adding(day * 86_400_000_000)
+        let release = try tx.ensureRelease(service: service, version: version, build: "1", at: at)
+        _ = try tx.addDebugIDs(files(1...1).map { named($0) }, to: release)
+        if registered {
+          _ = try tx.register(
+            service: service, version: version, build: "1", commits: [], at: at)
+        }
+      }
+      for day in Int64(0)..<4 { try make("r\(day)", day: day, registered: true) }
+      for day in Int64(0)..<9 { try make("u\(day)", day: day, registered: false) }
+      let deployed = try tx.ensureRelease(service: api, version: "s", build: "", at: now)
+      _ = try tx.insertDeploy(
+        of: deployed, at: now, range: .unknown(reason: .baseline),
+        verification: .made(firstLookAt: now))
+      func read(_ asked: ReleasesAsked, of service: ServiceID) throws -> [String] {
+        try tx.read.productionReleases(
+          asked, of: service, project: project, missing: 3, seenFrom: 0
+        ).map(\.version)
+      }
+      #expect(try read(.newest(2), of: service) == ["r2", "r3", "u7", "u8"])
+      #expect(try tx.read.releasesUnread(of: service, newest: 2) == 9)
+      #expect(try tx.read.releasesUnread(of: service, newest: 9) == 0)
+      #expect(try read(.newest(2), of: api) == ["s"])
+      let releases = ["r0", "u0", "none"].map { ReleaseName(version: $0, build: "1") }
+      #expect(try read(.named(releases), of: service) == ["r0", "u0"])
+      #expect(try read(.named(releases), of: api) == [])
     }
   }
 }
@@ -1524,14 +1565,33 @@ private func files(_ ids: ClosedRange<Int>) -> [DebugID] {
         ] + ofMissingFiles + ["SCAN told", "SCAN (subquery-7)"]
       ),
       (
-        productionReleasesQuery(project, missing: 20, seenFrom: 1),
+        productionReleasesQuery(
+          try releasesAsked(.newest(2), of: shop), of: shop, project: project, missing: 20,
+          seenFrom: 1),
         [
-          ofServices, "SEARCH releases USING INDEX sqlite_autoindex_releases_1 (service_id=?)",
-          "SEARCH deploys USING INDEX sqlite_autoindex_deploys_1 (release_id=?) LEFT-JOIN",
+          "MATERIALIZE",
+          "SEARCH releases USING COVERING INDEX releases_registered (service_id=?)",
+          "SCAN (subquery-1)",
+          "SEARCH releases USING COVERING INDEX releases_unregistered_by_day (service_id=?)",
+          "SCAN (subquery-3)", "SCAN asked",
+          "SEARCH releases USING INTEGER PRIMARY KEY (rowid=?)",
+          "SEARCH services USING INTEGER PRIMARY KEY (rowid=?)",
+          "SEARCH deploys USING COVERING INDEX sqlite_autoindex_deploys_1 (release_id=?) LEFT-JOIN",
           "CORRELATED",
           "SEARCH release_installs USING COVERING INDEX sqlite_autoindex_release_installs_1 (release_id=?)",
-          "SCAN (subquery-10)",
-        ] + ofDebugIDs + ofDebugIDs + ["SCAN (subquery-6)"]
+          "MATERIALIZE",
+          "SEARCH releases USING COVERING INDEX releases_registered (service_id=?)",
+          "SEARCH deploys USING INDEX sqlite_autoindex_deploys_1 (release_id=?)", "SCAN newest",
+          // in the order of their key, so the read ends at the first that is one too many
+        ] + ofDebugIDs + ["SCAN (subquery-9)"]
+      ),
+      (
+        releasesUnreadQuery(of: shop, newest: 2),
+        [
+          "SCAN CONSTANT ROW",
+          "SEARCH releases USING COVERING INDEX releases_registered (service_id=?)",
+          "SEARCH releases USING COVERING INDEX releases_unregistered_by_day (service_id=?)",
+        ]
       ),
       (
         dueDeployQuery(DeployID(rawValue: 1)),
