@@ -157,11 +157,11 @@ private let unsampled = settings(rate: 0.000_001)
   let clock = Clock()
   let recorder = makeRecorder(unsampled, clock: clock)
   recorder.request("GET /cart", failed: true)
-  for n in 1..<(maxProblemSubjects + 200) {
+  for n in 1..<(maxProblemOperations + 200) {
     recorder.request("GET /\(n)", failed: true)
   }
-  #expect(recorder.sent().parts.count == maxProblemSubjects + problemTracesPerMinute)
-  // one met before them is told apart still, and so is a site, as they have room of their own
+  #expect(recorder.sent().parts.count == maxProblemOperations + problemTracesPerMinute)
+  // one met before them is told apart still, and so is a site, which takes none of their places
   for _ in 0..<problemTracesPerMinute {
     recorder.request("GET /cart", failed: true)
   }
@@ -196,7 +196,7 @@ private let unsampled = settings(rate: 0.000_001)
 @Test func theOperationsPastAMinutesBoundAreOneOfEachOrigin() {
   let recorder = makeRecorder(
     settings(rate: 0.000_001, origins: [API.OriginRates(service: "android", rates: [0.25])]))
-  for n in 0..<maxProblemSubjects {
+  for n in 0..<maxProblemOperations {
     recorder.request("GET /\(n)", failed: true)
   }
   for n in 0..<(problemTracesPerMinute + 2) {
@@ -227,30 +227,6 @@ private let unsampled = settings(rate: 0.000_001)
     site: API.ServerSite(fileID: "Shop/Cart.swift", function: "pay()", line: 1), severity: .error,
     message: String(repeating: "x", count: maxValueBytes))
   #expect(recorder.sent().counted == [API.CountedProblems(of: .loggedError(error), count: 1)])
-}
-
-/// No count of the API names a site that is none, so what is not counted is said.
-@Test func theErrorsOfTheSitesPastAMinutesBoundAreDroppedAndSaid() {
-  let recorder = makeRecorder(unsampled)
-  for line in 0..<(maxProblemSubjects + 200) {
-    recorder.log("no stock", .error, line: line)
-  }
-  // the lines before each error go with it, so they fill more than one batch
-  var whole = 0
-  while case let sent = recorder.sent(), !sent.isEmpty {
-    whole += sent.loose.count
-    #expect(sent.own.isEmpty)
-  }
-  #expect(whole == maxProblemSubjects + problemTracesPerMinute)
-  recorder.request("GET /cart", failed: true)
-  #expect(recorder.sent().parts.count == 1, "the operations have room of their own")
-  recorder.with { $0.finish(at: $1) }
-  let last = recorder.sent()
-  #expect(last.counted.isEmpty)
-  #expect(
-    last.own == [
-      "vigil.problem status=dropped reason=too_many_sites dropped_payloads=\(200 - problemTracesPerMinute)"
-    ])
 }
 
 /// A failure is counted for the service whose trace it is, the app here, whichever server ran the operation.

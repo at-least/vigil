@@ -218,13 +218,6 @@ private func shared(_ what: String, _ files: [String: String]) throws -> [Findin
     said(kotlin, swift, server: #""vigil.queue status=full dropped=\(lines)""#) == [
       "sdk/swift-server"
     ])
-  // one that no app can log
-  let full = #""vigil.queue status=full dropped_lines=\(lines) dropped_starts=\(starts)""#
-  let ofSites = #""vigil.problem status=dropped reason=too_many_sites dropped_payloads=\(count)""#
-  #expect(said(kotlin, swift, server: "\(full)\n\(ofSites)") == [])
-  #expect(
-    said(kotlin, swift, server: "\(full)\n\(ofSites.replacing("too_many_sites", with: "other"))")
-      == ["sdk/swift-server"])
   // a third literal, and an interpolation with a call in it
   let long = #"""
     "vigil.send status=refused " + "reason=${reason.take(10)} " + "retry=no"

@@ -5,8 +5,6 @@ struct Problem {
   enum Subject: Hashable {
     case error(API.ServerSite, API.ServerSeverity)
     case operation(String, origin: String)
-    /// The errors of every site past the most a minute tells apart.
-    case errorOfAnotherSite
   }
 
   var subject: Subject
@@ -14,9 +12,9 @@ struct Problem {
   var message: String
 }
 
-/// The problems of the minute that runs, by their subject: how many each sent whole, and how many more came. It tells
-/// the first `maxProblemSubjects` operations apart and as many sites, as a caller makes the names of a framework that names a span by
-/// its path; the operations past them are one of each origin, `otherOperations`, and the sites past them one more.
+/// The problems of the minute that runs, by their subject: how many each sent whole, and how many more came. It tells the
+/// first `maxProblemOperations` operations apart, as a caller makes the names of a framework that names a span by its path;
+/// those past them are one of each origin, `otherOperations`.
 struct ProblemMinute: Sendable {
   private struct Count {
     var sentWhole = 0
@@ -26,12 +24,12 @@ struct ProblemMinute: Sendable {
     var message = ""
   }
 
-  // lookup: each is found by its subject, and answered in the order of `subjects`
+  // lookup: each is found by its subject, and answered in the order of `subjects`. The sites are places of the program's
+  // source, so its code bounds their number, and `maxProblemOperations` that of the operations
   private var counts: [Problem.Subject: Count] = [:]
   /// The keys of `counts`, in the order each was first met.
   private var subjects: [Problem.Subject] = []
   private var operations = 0
-  private var sites = 0
 
   /// Whether what holds `problems` is sent whole, as one of them is of a subject that sent few this minute: it is then one
   /// more of each. Else each is counted.
@@ -62,21 +60,18 @@ struct ProblemMinute: Sendable {
     counts[problem.subject] = count
   }
 
-  /// What `subject` is counted under: itself while there is room, and else what stands for the rest of its kind.
+  /// What `subject` is counted under: itself, but an operation there is no room for.
   private mutating func held(_ subject: Problem.Subject) -> Problem.Subject {
     if counts[subject] != nil { return subject }
     let held: Problem.Subject
     switch subject {
-    case .operation where operations < maxProblemSubjects:
+    case .operation where operations < maxProblemOperations:
       operations += 1
       held = subject
     case .operation(_, let origin):
       held = .operation(otherOperations, origin: origin)
-    case .error where sites < maxProblemSubjects:
-      sites += 1
+    case .error:
       held = subject
-    case .error, .errorOfAnotherSite:
-      held = .errorOfAnotherSite
     }
     if counts[held] == nil {
       counts[held] = Count()
@@ -85,11 +80,9 @@ struct ProblemMinute: Sendable {
     return held
   }
 
-  /// Ends the minute: a count of each subject that had more than were sent whole, and the errors of the sites not told
-  /// apart, which no count of vigil's API can name.
-  mutating func end() -> (counted: [API.CountedProblems], ofOtherSites: Int) {
+  /// Ends the minute: a count of each subject that had more than were sent whole.
+  mutating func end() -> [API.CountedProblems] {
     var counted: [API.CountedProblems] = []
-    var ofOtherSites = 0
     for subject in subjects {
       guard let count = counts[subject], count.counted > 0 else { continue }
       switch subject {
@@ -99,11 +92,9 @@ struct ProblemMinute: Sendable {
       case .operation(let name, let origin):
         let operation = API.CountedOperation(name: name, origin: origin)
         counted.append(API.CountedProblems(of: .operation(operation), count: count.counted))
-      case .errorOfAnotherSite:
-        ofOtherSites = count.counted
       }
     }
     self = ProblemMinute()
-    return (counted, ofOtherSites)
+    return counted
   }
 }

@@ -214,12 +214,8 @@ struct Recording: Sendable {
   }
 
   private mutating func sendCounts() {
-    let (counted, ofOtherSites) = problems.end()
-    for problems in counted {
+    for problems in problems.end() {
       queue.append(.counted(problems))
-    }
-    if ofOtherSites > 0 {
-      say("vigil.problem status=dropped reason=too_many_sites dropped_payloads=\(ofOtherSites)")
     }
   }
 
