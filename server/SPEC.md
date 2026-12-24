@@ -1499,9 +1499,9 @@ installs.
   it among those left out. Nothing opens a finding of a
   slower operation that was left out, or of one reached less: the verdict counts it, and `status` names the call that
   lists the operations over the time the look compared, while all of that is kept. Once its first counts are gone, `status`
-  says that the call lists what was met since. A slower one is then told by its p95 while a part of the time before the
-  deploy is kept, and one used less by nothing, as its runs are compared over whole times; once none of that time is
-  kept nothing tells either.
+  says that the call lists what was met since. A slower one is then told by its p95 over that of the releases before it,
+  where the call lists one, as an app's run on after the deploy; one used less is told by nothing, as its runs are compared
+  over whole times.
   `crash_rate` has one subject a service, and `error_returned` those alone whose fix a deploy verified, so neither leaves
   one out.
 - What a look compared is stored with each finding it opens and each it logs a recurrence on, beside the one regression of

@@ -240,8 +240,8 @@ private func evidence(
 }
 
 /// A service's newest deploy stands in status until its next one, past the time its counts are kept. The time before it
-/// goes first: with a part of it one used less is told no more, and with all of it a slower one; the tools refuse a time that
-/// ends before the kept days.
+/// goes first, and once a part of it has, one used less is told no more; a slower one is by any release before that ran on
+/// after the deploy, so also once none of that time is kept. The tools refuse a time that ends before the kept days.
 @Test func whatALookLeftOutIsListedAsFarAsItsCountsAreKept() {
   func said(keptFrom: Timestamp) -> String {
     let decided = Verification.decided(
@@ -264,17 +264,14 @@ private func evidence(
   #expect(
     whole.contains("--to 2026-12-11T00:59:00Z lists these among them, a slower one"), "\(whole)")
   #expect(!whole.contains("no longer"), "\(whole)")
-  let byAPart =
-    ", a slower one by this release's p95 over that of the releases before it; one used less can no longer be told by its "
-    + "runs, as the time before the deploy is not whole"
-  let byNone = ", and a slower one or one used less can no longer be told by it"
-  for (keptFrom, shown, told) in [
-    (hour(-3), "2026-12-10T18:59:00Z", byAPart),
-    // the last minute before the deploy, and the deploy's own
-    (hour(0).adding(-60_000_000), "2026-12-10T21:58:00Z", byAPart),
-    (hour(0), "2026-12-10T21:59:00Z", byNone),
-    (hour(0).adding(60_000_000), "2026-12-10T22:00:00Z", byNone),
-    (hour(3), "2026-12-11T00:59:00Z", byNone),
+  let told =
+    ", a slower one by this release's p95 over that of the releases before it, where it lists one; one used less can no "
+    + "longer be told by its runs, as the time before the deploy is not whole"
+  for (keptFrom, shown) in [
+    (hour(-3), "2026-12-10T18:59:00Z"),
+    // the deploy's own minute, with none before it
+    (hour(0).adding(60_000_000), "2026-12-10T22:00:00Z"),
+    (hour(3), "2026-12-11T00:59:00Z"),
   ] {
     let partly = said(keptFrom: keptFrom)
     func left(_ tool: String) -> String {
@@ -283,7 +280,6 @@ private func evidence(
     }
     #expect(partly.contains(left("groups") + ";"), "\(partly)")
     #expect(partly.contains("nothing opens one later; " + left("operations") + told), "\(partly)")
-    #expect(partly.contains(byAPart) == (told == byAPart), "\(partly)")
     #expect(!partly.contains("these among them"), "\(partly)")
   }
   let past = said(keptFrom: hour(4))
