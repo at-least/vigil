@@ -1455,6 +1455,103 @@ func aLogWithoutItsDatabaseIsRefusedAndKept(_ left: LeftOfADatabase) async throw
   }
 }
 
+/// A group's one event, as the rule of a release new to it finds it.
+func newError(_ group: GroupID) -> Regression {
+  .newError(group: group, events: WholeCount(problems: 1), over: Estimated(weight: 4))
+}
+
+func errorReturned(_ group: GroupID) -> Regression {
+  .errorReturned(
+    group: group, before: WholeCount(problems: 2), events: WholeCount(problems: 1),
+    over: Estimated(weight: 4))
+}
+
+func errorRate(_ group: GroupID) -> Regression {
+  .errorRate(
+    group: group,
+    risen: Risen(
+      before: WholeCount(problems: 1), after: WholeCount(problems: 30),
+      expected: Expected(count: 2),
+      unsmoothed: Expected(count: 1), over: Estimated(weight: 100.5)))
+}
+
+func crashRate(_ service: ServiceID) -> Regression {
+  .crashRate(
+    service: service,
+    risen: Risen(
+      before: Sampled(records: 3), after: Sampled(records: 20), expected: Expected(count: 4.4),
+      unsmoothed: Expected(count: 3.3), over: Sampled(records: 110)))
+}
+
+/// What each rule finds is in a finding's evidence, in its log and in its deploy's verdict: three columns of JSON.
+@Test func eachOfTheEightRegressionsIsReadBackFromItsThreeColumnsAsItWasWritten() async throws {
+  let group = GroupID(rawValue: 1)
+  let pay = OperationName(service: service, name: "pay")
+  let origins = [
+    OriginWindow(
+      before: OriginRuns(count: .whole(100), failed: Sampled(records: 2)),
+      after: OriginSeen(
+        origin: ServiceID(rawValue: 2),
+        runs: OriginRuns(
+          count: Counted(sampled: Sampled(records: 30), estimated: Estimated(weight: 120)),
+          failed: Sampled(records: 9)),
+        leastRate: try #require(SamplingRate(rawValue: 0.25))))
+  ]
+  let written: [Regression] = [
+    newError(group), errorReturned(group), errorRate(group), crashRate(service),
+    .failureRate(
+      operation: pay,
+      risen: Risen(
+        before: Sampled(records: 2), after: Sampled(records: 9), expected: Expected(count: 0.9),
+        unsmoothed: Expected(count: 0.6), over: Sampled(records: 30)), origins: origins),
+    .duration(
+      operation: pay, p95BeforeMicroseconds: 412_300, p95AfterMicroseconds: 1_380_000,
+      runs: Sampled(records: 500)),
+    .volume(
+      operation: pay, before: Sampled(records: 900), after: Sampled(records: 12),
+      expected: Expected(count: 358.6), sessions: Sampled(records: 412)),
+    .dailyVolume(
+      operation: pay, before: Sampled(records: 100), after: Sampled(records: 7),
+      expected: Expected(count: 25), days: origins),
+  ]
+  try await withStore { store, _ in
+    let evidence = Evidence(
+      service: .app, lookedAt: now, before: Exposure(units: .whole(0), crashed: .whole(0)),
+      after: Exposure(units: .whole(0), crashed: .whole(0)),
+      unitsToDecide: Sampled(records: 100), regressions: written, unsymbolicated: .none,
+      pendingReports: 0)
+    let verification = Verification.decided(verdict: .regressed, evidence: evidence)
+    let (findings, release) = try await store.write { tx in
+      _ = try tx.insertProject(slug: "a")
+      _ = try tx.ensureService(project: project, name: "ios")
+      let release = try tx.release(service: service, version: "1", build: "1", debugIDs: [])
+      let deploy = try tx.insertDeploy(
+        of: release, at: now, range: .unknown(reason: .baseline),
+        verification: .watching(nextLookAt: now, waitsFor: []))
+      // whose service is a group's finding's
+      let made = try tx.group(
+        service: service, fingerprint: "f", title: "t", outcome: .crash, release: release)
+      #expect(made == group)
+      try tx.setVerification(verification, of: deploy)
+      let findings = try written.map {
+        try tx.openFinding(
+          project: project, regression: $0, deploy: deploy, verdict: evidence, by: "vigil", at: now)
+      }
+      return (findings, release)
+    }
+    let deploy = try await store.read { tx in try tx.newestDeploy(of: service) }
+    #expect(deploy?.release == release)
+    #expect(deploy?.verification == verification)
+    for (regression, id) in zip(written, findings) {
+      let (finding, log) = try await store.read { tx in
+        (try tx.finding(id), try tx.findingLog(id).map(\.entry))
+      }
+      #expect(finding?.evidence == .regression(regression, deploy: DeployID(rawValue: 1)))
+      #expect(log == [.opened(evidence, deploy: DeployID(rawValue: 1))])
+    }
+  }
+}
+
 /// error_returned reads the newest finding of each group: verified, not by error_rate, whose fix leaves the group's
 /// background rate, and by a fix the release's own registered commits hold.
 @Test func aGroupIsReturnedOnlyWhileItsNewestFindingIsAVerifiedError() async throws {
@@ -1467,21 +1564,17 @@ func aLogWithoutItsDatabaseIsRefusedAndKept(_ left: LeftOfADatabase) async throw
     let fix = CommitSHA(rawValue: "c9c9c9c9c9c9c9c9c9c9c9c9c9c9c9c9c9c9c9c9")
     // the look's groups, each as `<id> <whether it was verified>`, where these findings are the only ones, oldest first
     func groups(
-      _ findings: [(group: Int64, rule: GroupRule, state: FindingState)],
+      _ findings: [(found: Regression, state: FindingState)],
       registered: [CommitSHA] = [fix]
     ) async throws -> [String] {
       try await store.write { tx in
         try tx.db.execute("DELETE FROM findings")
         try tx.db.execute(
           "UPDATE releases SET commits = \(try storedJSON(registered)) WHERE id = 2")
-        for (group, rule, state) in findings {
+        for (found, state) in findings {
           let finding = try tx.openFinding(
-            project: project,
-            regression: Regression(
-              subject: .group(id: GroupID(rawValue: group), rule: rule), before: 0, after: 1,
-              expected: 0, unsmoothed: 0, exposure: .whole(4), basis: .exposure),
-            deploy: DeployID(rawValue: 1),
-            verdict: evidence, by: "vigil", at: now)
+            project: project, regression: found, deploy: DeployID(rawValue: 1), verdict: evidence,
+            by: "vigil", at: now)
           if state == .open { continue }
           try tx.move(
             finding, to: .fixed(commit: fix, declaredAt: now, by: TokenName(rawValue: "a")),
@@ -1511,21 +1604,26 @@ func aLogWithoutItsDatabaseIsRefusedAndKept(_ left: LeftOfADatabase) async throw
     }
     let verified = FindingState.verified(byDeploy: DeployID(rawValue: 1), at: now)
     let dismissed = FindingState.dismissed(reason: "x", by: TokenName(rawValue: "a"), at: now)
-    #expect(try await groups([(1, .newError, verified)]) == ["1 true", "2 false"])
+    let (first, second) = (GroupID(rawValue: 1), GroupID(rawValue: 2))
+    #expect(try await groups([(newError(first), verified)]) == ["1 true", "2 false"])
     #expect(
-      try await groups([(1, .newError, verified)], registered: []) == ["1 false", "2 false"])
-    #expect(try await groups([(1, .errorRate, verified)]) == ["1 false", "2 false"])
+      try await groups([(newError(first), verified)], registered: []) == ["1 false", "2 false"])
+    #expect(try await groups([(errorRate(first), verified)]) == ["1 false", "2 false"])
     #expect(
-      try await groups([(1, .newError, verified), (1, .errorReturned, dismissed)])
+      try await groups([(newError(first), verified), (errorReturned(first), dismissed)])
         == ["1 false", "2 false"])
     // the newest of all is another group's, whichever of the two is verified
     #expect(
-      try await groups([(1, .newError, verified), (2, .newError, .open)]) == ["1 true", "2 false"])
+      try await groups([(newError(first), verified), (newError(second), .open)]) == [
+        "1 true", "2 false",
+      ])
     #expect(
-      try await groups([(1, .newError, .open), (2, .newError, verified)]) == ["1 false", "2 true"])
+      try await groups([(newError(first), .open), (newError(second), verified)]) == [
+        "1 false", "2 true",
+      ])
     #expect(
       try await groups([
-        (1, .newError, verified), (2, .newError, verified), (2, .errorReturned, .open),
+        (newError(first), verified), (newError(second), verified), (errorReturned(second), .open),
       ]) == ["1 true", "2 false"])
   }
 }
@@ -1599,13 +1697,8 @@ func aLogWithoutItsDatabaseIsRefusedAndKept(_ left: LeftOfADatabase) async throw
           by: "vigil", at: now)
         let byRate = try tx.openFinding(
           project: project,
-          regression:
-            Regression(
-              subject: .crashRate(service: service), before: 0, after: 1, expected: 0,
-              unsmoothed: 0,
-              exposure: .whole(4), basis: .exposure),
-          deploy: DeployID(rawValue: 1),
-          verdict: evidence, by: "vigil", at: now)
+          regression: crashRate(service), deploy: DeployID(rawValue: 1), verdict: evidence,
+          by: "vigil", at: now)
         for finding in [byGroup, byRate] {
           try tx.move(
             finding, to: .fixed(commit: commit, declaredAt: now, by: agent), by: "a", at: now)
@@ -1672,20 +1765,10 @@ func aLogWithoutItsDatabaseIsRefusedAndKept(_ left: LeftOfADatabase) async throw
       _ = try tx.ensureService(project: project, name: "ios")
       let group = GroupID(rawValue: 1)
       let finding = try tx.openFinding(
-        project: project,
-        regression: Regression(
-          subject: .group(id: group, rule: .newError), before: 0, after: 1, expected: 0,
-          unsmoothed: 0,
-          exposure: .whole(4), basis: .exposure),
-        deploy: DeployID(rawValue: 1), verdict: evidence, by: "vigil", at: now)
+        project: project, regression: newError(group), deploy: DeployID(rawValue: 1),
+        verdict: evidence, by: "vigil", at: now)
       try tx.standFor(
-        .regression(
-          Regression(
-            subject: .group(id: group, rule: .errorRate), before: 0, after: 30, expected: 1,
-            unsmoothed: 1,
-            exposure: .whole(100), basis: .exposure),
-          deploy: DeployID(rawValue: 2)),
-        finding: finding)
+        .regression(errorRate(group), deploy: DeployID(rawValue: 2)), finding: finding)
       return try (1...3).map { try tx.read.hasSettled(finding, by: DeployID(rawValue: $0)) }
     }
     // the reopening deploy logs its recurrence where it reopens, which settles it then
@@ -2012,15 +2095,12 @@ func aLogWithoutItsDatabaseIsRefusedAndKept(_ left: LeftOfADatabase) async throw
       #expect(
         try held() == ["pay": false, otherOperations: false, "group 1": false, "group 2": true])
 
-      func open(_ rule: OperationRule) throws {
-        _ = try tx.openFinding(
-          project: project,
-          regression: Regression(
-            subject: .operation(service: service, name: "pay", rule: rule), before: 0, after: 1,
-            expected: 0, unsmoothed: 0, exposure: .whole(4), basis: .exposure),
-          deploy: DeployID(rawValue: 1), verdict: evidence, by: "vigil", at: now)
-      }
-      try open(.duration)
+      _ = try tx.openFinding(
+        project: project,
+        regression: .duration(
+          operation: OperationName(service: service, name: "pay"), p95BeforeMicroseconds: 100_000,
+          p95AfterMicroseconds: 400_000, runs: Sampled(records: 500)),
+        deploy: DeployID(rawValue: 1), verdict: evidence, by: "vigil", at: now)
       #expect(try held()["pay"] == false)
       // what came before its deploy's minute is in none of its windows, so no verdict is left to judge it
       try tx.db.execute("UPDATE deploys SET at = \(now.adding(60_000_000).rawValue) WHERE id = 2")
@@ -2038,7 +2118,11 @@ func aLogWithoutItsDatabaseIsRefusedAndKept(_ left: LeftOfADatabase) async throw
       let failures = FindingSubject.operation(service: service, name: "pay", rule: .failureRate)
       #expect(try tx.read.latestFinding(project: project, subject: failures) == nil)
       // the failures a week found and those a verdict finds are one fault, so one finding
-      try open(.untracked)
+      _ = try tx.openUntracked(
+        project: project,
+        Untracked(
+          subject: .operation(service: service, name: "pay"), events: 1, exposure: .whole(4),
+          from: now, to: now), by: "vigil", at: now)
       #expect(try held()["pay"] == nil)
       #expect(
         try tx.read.latestFinding(project: project, subject: failures)?.id == FindingID(rawValue: 2)
@@ -2117,10 +2201,7 @@ func aLogWithoutItsDatabaseIsRefusedAndKept(_ left: LeftOfADatabase) async throw
         }
         _ = try tx.openFinding(
           project: project,
-          regression: Regression(
-            subject: .group(id: group, rule: .newError), before: 0, after: 1, expected: 0,
-            unsmoothed: 0, exposure: .whole(4), basis: .exposure),
-          deploy: DeployID(rawValue: Int64(releases.count)),
+          regression: newError(group), deploy: DeployID(rawValue: Int64(releases.count)),
           verdict: Evidence(
             service: .app, lookedAt: now, before: Exposure(units: .whole(0), crashed: .whole(0)),
             after: Exposure(units: .whole(0), crashed: .whole(0)),

@@ -226,57 +226,68 @@ public struct Exposure: Equatable, Sendable, Codable {
   }
 }
 
-/// What a regression's `after` was held against.
-public enum RegressionBasis: Equatable, Sendable, Codable {
-  /// The window before, scaled by the exposures.
-  case exposure
-  /// Of a failure rate: each origin's runs apart, as their shares of the runs move between windows.
-  case origins([OriginWindow])
-  /// Of a server's volume: a whole day against the day before, each origin's runs apart (`dayCompared`).
-  case days([OriginWindow])
+/// What a deploy's look found: a case for each rule, with the numbers that rule compared and those its readers say or judge a
+/// fix by beside them, each in its population or its unit. The daily pass's rule is none of them, as it compares nothing (`Untracked`).
+public enum Regression: Equatable, Sendable, Codable {
+  /// A group's events in the first release that has it, over the estimated units of the window after.
+  case newError(group: GroupID, events: WholeCount, over: Estimated)
+  /// The same of a group whose finding was verified. `before` is its events in the window before, which predict nothing.
+  case errorReturned(group: GroupID, before: WholeCount, events: WholeCount, over: Estimated)
+  case errorRate(group: GroupID, risen: Risen<WholeCount>)
+  /// An app's crashed sessions sampled, over its sessions sampled.
+  case crashRate(service: ServiceID, risen: Risen<Sampled>)
+  /// The runs sampled that failed or passed their budget, over the runs sampled. `origins` has each origin's runs apart, as
+  /// their shares of the runs move between windows.
+  case failureRate(operation: OperationName, risen: Risen<Sampled>, origins: [OriginWindow])
+  /// `runs` is what the p95 after was read from.
+  case duration(
+    operation: OperationName, p95BeforeMicroseconds: Int64, p95AfterMicroseconds: Int64,
+    runs: Sampled)
+  /// An app's operation reached less: its runs sampled, over the sessions sampled of the window after.
+  case volume(
+    operation: OperationName, before: Sampled, after: Sampled, expected: Expected<Sampled>,
+    sessions: Sampled)
+  /// A server's: a whole day against the day before, each origin's runs apart. `after` and `expected` have each at the
+  /// lower of its rates in the two (`dayCompared`), and `before` is the runs sampled as they came.
+  case dailyVolume(
+    operation: OperationName, before: Sampled, after: Sampled, expected: Expected<Sampled>,
+    days: [OriginWindow])
 
+  /// What a finding of it opens on, and a recurrence must match.
+  public var subject: FindingSubject {
+    switch self {
+    case .newError(let group, _, _): .group(id: group, rule: .newError)
+    case .errorReturned(let group, _, _, _): .group(id: group, rule: .errorReturned)
+    case .errorRate(let group, _): .group(id: group, rule: .errorRate)
+    case .crashRate(let service, _): .crashRate(service: service)
+    case .failureRate(let operation, _, _): operation.subject(of: .failureRate)
+    case .duration(let operation, _, _, _): operation.subject(of: .duration)
+    case .volume(let operation, _, _, _, _), .dailyVolume(let operation, _, _, _, _):
+      operation.subject(of: .volume)
+    }
+  }
+
+  /// The origins the rule compared apart, none of a rule that compares none.
   public var origins: [OriginWindow] {
     switch self {
-    case .exposure: []
-    case .origins(let origins), .days(let origins): origins
+    case .failureRate(_, _, let origins), .dailyVolume(_, _, _, _, let origins): origins
+    case .newError, .errorReturned, .errorRate, .crashRate, .duration, .volume: []
     }
   }
 }
 
-/// What a rule found: the subject a finding opens on, and the counts it compared.
-public struct Regression: Equatable, Sendable, Codable {
-  public var subject: FindingSubject
-  /// The group's events, whole as every problem is sent; the crashed sessions sampled; or of the operation's runs
-  /// sampled, the problems (failureRate), the p95 in microseconds (duration) or their number (volume): in the window
-  /// before.
-  public var before: Int
-  /// The same in the window after.
-  public var after: Int
-  /// What the window before predicts for the window after, scaled by the rule's exposure: the units estimated for a
-  /// group, sampled for the crash rate and an app's volume, the runs sampled for a failure rate; of a server's volume the
-  /// day before's, at the lower of each origin's two rates, as `after` is; the p95 before of a duration; 0 for a new or
-  /// returned error.
-  public var expected: Double
-  /// `expected` without the 1 a rule adds to a count before (`smoothedExpectation`, `smoothedExpectedFailures`): the
-  /// rate before itself, which a fix may bring back. A rule that adds none has `expected` here too.
-  public var unsmoothed: Double
-  /// What `after` was counted over in the window after: the deployed release's units, or of failureRate and duration
-  /// the operation's runs. It is the rate a finding is opened
-  /// at, which scales to another window's.
-  public var exposure: Counted
-  public var basis: RegressionBasis
+/// An operation by its service and its name, as the client sent it.
+public struct OperationName: Equatable, Sendable, Codable {
+  public var service: ServiceID
+  public var name: String
 
-  public init(
-    subject: FindingSubject, before: Int, after: Int, expected: Double, unsmoothed: Double,
-    exposure: Counted, basis: RegressionBasis
-  ) {
-    self.subject = subject
-    self.before = before
-    self.after = after
-    self.expected = expected
-    self.unsmoothed = unsmoothed
-    self.exposure = exposure
-    self.basis = basis
+  public init(service: ServiceID, name: String) {
+    self.service = service
+    self.name = name
+  }
+
+  func subject(of rule: OperationRule) -> FindingSubject {
+    .operation(service: service, name: name, rule: rule)
   }
 }
 

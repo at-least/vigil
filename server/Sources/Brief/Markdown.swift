@@ -379,29 +379,44 @@ func subjectWords(_ subject: FindingSubject) -> String {
 
 /// What a look compared, in the rule's own unit.
 func foundText(_ found: Regression) -> String {
-  let counts =
-    "\(problems(found.after)) after, \(problems(found.before)) before, "
-    + "\(isAtLeast(found.before) ? "at least " : "")\(tenths(found.expected)) expected"
-  switch found.subject {
-  case .group(let group, let rule):
-    return "\(rule.rawValue), group \(group.rawValue)'s events: \(counts)."
-  case .crashRate:
-    return "crashRate, crashed sessions sampled: \(counts)."
-  case .operation(_, _, .duration):
-    return "duration, the operation's p95: \(shownMilliseconds(Int64(found.after))) after, "
-      + "\(shownMilliseconds(Int64(found.before))) before, over \(found.exposure.sampled.records) runs sampled after."
-  case .operation(_, _, .volume):
-    let by =
-      if case .days = found.basis {
-        "the day before, each origin's at the lower of its rates in the two."
-      } else {
-        "the sessions sampled."
-      }
-    return "volume, the operation's runs sampled: \(counts) by " + by
-  case .operation(_, _, let rule):
+  func counts<Count: RateCount>(
+    after: Count, before: Count, expected: Expected<Count.Population>
+  ) -> String {
+    "\(problems(after.number)) after, \(problems(before.number)) before, "
+      + "\(isAtLeast(before.number) ? "at least " : "")\(tenths(expected.count)) expected"
+  }
+  func counts<Count: RateCount>(_ risen: Risen<Count>) -> String {
+    counts(after: risen.after, before: risen.before, expected: risen.expected)
+  }
+  func events(_ rule: GroupRule, of group: GroupID, _ counts: String) -> String {
+    "\(rule.rawValue), group \(group.rawValue)'s events: \(counts)."
+  }
+  switch found {
+  // a first event is held against nothing
+  case .newError(let group, let after, _):
+    return events(
+      .newError, of: group, counts(after: after, before: .zero, expected: Expected(count: 0)))
+  case .errorReturned(let group, let before, let after, _):
+    return events(
+      .errorReturned, of: group, counts(after: after, before: before, expected: Expected(count: 0)))
+  case .errorRate(let group, let risen):
+    return events(.errorRate, of: group, counts(risen))
+  case .crashRate(_, let risen):
+    return "crashRate, crashed sessions sampled: \(counts(risen))."
+  case .failureRate(_, let risen, _):
     return
-      "\(rule.rawValue), the operation's runs sampled that failed or passed its time budget: \(counts), "
-      + "over \(found.exposure.sampled.records) runs sampled after."
+      "failureRate, the operation's runs sampled that failed or passed its time budget: \(counts(risen)), "
+      + "over \(risen.over.records) runs sampled after."
+  case .duration(_, let p95Before, let p95After, let runs):
+    return "duration, the operation's p95: \(shownMilliseconds(p95After)) after, "
+      + "\(shownMilliseconds(p95Before)) before, over \(runs.records) runs sampled after."
+  case .volume(_, let before, let after, let expected, _):
+    return "volume, the operation's runs sampled: "
+      + "\(counts(after: after, before: before, expected: expected)) by the sessions sampled."
+  case .dailyVolume(_, let before, let after, let expected, _):
+    return "volume, the operation's runs sampled: "
+      + "\(counts(after: after, before: before, expected: expected)) by the day before, each origin's at the lower of "
+      + "its rates in the two."
   }
 }
 
@@ -1017,7 +1032,11 @@ func originsText(_ operation: OperationFacts, by found: Regression, rows: Int) -
     "\(tenths(runs.count.estimated.weight)) runs (\(runs.count.sampled.records) sampled, "
       + "\(runs.failed.records) of them problems)"
   }
-  let byDay = if case .days = found.basis { true } else { false }
+  let byDay =
+    switch found {
+    case .dailyVolume: true
+    case .newError, .errorReturned, .errorRate, .crashRate, .failureRate, .duration, .volume: false
+    }
   // what moved of each: the runs a volume lost, or the problems a failure rate has
   func moved(_ origin: OriginFacts) -> Double {
     byDay

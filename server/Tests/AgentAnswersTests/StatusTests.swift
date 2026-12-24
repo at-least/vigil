@@ -205,33 +205,35 @@ func aClientsTextInTheStatusEndsNoFieldAndBeginsNoLine(crafted: String) throws {
 
 /// What a look over 60 sessions sampled after the deploy found.
 private func evidence(
-  _ unsymbolicated: Unsymbolicated, _ subjects: [FindingSubject] = [], pendingReports: Int = 0,
+  _ unsymbolicated: Unsymbolicated, _ found: [Regression] = [], pendingReports: Int = 0,
   before: Int = 500
 ) -> Evidence {
   Evidence(
     service: .app, lookedAt: now, before: Exposure(units: .whole(before), crashed: .whole(0)),
     after: Exposure(units: .whole(60), crashed: .whole(0)),
     unitsToDecide: Sampled(records: 100),
-    regressions: subjects.map {
-      Regression(
-        subject: $0, before: 0, after: 1, expected: 0, unsmoothed: 0, exposure: .whole(60),
-        basis: .exposure)
-    }, unsymbolicated: unsymbolicated, pendingReports: pendingReports)
+    regressions: found, unsymbolicated: unsymbolicated, pendingReports: pendingReports)
 }
 
 /// Why a verdict is what it is, or when the deploy is looked at next, in the server's own words.
 @Test func eachVerdictSaysWhyItIsWhatItIs() {
   func decided(
-    _ verdict: Verdict, _ subjects: [FindingSubject] = [], unsymbolicated: Unsymbolicated = .none,
+    _ verdict: Verdict, _ found: [Regression] = [], unsymbolicated: Unsymbolicated = .none,
     pendingReports: Int = 0
   ) -> Verification {
     .decided(
       verdict: verdict,
-      evidence: evidence(unsymbolicated, subjects, pendingReports: pendingReports))
+      evidence: evidence(unsymbolicated, found, pendingReports: pendingReports))
   }
-  func new(_ group: Int64) -> FindingSubject {
-    .group(id: GroupID(rawValue: group), rule: .newError)
+  func new(_ group: Int64) -> Regression {
+    .newError(
+      group: GroupID(rawValue: group), events: WholeCount(problems: 1), over: Estimated(weight: 60))
   }
+  let crashes = Regression.crashRate(
+    service: ServiceID(rawValue: 1),
+    risen: Risen(
+      before: .zero, after: Sampled(records: 1), expected: Expected(count: 0),
+      unsmoothed: Expected(count: 0), over: Sampled(records: 60)))
   let lacked = Unsymbolicated(errors: 3, missing: [DebugID(kind: .elf, id: "c0ffee")])
   let why: [(Verification, String)] = [
     (.watching(nextLookAt: now, waitsFor: []), "watching", "next look 2026-12-10T21:59:00Z"),
@@ -242,7 +244,7 @@ private func evidence(
     ),
     (decided(.pass), "pass", "-"),
     (
-      decided(.regressed, [new(1), .crashRate(service: ServiceID(rawValue: 1)), new(2)]),
+      decided(.regressed, [new(1), crashes, new(2)]),
       "regressed", "found crashRate:1,newError:2"
     ),
     (

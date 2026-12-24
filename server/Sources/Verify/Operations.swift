@@ -25,11 +25,12 @@ func failureRate(_ operation: OperationWindow, service: ServiceID) -> Regression
   let unsmoothed = operation.origins.map {
     expectedFailures(of: operation.origins, { $0.before }, in: $0.after)
   }.reduce(Expected(count: 0), +)
-  return Regression(
-    subject: .operation(service: service, name: operation.name, rule: .failureRate),
-    before: operation.before.failed.records, after: operation.after.failed.records,
-    expected: expected.count, unsmoothed: unsmoothed.count, exposure: operation.after.count,
-    basis: .origins(operation.origins))
+  return .failureRate(
+    operation: OperationName(service: service, name: operation.name),
+    risen: Risen(
+      before: operation.before.failed, after: operation.after.failed, expected: expected,
+      unsmoothed: unsmoothed, over: operation.after.count.sampled),
+    origins: operation.origins)
 }
 
 /// The p95 of the runs sampled, by weight, is past `slowerRatio` times the p95 before.
@@ -41,25 +42,23 @@ func duration(_ operation: OperationWindow, service: ServiceID) -> Regression? {
     let p95After = after.durations.percentile(0.95),
     isSlower(p95After, than: p95Before)
   else { return nil }
-  return Regression(
-    subject: .operation(service: service, name: operation.name, rule: .duration),
-    before: Int(p95Before), after: Int(p95After), expected: Double(p95Before),
-    unsmoothed: Double(p95Before), exposure: after.count, basis: .exposure)
+  return .duration(
+    operation: OperationName(service: service, name: operation.name),
+    p95BeforeMicroseconds: p95Before, p95AfterMicroseconds: p95After, runs: after.count.sampled)
 }
 
 /// The runs sampled fell from what those before predict over the sessions sampled, with `minSessions` on each side: an
 /// app's operation that stopped being reached leaves no problem to send.
 func volume(_ operation: OperationWindow, _ windows: Windows) -> Regression? {
-  let before = windows.before.units.sampled
-  let after = windows.after.units
-  guard before >= minSessions, after.sampled >= minSessions else { return nil }
-  let count = operation.before.count.sampled
-  let expected = Expected<Sampled>(count: count.amount).rescaled(from: before, to: after.sampled)
-  guard fell(operation.after.count.sampled, expected: expected) else { return nil }
-  return Regression(
-    subject: .operation(service: windows.service, name: operation.name, rule: .volume),
-    before: count.records, after: operation.after.count.sampled.records, expected: expected.count,
-    unsmoothed: expected.count, exposure: after, basis: .exposure)
+  let sessionsBefore = windows.before.units.sampled
+  let sessions = windows.after.units.sampled
+  guard sessionsBefore >= minSessions, sessions >= minSessions else { return nil }
+  let (before, after) = (operation.before.count.sampled, operation.after.count.sampled)
+  let expected = Expected(before).rescaled(from: sessionsBefore, to: sessions)
+  guard fell(after, expected: expected) else { return nil }
+  return .volume(
+    operation: OperationName(service: windows.service, name: operation.name), before: before,
+    after: after, expected: expected, sessions: sessions)
 }
 
 /// A server's runs sampled over a whole day fell from what the day before predicts (`dayCompared`): its requests come by
@@ -72,9 +71,8 @@ func dailyVolume(_ operation: OperationWindow, _ windows: Windows) -> Regression
   guard fell(day.seen, expected: day.expected),
     isToldBack(from: fallen.seen.records, to: fallen.expected)
   else { return nil }
-  return Regression(
-    subject: .operation(service: windows.service, name: operation.name, rule: .volume),
-    before: operation.before.count.sampled.records, after: day.seen.records,
-    expected: day.expected.count, unsmoothed: day.expected.count, exposure: windows.after.units,
-    basis: .days(operation.origins))
+  return .dailyVolume(
+    operation: OperationName(service: windows.service, name: operation.name),
+    before: operation.before.count.sampled, after: day.seen, expected: day.expected,
+    days: operation.origins)
 }
