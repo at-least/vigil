@@ -23,11 +23,15 @@ class VigilTest {
     private val dir: File
         get() = folder.root
 
-    /** vigil refuses a launch that names an empty release: an app with no versionName throws. */
+    /**
+     * vigil refuses a launch that names an empty release or one past its bound in bytes: an app
+     * with such a versionName throws, and any other goes as it is, never cut.
+     */
     @Test
-    fun anEmptyVersionNameThrowsAtStart() {
-        assertEquals("2026.11.14", Vigil.versionOf("2026.11.14"))
-        for (none in listOf(null, "")) {
+    fun aVersionNameThatVigilRefusesThrowsAtStart() {
+        val longest = "é".repeat(Vigil.MAX_RELEASE_TEXT_BYTES / 2)
+        for (taken in listOf("2026.11.14", longest)) assertEquals(taken, Vigil.versionOf(taken))
+        for (none in listOf(null, "", longest + "1")) {
             assertThrows(IllegalStateException::class.java) { Vigil.versionOf(none) }
         }
     }

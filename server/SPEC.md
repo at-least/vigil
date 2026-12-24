@@ -525,8 +525,8 @@ disk: an app that logs faster than it writes would else hold its lines in memory
 dropped by no bound, nor is a crash's own line, a MetricKit payload or an exit record. A `warn` line also says the lines a previous launch left unreadable (a
 last line cut by a kill, a launch file it cannot decode), and among them the operations it was running. An iOS executable linked without an LC_UUID ends the app at `start`, as an Info.plist without
 a version or a build, or with an empty one or one past `maxReleaseTextBytes`, does: no dSYM could be found for its frames, and vigil refuses a launch
-that names such a release with 400, every batch of it, which nobody at the app would be told. An Android app with no `versionName`, or an empty one, throws at `start` for the
-same refusal.
+that names such a release with 400, every batch of it, which nobody at the app would be told. An Android app with no `versionName`, or an empty one or one past
+`MAX_RELEASE_TEXT_BYTES`, throws at `start` for the same refusal; its build is a number.
 
 - **One source.** The API is a OneRPC schema under sdk/swift/Schema/v1, plain Swift no target compiles: `SendRecords`'
   and `GetSettings`' inputs and outputs, the types their fields hold, and the error shape (`ErrorBody`). checks/'s
@@ -680,7 +680,7 @@ sealed once they pass `SEAL_BYTES` as well as at `MAX_LINES_PER_BATCH`; a record
 `MAX_STACK_BYTES` with its root, the last that is printed, in it: each exception keeps its own line and its first frames, a chain of more
 than `MAX_CAUSES` causes its first ones and the root, and a line says how many frames or causes went in its place
 (`boundedStack`; a report's reader counts them, `sdk/testdata/cut-stack.txt`); which frames are kept turns on the frames alone and on no message, as a
-group does; a record's description and process name at `MAX_VALUE_BYTES`, the launch's version, device
+group does; a record's description and process name at `MAX_VALUE_BYTES`, the launch's device
 model and OS version at `MAX_FIELD_CHARS`; a summary past Android's 128 bytes is not planted,
 and its records name no release; vigil's error answer is read up to `MAX_ANSWER_BYTES`; a record's trace is read only for
 a record not already queued, as Android returns its whole history at every launch, and only once the record before it is

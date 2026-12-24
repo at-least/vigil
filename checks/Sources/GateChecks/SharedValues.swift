@@ -235,17 +235,11 @@ let sharedValues: [SharedValue] =
       ]),
     SharedValue(
       what:
-        "the bytes of an Android app's version, at four for each character it may have, the most that UTF-8 writes one in",
-      why: "vigil refuses every batch of an app whose version the SDK took and it finds too long",
-      places: [
-        constant(kotlin + "Vigil.kt", "MAX_FIELD_CHARS", unit: 4),
-        constant(bounds, "maxReleaseTextBytes"),
-      ]),
-    SharedValue(
-      what: "the bytes of an iOS app's version and build, and of a server's version and host",
+        "the bytes of an app's version, of an iOS app's build, and of a server's version and host",
       why: "an SDK would start with one vigil refuses every batch of, or refuse one vigil takes",
       places: [
         constant(swift + "Operations.swift", "maxReleaseTextBytes"),
+        constant(kotlin + "Vigil.kt", "MAX_RELEASE_TEXT_BYTES"),
         constant(serverSDK, "maxSetUpBytes"), constant(bounds, "maxReleaseTextBytes"),
       ]),
     bothSDKs(

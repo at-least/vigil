@@ -504,15 +504,20 @@ public object Vigil {
     }
 
     /**
-     * The release's version, the app's `versionName`: one that is none, or empty, throws at
-     * [start], as vigil refuses a launch that names an empty release, every batch of it.
+     * The release's version, the app's `versionName` as it is: one that is none, or empty, or past
+     * [MAX_RELEASE_TEXT_BYTES], throws at [start], as vigil refuses every batch of a launch that
+     * names such a release, and one that was cut would name another than was registered.
      */
     internal fun versionOf(versionName: String?): String {
-        check(!versionName.isNullOrEmpty()) {
-            "Vigil.start: the app names no versionName, and vigil refuses a launch with an empty " +
-                "version; set versionName in the app's build.gradle defaultConfig"
+        check(
+            !versionName.isNullOrEmpty() &&
+                versionName.toByteArray().size <= MAX_RELEASE_TEXT_BYTES,
+        ) {
+            "Vigil.start: the app has no versionName, or an empty one, or one of more than " +
+                "$MAX_RELEASE_TEXT_BYTES bytes, which vigil refuses; set versionName in the app's " +
+                "build.gradle defaultConfig"
         }
-        return cut(versionName, MAX_FIELD_CHARS)
+        return versionName
     }
 
     /** PackageInfoCompat.getLongVersionCode without androidx: versionCodeMajor is from API 28 */
@@ -520,6 +525,10 @@ public object Vigil {
     private fun versionCode(pkg: PackageInfo): Long =
         if (Build.VERSION.SDK_INT >= 28) pkg.longVersionCode else pkg.versionCode.toLong()
 
+    /** The most bytes of a release's version that vigil takes. */
+    internal const val MAX_RELEASE_TEXT_BYTES = 1_024
+
+    /** The most characters of the device's model and of its system's version. */
     private const val MAX_FIELD_CHARS = 256
 
     private const val UUID_CHARS = 36
