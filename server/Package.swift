@@ -16,6 +16,24 @@ let strict: [SwiftSetting] = [
 // Each demangler's test theDeepestNamesDemangleOnA384KiBStack holds what they take optimized.
 let optimized: [SwiftSetting] = [.unsafeFlags(["-O"])]
 
+// The acceptance tests that need VigilSDK, which is Apple's alone (MetricKit, os), or a simulator. macOS alone builds and
+// lists them. The repository's checks run on Linux and read them there: RunGateChecks has the manifest name the target by
+// this variable, and builds nothing by it.
+#if os(macOS)
+  let namesTheMacsTarget = true
+#else
+  let namesTheMacsTarget = Context.environment["VIGIL_NAMES_THE_MACS_TARGET"] != nil
+#endif
+let ofTheMac: [Target] = [
+  .testTarget(
+    name: "MacAcceptanceTests",
+    dependencies: [
+      "AcceptanceFixtures", "VigilHarness", .product(name: "VigilWire", package: "swift"),
+      .product(name: "VigilSDK", package: "swift"),
+    ],
+    swiftSettings: strict)
+]
+
 let package = Package(
   name: "vigil-server",
   platforms: [.macOS(.v26)],
@@ -34,9 +52,13 @@ let package = Package(
     // Swift has no official HTTP server library; Hummingbird 2 on SwiftNIO, which the HTTP target imports, and
     // TracedServer, as a user's server does
     .package(url: "https://github.com/hummingbird-project/hummingbird.git", exact: "2.29.0"),
-    // the base of Hummingbird and AsyncHTTPClient, named for its types HTTP reads (a body past its limit, the bound
-    // port), Outbound does (an answer's headers, status and bytes) and TracedServer does (its caller's address)
+    // the base of Hummingbird and AsyncHTTPClient, named for its types: HTTP takes its bytes, its addresses, times and
+    // errors, and its channel's handlers, by which it bounds a body's time; Outbound an answer's head and bytes;
+    // TracedServer its caller's address
     .package(url: "https://github.com/apple/swift-nio.git", exact: "2.106.0"),
+    // NIO's own companion, already built for Hummingbird: the parts of a request and of an answer as they pass through a
+    // connection, which HTTP's time of a body reads
+    .package(url: "https://github.com/apple/swift-nio-extras.git", exact: "1.35.4"),
     // the types of Hummingbird's requests and answers, whose members HTTP reads
     .package(url: "https://github.com/apple/swift-http-types.git", exact: "1.8.0"),
     .package(url: "https://github.com/apple/swift-argument-parser.git", exact: "1.8.2"),
@@ -90,7 +112,13 @@ let package = Package(
         .product(name: "NIOHTTP1", package: "swift-nio"),
       ],
       swiftSettings: strict),
-    .testTarget(name: "OutboundTests", dependencies: ["Outbound"], swiftSettings: strict),
+    .testTarget(
+      name: "OutboundTests",
+      dependencies: [
+        "Outbound", .product(name: "NIOCore", package: "swift-nio"),
+        .product(name: "NIOPosix", package: "swift-nio"),
+      ],
+      swiftSettings: strict),
     .target(
       name: "Ingest",
       dependencies: [
@@ -136,6 +164,7 @@ let package = Package(
     .target(
       name: "Journal",
       dependencies: [
+        "Domain",
         .product(name: "VigilWire", package: "swift"),
         .product(name: "Logging", package: "swift-log"),
       ],
@@ -152,7 +181,22 @@ let package = Package(
         .product(name: "VigilServerWireServer", package: "swift"),
         .product(name: "HTTPTypes", package: "swift-http-types"),
         .product(name: "Hummingbird", package: "hummingbird"),
+        .product(name: "HummingbirdCore", package: "hummingbird"),
         .product(name: "NIOCore", package: "swift-nio"),
+        .product(name: "NIOHTTPTypes", package: "swift-nio-extras"),
+      ],
+      swiftSettings: strict),
+    // what one connection, one count and one answer do, which no request to a running server shows by itself
+    .testTarget(
+      name: "HTTPTests",
+      dependencies: [
+        "HTTP", "Domain", "VigilHarness",
+        .product(name: "VigilWire", package: "swift"),
+        .product(name: "HTTPTypes", package: "swift-http-types"),
+        .product(name: "HummingbirdCore", package: "hummingbird"),
+        .product(name: "NIOCore", package: "swift-nio"),
+        .product(name: "NIOEmbedded", package: "swift-nio"),
+        .product(name: "NIOHTTPTypes", package: "swift-nio-extras"),
       ],
       swiftSettings: strict),
     .executableTarget(
@@ -186,16 +230,19 @@ let package = Package(
       ],
       swiftSettings: strict),
     .target(name: "VigilHarness", dependencies: ["Outbound", "CZlib"], swiftSettings: strict),
+    // what the acceptance tests of both targets send to a server, ask it and wait for
+    .target(
+      name: "AcceptanceFixtures",
+      dependencies: ["VigilHarness", .product(name: "VigilWire", package: "swift")],
+      swiftSettings: strict),
     .testTarget(name: "HarnessTests", dependencies: ["VigilHarness"], swiftSettings: strict),
     .testTarget(
       name: "AcceptanceTests",
       dependencies: [
-        "VigilHarness", .product(name: "VigilWire", package: "swift"),
+        "AcceptanceFixtures", "VigilHarness", .product(name: "VigilWire", package: "swift"),
         .product(name: "VigilServerWire", package: "swift"),
         .product(name: "VigilServer", package: "swift-server"),
         .product(name: "Tracing", package: "swift-distributed-tracing"),
-        // the Swift SDK's own queue and sender against a server; it is Apple's alone (MetricKit, os)
-        .product(name: "VigilSDK", package: "swift", condition: .when(platforms: [.macOS])),
       ],
       swiftSettings: strict),
     // the cut of every text a caller sends, which each entry makes before the text is compared; built optimized in every
@@ -313,5 +360,5 @@ let package = Package(
       name: "DebugInfoTests",
       dependencies: ["DebugInfo", "ToolAnswers", "Budget", "CraftedInputs"],
       swiftSettings: strict),
-  ]
+  ] + (namesTheMacsTarget ? ofTheMac : [])
 )

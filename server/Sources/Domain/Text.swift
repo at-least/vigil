@@ -1,3 +1,5 @@
+public import Foundation
+
 /// Whether a terminal, an editor or a browser acts on `scalar` rather than shows it, by its Unicode category: a
 /// control but tab and line feed, a format character (a bidirectional override, a zero-width one), a line or a
 /// paragraph separator.
@@ -16,6 +18,41 @@ public func withoutActingCharacters(_ text: String) -> String {
   guard text.unicodeScalars.contains(where: isActingCharacter) else { return text }
   return String(
     String.UnicodeScalarView(text.unicodeScalars.map { isActingCharacter($0) ? "?" : $0 }))
+}
+
+/// `json` with a question mark for each acting character of its strings, written raw or as an escape (`\u001b`,
+/// `\r`), which a reader that decodes the JSON would print as the character: what every answer and
+/// every line of the journal goes through. Outside its strings JSON holds none.
+public func shownJSON(_ json: Data) -> Data {
+  let bytes = Array(json)
+  var shown: [UInt8] = []
+  shown.reserveCapacity(bytes.count)
+  var index = 0
+  while index < bytes.count {
+    guard bytes[index] == UInt8(ascii: "\\"), index + 1 < bytes.count else {
+      shown.append(bytes[index])
+      index += 1
+      continue
+    }
+    // an escape is read whole, so the `u` after an escaped backslash starts none
+    let escape = bytes[index + 1]
+    var length = 2
+    var isActing = [UInt8(ascii: "b"), UInt8(ascii: "f"), UInt8(ascii: "r")].contains(escape)
+    if escape == UInt8(ascii: "u"), index + 5 < bytes.count,
+      let unit = UInt32(String(decoding: bytes[index + 2...index + 5], as: UTF8.self), radix: 16)
+    {
+      length = 6
+      // a surrogate's half is no scalar; the encoder writes a character past U+FFFF raw, which the last pass reads
+      isActing = Unicode.Scalar(unit).map(isActingCharacter) ?? false
+    }
+    if isActing {
+      shown.append(UInt8(ascii: "?"))
+    } else {
+      shown += bytes[index..<index + length]
+    }
+    index += length
+  }
+  return Data(withoutActingCharacters(String(decoding: shown, as: UTF8.self)).utf8)
 }
 
 /// The first `bytes` UTF-8 bytes at most of `text`, whole scalars.

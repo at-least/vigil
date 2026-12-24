@@ -10,7 +10,7 @@ public enum AdminRefusal: Error, Equatable, Sendable {
   /// A file or the database failed as the project was deleted: its rows and keys are there, and the same command run
   /// again ends the deletion.
   case projectNotDeleted(slug: String, String)
-  case noKey(String)
+  case noKey(length: Int)
   case tokenExists(name: String)
   case noToken(name: String)
   /// What was given to name a new project or token is no name (Domain's `isName`).
@@ -225,7 +225,7 @@ extension Service {
   public func revokeKey(_ key: String) async throws(AdminRefusal) {
     try await admin {
       guard try await store.write({ tx in try tx.deleteIngestKey(key) }) else {
-        throw AdminRefusal.noKey(key)
+        throw AdminRefusal.noKey(length: key.count)
       }
     }
   }

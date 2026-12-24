@@ -3,6 +3,8 @@ import Testing
 import VigilHarness
 import VigilWire
 
+@testable import AcceptanceFixtures
+
 /// A number of a batch, as the schema names it.
 struct SentNumber: Hashable, Comparable {
   /// Its type and name, as `LogLine.at`.

@@ -25,7 +25,7 @@ private func report(of files: Int) -> SymbolicatedReport {
 }
 
 private func line(_ read: SymbolicatedReport) throws -> Data {
-  try OneRPCWire.encoder.encode(
+  try written(
     stamped(Symbolicated(ReportID(rawValue: .max), read), time: Date(timeIntervalSince1970: 0)))
 }
 
@@ -52,6 +52,9 @@ private struct Listed: Decodable {
   #expect(listed.moreUnreadable == 990)
   #expect(listed.refused?.count == 10)
   #expect(listed.moreRefused == 990)
+  // though it is past where a line's texts are cut, each of its files keeps its id, its name's beginning and why
+  #expect(listed.unreadable?.allSatisfy { $0.hasSuffix("?…") } == true, "\(listed)")
+  #expect(listed.refused?.allSatisfy { $0.hasSuffix("work than a name's budget") } == true)
 }
 
 @Test func aLineThatListsEveryFileNamesNoMore() throws {

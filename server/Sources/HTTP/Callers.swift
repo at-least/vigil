@@ -42,7 +42,7 @@ enum BodyCoding {
 }
 
 /// The two bytes every gzip stream begins with (RFC 1952), and no JSON.
-private let startOfGzip: [UInt8] = [0x1F, 0x8B]
+let startOfGzip: [UInt8] = [0x1F, 0x8B]
 
 /// A body of JSON as its decoder is given it. A gzip stream is told first: one with no flags has a NUL for its fourth byte,
 /// as JSON in UTF-16 may.

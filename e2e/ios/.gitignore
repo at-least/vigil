@@ -1,1 +1,3 @@
 VigilE2E.xcodeproj/
+# what one-gate.json's checks ios-app-begun, ios-app and ios-app-built make, which IOSEndToEndTests.swift takes
+/build/

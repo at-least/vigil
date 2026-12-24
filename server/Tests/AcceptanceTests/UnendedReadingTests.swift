@@ -2,6 +2,8 @@ import Foundation
 import Testing
 import VigilHarness
 
+@testable import AcceptanceFixtures
+
 // server/SPEC.md 6.2 says what becomes of a report whose reading vigil did not end.
 
 /// How many readings of a report may end vigil (`maxUnendedReadings` in Service).

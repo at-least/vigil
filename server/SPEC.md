@@ -159,15 +159,17 @@ section 7, hazard 16.
 
 ## 4. The data
 
-SQLite through OneSQLite, which carries its own SQLite. A row's columns are read by name into the type the place asks for,
-an id, a time or a plain enum by its raw value (`SQLiteRow.raw`, which refuses a value the type does not hold) and any
-other value of ours by its Codable JSON (`SQLiteRow.json`; written through `OneRPCWire.encoder`, declared `JSONTEXT`, so
-hazard 7's test tells it from text). Times are `Timestamp`, Int64 microseconds, so a nanosecond `Date` never meets a
-microsecond column. The schema is version 1, its statements in Schema.swift run in one write with
-`PRAGMA user_version = 1`, by `init` alone; every other command refuses a file of another version, 0 being a file
-vigil did not make. No database is in use before
-the switch, so version 1 is edited in place until then. Every command closes the database before it ends
-(`Store.close`), which leaves every write in the file itself and no `-wal` beside it.
+SQLite through OneSQLite, which carries its own SQLite. A row's columns are read by name into the type the place asks
+for, an id, a time or a plain enum by its raw value (`SQLiteRow.raw`, which refuses a value the type does not hold) and
+any other value of ours by its Codable JSON (`SQLiteRow.json`; written through `OneRPCWire.encoder`, declared
+`JSONTEXT`, so hazard 7's test tells it from text). Times are `Timestamp`, Int64 microseconds, so a nanosecond `Date`
+never meets a microsecond column. The schema is version 1, its statements in Schema.swift run in one write with
+`PRAGMA user_version = 1`, by `init` alone; every other command refuses a file of another version, 0 being a file vigil
+did not make. No database is in use before the switch, so version 1 is edited in place until then. A change of the JSON
+that a column holds is a change of the schema, though no statement of it changes: before the switch its commit says, on
+one line, `former JSON is not read`, by which RUNBOOK.md's Upgrade finds it, and after the switch the version goes up
+with a migration. Every command closes the database before it ends (`Store.close`), which leaves every write in the file
+itself and no `-wal` beside it.
 
 SQLite is enough because sampling bounds what is written: a service's rows a day grow with its rate and its problems,
 not with its traffic, and its rate is lowered where they grow past what a day should hold (5.5, the status's
@@ -602,7 +604,10 @@ such a file.
   `service=` is `ios` or `android`, or a server's own name (`isName`), which takes no `build=`: one sent with it is
   refused, as it is an app's registration under a mistyped name.
 - `project create` prints the curl calls, the apps' SDKs' start call and the servers' SDK's configuration, which reads its
-  key from the server's environment: a server key is in no code.
+  key from the server's environment: a server key is in no code. A key or a token is in no program's words either, which
+  every user of the machine can read while it runs: the calls are bash's and give curl the header in a file, and
+  `key revoke` reads its key from the input (`theCallsProjectCreatePrintsAreAnswered`, `aKeyIsRevokedByItsInput`, and
+  the repository's checks).
 
 ### 5.3 The agents
 
@@ -841,9 +846,9 @@ no quote.
   holds a call's arguments.
 - **One error shape** everywhere, App Store Connect's: `errors[]` of status, `code`, title, detail, `source.parameter`,
   and `meta.retry_after_seconds` in the body (and in `Retry-After`), since MCP hands a model the body alone. A tool's
-  refusal says an argument back as an answer does a client's text, quoted and cut (`shownArgument`), its name in
-  `source.parameter` too where the tool takes none of that name: an agent passes on what it read, and a call holds up to
-  a MiB of it. `code` is an enum, `ErrorCode` in server/Sources/HTTP/Errors.swift, which lists them: `QUERY_TIMEOUT` is
+  refusal, and every other route's, says a caller's text back as an answer does a client's, quoted and cut
+  (`shownArgument`), an argument's name in `source.parameter` too where the tool takes none of that name: an agent passes
+  on what it read, and a call holds up to its route's bound of it. `code` is an enum, `ErrorCode` in server/Sources/HTTP/Errors.swift, which lists them: `QUERY_TIMEOUT` is
   never retried unchanged, `BUSY` is retried after its time. Its privacy thresholds and noise are not taken: they would
   hide what debugging needs.
 - Agent reads run on the pool's read-only connections, each interrupted past `queryTimeLimit` and answered
@@ -865,6 +870,8 @@ no quote.
 - **No page.** The server serves no HTML, signs no one in and keeps no session (`GET /` is a 404 of the one error
   shape); configuration is the CLI and the environment. A `HEAD` of any path is answered as its `GET` without the
   body, so an uptime probe that sends one reads the status a GET would and writes no `api: refused` line.
+- **MCP** answers a request whose body it refuses in JSON-RPC, as a client may show its model no other answer, and writes
+  the same `api: refused` line for it as another route does.
 
 ### 5.4 The servers' SDK
 
@@ -1090,7 +1097,7 @@ emptied or not); a `-wal` or a `-journal` that is more than an empty file beside
 spoken of, as the database may be whole on a disk that is not mounted), and by the other commands such a `-wal` beside
 an emptied file too, as they may hold a database's last writes: OneSQLite refuses the log and leaves it, SQLite would
 delete the journal with a new database, and `leftByADatabase` alone says of both what they are and how they are put back
-or away, and names RUNBOOK.md's section for a vigil that still runs on that database; a `BLOB_DIR` that does not exist
+or away, and names RUNBOOK.md's sections, for a vigil that still runs on that database and for a copy that goes back; a `BLOB_DIR` that does not exist
 (but for `init`, which makes it with a new database) or takes no file (every command writes and deletes one file there,
 so a batch never meets it first as a 500), or that `serve` cannot lock or another `serve` holds; a `LISTEN_ADDR` that is
 not `<host>:<port>` split at its last colon (an IPv6 host stands in brackets), whose port is past 65535, where another
@@ -1114,10 +1121,23 @@ line names), `PUBLIC_URL` (which `project create` prints the SDKs' and CI's call
 waits for). `/health` answers `ok` with the backlog (reports waiting, and failed reads), and 503 with the reason in the
 journal when the database does not answer: it reads the backlog in a write transaction that writes nothing, since a
 reader's snapshot answers beside a writer that fails, and ingest needs the writer; so it waits while a long write holds
-the writer. Each refusal and decision is one JSON journal line (`ingest: refused` with the `project` once its key named
+the writer. Anyone may call it, so the writer is asked once a second at most: its answer, or its failure, stands for the
+calls of the second from when it was asked, and a call that comes while it is asked waits for that answer, `mostWaitingForHealth` of them at the most, as each
+holds a connection: one more is answered 429 (`BUSY`) at once, which says that vigil answers and its writer is busy. Each refusal and decision is one JSON journal line (`ingest: refused` with the `project` once its key named
 one, `ingest: old format refused`, `api: refused` with the `token`'s name once it was read and the `project` the request
 named, `verdict`, `untracked`, `sweep`; `serve: caught up` once the start's passes ran), so a run can be explained from
-the journal. Every line on stdout is JSON with `time` (UTC to the millisecond, `2026-12-11T07:27:18.123Z`, so the lines
+the journal. What a caller with no key or token that vigil knows, or with a project's key of the other kind, is refused has
+one line a second of each kind, as journald drops every line of the unit, verdicts too, past its rate. The kind is the
+`msg`, the `status`, the path where it is one of vigil's own routes and the project where the key is one's, so a
+refusal of another route, and a 403 of another project, are never hidden. A 401 names nobody: on one route a stranger's may
+stand for a release step's or another app's. The kind of a body not read whole is its `msg` alone, and the
+share where there was no room. A line stands for all of its kind since the line
+before it (`calls`), however long ago that was, and says the newest's words; those that no line has said when vigil stops are
+said by none. A caller's
+version, build, path or project is cut in any line (`CallersText` in Journal), as the caller has a line written for each call. A
+line past `longLineBytes` has each of its texts cut where it is written, and one that is past what
+journald takes as one entry even so (`maxLineBytes`) keeps its `time`, `level` and `msg`. No line holds a
+character that a terminal acts on: it is written through what an answer is (`shownJSON`). Every line on stdout is JSON with `time` (UTC to the millisecond, `2026-12-11T07:27:18.123Z`, so the lines
 of one second keep their order), `level` and `msg`; a line the journal does not take (a full disk, a reader gone) is
 dropped, and serve ignores SIGPIPE, so no write of a line ends the server; one line is written at a time, stderr's among
 them, so none is cut by another task's: the server's own lines are typed events
@@ -1141,6 +1161,54 @@ none).
   and never made, as a server's batch would else make an app's service.
 - 429 (`BUSY`) past `callsPerProjectPerSecond` requests a second per project and kind of key (a flood with the key any
   app binary holds shuts out no server), from an actor `serve` owns; the first refusal of a second is logged.
+- One type reads every request's body (`Bodies` in server/Sources/HTTP/Bodies.swift), up to the bound of its route, whose
+  words name it, and ends it in one of five ways: its bytes, past the bound (400), cut off, too slow, or no room for it.
+  - The bytes held at once are bounded in three shares: `appBytesHeld` for the apps' keys, `keyedBytesHeld` for the calls
+    with a server's key or a token, and `oldFormatBytesHeld` for `/v1/batches`, which asks for no key. So a flood with the key any
+    app binary holds shuts out no server, agent or release step, and one of bodies sent with no key takes no room from anyone who has a key. The apps
+    of one project hold `appBytesHeldOfAProject` at the most, so the key of one app shuts out that project's apps alone.
+  - A body takes its room as it comes and never by the length it declares, which costs its caller nothing to say:
+    `leastBytesHeld` before it is read, and as much again each time it has brought more than it holds. A gzipped one takes
+    what it says that it inflates to before a byte of that is made, which the stream says at its end alone. A body gives
+    its room back once its answer is made. One that finds none, in its midst too, is answered 429 (`BUSY`, `Retry-After` as
+    the rate limit's). The body of `/v1/batches` is dropped part by part and takes `leastBytesHeld` alone; that route answers
+    400 however its body ends, so a build which sends there drops the batch where the answer reaches it. Where vigil closes the
+    connection while the build still writes, as behind a body that stalls or that a stop meets, that build takes it for a
+    send that failed, and sends the batch again. A symbol file takes no room of any
+    share, as one may be larger than all: `symbolFileLimitBytes` bounds one, and nothing how many are sent at once.
+  - A body brings `leastBodyBytesPerSecond` over each `bodyStretch` at the least, and is whole within `wholeBodyTime`, but
+    for a symbol file, which needs a token, holds no room and may be large, and a body of `/v1/batches`, whose build would
+    send it for ever and which takes no room from whoever has a key. What `wholeBodyTime` loses: the Swift SDK sends its JSON plain, up to a
+    batch's limit, the oldest batch first, and goes on to no other while that one fails. So a phone whose network never brings
+    the oldest within the time sends none of those behind it either, and past the queue's limit the SDK deletes some of them.
+    The time is a guess, and its comment has the rate that it asks of a batch at the limit. One that fails either, and one the caller
+    ends before its end, is answered 408 (`INCOMPLETE_BODY`), and the connection of the first is closed. A stop
+    leaves a body one stretch more, a symbol file too, so it ends within the unit's `TimeoutStopSec`; what still comes of a
+    body whose request is answered has as long.
+  - What a stranger can still do: with the key of one app, keep that project's apps out; with the keys of two projects'
+    apps, keep all apps out, by `appBytesHeld / leastBytesHeld` connections that each send a head and no body, all sent anew in
+    each `bodyStretch`, by fewer that together bring `appBytesHeld` in each `wholeBodyTime`, which is far more to send, or by gzipped bodies that
+    inflate to much (the comment on `appBytesHeld` has the sums); with no key, by `maxConnections` connections that ask for nothing or read no answer, keep every
+    caller out; with no key, by `oldFormatBytesHeld / leastBytesHeld` connections that each send a head to `/v1/batches` and no body,
+    all sent anew in each `bodyStretch`, fill the `old_format` share, so an old build's batch is answered 400 unread, and one that still writes it a `bodyStretch` later
+    finds its connection closed and sends it again; and with no key, by `mostWaitingForHealth` calls of `/health` while a write runs,
+    have the box's own check answered 429, and whoever has an app's key can make such writes (RUNBOOK.md, of `/health`, says how that is told from a
+    writer that is stuck). What the bounds save is the server's memory, its other callers and what is stored; an address that sends
+    too much is the proxy's to refuse.
+  - An SDK drops a batch on 400 alone, so it keeps one answered 429 or 408 and sends it again by its backoff, but at a
+    server's own stop: its SDK then sends what is left once more, within `Vigil.stopTimeout`, gives up what does not go, and says on
+    standard error how much that was. A CI step's
+    curl ends with the answer printed and does not send again: the step is run again. An agent reads the words and when to
+    ask again in the error shape, over MCP as an HTTP status too, as none of it is an answer to a request of JSON-RPC's.
+  - Each of the last three ends is a notice of its own (`body: cut off`, `body: too slow`, `body: no room`), never an
+    `api: unexpected`: it is the caller's or the network's doing.
+- At most `maxConnections` connections are open at once, more than all shares' bodies and the calls of `/health` that wait
+  hold, so `/health` answers the box's own check while those are all being read. Past them vigil accepts none: a caller, that check among them, waits
+  unanswered until one closes, and the journal says `serve: connections full`. One with no request on it, or with a head
+  that does not end, is closed after `idleTimeout`, longer than Caddy keeps one open to vigil between two requests; one
+  whose caller does not read its answer stays open until that caller closes it, where the answer is larger than the
+  socket's buffers or is one of many asked for on that connection. A small one counts as written, and `idleTimeout` closes
+  behind it.
 - A report's release is the one it names (an exit record's planted release, a diagnostic's own version and build),
   and the launch's when it names none (a version or a build left out or empty).
 - A production batch or settings call adds its install to `release_installs`; the `liveInstalls`th distinct install
@@ -1204,9 +1272,11 @@ none).
   (`worker: reading did not end`; where the database takes no write, at the next tick that it does), and a report
   that has `maxUnendedReadings` of them is not read again: it is `raw(neverEnded)`, its body dropped as every raw
   report's is, and the queue goes on. One end alone gives up no report, as it may be another's doing; the count is never reset. A stop
-  in order (SIGTERM: `systemctl stop`, an upgrade) is none: serve takes the reading back at the signal, before the requests
-  under way and the worker have ended, since a request takes as long as its sender does, the worker reads on to the
-  report's end, and systemd kills a stop past `TimeoutStopSec`. A reading that never ends while
+  in order (SIGTERM: `systemctl stop`, an upgrade) is none, but in two cases: where the database takes no write then
+  (`worker: reading not taken back`), and where a write under way outlasts `TimeoutStopSec`, as systemd kills vigil before the
+  reading is taken back. Else serve takes it back at the signal, before the requests under way and the worker have ended,
+  since a request takes as long as its sender does, the worker reads on to the report's end, and systemd kills a stop past
+  `TimeoutStopSec`. A reading that never ends while
   vigil runs would hold the queue all the same, with no time limit to end it; none is known, as every reader's work has
   a bound (hazard 10).
 - A MetricKit payload's first crash diagnostic is read: no payload holding two, or a hang diagnostic, has been seen.
@@ -1224,8 +1294,8 @@ none).
   dump is read up to `maxFramesPerException` frames an exception (the JVM's MaxJavaStackTraceDepth) and `maxCauses` causes, and only a cause's
   first `... N more` copies frames, those of one trace `copiedBytesPerByte` times the bytes of its frame lines read so
   far at the most, so what a report allocates grows with its bytes and no faster. `... N more` stands for the outermost
-  frames of the exception before it, so a cause copies only from one whose frames are all here; one that a bound cut, or
-  whose own `... N more` could not be followed, lacks its outermost, and so does the cause after it that would copy them
+  frames of the exception before it, so a cause copies only from one whose frames are all here; one that a bound cut, one
+  whose own `... N more` could not be followed, and one with a line that begins as a frame's and does not read as one, lacks its outermost or is not known to have them, and so does the cause after it that would copy them
   from it, which is shown and grouped with its own lines alone. The messages count for nothing in it,
   as a crash's frames, and so its group, would then turn on the length of what its message says. A build that gives the
   frames names of another length may still move where the copies stop, in a trace past the bound.
@@ -1724,7 +1794,8 @@ Each was met in the Go server this one replaces or in the Swift ports, but 16, w
    exception, a cost stated: an operation past the keep rule (6.3) has no row to conflict with, so one sent again under
    another batch's id is counted again; an SDK sends a batch again under its own id. Held by the schema and acceptance
    tests, and the exception by `aProblemPastTheKeepRuleSentAgainIsCountedAgain`.
-9. **State shared between tasks** (the rate limiter, the old format's refusal count). Each is an `actor`
+9. **State shared between tasks** (the rate limiter, the room of the bodies held, the counts of strangers' refusals,
+   `/health`'s newest answer). Each is an `actor`
    owned by `serve`. Held by Swift 6's strict concurrency.
 10. **Deep recursion on input from outside.** A Swift stack overflow kills the process. Every recursive reader has a
     length and a depth bound that throws: the demanglers, DebugInfo (`maxResolveFunctionDepth`, its trees walked
@@ -1824,8 +1895,9 @@ Each was met in the Go server this one replaces or in the Swift ports, but 16, w
     swift-syntax check refusing `import Logging` and `Logger(` outside Journal, HTTP, the executable's entry and
     TracedServer, which logs as a user's server does, and by an acceptance test that every line serve writes parses as
     JSON with the common keys.
-13. **Code only Linux's Foundation accepts.** The gate runs on Linux and on macOS, and the two Foundations differ: a
-    for-in over a FileManager directory enumerator builds on Linux and is refused by macOS's in async code. Held by a
+13. **Code only Linux's Foundation accepts.** The server runs on Linux, and a contributor on a Mac builds and runs it too.
+    The two Foundations differ: a for-in over a FileManager directory enumerator builds on Linux and is refused by macOS's
+    in async code. Held by the gate's build of every target, the tests' too, on macOS, and before that, on Linux, by a
     swift-syntax check refusing a for-in over `enumerator(…)`, or a name bound to one, unless it iterates `.allObjects`.
     Foundation on macOS also brings in the Objective-C runtime's types (`Method`, `Ivar`, `Category`, `Protocol`, `IMP`,
     `Selector`, `ObjCBool`, `objc_property_t`), so a top-level type of one of those names builds on Linux and is
@@ -1870,14 +1942,13 @@ Each was met in the Go server this one replaces or in the Swift ports, but 16, w
     its last lines, its logged errors, the operations it began and a MetricKit payload, which Apple hands over once, and
     the next launch cannot know that anything is missing. A launch sends first thing, so an app that crashes at its
     start is the likeliest to meet it. In the Swift SDK `Sender`'s calls are `async` and the recorder's queue runs
-    synchronous closures alone, so an `await` of an answer on it does not compile; a Task beside the queue awaits it.
-    A wait that blocks the queue's thread does compile (a semaphore a Task signals, the hazard's own form): a
-    swift-syntax check refuses, anywhere in the Swift SDK's sources, a queue's `sync` or `asyncAndWait`, either of
-    which would hold the app's own thread through a trim and never end on the recorder's queue, and a call of hazard
-    3's, but for `Task.sleep`, which blocks no thread. It goes by those names: another call that blocks (`pthread_cond_wait`, a lock, a read to a file's
-    end) it does not know. Held by the compiler, by that check (`swiftSDKWaits`), and by tests with a sender that does not answer
-    until the test does
-    (`whatIsLoggedBegunAndEndedWhileASendIsUnderWayIsOnTheDisk`,
+    synchronous closures alone, so an `await` of an answer on it does not compile; a Task beside the queue awaits it. A
+    wait that blocks the queue's thread does compile (a semaphore a Task signals, the hazard's own form): a swift-syntax
+    check refuses, anywhere in the Swift SDK's sources, a queue's `sync` or `asyncAndWait`, either of which would hold
+    the app's own thread through a trim and never end on the recorder's queue, and a call of hazard 3's, but for
+    `Task.sleep`, which blocks no thread. It goes by those names: another call that blocks (`pthread_cond_wait`, a lock,
+    a read to a file's end) it does not know. Held by the compiler, by that check (`swiftSDKWaits`), and by tests with a
+    sender that does not answer until the test does (`whatIsLoggedBegunAndEndedWhileASendIsUnderWayIsOnTheDisk`,
     `aPayloadReportedWhileASendIsUnderWayIsOnTheDiskAndGoesAfterIt`). The Android SDK has the hazard: its one thread
     writes and sends (5.1).
 
@@ -1898,19 +1969,22 @@ Each was met in the Go server this one replaces or in the Swift ports, but 16, w
 
 ## 8. How it is verified
 
-- **Acceptance tests** are the `AcceptanceTests` target, whose only dependencies are `VigilHarness` (starts the built
+- **Acceptance tests** are the `AcceptanceTests` target and, on macOS alone, `MacAcceptanceTests`, which holds those that
+  need `VigilSDK` (an app's client of the same HTTP surface: its queue and sender against the server) or a simulator.
+  What they send, ask and wait for in the same way is `AcceptanceFixtures`. Their only other dependencies are `VigilHarness` (starts the built
   `vigil` binary, server/.build/debug/vigil, which `swift test` builds, by posix_spawn (hazard 15), on a free port with
   a SQLite file and a `BLOB_DIR` of the test's own, and runs systemd's notify socket in process, on POSIX sockets, as
   only HTTP and Outbound take NIO), `VigilWire` and `VigilServerWire` (to build an app's and a server's batches),
-  `VigilServer` and the `Tracing` it is called by (a server's client of the same HTTP surface) and, on macOS,
-  `VigilSDK` (an app's: its queue and sender against the server). They go in
+  `VigilServer` and the `Tracing` it is called by (a server's client of that surface); each target's are
+  `acceptanceTargetsMayTake` (checks/Sources/GateChecks/Roles.swift). They go in
   through HTTP and the CLI and read back through them, or, what no tool answers, by RUNBOOK.md's queries on the
   run's database. Every process of a test's folder reads the test's own clock
   (`ServerClock`), which stands still until the test moves it, so no test rests on how long its steps take; a test that
   reads back lines a real device stamped, as the iOS app's does, runs its server on the machine's
   (`withServerOnTheMachinesClock`). At most `testsAtOnce` of the server's tests hold a folder at once (`withFolder`),
   these with their servers and the unit tests that write files alike; the rest wait. The gate's import and manifest checks
-  keep AcceptanceTests from Store, Blobs, OneSQLite or a decision target. They are written from this file.
+  keep all three targets from Store, Blobs, OneSQLite or a decision target; they run on Linux, where the manifest names
+  the Mac's target for them alone, and refuse a folder of the server's Sources/ or Tests/ that is no target's. They are written from this file.
 - **Each acceptance test is seen failing** on a planted mutation of the code that decides it, before its stage is
   committed.
 - **Unit tests** of the decision targets take values and no database. `Store` tests and `Service`'s, which hold what a
@@ -1918,14 +1992,14 @@ Each was met in the Go server this one replaces or in the Swift ports, but 16, w
   under server/testdata.
 - **A test's files**: a test of any package that writes one makes it in a folder of its own, deleted at the test's end,
   passed or failed, and closes a store before that. The two SDKs' own tests end each recorder before that too; those of
-  AcceptanceTests that run the Swift SDK end none, and rest on all it held having been sent. The server's take the
+  MacAcceptanceTests end none, and rest on all it held having been sent. The server's take the
   folder by VigilHarness's `withFolder`, checks/'s by TestFolder's, the Swift SDK's by the trait `.ownFolder`, which its
   `temporaryDirectory()` asks for, and the Kotlin ones by JUnit's `TemporaryFolder` rule with `assureDeletion()`. A
   folder that cannot be deleted fails the test. The repository's checks refuse a test that takes the temporary folder
   itself.
 - **The API**: GenerateAPITests holds the generated files to the schemas of sdk/swift/Schema, and OneRPC's own tests
   hold its wire format on Linux's and Apple's Foundation and in Kotlin; `Ingest.plan`'s unit tests hold what ingest
-  refuses, skips and counts; AcceptanceTests on macOS (the SDK is Apple's alone) runs the Swift SDK's real queue and
+  refuses, skips and counts; MacAcceptanceTests (the SDK is Apple's alone) runs the Swift SDK's real queue and
   sender against a harness server of its own: what it stores, what it refuses, and the recorded iPhone payload passed
   through the subscriber's path, a new error whose brief names the frames of the fixture dSYM.
 - **The status**: the `status` tool and the head of `findings` through the CLI and MCP (AcceptanceTests), its lines
@@ -1962,14 +2036,17 @@ Each was met in the Go server this one replaces or in the Swift ports, but 16, w
   started and not yet named, and writes itself over the crash in the record of one that has ended and is still held, and
   `pidof` finds neither. A count that is not the expected one, or a group that never comes, prints each stored batch's
   journal line, the activity manager's lines of the app's process starts and deaths, and the exit records.
-- **iOS on a Mac**: a simulator gets no MetricKit, so the Mac runs `swift test` of the SDK, and AcceptanceTests'
-  `theIOSAppsReleaseStepAndLaunchReachTheServer` generates the e2e app (e2e/ios/project.yml, by xcodegen, into an
-  ignored project), builds it with the SDK from the root Package.swift, runs its release step (e2e/ios/release.sh: the
+- **iOS on a Mac**: a simulator gets no MetricKit, so the Mac runs `swift test` of the SDK, and MacAcceptanceTests'
+  `theIOSAppsReleaseStepAndLaunchReachTheServer` takes the e2e app that checks of the gate built before it, as a
+  simulator is one turn of the Mac's, for which other repositories wait: `ios-project` generates it (e2e/ios/project.yml, by
+  xcodegen, into an ignored project), and `ios-app` builds it with the SDK from the root Package.swift, between
+  `ios-app-begun` and `ios-app-built`, which keep the time at which that began. An app that is not
+  there or is older than its sources fails the test. The test runs its release step (e2e/ios/release.sh: the
   dSYM's DWARF uploaded, the release registered) against a harness server on the Mac, installs it on the simulator
   `VIGIL_SIMULATOR` names, launches it, and reads its lines back, the error it logged as a group of its `#fileID` and
   `#function` that crashed no session, and no setup gap. The gate's `tests-on-macos` step makes that simulator for the
   run and deletes it after (one-gate.json's `simulator`); run by hand with none, the test fails with the command that
-  gives it one; the recorded iPhone payload goes through the SDK's subscriber path in
+  gives it one, and it says on standard output how long each of its stages took; the recorded iPhone payload goes through the SDK's subscriber path in
   `aMetricKitCrashSentByTheSwiftSDKIsBriefedWithItsFrames`. A person checks a real device's crash after each SDK
   release, and its payload is recorded as new testdata.
 - **The release binary**: checks/'s ReleaseSmoke builds what the box runs (scripts/release-build.sh: the release configuration
@@ -1978,11 +2055,13 @@ Each was met in the Go server this one replaces or in the Swift ports, but 16, w
   runs on Debian 13 alone and refuses one that loads a library of a package (`dpkg -S`) outside the run section of
   debian/packages.txt, needs a glibc symbol newer than Debian 13's, looks for a library in a home directory, or
   says another version than the checkout's; then `init` makes its database in an empty directory, and there, under
-  the unit's umask, serve listens, the database is 0640, a project is created, RUNBOOK.md's
+  the unit's umask, with the unit's variables and none of the machine's, serve listens, the database is 0640, a project is created, RUNBOOK.md's
   deploy-check batch is answered 200 and an old format's 400, `/health` and the status tool (asked with a token made there) answer, SIGTERM ends it
-  with 0 and the journal holds no `error` line. `--in-debian` adds the same run alone in a bare `debian:trixie`
-  container holding only the run section's packages, as an account without rights; RUNBOOK.md's install
-  step runs it before the binary is copied. Neither is part of the gate: the release build takes 20 s when nothing
+  with 0, the journal holds no line of the level `error` or `critical` (swift-log's, which a library may write), and its
+  standard error holds nothing, where serve says that a line of the journal is lost. `--in-debian` adds the same run
+  alone in a bare `debian:trixie` container holding only the run section's packages, as an account without rights and with
+  the container's variables;
+  RUNBOOK.md's install step runs it before the binary is copied. Neither is part of the gate: the release build takes 20 s when nothing
   changed, 1.5 to 2 minutes after a change to a base module and 3 to 4 from nothing, so a break only the release
   configuration shows is found by ReleaseSmoke, not at a commit's gate.
 - **The gate** is one-gate.json, run by OneGate's command (github.com/at-least/one-gate): `one-gate test` before each
@@ -1992,22 +2071,33 @@ Each was met in the Go server this one replaces or in the Swift ports, but 16, w
   would run on past a mistake: the package checks/, its own so the server never links swift-syntax, its tests run
   before it judges anything, with a planted case of each rule. checks/ and the server are built with SwiftPM's native
   build system (the Swift SDK and the servers' SDK with the default one, as an app and a user's server build them), deprecated but rebuilding an edit in seconds
-  where the default one's planning alone takes about 10. The server's tests are a step for each system, as each builds
-  and runs some that the other does not, so a pass names the tests it left. The servers' SDK's own tests are one step, run
+  where the default one's planning alone takes about 10. The server's tests run on Linux, where
+  the server does, as do the repository's checks, the plants and `ReaderFuzz`. macOS builds the server with all its tests
+  (hazard 13) and runs what it alone can tell of, its step's targets in one-gate.json, so a new test is Linux's unless it is
+  written into one of those. The servers' SDK's own tests are one step, run
   on both: a user's server runs on Linux and is built and tried on a Mac, where the SDK has code of its own and
   AsyncHTTPClient another client under it. Of the runs that share a home's
   `~/.cache/onegate/locks`, one holds the machine at a time, a second waiting and saying so, as two checkouts' runs
   would share its cores. Runs with a home each, that folder not shared, do not wait for each other.
 - **The repository's checks** are checks/'s too, run with those of section 7 over the files git lists (those it has
   and, but for the first check, those not yet added and not ignored), each with a planted case in its tests and a
-  refusal when it reads too little:
+  refusal when it reads too little. A file that git itself says is deleted is left out; any other that git lists and that
+  cannot be read ends the run, as do a warning of git's beside its list and a target's folder that cannot be read:
   - No text marks whose decision a sentence is, with a date or without: a test named for the behavior holds it, and
     the sentence keeps its reason. Read in the documents, the sources (Kotlin, Swift), the scripts, the workflow and Gradle files, and deploy's units.
   - A symbol file has one name in every text and identifier.
+  - No key or token is shown or run among a program's words, which every user of the machine can read while it runs: no
+    `Authorization` header as a word of `-H` or kept to become one, and no key's variable set among the words of another
+    program. The ways it does not tell are in the comment of `keysInWords`
+    (checks/Sources/GateChecks/RepositoryChecks.swift).
   - No Swift or Kotlin test takes the system's temporary folder itself, as what it makes there stays after it. The check
     goes by the names it lists (`swiftNames`, `kotlinNames` in checks/Sources/GateChecks/RepositoryChecks.swift), so a
     way to it by another name is not seen. In each of the two Swift SDKs' tests the one file that gives a test its folder
     may take it.
+  - A test under a condition that Linux does not meet (`#if os(macOS)`, `canImport(Darwin)`) stands in a target that macOS
+    runs, of the server's those of the step `tests-on-macos`: in another it would be run nowhere. The conditions that are read
+    are in the comment of `testsThatRunNowhere` (checks/Sources/GateChecks/MacsHalf.swift).
+  - The iOS app's end-to-end test, where it finds no app built, says how to build one by the gate's own commands.
   - A Swift file whose first line ends `(THIRD_PARTY_NOTICES.md).` is named in THIRD_PARTY_NOTICES.md, by its path,
     a `{A,B}.swift` list or its folder's `*.swift`.
   - No file under a testdata folder holds a home directory's path with an account's name; `shared` stands for one.
@@ -2024,9 +2114,11 @@ Each was met in the Go server this one replaces or in the Swift ports, but 16, w
     held by the manifest check against the list of section 10, by URL (its direct ones: what they bring is theirs).
   - The two SDKs offer one surface: every declaration an app can name (Swift read with swift-syntax, Kotlin by its
     declarations' keywords) has the same name on both, letter case apart, and both have the severities info, warn,
-    error and fatal; and the Swift SDK's queues hold a batch to VigilWire's limit unless a test gives another.
-  - The servers' SDK shows a server the types of its set-up alone (`serverSDKTypes`): its spans and its handler are given
-    as swift-distributed-tracing's and swift-log's.
+    error and fatal; and the Swift SDK's queues hold a batch to VigilWire's limit unless a test gives another: each
+    argument `batch:` in that SDK is `batchLimitBytes`.
+  - The servers' SDK shows a server the declarations of its set-up alone, a type's members and what an extension adds to
+    another package's type among them, and what each type it declares public conforms to (`serverSDKDeclarations`): its spans
+    and its handler are given as swift-distributed-tracing's and swift-log's.
   - An admin command is named `vigil-admin`, as it is run on the box (5.5), in the documents and in what the Swift, the
     Kotlin and the shell scripts say. Not read are the harness, which runs the binary itself, checks/, the testdata
     folders, THIRD_PARTY_NOTICES.md and a file of another kind, nor a command broken over two lines in three places:
@@ -2086,8 +2178,10 @@ tests that hold it; an acceptance test is seen failing on a planted mutation bef
 dependencies are these and no other (held by the gate's manifest check, whose list a stage adds a package's URL to),
 each added by the stage that first needs it: zstd's own SwiftPM package (3), swift-syntax (6, in checks/ alone), OneRPC
 (7, in checks/ alone, which generates the API's code), OneSQLite (8), swift-collections (where an ordered accumulator is
-first written), Hummingbird 2, swift-http-types and swift-nio (named for the types of Hummingbird's and
-AsyncHTTPClient's answers that HTTP and Outbound read, and for the address of a caller in TracedServer),
+first written), Hummingbird 2, swift-http-types and swift-nio (HTTP takes its bytes, addresses, times and errors, and its channel's handlers, by which it bounds a
+body's time; Outbound the head and the bytes of AsyncHTTPClient's answers; TracedServer the address of a caller),
+swift-nio-extras (NIO's own, already built for Hummingbird: the parts of a request as they pass through a connection, by
+which HTTP bounds a body's time),
 swift-argument-parser and swift-crypto (SHA-256 of a token and a diagnostic; Apple's, already built for
 AsyncHTTPClient) (9), AsyncHTTPClient (9, in Outbound); zlib is the system's (3);
 swift-log, the language's own logging API, through which Hummingbird and NIO log, in Journal, HTTP, the executable's
@@ -2183,7 +2277,13 @@ What the server or an SDK needs is taken in this order:
    `tool-calls`, and the first tool, `logs`. Also `VigilHarness` and `AcceptanceTests`. Depends on 8.
    Tests: `aBatchSentAgainIsStoredOnce` (its lines, read with `logs`), `aLineOfAnUnknownSeverityIsLeftOut`,
    `aBurstPastTheRateLimitIsAnswered429`, `anOldSDKsBatchIsAnswered400SoItsBuildDropsIt`,
-   `aBatchPastTheBodyLimitIsRefused`, `cliMistakesAreAnsweredInTheirWords`, `aToolsCallThatIsRedirectedIsFollowedNowhere`,
+   `aBatchPastTheBodyLimitIsRefused`, `theAppsOfOneProjectFillTheirHalfOfTheRoomAndNoMore`,
+   `theAppsOfTwoProjectsFillTheirShareAlone`, `aBatchThatFindsNoRoomInItsMidstIsSentAgainLater`,
+   `slowBodiesOfTheGreatestDeclaredLengthLeaveABatchItsRoom`, `bodiesOfTheOldFormatInAnyNumberLeaveTheOthersTheirRoom`,
+   `aBodyThatIsCutOffIsANoticeAndNoFailure`, `aStopEndsThoughBodiesStall`, `aConnectionPastTheMostWaitsForAnother`,
+   `theMemoryOfAFloodOfBatchesIsItsShares`, `theWriterIsAskedOnceForAllTheCallsOfASecond`,
+   `healthAnswers429WhileAsManyCallsAsMayWaitForTheWriter`,
+   `strangersRefusalsAreALineASecond`, `cliMistakesAreAnsweredInTheirWords`, `aToolsCallThatIsRedirectedIsFollowedNowhere`,
    `aSettingServeCannotStartOnIsRefusedNamingItAndItsFix`, `aPathWrittenWrongIsRefusedAndNeverMadeAnEmptyDatabase`,
    `initNamesWhatStandsWhereTheDatabaseIsWanted`, `projectCreateNeedsAPublicURLAppsCanReach`,
    `whatVigilCreatesOnlyItsUserAndGroupRead`, `serveDeletesWhatAKilledUploadLeftAtItsStart`,
@@ -2424,7 +2524,8 @@ What the server or an SDK needs is taken in this order:
       the SDK deletes the batch), and any other change is a method of another name or a `v2` beside `v1`. Until then the
       schema changes freely, as no installed app sends it.
     - Tests: `theRunbooksQueriesRunOnADatabaseTheServerMade` (every `sql` block of RUNBOOK.md, run with the sqlite3
-      CLI on a database made through the entry points; it fails where the CLI is not installed).
+      CLI on a database made through the entry points; it fails where the CLI is not installed), and on Linux
+      RunbookCommandsTests, which gives the commands of its sections from "A stop" to "Backup" as they stand there.
     - A week after it: Android's sampled sessions (launches) are compared per release against the exit records of its
       sampled installs, which every process death leaves. Their difference should be the processes still alive or not
       yet reported; a larger one is told to the developer before an Android crash_rate finding is acted on.

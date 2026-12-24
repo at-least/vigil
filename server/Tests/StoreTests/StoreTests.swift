@@ -1597,7 +1597,7 @@ func crashRate(_ service: ServiceID) -> Regression {
 let storedFormChanged: Comment =
   """
   the JSON on the left is what a column holds now, that on the right what it held. While no server runs, no database \
-  holds the old form: write the new one in the literal. Once one runs, a value in the old form is refused or, where it may \
+  holds the old form: write the new one in the literal, and in the commit's message the line `former JSON is not read`. Once one runs, a value in the old form is refused or, where it may \
   be left out, read as nil without a word: raise schemaVersion (server/Sources/Store/Schema.swift) and write a \
   migration, or keep the label
   """

@@ -4,6 +4,8 @@ import VigilHarness
 import VigilServerWire
 import VigilWire
 
+@testable import AcceptanceFixtures
+
 // server/SPEC.md 5.1 says why a run of combining marks is cut, and where:
 // each entry a caller's text comes in by is given runs that long and held to the processor's time it takes.
 
@@ -257,7 +259,8 @@ private func escaped(_ text: String) -> String {
     #expect(answer.status == 400)
     let words = String(decoding: answer.body, as: UTF8.self)
     #expect(
-      words.contains("line 1 of the body, \(cut), is no commit's SHA"), "\(words.prefix(400))")
+      words.contains("line 1 of the body, \\\"\(cut)\\\", is no commit's SHA"),
+      "\(words.prefix(400))")
   }
 }
 

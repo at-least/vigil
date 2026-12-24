@@ -3,7 +3,6 @@ import Foundation
 import Hummingbird
 import Ingest
 import Journal
-import NIOCore
 import Service
 import VigilWire
 import VigilWireServer
@@ -26,12 +25,26 @@ actor IngestLimiter {
   }
 }
 
-/// The batches sent to /v1/batches answered since the journal last said them: `serve` owns the one count.
-actor OldFormatRefusals {
-  private var tally = RefusalTally()
+/// The refusals that whoever likes makes as many of as they like, each kind with a line a second at most: `serve` owns the
+/// one count of each.
+actor StrangersCalls {
+  enum Kind: Hashable {
+    /// A batch sent to `oldFormatPath`.
+    case oldFormat
+    case body(BodyNotRead.Message)
+    case noRoom(BodyShare)
+    /// `path` is one of vigil's own, nil of what is none of them, and `project` the one the caller's key is of, never one
+    /// that the request names: whoever likes makes no kind more. None hides the refusal of another route, nor a 403 that
+    /// names another project. A 401 names nobody, so on one route a stranger's may stand for a release step's or another app's.
+    case refused(Refused.Message, status: Int, path: String?, project: String?)
+  }
 
-  func count(at second: Int64) -> Int? {
-    tally.count(at: second)
+  // lookup: a kind's tally, one for each kind there is: vigil's routes and its projects bound them
+  private var tallies: [Kind: RefusalTally] = [:]
+
+  /// Counts a refusal answered in `second`, and answers the count to journal unless a line of that second said one.
+  func count(_ kind: Kind, at second: Int64) -> Int? {
+    tallies[kind, default: RefusalTally()].count(at: second)
   }
 }
 
@@ -40,25 +53,31 @@ actor OldFormatRefusals {
 let sendRecordsPath = "/" + API.SendRecords.path
 let getSettingsPath = "/" + API.GetSettings.path
 
+/// The route of an SDK from before `SendRecords`.
+let oldFormatPath = "/v1/batches"
+
 extension Routes {
   /// The route an installed build of an SDK before `SendRecords` still sends to. Such an SDK drops a batch on 400 alone
   /// and sends it again for good on any other answer, a 401 or a 404 among them, so the 400 comes before the key is
   /// read.
   func refuseOldFormat(_ request: Request) async -> Response {
-    // the body is read to its end, unused: HttpURLConnection, still writing a queue of megabytes when the answer
-    // closes the connection, throws, which that SDK takes as a failed send and tries again
+    // the body is read to its end, each part dropped as it comes: HttpURLConnection, still writing a queue of megabytes
+    // when the answer closes the connection, throws, which that SDK takes as a failed send and tries again
     do {
-      _ = try await request.body.collect(upTo: batchLimitBytes)
+      try await bodies.dropping(request, upTo: batchLimitBytes, of: .oldFormat)
     } catch {
-      // past the limit every SDK holds a batch to, or cut off: the answer is the same
+      // the answer is the same, and the journal says how the body ended, which is all that `dropping` throws
+      if let end = error as? BodyEnd {
+        await say(end, path: request.uri.path)
+      }
     }
-    if let answered = await oldFormat.count(at: clock().rawValue / 1_000_000) {
+    if let answered = await strangersCalls.count(.oldFormat, at: clock().rawValue / 1_000_000) {
       journal(OldFormatRefused(answered: answered))
     }
     return APIError(
       status: .badRequest, code: .invalid,
       detail:
-        "/v1/batches is no route vigil takes: the batch is dropped. This build of the app holds a vigil "
+        "\(oldFormatPath) is no route vigil takes: the batch is dropped. This build of the app holds a vigil "
         + "SDK before its current tag, which sends to \(sendRecordsPath)"
     ).response
   }
@@ -71,13 +90,14 @@ extension Routes {
     guard let key = bearer(request) else {
       throw APIError(
         status: .unauthorized, code: .notAuthorized,
-        detail: "send the project's ingest key as Authorization: Bearer <key>")
+        detail: "send the project's ingest key as Authorization: Bearer <key>", isAStrangers: true)
     }
     guard let (project, kind) = try await service.project(ingestKey: key) else {
       throw APIError(
         status: .unauthorized, code: .notAuthorized,
         detail:
-          "the ingest key is no project's: vigil-admin key list <project> names a project's keys")
+          "the ingest key is no project's: vigil-admin key list <project> names a project's keys",
+        isAStrangers: true)
     }
     // only a project's servers' environments hold a server key, and every app binary holds an app key
     guard kind == wanted else {
@@ -91,9 +111,10 @@ extension Routes {
             + "holds it: start the server's SDK with the server key vigil-admin key list \(project.slug) names, or "
             + "vigil-admin key create \(project.slug) --kind server makes"
         }
-      var refusal = APIError(status: .forbidden, code: .forbidden, detail: detail)
-      refusal.project = project.slug
-      throw refusal
+      // an app's key is in every copy of the app, and this refusal comes before the rate limit
+      throw APIError(
+        status: .forbidden, code: .forbidden, detail: detail, project: project.slug,
+        isAStrangers: true)
     }
     switch await limiter.admit(
       IngestLimiter.Caller(project: project.id, kind: kind), at: time.rawValue / 1_000_000)
@@ -114,20 +135,21 @@ extension Routes {
     let time = clock()
     let project = try await admitCaller(request, kind: .app, at: time)
     return try await naming(project: project.slug) {
-      let body = try await readBatch(request)
-      let answer = await oneRPCAnswer(
-        verb: request.method.rawValue, path: request.uri.path, body: body,
-        signedOut: NoSignedOutMethod(), signedIn: IngestHandler(routes: self, time: time)
-      ) { call throws(BatchFailure) in await call(project) }
-      switch answer.outcome {
-      case .output:
-        return jsonResponse(.ok, answer.response.body)
-      case .failed(_, .refused(let refusal)):
-        throw refusal
-      case .failed(_, .unexpected(let error)):
-        throw error
-      case .unanswered(let unanswered):
-        throw APIError(unanswered)
+      try await withBatch(of: request, owner: .app(of: project.id)) { body in
+        let answer = await oneRPCAnswer(
+          verb: request.method.rawValue, path: request.uri.path, body: body,
+          signedOut: NoSignedOutMethod(), signedIn: IngestHandler(routes: self, time: time)
+        ) { call throws(BatchFailure) in await call(project) }
+        switch answer.outcome {
+        case .output:
+          return jsonResponse(.ok, answer.response.body)
+        case .failed(_, .refused(let refusal)):
+          throw refusal
+        case .failed(_, .unexpected(let error)):
+          throw error
+        case .unanswered(let unanswered):
+          throw APIError(unanswered)
+        }
       }
     }
   }
@@ -140,40 +162,51 @@ extension Routes {
         + "meta.retry_after_seconds", retryAfterSeconds: 1)
   }
 
-  /// The body's JSON, inflated when gzipped, at most `batchLimitBytes` either way.
-  func readBatch(_ request: Request) async throws -> Data {
-    let tooLarge = APIError(
-      status: .badRequest, code: .invalid,
-      detail:
-        "the batch is past the \(batchLimitBytes)-byte limit, which every SDK holds a batch to: "
-        + "drop it")
-    let bytes: [UInt8]
-    do {
-      bytes = Array(try await request.body.collect(upTo: batchLimitBytes).readableBytesView)
-    } catch is NIOTooManyBytesError {
-      throw tooLarge
-    }
+  /// Answers a batch or a settings call by its body's JSON, inflated when gzipped, at most `batchLimitBytes` either way.
+  /// What it inflates to takes its room too, by the size its gzip says, before a byte of it is made.
+  func withBatch(
+    of request: Request, owner: BodyOwner, _ answer: (Data) async throws -> Response
+  ) async throws -> Response {
+    let isGzip: Bool
     switch request.headers[.contentEncoding] {
-    case nil:
-      return try decodableJSON(Data(bytes), .batchAsSent)
-    case let encoding? where isWord("identity", encoding):
-      return try decodableJSON(Data(bytes), .batchAsSent)
-    case let encoding? where isWord("gzip", encoding):
-      let inflated: [UInt8]
-      do {
-        inflated = try gunzip(bytes, limit: batchLimitBytes)
-      } catch .pastLimit {
-        throw tooLarge
-      } catch .notGzip(let detail) {
-        throw APIError(
-          status: .badRequest, code: .invalid, detail: "the body is not gzip: \(detail)")
-      }
-      return try decodableJSON(Data(inflated), .batchInflated)
+    case nil: isGzip = false
+    case let encoding? where isWord("identity", encoding): isGzip = false
+    case let encoding? where isWord("gzip", encoding): isGzip = true
     case let other?:
       throw APIError(
         status: .unsupportedMediaType, code: .unsupportedMediaType,
-        detail: "Content-Encoding \(other) is not taken: send gzip or a plain body")
+        detail: "Content-Encoding \(shownArgument(other)) is not taken: send gzip or a plain body")
     }
+    let pastLimit =
+      "the batch is past the \(batchLimitBytes)-byte limit, which every SDK holds a batch to: drop it"
+    return try await withBody(
+      of: request, upTo: batchLimitBytes, owner: owner, pastLimit: pastLimit
+    ) { body in
+      guard isGzip else { return try await answer(try decodableJSON(body, .batchAsSent)) }
+      let size: Int
+      do throws(NotGzip) {
+        size = try inflatedSize(of: body)
+      } catch {
+        throw APIError(error)
+      }
+      guard size <= batchLimitBytes else { throw BodyEnd.pastLimit }
+      return try await bodies.room.holding(size, of: owner) { _ in
+        let inflated: Data
+        do throws(NotGzip) {
+          inflated = try gunzip(body, to: size)
+        } catch {
+          throw APIError(error)
+        }
+        return try await answer(try decodableJSON(inflated, .batchInflated))
+      }
+    }
+  }
+}
+
+extension APIError {
+  init(_ refusal: NotGzip) {
+    self.init(
+      status: .badRequest, code: .invalid, detail: "the body is not gzip: \(refusal.why)")
   }
 }
 
@@ -239,8 +272,9 @@ struct IngestHandler: OneRPCSignedInHandler {
         for: plan, project: project.id, now: time)
       journal(
         SettingsAnswered(
-          project: project.slug, service: plan.service.rawValue, version: plan.release.version,
-          build: plan.release.build, counts: plan.counts, deploy: deploy?.rawValue))
+          project: project.slug, service: plan.service.rawValue,
+          version: CallersText(plan.release.version),
+          build: CallersText(plan.release.build), counts: plan.counts, deploy: deploy?.rawValue))
       return API.GetSettings.Output(settings: wire(settings))
     } catch {
       throw .unexpected(error)
@@ -271,7 +305,7 @@ extension APIError {
   init(_ refusal: IngestRefusal) {
     switch refusal {
     case .notAUUID(let parameter, let value):
-      self = .parameter(.invalid, parameter, "\(parameter) is \(value), not a UUID")
+      self = .parameter(.invalid, parameter, "\(parameter) is \(shownArgument(value)), not a UUID")
     case .timeOutOfRange(let parameter, let date):
       self = .parameter(
         .invalid, parameter,
@@ -301,7 +335,8 @@ extension APIError {
           + "GetSettings answers")
     case .notAnID(let parameter, let value, let hexDigits):
       self = .parameter(
-        .invalid, parameter, "\(parameter) is \(value), not \(hexDigits) lowercase hex digits")
+        .invalid, parameter,
+        "\(parameter) is \(shownArgument(value)), not \(hexDigits) lowercase hex digits")
     case .halfASpan(let parameter):
       self = .parameter(
         .invalid, parameter,
@@ -346,14 +381,14 @@ extension APIError {
     case .notAServersName(let parameter, let value):
       self = .parameter(
         .invalid, parameter,
-        "\(parameter) is \(value): a server is named with a lower-case letter, then lower-case letters, digits and "
+        "\(parameter) is \(shownArgument(value)): a server is named with a lower-case letter, then lower-case letters, digits and "
           + "hyphens, at most \(maxNameLength), and never "
           + AppPlatform.allCases.map(\.rawValue).joined(separator: " or ") + ", which name the apps"
       )
     case .unknownWord(let parameter, let value, let known):
       self = .parameter(
         .invalid, parameter,
-        "\(parameter) is \(value), which this server does not know: it takes \(known.joined(separator: ", "))"
+        "\(parameter) is \(shownArgument(value)), which this server does not know: it takes \(known.joined(separator: ", "))"
       )
     }
   }
@@ -402,8 +437,8 @@ struct SettingsAnswered: JournalEvent {
   var msg = "settings: answered"
   var project: String
   var service: String
-  var version: String
-  var build: String
+  var version: CallersText
+  var build: CallersText
   var counts: Bool
   var deploy: Int64?
 }
@@ -415,11 +450,11 @@ struct IngestAlreadyStored: JournalEvent {
   var batch: String
 }
 
-/// Batches sent to /v1/batches, each answered 400: one line a second at most.
+/// Batches sent to `oldFormatPath`, each answered 400: one line a second at most.
 struct OldFormatRefused: JournalEvent {
   var level: JournalLevel { .notice }
   var msg = "ingest: old format refused"
-  var path = "/v1/batches"
+  var path = oldFormatPath
   var status = 400
   /// How many were answered since the line before this one.
   var answered: Int

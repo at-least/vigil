@@ -2,13 +2,7 @@ import Foundation
 import Testing
 import VigilHarness
 
-/// The `sql` blocks of RUNBOOK.md, in its order.
-func runbookQueries() throws -> [String] {
-  let runbook = try String(contentsOf: checkout.appending(path: "RUNBOOK.md"), encoding: .utf8)
-  return runbook.components(separatedBy: "```sql\n").dropFirst().compactMap {
-    $0.components(separatedBy: "```").first
-  }
-}
+@testable import AcceptanceFixtures
 
 /// RUNBOOK.md's queries are what an operator runs on the box when something is wrong: each runs here with the
 /// sqlite3 CLI on a database the server made (two deploys, a finding fixed and gone stale, an unsymbolicated crash,

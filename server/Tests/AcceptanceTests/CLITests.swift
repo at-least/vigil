@@ -2,6 +2,8 @@ import Foundation
 import Testing
 import VigilHarness
 
+@testable import AcceptanceFixtures
+
 @Test func cliMistakesAreAnsweredInTheirWords() async throws {
   try await withServer { server in
     _ = try await createProject(server, "shop")
@@ -147,5 +149,105 @@ import VigilHarness
         #expect(calls.isEmpty, "\(calls)")
       }
     }
+  }
+}
+
+/// The key is a line of the input, as a program's words are every user's of the machine to read.
+@Test func aKeyIsRevokedByItsInput() async throws {
+  try await withServer { server in
+    let key = try await createProject(server, "shop")
+    func revoke(_ input: String) throws -> (end: ChildEnd, text: String) {
+      try outcome(
+        [
+          "bash", "-c", "printf '%s' \"$GIVEN\" | \"$1\" key revoke", "bash",
+          checkout.appending(path: "server/.build/debug/vigil").path,
+        ],
+        environment: [
+          "GIVEN": input, "DATABASE_PATH": server.folder.appending(path: "vigil.db").path,
+          "BLOB_DIR": server.folder.appending(path: "blobs").path,
+        ])
+    }
+    let none = try revoke("")
+    #expect(none.end == .exited(2), "\(none.text)")
+    #expect(none.text.contains("no key is on the input"), "\(none.text)")
+    // one among the words is refused, and neither taken as the key nor said again
+    let among = try await server.run(["key", "revoke", key])
+    #expect(among.end == .exited(2))
+    #expect(among.stderr.contains("takes the key as a line of its input"), "\(among.stderr)")
+    #expect(!among.stderr.contains(key), "\(among.stderr)")
+    #expect(try await sendRecords(server, key: key, try makeBatch(start: true)).status == 200)
+
+    #expect(!none.text.contains("Type the key"), "\(none.text)")
+    let help = try await server.run(["key", "revoke", "--help"])
+    #expect(help.stdout.contains("From another machine it is run by `ssh -t`"), "\(help.stdout)")
+    // a second key that nobody hears of would go on working
+    let other = String(repeating: "f", count: 64)
+    for (input, said) in [
+      ("\(key)\n\(other)\n", "more than one line of the input holds something"),
+      ("\(key)\n\n \(other)", "more than one line of the input holds something"),
+      ("\n\(key)\n", "the first line of the input is empty"),
+      ("\(key)\(key)\(key)\n", "the input is longer than a key, which has 64 characters"),
+      ("\(other)0", "no project has the key that was given, of 65 characters, and a key has 64"),
+    ] {
+      let refused = try revoke(input)
+      #expect(refused.end == .exited(2), "\(refused.text)")
+      #expect(refused.text.contains(said), "\(refused.text)")
+      #expect(refused.text.contains("Nothing was revoked"), "\(refused.text)")
+      #expect(!refused.text.contains(key), "\(refused.text)")
+      #expect(!refused.text.contains(other), "\(refused.text)")
+    }
+    #expect(try await sendRecords(server, key: key, try makeBatch(start: true)).status == 200)
+    let revoked = try revoke("  \(key) \r\n\n")
+    #expect(revoked.end == .exited(0), "\(revoked.text)")
+    #expect(try await sendRecords(server, key: key, try makeBatch(start: true)).status == 401)
+  }
+}
+
+/// An input with no end is refused by its first page, and is not read into memory.
+@Test func anInputWithoutAnEndIsNoKey() throws {
+  let ran = try outcome([
+    "bash", "-c", #"ulimit -t 20; "$1" key revoke < /dev/zero"#, "bash",
+    checkout.appending(path: "server/.build/debug/vigil").path,
+  ])
+  #expect(ran.end == .exited(2), "\(ran.text)")
+  #expect(ran.text.contains("the input is longer than a key"), "\(ran.text)")
+}
+
+/// Without a word of its own the command would stand at a terminal as if it hung. The key is taken at its line's end, and
+/// Ctrl-D ends the question.
+@Test(
+  .enabled(if: isLinux, "the terminal is made by util-linux's script, whose words are not macOS's"))
+func aKeyIsAskedForAtATerminal() async throws {
+  try await withServer { server in
+    let key = try await createProject(server, "shop")
+    func typed(_ given: String) throws -> (end: ChildEnd, text: String) {
+      try outcome(
+        [
+          "bash", "-c",
+          // the terminal stays open after what is typed, as a person's does
+          #"{ printf "$GIVEN"; sleep 5; } | script --quiet --return --command '"$VIGIL" key revoke' /dev/null"#,
+        ],
+        environment: [
+          "GIVEN": given, "VIGIL": checkout.appending(path: "server/.build/debug/vigil").path,
+          "DATABASE_PATH": server.folder.appending(path: "vigil.db").path,
+          "BLOB_DIR": server.folder.appending(path: "blobs").path,
+        ])
+    }
+    let ended = try typed(#"\004"#)
+    #expect(ended.end == .exited(2), "\(ended.text)")
+    #expect(ended.text.contains("no key is on the input"), "\(ended.text)")
+    #expect(ended.text.contains("Ctrl-D, and not Ctrl-C, ends this and revokes"), "\(ended.text)")
+    // the first hands on what was typed, and the second ends it
+    let halfway = try typed(key + #"\004\004"#)
+    #expect(halfway.end == .exited(2), "\(halfway.text)")
+    #expect(halfway.text.contains("the line was not ended by Enter"), "\(halfway.text)")
+    #expect(try await sendRecords(server, key: key, try makeBatch(start: true)).status == 200)
+
+    // what is typed after the line is the shell's
+    let ran = try typed(key + #"\nls\n"#)
+    #expect(ran.end == .exited(0), "\(ran.text)")
+    #expect(ran.text.contains("Type the key to revoke, and then Enter. "), "\(ran.text)")
+    #expect(ran.text.contains("vigil-admin key list <project>"), "\(ran.text)")
+    #expect(try await sendRecords(server, key: key, try makeBatch(start: true)).status == 401)
   }
 }

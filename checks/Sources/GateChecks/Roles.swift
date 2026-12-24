@@ -30,6 +30,7 @@ public enum Role {
     "https://github.com/facebook/zstd.git", "https://github.com/at-least/one-sqlite.git",
     "https://github.com/hummingbird-project/hummingbird.git",
     "https://github.com/apple/swift-nio.git",
+    "https://github.com/apple/swift-nio-extras.git",
     "https://github.com/apple/swift-http-types.git",
     "https://github.com/apple/swift-argument-parser.git",
     "https://github.com/swift-server/async-http-client.git",
@@ -48,6 +49,10 @@ public enum Role {
   public static let http = "HTTP"
   public static let outbound = "Outbound"
   public static let acceptanceTests = "AcceptanceTests"
+  /// The acceptance tests that need VigilSDK or a simulator, which macOS alone builds and lists.
+  static let macAcceptanceTests = "MacAcceptanceTests"
+  /// What the acceptance tests of both targets send, ask and wait for: tests' files, though no test stands in them.
+  public static let acceptanceFixtures = "AcceptanceFixtures"
   /// The one target that runs a program: the built vigil binary and a test's commands, by posix_spawn.
   public static let harness = "VigilHarness"
   /// A server as a user's is, with Hummingbird and the servers' SDK, which the harness runs beside vigil: it is no part of
@@ -62,10 +67,15 @@ public enum Role {
   static let tracedServerTakesNoOther =
     "TracedServer takes only \(tracedServerMayTake.sorted().joined(separator: " and ")), as the user's server it stands "
     + "for does, and is no part of vigil: remove the other"
-  /// VigilSDK and VigilServer are an app's and a server's client of the same HTTP surface, Tracing what the second is
-  /// called by, and the two wires are the bodies' types.
-  public static let acceptanceTestsMayTake: Set<String> = [
-    "Tracing", "VigilHarness", "VigilSDK", "VigilServer", "VigilServerWire", "VigilWire",
+  /// What each target of the acceptance tests may take. VigilSDK and VigilServer are an app's and a server's client of the
+  /// same HTTP surface, Tracing what the second is called by, and the two wires are the bodies' types.
+  // lookup: a target's by its name
+  static let acceptanceTargetsMayTake: [String: Set<String>] = [
+    acceptanceTests: [
+      acceptanceFixtures, "Tracing", harness, "VigilServer", "VigilServerWire", "VigilWire",
+    ],
+    macAcceptanceTests: [acceptanceFixtures, harness, "VigilSDK", "VigilWire"],
+    acceptanceFixtures: [harness, "VigilWire"],
   ]
 }
 

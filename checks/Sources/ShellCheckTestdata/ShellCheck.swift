@@ -1,10 +1,11 @@
 import ProcessRunner
 
 /// Refuses what ShellCheck finds in the scripts git lists in the testdata folders of `repository`, with its text;
-/// answers how many it read.
-func shellCheckTestdata(of repository: String) throws -> Int {
+/// answers how many it read. git is started with `environment`.
+func shellCheckTestdata(of repository: String, environment: ProgramEnvironment) throws -> Int {
   let scripts = try answer(
-    ["git", "ls-files", "server/testdata/*.sh", "sdk/testdata/*.sh"], in: repository
+    ["git", "ls-files", "server/testdata/*.sh", "sdk/testdata/*.sh"], in: repository,
+    environment: environment
   ).split(separator: "\n").map(String.init)
   guard !scripts.isEmpty else {
     throw Refused(

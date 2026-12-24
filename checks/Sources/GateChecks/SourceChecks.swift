@@ -19,7 +19,8 @@ public struct SourceFile: Sendable {
 /// The syntax checks of server/SPEC.md section 7: imports, the transaction escapes, a for-in over a FileManager
 /// enumerator, a closure in a macro's argument inside a closure and a program run outside the harness in every file;
 /// Dictionary types and `JSONEncoder()` in sources; clock reads and a network call in a decision target's sources;
-/// a loop that does not draw from its budget in a budgeted reader's sources. `manifest` is the package's that declares
+/// a loop that does not draw from its budget in a budgeted reader's sources; a request's body read in HTTP outside its
+/// one reader. `manifest` is the package's that declares
 /// the file's target, read from `manifestPath`, which a refused import names.
 public func check(_ file: SourceFile, in manifest: Manifest, at manifestPath: String) -> [Finding] {
   guard !isOneRPCGenerated(file) else { return [] }
@@ -144,6 +145,9 @@ private let programCalls: Set<String> = [
 /// Foundation's type that runs a program, by its name on each platform.
 private let programTypes: Set<String> = ["Process", "NSTask"]
 
+/// The one file of HTTP that reads a request's body.
+private let bodiesFile = "Bodies.swift"
+
 /// What reaches the network with no import the import check refuses: Foundation's own client on macOS, and the C
 /// library's sockets.
 private let networkTypes: Set<String> = ["URLSession"]
@@ -162,6 +166,8 @@ private final class Checker: SyntaxVisitor {
   let converter: SourceLocationConverter
   var findings: [Finding] = []
   var markedHolders: Set<SyntaxIdentifier> = []
+  /// The names of a request: the parameters of that type so far in the file, and the name they mostly have.
+  var requestNames: Set<String> = ["request"]
   /// The names bound to a FileManager enumerator so far in the file.
   var enumeratorNames: Set<String> = []
 
@@ -355,6 +361,18 @@ private final class Checker: SyntaxVisitor {
     if node.base == nil {
       return .visitChildren
     }
+    let base = node.base?.trimmedDescription ?? ""
+    let isARequestsBody =
+      name == "body" && (requestNames.contains(base) || base.hasSuffix(".request"))
+    if isSource, file.target == Role.http, isARequestsBody || name == "collect",
+      !file.path.hasSuffix("/\(bodiesFile)")
+    {
+      refuse(
+        node,
+        "\(node.trimmedDescription) reads a request's body beside \(bodiesFile), whose one reader bounds its bytes, its "
+          + "time and the room it takes, and tells one cut off from a whole one: take it by "
+          + "withBody(of:upTo:share:pastLimit:_:), or by file(of:upTo:pastLimit:) a symbol file")
+    }
     refuseType(named: name, at: node)
     if isDecision {
       let base = node.base.flatMap(typeName)
@@ -374,6 +392,13 @@ private final class Checker: SyntaxVisitor {
     {
       refuseClock(node, ".now")
     }
+  }
+
+  override func visit(_ node: FunctionParameterSyntax) -> SyntaxVisitorContinueKind {
+    if node.type.trimmedDescription == "Request" {
+      requestNames.insert((node.secondName ?? node.firstName).text)
+    }
+    return .visitChildren
   }
 
   override func visit(_ node: PatternBindingSyntax) -> SyntaxVisitorContinueKind {

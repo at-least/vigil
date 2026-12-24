@@ -3,38 +3,7 @@ import Testing
 import VigilHarness
 import VigilWire
 
-/// Waits until the worker has read every stored report. The last one's journal line comes after its read is stored, so a
-/// test that reads the line waits for it (`waitForJournal`).
-func waitForTheWorker(_ server: Server) async throws {
-  guard try await becomesTrue({ try await health(server).hasPrefix("ok, 0 reports waiting") })
-  else {
-    throw HarnessError(
-      description: "reports still wait after \(waitedBeforeGivingUp): \(try server.journal())")
-  }
-}
-
-/// Waits until no report waits and none's read failed: a failed read due again is read by the worker after the start's
-/// passes, which do not wait for it.
-func waitForTheFailedReads(_ server: Server) async throws {
-  guard try await becomesTrue({ try await health(server) == "ok, 0 reports waiting\n" }) else {
-    throw HarnessError(
-      description: "a read still fails after \(waitedBeforeGivingUp): \(try server.journal())")
-  }
-}
-
-private func health(_ server: Server) async throws -> String {
-  String(decoding: try await server.send(.get, "/health").body, as: UTF8.self)
-}
-
-/// Waits for `count` journal lines holding `text`.
-func waitForJournal(_ server: Server, _ text: String, count: Int = 1) async throws {
-  guard try await becomesTrue({ try server.journal().count { $0.contains(text) } >= count }) else {
-    throw HarnessError(
-      description:
-        "fewer than \(count) journal lines hold \(text) after \(waitedBeforeGivingUp): \(try server.journal())"
-    )
-  }
-}
+@testable import AcceptanceFixtures
 
 /// A native crash's exit record, its tombstone the recorded one, of the process `pid`.
 func nativeCrash(pid: Int32) throws -> API.AndroidExit {

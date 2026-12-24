@@ -39,14 +39,17 @@ public struct RepositoryFile: Sendable {
 /// is tested with the packages the server is built with, the two SDKs
 /// offer one surface, a value written in two files is one in both, no document gives a constant's value, texts point at
 /// what exists, RUNBOOK.md lists the journal's lines and the settings as the server has them, the servers' SDK shows a
-/// server its set-up alone, an admin command is named as it is run, and a test makes nothing in the temporary folder but
-/// by its package's one way.
+/// server its set-up alone, an admin command is named as it is run, no key stands in a program's words, a test makes nothing in the temporary folder but
+/// by its package's one way, a test that Linux leaves out is in a target that macOS runs, and the iOS app's test says how the
+/// app is built as the gate builds it.
 public func check(_ files: [RepositoryFile]) async -> [Finding] {
   let checks: [@Sendable ([RepositoryFile]) -> [Finding]] = [
     ownerMarks, otherSymbolFileNames, unnoticedPorts, accountsInFixtures, sentryInBuildFiles,
     sdkDependencies, serverSDKPins, gateDependencies, sdkSurfaces, swiftLimits, sharedValueChecks,
-    constantsInDocuments, danglingPointers, runbook, serverSDKSurface, adminCommands,
-    testFolders, swiftSDKWaits, hazardNumbers,
+    constantsInDocuments, danglingPointers, runbook,
+    { serverSDKSurface($0, setUp: serverSDKDeclarations) }, adminCommands,
+    testFolders, swiftSDKWaits, hazardNumbers, keysInWords,
+    testsThatRunNowhere, buildOfTheIOSApp,
   ]
   // side by side: one after another they took 1.6 s of the gate
   return await withTaskGroup(of: (Int, [Finding]).self) { group in
@@ -236,6 +239,183 @@ func otherSymbolFileNames(_ files: [RepositoryFile]) -> [Finding] {
       ))
   }
   return findings
+}
+
+// MARK: - Keys in a program's words
+
+/// A program's words are every user's of the machine to read while it runs, so no text shows or runs one with a key or a
+/// token among them: an `Authorization` header as a word of `-H`, or kept in a variable or first in a list, from where it
+/// becomes one; curl's own word for a token; and a key's variable that is set among the words of another program.
+///
+/// It reads one line, and those that a `\` joins to it, up to `longestLine` before the variable, and knows no shell. So it
+/// does not tell a header that a function takes and gives on, a list of words that goes on over lines, a key's variable by
+/// another name, one that another program than those of `programsThatSet` is given, or a program whose name stands in a
+/// variable; and `environment:` anywhere before the variable clears it.
+///
+/// It may refuse a sound line too, as it takes neither `$(…)`, `` `…` ``, `>(…)` nor `{ …; }` for a command of its own, and
+/// a word that is a program's name for that program wherever the command has it. Such a line is written in two: the inner
+/// command first, on a line of its own, its output kept in a file or a variable that the second one takes.
+func keysInWords(_ files: [RepositoryFile]) -> [Finding] {
+  let why =
+    "puts a key in a program's words, which every user of the machine can read while it runs: "
+  let inAFile =
+    ": give curl the header in a file, as bash does by -H @<(printf 'Authorization: Bearer %s\\n' \"$VIGIL_TOKEN\"), or on "
+    + "its input by -H @-"
+  // in two parts, as this file is read by the check too
+  let ofCurl = "--oauth2" + "-bearer"
+  let read = files.filter { !$0.isRecordedOrOthers }
+  var findings: [Finding] = []
+  for file in read {
+    let headers = file.bytes.offsets(of: "authorization:", foldingCase: true).compactMap { start in
+      wayToBeAWord(headerAt: start, in: file.bytes).map { (start, $0 + inAFile) }
+    }
+    let tokens = file.bytes.offsets(of: ofCurl).map {
+      ($0, "a token is curl's \(ofCurl)" + inAFile)
+    }
+    let variables = ["VIGIL_TOKEN", "VIGIL_KEY"].flatMap { name in
+      file.bytes.offsets(of: name + "=").compactMap { start in
+        programWhoseWordsSet(name, at: start, in: file.bytes).map {
+          (
+            start,
+            "\(name) is set among the words of \($0.program): write \($0.fix(name))"
+          )
+        }
+      }
+    }
+    findings += (headers + tokens + variables).map {
+      finding(file.path, file.bytes.line(of: $0.0), why + $0.1)
+    }
+  }
+  if read.count < 100 {
+    findings.append(
+      Finding(
+        place: "git ls-files",
+        message:
+          "names \(read.count) files, want the documents, the scripts and the sources, so the check of keys in a "
+          + "program's words reads too little: run RunGateChecks from the repository's root"))
+  }
+  return findings
+}
+
+/// How the header that begins at `start` is a program's word, or is to be one; nil where it is none.
+private func wayToBeAWord(headerAt start: Int, in bytes: [UInt8]) -> String? {
+  let before = String(decoding: bytes[..<start].suffix(40), as: UTF8.self)
+  if before.contains(/(?:^|[\s"'\[(,])(?:-\w*H|--header)["']?,?[\s=\\]*(?:\$?["'])?$/) {
+    return "a header is a word of -H"
+  }
+  let after = String(
+    decoding: bytes[start...].dropFirst("authorization:".count).prefix(10), as: UTF8.self)
+  guard after.contains(/^\\?\s*bearer/.ignoresCase()),
+    before.contains(/(?:[^=!]=\s*(?:\$?["'])?|\[\s*["']|=\(\s*(?:\$?["'])?)$/)
+  else { return nil }
+  return "a header is kept in a variable or a list, from where it becomes a word"
+}
+
+/// A program that sets a variable for another by its words, or has a shell run them.
+private struct ProgramThatSets: Sendable {
+  let program: String
+  /// How the variable of a name is handed on instead, with the program's words free of it.
+  let fix: @Sendable (_ name: String) -> String
+}
+
+private let programsThatSet = [
+  ProgramThatSets(program: "env") { "\($0)=… <program>" },
+  ProgramThatSets(program: "docker") { "\($0)=… docker run -e \($0) …" },
+  ProgramThatSets(program: "sudo") { "\($0)=… sudo --preserve-env=\($0) <program>" },
+  // what -E sets is a property of the unit, which every user can read
+  ProgramThatSets(program: "systemd-run") {
+    "systemd-run -p EnvironmentFile=<a file that root alone reads and that sets \($0)> <program>"
+  },
+  // its own environment stays on this machine
+  ProgramThatSets(program: "ssh") {
+    "in bash: ssh <host> 'IFS= read -r \($0) && export \($0) && <program>' <<<\"$\($0)\""
+  },
+]
+
+/// A line is read from its start, and from this many bytes before the variable where it is longer, which none is that
+/// anybody wrote.
+private let longestLine = 1 << 16
+
+/// The program among whose words the variable `name` is set at `start`; nil where it is set for the program itself.
+private func programWhoseWordsSet(_ name: String, at start: Int, in bytes: [UInt8])
+  -> ProgramThatSets?
+{
+  let (lineEnd, backslash) = (UInt8(ascii: "\n"), UInt8(ascii: "\\"))
+  var first = start
+  while first > 0, start - first < longestLine,
+    bytes[first - 1] != lineEnd || (first > 1 && bytes[first - 2] == backslash)
+  { first -= 1 }
+  let line = String(decoding: bytes[first..<start], as: UTF8.self).replacing("\\\n", with: " ")
+  let value = String(
+    decoding: bytes[start...].dropFirst(name.utf8.count + 1).prefix(8), as: UTF8.self)
+  return programThatSets(after: line, value: value)
+}
+
+/// The program whose words the end of `before` stands in, where `value` comes next. A value that the shell which reads
+/// this line hands on as it stands, in single quotes or behind a `\`, is judged as the shell reads it that it is handed to.
+private func programThatSets(after before: String, value: String) -> ProgramThatSets? {
+  var quote: Character?
+  // what follows the last separator that is not quoted, and what follows the quote that is open
+  var command = before.startIndex
+  var quoted = before.startIndex
+  // the command that a `<(` stands in, which goes on after its `)`
+  var outer: String.Index?
+  // whether the word of a `<<<` is being read, which is the input and no word
+  var isInput = false
+  var at = before.startIndex
+  while at < before.endIndex {
+    let next = before.index(after: at)
+    let rest = before[at...]
+    switch (before[at], quote) {
+    case ("\\", nil), ("\\", "\""):
+      at = next < before.endIndex ? before.index(after: next) : next
+      continue
+    case ("'", nil), ("\"", nil): (quote, quoted) = (before[at], next)
+    case (let ending, let open?) where ending == open: quote = nil
+    case ("<", nil) where rest.hasPrefix("<<<"):
+      isInput = true
+      at = rest.dropFirst(3).firstIndex { $0 != " " } ?? before.endIndex
+      continue
+    case ("<", nil) where rest.hasPrefix("<("):
+      (outer, command) = (command, before.index(after: next))
+    case (")", nil):
+      if let resumed = outer { (command, outer) = (resumed, nil) }
+    case (" ", nil): isInput = false
+    case (";", nil), ("|", nil): (command, isInput) = (next, false)
+    // no `>&`, `<&` or `&>`, and no `&output` of Swift's
+    case ("&", nil)
+    where !(before[..<at].last.map { "<>".contains($0) } ?? false)
+      && (before[next...].first.map { " &".contains($0) } ?? true):
+      (command, isInput) = (next, false)
+    default: break
+    }
+    at = next
+  }
+  guard !isInput else { return nil }
+  if quote == "'", value.contains(/^[\\"]*\$/) {
+    return programThatSets(after: String(before[quoted...]), value: value)
+  }
+  if quote == "\"", value.contains(/^(?:\\")?\\\$/) {
+    return programThatSets(
+      after: unescaped(String(before[quoted...])), value: unescaped(value))
+  }
+  let words = String(before[command...])
+  // what a function is given as the environment is no word
+  guard !words.contains("environment:") else { return nil }
+  // a name before `:` or `=` is a variable's or an argument's
+  for word in words.matches(of: /(?:^|[^.\w])([a-z]+(?:-run)?)\b(?!\s*[:=])/) {
+    if let known = programsThatSet.first(where: { $0.program == word.output.1 }) { return known }
+  }
+  // an option may take a word of its own, as `-o pipefail` does
+  let ofAShell =
+    /(?:^|[^.\w])((?:ba|da|z|k)?sh)\b["',\s]+(?:[-+]+\w[\w-]*["',\s]+(?:[^\-+\s"',][^\s"',]*["',\s]+)?)*-\w*c\b/
+  guard let shell = words.firstMatch(of: ofAShell).map({ String($0.output.1) }) else { return nil }
+  return ProgramThatSets(program: shell) { "\($0)=… \(shell) -c '<program>'" }
+}
+
+/// What double quotes make of `text`.
+private func unescaped(_ text: String) -> String {
+  text.replacing(/\\([\\"$`])/) { $0.output.1 }
 }
 
 // MARK: - The notices

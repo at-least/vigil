@@ -3,6 +3,8 @@ import Testing
 import VigilHarness
 import VigilWire
 
+@testable import AcceptanceFixtures
+
 // server/SPEC.md 4 (`batch_launches`) says what a launch is kept with, and that it is stored once for its batch: a batch
 // crafted at its full size, as many reports as it holds beside a launch as long as it holds, is held to the bytes and the
 // processor's time it takes.
@@ -108,8 +110,8 @@ private func databaseBytes(_ server: Server) throws -> Int {
     #expect(answer.status == 200, "\(String(decoding: answer.body.prefix(400), as: UTF8.self))")
     // some thousands of reports, each read in milliseconds and flushed to the disk twice, which other work on the machine
     // makes many times slower
-    for _ in 0..<15 where try await !becomesTrue({ try await waiting(server) == 0 }) {}
-    #expect(try await waiting(server) == 0)
+    for _ in 0..<15 where try await !becomesTrue({ try backlog(server).waiting == 0 }) {}
+    #expect(try backlog(server).waiting == 0)
     let written = try databaseBytes(server) - bytes
     let took = try server.processorTime() - time
     let read = try server.journal().count { $0.contains(#""msg":"worker: symbolicated""#) }
@@ -117,10 +119,4 @@ private func databaseBytes(_ server: Server) throws -> Int {
     #expect(written < 4 * batchLimitBytes, "\(written)")
     #expect(took < .seconds(20), "\(took)")
   }
-}
-
-/// The reports the worker has not read.
-private func waiting(_ server: Server) async throws -> Int {
-  let health = String(decoding: try await server.send(.get, "/health").body, as: UTF8.self)
-  return try #require(health.split(separator: " ").compactMap { Int($0) }.first, "\(health)")
 }

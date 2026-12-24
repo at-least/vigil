@@ -3,6 +3,8 @@ import Testing
 import VigilHarness
 import VigilServer
 
+@testable import AcceptanceFixtures
+
 @Test func aSettingServeCannotStartOnIsRefusedNamingItAndItsFix() async throws {
   try await withServer { server in
     let folder = server.folder
@@ -50,10 +52,16 @@ import VigilServer
     try files.createDirectory(
       at: own.appending(path: "blobs"), withIntermediateDirectories: true)
     try files.copyItem(at: folder.appending(path: "vigil.db"), to: own.appending(path: "vigil.db"))
+    let empty = folder.appending(path: "empty")
+    try files.createDirectory(at: empty, withIntermediateDirectories: false)
     let alone = ["DATABASE_PATH=\(own.path)/vigil.db", "BLOB_DIR=\(own.path)/blobs"]
     let port = try #require(server.url.port)
     let cases: [(settings: [String], words: [String])] = [
       (["DATABASE_PATH="], ["DATABASE_PATH is required"]),
+      (
+        ["DATABASE_PATH=\(empty.path)/vigil.db", "BLOB_DIR="],
+        ["DATABASE_PATH is \(empty.path)/vigil.db, where no database is", "vigil-admin init"]
+      ),
       (
         ["DATABASE_PATH=\(folder.path)/absent/vigil.db"],
         [
@@ -216,6 +224,9 @@ import VigilServer
       }
       #expect(run.stderr.hasPrefix("vigil: "), "\(settings): \(run.stderr)")
     }
+    // a start makes no database, and changes none that it refuses
+    #expect(try files.contentsOfDirectory(atPath: empty.path) == [])
+    #expect(try Data(contentsOf: otherSchema) == database)
     // IPv6's brackets hold the host's colons: the port is what follows the last one, here one past the range
     let bracketed = try await server.run(["serve"], environment: ["LISTEN_ADDR=[::1]:99999"])
     #expect(
@@ -246,6 +257,36 @@ import VigilServer
         "https://vigil.example/api/v1/symbols?project=shop"
           # a 413 is the answer of a proxy in front of vigil, never vigil's own
         """#), "\(made.stdout)")
+  }
+}
+
+/// The lines are given to bash as they are printed, but for the names in <>, with the machine's curl: each call is answered
+/// 200, and no word of curl's holds the token.
+@Test func theCallsProjectCreatePrintsAreAnswered() async throws {
+  try await withServer { server in
+    let ci = try await createToken(server, "release-step", scope: "ci")
+    let made = try await server.run(["project", "create", "shop"])
+    let sections = made.stdout.split(separator: "\n\n").filter { $0.contains("curl --") }
+    #expect(sections.count == 2, "\(made.stdout)")
+    var lines = sections.flatMap { $0.split(separator: "\n").drop { !$0.contains("curl --") } }
+      .joined(separator: "\n")
+    for (name, value) in [
+      ("<symbol file>", "server/testdata/debuginfo/names.dSYM"), ("<ios|android>", "ios"),
+      ("<version>", "1.0"), ("<build>", "1"), ("<server's name>", "checkout"),
+    ] {
+      #expect(lines.contains(name), "\(lines)")
+      lines = lines.replacing(name, with: value)
+    }
+    let said = try command(
+      [
+        "bash", "-c",
+        #"curl() { printf 'words: %s\n' "$*"; command curl -sS -w '\nanswered %{http_code}\n' "$@"; }"#
+          + "\n\(lines)",
+      ], environment: ["VIGIL_TOKEN": ci])
+    let answers = said.split(separator: "\n").filter { $0.hasPrefix("answered ") }
+    #expect(answers == ["answered 200", "answered 200", "answered 200"], "\(said)")
+    #expect(said.contains("words: --fail-with-body -H @/dev/fd/"), "\(said)")
+    #expect(!said.contains(ci), "\(said)")
   }
 }
 
@@ -373,12 +414,23 @@ import VigilServer
   }
 }
 
+/// Moves the files that a refusal names to another folder in `folder`, as it asks, and answers their names there.
+private func namesOfWhatIsMoved(by refusal: String, in folder: URL) throws -> [String] {
+  let upToThem = try #require(
+    refusal.components(separatedBy: " to another folder, as the user").first)
+  let named = try #require(upToThem.components(separatedBy: "move ").last)
+  let away = folder.appending(path: "away")
+  try FileManager.default.createDirectory(at: away, withIntermediateDirectories: false)
+  try command(["mv"] + named.components(separatedBy: " and ") + [away.path])
+  return try FileManager.default.contentsOfDirectory(atPath: away.path).sorted()
+}
+
 /// The file of a database was moved, and its log or its journal was not: a new database at the path would delete them, and
-/// the last writes they may hold. The folder's name is one that a shell reads otherwise than it stands.
+/// the last writes they may hold.
 @Test(arguments: [["-wal"], ["-journal"], ["-wal", "-journal"]])
 func initRefusesAPathWhereADatabaseLeftItsLogOrItsJournal(left: [String]) async throws {
   try await withServer { server in
-    let folder = server.folder.appending(path: "the $HOME's moved")
+    let folder = server.folder.appending(path: "moved")
     let files = FileManager.default
     try files.createDirectory(at: folder, withIntermediateDirectories: false)
     let path = folder.appending(path: "vigil.db").path
@@ -393,16 +445,21 @@ func initRefusesAPathWhereADatabaseLeftItsLogOrItsJournal(left: [String]) async 
     for part in [
       "vigil: DATABASE_PATH is \(path), where no database is, but beside it",
       paths.joined(separator: " and "), "may hold the last writes",
-      "in a shell of the user vigil runs as (`runuser -u <user> -- sh`, as root) and not in root's",
-      "then leave that shell and run `vigil-admin init` as root",
+      "database is RUNBOOK.md's Restore's, from a copy or a backup",
+      "Restore puts nothing aside until \(paths.joined(separator: " and "))",
+      "renamed, as \"A log without its database\" says", "For a new database, move \(path)",
+      "to another folder, as the user vigil runs as and not as root",
+      "and then run `vigil-admin init`",
     ] {
       #expect(refused.stderr.contains(part), "lacks \(part): \(refused.stderr)")
     }
-    // a database in WAL has no journal, so the one there is never left beside its file; and nothing is moved to where the
+    // a database in WAL has no journal, so where one is there more than a move was done; and nothing is moved to where the
     // file is now, which leaves DATABASE_PATH with no database
     for (part, isSaid) in [
-      ("no vigil ran, move \(path)-journal to another folder", left.contains("-journal")),
-      ("put that file back at \(path)", true),
+      (
+        "put every one of them back where it was, all together, \(path) among them",
+        left == ["-wal"]
+      ),
       ("under its name", false),
     ] {
       #expect(refused.stderr.contains(part) == isSaid, "\(part): \(refused.stderr)")
@@ -414,15 +471,8 @@ func initRefusesAPathWhereADatabaseLeftItsLogOrItsJournal(left: [String]) async 
       #expect(try Data(contentsOf: URL(filePath: file)) == Data("the last writes".utf8), "\(file)")
     }
 
-    // the fix as it is written puts them away, and init then makes the database
-    let fix = try #require(refused.stderr.firstMatch(of: /away: `(.+?)`, in a shell of/)?.1)
-    let ran = try run(
-      "/bin/sh", ["-c", String(fix)], environment: ["PATH=/usr/bin:/bin"], in: folder)
-    #expect(ran.end == .exited(0), "\(ran.text)")
-    let folders = try files.contentsOfDirectory(atPath: folder.path)
-    #expect(folders.count == 1, "\(folders)")
-    let away = "\(folder.path)/\(try #require(folders.first))"
-    #expect(try files.contentsOfDirectory(atPath: away).sorted() == names)
+    // the files that are named are all that stands there, and init then makes the database
+    #expect(try namesOfWhatIsMoved(by: refused.stderr, in: server.folder) == names)
     let made = try await server.run(["init"], environment: settings)
     #expect(made.end == .exited(0), "\(made.stderr)")
   }
@@ -492,8 +542,10 @@ func everyCommandRefusesALogWithoutItsDatabaseAndKeepsIt(
     let files = FileManager.default
     try files.createDirectory(at: folder, withIntermediateDirectories: false)
     let path = folder.appending(path: "vigil.db").path
-    let name = lost.isALink ? "target.db" : "vigil.db"
-    let file = folder.appending(path: name).path
+    // of the link's own name, so that what is moved to one folder cannot be both
+    let home = lost.isALink ? folder.appending(path: "target") : folder
+    try files.createDirectory(at: home, withIntermediateDirectories: true)
+    let file = home.appending(path: "vigil.db").path
     if lost.isEmptied {
       try Data().write(to: URL(filePath: file))
     }
@@ -504,7 +556,7 @@ func everyCommandRefusesALogWithoutItsDatabaseAndKeepsIt(
     if besideAJournal {
       try Data("a journal".utf8).write(to: URL(filePath: file + "-journal"))
     }
-    let before = try files.contentsOfDirectory(atPath: folder.path).sorted()
+    let before = try files.contentsOfDirectory(atPath: home.path).sorted()
     let whatIsThere = lost.isEmptied ? "an empty file and no database is" : "no database is"
     let stands = besideAJournal ? "stand" : "stands"
 
@@ -519,41 +571,43 @@ func everyCommandRefusesALogWithoutItsDatabaseAndKeepsIt(
       for part in [
         // of a link, the place is its target's, as the package names it: on macOS with /private before it
         lost.isALink
-          ? "/lost/target.db, where \(whatIsThere), but beside "
+          ? "/target/vigil.db, where \(whatIsThere), but beside "
           : "where \(whatIsThere), but beside it \(stands) ",
-        "/lost/\(name)-\(besideAJournal ? "journal" : "wal"), which may hold the last writes",
+        "/vigil.db-\(besideAJournal ? "journal" : "wal"), which may hold the last writes",
         // its stop frees a file that was deleted, and may write the log into one that was emptied
         "Look first whether a vigil still runs on that database (`pgrep -af 'vigil serve'`)",
         lost.isEmptied
           ? "write the log into that empty file" : "the only whole copy of that database",
-        "it is not stopped before what RUNBOOK.md's \"A log without its database\" says is done",
-        // a file moved to another disk while a vigil ran is a copy, and the log fits no copy
-        "-\(besideAJournal ? "journal" : "wal") was moved within its disk, or while no vigil ran, ",
-        "or for a copy or a backup of the old one, which ",
-        "-\(besideAJournal ? "journal" : "wal") would damage, put ",
-        "then leave that shell and run `vigil-admin init` as root",
+        "so neither it nor the machine is stopped or restarted, no file is moved back and none is given to sqlite3, "
+          + "but RUNBOOK.md's \"A log without its database\" is read. Where none runs, ",
+        "database is RUNBOOK.md's Restore's, from a copy or a backup, which ",
+        "-\(besideAJournal ? "journal" : "wal") would damage: Restore puts nothing aside until ",
+        "\(besideAJournal ? "are" : "is") renamed, as \"A log without its database\" says",
+        "and then run `vigil-admin init`",
       ] {
         #expect(said.contains(part), "\(command) lacks \(part): \(said)")
       }
+      // a file moved to another disk while a vigil ran is a copy, and the log fits no copy; and an empty file, as a
+      // journal, was put there since
+      let saysToMoveBack = said.contains(
+        "only moved, within their disk or while no vigil ran, put every")
+      let isOnlyMoved = !lost.isEmptied && !besideAJournal
+      #expect(saysToMoveBack == isOnlyMoved, "\(command): \(said)")
       #expect(!said.contains("`vigil-admin init` makes one"), "\(command): \(said)")
-      let saysWhereANewOneIs = said.contains("as the link there is moved too")
-      #expect(saysWhereANewOneIs == lost.isALink, "\(command): \(said)")
-      #expect(try files.contentsOfDirectory(atPath: folder.path).sorted() == before)
+      let hasTheFileNamed = said.contains("For a new database, have DATABASE_PATH name /")
+      #expect(hasTheFileNamed == lost.isALink, "\(command): \(said)")
+      #expect(try files.contentsOfDirectory(atPath: home.path).sorted() == before)
       let log = try Data(contentsOf: URL(filePath: file + "-wal"))
       #expect(log == Data("the last writes".utf8), "\(command)")
     }
 
-    // the fix as it is written puts away all that stands there, and `init` then makes the database
-    let fix = try #require(said.firstMatch(of: /away: `(.+?)`, in a shell of/)?.1)
-    let ran = try run(
-      "/bin/sh", ["-c", String(fix)], environment: ["PATH=/usr/bin:/bin"], in: folder)
-    #expect(ran.end == .exited(0), "\(ran.text)")
-    let folders = try files.contentsOfDirectory(atPath: folder.path)
-    #expect(folders.count == 1, "\(folders)")
-    let away = "\(folder.path)/\(try #require(folders.first))"
-    #expect(try files.contentsOfDirectory(atPath: away).sorted() == before)
-    let made = try await server.run(["init"], environment: settings)
+    // the files that are named are all that stands there, and `init` then makes the database
+    #expect(try namesOfWhatIsMoved(by: said, in: server.folder) == before)
+    let made = try await server.run(["init"], environment: ["DATABASE_PATH=\(file)"])
     #expect(made.end == .exited(0), "\(made.stderr)")
+    // the link leads to it again
+    let listed = try await server.run(["token", "list"], environment: settings)
+    #expect(listed.end == .exited(0), "\(listed.stderr)")
   }
 }
 

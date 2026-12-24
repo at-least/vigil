@@ -8,12 +8,14 @@
         {
           "check": "checks-build",
           "run": ["swift", "build", "--build-tests", "--package-path", "checks", "--build-system", "native"],
+          "only-on": "linux",
           "fix": "mend what the compiler says above, in checks/"
         },
         {
           "check": "checks-tests",
-          "why": "the checks read the sources by rules of vigil's own, tested before they are trusted",
-          "swift-test": { "package": "checks", "build-system": "native" }
+          "why": "the checks read the sources by rules of vigil's own, tested before they are trusted; they read the same files on any machine, those of the target that macOS alone builds too",
+          "swift-test": { "package": "checks", "build-system": "native" },
+          "only-on": "linux"
         },
         {
           "check": "checks",
@@ -32,6 +34,9 @@
             "VigilServerWireServer=sdk/swift"
           ],
           "tested-by": ["checks-tests"],
+          "only-on": "linux",
+          "prints": ["RunGateChecks: read ", " targets, findings: 0"],
+          "says": "RunGateChecks: ",
           "fix": "mend each finding above, as server/SPEC.md sections 7 and 8 say"
         },
         {
@@ -54,7 +59,7 @@
         },
         {
           "check": "build",
-          "why": "the native build system is deprecated, and rebuilds after an edit in seconds where the default one's planning alone takes about 10",
+          "why": "the native build system is deprecated, and rebuilds after an edit in seconds where the default one's planning alone takes about 10; macOS builds every target, tests too, as its Foundation refuses words that Linux's takes (hazard 13)",
           "run": ["swift", "build", "--build-tests", "--package-path", "server", "--build-system", "native"],
           "fix": "mend what the compiler says above"
         },
@@ -79,6 +84,7 @@
             "-fmodule-map-file=server/.build/checkouts/one-sqlite/Sources/CSQLite/include/module.modulemap",
             "server/testdata/plants/await-in-store-write.swift"
           ],
+          "only-on": "linux",
           "fix": "mend the plant, as it has to build without PLANT"
         },
         {
@@ -97,6 +103,7 @@
             "-D",
             "PLANT"
           ],
+          "only-on": "linux",
           "must-fail": true,
           "prints": [
             "await-in-store-write.swift:8:29: error: cannot pass function of type '@Sendable (WriteTx) async throws"
@@ -116,6 +123,7 @@
             "server/.build/debug/Modules",
             "server/testdata/plants/double-made-an-int.swift"
           ],
+          "only-on": "linux",
           "fix": "mend the plant, as it has to build without PLANT"
         },
         {
@@ -133,6 +141,7 @@
             "-D",
             "PLANT"
           ],
+          "only-on": "linux",
           "must-fail": true,
           "prints": [
             "double-made-an-int.swift:8:7: error: 'init(_:)' is deprecated: a Double an Int has no room for",
@@ -147,29 +156,77 @@
             "double-made-an-int.swift:10:52: error: 'init(_:)' is deprecated: a Double a UInt32 has no room for"
           ],
           "fix": "keep the deprecated initializers of server/Sources/Domain/Numbers.swift"
+        },
+        {
+          "check": "ios-project",
+          "why": "the app of the iOS end-to-end test is built here, before the step has the Mac's one turn for a simulator, for which other repositories wait",
+          "in": "e2e/ios",
+          "run": ["xcodegen", "--spec", "project.yml"],
+          "only-on": "macOS",
+          "fix": "mend what xcodegen says above; where it is not found: brew install xcodegen"
+        },
+        {
+          "check": "ios-app-begun",
+          "why": "build/begun has the time at which the app's build began, and is build/built once it ended well: the test refuses an app that is older than its sources. An app of a build before goes first, as one that fails leaves none",
+          "in": "e2e/ios",
+          "run": ["sh", "-c", "mkdir -p build && rm -f build/built && touch build/begun"],
+          "only-on": "macOS",
+          "fix": "mend what the shell says above of e2e/ios/build"
+        },
+        {
+          "check": "ios-app",
+          "in": "e2e/ios",
+          "run": [
+            "xcodebuild",
+            "-project",
+            "VigilE2E.xcodeproj",
+            "-scheme",
+            "VigilE2E",
+            "-configuration",
+            "Release",
+            "-destination",
+            "generic/platform=iOS Simulator",
+            "-derivedDataPath",
+            "build",
+            "build"
+          ],
+          "only-on": "macOS",
+          "fix": "mend what the compiler says above"
+        },
+        {
+          "check": "ios-app-built",
+          "in": "e2e/ios",
+          "run": ["mv", "build/begun", "build/built"],
+          "only-on": "macOS",
+          "fix": "run ios-app-begun and ios-app before it, in this order: they make what it names"
         }
       ],
       "steps": [
         {
           "step": "tests-on-linux",
-          "why": "its end-to-end tests build an app of each SDK, and one runs the queries of RUNBOOK.md; a test of the readings that end vigil reads StartLimitBurst of deploy/vigil.service; Linux builds no test of the Swift SDK and its iOS app",
+          "why": "its end-to-end tests build an app of each SDK, and others run the queries and the commands of RUNBOOK.md; a test of the readings that end vigil reads StartLimitBurst of deploy/vigil.service; Linux builds no test of the Swift SDK and its iOS app",
           "swift-test": { "package": "server", "build-system": "native" },
           "only-on": "linux",
           "reads": ["server", "sdk", "e2e", "deploy", "Package.swift", "RUNBOOK.md"]
         },
         {
           "step": "tests-on-macos",
-          "why": "macOS builds none of the full disk and of the Android app, whose emulator runs under KVM",
-          "swift-test": { "package": "server", "build-system": "native" },
+          "why": "the server runs on Linux, where its tests run; what macOS alone can tell of is the Swift SDK and its iOS app against a server, and Outbound's client, which sends by Network.framework there. A test of either is written into one of these targets, and any other is Linux's",
+          "swift-test": {
+            "package": "server",
+            "targets": ["MacAcceptanceTests", "OutboundTests"],
+            "build-system": "native"
+          },
           "only-on": "macOS",
           "simulator": "iPhone 17 Pro",
           "environment": { "VIGIL_SIMULATOR": "{udid}" },
-          "reads": ["server", "sdk", "e2e", "deploy", "Package.swift", "RUNBOOK.md"]
+          "reads": ["server", "sdk/swift", "sdk/swift-server", "e2e/ios", "Package.swift", "RUNBOOK.md"]
         },
         {
           "step": "fuzz-tests",
           "why": "what the step fuzz runs is tested before it is trusted, in a step of its own so that another failing test keeps no fuzz run back",
           "swift-test": { "package": "server", "targets": ["ReaderFuzzTests"], "build-system": "native" },
+          "only-on": "linux",
           "reads": ["server", "sdk/swift", "sdk/swift-server"]
         },
         {
@@ -189,6 +246,7 @@
           ],
           "tested-by": ["fuzz-tests"],
           "environment": { "SWIFT_DETERMINISTIC_HASHING": "1" },
+          "only-on": "linux",
           "stops-after": 120,
           "says": "ReaderFuzz: ",
           "reads": ["server", "sdk/swift", "sdk/swift-server/Package.swift"],

@@ -3,6 +3,8 @@ import Testing
 import VigilHarness
 import VigilWire
 
+@testable import AcceptanceFixtures
+
 /// An app's batch of one failed operation, `checkout`, of the span `span`.
 func failedCheckout(span: Int, version: String) throws -> Data {
   try makeBatch(

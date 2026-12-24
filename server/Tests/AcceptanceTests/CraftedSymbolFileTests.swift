@@ -3,6 +3,8 @@ import Testing
 import VigilHarness
 import VigilWire
 
+@testable import AcceptanceFixtures
+
 private struct ReadLine: Decodable {
   var msg: String
   var report: Int64?

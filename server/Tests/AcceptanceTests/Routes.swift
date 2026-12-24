@@ -2,6 +2,8 @@ import Foundation
 import Testing
 import VigilHarness
 
+@testable import AcceptanceFixtures
+
 /// One error of the error shape, as a caller reads it.
 struct ErrorItem: Decodable, Equatable {
   struct Source: Decodable, Equatable {

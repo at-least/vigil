@@ -3,6 +3,8 @@ import Testing
 import VigilHarness
 import VigilWire
 
+@testable import AcceptanceFixtures
+
 let daySeconds: Int64 = 86_400
 
 /// The findings the work list holds, its setup items left out.

@@ -1,5 +1,4 @@
 import Foundation
-import Testing
 import VigilHarness
 import VigilWire
 
@@ -12,6 +11,12 @@ func createProject(_ server: Server, _ slug: String) async throws -> String {
       description: "project create \(slug): \(run.end) \(run.stdout) \(run.stderr)")
   }
   return String(words[index + 1].prefix { !$0.isWhitespace })
+}
+
+/// The shop's newest ingest key, through the CLI.
+func keyOf(_ server: Server) async throws -> String? {
+  let run = try await server.run(["key", "list", "shop"])
+  return run.stdout.split(separator: "\n").first?.split(separator: " ").first.map(String.init)
 }
 
 /// A server key of the project, made by the CLI.
@@ -34,6 +39,8 @@ func createToken(_ server: Server, _ name: String, scope: String = "agent") asyn
   }
   return String(secret)
 }
+
+let hourSeconds: Int64 = 3_600
 
 /// A time `milliseconds` since the epoch, as the API carries one.
 func at(_ milliseconds: Int64) -> Date {
@@ -166,4 +173,67 @@ func blobFiles(_ server: Server) throws -> [String] {
       atPath: root.appending(path: path).path, isDirectory: &folder)
       && !folder.boolValue
   }.sorted()
+}
+
+/// The release step of the app `key` is of, where the test has not registered the release itself: its commits are one of
+/// its own, then those of the release registered last, so the range of each deploy is known.
+func releaseStep(
+  _ server: Server, key: String, version: String, build: String? = nil,
+  platform: API.Platform = .android(r8MapID: nil)
+) async throws {
+  struct Registered: Decodable {
+    var slug: String
+    var service: String?
+    var version: String?
+    var build: String?
+    var commits: String?
+  }
+  let build = build ?? version
+  let service =
+    switch platform {
+    case .ios: "ios"
+    case .android: "android"
+    }
+  let rows = try JSONDecoder().decode(
+    [Registered].self,
+    from: Data(
+      try command([
+        "sqlite3", "-bail", "-json", server.folder.appending(path: "vigil.db").path,
+        """
+        SELECT projects.slug, services.name AS service, releases.version, releases.build,
+        json(releases.commits) AS commits
+        FROM ingest_keys JOIN projects ON projects.id = ingest_keys.project_id
+        LEFT JOIN services ON services.project_id = projects.id AND services.name = '\(service)'
+        LEFT JOIN releases ON releases.service_id = services.id AND releases.registered_at IS NOT NULL
+        WHERE ingest_keys.key = '\(key)' ORDER BY releases.registered_at, releases.id
+        """,
+      ]).utf8))
+  guard let project = rows.first?.slug else {
+    throw HarnessError(description: "the release step of \(version): no project has the key \(key)")
+  }
+  guard !rows.contains(where: { $0.version == version && $0.build == build }) else { return }
+  let before = try rows.last?.commits.map {
+    try JSONDecoder().decode([String].self, from: Data($0.utf8))
+  }
+  let own = (UUID().uuidString + UUID().uuidString).lowercased().filter(\.isHexDigit).prefix(40)
+  let ci = try await createToken(
+    server, "release-step-\(UUID().uuidString.lowercased().prefix(8))", scope: "ci")
+  // a version is any text a client sent, a newline and a `&` among it
+  func escaped(_ text: String) throws -> String {
+    guard let escaped = text.addingPercentEncoding(withAllowedCharacters: .alphanumerics) else {
+      throw HarnessError(description: "the release step of \(version): no URL holds \(text)")
+    }
+    return escaped
+  }
+  let response = try await server.send(
+    .post,
+    "/api/v1/releases?project=\(project)&service=\(service)&version=\(try escaped(version))&build=\(try escaped(build))",
+    headers: [(name: "Authorization", value: "Bearer \(ci)")],
+    body: Data(([String(own)] + (before ?? [])).joined(separator: "\n").utf8))
+  guard response.status == 200 else {
+    throw HarnessError(
+      description:
+        "the release step of \(version): \(response.status) \(String(decoding: response.body, as: UTF8.self))"
+    )
+  }
 }
