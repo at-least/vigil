@@ -5,7 +5,6 @@ import Hummingbird
 import Journal
 import Service
 import Tools
-import VigilWire
 
 /// A tool's answer: the status and the body the API answers, and MCP hands a model.
 struct ToolAnswer {
@@ -52,20 +51,14 @@ extension Routes {
         "the body is past \(agentCallLimitBytes) bytes, more than any \(tool.name.rawValue) holds"
     ) { sent in
       guard !sent.isEmpty else { return await answer(Arguments([])) }
-      let body = try decodableJSON(sent, .takesNoGzip)
-      let arguments: Arguments
-      do throws(OneRPCMisfit) {
-        arguments = try OneRPCWire.read(
-          CallArguments.self, from: body, nameOfTheWhole: "the body"
-        ).arguments
-      } catch {
-        throw APIError(
+      let read = try readCallersJSON(CallArguments.self, of: sent) { why in
+        APIError(
           status: .badRequest, code: .invalid,
           detail:
-            "\(shown(error)): POST \(tool.path) takes one JSON object of its parameters, each a string, a number, true "
+            "\(why): POST \(tool.path) takes one JSON object of its parameters, each a string, a number, true "
             + "or false, as `vigil \(tool.name.rawValue)` sends it, \(howJSONIsRead)")
       }
-      return await answer(arguments)
+      return await answer(read.arguments)
     }
   }
 

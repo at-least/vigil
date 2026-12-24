@@ -591,7 +591,8 @@ same refusal.
   does. JSON in UTF-16 or UTF-32, which Foundation's decoder takes and the cut does not read, is refused, and so is a
   gzip stream where JSON is read: a batch's that no `Content-Encoding` names or that was compressed twice, and any tool's
   call or MCP request, whose routes take none. Each is told in words of its own; MCP answers both, and a request
-  past its bound on size, as JSON-RPC's parse error (-32700).
+  past its bound on size, as JSON-RPC's parse error (-32700). A tool's call and an MCP request are read by one function,
+  which cuts first (`readCallersJSON` in HTTP): the gate refuses `OneRPCWire.read` elsewhere there.
 - **OneRPC refuses a run too**, with a 400 for a method's body that holds one in a key, or in the value of a field whose
   values the schema lists (`environment`, a severity, an outcome), by a count of its own (`OneRPCWire.read`); it
   takes one in any other text. The cut comes before it and leaves no run it refuses, which a test holds, so no crash is
@@ -2275,8 +2276,12 @@ Each was met in the Go server this one replaces or in the Swift ports, but 16, w
     up (6.2). So whatever a stranger wrote is decoded in one of two ways:
     - A request's body by `OneRPCWire.read`, which refuses such a number and more than 64 levels before Foundation's
       decoder has the bytes: OneRPC reads a method's own by it, and vigil a tool's call and an MCP request. The
-      answer is a 400 with why, which an SDK drops its batch on, and MCP's is JSON-RPC's parse error.
-    - What nests deeper than that call takes, a MetricKit payload, and what is read a line at a time within a budget, a
+      answer is a 400 with why, which an SDK drops its batch on, and MCP's is JSON-RPC's parse error (-32700). So is MCP's
+      to a body with a text that is no JSON's, as the whole is then none: a line end or another control character not
+      written as its escape, an escape that JSON has not, bytes that are no UTF-8. The decoder finds these only in a text
+      that is asked for, so `readCallersJSON` looks at each text first. What is JSON and no request is -32600, and what is
+      no `params` of its method -32602, each with the request's id where that was read.
+    - What nests deeper than `OneRPCWire.read` takes, a MetricKit payload, and what is read a line at a time within a budget, a
       header of an R8 mapping, by types whose whole numbers are each a `WholeNumber` (Domain), read as a Decimal, which holds
       each number of 64 bits as it was written; a fraction that begins past its 38 digits is not seen, and the number is read
       as whole. What is no whole number, or none its field has room for, loses the least

@@ -143,8 +143,9 @@ func aJSONDecoderStandsOnlyInAFunctionThatTheListNames(_ file: SourceFile) throw
   #expect(refusal.place.hasPrefix("\(file.path):3:"))
   #expect(
     refusal.message.contains(
-      "Write try OneRPCWire.read(T.self, from: json, nameOfTheWhole: \"the body\") and name no JSONDecoder: that needs no entry."
+      "Write try readCallersJSON(T.self, of: sent) { why in <the refusal> } of a caller's body in HTTP, and elsewhere try OneRPCWire.read(T.self, from: json, nameOfTheWhole: \"the file\"), and name no JSONDecoder: that needs no entry."
     ))
+  #expect(refusal.message.contains("cut a stranger's JSON by withoutLongMarkRuns(inJSON:)"))
   #expect(
     refusal.message.contains("; only where a JSONDecoder still stands, add \"\(file.target)/"))
 }
@@ -518,6 +519,14 @@ func aJSONDecoderOfNoFunctionIsToBeMovedIntoOne(_ member: String) throws {
   #expect(places(renamed, path: "Sources/HTTP/A.swift", target: "HTTP") == ["2:5", "4:11"])
   // an answer's
   #expect(places("let sent = answer.body", path: "Sources/HTTP/A.swift", target: "HTTP") == [])
+}
+
+/// Its marks are cut where it is read, so nothing of HTTP reads one beside it.
+@Test func aCallersJSONIsReadByItsOneFunctionAlone() {
+  let reading = "let a = try OneRPCWire.read(A.self, from: sent, nameOfTheWhole: \"the body\")"
+  #expect(places(reading, path: "Sources/HTTP/MCP.swift", target: "HTTP") == ["1:13"])
+  #expect(places(reading, path: "Sources/HTTP/Callers.swift", target: "HTTP") == [])
+  #expect(places(reading, path: "Sources/Verify/A.swift", target: "Verify") == [])
 }
 
 @Test func theEnvironmentIsReadOnlyAtTheEntry() {

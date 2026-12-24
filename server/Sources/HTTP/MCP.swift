@@ -2,12 +2,11 @@ import Domain
 import Foundation
 import Hummingbird
 import Tools
-import VigilWire
 
 /// MCP's protocol versions, newest first: initialize answers the client's when it is one of these.
 let mcpVersions = ["2025-11-25", "2025-06-18"]
 
-/// A JSON-RPC id, a number or a string, answered as it came.
+/// A JSON-RPC id, a whole number or a string, answered as it came.
 enum RPCID: Codable, Equatable {
   case number(Int64)
   case text(String)
@@ -16,8 +15,12 @@ enum RPCID: Codable, Equatable {
     let container = try decoder.singleValueContainer()
     if let number = try? container.decode(Int64.self) {
       self = .number(number)
+    } else if let text = try? container.decode(String.self) {
+      self = .text(text)
     } else {
-      self = .text(try container.decode(String.self))
+      // of either type, so the error names neither, as one of the last type tried would
+      throw DecodingError.dataCorruptedError(
+        in: container, debugDescription: "no whole number and no string")
     }
   }
 
@@ -76,7 +79,7 @@ struct AnyKey: CodingKey {
   }
 }
 
-/// Any JSON, of which it looks at no part: what does not read as this is none, or `OneRPCWire.read` gives it no decoder.
+/// Any JSON, of which it looks at no part: what does not read as this is none, or `readCallersJSON` gives it no decoder.
 private struct AnyJSON: Decodable {}
 
 /// What a refusal of a body that cannot be read shows for a request.
@@ -104,7 +107,12 @@ struct CallArguments: Decodable {
     if let number = try? container.decode(Decimal.self, forKey: key) {
       return "\(number)"
     }
-    return try container.decode(String.self, forKey: key)
+    if let text = try? container.decode(String.self, forKey: key) {
+      return text
+    }
+    // of any of the three, so the error names none, as one of the last type tried would
+    throw DecodingError.dataCorruptedError(
+      forKey: key, in: container, debugDescription: "no string, no number and no Bool")
   }
 }
 
@@ -125,7 +133,7 @@ extension Routes {
         of: request, upTo: agentCallLimitBytes, owner: .keyed,
         pastLimit: "an MCP request is at most \(agentCallLimitBytes) bytes"
       ) {
-        try await answerRPC(try decodableJSON($0, .takesNoGzip), token: token)
+        try await answerRPC($0, token: token)
       }
     } catch let refusal as RPCRefusal {
       return await refuse(request, refusal, token: token)
@@ -151,40 +159,26 @@ extension Routes {
 
   private func answerRPC(_ body: Data, token: APIToken) async throws -> Response {
     let shape =
-      #"a request is one JSON object of "jsonrpc": "2.0", an "id" that is a number or a string, and a "method", "#
+      #"a request is one JSON object of "jsonrpc": "2.0", an "id" that is a whole number or a string, and a "method", "#
       + "one of " + RPCMethod.allCases.map(\.rawValue).joined(separator: ", ")
-    func read<Part: Decodable>(_ part: Part.Type) throws(OneRPCMisfit) -> Part {
-      try OneRPCWire.read(part, from: body, nameOfTheWhole: "the body")
-    }
-    do throws(OneRPCMisfit) {
-      _ = try read(AnyJSON.self)
-    } catch {
-      throw RPCRefusal(
+    // before a part of it is read: a body that is no JSON has no id to answer
+    _ = try readCallersJSON(AnyJSON.self, of: body) { why in
+      RPCRefusal(
         id: nil,
         error: RPCError(
           code: parseError,
           message:
-            "parse error: \(shown(error)), so it is not read: send one JSON-RPC request, as \(oneRequest), \(howJSONIsRead)"
+            "parse error: \(why), so it is not read: send one JSON-RPC request, as \(oneRequest), \(howJSONIsRead)"
         ))
     }
-    let id: RPCID?
-    do throws(OneRPCMisfit) {
-      id = try read(RPCRequestID.self).id
-    } catch {
-      throw RPCRefusal(
-        id: nil,
-        error: RPCError(code: -32_600, message: "invalid request: \(shown(error)): \(shape)")
-      )
-    }
-    let named: String?
-    do throws(OneRPCMisfit) {
-      named = try read(RPCRequestMethod.self).method
-    } catch {
-      throw RPCRefusal(
+    func invalid(_ why: String, id: RPCID?) -> RPCRefusal {
+      RPCRefusal(
         id: id,
-        error: RPCError(code: -32_600, message: "invalid request: \(shown(error)): \(shape)")
-      )
+        error: RPCError(
+          code: -32_600, message: "invalid request: \(why): \(shape), \(howJSONIsRead)"))
     }
+    let id = try readCallersJSON(RPCRequestID.self, of: body) { invalid($0, id: nil) }.id
+    let named = try readCallersJSON(RPCRequestMethod.self, of: body) { invalid($0, id: id) }.method
     guard let named else {
       // no notification either: one names its method too
       throw RPCRefusal(
@@ -210,18 +204,15 @@ extension Routes {
         }
         var params: Parameters?
       }
-      let asked: String?
-      do throws(OneRPCMisfit) {
-        asked = try read(Initialize.self).params?.protocolVersion
-      } catch {
-        throw RPCRefusal(
+      let asked = try readCallersJSON(Initialize.self, of: body) { why in
+        RPCRefusal(
           id: id,
           error: RPCError(
             code: -32_602,
             message:
-              #"initialize: \#(shown(error)): params is {"protocolVersion": the version the client speaks, a "#
-              + #"string as "\#(mcpVersions[0])"}"#))
-      }
+              #"initialize: \#(why): params is {"protocolVersion": the version the client speaks, a "#
+              + #"string as "\#(mcpVersions[0])"}, \#(howJSONIsRead)"#))
+      }.params?.protocolVersion
       return rpc(
         id,
         result: InitializeResult(
@@ -232,17 +223,14 @@ extension Routes {
     case .toolsList:
       return rpc(id, result: ToolsList(tools: tools.map(ToolsList.Entry.init)))
     case .toolsCall:
-      let call: ToolsCallParameters
-      do throws(OneRPCMisfit) {
-        call = try read(ToolsCallParameters.self)
-      } catch {
-        throw RPCRefusal(
+      let call = try readCallersJSON(ToolsCallParameters.self, of: body) { why in
+        RPCRefusal(
           id: id,
           error: RPCError(
             code: -32_602,
             message:
-              #"tools/call: \#(shown(error)): params is {"name": a tool tools/list names, "arguments": an "#
-              + "object whose each value is a string, a number, true or false}"))
+              #"tools/call: \#(why): params is {"name": a tool tools/list names, "arguments": an "#
+              + "object whose each value is a string, a number, true or false}, \(howJSONIsRead)"))
       }
       guard let tool = tool(named: call.params.name) else {
         throw RPCRefusal(

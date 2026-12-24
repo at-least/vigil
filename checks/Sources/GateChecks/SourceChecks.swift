@@ -20,7 +20,7 @@ public struct SourceFile: Sendable {
 /// enumerator, a closure in a macro's argument inside a closure and a program run outside the harness in every file;
 /// Dictionary types and `JSONEncoder()` in sources; clock reads and a network call in a decision target's sources;
 /// a loop that does not draw from its budget in a budgeted reader's sources; a request's body read in HTTP outside its
-/// one reader. `manifest` is the package's that declares
+/// one reader, and its JSON outside its own. `manifest` is the package's that declares
 /// the file's target, read from `manifestPath`, which a refused import names.
 public func check(_ file: SourceFile, in manifest: Manifest, at manifestPath: String) -> [Finding] {
   guard !isOneRPCGenerated(file) else { return [] }
@@ -98,10 +98,14 @@ public func checkDecoders(
 
 private let howToDecode =
   "Foundation's ends the process at some numbers where an Int goes and at JSON nested deep. Write try "
-  + "OneRPCWire.read(T.self, from: json, nameOfTheWhole: \"the body\") and name no JSONDecoder: that needs no entry. Of "
-  + "a stranger's JSON that nests deeper than 64, or that is read within a budget, give each whole number the type "
-  + "WholeNumber of Domain, and let no type hold itself; JSON that vigil itself wrote, or of which texts alone are read, "
-  + "is decoded as it is"
+  + "\(howToReadABody) of a caller's body in HTTP, and elsewhere try OneRPCWire.read(T.self, from: json, nameOfTheWhole: "
+  + "\"the file\"), and name no JSONDecoder: that needs no entry. No decoder and no read counts the combining marks of a "
+  + "value, so cut a stranger's JSON by withoutLongMarkRuns(inJSON:) of MarkRuns before either. Of a stranger's that nests "
+  + "deeper than 64, or that is read within a budget, give each whole number the type WholeNumber of Domain, and let no "
+  + "type hold itself; JSON that vigil itself wrote, or of which texts alone are read, is decoded as it is"
+
+/// HTTP's one call that reads a caller's JSON.
+private let howToReadABody = "readCallersJSON(T.self, of: sent) { why in <the refusal> }"
 
 /// The name of the function that holds `node`, the innermost.
 private func functionAround(_ node: some SyntaxProtocol) -> String? {
@@ -231,14 +235,18 @@ private let programTypes: Set<String> = ["Process", "NSTask"]
 /// The one file of HTTP that reads a request's body.
 private let bodiesFile = "Bodies.swift"
 
+/// The one file of HTTP that reads a caller's JSON.
+private let callersFile = "Callers.swift"
+
 /// Where a source of the server names JSONDecoder, as a type or in an expression, by its target and file and the function
 /// it stands in: how many times, and why Foundation's decoder does not end the process there (server/SPEC.md section 7,
-/// hazard 19). What a caller sent is read by OneRPCWire.read, and is none of these.
+/// hazard 19). What a caller sent is read by readCallersJSON or by OneRPC itself, and is none of these.
 // lookup: a place's by its name, sorted where all are read
 public let decodersMayStand: [String: (times: Int, why: String)] = [
   "Reports/MetricKit.swift decoded": (
     1,
-    "each number is a WholeNumber, and a loop goes down the frames, which nest deeper than OneRPCWire.read takes"
+    "each number is a WholeNumber, a loop goes down the frames, which nest deeper than OneRPCWire.read takes, and ingest "
+      + "cut the payload's runs of combining marks"
   ),
   "Reports/Report.swift read": (
     2, "ingest wrote the body by OneRPCWire.json, from values it had read"
@@ -479,6 +487,14 @@ private final class Checker: SyntaxVisitor {
           + "time and the room it takes, and tells one cut off from a whole one: take it by "
           + "withBody(of:upTo:owner:pastLimit:_:), or, a body that goes to the disk as it comes, by bodies.read(_:upTo:_:) "
           + "within wordingItsEnd(pastLimit:_:)")
+    }
+    if isSource, file.target == Role.http, base == "OneRPCWire", name == "read",
+      !file.path.hasSuffix("/\(callersFile)")
+    {
+      refuse(
+        node,
+        "OneRPCWire.read counts no combining marks in a value, one hash of which takes the square of their number: write "
+          + "try \(howToReadABody), of \(callersFile), which cuts them first")
     }
     refuseType(named: name, at: node)
     if isDecision {
