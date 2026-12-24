@@ -227,26 +227,17 @@ func originRunsQuery(where rows: SQL) -> SQL {
   """
 }
 
-/// The operations that no finding of their failures names and no watching deploy is yet to judge, of those with a problem
-/// in the minutes among `rows` of `operation_minutes`, as the daily pass takes them: the most problems first, then by
-/// service and name. Those past the cap are one operation, which no deploy's verdict judges.
-private func unnamedOperationsQuery(among rows: SQL, minutes: ClosedRange<Int64>, limit: Int) throws
-  -> SQL
-{
+/// Whether no finding of its failures names a row of `week`, an operation's `service_id` and `name`, and no deploy of
+/// `yetToJudge` is to judge it, which goes before. Those past the cap are one operation, which no deploy's verdict judges.
+private func isOperationLeftToTheDailyPass() throws -> SQL {
   """
-  WITH week AS MATERIALIZED (SELECT service_id, name, SUM(problems) AS problems FROM operation_minutes
-  WHERE \(sql: rows) AND minute BETWEEN \(minutes.lowerBound) AND \(minutes.upperBound)
-  GROUP BY service_id, name HAVING SUM(problems) > 0)
-  SELECT service_id, name FROM week WHERE (service_id, name) NOT IN (
+  (week.service_id, week.name) NOT IN (
   SELECT json_extract(subject, '$.operation.service'), json_extract(subject, '$.operation.name') FROM findings
   WHERE json_extract(subject, '$.operation.rule')
     IN (SELECT value FROM json_each(\(try storedJSON(OperationRule.untracked.ofTheSameFault)))))
-  AND (name = \(otherOperations) OR NOT EXISTS (SELECT 1 FROM deploys JOIN operation_minutes AS judged
-  ON judged.release_id = deploys.release_id WHERE judged.service_id = week.service_id
-  AND judged.name = week.name AND judged.problems > 0 AND deploys.previous_id IS NOT NULL
-  AND judged.minute >= \(sql: firstMinuteJudged)
-  AND \(sql: isYetToJudge)))
-  ORDER BY week.problems DESC, service_id, name LIMIT \(limit)
+  AND (week.name = \(otherOperations) OR NOT EXISTS (SELECT 1 FROM yet_to_judge CROSS JOIN operation_minutes AS judged
+  ON judged.release_id = yet_to_judge.release_id AND judged.service_id = week.service_id
+  AND judged.name = week.name AND judged.minute >= yet_to_judge.first_minute AND judged.problems > 0 WHERE judges))
   """
 }
 
@@ -255,19 +246,26 @@ private func unnamedOperationsQuery(among rows: SQL, minutes: ClosedRange<Int64>
 func unnamedOperationsQuery(project: ProjectID, minutes: ClosedRange<Int64>, limit: Int) throws
   -> SQL
 {
-  try unnamedOperationsQuery(
-    among: """
-      service_id IN (\(sql: servicesOf(project)))
-      AND name IN (SELECT name FROM operation_names WHERE service_id IN (\(sql: servicesOf(project)))
-      UNION SELECT \(otherOperations))
-      """, minutes: minutes, limit: limit)
+  """
+  WITH week AS MATERIALIZED (SELECT service_id, name, SUM(problems) AS problems FROM operation_minutes
+  WHERE service_id IN (\(sql: servicesOf(project)))
+  AND name IN (SELECT name FROM operation_names WHERE service_id IN (\(sql: servicesOf(project)))
+  UNION SELECT \(otherOperations))
+  AND minute BETWEEN \(minutes.lowerBound) AND \(minutes.upperBound)
+  GROUP BY service_id, name HAVING SUM(problems) > 0),
+  \(sql: yetToJudge)
+  SELECT service_id, name FROM week WHERE \(sql: try isOperationLeftToTheDailyPass())
+  ORDER BY week.problems DESC, service_id, name LIMIT \(limit)
+  """
 }
 
-/// The read of `ReadTx.unnamedWeek` of an operation, in the transaction the daily pass opens its finding in.
-func unnamedOperationQuery(_ operation: OperationName, minutes: ClosedRange<Int64>) throws -> SQL {
-  try unnamedOperationsQuery(
-    among: "service_id = \(operation.service.rawValue) AND name = \(operation.name)",
-    minutes: minutes, limit: 1)
+/// The read of `ReadTx.isLeftToTheDailyPass` of an operation, which is there while its service is.
+func isOperationLeftQuery(_ operation: OperationName) throws -> SQL {
+  """
+  WITH \(sql: yetToJudge),
+  week AS (SELECT id AS service_id, \(operation.name) AS name FROM services WHERE id = \(operation.service.rawValue))
+  SELECT 1 FROM week WHERE \(sql: try isOperationLeftToTheDailyPass())
+  """
 }
 
 /// The reads of `ReadTx.newestPastTheOperationNames`.
@@ -398,7 +396,7 @@ extension ReadTx {
         """)
   }
 
-  private func operationCounts(where rows: SQL) throws -> OperationCounts {
+  func operationCounts(where rows: SQL) throws -> OperationCounts {
     guard
       let sums = try db.row(operationSumsQuery(where: rows)),
       let runs = try sums["runs"] as Int?
@@ -415,31 +413,14 @@ extension ReadTx {
       problems: WholeCount(problems: try sums["problems"]), durations: durations)
   }
 
-  /// The first `limit` of the project's operations with a problem in the minutes that the daily pass is to open findings
-  /// of: those no finding of their failures names and no watching deploy is yet to judge, in the order it opens them.
+  /// The first `limit` of the project's operations with a problem in the minutes that are left to the daily pass, the most
+  /// problems first, then by service and name.
   func unnamedOperations(project: ProjectID, minutes: ClosedRange<Int64>, limit: Int) throws
     -> [OperationName]
   {
     try db.rows(unnamedOperationsQuery(project: project, minutes: minutes, limit: limit)).map {
       OperationName(service: try $0.raw("service_id"), name: try $0["name"])
     }
-  }
-
-  /// The operation's week from `from` to `to`, while it is one of `unnamedOperations`: nil once a finding of its failures
-  /// names it or a deploy is to judge it.
-  func unnamedWeek(of operation: OperationName, from: Timestamp, to: Timestamp) throws
-    -> Untracked?
-  {
-    let minutes = from.minute...to.minute
-    guard try db.row(unnamedOperationQuery(operation, minutes: minutes)) != nil else { return nil }
-    let counts = try operationCounts(
-      where: """
-        service_id = \(operation.service.rawValue) AND name = \(operation.name)
-        AND minute BETWEEN \(minutes.lowerBound) AND \(minutes.upperBound)
-        """)
-    return Untracked(
-      subject: .operation(service: operation.service, name: operation.name),
-      events: counts.problems.problems, exposure: counts.count, from: from, to: to)
   }
 
   /// The names of the service's operations past `maxOperationNames` that came last, newest first, at most `limit`; nil

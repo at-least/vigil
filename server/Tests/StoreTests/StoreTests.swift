@@ -1110,8 +1110,8 @@ private func files(_ ids: ClosedRange<Int>) -> [DebugID] {
 /// service's days in an index of SPEC section 4 by what each was asked: the table's step in SQLite's plan names the index
 /// and each column the seek holds to. A read is one of them only where it is in this list. Of some, each table's step is
 /// held: of a look's read of its groups (`windowGroupsQuery`) and of the daily pass's of the operations no finding names
-/// (`unnamedOperationsQuery`, `unnamedOperationQuery`), which go through the findings in one list for all they ask of, of
-/// its reads of the groups none names (`unnamedGroupsQuery`, `unnamedGroupQuery`), and of the two of the reports in no group (`keptUngroupedReportsQuery`,
+/// (`unnamedOperationsQuery`, `isOperationLeftQuery`), which go through the findings in one list for all they ask of, of
+/// its reads of the groups none names (`unnamedGroupsQuery`, `isGroupLeftQuery`), and of the two of the reports in no group (`keptUngroupedReportsQuery`,
 /// `newestReportOfAnUnreadableFileQuery`).
 @Test func eachQueryReadsItsRowsThroughAnIndex() async throws {
   try await withStore { store, _ in
@@ -1341,18 +1341,24 @@ private func files(_ ids: ClosedRange<Int>) -> [DebugID] {
     let ofWindow =
       "SEARCH error_minutes USING INDEX error_minutes_by_time (release_id=? AND minute>? AND minute<?)"
     let ofGroups = "SEARCH groups USING INTEGER PRIMARY KEY (rowid=?)"
-    let ofDeploys = "SEARCH deploys USING INDEX sqlite_autoindex_deploys_1 (release_id=?)"
+    let ofYetToJudge = [
+      "MATERIALIZE", "SCAN deploys USING INDEX deploys_watching", "SCAN yet_to_judge",
+    ]
     // a step under CORRELATED is run for each row of the read, and is a seek; one under LIST or MATERIALIZE once
-    let ofNamedOperations = [
-      "LIST", "SCAN findings", "LIST", "SCAN json_each VIRTUAL TABLE INDEX 1:",
-      "CORRELATED", "SEARCH judged USING PRIMARY KEY (service_id=? AND name=?)", ofDeploys,
-    ]
-    let ofNamedGroups = [
-      ofGroups, "CORRELATED",
-      "SEARCH findings USING COVERING INDEX findings_by_group (<expr>=?)", "CORRELATED",
-      "SEARCH error_minutes USING COVERING INDEX sqlite_autoindex_error_minutes_1 (group_id=?)",
-      ofDeploys,
-    ]
+    let ofNamedOperations =
+      [
+        "LIST", "SCAN findings", "LIST", "SCAN json_each VIRTUAL TABLE INDEX 1:",
+        "CORRELATED",
+      ] + ofYetToJudge + [
+        "SEARCH judged USING INDEX operation_minutes_by_release (release_id=? AND service_id=? AND name=? AND minute>?)"
+      ]
+    let ofNamedGroups =
+      [
+        ofGroups, "CORRELATED",
+        "SEARCH findings USING COVERING INDEX findings_by_group (<expr>=?)", "CORRELATED",
+      ] + ofYetToJudge + [
+        "SEARCH error_minutes USING COVERING INDEX sqlite_autoindex_error_minutes_1 (group_id=? AND release_id=? AND minute>?)"
+      ]
     let whole: [(query: SQL, plan: [String])] = [
       (
         dueDeployQuery(DeployID(rawValue: 1)),
@@ -1404,16 +1410,12 @@ private func files(_ ids: ClosedRange<Int>) -> [DebugID] {
         ] + ofNamedGroups
       ),
       (
-        unnamedGroupQuery(group, minutes: kept),
-        [
-          "MATERIALIZE", "SEARCH \(ofGroup)", "LIST",
-          "SEARCH group_releases USING COVERING INDEX sqlite_autoindex_group_releases_1 (group_id=?)",
-          "SCAN week",
-        ] + ofNamedGroups
+        isGroupLeftQuery(group),
+        ofNamedGroups
       ),
       (
-        try unnamedOperationQuery(OperationName(service: shop, name: checkout), minutes: kept),
-        ["MATERIALIZE", "SEARCH \(ofOperation)", "SCAN week"] + ofNamedOperations
+        try isOperationLeftQuery(OperationName(service: shop, name: checkout)),
+        ["SEARCH services USING INTEGER PRIMARY KEY (rowid=?)"] + ofNamedOperations
       ),
     ]
     for (query, expected) in whole {
@@ -2558,15 +2560,15 @@ private let storedLook = (
         let minutes = now.minute...now.minute + 9
         let listed =
           try tx.read.unnamedGroups(project: project, minutes: minutes, limit: 9).map {
-            "group \($0.rawValue)"
+            "group \($0.group.rawValue)"
           } + tx.read.unnamedOperations(project: project, minutes: minutes, limit: 9).map(\.name)
-        let (from, to) = (now, now.adding(9 * 60_000_000))
         let alone =
-          try [group, new].filter { try tx.read.unnamedWeek(of: $0, from: from, to: to) != nil }
-          .map { "group \($0.rawValue)" }
+          try [group, new].filter {
+            try tx.read.isLeftToTheDailyPass(
+              .group($0, installs: GroupInstalls(installs: 1, isAtLeast: false)))
+          }.map { "group \($0.rawValue)" }
           + operations.filter {
-            let operation = OperationName(service: service, name: $0)
-            return try tx.read.unnamedWeek(of: operation, from: from, to: to) != nil
+            try tx.read.isLeftToTheDailyPass(.operation(service: service, name: $0))
           }
         #expect(alone.sorted() == listed.sorted())
         return listed.sorted()

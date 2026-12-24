@@ -34,13 +34,13 @@ extension Service {
   /// each step, so the caller can tell a long pass from a stuck one.
   public func dailyPass(now: Timestamp, did: (DailyDeed) -> Void, wentOn: () -> Void) async throws {
     for project in try await store.read({ tx in try tx.projects() }) {
-      let candidates = try await store.read { tx in
-        try tx.untrackedCandidates(
+      let weeks = try await store.read { tx in
+        try tx.untracked(
           of: project.id, from: now.adding(-untrackedWeek), to: now, mostOpen: untrackedPerProject)
       }
-      if !candidates.isEmpty {
+      if !weeks.isEmpty {
         let opened = try await store.write { tx in
-          try tx.openUntracked(candidates, mostOpen: untrackedPerProject, by: vigil)
+          try tx.openUntracked(weeks, of: project.id, mostOpen: untrackedPerProject, by: vigil)
         }
         for one in opened {
           did(.opened(project: project.slug, finding: one.finding, subject: one.subject))

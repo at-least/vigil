@@ -940,8 +940,9 @@ WHERE s.project_id = ? AND l.trace_id = '<trace id>' ORDER BY l.at, l.id;
 ```
 
 Not answerable from the box: why a group opened no untracked finding (the `untracked` line is written only for one
-that opened; server/SPEC.md section 6.5 says which groups wait: a deploy still watching is yet to judge them, or the project
-holds `untrackedPerProject` open).
+that opened; server/SPEC.md section 6.5 says which groups wait: a deploy still watching is yet to judge them, the project
+holds `untrackedPerProject` open, or a finding or a deploy came between the pass's read and its write, which looks at each
+again, and the place waits for the next day's pass).
 
 ## Agents
 

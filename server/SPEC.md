@@ -178,7 +178,7 @@ look and of the daily pass, each seek what grows with a service's days in an ind
 a name, a trace, a time), so their cost is those rows and never the table's. The findings, of which a fault has a few and
 an event none, are gone through whole where a read asks of many groups or names: once for all the groups of a look, once
 for the operations of a verdict that found one of them worse, and once for the operations of each project in the daily
-pass and for each operation it opens. A look then asks for the newest finding of each subject it settles, of which a rule
+pass and for each operation it is to open. A look then asks for the newest finding of each subject it settles, of which a rule
 has few: a group's it seeks in an index, and for an operation's or a crash rate's it goes through them all again.
 
 A foreign key makes SQLite look in the table that holds it for each row deleted of the one it names, and where no index
@@ -1735,8 +1735,10 @@ installs.
   first: a backlog opens a few, and the next wait until those are fixed or dismissed. Deploy rules compare a release
   with the one before, so a problem older than both, a baseline's, or one a release's users first meet after its verdict
   is invisible to them; this rule is why. The pass reads them beside the writer, in the order it opens them and no more
-  than there is room for (`untrackedCandidates`), and looks at each again in the transaction that opens it, with its
-  installs and its exposure: an app's key is enough to make any number of groups.
+  than there is room for, each with its events, installs and exposure (`untracked`), as an app's key is enough to make any
+  number of groups, releases and minutes. The transaction that opens them asks for the room and of each whether it still
+  waits for the pass, and reads no count of a week. One that fell out there, as a finding or a deploy came between, leaves
+  its place to the next day's pass.
 - An unsymbolicated error has no group, so `untracked` never sees it, and no agent can produce a file the release step
   lacks: a service's unsymbolicated errors of the last `untrackedWeek` are a status line from the first (`unsymbolicated`),
   naming the files they lacked and the setup item's brief. It is computed when read, as the setup gaps are, and leaves
