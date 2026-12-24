@@ -985,11 +985,6 @@ app's, as any app binary holds an app key and one forged record would make a ser
 
 ### 5.5 Server admin
 
-deploy/vigil-database copies the database and puts a copy back, each with its binary, for RUNBOOK.md's Upgrade, Restore and
-Backup. It is a script and no command of the binary, as it replaces the binary too and stops the unit, as root. What it
-holds to is VigilDatabaseTests', on Linux. It touches no vigil whose file or log was lost: such a database is whole in that
-process alone, so vigil itself is what can save it, and nothing does yet.
-
 `vigil-admin` runs the `vigil` binary with the service's settings and user: `init` (makes the database and
 the blob directory, once, at install, and refuses a `DATABASE_PATH` that holds a file; no other command makes either,
 so a path written wrong is refused and never served as an empty database), `serve`, `project create|delete
@@ -1020,7 +1015,7 @@ emptied or not); a `-wal` or a `-journal` that is more than an empty file beside
 spoken of, as the database may be whole on a disk that is not mounted), and by the other commands such a `-wal` beside
 an emptied file too, as they may hold a database's last writes: OneSQLite refuses the log and leaves it, SQLite would
 delete the journal with a new database, and `leftByADatabase` alone says of both what they are and how they are put back
-or away, and names RUNBOOK.md's section for a vigil that still runs on that database; a `BLOB_DIR` that does not exist
+or away, and names RUNBOOK.md's sections, for a vigil that still runs on that database and for a copy that goes back; a `BLOB_DIR` that does not exist
 (but for `init`, which makes it with a new database) or takes no file (every command writes and deletes one file there,
 so a batch never meets it first as a 500), or that `serve` cannot lock or another `serve` holds; a `LISTEN_ADDR` that is
 not `<host>:<port>` split at its last colon (an IPv6 host stands in brackets), whose port is past 65535, where another
@@ -2269,7 +2264,7 @@ What the server or an SDK needs is taken in this order:
       schema changes freely, as no installed app sends it.
     - Tests: `theRunbooksQueriesRunOnADatabaseTheServerMade` (every `sql` block of RUNBOOK.md, run with the sqlite3
       CLI on a database made through the entry points; it fails where the CLI is not installed), and on Linux
-      VigilDatabaseTests, which gives the commands of deploy/vigil-database, and gives them again where a step failed.
+      RunbookCommandsTests, which gives the commands of its sections from "A stop" to "Backup" as they stand there.
     - A week after it: Android's sampled sessions (launches) are compared per release against the exit records of its
       sampled installs, which every process death leaves. Their difference should be the processes still alive or not
       yet reported; a larger one is told to the developer before an Android crash_rate finding is acted on.

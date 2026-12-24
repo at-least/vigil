@@ -852,29 +852,6 @@ private let adminSource = RepositoryFile(
     ])
 }
 
-@Test func aCommandOfTheDatabasesScriptIsNamedAsItIsTaken() {
-  let script = RepositoryFile(
-    path: "deploy/vigil-database",
-    text:
-      "again=\"vigil-database $*\"\ncase \"$command $#\" in\n  'copy 1' | 'put-back 2') ;;\n  *) exit 2 ;;\nesac\n"
-  )
-  func places(_ path: String, _ text: String) -> [String] {
-    let runbook = RepositoryFile(
-      path: "RUNBOOK.md", text: "`vigil-database copy`, then vigil-database\nput-back <copy>\n")
-    let files = path == runbook.path ? [] : [runbook]
-    return databaseCommands([script, RepositoryFile(path: path, text: text)] + files).map(\.place)
-  }
-  #expect(places("server/SPEC.md", "\n`vigil-database hold`") == ["server/SPEC.md:2"])
-  #expect(places("server/Sources/vigil/Admin.swift", "\"vigil-database put\"").count == 1)
-  // the script itself, as a file and in a sentence
-  let scripts =
-    "scp deploy/vigil-database root@box:/ and `vigil-database` takes, vigil-database copy | put"
-  #expect(places("server/SPEC.md", scripts) == [])
-  // a command that the runbook does not name, and a script whose commands are not found
-  #expect(places("RUNBOOK.md", "vigil-database copy") == ["RUNBOOK.md"])
-  #expect(databaseCommands([]).map(\.place) == ["deploy/vigil-database"])
-}
-
 @Test func aTextThatNamesNoAdminCommandOfTheBinaryIsSound() {
   for (path, text) in [
     ("RUNBOOK.md", "run vigil-admin key list shop, then `vigil fix --id 7`"),

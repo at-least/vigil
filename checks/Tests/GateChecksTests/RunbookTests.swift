@@ -56,7 +56,7 @@ private let events = """
 
 private let catalog = """
   Caddy forwards to 127.0.0.1:9003 and SQLite /var/lib/vigil/vigil.db is the database.
-  install -T -o vigil -g vigil x /var/lib/vigil/vigil.db; runuser -u vigil x; `install -d -o root -g root /opt/vigil/bin /etc/vigil`; chown root:root /opt/vigil/bin/vigil.new; sudo -u vigil x; /opt/vigil/bin/vigil version; init makes /var/lib/vigil (0750).
+  ready=/var/lib/vigil-$(date +%Y) && install -d -o vigil -g vigil "$ready"; runuser -u vigil x; `install -d -o root -g root /opt/vigil/bin /etc/vigil`; chown root:root /opt/vigil/bin/vigil.new; sudo -u vigil x; /opt/vigil/bin/vigil version; init makes /var/lib/vigil (0750).
   ### 4. Settings: /etc/vigil/vigil.env (root, 0600)
   DATABASE_PATH and `LISTEN_ADDR` (default 127.0.0.1:9003) are set there, and QUERY_TIMEOUT is a code.
   {"level":"info","looked_at_ms":1,"msg":"verify: pass","time":"2026-12-11T10:18:29.172Z"}
@@ -227,20 +227,19 @@ private func changed(_ text: String, _ old: String, _ new: String) -> String {
 /// The database given to root is one the service cannot write, and the binary given to the service's user is one that
 /// root runs at the next upgrade.
 @Test func aFileTheRunbookGivesToAnotherOwnerIsRefused() {
-  let database = "install -T -o vigil -g vigil x /var/lib/vigil/vigil.db"
+  let database = "install -d -o vigil -g vigil \"$ready\""
   let folders = "install -d -o root -g root /opt/vigil/bin /etc/vigil"
   let binary = "chown root:root /opt/vigil/bin/vigil.new"
   for (old, new, said) in [
     (
-      database, "install -T -o root -g root x /var/lib/vigil/vigil.db",
+      database, "install -d -o root -g root \"$ready\"",
       ["write `-o vigil -g vigil`"]
     ),
     (
-      database, "install -T -o vigil -g root x /var/lib/vigil/vigil.db",
+      database, "install -d -o vigil -g root /var/lib/vigil",
       ["write `-o vigil -g vigil`"]
     ),
-    (database, "install -T x /var/lib/vigil/vigil.db", ["to whoever runs it"]),
-    (database, "install -o vigil -g vigil x /var/lib/vigil/vigil.db", ["write `install -T`"]),
+    (database, "install -d \"$ready\"", ["to whoever runs it"]),
     (database, database + "; chown root:root /var/lib/vigil/blobs", ["write `chown vigil:vigil`"]),
     (
       folders, "install -d -o vigil -g vigil /opt/vigil/bin /etc/vigil",
@@ -251,7 +250,7 @@ private func changed(_ text: String, _ old: String, _ new: String) -> String {
       ["write `-o root -g root`"]
     ),
     (
-      database, "install -T -o vigil x /var/lib/vigil/vigil.db",
+      database, "install -d -o vigil \"$ready\"",
       ["to vigil and names no group, and what is under /var/lib/"]
     ),
     (
@@ -269,6 +268,7 @@ private func changed(_ text: String, _ old: String, _ new: String) -> String {
       ["gives /opt/vigil/bin to vigil:vigil"]
     ),
     // whose it is to be cannot be told
+    (database, database + "; install -d -o vigil -g vigil \"$made\"", ["writes $made, and whose"]),
     (binary, "chown root:root new", ["`chown root:root new` writes new, and whose"]),
     (binary, "chown root:root /srv/new", ["writes /srv/new, and whose"]),
     (folders, "install --owner=vigil x /opt/x; " + folders, ["the option --owner=vigil"]),
@@ -279,11 +279,10 @@ private func changed(_ text: String, _ old: String, _ new: String) -> String {
       #expect(finding.message.contains(words), "\(new): \(finding)")
     }
   }
-  // a folder of root's that no command writes in would be compared with nothing; in the service's own a script writes
-  let unread = runbook(files(runbook: changed(catalog, folders, "")))
+  // a folder no command writes in would be compared with nothing
+  let unread = runbook(files(runbook: changed(catalog, database, "")))
   #expect(unread.map(\.place) == ["RUNBOOK.md"])
-  #expect(unread.first?.message.contains("writes under /etc/") == true, "\(unread)")
-  #expect(runbook(files(runbook: changed(catalog, database, ""))) == [])
+  #expect(unread.first?.message.contains("writes under /var/lib/") == true, "\(unread)")
   let ofNoGroup = runbook(files(unit: changed(unit, "Group=vigil", "")))
   #expect(ofNoGroup.map(\.place) == ["deploy/vigil.service"])
   #expect(ofNoGroup.first?.message.contains("has no line `Group=`") == true, "\(ofNoGroup)")

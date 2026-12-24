@@ -17,5 +17,5 @@
 libc6 libstdc++6 libgcc-s1 zlib1g ca-certificates
 
 # server
-# the CLI that deploy/vigil-database copies the database by, and that RUNBOOK.md's queries are given to
+# the CLI RUNBOOK.md's backup and queries use
 sqlite3

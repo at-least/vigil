@@ -108,7 +108,7 @@ public func run(
 
 /// A child process the harness started, and its end.
 final class Child: Sendable {
-  let pid: pid_t
+  private let pid: pid_t
   /// How it ended, once it has been reaped: until then the pid is this child's, and a signal reaches no other.
   /// Each wait for the end is kept by a number of its own, so a cancelled wait takes away its own and no other.
   private struct State {

@@ -175,12 +175,10 @@ extension Settings {
         "move \($0) to another folder, as by it SQLite could cut that file to nothing, and "
       } ?? ""
     let inPlace = isEmptied ? ", in place of the empty one" : ""
-    // `init` makes no database through a link, and one made in its place may be on another disk than the link led to
-    let putAway = (isEmptied ? [file] : []) + left + (isALink ? [path] : [])
-    let whereANewOneIs =
-      isALink
-      ? ", at \(path) itself, as the link there is moved too (set DATABASE_PATH to \(file) first to have it there)"
-      : ""
+    // `init` makes no database through a link
+    let namingTheFile =
+      isALink ? "have DATABASE_PATH name \(file) itself, which the link leads to, then " : ""
+    let putAway = (isEmptied ? [file] : []) + left
     return Mistake(
       words:
         "DATABASE_PATH is \(path), \(place) \(left.count == 1 ? "stands" : "stand") \(all), which may hold the last "
@@ -188,12 +186,11 @@ extension Settings {
         + "on that database (`pgrep -af 'vigil serve'`): \(whatItsEndLoses), so neither it nor the machine is stopped or "
         + "restarted, no file is moved back and none is given to sqlite3, but RUNBOOK.md's \"A log without its database\" is "
         + "read. Where none runs, and the file that was last beside \(all) was moved within its disk, or while no vigil ran, "
-        + "\(journalFirst)put that file back at \(file)\(inPlace). "
-        + "For a new database, or for a copy or a backup of the old one, which \(all) would damage, "
-        + "give `vigil-database put-away` as root on the box; elsewhere, "
+        + "\(journalFirst)put that file back at \(file)\(inPlace). A copy or a backup, which \(all) would damage, goes there by "
+        + "RUNBOOK.md's Restore, which puts all that is there aside. For a new database, \(namingTheFile)"
         + "move \(putAway.joined(separator: " and ")) to another folder, as the user vigil runs as and not as "
-        + "root, which would write through a path that this user could have made a link of. Then `vigil-admin init` makes a "
-        + "new one\(whereANewOneIs), or the copy goes there as RUNBOOK.md's Restore says")
+        + "root, which would write through a path that this user could have made a link of, and then run `vigil-admin init`"
+    )
   }
 
   /// Whether more than an empty file is at `file`: a log or a journal of no bytes holds no write, and a folder there keeps

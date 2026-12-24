@@ -540,20 +540,24 @@ private struct Giving {
   /// `<user>:<group>`, or the user alone where the command names no group; nil where it names no user.
   let owner: String?
   let destinations: [String]
-  /// An `install` of a file that, with no `-T`, follows a link at its destination into the folder it leads to.
-  let followsALink: Bool
 }
 
 /// The options of `install` that take a value, and those that take none, which the runbook's commands are read with.
-private let installOptions = (ofAValue: ["-o", "-g", "-m"], ofNone: ["-d", "-T"])
+private let installOptions = (ofAValue: ["-o", "-g", "-m"], ofNone: ["-d"])
 
 /// Each `install` and `chown` that names a destination, a command in a sentence and one after `ssh <host>` or `sudo`
-/// among them, and a finding for each whose words this does not read.
+/// among them, and a finding for each whose words this does not read. A variable that the command's first line sets to a path
+/// is read as that path, up to what the shell puts in it.
 private func givings(in runbook: RepositoryFile) -> (read: [Giving], findings: [Finding]) {
   var read: [Giving] = []
   var findings: [Finding] = []
   for line in numberedLines(runbook.text) {
-    for command in line.text.split(whereSeparator: { ";&|'\"`()".contains($0) }) {
+    // a quoted variable stands bare, so that one whose path is not known is a destination too
+    var text = line.text.replacing(/"(\$\w+)"/) { $0.output.1 }
+    if let set = text.firstMatch(of: /(?<name>\w+)=(?<path>\/[\w\/.-]+)/) {
+      text = text.replacing("$\(set.name)", with: set.path)
+    }
+    for command in text.split(whereSeparator: { ";&|'\"`()".contains($0) }) {
       var words = command.split(whereSeparator: \.isWhitespace).map(String.init)
       if words.first == "ssh" { words = Array(words.dropFirst(2)) }
       if words.first == "sudo" { words.removeFirst() }
@@ -564,7 +568,7 @@ private func givings(in runbook: RepositoryFile) -> (read: [Giving], findings: [
         read.append(
           Giving(
             line: line.number, command: words.joined(separator: " "), owner: operands.first,
-            destinations: Array(operands.dropFirst()), followsALink: false))
+            destinations: Array(operands.dropFirst())))
       // `install` alone is a word of a sentence too
       case "install" where words.count > 1 && words[1].hasPrefix("-"):
         var values: [String: String] = [:]
@@ -597,8 +601,7 @@ private func givings(in runbook: RepositoryFile) -> (read: [Giving], findings: [
         read.append(
           Giving(
             line: line.number, command: words.joined(separator: " "), owner: owner,
-            destinations: flags.contains("-d") ? operands : [last],
-            followsALink: flags.isDisjoint(with: ["-d", "-T"])))
+            destinations: flags.contains("-d") ? operands : [last]))
       default: continue
       }
     }
@@ -608,7 +611,7 @@ private func givings(in runbook: RepositoryFile) -> (read: [Giving], findings: [
 
 /// What the runbook's commands write is given to whom its folder is for: under /var/lib/ to the unit's user and group,
 /// and elsewhere to root, who runs the binary at each upgrade, so that whoever took over the service's user is not root
-/// by it. A file is written under /var/lib/ with `-T`, as the service's user may have made a link at its path.
+/// by it.
 func owners(_ runbook: RepositoryFile, _ files: [RepositoryFile]) -> [Finding] {
   // a unit that is missing, or has no `User=`, is `unitValues`' finding
   guard let unit = files.first(where: { $0.path == unitPath })?.text else { return [] }
@@ -650,17 +653,9 @@ func owners(_ runbook: RepositoryFile, _ files: [RepositoryFile]) -> [Finding] {
               + "write `\(giving.command.hasPrefix("chown") ? "chown \(wanted)" : "-o \(names[0]) -g \(names[1])")`"
           ))
       }
-      if place.isTheServices, giving.followsALink {
-        findings.append(
-          finding(
-            runbookPath, giving.line,
-            "`\(giving.command)` has root write \(destination) where \(user) may have made a link to a folder, which "
-              + "`install` then writes in: write `install -T`, which replaces the link"))
-      }
     }
   }
-  // under the service's own folder deploy/vigil-database writes, as the service's user
-  for (folder, isTheServices) in ownersShown where !isTheServices && !seen.contains(folder) {
+  for (folder, _) in ownersShown where !seen.contains(folder) {
     findings.append(
       Finding(
         place: runbookPath,

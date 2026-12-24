@@ -152,10 +152,10 @@
       "steps": [
         {
           "step": "tests-on-linux",
-          "why": "its end-to-end tests build an app of each SDK, one runs the queries of RUNBOOK.md and others deploy/vigil-database; Linux builds no test of the Swift SDK and its iOS app",
+          "why": "its end-to-end tests build an app of each SDK, and others run the queries and the commands of RUNBOOK.md; Linux builds no test of the Swift SDK and its iOS app",
           "swift-test": { "package": "server", "build-system": "native" },
           "only-on": "linux",
-          "reads": ["server", "sdk", "e2e", "deploy", "Package.swift", "RUNBOOK.md"]
+          "reads": ["server", "sdk", "e2e", "Package.swift", "RUNBOOK.md"]
         },
         {
           "step": "tests-on-macos",
