@@ -10,6 +10,31 @@
     public let adb: [String]
   }
 
+  /// Holds each of `ports` of 127.0.0.1 that is free, so that no emulator takes it, and answers the sockets; the caller
+  /// closes them.
+  ///
+  /// None of them listens: an adb server that any client tells of an emulator at a port (`host:emulator:<port>`, which
+  /// each emulator sends to the server at the port it was given, another run's too) connects to it, and lists what
+  /// takes the connection as an emulator, whatever it is; a port that refuses it is no device. Nor is SO_REUSEADDR set, by
+  /// which an emulator, that sets it too, could take a port that is held and not listened on.
+  public func holdPorts(_ ports: [UInt16]) -> [Int32] {
+    ports.compactMap { port in
+      let holder = socket(AF_INET, Int32(SOCK_STREAM.rawValue), 0)
+      var address = sockaddr_in()
+      address.sin_family = sa_family_t(AF_INET)
+      address.sin_addr.s_addr = unsafe inet_addr("127.0.0.1")
+      address.sin_port = port.bigEndian
+      let isHeld = withUnsafePointer(to: &address) { pointer in
+        unsafe pointer.withMemoryRebound(to: sockaddr.self, capacity: 1) { target in
+          unsafe bind(holder, target, socklen_t(MemoryLayout<sockaddr_in>.size)) == 0
+        }
+      }
+      if isHeld { return holder }
+      close(holder)
+      return nil
+    }
+  }
+
   /// How long an emulator may take to end once asked, which is 1 to 2 s when it has booted.
   private let endLimit: Duration = .seconds(30)
 
@@ -315,7 +340,7 @@
         throw HarnessError(
           description: """
             the emulator ended before Android had booted: found \(end); wanted it running; fix: \(whyItEnded) Where it is \
-            that no port is free, `ss -ltnp` lists what listens on 5554 to 5585, with the pid of each process this account \
+            that no port is free, `ss -tanp` lists what holds 5554 to 5585, with the pid of each process this account \
             can see. `ps -o args= -p <pid>` prints its command and `ps -o args= -p $(ps -o ppid= -p <pid>)` its parent's: \
             an emulator whose parent is neither a test nor a shell was left by a run that was killed, so kill <pid> ends \
             one that no run needs.

@@ -195,6 +195,45 @@
     }
   }
 
+  /// An emulator tells the adb server at the port it was given of itself, so the run's server hears of another run's
+  /// where that run's own had the same port before.
+  @Test(.enabled(if: isAdbThere, "ANDROID_HOME names no Android SDK with adb"))
+  func anAdbServerToldOfAnEmulatorAtAHeldPortListsNone() async throws {
+    var held: UInt16 = 0
+    var holders: [Int32] = []
+    // a child that a test beside this one starts holds the socket the port was found free by until it runs its program
+    while holders.isEmpty {
+      held = try freePort()
+      holders = holdPorts([held])
+    }
+    defer { for holder in holders { close(holder) } }
+    #expect(holdPorts([held]).isEmpty, "a held port is taken by no other")
+    try await withAdb(standIns: "*getprop*) echo 1 ;;", first: "version") { emulator, calls in
+      let folder = calls.deletingLastPathComponent()
+      let named = try #require(emulator.adb.firstIndex(of: "-P"))
+      let server = emulator.adb[named + 1]
+      // the server closes the connection once it has looked at the port, and `cat` ends then
+      let told = try run(
+        "/bin/bash",
+        [
+          "-c",
+          """
+          told="host:emulator:$1"
+          exec 3<>"/dev/tcp/127.0.0.1/$0"
+          printf '%04x%s' "${#told}" "$told" >&3
+          cat <&3
+          """, server, "\(held)",
+        ], environment: ["PATH=/usr/bin:/bin"], in: folder)
+      #expect(told.end == .exited(0), "\(told.text)")
+      let listed = try run(
+        emulator.adb[0], emulator.adb.dropFirst() + ["devices"],
+        environment: ["PATH=/usr/bin:/bin"],
+        in: folder)
+      #expect(listed.end == .exited(0))
+      #expect(!listed.text.contains("emulator-"), "\(listed.text)")
+    }
+  }
+
   /// At once: in far less than the time the emulator may take to boot.
   @Test(
     .enabled(if: isAdbThere, "ANDROID_HOME names no Android SDK with adb"), .timeLimit(.minutes(2)))

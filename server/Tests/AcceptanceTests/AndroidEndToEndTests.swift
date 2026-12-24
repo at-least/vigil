@@ -163,31 +163,6 @@
     return (stored + processes + records).joined(separator: "\n")
   }
 
-  /// Listens on each of `ports` of 127.0.0.1 that nothing listens on yet, and answers the sockets: all of them are then
-  /// held, by this process or by another.
-  private func holdPorts(_ ports: [UInt16]) -> [Int32] {
-    ports.compactMap { port in
-      let listener = socket(AF_INET, Int32(SOCK_STREAM.rawValue), 0)
-      // a port no process holds any more, whose last connection the kernel still keeps, can be listened on
-      var isReused: Int32 = 1
-      unsafe setsockopt(
-        listener, SOL_SOCKET, SO_REUSEADDR, &isReused, socklen_t(MemoryLayout<Int32>.size))
-      var address = sockaddr_in()
-      address.sin_family = sa_family_t(AF_INET)
-      address.sin_addr.s_addr = unsafe inet_addr("127.0.0.1")
-      address.sin_port = port.bigEndian
-      let isListening = withUnsafePointer(to: &address) { pointer in
-        unsafe pointer.withMemoryRebound(to: sockaddr.self, capacity: 1) { target in
-          unsafe bind(listener, target, socklen_t(MemoryLayout<sockaddr_in>.size)) == 0
-            && listen(listener, 1) == 0
-        }
-      }
-      if isListening { return listener }
-      close(listener)
-      return nil
-    }
-  }
-
   /// A release build of the e2e app, as an app ships one (the SDK, R8, an NDK library), run on the emulator: its
   /// release step uploads the mapping and the library and registers the release; it crashes in Java and in native code
   /// and is launched again, which logs an error and sends Android's records of the two deaths. With a baseline deploy
@@ -197,17 +172,16 @@
   @Test(.enabled(if: androidHome != nil, "ANDROID_HOME names no Android SDK"))
   func anAndroidAppsCrashesAreBriefedWithTheirFrames() async throws {
     guard let androidHome else { return }
-    // the pair of ports an emulator takes first is held, so this run's has to find another. What listens on 5555 is also
-    // what an adb server that looks for emulators lists as one, emulator-5554
+    // the pair of ports an emulator takes first is held, so this run's has to find another
     let taken = holdPorts([5554, 5555])
     defer { for descriptor in taken { close(descriptor) } }
     if taken.count != 2 {
       FileHandle.standardError.write(
         Data(
           """
-          anAndroidAppsCrashesAreBriefedWithTheirFrames: this test could not listen on both 5554 and 5555, as another \
-          process holds one (`ss -ltnp`), so it does not check that its emulator takes another pair: where it does, that is \
-          because of that process
+          anAndroidAppsCrashesAreBriefedWithTheirFrames: this test could not hold both 5554 and 5555, as another \
+          process holds one or a connection of one ended less than a minute ago (`ss -tanp`), so it does not check that its \
+          emulator takes another pair: where it does, that is because of that process
 
           """.utf8))
     }
