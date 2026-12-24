@@ -45,7 +45,18 @@ func repositoryFiles(in repository: String, environment: ProgramEnvironment) thr
 private func listed(by words: [String], in repository: String, environment: ProgramEnvironment)
   throws -> [String]
 {
-  let (end, output, errors) = try attempt(words, in: repository, environment: environment)
+  let end: End
+  let output: String
+  let errors: String
+  do {
+    (end, output, errors) = try attempt(words, in: repository, environment: environment)
+  } catch {
+    throw Refused(
+      "\(error). Where that is that the output is no UTF-8, change nothing in this check: a file's name holds such a byte. "
+        + "`git -c core.quotePath=true ls-files --cached --others --exclude-standard | grep '^\"'` lists the names that git "
+        + "quotes, that one among them: rename the file, or delete it or have git ignore it where it is none of the "
+        + "repository's")
+  }
   let command = words.joined(separator: " ")
   guard end == .exited(0) else {
     throw Refused(

@@ -7,13 +7,13 @@ import Testing
 
 /// A server and a curl that answer the smoke as it wants, each of which writes down the words of every process there is,
 /// as Linux has them, each word ended by a zero byte.
-/// Its status warns on its errors, which are no part of the answer that the smoke reads.
 /// `$1` is the folder both are made in, and the key and the token they give hold `$2`, made for the run, as another
-/// process may name whatever is written here.
+/// process may name whatever is written here. `$3` is what its status runs.
 private let making = """
   cat >"$1/noted" <<'END'
   cat /proc/[0-9]*/cmdline 2>/dev/null | tr '\\0' ' ' >>"${0%/*}/words"
   END
+  printf '%s\\n' "$3" >"$1/status"
   printf '#!/bin/sh\\nsecret=%s\\n' "$2" >"$1/vigil"
   cat >>"$1/vigil" <<'END'
   . "${0%/*}/noted"
@@ -22,7 +22,7 @@ private let making = """
   init) : >"$DATABASE_PATH"; chmod 640 "$DATABASE_PATH" ;;
   "project create android") echo "created android, ingest key key-$secret" ;;
   "token create release-smoke") echo "token release-smoke (agent): token-$secret" ;;
-  status) echo "a warning" >&2; echo status; echo ok; echo "asked with $VIGIL_TOKEN" >>"${0%/*}/asked" ;;
+  status) . "${0%/*}/status" ;;
   serve)
     echo '{"level":"info","msg":"serve: listening","port":9003,"version":"test"}'
     echo '{"level":"info","msg":"ingest: stored","reports":1}'
@@ -44,15 +44,58 @@ private let making = """
   chmod 755 "$1/vigil" "$1/curl"
   """
 
+/// Runs the smoke in `folder` with those two, whose status runs `status`. This process's PATH has them first from then on.
+private func smoke(in folder: URL, secret: String, status: String) throws {
+  try run(
+    ["bash", "-c", making, "bash", folder.path, secret, status], output: .ofThisProcess,
+    errors: .ofThisProcess)
+  let path = try #require(ProcessInfo.processInfo.environment["PATH"])
+  unsafe setenv("PATH", "\(folder.path):\(path)", 1)
+  try smoke(
+    Box(here: folder.appending(path: "vigil").path, data: folder.path, unit: ""),
+    version: "test",
+    journal: Journal(path: folder.appending(path: "journal").path),
+    errors: folder.appending(path: "stderr").path)
+}
+
 #if os(Linux)
   private let isLinux = true
 #else
   private let isLinux = false
 #endif
 
-@Test(
-  .enabled(if: isLinux, "the smoke is of a Linux binary, and asks GNU's stat what no other answers")
-)
+private let whyLinuxAlone: Comment =
+  "the smoke is of a Linux binary, and asks GNU's stat what no other answers"
+
+/// Its warning stands on its errors, which are no part of the answer. One that fails, or that answers something else, is
+/// named, with all that it said and how it ended.
+@Test(.enabled(if: isLinux, whyLinuxAlone))
+func aWarningDoesNotSpoilTheStatusAndAStatusThatIsNoneIsToldWhole() async {
+  // in a process of its own, as its PATH is the whole process's
+  await #expect(processExitsWith: .success) {
+    do {
+      try withFolder {
+        try smoke(in: $0, secret: "x", status: "echo 'a warning' >&2; echo status; echo ok")
+      }
+      for (first, end) in [("status", 3), ("another", 0)] {
+        let refused = try withFolder { folder in
+          #expect(throws: Refused.self) {
+            try smoke(
+              in: folder, secret: "x", status: "echo why >&2; echo \(first); echo ok; exit \(end)")
+          }
+        }
+        #expect(
+          refused?.description
+            == "why\n\(first)\nok\nvigil status, the binary's own HTTP client, "
+            + "did not answer as it should: it ended with exit status \(end)")
+      }
+    } catch {
+      Issue.record("\(error)")
+    }
+  }
+}
+
+@Test(.enabled(if: isLinux, whyLinuxAlone))
 func theSmokesKeyAndTokenAreInNoProgramsWords() async throws {
   // in a process of its own, as its PATH is the whole process's
   await #expect(processExitsWith: .success) {
@@ -60,16 +103,9 @@ func theSmokesKeyAndTokenAreInNoProgramsWords() async throws {
     do {
       try withFolder { folder in
         let secret = UUID().uuidString
-        try run(
-          ["bash", "-c", making, "bash", folder.path, secret], output: .ofThisProcess,
-          errors: .ofThisProcess)
-        let path = try #require(ProcessInfo.processInfo.environment["PATH"])
-        unsafe setenv("PATH", "\(folder.path):\(path)", 1)
         try smoke(
-          Box(here: folder.appending(path: "vigil").path, data: folder.path, unit: ""),
-          version: "test",
-          journal: Journal(path: folder.appending(path: "journal").path),
-          errors: folder.appending(path: "stderr").path)
+          in: folder, secret: secret,
+          status: #"echo status; echo ok; echo "asked with $VIGIL_TOKEN" >>"${0%/*}/asked""#)
         func read(_ name: String) throws -> String {
           try String(contentsOf: folder.appending(path: name), encoding: .utf8)
         }

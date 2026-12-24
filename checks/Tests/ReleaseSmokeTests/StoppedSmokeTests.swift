@@ -40,7 +40,6 @@ private let heedsNoSignal = """
           Box(here: program, data: folder.path, unit: ""), version: "test", journal: journal,
           errors: folder.appending(path: "stderr").path)
       }
-      // the stop alone: a cleanup that was refused its start would say so here
       #expect(refused?.description == "ended by signal \(SIGTERM)")
       let text = try String(contentsOf: folder.appending(path: "pid"), encoding: .utf8)
       let server = try #require(pid_t(text.trimmingCharacters(in: .whitespacesAndNewlines)))
@@ -107,12 +106,11 @@ func aLineOfTheUnitThatIsNoPlainAssignmentIsRefused(_ line: String) throws {
   #expect(said.contains("has the line \(line), want one assignment"), "\(said)")
 }
 
-/// A Docker that makes a container, and then hangs: at its removal and at each signal sent into it. It has five
-/// seconds to say its line in.
+/// A Docker that makes a container, and then hangs: at its removal and at each signal sent into it.
 private let hangsLater = """
   #!/bin/sh
   case "$*" in
-  "rm "*) echo "waiting for the daemon"; exec sleep 600 ;;
+  "rm "*) exec sleep 600 ;;
   *"kill -"*) exec sleep 600 ;;
   esac
 
@@ -129,31 +127,140 @@ private let hangsLater = """
       try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: docker)
       let path = try #require(ProcessInfo.processInfo.environment["PATH"])
       unsafe setenv("PATH", "\(folder.path):\(path)", 1)
-      let box = try Box(container: "/nonexistent/vigil", packages: [], timeToAnswer: .seconds(5))
+      let box = try Box(container: "/nonexistent/vigil", packages: [], timeToAnswer: .seconds(1))
       let errors = folder.appending(path: "stderr").path
       try Data().write(to: URL(fileURLWithPath: errors))
       let refused = #expect(throws: Refused.self) { try box.askTheServerToEnd(errors: errors) }
       print("refused: \(refused?.description ?? "")")
-      box.killTheServerInAContainer()
       box.remove()
       print("name: vigil-release-smoke-\(getpid())")
     }
   }
   let said = String(decoding: try #require(ended).standardOutputContent, as: UTF8.self)
   let lines = said.split(separator: "\n").map(String.init)
-  #expect(lines.contains("refused: The server wrote no errors"), "\(said)")
   // whole, as what may still run stands in these words where something may
-  let end = End.stoppedByThisProcess(Stop(after: .seconds(5), isKilled: false))
+  let end = End.stoppedByThisProcess(Stop(after: .seconds(1), isKilled: false))
   let name = try #require(lines.first { $0.hasPrefix("name: ") }?.dropFirst("name: ".count))
   #expect(
-    lines.filter { $0.hasPrefix("The server was ") || $0.hasPrefix("release-smoke: ") } == [
-      "The server was not seen to stop on SIGTERM: once Docker answers, run ReleaseSmoke again. The command that sends "
-        + "it ended with \(end)",
-      "release-smoke: the server was not seen to be ended by SIGKILL, and the container \(name), whose removal ends it "
-        + "too, is removed next: the command that sends it ended with \(end)",
+    lines.suffix(5) == [
+      "refused: The server was not seen to stop on SIGTERM: once Docker answers, run ReleaseSmoke again.",
+      "The server wrote no errors",
+      "The command that sends it ended with \(end)",
       "release-smoke: the container \(name) may be left: once Docker answers, remove it with `docker rm -f \(name)`: "
-        + "docker rm said: waiting for the daemon, and ended with \(end)",
+        + "docker rm ended with \(end)",
+      "name: \(name)",
     ], "\(said)")
+}
+
+/// A Docker that makes a container, and writes down that it is asked to remove it.
+private let writesDownTheRemoval = """
+  #!/bin/sh
+  case "$*" in
+  "rm "*) : >"${0%/*}/removed" ;;
+  esac
+
+  """
+
+/// A signal refuses each start after it but those of the cleanup.
+@Test func aContainerIsRemovedAfterASignalToo() async {
+  await #expect(processExitsWith: .success) {
+    try withFolder { folder in
+      let docker = folder.appending(path: "docker").path
+      try Data(writesDownTheRemoval.utf8).write(to: URL(fileURLWithPath: docker))
+      try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: docker)
+      let path = try #require(ProcessInfo.processInfo.environment["PATH"])
+      unsafe setenv("PATH", "\(folder.path):\(path)", 1)
+      let box = try Box(container: "/nonexistent/vigil", packages: [])
+      // to the process, as this thread may block the signal
+      kill(getpid(), SIGTERM)
+      while interruptingSignal == nil { usleep(1_000) }
+      box.remove()
+      #expect(FileManager.default.fileExists(atPath: folder.appending(path: "removed").path))
+    }
+  }
+}
+
+/// A script that writes a line to the file `asked` at each SIGTERM, and runs on.
+private func writesDownEachSIGTERM(to asked: URL, onceReady: String) -> String {
+  "trap 'echo asked >>\(asked.path)' TERM; \(onceReady); while :; do sleep 0.05; done"
+}
+
+/// How often such a script was asked to end.
+private func timesAsked(_ asked: URL) throws -> Int {
+  guard FileManager.default.fileExists(atPath: asked.path) else { return 0 }
+  return try String(contentsOf: asked, encoding: .utf8).split(separator: "\n").count
+}
+
+/// A server that is let go of with no word is asked by SIGTERM first, and nothing tells what of it may still run: one that
+/// was sent none was ended by the call that tells it.
+@Test func aServerOfARefusedSmokeIsKilledByTheCallThatSaysWhatIsLeft() async {
+  // in a process of its own: a program that another test starts as this writes the script keeps it from being run
+  await #expect(processExitsWith: .success) {
+    try withFolder { folder in
+      let asked = folder.appending(path: "asked")
+      let program = folder.appending(path: "vigil").path
+      let serve = writesDownEachSIGTERM(to: asked, onceReady: "echo 'no JSON'")
+      let script = """
+        #!/bin/sh
+        case "$1" in
+        version) echo "vigil test" ;;
+        serve) \(serve) ;;
+        esac
+
+        """
+      try Data(script.utf8).write(to: URL(fileURLWithPath: program))
+      try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: program)
+      let refused = #expect(throws: Refused.self) {
+        try smoke(
+          Box(here: program, data: folder.path, unit: ""), version: "test",
+          journal: Journal(path: folder.appending(path: "journal").path),
+          errors: folder.appending(path: "stderr").path)
+      }
+      #expect(refused?.description.contains("no JSON") == true, "\(refused?.description ?? "")")
+      #expect(try timesAsked(asked) == 0)
+    }
+  }
+}
+
+/// As at a refused smoke.
+@Test func aServerOfARefusedStopIsKilledByTheCallThatSaysWhatIsLeft() throws {
+  try withFolder { folder in
+    let notSent = folder.appending(path: "asked-where-the-signal-is-not-sent")
+    // no process has this number, which is above the largest of either system
+    _ = try refusalOfTheStop(
+      ofA: writesDownEachSIGTERM(to: notSent, onceReady: "echo ready >&2"), pid: "99999999",
+      hasEnded: false)
+    #expect(try timesAsked(notSent) == 0)
+
+    let heedless = folder.appending(path: "asked-by-the-stop")
+    let refused = try refusalOfTheStop(
+      ofA: writesDownEachSIGTERM(to: heedless, onceReady: "echo ready >&2"), hasEnded: false,
+      timeToEnd: .milliseconds(500))
+    #expect(
+      refused?.hasPrefix("serve did not end within 0.5 seconds of SIGTERM\n") == true,
+      "\(refused ?? "")")
+    // the stop's own, which a slow machine's shell may not have come to
+    #expect(try timesAsked(heedless) <= 1)
+  }
+}
+
+/// This process takes the program's end itself, so nobody else can say what became of what the program left.
+@Test func aServerWhoseEndIsNotKnownIsSaidAsItIsGivenUp() async throws {
+  let ended = await #expect(
+    processExitsWith: .success, observing: [\.standardOutputContent]
+  ) {
+    let server = try Running(["true"], output: .file("/dev/null"), errors: .file("/dev/null"))
+    let pid = server.pid
+    #expect(waitpid(pid, nil, 0) == pid)
+    endHere(server)
+    print("pid: \(pid)")
+  }
+  let said = String(decoding: try #require(ended).standardOutputContent, as: UTF8.self)
+  let pid = try #require(said.firstMatch(of: /(?m)^pid: (\d+)$/)?.output.1)
+  #expect(
+    said.contains(
+      "release-smoke: what the program that ran the server on this machine left was not seen to be ended: cannot wait for "
+        + "the program \(pid): "), "\(said)")
 }
 
 #if os(Linux)
@@ -179,7 +286,8 @@ private let hangsLater = """
     let pid = try #require(said.firstMatch(of: /(?m)^pid: (\d+)$/)?.output.1)
     #expect(
       said.contains(
-        "release-smoke: the server was killed. What the program \(pid) had started may still run, which is not known, "
+        "release-smoke: what ran on this machine of the server (its own process, or the docker exec of one in a container) "
+          + "was killed. What the program \(pid) had started may still run, which is not known, "
       ),
       "\(said)")
   }
@@ -188,9 +296,9 @@ private let hangsLater = """
 /// Runs `script` as a server in a box of this machine, whose number is `pid` or, with none given, its own, and gives what
 /// its stop is refused with. The server is looked at once it wrote a line to its errors, and where `hasEnded` once it
 /// ended too.
-private func refusalOfTheStop(ofA script: String, pid: String = "$$", hasEnded: Bool) throws
-  -> String?
-{
+private func refusalOfTheStop(
+  ofA script: String, pid: String = "$$", hasEnded: Bool, timeToEnd: Duration = .seconds(10)
+) throws -> String? {
   try withFolder { folder in
     let errors = folder.appending(path: "stderr").path
     let server = try Running(
@@ -209,7 +317,8 @@ private func refusalOfTheStop(ofA script: String, pid: String = "$$", hasEnded: 
     }
     do {
       try stop(
-        server, in: Box(here: "/nonexistent/vigil", data: folder.path, unit: ""), errors: errors)
+        server, in: Box(here: "/nonexistent/vigil", data: folder.path, unit: ""), errors: errors,
+        timeToEnd: timeToEnd)
       return nil
     } catch let refused as Refused {
       return refused.description
@@ -238,7 +347,10 @@ private func refusalOfTheStop(ofA script: String, pid: String = "$$", hasEnded: 
         .askTheServerToEnd(errors: missing)
     }
     let said = try #require(refused).description
-    #expect(said.hasPrefix("The server's errors cannot be read from \(missing): "), "\(said)")
+    #expect(
+      said.hasPrefix(
+        "The server was not sent SIGTERM.\nThe server's errors cannot be read from \(missing): "),
+      "\(said)")
     #expect(!said.contains("The server wrote no errors"), "\(said)")
   }
 }
@@ -297,10 +409,10 @@ private func refusalOfTheStop(ofA script: String, pid: String = "$$", hasEnded: 
       ofA: "echo the last words >&2; exec sleep 600", pid: "99999999", hasEnded: false))
   let lines = refused.split(separator: "\n")
   #expect(
-    lines.prefix(2) == ["The end of the server's errors:", "the last words"], "\(refused)")
-  #expect(
-    lines.last?.hasPrefix("The server was not sent SIGTERM. The command that sends it said: ")
-      == true, "\(refused)")
+    lines.dropLast() == [
+      "The server was not sent SIGTERM.", "The end of the server's errors:", "the last words",
+    ], "\(refused)")
+  #expect(lines.last?.hasPrefix("The command that sends it said: ") == true, "\(refused)")
   #expect(
     lines.last?.hasSuffix("o such process, and ended with exit status 1") == true, "\(refused)")
 }
