@@ -22,7 +22,7 @@ public final class Store: Sendable {
       throw StoreError.logWithoutDatabase(log: log)
     } catch .emptyFile {
       throw StoreError.notADatabase
-    } catch .cannotOpen(_, let failure) where failure.isNotADatabase {
+    } catch .cannotOpen(_, _, let failure) where failure.isNotADatabase {
       throw StoreError.notADatabase
     }
     do {
