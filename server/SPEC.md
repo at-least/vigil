@@ -1421,12 +1421,12 @@ none).
   journal's `ingest: stored` counts it (`releases_unread`), and the worker leaves it `raw(notAMetricKitPayload)`, so it is no
   crash of that release. What the decoder holds of a payload is drawn (`bytesPerJSONByteDecoded`), and its budget
   (`WorkBudget(decodingJSON:)`) has it for the longest that a batch may bring. The worker holds that for one report at a time,
-  before it reads a symbol file; ingest decodes a payload too, to read its release, and one at a time of all that its calls
-  bring (`BatchPlanner`), as all that `appBytesHeld` has room for would take a gigabyte together. Those seen are of 20 and 30 KB.
+  before it reads a symbol file; ingest decodes a payload too, to read its release, and again to count it on a day that
+  stores counts alone (6.3), each time one of all that its calls bring (`PayloadDecoder`), as all that `appBytesHeld` has room for would take a gigabyte together. Those seen are of 20 and 30 KB.
 - What serve holds at its most fits the memory that RUNBOOK.md asks of the box, held by
   `whatServeMayHoldFitsTheMemoryThatTheRunbookAsks`, which has the sum: the files of the report being read (`maxBytes`), the
-  report and its lookups (`baseBytes`) beside them, one upload (`maxBytes`), one payload that ingest decodes, the bodies of every share, SQLite's
-  caches, and a reserve, a guess, for what no bound holds: the process itself, the connections' buffers, the calls' and the daily pass's rows.
+  report and its lookups (`baseBytes`) beside them, one upload (`maxBytes`), one payload that ingest decodes, the bodies of every share, and
+  a reserve, a guess, for the rest: the process itself, SQLite's caches, the connections' buffers, the calls' and the daily pass's rows.
 - A logged error is read as one exception: its type is its severity, its message the instance's, its frames its site,
   a Swift site (an app's or a server's) one frame that needs no symbol file and a JVM site's frames retraced as a
   Java stack's (a missing mapping leaves it unsymbolicated, as a crash's).

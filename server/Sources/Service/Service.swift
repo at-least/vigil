@@ -8,6 +8,7 @@ public import Store
 public struct Service: Sendable {
   let store: Store
   let blobs: Blobs
+  let payloads = PayloadDecoder()
   /// READING_HELD_WHILE, the tests' lever: a path, and while a file is there each reading of a report that began waits.
   let readingHeldWhileFileAt: String?
 

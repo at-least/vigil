@@ -69,7 +69,10 @@ extension Service {
       if roomBefore.stores(isOfAProblem: true) {
         bodies = plan.reports.map { (key: .report(project: project, at: now), bytes: $0.body) }
       } else {
-        counted = plan.reports.map { ReportToCount($0, isOfADebugBuild: !plan.counts) }
+        for report in plan.reports {
+          counted.append(
+            await ReportToCount(report, isOfADebugBuild: !plan.counts, decodingBy: payloads))
+        }
       }
       try await blobs.write(unnamed: bodies, by: .app)
     } catch {
@@ -402,13 +405,18 @@ private struct ReportToCount {
   /// Nil of a debug build's, which is counted nowhere and so not read. The worker counts none that it could not read either.
   var read: Result<Resolved, Unresolved>?
 
-  init(_ report: PlannedReport, isOfADebugBuild: Bool) {
+  init(_ report: PlannedReport, isOfADebugBuild: Bool, decodingBy payloads: PayloadDecoder) async {
     release = report.release
     dedupeKey = report.dedupeKey
     guard !isOfADebugBuild else { return }
-    var budget = WorkBudget(decodingJSON: report.body.count)
+    let (kind, body) = (report.kind, report.body)
+    @Sendable func reading() throws(Unresolved) -> Resolved {
+      var budget = WorkBudget(decodingJSON: body.count)
+      return try readWithNoSymbolFile(kind, body: body, budget: &budget)
+    }
     do throws(Unresolved) {
-      read = .success(try readWithNoSymbolFile(report.kind, body: report.body, budget: &budget))
+      read = .success(
+        kind == .metricKitDiagnostic ? try await payloads.alone(reading) : try reading())
     } catch {
       read = .failure(error)
     }

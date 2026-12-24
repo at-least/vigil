@@ -48,22 +48,6 @@ actor StrangersCalls {
   }
 }
 
-/// Plans the apps' batches, those that bring a MetricKit payload one at a time: the decoder holds `bytesPerJSONByteDecoded`
-/// times a payload's bytes meanwhile, so all that the apps have room for (`appBytesHeld`) would take a gigabyte together. That
-/// room bounds the wait too, some 1.9 s a payload of 5 MiB at its dearest. The others wait for none.
-actor BatchPlanner {
-  nonisolated func plan(_ batch: API.SendRecords.Input) async throws(IngestRefusal) -> IngestPlan {
-    let bringsAPayload = batch.records.contains {
-      if case .metricKitDiagnostic = $0 { true } else { false }
-    }
-    return bringsAPayload ? try await planAlone(batch) : try Ingest.plan(batch)
-  }
-
-  private func planAlone(_ batch: API.SendRecords.Input) throws(IngestRefusal) -> IngestPlan {
-    try Ingest.plan(batch)
-  }
-}
-
 /// The routes of sdk/swift/Schema/v1's methods, which the SDKs send every batch and settings call to: the paths
 /// OneRPC gives them.
 let sendRecordsPath = "/" + API.SendRecords.path
@@ -242,7 +226,7 @@ struct IngestHandler: OneRPCSignedInHandler {
   {
     let plan: IngestPlan
     do throws(IngestRefusal) {
-      plan = try await routes.batchPlanner.plan(input)
+      plan = try await routes.service.plan(input)
     } catch {
       throw .refused(APIError(error))
     }

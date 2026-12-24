@@ -45,9 +45,9 @@ coming, or waits for another's ids to be read, is on the disk alone, of which `m
 however many come: `appBytesHeld` of the apps', `keyedBytesHeld` of the servers', the agents' and the release steps', and
 `oldFormatBytesHeld` of `/v1/batches`, which no batch of a present SDK is sent to
 (server/Sources/HTTP/Bodies.swift, which says what each byte of them takes in memory while its answer is made), a MetricKit
-payload among them decoded one at a time (`BatchPlanner`, server/Sources/HTTP/Ingest.swift), and
-connections by `maxConnections` (server/Sources/HTTP/Connections.swift). SQLite's caches and a reserve for all that no
-bound holds, the process itself first of it, are the rest (`whatServeMayHoldFitsTheMemoryThatTheRunbookAsks` has the sum).
+payload among them decoded one at a time (`PayloadDecoder`, server/Sources/Service/PayloadDecoder.swift), and
+connections by `maxConnections` (server/Sources/HTTP/Connections.swift). A reserve for all else, the process
+itself first of it and SQLite's caches in it, is the rest (`whatServeMayHoldFitsTheMemoryThatTheRunbookAsks` has the sum).
 A box with less serves until a file needs it. Then Linux kills
 vigil, and `journalctl -u vigil` has systemd's `Failed with result 'oom-kill'`; systemd starts it again after 2 s, and the
 new vigil writes `worker: reading did not end` with the report and how many of its readings ended so, and reads it again.

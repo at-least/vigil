@@ -176,18 +176,6 @@ public final class Store: Sendable {
       columns, "SELECT * FROM \(identifier: table) ORDER BY \(identifier: first)")
   }
 
-  /// The most bytes of the file's pages that SQLite holds in memory, each of its connections in a cache of its own: OneSQLite
-  /// opens one that writes and four that read. For the test that adds up what serve may hold.
-  public func cacheBytes() async throws -> Int {
-    let connections = 5
-    let (size, page): (Int, Int) = try await database.read { tx in
-      // each answers one row
-      (try tx.values("PRAGMA cache_size")[0], try tx.values("PRAGMA page_size")[0])
-    }
-    // SQLite writes a size in KiB below zero, and one in pages above it
-    return connections * (size < 0 ? -size << 10 : size * page)
-  }
-
   /// Every column of every table, for the test that holds hazard 7's allow-list.
   public func columns() async throws -> [SchemaColumn] {
     try await database.read { tx in

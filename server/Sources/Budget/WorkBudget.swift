@@ -26,7 +26,8 @@ public struct WorkBudget: Sendable {
   /// The budget of reading `count` bytes of JSON, as a report's body is, that JSONDecoder decodes whole: what it holds of
   /// them (`bytesPerJSONByteDecoded`) in place of `bytesPerByteRead`. The longest that a batch can bring, 5 MiB, takes 160
   /// MiB to decode, which the worker holds for one report at a time and before it reads a symbol file. Ingest decodes a
-  /// MetricKit payload too, to read its release, one at a time of all that its calls bring (HTTP's `BatchPlanner`).
+  /// MetricKit payload too, to read its release and to count it on a full day, one at a time of all that its calls bring
+  /// (Service's `PayloadDecoder`).
   public init(decodingJSON count: Int) {
     self.init(
       bytes: min(maxBytes, saturating(baseBytes, plus: count, times: bytesPerJSONByteDecoded)),
