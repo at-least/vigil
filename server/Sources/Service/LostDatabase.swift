@@ -21,6 +21,8 @@ public struct DatabaseNotCopied: Error, Equatable, Sendable {
 }
 
 extension Service {
+  public var databasePath: String { store.path }
+
   /// What was found lost of the database, nil while nothing was: from then on every write throws it.
   public var databaseLost: DatabaseLost? { store.lost }
 
@@ -30,7 +32,7 @@ extension Service {
     let time = shown(Timestamp(clampingMilliseconds: now.milliseconds)).prefix {
       $0 != "." && $0 != "Z"
     }
-    let name = "saved-\(time.filter { $0 != "-" && $0 != ":" }).db"
+    let name = copyBegins + time.filter { $0 != "-" && $0 != ":" } + copyEnds
     return URL(filePath: store.path).deletingLastPathComponent().appending(path: name).path
   }
 
@@ -59,12 +61,39 @@ extension Service {
           "a whole copy is at \(unfinished), and could not be given its name \(path): \(error)",
         lacksPages: false)
     }
-    // the database holds what the copy does, as nothing was written since; a failure of this read takes nothing from the copy
+    // once it has its name, as a kill in the count would else leave a whole copy under the name of a part of one; a failure of
+    // it takes nothing from the copy
     do {
-      copy.reports = try await store.read { tx in try tx.reportCount() }
+      copy.reports = try await reportCount(ofCopy: path)
     } catch {
       copy.notCounted = String(describing: error)
     }
     return copy
   }
+}
+
+private func reportCount(ofCopy path: String) async throws -> Int {
+  let copy = try await Store(path: path)
+  let counted: Result<Int, any Error>
+  do {
+    counted = .success(try await copy.read { tx in try tx.reportCount() })
+  } catch {
+    counted = .failure(error)
+  }
+  await copy.close()
+  return try counted.get()
+}
+
+/// What a copy's name begins and ends with, its time between them.
+private let (copyBegins, copyEnds) = ("saved-", ".db")
+
+/// The newest copy that a vigil saved of a lost database beside `path`, nil where none lies there: no Restore followed that
+/// loss, as Restore puts the folder aside.
+public func savedCopy(besideDatabase path: String) throws -> String? {
+  let folder = URL(filePath: path).deletingLastPathComponent()
+  // a path written wrong may be in no folder
+  guard FileManager.default.fileExists(atPath: folder.path) else { return nil }
+  return try FileManager.default.contentsOfDirectory(atPath: folder.path)
+    .filter { $0.hasPrefix(copyBegins) && $0.hasSuffix(copyEnds) }.max()
+    .map { folder.appending(path: $0).path }
 }

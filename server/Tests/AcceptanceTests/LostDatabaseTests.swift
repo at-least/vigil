@@ -36,7 +36,7 @@ private func withThreeStored(
     let made = key
     try await withServer(in: folder, environment: environment) { server in
       try await waitForTheStartPasses(server)
-      try await store([3], server, key: made)
+      try await store([3], server, key: made, isRead: !environment.contains("WORKER_OFF=1"))
       try await body(server, made)
     }
   }
@@ -46,10 +46,14 @@ private func crash(_ pid: Int32) throws -> Data {
   try makeBatch(start: true, exits: [javaCrash(pid: pid, message: "x")])
 }
 
-private func store(_ pids: [Int32], _ server: Server, key: String) async throws {
+/// Stores the crashes, and waits until the worker, where the server has one, has read them.
+private func store(
+  _ pids: [Int32], _ server: Server, key: String, isRead: Bool = true
+) async throws {
   for pid in pids {
     try #require(try await sendRecords(server, key: key, crash(pid)).status == 200)
   }
+  guard isRead else { return }
   try await waitForTheWorker(server)
   try await waitForJournal(server, #""msg":"worker: symbolicated""#, count: pids.count)
 }
@@ -65,10 +69,11 @@ private func copies(in folder: URL) throws -> [String] {
     .filter { $0.hasPrefix("saved-") }.sorted()
 }
 
-/// Whether the file at `path` is whole, its batches and its reports, as sqlite3 tells of it.
+/// Whether the file at `path` is whole by itself, its batches and its reports, as sqlite3 tells of it, which `immutable` keeps
+/// from making a log beside it.
 private func told(of path: String) throws -> String {
   try command([
-    "sqlite3", "-init", "/dev/null", "-readonly", path,
+    "sqlite3", "-init", "/dev/null", "-readonly", "file:\(path)?immutable=1",
     "PRAGMA integrity_check; SELECT count(*) FROM batches; SELECT count(*) FROM reports",
   ])
 }
@@ -107,6 +112,8 @@ func aLostDatabaseIsSavedInOneCopyAndTakesNoReport(_ loss: Loss) async throws {
   try await withThreeStored { server, key in
     let agent = try await createToken(server, "daily-agent")
     let ci = try await createToken(server, "release-step", scope: "ci")
+    let serverKey = try await createServerKey(server, "shop")
+    let bearer = { (token: String) in [(name: "Authorization", value: "Bearer \(token)")] }
     try run(loss.line, in: server.folder)
     let before = try? Data(contentsOf: server.folder.appending(path: "vigil.db"))
 
@@ -115,7 +122,11 @@ func aLostDatabaseIsSavedInOneCopyAndTakesNoReport(_ loss: Loss) async throws {
     let words = String(decoding: refused.body, as: UTF8.self)
     #expect(words.contains("while vigil had its database open, "), "\(words)")
     #expect(words.contains(loss.found), "\(words)")
-    #expect(words.contains("do not stop it, and put nothing at the path"), "\(words)")
+    #expect(
+      words.contains(
+        "before the journal says `database: copied` or `database: not copied`, and RUNBOOK.md's"),
+      "\(words)")
+    #expect(words.contains("but a folder that was moved, which is moved back"), "\(words)")
     try server.clock.advance(seconds: 1)
     let health = try await server.send(.get, "/health")
     #expect(health.status == 503)
@@ -134,7 +145,15 @@ func aLostDatabaseIsSavedInOneCopyAndTakesNoReport(_ loss: Loss) async throws {
     #expect(try told(of: copy) == theThree)
 
     // each other kind of call that writes
-    let bearer = { (token: String) in [(name: "Authorization", value: "Bearer \(token)")] }
+    let settings = try await getSettings(server, key: key, settingsCall())
+    #expect(settings.status == 503)
+    for (path, body) in [
+      (sendServerRecordsPath, try serversBatch(textOf: 1)),
+      (getServerSettingsPath, try serversSettingsCall()),
+    ] {
+      let answer = try await server.send(.post, "/" + path, headers: bearer(serverKey), body: body)
+      #expect(answer.status == 503, "\(path)")
+    }
     let release = try await server.send(
       .post, "/api/v1/releases?project=shop&service=android&version=1&build=1", headers: bearer(ci),
       body: Data(String(repeating: "a", count: 40).utf8))
@@ -149,6 +168,16 @@ func aLostDatabaseIsSavedInOneCopyAndTakesNoReport(_ loss: Loss) async throws {
     // a read's answer stands, though its count is written no more
     let status = try await server.send(.get, "/api/v1/status", headers: bearer(agent))
     #expect(status.status == 200)
+
+    // what the tools read is no news from then on, and each answer says so first, as /health does
+    let told = try #require(try errors(health.body).first?.detail)
+    let called = try await mcpCall(
+      server, token: agent, #"{"name":"findings","arguments":{}}"#)
+    for answer in [String(decoding: status.body, as: UTF8.self), called.text] {
+      let lines = answer.split(separator: "\n", omittingEmptySubsequences: false)
+      #expect(lines.first.map(String.init) == told, "\(answer)")
+      #expect(lines.dropFirst().first?.isEmpty == false, "\(answer)")
+    }
 
     // what comes back lacks what was written since
     try run(loss.back, in: server.folder)
@@ -173,7 +202,7 @@ func aLostDatabaseIsSavedInOneCopyAndTakesNoReport(_ loss: Loss) async throws {
   }
 }
 
-/// Of a file whose pages are gone vigil makes no copy that has less, and says that an earlier backup goes back.
+/// Of a file whose pages are gone vigil makes no copy that has less, and says what is tried instead.
 @Test(arguments: [
   Loss(
     testDescription: "emptied", line: "truncate -s 0 vigil.db", found: "vigil.db was emptied"),
@@ -198,7 +227,8 @@ func aDatabaseWhosePagesAreGoneIsSaidToBeSoAndNoSmallerCopyIsMade(_ loss: Loss) 
     let lines = try databaseLines(server)
     #expect(lines.map(\.msg) == ["database: lost", "database: copying", "database: not copied"])
     #expect(lines.first?.found?.contains(loss.found) == true)
-    #expect(lines.last?.fix?.contains("an earlier backup goes back") == true)
+    #expect(
+      lines.last?.fix?.contains("vigil.db as it lies after the stop or an earlier backup") == true)
     #expect(lines.last?.fix?.contains("systemctl kill") == false)
     #expect(try copies(in: server.folder) == [])
   }
@@ -215,29 +245,34 @@ func aDatabaseWhosePagesAreGoneIsSaidToBeSoAndNoSmallerCopyIsMade(_ loss: Loss) 
     }
     var token = ""
     try await withServer(in: folder) { server in
-      _ = try await createProject(server, "shop")
+      let key = try await createProject(server, "shop")
+      try await store([1, 2], server, key: key)
       token = try await createToken(server, "daily-agent")
     }
     let agent = [(name: "Authorization", value: "Bearer \(token)")]
-    let page = try rows(
+    let pages = try rows(
       database,
-      "SELECT rootpage - 1 FROM sqlite_schema WHERE name = 'api_tokens' AND 4096 = "
-        + "(SELECT page_size FROM pragma_page_size)")
-    try #require(Int(page) != nil, "the page of the tokens is \(page)")
+      "SELECT rootpage - 1 FROM sqlite_schema WHERE name IN ('api_tokens', 'reports') AND type = 'table' "
+        + "AND 4096 = (SELECT page_size FROM pragma_page_size)"
+    ).split(separator: "\n")
+    try #require(pages.count == 2, "the tables' pages are \(pages)")
     try await withServer(in: folder) { server in
       try await waitForTheStartPasses(server)
-      // the page as it was before the token: a table's, of no row, while an index names the row still
-      try run(
-        #"(printf '\r\0\0\0\0\20\0\0'; head -c 4088 /dev/zero) | dd of=vigil.db bs=4096 "#
-          + "seek=\(page) conv=notrunc iflag=fullblock status=none", in: folder)
+      // the pages as they were before the token and the reports: a table's, of no row, while an index names each row still
+      for page in pages {
+        try run(
+          #"(printf '\r\0\0\0\0\20\0\0'; head -c 4088 /dev/zero) | dd of=vigil.db bs=4096 "#
+            + "seek=\(page) conv=notrunc iflag=fullblock status=none", in: folder)
+      }
       #expect(try await server.send(.get, "/api/v1/status", headers: agent).status == 503)
       try await waitForJournal(server, #""msg":"database: copied""#)
       let lines = try databaseLines(server)
       #expect(lines.first?.found?.contains("whose file was written over or cut") == true)
       let copied = try #require(lines.last)
       #expect(copied.doubt?.contains("may lack rows") == true, "\(copied)")
-      #expect(
-        try rows(try #require(copied.file), "SELECT count(*) FROM api_tokens NOT INDEXED") == "0")
+      let copy = try #require(copied.file)
+      #expect(try rows(copy, "SELECT count(*) FROM api_tokens NOT INDEXED") == "0")
+      #expect(copied.reports == 0, "the copy has none, whatever an index names")
     }
   }
 }
@@ -246,11 +281,10 @@ func aDatabaseWhosePagesAreGoneIsSaidToBeSoAndNoSmallerCopyIsMade(_ loss: Loss) 
 @Test func aBatchThatWaitedAsTheDatabaseWasLostIsRefused() async throws {
   try await withThreeStored { server, key in
     let waiting = try crash(4)
-    let answer = try await withThrowingTaskGroup(of: Int.self) { group in
+    let answer = try await withThrowingTaskGroup(of: Response.self) { group in
       try await whileTheWriterIsHeld(server) {
-        group.addTask { try await sendRecords(server, key: key, waiting).status }
-        // until it waits: one that has not looked by then is refused by its look
-        try await Task.sleep(for: .milliseconds(300))
+        group.addTask { try await sendRecords(server, key: key, waiting) }
+        try await server.waitUntilItsWriterWaitsForALock()
         try run("mv vigil.db away.db", in: server.folder)
         // it looks before it waits for the writer
         try server.clock.advance(seconds: 1)
@@ -258,7 +292,11 @@ func aDatabaseWhosePagesAreGoneIsSaidToBeSoAndNoSmallerCopyIsMade(_ loss: Loss) 
       }
       return try await group.next()
     }
-    #expect(answer == 503)
+    let refused = try #require(answer)
+    #expect(refused.status == 503)
+    // a batch that a busy writer never came to is answered 503 too, in other words
+    let words = String(decoding: refused.body, as: UTF8.self)
+    #expect(words.contains("vigil.db was deleted or moved"), "\(words)")
     try await waitForJournal(server, #""msg":"database: copied""#)
     #expect(try told(of: try #require(try databaseLines(server).last?.file)) == theThree)
   }
@@ -266,12 +304,11 @@ func aDatabaseWhosePagesAreGoneIsSaidToBeSoAndNoSmallerCopyIsMade(_ loss: Loss) 
 
 /// A file that is lost while a stop waits for a request under way, after which nothing writes but the close.
 @Test func aDatabaseLostDuringAStopIsSavedBeforeItIsClosed() async throws {
-  try await withThreeStored { server, key in
+  // the worker's own write at the signal would find the loss
+  try await withThreeStored(environment: ["WORKER_OFF=1"]) { server, key in
     let headers = [(name: "Authorization", value: "Bearer \(key)")]
     try await server.whilePosting("/v1/SendRecords", declaringBytes: 1_000, headers: headers) {
       try server.askToStop()
-      // what the signal itself has vigil store comes first: were it later, that write would find the loss
-      try await Task.sleep(for: .milliseconds(300))
       try run("rm vigil.db*", in: server.folder)
     }
     #expect(try await server.end() == .exited(0))
@@ -326,8 +363,8 @@ func aDatabaseWhosePagesAreGoneIsSaidToBeSoAndNoSmallerCopyIsMade(_ loss: Loss) 
   }
 }
 
-/// systemd's kill would end the last that has the lost file: while a copy is made, and after it, the watchdog is fed, and a
-/// stop asks for the time that the copy takes.
+/// systemd's kill would end the last that has the lost file: while a copy is under way, and after it, the watchdog is fed, and
+/// a stop asks for the time that the copy takes. The lever keeps vigil waiting with the copy before it is written.
 @Test func aLongCopyFeedsTheWatchdogAndAStopWaitsForIt() async throws {
   try await withFolder { folder in
     let lever = folder.appending(path: "lever")
@@ -350,7 +387,7 @@ func aDatabaseWhosePagesAreGoneIsSaidToBeSoAndNoSmallerCopyIsMade(_ loss: Loss) 
         try await waitForMore(ofACopy)
         let status = try await server.send(
           .get, "/api/v1/status", headers: [(name: "Authorization", value: "Bearer \(agent)")])
-        #expect(status.status == 200, "a read beside the copy")
+        #expect(status.status == 200, "a read while the copy waits")
         try server.askToStop()
         try await waitForMore(ofACopy)
         #expect(try databaseLines(server).map(\.msg) == ["database: lost", "database: copying"])
@@ -371,6 +408,7 @@ func aDatabaseWhosePagesAreGoneIsSaidToBeSoAndNoSmallerCopyIsMade(_ loss: Loss) 
     try await withFakeNotifySocket(in: folder) { notify in
       try await withServer(in: folder, environment: ["NOTIFY_SOCKET=\(notify.path)"]) { server in
         let key = try await createProject(server, "shop")
+        try await waitForTheStartPasses(server)
         try await store([1, 2, 3], server, key: key)
         try run("rm vigil.db", in: folder)
         // the daily pass is due by then, whose write finds the loss where no call comes

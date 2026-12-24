@@ -70,7 +70,7 @@ extension Routes {
   func call(_ tool: Tool, _ arguments: Arguments, token: APIToken) async -> ToolAnswer {
     let started = ContinuousClock.now
     let time = clock()
-    let answer: ToolAnswer
+    var answer: ToolAnswer
     var outcome = "ok"
     do {
       try check(arguments, of: tool)
@@ -102,6 +102,11 @@ extension Routes {
             error: "not counted: \(error)",
             project: arguments["project"].map(CallersText.init), token: token.name.rawValue))
       }
+    }
+    // after the count, whose write may be the first to find it: nothing that is read is news from then on, and a refusal, which
+    // is JSON, tells of nothing that was read
+    if outcome == "ok", let lost = service.databaseLost {
+      answer.body = Data("\(lost.told)\n".utf8) + answer.body
     }
     let duration = ContinuousClock.now - started
     journal(

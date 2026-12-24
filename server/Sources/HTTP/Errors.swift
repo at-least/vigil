@@ -142,7 +142,7 @@ extension APIError {
   init(_ lost: DatabaseLost) {
     self.init(
       status: .serviceUnavailable, code: .serviceUnavailable,
-      detail: "\(lost.words): \(DatabaseLost.whatToDo)", isOfALostDatabase: true)
+      detail: lost.told, isOfALostDatabase: true)
   }
 
   /// The answer to an error of the server's own, whose cause is journaled and not sent.

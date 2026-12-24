@@ -22,6 +22,7 @@ extension Settings {
         words:
           "DATABASE_PATH is \(path), where no database is: `vigil-admin init` makes one, at install or to start a "
           + "new database; no other command makes one, so a path written wrong is not taken for an empty database"
+          + ofASavedCopy(beside: path)
       )
     }
     guard files.isWritableFile(atPath: path) else {
@@ -148,6 +149,21 @@ extension Settings {
     } catch {}
   }
 
+  /// Words for the end of a refusal of a path where no database is: the copy that a vigil saved beside it of a lost one.
+  private func ofASavedCopy(beside path: String) -> String {
+    let copy: String?
+    do {
+      copy = try savedCopy(besideDatabase: path)
+    } catch {
+      return
+        ". Whether a vigil saved a copy of a lost database there could not be seen: \(error.localizedDescription)"
+    }
+    guard let copy else { return "" }
+    return
+      ". But \(copy) was saved there by a vigil that lost its database: it goes back by RUNBOOK.md's \"A log without its "
+      + "database\", before any new one is made"
+  }
+
   /// The same of `log`, beside which the package found the file missing or empty.
   private func leftByADatabase(at path: String, log: String) -> Mistake {
     let file = String(log.dropLast("-wal".count))
@@ -194,6 +210,7 @@ extension Settings {
         + "database\" says. For a new database, \(namingTheFile)"
         + "move \(putAway.joined(separator: " and ")) to another folder, as the user vigil runs as and not as "
         + "root, which would write through a path that this user could have made a link of, and then run `vigil-admin init`"
+        + ofASavedCopy(beside: path)
     )
   }
 
@@ -374,7 +391,7 @@ extension Settings {
       throw Mistake(
         words:
           "DATABASE_PATH is \(path), not a database vigil made: name vigil's own file, or, to start on an empty "
-          + "one, \(startingANewOne)")
+          + "one, \(startingANewOne)" + ofASavedCopy(beside: path))
     } catch StoreError.otherSchema(let version) {
       throw Mistake(
         words:
@@ -660,6 +677,9 @@ struct Serve: AsyncParsableCommand {
     let interrupted = try service.deleteInterruptedUploads()
     if interrupted > 0 {
       journal(InterruptedUploadsDeleted(files: interrupted))
+    }
+    if let copy = try savedCopy(besideDatabase: service.databasePath) {
+      journal(CopyNotRestored(file: copy))
     }
     if !settings.testLevers.isEmpty {
       journal(TestLeversSet(levers: settings.testLevers))

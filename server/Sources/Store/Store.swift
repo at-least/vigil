@@ -352,9 +352,10 @@ public struct WriteTx {
 public struct ReadTx {
   let db: SQLiteReadTx
 
-  /// The reports that are stored, whether they were read or not.
+  /// The reports that are stored, whether they were read or not. Of a copy in doubt an index may name rows that the table has
+  /// not, so the table itself is counted.
   public func reportCount() throws -> Int {
-    try db.value("SELECT count(*) FROM reports") ?? 0
+    try db.value("SELECT count(*) FROM reports NOT INDEXED") ?? 0
   }
 
   /// The one integer a query answers, for tests.

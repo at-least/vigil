@@ -62,10 +62,11 @@ func saveTheLostDatabase(_ service: Service, asks: AsyncStream<Void>, notifier: 
         DatabaseNotCopiedLine(
           error: error.reason,
           fix: error.lacksPages
-            ? "pages of the database are gone, and vigil reads no rows out of what is left: an earlier backup goes back, by "
-              + "RUNBOOK.md's \"A log without its database\""
-            : "do not stop vigil, which alone has the rows: mend what the error names, as by making room on the disk, then "
-              + "`\(askingForACopy)` has it make another copy",
+            ? "pages of the database are gone, and vigil reads no rows out of what is left: RUNBOOK.md's \"A log without its "
+              + "database\" says which goes back, vigil.db as it lies after the stop or an earlier backup"
+            : "do not stop vigil, which alone has the rows: mend what the error names, as by making room on the disk; a folder "
+              + "that was moved is moved back, as one made anew is read-only to this vigil. Then `\(askingForACopy)` has it "
+              + "make another copy",
           durationMs: milliseconds(clock.now - began)))
     }
   }
@@ -74,8 +75,8 @@ func saveTheLostDatabase(_ service: Service, asks: AsyncStream<Void>, notifier: 
 /// What a copy may be that was made of a file which was written over or cut: SQLite copies what it finds there, and fails only
 /// where that is no database's.
 private let aCopyOfUnknownPages =
-  "the database was written over or cut, so this copy may lack rows or hold older ones: compare it with the last backup, as "
-  + "RUNBOOK.md's \"A log without its database\" says"
+  "the database was written over or cut, so this copy may lack rows or hold older ones: RUNBOOK.md's \"A log "
+  + "without its database\" says which goes back, this copy, vigil.db as it lies after the stop or the last backup"
 
 /// How long systemd waits from each word of a copy under way before it ends vigil: many times the second between two.
 private let copyIsWaitedFor: Duration = .seconds(60)
@@ -135,6 +136,16 @@ struct DatabaseCopied: JournalEvent {
     case notFlushed = "not_flushed"
     case durationMs = "duration_ms"
   }
+}
+
+/// A start on a database beside which a copy lies that a vigil saved of a lost one.
+struct CopyNotRestored: JournalEvent {
+  var level: JournalLevel { .warning }
+  var msg = "database: copy not restored"
+  var file: String
+  var fix =
+    "a vigil saved this copy of a database that it lost, and no Restore followed: it goes back by RUNBOOK.md's \"A log without "
+    + "its database\""
 }
 
 struct DatabaseNotCopiedLine: JournalEvent {

@@ -64,6 +64,10 @@ public struct DatabaseLost: Error, Equatable, Sendable, CustomStringConvertible 
   /// What vigil does by itself, and what whoever reads of it does.
   public static let whatToDo =
     "vigil takes no report until it is started anew. It may be the last to have what it stored, and saves that in a copy "
-    + "beside the database by itself: do not stop it, and put nothing at the path, before the journal's `database: copied` "
-    + "line is there and RUNBOOK.md's \"A log without its database\" was read"
+    + "beside the database by itself: do not stop it, and put nothing at the path but a folder that was moved, which is "
+    + "moved back, before the journal says `database: copied` or `database: not copied`, and RUNBOOK.md's \"A log without "
+    + "its database\" was read"
+
+  /// What each call is told of it, whether it was refused for it or read what is there: one line.
+  public var told: String { "\(words): \(Self.whatToDo)" }
 }
