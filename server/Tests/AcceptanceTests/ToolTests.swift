@@ -447,6 +447,8 @@ func anMCPBodyThatIsNotReadIsAnsweredInJSONRPCAndJournaled(body: Data, words: St
     }
     #expect(refused.count == 1, "\(refused)")
     #expect(refused.first?.contains(#""token":"daily-agent""#) == true, "\(refused)")
+    // the refusal's own, though JSON-RPC's answer is a 200
+    #expect(refused.first?.contains(#""status":400"#) == true, "\(refused)")
   }
 }
 

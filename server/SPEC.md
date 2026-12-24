@@ -1142,9 +1142,11 @@ none).
   (`worker: reading did not end`; where the database takes no write, at the next tick that it does), and a report
   that has `maxUnendedReadings` of them is not read again: it is `raw(neverEnded)`, its body dropped as every raw
   report's is, and the queue goes on. One end alone gives up no report, as it may be another's doing; the count is never reset. A stop
-  in order (SIGTERM: `systemctl stop`, an upgrade) is none: serve takes the reading back at the signal, before the requests
-  under way and the worker have ended, since a request takes as long as its sender does, the worker reads on to the
-  report's end, and systemd kills a stop past `TimeoutStopSec`. A reading that never ends while
+  in order (SIGTERM: `systemctl stop`, an upgrade) is none, but in two cases: where the database takes no write then
+  (`worker: reading not taken back`), and where a write under way outlasts `TimeoutStopSec`, as systemd kills vigil before the
+  reading is taken back. Else serve takes it back at the signal, before the requests under way and the worker have ended,
+  since a request takes as long as its sender does, the worker reads on to the report's end, and systemd kills a stop past
+  `TimeoutStopSec`. A reading that never ends while
   vigil runs would hold the queue all the same, with no time limit to end it; none is known, as every reader's work has
   a bound (hazard 10).
 - A MetricKit payload's first crash diagnostic is read: no payload holding two, or a hang diagnostic, has been seen.

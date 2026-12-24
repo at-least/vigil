@@ -526,7 +526,8 @@ compares them with the server's events.
 - `worker: stopped` (`error`): the database failed under the worker; the report stays due.
 - `worker: reading did not end` (`report`, `times`): written before a start's first reading, where the vigil before it was killed or crashed
   while it read this report, for the `times`th time; systemd's own lines before it say how it ended (`oom-kill`,
-  `status=4/ILL`). A stop in order writes none. At `maxUnendedReadings` the report is given up (`worker: not read`).
+  `status=4/ILL`). A stop in order leads to it in two cases alone ("What a stop and a kill lose"). At `maxUnendedReadings`
+  the report is given up (`worker: not read`).
 - `worker: reading not taken back` (`error`): the database failed as vigil stopped; where a report was being read, the next
   start counts that reading as one that ended vigil.
 - `verify: failed` (`deploy`, `error`): one deploy's look failed and is made again an hour later.
@@ -558,9 +559,10 @@ compares them with the server's events.
   second, `answered` the calls since the line before. Expected for months after an app moved to `SendRecords`, and
   nothing to fix on the box.
 - `api: refused` (`method`, `path`, `status`, `code`, `detail`, `project`?, `token`?): an agent's or CI's call
-  refused; `token` once it was read, `project` when the request named one. A body that MCP does not read is answered 200
-  with a JSON-RPC error, whatever its `status` here. A release step's missing part that vigil refused is
-  one of these lines, or an `api: unexpected` one where the server failed; with neither, it never reached vigil: it was
+  refused; `token` once it was read, `project` when the request named one. MCP answers a body that it does not read 200 with
+  a JSON-RPC error, and writes this line, always with `status` 400, for one past its bound on size, a gzip stream and one in
+  UTF-16 or UTF-32 alone: one that is no JSON (-32700) or no request of JSON-RPC's (-32600) has no line. A release step's missing part
+  that vigil refused is one of these lines, or an `api: unexpected` one where the server failed; with neither, it never reached vigil: it was
   not sent, or a proxy in front of vigil answered it (a 413: Install, step 4).
 
 **info**: what was stored and decided.
@@ -733,8 +735,9 @@ SELECT finding_id, datetime(at/1000000,'unixepoch'), author, entry FROM finding_
 ```
 
 8. Reports waiting or failed, which of them is being read, and how many readings of each ended vigil. One that is read for
-   minutes holds those behind it, and a stop in order counts nothing against it: `systemctl kill -s SIGKILL vigil` ends
-   its reading as a crash does, and `maxUnendedReadings` of those give it up:
+   minutes holds those behind it, and a stop in order counts nothing against it but in the two cases of "What a stop and a
+   kill lose": `systemctl kill -s SIGKILL vigil` ends its reading as a crash does, and `maxUnendedReadings` of those give it
+   up:
 
 ```sql
 SELECT id, service_id, kind, datetime(received_at/1000000,'unixepoch'), datetime(next_try_at/1000000,'unixepoch'),

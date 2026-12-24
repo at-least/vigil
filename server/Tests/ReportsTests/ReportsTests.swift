@@ -165,6 +165,18 @@ private func framesRead(_ thrown: String, causes: [String]) throws -> [[SentFram
   #expect(ofTooMany[2] == own)
 }
 
+/// The same of an exception with a line that begins as a frame's and does not read as one, whichever of its lines that is:
+/// it has a frame fewer than its trace, and the last ones are not those that a cause's `... N more` counts.
+@Test(arguments: [0, 1, 2])
+func aCauseCopiesNoFrameOfAnExceptionWithAFrameLineThatDoesNotRead(place: Int) throws {
+  let one = frameLines(3_000..<3_001)
+  var lines = (0..<2).map { frameLines($0..<$0 + 1) }
+  lines.insert("\tat a frame of no kind\n", at: place)
+  let read = try framesRead(lines.joined(), causes: [one + "\t... 2 more\n", one])
+  #expect(read.map(\.count) == [2, 1, 1])
+  #expect(try read[1] == framesRead(one, causes: [])[0])
+}
+
 /// Where the copies of `... N more` stop is told by the frame lines alone: the same fault with a longer message has the same
 /// frames, and so the same group.
 @Test func aCausesFramesAreTheSameWhateverTheMessagesOfItsStack() throws {
