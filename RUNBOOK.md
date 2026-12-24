@@ -630,8 +630,8 @@ compares them with the server's events.
   server/Sources/Domain/Report.swift). `neverEnded` is one whose readings ended vigil, each said by `worker: reading did not end`.
 - `worker: deleted meanwhile` (`report`): its project was deleted, or the sweep took it, before its read.
 - `verify: found` (`deploy`, `findings`, `left_out`): a look opened findings before its verdict; `left_out` how many new
-  errors it saw that no finding names, as a rule has room for `maxNamedOfARule`: the daily pass takes them, and `vigil
-  status` says the number of the last look.
+  errors it saw that no finding names, as a rule has room for `maxNamedOfARule`: the daily pass takes them. A look that opened none has no
+  such line, whatever it left: `vigil status` says the number of the last look.
 - `verdict` (`deploy`, `verdict`, `before_sessions_sampled`?, `after_sessions_sampled`?,
   `before_root_operations_sampled`?, `after_root_operations_sampled`?, `holds_a_whole_day`?, `regressions`, `left_out`,
   `unsymbolicated`, `pending_reports`, `findings`): a deploy decided, on the sessions sampled of an app or the root
@@ -654,7 +654,7 @@ compares them with the server's events.
 - `service: set` (`project`, `service`, `old`, `new`): serve saw `vigil-admin service set` change a service's settings.
   These three are written within a second; a change made while serve is stopped has systemd-run's line alone.
 - `serve: listening` (`host`, `port`?, `version`): serve takes calls from here on, with the commit the binary was built from.
-- `serve: caught up`: the start's passes ran.
+- `serve: caught up`: the start's passes ran; of more deploys due than `looksPerPass`, the next ticks look at the rest.
 - `serve: interrupted uploads deleted` (`files`): temporary files of uploads a kill cut midway, deleted at the start.
 
 An admin command leaves no line of vigil's: `journalctl -g 'Started \[systemd-run\] /opt/vigil/bin/vigil '`

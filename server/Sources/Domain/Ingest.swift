@@ -228,7 +228,7 @@ public let maxMissingListed = 20
 /// What a verdict's rules found, by what each names: the list a deploy holds once, as the log of a finding holds the
 /// regression of its own subject.
 public struct Found: Equatable, Sendable, Codable {
-  /// Those a finding names first, then those left out, each rule's with the most counted first, up to
+  /// Those a finding names first, then those left out, of each rule in turn, the most counted first, up to
   /// `maxListedRegressions` of them.
   public var regressions: [Regression]
   /// How many each rule found, of the rules that found any.
@@ -333,7 +333,7 @@ public enum Regression: Equatable, Sendable, Codable {
 
   /// What its rule counted in the window after, or of a volume before it, as what fell is told by what there was: where a
   /// look opens no finding of each, it opens those of the most.
-  public var counted: Int {
+  public var countToRankBy: Int {
     switch self {
     case .newError(_, let events, _), .errorReturned(_, _, let events, _): events.problems
     case .errorRate(_, let risen): risen.after.problems

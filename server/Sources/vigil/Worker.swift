@@ -204,7 +204,7 @@ struct WorkerStopped: JournalEvent {
   var error: String
 }
 
-/// Looks at each deploy whose verification is due, and journals each verdict, each finding it opened and each look
+/// Looks at the deploys whose verification is due, as many as a pass takes, and journals each verdict, each finding it opened and each look
 /// that failed as it comes, so what one look committed is said whatever ends the pass after it.
 func verify(_ service: Service) async {
   var looked = 0
@@ -394,7 +394,7 @@ struct VerifyStopped: JournalEvent {
   var error: String
 }
 
-/// A pass looked at the deploys due.
+/// A pass looked at deploys that were due, `looksPerPass` at the most.
 struct VerifyPass: JournalEvent {
   var level: JournalLevel { .info }
   var msg = "verify: pass"

@@ -268,7 +268,7 @@ private func evidence(
     ),
     (
       .watching(nextLookAt: now, waitsFor: [], newErrorsLeftOut: 280, lastLook: nil), "watching",
-      "next look 2026-12-10T21:59:00Z; no finding names newError:280: the daily pass opens those that go on, a few at a "
+      "next look 2026-12-10T21:59:00Z; its last look left newError:280 with no finding: the daily pass opens those that go on, a few at a "
         + "time, and vigil groups --project shop --service ios lists them"
     ),
     (decided(.pass), "pass", "-"),
@@ -291,11 +291,11 @@ private func evidence(
           RuleCount(rule: .volume, found: 20, leftOut: 0),
         ]), "regressed",
       "found duration:23,errorRate:21,failureRate:22,newError:300,volume:20; "
-        + "no finding names errorRate:1,newError:280: the daily pass opens those that go on, a few at a time, and vigil "
+        + "its verdict left errorRate:1,newError:280 with no finding: the daily pass opens those that go on, a few at a time, and vigil "
         + "groups --project shop --service ios lists them; "
-        + "no finding names failureRate:2: the daily pass opens those that go on, a few at a time, and vigil operations "
+        + "its verdict left failureRate:2 with no finding: the daily pass opens those that go on, a few at a time, and vigil operations "
         + "--project shop --service ios lists them; "
-        + "no finding names duration:3: nothing opens one later, and vigil operations --project shop --service ios lists "
+        + "its verdict left duration:3 with no finding: nothing opens one later, and vigil operations --project shop --service ios lists "
         + "them"
     ),
     (

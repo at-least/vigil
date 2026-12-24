@@ -258,7 +258,7 @@ public let maxNamedOfARule = 20
 /// What a look does with what it found: each regression whose subject a finding names meets that finding, and of the
 /// others those counted most get one of their own while their rule has room.
 public struct Settling: Equatable, Sendable {
-  /// Those that meet a finding or open one, rule by rule, those with one first and then the most counted first.
+  /// Those that meet a finding or open one, rule by rule, those with one first, each of the two the most counted first.
   public var named: [Regression]
   /// Those that open none, in the same order.
   public var leftOut: [Regression]
@@ -266,12 +266,11 @@ public struct Settling: Equatable, Sendable {
   public init(_ found: [Regression], isNamed: (Regression) -> Bool) {
     (named, leftOut) = ([], [])
     for rule in LookRule.allCases {
-      let ofIt = found.filter { $0.rule == rule }
-      let met = ofIt.filter(isNamed)
       // the first of as many comes first, so a look made again opens the same
-      let others = ofIt.filter { !isNamed($0) }.enumerated()
-        .sorted { ($1.element.counted, $0.offset) < ($0.element.counted, $1.offset) }
+      let ofIt = found.filter { $0.rule == rule }.enumerated()
+        .sorted { ($1.element.countToRankBy, $0.offset) < ($0.element.countToRankBy, $1.offset) }
         .map(\.element)
+      let (met, others) = (ofIt.filter(isNamed), ofIt.filter { !isNamed($0) })
       let room = max(0, maxNamedOfARule - met.count)
       named += met + others.prefix(room)
       leftOut += others.dropFirst(room)

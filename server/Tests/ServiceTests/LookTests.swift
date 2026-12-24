@@ -140,13 +140,67 @@ private let hour: Int64 = 3_600_000_000
           leftOut: groups - maxNamedOfARule - untrackedPerProject)
       ])
     #expect(found.regressions.count == maxListedRegressions)
-    // those a finding names first, by their ids
+    // those a finding names first
     let listed = found.regressions.prefix(rules.count).map(\.subject)
-    let withAFinding = mostFirst.prefix(rules.count).reversed().map {
+    let withAFinding = mostFirst.prefix(rules.count).map {
       FindingSubject.group(id: GroupID(rawValue: $0), rule: .newError)
     }
     #expect(listed == withAFinding)
     #expect(verdict.bytes < 60_000, "\(verdict.bytes)")
+  }
+}
+
+/// An operation that a finding names meets it whatever its runs: left out, its recurrence would be lost, and a dismissal
+/// would hold at any time it came to.
+@Test func anOperationWithAFindingMeetsItThoughARuleFoundMoreThanItNames() async throws {
+  try await withService { service, app, _ in
+    let known = OperationName(service: app, name: "op0")
+    // each ran more than the one before it, and all but the last look's finding would fill the rule
+    let count = maxNamedOfARule + 2
+    let finding = try await service.store.write { tx in
+      let releases = try ["1", "2"].map {
+        try tx.release(service: app, version: $0, build: "", debugIDs: [])
+      }
+      let baseline = try tx.makeDeploy(of: releases[0], at: now.adding(-24 * hour))
+      try tx.setVerification(
+        .decided(verdict: .inconclusive(reason: .baseline), evidence: nothingSeen, found: .nothing),
+        of: baseline)
+      _ = try tx.makeDeploy(of: releases[1], at: now)
+      for (release, at, took) in [
+        (releases[0], now.adding(-hour), Int64(100_000)), (releases[1], now, 900_000),
+      ] {
+        for _ in 0..<200 {
+          try tx.countUnit(service: app, release: release, at: at, weight: Estimated(weight: 1))
+        }
+        for index in 0..<count {
+          let name = try tx.operationName("op\(index)", service: app)
+          for _ in 0..<(200 + index) {
+            try tx.countOperation(
+              CountedOperation(
+                name: name, durationMicroseconds: took, failed: false, overBudget: false,
+                weight: Estimated(weight: 1), origin: app), service: app, release: release, at: at)
+          }
+        }
+      }
+      return try tx.openFinding(
+        project: shop,
+        regression: .duration(
+          operation: known, p95BeforeMicroseconds: 1, p95AfterMicroseconds: 9,
+          runs: Sampled(records: 1)), deploy: baseline, look: nothingSeen, by: "vigil",
+        at: now.adding(-hour))
+    }
+    var looks: [LookedAt] = []
+    try await service.verifyDue(now: now.adding(adoptionDeadline)) { outcome in
+      if case .looked(let one) = outcome { looks.append(one) }
+    }
+    #expect(looks.map(\.opened.count) == [maxNamedOfARule - 1])
+    #expect(looks.map(\.leftOut) == [count - maxNamedOfARule])
+    let log = try await service.store.read { tx in try tx.findingLog(finding).map(\.entry) }
+    guard case .recurred(_, let found, _) = log.last else {
+      Issue.record("its log is \(log)")
+      return
+    }
+    #expect(found?.subject == .operation(service: app, name: "op0", rule: .duration))
   }
 }
 

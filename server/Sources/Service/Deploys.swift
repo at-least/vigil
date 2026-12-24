@@ -49,9 +49,11 @@ public enum RegistrationRefusal: Error, Equatable, Sendable {
   case storage(String)
 }
 
-/// The most deploys one pass looks at, a guess: the tick feeds the watchdog after them, and as many looks at a busy
-/// service, some 2 s each where one may decide (server/SPEC.md 6.4), stay far under `WatchdogSec` (deploy/vigil.service).
-let looksPerPass = 10
+/// The most deploys one pass looks at, a guess: the tick feeds the watchdog after them, and a look that may decide reads an
+/// operation's minutes for each name (server/SPEC.md 6.4), which takes seconds of a service with `maxOperationNames` of them.
+/// So many of those end about when a pass is said to run long, and well before `WatchdogSec` (deploy/vigil.service); of
+/// looks that take milliseconds the ticks make thousands an hour all the same.
+let looksPerPass = 3
 
 extension Service {
   /// Looks at the deploys whose verification is due at `now`, the longest due first and `looksPerPass` at the most (the

@@ -648,7 +648,7 @@ no quote.
   is one or two sentences, as every session holds them all; how an answer is read (`readingAnswers`) is said once, in
   what MCP's initialize answers and in the CLI's help.
 - **`status`**, the first call of a session: for each project and service, its newest deploy against the time before it
-  (the verdict with why it is what it is and how many of what its looks found no finding names, the exposure, the crash
+  (the verdict with why it is what it is and how many of what it found was left with no finding then, the exposure, the crash
   rate of an app, the error and failure rates, and the `maxMovedOperations` operations whose failures or p95 moved most, a guess, measured on no app), the open findings by
   rule, and the server's own status. The two sides are the last of the deploy's window and as many minutes just before
   the deploy, `comparedWindow` of each at most (`comparedMinutes`; a guess, measured on no app): an app's whole window
@@ -1374,7 +1374,8 @@ installs.
   and is one of that number, so the deploy's next look opens none of those left out: it counts them, as `status` says.
   A group left out, and an operation whose failures were, is the daily pass's, which opens a few at a time, and takes the
   release's new groups from then on though the deploy still watches (6.5). The cost, stated: such a finding names no
-  suspect commit until a look of the deploy sees its subject again. Nothing opens a finding of a slower operation that was
+  suspect commit until a look of the deploy sees its subject again. Nor is a crash counted before a logged error, as the
+  daily pass takes them: one with few events is left to that pass by as many louder new errors as a rule has room for. Nothing opens a finding of a slower operation that was
   left out, or of one reached less: the verdict counts it, and `status` names the tool that lists the operations.
   `crash_rate` has one subject a service, and `error_returned` those alone whose fix a deploy verified, so neither leaves
   one out.

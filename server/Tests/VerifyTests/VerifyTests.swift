@@ -911,6 +911,7 @@ func risenFailures(_ operation: OperationWindow) -> Risen<Sampled>? {
   #expect(settling.asFound.regressions == settling.named + settling.leftOut)
   // a rule whose every subject has a finding leaves none out, however many
   let all = Settling(errors) { _ in true }
-  #expect(all.named == errors)
+  #expect(
+    all.named == errors.dropFirst(2).suffix(1) + errors.dropFirst(2).dropLast() + errors.prefix(2))
   #expect(all.leftOut.isEmpty)
 }

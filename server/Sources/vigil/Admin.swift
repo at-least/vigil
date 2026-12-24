@@ -839,7 +839,8 @@ struct InterruptedUploadsDeleted: JournalEvent {
   var files: Int
 }
 
-/// The start's passes ran: what a test waits for before it reads what they decided.
+/// The start's passes ran: what a test waits for before it reads what they decided. Of more deploys due than a pass looks
+/// at, the next ticks look at the rest.
 struct CaughtUp: JournalEvent {
   var level: JournalLevel { .info }
   var msg = "serve: caught up"

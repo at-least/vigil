@@ -298,7 +298,8 @@ func verdictWords(_ verification: Verification, project: String, service: String
           + waitsFor.map { String($0.rawValue) }.joined(separator: ", "))
     }
     if newErrorsLeftOut > 0 {
-      words += leftOutWords([(.newError, newErrorsLeftOut)], project: project, service: service)
+      words += leftOutWords(
+        [(.newError, newErrorsLeftOut)], by: "last look", project: project, service: service)
     }
     return words.joined(separator: "; ")
   case .decided(let verdict, let seen, let found):
@@ -306,7 +307,7 @@ func verdictWords(_ verification: Verification, project: String, service: String
     if !found.counts.isEmpty {
       words.append("found " + ruleCounts(found.counts.map { ($0.rule.rawValue, $0.found) }))
       words += leftOutWords(
-        found.counts.filter { $0.leftOut > 0 }.map { ($0.rule, $0.leftOut) },
+        found.counts.filter { $0.leftOut > 0 }.map { ($0.rule, $0.leftOut) }, by: "verdict",
         project: project, service: service)
     }
     if case .inconclusive(let reason) = verdict {
@@ -352,10 +353,10 @@ private func soFarWords(_ look: Evidence) -> String {
     + (look.pendingReports > 0 ? ", \(counted(look.pendingReports, "report")) unread" : "")
 }
 
-/// How many of what a deploy found no finding names, by what becomes of them: the daily pass finds a group and an
-/// operation that fails, and nothing after the verdict one that is slower or reached less.
+/// How many of what a deploy found its verdict, or its last look, left with no finding, by what becomes of them: the daily
+/// pass finds a group and an operation that fails, and nothing after the verdict one that is slower or reached less.
 private func leftOutWords(
-  _ leftOut: [(rule: LookRule, count: Int)], project: String, service: String
+  _ leftOut: [(rule: LookRule, count: Int)], by look: String, project: String, service: String
 ) -> [String] {
   func call(_ tool: String) -> String {
     "vigil \(tool) --project \(project) --service \(service)"
@@ -378,7 +379,7 @@ private func leftOutWords(
     let ofIt = leftOut.filter { way.rules.contains($0.rule) }
     return ofIt.isEmpty
       ? nil
-      : "no finding names \(ruleCounts(ofIt.map { ($0.rule.rawValue, $0.count) })): \(way.what)"
+      : "its \(look) left \(ruleCounts(ofIt.map { ($0.rule.rawValue, $0.count) })) with no finding: \(way.what)"
   }
 }
 
