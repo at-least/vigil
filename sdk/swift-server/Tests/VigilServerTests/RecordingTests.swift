@@ -370,7 +370,8 @@ private let unsampled = settings(rate: 0.000_001)
   recorder.request("first", traceparent: caller) { request in
     recorder.log("of the first", in: request)
     recorder.request("second", traceparent: caller)
-    #expect(recorder.sent().parts.map { $0.spans.map(\.name) } == [["second"]])
+    let ended = recorder.sent().parts.map { $0.spans.map(\.name) }
+    #expect(ended == [["second"]])
   }
   #expect(recorder.sent().parts.map(\.lines.count) == [1])
 }
