@@ -101,6 +101,92 @@ func places(
   #expect(places("let e: JSONEncoder = .init()") == ["1:22"])
 }
 
+/// The files that `decodersMayStand` names, each with what the list says of it.
+private let decodersAsListed = [
+  decoding("HTTP", "Callers.swift", "decoded"),
+  decoding("Ingest", "Plan.swift", "planDiagnostic"),
+  decoding("Reports", "MetricKit.swift", "readDiagnostic"),
+  decoding("Reports", "Report.swift", "read", "(JSONDecoder(), JSONDecoder())"),
+  decoding("Retrace", "Mapping.swift", "r8Header"),
+  decoding("Store", "Records.swift", "decoded"),
+]
+
+private func decoding(
+  _ target: String, _ file: String, _ function: String, _ made: String = "JSONDecoder()"
+) -> SourceFile {
+  SourceFile(
+    path: "server/Sources/\(target)/\(file)", target: target, isTest: false,
+    text: "struct S {\n  func \(function)() throws {\n    let d = \(made)\n  }\n}")
+}
+
+@Test(arguments: [
+  // another file, another target, another function of a file that is listed
+  decoding("HTTP", "MCP.swift", "decoded"), decoding("Ingest", "Callers.swift", "decoded"),
+  decoding("HTTP", "Callers.swift", "bearer"),
+  decoding("HTTP", "MCP.swift", "mcp", "JSONDecoder.init()"),
+  decoding("HTTP", "MCP.swift", "mcp", "JSONDecoder.init"),
+  decoding("HTTP", "MCP.swift", "mcp", "Foundation.JSONDecoder()"),
+])
+func aJSONDecoderStandsOnlyInAFunctionThatTheListNames(_ file: SourceFile) throws {
+  let findings = checkDecoders(decodersAsListed + [file])
+  let refusal = try #require(findings.first)
+  #expect(findings.count == 1, "\(findings)")
+  #expect(refusal.place.hasPrefix("\(file.path):3:"))
+  #expect(refusal.message.contains("to the list with how many times"))
+}
+
+@Test func aJSONDecoderIsRefusedInEachSpellingOfTheName() {
+  func refused(_ text: String) -> [String] {
+    let file = SourceFile(path: "F.swift", target: "HTTP", isTest: false, text: text)
+    return checkDecoders(decodersAsListed + [file]).map(\.place)
+  }
+  #expect(refused("func f(decoder: JSONDecoder = .init()) {}") == ["F.swift:1:17"])
+  #expect(refused("func f() -> JSONDecoder { .init() }") == ["F.swift:1:13"])
+  #expect(refused("typealias D = JSONDecoder") == ["F.swift:1:15"])
+  #expect(refused("let make = JSONDecoder.init") == ["F.swift:1:12"])
+  #expect(refused("let d: Foundation.JSONDecoder = .init()") == ["F.swift:1:19"])
+  #expect(refused("let d = `JSONDecoder`()") == ["F.swift:1:9"])
+  #expect(refused("// a JSONDecoder\nlet d = \"JSONDecoder\"") == [])
+}
+
+/// An entry for a file's properties and initializers would admit each other one there, so the refusal asks for a function.
+@Test(arguments: ["let d = JSONDecoder()", "init() { _ = JSONDecoder() }"])
+func aJSONDecoderOfNoFunctionIsToBeMovedIntoOne(_ member: String) throws {
+  let file = SourceFile(
+    path: "F.swift", target: "HTTP", isTest: false, text: "struct S {\n  \(member)\n}")
+  let findings = checkDecoders(decodersAsListed + [file])
+  #expect(findings.count == 1, "\(findings)")
+  let refusal = try #require(findings.first?.message)
+  #expect(refusal.contains("Move it into a function of its own"))
+  #expect(!refusal.contains("to the list"))
+}
+
+@Test func aListedDecoderStandsAsManyTimesAsTheListSays() throws {
+  #expect(checkDecoders(decodersAsListed) == [])
+  // its file renamed or deleted
+  let gone = checkDecoders(Array(decodersAsListed.dropFirst()))
+  #expect(gone.map(\.place) == ["checks/Sources/GateChecks/SourceChecks.swift"])
+  #expect(gone.first?.message.contains("\"HTTP/Callers.swift decoded\"") == true)
+  #expect(gone.first?.message.contains("named 0x there: ") == true)
+  // another function of that name in the file
+  var twice = decodersAsListed
+  twice[0].text += "\nextension S {\n  func decoded(x: Int) { _ = JSONDecoder() }\n}"
+  let more = checkDecoders(twice)
+  #expect(more.count == 1, "\(more)")
+  #expect(
+    more.first?.message.contains(
+      "named 2x there: server/Sources/HTTP/Callers.swift:3:13, server/Sources/HTTP/Callers.swift:7:30: where"
+    )
+      == true, "\(more)")
+}
+
+@Test func whatReadsTheTestsOwnServerAndATestMayDecode() {
+  let harness = decoding("VigilHarness", "Harness.swift", "listeningPort")
+  let test = SourceFile(
+    path: "T.swift", target: "VerifyTests", isTest: true, text: "let d = JSONDecoder()")
+  #expect(checkDecoders(decodersAsListed + [harness, test]) == [])
+}
+
 @Test func aDecisionTargetReadsNoClock() {
   let text = """
     let a = Date()

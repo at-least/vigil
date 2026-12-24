@@ -1,6 +1,7 @@
 // Copyright (c) 2017 Sentry (https://sentry.io) and individual contributors; BSD-3-Clause (THIRD_PARTY_NOTICES.md).
 
 public import Budget
+import Domain
 import Foundation
 import MarkRuns
 
@@ -40,7 +41,6 @@ private struct MappingReading {
 
   mutating func read(_ cursor: Cursor, budget: inout WorkBudget) throws(TooMuchWork) {
     var cursor = cursor
-    let decoder = JSONDecoder()
     while true {
       try budget.step()
       cursor.skip(while: isNewline)
@@ -48,7 +48,7 @@ private struct MappingReading {
         break
       }
       var line = cursor
-      let record = try record(&line, decoder: decoder, budget: &budget)
+      let record = try record(&line, budget: &budget)
       // what a record that is none was scanned for as well, which may reach past its line
       try budget.step(line.scanned)
       guard let record else {
@@ -151,9 +151,8 @@ private struct MappingReading {
         var lines: [Int: Int] = [:]
         for (position, line) in positions {
           try budget.step(1 + position.utf8.count)
-          if let position = decimal(position.utf8) {
-            // wraps past Int.max, as the upstream's cast does, rather than dropping the position
-            lines[position] = Int(truncatingIfNeeded: line)
+          if let position = decimal(position.utf8), let line = Int(exactly: line.value) {
+            lines[position] = line
           }
         }
         if !lines.isEmpty {
@@ -355,7 +354,7 @@ private struct MethodLine {
   var original: ClosedRange<Int>?
 }
 
-private func record(_ cursor: inout Cursor, decoder: JSONDecoder, budget: inout WorkBudget)
+private func record(_ cursor: inout Cursor, budget: inout WorkBudget)
   throws(TooMuchWork) -> Record?
 {
   var comment = cursor
@@ -364,7 +363,7 @@ private func record(_ cursor: inout Cursor, decoder: JSONDecoder, budget: inout 
     comment.skip(while: isASCIISpace)
     cursor = comment
     return cursor.rest.first == UInt8(ascii: "{")
-      ? try r8Header(&cursor, decoder: decoder, budget: &budget) : header(&cursor)
+      ? try r8Header(&cursor, budget: &budget) : header(&cursor)
   }
   cursor.scanned = comment.scanned
   if let first = cursor.rest.first, first == UInt8(ascii: " ") || first == UInt8(ascii: "\t") {
@@ -383,7 +382,7 @@ private func header(_ cursor: inout Cursor) -> Record? {
   return .ignored
 }
 
-private func r8Header(_ cursor: inout Cursor, decoder: JSONDecoder, budget: inout WorkBudget)
+private func r8Header(_ cursor: inout Cursor, budget: inout WorkBudget)
   throws(TooMuchWork) -> Record?
 {
   guard let json = cursor.text(until: isNewline) else {
@@ -395,7 +394,8 @@ private func r8Header(_ cursor: inout Cursor, decoder: JSONDecoder, budget: inou
   try budget.step(stepsPerJSONDecoded)
   defer { budget.letGo(decoding) }
   guard isUTF8(json: json),
-    let header = try? decoder.decode(R8Header.self, from: withoutLongMarkRuns(inJSON: Data(json)))
+    let header = try? JSONDecoder().decode(
+      R8Header.self, from: withoutLongMarkRuns(inJSON: Data(json)))
   else {
     return nil
   }
@@ -554,7 +554,7 @@ private enum R8Header: Decodable {
   case synthesized
   case outline
   // lookup: read into a table by position
-  case outlineCallsite([String: UInt64])
+  case outlineCallsite([String: WholeNumber<UInt64>])
   case rewriteFrame(conditions: [String], actions: [String])
 
   private struct Key: CodingKey {
@@ -582,7 +582,7 @@ private enum R8Header: Decodable {
       self = .outline
     case "com.android.tools.r8.outlineCallsite":
       // lookup: read into a table by position
-      let positions = try field("positions", empty: [String: UInt64]())
+      let positions = try field("positions", empty: [String: WholeNumber<UInt64>]())
       if container.contains(Key(stringValue: "outline")) {
         _ = try field("outline", empty: "")
       }

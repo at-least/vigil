@@ -1,9 +1,31 @@
+import Foundation
+
 extension FixedWidthInteger {
   /// The whole number nearest to `value`, held at the type's ends where it is past them, and 0 of no number: the one way
   /// a Double becomes an Int. A weight, a rate or an expectation is reckoned from what a caller sent, and Swift's own
   /// conversion ends the process of one the Int has no room for.
   public init(holding value: Double) {
     self = Self(exactly: value.rounded()) ?? (value.isNaN ? 0 : value < 0 ? .min : .max)
+  }
+}
+
+/// A whole number in a JSON that a stranger wrote, as a field's type that JSONDecoder reads. Foundation's decoder ends the
+/// process, with no error to catch, at some numbers with an exponent where an integer of 64 bits goes, or an enum of one
+/// (`0.`, 115 zeros and `9007199254740993e131`), and at none where a Decimal does. So this is read as a Decimal, which holds
+/// each whole number of 64 bits as it was written, and made of its text. A fraction is refused, and what `Value` has no
+/// room for; the decoder itself refuses some numbers spelled in more than a hundred digits. Of a number of more digits than
+/// a Decimal holds, 38, the last are lost, so one whose fraction begins past them is read as whole.
+public struct WholeNumber<Value: FixedWidthInteger & Sendable>: Decodable, Equatable, Sendable {
+  public var value: Value
+
+  public init(from decoder: any Decoder) throws {
+    let container = try decoder.singleValueContainer()
+    let number = try container.decode(Decimal.self)
+    guard let value = Value("\(number)") else {
+      throw DecodingError.dataCorruptedError(
+        in: container, debugDescription: "no whole number that a \(Value.self) holds")
+    }
+    self.value = value
   }
 }
 

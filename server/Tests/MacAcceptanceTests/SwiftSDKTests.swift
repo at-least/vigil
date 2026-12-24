@@ -1,3 +1,4 @@
+import CraftedInputs
 import Foundation
 import Synchronization
 import Testing
@@ -158,5 +159,21 @@ private let probe = API.Platform.ios(
       #expect(text.contains("MXProbe +0x464c writeThroughNull() ("), "\(text)")
       #expect(text.contains("MXProbe +0x4068 main ("), "\(text)")
     }
+  }
+}
+
+/// The deepest payload that JSONDecoder takes, 512 levels, is read on each thread of the server's that reads one, ingest's and
+/// the worker's: on macOS each has 512 KiB of stack, where Linux's have 8 MiB. One frame more is no payload, and is told.
+@Test func theDeepestPayloadIsReadOnTheServersThreads() async throws {
+  try await withServer { server in
+    let key = try await createProject(server, "shop")
+    let batch = try makeBatch(
+      diagnostics: [253, 254].map { Crafted.metricKitPayload(frames: $0) }, platform: probe)
+    #expect(try await sendRecords(server, key: key, batch).status == 200)
+    try await waitForTheWorker(server)
+    let said = try server.journal().filter { $0.contains(#""msg":"worker: "#) }
+    #expect(said.count == 2, "\(said)")
+    #expect(said.first?.contains(#""msg":"worker: symbolicated""#) == true, "\(said)")
+    #expect(said.last?.contains(#""reason":"notAMetricKitPayload""#) == true, "\(said)")
   }
 }

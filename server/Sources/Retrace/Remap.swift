@@ -7,8 +7,8 @@ private let maxSpanExpansion = 65535
 /// The most frames one obfuscated frame becomes: a mapping of many members over a wide span would make billions.
 let maxFramesPerFrame = 1_024
 
-/// A frame's names as a mapping knows them. A line here may be 0 or below after an outline's callsite; only
-/// `OriginalFrame` drops such a line.
+/// A frame's names as a mapping knows them. A line here may be 0 after an outline's callsite, and is never
+/// below; only `OriginalFrame` drops such a line.
 struct Lookup {
   /// The obfuscated class, and once it is found the original one.
   var className: NameID
@@ -240,7 +240,7 @@ extension MappedClass {
     _ frame: Lookup, line: Int, member: Member, hasLineInfo: Bool, in mapping: Mapping
   ) -> [MappedFrame] {
     guard let minified = member.minified.lines else {
-      if hasLineInfo && line > 0 {
+      if hasLineInfo {
         return []
       }
       guard let original = member.original else {

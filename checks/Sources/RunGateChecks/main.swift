@@ -122,6 +122,7 @@ do {
 let findings =
   check(manifest, path: manifestPath)
   + foldersOfNoTarget(among: serversFolders, manifest, path: manifestPath) + perFile.flatMap { $0 }
+  + checkDecoders(files.map(\.file))
   + (await repository.findings)
 for finding in findings {
   print(finding)

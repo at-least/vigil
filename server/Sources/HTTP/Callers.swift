@@ -2,6 +2,7 @@ import Domain
 import Foundation
 import Hummingbird
 import MarkRuns
+import VigilWire
 
 // What of a request a caller writes as text, each read here alone: every run of combining marks cut before anything
 // compares or hashes the text (`maxMarksInARow`).
@@ -58,6 +59,29 @@ func decodableJSON(_ body: Data, _ coding: BodyCoding) throws(APIError) -> Data 
         + "JSON in UTF-8 does: send the same JSON in UTF-8")
   }
   return withoutLongMarkRuns(inJSON: body)
+}
+
+/// The JSON of a tool's call or of an MCP request, which vigil's own code decodes: a method's body OneRPC reads, and asks the
+/// same of. It is asked once, before anything decodes it, whether a decoder may have it, as Foundation's ends the process at
+/// some numbers and at JSON nested deep, with no error to catch.
+struct CallersJSON {
+  private let bytes: Data
+
+  /// `wanted`: what a refusal asks for in place of what was sent.
+  init(_ sent: Data, wanted: String) throws(APIError) {
+    bytes = try decodableJSON(sent, .takesNoGzip)
+    if let why = OneRPCWire.whyCostly(json: bytes) {
+      throw APIError(
+        status: .badRequest, code: .invalid,
+        detail:
+          "\(why), so it is not read: send \(wanted), nested no deeper than that takes, each number in plain digits, "
+          + "each \\u in a text with its four hex digits, and no NUL byte")
+    }
+  }
+
+  func decoded<Value: Decodable>(as _: Value.Type) throws -> Value {
+    try JSONDecoder().decode(Value.self, from: bytes)
+  }
 }
 
 /// Whether a header's value is `word`, which is ASCII, in letters of either case. By its length first: a header holds up to

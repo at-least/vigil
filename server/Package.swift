@@ -28,8 +28,8 @@ let ofTheMac: [Target] = [
   .testTarget(
     name: "MacAcceptanceTests",
     dependencies: [
-      "AcceptanceFixtures", "VigilHarness", .product(name: "VigilWire", package: "swift"),
-      .product(name: "VigilSDK", package: "swift"),
+      "AcceptanceFixtures", "CraftedInputs", "VigilHarness",
+      .product(name: "VigilWire", package: "swift"), .product(name: "VigilSDK", package: "swift"),
     ],
     swiftSettings: strict)
 ]
@@ -239,7 +239,8 @@ let package = Package(
     .testTarget(
       name: "AcceptanceTests",
       dependencies: [
-        "AcceptanceFixtures", "VigilHarness", .product(name: "VigilWire", package: "swift"),
+        "AcceptanceFixtures", "CraftedInputs", "VigilHarness",
+        .product(name: "VigilWire", package: "swift"),
         .product(name: "VigilServerWire", package: "swift"),
         .product(name: "VigilServer", package: "swift-server"),
         .product(name: "Tracing", package: "swift-distributed-tracing"),
@@ -260,7 +261,8 @@ let package = Package(
       swiftSettings: strict),
     // what a reader may spend on an input from outside, which every reader entry takes
     .target(name: "Budget", swiftSettings: strict),
-    .target(name: "Retrace", dependencies: ["Budget", "MarkRuns"], swiftSettings: strict),
+    .target(
+      name: "Retrace", dependencies: ["Budget", "Domain", "MarkRuns"], swiftSettings: strict),
     .testTarget(
       name: "RetraceTests", dependencies: ["Retrace", "Budget", "CraftedInputs"],
       swiftSettings: strict),
@@ -294,7 +296,8 @@ let package = Package(
         .product(name: "VigilWire", package: "swift"),
       ],
       swiftSettings: strict),
-    // inputs crafted to cost a reader more than their size, which the readers' tests and ReaderFuzz read
+    // inputs crafted to cost a reader more than their size, or to end its process, which the readers' tests, the acceptance
+    // tests and ReaderFuzz read
     .target(name: "CraftedInputs", dependencies: ["CZlib"], swiftSettings: strict),
     // the crafted inputs and mutations of server/testdata's fixtures through the reader entries, which
     // `one-gate test` runs for a few seconds
@@ -325,7 +328,8 @@ let package = Package(
     .testTarget(
       name: "ReportsTests",
       dependencies: [
-        "Reports", "Domain", "Budget", .product(name: "VigilWire", package: "swift"),
+        "Reports", "Domain", "Budget", "CraftedInputs",
+        .product(name: "VigilWire", package: "swift"),
       ],
       swiftSettings: strict),
     .target(
