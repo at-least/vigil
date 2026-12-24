@@ -64,6 +64,19 @@ public struct Server: Sendable {
     }
   #endif
 
+  /// Waits until a write of the server's has come to wait for a lock that another process holds.
+  public func waitUntilItsWriterWaitsForALock() async throws {
+    #if os(Linux)
+      guard let serving else { throw HarnessError(description: "no serve was started") }
+      guard try await becomesTrue({ try serving.isItsWriterWaitingForALock() }) else {
+        throw HarnessError(description: "no write came to wait for a lock: \(try journal())")
+      }
+    #else
+      throw HarnessError(
+        description: "what a thread waits for is read in /proc, which Linux alone has")
+    #endif
+  }
+
   /// Ends the server's process with SIGKILL, as a machine out of memory does, in the middle of what it is at.
   public func endAtOnce() async throws {
     guard let serving else { throw HarnessError(description: "no serve was started") }
@@ -74,6 +87,12 @@ public struct Server: Sendable {
   public func askToStop() throws {
     guard let serving else { throw HarnessError(description: "no serve was started") }
     serving.askToStop()
+  }
+
+  /// Asks the server's process for another copy of its lost database, as `systemctl kill --signal=SIGUSR1` does.
+  public func askForACopy() throws {
+    guard let serving else { throw HarnessError(description: "no serve was started") }
+    serving.send(SIGUSR1)
   }
 
   /// The clock every vigil process of this server reads, for the test to read and move: refused on a server that

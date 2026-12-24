@@ -6,6 +6,16 @@ import VigilServerWire
 
 /// Where a server's batch is sent, for a test of both APIs, whose types have one name.
 let sendServerRecordsPath = API.SendServerRecords.path
+let getServerSettingsPath = API.GetServerSettings.path
+
+/// A server's process asking for its service's settings.
+func serversSettingsCall() throws -> Data {
+  try OneRPCWire.encoder.encode(
+    API.GetServerSettings.Input(
+      process: API.ServerProcess(
+        service: "shop-api", version: c1, environment: .production,
+        instance: UUID().uuidString.lowercased(), host: "web-1")))
+}
 
 /// A batch of each number a server's SDK sends, those of a type that stands in several records in one of each.
 func serverSamples() -> [NumberSample] {

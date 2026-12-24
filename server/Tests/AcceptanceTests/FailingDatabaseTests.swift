@@ -499,7 +499,7 @@ func aStopInALookIsNoFailureInTheJournal(freeWrites: Int, lookFails: Bool) async
 }
 
 /// Runs `body` while another process holds the database's one writer, as a long write of vigil's own does.
-private func whileTheWriterIsHeld(_ server: Server, _ body: () async throws -> Void) async throws {
+func whileTheWriterIsHeld(_ server: Server, _ body: () async throws -> Void) async throws {
   let holding = server.folder.appending(path: "holding")
   let release = server.folder.appending(path: "release")
   let database = server.folder.appending(path: "vigil.db").path

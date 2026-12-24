@@ -208,6 +208,15 @@ public struct Blobs: Sendable {
     root.appending(path: key.rawValue)
   }
 
+  /// Renames a file that is whole on the disk to `target` in the same folder, and flushes that folder: `FlushFailed` where the
+  /// file has its name and a power loss may take it back.
+  public static func place(_ file: URL, at target: URL) throws {
+    guard unsafe rename(file.path, target.path) == 0 else {
+      throw RenameFailed(path: target.path, errno: errno)
+    }
+    try flush(folder: target.deletingLastPathComponent())
+  }
+
   /// Makes the root, where it is not there.
   public func makeRoot() throws {
     try make(folder: root)
@@ -227,15 +236,12 @@ public struct Blobs: Sendable {
       try handle.write(contentsOf: bytes)
       try handle.synchronize()
       try handle.close()
-      guard unsafe rename(temporary.path, target.path) == 0 else {
-        throw RenameFailed(path: target.path, errno: errno)
-      }
+      try Blobs.place(temporary, at: target)
     } catch {
       // a full disk stays full while a body that never got its name lies there
       try? FileManager.default.removeItem(at: temporary)
       throw error
     }
-    try flush(folder: folder)
   }
 
   /// Makes the empty file of a symbol file the project is sent.

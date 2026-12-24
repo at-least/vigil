@@ -17,7 +17,13 @@ public struct Service: Sendable {
     self.readingHeldWhileFileAt = readingHeldWhileFileAt
   }
 
-  /// Ends the use of the database: its file alone then holds every write.
+  /// Looks once more before a stop closes the database, which writes into its file: throws `DatabaseLost` where it was lost.
+  public func lookForTheDatabasesFiles() async throws {
+    try await store.lookForItsFiles()
+  }
+
+  /// Ends the use of the database: its file alone then holds every write. One that was found lost stays open until the process
+  /// ends (`Store.close`).
   public func close() async {
     await store.close()
   }

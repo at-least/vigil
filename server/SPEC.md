@@ -171,6 +171,31 @@ one line, `former JSON is not read`, by which RUNBOOK.md's Upgrade finds it, and
 with a migration. Every command closes the database before it ends (`Store.close`), which leaves every write in the file
 itself and no `-wal` beside it.
 
+A file of the database may be deleted, moved, replaced or emptied while serve has it open, and SQLite then goes on in what
+nobody finds again. So each write asks first, by OneSQLite's `lostFiles`, whether the files at the paths are still those that
+are open (`Store.lookForItsFiles`), `/health` asks by its own write, and a stop before it closes the database; nothing asks by
+a timer. What was written over in its place or cut has the same files: it is found where a read or a write fails of it, and
+not before (RUNBOOK.md says what follows). The first loss found is the Store's alone (`lost`) and stands until the process
+ends, whatever comes back to the path, as that lacks what was written since. From then on:
+
+- `Store.write` begins none: no batch, registration, upload's row, verb, tool call's count, reading or sweep is stored, and each call
+  that would is answered 503 with what was found and what is done (`APIError(of:)`). Reads are answered, while the copy is made too, by
+  one reader less.
+- The journal has `database: lost` once. The worker and the passes end in silence, and the tick feeds the watchdog alone (6.6).
+- serve saves the database in one copy by its own connection (`Service.copyDatabase`), once the writes under way have ended:
+  `saved-<time>.db`, beside the database, as the unit lets vigil write nowhere else. It is written as `<that name>.unfinished`,
+  has its name once it is whole and flushed, and is never written over. The `reports` of its line are counted in the copy
+  itself. One that fails is made again at SIGUSR1 alone, to a new name. Of a file whose pages are gone the copy fails, and no
+  rows are read out of what is left. Of one that was written over by what is a database too it may succeed and lack rows, so
+  where a failed read or write found the loss the line of the copy says so (`doubt`).
+- Restore puts the folder aside, so a copy that lies beside the database is of a loss that none followed: each start says so
+  (`database: copy not restored`), and the refusal of a start where no database is names it.
+- Every answer of a tool that read something begins with the words of that 503, in one line that `Routes.call` puts there for
+  all of them: no report is taken any more, so an answer with no new error says nothing of a deploy. A refusal, which is JSON,
+  has no such line.
+- The process goes on, and `Store.close` closes nothing: a close would write the log into a file that was emptied, and delete
+  the log at the path, which may be another's.
+
 SQLite is enough because sampling bounds what is written: a service's rows a day grow with its rate and its problems,
 not with its traffic, and its rate is lowered where they grow past what a day should hold (5.5, the status's
 `rowsPastBudget`). The reads that `eachQueryReadsItsRowsThroughAnIndex` lists, of the agents' queries, of a deploy's
@@ -1146,19 +1171,24 @@ the box), `WORKER_OFF` (`1` runs serve without its symbolication worker, so what
 whatever the machine's speed; never set on the box), `DATABASE_FAILS_WHILE` (an absolute path: while a file is there
 every write of a process's database fails, and every read too unless the file's text is `writes`; with the text `late`
 nothing fails, and a read with a time limit is answered as one that ran past it; with `crowded` the same, as one no
-reader was free for; with `held <n>` nothing fails, and each write after the process's first n waits until its pass is
+reader was free for; with `copy held` nothing fails, and the copy of a lost database (4) waits; with `held <n>` nothing
+fails, and each write after the process's first n waits until its pass is
 stopped, but for what the stop itself stores (6.2); so a test sees a running server's database fail, time out, wait and answer again; never set on the box),
 `READING_HELD_WHILE` (an absolute path: while a file is there each reading of a report waits once it is stored that it
 began, so a test ends or stops serve in the middle of one; never set on the box),
 `LISTEN_ADDR` (its default is `defaultListenAddress`; port 0 takes a free one, which the journal's `serve: listening`
 line names), `PUBLIC_URL` (which `project create` prints the SDKs' and CI's calls with, and `key list` the SDKs') and
 `NOTIFY_SOCKET` (systemd's: `READY=1` once serve listens, `WATCHDOG=1` after each step of the daily pass and each tick's passes, which
-`WatchdogSec` waits for). `/health` answers `ok` with the backlog (reports waiting, and failed reads), and 503 with the reason in the
-journal when the database does not answer: it reads the backlog in a write transaction that writes nothing, since a
-reader's snapshot answers beside a writer that fails, and ingest needs the writer; so it waits while a long write holds
-the writer. Anyone may call it, so the writer is asked once a second at most: its answer, or its failure, stands for the
-calls of the second from when it was asked, and a call that comes while it is asked waits for that answer, `mostWaitingForHealth` of them at the most, as each
-holds a connection: one more is answered 429 (`BUSY`) at once, which says that vigil answers and its writer is busy. Each refusal and decision is one JSON journal line (`ingest: refused` with the `project` once its key named
+`WatchdogSec` waits for; while a lost database is copied, `EXTEND_TIMEOUT_USEC=` with it each second, which `TimeoutStopSec`
+waits for too, so a stop waits for the copy). `/health` answers `ok` with the backlog (reports waiting, and failed reads), and
+503 with the reason in the journal when the database does not answer, or in its own words when it was lost (4): it reads the
+backlog in a write transaction that writes nothing, since a reader's snapshot answers beside a writer that fails, and ingest
+needs the writer; so it waits while a long write holds the writer, and before that, as every write does by its look at the
+files (4), while four agents' reads hold every reader, `queryTimeLimit` at the most. Anyone may call it, so the writer is
+asked once a second at most: its answer, or its failure, stands for the calls of the second from when it was asked, and a call
+that comes while it is asked waits for that answer, `mostWaitingForHealth` of them at the most, as each holds a connection:
+one more is answered 429 (`BUSY`) at once, which says that vigil answers and its database is busy.
+Each refusal and decision is one JSON journal line (`ingest: refused` with the `project` once its key named
 one, `ingest: old format refused`, `api: refused` with the `token`'s name once it was read and the `project` the request
 named, `verdict`, `untracked`, `sweep`; `serve: caught up` once the start's passes ran), so a run can be explained from
 the journal. What a caller with no key or token that vigil knows, or with a project's key of the other kind, is refused has
@@ -1193,7 +1223,8 @@ none).
 
 - An app's batch is one write transaction: its `batches` row, its session, its release and installs, its lines and
   operations, its reports with their bodies. What was answered 2xx survives a crash. A batch already stored is answered
-  200 and changes nothing. A server's batch is the same, its records of one process; its origins are looked up by name
+  200 and changes nothing. One that comes once the database was lost (4) is answered 503, for which every SDK keeps its batch
+  and sends it again. A server's batch is the same, its records of one process; its origins are looked up by name
   and never made, as a server's batch would else make an app's service.
 - 429 (`BUSY`) past `callsPerProjectPerSecond` requests a second per project and kind of key (a flood with the key any
   app binary holds shuts out no server), from an actor `serve` owns; the first refusal of a second is logged.
@@ -1310,8 +1341,9 @@ none).
   (`worker: reading did not end`; where the database takes no write, at the next tick that it does), and a report
   that has `maxUnendedReadings` of them is not read again: it is `raw(neverEnded)`, its body dropped as every raw
   report's is, and the queue goes on. One end alone gives up no report, as it may be another's doing; the count is never reset. A stop
-  in order (SIGTERM: `systemctl stop`, an upgrade) is none, but in two cases: where the database takes no write then
-  (`worker: reading not taken back`), and where a write under way outlasts `TimeoutStopSec`, as systemd kills vigil before the
+  in order (SIGTERM: `systemctl stop`, an upgrade) is none, but in three cases: where the database takes no write then
+  (`worker: reading not taken back`), where it was lost, as its copy holds the reading that was on, and where a write under
+  way outlasts `TimeoutStopSec`, as systemd kills vigil before the
   reading is taken back. Else serve takes it back at the signal, before the requests under way and the worker have ended,
   since a request takes as long as its sender does, the worker reads on to the report's end, and systemd kills a stop past
   `TimeoutStopSec`. A reading that never ends while
@@ -1789,7 +1821,8 @@ findings, a page of the sweep, a day's directory), so a long sweep goes on and a
 running after `passRunsLongAfter` is journaled by a task of its own (`serve: pass running long`, its name and
 start), so the line before systemd's `Watchdog timeout` names the pass that did not return. The order is
 fixed, so every run does the same work in the same order; no pass relies on another having run first in its tick
-(the sweep's bound keeps the count minutes a look reads either way). What is due is read from the domain rows;
+(the sweep's bound keeps the count minutes a look reads either way). Once the database was lost (4) a tick feeds the watchdog and
+runs nothing: a watchdog's kill would end the last that has it. What is due is read from the domain rows;
 there is no schedule table, so no lost or stale schedule row exists to rebuild, and a tick that finds nothing due
 writes nothing. Each pass is idempotent, so running one again at a restart harms nothing. The daily pass and the
 verifications tell their caller of each thing they did once it is committed (`DailyDeed`, `VerifyOutcome`), which
@@ -1863,8 +1896,9 @@ Each was met in the Go server this one replaces or in the Swift ports, but 16, w
    another batch's id is counted again; an SDK sends a batch again under its own id. Held by the schema and acceptance
    tests, and the exception by `aProblemPastTheKeepRuleSentAgainIsCountedAgain`.
 9. **State shared between tasks** (the rate limiter, the room of the bodies held, the counts of strangers' refusals,
-   the uploads under way, `/health`'s newest answer). Each is an `actor`
-   owned by `serve`. Held by Swift 6's strict concurrency.
+   the uploads under way, `/health`'s newest answer). Each is an `actor` owned by `serve`, but for what was found lost of the
+   database (4), a lock of the Store's own (`Store.firstLoss`): the body of a write reads it, which the writer's thread calls and
+   where nothing can be awaited. Held by Swift 6's strict concurrency.
 10. **Deep recursion on input from outside.** A Swift stack overflow kills the process. Every recursive reader has a
     length and a depth bound that throws: the demanglers, DebugInfo (`maxResolveFunctionDepth`, its trees walked
     without recursion), a tombstone's reader, which descends only into the messages it reads, so its depth is tombstone.proto's. A tree's release is not one `deinit` frame

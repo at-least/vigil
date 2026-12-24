@@ -70,13 +70,13 @@ extension Routes {
   func call(_ tool: Tool, _ arguments: Arguments, token: APIToken) async -> ToolAnswer {
     let started = ContinuousClock.now
     let time = clock()
-    let answer: ToolAnswer
+    var answer: ToolAnswer
     var refused: APIError?
     do {
       try check(arguments, of: tool)
       answer = try await run(tool.name, arguments, token: token.name, now: time)
     } catch {
-      let refusal = error as? APIError ?? .unexpected(cause: String(describing: error))
+      let refusal = APIError(of: error)
       if let cause = refusal.cause {
         journal(
           Unexpected(
@@ -93,6 +93,8 @@ extension Routes {
       do {
         try await service.countToolCall(
           tool: tool.name.rawValue, token: token.name, bytes: answer.body.count, now: time)
+      } catch is DatabaseLost {
+        // the journal says it once, as it was found
       } catch {
         journal(
           Unexpected(
@@ -100,6 +102,11 @@ extension Routes {
             error: "not counted: \(error)",
             project: arguments["project"].map(CallersText.init), token: token.name.rawValue))
       }
+    }
+    // after the count, whose write may be the first to find it: nothing that is read is news from then on, and a refusal, which
+    // is JSON, tells of nothing that was read
+    if refused == nil, let lost = service.databaseLost {
+      answer.body = Data("\(lost.told)\n".utf8) + answer.body
     }
     journal(
       ToolCalled(
@@ -243,6 +250,8 @@ extension Routes {
         "the window from \(shown(window.from)) to \(shown(window.to)) is longer than the "
           + "\(maxLogsWindow / 3_600_000_000) hours one logs answer reads: give --to "
           + "\(shown(window.from.adding(maxLogsWindow))), or a later --from")
+    case .databaseLost(let lost):
+      APIError(lost)
     case .storage(let error):
       .unexpected(cause: error)
     case .timedOut:

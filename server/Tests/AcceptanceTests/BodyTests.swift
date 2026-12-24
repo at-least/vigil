@@ -84,7 +84,7 @@ private func batchAtTheLimit() throws -> Data {
 }
 
 /// A server's batch with one text of `bytes`.
-private func serversBatch(textOf bytes: Int) throws -> Data {
+func serversBatch(textOf bytes: Int) throws -> Data {
   typealias Wire = VigilServerWire.API
   return try VigilServerWire.OneRPCWire.encoder.encode(
     Wire.SendServerRecords.Input(

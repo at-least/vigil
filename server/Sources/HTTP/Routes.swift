@@ -74,7 +74,7 @@ struct Routes: Sendable {
         throw unrouted(request.method, path)
       }
     } catch {
-      let refusal = error as? APIError ?? .unexpected(cause: String(describing: error))
+      let refusal = APIError(of: error)
       await refused(request, refusal)
       return refusal.response
     }
@@ -134,7 +134,7 @@ struct Routes: Sendable {
     do {
       return try await body()
     } catch {
-      var refusal = error as? APIError ?? .unexpected(cause: String(describing: error))
+      var refusal = APIError(of: error)
       refusal.token = refusal.token ?? token?.name.rawValue
       refusal.project = refusal.project ?? project
       throw refusal
@@ -163,9 +163,12 @@ struct Routes: Sendable {
     }
   }
 
-  /// The journal's line of a refusal. One that whoever likes makes as many of as they like has one a second at most, as
-  /// journald drops every line of the unit past its rate, the server's own verdicts among them.
+  /// The journal's line of a refusal, but of one for a lost database, which `database: lost` says once. One that whoever
+  /// likes makes as many of as they like has one a second at most, as journald drops every line of the unit past its rate,
+  /// the server's own verdicts among them.
   func refused(_ request: Request, _ error: APIError) async {
+    // every call that writes is refused so until vigil is started anew
+    guard !error.isOfALostDatabase else { return }
     let path = request.uri.path
     if let end = error.bodyEnd {
       await say(end, path: path, project: error.project, token: error.token)

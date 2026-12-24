@@ -24,7 +24,7 @@ enum ServerBatchFailure: OneRPCFailure {
   var answer: APIError {
     switch self {
     case .refused(let error): error
-    case .unexpected(let error): .unexpected(cause: String(describing: error))
+    case .unexpected(let error): APIError(of: error)
     }
   }
   var status: Int { Int(answer.status.code) }

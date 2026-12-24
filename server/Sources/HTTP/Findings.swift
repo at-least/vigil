@@ -85,6 +85,8 @@ extension Routes {
         parameter: "id")
     case .refused(let refusal):
       APIError(status: .conflict, code: .state, detail: words(refusal), parameter: "id")
+    case .databaseLost(let lost):
+      APIError(lost)
     case .storage(let error):
       .unexpected(cause: error)
     }

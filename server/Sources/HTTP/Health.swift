@@ -4,8 +4,9 @@ import Hummingbird
 import Journal
 import Service
 
-/// The most calls of `/health` that wait for the writer at once, each of which holds a connection: a few times what the box's
-/// check and those who look at it have under way. A guess, measured on no box.
+/// The most calls of `/health` that wait at once for the writer, or for a reader that is free to look for the database's
+/// files, each of which holds a connection: a few times what the box's check and those who look at it have under way. A
+/// guess, measured on no box.
 let mostWaitingForHealth = 16
 
 /// `/health`'s newest answer, which stands for a second from when the writer was asked: whoever likes calls `/health` as
@@ -46,19 +47,25 @@ extension Routes {
       throw APIError(
         status: .tooManyRequests, code: .busy,
         detail:
-          "the server answers, and \(mostWaitingForHealth) calls of /health wait for its database's writer, which is at "
-          + "another write; ask again after meta.retry_after_seconds",
+          "the server answers, and \(mostWaitingForHealth) calls of /health wait for its database: for its writer, which "
+          + "is at another write, or for one of its readers, which are all at long reads; ask again after "
+          + "meta.retry_after_seconds",
         retryAfterSeconds: 1, isAStrangers: true)
     }
     return response(answer.status, contentType: answer.contentType, answer.body)
   }
 
-  /// What `/health` answers of the database now. A failure's one line of the journal is written here, as many calls have
-  /// this one answer.
+  /// What `/health` answers of the database now. It waits for the writes before it, and first for a reader that is free
+  /// (`Store.lookForItsFiles`), which four slow reads of agents keep it from for `queryTimeLimit` at the most. A failure's one
+  /// line of the journal is written here, as many calls have this one answer.
   private func askTheWriter() async -> HealthAnswers.Answer {
     let backlog: (waiting: Int, failed: Int)
     do {
       backlog = try await service.backlog()
+    } catch let lost as DatabaseLost {
+      let refusal = APIError(lost)
+      return HealthAnswers.Answer(
+        status: refusal.status, contentType: "application/json", body: refusal.body)
     } catch {
       journal(
         Unexpected(
