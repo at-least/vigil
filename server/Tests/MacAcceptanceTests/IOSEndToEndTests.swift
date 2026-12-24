@@ -33,8 +33,18 @@ private func stage(_ name: String, _ body: () async throws -> Void) async throws
   try await body()
 }
 
-/// The iOS app as a person ships it: built with the SDK from the repository's root package, which one-gate.json's check
-/// `ios-app` does before a simulator is made, as other repositories wait for the Mac's one turn for one; then its release
+/// What builds the app: the gate's checks `ios-project`, `ios-app-begun`, `ios-app` and `ios-app-built`, each as a line of
+/// the shell, which builds it too where a pass of the gate stands on record. RunGateChecks holds them to one-gate.json.
+private let buildingTheApp = """
+  cd e2e/ios
+  xcodegen --spec project.yml
+  mkdir -p build && rm -f build/built && touch build/begun
+  xcodebuild -project VigilE2E.xcodeproj -scheme VigilE2E -configuration Release -destination 'generic/platform=iOS Simulator' -derivedDataPath build build
+  mv build/begun build/built
+  """
+
+/// The iOS app as a person ships it: built with the SDK from the repository's root package, which one-gate.json's checks
+/// `ios-app-begun`, `ios-app` and `ios-app-built` do before a simulator is made, as other repositories wait for the Mac's one turn for one; then its release
 /// step run (its dSYM's DWARF uploaded, its release registered with the commits), and launched in a simulator twice: the
 /// first launch takes its settings, and the second, sampled by them, sends its launch, lines and operation, which
 /// reach the server and count as production's; the project then has no setup gap.
@@ -47,7 +57,7 @@ private func stage(_ name: String, _ body: () async throws -> Void) async throws
       app.appending(path: "Sources"), app.appending(path: "project.yml"),
       checkout.appending(path: "Package.swift"), checkout.appending(path: "sdk/swift/Sources"),
     ],
-    by: "`one-gate test server` on a Mac, by the checks ios-project and ios-app of one-gate.json")
+    by: "these lines on a Mac, from the repository's root:\n\(buildingTheApp)")
   // the app stamps its lines by the simulator's clock, which is the machine's
   try await withServerOnTheMachinesClock { server in
     let key = try await createProject(server, "ios")

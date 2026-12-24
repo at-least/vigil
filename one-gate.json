@@ -166,16 +166,39 @@
           "fix": "mend what xcodegen says above; where it is not found: brew install xcodegen"
         },
         {
+          "check": "ios-app-begun",
+          "why": "build/begun has the time at which the app's build began, and is build/built once it ended well: the test refuses an app that is older than its sources. An app of a build before goes first, as one that fails leaves none",
+          "in": "e2e/ios",
+          "run": ["sh", "-c", "mkdir -p build && rm -f build/built && touch build/begun"],
+          "only-on": "macOS",
+          "fix": "mend what the shell says above of e2e/ios/build"
+        },
+        {
           "check": "ios-app",
-          "why": "build/built has the time at which the build began, and is there once it ended well: the test refuses an app that is older than its sources",
           "in": "e2e/ios",
           "run": [
-            "sh",
-            "-c",
-            "mkdir -p build && touch build/begun && xcodebuild -project VigilE2E.xcodeproj -scheme VigilE2E -configuration Release -destination 'generic/platform=iOS Simulator' -derivedDataPath build build && mv build/begun build/built"
+            "xcodebuild",
+            "-project",
+            "VigilE2E.xcodeproj",
+            "-scheme",
+            "VigilE2E",
+            "-configuration",
+            "Release",
+            "-destination",
+            "generic/platform=iOS Simulator",
+            "-derivedDataPath",
+            "build",
+            "build"
           ],
           "only-on": "macOS",
           "fix": "mend what the compiler says above"
+        },
+        {
+          "check": "ios-app-built",
+          "in": "e2e/ios",
+          "run": ["mv", "build/begun", "build/built"],
+          "only-on": "macOS",
+          "fix": "run ios-app-begun and ios-app before it, in this order: they make what it names"
         }
       ],
       "steps": [

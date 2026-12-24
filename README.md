@@ -88,8 +88,9 @@ runs what one-gate.json says. What it needs:
 - On macOS: Xcode, and xcodegen for the iOS app's end-to-end test.
 
 The server is built and run on a Mac too, and its tests are run there by hand
-(`swift test --package-path server --build-system native`), but for those that need
-Linux. The gate holds on a Mac that the server builds with its tests, that the Swift SDK
+(`swift test --package-path server --build-system native --skip MacAcceptanceTests`), but
+for those that need Linux. `one-gate test` runs MacAcceptanceTests, with the simulator and
+the app that they take. The gate holds on a Mac that the server builds with its tests, that the Swift SDK
 reaches it and that the iOS app's end-to-end test passes. That the server's own tests
 pass it holds on Linux, where the server runs in production.
 
