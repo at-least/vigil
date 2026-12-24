@@ -1550,7 +1550,8 @@ installs.
     else wait on the disk for the worker, which reads one at a time, and any number with it. One whose deciding frames need
     no file is counted in its group; any other as an unsymbolicated error of its release is (6.2), with the files it
     lacked and its session crashed, whether those files were uploaded or not. So no crash's count is lost, no wrong group is
-    made. The cost: a verdict of a full day misses what a symbol file would have named. Such a crash opens no finding,
+    made. One that cannot be read is counted nowhere, as the worker counts none either, and its batch's line of the journal
+    has the reason (`past_day_unread`). The cost: a verdict of a full day misses what a symbol file would have named. Such a crash opens no finding,
     and its deploy does not pass, nor does a look verify a fix by it, as of any unsymbolicated error. So `dayFull` says it,
     each text that says an error lacked a file says that it may have come on such a day, and the brief of a group counts
     those of its service that came since the newest such day was full, as any of them may be of the group.

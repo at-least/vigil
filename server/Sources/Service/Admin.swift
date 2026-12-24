@@ -118,8 +118,8 @@ extension Service {
         let blobs = self.blobs
         began = clock.now
         try await store.write { tx in
-          // and those that came since: a batch places its bodies in a write transaction, so after this one, where its
-          // project is gone, it places none
+          // and those that came since: a batch writes its bodies before its transaction, and one whose transaction comes after
+          // this one finds its project gone, fails and discards them
           try blobs.deleteDatedBodies(of: project.id)
           try tx.deleteProject(project.id)
         }

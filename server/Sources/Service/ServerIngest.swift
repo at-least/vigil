@@ -59,14 +59,14 @@ extension Service {
   public func ingest(_ plan: ServerPlan, project: ProjectID, now: Timestamp) async throws
     -> (ServerIngestOutcome, ServerSettingsAnswer)
   {
-    let day = try await store.read { tx in try tx.projectDay(now.day, of: project) }
+    let roomBefore = try await store.read { tx in try tx.projectDay(now.day, of: project).room }
     let errors = try ReadErrors(
-      plan, project: project, storesBodies: day.room.stores(isOfAProblem: true), now: now)
+      plan, project: project, storesBodies: roomBefore.stores(isOfAProblem: true), now: now)
     try await blobs.write(unnamed: errors.bodies, by: .server)
     let keys = errors.bodies.map(\.key)
     do {
       let (outcome, answer, bodies) = try await write(
-        plan, errors: errors, project: project, now: now)
+        plan, errors: errors, roomBefore: roomBefore, project: project, now: now)
       // lookup: asked of each body that was written
       let named = Set(bodies)
       blobs.discard(unnamed: keys.filter { !named.contains($0) })
@@ -77,9 +77,10 @@ extension Service {
     }
   }
 
-  /// `ingest`'s transaction; answers the bodies that a row names too.
+  /// `ingest`'s transaction, for which the project's day had `roomBefore` when its errors were read; answers the bodies that a
+  /// row names too.
   private func write(
-    _ plan: ServerPlan, errors: ReadErrors, project: ProjectID, now: Timestamp
+    _ plan: ServerPlan, errors: ReadErrors, roomBefore: DayRoom, project: ProjectID, now: Timestamp
   ) async throws -> (ServerIngestOutcome, ServerSettingsAnswer, named: [BlobKey]) {
     try await store.write { tx in
       let held = try tx.ensureService(project: project, name: plan.process.service)
@@ -97,7 +98,9 @@ extension Service {
         tx: tx, errors: errors, service: held,
         services: byName,
         release: release,
-        process: plan.process, room: day.room, now: now,
+        process: plan.process,
+        // no body was written where there was no room for one: a project's deletion may have taken the day's row since
+        room: .stricter(roomBefore, day.room), now: now,
         stored: StoredServerBatch(
           lines: 0, operations: 0, reports: 0, counted: 0, pastKeep: 0, pastDay: 0, roots: 0,
           notHeld: 0, leftOut: 0, deploy: deploy, dayReached: []))

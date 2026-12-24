@@ -266,6 +266,9 @@ struct IngestHandler: OneRPCSignedInHandler {
         IngestStored(
           project: project.slug, batch: plan.batchID, lines: stored.lines,
           operations: stored.operations, pastKeep: stored.pastKeep, pastDay: stored.pastDay,
+          pastDayUnread: stored.pastDayUnread.count,
+          pastDayUnreadWhy: stored.pastDayUnread.isEmpty
+            ? nil : Set(stored.pastDayUnread.map(\.rawValue)).sorted(),
           reports: stored.reports,
           duplicateReports: stored.duplicateReports,
           unreadable: plan.unreadable + stored.newReleasesLeftOut,
@@ -461,8 +464,13 @@ struct IngestStored: JournalEvent {
   var operations: Int
   /// Problem operations counted and, past the keep rule, not stored.
   var pastKeep: Int
-  /// Lines, operations and reports that the project's day had no room for: counted, and not stored.
+  /// Lines, operations and reports that the project's day had no room for: not stored, and counted but for a line and all
+  /// that a debug build sends.
   var pastDay: Int
+  /// The reports that came past the day and could not be read, which are counted nowhere.
+  var pastDayUnread: Int
+  /// Why, each reason once; nil of none.
+  var pastDayUnreadWhy: [String]?
   var reports: Int
   var duplicateReports: Int
   var unreadable: Int
@@ -478,6 +486,8 @@ struct IngestStored: JournalEvent {
     case msg, project, batch, lines, operations, reports, unreadable, session, deploy
     case pastKeep = "past_keep"
     case pastDay = "past_day"
+    case pastDayUnread = "past_day_unread"
+    case pastDayUnreadWhy = "past_day_unread_why"
     case duplicateReports = "duplicate_reports"
     case releasesUnread = "releases_unread"
     case appBinariesLeftOut = "app_binaries_left_out"

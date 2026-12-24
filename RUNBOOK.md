@@ -737,14 +737,16 @@ in the next line of that kind, however much later that comes, and by none where 
 
 **info**: what was stored and decided.
 
-- `ingest: stored` (`project`, `batch`, `lines`, `operations`, `past_keep`, `past_day`, `reports`, `duplicate_reports`, `unreadable`,
+- `ingest: stored` (`project`, `batch`, `lines`, `operations`, `past_keep`, `past_day`, `past_day_unread`, `past_day_unread_why`?, `reports`, `duplicate_reports`, `unreadable`,
   `releases_unread`, `app_binaries_left_out`, `device_texts_cut`, `attributes_left_out`, `debug_ids_left_out`, `session`, `deploy`?): an app's batch; `deploy` when it made one.
   `app_binaries_left_out` counts the names its launch listed past what one is kept with (`maxAppBinaries` and
   `maxBinaryNameBytes`), whose frames are read as the platform's are, and `device_texts_cut` how many of its OS version
   and device model were cut to `maxDeviceTextBytes`: 0 of both is what an app's own launch has, unless it embeds more
   frameworks than that or its device says itself in hundreds of bytes. `past_keep` counts the problem operations from
   outside the sample that the keep rule (server/SPEC.md 6.3) counts and stores no row of, and `past_day` the lines,
-  operations and reports that the project's day had no room for (`ingest: day full`). `unreadable` counts the records
+  operations and reports that the project's day had no room for (`ingest: day full`), which are counted, but for a line and
+  what a debug build sends. `past_day_unread` counts the reports of such a day that could not be read, which are counted
+  nowhere, and `past_day_unread_why` has each reason of theirs once, as `worker: not read` gives it. `unreadable` counts the records
   that were left out: lines of a severity this vigil does not know, as a later SDK may send, and reports past
   `maxReportsPerBatch` or that name a release longer than `maxReleaseTextBytes`, of which no app's SDK sends any, and reports
   that name a new release on a day whose most are spent (`tooManyNewReleases` of `status`), all with the lines sent as their

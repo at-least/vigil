@@ -3,6 +3,7 @@ import Blobs
 import Domain
 import Foundation
 import Reports
+import Synchronization
 import Testing
 import VigilHarness
 import VigilWire
@@ -46,12 +47,8 @@ extension Service {
     environment: API.Environment = .production, sampled: Bool = true, at time: Timestamp = now
   ) async throws -> StoredBatch {
     let input = API.SendRecords.Input(
-      batchID: id,
-      launch: API.Launch(
-        installID: "5d1c9e0a-3b2f-4c8d-9e7a-1f2b3c4d5e6f", version: "2", build: "1",
-        environment: environment, osVersion: "16", deviceModel: "Pixel 10",
-        platform: .android(API.AndroidBuild()), sampled: sampled, rate: 1, threshold: .info),
-      launchStart: sampled, records: records)
+      batchID: id, launch: launch(environment, sampled: sampled), launchStart: sampled,
+      records: records)
     guard
       case .stored(let stored) = try await ingest(try plan(input), project: project, now: time).0
     else { throw NotStored() }
@@ -75,6 +72,15 @@ extension Service {
 }
 
 private struct NotStored: Error {}
+
+private func launch(_ environment: API.Environment = .production, sampled: Bool = true)
+  -> API.Launch
+{
+  API.Launch(
+    installID: "5d1c9e0a-3b2f-4c8d-9e7a-1f2b3c4d5e6f", version: "2", build: "1",
+    environment: environment, osVersion: "16", deviceModel: "Pixel 10",
+    platform: .android(API.AndroidBuild()), sampled: sampled, rate: 1, threshold: .info)
+}
 
 private func line(_ message: String, contextOf: Int? = nil, trace: String? = nil)
   -> API.BatchRecord
@@ -206,6 +212,25 @@ func aCrashPastTheDaysWholeNumberIsCountedInItsReleaseAndGroup(_ full: (rows: In
         == [["TEXT pay", "INTEGER 1"]])
     let after = try await service.store.storedRows("project_days", ["rows", "bytes"])
     #expect(after == before, "what is only counted takes nothing of the day")
+  }
+}
+
+/// Whoever has an app's key can send a report that is none, and a later SDK one that this vigil cannot read: nothing counts it,
+/// so its batch says why.
+@Test func aReportThatCannotBeReadOnAFullDayIsToldWithItsReason() async throws {
+  try await withService { service, _, _ in
+    try await service.use(rows: rowsPerProjectDay, bytes: 0)
+    let input = API.SendRecords.Input(
+      batchID: UUID().uuidString, launch: launch(), launchStart: true,
+      records: [crash(1), crash(2)])
+    var plan = try plan(input)
+    plan.reports[1].body = Data("{}".utf8)
+    guard case .stored(let stored) = try await service.ingest(plan, project: shop, now: now).0
+    else { throw NotStored() }
+    #expect(stored.pastDay == 1)
+    #expect(stored.pastDayUnread == [.notAnExitRecord])
+    #expect(
+      try await service.store.storedRows("group_releases", ["events"]) == [["INTEGER 1"]])
   }
 }
 
@@ -492,5 +517,74 @@ extension Service {
     #expect(
       told.first?.contains("a crash of an install in the sample comes without the lines before it")
         == true, "\(told)")
+  }
+}
+
+/// A project's deletion takes its days before its services: a batch that read its day full wrote no body, whatever the
+/// writer finds then.
+@Test func aBatchKeepsTheStricterOfTheDayItReadAndTheDayTheWriterFinds() async throws {
+  try await withService { service, _, _ in
+    try await service.use(rows: rowsPerProjectDay, bytes: 0)
+    let (serve, lever) = try await heldBeside(service)
+    let app = Task { try await serve.send([crash(1), line("beside")]) }
+    let server = Task { try await serve.sendAnError("a") }
+    let areWaiting = try await becomesTrue { serve.store.writesBegun.withLock { $0 } == 2 }
+    #expect(areWaiting, "both have read the day, and wait for the writer")
+    while try await service.room() == .countsAlone {
+      _ = try await service.store.write { tx in try tx.deletePage(of: shop, rows: 1) }
+    }
+    try FileManager.default.removeItem(at: lever)
+    let ended = (await app.result, await server.result)
+    await serve.close()
+    #expect(try ended.0.get().reports == 0)
+    #expect(try ended.0.get().lines == 0)
+    #expect(try ended.1.get().reports == 0)
+    #expect(try service.bodies() == 0)
+  }
+}
+
+/// And the other way round: bodies were written for a day that is full once the writer has it.
+@Test func aDayThatFillsWhileABatchWritesItsBodiesTakesNoMoreOfItThanThose() async throws {
+  try await withService { service, _, _ in
+    let (serve, lever) = try await heldBeside(service)
+    let app = Task { try await serve.send([crash(1), line("beside")]) }
+    let server = Task { try await serve.sendAnError("a") }
+    let areWritten = try await becomesTrue { try service.bodies() == 2 }
+    #expect(areWritten)
+    try await service.use(rows: rowsPerProjectDay, bytes: 0)
+    try FileManager.default.removeItem(at: lever)
+    let ended = (await app.result, await server.result)
+    await serve.close()
+    #expect(try ended.0.get().reports == 1)
+    #expect(try ended.0.get().lines == 0)
+    #expect(try ended.1.get().reports == 0)
+    #expect(try service.bodies() == 1, "the app's, which its row names")
+  }
+}
+
+extension Service {
+  /// A server's batch of one logged error, whose line is `line`.
+  fileprivate func sendAnError(_ id: String, line: Int = 41) async throws -> StoredServerBatch {
+    let error = PlannedLoggedError(
+      error: LoggedError(
+        atMilliseconds: now.milliseconds, severity: .error, message: "no stock", count: 1,
+        site: .swift(
+          SourceFrame(fileID: "Shop/Orders.swift", function: "place\(line)(_:)", line: line))),
+      dedupeKey: "\(id)-\(line)")
+    let plan = ServerPlan(
+      batchID: id,
+      process: PlannedProcess(
+        service: "shop-api", release: ReleaseName(version: "4b5887e", build: ""), counts: true,
+        instance: "i-1", host: "web-1"),
+      parts: [],
+      looseLines: [
+        PlannedLooseLine(
+          line: PlannedServerLine(
+            line: Line(at: now, severity: .error, message: "no stock"), error: error),
+          sampledAt: nil, before: [])
+      ], counted: [], ownLines: [], unreadable: 0, attributesLeftOut: 0)
+    guard case .stored(let stored) = try await ingest(plan, project: shop, now: now).0
+    else { throw NotStored() }
+    return stored
   }
 }

@@ -29,6 +29,12 @@ public enum DayRoom: String, Equatable, Sendable, Codable {
   case problemsAlone
   case countsAlone
 
+  /// The one of the two that stores less.
+  public static func stricter(_ a: DayRoom, _ b: DayRoom) -> DayRoom {
+    if a == .countsAlone || b == .countsAlone { return .countsAlone }
+    return a == .problemsAlone ? a : b
+  }
+
   /// Whether it stores a record: a problem, or what comes with one, where `isOfAProblem` is.
   public func stores(isOfAProblem: Bool) -> Bool {
     switch self {

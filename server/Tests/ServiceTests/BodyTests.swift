@@ -52,7 +52,7 @@ private func bodies(under root: URL) throws -> [String: [String]] {
 }
 
 /// `service`'s, whose writes wait while the file it answers is there.
-private func heldBeside(_ service: Service) async throws -> (Service, lever: URL) {
+func heldBeside(_ service: Service) async throws -> (Service, lever: URL) {
   let root = service.blobs.root
   let lever = root.appending(path: "database-fails")
   try Data("held 0".utf8).write(to: lever)

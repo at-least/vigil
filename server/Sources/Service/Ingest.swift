@@ -22,9 +22,11 @@ public struct StoredBatch: Equatable, Sendable {
   public var operations: Int
   /// Problem operations from outside the sample past the keep rule: counted, and neither they nor their context stored.
   public var pastKeep: Int
-  /// The lines, operations and reports that the project's day has no room for: counted, and not stored. A line that no
-  /// count is made of is among them.
+  /// The lines, operations and reports that the project's day has no room for: not stored, and counted but for a line and
+  /// all that a debug build sends, of which nothing is.
   public var pastDay: Int
+  /// Why each report that came past the day could not be read: it is counted nowhere, and nothing of it stored.
+  public var pastDayUnread: [Unresolved]
   public var reports: Int
   /// Reports stored before under the same dedupe key, from another batch.
   public var duplicateReports: Int
@@ -61,13 +63,13 @@ extension Service {
   {
     var bodies: [(key: BlobKey, bytes: Data)] = []
     var counted: [ReportToCount] = []
+    let roomBefore: DayRoom
     do {
-      let day = try await store.read { tx in try tx.projectDay(now.day, of: project) }
-      // the reports go by the day as it was before their bodies were written, and all else by the day as the writer finds it
-      if day.room.stores(isOfAProblem: true) {
+      roomBefore = try await store.read { tx in try tx.projectDay(now.day, of: project).room }
+      if roomBefore.stores(isOfAProblem: true) {
         bodies = plan.reports.map { (key: .report(project: project, at: now), bytes: $0.body) }
       } else {
-        counted = plan.reports.map { ReportToCount($0, isRead: plan.counts) }
+        counted = plan.reports.map { ReportToCount($0, isOfADebugBuild: !plan.counts) }
       }
       try await blobs.write(unnamed: bodies, by: .app)
     } catch {
@@ -95,8 +97,12 @@ extension Service {
           try tx.setAppBinaries(plan.launch.appBinaries, of: release)
         }
         let day = try tx.read.projectDay(now.day, of: project)
+        // the reports go by the day as it was before their bodies were written, and all else by the day as the writer finds it
+        // too: a project's deletion may have taken the day's row since
+        let room = DayRoom.stricter(roomBefore, day.room)
         var stored = StoredBatch(
-          lines: 0, operations: 0, pastKeep: 0, pastDay: 0, reports: 0, duplicateReports: 0,
+          lines: 0, operations: 0, pastKeep: 0, pastDay: 0, pastDayUnread: [], reports: 0,
+          duplicateReports: 0,
           newReleasesLeftOut: 0,
           debugIDsLeftOut: plan.mapIDLeftOut ? 1 : 0, session: plan.startsSession,
           deploy: nil, dayReached: [])
@@ -142,7 +148,10 @@ extension Service {
         stored.reports = insertions.count { $0.id != nil }
         stored.duplicateReports = insertions.count { $0 == .storedBefore }
         stored.newReleasesLeftOut = insertions.count { $0 == .ofANewReleasePastTheMost }
-        stored.pastDay = insertions.count { $0 == .pastTheDay }
+        stored.pastDay = insertions.count { $0 == .pastTheDay(nil) }
+        stored.pastDayUnread = insertions.compactMap {
+          if case .pastTheDay(let unread) = $0 { unread } else { nil }
+        }
         // the traces of the operations stored that are problems, whose lines come with them
         // lookup: asked for by the trace of each line
         var problemTraces: Set<String> = []
@@ -157,7 +166,7 @@ extension Service {
             name == operation.name
             ? [] : [Attribute(key: ownNameAttribute, value: operation.name)]
           let problem = isProblem(operation, sampled: plan.sampled, budget: budget)
-          let hasRoom = day.room.stores(isOfAProblem: problem)
+          let hasRoom = room.stores(isOfAProblem: problem)
           // a debug build's problems are counted nowhere, so no count could keep them by a rule
           let keeps =
             try hasRoom
@@ -210,7 +219,7 @@ extension Service {
             // a line of a launch in the sample names no problem: those in the trace of one come with it
             let isOfAProblem =
               planned.line.span.map { problemTraces.contains($0.traceID) } ?? false
-            guard day.room.stores(isOfAProblem: isOfAProblem) else {
+            guard room.stores(isOfAProblem: isOfAProblem) else {
               stored.pastDay += 1
               continue
             }
@@ -232,7 +241,7 @@ extension Service {
           case .operation(let place):
             // an operation stored before does too
             guard let id = operationIDs[place] else {
-              stored.pastDay += day.room == .countsAlone ? 1 : 0
+              stored.pastDay += room == .countsAlone ? 1 : 0
               continue
             }
             context = .operation(id)
@@ -358,8 +367,9 @@ private enum ReportInsertion: Equatable {
   /// an SDK sends an install's batches in order and each behind a refused one would wait, for a name that a stranger can
   /// keep out day after day.
   case ofANewReleasePastTheMost
-  /// The project's day stores counts alone: it was counted, but one of a debug build or that could not be read.
-  case pastTheDay
+  /// The project's day stores counts alone: it was counted, but one of a debug build and one that could not be read, for
+  /// the reason given.
+  case pastTheDay(Unresolved?)
 
   var id: ReportID? { if case .stored(let id) = self { id } else { nil } }
 }
@@ -389,15 +399,19 @@ private func insertReport(
 private struct ReportToCount {
   var release: ReleaseName
   var dedupeKey: String
-  /// Nil of a debug build's, which is counted nowhere, and of one that could not be read, as the worker counts none either.
-  var read: Resolved?
+  /// Nil of a debug build's, which is counted nowhere and so not read. The worker counts none that it could not read either.
+  var read: Result<Resolved, Unresolved>?
 
-  init(_ report: PlannedReport, isRead: Bool) {
+  init(_ report: PlannedReport, isOfADebugBuild: Bool) {
     release = report.release
     dedupeKey = report.dedupeKey
-    guard isRead else { return }
+    guard !isOfADebugBuild else { return }
     var budget = WorkBudget(decodingJSON: report.body.count)
-    read = try? readWithNoSymbolFile(report.kind, body: report.body, budget: &budget)
+    do throws(Unresolved) {
+      read = .success(try readWithNoSymbolFile(report.kind, body: report.body, budget: &budget))
+    } catch {
+      read = .failure(error)
+    }
   }
 }
 
@@ -411,7 +425,12 @@ private func count(
     let reportRelease = report.release == plan.release
       ? release : try tx.appRelease(report.release, of: service, at: now)
   else { return .ofANewReleasePastTheMost }
-  guard let read = report.read else { return .pastTheDay }
+  let read: Resolved
+  switch report.read {
+  case nil: return .pastTheDay(nil)
+  case .failure(let unread): return .pastTheDay(unread)
+  case .success(let resolved): read = resolved
+  }
   var launch = plan.launch
   if reportRelease != release, let own = try tx.read.appBinaries(of: reportRelease) {
     launch.appBinaries = own
@@ -424,7 +443,7 @@ private func count(
     of: ReportSender(
       service: service, release: reportRelease, instance: plan.instance, receivedAt: now,
       launch: launch), symbolless: symbolless)
-  return .pastTheDay
+  return .pastTheDay(nil)
 }
 
 extension BlobKey {

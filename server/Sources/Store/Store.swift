@@ -9,7 +9,7 @@ public final class Store: Sendable {
   /// The tests' lever on a database that fails, is slow, or holds its writes under a running server, while a file is at
   /// this path: its text picks which, as `leverText` says.
   private let failingWhileFileAt: String?
-  private let writesBegun = Mutex(0)
+  let writesBegun = Mutex(0)
 
   /// Opens the database `make` made at `path`.
   public init(path: String, failingWhileFileAt: String? = nil) async throws {
