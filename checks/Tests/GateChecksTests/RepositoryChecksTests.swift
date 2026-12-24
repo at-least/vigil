@@ -98,6 +98,8 @@ private let tokenIs = "VIGIL_TOKEN" + "="
   ("a.sh", "curl -sSH '\(header.lowercased()) <key>'"),
   ("a.sh", "curl -H \(header.replacing(" ", with: "\\ "))\\ $TOKEN"),
   ("a.swift", "words += [\"-H\", \"\(header) \\(key)\"]"),
+  ("a.sh", "auth=(-H \"\(header) $TOKEN\")"),
+  ("a.sh", "curl -H $'\(header) <key>'"),
   // kept to be a word
   ("a.sh", "auth=\"\(header) $TOKEN\""),
   ("a.swift", "let auth = \"\(header) \\(key)\""),
@@ -110,11 +112,40 @@ private let tokenIs = "VIGIL_TOKEN" + "="
   ("a.sh", "docker exec box sh -c \"\(tokenIs)$(cat token) vigil status\""),
   ("a.swift", "[\"sh\", \"-c\", \"\(tokenIs)\\(token) vigil status\"]"),
   ("a.md", "ssh box '\(tokenIs)<token> vigil status'"),
+  ("a.sh", "bash -eu -c \"\(tokenIs)$T vigil status\""),
+  ("a.sh", "zsh -c \"\(tokenIs)$T vigil status\""),
+  ("a.sh", "ssh box \"cd / && \(tokenIs)$T vigil status\""),
+  // the outer quotes are the ones that this shell reads
+  ("a.sh", "ssh box \"sh -c '\(tokenIs)$TOKEN vigil status'\""),
+  ("a.sh", "echo \"it's up\"; ssh box \"\(tokenIs)$T vigil status\""),
+  // the shell at the other end puts it in env's words
+  ("a.sh", "ssh box 'env \(tokenIs)$(cat token) vigil status'"),
 ])
 func aKeyInAProgramsWordsIsRefused(_ path: String, _ text: String) {
-  let found = keysInWords([RepositoryFile(path: path, text: "one line\n\(text)\n")])
-  #expect(found.count == 1, "\(text)")
+  let found = keysInWords(quietFiles + [RepositoryFile(path: path, text: "one line\n\(text)\n")])
+  #expect(found.map(\.place) == ["\(path):\(text.contains("\\\n") ? 3 : 2)"], "\(text)")
   #expect(found.allSatisfy { $0.message.hasPrefix("puts a key in a program's words") })
+}
+
+/// Enough files with nothing in them that the check of keys takes what it reads for a repository.
+private let quietFiles = (0..<100).map { RepositoryFile(path: "docs/\($0).md", text: "") }
+
+/// Each refusal says which way the key takes to a program's words.
+@Test(arguments: [
+  ("curl -H \"\(header) $T\"", "a header is a word of -H: give curl"),
+  ("auth=\"\(header) $T\"", "a header is kept in a variable or a list, from where it becomes"),
+  ("docker run -e VIGIL_KEY" + "=$K v", "VIGIL_KEY is set among the words of docker: set it"),
+  ("bash -c \"\(tokenIs)$T v\"", "VIGIL_TOKEN is set among the words of bash: set it"),
+])
+func aKeysRefusalNamesItsForm(_ text: String, _ said: String) {
+  let found = keysInWords(quietFiles + [RepositoryFile(path: "a.sh", text: text)])
+  let isSaid = found.map { $0.message.contains(said) }
+  #expect(isSaid == [true], "\(found)")
+}
+
+@Test func theCheckOfKeysRefusesToReadTooLittle() {
+  #expect(keysInWords([]).map(\.place) == ["git ls-files"])
+  #expect(keysInWords(quietFiles) == [])
 }
 
 /// In a file, on an input, in an environment, in a comparison and in a sentence.
@@ -128,9 +159,19 @@ func aKeyInAProgramsWordsIsRefused(_ path: String, _ text: String) {
   ("a.sh", "docker run -e VIGIL_TOKEN vigil"),
   ("a.sh", "ssh box '\(tokenIs)$(cat token) vigil status'"),
   ("a.sh", "sh -c 'IFS= read -r VIGIL_TOKEN && export VIGIL_TOKEN && vigil status'"),
+  ("a.md", "in the server's .env as `\(tokenIs)<token>`"),
+  ("a.sh", "docker compose up -d && \(tokenIs)\"$T\" vigil status"),
+  ("a.sh", "ssh box true; \(tokenIs)\"$T\" vigil status"),
+  ("a.sh", "ssh box 'cd / && \(tokenIs)$(cat token) vigil status'"),
+  (
+    "a.swift",
+    "run([\"docker\",\"run\",\"-e\",\"VIGIL_TOKEN\",\"v\"], environment: [\"\(tokenIs)\\(t)\"])"
+  ),
+  ("a.swift", "run([\"sh\",\"-c\",\"vigil status\"], environment: [\"\(tokenIs)\\(t)\"])"),
 ])
 func aKeyInNoProgramsWordsIsSound(_ path: String, _ text: String) {
-  #expect(keysInWords([RepositoryFile(path: path, text: text + "\n")]) == [], "\(text)")
+  #expect(
+    keysInWords(quietFiles + [RepositoryFile(path: path, text: text + "\n")]) == [], "\(text)")
 }
 
 @Test func aPortedSwiftFileTheNoticesDoNotNameIsRefused() {

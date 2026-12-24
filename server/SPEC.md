@@ -1858,6 +1858,10 @@ Each was met in the Go server this one replaces or in the Swift ports, but 16, w
   - No text marks whose decision a sentence is, with a date or without: a test named for the behavior holds it, and
     the sentence keeps its reason. Read in the documents, the sources (Kotlin, Swift), the scripts, the workflow and Gradle files, and deploy's units.
   - A symbol file has one name in every text and identifier.
+  - No key or token is shown or run among a program's words, which every user of the machine can read while it runs: no
+    `Authorization` header as a word of `-H` or kept to become one, and no key's variable set among the words of another
+    program. The ways it does not tell are in the comment of `keysInWords`
+    (checks/Sources/GateChecks/RepositoryChecks.swift).
   - No Swift or Kotlin test takes the system's temporary folder itself, as what it makes there stays after it. The check
     goes by the names it lists (`swiftNames`, `kotlinNames` in checks/Sources/GateChecks/RepositoryChecks.swift), so a
     way to it by another name is not seen. In each of the two Swift SDKs' tests the one file that gives a test its folder

@@ -168,12 +168,39 @@ import VigilHarness
     let none = try revoke("")
     #expect(none.end == .exited(2), "\(none.text)")
     #expect(none.text.contains("no key is on the input"), "\(none.text)")
-    // one among the words is refused, and not taken as the key
-    #expect(try await server.run(["key", "revoke", key]).end == .exited(2))
+    // one among the words is refused, and neither taken as the key nor said again
+    let among = try await server.run(["key", "revoke", key])
+    #expect(among.end == .exited(2))
+    #expect(among.stderr.contains("takes the key as a line of its input"), "\(among.stderr)")
+    #expect(!among.stderr.contains(key), "\(among.stderr)")
     #expect(try await sendRecords(server, key: key, try makeBatch(start: true)).status == 200)
 
-    let revoked = try revoke(key + "\n")
+    #expect(!none.text.contains("Type the key"), "\(none.text)")
+    let revoked = try revoke("  \(key) \n")
     #expect(revoked.end == .exited(0), "\(revoked.text)")
+    #expect(try await sendRecords(server, key: key, try makeBatch(start: true)).status == 401)
+  }
+}
+
+/// Without a word of its own the command would stand at a terminal as if it hung.
+@Test(
+  .enabled(if: isLinux, "the terminal is made by util-linux's script, whose words are not macOS's"))
+func aKeyIsAskedForAtATerminal() async throws {
+  try await withServer { server in
+    let key = try await createProject(server, "shop")
+    let ran = try outcome(
+      [
+        "bash", "-c",
+        #"printf '%s\n' "$GIVEN" | script --quiet --return --command '"$VIGIL" key revoke' /dev/null"#,
+      ],
+      environment: [
+        "GIVEN": key, "VIGIL": checkout.appending(path: "server/.build/debug/vigil").path,
+        "DATABASE_PATH": server.folder.appending(path: "vigil.db").path,
+        "BLOB_DIR": server.folder.appending(path: "blobs").path,
+      ])
+    #expect(ran.end == .exited(0), "\(ran.text)")
+    #expect(ran.text.contains("Type the key to revoke, and then Enter. "), "\(ran.text)")
+    #expect(ran.text.contains("vigil-admin key list <project>"), "\(ran.text)")
     #expect(try await sendRecords(server, key: key, try makeBatch(start: true)).status == 401)
   }
 }

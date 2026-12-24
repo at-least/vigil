@@ -1018,8 +1018,25 @@ struct KeyCommand: AsyncParsableCommand {
       abstract:
         "Revoke the ingest key that is a line of the input: batches sent with it are refused.")
 
+    @Argument(help: .hidden)
+    var words: [String] = []
+
     func run() async throws {
-      guard let key = readLine(), !key.isEmpty else {
+      guard words.isEmpty else {
+        throw Mistake(
+          words:
+            "key revoke takes the key as a line of its input, not among its words, which every user of the machine can "
+            + "read: run vigil-admin key revoke alone, and then type the key as a line. Nothing was revoked"
+        )
+      }
+      if isatty(STDIN_FILENO) == 1 {
+        FileHandle.standardError.write(
+          Data(
+            "Type the key to revoke, and then Enter. vigil-admin key list <project> prints a project's keys.\n"
+              .utf8))
+      }
+      let key = readLine()?.trimmingCharacters(in: .whitespaces) ?? ""
+      guard !key.isEmpty else {
         throw Mistake(
           words:
             "no key is on the input: run vigil-admin key revoke, and then type the key as a line")

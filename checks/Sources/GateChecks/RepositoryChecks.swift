@@ -242,65 +242,116 @@ func otherSymbolFileNames(_ files: [RepositoryFile]) -> [Finding] {
 // MARK: - Keys in a program's words
 
 /// A program's words are every user's of the machine to read while it runs, so no text shows or runs one with a key or a
-/// token among them. Told are, in a shell's lines and in a list of words alike: an `Authorization` header as a word of
-/// `-H`, in a variable or first in a list, each of which is kept to be a word; a token's variable that is set for a
-/// program by another one's words; and curl's own word for a token. Not told is a key by a name that says nothing of it, as
-/// in a header that a function takes and gives on, or in a list of words that goes on over lines.
+/// token among them: an `Authorization` header as a word of `-H`, or kept in a variable or first in a list, from where it
+/// becomes one; curl's own word for a token; and a key's variable that is set among the words of another program.
+///
+/// It reads one line, and those that a `\` joins to it, and knows no shell. So it does not tell a header that a function
+/// takes and gives on, a list of words that goes on over lines, a key's variable by another name, one that another program
+/// than those of `programsThatSet` is given, a separator that no blank or quote shows (`$(…)`, `{ …; }`), or a program
+/// whose name stands in a variable.
 func keysInWords(_ files: [RepositoryFile]) -> [Finding] {
   let why =
     "puts a key in a program's words, which every user of the machine can read while it runs: "
   let inAFile =
-    "give curl the header in a file, as bash does by -H @<(printf 'Authorization: Bearer %s\\n' \"$VIGIL_TOKEN\"), or on "
+    ": give curl the header in a file, as bash does by -H @<(printf 'Authorization: Bearer %s\\n' \"$VIGIL_TOKEN\"), or on "
     + "its input by -H @-"
   // in two parts, as this file is read by the check too
   let ofCurl = "--oauth2" + "-bearer"
+  let read = files.filter { !$0.isRecordedOrOthers }
   var findings: [Finding] = []
-  for file in files where !file.isRecordedOrOthers {
-    let found =
-      file.bytes.offsets(of: "authorization:", foldingCase: true)
-      .filter { isAWord(headerAt: $0, in: file.bytes) }.map { ($0, inAFile) }
-      + file.bytes.offsets(of: ofCurl).map { ($0, inAFile) }
-      + ["VIGIL_TOKEN", "VIGIL_KEY"].flatMap { name in
-        file.bytes.offsets(of: name + "=").filter { isSetByWords(at: $0, name, in: file.bytes) }.map
-        {
+  for file in read {
+    let headers = file.bytes.offsets(of: "authorization:", foldingCase: true).compactMap { start in
+      wayToBeAWord(headerAt: start, in: file.bytes).map { (start, $0 + inAFile) }
+    }
+    let tokens = file.bytes.offsets(of: ofCurl).map {
+      ($0, "a token is curl's \(ofCurl)" + inAFile)
+    }
+    let variables = ["VIGIL_TOKEN", "VIGIL_KEY"].flatMap { name in
+      file.bytes.offsets(of: name + "=").compactMap { start in
+        programWhoseWordsSet(name, at: start, in: file.bytes).map {
           (
-            $0,
-            "set \(name) for the program itself (\(name)=… <program>, with no env before it; docker takes its own by "
-              + "-e \(name) alone), or have it read from the input: IFS= read -r \(name) && export \(name)"
+            start,
+            "\(name) is set among the words of \($0): set it for the program itself (\(name)=… <program>, with no env "
+              + "before it; docker takes its own by -e \(name) alone), or have it read from the input: "
+              + "IFS= read -r \(name) && export \(name)"
           )
         }
       }
-    findings += found.map { finding(file.path, file.bytes.line(of: $0.0), why + $0.1) }
+    }
+    findings += (headers + tokens + variables).map {
+      finding(file.path, file.bytes.line(of: $0.0), why + $0.1)
+    }
+  }
+  if read.count < 100 {
+    findings.append(
+      Finding(
+        place: "git ls-files",
+        message:
+          "names \(read.count) files, want the documents, the scripts and the sources, so the check of keys in a "
+          + "program's words reads too little: run RunGateChecks from the repository's root"))
   }
   return findings
 }
 
-/// Whether the header that begins at `start` is a word of `-H` or `--header`, quoted or not, or one that holds a key and is
-/// kept in a variable or first in a list.
-private func isAWord(headerAt start: Int, in bytes: [UInt8]) -> Bool {
+/// How the header that begins at `start` is a program's word, or is to be one; nil where it is none.
+private func wayToBeAWord(headerAt start: Int, in bytes: [UInt8]) -> String? {
   let before = String(decoding: bytes[..<start].suffix(40), as: UTF8.self)
-  if before.contains(/(?:^|[\s"'\[,])(?:-\w*H|--header)["']?,?[\s=\\]*["']?$/) { return true }
+  if before.contains(/(?:^|[\s"'\[(,])(?:-\w*H|--header)["']?,?[\s=\\]*(?:\$?["'])?$/) {
+    return "a header is a word of -H"
+  }
   let after = String(
     decoding: bytes[start...].dropFirst("authorization:".count).prefix(10), as: UTF8.self)
-  return after.contains(/^\\?\s*bearer/.ignoresCase())
-    && before.contains(/(?:[^=!]=\s*["']?|\[\s*["'])$/)
+  guard after.contains(/^\\?\s*bearer/.ignoresCase()),
+    before.contains(/(?:[^=!]=\s*(?:\$?["'])?|\[\s*["'])$/)
+  else { return nil }
+  return "a header is kept in a variable or a list, from where it becomes a word"
 }
 
-/// Whether the variable `name` that is set at `start` is so by the words of a program that sets it for another or hands
-/// them to a shell. What a shell reads in single quotes is no key where it is another variable or a command.
-private func isSetByWords(at start: Int, _ name: String, in bytes: [UInt8]) -> Bool {
+/// The programs that set a variable for another by their words, or have a shell run them.
+private let programsThatSet = "env|ssh|docker|sudo|systemd-run"
+
+/// The program among whose words the variable `name` is set at `start`; nil where it is set for the program itself.
+private func programWhoseWordsSet(_ name: String, at start: Int, in bytes: [UInt8]) -> String? {
   // the line, with those before it that a backslash goes on from
   let lines = String(decoding: bytes[..<start].suffix(400), as: UTF8.self)
     .replacing("\\\n", with: " ").split(separator: "\n", omittingEmptySubsequences: false)
-  let before = lines.last ?? ""
-  guard
-    before.contains(
-      /\b(?:env|ssh|docker|sudo|systemd-run)\b|\b(?:ba|da)?sh\b["',\s]+-\w*c\b/)
-  else { return false }
   let value = String(
     decoding: bytes[start...].dropFirst(name.utf8.count + 1).prefix(2), as: UTF8.self)
-  let isInSingleQuotes = !before.count { $0 == "'" }.isMultiple(of: 2)
-  return !(isInSingleQuotes && value.contains(/^"?\$/))
+  return programThatSets(after: lines.last ?? "", isExpanded: value.contains(/^"?\$/))
+}
+
+/// The program whose words the end of `before` stands in. `isExpanded` is whether a shell puts the value there, which in
+/// single quotes is not the shell that reads this line but the one that is handed what the quotes hold.
+private func programThatSets(after before: Substring, isExpanded: Bool) -> String? {
+  var quote: Character?
+  // what follows the last separator that is not quoted, and what follows the quote that is open
+  var command = before.startIndex
+  var quoted = before.startIndex
+  var at = before.startIndex
+  while at < before.endIndex {
+    let next = before.index(after: at)
+    switch (before[at], quote) {
+    case ("\\", nil), ("\\", "\""):
+      at = next < before.endIndex ? before.index(after: next) : next
+      continue
+    case ("'", nil), ("\"", nil): (quote, quoted) = (before[at], next)
+    case (let ending, let open?) where ending == open: quote = nil
+    case (";", nil), ("|", nil): command = next
+    case ("&", nil) where before[next...].first == "&": command = before.index(after: next)
+    default: break
+    }
+    at = next
+  }
+  if quote == "'", isExpanded { return programThatSets(after: before[quoted...], isExpanded: true) }
+  let words = String(before[command...])
+  // what a function is given as the environment is no word
+  guard !words.contains("environment:"),
+    let pattern = try? Regex(
+      #"(?:^|[^.\w])(?:(\#(programsThatSet))\b|((?:ba|da|z|k)?sh)\b["',\s]+(?:-\w+["',\s]+)*-\w*c\b)"#
+    ),
+    let found = words.firstMatch(of: pattern)
+  else { return nil }
+  return (found.output[1].substring ?? found.output[2].substring).map(String.init)
 }
 
 // MARK: - The notices
