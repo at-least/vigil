@@ -40,8 +40,8 @@ public struct RepositoryFile: Sendable {
 /// offer one surface, a value written in two files is one in both, no document gives a constant's value, texts point at
 /// what exists, RUNBOOK.md lists the journal's lines and the settings as the server has them, the servers' SDK shows a
 /// server its set-up alone, an admin command is named as it is run, no key stands in a program's words, a test makes nothing in the temporary folder but
-/// by its package's one way, a test that Linux leaves out is in a target that macOS runs, and the iOS app's test says how the
-/// app is built as the gate builds it.
+/// by its package's one way, a test that Linux leaves out is in a target that macOS runs, the iOS app's test says how the
+/// app is built as the gate builds it, and each limit of a body is met by a test.
 public func check(_ files: [RepositoryFile]) async -> [Finding] {
   let checks: [@Sendable ([RepositoryFile]) -> [Finding]] = [
     ownerMarks, otherSymbolFileNames, unnoticedPorts, accountsInFixtures, sentryInBuildFiles,
@@ -49,7 +49,7 @@ public func check(_ files: [RepositoryFile]) async -> [Finding] {
     constantsInDocuments, danglingPointers, runbook,
     { serverSDKSurface($0, setUp: serverSDKDeclarations) }, adminCommands,
     testFolders, swiftSDKWaits, hazardNumbers, keysInWords,
-    testsThatRunNowhere, buildOfTheIOSApp,
+    testsThatRunNowhere, buildOfTheIOSApp, limitsNoTestMeets,
   ]
   // side by side: one after another they took 1.6 s of the gate
   return await withTaskGroup(of: (Int, [Finding]).self) { group in

@@ -633,3 +633,49 @@ private func whileTheWriterIsHeld(_ server: Server, _ body: () async throws -> V
     }
   }
 }
+
+/// systemd kills a serve whose tick stands still, and the journal's last line before says which pass it stood in.
+@Test(arguments: [
+  // the daily pass comes a day after the start's, and the first look at a deploy an hour after it
+  (pass: "daily", isDeployed: false, after: 24 * hourSeconds),
+  (pass: "verify", isDeployed: true, after: 2 * hourSeconds),
+])
+func aPassThatDoesNotReturnIsNamedInTheJournal(pass: String, isDeployed: Bool, after: Int64)
+  async throws
+{
+  struct Line: Decodable {
+    var level: String
+    var pass: String
+    var started: Int64
+
+    enum CodingKeys: String, CodingKey {
+      case level, pass
+      case started = "started_at_ms"
+    }
+  }
+  try await withFolder { folder in
+    let lever = lever(in: folder)
+    try await withServer(in: folder, environment: [lever.setting]) { server in
+      let key = try await createProject(server, "shop")
+      if isDeployed {
+        try await launches(server, key: key, version: "1.0", count: 3)
+        try await launches(server, key: key, version: "2.0", count: 3)
+      }
+      try await waitForJournal(server, #""msg":"serve: caught up""#)
+      // each write waits from here on
+      try Data("held 0".utf8).write(to: lever.file)
+      try server.clock.advance(seconds: after)
+      let startedAt = try server.clock.milliseconds()
+      let isSaid = try await becomesTrue(within: 3 * pollsBeforeGivingUp) {
+        try server.journal().contains { $0.contains(#""msg":"serve: pass running long""#) }
+      }
+      #expect(isSaid)
+      let said = try server.journal().filter { $0.contains(#""msg":"serve: pass running long""#) }
+      #expect(said.count == 1, "\(said)")
+      let line = try JSONDecoder().decode(Line.self, from: Data((said.first ?? "").utf8))
+      #expect(line.level == "warning")
+      #expect(line.pass == pass)
+      #expect(line.started == startedAt)
+    }
+  }
+}

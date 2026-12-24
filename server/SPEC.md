@@ -2053,6 +2053,8 @@ Each was met in the Go server this one replaces or in the Swift ports, but 16, w
     runs, of the server's those of the step `tests-on-macos`: in another it would be run nowhere. The conditions that are read
     are in the comment of `testsThatRunNowhere` (checks/Sources/GateChecks/MacsHalf.swift).
   - The iOS app's end-to-end test, where it finds no app built, says how to build one by the gate's own commands.
+  - Each constant of server/Sources/HTTP whose name ends `LimitBytes` bounds a body, and an acceptance test uses it by name.
+    What that test does with it the check does not see.
   - A Swift file whose first line ends `(THIRD_PARTY_NOTICES.md).` is named in THIRD_PARTY_NOTICES.md, by its path,
     a `{A,B}.swift` list or its folder's `*.swift`.
   - No file under a testdata folder holds a home directory's path with an account's name; `shared` stands for one.
@@ -2244,7 +2246,8 @@ What the server or an SDK needs is taken in this order:
    `whatVigilCreatesOnlyItsUserAndGroupRead`, `serveDeletesWhatAKilledUploadLeftAtItsStart`,
    `tokensAreShownOnce`, `everyRouteAnswersTheErrorShape`, `aMissingParameterIsRequiredOnEveryPath`,
    `mcpKeepsNumbersAsWritten`, `everyToolCallIsCounted`, `anMCPRequestThatDoesNotReadIsAnsweredWhereItWentWrong`,
-   `aRefusedToolCallSaysWhyInTheJournalAndNeverTheTextSearchedFor`, `aProjectsAndATokensNameAreLettersDigitsAndHyphens`,
+   `aRefusedToolCallSaysWhyInTheJournalAndNeverTheTextSearchedFor`, `aVerbAndAnMCPRequestAtTheLimitAreReadAndOnePastItIsRefused`,
+   `aRegistrationAtTheLimitIsTakenAndOnePastItIsToldWhatToSend`, `aPassThatDoesNotReturnIsNamedInTheJournal`, `aProjectsAndATokensNameAreLettersDigitsAndHyphens`,
    `aRefusalInTheJournalNamesItsProjectAndItsToken`,
    `healthAnswers503WhileTheWriterFailsThoughReadersAnswer`, `aDatabaseLeverThatIsNoAbsolutePathIsRefused`,
    `aStopIsNoFailureInTheJournal`, `theTestLeversSetAreAWarningAtStart`, `aLogLevelThatIsNoLevelIsRefused`,
