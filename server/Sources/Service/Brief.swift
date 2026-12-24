@@ -29,7 +29,7 @@ extension Service {
 /// A finding's brief, read on one snapshot.
 private func finding(_ id: FindingID, _ tx: ReadTx) throws -> Brief? {
   guard let (finding, project) = try tx.findingOfProject(id) else { return nil }
-  let log = try tx.findingLog(id)
+  let log = try tx.findingLog(id, newest: maxLogEntries)
   func existing(_ deploy: DeployID) throws -> DeployFacts {
     guard let facts = try tx.briefDeploy(deploy) else {
       throw QueryRefusal.storage("finding \(id.rawValue) has no deploy \(deploy.rawValue)")
@@ -38,27 +38,18 @@ private func finding(_ id: FindingID, _ tx: ReadTx) throws -> Brief? {
       id: facts.id, release: ReleaseName(version: facts.version, build: facts.build),
       at: facts.at, range: facts.range)
   }
-  /// The newest logged look, of `deploy` alone where one is given, that found the subject risen, with what it found as it
-  /// counted it: the finding's own counts are of its deploy's whole window so far. A look that saw the subject again and
-  /// found no rise is logged too (one event of a crash in a window that judges its fix, or in one compared with
-  /// nothing), and brought no suspect.
-  func newestLook(
-    of deploy: DeployID? = nil, finding subject: (FindingSubject) -> Bool
-  ) throws -> Look? {
-    for line in log.reversed() {
-      let (evidence, found, looked): (Evidence, Regression, DeployID)
-      switch line.entry {
-      case .opened(let its, let regression, let deploy),
-        .recurred(let its, let regression?, let deploy):
-        (evidence, found, looked) = (its, regression, deploy)
-      case .recurred(_, nil, _), .openedUntracked, .note, .moved: continue
-      }
-      guard deploy == nil || deploy == looked, subject(found.subject) else { continue }
-      return Look(deploy: try existing(looked), evidence: evidence, found: found)
+  /// The newest logged look that found the subject risen, with what it found as it counted it: the finding's own counts
+  /// are of its deploy's whole window so far. A look that saw the subject again and found no rise is logged too (one event
+  /// of a crash in a window that judges its fix, or in one compared with nothing), and brought no suspect.
+  func newestLook(of deploy: DeployID? = nil, finding isSought: (FindingSubject) -> Bool) throws
+    -> Look?
+  {
+    try tx.newestLook(inLogOf: id, of: deploy, finding: isSought).map {
+      Look(deploy: try existing($0.deploy), evidence: $0.evidence, found: $0.found)
     }
-    return nil
   }
   let opening: Opening
+  var seenAgain: SeenAgain?
   switch finding.evidence {
   case .regression(let stands, let deployID):
     // the look of the deploy the evidence names: the one that opened the finding, or the last that reopened it
@@ -69,8 +60,13 @@ private func finding(_ id: FindingID, _ tx: ReadTx) throws -> Brief? {
     }
     opening = .look(look)
   case .untracked(let week):
-    opening = .untracked(
-      week, since: try newestLook(finding: finding.subject.isOfTheSameFault(as:)))
+    let since = try newestLook(finding: finding.subject.isOfTheSameFault(as:))
+    opening = .untracked(week, since: since)
+    if since == nil, let seen = try tx.newestRecurrence(inLogOf: id) {
+      seenAgain = SeenAgain(
+        deploy: seen.deploy, release: try existing(seen.deploy).release, at: seen.lookedAt,
+        otherDeploys: seen.otherDeploys)
+    }
   }
   var group: GroupFacts?
   var ranOn: Listed<Share> = []
@@ -218,7 +214,8 @@ private func finding(_ id: FindingID, _ tx: ReadTx) throws -> Brief? {
   return Brief(
     id: id, project: project, service: service, kind: kind,
     subject: finding.subject, state: finding.state, openedAt: finding.openedAt, opening: opening,
-    group: group, operation: operation, earlier: earlier, crashesByGroup: crashesByGroup,
+    seenAgain: seenAgain, group: group, operation: operation, earlier: earlier,
+    crashesByGroup: crashesByGroup,
     ranOn: ranOn, samples: samples, gaps: gaps,
     log: try log.map { line in
       LoggedEntry(

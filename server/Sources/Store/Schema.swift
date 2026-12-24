@@ -235,6 +235,7 @@ let schema: [SQL] = [
   """
   CREATE INDEX "error_minutes_by_time" ON "error_minutes"("release_id", "minute")
   """,
+  // `missing` holds the first `maxMissingListed` of the files that an error lacked, and how many it did
   """
   CREATE TABLE "unsymbolicated_minutes" (
     "release_id" INTEGER NOT NULL REFERENCES "releases"("id") ON DELETE CASCADE,

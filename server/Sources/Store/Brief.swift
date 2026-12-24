@@ -50,6 +50,13 @@ public struct BriefLogEntry: Equatable, Sendable {
   public var entry: FindingLogEntry
 }
 
+/// A look a finding's log holds, with what it found risen.
+public struct LoggedLook: Equatable, Sendable {
+  public var deploy: DeployID
+  public var evidence: Evidence
+  public var found: Regression
+}
+
 extension ReadTx {
   /// The finding with its project's slug.
   public func findingOfProject(_ id: FindingID) throws -> (StoredFinding, project: String)? {
@@ -61,15 +68,43 @@ extension ReadTx {
     ).map { (try StoredFinding(row: $0), try $0["slug"]) }
   }
 
-  /// The finding's log, oldest first.
-  public func findingLog(_ id: FindingID) throws -> [BriefLogEntry] {
-    try db.rows(
-      """
-      SELECT at, author, entry FROM finding_log WHERE finding_id = \(id.rawValue) ORDER BY id
-      """
-    ).map {
-      BriefLogEntry(
-        at: try $0.raw("at"), author: try $0["author"], entry: try $0.json("entry"))
+  /// The `newest` last entries of the finding's log, oldest first, of all it has.
+  public func findingLog(_ id: FindingID, newest: Int) throws -> Listed<BriefLogEntry> {
+    let rows = try db.rows(findingLogQuery(id, newest: newest))
+    return Listed(
+      try rows.reversed().map {
+        BriefLogEntry(
+          at: try $0.raw("at"), author: try $0["author"], entry: try $0.json("entry"))
+      }, of: try among(rows))
+  }
+
+  /// The newest look in the finding's log, of `deploy` alone where one is given, that found a subject risen that
+  /// `isSought` answers true for. The looks are read one at a time, as the newest mostly is the one.
+  public func newestLook(
+    inLogOf id: FindingID, of deploy: DeployID?, finding isSought: (FindingSubject) -> Bool
+  ) throws -> LoggedLook? {
+    var before = Int64.max
+    while let row = try db.row(newestLookQuery(inLogOf: id, of: deploy, before: before)) {
+      before = try row["id"]
+      switch try row.json("entry") as FindingLogEntry {
+      case .opened(let evidence, let found, let deploy),
+        .recurred(let evidence, let found?, let deploy):
+        if isSought(found.subject) {
+          return LoggedLook(deploy: deploy, evidence: evidence, found: found)
+        }
+      case .recurred(_, nil, _), .openedUntracked, .note, .moved: continue
+      }
+    }
+    return nil
+  }
+
+  /// The newest look in the finding's log that saw its subject again, whether or not it found it risen, and how many
+  /// other deploys' looks did.
+  public func newestRecurrence(inLogOf id: FindingID) throws -> (
+    deploy: DeployID, lookedAt: Timestamp, otherDeploys: Int
+  )? {
+    try db.row(newestRecurrenceQuery(inLogOf: id)).map {
+      (try $0.raw("deploy"), try $0.raw("looked_at"), try $0["others"])
     }
   }
 
@@ -112,14 +147,14 @@ extension ReadTx {
   }
 
   /// The unsymbolicated errors still counted of its service's releases before `release`, by release and the files
-  /// they lacked.
+  /// they lacked, of each error those that its row names.
   public func unsymbolicatedBefore(_ release: ReleaseID) throws
     -> [(version: String, build: String, lacked: [DebugID], errors: Int)]
   {
     try db.rows(unsymbolicatedBeforeQuery(release)).map {
       (
         version: try $0["version"], build: try $0["build"],
-        lacked: try $0.json("missing"), errors: try $0["errors"]
+        lacked: (try $0.json("missing") as Listed<DebugID>).rows, errors: try $0["errors"]
       )
     }
   }
@@ -194,6 +229,42 @@ extension ReadTx {
     }
     return reports
   }
+}
+
+/// The read of `ReadTx.findingLog`.
+func findingLogQuery(_ id: FindingID, newest: Int) -> SQL {
+  """
+  SELECT at, author, entry,
+  (SELECT COUNT(*) FROM finding_log WHERE finding_id = \(id.rawValue)) AS among
+  FROM finding_log WHERE finding_id = \(id.rawValue) ORDER BY id DESC LIMIT \(newest)
+  """
+}
+
+/// The read of `ReadTx.newestRecurrence`.
+func newestRecurrenceQuery(inLogOf id: FindingID) -> SQL {
+  """
+  SELECT json_extract(entry, '$.recurred.deploy') AS deploy,
+  json_extract(entry, '$.recurred._0.lookedAt') AS looked_at,
+  (SELECT COUNT(DISTINCT json_extract(entry, '$.recurred.deploy')) FROM finding_log
+    WHERE finding_id = \(id.rawValue)) - 1 AS others
+  FROM finding_log WHERE finding_id = \(id.rawValue) AND json_extract(entry, '$.recurred') IS NOT NULL
+  ORDER BY id DESC LIMIT 1
+  """
+}
+
+/// The read of `ReadTx.newestLook`.
+func newestLookQuery(inLogOf id: FindingID, of deploy: DeployID?, before entry: Int64) -> SQL {
+  let ofDeploy: SQL =
+    deploy.map {
+      """
+      AND \($0.rawValue) IN (json_extract(entry, '$.opened.deploy'), json_extract(entry, '$.recurred.deploy'))
+      """
+    } ?? ""
+  return """
+    SELECT id, entry FROM finding_log WHERE finding_id = \(id.rawValue) AND id < \(entry)
+    AND COALESCE(json_extract(entry, '$.opened.found'), json_extract(entry, '$.recurred.found')) IS NOT NULL
+    \(sql: ofDeploy) ORDER BY id DESC LIMIT 1
+    """
 }
 
 /// The read of `ReadTx.unsymbolicatedBefore`.

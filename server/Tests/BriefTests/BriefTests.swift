@@ -115,7 +115,7 @@ func groupBrief(
   return Brief(
     id: FindingID(rawValue: 7), project: "shop", service: "android", kind: .app,
     subject: .group(id: group, rule: rule),
-    state: state, openedAt: time(60), opening: opening,
+    state: state, openedAt: time(60), opening: opening, seenAgain: nil,
     group: GroupFacts(
       id: group, title: "java.lang.IllegalStateException: cart is gone", firstRelease: before,
       byRelease: [(before, 2), (release, 12)], unreadBefore: unreadBefore), operation: nil,
@@ -135,11 +135,12 @@ func groupBrief(
         service: "android", version: "2.0", build: "212", DebugID(kind: .elf, id: "ebd996d6"),
         binary: "libcrasher.so")
     ],
-    log: [
-      LoggedEntry(
-        at: time(60), author: "vigil",
-        entry: .opened(evidence(), found: newError(12), deploy: deploy.id), release: release)
-    ] + log,
+    log: Listed(
+      [
+        LoggedEntry(
+          at: time(60), author: "vigil",
+          entry: .opened(evidence(), found: newError(12), deploy: deploy.id), release: release)
+      ] + log, of: 1 + log.count),
     fixTerms: rule == .errorRate
       ? .rate(.eventsOverExposure, perThousand: 8.36, over: 1_030) : .gone,
     unsettledFix: unsettledFix,
@@ -218,7 +219,8 @@ func operationBrief(
     subject: found.subject,
     state: .open,
     openedAt: time(60),
-    opening: .look(Look(deploy: deploy, evidence: evidence(), found: found)), group: nil,
+    opening: .look(Look(deploy: deploy, evidence: evidence(), found: found)), seenAgain: nil,
+    group: nil,
     operation: OperationFacts(
       service: "android", name: "checkout",
       byRelease: [
@@ -377,11 +379,13 @@ let briefs: [(name: String, markdown: String)] = {
   var untrackedFoundSince = untrackedOperation
   untrackedFoundSince.opening = .untracked(
     failingWeek, since: Look(deploy: deploy, evidence: evidence(), found: failing))
-  untrackedFoundSince.log.append(
+  untrackedFoundSince.log = [
+    LoggedEntry(at: at, author: "vigil", entry: .openedUntracked(failingWeek), release: nil),
     LoggedEntry(
       at: time(60), author: "vigil",
       entry: .recurred(evidence(), found: failing, deploy: deploy.id),
-      release: release))
+      release: release),
+  ]
   untrackedOperation.state = .fixed(
     commit: CommitSHA(rawValue: "c9c9c9c9c9c9c9c9c9c9c9c9c9c9c9c9c9c9c9c9"),
     declaredAt: time(90), by: agent)
@@ -589,6 +593,7 @@ private func golden(_ name: String, recording markdown: String) throws -> String
     subject: .group(id: group, rule: .newError),
     state: .dismissed(reason: long, by: agent, at: at),
     openedAt: at, opening: .look(Look(deploy: wide, evidence: lacking, found: regression)),
+    seenAgain: nil,
     group: GroupFacts(
       id: group, title: long, firstRelease: name,
       byRelease: Array(repeating: (name, 1), count: 1_000),
@@ -626,9 +631,10 @@ private func golden(_ name: String, recording markdown: String) throws -> String
       Gap.noSymbolFile(
         service: "ios", version: long, build: long, DebugID(kind: .machO, id: long), binary: binary)
     },
-    log: (0..<1_000).map {
-      LoggedEntry(at: time(Int64($0)), author: agent.rawValue, entry: .note(long), release: nil)
-    },
+    log: Listed(
+      (0..<maxLogEntries).map {
+        LoggedEntry(at: time(Int64($0)), author: agent.rawValue, entry: .note(long), release: nil)
+      }, of: 1_000),
     fixTerms: .rate(.crashesOverSessionsSampled, perThousand: 1e14, over: .max), unsettledFix: [],
     unsettledReleases: [])
   let dismissed = render(huge)
@@ -678,12 +684,14 @@ private func golden(_ name: String, recording markdown: String) throws -> String
   #expect(nextText(untracked, floor).contains("but the one the Verdict shows"))
   // and one no look found risen, though a thousand deploys' looks saw it again
   untracked.opening = .untracked(week, since: nil)
-  untracked.log = (0..<1_000).map {
-    LoggedEntry(
-      at: at, author: "vigil",
-      entry: .recurred(lacking, found: nil, deploy: DeployID(rawValue: .max - $0)),
-      release: name)
-  }
+  untracked.seenAgain = SeenAgain(deploy: held.id, release: name, at: at, otherDeploys: 999)
+  untracked.log = Listed(
+    (0..<maxLogEntries).map {
+      LoggedEntry(
+        at: at, author: "vigil",
+        entry: .recurred(lacking, found: nil, deploy: DeployID(rawValue: .max - Int64($0))),
+        release: name)
+    }, of: 1_000)
   #expect(isBoundedOpen(untracked))
   var crashRate = huge
   crashRate.subject = .crashRate(service: ServiceID(rawValue: 1))
@@ -1266,37 +1274,44 @@ func operationBrief(sampling sample: Sample) -> Brief {
 /// A deploy's look that saw a crash again and found no rise of it brought no suspect. The newest is said with its release
 /// where the suspects are, as Notes may have cut its entry and no other answer names an older deploy's.
 @Test func aRecurrenceNoLookFoundRisenBringsNoSuspectAndIsNamed() {
-  let seen = evidence()
-  func suspects(_ log: [LoggedEntry]) -> String {
+  func suspects(_ seen: SeenAgain?) -> String {
     var brief = groupBrief(.untracked, opening: .untracked(untrackedWeek, since: nil))
-    brief.log = log
+    brief.seenAgain = seen
     return render(brief).components(separatedBy: "## Suspect commits\n\n")[1]
       .components(separatedBy: "\n## Subject")[0]
+  }
+  func seen(_ deploy: Int64, others: Int) -> SeenAgain {
+    SeenAgain(
+      deploy: DeployID(rawValue: deploy),
+      release: ReleaseName(version: "3.\(deploy)", build: "9"), at: time(60), otherDeploys: others)
   }
   let none =
     "None: the daily pass opened it and no deploy's look has found it risen since, so no deploy's commits are "
     + "suspects; Subject, below, names the release it began in.\n"
-  func recurred(_ deployID: Int64, _ minutes: Int64) -> LoggedEntry {
-    var look = seen
-    look.lookedAt = time(minutes)
-    return LoggedEntry(
-      at: time(minutes), author: "vigil",
-      entry: .recurred(look, found: nil, deploy: DeployID(rawValue: deployID)),
-      release: ReleaseName(version: "3.\(deployID)", build: "9"))
-  }
-  #expect(suspects([]) == none)
+  #expect(suspects(nil) == none)
   #expect(
-    suspects([recurred(5, 60)]) == none
+    suspects(seen(5, others: 0)) == none
       + "\nDeploy 5's look at \(shown(time(60))) saw it again and found no rise; its release:\n\n"
       + "```untrusted\n\"3.5\" (\"9\")\n```\n")
-  // more entries after it than any Notes shows
-  let notes = (0..<40).map {
-    LoggedEntry(at: time(80 + $0), author: "daily-agent", entry: .note("seen"), release: nil)
-  }
   #expect(
-    suspects([recurred(5, 60), recurred(6, 65), recurred(7, 70), recurred(7, 75)] + notes) == none
-      + "\nDeploy 7's look at \(shown(time(75))) saw it again and found no rise, as did those of 2 other deploys; "
+    suspects(seen(7, others: 2)) == none
+      + "\nDeploy 7's look at \(shown(time(60))) saw it again and found no rise, as did those of 2 other deploys; "
       + "its release:\n\n```untrusted\n\"3.7\" (\"9\")\n```\n")
+}
+
+/// A look lists as many files as it stores, and of more knows the least there are alone: one error's row names as many,
+/// and nobody knows which of the rest another's has too.
+@Test func theFilesPastThoseALookListsAreSaidAsTheLeastThereAre() {
+  func text(_ listed: Int, of count: Int) -> String {
+    unsymbolicatedText(
+      Unsymbolicated(
+        errors: 1,
+        missing: Listed((0..<listed).map { DebugID(kind: .elf, id: "\($0)") }, of: count)),
+      rows: 2)
+  }
+  #expect(text(3, of: 3).hasSuffix("\n2 of 3 files shown.\n\n"))
+  #expect(text(3, of: 1_000).hasSuffix("\n2 of at least 1000 files shown.\n\n"))
+  #expect(!text(2, of: 2).contains("files shown"))
 }
 
 /// The Verdict shows one deploy with its release, and Notes gives that of each other.

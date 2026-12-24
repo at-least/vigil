@@ -682,7 +682,7 @@ let launch = ReportLaunch(
         try tx.db.execute(
           """
           INSERT INTO unsymbolicated_minutes (release_id, minute, missing, count)
-          VALUES (\(release.rawValue), \(index), \(try storedJSON([file, files[0]].sorted())), 3)
+          VALUES (\(release.rawValue), \(index), \(try storedJSON(Listed([file, files[0]].sorted(), of: 2))), 3)
           """)
       }
       return try tx.read.unsymbolicated(release: release, minutes: 0...Int64(files.count))
@@ -690,6 +690,100 @@ let launch = ReportLaunch(
     #expect(lacked.errors == 3 * files.count)
     #expect(
       lacked.missing == Listed(Array(files.prefix(maxMissingListed)), of: files.count))
+  }
+}
+
+/// An app's key is enough to send one error that lacks any number of files: its row names the first of them alone and
+/// counts them, and a look and the status say that they are so many at the least.
+@Test func aRowOfUnsymbolicatedErrorsNamesTheFirstFilesOneLacked() async throws {
+  try await withStore { store, _ in
+    let release = ReleaseID(rawValue: 1)
+    let files = (1...1_000).map { DebugID(kind: .elf, id: "\(1_000 + $0)") }
+    let named = Array(files.prefix(maxMissingListed))
+    let other = DebugID(kind: .r8Mapping, id: "0a")
+    let minutes = now.minute...now.minute
+    try await store.write { tx in
+      _ = try tx.insertProject(slug: "a")
+      _ = try tx.ensureService(project: project, name: "ios")
+      _ = try tx.release(service: service, version: "1", build: "1", debugIDs: [])
+      let next = try tx.release(service: service, version: "2", build: "1", debugIDs: [])
+      func count(_ missing: [DebugID]) throws {
+        let report = WaitingReport(
+          id: ReportID(rawValue: 1), projectID: project, serviceID: service, releaseID: release,
+          instance: "i", receivedAt: now, kind: .androidExit, blobKey: "r", counts: true,
+          launch: launch, attempts: 0, unendedReadings: 0)
+        _ = try tx.countUnsymbolicated(report, missing: missing, enough: 9)
+      }
+      try count(files)
+      try count(files)
+      #expect(
+        try tx.read.unsymbolicated(release: release, minutes: minutes)
+          == Unsymbolicated(errors: 2, missing: Listed(named, of: 1_000)))
+      try count([other])
+      #expect(
+        try tx.read.unsymbolicatedBefore(next).map(\.lacked) == [[other], named])
+    }
+    let stored = try await store.storedValues(
+      ["bytes"], "SELECT MAX(length(json(missing))) AS bytes FROM unsymbolicated_minutes")
+    #expect(try stored == [["INTEGER \(storedJSON(Listed(named, of: 1_000)).count)"]])
+    let week = try await store.read { tx in
+      try tx.unsymbolicated(service: service, minutes: minutes)
+    }
+    #expect(week?.errors == 3)
+    #expect(week?.missing == Listed(named + [other], of: 1_000))
+  }
+}
+
+/// A finding's log grows with every deploy that sees its subject again. A brief reads its newest entries, and by a read of
+/// each what may stand before them: the newest look that found the subject risen, of any deploy or of one, and how many
+/// deploys' looks saw it again.
+@Test func aBriefReadsTheNewestOfAFindingsLogAndTheLooksItNeeds() async throws {
+  try await withStore { store, _ in
+    let (evidence, _) = storedLook
+    let group = GroupID(rawValue: 1)
+    try await store.write { tx in
+      _ = try tx.insertProject(slug: "a")
+      _ = try tx.ensureService(project: project, name: "ios")
+      let release = try tx.release(service: service, version: "1", build: "1", debugIDs: [])
+      let deploy = try tx.insertDeploy(
+        of: release, at: now, range: .unknown(reason: .baseline),
+        verification: .made(firstLookAt: now))
+      _ = try tx.group(
+        service: service, fingerprint: "f", title: "t", outcome: .crash, release: release)
+      let finding = try tx.openFinding(
+        project: project, regression: newError(group), deploy: deploy, look: evidence, by: "vigil",
+        at: now)
+      let id = DeployID.init(rawValue:)
+      let entries: [FindingLogEntry] = [
+        .recurred(evidence, found: newError(group), deploy: id(2)),
+        .recurred(evidence, found: newError(GroupID(rawValue: 9)), deploy: id(3)),
+        .recurred(evidence, found: nil, deploy: id(4)),
+        .recurred(evidence, found: nil, deploy: id(4)),
+      ]
+      for entry in entries { try tx.log(entry, on: finding, by: "vigil", at: now) }
+      #expect(try tx.read.newestRecurrence(inLogOf: finding)?.deploy == id(4))
+      #expect(try tx.read.newestRecurrence(inLogOf: finding)?.lookedAt == evidence.lookedAt)
+      #expect(try tx.read.newestRecurrence(inLogOf: finding)?.otherDeploys == 2)
+      for note in 0..<40 { try tx.log(.note("\(note)"), on: finding, by: "a", at: now) }
+      let log = try tx.read.findingLog(finding, newest: 3)
+      #expect(log.count == 45)
+      #expect(log.rows.map(\.entry) == [.note("37"), .note("38"), .note("39")])
+      func look(of deploy: DeployID?) throws -> DeployID? {
+        try tx.read.newestLook(inLogOf: finding, of: deploy) { $0 == newError(group).subject }?
+          .deploy
+      }
+      #expect(try look(of: nil) == id(2))
+      #expect(try look(of: deploy) == deploy)
+      #expect(try look(of: id(4)) == nil)
+      let unseen = try tx.openUntracked(
+        project: project,
+        Untracked(
+          subject: .group(group, installs: GroupInstalls(installs: 1, isAtLeast: false)), events: 1,
+          exposure: .whole(1), from: now, to: now), by: "vigil", at: now)
+      #expect(try tx.read.newestRecurrence(inLogOf: unseen) == nil)
+      let looked = try tx.read.newestLook(inLogOf: unseen, of: nil) { _ in true }
+      #expect(looked == nil)
+    }
   }
 }
 
@@ -1110,6 +1204,22 @@ let launch = ReportLaunch(
         (
           try latestFindingQuery(project: project, subject: .group(id: group, rule: .newError)),
           ["findings USING INDEX findings_by_group (<expr>=?)"]
+        ),
+        (
+          findingLogQuery(FindingID(rawValue: 1), newest: 30),
+          [
+            "finding_log USING INDEX finding_log_by_finding (finding_id=?)",
+            "finding_log USING COVERING INDEX finding_log_by_finding (finding_id=?)",
+          ]
+        ),
+        (
+          newestRecurrenceQuery(inLogOf: FindingID(rawValue: 1)),
+          Array(
+            repeating: "finding_log USING INDEX finding_log_by_finding (finding_id=?)", count: 2)
+        ),
+        (
+          newestLookQuery(inLogOf: FindingID(rawValue: 1), of: DeployID(rawValue: 1), before: 9),
+          ["finding_log USING INDEX finding_log_by_finding (finding_id=? AND rowid<?)"]
         ),
       ] + compared + samples
     for (query, seeks) in cases {
@@ -1735,7 +1845,7 @@ private let storedLook = (
         entries == [[#"TEXT {"opened":{"_0":\#(look),"deploy":1,"found":\#(json)}}"#]],
         storedFormChanged)
       let (finding, log) = try await store.read { tx in
-        (try tx.finding(id), try tx.findingLog(id).map(\.entry))
+        (try tx.finding(id), try tx.findingLog(id, newest: 99).rows.map(\.entry))
       }
       #expect(finding?.evidence == .regression(regression, deploy: DeployID(rawValue: 1)))
       #expect(log == [.opened(evidence, found: regression, deploy: DeployID(rawValue: 1))])
@@ -1785,7 +1895,10 @@ private let storedLook = (
         ]
       ], storedFormChanged)
     let (deploy, log) = try await store.read { tx in
-      (try tx.newestDeploy(of: service), try tx.findingLog(FindingID(rawValue: 1)).map(\.entry))
+      (
+        try tx.newestDeploy(of: service),
+        try tx.findingLog(FindingID(rawValue: 1), newest: 99).rows.map(\.entry)
+      )
     }
     #expect(deploy?.verification == verification)
     #expect(log.last == entry)

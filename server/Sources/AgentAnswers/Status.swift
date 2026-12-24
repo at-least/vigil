@@ -496,7 +496,8 @@ private struct StandingLine {
       names = files.prefix(maxNamedFiles).map { "\($0.kind.rawValue) \($0.id)" }
       words =
         "in no group and no finding: \(counted(unread.errors, "error")) of \(untrackedWeek / 86_400_000_000) days, which "
-        + "lacked \(counted(files.count, "symbol file"))"
+        + "lacked \(unread.unnamed > 0 ? "at least " : "")"
+        + counted(files.count + unread.unnamed, "symbol file")
         + (files.count > maxNamedFiles ? ", the first of them named" : "")
         + (unread.awaited.isEmpty || unread.settled.isEmpty ? "" : ", those still missing first")
         + (unread.awaited.isEmpty

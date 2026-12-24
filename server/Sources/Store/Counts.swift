@@ -115,15 +115,16 @@ extension WriteTx {
 
   /// Counts an error that made no group for its release, with the symbol files it lacked, sorted; answers the
   /// release's unsymbolicated errors still counted, this one among them, those past `enough` left uncounted: those of
-  /// the kept days, as the sweep takes these minutes with the others, so a release keeps three more bodies after each
+  /// the kept days, as the sweep takes these minutes with the others, so a release keeps `keepFirstPerRelease` more bodies after each
   /// (no rule reads this count).
   public func countUnsymbolicated(_ report: WaitingReport, missing: [DebugID], enough: Int) throws
     -> Int
   {
+    let listed = Listed(Array(missing.prefix(maxMissingListed)), of: missing.count)
     try db.execute(
       """
       INSERT INTO unsymbolicated_minutes (release_id, minute, missing, count)
-      VALUES (\(report.releaseID.rawValue), \(report.receivedAt.minute), \(try storedJSON(missing)), 1)
+      VALUES (\(report.releaseID.rawValue), \(report.receivedAt.minute), \(try storedJSON(listed)), 1)
       ON CONFLICT DO UPDATE SET count = count + 1
       """)
     return try db.value(
@@ -170,44 +171,54 @@ extension WriteTx {
 
 extension ReadTx {
   /// The release's unsymbolicated errors in the minutes, as a look's evidence holds them: the files they lacked are ranked
-  /// and counted by the query, as an app's key is enough to name any number of them.
+  /// and counted by the query, as an app's key is enough to name any number of them. Of those that a row counts and does
+  /// not name nobody knows which another row has too, so the most that one row has is the least there are.
   public func unsymbolicated(release: ReleaseID, minutes: ClosedRange<Int64>) throws
     -> Unsymbolicated
   {
     let ofWindow: SQL = """
       release_id = \(release.rawValue) AND minute BETWEEN \(minutes.lowerBound) AND \(minutes.upperBound)
       """
-    let errors: Int =
-      try db.value(
-        "SELECT COALESCE(SUM(count), 0) FROM unsymbolicated_minutes WHERE \(sql: ofWindow)") ?? 0
+    guard
+      let sums = try db.row(
+        """
+        SELECT SUM(count) AS errors, MAX(json_extract(missing, '$.count')) AS most
+        FROM unsymbolicated_minutes WHERE \(sql: ofWindow)
+        """), let errors = try sums["errors"] as Int?, let most = try sums["most"] as Int?
+    else { return .none }
     let files = try db.rows(
       """
       WITH lacked AS MATERIALIZED (SELECT DISTINCT file.value AS file
-      FROM unsymbolicated_minutes, json_each(unsymbolicated_minutes.missing) AS file WHERE \(sql: ofWindow))
+      FROM unsymbolicated_minutes, json_each(unsymbolicated_minutes.missing, '$.rows') AS file WHERE \(sql: ofWindow))
       SELECT file, (SELECT COUNT(*) FROM lacked) AS files FROM lacked
       ORDER BY json_extract(file, '$.kind'), json_extract(file, '$.id') LIMIT \(maxMissingListed)
       """)
     return Unsymbolicated(
       errors: errors,
-      missing: Listed(try files.map { try $0.json("file") }, of: try files.first?["files"] ?? 0))
+      missing: Listed(
+        try files.map { try $0.json("file") }, of: max(most, try files.first?["files"] ?? 0)))
   }
 
-  /// The unsymbolicated errors of every release of the service in the minutes, with every symbol file they lacked, and
-  /// the minute of the newest; nil where there is none.
+  /// The unsymbolicated errors of every release of the service in the minutes, with the symbol files that their rows name,
+  /// of the least there are, and the minute of the newest; nil where there is none.
   public func unsymbolicated(service: ServiceID, minutes: ClosedRange<Int64>) throws
-    -> (errors: Int, missing: [DebugID], lastMinute: Int64)?
+    -> (errors: Int, missing: Listed<DebugID>, lastMinute: Int64)?
   {
     let rows = try db.rows(unsymbolicatedQuery(service: service, minutes: minutes))
     // lookup: stored sorted below
     var missing: Set<DebugID> = []
+    var most = 0
     var errors = 0
     var last: Int64?
     for row in rows {
-      missing.formUnion(try row.json("missing") as [DebugID])
+      let listed: Listed<DebugID> = try row.json("missing")
+      missing.formUnion(listed.rows)
+      most = max(most, listed.count)
       errors += try row["errors"] as Int
       last = max(last ?? .min, try row["last"])
     }
-    return last.map { (errors, missing.sorted(), $0) }
+    let named = missing.sorted()
+    return last.map { (errors, Listed(named, of: max(most, named.count)), $0) }
   }
 
   /// The release's unsymbolicated errors but `report` that arrived in `time`'s hour and keep their bodies, those past

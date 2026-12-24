@@ -228,7 +228,8 @@ public struct Evidence: Equatable, Sendable, Codable {
 public struct Unsymbolicated: Equatable, Sendable, Codable {
   public var errors: Int
   /// The symbol files they lacked when they were read, sorted: the first `maxMissingListed` of them, as each look's
-  /// evidence stores them and an app's key is enough to send an error that lacks any file.
+  /// evidence stores them and an app's key is enough to send an error that lacks any file. Their count is exact while
+  /// all are listed, and past that the least there are (`unsymbolicated_minutes`).
   public var missing: Listed<DebugID>
 
   public init(errors: Int, missing: Listed<DebugID>) {
@@ -239,7 +240,8 @@ public struct Unsymbolicated: Equatable, Sendable, Codable {
   public static let none = Unsymbolicated(errors: 0, missing: [])
 }
 
-/// The symbol files a look's evidence names, more than a brief shows. A guess, measured on no app.
+/// The symbol files a look's evidence names, more than a brief shows, and those a row of `unsymbolicated_minutes` does,
+/// more than the frames that decide an honest error's group can lack. A guess, measured on no app.
 public let maxMissingListed = 20
 
 /// What a verdict's rules found, by what each names: the list a deploy holds once, as the log of a finding holds the

@@ -402,9 +402,9 @@ private func evidence(
 /// says why.
 @Test func unsymbolicatedErrorsNameTheReportThatSaysWhyAFileCouldNotBeRead() {
   let files = (1...5).map { DebugID(kind: .elf, id: "file\($0)") }
-  func line(awaiting gaps: [DebugID], unreadable: ReportID? = nil) -> String {
+  func line(awaiting gaps: [DebugID], unreadable: ReportID? = nil, lacked: Int? = nil) -> String {
     let week = UnsymbolicatedWeek(
-      errors: 7, missing: files, lastMinute: now.minute - 1,
+      errors: 7, missing: Listed(files, of: lacked ?? files.count), lastMinute: now.minute - 1,
       newestUnreadable: unreadable,
       gaps: gaps)
     let answer = text([.unsymbolicated(StatusPlace(project: "shop", service: "api"), week)], [])
@@ -416,6 +416,10 @@ private func evidence(
       + "which lacked 5 symbol files, the first of them named, those still missing first, 1 still missing: vigil brief "
       + "--id setup-shop lists them, each with its step, "
       + "as many as a brief holds")
+  // an error that lacked more than its row names says the least there are
+  #expect(
+    line(awaiting: [files[4]], lacked: 1_000).contains(
+      ", which lacked at least 1000 symbol files, the first of them named, "))
   // some missing and some not, however few
   let two = UnsymbolicatedWeek(
     errors: 7, missing: [files[0], files[1]], lastMinute: now.minute - 1,

@@ -27,7 +27,8 @@ struct Trim: Equatable {
 /// Each a guess, measured on no app.
 let trims = [
   Trim(
-    samples: maxSamples, frames: 12, operations: 12, lines: sampleLines, logEntries: 30, gaps: 10,
+    samples: maxSamples, frames: 12, operations: 12, lines: sampleLines, logEntries: maxLogEntries,
+    gaps: 10,
     commits: 50, releases: 20, rows: maxBriefListRows, quotedBytes: 300, noteBytes: 4 << 10),
   Trim(
     samples: maxSamples, frames: 6, operations: 8, lines: 8, logEntries: 6, gaps: 3, commits: 20,
@@ -56,6 +57,8 @@ public let maxBriefListRows = 10
 /// The gaps a setup brief lists while it fits.
 let maxGaps = 20
 let maxExceptions = 4
+/// The entries of a finding's log that a brief reads, its newest, and shows while it fits. A guess, measured on no app.
+public let maxLogEntries = 30
 /// The most bytes of an operation's name, which Next asks a query of and which is wanted whole for it: longer than any
 /// that is not made of a client's data.
 let maxOperationNameBytes = 200
@@ -106,9 +109,11 @@ func unsymbolicatedText(_ unsymbolicated: Unsymbolicated, rows: Int) -> String {
   let shown = unsymbolicated.missing.rows.prefix(rows)
   let ids = shown.map { "\($0.kind.rawValue) \(name($0.id))" }.joined(
     separator: "\n")
+  let isEveryFileListed = unsymbolicated.missing.count == unsymbolicated.missing.rows.count
   let more =
     unsymbolicated.missing.count > shown.count
-    ? "\(shown.count) of \(unsymbolicated.missing.count) files shown.\n\n" : ""
+    ? "\(shown.count) of \(isEveryFileListed ? "" : "at least ")\(unsymbolicated.missing.count) files shown.\n\n"
+    : ""
   return
     "\(unsymbolicated.errors) errors of the release in that window made no group: each was read while a "
     + "symbol file of the app's own was missing or could not be read, so this window shows neither that the "
@@ -196,7 +201,7 @@ func markdown(_ brief: Brief, _ trim: Trim) -> String {
       + "suspects; "
       + (brief.operation == nil
         ? "Subject, below, names the release it began in.\n"
-        : "Subject, below, counts it by release.\n") + sawItAgainText(brief.log)
+        : "Subject, below, counts it by release.\n") + (brief.seenAgain.map(seenAgainText) ?? "")
   }
 
   out += "\n## Subject\n\n"
@@ -313,7 +318,7 @@ func markdown(_ brief: Brief, _ trim: Trim) -> String {
     cuts.append("samples: the newest \(samples.count) of \(brief.samples.count) shown")
   }
 
-  let log = brief.log.suffix(trim.logEntries)
+  let log = brief.log.rows.suffix(trim.logEntries)
   if brief.log.count > log.count {
     cuts.append("notes: the newest \(log.count) of \(brief.log.count) entries shown")
   }
@@ -346,22 +351,13 @@ func markdown(_ brief: Brief, _ trim: Trim) -> String {
 }
 
 /// The deploys whose looks saw the subject again and found no rise: the newest with its release, the others counted, as
-/// Notes shows the newest entries alone. Nothing where none did.
-func sawItAgainText(_ log: [LoggedEntry]) -> String {
-  let looks = log.compactMap { line in
-    if case .recurred(let evidence, _, let deploy) = line.entry {
-      (deploy: deploy, at: evidence.lookedAt, release: line.release)
-    } else {
-      nil
-    }
-  }
-  guard let newest = looks.last else { return "" }
-  // lookup: counted alone
-  let others = Set(looks.map(\.deploy)).count - 1
+/// Notes shows the newest entries alone.
+func seenAgainText(_ seen: SeenAgain) -> String {
+  let others = seen.otherDeploys
   return
-    "\nDeploy \(newest.deploy.rawValue)'s look at \(shown(newest.at)) saw it again and found no rise"
+    "\nDeploy \(seen.deploy.rawValue)'s look at \(shown(seen.at)) saw it again and found no rise"
     + (others > 0 ? ", as did those of \(others) other deploy\(others == 1 ? "" : "s")" : "")
-    + (newest.release.map { "; its release:\n\n" + fenced(releaseText($0)) } ?? ".\n")
+    + "; its release:\n\n" + fenced(releaseText(seen.release))
 }
 
 /// How many rows of a list the rendering shows and how many there are, nil where it shows them all.

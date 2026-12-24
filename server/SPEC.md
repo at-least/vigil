@@ -277,7 +277,9 @@ a group's it seeks in an index, and for an operation's or a crash rate's it goes
   (`WholeCount`), as every problem is sent and weighs 1 and a logged error's `count` feeds none (5.1):
   `error_minutes(group, release, minute, count)`, `group_releases(group, release, events)`,
   `unsymbolicated_minutes(release, minute, missing JSON, count)` (the unsymbolicated errors, by the sorted symbol files
-  each lacked), `group_installs(group, hour, release, instance)`, an hour's of a release capped at `installsPerHour`,
+  each lacked, the first `maxMissingListed` of them and how many they were, as an app's key is enough to send an error that
+  lacks any number: what adds them up says how many files were lacked "at least" where a row names fewer than it counts,
+  and an earlier release's error that lacked a file past those is not said to have hidden a group), `group_installs(group, hour, release, instance)`, an hour's of a release capped at `installsPerHour`,
   `group_shares(group, dimension, value, count)` over `os_version` and `device_model`, `operation_minutes(service, name,
   minute, release, origin, count, failed, over_budget, durations JSON, problems)`, kept in its key's order (`WITHOUT
   ROWID`), as every read adds up a name's minutes (`count`, `failed`, `over_budget` (of those that ended ok, so one that

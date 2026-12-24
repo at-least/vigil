@@ -332,7 +332,9 @@ private let hour: Int64 = 3_600_000_000
     }
     #expect(looks.map(\.opened.count) == [maxNamedOfARule - 1])
     #expect(looks.map(\.leftOut) == [count - maxNamedOfARule])
-    let log = try await service.store.read { tx in try tx.findingLog(finding).map(\.entry) }
+    let log = try await service.store.read { tx in
+      try tx.findingLog(finding, newest: 99).rows.map(\.entry)
+    }
     guard case .recurred(_, let found, _) = log.last else {
       Issue.record("its log is \(log)")
       return
