@@ -438,9 +438,12 @@ private struct StandingLine {
       let (shown, count) = (releases.newest.rows, releases.newest.count)
       names = shown.map { releaseText(version: $0.version, build: $0.build) }
       words =
-        "\(counted(count, "release"))\(count > shown.count ? ", the last met named," : "") at \(liveInstalls) production "
-        + "installs or more and never registered, so no deploy, and no verdict judges \(count == 1 ? "it" : "them"). "
-        + "Where it is yours, register it, and it is a deploy from then on: \(releases.step)"
+        "\(counted(count, "release"))\(count > shown.count ? ", the last met named," : "") since the app's newest deploy, "
+        + "or ever where it has none, that \(liveInstalls) production installs or more said they run and that "
+        + "\(count == 1 ? "was" : "were") never registered, so no deploy, and no verdict judges "
+        + "\(count == 1 ? "it" : "them"). Anyone who has the app can send a made-up version: it needs nothing, and leaves "
+        + "this line at the app's next deploy. Register one only if you made it, and it is a deploy from then on: "
+        + releases.step
     case .unsymbolicated(let place, let unread):
       name = "unsymbolicated"
       self.place = place

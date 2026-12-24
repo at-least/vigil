@@ -1237,6 +1237,16 @@ func operationBrief(sampling sample: Sample) -> Brief {
   }
 }
 
+/// A project with no gap may have an app's release that was never registered and that a later deploy replaced.
+@Test func aSetupBriefWithNoGapSaysWhichUnregisteredReleaseItDoesNotName() {
+  let markdown = render(SetupBrief(project: "shop", gaps: [], lacking: []))
+  #expect(
+    markdown.hasSuffix(
+      "## Gaps\n\nNone.\n\n## Next\n\nNothing: no symbol file is missing, and no release is named that needs its "
+        + "registration. An app's release that 3 installs ran before the app's newest deploy is not named, though it was "
+        + "never registered: registered now, it would be the newest deploy.\n"), "\(markdown)")
+}
+
 /// A setup brief holds as many gaps as fit, and counts those it left out.
 @Test func aSetupBriefFitsItsBoundAndCountsTheGapsLeftOut() throws {
   let wide = String(repeating: "`", count: 5_000)

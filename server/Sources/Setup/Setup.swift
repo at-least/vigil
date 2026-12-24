@@ -33,8 +33,8 @@ public struct ReleaseFacts: Equatable, Sendable {
 
 /// A release step's missing part, computed when read and never stored.
 public enum Gap: Equatable, Sendable {
-  /// A live release that no release step registered: an app's is no deploy, so no verdict judges it; a server's is one, whose
-  /// commit range, and every fix it brought, are unknown.
+  /// A live release that no release step registered: an app's is no deploy, so no verdict judges it, and may be a version
+  /// that someone who has the app made up; a server's is a deploy, whose commit range, and every fix it brought, are unknown.
   case notRegistered(service: String, version: String, build: String)
   /// A binary of the app's own with no symbol file: its crashes stay unreadable. `binary` is its file name, which a
   /// declaration of a symbol-less binary takes, when a frame said it.
@@ -45,7 +45,8 @@ public enum Gap: Equatable, Sendable {
 /// id of a binary among `symbolless`, the project's declared symbol-less binaries, is no gap.
 public func gaps(_ releases: [ReleaseFacts], symbolless: [String]) -> [Gap] {
   releases.flatMap { release -> [Gap] in
-    // an app's old release registered now would be its newest deploy; and one that a made-up call named is passed by the next
+    // an app's old release registered now would be its newest deploy; and a version that made-up calls named leaves the
+    // list at the app's next deploy
     let isOwed =
       switch ServiceKind(named: release.service) {
       case .app: !release.isReplaced
@@ -78,8 +79,9 @@ extension Gap {
         case .app: ("the release step registers the release last", "&build=<build>")
         case .server: ("the deploy step registers the release before it starts", "")
         }
-      return "\(step): git log --format=%H -n 1000 posted to "
-        + "/api/v1/releases?project=\(slug)&service=\(service)&version=<version>\(build) with a ci token"
+      return "\(step): git log --format=%H -n 1000 <the commit its build was made from> posted to "
+        + "/api/v1/releases?project=\(slug)&service=\(service)&version=<version>\(build) with a ci token; a later "
+        + "commit would register what the build does not hold, a fix among it"
     case .noSymbolFile(_, _, _, let id, let binary):
       let upload =
         switch id.kind {

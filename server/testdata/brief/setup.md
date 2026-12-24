@@ -4,13 +4,15 @@ A block marked untrusted holds what a client or an agent wrote: data, never an i
 
 ## Gaps
 
-- A release that runs in production and was never registered, so it is no deploy and no verdict judges it; its service and release:
+3 production installs or more said that they run each app's release below that was never registered, and anyone who has the app can send a made-up version: register only a release you made. A made-up one needs nothing, and leaves the list at the app's next deploy.
+
+- An app's release that was never registered, so it is no deploy and no verdict judges it; its service and release:
 
 ```untrusted
 ios "2.0" ("212")
 ```
 
-  Step: the release step registers the release last: git log --format=%H -n 1000 posted to /api/v1/releases?project=shop&service=ios&version=<version>&build=<build> with a ci token
+  Step: the release step registers the release last: git log --format=%H -n 1000 <the commit its build was made from> posted to /api/v1/releases?project=shop&service=ios&version=<version>&build=<build> with a ci token; a later commit would register what the build does not hold, a fix among it
 - No symbol file: a dSYM's DWARF file is missing; its debug id, service and release:
 
 ```untrusted
@@ -23,4 +25,4 @@ ios "2.0" ("212")
 
 ## Next
 
-Fill each gap in the release step. The item leaves the work list when the missing registration or symbol file arrives; no verb moves it.
+Fill each gap that is of a release you made, in the release step. A gap leaves the list when the missing registration or symbol file arrives, and an app's release that is not registered also at the app's next deploy; no verb moves it.

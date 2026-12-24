@@ -137,10 +137,12 @@ private let made = Array(1...4)
     let said = try #require(try await line())
     #expect(
       said.hasPrefix(
-        #"unregistered shop ios "9.9 (1)","1 (1)" 2 releases at 3 production installs"#), "\(said)")
+        #"unregistered shop ios "9.9 (1)","1 (1)" 2 releases since the app's newest deploy, "#),
+      "\(said)")
     #expect(
       said.contains(
-        "git log --format=%H -n 1000 posted to /api/v1/releases?project=shop&service=ios"),
+        "git log --format=%H -n 1000 <the commit its build was made from> posted to "
+          + "/api/v1/releases?project=shop&service=ios"),
       "\(said)")
     _ = try await register(service, version: "2", commits: ["b", "a"])
     #expect(try await line() == said)

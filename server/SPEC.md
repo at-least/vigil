@@ -597,8 +597,8 @@ such a file.
   line of anything else refused: a registration. The step needs no previous release's name: a range starts after the
   previous deploy's newest commit, of the same service, which must be among them. An app's release step sends it last,
   so a release whose symbol files were refused is not registered; a server's deploy step sends it before the new release
-  starts, so the deploy its first production record or settings call makes has its range. It makes a deploy only of an
-  app's release that is live already (6.1), and CI never waits for a verdict.
+  starts, so the deploy its first production record or settings call makes has its range. It makes a deploy of an app's
+  release that is live already (6.1), and of no other, and CI never waits for a verdict.
   `service=` is `ios` or `android`, or a server's own name (`isName`), which takes no `build=`: one sent with it is
   refused, as it is an app's registration under a mistyped name.
 - `project create` prints the curl calls, the apps' SDKs' start call and the servers' SDK's configuration, which reads its
@@ -672,9 +672,10 @@ no quote.
   missing says that these errors stay unread and when the line goes, 6.5), `noSignal` (nothing ever arrived
   for a service, or for a project that has none), `staleSignal` (nothing for `signalStaleAfter`), `noDeploy` (a service
   sends, and no release of it became a deploy), `unregistered` (an app's live releases that were never registered, so no
-  deploy, with the release step's call that registers the last met; one that was live before the newest deploy
-  was made is left out, as registered now it would be the newest, and as a version that a stranger made up goes with the
-  next real deploy), `unsettledFix` (a fix no deploy settled, 6.5), `setupGap` (a release
+  deploy, with the release step's call that registers the last met, and that only one the agent made is registered, as
+  anyone who has the app can send a made-up version; one that was live before the newest deploy
+  was made is left out, as registered now it would be the newest, and as a version that made-up calls named leaves the line
+  so at the app's next deploy; 6.1 says which release this leaves unnamed), `unsettledFix` (a fix no deploy settled, 6.5), `setupGap` (a release
   step's gaps, by the setup item's id), `tooManyOperationNames` (a service past `maxOperationNames`, with its newest
   names counted as `(other)`) and `rowsPastBudget` (a service that stored more rows a day than `rowsPerDayBudget`, with
   the rate that would have kept it under, of the origin whose traces made most of its rows: a server's rows from an
@@ -704,7 +705,10 @@ no quote.
 - **The setup item** is `setup-<project slug>`. A gap is a production release's (one a production instance sent; a
   batch of another environment names no debug id, as a debug build's binaries are not the release step's): an app's
   live release with no registration, no deploy made since it was live, a server's deploy with none, or
-  a debug id of the app's own with no symbol file. Its brief lists each gap with the step that fills it, the project's name in the step's URL. A missing
+  a debug id of the app's own with no symbol file. Its brief lists each gap with the step that fills it, the project's name in the step's URL. An
+  app's gap may be of a version that someone who has the app made up, and registered it would be the newest deploy: the
+  brief says so, and that the gaps to fill are those of releases the agent made. The commits a step registers are those of
+  the build, never of a later `HEAD`, whose fixes the build does not hold. A missing
   symbol file has two ways out, and the gap's step says both: the release step uploads the file, or, for a binary
   no symbol file exists for (a vendor's library shipped stripped), a person declares it symbol-less with the admin
   command the step writes out, the project's and the binary's names filled in (`declareCommand`; only for a native
@@ -1150,7 +1154,14 @@ none).
   step ran. The cost, stated: from its registration on, made-up installs may begin a release's window before its users
   have it, as its testers may, and make one that was registered and never shipped a deploy; a registration made again for an
   old release that is live and was none makes it the newest deploy, and the answer names it; and a release whose step
-  never registered it is judged by nothing, which `status` says (`unregistered`).
+  never registered it is judged by nothing, which `status` says (`unregistered`). Made-up sessions of a registered release
+  may bring its verdict before its users have it: a pass verifies the fixes it holds, and no look judges them again. One
+  that never shipped, made a deploy so, is the one that the next is compared with, so the commits it registered are no
+  suspects of the next, which is the first to bring them to users. And a release that testers made live before a later
+  deploy, and that ships after that deploy with no registration, is named by nothing: `live_at` tells it from no release
+  that is out of use, and the sessions each has now would bring an old release back to the list after each deploy until its
+  users moved on, and keep a made-up one there for as long as someone sends its sessions. Its release step's own failure is
+  what says so.
 - A server's release is a deploy at its first production record or its first production
   `GetServerSettings` naming it, whichever comes first, sent with the `server` key no app holds: a deploy step replaces
   the release on every instance within minutes, and no tester runs it first. An unregistered one is a deploy too, with
@@ -2163,8 +2174,8 @@ What the server or an SDK needs is taken in this order:
 9. **Ingest and admin.** Hummingbird 2 in the HTTP target alone (held by the gate's import and manifest checks),
    `Outbound` (AsyncHTTPClient), the `Ingest` decision target (a batch's plan, the rate window), `Service` (the calls
    the surfaces make), the `vigil` executable (`init`, `serve`, `project`, `key`, `token`, `version`),
-   the apps' batch route through OneRPC's `oneRPCAnswer` (auth, rate limit, body limit, gzip, one transaction a batch, sessions, release installs, deploys
-   by `liveInstalls`, lines, reports waiting), `/health`, the tool table with MCP and the CLI, the tool-call count and
+   the apps' batch route through OneRPC's `oneRPCAnswer` (auth, rate limit, body limit, gzip, one transaction a batch, sessions, release installs, live
+   releases by `liveInstalls`, lines, reports waiting), `/health`, the tool table with MCP and the CLI, the tool-call count and
    `tool-calls`, and the first tool, `logs`. Also `VigilHarness` and `AcceptanceTests`. Depends on 8.
    Tests: `aBatchSentAgainIsStoredOnce` (its lines, read with `logs`), `aLineOfAnUnknownSeverityIsLeftOut`,
    `aBurstPastTheRateLimitIsAnswered429`, `anOldSDKsBatchIsAnswered400SoItsBuildDropsIt`,

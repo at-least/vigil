@@ -699,10 +699,12 @@ FROM exposure_minutes s JOIN releases r ON r.id = s.release_id WHERE s.service_i
 ```
 
 4. Why an app's release is no deploy yet (it needs a registration and `liveInstalls` production installs; `?` the service's id; a server's
-   is one at its first production record or settings call, so one that is none sent nothing from production):
+   is one at its first production record or settings call, so one that is none sent nothing from production). One that was
+   registered and that no install ran is among them, with 0 installs:
 
 ```sql
-SELECT r.version, r.build, r.registered_at IS NOT NULL AS registered, count(*) AS installs FROM release_installs i JOIN releases r ON r.id = i.release_id
+SELECT r.version, r.build, r.registered_at IS NOT NULL AS registered, count(i.release_id) AS installs
+FROM releases r LEFT JOIN release_installs i ON i.release_id = r.id
 WHERE r.service_id = ? GROUP BY r.id;
 ```
 

@@ -177,13 +177,16 @@ func aClientsTextInTheStatusEndsNoFieldAndBeginsNoLine(crafted: String) throws {
   let words: [(StatusLine, String)] = [
     (
       unregistered(["3.0"], of: 1),
-      #"unregistered shop api "3.0 (9)" 1 release at 3 production installs or more and never registered, so no deploy, "#
-        + "and no verdict judges it. Where it is yours, register it, and it is a deploy from then on: post its commits"
+      #"unregistered shop api "3.0 (9)" 1 release since the app's newest deploy, or ever where it has none, that 3 "#
+        + "production installs or more said they run and that was never registered, so no deploy, and no verdict judges it. "
+        + "Anyone who has the app can send a made-up version: it needs nothing, and leaves this line at the app's next "
+        + "deploy. Register one only if you made it, and it is a deploy from then on: post its commits"
     ),
     (
       unregistered(["3.0", "2.9"], of: 5),
-      #"unregistered shop api "3.0 (9)","2.9 (9)" 5 releases, the last met named, at 3 production installs or more and "#
-        + "never registered, so no deploy, and no verdict judges them. "
+      #"unregistered shop api "3.0 (9)","2.9 (9)" 5 releases, the last met named, since the app's newest deploy, or ever "#
+        + "where it has none, that 3 production installs or more said they run and that were never registered, so no deploy, "
+        + "and no verdict judges them. "
     ),
     (.noSignal(place), "noSignal shop api - no batch ever arrived"),
     (

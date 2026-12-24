@@ -91,9 +91,12 @@ func markdown(_ setup: SetupBrief, shown: Int) -> String {
   out += "\n## Next\n\n"
   out +=
     setup.gaps.isEmpty
-    ? "Nothing: the project's production releases are registered and their symbol files uploaded.\n"
-    : "Fill each gap in the release step. The item leaves the work list when the missing registration or symbol "
-      + "file arrives; no verb moves it.\n"
+    ? "Nothing: no symbol file is missing, and no release is named that needs its registration. An app's release that "
+      + "\(liveInstalls) installs ran before the app's newest deploy is not named, though it was never registered: "
+      + "registered now, it would be the newest deploy.\n"
+    : "Fill each gap that is of a release you made, in the release step. A gap leaves the list when the missing "
+      + "registration or symbol file arrives, and an app's release that is not registered also at the app's next deploy; "
+      + "no verb moves it.\n"
   return out
 }
 
@@ -731,15 +734,27 @@ func linesText(
 /// The first `shown` of `gaps`; `lacking` names, for a missing symbol file, the kept reports that lacked it.
 func gapsText(_ gaps: [Gap], project: String, lacking: [Lacking], shown: Int) -> String {
   guard !gaps.isEmpty else { return "None.\n" }
-  var out = ""
+  let isAnAppsRegistrationMissing = gaps.contains { gap in
+    if case .notRegistered(let service, _, _) = gap {
+      ServiceKind(named: service) == .app
+    } else {
+      false
+    }
+  }
+  var out =
+    isAnAppsRegistrationMissing
+    ? "\(liveInstalls) production installs or more said that they run each app's release below that was never registered, "
+      + "and anyone who has the app can send a made-up version: register only a release you made. A made-up one needs nothing, "
+      + "and leaves the list at the app's next deploy.\n\n"
+    : ""
   for gap in gaps.prefix(shown) {
     switch gap {
     case .notRegistered(let service, let version, let build):
       switch ServiceKind(named: service) {
       case .app:
         out +=
-          "- A release that runs in production and was never registered, so it is no deploy and no verdict judges it; its "
-          + "service and release:\n\n"
+          "- An app's release that was never registered, so it is no deploy and no verdict judges it; its service and "
+          + "release:\n\n"
       case .server:
         out += "- A deploy never registered; its service and release:\n\n"
       }
