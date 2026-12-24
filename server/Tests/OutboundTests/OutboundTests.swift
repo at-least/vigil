@@ -114,13 +114,17 @@ private func withListener(_ answer: Answer, _ body: (URL) async throws -> Void) 
   }
 }
 
-/// AsyncHTTPClient tries a connection that failed again until the call's time is over, and that time is not the reason.
+/// The first connection that fails ends the call with its reason, long before the call's time is over.
 @Test func anAddressWhereNobodyListensIsToldByWhyItCouldNotBeReached() async throws {
   // a port that the system hands to no program that asks for a free one, so no test beside this one listens there
   let url = try #require(URL(string: "http://127.0.0.1:1/asked"))
+  let timeout = Duration.seconds(10)
+  let began = ContinuousClock.now
   let refused = await #expect(throws: OutboundError.self) {
-    try await send(OutboundRequest(method: .get, url: url), timeout: .milliseconds(500))
+    try await send(OutboundRequest(method: .get, url: url), timeout: timeout)
   }
+  let took = ContinuousClock.now - began
+  #expect(took < timeout / 2, "\(took)")
   guard case .unreachable(url, let reason) = refused else {
     Issue.record("found \(String(describing: refused)); wanted unreachable, with its reason")
     return

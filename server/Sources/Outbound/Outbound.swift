@@ -68,6 +68,10 @@ private let client: HTTPClient = {
   configuration.redirectConfiguration = .disallow
   // `send` bounds the whole call, a silence in it too
   configuration.timeout.read = nil
+  // the first connection that fails ends the call with its reason: with the first of these the client would try again until
+  // the call's time is over, and with the second Network.framework would wait for the network to change
+  configuration.connectionPool.retryConnectionEstablishment = false
+  configuration.networkFrameworkWaitForConnectivity = false
   return HTTPClient(eventLoopGroup: HTTPClient.defaultEventLoopGroup, configuration: configuration)
 }()
 
@@ -86,8 +90,7 @@ public func send(
   }
   let end = ContinuousClock.now + timeout
   do {
-    // the client's own deadline ends once the answer's head has come. Up to then it is the only bound: the client tries a
-    // connection that failed again, and at its deadline alone says why the last one failed
+    // the client's own deadline ends once the answer's head has come
     let response = try await client.execute(outgoing, deadline: .now() + TimeAmount(timeout))
     return OutboundResponse(
       status: Int(response.status.code),
