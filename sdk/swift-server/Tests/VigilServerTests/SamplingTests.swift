@@ -54,6 +54,20 @@ func aCallersTraceIDDecidesNothing(_ traceID: String) {
   }
 }
 
+/// On Linux each number is asked of the kernel, while the server's caller waits: a line in a span goes by its trace's
+/// sampling and has none drawn.
+@Test func aRequestsLinesAreDrawnNoNumber() {
+  let draws = Draws([0])
+  let recorder = makeRecorder(settings(rate: 1), draws: draws)
+  recorder.request {
+    recorder.log("asked", in: $0)
+    recorder.log("answered", in: $0)
+  }
+  #expect(draws.count == 1, "the root's alone")
+  recorder.log("idle")
+  #expect(draws.count == 2, "and one for a line in no span")
+}
+
 /// A trace that begins here is drawn for as one a caller names is.
 @Test func aTraceThatBeginsHereIsSampledByItsDraw() {
   let recorder = makeRecorder(settings(rate: 0.5), draws: Draws([0.499, 0.5]))

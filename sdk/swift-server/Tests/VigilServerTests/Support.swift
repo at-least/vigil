@@ -51,7 +51,7 @@ final class Draws: Sendable {
   }
 }
 
-/// A recorder on `clock` that holds `answer`, each root and each line drawn `draw`.
+/// A recorder on `clock` that holds `answer`, each root and each line written in no span drawn `draw`.
 func makeRecorder(
   _ answer: API.ServerSettings? = settings(), clock: Clock = Clock(), draw: Double = 0.999,
   limit: Int = maxRecorderBytes

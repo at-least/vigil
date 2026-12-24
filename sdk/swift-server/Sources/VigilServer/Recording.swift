@@ -92,8 +92,9 @@ struct Recording: Sendable {
     makeRoom(at: now)
   }
 
-  /// A line written in no span is sampled by `draw`.
-  mutating func log(_ logged: LoggedLine, draw: Double, at now: ContinuousClock.Instant) {
+  /// A line written in no span is sampled by `draw`, and is outside the sample without one. One in a span goes by its trace's
+  /// sampling, so it has none.
+  mutating func log(_ logged: LoggedLine, draw: Double?, at now: ContinuousClock.Instant) {
     hasRecorded = true
     if isClosed { return }
     record(logged, draw: draw, at: now)
@@ -101,7 +102,7 @@ struct Recording: Sendable {
   }
 
   private mutating func record(
-    _ logged: LoggedLine, draw: Double, at now: ContinuousClock.Instant
+    _ logged: LoggedLine, draw: Double?, at now: ContinuousClock.Instant
   ) {
     let settings = settings(at: now)
     let threshold = settings?.threshold ?? .error
@@ -112,7 +113,8 @@ struct Recording: Sendable {
       remember(logged, isSampled: span.sampling.isSampled)
       return
     }
-    let sampledAt = settings.flatMap { draw < $0.rate ? $0.rate : nil }
+    let sampledAt: Double? =
+      if let draw, let rate = settings?.rate, draw < rate { rate } else { nil }
     if let errorSite {
       send(logged.line, errorSite: errorSite, sampledAt: sampledAt, at: now)
     } else if sampledAt != nil {
@@ -271,7 +273,7 @@ struct Recording: Sendable {
 final class Recorder: Sendable {
   private let recording: Mutex<Recording>
   let now: @Sendable () -> ContinuousClock.Instant
-  /// A number in [0, 1), drawn for each local root that begins here and for each line.
+  /// A number in [0, 1), drawn for each local root that begins here and for each line written in no span.
   private let draw: @Sendable () -> Double
 
   init(
@@ -293,10 +295,10 @@ final class Recorder: Sendable {
     }
   }
 
-  /// Its number is drawn before the lock is taken too, and for a line in a span, whose trace is sampled already, for
-  /// nothing.
+  /// The number of a line written in no span is drawn before the lock is taken too. One in a span, whose trace is sampled
+  /// already, has none drawn, as the system's generator may ask the kernel for each, and most lines of a request are in one.
   func log(_ logged: LoggedLine) {
-    let draw = draw()
+    let draw = logged.span == nil ? draw() : nil
     with { $0.log(logged, draw: draw, at: $1) }
   }
 
