@@ -335,19 +335,23 @@ private struct Box {
     }
     try hold(lines.count, 3, "the files that the look kept")
     // what lies at a name of the three and is none that the look printed was put there
-    let isAlone = try ["vigil.db", "vigil.db-shm", "vigil.db-wal"].allSatisfy { name in
+    let isAlone = try ["vigil.db", "vigil.db-shm", "vigil.db-wal", "vigil.db-journal"].allSatisfy {
+      name in
       let isPrinted = lines.contains { $0.hasSuffix(" \(state.path)/\(name)") }
       return try isPrinted || run("test -e var/lib/vigil/\(name)").end != .exited(0)
     }
-    let isAnyLost = lines.contains { $0.hasSuffix(" (deleted)") || $0.hasPrefix("0 ") }
-    if isAlone, !isAnyLost { return .movingBack }
+    let isEmptied = lines.contains { $0.hasPrefix("0 ") && $0.hasSuffix(".db") }
+    let isAnyLost = isEmptied || lines.contains { $0.hasSuffix(" (deleted)") }
+    let isAnyMoved = !lines.allSatisfy { $0.contains(" \(state.path)/vigil.db") }
+    if isAnyMoved, isAlone, !isAnyLost { return .movingBack }
     let file = lines.first { $0.hasSuffix(" \(state.path)/vigil.db") }
     return file?.hasPrefix("0 ") == false ? .theFileAlone : .restore
   }
 
   /// The page's renaming of a log, and of a journal, where one lies in /var/lib/vigil.
   func renameTheLogs() throws {
-    let command = "runuser -u vigil -- mv /var/lib/vigil/vigil.db-wal /var/lib/vigil/lost-wal"
+    let command =
+      "runuser -u vigil -- mv /var/lib/vigil/vigil.db-wal /var/lib/vigil/lost-wal-$(date -u +%Y%m%dT%H%M%S)"
     try hold(
       try words(of: "RUNBOOK.md").contains("(`\(command)`)"), true, "the page's `\(command)`")
     for log in ["-wal", "-journal"]
@@ -364,8 +368,8 @@ private struct Box {
       "find '\(folder.path)' var/lib -maxdepth 1 -type f -printf '%f ' -exec sha256sum {} \\;"
     ).text
       .split(separator: "\n").map { line in
-        line.split(separator: " ").prefix(2).joined(separator: " ").replacing(
-          "vigil.db-wal ", with: "lost-wal ")
+        line.split(separator: " ").prefix(2).joined(separator: " ")
+          .replacing(/^(?:vigil\.db|lost)-(wal|journal)\S*\s/) { "lost-\($0.output.1) " }
       }.sorted()
   }
 
@@ -828,7 +832,7 @@ private struct RunbookCommandsTests {
       #expect(try box.folders() == before)
       try box.renameTheLogs()
       try box.give("Restore", "aside=")
-      #expect(try box.run("test -s \(try box.made("aside").path)/lost\(log)").end == .exited(0))
+      #expect(try box.run("test -s \(try box.made("aside").path)/lost\(log)-*").end == .exited(0))
     }
   }
 
@@ -942,12 +946,15 @@ private struct RunbookCommandsTests {
     var movingBack = ":"
     /// The batches that vigil stores after that, beside the 4 before it, which stand in the log until vigil stops.
     var storedAfter = 0
+    /// Whether vigil was started anew before that and has stored nothing since: its log is then of 0 bytes.
+    var isJustStarted = false
     /// Whether the look at the file alone finds that it is none to go back to, and the third way is taken.
     var isNoCopy = false
   }
 
-  /// "A log without its database" by what the look printed: each way back is the page's, done as it says, and has the
-  /// batches that it says; what no way names is kept byte for byte.
+  /// "A log without its database" by what the look printed: each way back is done as the page
+  /// says and has the batches that it says; what no way names is kept byte for byte. `theThreeWaysStandInTheirOrder` holds
+  /// the page to what `wayBack` reads of a look.
   @Test(arguments: [
     Loss(
       testDescription: "deleted", line: "rm vigil.db", printed: "vigil.db (deleted)", way: .restore),
@@ -963,6 +970,10 @@ private struct RunbookCommandsTests {
       testDescription: "moved with its log, and put back alone",
       line: "mv vigil.db* ..; mv ../vigil.db .", printed: "/lib/vigil.db-wal", way: .movingBack,
       movingBack: "mv ../vigil.db-* .", storedAfter: 1),
+    Loss(
+      testDescription: "moved with its log of 0 bytes", line: "mv vigil.db* ..",
+      printed: "/lib/vigil.db", way: .movingBack, movingBack: "mv ../vigil.db* .",
+      isJustStarted: true),
     // what is wrong here the look does not print
     Loss(
       testDescription: "moved, and another in its place",
@@ -986,13 +997,20 @@ private struct RunbookCommandsTests {
     Loss(
       testDescription: "log emptied", line: "truncate -s 0 vigil.db-wal", printed: "vigil.db-wal",
       way: .theFileAlone, isNoCopy: true),
+    Loss(
+      testDescription: "log deleted, and a journal in its place",
+      line: "rm vigil.db-wal; echo x > vigil.db-journal", printed: "vigil.db-wal (deleted)",
+      way: .theFileAlone, storedAfter: 1),
   ])
   func aLostDatabaseComesBackByWhatTheLookPrinted(_ loss: Loss) async throws {
     try await withBox { box, key in
       try await box.store(2, key: key)
       try box.give("Backup", "VACUUM INTO")
       try await box.store(2, key: key)
+      if loss.isJustStarted { try box.run("systemctl restart vigil") }
       try box.requireTheWholeDatabaseOpen()
+      let isEmpty = try box.run("test -s var/lib/vigil/vigil.db-wal").end != .exited(0)
+      #expect(isEmpty == loss.isJustStarted)
       try box.run("cd var/lib/vigil && \(loss.line)")
       let looked = try box.look()
       let isTold = looked.contains { $0.contains(loss.printed) }
@@ -1030,6 +1048,23 @@ private struct RunbookCommandsTests {
       #expect(sound.hasPrefix("ok\n"), "\(sound)")
       try box.give("The way back", "reset-failed")
       try box.requireTheWholeDatabaseOpen()
+    }
+  }
+
+  /// The words by which the page decides, and by which `wayBack` does.
+  @Test func theThreeWaysStandInTheirOrder() throws {
+    let page = try words(of: "RUNBOOK.md")
+    var rest = page[...]
+    for part in [
+      "The first that fits is taken: 1. Files were only moved: nothing that the look printed is `(deleted)`, vigil.db is not of 0 bytes, and nothing was put in their place",
+      "Every one that was moved goes back where it was, all of them together",
+      "2. The look printed /var/lib/vigil/vigil.db, not `(deleted)` and not of 0 bytes",
+      "3. All else: whatever lies at the path and whatever was moved is kept as it is, unopened",
+      "Where it says that this is no copy to go back to, or where the copy or the backup has a later batch, the third is done",
+    ] {
+      let found = try #require(
+        rest.range(of: part), "not there, or before what goes before it: \(part)")
+      rest = rest[found.upperBound...]
     }
   }
 

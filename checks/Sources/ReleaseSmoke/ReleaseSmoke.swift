@@ -246,15 +246,17 @@ struct Box {
 }
 
 /// What the unit `text` gives its server beside the settings: systemd's `PATH`, with /bin after it, which is /usr/bin on
-/// Debian and holds the `sh` of macOS, where the tests run too, and each `Environment=` of the unit. Left out are what
-/// systemd sets for `User=` (`USER`, `LOGNAME`, `HOME`, `SHELL`), what it says of itself and the `LANG` of the box: a
-/// server that needs one of them is refused here and runs there. A line is read as one assignment, without quotes; one that
-/// systemd reads otherwise, by a quote or as several, is refused.
+/// Debian and holds the `sh` of macOS, where somebody may run the smoke by hand, and each `Environment=` of the unit. Left
+/// out are what systemd sets for `User=` (`USER`, `LOGNAME`, `HOME`, `SHELL`), what it says of itself and the `LANG` of the
+/// box: a server that needs one of them is refused here and runs there. A line is read as one assignment, as it stands; one
+/// that systemd may read otherwise, by a quote, a `\` or a `%` or as several, is refused.
 private func variables(givenByTheUnit text: String) throws -> [String: String] {
-  if let line = text.firstMatch(of: /(?m)^Environment=.*["' \t].*$/) {
+  let given = text.matches(of: /(?m)^[ \t]*Environment[ \t]*=.*$/).map(\.output)
+  if let line = given.first(where: { $0.wholeMatch(of: /Environment=[^\s=]+=[^\s"'\\%]*/) == nil })
+  {
     throw Refused(
-      "deploy/vigil.service has the line \(line.output), want one assignment in each `Environment=` and no quote or space in "
-        + "it, as the smoke reads no other: write a line for each, or have `variables(givenByTheUnit:)` in "
+      "deploy/vigil.service has the line \(line), want one assignment in each `Environment=`, with no space, quote, "
+        + "`\\` or `%` in it, as the smoke reads no other: write a line for each, or have `variables(givenByTheUnit:)` in "
         + "checks/Sources/ReleaseSmoke/ReleaseSmoke.swift read it as systemd does")
   }
   let set = text.matches(of: /(?m)^Environment=([^=\n]+)=(.*)$/).map {

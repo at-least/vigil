@@ -467,27 +467,34 @@ aside. On a new box, Install's steps 1 to 4 and `systemctl enable vigil` come be
 ## A log without its database
 
 The look before a stop printed something else than the three files at their paths; or no vigil runs, and a filled vigil.db-wal or
--journal is left without its vigil.db. What is done follows from what the look printed. That is in /root/vigil-look-<time>, which is
-kept until vigil runs on a whole database again: once vigil is stopped, nobody can ask it which files it had open.
+-journal is left without its vigil.db. What is done follows from what the look printed: once vigil is stopped, nobody can ask it
+which files it had open. That is in the last /root/vigil-look-<time> that is not empty, which is kept until vigil runs on a whole
+database again.
 
-Until the stop nothing is moved or opened, and the box is not restarted. Then `systemctl stop vigil`, which gives up each file that
-the look printed as `(deleted)`: no way to save one is given here, as nobody tried one. After it, and until one of these three is
-done, no program opens any of the files: not `sqlite3`, not `vigil-admin`, not a start of vigil. The first that fits is taken:
+Until the stop nothing is moved or opened, and the box is not restarted. Where the third of the ways below follows, the copy or the
+backup that is to take the database's place is looked for first: what vigil stored since is given up, and each file that the look
+printed as `(deleted)` is gone with the stop, as no way to save one is given here, which nobody tried. With no copy and no backup
+vigil is not stopped, but its maintainer is asked.
 
-1. Files were only moved: nothing that the look printed is `(deleted)`, none of the three is of 0 bytes, and nothing was put in their
+Then `systemctl stop vigil`. After it, and until one of these three is done, no program opens any of the files: not `sqlite3`, not
+`vigil-admin`, not a start of vigil. The first that fits is taken:
+
+1. Files were only moved: nothing that the look printed is `(deleted)`, vigil.db is not of 0 bytes, and nothing was put in their
    place, a vigil.db-journal neither. Every one that was moved goes back where it was, all of them together. The database is whole
    and nothing is given up. Where no vigil ran, the look printed nothing, and this fits only where whoever moved the files says that
    it was within their disk or while no vigil ran.
 2. The look printed /var/lib/vigil/vigil.db, not `(deleted)` and not of 0 bytes: its log alone was lost. SQLite writes the log into
-   the file at its end, but for one that was emptied. A vigil.db-wal that is at the path now, and that the look did not print there,
-   is another file's and is renamed (`runuser -u vigil -- mv /var/lib/vigil/vigil.db-wal /var/lib/vigil/lost-wal`). Then Restore's
-   step 4's look, on /var/lib/vigil/vigil.db, whose newest batch is from shortly before the stop; where it says that this is no copy
-   to go back to, the third is done.
-3. All else: whatever lies at the path and whatever was moved is kept as it is, unopened. A vigil.db-wal is renamed as above, a
-   vigil.db-journal to lost-journal, Restore's step 3 puts the folder aside, and the database is Restore's, from a copy or a backup.
-   What the kept files hold beyond that is looked for later, on copies of them and never on themselves.
+   the file at its end; one that was emptied it cannot, and may break the file. A vigil.db-wal that is at the path now, and that the
+   look did not print there, is another file's and is renamed
+   (`runuser -u vigil -- mv /var/lib/vigil/vigil.db-wal /var/lib/vigil/lost-wal-$(date -u +%Y%m%dT%H%M%S)`), and so is a
+   vigil.db-journal, to lost-journal-<time>.
+3. All else: whatever lies at the path and whatever was moved is kept as it is, unopened. A vigil.db-wal and a vigil.db-journal are
+   renamed as above, Restore's step 3 puts the folder aside, and the database is Restore's, from the copy or the backup. What the
+   kept files hold beyond that is looked for later, on copies of them and never on themselves.
 
-After the first or the second, what led here goes on from its stop.
+After the first or the second, Restore's step 4's look, on /var/lib/vigil/vigil.db: what vigil stored after its newest batch is
+lost. Where it says that this is no copy to go back to, or where the copy or the backup has a later batch, the third is done. Else
+what led here goes on from its stop, and where that has none, The way back's last command starts vigil.
 
 ## Backup
 
@@ -754,9 +761,10 @@ names each run, outside `-u vigil`, for as long as the journal is kept.
 writer, so while a long write runs it waits, and once `mostWaitingForHealth` calls wait the next is answered 429 at once:
 vigil answers and its writer is busy, so batches wait too, and the box's check fails (`curl -f` exits 22). It is no sign
 that vigil is down, and nothing to restart for. Who has no key can bring it about by many calls of `/health` while a write runs.
-Where the 429s last past a minute, the other lines tell which it is. While `ingest: stored` lines come between them the
-writer works, and it is a flood of `/health` (`api: refused`, `path` `/health`, with many `calls`), which is the proxy's to
-refuse. Where none comes, one write holds the writer: `serve: pass running long` names it where it is a pass. A 503 is a writer that fails (`api: unexpected`).
+Where the 429s last past a minute, the other lines tell which it is. While `ingest: stored` lines, or answers of `ok`, come between
+them the writer works, and it is a flood of `/health` (`api: refused`, `path` `/health`, with many `calls`), which is the proxy's to
+refuse. Where neither comes, one write holds the writer: `serve: pass running long` names it where it is a pass. A 503 is a writer
+that fails (`api: unexpected`).
 
 ## Diagnosis: the database
 

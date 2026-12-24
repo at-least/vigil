@@ -91,16 +91,20 @@ private let saysItsVariables = """
   }
 }
 
-/// systemd takes the quotes off and splits at a space: read as it stands, a good server would get a value that it has nowhere.
-@Test(arguments: ["\"ONE=a b\"", "ONE='a'", "ONE=a TWO=b"])
-func aLineOfTheUnitThatIsNoPlainAssignmentIsRefused(_ assignment: String) throws {
+/// systemd takes the quotes off, splits at a space, reads a `\` and a `%` as its own and takes spaces around the `=`:
+/// read as it stands, a good server would get a value that it has nowhere.
+@Test(arguments: [
+  "Environment=\"ONE=a\"", "Environment=ONE='a'", "Environment=ONE=a TWO=b", "Environment=ONE=%n",
+  "Environment=ONE=a\\", "Environment = ONE=a", "Environment=",
+])
+func aLineOfTheUnitThatIsNoPlainAssignmentIsRefused(_ line: String) throws {
   let refused = #expect(throws: Refused.self) {
     try Box(
       here: "/nonexistent/vigil", data: "/nonexistent",
-      unit: "[Service]\nEnvironment=\(assignment)\nUser=vigil\n")
+      unit: "[Service]\n\(line)\nUser=vigil\n")
   }
   let said = try #require(refused).description
-  #expect(said.contains("has the line Environment=\(assignment), want one assignment"), "\(said)")
+  #expect(said.contains("has the line \(line), want one assignment"), "\(said)")
 }
 
 /// A Docker that makes a container, and then hangs: at its removal and at each signal sent into it.
