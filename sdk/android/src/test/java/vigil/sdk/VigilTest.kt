@@ -103,7 +103,7 @@ class VigilTest {
     fun anUnreadableInstallIdIsANewInstallAndSaysSo() {
         File(dir, "install_id/inside").mkdirs()
         val sent = mutableListOf<SendRecords.Input>()
-        val executor = java.util.concurrent.Executors.newSingleThreadScheduledExecutor()
+        val threads = LaunchThreads()
         val r =
             Vigil.open(
                 dir,
@@ -114,11 +114,12 @@ class VigilTest {
                 },
                 { 1_000L },
                 { 1_000L },
-                executor,
+                threads.writing,
+                threads.sending,
                 1,
             )
         r.tickNow()
-        endAll(listOf(executor))
+        threads.end()
         assertEquals(r.installId, File(dir, "install_id").readText())
         assertEquals(
             listOf("vigil.install status=unreadable_id action=new_install"),

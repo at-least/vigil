@@ -40,6 +40,10 @@ internal sealed interface Sent {
     data class Later(val reason: String) : Sent
 }
 
+/**
+ * vigil's two calls. Each returns once it was answered or has failed, for as long as the network
+ * takes, so [Recorder] makes them on a thread that writes nothing.
+ */
 internal interface Sender {
     /** [batch] is a sealed batch as [LogQueue] read it back. */
     fun send(batch: SendRecords.Input): Sent

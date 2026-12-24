@@ -11,8 +11,10 @@ import java.io.File
 import java.io.IOException
 import java.io.RandomAccessFile
 import java.util.UUID
+import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 import java.util.concurrent.ScheduledExecutorService
+import java.util.concurrent.ThreadFactory
 import java.util.concurrent.atomic.AtomicBoolean
 import vigil.sdk.api.AndroidBuild
 import vigil.sdk.api.Environment
@@ -110,11 +112,8 @@ public object Vigil {
                 // since boot, deep sleep included: an operation the user waited on through it took
                 // that long
                 SystemClock::elapsedRealtime,
-                // a daemon thread that lives as long as the process: nothing shuts it down, and it
-                // keeps no process alive
-                Executors.newSingleThreadScheduledExecutor { run ->
-                    Thread(run, "vigil").apply { isDaemon = true }
-                },
+                Executors.newSingleThreadScheduledExecutor(daemon("vigil")),
+                Executors.newSingleThreadExecutor(daemon("vigil-send")),
                 Process.myPid().toLong(),
             )
         recorder = r
@@ -137,6 +136,14 @@ public object Vigil {
                 r.drain(CRASH_DRAIN_MS)
             },
         )
+    }
+
+    /**
+     * Makes a thread that lives as long as the process: nothing shuts it down, and it keeps no
+     * process alive.
+     */
+    private fun daemon(name: String) = ThreadFactory { run ->
+        Thread(run, name).apply { isDaemon = true }
     }
 
     /** [start] in another process than the app's main one, as [start] says. */
@@ -354,6 +361,7 @@ public object Vigil {
         now: () -> Long,
         elapsedMs: () -> Long,
         executor: ScheduledExecutorService,
+        sending: ExecutorService,
         pid: Long,
     ): Recorder {
         var diskFailure: IOException? = null
@@ -387,6 +395,7 @@ public object Vigil {
                 now,
                 elapsedMs,
                 executor,
+                sending,
                 pid,
                 kept,
                 sampling.budgets,

@@ -1,8 +1,6 @@
 package vigil.sdk
 
 import java.io.File
-import java.util.concurrent.Executors
-import java.util.concurrent.ScheduledExecutorService
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -25,11 +23,11 @@ class LaunchTest {
     @Volatile private var answer: Sent = storedAtOne
 
     @Volatile private var nowMs = 1_765_400_000_000L
-    private val executors = mutableListOf<ScheduledExecutorService>()
+    private val threads = mutableListOf<LaunchThreads>()
 
     private fun launch(): Recorder {
-        val executor = Executors.newSingleThreadScheduledExecutor()
-        executors += executor
+        val own = LaunchThreads()
+        threads += own
         return Recorder(
             dir,
             launchOf("219"),
@@ -39,7 +37,8 @@ class LaunchTest {
             },
             { nowMs },
             { nowMs },
-            executor,
+            own.writing,
+            own.sending,
             1,
             null,
             null,
@@ -48,7 +47,7 @@ class LaunchTest {
 
     @After
     fun endTheLaunches() {
-        endAll(executors)
+        threads.forEach { it.end() }
     }
 
     private fun queuedBytes() =
@@ -66,7 +65,7 @@ class LaunchTest {
             val r = launch()
             r.start()
             r.reportExits { listOf(exitOf(pid, nowMs - 1_000, reason = 4, traceBase64 = trace)) }
-            r.drain(10_000)
+            r.settle()
             nowMs += 5_000
         }
         assertEquals(2, sent.count { it.launchStart })
@@ -77,7 +76,7 @@ class LaunchTest {
             val r = launch()
             r.start()
             r.reportExits { listOf(exitOf(pid, nowMs - 1_000, reason = 4, traceBase64 = trace)) }
-            r.drain(10_000)
+            r.settle()
             nowMs += 5_000
             assertTrue(
                 "${queuedBytes()} bytes after launch $pid",
@@ -119,7 +118,7 @@ class LaunchTest {
     fun anotherProcesssCrashIsSentByTheMainProcessWithItsStack() {
         val main = launch()
         main.start()
-        main.drain(5_000)
+        main.settle()
         var passedOn: Throwable? = null
         val other =
             Vigil.otherProcessHandler(dir, true, { 5001 }, { nowMs }) { _, e -> passedOn = e }
@@ -131,7 +130,7 @@ class LaunchTest {
         val next = launch()
         next.start()
         next.reportExits { listOf(exitOf(5001, nowMs + 100, reason = 4)) }
-        next.drain(5_000)
+        next.settle()
         val record = sent.flatMap { it.exits }.single()
         assertTrue(
             "the kept stack: ${record.javaStackTrace}",

@@ -4,6 +4,8 @@ package vigil.sdk
 
 import java.io.File
 import java.io.IOException
+import java.util.concurrent.Callable
+import java.util.concurrent.ExecutorService
 import java.util.concurrent.ScheduledExecutorService
 import java.util.concurrent.TimeUnit
 import kotlin.time.Instant
@@ -19,11 +21,16 @@ import vigil.sdk.api.LogLine
 import vigil.sdk.api.LogSeverity
 import vigil.sdk.api.LogSite
 import vigil.sdk.api.LoggedError
+import vigil.sdk.api.SendRecords
 import vigil.sdk.api.Settings
 
 /**
  * One launch's lines, kept on the device and sent in batches. [log] returns at once; the one thread
- * of [executor] writes, seals and sends, so nothing here is locked.
+ * of [executor] writes and seals, in the order it was asked, and alone reads and changes what the
+ * recorder holds, so nothing here is locked. A send never holds that thread: the one thread of
+ * [sending] waits for vigil's answer, one call at a time, and gives each answer to the first, so
+ * what the app logs, begins or ends and what Android recorded of a process are on the disk while a
+ * send is under way.
  *
  * A disk failure (a full disk is reported from the field) stops the recorder for the rest of the
  * launch and is written to System.err, which Android sends to logcat: the app it runs in must not
@@ -43,6 +50,7 @@ internal class Recorder(
     private val now: () -> Long,
     private val elapsedMs: () -> Long,
     private val executor: ScheduledExecutorService,
+    private val sending: ExecutorService,
     private val pid: Long,
     private val kept: KeptSettings?,
     private val budgets: Map<String, Long>?,
@@ -51,6 +59,9 @@ internal class Recorder(
     private var failures = 0
     private var nextSendAtMs = 0L
     private var stopped = false
+
+    /** The call of the API whose answer has not come: there is one at most. */
+    private var underWay: Call? = null
 
     /** Whether the queue opened: from then on `operations.running` holds this launch's alone. */
     private var opened = false
@@ -102,14 +113,13 @@ internal class Recorder(
         } catch (e: IOException) {
             halt(e)
         } catch (e: RuntimeException) {
-            // Android throws one across IPC (the sender answers HttpURLConnection's as a failed
-            // send): an exception left in the executor's Future would stop the tick for good,
-            // saying nothing
+            // Android throws one across IPC: left in the executor's Future, it would stop the tick
+            // for good, saying nothing
             halt(e)
         }
     }
 
-    private fun halt(cause: Exception) {
+    private fun halt(cause: Throwable) {
         stopped = true
         System.err.println("vigil stopped recording: $cause")
         // the operations this launch began will end unrecorded: left on disk, the next launch
@@ -133,6 +143,7 @@ internal class Recorder(
                         now(),
                     )
                 }
+                sayFull(queue.dropPastCap())
                 // a launch that dies before its first tick (an app crashing at start) still sends
                 // its start and what earlier launches left, and trims what they grew past the cap
                 send()
@@ -406,9 +417,24 @@ internal class Recorder(
         }
     }
 
-    /** Runs a tick on the recorder's thread and waits for it, for tests. */
-    fun tickNow() {
+    /**
+     * Waits until the recorder's thread has done what it was given before, and no call is under
+     * way, for tests: each answer is given to that thread before the thread that sent is free, and
+     * may bring the next call.
+     */
+    fun settle() {
+        while (executor.submit(Callable { underWay != null }).get()) sending.submit {}.get()
+    }
+
+    /** Runs a tick and waits for its writes alone, for tests that hold a send. */
+    fun tickWrites() {
         executor.submit { run(::tick) }.get()
+    }
+
+    /** Runs a tick and waits until what it sends is answered, for tests. */
+    fun tickNow() {
+        tickWrites()
+        settle()
     }
 
     /** One line for the batches never sealed as past the cap, if any were since the last. */
@@ -456,92 +482,110 @@ internal class Recorder(
     }
 
     /**
-     * Asks for the settings where the launch is due to, then sends the batches queued, oldest
-     * first, unless a failure's backoff waits; while vigil cannot take them, the oldest past the
-     * cap are deleted. An answer's settings are kept for the next launch when the batch answered is
-     * of the running launch's release: kept under an older release (a batch a launch before left),
-     * they would have the next launch ask again.
+     * Sends what is queued, unless a failure's backoff waits: the oldest past the cap are deleted
+     * then. While a call is under way the sending is left to it: its answer brings the next, of
+     * what was sealed meanwhile too.
      */
     private fun send() {
         sayTooLarge()
-        sayFull(queue.dropPastCap())
-        if (now() < nextSendAtMs) {
-            trimWhileUnsent()
-            return
-        }
-        if (settingsDue) {
-            when (val asked = sender.ask(callFor(launch))) {
-                is Sent.Stored -> {
-                    keep(asked.settings)
-                    settingsDue = false
-                    // said once they are on the disk: vigil's own line comes before this launch
-                    // has them, and a launch ended in between leaves the next one none
-                    System.err.println(
-                        "vigil kept the settings it asked for: rate=${asked.settings.rate} " +
-                            "threshold=${asked.settings.threshold.rawValue}",
-                    )
-                }
+        if (underWay != null) return
+        if (now() < nextSendAtMs) trimWhileUnsent() else makeNextCall()
+    }
 
-                is Sent.Refused -> {
-                    // asked again at the next launch: this one's batches still go
-                    settingsDue = false
-                    append(
-                        Severity.WARN,
-                        "vigil.settings status=refused reason=${asked.reason}",
-                        null,
-                        now(),
-                    )
-                }
-
-                is Sent.Later -> {
-                    later(asked.reason)
-                    return
+    /** Has the sending thread make the next call, where there is one, and take its answer back. */
+    private fun makeNextCall() {
+        val call = nextCall() ?: return
+        underWay = call
+        sending.execute {
+            // whatever is thrown is caught: an exception that leaves the thread ends the app
+            val answer = runCatching { call.answerOf(sender) }
+            executor.execute {
+                underWay = null
+                run {
+                    answer.onSuccess { take(it, call) }.onFailure(::halt)
+                    if (!stopped) makeNextCall()
                 }
             }
         }
+    }
+
+    /**
+     * The call to make now: for the settings where the launch is due to ask for them, then of the
+     * oldest batch queued, read from the disk at each call, so that one sealed while a call was
+     * under way goes after it. Null while a failure's backoff waits, and once nothing is left,
+     * which ends the streak of failures.
+     */
+    private fun nextCall(): Call? {
+        if (now() < nextSendAtMs) return null
+        if (settingsDue) return Call.Ask(callFor(launch))
         for (file in queue.batches()) {
             // a file that holds no batch this SDK reads is deleted as vigil would refuse it, said
             // each time: it is no batch of this launch, so its line is never refused in turn
-            val batch = queue.read(file)
-            if (batch == null) {
-                file.delete()
-                append(
-                    Severity.WARN,
-                    "vigil.send status=refused reason=the file holds no batch this SDK reads",
-                    null,
-                    now(),
-                )
-                continue
+            queue.read(file)?.let {
+                return Call.Send(it, file)
             }
-            when (val sent = sender.send(batch)) {
-                is Sent.Stored -> {
-                    file.delete()
-                    if (
-                        batch.launch.version == launch.version && batch.launch.build == launch.build
-                    ) {
-                        keep(sent.settings)
-                    }
-                }
+            file.delete()
+            append(
+                Severity.WARN,
+                "vigil.send status=refused reason=the file holds no batch this SDK reads",
+                null,
+                now(),
+            )
+        }
+        failures = 0
+        return null
+    }
 
-                is Sent.Refused -> {
-                    file.delete()
-                    if (refusalsSaid.add(sent.reason)) {
-                        append(
-                            Severity.WARN,
-                            "vigil.send status=refused reason=${sent.reason}",
-                            null,
-                            now(),
-                        )
-                    }
-                }
+    /** Takes vigil's [answer] to [call]. */
+    private fun take(answer: Sent, call: Call) {
+        when (answer) {
+            is Sent.Stored -> stored(answer.settings, call)
+            is Sent.Refused -> refused(answer.reason, call)
+            is Sent.Later -> later(answer.reason)
+        }
+    }
 
-                is Sent.Later -> {
-                    later(sent.reason)
-                    return
+    /**
+     * An answer's settings are kept for the next launch when the batch answered is of the running
+     * launch's release: kept under an older release (a batch a launch before left), they would have
+     * the next launch ask again.
+     */
+    private fun stored(settings: Settings, call: Call) {
+        when (call) {
+            is Call.Ask -> {
+                keep(settings)
+                settingsDue = false
+                // said once they are on the disk: vigil's own line comes before this launch has
+                // them, and a launch ended in between leaves the next one none
+                System.err.println(
+                    "vigil kept the settings it asked for: rate=${settings.rate} " +
+                        "threshold=${settings.threshold.rawValue}",
+                )
+            }
+
+            is Call.Send -> {
+                call.file.delete()
+                val of = call.batch.launch
+                if (of.version == launch.version && of.build == launch.build) keep(settings)
+            }
+        }
+    }
+
+    private fun refused(reason: String, call: Call) {
+        when (call) {
+            is Call.Ask -> {
+                // asked again at the next launch: this one's batches still go
+                settingsDue = false
+                append(Severity.WARN, "vigil.settings status=refused reason=$reason", null, now())
+            }
+
+            is Call.Send -> {
+                call.file.delete()
+                if (refusalsSaid.add(reason)) {
+                    append(Severity.WARN, "vigil.send status=refused reason=$reason", null, now())
                 }
             }
         }
-        failures = 0
     }
 
     /** vigil could not be reached: said once a streak, and sent again after a backoff. */
@@ -593,6 +637,21 @@ internal class Recorder(
         /** Android stamps a record with the same clock a moment after the exception. */
         const val CLOCK_SLACK_MS = 1_000L
         const val KEPT_STACK_MAX_AGE_MS = 24 * 60 * 60 * 1000L
+    }
+}
+
+/** A call of the API, which the recorder makes one at a time. */
+private sealed interface Call {
+    /** Vigil's answer, waited for as long as the network takes. */
+    fun answerOf(sender: Sender): Sent
+
+    class Ask(private val input: GetSettings.Input) : Call {
+        override fun answerOf(sender: Sender) = sender.ask(input)
+    }
+
+    /** The batch [file] holds: its answer alone deletes the file. */
+    class Send(val batch: SendRecords.Input, val file: File) : Call {
+        override fun answerOf(sender: Sender) = sender.send(batch)
     }
 }
 

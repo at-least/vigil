@@ -3,8 +3,15 @@
 package vigil.sdk
 
 import java.io.File
+import java.util.concurrent.CompletableFuture
 import java.util.concurrent.ExecutorService
+import java.util.concurrent.Executors
+import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.ScheduledExecutorService
+import java.util.concurrent.ScheduledThreadPoolExecutor
+import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.time.Instant
 import vigil.sdk.api.AndroidBuild
 import vigil.sdk.api.AndroidExit
@@ -28,13 +35,70 @@ import vigil.sdk.api.Settings
 internal fun File.names(): List<String> = checkNotNull(list()) { "$this is no folder" }.toList()
 
 /**
- * Ends the launches' threads, and waits until each has ended: one that still writes would write
- * into the test's folder as it is deleted.
+ * The two threads of a launch a test makes, as `Vigil.start` makes them. What [writing] is given
+ * once it has ended is dropped, as when a process died.
  */
-internal fun endAll(executors: List<ExecutorService>) {
-    executors.forEach { it.shutdownNow() }
-    executors.forEach {
-        check(it.awaitTermination(10, TimeUnit.SECONDS)) { "a launch's thread runs on" }
+internal class LaunchThreads(
+    val writing: ScheduledExecutorService =
+        ScheduledThreadPoolExecutor(1, ThreadPoolExecutor.DiscardPolicy()),
+) {
+    val sending: ExecutorService = Executors.newSingleThreadExecutor()
+
+    /**
+     * Ends both, a send under way too, and waits until each has ended: one that still writes would
+     * write into the test's folder as it is deleted. The one that writes ends first, as a send that
+     * is refused would stop its recorder, which deletes the operations running.
+     */
+    fun end() {
+        for (thread in listOf(writing, sending)) {
+            thread.shutdownNow()
+            check(thread.awaitTermination(10, TimeUnit.SECONDS)) { "a launch's thread runs on" }
+        }
+    }
+}
+
+/**
+ * A sender that answers a call when the test does, so a test sees what the recorder does while a
+ * send is under way.
+ */
+internal class HeldSender : Sender {
+    /**
+     * A call the recorder made and waits for the answer of: [batch] is null for a settings call.
+     */
+    class Held(val batch: SendRecords.Input?) {
+        internal val answered = CompletableFuture<() -> Sent>()
+
+        fun answer(sent: Sent) {
+            answered.complete { sent }
+        }
+
+        fun fail(thrown: Throwable) {
+            answered.complete { throw thrown }
+        }
+    }
+
+    private val made = LinkedBlockingQueue<Held>()
+    private val calls = AtomicInteger()
+
+    /** How many calls the recorder made. */
+    val count: Int
+        get() = calls.get()
+
+    /**
+     * The next call the recorder makes, or made and the test has not taken yet. It is waited for
+     * longer than any machine takes, and less than a test that waits for no end.
+     */
+    fun next(): Held =
+        checkNotNull(made.poll(60, TimeUnit.SECONDS)) { "the recorder made no call in 60 s" }
+
+    override fun send(batch: SendRecords.Input): Sent = held(Held(batch))
+
+    override fun ask(call: GetSettings.Input): Sent = held(Held(null))
+
+    private fun held(call: Held): Sent {
+        calls.incrementAndGet()
+        made.put(call)
+        return call.answered.get()()
     }
 }
 

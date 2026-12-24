@@ -4,7 +4,6 @@ import java.io.File
 import java.net.HttpURLConnection
 import java.net.URL
 import java.util.Properties
-import java.util.concurrent.Executors
 import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
@@ -69,7 +68,7 @@ class TraceTest {
 
     /** A launch as `Vigil.start` opens it, in which [work] runs, and whose tick then sends. */
     private fun <T> launch(dir: File, sender: Sender, work: (Recorder) -> T): T {
-        val executor = Executors.newSingleThreadScheduledExecutor()
+        val threads = LaunchThreads()
         try {
             val app =
                 Vigil.open(
@@ -85,12 +84,13 @@ class TraceTest {
                     sender,
                     System::currentTimeMillis,
                     { System.nanoTime() / 1_000_000 },
-                    executor,
+                    threads.writing,
+                    threads.sending,
                     pid = 1,
                 )
             return work(app).also { app.tickNow() }
         } finally {
-            endAll(listOf(executor))
+            threads.end()
         }
     }
 

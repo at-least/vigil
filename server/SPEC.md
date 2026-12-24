@@ -503,10 +503,10 @@ alone deletes it, but its bytes count. The Android SDK deletes the oldest batche
 after a send that failed and each time it would send while the backoff waits, so what it keeps has no bound while no
 send fails. The Swift SDK waits
 the backoff out by a monotonic clock, so a device's date set back holds no send up; the Android SDK waits by that
-date, and one set back holds its sends up for as long. The Swift SDK awaits vigil's answer beside the queue that
-writes: a line, an operation's begin and end and a MetricKit payload that come while a send is under way are on the
-disk before its answer (hazard 17), and a batch sealed meanwhile goes after it without waiting for the next tick. The
-Android SDK writes and sends on one thread, so what comes while a send is under way waits in memory for its answer.
+date, and one set back holds its sends up for as long. Each SDK awaits vigil's answer beside the queue or the thread
+that writes, one call at a time: a line, an operation's begin and end and a platform's report that come while a send is
+under way are on the disk before its answer (hazard 17), and a batch sealed meanwhile goes after it without waiting for
+the next tick.
 The SDKs' limit of a batch and
 ingest's body limit are one number (`batchLimitBytes` in VigilWire), on the body as sent and as inflated; a
 body past it is answered 400, since it will never fit, and the SDK drops it. The Swift SDK seals lines at `maxLinesPerBatch`, or sooner
@@ -682,8 +682,8 @@ unsent, its lines counted as a trim's are. A send HttpURLConnection refuses by t
 break, a permission) is a failed send, said once a streak, and a batch refused with 400 is deleted, said in a
 `vigil.send status=refused` line once a launch for each reason (a launch vigil refuses would otherwise send that line,
 refused in turn, at every tick), and a URL that is none or not http's or https's fails no
-`start`: every send waits; any other runtime exception on the SDK's thread (Android's, across IPC) stops recording for
-the launch with one line, as a disk failure does. A sealed batch file the SDK cannot decode is deleted unsent, said in
+`start`: every send waits; any other runtime exception on the SDK's thread that writes (Android's, across IPC), and
+whatever else the one that sends throws, stops recording for the launch with one line, as a disk failure does. A sealed batch file the SDK cannot decode is deleted unsent, said in
 a `vigil.send status=refused` line, and a settings call refused with 400 in a `vigil.settings status=refused` line
 (asked again at the next launch); the Android SDK says on `System.err` when the settings a launch asked for are on the
 disk, as the server's `settings: answered` comes before the install has them; a launch or line file it cannot decode is read as nothing, counted in the next
@@ -2257,8 +2257,11 @@ Each was met in the Go server this one replaces or in the Swift ports, but 16, w
     `Task.sleep`, which blocks no thread. It goes by those names: another call that blocks (`pthread_cond_wait`, a lock,
     a read to a file's end) it does not know. Held by the compiler, by that check (`swiftSDKWaits`), and by tests with a
     sender that does not answer until the test does (`whatIsLoggedBegunAndEndedWhileASendIsUnderWayIsOnTheDisk`,
-    `aPayloadReportedWhileASendIsUnderWayIsOnTheDiskAndGoesAfterIt`). The Android SDK has the hazard: its one thread
-    writes and sends (5.1).
+    `aPayloadReportedWhileASendIsUnderWayIsOnTheDiskAndGoesAfterIt`). In the Android SDK `Sender`'s calls block, and
+    the recorder has a thread for them alone, which hands each answer to the one that writes. Held by tests with such a
+    sender (`aCrashWhileASendIsUnderWayIsSentByTheNextLaunch`, `anOperationBegunWhileASendIsUnderWayIsOnTheDisk`,
+    `anExitReportedWhileASendIsUnderWayIsOnTheDiskAndGoesAfterIt`); no compiler and no check refuses a call of
+    `Sender`'s on the thread that writes.
 
 18. **A number from outside that an Int has no room for.** Swift ends the process where a Double that an Int cannot hold is
     made one, and a weight, a rate and an expectation are Doubles reckoned from what a caller sent. `Int(holding:)`

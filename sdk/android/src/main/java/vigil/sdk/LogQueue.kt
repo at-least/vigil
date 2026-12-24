@@ -46,7 +46,7 @@ internal const val BATCH_LIMIT_BYTES = 5L shl 20
  * process left are sealed by the next under the launch that wrote them, and the exit record of that
  * process is sent with them as its context.
  *
- * Not thread-safe: [Recorder] calls it from its executor's one thread.
+ * Not thread-safe: [Recorder] calls it from its writing thread alone.
  */
 internal class LogQueue(private val dir: File, private val maxBatchBytes: Long) {
     private val current = File(dir, "current.lines")
@@ -559,8 +559,8 @@ internal class LogQueue(private val dir: File, private val maxBatchBytes: Long) 
     }
 
     /**
-     * Deletes each batch past [maxBatchBytes], which vigil never takes (another SDK's), and returns
-     * what went.
+     * Deletes each batch past [maxBatchBytes], which vigil never takes, and returns what went: an
+     * older SDK's, as this one writes none, so it is asked for at the start alone.
      */
     fun dropPastCap(): Dropped {
         var dropped = Dropped()

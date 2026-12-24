@@ -8,8 +8,6 @@ import java.io.PrintStream
 import java.util.Locale
 import java.util.UUID
 import java.util.concurrent.CountDownLatch
-import java.util.concurrent.Executors
-import java.util.concurrent.ScheduledExecutorService
 import java.util.concurrent.ScheduledFuture
 import java.util.concurrent.ScheduledThreadPoolExecutor
 import java.util.concurrent.TimeUnit
@@ -44,14 +42,14 @@ class RecorderTest {
     @Volatile private var answer: Sent = storedAtOne
 
     @Volatile private var nowMs = 1_000_000L
-    private val executors = mutableListOf<ScheduledExecutorService>()
+    private val threads = mutableListOf<LaunchThreads>()
 
     /** A launch of the app over the one directory: a second call is the next launch. */
     private fun launch(
         version: String,
-        executor: ScheduledExecutorService = Executors.newSingleThreadScheduledExecutor(),
+        own: LaunchThreads = LaunchThreads(),
     ): Recorder {
-        executors += executor
+        threads += own
         return Recorder(
             dir,
             launchOf(version).copy(deviceModel = "M511CD", installID = INSTALL),
@@ -61,7 +59,8 @@ class RecorderTest {
             },
             { nowMs },
             { nowMs },
-            executor,
+            own.writing,
+            own.sending,
             PID,
             null,
             null,
@@ -94,7 +93,7 @@ class RecorderTest {
     fun restoreSystemErrAndEndTheLaunches() {
         System.setErr(systemErr)
         dir.setWritable(true)
-        endAll(executors)
+        threads.forEach { it.end() }
     }
 
     /**
@@ -175,15 +174,15 @@ class RecorderTest {
         recorder.log(Severity.ERROR, "order 0 failed", null, pay)
         recorder.log(Severity.ERROR, "order 1 failed", null, pay)
         recorder.drain(5_000)
+        threads.last().end()
         val load = JVMSite(listOf(JVMFrame("shop.Checkout", "load", "Checkout.kt", 30)))
-        val killedThread = Executors.newSingleThreadScheduledExecutor()
-        val killed = launch("219", killedThread)
+        val killed = launch("219")
         killed.start()
         killed.log(Severity.ERROR, "no profile", null, load)
         killed.log(Severity.ERROR, "no profile again", null, load)
         // no tick, no drain: the process is killed once its thread wrote what it was given
-        killedThread.submit {}.get()
-        killedThread.shutdownNow()
+        killed.settle()
+        threads.last().end()
         answer = storedAtOne
         val next = launch("219")
         next.start()
@@ -236,7 +235,7 @@ class RecorderTest {
         // the start's batch, sent at start
         answer = Sent.Refused("release is required")
         recorder.start()
-        recorder.drain(5_000)
+        recorder.settle()
         answer = storedAtOne
         info("op=nav to=login")
         recorder.tickNow()
@@ -263,7 +262,7 @@ class RecorderTest {
     fun aLaunchVigilRefusesStopsSending() {
         answer = Sent.Refused("release is required")
         recorder.start()
-        recorder.drain(5_000)
+        recorder.settle()
         repeat(4) { recorder.tickNow() }
         assertEquals("the start's batch, then its refusal's line", 2, sent.size)
     }
@@ -277,7 +276,7 @@ class RecorderTest {
     fun aDiskFailureStopsTheRecorderForTheLaunchWithOneLine() {
         recorder.start()
         info("op=nav to=login")
-        recorder.drain(5_000)
+        recorder.settle()
         assertEquals("the start, sent at once", 1, sent.size)
         dir.setWritable(false)
         recorder.tickNow()
@@ -328,8 +327,8 @@ class RecorderTest {
     @Test
     fun anInstallIdThatCannotBeKeptStopsTheRecorderWithOneLine() {
         val file = folder.newFile("not-a-directory")
-        val executor = Executors.newSingleThreadScheduledExecutor()
-        executors += executor
+        val own = LaunchThreads()
+        threads += own
         val launch = { id: String, _: Sampling -> launchOf("219", installID = id) }
         val broken =
             Vigil.open(
@@ -338,7 +337,8 @@ class RecorderTest {
                 senderOf { error("sent") },
                 { nowMs },
                 { nowMs },
-                executor,
+                own.writing,
+                own.sending,
                 PID,
             )
         UUID.fromString(broken.installId)
@@ -423,7 +423,7 @@ class RecorderTest {
     fun aKilledLaunchsLinesAreSentUnderItsReleaseAndTheNextSaysTheTailWasCut() {
         recorder.start()
         info("op=nav to=login")
-        recorder.drain(5_000)
+        recorder.settle()
         File(dir, "current.lines").appendBytes("{\"at".toByteArray())
 
         val next = launch("220")
@@ -564,6 +564,7 @@ class RecorderTest {
         val nested = "[".repeat(65) + "]".repeat(65)
         File(dir, "%013d-0001-1-0-0-x.batch".format(Locale.ROOT, 1)).writeText("""{"x":$nested}""")
         recorder.start()
+        recorder.settle()
         info("op=nav to=login")
         recorder.tickNow()
         val ring =
@@ -621,38 +622,6 @@ class RecorderTest {
         assertTrue("${body.length} bytes", body.toByteArray().size <= BATCH_LIMIT_BYTES)
     }
 
-    /**
-     * An exception the platform throws on the recorder's thread (a header or a permission
-     * HttpURLConnection refuses) stops the recorder for the launch with one line, as a disk failure
-     * does, rather than silently ending its tick.
-     */
-    @Test
-    fun aRuntimeExceptionStopsTheRecorderWithOneLine() {
-        val executor = Executors.newSingleThreadScheduledExecutor()
-        executors += executor
-        val throwing =
-            Recorder(
-                dir,
-                launchOf("219"),
-                senderOf(ask = { throw SecurityException("no INTERNET") }) {
-                    throw SecurityException("no INTERNET")
-                },
-                { nowMs },
-                { nowMs },
-                executor,
-                PID,
-                null,
-                null,
-            )
-        throwing.start()
-        throwing.tickNow()
-        throwing.tickNow()
-        assertEquals(
-            listOf("vigil stopped recording: java.lang.SecurityException: no INTERNET"),
-            errLines(),
-        )
-    }
-
     @Test
     fun startSchedulesTheTickEvery30Seconds() {
         class Scheduled(
@@ -674,13 +643,14 @@ class RecorderTest {
                     return super.schedule({}, 0, TimeUnit.SECONDS)
                 }
             }
-        val scheduling = launch("219", executor)
+        val scheduling = launch("219", LaunchThreads(writing = executor))
         scheduling.start()
         scheduling.log(Severity.INFO, "op=app action=start", null, null)
         val tick = scheduled.single()
         assertEquals(listOf(30L, 30L), listOf(tick.initialDelay, tick.delay))
         assertEquals(TimeUnit.SECONDS, tick.unit)
         executor.submit(tick.command).get()
+        scheduling.settle()
         assertEquals(
             "what is scheduled sends the lines",
             listOf(listOf("op=app action=start")),
@@ -693,7 +663,7 @@ class RecorderTest {
     fun aLinesTimeIsWhenTheAppLoggedIt() {
         recorder.start()
         val busy = CountDownLatch(1)
-        executors.first().execute { busy.await() }
+        threads.first().writing.execute { busy.await() }
         info("op=nav to=login")
         nowMs += 5_000
         busy.countDown()
@@ -707,7 +677,7 @@ class RecorderTest {
     @Test
     fun drainWaitsUntilTheLinesLoggedSoFarAreOnTheDisk() {
         recorder.start()
-        executors.first().execute { Thread.sleep(200) }
+        threads.first().writing.execute { Thread.sleep(200) }
         info("vigil.crash thread=main")
         recorder.drain(10_000)
         assertTrue(
@@ -721,7 +691,7 @@ class RecorderTest {
     fun drainReturnsAtItsTimeoutWhenTheRecorderIsBusy() {
         recorder.start()
         val busy = CountDownLatch(1)
-        executors.first().execute { busy.await() }
+        threads.first().writing.execute { busy.await() }
         info("vigil.crash thread=main")
         recorder.drain(50)
         assertEquals("the recorder was still busy when drain returned", 1L, busy.count)

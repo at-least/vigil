@@ -1,0 +1,272 @@
+@file:OptIn(kotlin.time.ExperimentalTime::class)
+
+package vigil.sdk
+
+import java.io.ByteArrayOutputStream
+import java.io.File
+import java.io.IOException
+import java.io.PrintStream
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import org.junit.rules.Timeout
+import vigil.sdk.Vigil.Severity
+import vigil.sdk.api.SendRecords
+
+/**
+ * What the recorder does while a call to vigil is under way, whose answer comes when the test says.
+ */
+class SendUnderWayTest {
+    /** The test's own folder, deleted with all it holds at its end, passed or failed. */
+    @get:Rule val folder: TemporaryFolder = TemporaryFolder.builder().assureDeletion().build()
+
+    /** A call that no test answers would otherwise be waited for without end. */
+    @get:Rule val timeout: Timeout = Timeout.seconds(120)
+
+    private val dir: File
+        get() = folder.root
+
+    private val threads = mutableListOf<LaunchThreads>()
+    private val held = HeldSender()
+
+    @Volatile private var nowMs = 1_000_000L
+
+    /**
+     * A sampled launch of the app over the one directory: a second call is the next launch. It
+     * keeps no settings, so it asks for them first.
+     */
+    private fun launch(pid: Long = 1, sender: Sender = held): Recorder {
+        val own = LaunchThreads()
+        threads += own
+        return Recorder(
+            dir,
+            launchOf("219"),
+            sender,
+            { nowMs },
+            { nowMs },
+            own.writing,
+            own.sending,
+            pid,
+            null,
+            null,
+        )
+    }
+
+    private val systemErr = System.err
+    private val err = ByteArrayOutputStream()
+
+    init {
+        System.setErr(PrintStream(err, true))
+    }
+
+    @After
+    fun restoreSystemErrAndEndTheLaunches() {
+        System.setErr(systemErr)
+        threads.forEach { it.end() }
+    }
+
+    private fun errLines() = err.toString().lines().filter { it.isNotEmpty() }
+
+    /** The batches in the folder, as a send would read them. */
+    private fun queued(): List<SendRecords.Input> {
+        val queue = LogQueue(dir, BATCH_LIMIT_BYTES)
+        return queue.batches().map { checkNotNull(queue.read(it)) }
+    }
+
+    /**
+     * Ends the launch as its process dies, the call under way unanswered, and returns what the next
+     * launch sends.
+     */
+    private fun sentByTheNextLaunch(): List<SendRecords.Input> {
+        threads.last().end()
+        val sent = mutableListOf<SendRecords.Input>()
+        val next =
+            launch(
+                pid = 2,
+                sender =
+                    senderOf { batch ->
+                        sent += batch
+                        storedAtOne
+                    },
+            )
+        next.start()
+        next.tickNow()
+        return sent
+    }
+
+    /**
+     * A crash's line is on the disk as its drain returns, whatever is being sent, and before
+     * Android 11 its logged error with it, the one report such a crash leaves. The wait here is
+     * longer than the crash handler's, so a slow machine fails nothing.
+     */
+    @Test
+    fun aCrashWhileASendIsUnderWayIsSentByTheNextLaunch() {
+        val crashing = launch()
+        crashing.start()
+        held.next()
+        val e = IllegalStateException("cart was null")
+        val site = Vigil.crashSiteOf(e, exitRecords = false)
+        crashing.log(Severity.FATAL, "vigil.crash thread=main", e, site)
+        crashing.drain(10_000)
+        val sent = sentByTheNextLaunch()
+        assertEquals(
+            listOf("vigil.crash thread=main"),
+            sent.flatMap { it.logs }.map { it.message.lines().first() },
+        )
+        assertEquals(
+            listOf("vigil.crash thread=main"),
+            sent.flatMap { it.loggedErrors }.map { it.message },
+        )
+    }
+
+    /**
+     * An operation begun while a send is under way is a failure at the next start, one ended none.
+     */
+    @Test
+    fun anOperationBegunWhileASendIsUnderWayIsOnTheDisk() {
+        val killed = launch()
+        killed.start()
+        held.next()
+        killed.begin("checkout", emptyMap())
+        killed.begin("sync", emptyMap()).end()
+        killed.drain(10_000)
+        assertEquals(
+            listOf("sync" to null, "checkout" to "not ended"),
+            sentByTheNextLaunch().flatMap { it.operations }.map { it.name to it.reason },
+        )
+    }
+
+    /**
+     * An exit record reported while a send is under way is on the disk before the answer, and goes
+     * after it with no tick in between.
+     */
+    @Test
+    fun anExitReportedWhileASendIsUnderWayIsOnTheDiskAndGoesAfterIt() {
+        val recorder = launch()
+        recorder.start()
+        val ask = held.next()
+        recorder.reportExits { listOf(exitOf(7, nowMs, reason = 4)) }
+        recorder.drain(10_000)
+        assertEquals(listOf(emptyList(), listOf(7L)), queued().map { b -> b.exits.map { it.pid } })
+        ask.answer(storedAtOne)
+        val start = held.next()
+        assertEquals(true, start.batch?.launchStart)
+        start.answer(storedAtOne)
+        val exit = held.next()
+        assertEquals(listOf(7L), exit.batch?.exits?.map { it.pid })
+        exit.answer(storedAtOne)
+        recorder.settle()
+        assertEquals(emptyList<SendRecords.Input>(), queued())
+    }
+
+    /**
+     * One call at a time: a tick while one is under way makes its batch and leaves the sending to
+     * the call, whose answer alone deletes the file it sent; no batch is sent twice.
+     */
+    @Test
+    fun aTickWhileASendIsUnderWaySealsAndLeavesTheSendingToIt() {
+        val recorder = launch()
+        recorder.start()
+        held.next().answer(storedAtOne)
+        val start = held.next()
+        for (message in listOf("nav login", "nav home")) {
+            recorder.log(Severity.INFO, message, null, null)
+            recorder.tickWrites()
+        }
+        assertEquals(
+            listOf(emptyList(), listOf("nav login"), listOf("nav home")),
+            queued().map { b -> b.logs.map { it.message } },
+        )
+        start.answer(storedAtOne)
+        for (message in listOf("nav login", "nav home")) {
+            val sent = held.next()
+            assertEquals(listOf(message), sent.batch?.logs?.map { it.message })
+            sent.answer(storedAtOne)
+        }
+        recorder.settle()
+        assertEquals("the settings, the start and the two lines, once each", 4, held.count)
+        assertEquals(emptyList<SendRecords.Input>(), queued())
+    }
+
+    /**
+     * An answer that comes after a disk failure stopped the recorder does nothing: the batch stays
+     * for the next launch, no settings are kept and nothing more is sent.
+     */
+    @Test
+    fun anAnswerAfterTheRecorderStoppedDoesNothing() {
+        val recorder = launch()
+        recorder.start()
+        held.next().answer(storedAtOne)
+        val start = held.next()
+        recorder.reportExits { listOf(exitOf(7, nowMs, reason = 4)) }
+        recorder.stop(IOException("No space left on device"))
+        recorder.drain(10_000)
+        start.answer(Sent.Stored(settingsOf(0.5)))
+        recorder.settle()
+        assertEquals(listOf(true, false), queued().map { it.launchStart })
+        assertEquals(
+            "the settings call's answer, before the stop",
+            1.0,
+            KeptSettings.read(dir)?.settings?.rate,
+        )
+        assertEquals(2, held.count)
+        assertEquals(
+            listOf(
+                "vigil kept the settings it asked for: rate=1.0 threshold=error",
+                "vigil stopped recording: java.io.IOException: No space left on device",
+            ),
+            errLines(),
+        )
+    }
+
+    /**
+     * What the platform throws on the thread that sends (Android's, across IPC) stops the recorder
+     * for the launch with one line, as a disk failure does, and leaves the thread to end no app: an
+     * error that is no exception too, as a batch of megabytes can meet.
+     */
+    @Test
+    fun whatIsThrownOnTheSendingThreadStopsTheRecorderWithOneLine() {
+        for (thrown in listOf(SecurityException("no INTERNET"), OutOfMemoryError("a batch"))) {
+            err.reset()
+            val recorder = launch()
+            recorder.start()
+            held.next().fail(thrown)
+            recorder.settle()
+            recorder.tickNow()
+            assertEquals(listOf("vigil stopped recording: $thrown"), errLines())
+        }
+        assertEquals("nothing is sent after the stop", 2, held.count)
+    }
+
+    /**
+     * A failure's backoff holds for the settings call and the batches alike, one sealed while the
+     * failing call was under way too.
+     */
+    @Test
+    fun aSettingsCallThatFailsHoldsBackItselfAndTheBatches() {
+        val recorder = launch()
+        recorder.start()
+        val ask = held.next()
+        recorder.reportExits { listOf(exitOf(7, nowMs, reason = 4)) }
+        recorder.drain(10_000)
+        ask.answer(Sent.Later("offline"))
+        recorder.settle()
+        nowMs += 29_999
+        recorder.tickNow()
+        assertEquals("nothing is sent inside the backoff", 1, held.count)
+        nowMs += 1
+        recorder.tickWrites()
+        val again = held.next()
+        assertEquals("the settings call again", null, again.batch)
+        again.answer(storedAtOne)
+        for (pids in listOf(emptyList(), listOf(7L))) {
+            val sent = held.next()
+            assertEquals(pids, sent.batch?.exits?.map { it.pid })
+            sent.answer(storedAtOne)
+        }
+        recorder.settle()
+        assertEquals(4, held.count)
+    }
+}
