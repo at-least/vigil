@@ -222,8 +222,9 @@ one after it. Of a batch of 200 lines and 60 operations, stored beside 300,000 l
   hold as many as one may (5.3). Which of them the project has a file of is asked of `symbol_files` by each key when
   `status` or a setup item is read, and stored nowhere: SQL gives the first `maxGaps` missing of each release and whether it
   lacks more, and reads its ids no further, so an answer says "at least" there. A call reads them of a service's newest
-  `maxReleasesRead` releases that are registered or a server's (`releases_registered`) and of as many that nobody registered
-  (`releases_unregistered_by_day`), of those that a call named in the kept days, and says how many older ones it did not read: any copy of an app may name the most ids of
+  `maxReleasesRead` releases that are registered or a server's (`releases_registered`) and of as many that nobody registered,
+  the live ones first (`releases_unregistered_by_day`), of those that a call named in the kept days, and says how many older ones it
+  did not read, but for a server's that no call named since its newest deploy's day, as that replaced them: any copy of an app may name the most ids of
   each of the most new releases of every day, and keep them all from the sweep (6.3), as every
   call that names one again renews its day. What renews it cannot be its own installs' calls alone: a plain call names any
   release as its own, and an exit record of a build whose last own launch is nearly the kept days ago would leave its crash

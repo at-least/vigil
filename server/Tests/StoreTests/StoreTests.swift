@@ -1769,7 +1769,10 @@ private func files(_ ids: ClosedRange<Int>) -> [DebugID] {
         releasesUnreadQuery(of: shop, newest: 2, keptFrom: 1),
         [
           "SCAN CONSTANT ROW",
-          "SEARCH releases USING COVERING INDEX releases_registered (service_id=? AND seen_day>?)",
+          "SEARCH releases USING INDEX releases_registered (service_id=? AND seen_day>?)",
+          "SCAN (subquery-1)",
+          "SEARCH releases USING COVERING INDEX releases_registered (service_id=?)",
+          "SEARCH deploys USING INDEX sqlite_autoindex_deploys_1 (release_id=?)",
           "SEARCH releases USING INDEX releases_unregistered_by_day (service_id=?)",
         ]
       ),

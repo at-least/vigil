@@ -92,7 +92,9 @@ public struct WorkAnswer: Sendable {
       let none = "no finding" + (after.map { " after \($0.rawValue)" } ?? "")
       let words =
         "\(none) \(isOfAll ? "exists" : "is open")"
-        + (setup.isEmpty ? " and no release step left a gap" : "")
+        + (setup.isEmpty
+          ? " and no release step\(releasesUnread > 0 ? " of the releases read" : "") left a gap"
+          : "")
         + (after == nil ? "" : ": vigil findings\(all) reads from the first")
       if setup.isEmpty {
         answer.remark("no data: \(words)")

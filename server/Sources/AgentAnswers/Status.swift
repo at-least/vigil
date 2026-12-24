@@ -163,7 +163,7 @@ private func statusAnswer(_ status: ServerStatus, asked: String?, shortened: [St
   // of every project these are never cut, as a project past the bound is a line of its own instead
   let unshown = ", and no call answers the rest"
   answer.add(
-    "standing", lines.map(StandingLine.init),
+    "standing", lines.map { StandingLine($0, areReleasesUnread: status.releasesUnread > 0) },
     [
       .own("line") { $0.name }, .own("project") { $0.place?.project },
       .own("service") { $0.place?.service },
@@ -472,7 +472,7 @@ private struct StandingLine {
   var names: [String] = []
   var words: String
 
-  init(_ line: StatusLine) {
+  init(_ line: StatusLine, areReleasesUnread: Bool) {
     switch line {
     case .reportsWaiting(let reports, let oldestAt):
       name = "reportsWaiting"
@@ -537,7 +537,10 @@ private struct StandingLine {
               : "")
           : ", \(atLeast)\(unread.awaited) still missing: vigil brief --id \(setupPrefix)\(place.project) lists "
             + "those among the first \(maxDebugIDsPerRelease) debug ids of their release, each with its step, as many as a "
-            + "brief holds")
+            + "brief holds"
+            + (areReleasesUnread
+              ? ", but for a release that was not read for gaps, whose files no call lists with their steps"
+              : ""))
         + (unread.newestUnreadable.map {
           ". A file that was there could not be read, and until that is mended it may leave its release's later crashes "
             + "unread too: vigil report --id \($0.rawValue), the newest error it left unread, says why (does_not_parse, "

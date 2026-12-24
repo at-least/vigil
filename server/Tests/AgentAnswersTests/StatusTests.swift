@@ -669,7 +669,8 @@ private func row(_ deploy: ComparedDeploy) -> [String] {
   #expect(
     said(5_800).contains(
       "; gaps are read of the newest 200 releases of a service that are registered or a server's and of the newest 200 that "
-        + "nobody registered: 5800 older ones are not read, so what they lack is in no gap"),
+        + "nobody registered: 5800 older ones are not read, so what they lack is in no gap, and no "
+        + "unregistered or tooManyDebugIDs line names them"),
     "\(said(5_800))")
   #expect(!said(0).contains("gaps are read"))
 }

@@ -203,8 +203,8 @@ public struct ProductionRelease: Equatable, Sendable {
 
 /// Which of a service's releases `ReadTx.productionReleases` reads.
 public enum ReleasesAsked: Sendable {
-  /// The newest so many that a release step registered or that are a server's, and as many that nobody registered, of those
-  /// that a call named on the day `keptFrom` or later.
+  /// The newest so many that a release step registered or that are a server's, and as many that nobody registered, the live
+  /// ones first, as a made-up one needs installs to be one, of those that a call named on the day `keptFrom` or later.
   case newest(Int, keptFrom: Int64)
   case named([ReleaseName])
 }
@@ -231,7 +231,8 @@ extension ReadTx {
     }
   }
 
-  /// How many releases of the service `.newest(most, keptFrom:)` does not read of those named since.
+  /// How many releases of the service `.newest(most, keptFrom:)` does not read of those named since, but for those of a
+  /// server that no call named since the day of its newest deploy, which replaced them on every machine.
   public func releasesUnread(of service: ServiceID, newest most: Int, keptFrom: Int64) throws -> Int
   {
     try db.value(releasesUnreadQuery(of: service, newest: most, keptFrom: keptFrom)) ?? 0
@@ -247,7 +248,8 @@ func releasesAsked(_ asked: ReleasesAsked, of service: ServiceID) throws -> SQL 
       AND service_id = \(service.rawValue) AND seen_day >= \(keptFrom) ORDER BY id DESC LIMIT \(most))
     UNION ALL
     SELECT id FROM (SELECT id FROM releases INDEXED BY releases_unregistered_by_day WHERE \(sql: isUnregistered)
-      AND service_id = \(service.rawValue) AND seen_day >= \(keptFrom) ORDER BY made_day DESC, id DESC LIMIT \(most))
+      AND service_id = \(service.rawValue) AND seen_day >= \(keptFrom) ORDER BY live_at IS NULL, made_day DESC, id DESC
+      LIMIT \(most))
     """
   case .named(let names):
     """
@@ -261,8 +263,12 @@ func releasesAsked(_ asked: ReleasesAsked, of service: ServiceID) throws -> SQL 
 /// The read of `ReadTx.releasesUnread`.
 func releasesUnreadQuery(of service: ServiceID, newest most: Int, keptFrom: Int64) -> SQL {
   """
-  SELECT MAX(0, (SELECT COUNT(*) FROM releases INDEXED BY releases_registered WHERE \(sql: isRegisteredOrAServers)
-    AND service_id = \(service.rawValue) AND seen_day >= \(keptFrom)) - \(most))
+  SELECT (SELECT COUNT(*) FROM (SELECT build, seen_day FROM releases INDEXED BY releases_registered
+    WHERE \(sql: isRegisteredOrAServers) AND service_id = \(service.rawValue) AND seen_day >= \(keptFrom)
+    ORDER BY id DESC LIMIT -1 OFFSET \(most))
+    WHERE build <> '' OR seen_day >= (SELECT MAX(deploys.at) / 86400000000 FROM releases INDEXED BY releases_registered
+      JOIN deploys ON deploys.release_id = releases.id
+      WHERE \(sql: isRegisteredOrAServers) AND releases.service_id = \(service.rawValue)))
   + MAX(0, (SELECT COUNT(*) FROM releases INDEXED BY releases_unregistered_by_day WHERE \(sql: isUnregistered)
     AND service_id = \(service.rawValue) AND seen_day >= \(keptFrom)) - \(most))
   """

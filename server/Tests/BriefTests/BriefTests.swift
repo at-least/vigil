@@ -1409,7 +1409,8 @@ func operationBrief(sampling sample: Sample) -> Brief {
   #expect(
     markdown.contains(
       "None.\n\nGaps are read of the newest 200 releases of a service that are registered or a server's and of the newest "
-        + "200 that nobody registered: 3 older ones are not read, so what they lack is in no gap.\n\n## Next\n\n"
+        + "200 that nobody registered: 3 older ones are not read, so what they lack is in no gap, and no unregistered or "
+        + "tooManyDebugIDs line names them.\n\n## Next\n\n"
         + "Nothing of the releases read: no symbol file is missing"), "\(markdown)")
 }
 

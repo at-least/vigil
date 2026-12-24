@@ -237,11 +237,21 @@ private func answer(
     full.contains(
       "; a setup item of 0 gaps has a release that holds as many debug ids as vigil keeps, so a file may be missing that is "
         + "in no gap: its tooManyDebugIDs line in vigil status names the release"), "\(full)")
-  #expect(full.contains(": 1 older one is not read, so what it lacks is in no gap"), "\(full)")
+  #expect(
+    full.contains(
+      ": 1 older one is not read, so what it lacks is in no gap, and no unregistered or tooManyDebugIDs line names it;"
+    ),
+    "\(full)")
   let more = answer([], setup: [.init(project: "shop", gaps: 21, isAtLeast: true)]).text
   #expect(more.contains("\nsetup-shop shop 21+"), "\(more)")
   #expect(more.contains("; 12+ is at least 12, "), "\(more)")
   #expect(!more.contains("a setup item of 0 gaps"))
+  // of the releases that were not read nobody knows
+  let unread = answer([], unread: 1).text
+  #expect(
+    unread.contains(
+      "; no data: no finding is open and no release step of the releases read left a gap"),
+    "\(unread)")
   for text in [full, more] {
     #expect(!text.contains("no release step left a gap"), "\(text)")
   }

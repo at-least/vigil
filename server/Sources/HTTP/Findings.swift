@@ -82,7 +82,8 @@ extension Routes {
           + "or the missing registration arrives, an app's also at the app's next deploy, or once no call has named its release "
           + "for \(keptDays) days, until one does; register only a release you made, "
           + "as anyone who has the app can send a made-up version, which needs nothing. While a release holds as many debug "
-          + "ids as vigil keeps, the item stays until no call has named that release for a week",
+          + "ids as vigil keeps, the item stays until no call has named that release for a week, or sooner where so many "
+          + "newer ones come that it is not read for gaps",
         parameter: "id")
     case .refused(let refusal):
       APIError(status: .conflict, code: .state, detail: words(refusal), parameter: "id")

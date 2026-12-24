@@ -51,5 +51,5 @@ public func unreadReleasesWords(_ count: Int) -> String? {
   return
     "gaps are read of the newest \(maxReleasesRead) releases of a service that are registered or a server's and of the newest "
     + "\(maxReleasesRead) that nobody registered: \(counted(count, "older one")) \(count == 1 ? "is" : "are") not read, so what "
-    + "\(count == 1 ? "it lacks" : "they lack") is in no gap"
+    + "\(count == 1 ? "it lacks" : "they lack") is in no gap, and no unregistered or tooManyDebugIDs line names \(count == 1 ? "it" : "them")"
 }
