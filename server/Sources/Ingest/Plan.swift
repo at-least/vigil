@@ -587,7 +587,7 @@ private func planExit(_ exit: AndroidExit, instance: String, launchRelease: Rele
 private func planDiagnostic(_ payloadJSON: String, launchRelease: ReleaseName) -> PlannedReport? {
   // JSON written in the batch's: a mark it wrote as an escape is none in the batch
   let body = withoutLongMarkRuns(inJSON: Data(payloadJSON.utf8))
-  var budget = WorkBudget(reading: body.count)
+  var budget = WorkBudget(decodingJSON: body.count)
   let read = release(ofDiagnostic: body, budget: &budget)
   let named: ReleaseName
   switch read {

@@ -1353,9 +1353,9 @@ none).
   diagnostics names, each read by itself. Where the crash's could not be read, or the payload could not, or it has no crash and
   names no release where one could not be read, nobody knows whose it is: it is stored under the release that sent it, the
   journal's `ingest: stored` counts it (`releases_unread`), and the worker leaves it `raw(notAMetricKitPayload)`, so it is no
-  crash of that release. What the decoder holds of a payload is drawn (`bytesPerJSONByteDecoded`), which leaves one readable
-  up to 4 MiB of the 5 that a batch may bring: those seen are of 20 and 30 KB. A longer one is `raw(tooMuchWork)`, its
-  release unread too.
+  crash of that release. What the decoder holds of a payload is drawn (`bytesPerJSONByteDecoded`), and its budget
+  (`WorkBudget(decodingJSON:)`) has it for the longest that a batch may bring: the worker holds that for one report at a time,
+  before it reads a symbol file, and it is a ninth of what it may hold then (`maxBytes`). Those seen are of 20 and 30 KB.
 - A logged error is read as one exception: its type is its severity, its message the instance's, its frames its site,
   a Swift site (an app's or a server's) one frame that needs no symbol file and a JVM site's frames retraced as a
   Java stack's (a missing mapping leaves it unsymbolicated, as a crash's).
@@ -1936,7 +1936,8 @@ Each was met in the Go server this one replaces or in the Swift ports, but 16, w
     bytes it holds of what it reads and makes of it (a section's copy, a decoded name, a row of a table; what it holds no
     longer it gives back, `letGo`) and the steps of its
     loops: `WorkBudget(reading:)` gives `baseBytes` and `baseSteps`, and `bytesPerByteRead` and
-    `stepsPerByteRead` for each byte read, and never more bytes than `maxBytes` nor more steps than `maxSteps`; what real files take of them, and how large a file
+    `stepsPerByteRead` for each byte read, or `bytesPerJSONByteDecoded` in place of the first for a report's body, which is JSON
+    (`WorkBudget(decodingJSON:)`), and never more bytes than `maxBytes` nor more steps than `maxSteps`; what real files take of them, and how large a file
     they leave readable, stands beside those numbers. One file at the rates measured passes `maxBytes` first, and so do a
     report's files together: these come to `maxSteps` first only where their tables hold little, as the steps of one that
     was read stay spent. A spent budget throws `TooMuchWork`: the upload answers 400,

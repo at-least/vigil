@@ -133,8 +133,8 @@ private struct NamedRelease: Decodable {
   }
 }
 
-/// Decodes a payload, and draws what the decoder holds of it meanwhile; nil where it is none of the type. A payload of up to
-/// 4 MiB is within the budget of its size, at `bytesPerJSONByteDecoded`; those seen are of 20 and 30 KB.
+/// Decodes a payload, and draws what the decoder holds of it meanwhile, which the budget of a payload has
+/// (`WorkBudget(decodingJSON:)`); nil where it is none of the type. Those seen are of 20 and 30 KB.
 private func decoded<Read: Decodable>(_: Read.Type, _ body: Data, budget: inout WorkBudget)
   throws(TooMuchWork) -> Read?
 {

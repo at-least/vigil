@@ -23,6 +23,16 @@ public struct WorkBudget: Sendable {
       steps: min(maxSteps, saturating(baseSteps, plus: count, times: stepsPerByteRead)))
   }
 
+  /// The budget of reading `count` bytes of JSON, as a report's body is, that JSONDecoder decodes whole: what it holds of
+  /// them (`bytesPerJSONByteDecoded`) in place of `bytesPerByteRead`. The longest that a batch can bring, 5 MiB, takes 160
+  /// MiB to decode, which the worker holds for one report at a time and before it reads a symbol file, where it may hold
+  /// `maxBytes`.
+  public init(decodingJSON count: Int) {
+    self.init(
+      bytes: min(maxBytes, saturating(baseBytes, plus: count, times: bytesPerJSONByteDecoded)),
+      steps: WorkBudget(reading: count).stepsLimit)
+  }
+
   /// The budget of reading `count` bytes that are held while they are read, as an upload's body is: they and what is made
   /// of them hold no more than `sharing` together.
   public init(readingHeld count: Int, sharing: Int) {

@@ -55,7 +55,7 @@ extension Service {
     do {
       guard !isGivenUp else { throw Unresolved.neverEnded }
       let body = try readFile(.body, waiting.blobKey, blobs.read)
-      var budget = WorkBudget(reading: body.count)
+      var budget = WorkBudget(decodingJSON: body.count)
       let sent = try Reports.read(waiting.kind, body: body, budget: &budget)
       // a platform's binary is never answered by an upload: a file of its id, uploaded by mistake, names no frame, so
       // a frame of the platform's is the same in every report; so is a declared symbol-less binary's

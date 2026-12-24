@@ -26,7 +26,7 @@ func exit(
 
 /// `Reports.read` within the budget of the body's size, as the worker reads it.
 func readReport(_ kind: ReportKind, body: Data) throws(Unresolved) -> SentReport {
-  var budget = WorkBudget(reading: body.count)
+  var budget = WorkBudget(decodingJSON: body.count)
   return try Reports.read(kind, body: body, budget: &budget)
 }
 
@@ -347,17 +347,20 @@ func payload(depth: Int) -> Data {
   }
 }
 
-/// What the decoder holds of a payload is drawn, so one past 4 MiB is refused, some 130 times the largest seen; the most
-/// that a batch brings is 5 MiB.
-@Test func aPayloadIsReadToFourMiB() throws {
+/// What the decoder holds of a payload is drawn, and the budget of a payload has it: the longest that a batch can bring is
+/// read as the shortest is, the worker holding what it takes for one report at a time.
+@Test func thePayloadOfAWholeBatchIsRead() throws {
   func payload(of count: Int) -> Data {
-    let (head, tail) = (#"{"crashDiagnostics":[],"padding":""#, #""}"#)
+    let (head, tail) = (#"{"crashDiagnostics":[{}],"padding":""#, #""}"#)
     return Data(
       (head + String(repeating: "a", count: count - head.utf8.count - tail.utf8.count) + tail).utf8)
   }
-  #expect(try readReport(.metricKitDiagnostic, body: payload(of: 4 << 20)).outcome == .other)
+  #expect(
+    try readReport(.metricKitDiagnostic, body: payload(of: batchLimitBytes)).outcome == .crash)
+  let short = payload(of: 100)
+  var budget = WorkBudget(bytes: 100 * bytesPerJSONByteDecoded - 1, steps: maxSteps)
   #expect(throws: Unresolved.tooMuchWork) {
-    try readReport(.metricKitDiagnostic, body: payload(of: 4 << 20 + 1))
+    try Reports.read(.metricKitDiagnostic, body: short, budget: &budget)
   }
 }
 

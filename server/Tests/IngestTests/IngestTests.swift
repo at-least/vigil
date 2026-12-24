@@ -746,6 +746,23 @@ func operation(
   }
 }
 
+/// The longest payload that a batch can bring is read for its release, as the worker reads it for its crash.
+@Test func thePayloadOfAWholeBatchNamesItsRelease() throws {
+  let (head, tail) = (
+    #"{"crashDiagnostics":[{"diagnosticMetaData":{"appVersion":"1.3.9","appBuildVersion":"200"}}],"padding":""#,
+    #""}"#
+  )
+  let padding = String(
+    repeating: "a", count: batchLimitBytes - head.utf8.count - tail.utf8.count)
+  var batch = iosBatch()
+  batch.records = [
+    .metricKitDiagnostic(API.MetricKitDiagnostic(payloadJSON: head + padding + tail))
+  ]
+  let planned = try plan(batch)
+  #expect(planned.releasesUnread == 0)
+  #expect(planned.reports.map(\.release) == [ReleaseName(version: "1.3.9", build: "200")])
+}
+
 /// A severity this server does not know is refused as a word it does not know, naming those it does, as the launch's
 /// threshold is: whether it is under the threshold is not known.
 @Test func aLoggedErrorOfAnUnknownSeverityIsRefusedNamingTheKnownOnes() throws {
