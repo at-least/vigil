@@ -58,24 +58,21 @@ extension WriteTx {
     return held
   }
 
-  /// The release's id, adding the release, and the debug ids it did not hold yet.
-  public func release(
-    service: ServiceID, version: String, build: String, debugIDs: [DebugID]
-  ) throws -> ReleaseID {
+  /// The release's id, made where the service has none of the name.
+  public func ensureRelease(service: ServiceID, version: String, build: String) throws -> ReleaseID
+  {
     let held: Int64? = try db.value(
       """
       SELECT id FROM releases
       WHERE service_id = \(service.rawValue) AND version = \(version) AND build = \(build)
       """)
-    let id = ReleaseID(
+    return ReleaseID(
       rawValue: try held
         ?? db.insert(
           """
           INSERT INTO releases (service_id, version, build)
           VALUES (\(service.rawValue), \(version), \(build))
           """))
-    try addDebugIDs(debugIDs.map { NamedDebugID($0, binary: nil) }, to: id)
-    return id
   }
 
   /// Records the binaries a launch of the release listed as the app's own, once: every launch of a build lists the

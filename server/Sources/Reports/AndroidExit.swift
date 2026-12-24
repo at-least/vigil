@@ -118,7 +118,11 @@ func read(_ exit: AndroidExit, budget: inout WorkBudget) throws(Unresolved) -> S
     }
     do throws(TombstoneError) {
       let crash = try readTombstone(Array(trace), budget: &budget)
-      return SentReport(outcome: .crash, unreadTrace: nil, exceptions: [exception(crash)])
+      return SentReport(
+        outcome: .crash, unreadTrace: nil, exceptions: [exception(crash)],
+        debugIDsLeftOut: crash.frames.count {
+          $0.buildID.map { !SymbolFileKind.elf.isAnID($0) } ?? false
+        })
     } catch {
       switch error {
       case .notATombstone:
@@ -166,7 +170,7 @@ func exception(_ crash: NativeCrash) -> SentException {
     frames: crash.frames.map { frame in
       .native(
         SentNativeFrame(
-          binary: frame.file, debugID: frame.buildID.map { DebugID(kind: .elf, id: $0) },
+          binary: frame.file, debugID: frame.buildID.flatMap { DebugID(kind: .elf, sent: $0) },
           offset: frame.offset, isReturnAddress: false, function: frame.function))
     })
 }

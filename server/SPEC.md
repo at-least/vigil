@@ -209,7 +209,12 @@ one after it. Of a batch of 200 lines and 60 operations, stored beside 300,000 l
   named in the app's own binaries (an embedded framework listed in `platform.ios.appBinaries`, an NDK library inside the
   APK, under `/data/app/`), with the binary's file name (`binaryName`, which a declaration of a symbol-less binary takes)
   when a report's frame said it. System libraries are never the app's: a report names a dozen beside its own, and no
-  upload can answer them. Each has a row, as each report may name more, and a list would be written anew for every one.
+  upload can answer them. Each has a row, as each report may name more, and a list would be written anew for every one. An
+  id that has not the form of its kind (`SymbolFileKind.isAnID`: a UUID, or hex digits) is left out, as no build gives one:
+  its frame stands as that of a binary without an id. A release holds `maxDebugIDsPerRelease` at the most, of which
+  `releases.debug_ids` is the count, so that adding one more reads no other; the journal's `ingest: stored` and
+  `worker: symbolicated` count those left out for either reason. Which of them the project has a file of is asked of
+  `symbol_files` by each key when a setup item is read, and stored nowhere.
 - `release_installs(release_id, install)`: an app release's first `liveInstalls` production installs, the rule's whole
   need, the last of which sets its `live_at`, so it holds no more rows a release and is never swept (it has no time to
   sweep by, and those installs added again after a sweep would make the release live anew). `install` is the first 8 bytes of the SHA-256 of the

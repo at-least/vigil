@@ -43,6 +43,8 @@ public struct KeptReport: Equatable, Sendable {
   public var causesLeftOut = 0
   /// Those of the causes left out among them.
   public var framesLeftOut = 0
+  /// The frames whose binary's id has the form of none, and the ids that its release has no room for.
+  public var debugIDsLeftOut = 0
 }
 
 /// `read` in `maxReadReportBytes`: each of its texts bounded, then its exceptions, the thrown first, and of each

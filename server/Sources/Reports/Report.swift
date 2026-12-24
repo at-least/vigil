@@ -9,6 +9,8 @@ public struct SentReport: Equatable, Sendable {
   public var unreadTrace: UnreadTrace?
   /// The exception thrown, then each cause, nearest first; none for a report that is no error.
   public var exceptions: [SentException]
+  /// The frames whose binary's id has the form of none, which stand as those of a binary without one.
+  public var debugIDsLeftOut = 0
 }
 
 public struct SentException: Equatable, Sendable {

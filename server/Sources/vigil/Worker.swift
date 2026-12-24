@@ -118,6 +118,8 @@ struct Symbolicated: JournalEvent {
   /// What of it is past `maxReadReportBytes` and not stored, each nil where all is.
   var causesLeftOut: Int?
   var framesLeftOut: Int?
+  /// The debug ids it named that are left out, nil where none is.
+  var debugIDsLeftOut: Int?
 
   enum CodingKeys: String, CodingKey {
     case msg, report, outcome, named, unnamed, unreadable
@@ -129,6 +131,7 @@ struct Symbolicated: JournalEvent {
     case moreRefusedNames = "more_refused_names"
     case causesLeftOut = "causes_left_out"
     case framesLeftOut = "frames_left_out"
+    case debugIDsLeftOut = "debug_ids_left_out"
   }
 
   init(_ id: ReportID, _ read: SymbolicatedReport, kept: KeptReport) {
@@ -148,6 +151,7 @@ struct Symbolicated: JournalEvent {
     }
     causesLeftOut = kept.causesLeftOut > 0 ? kept.causesLeftOut : nil
     framesLeftOut = kept.framesLeftOut > 0 ? kept.framesLeftOut : nil
+    debugIDsLeftOut = kept.debugIDsLeftOut > 0 ? kept.debugIDsLeftOut : nil
   }
 }
 

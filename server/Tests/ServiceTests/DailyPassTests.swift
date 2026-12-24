@@ -49,9 +49,9 @@ private func opened(_ service: Service, at time: Timestamp) async throws -> [Str
 @Test func theDailyPassOpensAMixedWeekThreeAtATimeByKindThenByEvents() async throws {
   try await withService { service, app, server in
     try await service.store.write { tx in
-      let first = try tx.release(service: app, version: "1", build: "", debugIDs: [])
-      let second = try tx.release(service: app, version: "2", build: "", debugIDs: [])
-      let api = try tx.release(service: server, version: "a", build: "", debugIDs: [])
+      let first = try tx.ensureRelease(service: app, version: "1", build: "")
+      let second = try tx.ensureRelease(service: app, version: "2", build: "")
+      let api = try tx.ensureRelease(service: server, version: "a", build: "")
       let baseline = try tx.makeDeploy(of: first, at: now.adding(-8 * day))
       try tx.setVerification(
         .decided(verdict: .inconclusive(reason: .baseline), evidence: nothingSeen, found: .nothing),
@@ -110,7 +110,7 @@ private func opened(_ service: Service, at time: Timestamp) async throws -> [Str
       try fail(otherOperations, second, of: app, times: 2)
       let other = try #require(try tx.insertProject(slug: "other"))
       let ios = try tx.ensureService(project: other, name: "ios").id
-      let release = try tx.release(service: ios, version: "1", build: "", debugIDs: [])
+      let release = try tx.ensureRelease(service: ios, version: "1", build: "")
       _ = try meet("another project's", .loggedError, release, of: ios, events: 1)
     }
     var passes: [[String]] = []

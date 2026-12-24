@@ -20,6 +20,25 @@ public enum SymbolFileKind: String, Sendable, Codable, CaseIterable {
   /// An unstripped ELF library, by its GNU build id.
   case elf
 
+  /// Whether `text` has the form of the kind's ids: a UUID in lower case, or lower-case hex digits, `mostDigits` at most.
+  public func isAnID(_ text: String) -> Bool {
+    let bytes = Array(text.utf8.prefix(SymbolFileKind.mostDigits + 1))
+    func isHex(_ bytes: some Sequence<UInt8>) -> Bool {
+      bytes.allSatisfy { (48...57).contains($0) || (97...102).contains($0) }
+    }
+    switch self {
+    case .machO:
+      let groups = bytes.split(separator: UInt8(ascii: "-"), omittingEmptySubsequences: false)
+      return groups.map(\.count) == [8, 4, 4, 4, 12] && groups.allSatisfy { isHex($0) }
+    case .r8Mapping, .elf:
+      return !bytes.isEmpty && bytes.count <= SymbolFileKind.mostDigits && isHex(bytes)
+    }
+  }
+
+  /// The most hex digits of an id: a GNU build id's, of which DebugInfo reads 64 bytes (`maxBuildIDBytes`), where a linker
+  /// writes 20 and R8's map id is a SHA-256.
+  public static let mostDigits = 128
+
   /// The kind as prose says it, with its article.
   public var words: String {
     switch self {
@@ -40,10 +59,22 @@ public struct DebugID: Hashable, Sendable, Codable, Comparable {
     self.id = id
   }
 
+  /// `text` as an id of the kind, nil where it has another form: whoever has an app's key may write any, and no symbol file
+  /// answers one that no build gives.
+  public init?(kind: SymbolFileKind, sent text: String) {
+    guard kind.isAnID(text) else { return nil }
+    self.init(kind: kind, id: text)
+  }
+
   public static func < (a: DebugID, b: DebugID) -> Bool {
     (a.kind.rawValue, a.id) < (b.kind.rawValue, b.id)
   }
 }
+
+/// The most debug ids a release is kept with, the first that its launches and reports name: an app has one for each binary of
+/// its own, of which `maxAppBinaries` are kept, so this is twice those. Any copy of an app may name others without end, and
+/// a setup item's brief reads them all. A guess, measured on no app.
+public let maxDebugIDsPerRelease = 1_000
 
 /// A debug id a release named, with the file name of the binary a report's frame said it is of: nil for an R8
 /// mapping's and for an id only a launch named.

@@ -679,7 +679,7 @@ in the next line of that kind, however much later that comes, and by none where 
 **info**: what was stored and decided.
 
 - `ingest: stored` (`project`, `batch`, `lines`, `operations`, `past_keep`, `reports`, `duplicate_reports`, `unreadable`,
-  `app_binaries_left_out`, `device_texts_cut`, `attributes_left_out`, `session`, `deploy`?): an app's batch; `deploy` when it made one.
+  `app_binaries_left_out`, `device_texts_cut`, `attributes_left_out`, `debug_ids_left_out`, `session`, `deploy`?): an app's batch; `deploy` when it made one.
   `app_binaries_left_out` counts the names its launch listed past what one is kept with (`maxAppBinaries` and
   `maxBinaryNameBytes`), whose frames are read as the platform's are, and `device_texts_cut` how many of its OS version
   and device model were cut to `maxDeviceTextBytes`: 0 of both is what an app's own launch has, unless it embeds more
@@ -688,7 +688,8 @@ in the next line of that kind, however much later that comes, and by none where 
   that were left out: lines of a severity this vigil does not know, as a later SDK may send, and reports past
   `maxReportsPerBatch` or that name a release longer than `maxReleaseTextBytes`, with the lines sent as their context, of
   which no app's SDK sends any. `attributes_left_out` counts the attributes past `maxAttributes` of a line or an
-  operation, which no SDK sends.
+  operation, which no SDK sends, and `debug_ids_left_out` the ids of the app's own its launch named that have the form of
+  none or that its release has no room for (`maxDebugIDsPerRelease`): 0 where no copy of the app but its own builds sends.
 - `ingest: stored` (`project`, `service`, `batch`, `lines`, `operations`, `reports`, `counted`, `past_keep`, `roots`,
   `rate_not_held`, `left_out`, `unreadable`, `attributes_left_out`, `deploy`?): a server's batch; `reports` its logged errors, `counted` the
   problems it only said the number of, `past_keep` the trace parts and lines whose problems are all past the keep rule
@@ -707,7 +708,8 @@ in the next line of that kind, however much later that comes, and by none where 
   many commits, and the `deploy` it made of an app's release that enough installs ran already.
 - `worker: symbolicated` (`report`, `outcome`, `named`, `unnamed`, `unreadable`, `no_symbol_file`, `unread_trace`?,
   `unreadable_files`?, `more_unreadable_files`?, `refused_names`?, `more_refused_names`?, `causes_left_out`?,
-  `frames_left_out`?): a report read. The last two count what of it is past `maxReadReportBytes`
+  `frames_left_out`?, `debug_ids_left_out`?): a report read. The last counts the ids of binaries in it that are left out,
+  as an app's batch has them. The two before it count what of it is past `maxReadReportBytes`
   (server/Sources/Ingest/TextBounds.swift) and not stored: its body has all, while it is kept. The two lists
   hold the first `maxListedFiles` (server/Sources/vigil/Worker.swift) files each, and the `more_` counts how many are
   left out; `event` has every file that could not be read, as far as its answer has room. `unread_trace` when a native

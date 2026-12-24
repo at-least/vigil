@@ -69,10 +69,12 @@ let schema: [SQL] = [
     "registered_at" INTEGER,
     "commits" JSONTEXT,
     "app_binaries" JSONTEXT,
+    "debug_ids" INTEGER NOT NULL DEFAULT 0,
     UNIQUE ("service_id", "version", "build")
   )
   """,
-  // the debug ids of the app's own a release named: a row each, as every report of a release may name one more
+  // the debug ids of the app's own a release named: a row each, as every report of a release may name one more, and
+  // `releases.debug_ids` says how many there are, so that adding one reads no other
   """
   CREATE TABLE "release_debug_ids" (
     "release_id" INTEGER NOT NULL REFERENCES "releases"("id") ON DELETE CASCADE,

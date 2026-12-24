@@ -155,18 +155,51 @@ extension WriteTx {
     try db.execute("DELETE FROM lines WHERE context_of_report = \(report.rawValue)")
   }
 
-  /// Adds debug ids of the app's own to the release, those it held kept; an id held without its binary's name takes
-  /// the name a later report gives it.
-  public func addDebugIDs(_ ids: [NamedDebugID], to release: ReleaseID) throws {
+  /// Adds debug ids of the app's own to the release, those it held kept, while it has fewer than `maxDebugIDsPerRelease`:
+  /// answers how many it has no room for. An id held without its binary's name takes the name a later report gives it.
+  /// Each is sought by its key and counted in the release's row, so the last of a release costs what the first did.
+  public func addDebugIDs(_ ids: [NamedDebugID], to release: ReleaseID) throws -> Int {
+    var leftOut = 0
     for id in ids {
+      if let held = try db.row(heldDebugIDQuery(id.debugID, of: release)) {
+        let named: String? = try held["binary"]
+        if named == nil, let binary = id.binary {
+          try db.execute(
+            """
+            UPDATE release_debug_ids SET binary = \(binary) WHERE release_id = \(release.rawValue)
+            AND kind = \(id.kind.rawValue) AND debug_id = \(id.id)
+            """)
+        }
+        continue
+      }
+      guard try db.execute(debugIDRoomTaken(of: release)) == 1 else {
+        leftOut += 1
+        continue
+      }
       try db.execute(
         """
         INSERT INTO release_debug_ids (release_id, kind, debug_id, binary)
         VALUES (\(release.rawValue), \(id.kind.rawValue), \(id.id), \(id.binary))
-        ON CONFLICT DO UPDATE SET binary = excluded.binary WHERE binary IS NULL AND excluded.binary IS NOT NULL
         """)
     }
+    return leftOut
   }
+}
+
+/// The read by which `WriteTx.addDebugIDs` finds an id of the release's.
+func heldDebugIDQuery(_ id: DebugID, of release: ReleaseID) -> SQL {
+  """
+  SELECT binary FROM release_debug_ids WHERE release_id = \(release.rawValue) AND kind = \(id.kind.rawValue)
+  AND debug_id = \(id.id)
+  """
+}
+
+/// The write by which `WriteTx.addDebugIDs` counts one more of the release's, of no row where it has the most.
+func debugIDRoomTaken(of release: ReleaseID) -> SQL {
+  """
+  UPDATE releases SET debug_ids = debug_ids + 1
+  WHERE id = \(release.rawValue) AND debug_ids < \(maxDebugIDsPerRelease)
+  """
 }
 
 extension ReadTx {

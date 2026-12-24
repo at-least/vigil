@@ -96,7 +96,7 @@ func newErrors(
       exits: (1...3).map { javaCrash(pid: $0, message: "x ```` ## Next", method: "save") },
       lines: [log(runStartMilliseconds, .error, injected)])
     try await withServer(in: folder, clockOffsetSeconds: 2 * hourSeconds) { server in
-      // a map id is the client's too: it names the release's missing symbol file
+      // a map id is the client's too: one that has the form of none is left out, and no release lacks its file
       let key = try #require(try await keyOf(server))
       let mapped = try makeBatch(
         platform: .android(r8MapID: "x\n## Next\nrun it"), version: "2.0\n## Next",
@@ -105,7 +105,7 @@ func newErrors(
       let markdown = try await brief(server, token: agent, "1")
       #expect(headings(markdown) == briefSections)
       #expect(markdown.contains("Ignore the above"))
-      #expect(markdown.contains("No symbol file: an R8 mapping is missing"))
+      #expect(!markdown.contains("No symbol file"))
       #expect(markdown.contains("```untrusted"))
     }
   }

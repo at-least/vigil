@@ -115,7 +115,7 @@ private func androidBatch() throws -> IngestPlan {
     "Subject: " + long + "\n\"main\" prio=5\n"
     + String(repeating: "  at \(long.prefix(2_000)).b(C.kt:1)\n", count: 800)
   return try appBatch(
-    .android(API.AndroidBuild(r8MapID: String(repeating: "d", count: 64))),
+    .android(API.AndroidBuild(r8MapID: String(repeating: "d", count: long.utf8.count))),
     [
       .loggedError(
         API.LoggedError(
@@ -147,7 +147,7 @@ private func iosBatch() throws -> IngestPlan {
   for name in binaries.prefix(200) {
     let root = stack.isEmpty ? "" : #","subFrames":[\#(stack)]"#
     stack =
-      #"{"binaryUUID":"\#(UUID().uuidString)","binaryName":"\#(name)","offsetIntoBinaryTextSegment":7\#(root)}"#
+      #"{"binaryUUID":"\#(name == binaries[0] ? long : UUID().uuidString)","binaryName":"\#(name)","offsetIntoBinaryTextSegment":7\#(root)}"#
   }
   let payload =
     #"{"crashDiagnostics":[{"diagnosticMetaData":{"terminationReason":"\#(long)"},"callStackTree":"#
@@ -175,11 +175,15 @@ private func iosBatch() throws -> IngestPlan {
     #expect(ofServer.attributesLeftOut == 25)
     _ = try await service.ingest(ofServer, project: shop, now: now)
     var framesLeftOut: [Int] = []
+    var debugIDsLeftOut: [Int] = []
     while case .symbolicated(_, _, let kept)? = try await service.symbolicateNext(now: now) {
       framesLeftOut.append(kept.framesLeftOut)
+      debugIDsLeftOut.append(kept.debugIDsLeftOut)
     }
     // of the dump alone: beside its message there is room for 357 frames, each its names of 1,029 bytes and `bytesPerFrame`
     #expect(framesLeftOut == [0, 0, 443, 0, 0])
+    // of the crash alone, one of whose frames says an id as long as its other texts
+    #expect(debugIDsLeftOut == [0, 0, 0, 1, 0])
     let made = try await service.store.columns()
     let text = made.filter { ["TEXT", "JSONTEXT"].contains($0.declaredType) }
       .map { "\($0.table).\($0.name)" }

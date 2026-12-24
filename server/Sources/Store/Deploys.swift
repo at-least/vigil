@@ -234,7 +234,7 @@ extension WriteTx {
   public func register(
     service: ServiceID, version: String, build: String, commits: [CommitSHA], at now: Timestamp
   ) throws -> ReleaseID {
-    let release = try self.release(service: service, version: version, build: build, debugIDs: [])
+    let release = try ensureRelease(service: service, version: version, build: build)
     try db.execute(
       """
       UPDATE releases SET registered_at = \(now.rawValue), commits = \(try storedJSON(commits))

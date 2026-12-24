@@ -424,3 +424,17 @@ let at = Timestamp(rawValue: 1_765_400_000_000_000)
   #expect(bounded(joined, to: 64).utf8.count <= 64)
   #expect(bounded(joined, to: 64).hasSuffix("+1948_bytes"))
 }
+
+@Test func anIDHasTheFormOfItsKind() {
+  let uuid = "1c7f4b6f-7d2e-4f60-8b8c-3d4e5f6a7b8c"
+  #expect(SymbolFileKind.machO.isAnID(uuid))
+  for none in [
+    uuid.uppercased(), String(uuid.dropLast()), uuid + "0", String(uuid.dropLast()) + "g",
+    uuid.replacing("-", with: ""), "", "1c7f4b6f7-d2e-4f60-8b8c-3d4e5f6a7b8c",
+  ] {
+    #expect(!SymbolFileKind.machO.isAnID(none), "\(none)")
+  }
+  #expect(SymbolFileKind.elf.isAnID("ebd996d6f8168c0919d9d8c41867b9bf28f72a65"))
+  #expect(!SymbolFileKind.elf.isAnID("ebd996d6 "))
+  #expect(!SymbolFileKind.elf.isAnID(String(repeating: "a", count: 129)))
+}

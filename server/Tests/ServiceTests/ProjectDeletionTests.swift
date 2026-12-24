@@ -71,7 +71,7 @@ private func symbolFiles(_ service: Service) throws -> [String] {
       let other = try #require(try tx.insertProject(slug: "other"))
       let ios = try tx.ensureService(project: other, name: "ios").id
       for (project, app) in [(shop, app), (other, ios)] {
-        let release = try tx.release(service: app, version: "1", build: "", debugIDs: [])
+        let release = try tx.ensureRelease(service: app, version: "1", build: "")
         _ = try tx.makeDeploy(of: release, at: now)
         for title in ["open", "fixed"] {
           let group = try tx.group(

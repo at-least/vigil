@@ -475,7 +475,7 @@ extension Service {
   try await withService { service, app, _ in
     let id = ReportID(rawValue: 1)
     try await service.store.write { tx in
-      let release = try tx.release(service: app, version: "1.0", build: "1", debugIDs: [])
+      let release = try tx.ensureRelease(service: app, version: "1.0", build: "1")
       _ = try tx.insertReport(
         service: app, release: release, instance: "i-1", at: now, kind: .androidExit,
         dedupeKey: "k", loggedAt: nil, blobKey: "k", counts: true,
@@ -808,7 +808,8 @@ extension Service {
     func plan(_ batchID: String) -> IngestPlan {
       IngestPlan(
         batchID: batchID, instance: "install-1", service: .ios, release: release, counts: true,
-        startsSession: false, sampled: false, rate: half, debugIDs: [], lines: [], operations: [],
+        startsSession: false, sampled: false, rate: half, debugIDs: [], mapIDLeftOut: false,
+        lines: [], operations: [],
         reports: kinds.map {
           PlannedReport(
             kind: $0, release: release, dedupeKey: $0.rawValue, body: Data("{}".utf8), loggedAt: nil
@@ -873,7 +874,7 @@ extension Service {
       let plan = IngestPlan(
         batchID: "b-\(n)", instance: "i-\(n)", service: .ios,
         release: ReleaseName(version: "1", build: "1"), counts: true, startsSession: false,
-        sampled: sampled, rate: half, debugIDs: [],
+        sampled: sampled, rate: half, debugIDs: [], mapIDLeftOut: false,
         lines: [
           PlannedLine(
             line: line("before").line, contextOf: sampled ? nil : .operation(0),
@@ -964,6 +965,7 @@ private func ingest(_ plan: IngestPlan, by service: Service) async throws -> Ing
       IngestPlan(
         batchID: id, instance: "i-1", service: .ios, release: release,
         counts: true, startsSession: false, sampled: sampled, rate: half, debugIDs: [],
+        mapIDLeftOut: false,
         lines: [beside(.operation(0)), beside(.report(0))] + (sampled ? [beside(nil)] : []),
         operations: [span("t-1", "\(id)1", name: "pay", failed: true).operation]
           + (sampled ? [span("t-1", "\(id)2", name: "pay").operation] : []),
@@ -993,6 +995,7 @@ private func ingest(_ plan: IngestPlan, by service: Service) async throws -> Ing
         batchID: "a", instance: "i-1", service: .ios,
         release: ReleaseName(version: "1", build: "1"),
         counts: false, startsSession: false, sampled: true, rate: half, debugIDs: [],
+        mapIDLeftOut: false,
         lines: [
           PlannedLine(line: line("one").line, contextOf: nil, weight: Estimated(weight: 0))
         ],
@@ -1066,7 +1069,7 @@ private func ingest(_ plan: IngestPlan, by service: Service) async throws -> Ing
     let listed = ReportLaunch(
       osVersion: "26.1", deviceModel: "iPhone17,1", appBinaries: ["Shop"], sampledAt: .whole)
     try await service.store.write { tx in
-      let release = try tx.release(service: app, version: "1", build: "1", debugIDs: [])
+      let release = try tx.ensureRelease(service: app, version: "1", build: "1")
       let group = try tx.group(
         service: app, fingerprint: "f", title: "t", outcome: .crash, release: release)
       let id = try #require(
@@ -1108,7 +1111,7 @@ private func ingest(_ plan: IngestPlan, by service: Service) async throws -> Ing
     try await service.store.write { tx in
       for index in 1...5 {
         let id = try tx.ensureService(project: shop, name: "s\(index)").id
-        let release = try tx.release(service: id, version: "1", build: "", debugIDs: [])
+        let release = try tx.ensureRelease(service: id, version: "1", build: "")
         _ = try tx.insertDeploy(
           of: release, at: now, range: .unknown(reason: .baseline),
           verification: .made(firstLookAt: now))
@@ -1161,7 +1164,7 @@ private func ingest(_ plan: IngestPlan, by service: Service) async throws -> Ing
       for (name, hoursApart) in [("near", 1), ("far", 30)] {
         let id = try tx.ensureService(project: shop, name: name).id
         for (version, at) in [("1", now), ("2", now.adding(Int64(hoursApart) * hour))] {
-          let release = try tx.release(service: id, version: version, build: "", debugIDs: [])
+          let release = try tx.ensureRelease(service: id, version: version, build: "")
           _ = try tx.insertDeploy(
             of: release, at: at, range: .unknown(reason: .baseline),
             verification: .made(firstLookAt: at))

@@ -81,7 +81,9 @@ extension Service {
           .symbolFile(file.debugID), file.blobKey, blobs.readBytes)
       }
       let read = try symbolicate(sent, files: files, budget: &budget, sharing: sharing)
-      step = .symbolicated(waiting.id, read, kept: kept(read.resolved))
+      var kept = kept(read.resolved)
+      kept.debugIDsLeftOut = sent.debugIDsLeftOut
+      step = .symbolicated(waiting.id, read, kept: kept)
     } catch let unresolved as Unresolved {
       step = .unresolved(waiting.id, unresolved)
     } catch let unread as FileUnread {
@@ -96,10 +98,10 @@ extension Service {
     let read = step
     let (written, bodyGone) = try await store.write { tx -> (WorkerStep, Bool) in
       guard try tx.read.hasReport(waiting.id) else { return (.deleted(waiting.id), false) }
-      return (
-        read,
-        try record(read, of: waiting, appBinaries: appBinaries, symbolless: symbolless, tx: tx)
-      )
+      var written = read
+      let bodyGone = try record(
+        &written, of: waiting, appBinaries: appBinaries, symbolless: symbolless, tx: tx)
+      return (written, bodyGone)
     }
     if bodyGone {
       // the body's day goes with the sweep, so a file left here costs nothing and stops no later report
@@ -129,14 +131,25 @@ extension Service {
     }
   }
 
-  /// Stores what was read of the report, answering whether its body goes.
+  /// Stores what was read of the report, with the debug ids that its release had no room for counted into `step`, answering
+  /// whether its body goes.
   private func record(
-    _ step: WorkerStep, of waiting: WaitingReport, appBinaries: AppBinaries, symbolless: [String],
+    _ step: inout WorkerStep, of waiting: WaitingReport, appBinaries: AppBinaries,
+    symbolless: [String],
     tx: WriteTx
   ) throws -> Bool {
     switch step {
-    case .symbolicated(let id, let read, let kept):
+    case .symbolicated(let id, let read, var kept):
       try tx.setSymbolication(.done(kept.resolved), of: id)
+      if waiting.counts {
+        kept.debugIDsLeftOut += try tx.addDebugIDs(
+          appDebugIDs(of: read.resolved, appBinaries: appBinaries, symbolless: symbolless)
+            .map {
+              NamedDebugID(
+                $0.debugID, binary: $0.binary.map { bounded($0, to: maxBinaryNameBytes) })
+            }, to: waiting.releaseID)
+        step = .symbolicated(id, read, kept: kept)
+      }
       return try settle(
         waiting, read.resolved, appBinaries: appBinaries, symbolless: symbolless, tx: tx)
     case .unresolved(let id, let reason):
@@ -170,13 +183,6 @@ extension Service {
     guard report.counts else {
       try tx.dropBodyAndContext(of: report.id)
       return true
-    }
-    let ids = appDebugIDs(of: resolved, appBinaries: appBinaries, symbolless: symbolless)
-      .map {
-        NamedDebugID($0.debugID, binary: $0.binary.map { bounded($0, to: maxBinaryNameBytes) })
-      }
-    if !ids.isEmpty {
-      try tx.addDebugIDs(ids, to: report.releaseID)
     }
     // an install outside the sample counted no session, so its crash ends none: crash_rate reads the sampled alone
     if resolved.outcome.crashesItsSession, let rate = report.launch.sampledAt {

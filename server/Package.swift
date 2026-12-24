@@ -258,7 +258,8 @@ let package = Package(
       swiftSettings: strict),
     // what a reader may spend on an input from outside, which every reader entry takes
     .target(name: "Budget", swiftSettings: strict),
-    .target(name: "Retrace", dependencies: ["Budget", "MarkRuns"], swiftSettings: strict),
+    .target(
+      name: "Retrace", dependencies: ["Budget", "Domain", "MarkRuns"], swiftSettings: strict),
     .testTarget(
       name: "RetraceTests", dependencies: ["Retrace", "Budget", "CraftedInputs"],
       swiftSettings: strict),

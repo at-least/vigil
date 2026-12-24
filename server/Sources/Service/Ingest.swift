@@ -22,6 +22,8 @@ public struct StoredBatch: Equatable, Sendable {
   public var reports: Int
   /// Reports stored before under the same dedupe key, from another batch.
   public var duplicateReports: Int
+  /// The debug ids its launch named that have the form of none, or that its release has no room for.
+  public var debugIDsLeftOut: Int
   public var session: Bool
   /// The deploy this batch's install made of its release.
   public var deploy: DeployID?
@@ -69,17 +71,20 @@ extension Service {
         if plan.sampled, !settings.holds(plan.rate, at: now) {
           throw IngestRefusal.rateNotHeld(parameter: "launch.rate", value: plan.rate.rawValue)
         }
-        // a debug build of the same version has binaries of its own no release step uploads
-        let release = try tx.release(
-          service: service, version: plan.release.version, build: plan.release.build,
-          debugIDs: plan.counts ? plan.debugIDs : [])
+        let release = try tx.ensureRelease(
+          service: service, version: plan.release.version, build: plan.release.build)
         if plan.counts, !plan.launch.appBinaries.isEmpty {
           try tx.setAppBinaries(plan.launch.appBinaries, of: release)
         }
         var stored = StoredBatch(
           lines: 0, operations: 0, pastKeep: 0, reports: 0, duplicateReports: 0,
-          session: plan.startsSession,
+          debugIDsLeftOut: plan.mapIDLeftOut ? 1 : 0, session: plan.startsSession,
           deploy: nil)
+        // a debug build of the same version has binaries of its own no release step uploads
+        if plan.counts {
+          stored.debugIDsLeftOut += try tx.addDebugIDs(
+            plan.debugIDs.map { NamedDebugID($0, binary: nil) }, to: release)
+        }
         if plan.startsSession {
           try tx.countUnit(
             service: service, release: release, at: now, weight: Estimated(sampledAt: plan.rate))
@@ -197,9 +202,8 @@ extension Service {
   {
     try await store.write { tx in
       let held = try tx.ensureService(project: project, name: plan.service.rawValue)
-      let release = try tx.release(
-        service: held.id, version: plan.release.version, build: plan.release.build,
-        debugIDs: [])
+      let release = try tx.ensureRelease(
+        service: held.id, version: plan.release.version, build: plan.release.build)
       let deploy = plan.counts ? try tx.countInstall(plan.instance, of: release, at: now) : nil
       return (held.settings, deploy)
     }
@@ -262,9 +266,8 @@ private func insertReport(
   let reportRelease =
     report.release == plan.release
     ? release
-    : try tx.release(
-      service: service, version: report.release.version, build: report.release.build,
-      debugIDs: [])
+    : try tx.ensureRelease(
+      service: service, version: report.release.version, build: report.release.build)
   return try tx.insertReport(
     service: service, release: reportRelease, instance: plan.instance, at: now,
     kind: report.kind, dedupeKey: report.dedupeKey, loggedAt: report.loggedAt,

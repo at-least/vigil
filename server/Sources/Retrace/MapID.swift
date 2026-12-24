@@ -1,4 +1,5 @@
 public import Budget
+import Domain
 
 /// The id R8 names one build's mapping by: its header's `# pg_map_id: <id>`, and `r8-map-id-<id>`, the source file R8
 /// writes into every class it processes.
@@ -6,7 +7,7 @@ public struct MapID: RawRepresentable, Hashable, Sendable {
   public var rawValue: String
 
   public init?(rawValue: String) {
-    guard !rawValue.isEmpty, rawValue.utf8.allSatisfy(isLowerHex) else {
+    guard SymbolFileKind.r8Mapping.isAnID(rawValue) else {
       return nil
     }
     self.rawValue = rawValue

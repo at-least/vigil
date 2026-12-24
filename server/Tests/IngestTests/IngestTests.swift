@@ -790,3 +790,17 @@ func operation(
   #expect(planned.lines.map(\.contextOf) == [.report(0)])
   #expect(planned.unreadable == 3)
 }
+
+/// An R8 map id that has the form of none is left out and said, and the batch is planned as any.
+@Test func aMapIDThatIsNoneIsLeftOut() throws {
+  for (sent, isID) in [
+    ("d4", true), (String(repeating: "f", count: 128), true),
+    (String(repeating: "f", count: 129), false), ("", false), ("D4", false), ("d4\n", false),
+  ] {
+    var batch = androidBatch()
+    batch.launch.platform = .android(API.AndroidBuild(r8MapID: sent))
+    let planned = try plan(batch)
+    #expect(planned.debugIDs == (isID ? [DebugID(kind: .r8Mapping, id: sent)] : []))
+    #expect(planned.mapIDLeftOut == !isID)
+  }
+}

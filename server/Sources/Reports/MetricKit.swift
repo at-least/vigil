@@ -49,15 +49,18 @@ func readDiagnostic(_ body: Data) throws(Unresolved) -> SentReport {
   let message = [signal, meta?.terminationReason].compactMap { $0 }.joined(separator: ": ")
   // a crash's stack is one path: the root is the innermost frame, its one subFrame its caller
   var frames: [SentFrame] = []
+  var debugIDsLeftOut = 0
   var node = crash.callStackTree?.callStacks?.first { $0.threadAttributed == true }?
     .callStackRootFrames?.first
   // bounded: JSONDecoder refuses JSON nested past 512 levels, two of them a frame
   while let frame = node {
+    let id = frame.binaryUUID.flatMap { DebugID(kind: .machO, sent: $0.lowercased()) }
+    if frame.binaryUUID != nil, id == nil { debugIDsLeftOut += 1 }
     frames.append(
       .native(
         SentNativeFrame(
           binary: frame.binaryName,
-          debugID: frame.binaryUUID.map { DebugID(kind: .machO, id: $0.lowercased()) },
+          debugID: id,
           offset: frame.offsetIntoBinaryTextSegment, isReturnAddress: !frames.isEmpty,
           function: nil)))
     node = frame.subFrames?.first
@@ -68,7 +71,7 @@ func readDiagnostic(_ body: Data) throws(Unresolved) -> SentReport {
       SentException(
         type: meta?.exceptionType.map { machExceptions[$0] ?? String($0) } ?? "crash",
         message: message.isEmpty ? nil : message, frames: frames)
-    ])
+    ], debugIDsLeftOut: debugIDsLeftOut)
 }
 
 // lookup: <mach/exception_types.h>'s names, read by number

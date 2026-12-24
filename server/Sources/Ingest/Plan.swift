@@ -31,6 +31,8 @@ public struct IngestPlan: Equatable, Sendable {
   public var rate: SamplingRate
   /// The launch's debug ids of the app's own, sorted.
   public var debugIDs: [DebugID]
+  /// Whether the launch named an R8 map id that is none, which is left out.
+  public var mapIDLeftOut: Bool
   /// The lines in time order.
   public var lines: [PlannedLine]
   public var operations: [PlannedOperation]
@@ -208,7 +210,8 @@ public func plan(_ batch: API.SendRecords.Input) throws(IngestRefusal) -> Ingest
     launch.threshold.rawValue, of: API.LogSeverity.known.map(\.rawValue),
     parameter: "launch.threshold")
   let counts = launch.environment == .production
-  let (service, debugIDs, appBinaries) = try program(launch.platform, parameter: "launch.platform")
+  let (service, debugIDs, mapIDLeftOut, appBinaries) = try program(
+    launch.platform, parameter: "launch.platform")
   // what became of each record, which a line's `contextOf` names by its place in the batch
   var places: [PlacedRecord] = []
   var operations: [PlannedOperation] = []
@@ -305,7 +308,8 @@ public func plan(_ batch: API.SendRecords.Input) throws(IngestRefusal) -> Ingest
     batchID: batchID, instance: instance,
     service: service, release: release, counts: counts,
     startsSession: counts && batch.launchStart, sampled: launch.sampled, rate: rate,
-    debugIDs: debugIDs, lines: ordered, operations: operations, reports: reports,
+    debugIDs: debugIDs, mapIDLeftOut: mapIDLeftOut, lines: ordered, operations: operations,
+    reports: reports,
     unreadable: unreadable,
     launch: ReportLaunch(
       osVersion: beginning(of: launch.osVersion, atMost: maxDeviceTextBytes),
@@ -368,7 +372,7 @@ public struct SettingsPlan: Equatable, Sendable {
 
 public func plan(_ call: API.GetSettings.Input) throws(IngestRefusal) -> SettingsPlan {
   // the release's debug ids are its launches': a settings call says where to send, and names no binary
-  let (service, _, _) = try program(call.platform, parameter: "platform")
+  let (service, _, _, _) = try program(call.platform, parameter: "platform")
   return SettingsPlan(
     instance: try lowercaseUUID(call.installID, parameter: "installID"), service: service,
     release: ReleaseName(
@@ -377,17 +381,20 @@ public func plan(_ call: API.GetSettings.Input) throws(IngestRefusal) -> Setting
     counts: call.environment == .production)
 }
 
-/// The service a platform names, the debug ids of the app's own it says, and the app's binaries on iOS.
+/// The service a platform names, the debug ids of the app's own it says, whether it said an R8 map id that is none, and the
+/// app's binaries on iOS.
 private func program(_ platform: API.Platform, parameter: String) throws(IngestRefusal) -> (
-  AppPlatform, [DebugID], [String]
+  AppPlatform, [DebugID], mapIDLeftOut: Bool, [String]
 ) {
   switch platform {
   case .ios(let build):
     let executable = try lowercaseUUID(
       build.executableUUID, parameter: "\(parameter).ios.executableUUID")
-    return (.ios, [DebugID(kind: .machO, id: executable)], build.appBinaries)
+    return (.ios, [DebugID(kind: .machO, id: executable)], false, build.appBinaries)
   case .android(let build):
-    return (.android, build.r8MapID.map { [DebugID(kind: .r8Mapping, id: $0)] } ?? [], [])
+    guard let sent = build.r8MapID else { return (.android, [], false, []) }
+    guard let id = DebugID(kind: .r8Mapping, sent: sent) else { return (.android, [], true, []) }
+    return (.android, [id], false, [])
   }
 }
 

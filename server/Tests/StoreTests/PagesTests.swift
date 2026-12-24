@@ -23,8 +23,8 @@ extension WriteTx {
     let app = try ensureService(project: project, name: "ios").id
     let api = try ensureService(project: project, name: "api").id
     try insertIngestKey("key of \(slug)", project: project, kind: .app, at: start)
-    let release = try release(service: app, version: "1", build: "1", debugIDs: [])
-    let ofServer = try self.release(service: api, version: "1", build: "", debugIDs: [])
+    let release = try ensureRelease(service: app, version: "1", build: "1")
+    let ofServer = try self.ensureRelease(service: api, version: "1", build: "")
     let deploy = try db.insert(
       """
       INSERT INTO deploys (release_id, at, range, verification) VALUES (\(release.rawValue), 1, '{}', '{}')
