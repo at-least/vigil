@@ -511,7 +511,7 @@ private func pages(_ server: Server, token: String, _ arguments: [String]) async
 @Test(arguments: [
   (
     body: Data(repeating: UInt8(ascii: " "), count: (1 << 20) + 1),
-    words: "an MCP request is at most 1 MiB"
+    words: "an MCP request is at most 1048576 bytes"
   ),
   (body: Data([0x7B, 0, 0x7D, 0]), words: "send the same JSON in UTF-8"),
 ])
@@ -534,6 +534,32 @@ func anMCPBodyThatIsNotReadIsAnsweredInJSONRPCAndJournaled(body: Data, words: St
     #expect(refused.first?.contains(#""token":"daily-agent""#) == true, "\(refused)")
     // the refusal's own, though JSON-RPC's answer is a 200
     #expect(refused.first?.contains(#""status":400"#) == true, "\(refused)")
+  }
+}
+
+/// A request that reads as JSON and asks for nothing that vigil has is refused as one that does not read is.
+@Test(arguments: [
+  "{nojson", "[]", #"{"jsonrpc":"2.0","id":1}"#, #"{"jsonrpc":"2.0","id":1,"method":5}"#,
+  #"{"jsonrpc":"2.0","id":1,"method":"nosuch"}"#,
+  #"{"jsonrpc":"2.0","id":1,"method":"tools/call"}"#,
+  #"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"nosuch"}}"#,
+])
+func eachRequestMCPRefusesIsALineOfTheJournal(body: String) async throws {
+  try await withServer { server in
+    let agent = try await createToken(server, "daily-agent")
+    let answer = try await server.send(
+      .post, "/mcp", headers: [(name: "Authorization", value: "Bearer \(agent)")],
+      body: Data(body.utf8))
+    let said = try rpcError(answer.body).message
+    struct Line: Decodable, Equatable {
+      var path: String
+      var status: Int
+      var detail: String
+      var token: String
+    }
+    let refused = try server.journal().filter { $0.contains(#""msg":"api: refused""#) }
+      .map { try JSONDecoder().decode(Line.self, from: Data($0.utf8)) }
+    #expect(refused == [Line(path: "/mcp", status: 400, detail: said, token: "daily-agent")])
   }
 }
 

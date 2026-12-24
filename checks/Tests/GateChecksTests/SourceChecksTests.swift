@@ -409,6 +409,17 @@ func places(
   #expect(places("let at = window.time(of: 3)", target: "Verify") == [])
 }
 
+@Test func aRequestsBodyIsReadByItsOneReaderAlone() {
+  let readings = "for try await part in request.body {}\nlet all = try await body.collect(upTo: 5)"
+  #expect(places(readings, path: "Sources/HTTP/Symbols.swift", target: "HTTP") == ["1:23", "2:21"])
+  #expect(places(readings, path: "Sources/HTTP/Bodies.swift", target: "HTTP") == [])
+  #expect(places(readings, path: "Tests/HTTPTests/A.swift", target: "HTTP", isTest: true) == [])
+  let renamed = "func f(of call: Request) {\n  g(call.body)\n}\nlet all = context.request.body"
+  #expect(places(renamed, path: "Sources/HTTP/A.swift", target: "HTTP") == ["2:5", "4:11"])
+  // an answer's
+  #expect(places("let sent = answer.body", path: "Sources/HTTP/A.swift", target: "HTTP") == [])
+}
+
 @Test func theEnvironmentIsReadOnlyAtTheEntry() {
   #expect(
     places("let keys = ProcessInfo.processInfo.environment.keys", target: "Verify") == ["1:12"])

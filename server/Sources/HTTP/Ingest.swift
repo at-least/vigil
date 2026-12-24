@@ -3,7 +3,6 @@ import Foundation
 import Hummingbird
 import Ingest
 import Journal
-import NIOCore
 import Service
 import VigilWire
 import VigilWireServer
@@ -32,6 +31,7 @@ actor StrangersCalls {
   enum Kind: Hashable {
     /// A batch sent to /v1/batches.
     case oldFormat
+    case body(BodyNotRead.Message, BodyShare?)
     case refused(Refused.Message, status: Int)
   }
 
@@ -54,12 +54,15 @@ extension Routes {
   /// and sends it again for good on any other answer, a 401 or a 404 among them, so the 400 comes before the key is
   /// read.
   func refuseOldFormat(_ request: Request) async -> Response {
-    // the body is read to its end, unused: HttpURLConnection, still writing a queue of megabytes when the answer
-    // closes the connection, throws, which that SDK takes as a failed send and tries again
+    // the body is read to its end, each part dropped as it comes: HttpURLConnection, still writing a queue of megabytes
+    // when the answer closes the connection, throws, which that SDK takes as a failed send and tries again
     do {
-      _ = try await request.body.collect(upTo: batchLimitBytes)
+      try await bodies.dropping(request, upTo: batchLimitBytes, of: .apps)
     } catch {
-      // past the limit every SDK holds a batch to, or cut off: the answer is the same
+      // the answer is the same, and the journal says how the body ended, which is all that `dropping` throws
+      if let end = error as? BodyEnd {
+        await say(end, path: request.uri.path)
+      }
     }
     if let answered = await strangersCalls.count(.oldFormat, at: clock().rawValue / 1_000_000) {
       journal(OldFormatRefused(answered: answered))
@@ -125,20 +128,21 @@ extension Routes {
     let time = clock()
     let project = try await admitCaller(request, kind: .app, at: time)
     return try await naming(project: project.slug) {
-      let body = try await readBatch(request)
-      let answer = await oneRPCAnswer(
-        verb: request.method.rawValue, path: request.uri.path, body: body,
-        signedOut: NoSignedOutMethod(), signedIn: IngestHandler(routes: self, time: time)
-      ) { call throws(BatchFailure) in await call(project) }
-      switch answer.outcome {
-      case .output:
-        return jsonResponse(.ok, answer.response.body)
-      case .failed(_, .refused(let refusal)):
-        throw refusal
-      case .failed(_, .unexpected(let error)):
-        throw error
-      case .unanswered(let unanswered):
-        throw APIError(unanswered)
+      try await withBatch(of: request, share: .apps) { body in
+        let answer = await oneRPCAnswer(
+          verb: request.method.rawValue, path: request.uri.path, body: body,
+          signedOut: NoSignedOutMethod(), signedIn: IngestHandler(routes: self, time: time)
+        ) { call throws(BatchFailure) in await call(project) }
+        switch answer.outcome {
+        case .output:
+          return jsonResponse(.ok, answer.response.body)
+        case .failed(_, .refused(let refusal)):
+          throw refusal
+        case .failed(_, .unexpected(let error)):
+          throw error
+        case .unanswered(let unanswered):
+          throw APIError(unanswered)
+        }
       }
     }
   }
@@ -151,40 +155,51 @@ extension Routes {
         + "meta.retry_after_seconds", retryAfterSeconds: 1)
   }
 
-  /// The body's JSON, inflated when gzipped, at most `batchLimitBytes` either way.
-  func readBatch(_ request: Request) async throws -> Data {
-    let tooLarge = APIError(
-      status: .badRequest, code: .invalid,
-      detail:
-        "the batch is past the \(batchLimitBytes)-byte limit, which every SDK holds a batch to: "
-        + "drop it")
-    let bytes: [UInt8]
-    do {
-      bytes = Array(try await request.body.collect(upTo: batchLimitBytes).readableBytesView)
-    } catch is NIOTooManyBytesError {
-      throw tooLarge
-    }
+  /// Answers a batch or a settings call by its body's JSON, inflated when gzipped, at most `batchLimitBytes` either way.
+  /// What it inflates to takes its room too, by the size its gzip says, before a byte of it is made.
+  func withBatch(
+    of request: Request, share: BodyShare, _ answer: (Data) async throws -> Response
+  ) async throws -> Response {
+    let isGzip: Bool
     switch request.headers[.contentEncoding] {
-    case nil:
-      return try decodableJSON(Data(bytes), .batchAsSent)
-    case let encoding? where isWord("identity", encoding):
-      return try decodableJSON(Data(bytes), .batchAsSent)
-    case let encoding? where isWord("gzip", encoding):
-      let inflated: [UInt8]
-      do {
-        inflated = try gunzip(bytes, limit: batchLimitBytes)
-      } catch .pastLimit {
-        throw tooLarge
-      } catch .notGzip(let detail) {
-        throw APIError(
-          status: .badRequest, code: .invalid, detail: "the body is not gzip: \(detail)")
-      }
-      return try decodableJSON(Data(inflated), .batchInflated)
+    case nil: isGzip = false
+    case let encoding? where isWord("identity", encoding): isGzip = false
+    case let encoding? where isWord("gzip", encoding): isGzip = true
     case let other?:
       throw APIError(
         status: .unsupportedMediaType, code: .unsupportedMediaType,
         detail: "Content-Encoding \(shownArgument(other)) is not taken: send gzip or a plain body")
     }
+    let pastLimit =
+      "the batch is past the \(batchLimitBytes)-byte limit, which every SDK holds a batch to: drop it"
+    return try await withBody(
+      of: request, upTo: batchLimitBytes, share: share, pastLimit: pastLimit
+    ) { body in
+      guard isGzip else { return try await answer(try decodableJSON(body, .batchAsSent)) }
+      let size: Int
+      do throws(NotGzip) {
+        size = try inflatedSize(of: body)
+      } catch {
+        throw APIError(error)
+      }
+      guard size <= batchLimitBytes else { throw BodyEnd.pastLimit }
+      return try await bodies.room.holding(size, of: share) {
+        let inflated: Data
+        do throws(NotGzip) {
+          inflated = try gunzip(body, to: size)
+        } catch {
+          throw APIError(error)
+        }
+        return try await answer(try decodableJSON(inflated, .batchInflated))
+      }
+    }
+  }
+}
+
+extension APIError {
+  init(_ refusal: NotGzip) {
+    self.init(
+      status: .badRequest, code: .invalid, detail: "the body is not gzip: \(refusal.why)")
   }
 }
 

@@ -3,7 +3,6 @@ import Domain
 import Foundation
 import Hummingbird
 import Journal
-import NIOCore
 import Service
 import Tools
 
@@ -28,39 +27,42 @@ struct ToolAnswer {
   }
 }
 
-/// The most bytes of a verb's body: past any text the tool table takes, so that table's limit is what refuses one.
-let verbBodyLimitBytes = 1 << 20
+/// The most bytes of an agent's call, a verb's body or a request of MCP's: past any text the tool table takes, so that
+/// table's limit is what refuses one.
+let agentCallLimitBytes = 1 << 20
 
 extension Routes {
   /// A query's arguments are the URL's query; a verb's are its body, one JSON object as MCP's tools/call takes, so
-  /// a text is bounded by the tool table and never by what a URL carries.
-  func arguments(of tool: Tool, in request: Request) async throws -> Arguments {
+  /// a text is bounded by the tool table and never by what a URL carries. `answer` makes the call's answer of them, while
+  /// the body's room is held.
+  func withArguments(
+    of tool: Tool, in request: Request, _ answer: (Arguments) async -> ToolAnswer
+  ) async throws -> ToolAnswer {
     let query = request.parameters.map { Arguments.Argument(name: $0.name, value: $0.value) }
-    guard tool.method == .post else { return Arguments(query) }
+    guard tool.method == .post else { return await answer(Arguments(query)) }
     guard query.isEmpty else {
       throw APIError.parameter(
         .illegal, shownArgument(query[0].name),
         "POST \(tool.path) takes its parameters as the body's JSON object, not in the URL")
     }
-    let sent: Data
-    do {
-      sent = Data(try await request.body.collect(upTo: verbBodyLimitBytes).readableBytesView)
-    } catch is NIOTooManyBytesError {
-      throw APIError(
-        status: .badRequest, code: .invalid,
-        detail:
-          "the body is past \(verbBodyLimitBytes) bytes, more than any \(tool.name.rawValue) holds")
-    }
-    guard !sent.isEmpty else { return Arguments([]) }
-    let body = try decodableJSON(sent, .takesNoGzip)
-    do {
-      return try JSONDecoder().decode(CallArguments.self, from: body).arguments
-    } catch {
-      throw APIError(
-        status: .badRequest, code: .invalid,
-        detail:
-          "POST \(tool.path) takes one JSON object of its parameters, as `vigil \(tool.name.rawValue)` "
-          + "sends it")
+    return try await withBody(
+      of: request, upTo: agentCallLimitBytes, share: .keyed,
+      pastLimit:
+        "the body is past \(agentCallLimitBytes) bytes, more than any \(tool.name.rawValue) holds"
+    ) { sent in
+      guard !sent.isEmpty else { return await answer(Arguments([])) }
+      let body = try decodableJSON(sent, .takesNoGzip)
+      let arguments: Arguments
+      do {
+        arguments = try JSONDecoder().decode(CallArguments.self, from: body).arguments
+      } catch {
+        throw APIError(
+          status: .badRequest, code: .invalid,
+          detail:
+            "POST \(tool.path) takes one JSON object of its parameters, as `vigil \(tool.name.rawValue)` "
+            + "sends it")
+      }
+      return await answer(arguments)
     }
   }
 

@@ -1,0 +1,177 @@
+import Domain
+import Hummingbird
+import HummingbirdCore
+import Ingest
+import Journal
+import NIOCore
+import NIOHTTPTypes
+
+/// How long a connection stays open with no request on it, or with a head that does not end: past the 2 minutes for which
+/// Caddy, by its default (`keepalive` of its `reverse_proxy`), keeps a connection to vigil open to send another request on.
+/// Were vigil's the shorter, Caddy would at times send a request on a connection that vigil is closing, and would answer a
+/// POST with a 502, as it repeats none. A proxy that keeps one longer is given a shorter `keepalive`.
+let idleTimeout: TimeAmount = .minutes(3)
+
+/// The most connections open at once, but for up to three more, as NIO accepts four at a time. Past it vigil accepts none: a caller's waits, connected and unanswered, in the
+/// system's queue until one closes, `/health`'s among them, and past that queue's length it does not connect. The bodies
+/// that the two shares read hold fewer than it (`leastBytesHeld`). What else holds one for a while is bounded by time alone:
+/// one that asks for nothing by `idleTimeout`, what still comes of a body that was refused by `bodyStretch`, and a symbol
+/// file by its rate; `/health` waits as long as a write holds the writer. It is under 1,024, the files a systemd service may have open where its unit
+/// says nothing, less what the database and the bodies' files take. A guess, measured on no server.
+let maxConnections = 768
+
+/// Holds the open connections to `maxConnections`, and says in the journal when they reach it, as a caller past it, the
+/// box's own check among them, has no answer to read. The listening socket owns the one value.
+struct OpenConnections: AvailableConnectionsDelegate {
+  let clock: @Sendable () -> Timestamp
+  private var open = 0
+  private var reached = RefusalTally()
+
+  init(clock: @escaping @Sendable () -> Timestamp) {
+    self.clock = clock
+  }
+
+  mutating func connectionOpened() {
+    open += 1
+    guard open == maxConnections, let times = reached.count(at: clock().rawValue / 1_000_000) else {
+      return
+    }
+    journal(ConnectionsFull(connections: maxConnections, times: times))
+  }
+
+  mutating func connectionClosed() {
+    open -= 1
+  }
+
+  func isAcceptingNewConnections() -> Bool {
+    open < maxConnections
+  }
+}
+
+/// One line a second at most.
+struct ConnectionsFull: JournalEvent {
+  var level: JournalLevel { .warning }
+  var msg = "serve: connections full"
+  /// How many are open, the most there may be.
+  var connections: Int
+  /// How often they came to that many since the line before this one, this time among them.
+  var times: Int
+}
+
+/// The bytes a second that a body brings at the least, over each `bodyStretch`: a few times under what GPRS, the slowest
+/// network of a phone, sends (20 to 40 kbit/s). A guess, measured on no phone.
+let leastBodyBytesPerSecond = 1 << 10
+
+/// The stretch of time over which `leastBodyBytesPerSecond` is asked of a body, so a phone may lose its network for a
+/// moment. A body that vigil does not come to read for as long (its key waits for the database) ends so too, and is sent
+/// again. It is also all that is left to a body that a stop meets, and to what still comes of one that is answered already:
+/// a third of the unit's `TimeoutStopSec` (deploy/vigil.service), so a stop ends with time for the answer. A guess, measured
+/// on no phone.
+let bodyStretch: TimeAmount = .seconds(15)
+
+/// What a request's body ends with where it did not come in its time.
+struct BodyTooSlow: Error {}
+
+/// A connection's time of the bodies sent on it, owned by the connection and touched on its event loop alone. A body that brings
+/// fewer than `leastBodyBytesPerSecond` in a stretch is ended: whoever reads it is told `BodyTooSlow`, and the connection
+/// closes behind the answer. What still comes of a body once its request is answered, which Hummingbird reads on to its end,
+/// has one stretch, whatever it brings, and so has every body once the server stops.
+final class BodyTime: ChannelDuplexHandler, RemovableChannelHandler {
+  typealias InboundIn = HTTPRequestPart
+  typealias InboundOut = HTTPRequestPart
+  typealias OutboundIn = HTTPResponsePart
+  typealias OutboundOut = HTTPResponsePart
+
+  /// The requests whose head came and those answered: with pipelining an answer may be of one before the body that comes.
+  private var requests = 0
+  private var answers = 0
+  /// Whether the newest request's body has not ended.
+  private var isBodyComing = false
+  /// The bytes of it that this stretch brought.
+  private var arrived = 0
+  private var isLastStretch = false
+  private var isStopping = false
+  /// Whether its reader was told that it is too slow.
+  private var isEnded = false
+  private var stretch: Scheduled<Void>?
+
+  func channelRead(context: ChannelHandlerContext, data: NIOAny) {
+    switch unwrapInboundIn(data) {
+    case .head:
+      requests += 1
+      isBodyComing = true
+      isLastStretch = isStopping
+      beginStretch(context)
+    case .body(let part):
+      arrived += part.readableBytes
+    case .end:
+      isBodyComing = false
+      stretch?.cancel()
+    }
+    context.fireChannelRead(data)
+  }
+
+  func write(context: ChannelHandlerContext, data: NIOAny, promise: EventLoopPromise<Void>?) {
+    guard case .end = unwrapOutboundIn(data) else {
+      context.write(data, promise: promise)
+      return
+    }
+    answers += 1
+    guard answers == requests else {
+      context.write(data, promise: promise)
+      return
+    }
+    if isEnded {
+      context.writeAndFlush(data, promise: promise)
+      context.close(promise: nil)
+      return
+    }
+    if isBodyComing {
+      isLastStretch = true
+      beginStretch(context)
+    }
+    context.write(data, promise: promise)
+  }
+
+  func userInboundEventTriggered(context: ChannelHandlerContext, event: Any) {
+    if event is ChannelShouldQuiesceEvent {
+      isStopping = true
+      if isBodyComing, !isLastStretch {
+        isLastStretch = true
+        beginStretch(context)
+      }
+    }
+    context.fireUserInboundEventTriggered(event)
+  }
+
+  func channelInactive(context: ChannelHandlerContext) {
+    stretch?.cancel()
+    context.fireChannelInactive()
+  }
+
+  func handlerRemoved(context: ChannelHandlerContext) {
+    stretch?.cancel()
+  }
+
+  private func beginStretch(_ context: ChannelHandlerContext) {
+    stretch?.cancel()
+    arrived = 0
+    stretch = context.eventLoop.assumeIsolated().scheduleTask(in: bodyStretch) {
+      self.endStretch(context)
+    }
+  }
+
+  private func endStretch(_ context: ChannelHandlerContext) {
+    let least = Int(bodyStretch.nanoseconds / 1_000_000_000) * leastBodyBytesPerSecond
+    guard isLastStretch || arrived < least else {
+      beginStretch(context)
+      return
+    }
+    guard answers < requests else {
+      context.close(promise: nil)
+      return
+    }
+    isEnded = true
+    context.fireErrorCaught(BodyTooSlow())
+  }
+}

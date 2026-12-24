@@ -162,6 +162,19 @@ final class Child: Sendable {
     return .seconds(zip(parts.reversed(), units).reduce(0) { $0 + ($1.0 ?? 0) * $1.1 })
   }
 
+  #if os(Linux)
+    func peakMemory() throws -> Int {
+      let status = try String(contentsOfFile: "/proc/\(pid)/status", encoding: .utf8)
+      // "VmHWM:    51234 kB"
+      let peak = status.split(separator: "\n").first { $0.hasPrefix("VmHWM:") }?
+        .split(separator: " ").dropFirst().first.flatMap { Int($0) }
+      guard let peak else {
+        throw HarnessError(description: "/proc/\(pid)/status says no VmHWM: \(status)")
+      }
+      return peak << 10
+    }
+  #endif
+
   /// How it ended; nil when the waiting task was cancelled first.
   var end: ChildEnd? {
     get async {

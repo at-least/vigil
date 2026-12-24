@@ -1,4 +1,4 @@
-import Foundation
+public import Foundation
 
 #if canImport(Glibc)
   import Glibc
@@ -17,24 +17,72 @@ extension Server {
         + headers.map { "\($0.name): \($0.value)\r\n" }.joined() + "\r\n")
   }
 
-  /// Runs `body` while a POST that declares a body of `length` bytes, and sends none of it, is under way at the server, as
-  /// one over a slow line is. A GET is sent before it in the same bytes, and answered before `body` runs: the server then
-  /// has the POST's head too.
+  /// Runs `body` while `count` POSTs that each declare a body of `length` bytes, and send `beginning` alone of it, are under
+  /// way at the server, as ones over a slow line are; each ends in the midst of its body once `body` returns. A GET is
+  /// sent before each in the same bytes, and answered before `body` runs: the server then has the POST's head too.
   public func whilePosting<T>(
     _ path: String, declaringBytes length: Int, headers: [(name: String, value: String)],
-    _ body: () async throws -> T
+    sending beginning: Data = Data(), count: Int = 1, _ body: () async throws -> T
   ) async throws -> T {
     let lines = headers.map { "\($0.name): \($0.value)\r\n" }.joined()
-    let connection = try connected(toPort: port)
-    defer { close(connection) }
-    let status = try statusAnswered(
-      toHead: Array(
-        ("GET /health HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n"
-          + "POST \(path) HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Length: \(length)\r\n\(lines)\r\n")
-          .utf8),
-      on: connection)
-    guard status == 200 else {
-      throw HarnessError(description: "/health answered \(status) before the POST to \(path)")
+    let post = Array(
+      ("GET /health HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n"
+        + "POST \(path) HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Length: \(length)\r\n\(lines)\r\n")
+        .utf8)
+    var connections: [Int32] = []
+    defer {
+      for connection in connections {
+        close(connection)
+      }
+    }
+    for _ in 0..<count {
+      let connection = try connected(toPort: port)
+      connections.append(connection)
+      let status = try statusAnswered(toHead: post, on: connection)
+      guard status == 200 else {
+        throw HarnessError(description: "/health answered \(status) before the POST to \(path)")
+      }
+      try sendWhole(Array(beginning), on: connection)
+    }
+    return try await body()
+  }
+
+  /// Sends `count` POSTs of `body` on a connection each, the heads of all before a byte of any body, and answers each one's
+  /// status: they are all under way at once, where `send`'s client takes a few connections at a time.
+  public func statuses(
+    ofPostsAtOnce count: Int, _ path: String, headers: [(name: String, value: String)], body: Data
+  ) throws -> [Int] {
+    let head =
+      "POST \(path) HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Length: \(body.count)\r\n"
+      + headers.map { "\($0.name): \($0.value)\r\n" }.joined() + "\r\n"
+    var connections: [Int32] = []
+    defer {
+      for connection in connections {
+        close(connection)
+      }
+    }
+    for _ in 0..<count {
+      let connection = try connected(toPort: port)
+      connections.append(connection)
+      try sendWhole(Array(head.utf8), on: connection)
+    }
+    for connection in connections {
+      try sendWhole(Array(body), on: connection)
+    }
+    return try connections.map { try statusAnswered(toHead: [], on: $0) }
+  }
+
+  /// Runs `body` with `count` connections open to the server that ask for nothing.
+  public func withSilentConnections<T>(_ count: Int, _ body: () async throws -> T) async throws -> T
+  {
+    var connections: [Int32] = []
+    defer {
+      for connection in connections {
+        close(connection)
+      }
+    }
+    for _ in 0..<count {
+      connections.append(try connected(toPort: port))
     }
     return try await body()
   }
@@ -89,12 +137,25 @@ private func connected(toPort port: Int) throws -> Int32 {
 }
 
 // a free function: inside Server, `send` is its own method and not the C library's
+private func sendWhole(_ bytes: [UInt8], on connection: Int32) throws {
+  var sent = 0
+  while sent < bytes.count {
+    let count = bytes.withUnsafeBytes { all in
+      let rest = unsafe UnsafeRawBufferPointer(rebasing: all[sent...])
+      return unsafe send(connection, rest.baseAddress, rest.count, 0)
+    }
+    guard count > 0 else {
+      throw HarnessError(
+        description:
+          unsafe "\(sent) of \(bytes.count) bytes were sent: \(String(cString: strerror(errno)))")
+    }
+    sent += count
+  }
+}
+
 private func statusAnswered(toHead head: [UInt8], on connection: Int32) throws -> Int {
   let asked = String(decoding: head.prefix(80), as: UTF8.self)
-  guard head.withUnsafeBytes({ unsafe send(connection, $0.baseAddress, $0.count, 0) }) == head.count
-  else {
-    throw HarnessError(description: "the request's head was not sent")
-  }
+  try sendWhole(head, on: connection)
   var received: [UInt8] = []
   var buffer = [UInt8](repeating: 0, count: 4_096)
   while !received.contains(UInt8(ascii: "\n")) {

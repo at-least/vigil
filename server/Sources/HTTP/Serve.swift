@@ -1,6 +1,7 @@
 public import Domain
 import Foundation
 import Hummingbird
+import HummingbirdCore
 import Journal
 import Logging
 import NIOCore
@@ -8,8 +9,8 @@ public import Service
 
 /// Serves the API on `host`:`port` (0 for any free port) until SIGTERM or SIGINT, saying the bound port in the
 /// journal once it listens, and calling `listening` then; `reportsStored` is called after a batch stores a report, and
-/// `clock` says the time. `stopping` is called at the signal: the requests under way are then answered, however long their
-/// senders take, before this returns. An address it cannot listen on throws `ListenFailure`.
+/// `clock` says the time. `stopping` is called at the signal: the requests under way are then answered before this returns,
+/// one whose body still comes once that has ended, for which it has `bodyStretch`. An address it cannot listen on throws `ListenFailure`.
 public func serve(
   _ service: Service, host: String, port: Int, version: String,
   clock: @escaping @Sendable () -> Timestamp, reportsStored: @escaping @Sendable () -> Void,
@@ -17,16 +18,22 @@ public func serve(
 ) async throws {
   let api = Routes(
     service: service, version: version, reportsStored: reportsStored, clock: clock)
+  let logger = Logger(label: "hummingbird")
   let application = Application(
     responder: CallbackResponder { (request: Request, _: BasicRequestContext) in
       await api.respond(to: request)
     },
-    configuration: ApplicationConfiguration(address: .hostname(host, port: port)),
+    server: .http1(
+      configuration: HTTP1Channel.Configuration(
+        additionalChannelHandlers: [BodyTime()], idleTimeout: idleTimeout)),
+    configuration: ApplicationConfiguration(
+      address: .hostname(host, port: port),
+      availableConnectionsDelegate: OpenConnections(clock: clock)),
     onServerRunning: { channel in
       journal(Listening(host: host, port: channel.localAddress?.port, version: version))
       callAtTheSignal(stopping)
       listening()
-    }, logger: Logger(label: "hummingbird"))
+    }, logger: logger)
   do {
     try await application.runService()
   } catch let error as IOError where error.errnoCode == EADDRINUSE {

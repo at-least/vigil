@@ -3,7 +3,6 @@ import Foundation
 import Hummingbird
 import Journal
 import MarkRuns
-import NIOCore
 import Service
 import Tools
 
@@ -49,24 +48,17 @@ extension Routes {
       }
       build = ""
     }
-    let body: String
-    do {
-      var bytes = Array(
-        try await request.body.collect(upTo: registrationLimitBytes).readableBytesView)
-      cutLongMarkRuns(inText: &bytes)
-      body = String(decoding: bytes, as: UTF8.self)
-    } catch is NIOTooManyBytesError {
-      throw APIError(
-        status: .badRequest, code: .invalid,
-        detail: "a registration is at most \(registrationLimitBytes) bytes of commits")
-    }
-    let commits: [CommitSHA]
-    do {
-      commits = try await service.register(
-        slug: slug, service: serviceName, version: version, build: build, commits: body,
-        now: clock())
-    } catch {
-      throw words(error)
+    let commits = try await withBody(
+      of: request, upTo: registrationLimitBytes, share: .keyed,
+      pastLimit: "a registration is at most \(registrationLimitBytes) bytes of commits"
+    ) { body in
+      do throws(RegistrationRefusal) {
+        return try await service.register(
+          slug: slug, service: serviceName, version: version, build: build,
+          commits: String(decoding: withoutLongMarkRuns(inText: body), as: UTF8.self), now: clock())
+      } catch {
+        throw words(error)
+      }
     }
     journal(
       Registered(

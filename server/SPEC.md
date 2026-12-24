@@ -856,6 +856,8 @@ no quote.
 - **No page.** The server serves no HTML, signs no one in and keeps no session (`GET /` is a 404 of the one error
   shape); configuration is the CLI and the environment. A `HEAD` of any path is answered as its `GET` without the
   body, so an uptime probe that sends one reads the status a GET would and writes no `api: refused` line.
+- **MCP** answers a request whose body it refuses in JSON-RPC, as a client may show its model no other answer, and writes
+  the same `api: refused` line for it as another route does.
 
 ### 5.4 The servers' SDK
 
@@ -1100,6 +1102,30 @@ none).
   and never made, as a server's batch would else make an app's service.
 - 429 (`BUSY`) past `callsPerProjectPerSecond` requests a second per project and kind of key (a flood with the key any
   app binary holds shuts out no server), from an actor `serve` owns; the first refusal of a second is logged.
+- One type reads every request's body (`Bodies` in server/Sources/HTTP/Bodies.swift), up to the bound of its route, whose
+  words name it, and ends it in one of five ways: its bytes, past the bound (400), cut off, too slow, or no room for it.
+  - The bytes held at once are bounded in two shares, `appBytesHeld` for the apps' keys and `keyedBytesHeld` for the calls
+    with a server's key or a token, so a flood with the key any app binary holds shuts out no server, agent or release
+    step. A body takes its room before it is read, by the length it declares or else its route's bound, a gzipped one what
+    it says that it inflates to as well, and gives it back once its answer is made. One there is no room for is answered
+    429 (`BUSY`, `Retry-After` as the rate limit's) unread, but for a gzipped one whose inflated size is what does not fit:
+    the stream says that size at its end alone. The body of `/v1/batches` is dropped part by part and takes the
+    least a body takes (`leastBytesHeld`). Whoever has an app's key, or sends to that route, can still hold the apps' share
+    with bodies as slow as is allowed: what the bounds save is the server, its other callers and what is stored. A symbol file takes no room of either share, as one may be larger than both:
+    `symbolFileLimitBytes` bounds one, and nothing how many are sent at once.
+  - A body brings `leastBodyBytesPerSecond` over each `bodyStretch` at the least. One that does not, and one the caller
+    ends before its declared end, is answered 408 (`INCOMPLETE_BODY`), and the connection of the first is closed. A stop
+    leaves a body one stretch more, so it ends within the unit's `TimeoutStopSec`; what still comes of a body whose
+    request is answered has as long.
+  - An SDK drops a batch on 400 alone, so it keeps one answered 429 or 408 and sends it again by its backoff. A CI step's
+    curl ends with the answer printed and does not send again: the step is run again. An agent reads the words and when to
+    ask again in the error shape, over MCP as an HTTP status too, as none of it is an answer to a request of JSON-RPC's.
+  - Each of the last three ends is a notice of its own (`body: cut off`, `body: too slow`, `body: no room`), never an
+    `api: unexpected`: it is the caller's or the network's doing.
+- At most `maxConnections` connections are open at once, more than both shares' bodies hold, so `/health` answers the
+  box's own check while those are all being read. Past them vigil accepts none: a caller, that check among them, waits
+  unanswered until one closes, and the journal says `serve: connections full`. One with no request on it, or with a head
+  that does not end, is closed after `idleTimeout`, longer than Caddy keeps one open to vigil between two requests.
 - A report's release is the one it names (an exit record's planted release, a diagnostic's own version and build),
   and the launch's when it names none (a version or a build left out or empty).
 - A production batch or settings call adds its install to `release_installs`; the `liveInstalls`th distinct install
@@ -1633,7 +1659,8 @@ Each was met in the Go server this one replaces or in the Swift ports, but 16, w
    exception, a cost stated: an operation past the keep rule (6.3) has no row to conflict with, so one sent again under
    another batch's id is counted again; an SDK sends a batch again under its own id. Held by the schema and acceptance
    tests, and the exception by `aProblemPastTheKeepRuleSentAgainIsCountedAgain`.
-9. **State shared between tasks** (the rate limiter, the counts of strangers' refusals, `/health`'s newest answer). Each is an `actor`
+9. **State shared between tasks** (the rate limiter, the room of the bodies held, the counts of strangers' refusals,
+   `/health`'s newest answer). Each is an `actor`
    owned by `serve`. Held by Swift 6's strict concurrency.
 10. **Deep recursion on input from outside.** A Swift stack overflow kills the process. Every recursive reader has a
     length and a depth bound that throws: the demanglers, DebugInfo (`maxResolveFunctionDepth`, its trees walked
@@ -1994,6 +2021,8 @@ each added by the stage that first needs it: zstd's own SwiftPM package (3), swi
 (7, in checks/ alone, which generates the API's code), OneSQLite (8), swift-collections (where an ordered accumulator is
 first written), Hummingbird 2, swift-http-types and swift-nio (named for the types of Hummingbird's and
 AsyncHTTPClient's answers that HTTP and Outbound read, and for the address of a caller in TracedServer),
+swift-nio-extras (NIO's own, already built for Hummingbird: the parts of a request as they pass through a connection, by
+which HTTP bounds a body's time),
 swift-argument-parser and swift-crypto (SHA-256 of a token and a diagnostic; Apple's, already built for
 AsyncHTTPClient) (9), AsyncHTTPClient (9, in Outbound); zlib is the system's (3);
 swift-log, the language's own logging API, through which Hummingbird and NIO log, in Journal, HTTP, the executable's
@@ -2089,7 +2118,10 @@ What the server or an SDK needs is taken in this order:
    `tool-calls`, and the first tool, `logs`. Also `VigilHarness` and `AcceptanceTests`. Depends on 8.
    Tests: `aBatchSentAgainIsStoredOnce` (its lines, read with `logs`), `aLineOfAnUnknownSeverityIsLeftOut`,
    `aBurstPastTheRateLimitIsAnswered429`, `anOldSDKsBatchIsAnswered400SoItsBuildDropsIt`,
-   `aBatchPastTheBodyLimitIsRefused`, `theWriterIsAskedOnceForAllTheCallsOfASecond`, `strangersRefusalsAreALineASecond`, `cliMistakesAreAnsweredInTheirWords`, `aToolsCallThatIsRedirectedIsFollowedNowhere`,
+   `aBatchPastTheBodyLimitIsRefused`, `aBodyPastItsShareOfTheRoomIsSentAgainLaterAndTheOtherShareIsWhole`,
+   `aBodyThatIsCutOffIsANoticeAndNoFailure`, `aStopEndsThoughBodiesStall`, `aConnectionPastTheMostWaitsForAnother`,
+   `theMemoryOfAFloodOfBatchesIsItsShares`, `theWriterIsAskedOnceForAllTheCallsOfASecond`,
+   `strangersRefusalsAreALineASecond`, `cliMistakesAreAnsweredInTheirWords`, `aToolsCallThatIsRedirectedIsFollowedNowhere`,
    `aSettingServeCannotStartOnIsRefusedNamingItAndItsFix`, `aPathWrittenWrongIsRefusedAndNeverMadeAnEmptyDatabase`,
    `initNamesWhatStandsWhereTheDatabaseIsWanted`, `projectCreateNeedsAPublicURLAppsCanReach`,
    `whatVigilCreatesOnlyItsUserAndGroupRead`, `serveDeletesWhatAKilledUploadLeftAtItsStart`,

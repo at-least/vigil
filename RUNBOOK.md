@@ -40,7 +40,10 @@ their sizes. A symbol file is read whole for each report that names it, and let 
 65 MB takes some 200 MiB while it is read, the file itself counted, and one with a native file of 156 MB some 800 MiB.
 The most is `maxBytes` (server/Sources/Budget/WorkBudget.swift), 1.5 GiB, for the files of the one report read at a time with what
 is made of them, and as much again for each symbol file being uploaded, its body counted; uploads sent at once are not
-bounded in number, so a release step sends its files one after another. A box with less serves until a file needs it. Then Linux kills
+bounded in number, so a release step sends its files one after another. The bodies of every other call are bounded together,
+however many come: `appBytesHeld` of the apps' and `keyedBytesHeld` of the servers', the agents' and the release steps'
+(server/Sources/HTTP/Bodies.swift, which says what each byte of them takes in memory while its answer is made), and
+connections by `maxConnections` (server/Sources/HTTP/Connections.swift). A box with less serves until a file needs it. Then Linux kills
 vigil, and `journalctl -u vigil` has systemd's `Failed with result 'oom-kill'`; systemd starts it again after 2 s, and the
 new vigil writes `worker: reading did not end` with the report and how many of its readings ended so, and reads it again.
 After `maxUnendedReadings` (server/Sources/Service/Worker.swift) of them the report is given up (`worker: not read`, reason
@@ -132,6 +135,9 @@ PUBLIC_URL=https://vigil.example.com
   -o ExitOnForwardFailure=yes -L 9003:127.0.0.1:9003 root@vigil.example.com` runs there, the call that `project create`
   printed goes to `http://127.0.0.1:9003/api/v1/symbols?project=<project>`. Where the proxy hides the box's address, ssh
   is given that address and not the name.
+- A proxy that keeps a connection to vigil open between two requests for longer than `idleTimeout`
+  (server/Sources/HTTP/Connections.swift) at times sends a request on one that vigil is closing, and answers it with a 502:
+  give it a shorter time. Caddy's default (`keepalive` of `reverse_proxy`) is shorter.
 - Optional: `BLOB_DIR` (default blobs/ beside the database; elsewhere it needs `ReadWritePaths=` in step 3's drop-in),
   `LISTEN_ADDR` (default 127.0.0.1:9003), `LOG_LEVEL` (the libraries' records: trace, debug, info, notice, warning,
   error or critical; default notice).
@@ -466,7 +472,9 @@ restore, vigil does this with such a row:
 
 - `systemctl stop` (SIGTERM): nothing. serve exits 0 once the requests under way, the write
   under way (the daily sweep's is the longest) and the report being read have ended: mostly within a second, and up to
-  `TimeoutStopSec` (deploy/vigil.service) where a sender is slow or a report is long to read, past which systemd kills it.
+  `TimeoutStopSec` (deploy/vigil.service) where a report is long to read, past which systemd kills it. A body that a caller
+  is still sending has `bodyStretch` (server/Sources/HTTP/Connections.swift) from the signal, and is then answered 408: an
+  SDK sends its batch again.
   Reports still waiting are read at the next start, as is one whose reading the stop cut off, and that counts nothing
   against it: serve takes the reading back at the signal. In two cases it counts as one that ended vigil. Where the
   database takes no write then, a full disk's, the journal says `worker: reading not taken back`. Where a write under way
@@ -547,6 +555,10 @@ with `…+<n> bytes`; one that is too long even so keeps `time`, `level` and `ms
 - `serve: pass running long` (`pass`, `started_at_ms`): a pass of the tick (daily or verify) has run past
   `passRunsLongAfter`. When systemd then writes `Watchdog timeout` (after 180 s without a tick) and kills serve, this
   line names the pass that did not return.
+- `serve: connections full` (`connections`, `times`): as many connections are open as vigil takes (`maxConnections`), so a
+  caller waits unanswered until one closes, `/health` and the box's own check of it among them. At most one line a second,
+  `times` how often it came to that since the line before. `ss -Htnp state established '( sport = :9003 )'` names who holds
+  them: Caddy, for its callers, whose addresses are Caddy's to say.
 - `serve: test levers set` (`levers`): vigil.env holds a setting only tests give; remove it.
 
 **notice**: a client or a person was refused.
@@ -562,12 +574,22 @@ with `…+<n> bytes`; one that is too long even so keeps `time`, `level` and `ms
   are sending to `/v1/batches`; each is answered 400 so the build drops the batch and stops. At most one line a
   second, `answered` the calls since the line before. Expected for months after an app moved to `SendRecords`, and
   nothing to fix on the box.
+- `body: cut off` (`path`, `bytes`, `share`?, `calls`): a caller went away before its body's end, or went on with what is no
+  HTTP, `bytes` of it read, as a phone that loses its network does. An SDK sends its batch again. Of this line and the two below at most one a
+  second is written, `calls` how many ended so since the line before, and the rest is the newest's.
+- `body: too slow` (`path`, `bytes`, `share`?, `calls`): a body brought less than `leastBodyBytesPerSecond` over a
+  `bodyStretch` (server/Sources/HTTP/Connections.swift), or was still coming a stretch after vigil was told to stop. It was
+  answered 408 and its connection closed; an SDK sends its batch again.
+- `body: no room` (`path`, `bytes`, `share`?, `calls`): the bodies of that `share` (`apps`: the apps' keys; `keyed`: a
+  server's key, or a token of an agent's or CI's) took all the room there is for them, and one that asked for `bytes` more
+  was answered 429. An SDK sends its batch again; a release step ends with the answer printed and is run again. Many of
+  these for long, with `ingest: stored` lines beside them, are more than the box takes; with none, somebody holds bodies
+  open.
 - `api: refused` (`method`, `path`, `status`, `code`, `detail`, `project`?, `token`?, `calls`?): an agent's or CI's call
   refused, or one of nobody's; `token` once it was read, `project` when the request named one. With `calls`, one with no
   token vigil knows (401) or for what vigil has not (404 of a path, 405 of a method): of those one line a second at most
-  for each `status`, as `ingest: refused` has. MCP answers a body that it does not read 200 with
-  a JSON-RPC error, and writes this line, always with `status` 400, for one past its bound on size, a gzip stream and one in
-  UTF-16 or UTF-32 alone: one that is no JSON (-32700) or no request of JSON-RPC's (-32600) has no line. A release step's missing part
+  for each `status`, as `ingest: refused` has. MCP answers a body that it refuses 200 with a JSON-RPC error, and writes this
+  line with `status` 400 and the error's words. A release step's missing part
   that vigil refused is one of these lines, or an `api: unexpected` one where the server failed; with neither, it never reached vigil: it was
   not sent, or a proxy in front of vigil answered it (a 413: Install, step 4).
 

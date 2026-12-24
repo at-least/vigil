@@ -30,6 +30,7 @@ public enum Role {
     "https://github.com/facebook/zstd.git", "https://github.com/at-least/one-sqlite.git",
     "https://github.com/hummingbird-project/hummingbird.git",
     "https://github.com/apple/swift-nio.git",
+    "https://github.com/apple/swift-nio-extras.git",
     "https://github.com/apple/swift-http-types.git",
     "https://github.com/apple/swift-argument-parser.git",
     "https://github.com/swift-server/async-http-client.git",

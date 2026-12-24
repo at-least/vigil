@@ -4,7 +4,6 @@ import Foundation
 import Hummingbird
 import Journal
 import MarkRuns
-import NIOCore
 import Service
 import Symbolicate
 
@@ -25,22 +24,11 @@ extension Routes {
         detail: "no project is named \(shownArgument(slug)): \(creating(slug))",
         parameter: "project")
     }
-    let tooLarge = APIError(
-      status: .badRequest, code: .invalid,
-      detail:
+    var bytes = try await file(
+      of: request, upTo: symbolFileLimitBytes,
+      pastLimit:
         "the symbol file is past the \(symbolFileLimitBytes)-byte limit: upload one binary's file, not an "
         + "archive of several")
-    // a length declared past the limit is refused before a byte of it is read
-    let declared = request.headers[.contentLength].flatMap { Int($0) } ?? 0
-    guard declared <= symbolFileLimitBytes else { throw tooLarge }
-    // each part appended as it arrives into one array sized by the request's length, so the file is held once,
-    // never as the collected body and its copy beside it
-    var bytes: [UInt8] = []
-    bytes.reserveCapacity(declared)
-    for try await part in request.body {
-      guard bytes.count + part.readableBytes <= symbolFileLimitBytes else { throw tooLarge }
-      bytes.append(contentsOf: part.readableBytesView)
-    }
     let ids: [DebugID]
     do {
       ids = try identify(bytes, sharing: maxBytes)

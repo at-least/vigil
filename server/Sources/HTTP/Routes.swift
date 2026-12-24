@@ -10,6 +10,7 @@ import Tools
 struct Routes: Sendable {
   let service: Service
   let limiter = IngestLimiter()
+  let bodies = Bodies()
   let strangersCalls = StrangersCalls()
   let healthAnswers = HealthAnswers()
   let version: String
@@ -31,7 +32,8 @@ struct Routes: Sendable {
     guard request.method == .head else { return await respondWithBody(to: request) }
     var head = request.head
     head.method = .get
-    return await respondWithBody(to: Request(head: head, body: request.body))
+    // of no route that a GET takes is the body read
+    return await respondWithBody(to: Request(head: head, body: RequestBody(buffer: ByteBuffer())))
       .createHeadResponse()
   }
 
@@ -61,10 +63,9 @@ struct Routes: Sendable {
           request.method.rawValue == tool.method.rawValue
         {
           let token = try await token(request, scope: .agent)
-          let arguments = try await naming(token: token) {
-            try await arguments(of: tool, in: request)
+          let answer = try await naming(token: token) {
+            try await withArguments(of: tool, in: request) { await call(tool, $0, token: token) }
           }
-          let answer = await call(tool, arguments, token: token)
           return response(
             answer.status, contentType: answer.contentType, answer.body,
             retryAfterSeconds: answer.retryAfterSeconds)
@@ -139,10 +140,23 @@ struct Routes: Sendable {
     }
   }
 
+  /// The journal's line of a body that was not read whole, none of one past its route's limit.
+  func say(_ end: BodyEnd, path: String) async {
+    guard let line = BodyNotRead(end, path: path),
+      let calls = await strangersCalls.count(
+        .body(line.msg, line.share), at: clock().rawValue / 1_000_000)
+    else { return }
+    journal(line.of(calls: calls))
+  }
+
   /// The journal's line of a refusal. One that whoever likes makes as many of as they like has one a second at most, as
   /// journald drops every line of the unit past its rate, the server's own verdicts among them.
   func refused(_ request: Request, _ error: APIError) async {
     let path = request.uri.path
+    if let end = error.bodyEnd {
+      await say(end, path: path)
+      return
+    }
     let project = error.project ?? request.parameter("project")
     if let cause = error.cause {
       journal(
