@@ -552,7 +552,7 @@ another machine.
   one runs, `vigil status` lists the project and answers from what is left: `noDeploy` for a service that had deploys,
   `noSignal` once its services are gone, `unregistered` and gaps in the setup item for its old releases, as the deploys that
   replaced them are gone, and reports whose body is missing (`worker: not read`, `bodyMissing`). Every line of that project is
-  the deletion's, and calls for nothing: no release of it is registered.
+  the deletion's, and calls for nothing: do not run the registration that an `unregistered` line or the setup item gives.
 - A full disk: ingest answers 500 (the SDK keeps its batch and sends it again), reads go on, and with
   space back it goes on without a restart.
 

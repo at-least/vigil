@@ -308,7 +308,8 @@ public struct Deletion: Sendable {
   public var rows = 0
   /// The transactions that deleted `rows`.
   public var pages = 0
-  /// The longest that one of its transactions took, the last with the project's own row among them, with its wait for the
-  /// writer: as long a write of `serve` may have waited for it.
+  /// The longest of its transactions, the last with the project's own row among them, with its wait for the writer and the
+  /// checkpoint that its commit ran. In that `serve` can write: SQLite copies the log into the database once it has given the
+  /// write lock back.
   public var longestPage = Duration.zero
 }

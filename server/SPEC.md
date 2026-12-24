@@ -1745,7 +1745,8 @@ installs.
   is invisible to them; this rule is why. The pass reads them beside the writer, in the order it opens them and no more
   than there is room for, each with its events, installs and exposure (`untracked`), as an app's key is enough to make any
   number of groups, releases and minutes. The transaction that opens them asks for the room and of each whether it still
-  waits for the pass, and reads no count of a week. One that fell out there, as a finding or a deploy came between, leaves
+  waits for the pass, and adds up no count of a week: of an operation of a release that is still watched it asks minute by
+  minute, from the deploy on and up to the first that had one, whether it had a problem (`isOperationLeftQuery`). One that fell out there, as a finding or a deploy came between, leaves
   its place to the next day's pass.
 - An unsymbolicated error has no group, so `untracked` never sees it, and no agent can produce a file the release step
   lacks: a service's unsymbolicated errors of the last `untrackedWeek` are a status line from the first (`unsymbolicated`),

@@ -28,7 +28,9 @@ public struct Swept: Equatable, Sendable {
 /// more, which is a page of its own, or of the counts together; and the most that a page of a project's deletion deletes of
 /// all its tables together, of which it lists as many rows at the most to find those that refer to them. Measured on the
 /// machine that `passRunsLongAfter` names: a page of a sweep took 16 ms, and one of the deletion of a project of a million
-/// groups, each with two shares and a release, 54 ms, the longest 637 ms.
+/// groups, each with two shares and a release, 60 ms, 40 of them with the write lock held and 19 in the checkpoint after it. The
+/// longest, 735 ms, held it for 229 ms and was in the checkpoint for 506, and 679 ms of it were waits for the disk's syncs, on
+/// both sides; that of another run was 1,311 ms.
 public let rowsAPage = 2_000
 
 /// The deploys, no baseline, that are yet to judge what their releases met, so a group or an operation of theirs is left to
@@ -163,8 +165,9 @@ extension ReadTx {
 extension WriteTx {
   /// Opens the findings of `weeks`, what `ReadTx.untracked` answered, at the end of each. Since they were read a deploy may
   /// have been made that is to judge one, an agent may have reopened a finding, and a deletion may have taken the project:
-  /// so the room is asked for again, and then of each alone whether it is still left to the daily pass. Nothing of a week is
-  /// read here, as an app's key makes any number of its rows and every other write waits.
+  /// so the room is asked for again, and then of each alone whether it is still left to the daily pass. No count of a week is
+  /// added up here, as an app's key makes any number of its rows and every other write waits: of an operation of a release
+  /// that is still watched alone are minutes read, from the deploy on and up to the first with a problem.
   public func openUntracked(
     _ weeks: [Untracked], of project: ProjectID, mostOpen: Int, by author: String
   ) throws -> [(finding: FindingID, subject: Untracked.Subject)] {
