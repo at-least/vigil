@@ -192,14 +192,7 @@ extension WriteTx {
     }
     let counts = try sweepCounts(before: aggregatesBefore, rows: rows)
     if counts != Swept() { return counts }
-    // a name no operation came under for the kept days gives its place to another
-    try db.execute(
-      """
-      DELETE FROM operation_names WHERE NOT EXISTS (SELECT 1 FROM operation_minutes
-      WHERE service_id = operation_names.service_id AND name = operation_names.name)
-      """)
-    try db.execute("DELETE FROM service_days WHERE day < \(aggregatesBefore.day)")
-    try db.execute("DELETE FROM tool_days WHERE day < \(aggregatesBefore.day)")
+    for statement in lastSwept(before: aggregatesBefore) { try db.execute(statement) }
     return nil
   }
 
@@ -297,6 +290,20 @@ func operationMinutesSwept(before minute: Int64, limit: Int) -> SQL {
   CROSS JOIN operation_minutes AS kept ON kept.service_id = named.service_id AND kept.name = named.name
   AND kept.minute < \(minute) LIMIT \(limit)))
   """
+}
+
+/// The deletions of the sweep's last transaction, which no page bounds: of the names that no operation came under for the
+/// kept days, each of which gives its place to another, a service having `maxOperationNames` at the most; and of the days
+/// of the services and of the tools, a few rows each a day.
+func lastSwept(before time: Timestamp) -> [SQL] {
+  [
+    """
+    DELETE FROM operation_names WHERE NOT EXISTS (SELECT 1 FROM operation_minutes
+    WHERE service_id = operation_names.service_id AND name = operation_names.name)
+    """,
+    "DELETE FROM service_days WHERE day < \(time.day)",
+    "DELETE FROM tool_days WHERE day < \(time.day)",
+  ]
 }
 
 /// The read of `ReadTx.watchingDeploys`, which the daily pass and each status make.

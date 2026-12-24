@@ -149,6 +149,14 @@ private func nextPage(_ store: Store, before batch: Int) async throws -> Swept? 
   }
 }
 
+/// Sweeps to the end, which a sweep that deletes nothing of what it finds never comes to.
+private func sweep(_ store: Store, before batch: Int) async throws {
+  for _ in 0..<200 where try await nextPage(store, before: batch) == nil {
+    return
+  }
+  Issue.record("the sweep has not ended after 200 pages of a few rows")
+}
+
 /// A page takes whole batches: at each one the same of them are left in every table of what they brought. It holds its
 /// number of rows of a table, and its counts together hold it.
 @Test func eachPageOfTheSweepTakesWholeBatches() async throws {
@@ -156,6 +164,7 @@ private func nextPage(_ store: Store, before batch: Int) async throws -> Swept? 
     var pages: [Swept] = []
     while let page = try await nextPage(store, before: 9) {
       pages.append(page)
+      try #require(pages.count < 200, "the sweep does not end")
       var left: [[[String]]] = []
       for table in arrivedTables {
         left.append(
@@ -198,7 +207,7 @@ private func nextPage(_ store: Store, before batch: Int) async throws -> Swept? 
       try tx.sweepPage(eventsBefore: bound, aggregatesBefore: bound, rows: 1_000)
     }
     #expect(page?.lines == 12, "one page of all")
-    while try await nextPage(store, before: 4) != nil {}
+    try await sweep(store, before: 4)
     return try await store.everything()
   }
   for ended in [1, 3, 4, 6, 9] {
@@ -208,7 +217,7 @@ private func nextPage(_ store: Store, before batch: Int) async throws -> Swept? 
       }
       await store.close()
       return try await withStore(at: path) { next in
-        while try await nextPage(next, before: 4) != nil {}
+        try await sweep(next, before: 4)
         return try await next.everything()
       }
     }
@@ -232,9 +241,9 @@ private func nextPage(_ store: Store, before batch: Int) async throws -> Swept? 
         _ = try tx.insertBatch(project: project, service: service, batchID: name, at: time)
       }
     }
-    while try await nextPage(store, before: 1) != nil {}
+    try await sweep(store, before: 1)
     #expect(try await batches() == ["TEXT ahead", "TEXT after"])
-    while try await nextPage(store, before: 101) != nil {}
+    try await sweep(store, before: 101)
     #expect(try await batches() == [])
   }
 }
@@ -243,40 +252,69 @@ private func nextPage(_ store: Store, before batch: Int) async throws -> Swept? 
 private func reads(_ store: Store, _ statement: SQL) async throws -> [String] {
   try await store.storedValues(["detail"], "EXPLAIN QUERY PLAN \(sql: statement)").flatMap { $0 }
     .map { String($0.dropFirst("TEXT ".count)) }
-    .filter { $0.hasPrefix("SEARCH ") || $0.hasPrefix("SCAN ") }
+    .filter { step in ["SEARCH ", "SCAN ", "USING ROWID SEARCH "].contains { step.hasPrefix($0) } }
 }
 
 /// A page of the sweep reads what it deletes, and of what stays the releases and the operations' names alone, however many
-/// rows are kept: each statement seeks its rows by their time, and what refers to a row by the row.
+/// rows are kept: each statement seeks its rows by their time (`<?`), and then each row by its key. Of the last
+/// transaction's, `service_days` is gone through whole: it has a row a day of each service and origin, for the kept days.
 @Test func aPageOfTheSweepReadsNoRowThatStays() async throws {
   try await withStore { store, _ in
-    for table in arrivedTables {
-      #expect(
-        try await reads(store, arrivalQuery(table, before: start, after: 10)) == [
-          "SEARCH \(table.text) USING COVERING INDEX \(table.text)_by_arrival (received_at<?)"
-        ])
-    }
-    let scanned: [String: [String]] = [
-      "releases": ["SCAN releases USING COVERING INDEX"],
-      "names": [
-        "SCAN operation_names", "SCAN services", "SCAN named", "SCAN (subquery",
-      ],
-    ]
-    let deletions: [(SQL, whole: String)] =
-      arrivedTables.map { (arrivalsSwept($0, before: start), "") }
-      + minuteTables.map { (countsSwept($0, before: 1, limit: 10), "releases") }
-      + [
-        (installsSwept(before: 1, limit: 10), "releases"),
-        (operationMinutesSwept(before: 1, limit: 10), "names"),
+    let byRow = "USING INTEGER PRIMARY KEY (rowid=?)"
+    // each release there is, and in it the rows of the time alone
+    func ofReleases(_ table: String, by index: String, _ time: String) -> [String] {
+      [
+        "SEARCH \(table) \(byRow)",
+        "SEARCH \(table) USING COVERING INDEX \(index) (release_id=? AND \(time)<?)",
+        "USING ROWID SEARCH ON TABLE releases FOR IN-OPERATOR",
       ]
-    for (statement, whole) in deletions {
-      let steps = try await reads(store, statement)
-      let read = steps.filter { step in
-        step.hasPrefix("SCAN ")
-          && !(scanned[whole] ?? []).contains { step.hasPrefix($0) }
-      }
-      #expect(!steps.isEmpty)
-      #expect(read.isEmpty, "\(steps)")
+    }
+    // what refers to a row that goes, by the row
+    let context = "SEARCH lines USING COVERING INDEX lines_by"
+    let referring = [
+      "reports": ["\(context)_report (context_of_report=?)"],
+      "batch_launches": ["SEARCH reports USING COVERING INDEX reports_by_launch (launch_id=?)"],
+      "operations": ["\(context)_operation (context_of_operation=?)"],
+    ]
+    var cases: [(statement: SQL, steps: [String])] = []
+    for table in arrivedTables {
+      let name = table.text
+      let byArrival = "SEARCH \(name) USING COVERING INDEX \(name)_by_arrival (received_at<?)"
+      cases.append((arrivalQuery(table, before: start, after: 10), [byArrival]))
+      cases.append((arrivalsSwept(table, before: start), [byArrival] + (referring[name] ?? [])))
+    }
+    let indexes = [
+      "exposure_minutes_by_time", "error_minutes_by_time",
+      "sqlite_autoindex_unsymbolicated_minutes_1",
+    ]
+    for (table, index) in zip(minuteTables, indexes) {
+      cases.append(
+        (countsSwept(table, before: 1, limit: 10), ofReleases(table.text, by: index, "minute")))
+    }
+    let last = lastSwept(before: start)
+    try #require(last.count == 3)
+    let byName = "USING PRIMARY KEY (service_id=? AND name=?"
+    cases += [
+      (
+        installsSwept(before: 1, limit: 10),
+        ofReleases("group_installs", by: "group_installs_by_time", "hour")
+      ),
+      (
+        operationMinutesSwept(before: 1, limit: 10),
+        [
+          "SEARCH operation_minutes \(byName) AND minute=? AND release_id=? AND origin_service_id=?)",
+          "SCAN operation_names", "SCAN services USING COVERING INDEX sqlite_autoindex_services_1",
+          "SCAN named", "SEARCH kept \(byName) AND minute<?)",
+        ]
+      ),
+      (last[0], ["SCAN operation_names", "SEARCH operation_minutes \(byName))"]),
+      (last[1], ["SCAN service_days"]),
+      (last[2], ["SEARCH tool_days USING INDEX sqlite_autoindex_tool_days_1 (day<?)"]),
+    ]
+    #expect(cases.count == 2 * arrivedTables.count + minuteTables.count + 5)
+    for (statement, steps) in cases {
+      let read = try await reads(store, statement)
+      #expect(read == steps, "\(statement.text)")
     }
   }
 }

@@ -1,4 +1,5 @@
 import Blobs
+import Dispatch
 import Domain
 import Findings
 import Foundation
@@ -161,15 +162,17 @@ private func batches(_ service: Service) async throws -> [String] {
   try await service.store.storedRows("batches", ["batch_id"]).map { $0[0] }
 }
 
-/// The one writer is free between two pages of a sweep, so a batch that comes meanwhile waits for one page and not for the
-/// sweep, and after each the caller hears that the pass goes on.
+/// The one writer is free between two pages of a sweep, so a batch that comes after the first page is stored while the
+/// others are still to come, and after each page the caller hears that the pass goes on.
 @Test func aBatchIsStoredBetweenTwoPagesOfTheSweep() async throws {
   try await withService { service, app, _ in
     try await store(service, batches: 10 * rowsAPage, of: app, from: now.adding(-40 * day))
-    let isStored = Mutex(false)
-    var arrival: Task<Void, any Error>?
-    var stepsAfterIt = 0
+    // the project whose findings it opened, then the pages
+    let stepOfTheFirstPage = 2
+    let lastStep = 11
     var steps = 0
+    let kept = Mutex<Int?>(nil)
+    var arrival: Task<Void, any Error>?
     var sweep: Sweep?
     try await service.dailyPass(
       now: now,
@@ -178,21 +181,27 @@ private func batches(_ service: Service) async throws -> [String] {
       },
       wentOn: {
         steps += 1
-        if isStored.withLock({ $0 }) { stepsAfterIt += 1 }
-        guard arrival == nil else { return }
+        guard steps == stepOfTheFirstPage else { return }
+        let isStored = DispatchSemaphore(value: 0)
         arrival = Task {
+          defer { isStored.signal() }
           _ = try await service.store.write { tx in
             try tx.insertBatch(project: shop, service: app, batchID: "new", at: now)
           }
-          isStored.withLock { $0 = true }
+          let count = try await batches(service).count
+          kept.withLock { $0 = count }
         }
+        // the sweep goes on once the batch is stored, however busy the machine is
+        #expect(
+          isStored.wait(timeout: .now() + 10) == .success,
+          "the sweep holds the writer between its pages")
       })
     try await arrival?.value
     #expect(sweep?.pages == 10)
     #expect(sweep?.rows.batches == 10 * rowsAPage)
-    // the project whose findings it opened, then the pages
-    #expect(steps == 11)
-    #expect(stepsAfterIt > 0)
+    #expect(steps == lastStep)
+    let keptThen = kept.withLock { $0 }
+    #expect(keptThen == 9 * rowsAPage + 1, "all but the first page's, and the new one")
     #expect(try await batches(service) == ["TEXT new"])
   }
 }
