@@ -225,7 +225,9 @@ them all again.
   no other report counts toward sessions, groups and rules (6.1). `launch_id` is the launch that sent it, which
   grouping and the counts read beside the body; where the report is of another release than that launch, the binaries its
   own release recorded stand for the launch's, if it recorded any (`reportLaunch`). A server's report has none. It is
-  indexed by id where it waits and, in an index of its own, where `next_try_at` is set, the two that the queue is read by; by (group_id, received_at), where a trace made it by (trace_id, service_id), and by service
+  indexed by id where it waits and, in an index of its own, where `next_try_at` is set, the two that the queue is read by;
+  by id where it is being read (`reports_being_read`), one report at the most, by which a reading that begins takes back
+  the one before, a stop takes back its own and a start finds the one that did not end; by (group_id, received_at), where a trace made it by (trace_id, service_id), and by service
   where the worker read it, it joined no group and its body is kept, which a setup item's brief alone reads (5.3); those
   same reports by (release_id, received_at), which the keep rule counts (6.3), and once more by service where a frame's
   symbol file was there and could not be read, which `status` alone reads (5.3); and by its launch, for the sweep. `kind` is
@@ -1127,8 +1129,8 @@ none).
 
 - A server's logged error is grouped as it is stored, by the worker's own function, as its site needs no symbol file.
   Every other report waits: one worker task drains `reports` whose symbolication is `waiting`, in id order, and is woken
-  by ingest. A restart's first pass is its ordinary pass, so nothing is recovered separately and ingest never answers
-  503 for a full queue. A report whose body or symbol file cannot be read is `failed` (`worker: failed`), its body kept,
+  by ingest. A start first counts the reading that the vigil before it did not end (below); its first pass is then the
+  ordinary one, which finds what waits in the rows, and ingest never answers 503 for a full queue. A report whose body or symbol file cannot be read is `failed` (`worker: failed`), its body kept,
   and the pass goes on, so one such report holds no other; it is due again a minute later, the wait doubling with each
   attempt up to a day, and the tick wakes the worker each second, so a due one is read without a batch. A body whose
   file is gone is `raw`, and so is one whose reading costs more than its budget (`tooMuchWork`, hazard 10). A failure of

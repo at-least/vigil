@@ -464,9 +464,12 @@ restore, vigil does this with such a row:
 
 ## What a stop and a kill lose
 
-- `systemctl stop` (SIGTERM): nothing. serve exits 0 within a second, or once the write under way has ended
-  (the daily sweep's is the longest); reports still waiting are read at the next
-  start.
+- `systemctl stop` (SIGTERM): nothing. serve exits 0 once the requests under way, the write
+  under way (the daily sweep's is the longest) and the report being read have ended: mostly within a second, and up to
+  `TimeoutStopSec` (deploy/vigil.service) where a sender is slow or a report is long to read, past which systemd kills it.
+  Reports still waiting are read at the next start, as is one whose reading the stop cut off, and that counts nothing
+  against it: serve takes the reading back at the signal. Only where the database takes no write then, a full disk's, does
+  it count as one that ended vigil; the journal says `worker: reading not taken back`.
 - A kill -9, a power loss, a watchdog kill: nothing that was answered 2xx, but for a power loss soon after a kill that
   came between the making of a folder and its flush, or after a flush of it that failed (server/SPEC.md, section 4). A
   batch, its session, its counts and its reports are one transaction, and a waiting report is read at the next start, but
