@@ -162,7 +162,8 @@ func serverSDKSurface(_ files: [RepositoryFile], setUp: [String]) -> [Finding] {
 /// one to VigilWire's own constant, and the Android SDK's number is compared with it (`sharedValues`). The SDK's tests give
 /// limits of their own, so none fails when an app's batch is held to another number. A value of `LogQueue.Limits` is made by
 /// its initializer alone, so it is enough that each argument `batch:` in the SDK is that constant, wherever a value goes from
-/// there. Not seen is another initializer of the type, which assigns `self.batch` itself.
+/// there. Not seen are another initializer of the type, which assigns `self.batch` itself, a `batch` that is a `var`, which
+/// may have a default or be assigned later, and the initializer called by its full name, `Limits.init(batch:queue:)`.
 func swiftLimits(_ files: [RepositoryFile]) -> [Finding] {
   let wanted = "batchLimitBytes"
   let sources = files.filter { $0.path.hasPrefix(swiftSDKFolder) && $0.fileExtension == ".swift" }

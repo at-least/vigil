@@ -84,7 +84,7 @@ private let saysItsVariables = """
       #expect(
         said.sorted() == [
           "DATABASE_PATH=\(folder.path)/vigil.db", "LISTEN_ADDR=127.0.0.1:0", "ONE=a=b",
-          "PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin",
+          "PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/bin",
           "PUBLIC_URL=https://vigil.example",
         ])
     }
