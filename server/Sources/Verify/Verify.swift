@@ -273,7 +273,7 @@ func errorRates(_ windows: Windows) -> [Regression] {
   let (before, after) = (windows.before.units.estimated, windows.after.units.estimated)
   return windows.groups.compactMap { group in
     guard !group.isNew, !group.wasVerified else { return nil }
-    let expected = smoothedExpectation(events: group.before, before: before, after: after)
+    let expected = smoothedExpectation(group.before, before: before, after: after)
     guard rose(group.after, expected: expected) else { return nil }
     return .errorRate(
       group: group.group,
@@ -292,7 +292,7 @@ func crashRate(_ windows: Windows) -> [Regression] {
     return []
   }
   let expected = smoothedExpectation(
-    crashed: before.crashed.sampled, before: before.units.sampled, after: after.units.sampled)
+    before.crashed.sampled, before: before.units.sampled, after: after.units.sampled)
   guard rose(after.crashed.sampled, expected: expected) else { return [] }
   return [
     .crashRate(
@@ -308,7 +308,7 @@ func crashRate(_ windows: Windows) -> [Regression] {
 /// `maxSessionsToDecide`; `minSessions` when the window before has too few to give a rate.
 public func sessionsToDecide(before: Exposure) -> Sampled {
   guard before.units.sampled >= minSessions else { return minSessions }
-  let rate = smoothedRate(crashed: before.crashed.sampled, of: before.units.sampled)
+  let rate = smoothedRate(before.crashed.sampled, over: before.units.sampled)
   let sessions = (Double(roseMinCount) / (roseRatio * rate)).rounded(.up)
   return min(max(minSessions, Sampled(records: Int(holding: sessions))), maxSessionsToDecide)
 }
