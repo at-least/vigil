@@ -1299,8 +1299,9 @@ journald takes as one entry even so (`maxLineBytes`) keeps its `time`, `level` a
 character that a terminal acts on: it is written through what an answer is (`shownJSON`). Every line on stdout is JSON with `time` (UTC to the millisecond, `2026-12-11T07:27:18.123Z`, so the lines
 of one second keep their order), `level` and `msg`; a line the journal does not take (a full disk, a reader gone) is
 dropped, and serve ignores SIGPIPE, so no write of a line ends the server; one line is written at a time, so none is cut
-by another task's. An event that JSON does not hold (a number that is none) is lost but for its `msg`, which an `error` line of the journal's own
-form says with the field at fault (`journal: line not encoded`). The server's own lines are typed events
+by another task's. An event that `OneRPCWire.json` refuses is lost but for its `msg`, which an `error` line of the journal's own
+form says (`journal: line not encoded`): with the field at fault, of a number that is none, which is a fault of vigil's
+code; with none, of a library's metadata that has a key of more than 30 combining marks in a row or more than 64 levels. The server's own lines are typed events
 written by `journal(_:)`, each a `JournalEvent` whose type says its level, so none is written without one: `error` for a
 failure of the server's or of what it depends on (a 500, a pass the database stopped, a read that failed), `warning` for
 what a person should look at (`serve: test levers set` at a start with a test's lever set, a pass running long),
@@ -2031,11 +2032,12 @@ Each was met in the Go server this one replaces or in the Swift ports, but 16, w
 1. **Map order.** Rows inserted, lines printed or keys encoded in a dictionary's order differ between runs; Swift's
    `Dictionary` order is seeded per process. An accumulator that is written, printed or encoded is an
    `OrderedDictionary` (swift-collections) or an array sorted by a named key. Every value that vigil encodes is
-   written by `OneRPCWire.json`, whose encoder, in OneRPC's generated files, sets `.sortedKeys`. A `Set`'s order is
+   written by `OneRPCWire.json`, whose encoder, in OneRPC's generated files, sets `.sortedKeys`, but a long line of the
+   journal, which `withinALine` writes again by `JSONSerialization` with `.sortedKeys`. A `Set`'s order is
    seeded the same way. Held
    by the gate (a swift-syntax check refuses a `Dictionary` type or an inferred dictionary literal under Sources/, and a
    `Set` type or a `Set(…)` not sorted where it is made (`Set(x).sorted()`, `Array(Set(x)).sorted()`), except a lookup
-   marked `// lookup: <reason>` on the line before its declaration, and `JSONEncoder()` outside the generated files) and by a test
+   marked `// lookup: <reason>` on the line before its declaration, and the name `JSONEncoder` outside the generated files) and by a test
    that produces each golden output (brief, answers, row ids) in two processes and compares them.
 2. **A write outside a transaction.** Only the `Store` target and its tests import OneSQLite. Its write functions take a `WriteTx`, which
    only `Store.write { tx in … }` makes (one OneSQLite write transaction); reads get a `ReadTx` from `Store.read`. Held by
@@ -2296,8 +2298,8 @@ Each was met in the Go server this one replaces or in the Swift ports, but 16, w
     caller brings one about: the types written are vigil's own, their keys the names of fields, and each text of a caller's,
     an attribute's key and an operation's name too, is a value, which may hold any. Two lines are written of names that are
     not vigil's: a verb's body by the CLI, which refuses such a parameter's name first, as a mistake (exit 2), and a line of
-    Hummingbird's or NIO's log, whose metadata has their keys, and which is told as `journal: line not encoded` where JSON
-    does not hold it. Held by the gate: a
+    Hummingbird's or NIO's log, whose metadata has their keys, and which is told as `journal: line not encoded` where
+    `OneRPCWire.json` refuses it. Held by the gate: a
     swift-syntax check refuses the name `JSONDecoder`, as a type or in an expression, under Sources/ but in the functions
     that `decodersMayStand` (checks/Sources/GateChecks/SourceChecks.swift) names, each with how often it stands there and
     why it may, and in what reads the tests' own server; and it refuses an entry of that list which no file meets. It does
@@ -2597,7 +2599,7 @@ What the server or an SDK needs is taken in this order:
    new upstream release is taken by rerunning the record scripts against the new tool and fixing what differs, not by
    diffing source. Depends on 4. Tests: the recorded answers and the comparison, unchanged; mutation checks rerun per
    module.
-6. **The gate's checks.** A swift-syntax tool run by the gate (section 7: Dictionary types, `JSONEncoder()`, clock
+6. **The gate's checks.** A swift-syntax tool run by the gate (section 7: Dictionary types, the name `JSONEncoder`, clock
    reads, imports, a for-in over a directory enumerator), NeverForceUnwrap, and the manifest check of each target's
    dependencies (the decision and acceptance targets', OneSQLite in Store alone, Hummingbird in HTTP alone, NIO in HTTP and
    Outbound, AsyncHTTPClient in Outbound alone), written so they hold once those targets exist.

@@ -18,7 +18,7 @@ public struct SourceFile: Sendable {
 
 /// The syntax checks of server/SPEC.md section 7: imports, the transaction escapes, a for-in over a FileManager
 /// enumerator, a closure in a macro's argument inside a closure and a program run outside the harness in every file;
-/// Dictionary types and `JSONEncoder()` in sources; clock reads and a network call in a decision target's sources;
+/// Dictionary types and the name JSONEncoder in sources; clock reads and a network call in a decision target's sources;
 /// a loop that does not draw from its budget in a budgeted reader's sources; a request's body read in HTTP outside its
 /// one reader, and its JSON outside its own. `manifest` is the package's that declares
 /// the file's target, read from `manifestPath`, which a refused import names.
@@ -756,10 +756,14 @@ private final class Checker: SyntaxVisitor {
     if type == "Logger", !mayLog {
       refuse(node, loggingWords)
     }
-    if isSource, type == "JSONEncoder" {
+    return .visitChildren
+  }
+
+  override func visit(_ token: TokenSyntax) -> SyntaxVisitorContinueKind {
+    if isSource, token.identifier?.name == "JSONEncoder" {
       refuse(
-        node,
-        "JSONEncoder() is made only by OneRPC's generated files: write try OneRPCWire.json(of: value, nameOfTheWhole: "
+        token,
+        "JSONEncoder is named by OneRPC's generated files alone: write try OneRPCWire.json(of: value, nameOfTheWhole: "
           + "\"the catalog\"), whose keys are sorted and whose / is bare")
     }
     return .visitChildren

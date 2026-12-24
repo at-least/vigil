@@ -96,9 +96,13 @@ func places(
   #expect(places("let e = JSONEncoder.init()", target: "VigilWire") == ["1:9"])
   #expect(
     places("func makeJSONEncoder() -> JSONEncoder {\n  JSONEncoder()\n}", target: "VigilWire")
-      == ["2:3"])
-  #expect(places("let e = Foundation.JSONEncoder()") == ["1:9"])
-  #expect(places("let e: JSONEncoder = .init()") == ["1:22"])
+      == ["1:27", "2:3"])
+  #expect(places("let e = Foundation.JSONEncoder()") == ["1:20"])
+  #expect(places("let e: JSONEncoder = .init()") == ["1:8"])
+  #expect(places("let make = JSONEncoder.init") == ["1:12"])
+  #expect(places("typealias E = JSONEncoder") == ["1:15"])
+  #expect(places("let e = `JSONEncoder`()") == ["1:9"])
+  #expect(places("// a JSONEncoder\nlet e = \"JSONEncoder\"") == [])
   let made = SourceFile(
     path: "F.swift", target: "Verify", isTest: false, text: "let e = JSONEncoder()")
   let refusal = check(made, in: manifest, at: "server/Package.swift").first?.message

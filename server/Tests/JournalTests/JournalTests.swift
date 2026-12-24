@@ -47,6 +47,28 @@ struct Long: JournalEvent {
   var deploy: Int64 = 9_007_199_254_740_993
 }
 
+/// The line in place of one that is not encoded.
+private struct NotEncoded: Decodable {
+  var level: String
+  var msg: String
+  var time: String
+  var event: String
+  var error: String
+}
+
+/// A library's metadata has its own keys, of which `OneRPCWire.json` refuses one: its error tells what, and no field.
+@Test func aLibrarysKeyThatNoJSONIsWrittenWithIsALineThatNamesItsEvent() throws {
+  let key = "a" + String(repeating: "\u{301}", count: 31)
+  let record = Record(
+    msg: "Server started", label: "hummingbird", metadata: MetadataJSON([key: "x"]))
+  let bytes = writtenOrWhyNot(
+    Stamped(event: record, time: Date(timeIntervalSince1970: 0), level: "notice"))
+  let line = try JSONDecoder().decode(NotEncoded.self, from: bytes)
+  #expect(line.msg == "journal: line not encoded")
+  #expect(line.event == "Server started")
+  #expect(line.error == "the line: a key with more than 30 combining marks in a row")
+}
+
 /// The error names the field, which nothing else in the journal would tell.
 @Test func anEventThatJSONDoesNotHoldIsALineThatNamesItAndTheField() throws {
   struct Rated: JournalEvent {
@@ -60,16 +82,9 @@ struct Long: JournalEvent {
     var msg = Message.decided
     var rates = Rates()
   }
-  struct Line: Decodable {
-    var level: String
-    var msg: String
-    var time: String
-    var event: String
-    var error: String
-  }
   let bytes = writtenOrWhyNot(stamped(Rated(), time: Date(timeIntervalSince1970: 0)))
   #expect(bytes.last == UInt8(ascii: "\n"))
-  let line = try JSONDecoder().decode(Line.self, from: bytes)
+  let line = try JSONDecoder().decode(NotEncoded.self, from: bytes)
   #expect(line.level == "error")
   #expect(line.msg == "journal: line not encoded")
   #expect(line.time == "1970-01-01T00:00:00.000Z")
