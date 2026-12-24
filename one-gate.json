@@ -243,6 +243,7 @@
             "sdk/android",
             "sdk/swift",
             "sdk/swift-server",
+            "sdk/testdata",
             "e2e/android",
             "e2e/trace",
             "deploy/vigil.service",

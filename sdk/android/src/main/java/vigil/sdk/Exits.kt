@@ -113,7 +113,7 @@ internal fun readExits(am: ActivityManager, queued: Set<ExitKey>): List<AndroidE
             pssKB = info.pss,
             rssKB = info.rss,
             at = Instant.fromEpochMilliseconds(info.timestamp),
-            description = info.description?.let { cutBytes(it, MAX_VALUE_BYTES) },
+            description = info.description?.let { bounded(it, MAX_VALUE_BYTES) },
             processName = cutBytes(info.processName, MAX_VALUE_BYTES),
             pid = info.pid.toLong(),
             traceBase64 =

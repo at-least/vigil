@@ -98,7 +98,7 @@ final class Recorder: Sendable {
   ) {
     let at = now()
     let attributes = VigilSDK.attributes(of: attributes)
-    let message = cutBytes(message, to: maxMessageBytes)
+    let message = bounded(message, to: maxMessageBytes)
     queue.async {
       self.run {
         try $0.append(severity, message, at: at, attributes: attributes, inside: $0.running.last)

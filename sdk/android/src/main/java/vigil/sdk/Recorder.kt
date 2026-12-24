@@ -220,7 +220,7 @@ internal class Recorder(
         val crashedAt = text.substringBefore("\n").toLongOrNull() ?: return exit
         return if (atMsOf(exit) >= crashedAt - CLOCK_SLACK_MS) {
             // cut again: a stack an older SDK kept was cut at no bound
-            exit.copy(javaStackTrace = cutBytes(text.substringAfter("\n"), MAX_STACK_BYTES))
+            exit.copy(javaStackTrace = bounded(text.substringAfter("\n"), MAX_STACK_BYTES))
         } else {
             exit
         }
@@ -276,7 +276,7 @@ internal class Recorder(
                         LoggedError(
                             at = Instant.fromEpochMilliseconds(at),
                             severity = severity.wire,
-                            message = cutBytes(message, MAX_MESSAGE_BYTES),
+                            message = bounded(message, MAX_MESSAGE_BYTES),
                             // the times the site comes until the tick are counted into it there
                             count = 1,
                             site = LogSite.jvm(site),
@@ -409,7 +409,7 @@ internal class Recorder(
             LogLine(
                 at = Instant.fromEpochMilliseconds(at),
                 severity = severity.wire,
-                message = cutBytes(text, MAX_MESSAGE_BYTES),
+                message = bounded(text, MAX_MESSAGE_BYTES),
                 attributes = attributes,
                 traceID = inside?.traceID,
                 spanID = inside?.spanID,
@@ -674,7 +674,7 @@ internal fun keepCrash(dir: File, pid: Long, atMs: Long, throwable: Throwable) {
     try {
         writeAtomically(
             crashFile(dir, pid),
-            "$atMs\n${cutBytes(throwable.stackTraceToString(), MAX_STACK_BYTES)}".toByteArray(),
+            "$atMs\n${bounded(throwable.stackTraceToString(), MAX_STACK_BYTES)}".toByteArray(),
         )
     } catch (e: IOException) {
         System.err.println("vigil could not keep the crash's stack: $e")

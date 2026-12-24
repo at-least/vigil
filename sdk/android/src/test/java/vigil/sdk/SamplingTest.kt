@@ -9,6 +9,7 @@ import kotlin.math.nextDown
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.boolean
 import kotlinx.serialization.json.double
+import kotlinx.serialization.json.int
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -679,6 +680,26 @@ class SamplingTest {
     }
 
     /**
+     * What this SDK cuts of a text ends as what vigil cuts of one, to the byte: Python wrote the
+     * cuts apart from every SDK and from vigil, whose own test reads them too.
+     */
+    @Test
+    fun aCutTextSaysHowManyOfItsBytesWent() {
+        val cases =
+            Json.parseToJsonElement(File("../testdata/cuts.json").readText())
+                .jsonObject
+                .getValue("cases")
+                .jsonArray
+                .map { it.jsonObject }
+        assertTrue("${cases.size} cases", cases.size >= 9)
+        for (case in cases) {
+            val text = case.getValue("text").jsonPrimitive.content
+            val limit = case.getValue("limit").jsonPrimitive.int
+            assertEquals(case.getValue("cut").jsonPrimitive.content, bounded(text, limit))
+        }
+    }
+
+    /**
      * A launch stopped by its disk before its queue opened leaves the operations the launch before
      * never ended: the next launch records them.
      */
@@ -758,10 +779,10 @@ class SamplingTest {
             attributesOf(mapOf("f" to "a", "e\u0301" to "b")).map { it.key },
         )
         assertEquals(
-            setOf(128 to 1_024),
-            cut.attributes.map { it.key.length to it.value.length }.toSet(),
+            setOf(128 to "v".repeat(1_013) + "+987_bytes"),
+            cut.attributes.map { it.key.length to it.value }.toSet(),
         )
-        assertEquals(1_024, cut.reason?.length)
+        assertEquals("r".repeat(1_013) + "+987_bytes", cut.reason)
         assertEquals(
             listOf("vigil.operation status=refused reason=too_many_running running=100"),
             sentNow().flatMap { it.logs }.map { it.message },

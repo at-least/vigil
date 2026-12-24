@@ -350,7 +350,8 @@ extension String {
   #expect(recording.sender.sent.count == 2, "a stored batch is deleted")
 }
 
-/// vigil cuts a message past the most, so a longer one is cut here, where it is written: the line's and its logged error's.
+/// vigil cuts a message past the most, so a longer one is cut here, where it is written, and says how much went: the
+/// line's and its logged error's.
 @Test(.ownFolder) func aLongMessageIsCutByItsBytes() async throws {
   let recording = Recording()
   let recorder = try recording.recorder()
@@ -359,9 +360,9 @@ extension String {
     .error, String(repeating: "購", count: 30_000),
     site: API.SwiftSite(fileID: "Shop/Pay.swift", function: "pay()", line: 1))
   await recorder.tickNow()
-  let cut = String(repeating: "購", count: 21_845)
+  let cut = String(repeating: "購", count: 21_841) + "+24477_bytes"
   let sent = recording.sender.sent
-  #expect(sent.flatMap(\.messages).map(\.utf8.count) == [cut.utf8.count])
+  #expect(sent.flatMap(\.messages) == [cut])
   let logged = sent.flatMap(\.records).compactMap { record -> String? in
     if case .loggedError(let error) = record { error.message } else { nil }
   }

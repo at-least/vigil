@@ -435,6 +435,26 @@ let at = Timestamp(rawValue: 1_765_400_000_000_000)
   #expect(bounded(joined, to: 64).hasSuffix("+1948_bytes"))
 }
 
+/// What vigil cuts of a text ends as what each SDK cuts of one, to the byte, so it is said in one way whoever cut it:
+/// sdk/testdata/cuts.json, which Python wrote apart from both.
+@Test func aTextIsCutAsTheSDKsCutIt() throws {
+  struct Vectors: Decodable {
+    struct Case: Decodable {
+      var text: String
+      var limit: Int
+      var cut: String
+    }
+    var cases: [Case]
+  }
+  let file = URL(filePath: #filePath).deletingLastPathComponent()
+    .appending(path: "../../../sdk/testdata/cuts.json")
+  let vectors = try JSONDecoder().decode(Vectors.self, from: Data(contentsOf: file))
+  #expect(vectors.cases.count >= 9)
+  for vector in vectors.cases {
+    #expect(Array(bounded(vector.text, to: vector.limit).utf8) == Array(vector.cut.utf8))
+  }
+}
+
 @Test func anIDHasTheFormOfItsKind() {
   let uuid = "1c7f4b6f-7d2e-4f60-8b8c-3d4e5f6a7b8c"
   #expect(SymbolFileKind.machO.isAnID(uuid))

@@ -439,7 +439,7 @@ record with it, and the running launch cannot know which rates vigil still holds
 after the start. An operation named "" is not recorded, said in a `warn` line,
 `vigil.operation status=refused reason=empty_name`, as vigil refuses one; nor one begun while `maxRunningOperations` others run (a guess,
 measured on no app), `reason=too_many_running`, as an app that never ends one would grow what the SDK keeps of them
-past any bound. A line's message is cut at `maxMessageBytes`, and its logged error's with it. A line or an operation keeps its first `maxAttributes` attributes ordered by key (by its Unicode scalars as sent, unnormalized: Swift's `<` on a String compares them normalized), as a Swift dictionary keeps no order. Its `traceparent` is
+past any bound. A line's message is cut at `maxMessageBytes`, and its logged error's with it. A message, a stack, a value, a reason or a description that an SDK cuts, a server's too, ends in how many bytes went, `+N_bytes`, within its bound, as the server's own cut of one (`sdk/testdata/cuts.json` holds all four to it); a name (an operation's, an attribute's key, a process's) is cut with nothing after it. A line or an operation keeps its first `maxAttributes` attributes ordered by key (by its Unicode scalars as sent, unnormalized: Swift's `<` on a String compares them normalized), as a Swift dictionary keeps no order. Its `traceparent` is
 `00-<trace id>-<span id>-<flags>`, the ids random, the flags `01` for a sampled launch and `00` for any other; its
 `tracestate` is `vigil=s:<service>;r:<rate>` (an app's service is its platform, `ios` or `android`), the rate written as the shortest decimal that reads back as it, in
 plain digits with no trailing zero (`1`, `0.5`, `0.0001`), as `sdk/testdata/sampling.json` holds each SDK to, and it
@@ -559,7 +559,7 @@ same refusal.
 - **Every text of a caller has a length** (server/Sources/Ingest/TextBounds.swift), an app's as a server's, since whoever
   has a copy of an app has its key, and what is read later by a count of rows (a page of `logs`, a trace, the reports a
   setup brief searches) is only then of a bounded size. Where an SDK bounds a text too, the bound is that SDK's own or above it, which
-  the gate holds, so what an SDK cut is not cut again. No SDK bounds a name of the source (a file, a function, a class, a
+  the gate holds, so what an SDK cut is not cut again, and ends as a text cut here does. No SDK bounds a name of the source (a file, a function, a class, a
   method, a binary), and the Swift SDK of an app neither its version nor its build, so an honest app's may be past the bound
   here. A longer text is cut at a scalar and ends in how many bytes went,
   `+N_bytes`, all within its bound, and the attributes past `maxAttributes` of a line or an operation are left out and

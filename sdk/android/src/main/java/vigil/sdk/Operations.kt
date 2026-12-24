@@ -63,7 +63,7 @@ internal data class Begun(
                     is Vigil.Outcome.Failed -> OperationOutcome.failed
                 },
             reason =
-                (outcome as? Vigil.Outcome.Failed)?.let { cutBytes(it.reason, MAX_VALUE_BYTES) },
+                (outcome as? Vigil.Outcome.Failed)?.let { bounded(it.reason, MAX_VALUE_BYTES) },
             attributes = attributes,
             count = count,
         )
@@ -89,7 +89,7 @@ internal fun attributesOf(attributes: Map<String, String>): List<Attribute> =
         .sortedWith { a, b -> compareCodePoints(a.key, b.key) }
         .take(MAX_ATTRIBUTES)
         .map { (key, value) ->
-            Attribute(key = cutBytes(key, MAX_NAME_BYTES), value = cutBytes(value, MAX_VALUE_BYTES))
+            Attribute(key = cutBytes(key, MAX_NAME_BYTES), value = bounded(value, MAX_VALUE_BYTES))
         }
 
 private fun compareCodePoints(a: String, b: String): Int {
@@ -104,7 +104,20 @@ private fun compareCodePoints(a: String, b: String): Int {
 /** The most attributes a line or an operation keeps: a guess, measured on no app. */
 internal const val MAX_ATTRIBUTES = 32
 
-/** [text] cut to at most [limit] bytes of UTF-8, at a character's start. */
+/**
+ * [text] in at most [limit] bytes of UTF-8: of a longer one its beginning and how many bytes were
+ * left out, `+N_bytes`, as vigil itself cuts one, which so cuts none of these again
+ * (`sdk/testdata/cuts.json`). A name is cut by [cutBytes], with nothing after it.
+ */
+internal fun bounded(text: String, limit: Int): String {
+    val bytes = text.toByteArray().size
+    if (bytes <= limit) return text
+    // no note is longer than the one of all its bytes
+    val kept = cutBytes(text, limit - "+${bytes}_bytes".length)
+    return "$kept+${bytes - kept.toByteArray().size}_bytes"
+}
+
+/** [text] cut to at most [limit] bytes of UTF-8, at a code point's start. */
 internal fun cutBytes(text: String, limit: Int): String {
     if (text.toByteArray().size <= limit) return text
     var bytes = 0

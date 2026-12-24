@@ -398,22 +398,29 @@ class RecorderTest {
         recorder.tickNow()
         val batches = lineBatches()
         assertEquals(
-            "each line cut to 65536 bytes, a batch sealed once past 1 MiB",
+            "each line cut to its 64 KiB, a batch sealed once past 1 MiB",
             listOf(16, 4),
             batches.map { it.logs.size },
         )
-        assertEquals(setOf(65_536), batches.flatMap { it.messages() }.map { it.length }.toSet())
+        assertEquals(
+            setOf("a".repeat(65_523) + "+34477_bytes"),
+            batches.flatMap { it.messages() }.toSet(),
+        )
     }
 
     /**
      * vigil takes a message's bytes, not its characters: one of three bytes each is cut to a third.
+     * The line and its logged error both say how much went.
      */
     @Test
     fun aLongMessageIsCutByItsBytes() {
         recorder.start()
-        info("購".repeat(30_000))
+        val pay = JVMSite(listOf(JVMFrame("shop.Checkout", "pay", "Checkout.kt", 12)))
+        recorder.log(Severity.ERROR, "購".repeat(30_000), null, pay)
         recorder.tickNow()
-        assertEquals(listOf("購".repeat(21_845)), lineBatches().flatMap { it.messages() })
+        val cut = "購".repeat(21_841) + "+24477_bytes"
+        assertEquals(listOf(cut), lineBatches().flatMap { it.messages() })
+        assertEquals(listOf(cut), sent.flatMap { it.loggedErrors }.map { it.message })
     }
 
     /**

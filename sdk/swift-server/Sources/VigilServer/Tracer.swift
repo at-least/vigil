@@ -173,7 +173,7 @@ final class VigilSpan: Tracing.Span {
       name: VigilServer.operationName(ended.name, ofKind: kind, ended.attributes),
       start: date(nanoseconds: startedAt), durationMicroseconds: max(0, microseconds),
       outcome: failure == nil ? .ok : .failed,
-      reason: failure.map { cutBytes($0, to: maxValueBytes) },
+      reason: failure.map { bounded($0, to: maxValueBytes) },
       // the recorder's to say, as it holds the budgets
       isPastBudget: false,
       attributes: VigilServer.attributes(of: ended.attributes.sentPairs(ofKind: kind)))

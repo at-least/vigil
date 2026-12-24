@@ -144,6 +144,26 @@ func aRequestsLoggedHeadersAreSentWithoutThoseThatSignAUserIn(_ header: String) 
   }
 }
 
+/// What this SDK cuts of a text ends as what vigil cuts of one, to the byte: sdk/testdata/cuts.json, which Python wrote
+/// apart from every SDK and from vigil, whose own test reads it too.
+@Test func aCutTextSaysHowManyOfItsBytesWent() throws {
+  struct Vectors: Decodable {
+    struct Case: Decodable {
+      var text: String
+      var limit: Int
+      var cut: String
+    }
+    var cases: [Case]
+  }
+  let file = URL(filePath: #filePath).deletingLastPathComponent()
+    .appending(path: "../../../testdata/cuts.json")
+  let vectors = try JSONDecoder().decode(Vectors.self, from: Data(contentsOf: file))
+  #expect(vectors.cases.count >= 9)
+  for vector in vectors.cases {
+    #expect(Array(bounded(vector.text, to: vector.limit).utf8) == Array(vector.cut.utf8))
+  }
+}
+
 /// What a caller sends may be of any length.
 @Test func aLineAndASpanAreCutToTheirBounds() throws {
   let recorder = makeRecorder(settings(rate: 1), draw: 0)
@@ -152,9 +172,10 @@ func aRequestsLoggedHeadersAreSentWithoutThoseThatSignAUserIn(_ header: String) 
   makeLogger(recorder).info(
     "\(long)", metadata: Dictionary(uniqueKeysWithValues: pairs))
   let line = try #require(recorder.sent().loose.first).line
-  #expect(line.message.utf8.count == maxMessageBytes)
+  #expect(line.message == String(repeating: "é", count: 32_761) + "+65550_bytes")
+  let cut = String(repeating: "é", count: 505) + "+130062_bytes"
   #expect(line.attributes.map(\.key) == (0..<maxAttributes).map { "k\(100 + $0)" })
-  #expect(line.attributes.allSatisfy { $0.value.utf8.count == maxValueBytes })
+  #expect(line.attributes.allSatisfy { $0.value == cut })
   #expect(cutBytes("aé", to: 2) == "a", "no half of a code point")
 
   let span = VigilTracer(recorder: recorder).startSpan(long, context: .topLevel)
@@ -162,7 +183,7 @@ func aRequestsLoggedHeadersAreSentWithoutThoseThatSignAUserIn(_ header: String) 
   span.end()
   let kept = try #require(recorder.sent().parts.first?.spans.first)
   #expect(kept.name.utf8.count == maxNameBytes)
-  #expect(kept.reason?.utf8.count == maxValueBytes)
+  #expect(kept.reason == cut)
 }
 
 /// By `withSpan`, as a framework and a library make theirs.

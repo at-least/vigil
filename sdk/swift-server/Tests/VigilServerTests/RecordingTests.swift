@@ -225,7 +225,7 @@ private let unsampled = settings(rate: 0.000_001)
   recorder.with { $0.finish(at: $1) }
   let error = API.CountedError(
     site: API.ServerSite(fileID: "Shop/Cart.swift", function: "pay()", line: 1), severity: .error,
-    message: String(repeating: "x", count: maxValueBytes))
+    message: String(repeating: "x", count: 1_012) + "+64524_bytes")
   #expect(recorder.sent().counted == [API.CountedProblems(of: .loggedError(error), count: 1)])
 }
 
