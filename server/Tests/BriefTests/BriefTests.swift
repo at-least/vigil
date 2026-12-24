@@ -550,7 +550,7 @@ private func golden(_ name: String, recording markdown: String) throws -> String
   #expect(
     unnamed
       == "2 errors of the release in that window made no group, so this window shows neither that the release is clean nor "
-      + "that a fix worked. They lacked symbol files that vigil has no name of, as the project's day had named its 5000 lists "
+      + "that a fix worked. They lacked symbol files that vigil has no name of (\(orOnAFullDay)), as the project's day had named its 5000 lists "
       + "of them: vigil brief --id setup-shop lists what the release steps left out.\n\n")
   let some = unsymbolicatedText(
     Unsymbolicated(
@@ -914,6 +914,14 @@ func whole<Row>(_ rows: [Row]) -> Listed<Row> {
     "\(both)")
   let neither = said()
   #expect(neither.contains(suspects(":")), "\(neither)")
+  // the daily pass's finding has the commits of the deploy that brought a rise since, whenever its error began
+  let risen = render(
+    groupBrief(
+      .untracked,
+      opening: .untracked(
+        untrackedWeek, since: Look(deploy: deploy, evidence: evidence(), found: newError(12))),
+      unreadBefore: unread))
+  #expect(risen.contains(suspects(":")), "\(risen)")
 }
 
 /// Of the files that a cut row names, those alone that may have hidden the group are listed, so a short list may be cut too.
@@ -1870,12 +1878,15 @@ func operationBrief(sampling sample: Sample) -> Brief {
 @Test func aGroupsFirstReleaseThatIsNoLongerKeptIsNotSaidToBeNamed() {
   var brief = groupBrief(.untracked, opening: .untracked(untrackedWeek, since: nil))
   brief.group?.isFirstReleaseSwept = true
+  let begins =
+    "suspects. The release it began in is no longer kept; Subject, below, names the first kept one that met it"
   let markdown = render(brief)
+  #expect(markdown.contains(begins + ".\n"), "\(markdown)")
+  brief.group?.pastTheDaysGroupsBefore = [PastTheDaysGroups(release: before, errors: 1)]
+  let mayBeOlder = render(brief)
   #expect(
-    markdown.contains(
-      "suspects. The release it began in is no longer kept; Subject, below, names the first kept one that met it.\n"
-    ),
-    "\(markdown)")
+    mayBeOlder.contains(begins + ", and the errors of earlier ones that may be this one.\n"),
+    "\(mayBeOlder)")
 }
 
 /// The frames a stored report was cut of are counted where they stood and in its line of what was left out, though every

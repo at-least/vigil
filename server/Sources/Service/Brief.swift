@@ -138,8 +138,9 @@ private func finding(_ id: FindingID, _ tx: ReadTx, now: Timestamp) throws -> Br
     }
     var unreadBefore: Listed<UnreadBefore> = []
     var pastTheDaysGroupsBefore: Listed<PastTheDaysGroups> = []
-    // an error from before its group was made may be of it, which the other rules' groups are known to be older than
-    if case .group(_, .newError) = finding.subject {
+    // a group that a deploy's look or the daily pass met first may be made of an error that came before; the other rules' is
+    // known to be older
+    if case .group(_, let rule) = finding.subject, [.newError, .untracked].contains(rule) {
       let namedBy = reports.flatMap { $0.resolved.exceptions }.flatMap(\.frames).compactMap {
         frame -> DebugID? in
         // a frame read without its file in a grouped report is a declared symbol-less binary's, or past the deciding
@@ -150,7 +151,7 @@ private func finding(_ id: FindingID, _ tx: ReadTx, now: Timestamp) throws -> Br
         }
       }
       unreadBefore = try tx.unsymbolicatedBefore(
-        facts.firstRelease, madeAt: facts.madeAt, thatMayHaveHiddenAGroupNamedBy: namedBy,
+        facts.firstRelease, thatMayHaveHiddenAGroupNamedBy: namedBy,
         limit: maxBriefListRows
       ).map {
         UnreadBefore(

@@ -290,7 +290,7 @@ func aClientsTextInTheStatusEndsNoFieldAndBeginsNoLine(crafted: String) throws {
           errors: 2, missing: LackedFiles([], of: 1, isAtLeast: true), awaited: 0,
           lastMinute: now.minute - 1, newestUnreadable: nil, areReleasesUnread: false)),
       "unsymbolicated shop api - in no group and no finding: 2 errors of 7 days, which lacked symbol files that vigil has no "
-        + "name of, as the project's day had named its 5000 lists of them: vigil brief --id setup-shop lists what the release "
+        + "name of (\(orOnAFullDay)), as the project's day had named its 5000 lists of them: vigil brief --id setup-shop lists what the release "
         + "steps left out. These errors stay unread, and this line goes at 2026-12-17T21:59:00Z"
     ),
     (

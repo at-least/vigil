@@ -766,8 +766,36 @@ private let mayBeOlder = "\nIt may be older than its first release: "
   }
 }
 
+/// The daily pass's finding is of a group that may be as new as a deploy's: its brief says no release that it began in, but
+/// its first one and which may have had it before.
+@Test func anUntrackedErrorThatADayHadNoGroupForMayBeOlderThanItsFirstRelease() async throws {
+  try await withService { service, _, _ in
+    try await service.useUpTheGroups()
+    _ = try await service.sendAnError("a", by: "4b5887e")
+    _ = try await service.sendAnError("b", by: "9c1d2e3", at: now.adding(day))
+    try await service.store.write { tx in
+      _ = try tx.openUntracked(
+        project: shop,
+        Untracked(
+          subject: .group(
+            GroupID(rawValue: Int64(maxNewGroupsPerDay) + 1),
+            installs: GroupInstalls(installs: 1, isAtLeast: false)),
+          events: 1, exposure: .whole(1), from: now, to: now.adding(day)),
+        by: "vigil", at: now.adding(day))
+    }
+    let brief = try await service.brief("1", now: now.adding(day))
+    #expect(
+      brief.contains(
+        "suspects; Subject, below, names its first release, and the errors of earlier ones that may be this one.\n"
+      ),
+      "\(brief)")
+    #expect(brief.contains(mayBeOlder), "\(brief)")
+    #expect(brief.contains("```untrusted\n\"4b5887e\": 1\n```\n"), "\(brief)")
+  }
+}
+
 /// A group that rose was there before, so nothing is said of when it began.
-@Test func onlyANewErrorIsSaidToMaybeBeOlder() async throws {
+@Test func anErrorThatRoseIsNotSaidToMaybeBeOlder() async throws {
   try await withService { service, _, _ in
     try await service.useUpTheGroups()
     _ = try await service.sendAnError("a", by: "4b5887e")

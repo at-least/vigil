@@ -152,24 +152,22 @@ extension ReadTx {
       firstBuild: try row["build"], byRelease: byRelease)
   }
 
-  /// Of its service's releases before `release`, the newest `limit` whose unsymbolicated errors of the minutes before a group
-  /// was made, those still counted, may be of the group, whose frames the files `named` are of (`mayHaveHidden`), by
+  /// Of its service's releases before `release`, the newest `limit` whose unsymbolicated errors still counted may be of the
+  /// group whose frames the files `named` are of (`mayHaveHidden`), whenever they came, as such an error joins no group, by
   /// release, each with those errors and the first `maxMissingListed` of the files that may have hidden it, of each error
   /// those that its row names.
   public func unsymbolicatedBefore(
-    _ release: ReleaseID, madeAt: Timestamp, thatMayHaveHiddenAGroupNamedBy named: [DebugID],
-    limit: Int
+    _ release: ReleaseID, thatMayHaveHiddenAGroupNamedBy named: [DebugID], limit: Int
   ) throws -> Listed<(version: String, build: String, lacked: LackedFiles, errors: Int)> {
     let hid = try mayHaveHidden(groupNamedBy: named)
     let releases = try db.rows(
-      unsymbolicatedBeforeQuery(release, madeAt: madeAt, lacking: hid, limit: limit))
+      unsymbolicatedBeforeQuery(release, lacking: hid, limit: limit))
     return Listed(
       try releases.reversed().map { row in
         let release: ReleaseID = try row.raw("id")
         let files = try db.rows(
           lackedFilesQuery(
-            by: "release_id = \(release.rawValue) AND minute < \(madeAt.minute)", that: hid,
-            limit: maxMissingListed))
+            by: "release_id = \(release.rawValue)", that: hid, limit: maxMissingListed))
         return (
           version: try row["version"], build: try row["build"],
           lacked: LackedFiles(
@@ -181,7 +179,8 @@ extension ReadTx {
   }
 
   /// Of its service's releases before `release`, the newest `limit` that have errors, still counted and of the minutes before a
-  /// group was made, whose day had no room for their group (`maxNewGroupsPerDay`), by release, each with those errors.
+  /// group was made, whose day had no room for their group (`maxNewGroupsPerDay`), by release, each with those errors: a later
+  /// one would have joined the group.
   public func errorsPastTheDaysGroups(before release: ReleaseID, madeAt: Timestamp, limit: Int)
     throws -> Listed<(version: String, build: String, errors: Int)>
   {
@@ -304,12 +303,12 @@ func newestLookQuery(inLogOf id: FindingID, of deploy: DeployID?, before entry: 
 
 /// The read of `ReadTx.unsymbolicatedBefore`.
 func unsymbolicatedBeforeQuery(
-  _ release: ReleaseID, madeAt: Timestamp, lacking hid: SQL, limit: Int
+  _ release: ReleaseID, lacking hid: SQL, limit: Int
 ) -> SQL {
   """
   SELECT releases.id, releases.version, releases.build, SUM(unsymbolicated_minutes.count) AS errors,
   MAX(\(sql: isCut)) AS is_cut, COUNT(*) OVER () AS among
-  \(sql: unsymbolicatedErrors(before: release, madeAt: madeAt))
+  \(sql: unsymbolicatedErrors(before: release))
   AND EXISTS (SELECT 1 FROM json_each(unsymbolicated_minutes.missing, '$.rows') AS file WHERE \(sql: hid))
   GROUP BY releases.id ORDER BY releases.id DESC LIMIT \(limit)
   """
@@ -320,18 +319,18 @@ func errorsPastTheDaysGroupsQuery(before release: ReleaseID, madeAt: Timestamp, 
   """
   SELECT releases.version, releases.build, SUM(unsymbolicated_minutes.count) AS errors,
   COUNT(*) OVER () AS among
-  \(sql: unsymbolicatedErrors(before: release, madeAt: madeAt)) AND NOT \(sql: lackedAFile)
+  \(sql: unsymbolicatedErrors(before: release)) AND NOT \(sql: lackedAFile)
+  AND unsymbolicated_minutes.minute < \(madeAt.minute)
   GROUP BY releases.id ORDER BY releases.id DESC LIMIT \(limit)
   """
 }
 
-/// The rows of `unsymbolicated_minutes` of the releases of its service before `release` and of the minutes before `madeAt`,
-/// with those releases.
-private func unsymbolicatedErrors(before release: ReleaseID, madeAt: Timestamp) -> SQL {
+/// The rows of `unsymbolicated_minutes` of the releases of its service before `release`, with those releases.
+private func unsymbolicatedErrors(before release: ReleaseID) -> SQL {
   """
   FROM unsymbolicated_minutes JOIN releases ON releases.id = unsymbolicated_minutes.release_id
   WHERE releases.service_id = (SELECT service_id FROM releases WHERE id = \(release.rawValue))
-  AND releases.id < \(release.rawValue) AND unsymbolicated_minutes.minute < \(madeAt.minute)
+  AND releases.id < \(release.rawValue)
   """
 }
 

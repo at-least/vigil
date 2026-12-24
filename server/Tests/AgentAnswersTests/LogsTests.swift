@@ -51,7 +51,7 @@ private func logs(
 }
 
 /// A service whose lines end at noon as its project's day was full is not taken for one that went quiet; a day that was full
-/// after the window left out none of it.
+/// only after the window is not said where lines are shown, though a phone may have sent some of the window's on it.
 @Test func aPageOfLinesSaysThatTheDayWasFull() {
   func said(secondsAfter seconds: Int64) -> String {
     let since = start.adding(seconds * 1_000_000)

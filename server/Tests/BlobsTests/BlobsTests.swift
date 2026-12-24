@@ -336,6 +336,13 @@ private func deleteSymbolFiles(_ blobs: Blobs, unless isNamed: (BlobKey) throws 
     let left = try blobs.deleteDatedBodies(of: project)
     #expect(left == [FolderNotDeleted(path: "\(held)/01", errno: EACCES)])
     #expect(left.map(\.why) == ["Permission denied (errno 13)"])
+    // the daily sweep's deletion ends at one, by an error that says what to do
+    let ending = #expect(throws: FolderNotDeleted.self) { try blobs.deleteDays(before: 365) {} }
+    #expect(
+      ending?.description
+        == "the folder \(held)/01 is empty and could not be deleted (rmdir): Permission denied (errno 13). Give the user "
+        + "vigil runs as the right to write in the folder that holds it, and look at the filesystem (dmesg has its errors)"
+    )
     #expect(
       try files.contentsOfDirectory(atPath: root.appending(path: "reports/1").path) == ["1970"])
   }

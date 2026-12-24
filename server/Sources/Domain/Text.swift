@@ -137,7 +137,7 @@ public let asTheDayHadMadeItsGroups =
 /// What errors lacked of which no row names a file, as the day had `maxMissingListsPerDay` rows that do, with the call that
 /// lists what may be missing.
 public func lackedFilesOfNoName(project: String) -> String {
-  "lacked symbol files that vigil has no name of, as the project's day had named its \(maxMissingListsPerDay) lists of them: "
+  "lacked symbol files that vigil has no name of (\(orOnAFullDay)), as the project's day had named its \(maxMissingListsPerDay) lists of them: "
     + "vigil brief --id \(setupPrefix)\(project) \(listsWhatTheStepsLeftOut)"
 }
 

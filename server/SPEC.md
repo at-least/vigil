@@ -1822,10 +1822,12 @@ installs.
     (`mayHaveHidden` in Store/Brief.swift: a file that names them now or one their symbol-less binary was declared without, by its id,
     so the first release after a declaration is not blamed for the vendor's old crash; or any R8 mapping where a
     mapping names them, each build's having an id of its own), Subject lists those releases with their counts and files, and so it does those
-    that count errors whose day had no room for their group (6.3), any of which may be of this one. Only errors of the
-    minutes before the group was made (`groups.made_at`) are counted, as a later one would have joined it, and only this
-    rule's brief says so, as the group of any other is known to be older. The deploy's commits stay the suspects, unless the
-    error is one of those counted, which Suspect commits says. An error whose row names none of the files it lacked, as its
+    that count errors whose day had no room for their group (6.3), any of which may be of this one. Of the latter
+    only errors of the minutes before the group was made (`groups.made_at`) are counted, as a later one would have joined it,
+    while one read without a file joins no group whenever it comes. Only the briefs of `new_error` and `untracked` say so,
+    as the group of the other two rules is known to be older. The commits of a deploy whose look opened a `new_error`
+    stay the suspects, unless the error is one of those counted, which Suspect commits says; those of one that found an
+    `untracked` risen since are, whenever the error began. An error whose row names none of the files it lacked, as its
     day had named so many (6.3), is not among them: anyone with the app's key can bring such rows about, and they would
     blame every later group on an earlier release. It is read from `unsymbolicated_minutes` when the brief is, so it goes with those
     minutes' sweep. A group that no finding names is forgotten `keptDays` days after its last event (6.3), so an error that comes

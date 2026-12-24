@@ -213,11 +213,14 @@ func markdown(_ brief: Brief, _ trim: Trim) -> String {
     case .known(let commits) where commits.isEmpty:
       out += "None: the deploy's registration holds no commit after the previous deploy's.\n"
     case .known(let commits):
-      let olderErrors = [
-        pastTheDaysGroups.isEmpty
-          ? nil : "came when their day had made its \(maxNewGroupsPerDay) new groups",
-        unreadBefore.isEmpty ? nil : "were read without a symbol file",
-      ].compactMap(\.self)
+      var olderErrors: [String] = []
+      // of a finding that the daily pass opened, the deploy brought the rise, whenever the error began
+      if case .look = brief.opening {
+        if !pastTheDaysGroups.isEmpty {
+          olderErrors.append("came when their day had made its \(maxNewGroupsPerDay) new groups")
+        }
+        if !unreadBefore.isEmpty { olderErrors.append("were read without a symbol file") }
+      }
       out +=
         "The commits the deploy brought, newest first"
         + (olderErrors.isEmpty
@@ -240,14 +243,18 @@ func markdown(_ brief: Brief, _ trim: Trim) -> String {
         + "checkout).\n"
     }
   } else {
+    let mayBeOlder = !unreadBefore.isEmpty || !pastTheDaysGroups.isEmpty
     out +=
       "None: the daily pass opened it and no deploy's look has found it risen since, so no deploy's commits are "
       + "suspects"
       + (brief.operation != nil
-        ? "; Subject, below, counts it by release.\n"
+        ? "; Subject, below, counts it by release"
         : brief.group?.isFirstReleaseSwept == true
-          ? ". The release it began in is no longer kept; Subject, below, names the first kept one that met it.\n"
-          : "; Subject, below, names the release it began in.\n")
+          ? ". The release it began in is no longer kept; Subject, below, names the first kept one that met it"
+          : mayBeOlder
+            ? "; Subject, below, names its first release"
+            : "; Subject, below, names the release it began in")
+      + (mayBeOlder ? ", and the errors of earlier ones that may be this one.\n" : ".\n")
       + (brief.seenAgain.map(seenAgainText) ?? "")
   }
 

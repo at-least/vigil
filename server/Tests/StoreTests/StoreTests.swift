@@ -827,7 +827,7 @@ private func files(_ ids: ClosedRange<Int>) -> [DebugID] {
 /// An app's key is enough to send errors that lack a made-up file each: a project's day names so many lists of files, and
 /// counts what lacked another in one row a minute of its release, which says that it names none.
 @Test func aDayNamesSoManyListsOfTheFilesThatErrorsLacked() async throws {
-  try await withUnsymbolicatedErrors(releases: 2) { tx, count in
+  try await withUnsymbolicatedErrors(releases: 3) { tx, count in
     let (one, two) = (ReleaseID(rawValue: 1), ReleaseID(rawValue: 2))
     func rows(_ release: ReleaseID) throws -> [Int] {
       try tx.db.rows(
@@ -860,6 +860,17 @@ private func files(_ ids: ClosedRange<Int>) -> [DebugID] {
     let next = now.adding(86_400_000_000)
     _ = try tx.countUnsymbolicated(1, of: two, at: next, missing: [named(library)], enough: 9)
     #expect(try lacked(two, in: next.minute) == Unsymbolicated(errors: 1, missing: [library]))
+    // a later release's group is not said to be older by the errors past the lists: which file they lacked nobody knows, and
+    // that they lacked one is known, so the day had room for their group
+    let later = ReleaseID(rawValue: 3)
+    let pastTheGroups = try tx.read.errorsPastTheDaysGroups(
+      before: later, madeAt: next.adding(60_000_000), limit: 9)
+    #expect(pastTheGroups.rows.map(\.version) == ["1"])
+    #expect(pastTheGroups.rows.map(\.errors) == [1], "the one that lacked no file")
+    let hidden = try tx.read.unsymbolicatedBefore(
+      later, thatMayHaveHiddenAGroupNamedBy: [library], limit: 9)
+    #expect(hidden.rows.map(\.version) == ["2"])
+    #expect(hidden.rows.map(\.errors) == [3], "those of the rows that name the file")
   }
 }
 
@@ -1122,10 +1133,9 @@ private func files(_ ids: ClosedRange<Int>) -> [DebugID] {
     try count([library], 3)
     // the group's own release
     try count([library, mapping], 4)
-    let later = now.adding(60_000_000)
     func hid(by named: [DebugID], limit: Int = 9) throws -> [String] {
       let found = try tx.read.unsymbolicatedBefore(
-        ReleaseID(rawValue: 4), madeAt: later, thatMayHaveHiddenAGroupNamedBy: named, limit: limit)
+        ReleaseID(rawValue: 4), thatMayHaveHiddenAGroupNamedBy: named, limit: limit)
       return found.rows.map {
         "\($0.version): \($0.errors) \($0.lacked.rows.map(\.id)) of \($0.lacked.count)"
       } + ["of \(found.count)"]
@@ -1135,13 +1145,16 @@ private func files(_ ids: ClosedRange<Int>) -> [DebugID] {
     // each build's mapping has an id of its own: an earlier build's crash lacked another
     #expect(try hid(by: [mapping]) == [#"2: 2 ["bb", "cc"] of 2"#, "of 1"])
     #expect(try hid(by: []) == ["of 0"])
-    let sameMinute = try tx.read.unsymbolicatedBefore(
-      ReleaseID(rawValue: 4), madeAt: now, thatMayHaveHiddenAGroupNamedBy: [library], limit: 9)
-    #expect(sameMinute.count == 0, "none came before the minute in which the group was made")
-    #expect(try hid(by: [library], limit: 1) == [#"3: 1 ["ebd996"] of 1"#, "of 2"], "the newest")
+    // such an error joins no group, so one that came after the group was made may be of it too
+    _ = try tx.countUnsymbolicated(
+      1, of: ReleaseID(rawValue: 3), at: now.adding(86_400_000_000), missing: [named(library)],
+      enough: 9)
+    #expect(
+      try hid(by: [library]) == [#"1: 2 ["ebd996"] of 1"#, #"3: 2 ["ebd996"] of 1"#, "of 2"])
+    #expect(try hid(by: [library], limit: 1) == [#"3: 2 ["ebd996"] of 1"#, "of 2"], "the newest")
     try count((10...39).map { DebugID(kind: .r8Mapping, id: "\($0)") }, 1)
     let ofMappings = try tx.read.unsymbolicatedBefore(
-      ReleaseID(rawValue: 4), madeAt: later, thatMayHaveHiddenAGroupNamedBy: [mapping], limit: 9)
+      ReleaseID(rawValue: 4), thatMayHaveHiddenAGroupNamedBy: [mapping], limit: 9)
     #expect(ofMappings.rows.map(\.lacked.count) == [maxMissingListed, 2])
     #expect(ofMappings.rows.map(\.lacked.isAtLeast) == [true, false], "one row lacked 30")
   }
@@ -1607,9 +1620,9 @@ private func files(_ ids: ClosedRange<Int>) -> [DebugID] {
         (sampled.first, ["reports USING INDEX reports_by_group (group_id=?)"]),
         (sampled.newest, ["reports USING INDEX reports_by_group (group_id=?)"]),
         (
-          unsymbolicatedBeforeQuery(one, madeAt: now, lacking: "TRUE", limit: 10),
+          unsymbolicatedBeforeQuery(one, lacking: "TRUE", limit: 10),
           [
-            "unsymbolicated_minutes USING INDEX sqlite_autoindex_unsymbolicated_minutes_1 (release_id=? AND minute<?)"
+            "unsymbolicated_minutes USING INDEX sqlite_autoindex_unsymbolicated_minutes_1 (release_id=?)"
           ]
         ),
         (
