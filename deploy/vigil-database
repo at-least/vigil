@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# run as root on the box: copies vigil's database, puts a copy back in its place and saves one that was lost
-# (RUNBOOK.md: Upgrade, Restore, A log without its database, Backup, each of which says when a command is given)
-#   vigil-database copy | backup | stop | put-away | put-back <copy> | hold [<holder>] | let-go
+# run as root on the box: copies vigil's database and puts a copy back in its place
+# (RUNBOOK.md: Upgrade, Restore, Backup, each of which says when a command is given)
+#   vigil-database copy | backup | stop | put-away | put-back <copy>
 # The user, the binary and the settings file are vigil.service's, read from systemd as vigil-admin does, and the
 # database's path is that file's. The last line of each command is the next step. A state that a command does not know is
 # refused, and nothing is guessed from there on.
@@ -27,12 +27,15 @@ failed() {
   refuse "this failed, with status $status: ${1%%$'\n'*}" "$again"
 }
 trap 'failed "$BASH_COMMAND"' ERR
+trap 'refuse "this was interrupted" "$again"' HUP INT TERM
 
 property() { systemctl show --property="$1" --value "$unit"; }
 
-as_user() { runuser -u "$user" -- "$@"; }
+as_user() { "${by_user[@]}" "$@"; }
 
 is_among() { [[ " ${*:2} " == *" $1 "* ]]; }
+
+is_there() { [[ -e $1 || -L $1 ]]; }
 
 # whether process $1 has the file $2 open, whatever the paths of both are by now
 has_open() {
@@ -43,215 +46,283 @@ has_open() {
   return 1
 }
 
+# whether process $1 has the log beside the database open, and no other: each begins with these three bytes, whatever its
+# name is by now
+has_its_log() {
+  local fd begins
+  has_open "$1" "$database-wal" || return 1
+  for fd in "/proc/$1/fd/"*; do
+    if [[ -f $fd && ! $fd -ef $database-wal ]] && IFS= read -r -N 3 begins <"$fd" &&
+      [[ $begins == $'\x37\x7f\x06' ]]; then return 1; fi
+  done 2>/dev/null
+}
+
 # sets words to those that process $1 was started with, or to none
 words_of() {
   words=()
   { mapfile -d '' words <"/proc/$1/cmdline"; } 2>/dev/null || true
 }
 
-# sets holders to the processes that hold a lost database's files, each a sleep that says so in its own first word: no
-# file's name is asked, as any may be gone
-find_holders() {
-  local each
-  holders=()
-  for each in /proc/[0-9]*; do
-    words_of "${each#/proc/}"
-    if [[ ${words[0]:-} == "vigil-database holds $database for "* && -O $each ]]; then holders+=("${each#/proc/}"); fi
-  done
-}
-
-# sets users to the processes, each with its words, that have the file $1 or $2 open, but for the holders and process $3
-find_users() {
-  local each
-  find_holders
-  users=''
-  for each in /proc/[0-9]*; do
-    each=${each#/proc/}
-    if ! is_among "$each" "$3" "${holders[@]}" && { has_open "$each" "$1" || has_open "$each" "$2"; }; then
-      words_of "$each"
-      users+="$each (${words[*]}) "
-    fi
-  done
-}
-
-# sets main to the unit's process, running to the vigils that run on the file at the database's path, and lost to those
-# whose file is another or was emptied, whoever started them
+# sets main to the unit's process, and running to the vigils that run on the database at the path, whoever started them.
+# Refuses where one runs on another, which may be whole in that vigil alone
 look() {
-  local each
-  main=$(property MainPID) running=() lost=()
+  local each lost=()
+  main=$(property MainPID) running=()
   for each in /proc/[0-9]*; do
     each=${each#/proc/}
     words_of "$each"
     [[ ${words[1]:-} == serve ]] || continue
-    grep -qzxF "DATABASE_PATH=$database" "/proc/$each/environ" 2>/dev/null || continue
-    if [[ -s $database ]] && has_open "$each" "$database"; then running+=("$each"); else lost+=("$each"); fi
+    grep -qzxF "DATABASE_PATH=$written" "/proc/$each/environ" 2>/dev/null || continue
+    if [[ -s $database ]] && has_open "$each" "$database" && has_its_log "$each"; then running+=("$each"); else lost+=("$each"); fi
   done
-  [[ $main == 0 ]] || is_among "$main" "${running[@]}" "${lost[@]}" ||
-    refuse "$unit runs process $main, which was not started on $database, the DATABASE_PATH of $settings" \
-      "look at what it was started on, in /proc/$main/environ, and have the settings say that"
-  [[ ${#running[@]} == 0 || ${#lost[@]} == 0 ]] ||
-    refuse "vigil runs more than once: ${running[*]} on the file at $database, and ${lost[*]} on another, which may be gone with it" \
-      "end ${running[*]} alone, which loses nothing (systemctl stop $unit, or kill <number> for one that is not the unit's), then: vigil-database hold"
-}
-
-# nothing is stopped while the file it runs on is not the one at the path, or is empty
-refuse_a_lost_one() {
-  look
   [[ ${#lost[@]} == 0 ]] ||
-    refuse "vigil (${lost[*]}) runs on a file that is not at $database any more, or was emptied, and its end may lose the only whole one" \
-      "stop and restart nothing, and give: vigil-database hold"
+    refuse "vigil (${lost[*]}) runs on another file than the one at $database, on an emptied one or with another log than the one beside it, and may alone have the whole database; or it was just started, and has none open yet" \
+      'stop and restart nothing, and read RUNBOOK.md, "A log without its database"; where vigil was just started, give this again first'
+  [[ $main == 0 ]] || is_among "$main" "${running[@]}" ||
+    refuse "$unit runs process $main, which was not started on $written, the DATABASE_PATH of $settings" \
+      "look at what it was started on, in /proc/$main/environ, and have the settings say that"
 }
 
-# the database goes with the binary that runs on it, which is gone once vigil is stopped where another was installed over it
-refuse_another_binary() {
-  local installed runs
-  [[ $main != 0 ]] || return 0
-  installed=$("$program" version)
-  # as its user, who chose what runs
-  runs=$(as_user "/proc/$main/exe" version)
-  [[ $runs == "$installed" ]] || refuse "'$runs' runs, and '$installed' is installed" "install the one that runs again (Install, step 2), then: vigil-database $command"
+# refuses where a process but $1 has the database or its log open
+refuse_users() {
+  local each users=''
+  for each in /proc/[0-9]*; do
+    each=${each#/proc/}
+    if [[ $each != "$1" ]] && { has_open "$each" "$database" || has_open "$each" "$database-wal"; }; then
+      words_of "$each"
+      users+="$each (${words[*]}) "
+    fi
+  done
+  [[ -z $users ]] || refuse "these have $database open: $users" "end each, by kill <number>, then: vigil-database $command"
 }
 
-# sets fault to what keeps the file $1 from being a copy, or to nothing
+# sets state to what changes once anything is written to the file $1 or its log, wherever both are moved together
+state_of() {
+  local each
+  state=''
+  for each in "$1" "$1-wal"; do
+    [[ ! -s $each ]] || state+=$(stat -c '%d:%i, made %w, written %y, %s bytes; ' "$each")
+  done
+}
+
+# keeps the binary $1 as the one that vigil ran on last
+keep_binary() {
+  install -o root -g root -m 0755 "$1" "$program-stopped.new"
+  mv -T "$program-stopped.new" "$program-stopped"
+}
+
+# notes that the kept binary is the one that ran on the file $1, which find_own knows until something else writes to it
+note_the_state() {
+  state_of "$1"
+  echo "$state" >"$home/vigil-stopped"
+}
+
+# sets own to the binary that the file $1 ran on last, or to nothing where that is not known: two binaries may each call
+# another schema version 1
+find_own() {
+  local stopped
+  own=''
+  if [[ $main != 0 ]]; then
+    # whatever is installed by now
+    own=/proc/$main/exe
+  elif [[ -e $home/vigil-stopped ]]; then
+    stopped=$(cat "$home/vigil-stopped")
+    state_of "$1"
+    if [[ $state == "$stopped" ]]; then own=$program-stopped; fi
+  fi
+}
+
+# sets answer to what sqlite3 says to the SQL $2 on the file $1, "damaged" first where the file is; the rest are the words
+# that start sqlite3. No answer is a refusal
+ask() {
+  # its input is no terminal, where it says what it loads; exec, as a shell between would hold the lock on after a kill
+  if ! answer=$(exec "${@:3}" -init /dev/null -cmd '.timeout 30000' "$1" "$2" </dev/null 2>&1); then
+    [[ $answer == *'disk image is malformed'* || $answer == *'file is not a database'* ]] ||
+      refuse "sqlite3 gave no answer about $1: ${answer:-it said nothing}" "$again"
+    answer="damaged: $answer"
+  fi
+}
+
+# sets fault to what keeps the file $1 from being a copy, or to nothing; the rest are the words before sqlite3
 find_fault() {
-  local ask=(sqlite3 -init /dev/null -safe -readonly "$1") answer=''
+  local by=("${@:2}" sqlite3 -safe -readonly)
   fault=''
-  [[ ! -s $1 ]] || answer=$("${ask[@]}" 'PRAGMA integrity_check' || true)
+  ask "$1" 'PRAGMA integrity_check' "${by[@]}"
   if [[ $answer != ok ]]; then
     fault="$1 is no whole database"
     return
   fi
-  answer=$("${ask[@]}" 'SELECT count(*) FROM projects' || true)
-  [[ $answer =~ ^[1-9] ]] || fault="$1 holds no project, as an emptied database and a new one"
+  ask "$1" 'SELECT count(*) FROM projects' "${by[@]}"
+  [[ $answer != 0 ]] || fault="$1 holds no project, as an emptied database and a new one"
 }
 
-# a folder is a copy once vigil.db is there by that name: the binary that reads it is there by then
-name_the_copy() {
-  cp "$program" "$1/vigil"
-  sync "$1"/*
-  mv "$1/vigil.db.unchecked" "$1/vigil.db"
+refuse_a_lost_file() {
+  [[ -s $database ]] || refuse "$database is missing or empty, and no vigil runs on it" 'vigil-database put-away, then: vigil-database put-back <the newest copy>'
 }
 
 copy() {
-  local version
-  refuse_a_lost_one
-  refuse_another_binary
-  [[ -s $database ]] || refuse "$database is missing or empty" "stop and restart nothing, and give: vigil-database hold"
-  version=$("$program" version)
+  local version=binary-unknown start=''
+  look
+  refuse_a_lost_file
+  find_own "$database"
+  if [[ -n $own ]]; then version=$("$own" version); fi
   made=$(mktemp -d "$home/vigil-copy-${version#* }-$now-XXXXXX")
   beside=$(as_user mktemp -d "$folder/copy-XXXXXX")
   trap 'rm -rf ${made:+"$made"}; as_user rm -rf "$beside"' EXIT
+  # first, as another may be installed while the rest is copied
+  if [[ -n $own ]]; then cp "$own" "$made/vigil"; else cp "$program" "$made/vigil-installed"; fi
   # one consistent snapshot, while vigil goes on to write
-  as_user sqlite3 -init /dev/null -readonly -cmd '.timeout 30000' "$database" "VACUUM INTO '$beside/copy'" ||
-    refuse "$database was not copied, for what is said above" \
-      "where that is \"malformed\" or \"not a database\", the file is damaged, and an earlier copy takes its place: vigil-database put-away. Anything else is mended, and then: vigil-database $command"
+  ask "$database" "VACUUM INTO '$beside/copy'" "${by_user[@]}" sqlite3 -readonly
+  [[ $answer != damaged* ]] || refuse "$database is $answer" 'vigil-database put-away, then: vigil-database put-back <the newest copy>'
   as_user cat "$beside/copy" >"$made/vigil.db.unchecked"
   find_fault "$made/vigil.db.unchecked"
-  [[ -z $fault ]] || refuse "$fault" "where the copy is damaged, vigil-database $command again; where it holds no project and vigil had one, stop nothing and look at how it was lost"
+  [[ -z $fault ]] || refuse "$fault" 'where vigil had a project, vigil-database put-away, then: vigil-database put-back <the newest copy>; else nothing is there to copy'
   if [[ $command == backup ]]; then
     # tar ends with 1 where a file changed or went while it was read, as vigil deletes some meanwhile
     as_user tar -C "$blobs" -czf - . >"$made/blobs.tar.gz" || [[ $? == 1 ]]
   fi
-  name_the_copy "$made"
-  echo "copied: $made"
+  sync "$made"/*
+  # a folder is a copy once vigil.db is there by that name
+  mv "$made/vigil.db.unchecked" "$made/vigil.db"
+  echo "copied: $made, which goes back by: vigil-database put-away, then: vigil-database put-back $made"
+  [[ -n $own ]] || echo 'its binary: nothing says which one ran on the database last; vigil-installed is the one that was installed'
+  so_far="a copy is in $made"
   made=
+  # vigil may have ended meanwhile
+  look
+  [[ ${#running[@]} != 0 ]] || start="systemctl start $unit"
   if [[ $command == backup ]]; then
-    echo "next: take $made to another machine. It goes back by: vigil-database put-away"
+    echo "next: ${start:+$start, and }take the copy to another machine"
+  elif [[ -n $start ]]; then
+    echo "next: for an upgrade, Install's step 2, and 3 where the unit or a script changed, then: $start"
   else
-    echo "next: for an upgrade, vigil-database stop. It goes back by: vigil-database put-away"
+    echo 'next: nothing, as vigil runs on, and stores what the copy lacks; for an upgrade, vigil-database stop, then: vigil-database copy'
   fi
 }
 
-stop() {
-  refuse_a_lost_one
-  [[ -s $database ]] || refuse "$database is missing or empty, and vigil cannot be started on it" "vigil-database hold"
+# stops vigil, keeps the binary that ran, and leaves nobody at the database
+stop_vigil() {
+  refuse_users "$main"
+  [[ $main == 0 ]] || keep_binary "/proc/$main/exe"
+  so_far='vigil was told to stop'
   systemctl stop "$unit"
+  so_far='vigil is stopped'
+  [[ $main == 0 ]] || note_the_state "$database"
+  main=0
+  refuse_users 0
+}
+
+stop() {
   look
-  [[ ${#running[@]} == 0 ]] || refuse "vigil runs still, and is not the unit's: ${running[*]}" "end each, by kill <number>, then: vigil-database stop"
+  refuse_a_lost_file
+  stop_vigil
+  find_own "$database"
   echo "stopped: vigil"
-  echo "next: Install's step 2, and 3 where the unit changed, then: systemctl start $unit"
+  echo "its binary: ${own:-nothing says which one ran on the database last, and $program-stopped is of another time}"
+  echo "next: for an upgrade, vigil-database copy; else systemctl start $unit"
 }
 
 put_away() {
-  local each name there=() moving=$folder/putting-away
-  refuse_a_lost_one
-  refuse_another_binary
-  find_users "$database" "$database-wal" "$main"
-  [[ -z $users ]] || refuse "these have $database open: $users" "end each, then: vigil-database put-away"
-  systemctl stop "$unit"
-  so_far='vigil is stopped'
-  for each in "$database" "$database-wal" "$database-shm" "$database-journal"; do
-    if [[ -e $each || -L $each ]]; then there+=("$each"); fi
+  local end name there=() new=''
+  look
+  for end in '' -wal -shm -journal; do
+    if is_there "$database$end" && is_there "$moving/${database##*/}$end"; then
+      refuse "$moving holds another ${database##*/}$end than the one at $database$end, from a put-away that was cut off" \
+        "runuser -u $user -- mv -T $moving $folder/replaced-binary-unknown-$now, then: vigil-database put-away"
+    fi
+  done
+  stop_vigil
+  for end in '' -wal -shm -journal; do
+    if is_there "$database$end"; then there+=("$database$end"); fi
   done
   if [[ ${#there[@]} == 0 && ! -e $moving ]]; then
     echo "put away: nothing, as nothing stands at $database"
   else
     # in one folder that is named once all are there, so that a second try ends what a first one began
+    so_far="vigil is stopped, and its files are at $database or in $moving"
     as_user mkdir -p "$moving"
     [[ ${#there[@]} == 0 ]] || as_user mv --update=none-fail -t "$moving" -- "${there[@]}"
-    name=$(mktemp -u "replaced-$now-XXXXXX")
+    find_own "$moving/${database##*/}"
+    name=replaced-binary-unknown-$now-XXXXXX
+    if [[ -n $own ]]; then name=replaced-$now-XXXXXX; fi
+    name=$(mktemp -u "$name")
     # a link, which takes no room; not in the folder that vigil's user can write, as root runs it again
-    ln "$program" "$program-$name"
+    ln "${own:-$program}" "$program-$name"
+    so_far="vigil is stopped, and its files are in $moving or in $folder/$name"
     as_user mv -T "$moving" "$folder/$name"
-    echo "put away: $folder/$name, whose binary is $program-$name"
+    echo "put away: $folder/$name"
+    [[ -n $own ]] || echo 'its binary: nothing says which one ran on it last; the next line is the one that was installed'
+    echo "its binary: $program-$name"
   fi
-  echo "next: vigil-database put-back <copy>, or, for a new database, Install's step 2 and then: vigil-admin init"
+  # init makes none through a link
+  [[ ! -L $written ]] || new="DATABASE_PATH=$database in $settings, "
+  echo "next: vigil-database put-back <copy>, or, for a new database, ${new}Install's step 2 and then: vigil-admin init"
 }
 
 # sets identity to the disk of the file $1, its number there, and when it was made, as the number of a file that
 # is gone is given again
 identify_the_file() { identity=$(stat -c '%d:%i, made %w' "$1"); }
 
-# whether what stands at the path is the very file that put-back put there last
+# whether what stands at the path is the very file that put-back put there last, of the copy that this sets put_back to
 is_put_back() {
-  local put_back
+  local marked
   [[ -e $database && -e $home/vigil-put-back ]] || return 1
-  put_back=$(cat "$home/vigil-put-back")
+  { IFS= read -r marked && IFS= read -r put_back; } <"$home/vigil-put-back"
   identify_the_file "$database"
-  [[ $identity == "$put_back" ]]
+  [[ $identity == "$marked" ]]
 }
 
 put_back() {
-  local copy=$1 from binary='' archive='' is_replaced='' each state links after='the deploy check, Install step 7'
-  refuse_a_lost_one
-  find_holders
-  [[ ${#holders[@]} == 0 ]] || after='vigil-database let-go'
+  local copy=$1 from binary='' archive='' is_replaced='' each kept active
+  local after='the deploy check, Install step 7' away="vigil-database put-away, then: vigil-database put-back $1"
+  look
   if is_put_back; then
-    [[ ${#running[@]} == 0 ]] || refuse "vigil runs on what was put back" "$after"
-    refuse "what was put back is at $database already, and vigil does not run" "journalctl -u $unit says why. Once that is mended: systemctl start $unit"
+    [[ $put_back == "$copy" ]] || refuse "$put_back was put back and is at $database" "$away"
+    [[ ${#running[@]} == 0 ]] || refuse "$copy was put back, and vigil runs on it" "$after"
+    refuse "$copy was put back, and vigil does not run" "systemctl start $unit, once what journalctl -u $unit says is mended"
   fi
-  for each in "$database" "$database-wal" "$database-journal" "$folder/putting-away"; do
-    if [[ -e $each || -L $each ]]; then refuse "$each is there" 'vigil-database put-away'; fi
+  for each in "$database" "$database-wal" "$database-journal" "$moving"; do
+    if is_there "$each"; then refuse "$each is there" "$away"; fi
   done
-  state=$(property ActiveState)
-  [[ $state == inactive || $state == failed ]] || refuse "systemd is about to start vigil" 'vigil-database put-away'
+  active=$(property ActiveState)
+  [[ $active == inactive || $active == failed ]] || refuse 'systemd is about to start vigil' "$away"
 
   if [[ $copy == "$folder"/replaced-* ]]; then
-    is_replaced=1 from=$copy/${database##*/} binary=$program-${copy##*/}
+    is_replaced=1 from=$copy/${database##*/}
+    if [[ $copy != "$folder"/replaced-binary-unknown-* ]]; then
+      binary=$program-${copy##*/}
+      [[ -e $binary ]] || refuse "$binary is gone, which ran on $copy" "put that binary there again, then: vigil-database put-back $copy"
+    fi
   elif [[ -d $copy ]]; then
-    [[ -O $copy ]] || refuse "$copy is not root's, so whoever made it could have root run its binary" 'vigil-database put-back <copy>, with one that vigil-database made'
-    from=$copy/vigil.db binary=$copy/vigil archive=$copy/blobs.tar.gz
+    [[ -O $copy ]] || refuse "$copy is not root's, so whoever made it could have root run its binary" 'vigil-database put-back <copy>, with one that copy or backup made'
+    from=$copy/vigil.db archive=$copy/blobs.tar.gz
+    if [[ -e $copy/vigil ]]; then binary=$copy/vigil; fi
   else
     [[ ! -e ${copy%/*}/vigil ]] || refuse "$copy is in a copy's folder, whose binary goes with it" "vigil-database put-back ${copy%/*}"
     from=$copy
   fi
   [[ -s $from ]] || refuse "$from is missing or empty" "vigil-database put-back <copy>, with a folder of $home that holds vigil.db or a replaced-… of $folder"
   if [[ -n $is_replaced ]]; then
-    # one file, moved by one step, has its log in it
-    as_user sqlite3 -init /dev/null "$from" 'PRAGMA journal_mode = DELETE' >/dev/null
+    find_fault "$from" "${by_user[@]}"
   else
     [[ ! -s $from-wal ]] || refuse "$from-wal holds writes that are not in $from, and one file is put back" "make one of both, by sqlite3's VACUUM INTO, and put that back"
     find_fault "$from"
-    [[ -z $fault ]] || refuse "$fault" 'vigil-database put-back <copy>, with another'
+  fi
+  [[ -z $fault ]] || refuse "$fault" 'vigil-database put-back <copy>, with another'
+  if [[ -n $is_replaced ]]; then
+    # one file, moved by one step, has its log in it
+    ask "$from" 'PRAGMA journal_mode = DELETE' "${by_user[@]}" sqlite3
+    [[ $answer == delete ]] || refuse "the log of $from was not written into it: $answer" "$again"
   fi
 
-  so_far="vigil is stopped, and nothing is at $database yet"
-  if [[ -e $binary ]]; then
-    if ! cmp -s "$binary" "$program"; then
-      # one that put-away kept has a second name already
-      links=$(stat -c %h "$program")
-      [[ $links -gt 1 ]] || ln "$program" "$program-replaced-$now"
-      install -o root -g root -m 0755 "$binary" "$program.put-back"
+  if [[ -n $binary ]]; then
+    so_far="vigil is stopped, nothing is at $database yet, and $binary may be installed"
+    keep_binary "$binary"
+    if ! cmp -s "$program-stopped" "$program"; then
+      # put-away may have kept it already
+      kept=$(find "${program%/*}" -name "${program##*/}-replaced-*" -samefile "$program")
+      [[ -n $kept ]] || ln "$program" "$program-replaced-$now"
+      ln -f "$program-stopped" "$program.put-back"
       mv -T "$program.put-back" "$program"
     fi
     echo "the binary: $binary"
@@ -259,6 +330,7 @@ put_back() {
     echo "the binary: left as it is, as none is kept with $copy"
   fi
   if [[ -e $archive ]]; then
+    so_far="vigil is stopped, nothing is at $database yet, and files in $blobs may be cut short until this ends well"
     as_user mkdir -p "$blobs"
     as_user tar -C "$blobs" -xpzf - <"$archive"
   fi
@@ -270,18 +342,19 @@ put_back() {
     as_user chmod 0640 "$from"
     as_user sync "$from"
   fi
+  [[ -z $binary ]] || note_the_state "$from"
   # before the file is at its place, as vigil may run on it from then on
   identify_the_file "$from"
-  echo "$identity" >"$home/vigil-put-back"
-  # which puts nothing over a file, whoever made it since
-  as_user ln -T "$from" "$database"
+  printf '%s\n' "$identity" "$copy" >"$home/vigil-put-back"
+  so_far="vigil is stopped, and $copy may be at $database"
+  # in one step, which puts nothing over a file, whoever made it since
+  as_user mv --update=none-fail -T "$from" "$database"
 
   # from here on vigil may store rows there, whatever fails: nothing that moves it is named
   so_far="$copy is at $database"
-  again="journalctl -u $unit says why. Once vigil runs, by systemd's own next start or by systemctl start $unit: $after"
-  as_user rm "$from"
+  again="systemctl start $unit, where vigil does not run by itself by then (journalctl -u $unit says why), then: $after"
   as_user rmdir "${from%/*}"
-  [[ -z $is_replaced ]] || rm -f "$binary"
+  [[ -z $is_replaced || -z $binary ]] || rm "$binary"
   # as systemd starts none for a while where vigil ended by itself some times; it knows no unit that never ran
   systemctl reset-failed "$unit" || true
   systemctl start "$unit"
@@ -291,235 +364,52 @@ put_back() {
   echo "next: $after"
 }
 
-# sets held to the folder that holder $1 was started with, whose name says since when
-find_folder() {
-  words_of "$1"
-  held=${words[0]#"vigil-database holds $database for "}
-}
-
-# sets files to those that the processes have open, but for those that SQLite makes for a moment's use, and names to
-# where each is or was
-open_files() {
-  local each fd name
-  files=() names=()
-  for each in "$@"; do
-    for fd in "/proc/$each/fd/"*; do
-      name=$(readlink "$fd" || true)
-      if [[ $name == /* && $name != */etilqs_* && -f $fd ]]; then files+=("$fd") names+=("${name% (deleted)}"); fi
-    done
-  done
-}
-
-# sets db and log to the one database and the one log among files, each told by how it begins, as one that was moved has
-# another name, or by its name, as one that was emptied begins with nothing; fails where there is not one of each
-identify() {
-  local n begins
-  db='' log=''
-  for n in "${!files[@]}"; do
-    begins=$(head -c 16 "${files[n]}" | od -An -v -tx1 | tr -d ' \n' || true)
-    case $begins:${names[n]##*/} in
-      53514c69746520666f726d6174203300:* | *:"${database##*/}")
-        [[ -z $db || $db -ef ${files[n]} ]] || return 1
-        db=${files[n]}
-        ;;
-      377f068[23]*:* | *:"${database##*/}-wal")
-        [[ -z $log || $log -ef ${files[n]} ]] || return 1
-        log=${files[n]}
-        ;;
-      *) ;;
-    esac
-  done
-  [[ -n $db && -n $log ]]
-}
-
-# whether holder $1 has every one of files
-holds_them() {
-  local fd
-  for fd in "${files[@]}"; do has_open "$1" "$fd" || return 1; done
-}
-
-# starts a process that has every one of files open, and sets holder to it
-take_hold() {
-  local each fd
-  # what was put back until now is lost too, or was never what is lost
-  rm -f "$home/vigil-put-back"
-  held=$(mktemp -d "$home/vigil-held-$now-XXXXXX")
-  (
-    trap '' HUP
-    # one that is gone by now is missed by the look that comes next
-    for each in "${files[@]}"; do exec {fd}<"$each" || true; done
-    exec -a "vigil-database holds $database for $held" sleep infinity
-  ) </dev/null >/dev/null 2>&1 &
-  holder=$!
-  until is_among "$holder" "${holders[@]}"; do
-    kill -0 "$holder"
-    sleep 0.05
-    find_holders
-  done
-}
-
-hold() {
-  local each answer=''
-  holder=$1
-  find_holders
-  look
-  if [[ -n $holder ]]; then
-    is_among "$holder" "${holders[@]}" || refuse "$holder holds nothing of $database. What does: ${holders[*]:-nothing}" 'vigil-database hold'
-    copy_what_is_held
-    return
+run() {
+  local environment
+  user=$(property User)
+  by_user=(runuser -u "$user" --)
+  # systemd prints "{ path=<path> ; argv[]=<path> serve ; … }", and "<path> (ignore_errors=no)", a line for each file
+  program=$(property ExecStart)
+  program=$(sed -n 's/^{ path=\([^ ]*\) ;.*/\1/p' <<<"$program")
+  settings=$(property EnvironmentFiles)
+  settings=${settings% (ignore_errors=*)}
+  if [[ -z $user || -z $program || $settings != /* || $settings == *$'\n'* ]]; then
+    refuse "$unit gives User=$user ExecStart=$program EnvironmentFile=$settings, and one of each is needed" \
+      "install the unit and its drop-in (RUNBOOK.md, Install step 3), then: systemctl daemon-reload"
   fi
-  if [[ ${#running[@]} != 0 ]]; then
-    answer=$(as_user sqlite3 -init /dev/null -readonly -cmd '.timeout 30000' "$database" 'PRAGMA integrity_check' || true)
-    if [[ $answer == ok ]]; then
-      answer=none
-      if [[ ${#holders[@]} != 0 ]]; then
-        answer="vigil-database hold ${holders[0]}"
-        ! is_put_back || answer='vigil-database let-go'
-      fi
-      refuse "nothing is lost, as vigil runs on the file at $database, which is whole" "$answer"
-    fi
-  fi
-  if [[ ${#running[@]} == 0 && ${#lost[@]} == 0 ]]; then
-    [[ ${#holders[@]} != 0 ]] || refuse "no vigil runs on $database and nothing holds its files, so what is not on the disk is gone" \
-      "vigil-database put-away, for the newest copy: the vigil.db of a $home/vigil-held-… is one, made by a hold before this one"
-    [[ ${#holders[@]} == 1 ]] || {
-      for each in "${holders[@]}"; do
-        find_folder "$each"
-        answer+="$each for $held "
-      done
-      refuse "more than one loss is held: $answer" 'vigil-database hold <number>, with the number of the one that is wanted'
-    }
-    holder=${holders[0]}
-  else
-    open_files "${running[@]}" "${lost[@]}"
-    identify || refuse "not one database and one log are among the files that vigil has open: ${names[*]}" \
-      'where vigil was just starting, give this again; else stop nothing and look at those files'
-    for each in "${holders[@]}"; do
-      if holds_them "$each"; then holder=$each; fi
-    done
-    [[ -n $holder ]] || take_hold
-    open_files "${running[@]}" "${lost[@]}"
-    if ! identify; then
-      so_far="nothing was stopped, and process $holder holds what it could"
-      refuse 'vigil ended while its files were taken hold of' "vigil-database hold $holder"
-    elif ! holds_them "$holder"; then
-      # vigil has them all still
-      kill "$holder"
-      refuse 'a file that vigil has open could not be taken hold of' 'vigil-database hold'
-    fi
-  fi
-  copy_what_is_held
-}
+  # systemd reads the file, by its own rules of quotes
+  environment=$(systemd-run --pipe --wait --quiet -p EnvironmentFile="$settings" /usr/bin/printenv)
+  written=$(sed -n 's/^DATABASE_PATH=//p' <<<"$environment")
+  blobs=$(sed -n 's/^BLOB_DIR=//p' <<<"$environment")
+  [[ $written == /*/* ]] || refuse "DATABASE_PATH of $settings is '$written', and a path from the root is wanted" "have $settings name the file itself"
+  # where SQLite keeps the log, behind every link
+  database=$(realpath -m -- "$written")
+  folder=${database%/*}
+  moving=$folder/putting-away
+  blobs=${blobs:-${written%/*}/blobs}
+  [[ $command != put-back ]] || copy=$(realpath -m -- "$1")
+  # vigil's user may not read root's home, and some programs want the folder they start in
+  cd /
 
-# stops the vigil that runs on what holder holds, and makes a copy of that in the holder's folder
-copy_what_is_held() {
-  local need free sizes
-  open_files "$holder"
-  identify || refuse "process $holder holds not one database and one log: ${names[*]}" "look at them in /proc/$holder/fd, which has them until that process ends"
-  find_folder "$holder"
-  # the folder may have been deleted, to make room
-  mkdir -p "$held"
-  so_far="nothing was stopped, and process $holder holds the files"
-  if [[ ! -e $held/vigil.db ]]; then
-    # the log three times: as it is now, as it is after the stop, and what it adds to the database
-    sizes=$(stat -Lc %s "$db" "$log" "$log" "$log" "$program")
-    need=$((${sizes//$'\n'/ + }))
-    free=$(df --output=avail -B1 "$home" | tail -n 1)
-    [[ $free -gt $need ]] || refuse "their copy takes $need bytes in $home, where $free are free" 'make room there, then: vigil-database hold'
-    # an emptied file may be written from the log as vigil ends
-    if [[ ! -e $held/log-before-the-stop ]]; then
-      cp "$log" "$held/log.unchecked"
-      mv "$held/log.unchecked" "$held/log-before-the-stop"
-    fi
-    if [[ $main != 0 ]] && has_open "$main" "$db"; then
-      open_files "$main"
-      refuse_another_binary
-      holds_them "$holder" || refuse "vigil has a file open that process $holder does not hold" 'vigil-database hold'
-      systemctl stop "$unit"
-      so_far="vigil is stopped, and process $holder holds its files"
-    fi
-    find_users "$db" "$log" "$holder"
-    [[ -z $users ]] || refuse "these have the held files open still: $users" "end each, by kill <number>, then: vigil-database hold $holder"
-    rm -f "$held/vigil.db."*
-    cp "$db" "$held/vigil.db.unchecked"
-    cp "$log" "$held/vigil.db.unchecked-wal"
-    # what this cannot do is seen by the look after it
-    sqlite3 -init /dev/null -safe "$held/vigil.db.unchecked" 'PRAGMA journal_mode = DELETE' >/dev/null || true
-    find_fault "$held/vigil.db.unchecked"
-    if [[ -n $fault ]]; then
-      mv "$held/vigil.db.unchecked" "$held/vigil.db.damaged"
-      refuse "what is held is no copy: $fault. The log as it was before the stop is $held/log-before-the-stop, where what came after an earlier copy is read by hand" \
-        'vigil-database put-away, then: vigil-database put-back <an earlier copy>'
-    fi
-    # sqlite3 reads the two together, and one file goes back
-    [[ ! -s $held/vigil.db.unchecked-wal ]] || refuse "the log could not be written into $held/vigil.db.unchecked" "make room there, then: vigil-database hold $holder"
-    name_the_copy "$held"
-  fi
-  echo "held: by process $holder, and copied to $held"
-  if is_put_back; then
-    # it may be this very copy, with rows of since then
-    echo "next: once vigil runs on what was put back at $database (systemctl start $unit): vigil-database let-go"
-  else
-    echo "next: vigil-database put-away, then: vigil-database put-back $held"
-  fi
-}
-
-let_go() {
-  local each
-  find_holders
-  [[ ${#holders[@]} != 0 ]] || refuse 'nothing is held' 'none'
-  look
-  if ! is_among "$main" "${running[@]}" || ! is_put_back; then
-    refuse "vigil does not run on what vigil-database put-back put at $database" "vigil-database hold ${holders[0]}, whose last line says how what is held goes back"
-  fi
-  for each in "${holders[@]}"; do
-    find_folder "$each"
-    [[ -e $held/vigil.db || -e $held/vigil.db.damaged ]] || refuse "what process $each holds is not copied to $held" "vigil-database hold $each"
-  done
-  kill "${holders[@]}"
-  for each in "${holders[@]}"; do tail --pid="$each" -s 0.05 -f /dev/null; done
-  echo "let go: what was held by ${holders[*]}"
-  echo 'next: the deploy check, Install step 7'
+  case $command in
+    copy | backup) copy ;;
+    stop) stop ;;
+    put-away) put_away ;;
+    *) put_back "$copy" ;;
+  esac
 }
 
 command=${1:-}
 case "$command $#" in
-  'copy 1' | 'backup 1' | 'stop 1' | 'put-away 1' | 'put-back 2' | 'hold 1' | 'hold 2' | 'let-go 1') ;;
+  'copy 1' | 'backup 1' | 'stop 1' | 'put-away 1' | 'put-back 2') ;;
   *)
-    echo 'usage: vigil-database copy | backup | stop | put-away | put-back <copy> | hold [<holder>] | let-go' >&2
+    echo 'usage: vigil-database copy | backup | stop | put-away | put-back <copy>' >&2
     exit 2
     ;;
 esac
 
-user=$(property User)
-# systemd prints "{ path=<path> ; argv[]=<path> serve ; … }", and "<path> (ignore_errors=no)", a line for each file
-program=$(property ExecStart)
-program=$(sed -n 's/^{ path=\([^ ]*\) ;.*/\1/p' <<<"$program")
-settings=$(property EnvironmentFiles)
-settings=${settings% (ignore_errors=*)}
-if [[ -z $user || -z $program || $settings != /* || $settings == *$'\n'* ]]; then
-  refuse "$unit gives User=$user ExecStart=$program EnvironmentFile=$settings, and one of each is needed" \
-    "install the unit and its drop-in (RUNBOOK.md, Install step 3), then: systemctl daemon-reload"
-fi
-# systemd reads the file, by its own rules of quotes
-environment=$(systemd-run --pipe --wait --quiet -p EnvironmentFile="$settings" /usr/bin/printenv)
-database=$(sed -n 's/^DATABASE_PATH=//p' <<<"$environment")
-blobs=$(sed -n 's/^BLOB_DIR=//p' <<<"$environment")
-if [[ $database != /*/* || -L $database ]]; then
-  refuse "DATABASE_PATH of $settings is '$database', and a path from the root that is no link is wanted" "have $settings name the file itself"
-fi
-folder=$(realpath -m -- "${database%/*}")
 home=$(getent passwd 0 | cut -d: -f6)
-blobs=${blobs:-$folder/blobs}
-[[ $command != put-back ]] || copy=$(realpath -m -- "$2")
-# vigil's user may not read root's home, and some programs want the folder they start in
-cd /
-
-case $command in
-  copy | backup) copy ;;
-  stop) stop ;;
-  put-away) put_away ;;
-  put-back) put_back "$copy" ;;
-  hold) hold "${2:-}" ;;
-  *) let_go ;;
-esac
+# the lock is this shell's alone, and free once it ends: 9<&- keeps it from each program it starts, as one may outlive it
+exec 9<"$home"
+flock -n 9 || refuse 'another command of this script runs' "once that one has said its last line: vigil-database $*"
+run "${2:-}" 9<&-

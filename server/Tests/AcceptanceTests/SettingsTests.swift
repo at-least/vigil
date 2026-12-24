@@ -560,14 +560,13 @@ func everyCommandRefusesALogWithoutItsDatabaseAndKeepsIt(
         "Look first whether a vigil still runs on that database (`pgrep -af 'vigil serve'`)",
         lost.isEmptied
           ? "write the log into that empty file" : "the only whole copy of that database",
-        "it is not stopped before what RUNBOOK.md's \"A log without its database\" says is done, "
-          + "`vigil-database hold` as root on the box",
+        "so neither it nor the machine is stopped or restarted, no file is moved back and none is given to sqlite3, "
+          + "but RUNBOOK.md's \"A log without its database\" is read. Where none runs, and ",
         // a file moved to another disk while a vigil ran is a copy, and the log fits no copy
         "-\(besideAJournal ? "journal" : "wal") was moved within its disk, or while no vigil ran, ",
         "or for a copy or a backup of the old one, which ",
         "-\(besideAJournal ? "journal" : "wal") would damage, "
-          + (lost.isALink
-            ? "move /" : "give `vigil-database put-away` as root on the box; elsewhere, move /"),
+          + "give `vigil-database put-away` as root on the box; elsewhere, move /",
         "Then `vigil-admin init` makes a new one",
       ] {
         #expect(said.contains(part), "\(command) lacks \(part): \(said)")

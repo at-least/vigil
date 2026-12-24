@@ -3,7 +3,7 @@
   import Testing
   import VigilHarness
 
-  // deploy/vigil-database, which copies, puts back and saves the database on the box, run as the file stands. Linux alone, as
+  // deploy/vigil-database, which copies the database on the box and puts a copy back, run as the file stands. Linux alone, as
   // it reads /proc and takes GNU's options.
 
   /// A machine for the script: the database's folder is the server's, and `operator` in it holds root's home, the binary,
@@ -32,8 +32,7 @@
       set -euo pipefail
       mkdir "$1" "$1/root" "$1/bin"
       echo "DATABASE_PATH=$3" > "$1/settings"
-      # a binary of a version, which serves as the built one does
-      printf '#!/bin/bash\nexec %q "$@"\n' "$2" > "$1/vigil"
+      cp "$2" "$1/vigil"
       cat > "$1/bin/systemctl" << 'EOF'
       #!/bin/bash
       # main holds the number of the unit's process, and asked what was asked of the unit
@@ -56,13 +55,22 @@
           ;;
         'stop vigil.service')
           rm -f "$box/activating"
+          touch "$box/stopping"
+          # for 20 s at most, so that a test whose command is not refused ends
+          for _ in {1..1000}; do [ ! -e "$box/waiting" ] || sleep 0.02; done
           if [ "$main" != 0 ]; then
             kill "$main"
             tail --pid="$main" -s 0.05 -f /dev/null
           fi
           echo 0 > "$box/main"
+          # a program that opens the database while vigil ends
+          if [ -e "$box/opening" ]; then
+            sleep infinity 3< "$(dirname "$box")/vigil.db" > /dev/null 2>&1 < /dev/null &
+            echo $! > "$box/opening"
+          fi
           ;;
         'start vigil.service')
+          [ "$main" = 0 ] || exit 0
           cd /
           mapfile -t settings < "$box/settings"
           # or the line of the start before is read
@@ -80,6 +88,13 @@
           ;;
         *) echo "systemctl: this stand-in knows no $*" >&2; exit 1 ;;
       esac
+      "$box/bin/interrupt" "systemctl $1" $PPID
+      EOF
+      cat > "$1/bin/interrupt" << 'EOF'
+      #!/bin/bash
+      # sends the script, $2, the signal that signal says, once the program $1 has done its work
+      read -r signal at < <(cat "$(dirname "$0")/../signal" 2> /dev/null) || exit 0
+      [ "$at" != "$1" ] || kill -s "$signal" "$2"
       EOF
       cat > "$1/bin/systemd-run" << 'EOF'
       #!/bin/bash
@@ -103,11 +118,6 @@
       fi
       exec /usr/bin/install "${@:5}"
       EOF
-      cat > "$1/bin/ln" << 'EOF'
-      #!/bin/bash
-      if [ "$(cat "$(dirname "$0")/../failing" 2> /dev/null)" = ln ]; then echo 'ln: failed' >&2; exit 1; fi
-      exec /usr/bin/ln "$@"
-      EOF
       cat > "$1/bin/rmdir" << 'EOF'
       #!/bin/bash
       if [ "$(cat "$(dirname "$0")/../failing" 2> /dev/null)" = rmdir ]; then echo 'rmdir: failed' >&2; exit 1; fi
@@ -115,46 +125,43 @@
       EOF
       cat > "$1/bin/mv" << 'EOF'
       #!/bin/bash
-      # the move of several files, which breaks after the first
-      if [ "$(cat "$(dirname "$0")/../failing" 2> /dev/null)" = mv ] && [ "$2" = -t ]; then
-        /usr/bin/mv -t "$3" "$5"
+      # told apart by what is moved, or by whether several files go into a folder
+      if [ "$1" = -T ]; then what="mv ${2##*/}"; else what="mv $2"; fi
+      if [ "$(cat "$(dirname "$0")/../failing" 2> /dev/null)" = "$what" ]; then
+        # the move of several breaks after the first
+        [ "$2" != -t ] || /usr/bin/mv -t "$3" "$5"
         echo 'mv: failed' >&2
         exit 1
       fi
-      exec /usr/bin/mv "$@"
+      /usr/bin/mv "$@" || exit
+      "$(dirname "$0")/interrupt" "$what" $PPID
+      EOF
+      cat > "$1/bin/tar" << 'EOF'
+      #!/bin/bash
+      /usr/bin/tar "$@" || exit
+      "$(dirname "$0")/interrupt" tar $PPID
+      EOF
+      cat > "$1/bin/sync" << 'EOF'
+      #!/bin/bash
+      # nothing is written to the disk: only a loss of power would show it, and a debug binary is large
+      # or vigil ends meanwhile
+      if [ -e "$(dirname "$0")/../ending" ]; then "$(dirname "$0")/systemctl" stop vigil.service; fi
+      "$(dirname "$0")/interrupt" sync $PPID
       EOF
       cat > "$1/bin/sqlite3" << 'EOF'
       #!/bin/bash
-      # the disk full as the log is written into the file
-      if [ "$(cat "$(dirname "$0")/../failing" 2> /dev/null)" = sqlite3 ] && [[ $* = *journal_mode* ]]; then
-        echo 'database or disk is full' >&2
-        exit 1
-      fi
+      case "$(cat "$(dirname "$0")/../failing" 2> /dev/null) $*" in
+        'no sqlite3 '*) echo 'runuser: failed to execute sqlite3: No such file or directory' >&2; exit 127 ;;
+        'sqlite3 '*) echo 'Error: disk I/O error' >&2; exit 1 ;;
+        waiting*VACUUM*) touch "$(dirname "$0")/../stopping"; exec sleep 20 ;;
+        'the log'*journal_mode*) echo wal; exit ;;
+      esac
       PATH=${PATH#*:} exec sqlite3 "$@"
       EOF
       cat > "$1/bin/getent" << 'EOF'
       #!/bin/bash
       [ "$*" = 'passwd 0' ] || { echo "getent: this stand-in knows no $*" >&2; exit 1; }
       echo "root:x:0:0:root:$(realpath "$(dirname "$0")/../root"):/bin/bash"
-      EOF
-      cat > "$1/bin/df" << 'EOF'
-      #!/bin/bash
-      if [ "$(cat "$(dirname "$0")/../failing" 2> /dev/null)" = df ]; then printf 'Avail\n4096\n'; exit; fi
-      exec /usr/bin/df "$@"
-      EOF
-      cat > "$1/bin/sleep" << 'EOF'
-      #!/bin/bash
-      # the holder's, which loses the file whose name ends as missed says, as one that was gone before it was opened
-      box=$(realpath "$(dirname "$0")/..")
-      [ "$1" = infinity ] || exec /usr/bin/sleep "$@"
-      missed=$(cat "$box/missed" 2> /dev/null || echo none)
-      for fd in "/proc/$$/fd/"*; do
-        n=${fd##*/}
-        case $(readlink "$fd") in *"$missed" | *"$missed (deleted)") [ "$n" -lt 3 ] || exec {n}<&- ;; esac
-      done
-      [ ! -e "$box/dying" ] || { kill -9 "$(cat "$box/main")"; tail --pid="$(cat "$box/main")" -s 0.05 -f /dev/null; }
-      held=("$box/root/vigil-held-"*)
-      exec -a "vigil-database holds $(sed -n 's/^DATABASE_PATH=//p' "$box/settings") for ${held[-1]}" /usr/bin/sleep infinity
       EOF
       chmod +x "$1"/bin/* "$1/vigil"
       """#
@@ -188,7 +195,7 @@
       return (ran.text, ran.next)
     }
 
-    private func give(_ words: [String]) throws -> (end: ChildEnd, text: String, next: String) {
+    func give(_ words: [String]) throws -> (end: ChildEnd, text: String, next: String) {
       let script = checkout.appending(path: "deploy/vigil-database").path
       let ran = try outcome([script] + words, environment: programs)
       guard let last = ran.text.split(separator: "\n").last, last.hasPrefix("next: ") else {
@@ -201,6 +208,32 @@
     @discardableResult
     func run(_ line: String) throws -> (end: ChildEnd, text: String) {
       try outcome(["bash", "-c", line], in: state, environment: programs)
+    }
+
+    /// Installs another binary, which serves as the built one does, by a new name and a rename as the runbook does.
+    func installNewer() throws {
+      try run("cp operator/vigil new; echo 'a newer one' >> new; mv new operator/vigil")
+    }
+
+    func installOneThatDoesNotStart() throws {
+      try run("printf '#!/bin/sh\\nexit 1\\n' > new; chmod 755 new; mv new operator/vigil")
+    }
+
+    /// Whether the binary at `path` is the one that this box began with.
+    func isTheBuiltBinary(_ path: String) throws -> Bool {
+      try run("cmp -s '\(path)' '\(checkout.path)/server/.build/debug/vigil'").end == .exited(0)
+    }
+
+    /// Ends the unit's vigil so that its log is left.
+    func killVigil() throws {
+      try run("kill -9 $(cat operator/main); tail --pid=$(cat operator/main) -s 0.05 -f /dev/null")
+    }
+
+    /// Writes over every page of a database but the first.
+    func damage(_ file: URL) throws {
+      try command([
+        "dd", "if=/dev/zero", "of=\(file.path)", "bs=4096", "seek=1", "count=20", "conv=notrunc",
+      ])
     }
 
     /// `text` in one of the files that the stand-ins read, or no such file.
@@ -223,7 +256,8 @@
     func kept() throws -> [String: [String]] {
       let files = FileManager.default
       var kept: [String: [String]] = [:]
-      for name in try files.contentsOfDirectory(atPath: root.path) where name != "vigil-put-back" {
+      for name in try files.contentsOfDirectory(atPath: root.path)
+      where name.hasPrefix("vigil-copy-") {
         kept[name] = try files.contentsOfDirectory(atPath: root.appending(path: name).path).sorted()
       }
       return kept
@@ -233,14 +267,6 @@
     func names(_ prefix: String) throws -> [String] {
       try FileManager.default.contentsOfDirectory(atPath: state.path)
         .filter { $0.hasPrefix(prefix) }.sorted()
-    }
-
-    /// The processes that say they hold this box's database.
-    func holders() throws -> [Int32] {
-      let found = try run(
-        "grep -lsaF 'vigil-database holds \(file.path) for' /proc/[0-9]*/cmdline | cut -d/ -f3")
-      // the shell that asks says it too, and is gone by now
-      return found.text.split(separator: "\n").compactMap { Int32($0) }.filter { kill($0, 0) == 0 }
     }
 
     /// Ends every process that names this box's folder in its words or its environment.
@@ -291,35 +317,10 @@
     }
   }
 
-  /// Sends batches until `count` are answered 200, to a server whose file is lost: a connection of its that never read
-  /// before asks for the file by its path as it opens the log, so what it is given is answered 500, and is sent again by an
-  /// SDK.
-  private func sendPastTheLoss(_ count: Int, to server: Server, key: String) async throws {
-    var answered = 0
-    for _ in 0..<(count * 100) where answered < count {
-      let answer = try await sendRecords(server, key: key, try makeBatch(start: true))
-      if answer.status == 200 { answered += 1 }
-    }
-    guard answered == count else {
-      throw HarnessError(description: "\(answered) batches were answered 200, not \(count)")
-    }
-  }
-
-  /// Sends batches until one is not answered, as when the server is stopped, and answers how many were with 200.
-  private func sendUntilTheEnd(to server: Server, key: String) async -> Int {
-    var answered = 0
-    while let body = try? makeBatch(start: true),
-      let answer = try? await sendRecords(server, key: key, body)
-    {
-      if answer.status == 200 { answered += 1 }
-    }
-    return answered
-  }
-
   /// The folder that a command said it made.
   private func folder(saidIn text: String) throws -> String {
     let match = try #require(
-      text.firstMatch(of: /(?:copied: |copied to |put away: )(\/[^\s,]+)/), "\(text)")
+      text.firstMatch(of: /(?:copied|put away): (\/[^\s,]+)/), "\(text)")
     return String(match.1)
   }
 
@@ -330,13 +331,254 @@
     }
   }
 
+  /// The folder of a copy or of a replaced database that holds the most batches.
+  private func newestCopy(of box: Box) throws -> String {
+    let folders =
+      try box.kept().keys.map { box.root.appending(path: $0) }
+      + box.names("replaced-").map { box.state.appending(path: $0) }
+    let held = folders.map { folder in
+      // a damaged one tells none
+      (folder.path, (try? batches(in: folder.appending(path: "vigil.db"))) ?? -1)
+    }
+    return try #require(held.max { $0.1 < $1.1 }).0
+  }
+
+  /// Does what a last line names, as its reader would: its first command, and then what the last line of that names, or what
+  /// comes after a command of the shell; a copy that is asked for is the newest. Answers how many batches vigil then runs on.
+  private func follow(_ next: String, box: Box) throws -> Int {
+    let named =
+      /vigil-database (?<command>[a-z-]+)(?: (?<copy><[^>]+>|\/\S+))?|systemctl start vigil\.service|(?:install|runuser) -.*?(?=, then: )/
+    var next = next
+    var given: [String] = []
+    while let first = next.firstMatch(of: named) {
+      given.append(String(first.0))
+      guard given.count < 8 else {
+        throw HarnessError(description: "the last lines lead round: \(given)")
+      }
+      if let command = first.command {
+        var words = [String(command)]
+        if let copy = first.copy {
+          words.append(copy.hasPrefix("<") ? try newestCopy(of: box) : String(copy))
+        }
+        next = try box.give(words).next
+      } else {
+        let ran = try box.run(String(first.0))
+        guard ran.end == .exited(0) else {
+          throw HarnessError(description: "\(given) ended with \(ran.end): \(ran.text)")
+        }
+        next = String(next[first.range.upperBound...])
+      }
+    }
+    let main = try box.run("systemctl show --property=MainPID --value vigil.service").text
+    guard main != "0\n" else {
+      throw HarnessError(description: "vigil does not run after \(given), which end with: \(next)")
+    }
+    return try batches(in: box.file)
+  }
+
+  // MARK: - The next step
+
+  enum State: CaseIterable {
+    case running, stopped, upgradeFailed, anotherBinaryInstalled
+    case fileMissing, fileEmptied, fileDamaged
+    case putAwayCutOff, putAwayCutOffAndNewDatabase, anotherProgramHasItOpen
+    case nothingPutBack, putBackMistyped, startFailed, putBackGivenAgain, anotherCopyPutBack
+    case fileAtThePath, aboutToStart
+    case sqliteFails
+  }
+
+  /// From each state, what the last line names, followed to its end, has vigil run on the database that has the most rows.
+  @Test(arguments: State.allCases)
+  func theLastLineLeadsToTheDatabaseWithTheMostRows(_ state: State) async throws {
+    try await withBox { server, box, key in
+      try await send(2, to: server, key: key)
+      let older = try folder(saidIn: try box.done("copy").text)
+      try await send(3, to: server, key: key)
+      let last: (end: ChildEnd, text: String, next: String)
+      switch state {
+      case .running: last = try box.give("copy")
+      case .stopped: last = try box.give("stop")
+      case .upgradeFailed:
+        try box.done("stop")
+        try box.done("copy")
+        try box.installOneThatDoesNotStart()
+        #expect(try box.run("systemctl start vigil.service").end == .exited(1))
+        last = try box.give("put-away")
+      case .anotherBinaryInstalled:
+        try box.installNewer()
+        last = try box.give("stop")
+      case .fileMissing, .fileEmptied, .fileDamaged:
+        try box.done("copy")
+        try box.done("stop")
+        switch state {
+        case .fileMissing: try box.run("rm vigil.db*; echo 'the last writes' > vigil.db-wal")
+        case .fileEmptied:
+          try box.run("truncate -s 0 vigil.db; echo 'the last writes' > vigil.db-wal")
+        default: try box.damage(box.file)
+        }
+        last = try box.give("copy")
+      case .putAwayCutOff, .putAwayCutOffAndNewDatabase:
+        try box.set("failing", "mv -t")
+        let cut = try box.give("put-away")
+        try box.set("failing", "")
+        if state == .putAwayCutOff {
+          last = cut
+        } else {
+          try box.run("rm -f vigil.db*; set -a; . operator/settings; operator/vigil init")
+          try box.run("systemctl start vigil.service")
+          last = try box.give("put-away")
+          #expect(last.end == .exited(1), "\(last.text)")
+        }
+      case .anotherProgramHasItOpen:
+        try box.set("opening", "")
+        last = try box.give("put-away")
+        try box.run("kill $(cat operator/opening); rm operator/opening")
+      case .nothingPutBack: last = try box.give("put-away")
+      case .putBackMistyped:
+        try box.done("put-away")
+        last = try box.give("put-back", older + "x")
+      case .startFailed, .putBackGivenAgain:
+        let newest = try folder(saidIn: try box.done("copy").text)
+        try box.done("put-away")
+        if state == .startFailed {
+          try box.set("failing", "start")
+          last = try box.give("put-back", newest)
+          try box.set("failing", "")
+        } else {
+          try box.done("put-back", newest)
+          last = try box.give("put-back", newest)
+        }
+      case .anotherCopyPutBack:
+        try box.done("put-away")
+        try box.done("put-back", older)
+        last = try box.give("put-back", try newestCopy(of: box))
+      case .fileAtThePath:
+        let newest = try folder(saidIn: try box.done("copy").text)
+        last = try box.give("put-back", newest)
+      case .aboutToStart:
+        try box.done("put-away")
+        try box.set("activating", "")
+        last = try box.give("put-back", try newestCopy(of: box))
+      case .sqliteFails:
+        try box.set("failing", "sqlite3")
+        last = try box.give("copy")
+        try box.set("failing", "")
+      }
+      #expect(try follow(last.next, box: box) == 5, "\(last.text)")
+    }
+  }
+
+  /// A command, and the step of it that ends as the signal comes.
+  enum Step: String, CaseIterable {
+    case copyWritten = "copy sync"
+    case stopped = "stop systemctl stop"
+    case stoppedToPutAway = "put-away systemctl stop"
+    case binaryKept = "put-away mv vigil-stopped.new"
+    case moved = "put-away mv -t"
+    case named = "put-away mv putting-away"
+    case binaryInstalled = "put-back mv vigil.put-back"
+    case filesUnpacked = "put-back tar"
+    case placed = "put-back mv -T"
+    case started = "put-back systemctl start"
+
+    /// What is said of the machine then: what is done, and what may be.
+    var state: String {
+      switch self {
+      case .copyWritten, .binaryKept: "nothing was changed"
+      case .stopped, .stoppedToPutAway: "vigil was told to stop"
+      case .moved: "or in"
+      case .named: "/replaced-"
+      case .binaryInstalled: "/vigil may be installed"
+      case .filesUnpacked: "may be cut short until this ends well"
+      case .placed: "vigil is stopped, and /"
+      case .started: "vigil.db"
+      }
+    }
+  }
+
+  /// Ctrl-C, a closed terminal and a kill end no command without its last line, which leads on from what was done until then.
+  @Test(arguments: Step.allCases, ["INT", "HUP", "TERM"])
+  func anInterruptedCommandSaysWhatIsNext(_ step: Step, _ signal: String) async throws {
+    try await withBox { server, box, key in
+      try await send(5, to: server, key: key)
+      let words = step.rawValue.split(separator: " ", maxSplits: 1).map(String.init)
+      var given = [words[0]]
+      if words[0] == "put-back" {
+        let kind = step == .filesUnpacked ? "backup" : "copy"
+        given.append(try folder(saidIn: try box.done(kind).text))
+        try box.done("put-away")
+        // or the binary is not installed again
+        try box.installNewer()
+      }
+      try box.set("signal", "\(signal) \(words[1])\n")
+      let ran = try box.give(given)
+      #expect(ran.end == .exited(1), "\(ran.text)")
+      let said = try #require(
+        ran.text.firstMatch(of: /vigil-database: (.*): this was interrupted/), "\(ran.text)"
+      ).1
+      #expect(said.contains(step.state), "\(said)")
+      if step == .placed {
+        // a second name in another folder would have two databases be one file
+        #expect(try command(["stat", "-c", "%h", box.file.path]) == "1\n")
+      }
+      try box.set("signal", "")
+      #expect(try follow(ran.next, box: box) == 5, "\(ran.text)")
+    }
+  }
+
+  /// A copy that was killed has a `sqlite3` that runs on for as long as the database is large.
+  @Test func aKilledCopyLeavesTheLockFree() async throws {
+    try await withBox { server, box, key in
+      try box.set("failing", "waiting")
+      let script = checkout.appending(path: "deploy/vigil-database").path
+      try box.run(
+        """
+        '\(script)' copy > first 2>&1 &
+        until [ -e operator/stopping ]; do sleep 0.02; done
+        kill -9 $!
+        wait $!
+        """)
+      let next = try box.give("stop")
+      #expect(next.end == .exited(0), "\(next.text)")
+    }
+  }
+
+  /// Two at once would each look before the other's change. A killed one leaves the lock free, though what it started
+  /// runs on.
+  @Test func oneCommandRunsAtATime() async throws {
+    try await withBox { server, box, key in
+      try await send(5, to: server, key: key)
+      let copy = try folder(saidIn: try box.done("copy").text)
+      try box.set("waiting", "")
+      let script = checkout.appending(path: "deploy/vigil-database").path
+      let first = try box.run(
+        """
+        '\(script)' stop > first 2>&1 &
+        until [ -e operator/stopping ]; do sleep 0.02; done
+        echo $!
+        """
+      ).text.trimmingCharacters(in: .newlines)
+      for words in [["copy"], ["backup"], ["stop"], ["put-away"], ["put-back", copy]] {
+        let second = try box.give(words)
+        #expect(second.end == .exited(1), "\(second.text)")
+        #expect(second.text.contains("nothing was changed: another command of this script runs"))
+        #expect(second.next.hasPrefix("once that one has said its last line"), "\(second.text)")
+        #expect(second.next.hasSuffix(words.joined(separator: " ")), "\(second.text)")
+      }
+      try box.run("kill -9 \(first); tail --pid=\(first) -s 0.05 -f /dev/null")
+      // the systemctl that it waited for is there still
+      let after = try box.give("copy")
+      #expect(after.end == .exited(0), "\(after.text)")
+      try box.set("waiting", nil)
+    }
+  }
+
   // MARK: - Upgrade
 
   @Test func aCopyHoldsTheDatabaseAndItsBinary() async throws {
     try await withBox { server, box, key in
       try await send(3, to: server, key: key)
-      let copied = try box.done("copy")
-      let copy = try folder(saidIn: copied.text)
+      let copy = try folder(saidIn: try box.done("copy").text)
       let kept = try box.kept()
       #expect(kept == [URL(filePath: copy).lastPathComponent: ["vigil", "vigil.db"]])
       #expect(copy.contains("/vigil-copy-dev-"))
@@ -345,11 +587,103 @@
       #expect(box.asked() == [])
       let modes = try command(["stat", "-c", "%a", copy, "\(copy)/vigil.db"])
       #expect(modes == "700\n600\n")
+    }
+  }
 
-      #expect(commands(of: copied.next).first == ["stop"])
+  /// The last line is of the machine as it is once the copy is made.
+  @Test func aCopyDuringWhichVigilEndedSaysHowItStarts() async throws {
+    try await withBox { server, box, key in
+      try box.set("ending", "")
+      let copied = try box.done("copy")
+      #expect(copied.next.contains("systemctl start vigil.service"), "\(copied.text)")
+    }
+  }
+
+  /// The new binary does not start, so the database never ran on it: what goes back with the database is the one that ran
+  /// until the stop. The copy that is made after the stop lacks nothing.
+  @Test func aFailedUpgradeKeepsTheBinaryOfItsDatabase() async throws {
+    try await withBox { server, box, key in
+      try await send(5, to: server, key: key)
       let stopped = try box.done("stop")
-      #expect(stopped.next.contains("Install's step 2"))
-      #expect(box.asked() == ["stop vigil.service"])
+      #expect(commands(of: stopped.next) == [["copy"]])
+      #expect(stopped.text.contains("its binary: \(box.binary.path)-stopped"), "\(stopped.text)")
+      let copied = try box.done("copy")
+      #expect(copied.next.contains("Install's step 2"), "\(copied.text)")
+      let copy = try folder(saidIn: copied.text)
+      #expect(try batches(in: URL(filePath: "\(copy)/vigil.db")) == 5)
+      #expect(try box.isTheBuiltBinary("\(copy)/vigil"))
+      try box.installOneThatDoesNotStart()
+      #expect(try box.run("systemctl start vigil.service").end == .exited(1))
+
+      let away = try folder(saidIn: try box.done("put-away").text)
+      let name = URL(filePath: away).lastPathComponent
+      #expect(try box.isTheBuiltBinary("\(box.binary.path)-\(name)"))
+      try box.done("put-back", away)
+      #expect(try box.isTheBuiltBinary(box.binary.path))
+      #expect(try batches(in: box.file) == 5)
+    }
+  }
+
+  /// The runbook's way back that loses nothing: the former binary on the same database.
+  @Test func theRunbooksWayBackFromAFailedUpgradeKeepsEveryRow() async throws {
+    try await withBox { server, box, key in
+      try await send(5, to: server, key: key)
+      try box.done("stop")
+      try box.installOneThatDoesNotStart()
+      #expect(try box.run("systemctl start vigil.service").end == .exited(1))
+      let runbook = try String(contentsOf: checkout.appending(path: "RUNBOOK.md"), encoding: .utf8)
+      let lines = runbook.split(separator: "\n").filter {
+        $0.hasPrefix("cp /opt/vigil/bin/vigil-stopped ")
+      }
+      let line = try #require(lines.first)
+      let ran = try box.run(
+        String(line).replacing("/opt/vigil/bin", with: "\(box.state.path)/operator"))
+      #expect(ran.end == .exited(0), "\(line): \(ran.text)")
+      #expect(try box.isTheBuiltBinary(box.binary.path))
+      #expect(try batches(in: box.file) == 5)
+    }
+  }
+
+  enum Unknown: CaseIterable {
+    /// Killed, so that no `stop` said which binary ran.
+    case killed
+    /// The one that ran until the `stop` is known, and another wrote to the database since.
+    case newerWroteSince
+  }
+
+  /// What nobody knows is said, and no binary is named as the database's.
+  @Test(arguments: Unknown.allCases)
+  func aBinaryThatIsNotKnownIsNotSaidToBeTheDatabases(_ unknown: Unknown) async throws {
+    try await withBox { server, box, key in
+      try await send(4, to: server, key: key)
+      if unknown == .newerWroteSince {
+        try box.done("stop")
+        try box.installNewer()
+        try box.run("systemctl start vigil.service")
+      }
+      try await send(1, to: server, key: key)
+      try box.killVigil()
+      let copied = try box.done("copy")
+      #expect(copied.text.contains("nothing says which one ran on the database last"))
+      let copy = try folder(saidIn: copied.text)
+      #expect(copy.contains("/vigil-copy-binary-unknown-"))
+      // the one that was installed may be it, and is overwritten by the next install
+      #expect(try box.kept().values.first == ["vigil-installed", "vigil.db"])
+      #expect(try box.run("cmp '\(copy)/vigil-installed' operator/vigil").end == .exited(0))
+      #expect(try box.done("stop").text.contains("its binary: nothing says which one"))
+
+      let put = try box.done("put-away")
+      #expect(put.text.contains("nothing says which one ran on it"), "\(put.text)")
+      let away = try folder(saidIn: put.text)
+      #expect(away.contains("/replaced-binary-unknown-"))
+      let installed = "vigil-\(URL(filePath: away).lastPathComponent)"
+      #expect(try box.run("cmp operator/\(installed) operator/vigil").end == .exited(0))
+      for each in [copy, away] {
+        let back = try box.done("put-back", each)
+        #expect(back.text.contains("the binary: left as it is"), "\(back.text)")
+        #expect(try batches(in: box.file) == 5)
+        try box.done("put-away")
+      }
     }
   }
 
@@ -365,7 +699,7 @@
       try Data("the last writes".utf8).write(to: log)
       let ran = try box.give("copy")
       #expect(ran.end == .exited(1), "\(ran.text)")
-      #expect(commands(of: ran.next) == [["hold"]])
+      #expect(commands(of: ran.next).first == ["put-away"])
       #expect(try box.kept() == [:])
       #expect(try Data(contentsOf: log) == Data("the last writes".utf8))
     }
@@ -375,14 +709,10 @@
     try await withFolder { folder in
       try await withServer(in: folder) { _ in }
       let box = try Box(at: folder)
-      // every page but the first
-      try command([
-        "dd", "if=/dev/zero", "of=\(box.file.path)", "bs=4096", "seek=1", "count=20",
-        "conv=notrunc",
-      ])
+      try box.damage(box.file)
       let ran = try box.give("copy")
       #expect(ran.end == .exited(1), "\(ran.text)")
-      #expect(ran.next.contains("the file is damaged, and an earlier copy takes its place"))
+      #expect(ran.text.contains("\(box.file.path) is damaged"), "\(ran.text)")
       #expect(try box.kept() == [:])
     }
   }
@@ -400,27 +730,31 @@
 
   /// A copy goes back with the binary that reads it, so there is none where the binary could not be read.
   @Test func aCopyIsThereOnceItsBinaryIs() async throws {
-    try await withFolder { folder in
-      try await withServer(in: folder) { server in _ = try await createProject(server, "shop") }
-      let box = try Box(at: folder)
+    try await withBox { server, box, key in
+      try box.done("stop")
       // a program that starts and cannot be read
-      try command(["install", "-m", "0111", "/bin/echo", box.binary.path])
+      try command(["chmod", "0111", box.binary.path + "-stopped"])
       let ran = try box.give("copy")
       #expect(ran.end == .exited(1), "\(ran.text)")
       #expect(try box.kept() == [:])
     }
   }
 
-  /// The other was installed before vigil was stopped: the one that the database goes with is gone once vigil ends.
-  @Test(arguments: ["copy", "put-away", "hold"])
-  func aBinaryInstalledOverTheOneThatRunsIsNoticed(_ name: String) async throws {
+  /// The other was installed before vigil was stopped, or while it was: the database goes with the one that ran.
+  @Test(arguments: ["copy", "stop", "put-away"])
+  func aBinaryInstalledOverTheOneThatRunsIsNotTakenForIt(_ name: String) async throws {
     try await withBox { server, box, key in
-      try box.run("printf '#!/bin/bash\\necho vigil newer\\n' > operator/vigil")
-      if name == "hold" { try FileManager.default.removeItem(at: box.file) }
-      let ran = try box.give(name)
-      #expect(ran.end == .exited(1), "\(ran.text)")
-      #expect(ran.text.contains("'vigil dev' runs, and 'vigil newer' is installed"), "\(ran.text)")
-      #expect(box.asked() == [])
+      try box.installNewer()
+      let ran = try box.done(name)
+      let binary =
+        switch name {
+        case "copy": try folder(saidIn: ran.text) + "/vigil"
+        case "stop": box.binary.path + "-stopped"
+        default:
+          box.binary.path + "-" + URL(filePath: try folder(saidIn: ran.text)).lastPathComponent
+        }
+      #expect(try box.isTheBuiltBinary(binary), "\(ran.text)")
+      #expect(try !box.isTheBuiltBinary(box.binary.path))
     }
   }
 
@@ -430,31 +764,78 @@
     case missing, emptied
     /// Another whole database, put there while vigil runs on the one that was moved away.
     case another
+    /// The same, and the log left where it was.
+    case anotherBesideTheLog
+    case logMissing, anotherLog
+
+    /// The commands that lose vigil's file or its log, given in its folder.
+    var commands: String {
+      switch self {
+      case .missing: "rm vigil.db"
+      case .emptied: "truncate -s 0 vigil.db"
+      case .another:
+        "sqlite3 vigil.db \"VACUUM INTO 'other'\"; mkdir away; mv vigil.db* away; mv other vigil.db"
+      case .anotherBesideTheLog: "sqlite3 vigil.db \"VACUUM INTO 'other'\"; mv other vigil.db"
+      case .logMissing: "rm vigil.db-wal"
+      case .anotherLog: "cp vigil.db-wal other; mv other vigil.db-wal"
+      }
+    }
   }
 
-  /// Its end may lose the only whole file.
-  @Test(arguments: ["copy", "backup", "stop", "put-away"], Path.allCases)
-  func noCommandStopsAVigilWhoseFileIsNotAtThePath(_ name: String, _ path: Path) async throws {
+  /// Its end may lose the only whole database, and a copy of what is at the path would lack its last rows.
+  @Test(arguments: ["copy", "backup", "stop", "put-away", "put-back"], Path.allCases)
+  func noCommandStopsAVigilThatRunsOnAnotherFileOrLog(_ name: String, _ path: Path) async throws {
     try await withBox { server, box, key in
-      switch path {
-      case .missing: try box.run("rm vigil.db")
-      case .emptied: try box.run("truncate -s 0 vigil.db")
-      case .another:
-        try box.run(
-          "sqlite3 vigil.db \"VACUUM INTO 'other'\"; mkdir away; mv vigil.db* away; mv other vigil.db"
-        )
-      }
-      let ran = try box.give(name)
+      try await send(3, to: server, key: key)
+      let copy = try folder(saidIn: try box.done("copy").text)
+      let kept = try box.kept()
+      try box.run(path.commands)
+      let there = try box.names("vigil.db")
+      let ran = try box.give(name == "put-back" ? [name, copy] : [name])
       #expect(ran.end == .exited(1), "\(ran.text)")
-      #expect(commands(of: ran.next) == [["hold"]])
+      #expect(ran.next.hasPrefix("stop and restart nothing"), "\(ran.text)")
+      #expect(ran.next.contains("\"A log without its database\""), "\(ran.text)")
       #expect(box.asked() == [])
       #expect(kill(try server.processID, 0) == 0)
-      #expect(try box.kept() == [:])
+      #expect(try box.kept() == kept)
+      #expect(try box.names("vigil.db") == there)
+    }
+  }
+
+  /// Restore's commands go on once that vigil was ended by hand, and an earlier copy goes back.
+  @Test(arguments: Path.allCases)
+  func aLostDatabaseThatIsGivenUpIsReplacedByAnEarlierCopy(_ path: Path) async throws {
+    try await withBox { server, box, key in
+      try await send(3, to: server, key: key)
+      let copy = try folder(saidIn: try box.done("copy").text)
+      try box.run(path.commands)
+      try box.run("systemctl stop vigil.service")
+      try box.done("put-away")
+      try box.done("put-back", copy)
+      #expect(try batches(in: box.file) == 3)
+    }
+  }
+
+  /// The log was moved under another name, and vigil opened a new one beside the database since.
+  @Test func aVigilWithAnotherLogTooIsLeftAlone() async throws {
+    try await withBox { server, box, key in
+      let other = try box.run(
+        """
+        cp vigil.db-wal moved
+        printf '%s\\n' 'exec 3< vigil.db 4< vigil.db-wal 5< moved' 'touch opened' 'while :; do sleep 1; done' > serve
+        DATABASE_PATH="$PWD/vigil.db" bash serve > /dev/null 2>&1 < /dev/null &
+        until [ -e opened ]; do sleep 0.02; done
+        echo $!
+        """
+      ).text.trimmingCharacters(in: .newlines)
+      let ran = try box.give("copy")
+      #expect(ran.end == .exited(1), "\(ran.text)")
+      #expect(ran.text.contains("vigil (\(other)) runs on another file"), "\(ran.text)")
     }
   }
 
   /// The settings were changed since vigil was started, so what is at their path says nothing of vigil's file.
-  @Test(arguments: ["copy", "stop", "put-away", "hold"])
+  @Test(arguments: ["copy", "stop", "put-away"])
   func aVigilStartedOnAnotherPathIsLeftAlone(_ name: String) async throws {
     try await withBox { server, box, key in
       try box.run("sqlite3 vigil.db \"VACUUM INTO 'other.db'\"")
@@ -466,45 +847,25 @@
     }
   }
 
-  /// What comes after a stop is a start, which the vigil that runs on, or a path without a database, would refuse.
-  @Test func aStopAfterWhichVigilCouldNotStartIsRefused() async throws {
+  /// A vigil that is not the unit's runs on after the stop, on what is then moved or replaced.
+  @Test(arguments: ["stop", "put-away"])
+  func aVigilThatIsNotTheUnitsIsNamed(_ name: String) async throws {
     try await withBox { server, box, key in
       try box.set("main", "0")
-      let ran = try box.give("stop")
+      let ran = try box.give(name)
       #expect(ran.end == .exited(1), "\(ran.text)")
-      #expect(ran.text.contains("not the unit's: \(try server.processID)"), "\(ran.text)")
-      try box.setUnit(server)
-      try FileManager.default.removeItem(at: box.file)
-      try box.done("hold")
-      let later = try box.give("stop")
-      #expect(later.end == .exited(1), "\(later.text)")
-      #expect(commands(of: later.next) == [["hold"]])
+      #expect(ran.text.contains("open: \(try server.processID) ("), "\(ran.text)")
+      #expect(box.asked() == [])
     }
   }
 
-  /// One vigil runs on the file at the path and another on one that was moved away: none is stopped by the script, and the
-  /// one that loses nothing is named.
-  @Test func twoVigilsOnTwoFilesAreLeftAlone() async throws {
-    try await withBox { server, box, key in
-      try box.run(
-        "sqlite3 vigil.db \"VACUUM INTO 'other'\"; mkdir away; mv vigil.db* away; mv other vigil.db"
-      )
-      let other = box.state.appending(path: "second")
-      try FileManager.default.createDirectory(at: other, withIntermediateDirectories: false)
-      try await withServer(in: other, environment: ["DATABASE_PATH=\(box.file.path)"]) { second in
-        for name in ["copy", "stop", "put-away", "hold"] {
-          let ran = try box.give(name)
-          #expect(ran.end == .exited(1), "\(ran.text)")
-          #expect(ran.next.hasPrefix("end \(try second.processID) alone"), "\(ran.text)")
-        }
-        // both lost, and each its own
-        try box.run("rm vigil.db*")
-        let held = try box.give("hold")
-        #expect(held.end == .exited(1), "\(held.text)")
-        #expect(held.text.contains("not one database and one log"), "\(held.text)")
-        #expect(try box.holders() == [])
-        #expect(box.asked() == [])
-      }
+  /// What comes after a stop is a start, which vigil refuses at a path without a database.
+  @Test func aStopWithoutADatabaseIsRefused() async throws {
+    try await withFolder { folder in
+      let box = try Box(at: folder)
+      let ran = try box.give("stop")
+      #expect(ran.end == .exited(1), "\(ran.text)")
+      #expect(ran.text.contains("is missing or empty"), "\(ran.text)")
     }
   }
 
@@ -525,26 +886,27 @@
       try await send(3, to: server, key: key)
       let copy = try folder(saidIn: try box.done("copy").text)
       try await send(5, to: server, key: key)
-      try box.run("echo '# a newer one' >> operator/vigil")
-      let newer = try Data(contentsOf: box.binary)
       let away = try folder(saidIn: try box.done("put-away").text)
+      try box.installNewer()
 
       switch fault {
       case .noSuchCopy: break
       case .binaryNotInstalled: try box.set("failing", "install")
-      case .copyNotPlaced: try box.set("failing", "ln")
+      case .copyNotPlaced: try box.set("failing", "mv -T")
       }
       let faulty = try box.give("put-back", fault == .noSuchCopy ? copy + "x" : copy)
       #expect(faulty.end == .exited(1), "\(faulty.text)")
       #expect(faulty.next.contains("vigil-database put-back"), "\(faulty.text)")
+      #expect(
+        faulty.text.contains(fault == .noSuchCopy ? "nothing was changed" : "vigil is stopped"))
       #expect(try box.names("vigil.db") + box.names("putting-back") == [])
-      if fault != .copyNotPlaced {
-        #expect(try Data(contentsOf: box.binary) == newer)
-      }
+      let isBack = try box.isTheBuiltBinary(box.binary.path)
+      #expect(isBack == (fault == .copyNotPlaced))
       try box.set("failing", "")
 
       let back = try box.done("put-back", copy)
       #expect(back.next.contains("deploy check"))
+      #expect(try box.isTheBuiltBinary(box.binary.path))
       // systemd starts no unit that failed some times within a minute
       #expect(box.asked().suffix(2) == ["reset-failed vigil.service", "start vigil.service"])
       #expect(try batches(in: box.file) == 3)
@@ -579,26 +941,48 @@
     }
   }
 
-  /// What fails between the placing of the file and the start moves nothing either, and what vigil stores on it since is
-  /// not taken for another database's.
+  /// vigil never ran on what was put back, and its binary is known all the same.
+  @Test func aCopyThatDidNotStartIsPutAwayWithItsBinary() async throws {
+    try await withBox { server, box, key in
+      let copy = try folder(saidIn: try box.done("copy").text)
+      try box.done("put-away")
+      try box.set("failing", "start")
+      #expect(try box.give("put-back", copy).end == .exited(1))
+      try box.set("failing", "")
+      let away = try folder(saidIn: try box.done("put-away").text)
+      #expect(!away.contains("unknown"), "\(away)")
+    }
+  }
+
+  /// What fails between the placing of the file and the start moves nothing either.
   @Test func aFailureOnceTheCopyIsPlacedLeavesItThere() async throws {
     try await withBox { server, box, key in
       try await send(3, to: server, key: key)
-      try FileManager.default.removeItem(at: box.file)
-      let held = try box.done("hold")
-      let copy = try folder(saidIn: held.text)
+      let copy = try folder(saidIn: try box.done("copy").text)
       try box.done("put-away")
       try box.set("failing", "rmdir")
       let failed = try box.give("put-back", copy)
       #expect(failed.end == .exited(1), "\(failed.text)")
-      #expect(commands(of: failed.next) == [["let-go"]])
-      try box.set("failing", "")
-      try box.run("systemctl start vigil.service")
-      try await send(2, to: server, key: key)
-      let again = try box.give("put-back", copy)
-      #expect(commands(of: again.next) == [["let-go"]], "\(again.text)")
-      try box.done("let-go")
-      #expect(try batches(in: box.file) == 5)
+      #expect(failed.text.contains("\(copy) is at \(box.file.path)"), "\(failed.text)")
+      #expect(commands(of: failed.next) == [])
+      #expect(failed.next.contains("systemctl start vigil.service"))
+      #expect(try batches(in: box.file) == 3)
+    }
+  }
+
+  /// What was put back is said, and another copy goes there only once that is put away.
+  @Test func putBackSaysWhichCopyIsThere() async throws {
+    try await withBox { server, box, key in
+      let copy = try folder(saidIn: try box.done("copy").text)
+      let away = try folder(saidIn: try box.done("put-away").text)
+      try box.done("put-back", copy)
+      let other = try box.give("put-back", away)
+      #expect(other.end == .exited(1), "\(other.text)")
+      #expect(other.text.contains("\(copy) was put back and is at"), "\(other.text)")
+      #expect(commands(of: other.next) == [["put-away"], ["put-back", away]])
+      let same = try box.give("put-back", copy)
+      #expect(same.text.contains("\(copy) was put back, and vigil runs on it"), "\(same.text)")
+      #expect(commands(of: same.next) == [])
     }
   }
 
@@ -607,20 +991,40 @@
     try await withBox { server, box, key in
       try await send(5, to: server, key: key)
       let copy = try folder(saidIn: try box.done("copy").text)
-      try box.run(
-        "kill -9 $(cat operator/main); tail --pid=$(cat operator/main) -s 0.05 -f /dev/null")
-      try box.set("failing", "mv")
+      try box.killVigil()
+      try box.set("failing", "mv -t")
       #expect(try box.give("put-away").end == .exited(1))
       try box.set("failing", "")
       #expect(try box.names("vigil.db").contains("vigil.db-wal"))
       try box.run("mv vigil.db-wal aside")
       let early = try box.give("put-back", copy)
-      #expect(commands(of: early.next) == [["put-away"]], "\(early.text)")
+      #expect(commands(of: early.next).first == ["put-away"], "\(early.text)")
       try box.run("mv aside vigil.db-wal")
       let away = try folder(saidIn: try box.done("put-away").text)
       #expect(try box.names("putting-away") == [])
       try box.done("put-back", away)
       #expect(try batches(in: box.file) == 5)
+    }
+  }
+
+  /// The put-away that was cut off left the database aside, and a new one was made at the path: were the files of both
+  /// moved into one folder, the log of one would lie beside the other.
+  @Test func aPutAwayThatMeetsANewDatabaseMovesNothing() async throws {
+    try await withBox { server, box, key in
+      try await send(5, to: server, key: key)
+      try box.set("failing", "mv -t")
+      #expect(try box.give("put-away").end == .exited(1))
+      try box.set("failing", "")
+      try box.run(
+        "sqlite3 putting-away/vigil.db \"VACUUM INTO 'vigil.db'\"; echo log > vigil.db-wal")
+      let before = try box.names("")
+      let asked = box.asked()
+      let ran = try box.give("put-away")
+      #expect(ran.end == .exited(1), "\(ran.text)")
+      #expect(ran.text.contains("putting-away holds another vigil.db than the one at"))
+      #expect(try box.names("") == before)
+      #expect(box.asked() == asked)
+      #expect(try batches(in: box.state.appending(path: "putting-away/vigil.db")) == 5)
     }
   }
 
@@ -662,6 +1066,31 @@
     }
   }
 
+  /// SQLite keeps the log beside the file that a link leads to: every command works there, and the link stays.
+  @Test func aDatabaseBehindALinkIsCopiedAndPutBack() async throws {
+    try await withBox { server, box, key in
+      try await send(5, to: server, key: key)
+      try box.done("stop")
+      try box.run("mkdir disk; mv vigil.db disk/other.db; ln -s disk/other.db vigil.db")
+      try box.run("systemctl start vigil.service")
+      try await send(1, to: server, key: key)
+      let copy = try folder(saidIn: try box.done("copy").text)
+      #expect(try batches(in: URL(filePath: "\(copy)/vigil.db")) == 6)
+      try box.done("stop")
+      let put = try box.done("put-away")
+      // init makes no database through a link
+      #expect(put.next.contains("DATABASE_PATH=\(box.state.path)/disk/other.db in"), "\(put.text)")
+      let away = try folder(saidIn: put.text)
+      #expect(away.hasPrefix("\(box.state.path)/disk/replaced-"))
+      try box.done("put-back", copy)
+      try await send(1, to: server, key: key)
+      try box.done("put-away")
+      try box.done("put-back", away)
+      #expect(try batches(in: box.state.appending(path: "disk/other.db")) == 6)
+      #expect(try box.run("readlink vigil.db").text == "disk/other.db\n")
+    }
+  }
+
   /// The start ends well once vigil listens, and vigil ended after it.
   @Test func aVigilThatEndedAfterItsStartIsNotSaidToRun() async throws {
     try await withBox { server, box, key in
@@ -685,10 +1114,10 @@
       // the disk gives the number of a file that is gone to a new one, so the marker is given the new one's
       try box.run(
         "rm vigil.db*; echo new > vigil.db; "
-          + "sed -i \"s/^[0-9:]*/$(stat -c %d:%i vigil.db)/\" operator/root/vigil-put-back")
+          + "sed -i \"1s/^[0-9:]*/$(stat -c %d:%i vigil.db)/\" operator/root/vigil-put-back")
       let ran = try box.give("put-back", copy)
       #expect(ran.end == .exited(1), "\(ran.text)")
-      #expect(commands(of: ran.next) == [["put-away"]])
+      #expect(commands(of: ran.next).first == ["put-away"])
     }
   }
 
@@ -702,7 +1131,7 @@
       try Data("what is there".utf8).write(to: there)
       let ran = try box.give("put-back", isReplaced ? away : copy)
       #expect(ran.end == .exited(1), "\(ran.text)")
-      #expect(commands(of: ran.next) == [["put-away"]])
+      #expect(commands(of: ran.next).first == ["put-away"])
       #expect(try Data(contentsOf: there) == Data("what is there".utf8))
       #expect(try box.names("vigil.db") == [name])
       #expect(try batches(in: URL(filePath: "\(away)/vigil.db")) == 0)
@@ -714,7 +1143,7 @@
     try await withBox { server, box, key in
       let copy = try folder(saidIn: try box.done("copy").text)
       try box.done("put-away")
-      try box.run("echo '# a newer one' >> operator/vigil")
+      try box.installNewer()
       // the binary is installed after the look and before the copy is placed
       try box.run(
         "sed -i '2i echo meanwhile > \(box.file.path)' operator/bin/install")
@@ -725,29 +1154,29 @@
     }
   }
 
-  /// The way back to a replaced database: refused while vigil has the other open, and with the binary that it ran on.
+  /// The way back to a replaced database: refused while the other is there, and with the binary that it ran on.
   @Test func aReplacedDatabaseGoesBackWithItsBinary() async throws {
     try await withBox { server, box, key in
       try await send(3, to: server, key: key)
-      let older = try Data(contentsOf: box.binary)
+      try box.done("stop")
       let copy = try folder(saidIn: try box.done("copy").text)
+      try box.installNewer()
+      try box.run("systemctl start vigil.service")
       try await send(5, to: server, key: key)
-      try box.run("cp operator/vigil new; echo '# a newer one' >> new; mv new operator/vigil")
-      let newer = try Data(contentsOf: box.binary)
       let away = try folder(saidIn: try box.done("put-away").text)
       try box.done("put-back", copy)
-      #expect(try Data(contentsOf: box.binary) == older)
+      #expect(try box.isTheBuiltBinary(box.binary.path))
       try await send(1, to: server, key: key)
 
       try box.run("rm operator/root/vigil-put-back")
       let early = try box.give("put-back", away)
       #expect(early.end == .exited(1), "\(early.text)")
-      #expect(commands(of: early.next) == [["put-away"]])
+      #expect(commands(of: early.next).first == ["put-away"])
       #expect(try batches(in: box.file) == 4)
 
       let second = try folder(saidIn: try box.done("put-away").text)
       try box.done("put-back", away)
-      #expect(try Data(contentsOf: box.binary) == newer)
+      #expect(try !box.isTheBuiltBinary(box.binary.path))
       #expect(try batches(in: box.file) == 8)
       #expect(try batches(in: URL(filePath: "\(second)/vigil.db")) == 4)
       #expect(try box.names("replaced-") == [URL(filePath: second).lastPathComponent])
@@ -755,12 +1184,59 @@
     }
   }
 
+  enum ReplacedFault: CaseIterable { case damaged, binaryGone, logNotWritten }
+
+  /// It is looked at as a copy is, and it does not go back on whatever binary is installed where its own is gone.
+  @Test(arguments: ReplacedFault.allCases)
+  func aReplacedDatabaseThatIsNotWholeIsNotPutBack(_ fault: ReplacedFault) async throws {
+    try await withBox { server, box, key in
+      try await send(3, to: server, key: key)
+      let away = try folder(saidIn: try box.done("put-away").text)
+      let words: String
+      switch fault {
+      case .damaged:
+        try box.damage(URL(filePath: "\(away)/vigil.db"))
+        words = "is no whole database"
+      case .binaryGone:
+        try box.run("rm operator/vigil-replaced-*")
+        words = "vigil-\(URL(filePath: away).lastPathComponent) is gone"
+      case .logNotWritten:
+        try box.set("failing", "the log")
+        words = "was not written into it"
+      }
+      let ran = try box.give("put-back", away)
+      #expect(ran.end == .exited(1), "\(ran.text)")
+      #expect(ran.text.contains(words), "\(ran.text)")
+      #expect(try box.names("vigil.db") == [])
+    }
+  }
+
+  /// A `sqlite3` that fails, or is not there, says nothing of the file, and no damage is told from it.
+  @Test(arguments: ["sqlite3", "no sqlite3"])
+  func aSqliteThatFailsIsNoDamage(_ failing: String) async throws {
+    try await withBox { server, box, key in
+      let copy = try folder(saidIn: try box.done("copy").text)
+      let kept = try box.kept()
+      try box.set("failing", failing)
+      let copied = try box.give("copy")
+      try box.set("failing", "")
+      let away = try folder(saidIn: try box.done("put-away").text)
+      try box.set("failing", failing)
+      for ran in [copied, try box.give("put-back", copy), try box.give("put-back", away)] {
+        #expect(ran.end == .exited(1), "\(ran.text)")
+        #expect(ran.text.contains("nothing was changed: sqlite3 gave no answer"), "\(ran.text)")
+        #expect(ran.next.hasPrefix("mend what is said above"), "\(ran.text)")
+      }
+      #expect(try box.names("vigil.db") == [])
+      #expect(try box.kept() == kept)
+    }
+  }
+
   /// A vigil that was killed left its last rows in the log, which goes away and comes back with the file.
   @Test func aReplacedDatabaseTakesItsLogBack() async throws {
     try await withBox { server, box, key in
       try await send(5, to: server, key: key)
-      try box.run(
-        "kill -9 $(cat operator/main); tail --pid=$(cat operator/main) -s 0.05 -f /dev/null")
+      try box.killVigil()
       #expect(try box.names("vigil.db").contains("vigil.db-wal"))
       let away = try folder(saidIn: try box.done("put-away").text)
       #expect(try box.names("vigil.db") == [])
@@ -769,21 +1245,19 @@
     }
   }
 
-  /// Where nothing stood at the path, nothing was put away with its binary, and put-back keeps the one it replaces.
+  /// Nothing was put away with it, as where nothing stood at the path, and put-back keeps the one that it replaces.
   @Test func theBinaryThatIsReplacedIsKept() async throws {
     try await withBox { server, box, key in
       let copy = try folder(saidIn: try box.done("copy").text)
       try box.done("stop")
-      try box.run("rm vigil.db*; echo '# a newer one' >> operator/vigil")
-      let newer = try Data(contentsOf: box.binary)
+      try box.run("rm vigil.db*")
+      try box.installNewer()
+      try box.run("cp operator/vigil newer")
       let away = try box.done("put-away")
       #expect(away.text.contains("nothing stands at"), "\(away.text)")
       try box.done("put-back", copy)
-      let kept = try FileManager.default.contentsOfDirectory(atPath: "\(box.state.path)/operator")
-        .filter { $0.hasPrefix("vigil-replaced-") }
-      #expect(kept.count == 1)
-      let one = try #require(kept.first)
-      #expect(try Data(contentsOf: URL(filePath: "\(box.state.path)/operator/\(one)")) == newer)
+      #expect(try box.isTheBuiltBinary(box.binary.path))
+      #expect(try box.run("cmp newer operator/vigil-replaced-*").end == .exited(0))
     }
   }
 
@@ -792,8 +1266,8 @@
       try await send(3, to: server, key: key)
       let copy = box.root.appending(path: "elsewhere.db").path
       try box.run("sqlite3 vigil.db \"VACUUM INTO '\(copy)'\"")
-      let binary = try Data(contentsOf: box.binary)
       try box.done("put-away")
+      try box.installNewer()
       // a log that stands beside it holds rows that one file lacks
       try Data("the last writes".utf8).write(to: URL(filePath: "\(copy)-wal"))
       let ran = try box.give("put-back", copy)
@@ -803,7 +1277,7 @@
 
       let back = try box.done("put-back", copy)
       #expect(back.text.contains("the binary: left as it is"), "\(back.text)")
-      #expect(try Data(contentsOf: box.binary) == binary)
+      #expect(try !box.isTheBuiltBinary(box.binary.path))
       #expect(try batches(in: box.file) == 3)
     }
   }
@@ -828,7 +1302,7 @@
       try box.set("activating", "")
       let ran = try box.give("put-back", copy)
       #expect(ran.end == .exited(1), "\(ran.text)")
-      #expect(commands(of: ran.next) == [["put-away"]])
+      #expect(commands(of: ran.next).first == ["put-away"])
       #expect(try box.names("vigil.db") == [])
       try box.done("put-away")
       try box.done("put-back", copy)
@@ -851,6 +1325,18 @@
     }
   }
 
+  /// The stop takes as long as vigil's last write, and another program may open the database meanwhile.
+  @Test func aProgramThatOpenedTheDatabaseDuringTheStopIsNoticed() async throws {
+    try await withBox { server, box, key in
+      try box.set("opening", "")
+      let ran = try box.give("put-away")
+      #expect(ran.end == .exited(1), "\(ran.text)")
+      #expect(
+        ran.text.contains("vigil is stopped: these have \(box.file.path) open"), "\(ran.text)")
+      #expect(try box.names("vigil.db") == ["vigil.db"])
+    }
+  }
+
   // MARK: - Backup
 
   @Test func aBackupGoesBackWithItsFiles() async throws {
@@ -870,387 +1356,6 @@
     }
   }
 
-  // MARK: - A log without its database
-
-  enum Loss: CaseIterable {
-    case fileDeleted, fileAndLogDeleted
-    /// The file and the log moved to one folder, which is then there or deleted.
-    case bothMoved, bothMovedAndDeleted
-    /// The log put aside by hand, once the file was deleted.
-    case fileDeletedAndLogPutAside
-    /// Both moved and named anew, so that nothing but how they begin tells what they are.
-    case bothNamedAnew
-
-    /// The commands that lose the file, given in vigil's folder.
-    var commands: String {
-      switch self {
-      case .fileDeleted: "rm vigil.db"
-      case .fileAndLogDeleted: "rm vigil.db vigil.db-wal"
-      case .bothMoved: "mkdir away; mv vigil.db vigil.db-wal away"
-      case .bothMovedAndDeleted: "mkdir away; mv vigil.db vigil.db-wal away; rm -r away"
-      case .fileDeletedAndLogPutAside: "rm vigil.db; mkdir left; mv vigil.db-wal left"
-      case .bothNamedAnew: "mv vigil.db old; mv vigil.db-wal old-log"
-      }
-    }
-  }
-
-  /// Gives `hold` while batches go on to be sent, and answers what it said and how many were answered 200 meanwhile.
-  private func holdWhileSending(to server: Server, key: String, box: Box) async throws -> (
-    held: (text: String, next: String), answered: Int
-  ) {
-    let sending = Task { await sendUntilTheEnd(to: server, key: key) }
-    // the client asks a server that has ended again until its time is up, so the last one is not waited for
-    defer { sending.cancel() }
-    let held = try box.done("hold")
-    sending.cancel()
-    return (held, await sending.value)
-  }
-
-  /// Gives what the last line of `hold` names, and answers how many batches vigil then runs on.
-  private func follow(_ next: String, box: Box) throws -> Int {
-    let named = commands(of: next)
-    guard named.map(\.first) == ["put-away", "put-back"], let copy = named.last?.last else {
-      throw HarnessError(description: "hold named another next step: \(next)")
-    }
-    try box.done("put-away")
-    let back = try box.done("put-back", copy)
-    guard commands(of: back.next) == [["let-go"]] else {
-      throw HarnessError(description: "what is held was not named: \(back.text)")
-    }
-    return try batches(in: box.file)
-  }
-
-  /// Every batch that vigil answered 200 until its end is in what goes back, and what was held is let go once vigil runs
-  /// on that, and not before.
-  @Test(arguments: Loss.allCases)
-  func whatVigilAnsweredOutlivesItsLostFile(_ loss: Loss) async throws {
-    try await withBox { server, box, key in
-      try await send(5, to: server, key: key)
-      try box.run(loss.commands)
-      try await sendPastTheLoss(5, to: server, key: key)
-      let (held, answered) = try await holdWhileSending(to: server, key: key, box: box)
-      let early = try box.give("let-go")
-      #expect(early.end == .exited(1), "\(early.text)")
-      // the terminal that it was started in is closed
-      kill(try #require(try box.holders().first), SIGHUP)
-      #expect(try box.holders().count == 1)
-      #expect(try follow(held.next, box: box) >= 10 + answered)
-      let holder = try #require(try box.holders().first)
-      let again = try box.done("hold", "\(holder)")
-      #expect(commands(of: again.next) == [["let-go"]])
-      try box.done("let-go")
-      #expect(try box.holders() == [])
-      try await send(1, to: server, key: key)
-    }
-  }
-
-  /// Given again from its beginning, in a new shell each time: where the stop failed, where the folder that it made was
-  /// deleted to make room, and once all is copied.
-  @Test func holdGoesOnWithWhatItHolds() async throws {
-    try await withBox { server, box, key in
-      try await send(5, to: server, key: key)
-      try FileManager.default.removeItem(at: box.file)
-      try box.set("failing", "stop")
-      let failed = try box.give("hold")
-      #expect(failed.end == .exited(1), "\(failed.text)")
-      #expect(commands(of: failed.next) == [["hold"]])
-      try box.set("failing", "")
-      try box.run("rm -r operator/root/vigil-held-*")
-      try await sendPastTheLoss(5, to: server, key: key)
-      let (_, answered) = try await holdWhileSending(to: server, key: key, box: box)
-      try box.run("rm -r operator/root/vigil-held-*")
-      let held = try box.done("hold")
-      #expect(try box.done("hold") == held)
-      #expect(try box.holders().count == 1)
-      #expect(try follow(held.next, box: box) >= 10 + answered)
-    }
-  }
-
-  /// A vigil that was just started has a log with nothing in it, by which nothing tells that it is one: what vigil writes
-  /// there after it was taken hold of is kept too.
-  @Test func aLogThatIsStillEmptyIsHeld() async throws {
-    try await withBox { server, box, key in
-      try await send(5, to: server, key: key)
-      try box.run("systemctl stop vigil.service; systemctl start vigil.service")
-      try FileManager.default.removeItem(at: box.file)
-      try box.set("failing", "stop")
-      // it was found and held, and not only once something was written there
-      #expect(try box.give("hold").text.contains("systemctl: stop failed"))
-      try box.set("failing", "")
-      try await sendPastTheLoss(5, to: server, key: key)
-      #expect(try follow(try box.done("hold").next, box: box) == 10)
-    }
-  }
-
-  /// The file was moved back by hand after it was held, and vigil runs on it with another log: a copy of the file and the
-  /// first log would be of two times.
-  @Test func aVigilWithAnotherLogThanTheOneHeldIsNotStopped() async throws {
-    try await withBox { server, box, key in
-      try await send(5, to: server, key: key)
-      try box.run("mkdir away; mv vigil.db vigil.db-wal vigil.db-shm away")
-      try box.set("failing", "stop")
-      #expect(try box.give("hold").end == .exited(1))
-      try box.set("failing", "")
-      try box.run("mv away/* .; systemctl stop vigil.service; systemctl start vigil.service")
-      let holder = try #require(try box.holders().first)
-      let before = box.asked()
-      let ran = try box.give("hold", "\(holder)")
-      #expect(ran.end == .exited(1), "\(ran.text)")
-      #expect(box.asked() == before)
-    }
-  }
-
-  /// A second vigil that was started by hand on the same file is named, and what it answered until its own end is held.
-  @Test func aSecondVigilOnTheLostDatabaseIsNamed() async throws {
-    try await withBox { server, box, key in
-      let other = box.state.appending(path: "second")
-      try FileManager.default.createDirectory(at: other, withIntermediateDirectories: false)
-      let same = "DATABASE_PATH=\(box.file.path)"
-      try await withServer(in: other, environment: [same]) { second in
-        let number = try second.processID
-        try await send(5, to: server, key: key)
-        try FileManager.default.removeItem(at: box.file)
-        try await sendPastTheLoss(5, to: second, key: key)
-        let first = try box.give("hold")
-        #expect(first.end == .exited(1), "\(first.text)")
-        #expect(first.text.contains("still: \(number) ("), "\(first.text)")
-        try await sendPastTheLoss(5, to: second, key: key)
-        try box.run("kill \(number); tail --pid=\(number) -s 0.05 -f /dev/null")
-        #expect(try follow(try box.done("hold").next, box: box) == 15)
-      }
-    }
-  }
-
-  /// One that runs beside a unit that does not is found, held and named.
-  @Test func aVigilThatIsNotTheUnitsIsHeld() async throws {
-    try await withBox { server, box, key in
-      let number = try server.processID
-      try box.set("main", "0")
-      try await send(5, to: server, key: key)
-      try FileManager.default.removeItem(at: box.file)
-      let first = try box.give("hold")
-      #expect(first.end == .exited(1), "\(first.text)")
-      #expect(first.text.contains("still: \(number) ("), "\(first.text)")
-      try box.run("kill \(number); tail --pid=\(number) -s 0.05 -f /dev/null")
-      #expect(try follow(try box.done("hold").next, box: box) == 5)
-    }
-  }
-
-  @Test func aVigilThatLostNothingIsNotStoppedByHold() async throws {
-    try await withBox { server, box, key in
-      let ran = try box.give("hold")
-      #expect(ran.end == .exited(1), "\(ran.text)")
-      #expect(ran.text.contains("nothing is lost"), "\(ran.text)")
-      #expect(box.asked() == [])
-      #expect(try box.holders() == [])
-    }
-  }
-
-  @Test func whatNothingHoldsIsGone() async throws {
-    try await withBox { server, box, key in
-      try box.done("stop")
-      try box.run("rm vigil.db")
-      let ran = try box.give("hold")
-      #expect(ran.end == .exited(1), "\(ran.text)")
-      #expect(ran.text.contains("nothing holds its files"), "\(ran.text)")
-      // a machine that was started again has the copy of an earlier hold
-      #expect(ran.next.contains("\(box.root.path)/vigil-held-"), "\(ran.text)")
-    }
-  }
-
-  /// What was held at an earlier loss and not let go is not taken for this one's, and with vigil stopped the reader says
-  /// which is wanted.
-  @Test func anEarlierLossIsNotTakenForThisOne() async throws {
-    try await withBox { server, box, key in
-      let copy = try folder(saidIn: try box.done("copy").text)
-      try await send(5, to: server, key: key)
-      try FileManager.default.removeItem(at: box.file)
-      let first = try box.done("hold")
-      try box.done("put-away")
-      try box.done("put-back", copy)
-      let earlier = try #require(try box.holders().first)
-
-      try await send(2, to: server, key: key)
-      try FileManager.default.removeItem(at: box.file)
-      let second = try box.done("hold")
-      #expect(try folder(saidIn: second.text) != folder(saidIn: first.text))
-      let holders = try box.holders()
-      #expect(holders.count == 2)
-      let others = holders.filter { $0 != earlier }
-      let later = try #require(others.first)
-
-      let which = try box.give("hold")
-      #expect(which.end == .exited(1), "\(which.text)")
-      #expect(which.text.contains(try folder(saidIn: first.text)), "\(which.text)")
-      #expect(which.text.contains(try folder(saidIn: second.text)), "\(which.text)")
-      #expect(try box.done("hold", "\(earlier)") == first)
-      #expect(try box.done("hold", "\(later)") == second)
-      #expect(try box.give("hold", "1").end == .exited(1))
-
-      #expect(try follow(second.next, box: box) == 2)
-      try box.done("let-go")
-      #expect(try box.holders() == [])
-    }
-  }
-
-  /// The file was put back once before this loss, and is back at the path by hand, without what was in its log: vigil runs
-  /// on what `put-back` put there, and what is held is the only whole one all the same.
-  @Test func anEarlierPutBackIsNotTakenForThisLoss() async throws {
-    try await withBox { server, box, key in
-      try await send(5, to: server, key: key)
-      let copy = try folder(saidIn: try box.done("copy").text)
-      try box.done("put-away")
-      try box.done("put-back", copy)
-      try await send(4, to: server, key: key)
-      try box.run("mv vigil.db moved; rm vigil.db-wal")
-      try await sendPastTheLoss(5, to: server, key: key)
-      try box.done("hold")
-      try box.run("mv moved vigil.db; systemctl start vigil.service")
-      let early = try box.give("let-go")
-      #expect(early.end == .exited(1), "\(early.text)")
-      let holder = try #require(try box.holders().first)
-      let healthy = try box.give("hold")
-      #expect(healthy.next == "vigil-database hold \(holder)")
-      #expect(try follow(try box.done("hold", "\(holder)").next, box: box) == 14)
-    }
-  }
-
-  /// sqlite3 reads the log beside the copy as one with it, and the copy goes back alone.
-  @Test func aCopyWithoutWhatIsInItsLogIsNone() async throws {
-    try await withBox { server, box, key in
-      try await send(5, to: server, key: key)
-      try FileManager.default.removeItem(at: box.file)
-      try box.set("failing", "sqlite3")
-      let ran = try box.give("hold")
-      #expect(ran.end == .exited(1), "\(ran.text)")
-      #expect(ran.text.contains("the log could not be written into"), "\(ran.text)")
-      try box.set("failing", "")
-      #expect(try follow(try box.done("hold").next, box: box) == 5)
-    }
-  }
-
-  /// vigil runs, and on a new database: what is held is the only whole one still, or its copy is.
-  @Test func whatIsHeldStaysUntilVigilRunsOnWhatWasPutBack() async throws {
-    try await withBox { server, box, key in
-      try await send(5, to: server, key: key)
-      try FileManager.default.removeItem(at: box.file)
-      let held = try box.done("hold")
-      let away = try box.done("put-away")
-      #expect(away.next.contains("vigil-admin init"), "\(away.next)")
-      try box.run(
-        "DATABASE_PATH=vigil.db \"$PWD/operator/vigil\" init; systemctl start vigil.service")
-      let ran = try box.give("let-go")
-      #expect(ran.end == .exited(1), "\(ran.text)")
-      let holder = try #require(try box.holders().first)
-      #expect(ran.next.contains("vigil-database hold \(holder)"), "\(ran.text)")
-      // the healthy vigil goes on, and the last line is the one of before
-      let before = box.asked()
-      #expect(try box.done("hold", "\(holder)") == held)
-      #expect(box.asked() == before)
-      #expect(try follow(held.next, box: box) == 5)
-      #expect(try box.give("hold").next == "vigil-database let-go")
-
-      // the copy was deleted, so what is held is not let go
-      try box.run("rm -r operator/root/vigil-held-*")
-      let uncopied = try box.give("let-go")
-      #expect(uncopied.end == .exited(1), "\(uncopied.text)")
-      #expect(try box.holders() == [holder])
-      try box.done("hold", "\(holder)")
-      try box.done("stop")
-      #expect(try box.give("let-go").end == .exited(1))
-      #expect(try box.holders() == [holder])
-      try box.run("systemctl start vigil.service")
-      try box.done("let-go")
-    }
-  }
-
-  @Test func theRoomOfTheCopyIsLookedAtBeforeTheStop() async throws {
-    try await withBox { server, box, key in
-      try await send(5, to: server, key: key)
-      try FileManager.default.removeItem(at: box.file)
-      try box.set("failing", "df")
-      let ran = try box.give("hold")
-      #expect(ran.end == .exited(1), "\(ran.text)")
-      #expect(ran.text.contains("where 4096 are free"), "\(ran.text)")
-      #expect(box.asked() == [])
-      try box.set("failing", "")
-      #expect(try follow(try box.done("hold").next, box: box) == 5)
-    }
-  }
-
-  /// A file that went between the look at vigil's and the opening of it is missed: vigil goes on to run, and the copy of a
-  /// log that nothing holds is never an empty one.
-  @Test(arguments: ["vigil.db", "vigil.db-wal", "vigil.db-shm"])
-  func aFileThatWasMissedIsNoticedBeforeTheStop(_ name: String) async throws {
-    try await withBox { server, box, key in
-      try await send(5, to: server, key: key)
-      try FileManager.default.removeItem(at: box.file)
-      try box.set("missed", name)
-      let ran = try box.give("hold")
-      #expect(ran.end == .exited(1), "\(ran.text)")
-      #expect(box.asked() == [])
-      // vigil has every file still, so what holds a part is no loss of its own that waits to be let go
-      #expect(try box.holders() == [])
-      try box.set("missed", nil)
-      #expect(try follow(try box.done("hold").next, box: box) == 5)
-      try box.done("let-go")
-    }
-  }
-
-  /// The same of a vigil that ended meanwhile: what is left of it is held on and said, and is no copy.
-  @Test func aHolderWithoutTheLogIsNoCopy() async throws {
-    try await withBox { server, box, key in
-      try await send(5, to: server, key: key)
-      try FileManager.default.removeItem(at: box.file)
-      try box.set("missed", "vigil.db-wal")
-      try box.set("dying", "")
-      let first = try box.give("hold")
-      let holder = try #require(try box.holders().first)
-      #expect(first.next == "vigil-database hold \(holder)")
-      let ran = try box.give("hold", "\(holder)")
-      #expect(ran.end == .exited(1), "\(ran.text)")
-      #expect(ran.text.contains("holds not one database and one log"), "\(ran.text)")
-      #expect(try box.kept().values.allSatisfy(\.isEmpty))
-    }
-  }
-
-  enum Emptying: CaseIterable {
-    case emptied, emptiedAndDeleted
-    /// Emptied, and written again from the log by a vigil that ran on, so that it begins as a database does.
-    case emptiedAndWrittenAgain
-  }
-
-  /// What was in an emptied file is gone, and vigil may write its log into the file, at its end too: no copy is made of
-  /// either, the next step that is printed is an earlier copy, and the log is kept.
-  @Test(arguments: Emptying.allCases)
-  func anEmptiedDatabaseIsNoCopyAndItsLogIsKept(_ emptying: Emptying) async throws {
-    try await withBox { server, box, key in
-      let copy = try folder(saidIn: try box.done("copy").text)
-      try await send(5, to: server, key: key)
-      try box.run("dd if=vigil.db of=first-page bs=4096 count=1; truncate -s 0 vigil.db")
-      switch emptying {
-      case .emptied: break
-      case .emptiedAndDeleted: try FileManager.default.removeItem(at: box.file)
-      case .emptiedAndWrittenAgain:
-        // the first page as it was, which is what makes the rest pass for a database
-        try box.run("dd if=first-page of=vigil.db conv=notrunc")
-      }
-      let held = try box.give("hold")
-      #expect(held.end == .exited(1), "\(held.text)")
-      #expect(held.next.contains("<an earlier copy>"), "\(held.text)")
-      let kept = try box.kept().first { $0.key.hasPrefix("vigil-held-") }
-      let (name, files) = try #require(kept)
-      #expect(!files.contains("vigil.db"))
-      let log = try Data(contentsOf: box.root.appending(path: "\(name)/log-before-the-stop"))
-      #expect(log.starts(with: [0x37, 0x7F, 0x06]))
-
-      try box.done("put-away")
-      try box.done("put-back", copy)
-      try box.done("let-go")
-      #expect(try batches(in: box.file) == 0)
-    }
-  }
-
   // MARK: - The unit
 
   @Test(arguments: [
@@ -1264,17 +1369,6 @@
       #expect(ran.end == .exited(1), "\(ran.text)")
       #expect(ran.text.contains(words), "\(ran.text)")
       #expect(box.asked() == [])
-    }
-  }
-
-  /// SQLite makes the log beside the file that the link leads to.
-  @Test func aLinkAtThePathIsRefused() async throws {
-    try await withFolder { folder in
-      let box = try Box(at: folder)
-      try box.run("touch elsewhere; ln -s elsewhere vigil.db")
-      let ran = try box.give("put-away")
-      #expect(ran.end == .exited(1), "\(ran.text)")
-      #expect(try box.names("vigil.db") == ["vigil.db"])
     }
   }
 

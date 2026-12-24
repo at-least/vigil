@@ -115,10 +115,11 @@ ExecStart=<binary> serve
 unit as systemd has it, so they are written in the drop-in alone. `systemctl cat vigil` prints the unit with its drop-ins.
 
 `vigil-database` takes the user, the settings file and the binary from there too, and the database's path from that file. It
-is each step of Upgrade, Restore, "A log without its database" and Backup below, given as root. What every command of it
-does: its last line, `next:`, is the next step for the state that the machine is in then; one that refuses says what was
-changed until then; and each may be given again at any time, in any shell. The copies it makes are folders of root's
-home, which root alone reads.
+is each step of Upgrade, Restore and Backup below, given as root, one at a time: a second one is refused while one runs. The
+last line of each, `next:`, is the next step for the state that the machine is in then, also where it was refused, failed or
+was interrupted, which says what was changed until then; only a mistyped command is answered with the usage alone. Any may be
+given again, in any shell: it looks at the machine and not at what was given before. The copies it makes are folders of
+root's home, which root alone reads.
 
 ### 4. Settings: /etc/vigil/vigil.env (root, 0600)
 
@@ -159,7 +160,7 @@ database is, or a `BLOB_DIR` that does not exist, so a path written wrong in vig
 Every command that opens the database, and `init`, refuses a path where the database's file is missing and its -wal or
 -journal, with bytes in it, is still there. Every such command but `init` refuses an emptied file beside such a -wal in
 the same words, and `init` refuses any path that holds a file. Nothing is changed, and the refusal says how they are put
-back or away, on the box by `vigil-database put-away`; what is done first where a vigil still runs is "A log without its database".
+back or away, on the box by `vigil-database put-away`; where a vigil still runs, "A log without its database" comes first.
 The journal of a first start, each line one JSON object:
 
 ```
@@ -252,26 +253,38 @@ leaves a `releases` row `deploy-check` of its build, which nothing sweeps.
 
 ## Upgrade
 
-Before installing, as root on the box:
+As root on the box:
 
 ```
+vigil-database stop
 vigil-database copy
 ```
 
-Once it said `copied:`, `vigil-database stop`, Install's step 2 (and 3 when the unit or a script changed), `systemctl start
-vigil`, and the deploy check. vigil is stopped by `vigil-database stop` and not by `systemctl stop vigil`: it refuses while
-vigil runs on another file than the one at the database's path, or on one that was emptied, whose only whole copy may
-go with it.
+Then Install's step 2 (and 3 when the unit or a script changed), `systemctl start vigil`, and the deploy check. The copy is
+made after the stop, so that it lacks nothing that vigil stored. vigil is away for as long as the copy and the step take;
+the SDKs keep what they could not send, each up to its own limit, and send it again.
 
-- The copy is /root/vigil-copy-<version>-<time>-<letters>, which holds `vigil.db` and `vigil`, the binary that reads it:
-  `vigil version` prints the commit the installed binary was built from. A folder without `vigil.db` is no copy. The disk of
-  the database needs as much free room as the database takes, beside what vigil writes meanwhile, and root's home as much
-  again and the binary: both at once where they are one disk.
+vigil is stopped by `vigil-database stop` and not by `systemctl stop vigil`: it refuses where "A log without its database"
+goes, and it keeps the binary that ran as /opt/vigil/bin/vigil-stopped until the next stop. Where the new binary does not
+start, and `stop` said `its binary: /opt/vigil/bin/vigil-stopped`, the way back that loses nothing is that one, on the same
+database:
+
+```
+cp /opt/vigil/bin/vigil-stopped /opt/vigil/bin/vigil.new && mv /opt/vigil/bin/vigil.new /opt/vigil/bin/vigil; systemctl reset-failed vigil.service; systemctl start vigil.service
+```
+
+- The copy is /root/vigil-copy-<version>-<time>-<letters>, which holds `vigil.db` and `vigil`, the binary that the database
+  ran on: `vigil version` prints the commit it was built from. Where vigil ended otherwise than by `vigil-database stop`,
+  nothing says which binary that was: the copy is then vigil-copy-binary-unknown-…, and `vigil-installed` in it is the one
+  that was installed, which `put-back` leaves alone. A folder without `vigil.db` is no copy.
+- The disk of the database needs as much free room as the database takes, and root's home as much again and the binary:
+  both at once where they are one disk.
 - A copy holds each event that vigil held as it was made, up to `keptDays` old, and vigil deletes nothing from it: one
   that is kept n days holds them n days longer than vigil does. How long copies are kept is yours to decide, by what your
-  apps' users were told. That goes for each folder that `vigil-database` leaves, a replaced database's and a held one's too.
-- It is one consistent snapshot of the live WAL database, taken by `VACUUM INTO` in a single read transaction while vigil
-  keeps writing; the CLI's `.backup` starts over each time another connection writes, which ingest does all the time.
+  apps' users were told. That goes for a replaced database's folder too.
+- It may be made while vigil runs too, and lacks what comes later: it is one consistent snapshot of the live WAL
+  database, taken by `VACUUM INTO` in a single read transaction while vigil keeps writing; the CLI's `.backup` starts
+  over each time another connection writes, which ingest does all the time.
 - Going back needs no copy of blobs/: a body is written under a new key and never changed, so a file the restored
   database does not name is swept with its day. A row that it does name may lack its file, as vigil may have deleted that
   since: the body of a report that waited when the copy was made, was read after and is not kept, the bodies of a day it
@@ -293,45 +306,42 @@ vigil-database put-back /root/vigil-copy-<version>-<time>-<letters>
 
 - `put-away` stops vigil and moves vigil.db, with the -wal, -shm and -journal beside it, to
   /var/lib/vigil/replaced-<time>-<letters>: the log may hold the last writes, and it fits only the very file it was written
-  beside. The installed binary is kept beside itself, as /opt/vigil/bin/vigil-replaced-<time>-<letters>, a second name
-  that takes no room until the binary is replaced. Where another binary than the one that runs is installed already,
-  `put-away` refuses, as `copy` does: the one that reads the database would be gone with the stop.
+  beside. The binary that the database ran on is kept as /opt/vigil/bin/vigil-replaced-<time>-<letters>; where nothing says
+  which one that was, both names have replaced-binary-unknown-…, and the binary is the one that was installed.
 - `put-back` puts the copy and its binary in their places, and blobs/ from a backup's archive, and starts vigil. It puts
-  nothing over a file and nothing beside a log. It takes no folder but root's own, as root runs the binary in it. One
-  database file made elsewhere is a copy too, given by its path: the installed binary then stays.
+  nothing over a file and nothing beside a log. It takes no folder but root's own, as root runs the binary in it. A copy
+  whose binary is not known, such as one database file made elsewhere, leaves the installed one.
 - The way back to a replaced database is the same: `put-away`, then `put-back` with the folder that it is in, whose binary
   goes back with it.
 - Once the copy is in its place, vigil may store rows on it, though the start or the look at it failed. So `put-back`,
-  given again, moves nothing then and says what is there. To put another copy there, `put-away` is given first.
-- What is kept is deleted by hand, once nobody goes back to it: the folder, and the binary that has its name.
-
-## A log without its database
-
-A command refuses vigil.db as missing or emptied, or `vigil-database` says that vigil runs on another file. Nothing stops
-or restarts vigil then but the command below, nor is the box restarted: a deleted file lives as long as a process holds it
-open, and is gone with the last. Nor is `sqlite3` given vigil.db's path by any command but this runbook's own, which look
-first whether the file is there and holds anything (`test -s`): beside a file that is missing or empty, SQLite deletes the
-log, vigil.db-wal, at the first statement that reads the database, a `SELECT` or a `VACUUM INTO` too, and beside an empty
-one with `-readonly` as well. Where `sqlite3` was given it already, nothing below changes: vigil holds the log that was
-deleted as it holds the file. As root:
-
-```
-vigil-database hold
-```
-
-- Before it stops anything, it has a `sleep` hold every file that vigil has open, which outlives vigil and this shell:
-  whatever deletes, moves or empties a path afterwards, what vigil answered until its end is there. `ps` shows it as
-  `vigil-database holds … for <folder>`: nobody ends it but `vigil-database let-go`.
-- It then stops vigil and makes a copy like every other of what is held, in /root/vigil-held-<time>-<letters>, which goes
-  back by Restore. Where what is held is no whole database, as where vigil.db was emptied, it says so: an earlier copy goes
-  back, and what came after that one is read by hand in that folder, whose `log-before-the-stop` is the log as vigil had it.
-- After a restart of the box nothing holds the files, and that folder is what there is: it goes back the same way.
-- `vigil-database let-go`, once vigil runs on what was put back, ends what holds the files, and refuses before that.
-- A file that was moved is left where it lies: it lacks what was in the log, and is no copy to go back to.
+  given again, moves nothing then and says which copy is there. To put another there, `put-away` is given first.
+- What is kept is deleted by hand, once nobody goes back to it: the folder, and the binary that has its name. So is what a
+  command that was killed leaves, which may hold a whole copy: copy-… and putting-back-… in /var/lib/vigil, and a
+  vigil-copy-… without `vigil.db`.
 
 AcceptanceTests' VigilDatabaseTests run `vigil-database` on Linux, with stand-ins for `systemctl`, `systemd-run`, `runuser`
 and the owners of `install`. What nobody ran: the box, systemd's own stop, the unit's own mount namespace, and root beside
 a user `vigil`.
+
+## A log without its database
+
+`vigil-database` says that vigil runs on another file than the one at the database's path, on an emptied one, or with
+another log than the one beside it; or a command of vigil's refuses vigil.db as missing or emptied while its log is there.
+What vigil stored may then be whole in that one running vigil alone, which answers from the lost file until it ends, with
+some 500s among its answers.
+
+- Nobody stops or restarts vigil, nor the box: a deleted file lives as long as a process has it open, and is gone with the
+  last.
+- Nobody moves a file back to the path: without its log it lacks the last writes, and a log that lies there may be another
+  file's.
+- Nobody gives `sqlite3` the path, but by this runbook's own commands, which look first whether the file is there and holds
+  anything (`test -s`): beside a file that is missing or empty, SQLite deletes the log at the first statement that reads.
+- Whoever mends it looks, before anything else, at the files that vigil has open, in /proc/<its number>/fd; `systemctl show
+  --property=MainPID --value vigil` prints the number. No way to put a database together from them is given here, as
+  nobody tried one.
+- Without that an earlier copy goes back by Restore. Its commands refuse while that vigil runs, so `systemctl stop vigil`
+  comes first, which gives up what it alone has: at worst everything since the last backup. How often one is made is yours
+  to set.
 
 ## Backup
 
@@ -343,8 +353,8 @@ run beside a backup, and one that stopped midway is ended first, by the same com
 vigil-database backup
 ```
 
-It is Upgrade's copy with `blobs.tar.gz` in the folder, and goes back by Restore: `put-back` unpacks the archive before it
-starts vigil, as a report whose file is not there by then is never read.
+It is made while vigil runs. It is Upgrade's copy with `blobs.tar.gz` in the folder, and goes back by Restore: `put-back`
+unpacks the archive before it starts vigil, as a report whose file is not there by then is never read.
 
 A row of the copy may name a file that is not in the archive, as vigil deleted it between the database's copy and the
 archive: the body of a report it read then and does not keep, the bodies of a day it swept. After `vigil-database stop`
