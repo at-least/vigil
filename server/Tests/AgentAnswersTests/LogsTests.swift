@@ -16,14 +16,16 @@ private func line(_ message: String, at milliseconds: Int64 = 0, trace: String? 
 }
 
 private func logs(
-  _ lines: [QueriedLine], limit: Int = 50, skipped: Int = 0, instance: String? = nil
+  _ lines: [QueriedLine], limit: Int = 50, skipped: Int = 0, instance: String? = nil,
+  fullDays: [ProjectDay] = []
 ) -> String {
   LogsAnswer(
     of: ServiceWindow(
       project: "shop", service: "ios", kind: .app,
       window: Window(from: start, to: start.adding(1_000_000), keptFrom: nil)),
     severity: .warn, instance: instance, attribute: Attribute(key: "cart", value: "7"),
-    holds: "stock", skipped: skipped, limit: limit, lines: lines, skippedAtItsFirst: skipped
+    holds: "stock", skipped: skipped, limit: limit, lines: lines, skippedAtItsFirst: skipped,
+    fullDays: fullDays
   ).text
 }
 
@@ -46,6 +48,21 @@ private func logs(
       2026-12-22T12:00:00.012Z warn 1 1 "no stock left" "cart"="7"
       2026-12-22T12:00:00.013Z warn 1 - "stock" "cart"="7"
       """)
+}
+
+/// A service whose lines end at noon as its project's day was full is not taken for one that went quiet; a day that was full
+/// after the window left out none of it.
+@Test func aPageOfLinesSaysThatTheDayWasFull() {
+  func said(secondsAfter seconds: Int64) -> String {
+    let since = start.adding(seconds * 1_000_000)
+    let full = ProjectDay(
+      day: since.day, rows: 0, bytes: 0, problemsAloneSince: since, countsAloneSince: nil)
+    return logs([line("a")], fullDays: [full])
+  }
+  #expect(
+    said(secondsAfter: 0).contains(
+      "; from 2026-12-22T12:00:00Z the project's day was full, so later lines may be missing\n"))
+  #expect(!said(secondsAfter: 1).contains("full"))
 }
 
 /// The next page starts at the first line this one left out, past those at its time that were read: where this page

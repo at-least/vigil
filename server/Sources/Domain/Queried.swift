@@ -66,7 +66,7 @@ public struct QueriedGroup: Equatable, Sendable {
 }
 
 /// A report of a group.
-public struct GroupEvent: Equatable, Sendable {
+public struct GroupReport: Equatable, Sendable {
   public var id: ReportID
   public var receivedAt: Timestamp
   public var release: ReleaseID
@@ -220,7 +220,7 @@ public struct TracedOperation: Equatable, Sendable {
 
 /// An error logged in a trace.
 public struct TracedError: Equatable, Sendable {
-  public var event: ReportID
+  public var report: ReportID
   public var from: QueriedInstance
   /// By its instance's clock.
   public var at: Timestamp
@@ -229,9 +229,9 @@ public struct TracedError: Equatable, Sendable {
   public var title: String?
 
   public init(
-    event: ReportID, from: QueriedInstance, at: Timestamp, group: GroupID?, title: String?
+    report: ReportID, from: QueriedInstance, at: Timestamp, group: GroupID?, title: String?
   ) {
-    self.event = event
+    self.report = report
     self.from = from
     self.at = at
     self.group = group
@@ -257,7 +257,7 @@ public struct QueriedTrace: Equatable, Sendable {
   }
 }
 
-/// A report as the event tool reads it.
+/// A report as the report tool answers it.
 public struct StoredReport: Equatable, Sendable {
   public var id: ReportID
   public var project: String

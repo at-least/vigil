@@ -31,19 +31,30 @@ public struct IngestPlan: Equatable, Sendable {
   public var rate: SamplingRate
   /// The launch's debug ids of the app's own, sorted.
   public var debugIDs: [DebugID]
+  /// Whether the launch named an R8 map id that is none, which is left out.
+  public var mapIDLeftOut: Bool
   /// The lines in time order.
   public var lines: [PlannedLine]
   public var operations: [PlannedOperation]
   public var reports: [PlannedReport]
-  /// The lines of a severity this build does not know, skipped and counted in the batch's journal line.
+  /// The records left out, which the batch's journal line counts: the lines of a severity this build does not know, and the
+  /// reports past `maxReportsPerBatch` or that name a release past `maxReleaseTextBytes`, with the lines sent as their context.
   public var unreadable: Int
+  /// The diagnostics whose own release could not be read, stored under the launch's and read as no crash of it.
+  public var releasesUnread: Int { reports.count(where: \.isReleaseUnread) }
   /// What the launch said of where it ran, which its reports are read beside.
   public var launch: ReportLaunch
   /// The names of `appBinaries` past `maxAppBinaries` or longer than `maxBinaryNameBytes`.
   public var appBinariesLeftOut: Int
   /// How many of the launch's OS version and device model were cut to `maxDeviceTextBytes`.
   public var deviceTextsCut: Int
+  /// The attributes of its lines and operations past `maxAttributes` of each.
+  public var attributesLeftOut: Int
 }
+
+/// The most reports of an app's batch that are kept, the first it lists: each has a body, a file flushed to the disk by
+/// itself. An app's SDK puts one into a batch, on Android as on iOS. A guess, measured on no app.
+public let maxReportsPerBatch = 100
 
 /// The most binaries of its own an iOS app's launch is kept with, the first it lists: the SDK lists the executable, then
 /// each embedded framework's, of which an app has some tens. A frame in one left out is read as the platform's are, so its
@@ -118,6 +129,8 @@ public struct PlannedReport: Equatable, Sendable {
   public var kind: ReportKind
   /// The release the report names: an exit record's planted one, a diagnostic's own; the launch's when it names none.
   public var release: ReleaseName
+  /// Whether it is under the launch's as the release of its own could not be read (`DiagnosticRelease.unread`).
+  public var isReleaseUnread = false
   /// Unique in its service: an exit record is (install, pid, time); a diagnostic is its payload's SHA-256.
   public var dedupeKey: String
   /// The body to store: the exit record as the server keeps it, the diagnostic's payload as Apple wrote it, but
@@ -137,6 +150,8 @@ public enum IngestRefusal: Error, Equatable, Sendable {
   case timeOutOfRange(parameter: String, date: Date)
   /// A field no batch is counted without, sent as "".
   case empty(parameter: String)
+  /// A version, a build or a server's host of more than `maxReleaseTextBytes`.
+  case tooLong(parameter: String, bytes: Int, most: Int)
   case notBase64(parameter: String)
   /// A number the platform keeps in 32 bits (Android's reason, status, importance and pid) past them.
   case notInt32(parameter: String, value: Int)
@@ -144,7 +159,7 @@ public enum IngestRefusal: Error, Equatable, Sendable {
   case underTheThreshold(parameter: String, severity: String, threshold: String)
   /// A sampling rate under `SamplingRate.least` or past 1.
   case notARate(parameter: String, value: Double)
-  /// A rate the service has not held in the last two days (`rateHeldFor`): a forged rate would be a forged weight.
+  /// A rate the service has not held for `rateHeldFor`: a forged rate would be a forged weight.
   case rateNotHeld(parameter: String, value: Double)
   /// A trace or span id that is not the lowercase hex digits of its length.
   case notAnID(parameter: String, value: String, hexDigits: Int)
@@ -185,11 +200,9 @@ public func plan(_ batch: API.SendRecords.Input) throws(IngestRefusal) -> Ingest
   let launch = batch.launch
   // before the records, as each logged error's dedupe key holds it
   let batchID = try lowercaseUUID(batch.batchID, parameter: "batchID")
-  for (parameter, value) in [("launch.version", launch.version), ("launch.build", launch.build)]
-  where value.isEmpty {
-    throw .empty(parameter: parameter)
-  }
-  let release = ReleaseName(version: launch.version, build: launch.build)
+  let release = ReleaseName(
+    version: try releaseText(launch.version, parameter: "launch.version"),
+    build: try releaseText(launch.build, parameter: "launch.build"))
   let instance = try lowercaseUUID(launch.installID, parameter: "launch.installID")
   guard let rate = SamplingRate(rawValue: launch.rate) else {
     throw .notARate(parameter: "launch.rate", value: launch.rate)
@@ -201,90 +214,92 @@ public func plan(_ batch: API.SendRecords.Input) throws(IngestRefusal) -> Ingest
     launch.threshold.rawValue, of: API.LogSeverity.known.map(\.rawValue),
     parameter: "launch.threshold")
   let counts = launch.environment == .production
-  let (service, debugIDs, appBinaries) = try program(launch.platform, parameter: "launch.platform")
-  // a record's place in the batch, as `contextOf` names it, to its place among the plan's reports or operations
-  var targets: [ContextTarget?] = Array(repeating: nil, count: batch.records.count)
-  var reportCount = 0
-  var operationCount = 0
-  for (place, record) in batch.records.enumerated() {
-    switch record {
-    case .line:
-      continue
-    case .operation:
-      targets[place] = .operation(operationCount)
-      operationCount += 1
-    case .androidExit, .metricKitDiagnostic, .loggedError:
-      targets[place] = .report(reportCount)
-      reportCount += 1
-    }
-  }
-  var lines: [PlannedLine] = []
+  let (service, debugIDs, mapIDLeftOut, appBinaries) = try program(
+    launch.platform, parameter: "launch.platform")
+  // what became of each record, which a line's `contextOf` names by its place in the batch
+  var places: [PlacedRecord] = []
   var operations: [PlannedOperation] = []
   var reports: [PlannedReport] = []
   var unreadable = 0
   for (place, record) in batch.records.enumerated() {
+    let report: PlannedReport?
     switch record {
-    case .line(let log):
-      let parameter = "records[\(place)].line"
-      let at = try timestamp(log.at, parameter: "\(parameter).at")
-      guard let severity = Severity(rawValue: log.severity.rawValue) else {
+    case .line:
+      places.append(.line)
+      continue
+    case .operation(let operation):
+      places.append(.kept(.operation(operations.count)))
+      operations.append(try planned(operation, place: place))
+      continue
+    case .androidExit, .metricKitDiagnostic, .loggedError:
+      guard reports.count < maxReportsPerBatch else {
+        places.append(.leftOut)
         unreadable += 1
         continue
       }
-      var contextOf: ContextTarget?
-      if let target = log.contextOf {
-        guard !launch.sampled else {
-          throw .contextFromTheSample(parameter: "\(parameter).contextOf")
-        }
-        // a line's own place holds no target, as no line is a problem
-        guard targets.indices.contains(target), let problem = targets[target] else {
-          throw .contextOfNoProblem(parameter: "\(parameter).contextOf", place: target)
-        }
+      report = try planned(
+        record, place: place, instance: instance, batchID: batchID, launchRelease: release,
+        threshold: threshold)
+    }
+    guard let report else {
+      places.append(.leftOut)
+      unreadable += 1
+      continue
+    }
+    places.append(.kept(.report(reports.count)))
+    reports.append(report)
+  }
+  var lines: [PlannedLine] = []
+  for (place, record) in batch.records.enumerated() {
+    guard case .line(let log) = record else { continue }
+    let parameter = "records[\(place)].line"
+    let at = try timestamp(log.at, parameter: "\(parameter).at")
+    guard let severity = Severity(rawValue: log.severity.rawValue) else {
+      unreadable += 1
+      continue
+    }
+    var contextOf: ContextTarget?
+    if let target = log.contextOf {
+      guard !launch.sampled else {
+        throw .contextFromTheSample(parameter: "\(parameter).contextOf")
+      }
+      switch places.indices.contains(target) ? places[target] : .line {
+      case .line:
+        throw .contextOfNoProblem(parameter: "\(parameter).contextOf", place: target)
+      case .leftOut:
+        // it goes with the report it was sent for
+        unreadable += 1
+        continue
+      case .kept(let problem):
         contextOf = problem
       }
-      if contextOf == nil, !launch.sampled {
-        throw .outsideTheSample(parameter: parameter)
-      }
-      let span: SpanRef?
-      switch (log.traceID, log.spanID) {
-      case (nil, nil):
-        span = nil
-      case (let trace?, let spanID?):
-        span = SpanRef(
-          traceID: try hexID(trace, digits: traceIDDigits, parameter: "\(parameter).traceID"),
-          spanID: try hexID(spanID, digits: spanIDDigits, parameter: "\(parameter).spanID"))
-      case (nil, _):
-        throw .halfASpan(parameter: "\(parameter).traceID")
-      case (_, nil):
-        throw .halfASpan(parameter: "\(parameter).spanID")
-      }
-      lines.append(
-        PlannedLine(
-          line: Line(
-            at: at, severity: severity, message: log.message,
-            attributes: log.attributes.map { Attribute(key: $0.key, value: $0.value) },
-            span: span),
-          contextOf: contextOf,
-          weight: contextOf == nil ? Estimated(sampledAt: rate) : Estimated(weight: 0)))
-    case .operation(let operation):
-      operations.append(try planned(operation, place: place))
-    case .androidExit(let exit):
-      let stored = try stored(exit, parameter: "records[\(place)].androidExit")
-      // the trace's own size: a tombstone's fields are a step each, at least 2 bytes apart
-      var budget = WorkBudget(reading: stored.trace?.count ?? 0)
-      reports.append(
-        planExit(kept(stored, budget: &budget), instance: instance, launchRelease: release))
-    case .metricKitDiagnostic(let diagnostic):
-      reports.append(planDiagnostic(diagnostic.payloadJSON, launchRelease: release))
-    case .loggedError(let logged):
-      let parameter = "records[\(place)].loggedError"
-      let kept = try stored(logged, threshold: threshold, parameter: parameter)
-      reports.append(
-        PlannedReport(
-          kind: .loggedError, release: release,
-          dedupeKey: "logged:\(instance):\(batchID):\(place)",
-          body: encoded(kept), loggedAt: Timestamp(clampingMilliseconds: kept.atMilliseconds)))
     }
+    if contextOf == nil, !launch.sampled {
+      throw .outsideTheSample(parameter: parameter)
+    }
+    let span: SpanRef?
+    switch (log.traceID, log.spanID) {
+    case (nil, nil):
+      span = nil
+    case (let trace?, let spanID?):
+      span = SpanRef(
+        traceID: try hexID(trace, digits: traceIDDigits, parameter: "\(parameter).traceID"),
+        spanID: try hexID(spanID, digits: spanIDDigits, parameter: "\(parameter).spanID"))
+    case (nil, _):
+      throw .halfASpan(parameter: "\(parameter).traceID")
+    case (_, nil):
+      throw .halfASpan(parameter: "\(parameter).spanID")
+    }
+    lines.append(
+      PlannedLine(
+        line: Line(
+          at: at, severity: severity, message: bounded(log.message, to: maxMessageBytes),
+          attributes: log.attributes.prefix(maxAttributes).map {
+            bounded(key: $0.key, value: $0.value)
+          },
+          span: span),
+        contextOf: contextOf,
+        weight: contextOf == nil ? Estimated(sampledAt: rate) : Estimated(weight: 0)))
   }
   let ordered = lines.enumerated().sorted {
     ($0.element.line.at, $0.offset) < ($1.element.line.at, $1.offset)
@@ -297,14 +312,58 @@ public func plan(_ batch: API.SendRecords.Input) throws(IngestRefusal) -> Ingest
     batchID: batchID, instance: instance,
     service: service, release: release, counts: counts,
     startsSession: counts && batch.launchStart, sampled: launch.sampled, rate: rate,
-    debugIDs: debugIDs, lines: ordered, operations: operations, reports: reports,
+    debugIDs: debugIDs, mapIDLeftOut: mapIDLeftOut, lines: ordered, operations: operations,
+    reports: reports,
     unreadable: unreadable,
     launch: ReportLaunch(
       osVersion: beginning(of: launch.osVersion, atMost: maxDeviceTextBytes),
       deviceModel: beginning(of: launch.deviceModel, atMost: maxDeviceTextBytes),
       appBinaries: kept, sampledAt: launch.sampled ? rate : nil),
     appBinariesLeftOut: appBinaries.count - kept.count,
-    deviceTextsCut: device.count { $0.utf8.count > maxDeviceTextBytes })
+    deviceTextsCut: device.count { $0.utf8.count > maxDeviceTextBytes },
+    attributesLeftOut: batch.records.reduce(0) { sum, record in
+      switch record {
+      case .line(let line): sum + max(0, line.attributes.count - maxAttributes)
+      case .operation(let operation): sum + max(0, operation.attributes.count - maxAttributes)
+      case .androidExit, .metricKitDiagnostic, .loggedError: sum
+      }
+    })
+}
+
+/// What became of a record of the batch, as a line that names it for its problem asks.
+private enum PlacedRecord {
+  /// No problem, so no line is its context.
+  case line
+  case leftOut
+  case kept(ContextTarget)
+}
+
+/// The report a record is, `place` its place in the batch; nil of one that names a release of its own past
+/// `maxReleaseTextBytes`, which is left out: under the launch's it would be another's.
+private func planned(
+  _ record: API.BatchRecord, place: Int, instance: String, batchID: String,
+  launchRelease: ReleaseName, threshold: Severity
+) throws(IngestRefusal) -> PlannedReport? {
+  switch record {
+  case .androidExit(let exit):
+    guard isBounded(exit.releaseVersion, exit.releaseBuild) else { return nil }
+    let stored = try stored(exit, parameter: "records[\(place)].androidExit")
+    // the trace's own size: a tombstone's fields are a step each, at least 2 bytes apart
+    var budget = WorkBudget(reading: stored.trace?.count ?? 0)
+    return planExit(
+      kept(stored, budget: &budget), instance: instance, launchRelease: launchRelease)
+  case .metricKitDiagnostic(let diagnostic):
+    return planDiagnostic(diagnostic.payloadJSON, launchRelease: launchRelease)
+  case .loggedError(let logged):
+    let kept = try stored(
+      logged, threshold: threshold, parameter: "records[\(place)].loggedError")
+    return PlannedReport(
+      kind: .loggedError, release: launchRelease,
+      dedupeKey: "logged:\(instance):\(batchID):\(place)",
+      body: encoded(kept), loggedAt: Timestamp(clampingMilliseconds: kept.atMilliseconds))
+  case .line, .operation:
+    fatalError("record \(place) of the batch \(batchID) is no report, and was planned as one")
+  }
 }
 
 /// What a settings call writes: the install it names among its release's, when production.
@@ -316,29 +375,30 @@ public struct SettingsPlan: Equatable, Sendable {
 }
 
 public func plan(_ call: API.GetSettings.Input) throws(IngestRefusal) -> SettingsPlan {
-  for (parameter, value) in [("version", call.version), ("build", call.build)]
-  where value.isEmpty {
-    throw .empty(parameter: parameter)
-  }
   // the release's debug ids are its launches': a settings call says where to send, and names no binary
-  let (service, _, _) = try program(call.platform, parameter: "platform")
+  let (service, _, _, _) = try program(call.platform, parameter: "platform")
   return SettingsPlan(
     instance: try lowercaseUUID(call.installID, parameter: "installID"), service: service,
-    release: ReleaseName(version: call.version, build: call.build),
+    release: ReleaseName(
+      version: try releaseText(call.version, parameter: "version"),
+      build: try releaseText(call.build, parameter: "build")),
     counts: call.environment == .production)
 }
 
-/// The service a platform names, the debug ids of the app's own it says, and the app's binaries on iOS.
+/// The service a platform names, the debug ids of the app's own it says, whether it said an R8 map id that is none, and the
+/// app's binaries on iOS.
 private func program(_ platform: API.Platform, parameter: String) throws(IngestRefusal) -> (
-  AppPlatform, [DebugID], [String]
+  AppPlatform, [DebugID], mapIDLeftOut: Bool, [String]
 ) {
   switch platform {
   case .ios(let build):
     let executable = try lowercaseUUID(
       build.executableUUID, parameter: "\(parameter).ios.executableUUID")
-    return (.ios, [DebugID(kind: .machO, id: executable)], build.appBinaries)
+    return (.ios, [DebugID(kind: .machO, id: executable)], false, build.appBinaries)
   case .android(let build):
-    return (.android, build.r8MapID.map { [DebugID(kind: .r8Mapping, id: $0)] } ?? [], [])
+    guard let sent = build.r8MapID else { return (.android, [], false, []) }
+    guard let id = DebugID(kind: .r8Mapping, sent: sent) else { return (.android, [], true, []) }
+    return (.android, [id], false, [])
   }
 }
 
@@ -359,7 +419,7 @@ private func planned(_ operation: API.Operation, place: Int) throws(IngestRefusa
     operation.outcome.rawValue, of: API.OperationOutcome.known.map(\.rawValue),
     parameter: "\(parameter).outcome")
   return PlannedOperation(
-    name: operation.name,
+    name: bounded(operation.name, to: maxNameBytes),
     span: SpanRef(
       traceID: try hexID(
         operation.traceID, digits: traceIDDigits, parameter: "\(parameter).traceID"),
@@ -369,8 +429,11 @@ private func planned(_ operation: API.Operation, place: Int) throws(IngestRefusa
     },
     startedAt: try timestamp(operation.start, parameter: "\(parameter).start"),
     durationMicroseconds: microseconds(milliseconds: operation.durationMs),
-    outcome: outcome, reason: outcome == .failed ? operation.reason : nil,
-    attributes: operation.attributes.map { Attribute(key: $0.key, value: $0.value) },
+    outcome: outcome,
+    reason: outcome == .failed ? operation.reason.map { bounded($0, to: maxValueBytes) } : nil,
+    attributes: operation.attributes.prefix(maxAttributes).map {
+      bounded(key: $0.key, value: $0.value)
+    },
     count: operation.count)
 }
 
@@ -445,8 +508,9 @@ private func stored(_ exit: API.AndroidExit, parameter: String) throws(IngestRef
     reason: try int32(exit.reason, "reason"), status: try int32(exit.status, "status"),
     importance: try int32(exit.importance, "importance"), pssKB: exit.pssKB, rssKB: exit.rssKB,
     atMilliseconds: try milliseconds(exit.at, parameter: "\(parameter).at"),
-    description: exit.description, processName: exit.processName, pid: try int32(exit.pid, "pid"),
-    trace: trace, javaStackTrace: exit.javaStackTrace)
+    description: exit.description.map { bounded($0, to: maxValueBytes) },
+    processName: bounded(exit.processName, to: maxValueBytes), pid: try int32(exit.pid, "pid"),
+    trace: trace, javaStackTrace: exit.javaStackTrace.map { bounded($0, to: maxStackBytes) })
 }
 
 /// The logged error as the server keeps it, `parameter` naming it in the batch.
@@ -467,22 +531,26 @@ private func stored(_ logged: API.LoggedError, threshold: Severity, parameter: S
   let site: LoggedError.Site
   switch logged.site {
   case .swift(let swift):
-    site = .swift(SourceFrame(fileID: swift.fileID, function: swift.function, line: swift.line))
+    site = .swift(
+      bounded(SourceFrame(fileID: swift.fileID, function: swift.function, line: swift.line)))
   case .jvm(let jvm):
     guard !jvm.frames.isEmpty else {
       throw .empty(parameter: "\(parameter).site.jvm.frames")
     }
     // Java writes an unknown line as a negative number
     site = .jvm(
-      jvm.frames.map {
+      jvm.frames.prefix(maxSiteFrames).map {
         LoggedError.JVMFrame(
-          className: $0.className, method: $0.method, file: $0.file,
+          className: bounded($0.className, to: maxSourceNameBytes),
+          method: bounded($0.method, to: maxSourceNameBytes),
+          file: $0.file.map { bounded($0, to: maxSourceNameBytes) },
           line: $0.line.flatMap { $0 >= 0 ? $0 : nil })
       })
   }
   return LoggedError(
     atMilliseconds: try milliseconds(logged.at, parameter: "\(parameter).at"),
-    severity: severity, message: logged.message, count: logged.count, site: site)
+    severity: severity, message: bounded(logged.message, to: maxMessageBytes), count: logged.count,
+    site: site)
 }
 
 /// A body the server keeps: plain values, which always encode.
@@ -501,57 +569,36 @@ private func named(version: String?, build: String?) -> ReleaseName? {
   return ReleaseName(version: version, build: build)
 }
 
+/// Whether a version and a build that a report names could be a release's.
+private func isBounded(_ version: String?, _ build: String?) -> Bool {
+  [version, build].allSatisfy { ($0?.utf8.count ?? 0) <= maxReleaseTextBytes }
+}
+
 private func planExit(_ exit: AndroidExit, instance: String, launchRelease: ReleaseName)
   -> PlannedReport
 {
   let release = named(version: exit.releaseVersion, build: exit.releaseBuild) ?? launchRelease
-  let body: Data
-  do {
-    body = try OneRPCWire.encoder.encode(exit)
-  } catch {
-    fatalError("an Android exit record cannot be written as JSON: \(error)")
-  }
   return PlannedReport(
     kind: .androidExit, release: release,
-    dedupeKey: "exit:\(instance):\(exit.pid):\(exit.atMilliseconds)", body: body, loggedAt: nil)
+    dedupeKey: "exit:\(instance):\(exit.pid):\(exit.atMilliseconds)", body: encoded(exit),
+    loggedAt: nil)
 }
 
-/// The fields of a MetricKit payload ingest reads: the app version and build its first diagnostic names.
-private struct DiagnosticPayload: Decodable {
-  struct Diagnostic: Decodable {
-    struct MetaData: Decodable {
-      var appVersion: String?
-      var appBuildVersion: String?
-    }
-    var diagnosticMetaData: MetaData?
-  }
-  var crashDiagnostics: [Diagnostic]?
-  var hangDiagnostics: [Diagnostic]?
-  var cpuExceptionDiagnostics: [Diagnostic]?
-  var diskWriteExceptionDiagnostics: [Diagnostic]?
-  var appLaunchDiagnostics: [Diagnostic]?
-
-  var release: ReleaseName? {
-    let all = [
-      crashDiagnostics, hangDiagnostics, cpuExceptionDiagnostics, diskWriteExceptionDiagnostics,
-      appLaunchDiagnostics,
-    ].compactMap { $0 }.flatMap { $0 }
-    return all.lazy.compactMap {
-      named(
-        version: $0.diagnosticMetaData?.appVersion, build: $0.diagnosticMetaData?.appBuildVersion)
-    }.first
-  }
-}
-
-private func planDiagnostic(_ payloadJSON: String, launchRelease: ReleaseName) -> PlannedReport {
+private func planDiagnostic(_ payloadJSON: String, launchRelease: ReleaseName) -> PlannedReport? {
   // JSON written in the batch's: a mark it wrote as an escape is none in the batch
   let body = withoutLongMarkRuns(inJSON: Data(payloadJSON.utf8))
-  // a payload whose fields cannot be read is still stored: the worker reports what it cannot read
-  let named =
-    isUTF8(json: body)
-    ? (try? JSONDecoder().decode(DiagnosticPayload.self, from: body))?.release : nil
+  var budget = WorkBudget(decodingJSON: body.count)
+  let read = release(ofDiagnostic: body, budget: &budget)
+  let named: ReleaseName
+  switch read {
+  case .named(let name):
+    guard isBounded(name.version, name.build) else { return nil }
+    named = name
+  // stored under the launch's, and the worker, which reads the release too, makes no crash of it
+  case .unnamed, .unread: named = launchRelease
+  }
   let digest = lowercaseHex(SHA256.hash(data: body))
   return PlannedReport(
-    kind: .metricKitDiagnostic, release: named ?? launchRelease, dedupeKey: "diagnostic:\(digest)",
-    body: body, loggedAt: nil)
+    kind: .metricKitDiagnostic, release: named, isReleaseUnread: read == .unread,
+    dedupeKey: "diagnostic:\(digest)", body: body, loggedAt: nil)
 }

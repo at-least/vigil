@@ -1,20 +1,20 @@
 public import Domain
 public import Foundation
 
-/// What an `event` answer holds at most, each a guess, measured on no app.
-public let maxEventExceptions = 8
-public let maxEventFrames = 40
-public let maxEventMessageBytes = 1 << 10
+/// What a `report` answer holds at most, each a guess, measured on no app.
+public let maxReportAnswerExceptions = 8
+public let maxReportAnswerFrames = 40
+public let maxReportAnswerMessageBytes = 1 << 10
 /// The parts of a body its report's answer begins it with: the frames and the messages were read from it.
-public let maxEventBodyParts = 4
+public let maxReportAnswerBodyParts = 4
 /// The most bytes of one frame: a tombstone names its binary by its whole path.
 let maxFrameBytes = 300
 /// The most bytes of one part.
 let maxBodyPartBytes = 1 << 10
 
-/// What `event` answers: a report's frames as its symbol files named them, then the body its client sent, in parts. A
+/// What `report` answers: a report's frames as its symbol files named them, then the body its client sent, in parts. A
 /// later page, past `skipped` parts, holds parts alone.
-public struct EventAnswer: Sendable {
+public struct ReportAnswer: Sendable {
   public var report: StoredReport
   /// Nil once it is no longer kept.
   public var body: Data?
@@ -30,7 +30,7 @@ public struct EventAnswer: Sendable {
     let id = report.id.rawValue
     let rest = body == nil ? "no call answers the rest" : "the body has all as they were sent"
     var answer = Answer(
-      "event",
+      "report",
       [
         .own("id", String(id)), .own("project", report.project), .own("service", report.service),
         .untrusted("release", releaseText(version: report.version, build: report.build)),
@@ -48,7 +48,8 @@ public struct EventAnswer: Sendable {
       answer.remark("no data past the parts of its body skipped")
     }
     let page = Array(
-      parts.enumerated().dropFirst(skipped).prefix(skipped == 0 ? maxEventBodyParts : parts.count))
+      parts.enumerated().dropFirst(skipped).prefix(
+        skipped == 0 ? maxReportAnswerBodyParts : parts.count))
     let skipped = skipped
     answer.add(
       "body", page,
@@ -60,7 +61,7 @@ public struct EventAnswer: Sendable {
       "\($0) of the \(parts.count) parts of its body shown"
         + (skipped > 0 ? " past those skipped" : "")
     } next: {
-      "vigil event --id \(id) --skip \(skipped + $0)"
+      "vigil report --id \(id) --skip \(skipped + $0)"
     }
     return answer.text(atMost: maxAnswerBytes)
   }
@@ -91,19 +92,29 @@ public struct EventAnswer: Sendable {
       if let unread = resolved.unreadTrace {
         answer.remark("its trace gave no frame: \(unread.rawValue)")
       }
-      let exceptions = Array(resolved.exceptions.prefix(maxEventExceptions).enumerated())
-      let count = resolved.exceptions.count
+      if let notKept = notKept(of: resolved) {
+        answer.remark(notKept)
+      }
+      let exceptions = shownExceptions(of: resolved, atMost: maxReportAnswerExceptions)
+      let count = resolved.exceptionCount
       answer.add(
         "exceptions", exceptions,
         [
-          .own("e") { String($0.offset + 1) }, .untrusted("type") { $0.element.type },
-          .untrusted("message", atMost: maxEventMessageBytes) { $0.element.message },
-        ], isCut: exceptions.count < count
-      ) { "\($0) of \(count) exceptions shown, each cause after what it caused; \(rest)" }
-      let frames = exceptions.flatMap { place, thrown in
-        thrown.frames.prefix(maxEventFrames).map { (exception: place + 1, frame: $0) }
+          .own("e") { String($0.number) }, .untrusted("type") { $0.thrown.type },
+          .untrusted("message", atMost: maxReportAnswerMessageBytes) { $0.thrown.message },
+        ], isCut: exceptions.count < count,
+        cut: {
+          "\($0) of \(count) exceptions shown, each cause after what it caused; exception \(count) is the last that was sent, "
+            + "the root unless the stack was cut at its \(maxStackBytes >> 10) KiB"
+        }, rest: rest)
+      // as a stored report keeps them: the innermost of each, then the next of each, as the last rows are cut first and the
+      // root is the last exception
+      let frames = (0..<maxReportAnswerFrames).flatMap { depth in
+        exceptions.filter { depth < $0.thrown.frames.count }.map {
+          (exception: $0.number, frame: $0.thrown.frames[depth])
+        }
       }
-      let all = resolved.exceptions.reduce(0) { $0 + $1.frames.count }
+      let all = resolved.frameCount
       let framesShown = frames.map(\.frame)
       // the other frames' files follow, as one of them may be why the report is in no group: they give way to the frames
       // shown, and the body's later parts, which another call answers, to them. The last of them are cut first, so those
@@ -135,10 +146,53 @@ public struct EventAnswer: Sendable {
             lackedFile(of: $0.frame).flatMap { lacked.firstIndex(of: $0) }.map { String($0 + 1) }
           },
           .untrusted("frame", atMost: maxFrameBytes) { frameText($0.frame) },
-        ], isCut: frames.count < all
-      ) { "\($0) of \(all) frames shown, the innermost first; \(rest)" }
+        ], isCut: frames.count < all,
+        cut: { "\($0) of \(all) frames shown, the innermost first" }, rest: rest)
     }
   }
+}
+
+/// The first exceptions of a report and the last, the root of their chain where all of it was sent, `limit` at the most, each with its number in the
+/// chain as it was sent.
+public func shownExceptions(of resolved: Resolved, atMost limit: Int) -> [(
+  number: Int, thrown: Thrown
+)] {
+  var number = 0
+  let numbered = resolved.exceptions.map { thrown in
+    number += thrown.causesLeftOut + 1
+    return (number: number, thrown: thrown)
+  }
+  return numbered.count > limit ? numbered.prefix(limit - 1) + numbered.suffix(1) : numbered
+}
+
+/// How many causes and frames of the report are not kept, and of which exceptions, those its answer shows; nil where all are.
+func notKept(of resolved: Resolved) -> String? {
+  let causes =
+    resolved.causesLeftOut > 0
+    ? [
+      "\(resolved.causesLeftOut) of its \(resolved.exceptionCount) exceptions, those right before the last, are past what "
+        + "vigil reads of a report, and no count here has their frames"
+    ] : []
+  let words = causes + (framesNotKept(of: resolved).map { [$0] } ?? [])
+  return words.isEmpty ? nil : words.joined(separator: "; ")
+}
+
+/// Which frames `framesLeftOut` counts, after their number.
+public let framesNotInAReadReport =
+  "the outermost of an exception past what vigil keeps, or ones whose line does not read as a frame, are not in the read report that vigil "
+  + "keeps"
+
+private func framesNotKept(of resolved: Resolved) -> String? {
+  guard resolved.framesLeftOut > 0 else { return nil }
+  let shown = shownExceptions(of: resolved, atMost: maxReportAnswerExceptions).filter {
+    $0.thrown.framesLeftOut > 0
+  }
+  let others = resolved.framesLeftOut - shown.reduce(0) { $0 + $1.thrown.framesLeftOut }
+  let ofEach =
+    shown.map { "\($0.thrown.framesLeftOut) of exception \($0.number)" }
+    + (others > 0 ? ["\(others) of those not shown"] : [])
+  return
+    "\(resolved.framesLeftOut) of its \(resolved.frameCount) frames, \(framesNotInAReadReport), and a symbol file that only they lacked is not named: \(ofEach.joined(separator: ", "))"
 }
 
 /// A body in parts of at most `maxBodyPartBytes`, each ended at a line's end where it holds one.

@@ -29,7 +29,8 @@ private func lever(in folder: URL) -> (file: URL, setting: String) {
       let reasons = try server.journal().filter { $0.contains(#""path":"/health""#) }
       #expect(reasons.count == 1, "\(reasons)")
       #expect(reasons.first?.contains(#""msg":"api: unexpected""#) == true, "\(reasons)")
-      #expect(reasons.first?.contains("failingByLever") == true, "\(reasons)")
+      #expect(
+        reasons.first?.contains("the tests' lever DATABASE_FAILS_WHILE") == true, "\(reasons)")
       try FileManager.default.removeItem(at: lever.file)
       try server.clock.advance(seconds: 1)
       #expect(try await server.send(.get, "/health").status == 200)
@@ -50,7 +51,7 @@ private func lever(in folder: URL) -> (file: URL, setting: String) {
       let lines = try server.journal().filter { $0.contains(#""path":"/v1/SendRecords""#) }
       #expect(lines.count == 1, "\(lines)")
       #expect(lines.first?.contains(#""msg":"api: unexpected""#) == true, "\(lines)")
-      #expect(lines.first?.contains("failingByLever") == true, "\(lines)")
+      #expect(lines.first?.contains("the tests' lever DATABASE_FAILS_WHILE") == true, "\(lines)")
     }
   }
 }
@@ -67,16 +68,19 @@ private func lever(in folder: URL) -> (file: URL, setting: String) {
       let failed = try await server.send(.get, "/api/v1/status", headers: agent)
       #expect(failed.status == 500)
       #expect(try errors(failed.body).map(\.code) == ["UNEXPECTED_ERROR"])
-      #expect(!String(decoding: failed.body, as: UTF8.self).contains("failingByLever"))
+      #expect(
+        !String(decoding: failed.body, as: UTF8.self).contains(
+          "the tests' lever DATABASE_FAILS_WHILE"))
       // the cause is the journal's
       let causes = try server.journal().filter {
-        $0.contains(#""msg":"api: unexpected""#) && $0.contains("failingByLever")
+        $0.contains(#""msg":"api: unexpected""#)
+          && $0.contains("the tests' lever DATABASE_FAILS_WHILE")
       }
       #expect(causes.count == 1, "\(causes)")
       try await waitForJournal(server, #""msg":"verify: stopped""#)
       // a failure of the server's is found by its level, whatever its msg
       let failures = try server.journal().filter {
-        $0.contains("failingByLever") && !$0.contains(#""level":"error""#)
+        $0.contains("the tests' lever DATABASE_FAILS_WHILE") && !$0.contains(#""level":"error""#)
       }
       #expect(failures.isEmpty, "\(failures)")
       try FileManager.default.removeItem(at: lever.file)
@@ -103,7 +107,7 @@ private func lever(in folder: URL) -> (file: URL, setting: String) {
       #expect(lines.count == 1, "\(lines)")
       #expect(lines.first?.contains(#""msg":"api: unexpected""#) == true, "\(lines)")
       #expect(lines.first?.contains(#""method":"POST""#) == true, "\(lines)")
-      #expect(lines.first?.contains("failingByLever") == true, "\(lines)")
+      #expect(lines.first?.contains("the tests' lever DATABASE_FAILS_WHILE") == true, "\(lines)")
       // whose release step it was, as a refused one's line says
       #expect(lines.first?.contains(#""token":"release-step""#) == true, "\(lines)")
       #expect(lines.first?.contains(#""project":"shop""#) == true, "\(lines)")
@@ -170,7 +174,7 @@ private func lever(in folder: URL) -> (file: URL, setting: String) {
       try await waitForJournal(server, #""msg":"worker: stopped""#)
       try await waitForJournal(server, #""msg":"daily: stopped""#)
       let failures = try server.journal().filter {
-        $0.contains("failingByLever") && !$0.contains(#""level":"error""#)
+        $0.contains("the tests' lever DATABASE_FAILS_WHILE") && !$0.contains(#""level":"error""#)
       }
       #expect(failures.isEmpty, "\(failures)")
       #expect(try await server.send(.get, "/health").status == 503)

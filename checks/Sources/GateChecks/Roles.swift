@@ -20,7 +20,7 @@ public enum Role {
   public static let budgetGivers: Set<String> = ["Symbolicate"]
   /// The first labels of WorkBudget's initializers, by which a `.init(…)` with no type beside it is known for one's: an
   /// initializer of the Budget target's WorkBudget with another first label is refused until it is here.
-  static let budgetLabels: Set<String> = ["bytes", "reading", "readingHeld"]
+  static let budgetLabels: Set<String> = ["bytes", "decodingJSON", "reading", "readingHeld"]
   static let budget = "Budget"
   /// The readers of one mangled name, each within the name's own budget, which `readingAName` gives.
   public static let demanglers: Set<String> = ["CxxDemangle", "SwiftDemangle"]

@@ -368,11 +368,22 @@ class RecorderTest {
         recorder.tickNow()
         val batches = lineBatches()
         assertEquals(
-            "each line cut to 65536 characters, a batch sealed once past 1 MiB",
+            "each line cut to 65536 bytes, a batch sealed once past 1 MiB",
             listOf(16, 4),
             batches.map { it.logs.size },
         )
         assertEquals(setOf(65_536), batches.flatMap { it.messages() }.map { it.length }.toSet())
+    }
+
+    /**
+     * vigil takes a message's bytes, not its characters: one of three bytes each is cut to a third.
+     */
+    @Test
+    fun aLongMessageIsCutByItsBytes() {
+        recorder.start()
+        info("購".repeat(30_000))
+        recorder.tickNow()
+        assertEquals(listOf("購".repeat(21_845)), lineBatches().flatMap { it.messages() })
     }
 
     /**

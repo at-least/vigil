@@ -202,7 +202,7 @@ internal class Recorder(
         val crashedAt = text.substringBefore("\n").toLongOrNull() ?: return exit
         return if (atMsOf(exit) >= crashedAt - CLOCK_SLACK_MS) {
             // cut again: a stack an older SDK kept was cut at no bound
-            exit.copy(javaStackTrace = cut(text.substringAfter("\n"), MAX_STACK_CHARS))
+            exit.copy(javaStackTrace = cutBytes(text.substringAfter("\n"), MAX_STACK_BYTES))
         } else {
             exit
         }
@@ -258,7 +258,7 @@ internal class Recorder(
                         LoggedError(
                             at = Instant.fromEpochMilliseconds(at),
                             severity = severity.wire,
-                            message = cut(message, MAX_MESSAGE_CHARS),
+                            message = cutBytes(message, MAX_MESSAGE_BYTES),
                             // the times the site comes until the tick are counted into it there
                             count = 1,
                             site = LogSite.jvm(site),
@@ -375,7 +375,7 @@ internal class Recorder(
 
     /**
      * A throwable's stack rides in the line's message: a line is its message and nothing else, cut
-     * to [MAX_MESSAGE_CHARS].
+     * to [MAX_MESSAGE_BYTES].
      */
     private fun append(
         severity: Severity,
@@ -391,7 +391,7 @@ internal class Recorder(
             LogLine(
                 at = Instant.fromEpochMilliseconds(at),
                 severity = severity.wire,
-                message = cut(text, MAX_MESSAGE_CHARS),
+                message = cutBytes(text, MAX_MESSAGE_BYTES),
                 attributes = attributes,
                 traceID = inside?.traceID,
                 spanID = inside?.spanID,
@@ -582,10 +582,10 @@ internal class Recorder(
         const val MAX_RUNNING_OPERATIONS = 100
         /**
          * A launch's lines are sealed once they pass this, so a batch of them, its last line at
-         * most [MAX_MESSAGE_CHARS] escaped six bytes a character, stays under [BATCH_LIMIT_BYTES].
+         * most [MAX_MESSAGE_BYTES] each byte six escaped, stays under [BATCH_LIMIT_BYTES].
          */
         const val SEAL_BYTES = 1L shl 20
-        const val MAX_MESSAGE_CHARS = 64 * 1024
+        const val MAX_MESSAGE_BYTES = 64 * 1024
 
         const val MAX_BACKOFF_MS = 30 * 60 * 1000L
         const val BACKOFF_STEPS = 6
@@ -613,7 +613,7 @@ internal fun keepCrash(dir: File, pid: Long, atMs: Long, throwable: Throwable) {
     try {
         writeAtomically(
             crashFile(dir, pid),
-            "$atMs\n${cut(throwable.stackTraceToString(), MAX_STACK_CHARS)}".toByteArray(),
+            "$atMs\n${cutBytes(throwable.stackTraceToString(), MAX_STACK_BYTES)}".toByteArray(),
         )
     } catch (e: IOException) {
         System.err.println("vigil could not keep the crash's stack: $e")
@@ -621,7 +621,7 @@ internal fun keepCrash(dir: File, pid: Long, atMs: Long, throwable: Throwable) {
 }
 
 /**
- * The most characters of a kept stack: escaped, it fits beside [MAX_TRACE_BYTES] of trace in base64
- * in one exit record's batch.
+ * The most bytes of a kept stack: escaped, it fits beside [MAX_TRACE_BYTES] of trace in base64 in
+ * one exit record's batch.
  */
-internal const val MAX_STACK_CHARS = 128 * 1024
+internal const val MAX_STACK_BYTES = 128 * 1024

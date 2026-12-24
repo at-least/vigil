@@ -27,7 +27,7 @@ func exit(
 
 /// `Reports.read` within the budget of the body's size, as the worker reads it.
 func readReport(_ kind: ReportKind, body: Data) throws(Unresolved) -> SentReport {
-  var budget = WorkBudget(reading: body.count)
+  var budget = WorkBudget(decodingJSON: body.count)
   return try Reports.read(kind, body: body, budget: &budget)
 }
 
@@ -108,6 +108,63 @@ let stack = """
   #expect(try readANR(dump, budget: &budget)?.frames.count == maxFramesPerException)
 }
 
+/// What a bound leaves out is counted where it stood: an exception's own lines, those its `... N more` stands for, a dump's.
+@Test func theFramesPastAnExceptionsBoundAreCounted() throws {
+  var budget = WorkBudget(reading: 1 << 20)
+  let deep = frameLines(0..<maxFramesPerException + 5)
+  let trace =
+    "java.lang.Error\n" + deep + "Caused by: java.lang.Error\n" + frameLines(3_000..<3_002)
+    + "\t... \(maxFramesPerException) more\nCaused by: java.lang.Error\n"
+    + frameLines(3_000..<3_001)
+    + "\t... 99999999999999999999 more\n"
+  let read = try readStackTrace(trace, budget: &budget)
+  #expect(read.map(\.frames.count) == [maxFramesPerException, 2, 1])
+  // a cause has no more frames in common with the one before it than that one has
+  #expect(read.map(\.framesLeftOut) == [5, maxFramesPerException, maxFramesPerException + 2])
+  let dump =
+    "\"main\" prio=5\n"
+    + String(repeating: "  at a.B.c(B.kt:1)\n", count: maxFramesPerException + 5) + "\n"
+    + "\"other\" prio=5\n  at a.B.c(B.kt:1)\n"
+  #expect(try readANR(dump, budget: &budget)?.framesLeftOut == 5)
+}
+
+/// The root of a chain past the bound is read, its frames copied from the cause before it, which is not kept.
+@Test func theRootOfAChainPastItsBoundIsReadAndTheCausesBeforeItCounted() throws {
+  for past in [0, 1, 7] {
+    let causes = (1...maxCauses + past).map { cause in
+      "Caused by: app.shop.E\(cause)\n" + frameLines(100 + cause..<101 + cause) + "\t... 2 more\n"
+    }
+    let trace = "app.shop.E0\n" + frameLines(0..<3) + causes.joined()
+    var budget = WorkBudget(reading: trace.utf8.count)
+    let read = try readStackTrace(trace, budget: &budget)
+    #expect(
+      read.map(\.type) == (0..<maxCauses).map { "app.shop.E\($0)" } + [
+        "app.shop.E\(maxCauses + past)"
+      ])
+    let leftOut = read.map(\.causesLeftOut)
+    #expect(leftOut == Array(repeating: 0, count: maxCauses) + [past])
+    let own = try framesRead(
+      frameLines(100 + maxCauses + past..<101 + maxCauses + past), causes: [])
+    let shared = try framesRead(frameLines(1..<3), causes: [])
+    #expect(read.last?.frames == own[0] + shared[0])
+  }
+}
+
+/// Of the causes that are not kept one may lack its outermost frames, and the one after it have all of its own: the root copies
+/// from that one still.
+@Test func theRootCopiesItsFramesThoughACauseThatIsNotKeptLacksItsOwn() throws {
+  let whole = Array(repeating: frameLines(0..<3), count: maxCauses)
+  let causes =
+    whole + [
+      frameLines(0..<1) + "\t... 9 more\n", frameLines(10..<13),
+      frameLines(20..<21) + "\t... 2 more\n",
+    ]
+  let read = try framesRead(frameLines(0..<3), causes: causes)
+  #expect(read.count == maxCauses + 1)
+  let expected = try framesRead(frameLines(20..<21) + frameLines(11..<13), causes: [])
+  #expect(read.last == expected[0])
+}
+
 /// The frame lines of the numbers `places`, each of another method and of 65 bytes.
 private func frameLines(_ places: Range<Int>) -> String {
   places.map { place in
@@ -176,6 +233,21 @@ func aCauseCopiesNoFrameOfAnExceptionWithAFrameLineThatDoesNotRead(place: Int) t
   let read = try framesRead(lines.joined(), causes: [one + "\t... 2 more\n", one])
   #expect(read.map(\.count) == [2, 1, 1])
   #expect(try read[1] == framesRead(one, causes: [])[0])
+}
+
+/// A line that begins as a frame's and does not read as one is a frame of its exception, or of the main thread, all the same.
+@Test func aFrameLineThatDoesNotReadIsCounted() throws {
+  var budget = WorkBudget(reading: 1 << 20)
+  let read = try readStackTrace(
+    "java.lang.Error\n" + frameLines(0..<1)
+      + "\tat a frame of no kind\nCaused by: java.lang.Error\n"
+      + frameLines(1..<2) + "\t... 9 more\n", budget: &budget)
+  // the cause's `... 9 more` stands for no more than the two that the exception before it has
+  #expect(read.map(\.framesLeftOut) == [1, 2])
+  let dump =
+    "\"main\" prio=5\n  at a.B.c(B.kt:1)\n  - locked <0x1> (a B)\n  at a frame of no kind\n\n"
+    + "\"other\" prio=5\n  at a frame of no kind\n"
+  #expect(try readANR(dump, budget: &budget)?.framesLeftOut == 1)
 }
 
 /// Where the copies of `... N more` stop is told by the frame lines alone: the same fault with a longer message has the same
@@ -349,19 +421,23 @@ private let numbersNoFieldHolds = [
   #expect(read.frames == [frame(offset: .max)])
   let odd = try readPayload(Crafted.metricKitPayload(frames: 1, offset: "9007199254740993"))
   #expect(odd?.frames == [frame(offset: 9_007_199_254_740_993)])
+  // a fraction past the digits that a Decimal holds is not seen
+  let fraction = "1." + String(repeating: "0", count: 38) + "1"
+  let whole = try readPayload(Crafted.metricKitPayload(frames: 1, offset: fraction))
+  #expect(whole?.frames == [frame(offset: 1)])
 }
 
 /// A crash is told without its signal, its exception's type or another thread, where the payload has one that cannot be
-/// read.
+/// read, and says which of the first two it was.
 @Test(arguments: numbersNoFieldHolds + ["-9223372036854775809", #""11""#])
 func aFieldThatCannotBeReadIsLostAlone(_ number: String) throws {
   let noSignal = try readPayload(Crafted.metricKitPayload(frames: 1, signal: number))
   #expect(noSignal?.type == "EXC_BAD_ACCESS")
-  #expect(noSignal?.message == nil)
+  #expect(noSignal?.message == "signal not read")
   #expect(noSignal?.frames == [frame(offset: 1)])
   let noType = try readPayload(Crafted.metricKitPayload(frames: 1, exceptionType: number))
   #expect(noType?.type == "crash")
-  #expect(noType?.message == "SIGSEGV")
+  #expect(noType?.message == "exceptionType not read: SIGSEGV")
   #expect(noType?.frames == [frame(offset: 1)])
   let otherThread =
     #"{"callStackRootFrames":[{"binaryName":"App","offsetIntoBinaryTextSegment":\#(number)}]},"#
@@ -377,6 +453,37 @@ func aFieldThatCannotBeReadIsLostAlone(_ number: String) throws {
 func aPayloadWhoseCrashedThreadCannotBeReadIsUnread(_ number: String) {
   #expect(throws: Unresolved.notAMetricKitPayload) {
     try readPayload(Crafted.metricKitPayload(frames: 1, offset: number))
+  }
+}
+
+/// Ingest stored it under the release that sent it, whose crash it may not be.
+@Test func aCrashWhoseReleaseCannotBeReadIsNoCrash() throws {
+  func crash(version: String) -> Data {
+    Data(
+      #"{"crashDiagnostics":[{"diagnosticMetaData":{"signal":11,"appVersion":\#(version),"appBuildVersion":"7"}},7]}"#
+        .utf8)
+  }
+  let read = try readReport(.metricKitDiagnostic, body: crash(version: #""1.0""#))
+  #expect(read.exceptions.first?.message == "SIGSEGV")
+  #expect(throws: Unresolved.notAMetricKitPayload) {
+    try readReport(.metricKitDiagnostic, body: crash(version: "1.0"))
+  }
+}
+
+/// What the decoder holds of a payload is drawn, and the budget of a payload has it: the longest that a batch can bring is
+/// read as the shortest is, the worker holding what it takes for one report at a time.
+@Test func thePayloadOfAWholeBatchIsRead() throws {
+  func payload(of count: Int) -> Data {
+    let (head, tail) = (#"{"crashDiagnostics":[{}],"padding":""#, #""}"#)
+    return Data(
+      (head + String(repeating: "a", count: count - head.utf8.count - tail.utf8.count) + tail).utf8)
+  }
+  #expect(
+    try readReport(.metricKitDiagnostic, body: payload(of: batchLimitBytes)).outcome == .crash)
+  let short = payload(of: 100)
+  var budget = WorkBudget(bytes: 100 * bytesPerJSONByteDecoded - 1, steps: maxSteps)
+  #expect(throws: Unresolved.tooMuchWork) {
+    try Reports.read(.metricKitDiagnostic, body: short, budget: &budget)
   }
 }
 
@@ -457,13 +564,13 @@ private let innermost = #"{"binaryName":"App","offsetIntoBinaryTextSegment":1}"#
   let jvm = LoggedError(
     atMilliseconds: 1, severity: .error, message: "x", count: 1,
     site: .jvm(
-      (0..<12).map { (index: Int) in
+      (0..<3).map { (index: Int) in
         LoggedError.JVMFrame(
           className: "a.b", method: "m\(index)", file: "r8-map-id-d4", line: index)
       }))
   let frames = try readReport(.loggedError, body: try JSONEncoder().encode(jvm)).exceptions
     .flatMap(\.frames)
-  #expect(frames.count == 8)
+  #expect(frames.count == 3)
   #expect(
     frames.first
       == .java(SentJavaFrame(className: "a.b", method: "m0", file: "r8-map-id-d4", line: 0)))

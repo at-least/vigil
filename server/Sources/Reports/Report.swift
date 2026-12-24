@@ -9,6 +9,8 @@ public struct SentReport: Equatable, Sendable {
   public var unreadTrace: UnreadTrace?
   /// The exception thrown, then each cause, nearest first; none for a report that is no error.
   public var exceptions: [SentException]
+  /// The frames whose binary's id has the form of none, which stand as those of a binary without one.
+  public var debugIDsLeftOut = 0
 }
 
 public struct SentException: Equatable, Sendable {
@@ -16,6 +18,10 @@ public struct SentException: Equatable, Sendable {
   public var message: String?
   /// Innermost first.
   public var frames: [SentFrame]
+  /// How many more it has, that a bound of its reader left out or whose line does not read as a frame.
+  public var framesLeftOut = 0
+  /// How many causes stand between the exception before it and it that are not read.
+  public var causesLeftOut = 0
 }
 
 public enum SentFrame: Equatable, Sendable {
@@ -56,7 +62,7 @@ public func read(_ kind: ReportKind, body: Data, budget: inout WorkBudget) throw
     }
     return try read(exit, budget: &budget)
   case .metricKitDiagnostic:
-    return try readDiagnostic(body)
+    return try readDiagnostic(body, budget: &budget)
   case .loggedError:
     guard let logged = try? JSONDecoder().decode(LoggedError.self, from: body) else {
       throw .notALoggedError

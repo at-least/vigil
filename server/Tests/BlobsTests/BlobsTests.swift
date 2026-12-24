@@ -1,9 +1,18 @@
+import Dispatch
 import Domain
 import Foundation
+import Synchronization
 import Testing
 import VigilHarness
 
 @testable import Blobs
+
+extension Blobs {
+  /// Writes one body, and waits for it here.
+  fileprivate func write(_ bytes: Data, to key: BlobKey) throws {
+    try writeOnThisThread(unnamed: [(key: key, bytes: bytes)])
+  }
+}
 
 @Test func aDatedKeyNamesItsHourInUTC() {
   // 2026-12-10T21:59:00.123456Z
@@ -28,17 +37,82 @@ import VigilHarness
   }
 }
 
-@Test func aBodyIsReadAsWrittenAndLeavesNoTemporaryFile() async throws {
+@Test func aBodyIsReadAsWrittenAndStandsAlone() async throws {
   try await withFolder { root in
     let blobs = Blobs(root: root)
     let key = BlobKey(rawValue: "reports/1/2026/12/10/21/b1")
-    try blobs.write(Data("first".utf8), to: key)
-    try blobs.write(Data("second, longer".utf8), to: key)
-    #expect(try blobs.read(key) == Data("second, longer".utf8))
-    #expect(try blobs.readBytes(key) == Array("second, longer".utf8))
-    #expect(try blobs.size(of: key) == 14)
+    try blobs.write(Data("a body".utf8), to: key)
+    #expect(try blobs.read(key) == Data("a body".utf8))
+    #expect(try blobs.readBytes(key) == Array("a body".utf8))
+    #expect(try blobs.size(of: key) == 6)
     let folder = blobs.url(of: key).deletingLastPathComponent().path
     #expect(try FileManager.default.contentsOfDirectory(atPath: folder) == ["b1"])
+  }
+}
+
+/// Whoever has an app may send batches without end, each of whose flushes takes milliseconds: they stand before one another
+/// alone, and before no server's, whose SDK gives a request up.
+@Test func aServersBodiesWaitForNoApps() async throws {
+  try await withFolder { root in
+    let blobs = Blobs(root: root)
+    func body(_ name: String) -> [(key: BlobKey, bytes: Data)] {
+      [(key: BlobKey(rawValue: "reports/1/2026/12/10/21/\(name)"), bytes: Data("b".utf8))]
+    }
+    let isAppsHeld = DispatchSemaphore(value: 0)
+    blobs.writing(by: .app).async { isAppsHeld.wait() }
+    let app = Task { try await blobs.write(unnamed: body("app"), by: .app) }
+    let server = Task { try await blobs.write(unnamed: body("server"), by: .server) }
+    let isWritten = try await becomesTrue { blobs.exists(body("server")[0].key) }
+    let isAppsWritten = blobs.exists(body("app")[0].key)
+    isAppsHeld.signal()
+    _ = await (app.result, server.result)
+    #expect(isWritten)
+    #expect(!isAppsWritten)
+    #expect(blobs.exists(body("app")[0].key))
+  }
+}
+
+/// A batch's bodies stand in the folder of their hour: it is flushed once, after the last of them, and not once for each.
+@Test func theBodiesOfABatchFlushTheirFolderOnce() async throws {
+  try await withFolder { root in
+    let blobs = Blobs(root: root)
+    let bodies = (0..<40).map {
+      (key: BlobKey(rawValue: "reports/1/2026/12/10/21/b\($0)"), bytes: Data("body \($0)".utf8))
+    }
+    let first = (key: BlobKey(rawValue: "reports/1/2026/12/10/21/first"), bytes: Data())
+    // the folders on the way are made, and flushed, with the first
+    try blobs.writeOnThisThread(unnamed: [first])
+    let flushed = Mutex<[(folder: String, files: Int)]>([])
+    try $folderFlushed.withValue({ folder in
+      let files = (try? FileManager.default.contentsOfDirectory(atPath: folder).count) ?? -1
+      flushed.withLock { $0.append((folder, files)) }
+    }) {
+      try blobs.writeOnThisThread(unnamed: bodies)
+    }
+    let seen = flushed.withLock { $0 }
+    #expect(seen.map(\.files) == [41])
+    #expect(seen.first?.folder.hasSuffix("reports/1/2026/12/10/21") == true)
+    for body in bodies {
+      #expect(try blobs.read(body.key) == body.bytes)
+    }
+  }
+}
+
+/// A body that cannot be written takes those of its batch with it: a full disk would else fill further with each time that
+/// the batch is sent again.
+@Test func aBatchsBodiesThatCannotAllBeWrittenLeaveNoFile() async throws {
+  try await withFolder { root in
+    let blobs = Blobs(root: root)
+    let folder = "reports/1/2026/12/10/21"
+    // a folder stands where the third goes
+    try FileManager.default.createDirectory(
+      at: root.appending(path: "\(folder)/b2"), withIntermediateDirectories: true)
+    let bodies = (0..<4).map {
+      (key: BlobKey(rawValue: "\(folder)/b\($0)"), bytes: Data("body".utf8))
+    }
+    await #expect(throws: CocoaError.self) { try await blobs.write(unnamed: bodies, by: .app) }
+    #expect(
+      try FileManager.default.contentsOfDirectory(atPath: root.appending(path: folder).path) == [])
   }
 }
 
@@ -48,7 +122,7 @@ import VigilHarness
     let blobs = Blobs(root: root)
     let key = BlobKey(rawValue: "symbols/1/elf/long")
     let body = (0..<(5 << 19 + 7)).map { UInt8(truncatingIfNeeded: $0 &* 31 >> 3) }
-    try blobs.write(body, to: key)
+    try blobs.write(Data(body), to: key)
     #expect(try blobs.readBytes(key) == body)
   }
 }
@@ -57,9 +131,14 @@ import VigilHarness
   try await withFolder { root in
     let blobs = Blobs(root: root)
     let key = BlobKey(rawValue: "reports/none")
-    #expect(throws: (any Error).self) { try blobs.read(key) }
-    #expect(throws: (any Error).self) { try blobs.readBytes(key) }
-    #expect(throws: (any Error).self) { try blobs.size(of: key) }
+    func thrown(_ read: () throws -> Void) -> CocoaError.Code? {
+      #expect(throws: CocoaError.self) { try read() }?.code
+    }
+    let ofReads = [
+      thrown { _ = try blobs.read(key) }, thrown { _ = try blobs.readBytes(key) },
+      thrown { _ = try blobs.size(of: key) },
+    ]
+    #expect(ofReads == Array(repeating: .fileReadNoSuchFile, count: 3))
   }
 }
 
@@ -99,18 +178,6 @@ import VigilHarness
   }
 }
 
-@Test func aWriteThatFailsLeavesNoTemporaryFile() async throws {
-  try await withFolder { root in
-    let blobs = Blobs(root: root)
-    let key = BlobKey(rawValue: "symbols/1/elf/abc")
-    // a folder with a file in it stands where the body goes, so the rename over it fails
-    try blobs.write(Data(), to: BlobKey(rawValue: "symbols/1/elf/abc/inside"))
-    #expect(throws: RenameFailed.self) { try blobs.write(Data("a symbol file".utf8), to: key) }
-    let folder = blobs.url(of: key).deletingLastPathComponent().path
-    #expect(try FileManager.default.contentsOfDirectory(atPath: folder) == ["abc"])
-  }
-}
-
 @Test func theSymbolFilesThatNoRowNamesAreDeletedAndNoOther() async throws {
   try await withFolder { root in
     let blobs = Blobs(root: root)
@@ -120,14 +187,14 @@ import VigilHarness
     )
     let report = BlobKey(rawValue: "reports/1/2026/12/10/21/b1")
     try blobs.write(Data(), to: report)
+    // no folder of a project, so none of vigil's: it is neither deleted nor told of
+    let stray = BlobKey(rawValue: "symbols/notes.txt")
+    try blobs.write(Data(), to: stray)
     let said = try deleteSymbolFiles(blobs) { $0 == named }
     #expect(said == ["1"])
     #expect(blobs.exists(named))
     #expect(!blobs.exists(unnamed))
-    // the folder of a project that has none left goes too
-    let folders = try FileManager.default.contentsOfDirectory(
-      atPath: root.appending(path: "symbols").path)
-    #expect(folders == ["1"])
+    #expect(blobs.exists(stray))
     // a dated body goes with its day
     #expect(blobs.exists(report))
     let ofNoFolder = Blobs(root: root.appending(path: "none"))
@@ -174,7 +241,7 @@ private func deleteSymbolFiles(_ blobs: Blobs, unless isNamed: (BlobKey) throws 
     let project = ProjectID(rawValue: 1)
     _ = try blobs.newSymbolFile(of: project)
     let said = try deleteSymbolFiles(blobs) { _ in
-      try blobs.deleteSymbolFiles(of: project)
+      _ = try blobs.deleteSymbolFiles(of: project)
       return false
     }
     #expect(said == ["1"])
@@ -200,20 +267,77 @@ private func deleteSymbolFiles(_ blobs: Blobs, unless isNamed: (BlobKey) throws 
     try writeBodies()
     try await withThrowingTaskGroup { group in
       group.addTask { for upload in uploads.reversed() { upload.discard() } }
-      group.addTask { try blobs.deleteSymbolFiles(of: project) }
+      group.addTask { _ = try blobs.deleteSymbolFiles(of: project) }
       try await group.waitForAll()
       group.addTask { for body in bodies.reversed() { try blobs.delete(body) } }
-      group.addTask { try blobs.deleteDatedBodies(of: project) }
+      group.addTask { _ = try blobs.deleteDatedBodies(of: project) }
       try await group.waitForAll()
       try writeBodies()
       group.addTask { try blobs.deleteDays(before: 1) {} }
-      group.addTask { try blobs.deleteDatedBodies(of: project) }
+      group.addTask { _ = try blobs.deleteDatedBodies(of: project) }
       try await group.waitForAll()
     }
     let left = try ["symbols", "reports"].flatMap {
       try FileManager.default.contentsOfDirectory(atPath: root.appending(path: $0).path)
     }
     #expect(left == [])
+  }
+}
+
+/// What a link leads to may be another project's, and nobody knows whether a disk is mounted there: a project's folder that is
+/// one deletes nothing, and so does a link in one, which a deletion comes to.
+@Test func aProjectsFilesAreDeletedThroughNoLink() async throws {
+  try await withFolder { root in
+    let blobs = Blobs(root: root)
+    let files = FileManager.default
+    let (linked, holding) = (ProjectID(rawValue: 1), ProjectID(rawValue: 2))
+    let elsewhere = BlobKey(rawValue: "elsewhere/kept")
+    try blobs.write(Data(), to: elsewhere)
+    let target = root.appending(path: "elsewhere")
+    func thrown(by delete: () throws -> Void) -> FolderIsALink? {
+      #expect(throws: FolderIsALink.self) { try delete() }
+    }
+    for folder in ["reports", "symbols"] {
+      let ofHolding = root.appending(path: "\(folder)/2")
+      try files.createDirectory(at: ofHolding, withIntermediateDirectories: true)
+      try files.createSymbolicLink(
+        at: ofHolding.appending(path: "link"), withDestinationURL: target)
+      let link = root.appending(path: "\(folder)/1")
+      try files.createSymbolicLink(at: link, withDestinationURL: target)
+      let met = thrown { try blobs.checkForLinks(of: linked) }
+      #expect(met == FolderIsALink(path: link.path, target: target.path))
+      func delete(_ project: ProjectID) throws {
+        _ =
+          folder == "reports"
+          ? try blobs.deleteDatedBodies(of: project) : try blobs.deleteSymbolFiles(of: project)
+      }
+      let paths = [linked, holding].map { project in thrown { try delete(project) }?.path }
+      #expect(paths == [link.path, ofHolding.appending(path: "link").path])
+      try files.removeItem(at: link)
+    }
+    #expect(blobs.exists(elsewhere))
+    try blobs.checkForLinks(of: linked)
+  }
+}
+
+/// An empty folder that stays ends nothing: what is beside it goes, and it is told with why in the system's words.
+@Test func anEmptyFolderThatCannotBeDeletedIsToldAndTheRestGoes() async throws {
+  try await withFolder { root in
+    let blobs = Blobs(root: root)
+    let files = FileManager.default
+    let project = ProjectID(rawValue: 1)
+    let days = [0, 400].map { Timestamp(rawValue: $0 * 86_400_000_000) }
+    for day in days {
+      try blobs.write(Data(), to: .dated(.reports, project: project, at: day, name: "body"))
+    }
+    let held = root.appending(path: "reports/1/1970").path
+    try files.setAttributes([.posixPermissions: 0o555], ofItemAtPath: held)
+    defer { try? files.setAttributes([.posixPermissions: 0o755], ofItemAtPath: held) }
+    let left = try blobs.deleteDatedBodies(of: project)
+    #expect(left == [FolderNotDeleted(path: "\(held)/01", errno: EACCES)])
+    #expect(left.map(\.why) == ["Permission denied (errno 13)"])
+    #expect(
+      try files.contentsOfDirectory(atPath: root.appending(path: "reports/1").path) == ["1970"])
   }
 }
 

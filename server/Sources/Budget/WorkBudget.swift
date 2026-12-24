@@ -23,6 +23,17 @@ public struct WorkBudget: Sendable {
       steps: min(maxSteps, saturating(baseSteps, plus: count, times: stepsPerByteRead)))
   }
 
+  /// The budget of reading `count` bytes of JSON, as a report's body is, that JSONDecoder decodes whole: what it holds of
+  /// them (`bytesPerJSONByteDecoded`) in place of `bytesPerByteRead`. The longest that a batch can bring, 5 MiB, takes 160
+  /// MiB to decode, which the worker holds for one report at a time and before it reads a symbol file. Ingest decodes a
+  /// MetricKit payload too, to read its release and to count it on a full day, one at a time of all that its calls bring
+  /// (Service's `PayloadDecoder`).
+  public init(decodingJSON count: Int) {
+    self.init(
+      bytes: min(maxBytes, saturating(baseBytes, plus: count, times: bytesPerJSONByteDecoded)),
+      steps: WorkBudget(reading: count).stepsLimit)
+  }
+
   /// The budget of reading `count` bytes that are held while they are read, as an upload's body is: they and what is made
   /// of them hold no more than `sharing` together.
   public init(readingHeld count: Int, sharing: Int) {
@@ -95,7 +106,7 @@ public struct TooMuchWork: Error, Equatable, Sendable, CustomStringConvertible {
   }
 }
 
-/// What any input may spend, whatever its size: the work a reader does once, and a small report's lookups.
+/// What any input may spend, whatever its size: the work a reader does once, and all the bytes that a report's lookups may.
 public let baseBytes = 64 << 20
 public let baseSteps = 16 << 20
 /// What each byte read may spend beyond the base. The native fixtures under server/testdata hold at most 6.1 bytes and
@@ -141,6 +152,11 @@ public func inTable<Key, Value>(_: Key.Type, _: Value.Type) -> Int {
 
 /// What a string or an array holds on the heap beside its elements.
 public let bytesPerObject = 32
+
+/// What a string of `count` bytes holds: up to 15 bytes lie in the string itself, and are drawn as they are scanned.
+public func inString(_ count: Int) -> Int {
+  count > 15 ? bytesPerObject + count : count
+}
 
 /// What JSONDecoder holds at its most for each byte of the JSON it decodes: measured on 10 MB of one header of a mapping,
 /// 28 bytes where it is an object of numbers, 25 an array of them, 15 an array of arrays or of strings.

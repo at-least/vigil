@@ -1,4 +1,5 @@
 public import AgentAnswers
+import Brief
 public import Domain
 import Findings
 public import Foundation
@@ -9,7 +10,8 @@ import Store
 public enum VerbRefusal: Error, Equatable, Sendable {
   /// The id names no finding.
   case noFinding(String)
-  /// The id is a project's setup item, which no verb moves: it leaves the list once it has no gap.
+  /// The id is a project's setup item, which no verb moves: it leaves the list once it has no gap
+  /// and no release of its project is full.
   case setupItem(slug: String)
   case refused(Refusal)
   case databaseLost(DatabaseLost)
@@ -17,7 +19,7 @@ public enum VerbRefusal: Error, Equatable, Sendable {
 }
 
 extension Service {
-  /// What an agent can start now (open findings, and each project's setup item while it has a gap),
+  /// What an agent can start now (open findings, and each project's setup item while it has a gap or a full release),
   /// or with `all` every finding beside the setup items: the findings after `after`, at most `limit`, and the setup
   /// items once no finding is left.
   public func workList(all: Bool, after: FindingID?, limit: Int, now: Timestamp)
@@ -27,11 +29,11 @@ extension Service {
       let found = try tx.findings(all: all, after: after, limit: limit + 1)
       let projects = try tx.projects()
       let isCut = found.count > limit
+      let standing = try standingLines(
+        tx, of: try projects.map { try withNewestDeploys($0, tx) }, now: now)
       return WorkAnswer(
         isOfAll: all, after: after,
-        statusLines: try standingLines(
-          tx, of: try projects.map { try withNewestDeploys($0, tx) }, now: now
-        ).count,
+        statusLines: standing.lines.count,
         findings: try found.prefix(limit).map { finding, project in
           guard let service = try tx.serviceName(finding.serviceID) else {
             throw QueryRefusal.storage(
@@ -47,9 +49,7 @@ extension Service {
             id: finding.id, project: project, service: service, evidence: finding.evidence,
             state: finding.state, title: title, openedAt: finding.openedAt)
         }, isCut: isCut,
-        setup: isCut
-          ? []
-          : try projects.map { ($0.slug, try setupGaps(of: $0.id, tx).count) }.filter { $0.1 > 0 })
+        setup: isCut ? [] : setupItems(of: standing.lines), releasesUnread: standing.unread)
     }
   }
 
@@ -138,13 +138,60 @@ private func move(
   return state
 }
 
-/// The project's setup gaps, from its production releases and its declared symbol-less binaries as they are now.
-func setupGaps(of project: ProjectID, _ tx: ReadTx) throws -> [Gap] {
+/// The projects that have a setup item, by the lines that `status` answers of them, so that the two agree: with the gaps of a
+/// `setupGap`, or with none where a release that holds the most of debug ids is all there is.
+func setupItems(of lines: [StatusLine]) -> [WorkAnswer.SetupItem] {
+  var items: [WorkAnswer.SetupItem] = []
+  for line in lines {
+    switch line {
+    case .setupGap(let place, let gaps, let isAtLeast):
+      items.removeAll { $0.project == place.project }
+      items.append(.init(project: place.project, gaps: gaps, isAtLeast: isAtLeast))
+    case .tooManyDebugIDs(let place, _):
+      if items.last?.project != place.project {
+        items.append(.init(project: place.project, gaps: 0, isAtLeast: false))
+      }
+    default:
+      continue
+    }
+  }
+  return items
+}
+
+/// The newest production releases of the project's `services` that a call named in the kept days, as they are now, by id,
+/// and each service that has more with how many: a call reads them once and hands them on.
+func newestReleases(
+  of project: ProjectID, services: [ServiceID], _ tx: ReadTx, now: Timestamp
+) throws -> (read: [ProductionRelease], unread: [(service: ServiceID, count: Int)]) {
+  var read: [ProductionRelease] = []
+  var unread: [(service: ServiceID, count: Int)] = []
+  let keptFrom = now.day - Int64(keptDays)
+  for service in services {
+    read += try productionReleases(
+      .newest(maxReleasesRead, keptFrom: keptFrom), of: service, project: project, tx, now: now)
+    let count = try tx.releasesUnread(of: service, newest: maxReleasesRead, keptFrom: keptFrom)
+    if count > 0 { unread.append((service, count)) }
+  }
+  return (read.sorted { $0.id.rawValue < $1.id.rawValue }, unread)
+}
+
+/// The `asked` production releases of the service as they are now, each with as many of its missing symbol files as a setup
+/// brief shows, and whether it holds as many debug ids as one may and was named in the last `untrackedWeek`.
+func productionReleases(
+  _ asked: ReleasesAsked, of service: ServiceID, project: ProjectID, _ tx: ReadTx, now: Timestamp
+) throws -> [ProductionRelease] {
+  try tx.productionReleases(
+    asked, of: service, project: project, missing: maxGaps,
+    seenFrom: now.adding(-untrackedWeek).day)
+}
+
+/// The setup gaps of the releases.
+func setupGaps(of releases: [ProductionRelease]) -> Gaps {
   gaps(
-    try tx.productionReleases(project: project).map {
+    releases.map {
       ReleaseFacts(
         service: $0.service, version: $0.version, build: $0.build, isLive: $0.isLive,
-        isRegistered: $0.isRegistered, isReplaced: $0.isReplaced, debugIDs: $0.debugIDs,
-        uploaded: $0.uploaded)
-    }, symbolless: try tx.symbollessBinaries(project: project).map(\.name))
+        isRegistered: $0.isRegistered, isReplaced: $0.isReplaced, missing: $0.missing,
+        lacksMore: $0.lacksMore)
+    })
 }

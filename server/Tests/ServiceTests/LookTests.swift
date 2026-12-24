@@ -23,7 +23,7 @@ private let hour: Int64 = 3_600_000_000
       // the later a deploy was made here, the longer its look is due
       for index in 0..<deploys {
         let app = try tx.ensureService(project: shop, name: "app\(index)").id
-        let release = try tx.release(service: app, version: "1", build: "", debugIDs: [])
+        let release = try tx.ensureRelease(service: app, version: "1", build: "", at: now)
         _ = try tx.makeDeploy(of: release, at: now.adding(-Int64(index) * 60_000_000))
       }
     }
@@ -76,16 +76,20 @@ private let hour: Int64 = 3_600_000_000
     let deploy = try await made.store.write { tx in
       _ = try tx.insertProject(slug: "shop")
       let ios = try tx.ensureService(project: shop, name: "ios").id
-      let before = try tx.release(service: ios, version: "1", build: "", debugIDs: [])
+      let before = try tx.ensureRelease(service: ios, version: "1", build: "", at: now)
       let baseline = try tx.makeDeploy(of: before, at: now.adding(-24 * hour))
       try tx.setVerification(
         .decided(verdict: .inconclusive(reason: .baseline), evidence: nothingSeen, found: .nothing),
         of: baseline)
-      let release = try tx.release(service: ios, version: "2", build: "", debugIDs: [])
+      let release = try tx.ensureRelease(service: ios, version: "2", build: "", at: now)
       let deploy = try tx.makeDeploy(of: release, at: now)
       for id in 1...groups {
-        let group = try tx.group(
-          service: ios, fingerprint: "f\(id)", title: "t", outcome: .loggedError, release: release)
+        let group = try #require(
+          try tx.group(
+            service: ios, fingerprint: "f\(id)", title: "t", outcome: .loggedError,
+            release: release,
+            // a day makes so many
+            at: now.adding(-24 * hour * Int64(id / maxNewGroupsPerDay))))
         // the last made have the most events
         _ = try tx.countErrors(
           id, in: group, release: release, instance: "i", launch: nil, at: now)
@@ -157,7 +161,7 @@ private let hour: Int64 = 3_600_000_000
   try await withService { service, app, _ in
     let release = try await service.store.write { tx in
       let releases = try ["1", "2"].map {
-        try tx.release(service: app, version: $0, build: "", debugIDs: [])
+        try tx.ensureRelease(service: app, version: $0, build: "", at: now)
       }
       let baseline = try tx.makeDeploy(of: releases[0], at: now.adding(-24 * hour))
       try tx.setVerification(
@@ -169,8 +173,10 @@ private let hour: Int64 = 3_600_000_000
     /// Counts `events` of a new group of the outcome in the deployed release.
     func meet(_ fingerprint: String, _ outcome: Outcome, events: Int) async throws -> GroupID {
       try await service.store.write { tx in
-        let group = try tx.group(
-          service: app, fingerprint: fingerprint, title: "t", outcome: outcome, release: release)
+        let group = try #require(
+          try tx.group(
+            service: app, fingerprint: fingerprint, title: "t", outcome: outcome, release: release,
+            at: now))
         _ = try tx.countErrors(
           events, in: group, release: release, instance: "i", launch: nil, at: now)
         return group
@@ -194,6 +200,57 @@ private let hour: Int64 = 3_600_000_000
   }
 }
 
+/// A tester's build met the crash before the release that is watched did, and nobody registered it: once the sweep took it,
+/// the crash is no new error of the watched release, whose commits brought none of it, and the brief says why its first
+/// release is not the first. A deploy that holds its verdict back for a fix alone will not open it, so the daily pass does.
+@Test func aCrashFirstMetInAReleaseThatWasSweptIsNoNewErrorOfTheNext() async throws {
+  try await withService { service, app, _ in
+    let old = now.adding(-60 * 24 * hour)
+    let deploy = try await service.store.write { tx in
+      let baseline = try tx.makeDeploy(
+        of: try tx.register(service: app, version: "1", build: "1", commits: [], at: old), at: old)
+      try tx.setVerification(
+        .decided(verdict: .inconclusive(reason: .baseline), evidence: nothingSeen, found: .nothing),
+        of: baseline)
+      let tested = try tx.ensureRelease(service: app, version: "2-test", build: "1", at: old)
+      let crash = try #require(
+        try tx.group(
+          service: app, fingerprint: "f", title: "t", outcome: .crash, release: tested, at: old))
+      _ = try tx.countErrors(1, in: crash, release: tested, instance: "i", launch: nil, at: old)
+      let release = try tx.register(service: app, version: "2", build: "1", commits: [], at: now)
+      let deploy = try tx.makeDeploy(of: release, at: now)
+      _ = try tx.countErrors(1, in: crash, release: release, instance: "i", launch: nil, at: now)
+      while try tx.sweepPage(
+        eventsBefore: now.adding(-24 * hour), aggregatesBefore: now.adding(-24 * hour),
+        rows: rowsAPage) != nil
+      {}
+      #expect(try !tx.read.hasRelease(service: app, ReleaseName(version: "2-test", build: "1")))
+      return deploy
+    }
+    var looks: [LookedAt] = []
+    try await service.verifyDue(now: now.adding(hour)) { outcome in
+      if case .looked(let one) = outcome { looks.append(one) }
+    }
+    #expect(looks.map(\.opened) == [[]])
+    try await service.store.write { tx in
+      try tx.setVerification(
+        .watching(
+          nextLookAt: now.adding(3 * hour), waitsFor: [FindingID(rawValue: 9)],
+          newErrorsLeftOut: .none, lastLook: nil), of: deploy)
+    }
+    try await service.dailyPass(now: now.adding(2 * hour), did: { _ in }, wentOn: {})
+    let subject = try await service.store.read { tx in
+      try tx.finding(FindingID(rawValue: 1))?.subject
+    }
+    #expect(subject == .group(id: GroupID(rawValue: 1), rule: .untracked))
+    let brief = try await service.brief("1", now: now.adding(2 * hour))
+    #expect(
+      brief.contains(
+        "\nfirst met in a release that is no longer kept; the first kept one is \"2\" (\"1\")\n"),
+      "\(brief)")
+  }
+}
+
 /// A look reads before it takes the writer: the next deploy, made in between, ended the server's window, so the look
 /// judges the window as it ended there and sets no later look of a deploy that is due at once.
 @Test func aDeployMadeBetweenALooksReadAndItsWriteEndsTheWindowItJudges() async throws {
@@ -201,7 +258,7 @@ private let hour: Int64 = 3_600_000_000
     let lookedAt = now.adding(hour)
     let releases = try await service.store.write { tx in
       try ["1", "2", "3"].map {
-        try tx.release(service: server, version: $0, build: "", debugIDs: [])
+        try tx.ensureRelease(service: server, version: $0, build: "", at: now)
       }
     }
     let watched = try await service.store.write { tx in
@@ -230,12 +287,14 @@ private let hour: Int64 = 3_600_000_000
     let lookedAt = now.adding(adoptionDeadline)
     let (deploy, finding) = try await service.store.write { tx in
       let releases = [
-        try tx.release(service: app, version: "1", build: "", debugIDs: []),
+        try tx.ensureRelease(service: app, version: "1", build: "", at: now),
         try tx.register(service: app, version: "2", build: "", commits: [commit], at: now),
       ]
       let baseline = try tx.makeDeploy(of: releases[0], at: now.adding(-24 * hour))
-      let crash = try tx.group(
-        service: app, fingerprint: "f", title: "t", outcome: .crash, release: releases[0])
+      let crash = try #require(
+        try tx.group(
+          service: app, fingerprint: "f", title: "t", outcome: .crash, release: releases[0], at: now
+        ))
       let finding = try tx.openFinding(
         project: shop,
         regression: .newError(
@@ -264,11 +323,13 @@ private let hour: Int64 = 3_600_000_000
 @Test func aBaselineFindsNoneOfItsNewErrors() async throws {
   try await withService { service, app, _ in
     try await service.store.write { tx in
-      let release = try tx.release(service: app, version: "1", build: "", debugIDs: [])
+      let release = try tx.ensureRelease(service: app, version: "1", build: "", at: now)
       _ = try tx.makeDeploy(of: release, at: now)
       for index in 0...maxNamedOfAGroupKind {
-        let group = try tx.group(
-          service: app, fingerprint: "f\(index)", title: "t", outcome: .crash, release: release)
+        let group = try #require(
+          try tx.group(
+            service: app, fingerprint: "f\(index)", title: "t", outcome: .crash, release: release,
+            at: now))
         _ = try tx.countErrors(
           1, in: group, release: release, instance: "i", launch: nil, at: now)
       }
@@ -296,7 +357,7 @@ private let hour: Int64 = 3_600_000_000
     let count = maxNamedOfARule + 2
     let finding = try await service.store.write { tx in
       let releases = try ["1", "2"].map {
-        try tx.release(service: app, version: $0, build: "", debugIDs: [])
+        try tx.ensureRelease(service: app, version: $0, build: "", at: now)
       }
       let baseline = try tx.makeDeploy(of: releases[0], at: now.adding(-24 * hour))
       try tx.setVerification(
@@ -348,7 +409,7 @@ private let hour: Int64 = 3_600_000_000
   try await withService { service, app, _ in
     try await service.store.write { tx in
       for (version, sessions, at) in [("1", 1_000, now.adding(-1)), ("2", 12, now)] {
-        let release = try tx.release(service: app, version: version, build: "", debugIDs: [])
+        let release = try tx.ensureRelease(service: app, version: version, build: "", at: now)
         let deploy = try tx.makeDeploy(of: release, at: at)
         // the window before holds the first release's sessions, whose verdict is none's here
         if version == "1" { try tx.setNextLook(now.adding(30 * 24 * hour), of: deploy) }
@@ -361,7 +422,8 @@ private let hour: Int64 = 3_600_000_000
         for pid in 1...3 {
           let launch = try tx.insertLaunch(
             ReportLaunch(osVersion: "26.1", deviceModel: "d", appBinaries: [], sampledAt: .whole),
-            service: app, release: release, at: now)
+            service: app, release: release, at: now
+          ).id
           _ = try tx.insertReport(
             service: app, release: release, instance: "i", at: now, kind: .androidExit,
             dedupeKey: "\(pid)", loggedAt: nil, blobKey: "r\(pid)", counts: true, launch: launch)

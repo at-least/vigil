@@ -34,7 +34,7 @@ private func said(_ reads: [ReadLine]) -> [String] {
 
 /// What came of a report whose symbol file was built to hold the worker, and of the reports after it.
 private struct WhatCameOfIt {
-  var read: ReadEvent
+  var read: AnsweredReport
   var line: ReadLine
   /// The worker's reads once a second report, of another project, was sent, then those since the server was started
   /// again on the same folder and a third was sent.
@@ -57,7 +57,7 @@ private func send(_ crash: (Int32) -> API.AndroidExit, naming file: Data) async 
       try #require(upload.status == 200)
 
       try await send(server, key: shop, [crash(1)])
-      let read = try await event(server, token: token, 1)
+      let read = try await answeredReport(server, token: token, 1)
       let line = try #require(try await reads(server, 1).first)
 
       try await send(server, key: other, [javaCrash(pid: 2, message: "x")])
@@ -135,7 +135,7 @@ private func whyPastItsBudget(_ line: ReadLine) throws -> Substring {
   #expect(
     why.wholeMatch(
       of:
-        /looking up the report's frames takes more than \d+ bytes, more than a report of its size needs/
+        /looking up the report's frames takes more than \d+ bytes, more than the lookups of any report may hold/
     ) != nil, "\(why)")
   #expect(came.reads == ["worker: symbolicated 1", "worker: symbolicated 2"])
   #expect(came.readsSinceTheRestart == ["worker: symbolicated 3"])

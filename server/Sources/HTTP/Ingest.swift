@@ -225,8 +225,8 @@ struct IngestHandler: OneRPCSignedInHandler {
     -> API.SendRecords.Output
   {
     let plan: IngestPlan
-    do {
-      plan = try Ingest.plan(input)
+    do throws(IngestRefusal) {
+      plan = try await routes.service.plan(input)
     } catch {
       throw .refused(APIError(error))
     }
@@ -237,6 +237,7 @@ struct IngestHandler: OneRPCSignedInHandler {
     } catch {
       switch error {
       case .refused(let refusal): throw .refused(APIError(refusal))
+      case .tooManyNewReleases: throw .refused(tooManyNewReleases(at: time))
       case .unexpected(let error): throw .unexpected(error)
       }
     }
@@ -248,10 +249,20 @@ struct IngestHandler: OneRPCSignedInHandler {
       journal(
         IngestStored(
           project: project.slug, batch: plan.batchID, lines: stored.lines,
-          operations: stored.operations, pastKeep: stored.pastKeep, reports: stored.reports,
-          duplicateReports: stored.duplicateReports, unreadable: plan.unreadable,
+          operations: stored.operations, pastKeep: stored.pastKeep, pastDay: stored.pastDay,
+          pastDayUnread: stored.pastDayUnread.count,
+          pastDayUnreadWhy: stored.pastDayUnread.isEmpty
+            ? nil : Set(stored.pastDayUnread.map(\.rawValue)).sorted(),
+          reports: stored.reports,
+          duplicateReports: stored.duplicateReports,
+          unreadable: plan.unreadable + stored.newReleasesLeftOut,
+          releasesUnread: plan.releasesUnread,
           appBinariesLeftOut: plan.appBinariesLeftOut, deviceTextsCut: plan.deviceTextsCut,
+          attributesLeftOut: plan.attributesLeftOut,
+          debugIDsLeftOut: stored.debugIDsLeftOut,
           session: stored.session, deploy: stored.deploy?.rawValue))
+      journalDayReached(
+        stored.dayReached, project: project, service: plan.service.rawValue, batch: plan.batchID)
     case .alreadyStored:
       journal(IngestAlreadyStored(project: project.slug, batch: plan.batchID))
     }
@@ -267,9 +278,9 @@ struct IngestHandler: OneRPCSignedInHandler {
     } catch {
       throw .refused(APIError(error))
     }
-    do {
-      let (settings, deploy) = try await routes.service.settings(
-        for: plan, project: project.id, now: time)
+    do throws(IngestFailure) {
+      let (settings, deploy) = try await routes.service.recordInstall(
+        answeringSettingsFor: plan, project: project.id, now: time)
       journal(
         SettingsAnswered(
           project: project.slug, service: plan.service.rawValue,
@@ -277,9 +288,27 @@ struct IngestHandler: OneRPCSignedInHandler {
           build: CallersText(plan.release.build), counts: plan.counts, deploy: deploy?.rawValue))
       return API.GetSettings.Output(settings: wire(settings))
     } catch {
-      throw .unexpected(error)
+      switch error {
+      case .refused(let refusal): throw .refused(APIError(refusal))
+      case .tooManyNewReleases: throw .refused(tooManyNewReleases(at: time))
+      case .unexpected(let error): throw .unexpected(error)
+      }
     }
   }
+}
+
+/// The refusal of a call whose own release is a new one past the day's most: 429, as an SDK keeps what is answered so and sends it
+/// again. Whoever has the app may have named the others, so the journal counts such calls as it does any stranger's.
+private func tooManyNewReleases(at time: Timestamp) -> APIError {
+  let day: Int64 = 86_400_000_000
+  let left = (time.day + 1) * day - time.rawValue
+  return APIError(
+    status: .tooManyRequests, code: .busy,
+    detail:
+      "this call is of a new release, and today's calls named \(maxNewReleasesPerDay) others that nobody registered, the "
+      + "most of a day (UTC): register the release and its calls are taken at once, or send again after "
+      + "meta.retry_after_seconds, when the day is over; until one of the two the install's later batches wait behind it",
+    retryAfterSeconds: Int(left / 1_000_000) + 1, isAStrangers: true)
 }
 
 /// The settings as the wire says them.
@@ -314,6 +343,12 @@ extension APIError {
     case .empty(let parameter):
       self = .parameter(
         .invalid, parameter, "\(parameter) is empty: no batch is counted without it")
+    case .tooLong(let parameter, let bytes, let most):
+      self = .parameter(
+        .invalid, parameter,
+        "\(parameter) is \(bytes) bytes long, past its most, \(most): it is not cut, as a cut one would name another "
+          + "release or host: send one of \(most) bytes at the most"
+      )
     case .notBase64(let parameter):
       self = .parameter(
         .invalid, parameter, "\(parameter) is not base64: the exit record's trace stream")
@@ -331,7 +366,7 @@ extension APIError {
     case .rateNotHeld(let parameter, let value):
       self = .parameter(
         .invalid, parameter,
-        "\(parameter) is \(value), a rate the service has not held in the last two days: send at the rate "
+        "\(parameter) is \(value), a rate the service has not held in the last \(rateHeldFor / 86_400_000_000) days: send at the rate "
           + "GetSettings answers")
     case .notAnID(let parameter, let value, let hexDigits):
       self = .parameter(
@@ -413,21 +448,59 @@ struct IngestStored: JournalEvent {
   var operations: Int
   /// Problem operations counted and, past the keep rule, not stored.
   var pastKeep: Int
+  /// Lines, operations and reports that the project's day had no room for: not stored, and counted but for a line and all
+  /// that a debug build sends.
+  var pastDay: Int
+  /// The reports that came past the day and could not be read, which are counted nowhere.
+  var pastDayUnread: Int
+  /// Why, each reason once; nil of none.
+  var pastDayUnreadWhy: [String]?
   var reports: Int
   var duplicateReports: Int
   var unreadable: Int
+  var releasesUnread: Int
   var appBinariesLeftOut: Int
   var deviceTextsCut: Int
+  var attributesLeftOut: Int
+  var debugIDsLeftOut: Int
   var session: Bool
   var deploy: Int64?
 
   enum CodingKeys: String, CodingKey {
     case msg, project, batch, lines, operations, reports, unreadable, session, deploy
     case pastKeep = "past_keep"
+    case pastDay = "past_day"
+    case pastDayUnread = "past_day_unread"
+    case pastDayUnreadWhy = "past_day_unread_why"
     case duplicateReports = "duplicate_reports"
+    case releasesUnread = "releases_unread"
     case appBinariesLeftOut = "app_binaries_left_out"
     case deviceTextsCut = "device_texts_cut"
+    case attributesLeftOut = "attributes_left_out"
+    case debugIDsLeftOut = "debug_ids_left_out"
   }
+}
+
+/// Says of a batch each bound of its project's day that it reached, which the batches after it do not.
+func journalDayReached(_ rooms: [DayRoom], project: Project, service: String, batch: String) {
+  for room in rooms {
+    journal(DayFull(project: project.slug, service: service, batch: batch, stores: room))
+  }
+}
+
+/// A batch reached a bound of what its project stores in a day: one line for each bound a day.
+struct DayFull: JournalEvent {
+  var level: JournalLevel { .notice }
+  var msg = "ingest: day full"
+  var project: String
+  /// The batch that reached it, with its service, which need not be the one that sent the most.
+  var service: String
+  var batch: String
+  /// What the day stores from the next batch on, until it is over (UTC).
+  var stores: DayRoom
+  var detail =
+    "lines are not counted, nor is a report that cannot be read; all else is; vigil status says who sent the most of the "
+    + "day and what lowers it"
 }
 
 /// A settings call answered: the release it named, whether its environment counts (a production call counts its

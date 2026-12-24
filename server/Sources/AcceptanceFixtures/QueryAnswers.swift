@@ -70,8 +70,8 @@ func messages(
   return try answer.records("lines").map { try $0.value("message") ?? "" }
 }
 
-/// What the event tool answers of a report.
-struct ReadEvent {
+/// What the report tool answers of a report.
+struct AnsweredReport {
   var answer: Lines
   /// `crash`, `hang` or `loggedError`; nil of a report not read.
   var outcome: String?
@@ -87,8 +87,8 @@ struct ReadEvent {
   var isRead: Bool { outcome != nil }
 }
 
-func event(_ server: Server, token: String, _ id: Int64) async throws -> ReadEvent {
-  let answer = try await lines(server, token: token, ["event", "--id", "\(id)"])
+func answeredReport(_ server: Server, token: String, _ id: Int64) async throws -> AnsweredReport {
+  let answer = try await lines(server, token: token, ["report", "--id", "\(id)"])
   let outcome = answer.head.components(separatedBy: "; read as ").dropFirst().first.map {
     String($0.prefix { $0 != ";" })
   }
@@ -96,7 +96,7 @@ func event(_ server: Server, token: String, _ id: Int64) async throws -> ReadEve
     "\(try $0.value("debug_id") ?? "") \(try $0.value("state") ?? "")"
   }
   let parts = try answer.records("body").map { try $0.value("text") ?? "" }
-  return ReadEvent(
+  return AnsweredReport(
     answer: answer, outcome: outcome,
     types: try answer.records("exceptions").map { try $0.value("type") ?? "" },
     frames: try answer.records("frames").map { try $0.value("frame") ?? "" },

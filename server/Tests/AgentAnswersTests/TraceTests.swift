@@ -41,6 +41,14 @@ private func shape(_ operations: [TracedOperation]) -> [String] {
   }
 }
 
+/// The day of the traces here, or so many before it, that did not store everything from nine o'clock on.
+private func full(daysBefore: Int64 = 0) -> ProjectDay {
+  let day = start.day - daysBefore
+  return ProjectDay(
+    day: day, rows: 0, bytes: 0,
+    problemsAloneSince: Timestamp(rawValue: (day * 24 + 9) * 3_600_000_000), countsAloneSince: nil)
+}
+
 @Test func aTreeHoldsEachOperationBeforeThoseThatBeganInIt() {
   #expect(
     shape([
@@ -100,14 +108,14 @@ private func shape(_ operations: [TracedOperation]) -> [String] {
       ],
       errors: [
         TracedError(
-          event: ReportID(rawValue: 9), from: api, at: start.adding(45_000),
+          report: ReportID(rawValue: 9), from: api, at: start.adding(45_000),
           group: GroupID(rawValue: 3), title: "no stock")
-      ], hasMore: false)
+      ], hasMore: false), fullDays: []
   ).text
   #expect(
     answer == """
       trace project=shop id=0a; at_ms counts from 2026-12-22T11:59:59.995Z, each row's by its own instance's clock; \
-      vigil event --id <event> reads an error
+      vigil report --id <report> reads an error
       releases: r release(untrusted)
       1 "2.0 (212)"
       2 "c1"
@@ -117,7 +125,7 @@ private func shape(_ operations: [TracedOperation]) -> [String] {
       operations: n parent at_ms took outcome i name(untrusted) reason(untrusted) attributes(untrusted)
       1 - 5 1.5ms ok 1 "checkout" - -
       2 1 45 1.5ms failed 2 "POST /orders" "http 500" -
-      errors: event at_ms i group title(untrusted)
+      errors: report at_ms i group title(untrusted)
       9 50 2 3 "no stock"
       lines: at_ms severity i n message(untrusted) attributes(untrusted)
       0 info 1 - "tapped pay" -
@@ -134,7 +142,8 @@ private func shape(_ operations: [TracedOperation]) -> [String] {
   let lines = (0..<400).map { line(long, at: Int64($0)) } + [line("no stock", at: 901, .error)]
   let answer = TraceAnswer(
     project: "shop", id: "0a",
-    trace: QueriedTrace(operations: operations, lines: lines, errors: [], hasMore: true)
+    trace: QueriedTrace(operations: operations, lines: lines, errors: [], hasMore: true),
+    fullDays: []
   ).text
   #expect(answer.utf8.count <= maxAnswerBytes)
   #expect(
@@ -159,7 +168,7 @@ private func shape(_ operations: [TracedOperation]) -> [String] {
       trace: QueriedTrace(
         operations: [operation("root")],
         lines: (0..<60).map { line("\($0)", at: Int64($0), $0 < grave ? .warn : .info) },
-        errors: [], hasMore: false)
+        errors: [], hasMore: false), fullDays: []
     ).text
   }
   #expect(
@@ -171,12 +180,45 @@ private func shape(_ operations: [TracedOperation]) -> [String] {
   )
 }
 
+/// The full days from the trace's first on are named, as a phone sends an operation days after it ran, and none before it.
+@Test func aParentThatIsNotStoredMayHaveComeOnAFullDay() {
+  func said(_ fullDays: [ProjectDay]) -> String {
+    TraceAnswer(
+      project: "shop", id: "0a",
+      trace: QueriedTrace(
+        operations: [operation("b", in: "a", at: 1)], lines: [], errors: [], hasMore: false),
+      fullDays: fullDays
+    ).text
+  }
+  let missing =
+    "parent ? is an operation not stored: still to arrive, or outside the sample and no problem, or it came "
+    + "with a problem past those that vigil keeps, which is counted and not stored"
+  #expect(said([]).contains(missing + "\n"))
+  #expect(said([full(daysBefore: 1)]).contains(missing + "\n"))
+  let onItsDay =
+    ", or it arrived when the project's day was full: from 2026-12-22T09:00:00Z until 24:00 UTC"
+  #expect(said([full(), full(daysBefore: 1)]).contains(missing + onItsDay + "\n"))
+  let later = said([-4, -3, -2, 0].map { full(daysBefore: $0) })
+  #expect(
+    later.contains(
+      missing + onItsDay
+        + ", from 2026-12-24T09:00:00Z until 24:00 UTC, from 2026-12-25T09:00:00Z until 24:00 UTC and on 1 "
+        + "later day\n"), "\(later)")
+}
+
 @Test func aTraceWithNothingStoredSaysNoData() {
   let answer = TraceAnswer(
     project: "shop", id: "0a",
-    trace: QueriedTrace(operations: [], lines: [], errors: [], hasMore: false)
+    trace: QueriedTrace(operations: [], lines: [], errors: [], hasMore: false),
+    fullDays: [full(), full(daysBefore: 9)]
   ).text
   #expect(answer.hasPrefix("trace project=shop id=0a; no data: "), "\(answer)")
+  #expect(
+    answer.contains(
+      "its problems alone are sent, or it came with a problem past those that vigil keeps, which is counted and not stored, "
+        + "or it arrived when the project's day was full: from 2026-12-13T09:00:00Z until 24:00 UTC, from "
+        + "2026-12-22T09:00:00Z until 24:00 UTC"),
+    "\(answer)")
   #expect(!answer.contains("\n"))
 }
 
@@ -189,7 +231,7 @@ private func shape(_ operations: [TracedOperation]) -> [String] {
       trace: QueriedTrace(
         operations: (0..<200).map {
           operation("\($0)", at: Int64($0), isProblem: $0 < problems, name: long)
-        }, lines: [], errors: [], hasMore: false)
+        }, lines: [], errors: [], hasMore: false), fullDays: []
     ).text
   }
   #expect(answer(problems: 3, textBytes: 1).contains(": every other one ended ok"))
@@ -208,7 +250,8 @@ private func shape(_ operations: [TracedOperation]) -> [String] {
   func answer(_ operations: [TracedOperation]) -> String {
     TraceAnswer(
       project: "shop", id: "0a",
-      trace: QueriedTrace(operations: operations, lines: [], errors: [], hasMore: false)
+      trace: QueriedTrace(operations: operations, lines: [], errors: [], hasMore: false),
+      fullDays: []
     ).text
   }
   let ring = answer([operation("a", in: "b"), operation("b", in: "a", at: 1)])
@@ -228,7 +271,7 @@ private func shape(_ operations: [TracedOperation]) -> [String] {
       project: "shop", id: "0a",
       trace: QueriedTrace(
         operations: [operation("a")], lines: (0..<60).map { line("\($0)", at: milliseconds) },
-        errors: [], hasMore: false)
+        errors: [], hasMore: false), fullDays: []
     ).text
   }
   let near = answer(apart: 1_000)
@@ -247,7 +290,7 @@ private func shape(_ operations: [TracedOperation]) -> [String] {
       project: "shop", id: "0a",
       trace: QueriedTrace(
         operations: [operation("a"), operation("b", from: instance)], lines: [], errors: [],
-        hasMore: false)
+        hasMore: false), fullDays: []
     ).text
   }
   #expect(!answer(api).contains("production"))
@@ -285,12 +328,13 @@ private func shape(_ operations: [TracedOperation]) -> [String] {
       operations: [first, last], lines: from,
       errors: (0..<20).map {
         TracedError(
-          event: ReportID(rawValue: $0), from: app, at: start.adding(-$0), group: nil, title: quotes
+          report: ReportID(rawValue: $0), from: app, at: start.adding(-$0), group: nil,
+          title: quotes
         )
-      }, hasMore: false)
+      }, hasMore: false), fullDays: []
   ).text
   #expect(answer.utf8.count <= maxAnswerBytes)
   #expect(answer.contains(" 9223372036854775.8ms failed "), "\(answer.prefix(900))")
   // the errors by their time, not as they arrived
-  #expect(answer.contains("\nerrors: event at_ms i group title(untrusted)\n19 "))
+  #expect(answer.contains("\nerrors: report at_ms i group title(untrusted)\n19 "))
 }

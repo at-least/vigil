@@ -430,6 +430,25 @@ func loggedError(_ severity: API.LogSeverity = .error, site: API.LogSite) -> API
       ]))
 }
 
+/// The SDK sends no more, so what is past them is a crafted call's.
+@Test func aLoggedErrorsSiteKeepsItsInnermostFrames() throws {
+  var batch = androidBatch()
+  batch.records = [
+    loggedError(
+      site: .jvm(
+        API.JVMSite(
+          frames: (1...11).map {
+            API.JVMFrame(className: "a.b", method: "c", file: nil, line: $0)
+          })))
+  ]
+  let body = try plan(batch).reports[0].body
+  guard case .jvm(let frames) = try JSONDecoder().decode(LoggedError.self, from: body).site else {
+    Issue.record("no JVM site")
+    return
+  }
+  #expect(frames.map(\.line) == Array(1...8))
+}
+
 /// A logged error is sent at the launch's threshold and above: `warn` is one where the threshold is `warn`, and none
 /// where it is `error`.
 @Test func aLoggedErrorUnderItsLaunchsThresholdOrWithNoFrameIsRefused() throws {
@@ -539,7 +558,9 @@ func operation(
     batch.launch.rate = rate
     let thrown = #expect(throws: IngestRefusal.self) { try plan(batch) }
     guard case .notARate(let parameter, let value)? = thrown else {
-      Issue.record("\(rate): \(String(describing: thrown))")
+      Issue.record(
+        "a launch at the rate \(rate) is to be refused as no rate (notARate), and is \(String(describing: thrown))"
+      )
       continue
     }
     #expect(parameter == "launch.rate")
@@ -699,13 +720,66 @@ func operation(
     let planned = try plan(batch)
     #expect(planned.reports.map(\.release) == [planned.release], "\(version) \(build)")
   }
-  // a later diagnostic that names its release is the payload's
+}
+
+/// A payload is of the release of the diagnostic that is read of it, its first crash, and of no other's: one that cannot be
+/// read is stored under the launch's and counted, never in silence, and one that names none is the launch's. Where there is
+/// no crash, the first of its other diagnostics that names a release names the payload's.
+@Test func aPayloadIsOfTheReleaseOfTheCrashThatIsRead() throws {
+  func planned(_ payload: String) throws -> (release: ReleaseName, unread: Int) {
+    var batch = iosBatch()
+    batch.records = [.metricKitDiagnostic(API.MetricKitDiagnostic(payloadJSON: payload))]
+    let plan = try plan(batch)
+    let report = try #require(plan.reports.first)
+    #expect(report.body == Data(payload.utf8))
+    return (report.release, plan.releasesUnread)
+  }
+  let launched = try plan(iosBatch()).release
+  let unread = #"{"diagnosticMetaData":{"appVersion":7,"appBuildVersion":"200"}}"#
+  let named = #"{"diagnosticMetaData":{"appVersion":"1.3.9","appBuildVersion":"200"}}"#
+  for payload in [
+    "no JSON", "[1]", #"{"crashDiagnostics":7}"#, #"{"crashDiagnostics":[7]}"#,
+    #"{"crashDiagnostics":[\#(unread)]}"#,
+    #"{"crashDiagnostics":[\#(unread),\#(named)]}"#,
+    #"{"crashDiagnostics":[\#(unread)],"hangDiagnostics":[\#(named)]}"#,
+    #"{"crashDiagnostics":"none","hangDiagnostics":[\#(named)]}"#,
+    #"{"hangDiagnostics":[{},\#(unread)]}"#,
+  ] {
+    #expect(try planned(payload) == (launched, 1), "\(payload)")
+  }
+  for payload in [
+    #"{"crashDiagnostics":[\#(named),\#(unread)]}"#,
+    #"{"crashDiagnostics":[\#(named)],"hangDiagnostics":7}"#,
+    #"{"crashDiagnostics":[],"hangDiagnostics":[\#(unread),{},\#(named)]}"#,
+    #"{"crashDiagnostics":null,"hangDiagnostics":7,"cpuExceptionDiagnostics":[\#(named)]}"#,
+  ] {
+    #expect(
+      try planned(payload) == (ReleaseName(version: "1.3.9", build: "200"), 0), "\(payload)")
+  }
+  for payload in [
+    "{}", #"{"crashDiagnostics":null}"#, #"{"crashDiagnostics":[{}]}"#,
+    #"{"crashDiagnostics":[{}],"hangDiagnostics":[\#(named)]}"#,
+    #"{"crashDiagnostics":[{},\#(named)],"hangDiagnostics":[\#(unread)]}"#,
+  ] {
+    #expect(try planned(payload) == (launched, 0), "\(payload)")
+  }
+}
+
+/// The longest payload that a batch can bring is read for its release, as the worker reads it for its crash.
+@Test func thePayloadOfAWholeBatchNamesItsRelease() throws {
+  let (head, tail) = (
+    #"{"crashDiagnostics":[{"diagnosticMetaData":{"appVersion":"1.3.9","appBuildVersion":"200"}}],"padding":""#,
+    #""}"#
+  )
+  let padding = String(
+    repeating: "a", count: batchLimitBytes - head.utf8.count - tail.utf8.count)
   var batch = iosBatch()
-  let payload =
-    #"{"crashDiagnostics":[{"diagnosticMetaData":{"appVersion":"","appBuildVersion":""}}],"#
-    + #""hangDiagnostics":[{"diagnosticMetaData":{"appVersion":"1.3.9","appBuildVersion":"200"}}]}"#
-  batch.records = [.metricKitDiagnostic(API.MetricKitDiagnostic(payloadJSON: payload))]
-  #expect(try plan(batch).reports.map(\.release) == [ReleaseName(version: "1.3.9", build: "200")])
+  batch.records = [
+    .metricKitDiagnostic(API.MetricKitDiagnostic(payloadJSON: head + padding + tail))
+  ]
+  let planned = try plan(batch)
+  #expect(planned.releasesUnread == 0)
+  #expect(planned.reports.map(\.release) == [ReleaseName(version: "1.3.9", build: "200")])
 }
 
 /// A severity this server does not know is refused as a word it does not know, naming those it does, as the launch's
@@ -724,4 +798,119 @@ func operation(
   ) {
     try plan(batch)
   }
+}
+
+/// Each report has a file of its own, so a batch holds so many at the most: those past them are left out and counted, with
+/// the lines that were sent for them, and what the others hold is stored as it was sent.
+@Test func aBatchKeepsItsFirstReportsAndCountsTheOthers() throws {
+  var batch = iosBatch()
+  batch.launchStart = false
+  batch.launch.sampled = false
+  let site = API.LogSite.swift(API.SwiftSite(fileID: "Shop/Pay.swift", function: "pay()", line: 1))
+  let past = 5
+  batch.records =
+    (0..<maxReportsPerBatch + past).map { _ in loggedError(site: site) } + [
+      line(at: 1_765_400_000_000, .info, "of the last kept", contextOf: maxReportsPerBatch - 1),
+      line(at: 1_765_400_000_001, .info, "of the first left out", contextOf: maxReportsPerBatch),
+    ]
+  let planned = try plan(batch)
+  #expect(planned.reports.count == maxReportsPerBatch)
+  #expect(planned.reports.last?.dedupeKey.hasSuffix(":\(maxReportsPerBatch - 1)") == true)
+  #expect(planned.lines.map(\.line.message) == ["of the last kept"])
+  #expect(planned.lines.map(\.contextOf) == [.report(maxReportsPerBatch - 1)])
+  #expect(planned.unreadable == past + 1)
+}
+
+/// A cut version or build would be another release's, so one past the most is refused, in a batch as in a settings call.
+@Test func aVersionOrABuildPastTheMostIsRefused() throws {
+  let longest = String(repeating: "7", count: maxReleaseTextBytes)
+  var batch = iosBatch()
+  (batch.launch.version, batch.launch.build) = (longest, longest)
+  #expect(try plan(batch).release == ReleaseName(version: longest, build: longest))
+  batch.launch.build += "7"
+  #expect(throws: IngestRefusal.tooLong(parameter: "launch.build", bytes: 1_025, most: 1_024)) {
+    try plan(batch)
+  }
+  batch.launch.version += "77"
+  #expect(throws: IngestRefusal.tooLong(parameter: "launch.version", bytes: 1_026, most: 1_024)) {
+    try plan(batch)
+  }
+  let call = API.GetSettings.Input(
+    installID: batch.launch.installID, version: longest, build: longest + "7",
+    environment: .production, platform: batch.launch.platform)
+  #expect(throws: IngestRefusal.tooLong(parameter: "build", bytes: 1_025, most: 1_024)) {
+    try plan(call)
+  }
+}
+
+/// It would else be stored as the launch's: it is left out with the lines sent as its context, and the others are kept.
+@Test func aReportThatNamesAReleasePastTheMostIsLeftOut() throws {
+  let long = String(repeating: "7", count: maxReleaseTextBytes + 1)
+  var batch = androidBatch()
+  batch.launch.sampled = false
+  batch.launchStart = false
+  try batch.changeExit(1) { $0.releaseBuild = long }
+  batch.records[0] = line(at: 1_765_400_000_001, .fatal, "checkout failed", contextOf: 1)
+  batch.records.append(line(at: 1_765_400_000_002, .fatal, "it hung", contextOf: 2))
+  batch.records.append(
+    .metricKitDiagnostic(
+      API.MetricKitDiagnostic(
+        payloadJSON:
+          #"{"crashDiagnostics":[{"diagnosticMetaData":{"appVersion":"\#(long)","appBuildVersion":"1"}}]}"#
+      )))
+  let planned = try plan(batch)
+  #expect(planned.reports.map(\.dedupeKey) == ["exit:\(planned.instance):4243:1765399990500"])
+  #expect(planned.lines.map(\.line.message) == ["it hung"])
+  #expect(planned.lines.map(\.contextOf) == [.report(0)])
+  #expect(planned.unreadable == 3)
+}
+
+/// An R8 map id that has the form of none is left out and said, and the batch is planned as any.
+@Test func aMapIDThatIsNoneIsLeftOut() throws {
+  for (sent, isID) in [
+    ("d4", true), (String(repeating: "f", count: 128), true),
+    (String(repeating: "f", count: 129), false), ("", false), ("D4", false), ("d4\n", false),
+  ] {
+    var batch = androidBatch()
+    batch.launch.platform = .android(API.AndroidBuild(r8MapID: sent))
+    let planned = try plan(batch)
+    #expect(planned.debugIDs == (isID ? [DebugID(kind: .r8Mapping, id: sent)] : []))
+    #expect(planned.mapIDLeftOut == !isID)
+  }
+}
+
+/// Every cause is kept with its type and its message before a frame is, and each exception's innermost frames before any
+/// has more: a short one keeps all of its own, and the long ones share what is left.
+@Test func everyExceptionOfAReportIsKeptBeforeAnyHasAllItsFrames() {
+  func thrown(_ type: String, frames: Int) -> Thrown {
+    Thrown(
+      type: type, message: String(repeating: "m", count: 1_000),
+      frames: (0..<frames).map {
+        .source(SourceFrame(fileID: "F.swift", function: type, line: $0))
+      })
+  }
+  var read = Resolved(
+    outcome: .crash, unreadTrace: nil,
+    exceptions: [
+      thrown("Thrown", frames: maxFramesPerException), thrown("Short", frames: 3),
+      thrown("Longer", frames: maxFramesPerException), thrown("Root", frames: 600),
+    ])
+  // what its reader left out
+  read.exceptions[1].framesLeftOut = 7
+  read.exceptions[3].causesLeftOut = 2
+  let stored = kept(read).resolved
+  #expect(stored.exceptions.map(\.type) == ["Thrown", "Short", "Longer", "Root"])
+  #expect(stored.exceptions[1].framesLeftOut == 7)
+  #expect(stored.causesLeftOut == 2)
+  #expect(stored.exceptions.map(\.message) == read.exceptions.map(\.message))
+  let counts = stored.exceptions.map(\.frames.count)
+  #expect(counts[1] == 3)
+  #expect(counts[3] == 600)
+  #expect(counts[0] - counts[2] <= 1)
+  #expect(counts[2] > 600)
+  #expect(stored.frameCount == read.frameCount)
+  #expect(stored.framesLeftOut == read.frameCount - counts.reduce(0, +))
+  #expect(stored.framesLeftOut > 0)
+  let innermost = zip(stored.exceptions, read.exceptions).map { $1.frames.starts(with: $0.frames) }
+  #expect(innermost == [true, true, true, true])
 }

@@ -4,7 +4,7 @@ import OneSQLite
 
 /// A row a write needs is gone (another process, `project delete`, removed it since it was read), or a read took too
 /// long.
-public enum StoreError: Error, Equatable, Sendable {
+public enum StoreError: Error, Equatable, Sendable, CustomStringConvertible {
   case noDeploy(DeployID)
   /// A read ran past its time limit and was interrupted.
   case timedOut(Duration)
@@ -13,20 +13,56 @@ public enum StoreError: Error, Equatable, Sendable {
   /// DATABASE_FAILS_WHILE's file is there: the tests' failing database.
   case failingByLever(path: String)
   /// No file is at the path a database is opened at.
-  case noFile
+  case noFile(path: String)
   /// The file at the path is missing or empty, and the log (`-wal`) of the database that was there, which may hold its last
   /// writes, stands at `log`: beside the target, where a link is at the path. Nothing was touched.
-  case logWithoutDatabase(log: String)
+  case logWithoutDatabase(path: String, log: String)
   /// Something is at the path a new database is made at.
-  case fileExists
+  case fileExists(path: String)
   /// The file at the path is not SQLite's, or is empty with no log beside it.
-  case notADatabase
+  case notADatabase(path: String)
   /// The database is of another schema than this code's: 0 of a file vigil did not make.
-  case otherSchema(version: Int)
+  case otherSchema(path: String, version: Int)
   /// A report of a batch that is stored once has a dedupe key that is stored already: the batch is not stored.
   case storedTwice(dedupeKey: String)
   /// A column holds no value of the type it stores.
   case unknownValue(column: String, type: String)
+
+  public var description: String {
+    switch self {
+    case .noDeploy(let deploy):
+      "the database has no deploy \(deploy.rawValue), which a look or its write was of: its project was deleted meanwhile "
+        + "(vigil-admin project delete), and then nothing is to be done"
+    case .timedOut(let limit):
+      "a read of the database ran past its limit of \(limit) and was interrupted: ask for less at once, or look at what else "
+        + "the machine does"
+    case .noReader(let waited):
+      "every reader of the database was held for the \(waited) that a read may wait, so it never ran: ask again, and look at "
+        + "what else asks if it comes again"
+    case .failingByLever(let path):
+      "the database fails as the file \(path) is there, the tests' lever DATABASE_FAILS_WHILE: delete the file, and leave the "
+        + "setting out where no test runs"
+    case .noFile(let path):
+      "no file is at \(path), where a database was to be opened: give the path of the one vigil made, or make one there "
+        + "(vigil-admin init)"
+    case .logWithoutDatabase(let path, let log):
+      "the database at \(path) is missing or empty, and its log \(log), which may hold its last writes, is there: nothing was "
+        + "touched. Put the database back beside its log, or move the log away to begin anew"
+    case .fileExists(let path):
+      "a database was to be made at \(path), and something is there, which is not touched: give another path, or move it away"
+    case .notADatabase(let path):
+      "the file at \(path) is no SQLite database, or is empty: give the path of the one vigil made, or put its file back"
+    case .otherSchema(let path, let version):
+      "the database at \(path) is of schema \(version), 0 where vigil did not make it, and this vigil reads \(schemaVersion) "
+        + "alone: run the vigil that made it"
+    case .storedTwice(let key):
+      "a report of a batch not stored before has the key \(key), which a stored one has: the batch is not stored. The key is "
+        + "made of the batch's id and the record's place in it, so look at who sends two batches of one id"
+    case .unknownValue(let column, let type):
+      "a row's \(column) holds what is no \(type): another version of vigil or a hand wrote it, or the file is damaged "
+        + "(PRAGMA integrity_check says so). Look at the values of that column"
+    }
+  }
 }
 
 /// What an upsert sets the count `column` of problems to: the row's with what was to be inserted, `maxStoredCount` at the
@@ -36,43 +72,42 @@ func added(to column: String) -> SQL {
 }
 
 extension WriteTx {
-  /// The group of the fingerprint, adding it with `release` as the release of its first production report.
+  /// The group of the fingerprint, nil where the service holds none and the project's day has made `maxNewGroupsPerDay`. One
+  /// that is added has `release` as the release of its first production report, which arrived at `now`, and its day counts it.
   public func group(
-    service: ServiceID, fingerprint: String, title: String, outcome: Outcome, release: ReleaseID
-  ) throws -> GroupID {
-    try db.execute(
+    service: ServiceID, fingerprint: String, title: String, outcome: Outcome, release: ReleaseID,
+    at now: Timestamp
+  ) throws -> GroupID? {
+    let held: GroupID? = try db.row(
       """
-      INSERT INTO groups (service_id, fingerprint, title, outcome, first_release_id)
-      VALUES (\(service.rawValue), \(fingerprint), \(title), \(outcome.rawValue), \(release.rawValue))
-      ON CONFLICT DO NOTHING
+      SELECT id FROM groups WHERE service_id = \(service.rawValue) AND fingerprint = \(fingerprint)
+      """)?.raw("id")
+    if let held { return held }
+    let isCounted = try db.execute(
+      """
+      INSERT INTO project_days (project_id, day, rows, bytes, new_groups)
+      SELECT project_id, \(now.day), 0, 0, 1 FROM services WHERE id = \(service.rawValue)
+      ON CONFLICT DO UPDATE SET new_groups = new_groups + 1 WHERE new_groups < \(maxNewGroupsPerDay)
       """)
-    guard
-      let id: GroupID = try db.row(
-        """
-        SELECT id FROM groups WHERE service_id = \(service.rawValue) AND fingerprint = \(fingerprint)
-        """)?.raw("id")
-    else {
-      fatalError(
-        "the service \(service.rawValue) has no group of the fingerprint \(fingerprint), which this "
-          + "transaction inserted or found held")
-    }
-    return id
+    guard isCounted == 1 else { return nil }
+    return try db.row(
+      """
+      INSERT INTO groups (service_id, fingerprint, title, outcome, first_release_id, made_at, seen_day)
+      VALUES (\(service.rawValue), \(fingerprint), \(title), \(outcome.rawValue), \(release.rawValue),
+      \(now.rawValue), \(now.day))
+      RETURNING id
+      """)?.raw("id")
   }
 
-  /// Puts the report in its group and counts it there, in the worker's transaction; answers the group's reports in the
-  /// report's release, this one counted.
-  public func countError(_ report: WaitingReport, in group: GroupID) throws -> Int {
+  /// Puts the report in the group that it was counted in.
+  public func setGroup(_ group: GroupID, of report: ReportID) throws {
     try db.execute(
-      """
-      UPDATE reports SET group_id = \(group.rawValue) WHERE id = \(report.id.rawValue)
-      """)
-    return try countErrors(
-      1, in: group, release: report.releaseID, instance: report.instance, launch: report.launch,
-      at: report.receivedAt)
+      "UPDATE reports SET group_id = \(group.rawValue) WHERE id = \(report.rawValue)")
   }
 
   /// Adds `count` errors of the instance to their group's counts; answers the group's in the release, these counted. A
-  /// server's have no launch, and so no share of an OS version or a device model.
+  /// server's have no launch, and so no share of an OS version or a device model. A group holds `maxShareValues` values of
+  /// each, the first that came, and counts the others as `otherShares`.
   public func countErrors(
     _ count: Int, in group: GroupID, release: ReleaseID, instance: String, launch: ReportLaunch?,
     at now: Timestamp
@@ -89,6 +124,11 @@ extension WriteTx {
       VALUES (\(group.rawValue), \(release.rawValue), \(count))
       ON CONFLICT DO UPDATE SET \(sql: added(to: "events"))
       """)
+    // written once a day
+    try db.execute(
+      """
+      UPDATE groups SET seen_day = \(now.day) WHERE id = \(group.rawValue) AND seen_day < \(now.day)
+      """)
     try db.execute(
       """
       INSERT INTO group_installs (group_id, hour, release_id, instance)
@@ -101,8 +141,11 @@ extension WriteTx {
     for (dimension, value) in shares ?? [] {
       try db.execute(
         """
-        INSERT INTO group_shares (group_id, dimension, value, count)
-        VALUES (\(group.rawValue), \(dimension), \(value), \(count))
+        INSERT INTO group_shares (group_id, dimension, value, count) SELECT \(group.rawValue), \(dimension),
+        iif(EXISTS (SELECT 1 FROM group_shares WHERE group_id = \(group.rawValue) AND dimension = \(dimension)
+            AND value = \(value))
+          OR (SELECT COUNT(*) FROM group_shares WHERE group_id = \(group.rawValue) AND dimension = \(dimension)
+            AND value <> \(otherShares)) < \(maxShareValues), \(value), \(otherShares)), \(count) WHERE true
         ON CONFLICT DO UPDATE SET \(sql: added(to: "count"))
         """)
     }
@@ -113,35 +156,58 @@ extension WriteTx {
       """) ?? 0
   }
 
-  /// Counts an error that made no group for its release, with the symbol files it lacked, sorted; answers the
-  /// release's unsymbolicated errors still counted, this one among them, those past `enough` left uncounted: those of
+  /// Counts `count` errors that made no group for their release, with the symbol files they lacked, sorted, none where their
+  /// day had no room for the group. Files whose row would be one more than the day makes (`maxMissingListsPerDay`) are
+  /// not named: the row then says that one was lacked at the least. Answers the release's unsymbolicated errors still counted, these among them, those past `enough` left uncounted: those of
   /// the kept days, as the sweep takes these minutes with the others, so a release keeps `keepFirstPerRelease` more bodies after each
   /// (no rule reads this count).
-  public func countUnsymbolicated(_ report: WaitingReport, missing: [DebugID], enough: Int) throws
-    -> Int
-  {
-    let listed = Listed(Array(missing.prefix(maxMissingListed)), of: missing.count)
+  public func countUnsymbolicated(
+    _ count: Int, of release: ReleaseID, at now: Timestamp, missing: [NamedDebugID], enough: Int
+  ) throws -> Int {
+    var listed = Listed(Array(missing.prefix(maxMissingListed)), of: missing.count)
+    if !missing.isEmpty, try !hasRoomToName(listed, of: release, at: now) {
+      listed = Listed([], of: 1)
+    }
     try db.execute(
       """
       INSERT INTO unsymbolicated_minutes (release_id, minute, missing, count)
-      VALUES (\(report.releaseID.rawValue), \(report.receivedAt.minute), \(try storedJSON(listed)), 1)
-      ON CONFLICT DO UPDATE SET count = count + 1
+      VALUES (\(release.rawValue), \(now.minute), \(try storedJSON(listed)), \(count))
+      ON CONFLICT DO UPDATE SET \(sql: added(to: "count"))
       """)
     return try db.value(
       """
       SELECT SUM(count) FROM (SELECT count FROM unsymbolicated_minutes
-      WHERE release_id = \(report.releaseID.rawValue) LIMIT \(enough))
+      WHERE release_id = \(release.rawValue) LIMIT \(enough))
       """) ?? 0
+  }
+
+  /// Whether the minute has a row of the files, or the project's day has room for one more, which is then taken.
+  private func hasRoomToName(
+    _ files: Listed<NamedDebugID>, of release: ReleaseID, at now: Timestamp
+  ) throws -> Bool {
+    let isNamed = try db.row(
+      """
+      SELECT 1 FROM unsymbolicated_minutes WHERE release_id = \(release.rawValue) AND minute = \(now.minute)
+      AND missing = \(try storedJSON(files))
+      """)
+    guard isNamed == nil else { return true }
+    return try db.execute(
+      """
+      INSERT INTO project_days (project_id, day, rows, bytes, missing_lists)
+      SELECT services.project_id, \(now.day), 0, 0, 1 FROM releases JOIN services ON services.id = releases.service_id
+      WHERE releases.id = \(release.rawValue)
+      ON CONFLICT DO UPDATE SET missing_lists = missing_lists + 1 WHERE missing_lists < \(maxMissingListsPerDay)
+      """) == 1
   }
 
   /// Counts the session the report ended as crashed, with that session's weight, so crashed over sessions is a rate
   /// whichever of the two is read.
-  public func countCrashedSession(_ report: WaitingReport, weight: Estimated) throws {
+  public func countCrashedSession(_ report: ReportSender, weight: Estimated) throws {
     try db.execute(
       """
       INSERT INTO exposure_minutes (service_id, release_id, minute, units_sampled, units_estimated,
       crashed_sampled, crashed_estimated)
-      VALUES (\(report.serviceID.rawValue), \(report.releaseID.rawValue), \(report.receivedAt.minute), 0, 0, 1,
+      VALUES (\(report.service.rawValue), \(report.release.rawValue), \(report.receivedAt.minute), 0, 0, 1,
       \(weight.weight))
       ON CONFLICT DO UPDATE SET crashed_sampled = crashed_sampled + 1,
       crashed_estimated = crashed_estimated + excluded.crashed_estimated
@@ -149,24 +215,57 @@ extension WriteTx {
   }
 
   /// Forgets the report's body, its file deleted once the transaction commits, and deletes the lines sent as its
-  /// context: a problem past the keep rule is counted, and neither its body nor its context is kept.
+  /// context, which stay counted on its day: a problem past the keep rule is counted, and neither its body nor its context is kept.
   public func dropBodyAndContext(of report: ReportID) throws {
     try db.execute("UPDATE reports SET blob_key = NULL WHERE id = \(report.rawValue)")
     try db.execute("DELETE FROM lines WHERE context_of_report = \(report.rawValue)")
   }
 
-  /// Adds debug ids of the app's own to the release, those it held kept; an id held without its binary's name takes
-  /// the name a later report gives it.
-  public func addDebugIDs(_ ids: [NamedDebugID], to release: ReleaseID) throws {
+  /// Adds debug ids of the app's own to the release, those it held kept, while it has fewer than `maxDebugIDsPerRelease`:
+  /// answers how many it has no room for. An id held without its binary's name takes the name a later report gives it.
+  /// Each is sought by its key and counted in the release's row, so the last of a release costs what the first did.
+  public func addDebugIDs(_ ids: [NamedDebugID], to release: ReleaseID) throws -> Int {
+    var leftOut = 0
     for id in ids {
+      if let held = try db.row(heldDebugIDQuery(id.debugID, of: release)) {
+        let named: String? = try held["binary"]
+        if named == nil, let binary = id.binary {
+          try db.execute(
+            """
+            UPDATE release_debug_ids SET binary = \(binary) WHERE release_id = \(release.rawValue)
+            AND kind = \(id.kind.rawValue) AND debug_id = \(id.id)
+            """)
+        }
+        continue
+      }
+      guard try db.execute(debugIDRoomTaken(of: release)) == 1 else {
+        leftOut += 1
+        continue
+      }
       try db.execute(
         """
         INSERT INTO release_debug_ids (release_id, kind, debug_id, binary)
         VALUES (\(release.rawValue), \(id.kind.rawValue), \(id.id), \(id.binary))
-        ON CONFLICT DO UPDATE SET binary = excluded.binary WHERE binary IS NULL AND excluded.binary IS NOT NULL
         """)
     }
+    return leftOut
   }
+}
+
+/// The read by which `WriteTx.addDebugIDs` finds an id of the release's.
+func heldDebugIDQuery(_ id: DebugID, of release: ReleaseID) -> SQL {
+  """
+  SELECT binary FROM release_debug_ids WHERE release_id = \(release.rawValue) AND kind = \(id.kind.rawValue)
+  AND debug_id = \(id.id)
+  """
+}
+
+/// The write by which `WriteTx.addDebugIDs` counts one more of the release's, of no row where it has the most.
+func debugIDRoomTaken(of release: ReleaseID) -> SQL {
+  """
+  UPDATE releases SET debug_ids = debug_ids + 1
+  WHERE id = \(release.rawValue) AND debug_ids < \(maxDebugIDsPerRelease)
+  """
 }
 
 extension ReadTx {
@@ -174,33 +273,36 @@ extension ReadTx {
   public func unsymbolicated(release: ReleaseID, minutes: ClosedRange<Int64>) throws
     -> Unsymbolicated
   {
-    try unsymbolicated(in: "release_id = \(release.rawValue)", minutes: minutes, gaps: []).map {
+    try unsymbolicated(
+      in: "release_id = \(release.rawValue)", minutes: minutes, missingFirst: "0"
+    ).map {
       Unsymbolicated(errors: $0.errors, missing: $0.missing)
     } ?? .none
   }
 
-  /// The unsymbolicated errors of every release of the service in the minutes, with the symbol files they lacked, those
-  /// among `gaps` first, how many of them are, and the minute of the newest error; nil where there is none.
+  /// The unsymbolicated errors of every release of the project's service in the minutes, with the symbol files they lacked,
+  /// those still missing first (`isMissingFile`), how many of them are, and the minute of the newest error; nil where there
+  /// is none.
   public func unsymbolicated(
-    service: ServiceID, minutes: ClosedRange<Int64>, gaps: [DebugID]
+    service: ServiceID, of project: ProjectID, minutes: ClosedRange<Int64>
   ) throws -> (errors: Int, missing: LackedFiles, awaited: Int, lastMinute: Int64)? {
     try unsymbolicated(
       in: "release_id IN (SELECT id FROM releases WHERE service_id = \(service.rawValue))",
-      minutes: minutes, gaps: gaps)
+      minutes: minutes, missingFirst: isMissingLackedFile(of: project))
   }
 
   /// The files are ranked and counted by the query, as an app's key is enough to name any number of them. Of those that a
   /// row counts and does not name nobody knows which another row has too, so the most that one row has is the least there
   /// are.
   private func unsymbolicated(
-    in releases: SQL, minutes: ClosedRange<Int64>, gaps: [DebugID]
+    in releases: SQL, minutes: ClosedRange<Int64>, missingFirst isMissing: SQL
   ) throws -> (errors: Int, missing: LackedFiles, awaited: Int, lastMinute: Int64)? {
     let rows: SQL =
       "\(sql: releases) AND minute BETWEEN \(minutes.lowerBound) AND \(minutes.upperBound)"
     guard let sums = try db.row(unsymbolicatedQuery(rows)), let errors = try sums["errors"] as Int?
     else { return nil }
     let files = try db.rows(
-      lackedFilesQuery(by: rows, first: try storedJSON(gaps), limit: maxMissingListed))
+      lackedFilesQuery(by: rows, first: isMissing, limit: maxMissingListed))
     return (
       errors: errors,
       missing: LackedFiles(
@@ -213,7 +315,7 @@ extension ReadTx {
   /// The release's unsymbolicated errors but `report` that arrived in `time`'s hour and keep their bodies, those past
   /// `enough` left uncounted: the read reports of an error that have a body and no group.
   public func keptUnsymbolicatedBodies(
-    of release: ReleaseID, inHourOf time: Timestamp, besides report: ReportID, enough: Int
+    of release: ReleaseID, inHourOf time: Timestamp, besides report: ReportID?, enough: Int
   ) throws -> Int {
     try db.value(
       keptUnsymbolicatedBodiesQuery(
@@ -229,8 +331,12 @@ extension ReadTx {
   }
 }
 
-/// Whether the error of a row of `unsymbolicated_minutes` lacked more files than the row names.
+/// Whether the errors of a row of `unsymbolicated_minutes` lacked more files than the row names.
 let isCut: SQL = "json_extract(missing, '$.count') > json_array_length(missing, '$.rows')"
+
+/// Whether the errors of a row of `unsymbolicated_minutes` lacked a symbol file: those of any other lacked the room of
+/// their day for one more group.
+let lackedAFile: SQL = "(json_extract(missing, '$.count') > 0)"
 
 /// The sums of the unsymbolicated errors that the `rows` of `unsymbolicated_minutes` count, of the most files that one of
 /// them lacked, and whether one lacked more than its row names (`maxMissingListed`).
@@ -242,17 +348,39 @@ func unsymbolicatedQuery(_ rows: SQL) -> SQL {
   """
 }
 
+/// Whether the project has no symbol file of the `kind` and the `id`, and has not declared the `binary` that a frame named
+/// it by, NULL where none did, symbol-less: the one meaning of a missing file, for a release's debug id and for a file that
+/// an error lacked, whose id its release may have no room for (`maxDebugIDsPerRelease`).
+func isMissingFile(of project: ProjectID, kind: SQL, id: SQL, binary: SQL) -> SQL {
+  """
+  (NOT EXISTS (SELECT 1 FROM symbol_files WHERE project_id = \(project.rawValue) AND kind = \(sql: kind)
+  AND debug_id = \(sql: id)) AND NOT EXISTS (SELECT 1 FROM symbolless_binaries
+  WHERE project_id = \(project.rawValue) AND name = \(sql: binary)))
+  """
+}
+
+/// Whether a file of `lackedFilesQuery` is missing still.
+func isMissingLackedFile(of project: ProjectID) -> SQL {
+  isMissingFile(
+    of: project, kind: "json_extract(named, '$.kind')", id: "json_extract(named, '$.id')",
+    binary: "json_extract(named, '$.binary')")
+}
+
+/// The file that `named`, a row's file with the binary's name that a frame said, is by its id alone, as JSON.
+func fileAlone(_ named: SQL) -> SQL { "json_remove(\(sql: named), '$.binary')" }
+
 /// The first `limit` of the different symbol files that the `rows` of `unsymbolicated_minutes` name and `asked` holds of
-/// (of each, as `file`), those of the JSON list `gaps` first, then by kind and id, with how many there are and how many
-/// are of `gaps`.
+/// (of each, as `file.value`), those first of which `isMissing` holds (of each, as `named`), then by kind and id, with how
+/// many there are and how many `isMissing` holds of. One that two errors named by two binaries is one file, missing where
+/// either is.
 func lackedFilesQuery(
-  by rows: SQL, that asked: SQL = "TRUE", first gaps: String = "[]", limit: Int
+  by rows: SQL, that asked: SQL = "TRUE", first isMissing: SQL = "0", limit: Int
 ) -> SQL {
   """
-  WITH lacked AS MATERIALIZED (SELECT DISTINCT file.value AS file
+  WITH lacked AS MATERIALIZED (SELECT DISTINCT file.value AS named
   FROM unsymbolicated_minutes, json_each(unsymbolicated_minutes.missing, '$.rows') AS file
   WHERE \(sql: rows) AND \(sql: asked)),
-  told AS (SELECT file, file IN (SELECT value FROM json_each(\(gaps))) AS is_awaited FROM lacked)
+  told AS (SELECT \(sql: fileAlone("named")) AS file, MAX(\(sql: isMissing)) AS is_awaited FROM lacked GROUP BY 1)
   SELECT file, COUNT(*) OVER () AS among, SUM(is_awaited) OVER () AS awaited FROM told
   ORDER BY is_awaited DESC, json_extract(file, '$.kind'), json_extract(file, '$.id') LIMIT \(limit)
   """
@@ -260,12 +388,12 @@ func lackedFilesQuery(
 
 /// The read of `ReadTx.keptUnsymbolicatedBodies`, through an index that holds the kept ones alone.
 func keptUnsymbolicatedBodiesQuery(
-  of release: ReleaseID, inHourOf time: Timestamp, besides report: ReportID, enough: Int
+  of release: ReleaseID, inHourOf time: Timestamp, besides report: ReportID?, enough: Int
 ) -> SQL {
   let start = time.hour * 3_600_000_000
   return """
     SELECT COUNT(*) FROM (SELECT 1 FROM reports WHERE release_id = \(release.rawValue) AND received_at >= \(start)
-    AND received_at < \(start + 3_600_000_000) AND \(sql: isKeptUngrouped) AND id <> \(report.rawValue)
+    AND received_at < \(start + 3_600_000_000) AND \(sql: isKeptUngrouped) AND id IS NOT \(report?.rawValue)
     LIMIT \(enough))
     """
 }

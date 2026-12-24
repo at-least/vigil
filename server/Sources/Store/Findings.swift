@@ -182,6 +182,7 @@ extension WriteTx {
 
 /// A production release, as its setup gaps are computed from.
 public struct ProductionRelease: Equatable, Sendable {
+  public var id: ReleaseID
   /// Its service's name.
   public var service: String
   public var version: String
@@ -191,53 +192,113 @@ public struct ProductionRelease: Equatable, Sendable {
   public var isRegistered: Bool
   /// An app's, live before its service's newest deploy was made.
   public var isReplaced: Bool
-  public var debugIDs: [NamedDebugID]
-  /// Those of `debugIDs` the project has a symbol file of.
-  public var uploaded: [DebugID]
+  /// The first by kind and id of the debug ids of the app's own it named that have no symbol file and no binary declared
+  /// symbol-less.
+  public var missing: [NamedDebugID]
+  /// It has more such than those: at least one, as the rest are not counted.
+  public var lacksMore: Bool
+  /// It holds as many debug ids as a release may (`maxDebugIDsPerRelease`), and a call named it on `seenFrom` or later.
+  public var isFull: Bool
+}
+
+/// Which of a service's releases `ReadTx.productionReleases` reads.
+public enum ReleasesAsked: Sendable {
+  /// The newest so many that a release step registered or that are a server's, and as many that nobody registered, the live
+  /// ones first, as a made-up one needs installs to be one, of those that a call named on the day `keptFrom` or later.
+  case newest(Int, keptFrom: Int64)
+  case named([ReleaseName])
 }
 
 extension ReadTx {
-  /// The project's releases a production install sent or that were deployed (a server's, which has no install), or a production report named (as an exit record does the
-  /// release before an update, whose installs may never reach the server), by id.
-  public func productionReleases(project: ProjectID) throws -> [ProductionRelease] {
-    // lookup: a release's ids, sorted, each with whether a file answers it
-    var named: [Int64: [(id: NamedDebugID, isUploaded: Bool)]] = [:]
-    for row in try db.rows(
-      """
-      SELECT release_id, ids.kind, ids.debug_id, ids.binary, EXISTS (SELECT 1 FROM symbol_files
-      WHERE project_id = \(project.rawValue) AND kind = ids.kind AND debug_id = ids.debug_id) AS is_uploaded
-      FROM release_debug_ids AS ids JOIN releases ON releases.id = release_id
-      JOIN services ON services.id = releases.service_id WHERE services.project_id = \(project.rawValue)
-      ORDER BY release_id, ids.kind, ids.debug_id
-      """)
-    {
-      named[try row["release_id"], default: []].append(
-        (
-          NamedDebugID(
-            DebugID(kind: try row.raw("kind"), id: try row["debug_id"]), binary: try row["binary"]),
-          try row["is_uploaded"]
-        ))
-    }
-    return try db.rows(
-      """
-      SELECT releases.id, services.name AS service, releases.version, releases.build,
-      releases.registered_at IS NOT NULL AS is_registered, deploys.id IS NOT NULL AS is_deployed,
-      releases.live_at IS NOT NULL AS is_live,
-      COALESCE(releases.live_at < MAX(deploys.at) OVER (PARTITION BY releases.service_id), 0) AS is_replaced,
-      EXISTS (SELECT 1 FROM release_installs WHERE release_id = releases.id) AS has_installs
-      FROM releases JOIN services ON services.id = releases.service_id
-      LEFT JOIN deploys ON deploys.release_id = releases.id
-      WHERE services.project_id = \(project.rawValue) ORDER BY releases.id
-      """
-    ).compactMap { row in
-      let ids = named[try row["id"]] ?? []
-      let isDeployed: Bool = try row["is_deployed"]
-      guard try !ids.isEmpty || row["has_installs"] || isDeployed else { return nil }
+  /// Those of the `asked` releases of the project's service that a production install sent or that were deployed (a server's,
+  /// which has no install), or that a production report named (as an exit record does the release before an update, whose
+  /// installs may never reach the server), by id, each with the first `limit` of its missing symbol files.
+  public func productionReleases(
+    _ asked: ReleasesAsked, of service: ServiceID, project: ProjectID, missing limit: Int,
+    seenFrom day: Int64
+  ) throws -> [ProductionRelease] {
+    let query = productionReleasesQuery(
+      try releasesAsked(asked, of: service), of: service, project: project, missing: limit,
+      seenFrom: day)
+    return try db.rows(query).map { row in
+      let missing: [NamedDebugID] = try row.json("first_missing")
       return ProductionRelease(
-        service: try row["service"], version: try row["version"], build: try row["build"],
-        isLive: try isDeployed || row["is_live"], isRegistered: try row["is_registered"],
-        isReplaced: try row["is_replaced"], debugIDs: ids.map(\.id),
-        uploaded: ids.filter(\.isUploaded).map(\.id.debugID))
+        id: try row.raw("id"), service: try row["service"], version: try row["version"],
+        build: try row["build"], isLive: try row["is_live"],
+        isRegistered: try row["is_registered"], isReplaced: try row["is_replaced"],
+        missing: Array(missing.prefix(limit)), lacksMore: missing.count > limit,
+        isFull: try row["is_full"])
     }
   }
+
+  /// How many releases of the service `.newest(most, keptFrom:)` does not read of those named since, but for those of a
+  /// server that no call named since the day of its newest deploy: a server that is deployed often has many. All that is
+  /// known of such a one is that nothing of it came after that day: its missing registration is owed still, and that and the
+  /// files that it lacks are told nowhere.
+  public func releasesUnread(of service: ServiceID, newest most: Int, keptFrom: Int64) throws -> Int
+  {
+    try db.value(releasesUnreadQuery(of: service, newest: most, keptFrom: keptFrom)) ?? 0
+  }
+}
+
+/// The ids of the releases asked for, each kind of the newest by an index of its own.
+func releasesAsked(_ asked: ReleasesAsked, of service: ServiceID) throws -> SQL {
+  switch asked {
+  case .newest(let most, let keptFrom):
+    """
+    SELECT id FROM (SELECT id FROM releases INDEXED BY releases_registered WHERE \(sql: isRegisteredOrAServers)
+      AND service_id = \(service.rawValue) AND seen_day >= \(keptFrom) ORDER BY id DESC LIMIT \(most))
+    UNION ALL
+    SELECT id FROM (SELECT id FROM releases INDEXED BY releases_unregistered_by_day WHERE \(sql: isUnregistered)
+      AND service_id = \(service.rawValue) AND seen_day >= \(keptFrom) ORDER BY live_at IS NULL, made_day DESC, id DESC
+      LIMIT \(most))
+    """
+  case .named(let names):
+    """
+    SELECT id FROM releases WHERE service_id = \(service.rawValue) AND (version, build) IN
+    (SELECT json_extract(value, '$[0]'), json_extract(value, '$[1]')
+    FROM json_each(\(try storedJSON(names.map { [$0.version, $0.build] }))))
+    """
+  }
+}
+
+/// The read of `ReadTx.releasesUnread`.
+func releasesUnreadQuery(of service: ServiceID, newest most: Int, keptFrom: Int64) -> SQL {
+  """
+  SELECT (SELECT COUNT(*) FROM (SELECT build, seen_day FROM releases INDEXED BY releases_registered
+    WHERE \(sql: isRegisteredOrAServers) AND service_id = \(service.rawValue) AND seen_day >= \(keptFrom)
+    ORDER BY id DESC LIMIT -1 OFFSET \(most))
+    WHERE build <> '' OR seen_day >= (SELECT MAX(deploys.at) / 86400000000 FROM releases INDEXED BY releases_registered
+      JOIN deploys ON deploys.release_id = releases.id
+      WHERE \(sql: isRegisteredOrAServers) AND releases.service_id = \(service.rawValue)))
+  + MAX(0, (SELECT COUNT(*) FROM releases INDEXED BY releases_unregistered_by_day WHERE \(sql: isUnregistered)
+    AND service_id = \(service.rawValue) AND seen_day >= \(keptFrom)) - \(most))
+  """
+}
+
+/// The read of `ReadTx.productionReleases`, of the releases whose ids `asked` selects: of the missing files one more than
+/// `limit`, so a release's ids are read no further than to know that there are more.
+func productionReleasesQuery(
+  _ asked: SQL, of service: ServiceID, project: ProjectID, missing limit: Int, seenFrom day: Int64
+) -> SQL {
+  """
+  WITH asked AS MATERIALIZED (\(sql: asked)),
+  newest AS MATERIALIZED (SELECT MAX(deploys.at) AS at FROM releases INDEXED BY releases_registered
+    JOIN deploys ON deploys.release_id = releases.id
+    WHERE \(sql: isRegisteredOrAServers) AND releases.service_id = \(service.rawValue))
+  SELECT releases.id, services.name AS service, releases.version, releases.build,
+  releases.registered_at IS NOT NULL AS is_registered,
+  deploys.id IS NOT NULL OR releases.live_at IS NOT NULL AS is_live,
+  COALESCE(releases.live_at < (SELECT at FROM newest), 0) AS is_replaced,
+  (SELECT json_group_array(json_object('kind', kind, 'id', debug_id, 'binary', binary)) FROM
+    (SELECT ids.kind, ids.debug_id, ids.binary FROM release_debug_ids AS ids WHERE ids.release_id = releases.id
+    AND \(sql: isMissingFile(of: project, kind: "ids.kind", id: "ids.debug_id", binary: "ids.binary"))
+    ORDER BY ids.kind, ids.debug_id LIMIT \(limit + 1))
+  ) AS first_missing,
+  releases.debug_ids >= \(maxDebugIDsPerRelease) AND releases.seen_day >= \(day) AS is_full
+  FROM asked CROSS JOIN releases ON releases.id = asked.id JOIN services ON services.id = releases.service_id
+  LEFT JOIN deploys ON deploys.release_id = releases.id
+  WHERE deploys.id IS NOT NULL OR releases.debug_ids > 0
+    OR EXISTS (SELECT 1 FROM release_installs WHERE release_id = releases.id) ORDER BY releases.id
+  """
 }

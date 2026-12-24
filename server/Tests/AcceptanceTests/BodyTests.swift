@@ -84,8 +84,9 @@ private func batchAtTheLimit() throws -> Data {
 }
 
 /// A server's batch with one text of `bytes`.
-func serversBatch(textOf bytes: Int) throws -> Data {
+func serversBatch(textOf bytes: Int, isAnError: Bool = false) throws -> Data {
   typealias Wire = VigilServerWire.API
+  let site = Wire.ServerSite(fileID: "Shop/Orders.swift", function: "place(_:)", line: 41)
   return try VigilServerWire.OneRPCWire.encoder.encode(
     Wire.SendServerRecords.Input(
       batchID: UUID().uuidString.lowercased(),
@@ -96,9 +97,9 @@ func serversBatch(textOf bytes: Int) throws -> Data {
         .line(
           Wire.LooseLine(
             line: Wire.ServerLine(
-              at: at(runStartMilliseconds), severity: .info,
+              at: at(runStartMilliseconds), severity: isAnError ? .error : .info,
               message: String(repeating: "a", count: bytes), attributes: []),
-            errorSite: nil, sampledAt: 1, before: []))
+            errorSite: isAnError ? site : nil, sampledAt: 1, before: []))
       ]))
 }
 

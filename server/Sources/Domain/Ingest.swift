@@ -27,6 +27,25 @@ public enum SymbolFileKind: String, Sendable, Codable, CaseIterable {
   /// An unstripped ELF library, by its GNU build id.
   case elf
 
+  /// Whether `text` has the form of the kind's ids: a UUID in lower case, or lower-case hex digits, `mostDigits` at most.
+  public func isAnID(_ text: String) -> Bool {
+    let bytes = Array(text.utf8.prefix(SymbolFileKind.mostDigits + 1))
+    func isHex(_ bytes: some Sequence<UInt8>) -> Bool {
+      bytes.allSatisfy { (48...57).contains($0) || (97...102).contains($0) }
+    }
+    switch self {
+    case .machO:
+      let groups = bytes.split(separator: UInt8(ascii: "-"), omittingEmptySubsequences: false)
+      return groups.map(\.count) == [8, 4, 4, 4, 12] && groups.allSatisfy { isHex($0) }
+    case .r8Mapping, .elf:
+      return !bytes.isEmpty && bytes.count <= SymbolFileKind.mostDigits && isHex(bytes)
+    }
+  }
+
+  /// The most hex digits of an id: a GNU build id's, of which DebugInfo reads 64 bytes (`maxBuildIDBytes`), where a linker
+  /// writes 20 and R8's map id is a SHA-256.
+  public static let mostDigits = 128
+
   /// The kind as prose says it, with its article.
   public var words: String {
     switch self {
@@ -47,10 +66,33 @@ public struct DebugID: Hashable, Sendable, Codable, Comparable {
     self.id = id
   }
 
+  /// `text` as an id of the kind, nil where it has another form: whoever has an app's key may write any, and no symbol file
+  /// answers one that no build gives.
+  public init?(kind: SymbolFileKind, sent text: String) {
+    guard kind.isAnID(text) else { return nil }
+    self.init(kind: kind, id: text)
+  }
+
   public static func < (a: DebugID, b: DebugID) -> Bool {
     (a.kind.rawValue, a.id) < (b.kind.rawValue, b.id)
   }
 }
+
+/// The most debug ids a release is kept with, the first that its launches and reports name: an app has one for each binary of
+/// its own, of which `maxAppBinaries` are kept, so this is twice those. Any copy of an app may name others without end, and
+/// `status` and a setup item count those with no symbol file. A guess, measured on no app.
+public let maxDebugIDsPerRelease = 1_000
+
+/// The most releases of a service whose gaps one call reads of each of two kinds, the newest of each: those that a release step
+/// registered, or a server's, and those that nobody registered, so that no number of either keeps the other out. Any copy of
+/// an app may name `maxDebugIDsPerRelease` ids of each of `maxNewReleasesPerDay` new releases a day and keep them all from the
+/// sweep, and a day's fit in it. A guess, measured on no app.
+public let maxReleasesRead = 200
+
+/// The most releases of an app that its calls make in a day (UTC) while nobody registers them: an app has some a day at the
+/// most, its testers' builds among them, and a stranger with its key could else make 100 with every batch, a report naming
+/// each. A guess, measured on no app.
+public let maxNewReleasesPerDay = 200
 
 /// A debug id a release named, with the file name of the binary a report's frame said it is of: nil for an R8
 /// mapping's and for an id only a launch named.
@@ -229,12 +271,12 @@ public struct Evidence: Equatable, Sendable, Codable {
   }
 }
 
-/// A release's unsymbolicated errors in a window: each is a crash, a hang or a logged error whose own frames a symbol
-/// file of the release would name, read while that file was missing or unreadable, so it made no group: a window that
-/// holds one shows neither that the release is clean nor that a fix worked.
+/// A release's unsymbolicated errors in a window: each is a crash, a hang or a logged error that made no group, as a symbol
+/// file of the release that would name its own frames was missing or unreadable when it was read, or as its day had made
+/// `maxNewGroupsPerDay` groups: a window that holds one shows neither that the release is clean nor that a fix worked.
 public struct Unsymbolicated: Equatable, Sendable, Codable {
   public var errors: Int
-  /// The symbol files they lacked when they were read, sorted.
+  /// The symbol files they lacked when they were read, sorted; none where each was past its day's groups.
   public var missing: LackedFiles
 
   public init(errors: Int, missing: LackedFiles) {

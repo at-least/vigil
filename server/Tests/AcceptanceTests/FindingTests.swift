@@ -171,7 +171,7 @@ func fixTimeline(
       #expect(try await groupsOf(server, token: agent, findings) == ["1:1"])
       let deployed = try deploys(server).first { $0.version == "2.0" }
       #expect(deployed?.findings == [1])
-      let kept = try await reports(server, token: agent, group: 1).records("events")
+      let kept = try await reports(server, token: agent, group: 1).records("reports")
       #expect(try kept.values("body") == ["kept"])
     },
   ])
@@ -471,17 +471,29 @@ actor DeployRows {
     },
     { server in
       let agent = await credentials.agent
-      for deployed in [
-        c1, c2,
-      ] {
+      // each refusal, the help and the brief ask for the same commit: the one on the branch that is deployed
+      let asked =
+        "the fix's whole commit SHA on the branch that is deployed, once it is merged there (git fetch origin, then git "
+        + "rev-parse origin/<that branch>; where more was merged since, the fix's own commit in git log origin/<that branch>)"
+      for deployed in [c1, c2] {
         let refused = try await verb(
           server, token: agent, ["fix", "--id", "1", "--commit", deployed])
         #expect(refused.end == .exited(2), "\(deployed)")
-        #expect(try errors(Data(refused.stdout.utf8)).map(\.code) == ["STATE_ERROR"])
+        let error = try #require(try errors(Data(refused.stdout.utf8)).first)
+        #expect(error.code == "STATE_ERROR")
+        #expect(
+          error.detail.hasSuffix(", so it fixed nothing the finding saw: give \(asked)"),
+          "\(error.detail)")
       }
       #expect(try await state(server, token: agent, "1") == "open")
       let short = try await verb(server, token: agent, ["fix", "--id", "1", "--commit", "c9c9c9c"])
-      #expect(try errors(Data(short.stdout.utf8)).map(\.code) == ["PARAMETER_ERROR.INVALID"])
+      let refusal = try errors(Data(short.stdout.utf8))
+      #expect(refusal.map(\.code) == ["PARAMETER_ERROR.INVALID"])
+      #expect(refusal.first?.detail.hasSuffix(": give \(asked)") == true, "\(refusal)")
+      let help = try await server.run(["fix", "--help"]).stdout
+      #expect(help.contains("--commit  \(asked)"), "\(help)")
+      let brief = try await brief(server, token: agent, "1")
+      #expect(brief.contains("`vigil fix --id 1 --commit <sha>` with \(asked)."), "\(brief)")
       let fixed = try await verb(
         server, token: agent,
         ["fix", "--id", "1", "--commit", c9])
@@ -550,9 +562,13 @@ actor DeployRows {
         error.detail.contains("vigil-admin binary declare shop <binary> --reason"),
         "\(error.detail)")
       #expect(
-        error.detail.hasSuffix(
-          "or the missing registration arrives, an app's also at the app's next deploy; register only a release you "
-            + "made, as anyone who has the app can send a made-up version, which needs nothing"),
+        error.detail.contains(
+          "or the missing registration arrives, an app's also at the app's next deploy, or once no call "
+            + "has named its release for 30 days, until one does; register only a release you made, as anyone who has the "
+            + "app can send a made-up version, which needs nothing. While a release holds as many "
+            + "debug ids as vigil keeps, the item stays until no call has named that release for a week, or sooner where so many others "
+            + "come that it is not read for gaps"
+        ),
         "\(error.detail)")
     }
     #expect(try await work(server, token: agent).map(\.id) == ["setup-shop"])

@@ -106,7 +106,7 @@ struct Uploaded: Decodable, Equatable {
   }
 }
 
-/// A deletion that a folder of dated bodies stopped leaves the project, so the same command ends it once the folder is mended.
+/// A deletion that a body stopped leaves the project, so the same command ends it once the folder is mended.
 @Test func aDeletionThatDidNotEndIsEndedByTheSameCommand() async throws {
   try await withServer { server in
     let key = try await createProject(server, "shop")
@@ -114,7 +114,8 @@ struct Uploaded: Decodable, Equatable {
       try await sendRecords(server, key: key, makeBatch(exits: [try nativeCrash(pid: 7)])).status
         == 200)
     let files = FileManager.default
-    let folder = server.folder.appending(path: "blobs/reports/1").path
+    let body = server.folder.appending(path: "blobs/\(try #require(try blobFiles(server).first))")
+    let folder = body.deletingLastPathComponent().path
     try files.setAttributes([.posixPermissions: 0o555], ofItemAtPath: folder)
     defer { try? files.setAttributes([.posixPermissions: 0o755], ofItemAtPath: folder) }
     let stopped = try await server.run(["project", "delete", "shop"])
@@ -152,10 +153,10 @@ struct Uploaded: Decodable, Equatable {
       #expect(deleted.end == .exited(2), "\(deleted.stdout)")
       #expect(
         deleted.stderr.contains(
-          "shop is deleted, its rows and keys too, but not all of its symbol files, which nobody needs and no command comes "
-            + "to again. Mend what the error names, and systemctl restart vigil deletes them; of each that it cannot delete "
-            + "either, the journal has a line, serve: symbol file not deleted, and of a folder that it cannot read, "
-            + "serve: symbol folder not read: "),
+          "shop is deleted, its rows and keys too, but not all of its symbol files, which nobody needs and no command comes to "
+            + "again. Mend what the error names, and systemctl restart vigil deletes them; of each file that it cannot delete "
+            + "either, the journal has a line, serve: symbol file not deleted, and of a folder that it cannot read, serve: "
+            + "symbol folder not read: "),
         "\(deleted.stderr)")
       #expect(try await server.run(["key", "list", "shop"]).end == .exited(2))
       #expect(try blobFiles(server).count == 1)
@@ -177,6 +178,92 @@ struct Uploaded: Decodable, Equatable {
       #expect(try blobFiles(server).isEmpty)
       let said = try server.journal().filter { $0.contains("serve: interrupted uploads deleted") }
       #expect(said.count == 1, "\(said)")
+    }
+  }
+}
+
+/// A deletion that leaves an empty folder has ended: nothing of the project is in it, and nothing is to be done.
+@Test func aDeletionThatLeavesEmptyFoldersHasEndedAndNamesThem() async throws {
+  try await withServer { server in
+    let key = try await createProject(server, "shop")
+    #expect(
+      try await sendRecords(server, key: key, makeBatch(exits: [try nativeCrash(pid: 7)])).status
+        == 200)
+    let ci = try await createToken(server, "release-step", scope: "ci")
+    let upload = try await uploadSymbolFile(
+      server, ci: ci, project: "shop", try fixture("symbolicate/libcrasher.so"))
+    #expect(upload.status == 200)
+    let files = FileManager.default
+    let folders = ["reports", "symbols"].map { server.folder.appending(path: "blobs/\($0)").path }
+    func set(_ mode: Int) throws {
+      for folder in folders {
+        try files.setAttributes([.posixPermissions: mode], ofItemAtPath: folder)
+      }
+    }
+    try set(0o555)
+    defer { try? set(0o755) }
+    let deleted = try await server.run(["project", "delete", "shop"])
+    #expect(deleted.end == .exited(0), "\(deleted.stderr)")
+    let said = deleted.stdout.split(separator: "\n")
+    #expect(said.count == 4)
+    #expect(
+      said.dropFirst().first?.hasPrefix("deleted shop, its files, keys and rows: ") == true,
+      "\(said)")
+    for (line, folder) in zip(said.suffix(2), folders) {
+      #expect(line == "\(folder)/1 stays, which is empty: Permission denied (errno 13)")
+    }
+    #expect(try blobFiles(server).isEmpty)
+  }
+}
+
+/// A project's folder that is a link ends the deletion with nothing deleted, and the refusal says what to do by hand.
+@Test func aDeletionOfAProjectWhoseFolderIsALinkDeletesNothing() async throws {
+  try await withServer { server in
+    let key = try await createProject(server, "shop")
+    #expect(
+      try await sendRecords(server, key: key, makeBatch(exits: [try nativeCrash(pid: 7)])).status
+        == 200)
+    let files = FileManager.default
+    let elsewhere = server.folder.appending(path: "elsewhere")
+    try files.createDirectory(at: elsewhere, withIntermediateDirectories: false)
+    let symbols = server.folder.appending(path: "blobs/symbols")
+    try files.createDirectory(at: symbols, withIntermediateDirectories: true)
+    let link = symbols.appending(path: "1")
+    try files.createSymbolicLink(at: link, withDestinationURL: elsewhere)
+    let refused = try await server.run(["project", "delete", "shop"])
+    #expect(refused.end == .exited(2), "\(refused.stdout)")
+    #expect(
+      refused.stderr.contains(
+        "nothing of shop is deleted: \(link.path) is a link to \(elsewhere.path), and vigil deletes nothing through a link: "
+          + "delete this project's files there by hand, then the link, and run this again"),
+      "\(refused.stderr)")
+    #expect(try await server.run(["key", "list", "shop"]).stdout.contains(key))
+    let kept = try blobFiles(server).filter { $0.hasPrefix("reports/1/") }
+    #expect(kept.count == 1)
+    try files.removeItem(at: link)
+    let ended = try await server.run(["project", "delete", "shop"])
+    #expect(ended.end == .exited(0), "\(ended.stderr)")
+  }
+}
+
+/// A start that cannot read the names in a project's folder of symbol files says which, once, and serves all the same.
+@Test func aStartNamesTheFolderOfSymbolFilesThatItCannotReadAndServes() async throws {
+  try await withFolder { folder in
+    let files = FileManager.default
+    let place = folder.appending(path: "blobs/symbols/1").path
+    try files.createDirectory(atPath: place, withIntermediateDirectories: true)
+    try files.setAttributes([.posixPermissions: 0o300], ofItemAtPath: place)
+    defer { try? files.setAttributes([.posixPermissions: 0o755], ofItemAtPath: place) }
+    try await withServer(in: folder) { server in
+      let said = try server.journal().filter { $0.contains("serve: symbol folder not read") }
+      #expect(said.count == 1, "\(said)")
+      for part in [
+        #""level":"error""#, #""folder":"symbols/1""#, "permission",
+        #""fix":"give the user that vigil runs as the folder"#,
+      ] {
+        #expect(said.first?.contains(part) == true, "\(said)")
+      }
+      #expect(try await server.send(.get, "/health").status == 200)
     }
   }
 }
@@ -220,7 +307,7 @@ struct Uploaded: Decodable, Equatable {
       try await sendRecords(server, key: key, makeBatch(exits: [try nativeCrash(pid: 7)])).status
         == 200)
     try await waitForTheWorker(server)
-    let read = try await event(server, token: token, 1)
+    let read = try await answeredReport(server, token: token, 1)
     let frame = try #require(read.frames.first)
     #expect(read.lacked.first == .some(nil))
     #expect(frame.contains(" write_through_null"), "\(frame)")

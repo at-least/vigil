@@ -10,6 +10,8 @@ public struct Brief: Equatable, Sendable {
   public var service: String
   /// Its kind, which says what its exposure counts.
   public var kind: ServiceKind
+  /// When it was read.
+  public var readAt: Timestamp
   public var subject: FindingSubject
   public var state: FindingState
   public var openedAt: Timestamp
@@ -29,8 +31,10 @@ public struct Brief: Equatable, Sendable {
   public var ranOn: Listed<Share>
   /// The group's first read report and its newest, or the operation's first run and its newest, oldest first.
   public var samples: [Sample]
+  /// The newest day that brought more of the subject than it stored, nil where none did.
+  public var unsampled: UnsampledDay?
   /// The release step's gaps of the releases the brief names.
-  public var gaps: [Gap]
+  public var gaps: Gaps
   /// The `maxLogEntries` newest entries of the finding's log, oldest first, of all it has.
   public var log: Listed<LoggedEntry>
   /// What a window that holds its fix must show.
@@ -41,18 +45,20 @@ public struct Brief: Equatable, Sendable {
   public var unsettledReleases: [DeployRelease]
 
   public init(
-    id: FindingID, project: String, service: String, kind: ServiceKind, subject: FindingSubject,
-    state: FindingState, openedAt: Timestamp, opening: Opening, seenAgain: SeenAgain?,
+    id: FindingID, project: String, service: String, kind: ServiceKind, readAt: Timestamp,
+    subject: FindingSubject, state: FindingState, openedAt: Timestamp, opening: Opening,
+    seenAgain: SeenAgain?,
     group: GroupFacts?,
     operation: OperationFacts?, earlier: Listed<EarlierFinding>,
-    crashesByGroup: Listed<GroupLine>, ranOn: Listed<Share>, samples: [Sample], gaps: [Gap],
-    log: Listed<LoggedEntry>, fixTerms: FixTerms,
+    crashesByGroup: Listed<GroupLine>, ranOn: Listed<Share>, samples: [Sample],
+    unsampled: UnsampledDay?, gaps: Gaps, log: Listed<LoggedEntry>, fixTerms: FixTerms,
     unsettledFix: [UnsettledFix], unsettledReleases: [DeployRelease]
   ) {
     self.id = id
     self.project = project
     self.service = service
     self.kind = kind
+    self.readAt = readAt
     self.subject = subject
     self.state = state
     self.openedAt = openedAt
@@ -64,11 +70,30 @@ public struct Brief: Equatable, Sendable {
     self.crashesByGroup = crashesByGroup
     self.ranOn = ranOn
     self.samples = samples
+    self.unsampled = unsampled
     self.gaps = gaps
     self.log = log
     self.fixTerms = fixTerms
     self.unsettledFix = unsettledFix
     self.unsettledReleases = unsettledReleases
+  }
+}
+
+/// What came of a finding's subject, or may have, once the project's day stored nothing more of its kind: it is counted, and
+/// none of it can be a sample.
+public struct UnsampledDay: Equatable, Sendable {
+  /// When the day's bound was reached. The day it was reached on ends it.
+  public var since: Timestamp
+  /// The group's events, or the operation's problems or its other runs, as its rule is of, counted from the minute after it.
+  public var count: Int
+  /// Of a group, the errors of its service in the same time that lacked a symbol file: they are in no group, and any of them
+  /// may be of this one.
+  public var unsymbolicated: Int
+
+  public init(since: Timestamp, count: Int, unsymbolicated: Int) {
+    self.since = since
+    self.count = count
+    self.unsymbolicated = unsymbolicated
   }
 }
 
@@ -130,7 +155,7 @@ public struct DeployFacts: Equatable, Sendable {
   }
 }
 
-/// A release's unsymbolicated errors that lacked one of `lacked`, sorted.
+/// A release's unsymbolicated errors that lacked one of `lacked`, sorted, or that no row names a file of, of which it is empty.
 public struct UnreadBefore: Equatable, Sendable {
   public var release: ReleaseName
   public var errors: Int
@@ -143,32 +168,54 @@ public struct UnreadBefore: Equatable, Sendable {
   }
 }
 
+/// A release's errors whose day had no room for their group.
+public struct PastTheDaysGroups: Equatable, Sendable {
+  public var release: ReleaseName
+  public var errors: Int
+
+  public init(release: ReleaseName, errors: Int) {
+    self.release = release
+    self.errors = errors
+  }
+}
+
 public struct GroupFacts: Equatable, Sendable {
   public var id: GroupID
   /// The client's exception and message.
   public var title: String
+  /// The first of the kept releases that met it.
   public var firstRelease: ReleaseName
+  /// Whether a release that met it before `firstRelease` is no longer kept.
+  public var isFirstReleaseSwept: Bool
   /// Its events in each release, by release.
   public var byRelease: [(release: ReleaseName, events: Int)]
   /// The errors of releases before its first that were read without a symbol file of its frames (one that names
   /// them now, or one of a binary declared symbol-less since): they made no group and may be this one, which is then older than its first release.
   /// By release, of a list that was cut the newest.
   public var unreadBefore: Listed<UnreadBefore>
+  /// The errors of releases before its first whose day had no room for their group: they may be this one too. By release, of a
+  /// list that was cut the newest.
+  public var pastTheDaysGroupsBefore: Listed<PastTheDaysGroups>
 
   public init(
-    id: GroupID, title: String, firstRelease: ReleaseName,
-    byRelease: [(release: ReleaseName, events: Int)], unreadBefore: Listed<UnreadBefore>
+    id: GroupID, title: String, firstRelease: ReleaseName, isFirstReleaseSwept: Bool,
+    byRelease: [(release: ReleaseName, events: Int)], unreadBefore: Listed<UnreadBefore>,
+    pastTheDaysGroupsBefore: Listed<PastTheDaysGroups>
   ) {
     self.id = id
     self.title = title
     self.firstRelease = firstRelease
+    self.isFirstReleaseSwept = isFirstReleaseSwept
     self.byRelease = byRelease
     self.unreadBefore = unreadBefore
+    self.pastTheDaysGroupsBefore = pastTheDaysGroupsBefore
   }
 
   public static func == (a: GroupFacts, b: GroupFacts) -> Bool {
     a.id == b.id && a.title == b.title && a.firstRelease == b.firstRelease
+      && a.isFirstReleaseSwept == b.isFirstReleaseSwept
       && a.unreadBefore == b.unreadBefore
+      && a.pastTheDaysGroupsBefore == b.pastTheDaysGroupsBefore
       && a.byRelease.map(\.release) == b.byRelease.map(\.release)
       && a.byRelease.map(\.events) == b.byRelease.map(\.events)
   }
@@ -327,8 +374,9 @@ public struct SampleTrace: Equatable, Sendable {
 /// The lines beside a sample.
 public enum SampleLines: Equatable, Sendable {
   /// Its instance's last before it, oldest first, and one more than `sampleLines` where more stand before them: an app's
-  /// install does one person's work, so they lead to it.
-  case ofItsInstance([SampleLine])
+  /// install does one person's work, so they lead to it. `dayFullSince` is when the project's day stopped to store everything,
+  /// where the sample came after it and its lines come by themselves, as those of the app's sample do.
+  case ofItsInstance([SampleLine], dayFullSince: Timestamp?)
   /// Its trace's in every service, by time: a server's process works for many at once, and its last lines are mostly
   /// other requests'.
   case ofItsTrace([QueriedLine])
@@ -429,14 +477,23 @@ public struct LoggedEntry: Equatable, Sendable {
 /// A project's setup item as an agent reads it.
 public struct SetupBrief: Equatable, Sendable {
   public var project: String
-  public var gaps: [Gap]
+  /// The first of them, `maxGaps` at the least where there are as many.
+  public var gaps: Gaps
   /// For a missing symbol file, the newest reports whose bodies are kept that lacked it.
   public var lacking: [Lacking]
+  /// The releases that hold as many debug ids as one may, by id.
+  public var full: [FullRelease]
+  /// How many releases of its services were not read for a gap, past the `maxReleasesRead` newest of each kind.
+  public var unread: Int
 
-  public init(project: String, gaps: [Gap], lacking: [Lacking]) {
+  public init(
+    project: String, gaps: Gaps, lacking: [Lacking], full: [FullRelease], unread: Int
+  ) {
     self.project = project
     self.gaps = gaps
     self.lacking = lacking
+    self.full = full
+    self.unread = unread
   }
 }
 

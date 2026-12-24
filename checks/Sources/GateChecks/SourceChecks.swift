@@ -30,10 +30,13 @@ public func check(_ file: SourceFile, in manifest: Manifest, at manifestPath: St
   return checker.findings
 }
 
-/// The check of JSONDecoder, over all the files at once: the name stands in the server's sources only where
-/// `decodersMayStand` names the place, and there as many times as it says, so that an entry whose file or function is
-/// gone is refused too.
-public func checkDecoders(_ files: [SourceFile]) -> [Finding] {
+/// The check of JSONDecoder, over all the files at once: the name stands in the server's sources only where `mayStand`,
+/// which is `decodersMayStand` in the gate, names the place, and there as many times as it says, so that an entry whose
+/// file or function is gone is refused too.
+// lookup: a place's by its name, sorted where all are read
+public func checkDecoders(
+  _ files: [SourceFile], mayStand: [String: (times: Int, why: String)]
+) -> [Finding] {
   let list = "decodersMayStand of checks/Sources/GateChecks/SourceChecks.swift"
   var findings: [Finding] = []
   // lookup: a place's by its name, as the list is read
@@ -52,13 +55,14 @@ public func checkDecoders(_ files: [SourceFile]) -> [Finding] {
       let refusal: String
       if let function = functionAround(token) {
         let place = "\(source) \(function)"
-        if decodersMayStand[place] != nil {
+        if mayStand[place] != nil {
           met[place, default: []].append(at)
           continue
         }
         refusal =
-          "JSONDecoder stands in \(place), which \(list) does not name. \(howToDecode). Then add \"\(place)\" to the "
-          + "list with how many times it names JSONDecoder and why it may stand"
+          "JSONDecoder stands in \(place), which \(list) does not name. \(howToDecode); only where a "
+          + "JSONDecoder still stands, add \"\(place)\" to the list with how many times it names JSONDecoder and why it "
+          + "may stand"
       } else {
         refusal =
           "JSONDecoder stands in \(source) in no function: \(list) admits one by the function that names it, and what "
@@ -68,7 +72,7 @@ public func checkDecoders(_ files: [SourceFile]) -> [Finding] {
       findings.append(Finding(place: at, message: refusal))
     }
   }
-  for (place, listed) in decodersMayStand.sorted(by: { $0.key < $1.key }) {
+  for (place, listed) in mayStand.sorted(by: { $0.key < $1.key }) {
     let places = met[place] ?? []
     let fix: String
     if places.count < listed.times {
@@ -77,7 +81,7 @@ public func checkDecoders(_ files: [SourceFile]) -> [Finding] {
         + (places.isEmpty ? "remove the entry" : "write \(places.count)")
     } else if places.count > listed.times {
       fix =
-        "\(places.joined(separator: ", ")): where the entry's reason holds for each, write "
+        "\(places.joined(separator: ", ")): where the entry's reason (\(listed.why)) holds for each, write "
         + "\(places.count); where it does not for one, take that one out. \(howToDecode)"
     } else {
       continue
@@ -93,8 +97,8 @@ public func checkDecoders(_ files: [SourceFile]) -> [Finding] {
 }
 
 private let howToDecode =
-  "Foundation's ends the process at some numbers where an Int goes and at JSON nested deep. In HTTP decode a caller's "
-  + "JSON by CallersJSON(_:).decoded(as:). Elsewhere give each whole number of a stranger's JSON the type WholeNumber of "
+  "Foundation's ends the process at some numbers where an Int goes and at JSON nested deep. In HTTP, decode a caller's "
+  + "JSON by CallersJSON(_:wanted:).decoded(as:) and name no JSONDecoder: that needs no entry. Elsewhere, give each whole number of a stranger's JSON the type WholeNumber of "
   + "Domain, and let no type hold itself; JSON that vigil's own encoder wrote, or of which texts alone are read, is "
   + "decoded as it is"
 
@@ -230,14 +234,11 @@ private let bodiesFile = "Bodies.swift"
 /// it stands in: how many times, and why Foundation's decoder does not end the process there (server/SPEC.md section 7,
 /// hazard 19). What is a caller's goes through the first, which asks OneRPCWire.whyCostly(json:).
 // lookup: a place's by its name, sorted where all are read
-private let decodersMayStand: [String: (times: Int, why: String)] = [
+public let decodersMayStand: [String: (times: Int, why: String)] = [
   "HTTP/Callers.swift decoded": (
     1, "CallersJSON asked whyCostly(json:) of the bytes as it was made"
   ),
-  "Ingest/Plan.swift planDiagnostic": (
-    1, "a release is read as texts alone, and its types nest a few levels"
-  ),
-  "Reports/MetricKit.swift readDiagnostic": (
+  "Reports/MetricKit.swift decoded": (
     1,
     "each number is a WholeNumber, and a loop goes down the frames, which nest deeper than whyCostly(json:) takes"
   ),

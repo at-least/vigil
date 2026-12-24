@@ -14,7 +14,10 @@ public struct GroupKey: Equatable, Sendable {
 
 /// The frames of each exception a group is told by: past them, a frame is the same bug called from elsewhere.
 public let framesPerFingerprint = 5
-let maxTitleCharacters = 200
+
+/// The most UTF-8 bytes of a group's title, whole scalars: 200 Chinese characters. Never counted in characters, as one of
+/// those may be a letter with any number that join it. A guess, measured on no app.
+let maxTitleBytes = 600
 
 /// What grouping makes of a read report.
 public enum Grouped: Equatable, Sendable {
@@ -22,8 +25,8 @@ public enum Grouped: Equatable, Sendable {
   case noError
   case group(GroupKey)
   /// An error whose deciding frames a symbol file of the app's own would name, read without it: the files it lacked,
-  /// sorted. Its fingerprint would change once a file arrives, so it joins no group.
-  case unsymbolicated(missing: [DebugID])
+  /// each once, sorted, with the binary's file name that a frame said. Its fingerprint would change once a file arrives, so it joins no group.
+  case unsymbolicated(missing: [NamedDebugID])
 }
 
 /// An error's group, by each exception's type and its innermost `framesPerFingerprint` deciding frames: its frames in
@@ -39,20 +42,22 @@ public func grouped(_ resolved: Resolved, appBinaries: AppBinaries, symbolless: 
     return .noError
   }
   var parts: [String] = []
-  // lookup: sorted where it is answered
-  var missing: Set<DebugID> = []
+  // lookup: each file with its binary's name, sorted where it is answered
+  var missing: [DebugID: String?] = [:]
   for thrown in resolved.exceptions {
     let frames = resolved.outcome == .loggedError ? sitesFrames(thrown.frames) : thrown.frames
     let own = frames.filter { isAppOwn($0, appBinaries: appBinaries) }
     let deciding = (own.isEmpty ? frames : own).prefix(framesPerFingerprint)
-    missing.formUnion(
-      deciding.compactMap { lackedFile(of: $0, appBinaries: appBinaries, symbolless: symbolless) })
     // a mapping any of its frames names also names the exception's class
-    missing.formUnion(thrown.frames.compactMap(lackedMapping))
+    for file in deciding.compactMap({
+      lackedFile(of: $0, appBinaries: appBinaries, symbolless: symbolless)
+    }) + thrown.frames.compactMap(lackedMapping) where missing[file.debugID] == nil {
+      missing[file.debugID] = .some(file.binary)
+    }
     parts.append(([thrown.type] + deciding.map(signature)).joined(separator: "\n"))
   }
   guard missing.isEmpty else {
-    return .unsymbolicated(missing: missing.sorted())
+    return .unsymbolicated(missing: missing.map { NamedDebugID($0, binary: $1) }.sorted())
   }
   let text = ([resolved.outcome.rawValue] + parts).joined(separator: "\n\n")
   let digest = SHA256.hash(data: Array(text.utf8))
@@ -66,7 +71,7 @@ public func grouped(_ resolved: Resolved, appBinaries: AppBinaries, symbolless: 
   return .group(
     GroupKey(
       fingerprint: lowercaseHex(digest),
-      title: String(title.prefix(maxTitleCharacters)), outcome: resolved.outcome))
+      title: beginning(of: title, atMost: maxTitleBytes), outcome: resolved.outcome))
 }
 
 /// A logged error's frames from the app's call of the SDK's `log`: the SDK's own frames before it go, all of them
@@ -84,19 +89,20 @@ let kotlinSDKPackage = "vigil.sdk."
 /// The symbol file of the app's own a native frame was read without: one missing, or one that could not be read,
 /// which depends on the other files its report named. A platform's binary never lacks one: no upload answers it, and
 /// its frame is told by its binary and offset, or the unwinder's name.
-private func lackedFile(of frame: Frame, appBinaries: AppBinaries, symbolless: [String]) -> DebugID?
+private func lackedFile(of frame: Frame, appBinaries: AppBinaries, symbolless: [String])
+  -> NamedDebugID?
 {
   guard case .native(let native) = frame, isAppOwn(frame, appBinaries: appBinaries),
-    !symbolless.contains(binaryName(native.binary))
+    case let binary = binaryName(native.binary), !symbolless.contains(binary)
   else {
     return nil
   }
-  return native.naming.lacked
+  return native.naming.lacked.map { NamedDebugID($0, binary: binary) }
 }
 
-private func lackedMapping(_ frame: Frame) -> DebugID? {
+private func lackedMapping(_ frame: Frame) -> NamedDebugID? {
   guard case .java(let java) = frame else { return nil }
-  return java.naming.lacked
+  return java.naming.lacked.map { NamedDebugID($0, binary: nil) }
 }
 
 extension Naming {

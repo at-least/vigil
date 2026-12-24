@@ -62,7 +62,7 @@ private func batch(
 ) -> ServerPlan {
   ServerPlan(
     batchID: id, process: process, parts: parts, looseLines: loose, counted: counted, ownLines: own,
-    unreadable: 0)
+    unreadable: 0, attributesLeftOut: 0)
 }
 
 private func part(
@@ -306,12 +306,16 @@ extension Service {
     // the next process of the release, and the first one's next batch, find it deployed
     #expect(try await service.send(batch("b-2", process: process(instance: "i-2"))).deploy == nil)
     #expect(try await service.send(batch("b-3")).deploy == nil)
-    #expect(try await service.settings(for: process(), project: shop, now: now).deploy == nil)
+    #expect(
+      try await service.recordProcess(answeringSettingsFor: process(), project: shop, now: now)
+        .deploy == nil)
     // a debug process's release waits for a production one, whose settings call is enough
     let debug = process(version: "9c1", counts: false)
-    #expect(try await service.settings(for: debug, project: shop, now: now).deploy == nil)
-    let next = try await service.settings(
-      for: process(version: "9c1"), project: shop, now: now.adding(1))
+    #expect(
+      try await service.recordProcess(answeringSettingsFor: debug, project: shop, now: now).deploy
+        == nil)
+    let next = try await service.recordProcess(
+      answeringSettingsFor: process(version: "9c1"), project: shop, now: now.adding(1))
     #expect(next.deploy != nil)
     // a release rolled back to was deployed before, and its records are taken as any
     #expect(try await service.send(batch("b-4")).deploy == nil)
@@ -369,7 +373,7 @@ extension Service {
 
 @Test func aServersProcessKeepsItsHostOnce() async throws {
   try await withService { service, _, _ in
-    _ = try await service.settings(for: process(), project: shop, now: now)
+    _ = try await service.recordProcess(answeringSettingsFor: process(), project: shop, now: now)
     _ = try await service.send(batch(), at: now.adding(1))
     _ = try await service.send(batch("b-2", process: process(instance: "i-2", host: "web-2")))
     #expect(
@@ -389,7 +393,8 @@ extension Service {
       let held = try #require(try tx.read.service(project: shop, name: "ios"))
       try tx.setSettings(held.settings.settingRate(quarter, at: now), of: app)
     }
-    let (answer, _) = try await service.settings(for: process(), project: shop, now: now)
+    let (answer, _) = try await service.recordProcess(
+      answeringSettingsFor: process(), project: shop, now: now)
     #expect(answer.settings.rate == quarter)
     #expect(
       answer.origins == [
@@ -475,13 +480,14 @@ extension Service {
   try await withService { service, app, _ in
     let id = ReportID(rawValue: 1)
     try await service.store.write { tx in
-      let release = try tx.release(service: app, version: "1.0", build: "1", debugIDs: [])
+      let release = try tx.ensureRelease(service: app, version: "1.0", build: "1", at: now)
       _ = try tx.insertReport(
         service: app, release: release, instance: "i-1", at: now, kind: .androidExit,
         dedupeKey: "k", loggedAt: nil, blobKey: "k", counts: true,
         launch: tx.insertLaunch(
           ReportLaunch(osVersion: "14", deviceModel: "Pixel 8", appBinaries: [], sampledAt: .whole),
-          service: app, release: release, at: now))
+          service: app, release: release, at: now
+        ).id)
     }
     let (begun, begin) = AsyncStream<Void>.makeStream()
     async let beginning: Void = service.store.write { tx in
@@ -522,7 +528,7 @@ extension Service {
       try await service.store.storedRows("reports", ["trace_id"]) == [["TEXT t-1"], ["NULL"]])
     // no launch said an OS version or a device model
     #expect(try await service.store.storedRows("group_shares", ["value"]).isEmpty)
-    let stored = try await service.event(ReportID(rawValue: 1), skip: 0)
+    let stored = try await service.report(ReportID(rawValue: 1), skip: 0)
     #expect(
       try JSONDecoder().decode(LoggedError.self, from: try #require(stored?.body)).message
         == "no stock of 7")
@@ -808,14 +814,15 @@ extension Service {
     func plan(_ batchID: String) -> IngestPlan {
       IngestPlan(
         batchID: batchID, instance: "install-1", service: .ios, release: release, counts: true,
-        startsSession: false, sampled: false, rate: half, debugIDs: [], lines: [], operations: [],
+        startsSession: false, sampled: false, rate: half, debugIDs: [], mapIDLeftOut: false,
+        lines: [], operations: [],
         reports: kinds.map {
           PlannedReport(
             kind: $0, release: release, dedupeKey: $0.rawValue, body: Data("{}".utf8), loggedAt: nil
           )
         }, unreadable: 0,
         launch: ReportLaunch(osVersion: "26.1", deviceModel: "x", appBinaries: [], sampledAt: nil),
-        appBinariesLeftOut: 0, deviceTextsCut: 0)
+        appBinariesLeftOut: 0, deviceTextsCut: 0, attributesLeftOut: 0)
     }
     for (project, batchID, reports) in [
       (shop, "b-1", 3), (ProjectID(rawValue: 2), "b-1", 3), (shop, "b-2", 0),
@@ -873,7 +880,7 @@ extension Service {
       let plan = IngestPlan(
         batchID: "b-\(n)", instance: "i-\(n)", service: .ios,
         release: ReleaseName(version: "1", build: "1"), counts: true, startsSession: false,
-        sampled: sampled, rate: half, debugIDs: [],
+        sampled: sampled, rate: half, debugIDs: [], mapIDLeftOut: false,
         lines: [
           PlannedLine(
             line: line("before").line, contextOf: sampled ? nil : .operation(0),
@@ -882,7 +889,7 @@ extension Service {
         operations: [run], reports: [], unreadable: 0,
         launch: ReportLaunch(
           osVersion: "18", deviceModel: "iPhone", appBinaries: [], sampledAt: nil),
-        appBinariesLeftOut: 0, deviceTextsCut: 0)
+        appBinariesLeftOut: 0, deviceTextsCut: 0, attributesLeftOut: 0)
       guard case .stored(let stored) = try await ingest(plan, by: service) else {
         throw TestFailure(description: "not stored")
       }
@@ -914,7 +921,7 @@ private func ingest(_ plan: IngestPlan, by service: Service) async throws -> Ing
 /// problem's trace in the sample would be left out with it past the keep rule. A counted problem is no row, and a batch
 /// sent again adds none.
 @Test func aBatchsRowsAreCountedByTheOriginOfTheirTrace() async throws {
-  try await withService { service, _, server in
+  try await withService { service, _, _ in
     let sent = batch(
       parts: [
         part("t-1", sampledAt: quarter, spans: [span("t-1", "1")], lines: [line("one")]),
@@ -936,18 +943,15 @@ private func ingest(_ plan: IngestPlan, by service: Service) async throws -> Ing
       ], own: [line("six").line])
     _ = try await service.send(sent)
     _ = try await service.ingest(sent, project: shop, now: now)
-    let days = try await service.store.read { tx in try tx.rowsByDay(of: server, from: now.day) }
+    let days = try await service.store.read { tx in try tx.serviceDays(now.day, of: shop) }
     // the server's of the sample: t-1's span and line, t-2's span and line, four, and t-4's span; the others: t-2's
     // report, five with its report and the line before it, t-5's span, and six
-    let own = RowsWritten(all: 12, sampled: 6, whole: 24)
+    #expect(days.map(\.service) == ["shop-api", "shop-api"])
+    #expect(days.map(\.origin) == ["ios", "shop-api"])
+    #expect(days.map(\.rate) == [half, quarter])
     #expect(
-      days == [
-        DayOfRows(
-          day: now.day,
-          origins: [
-            .init(service: "shop-api", rate: quarter, rows: own),
-            .init(service: "ios", rate: half, rows: RowsWritten(all: 3, sampled: 3, whole: 6)),
-          ])
+      days.map(\.use.rows) == [
+        Portion(all: 3, sampled: 3), Portion(all: 12, sampled: 6),
       ])
   }
 }
@@ -955,7 +959,7 @@ private func ingest(_ plan: IngestPlan, by service: Service) async throws -> Ing
 /// An app's rows a lower rate would leave out are its sampled install's lines and operations, a problem's too: past the
 /// keep rule one from outside the sample is no row. A report and the lines beside it come from any install.
 @Test func anAppsRowsAreCountedApartFromItsReports() async throws {
-  try await withService { service, app, _ in
+  try await withService { service, _, _ in
     let release = ReleaseName(version: "1", build: "1")
     func beside(_ context: ContextTarget?) -> PlannedLine {
       PlannedLine(line: line("beside").line, contextOf: context, weight: Estimated(weight: 0))
@@ -964,6 +968,7 @@ private func ingest(_ plan: IngestPlan, by service: Service) async throws -> Ing
       IngestPlan(
         batchID: id, instance: "i-1", service: .ios, release: release,
         counts: true, startsSession: false, sampled: sampled, rate: half, debugIDs: [],
+        mapIDLeftOut: false,
         lines: [beside(.operation(0)), beside(.report(0))] + (sampled ? [beside(nil)] : []),
         operations: [span("t-1", "\(id)1", name: "pay", failed: true).operation]
           + (sampled ? [span("t-1", "\(id)2", name: "pay").operation] : []),
@@ -974,32 +979,33 @@ private func ingest(_ plan: IngestPlan, by service: Service) async throws -> Ing
         ], unreadable: 0,
         launch: ReportLaunch(
           osVersion: "18", deviceModel: "iPhone", appBinaries: [], sampledAt: nil),
-        appBinariesLeftOut: 0, deviceTextsCut: 0)
+        appBinariesLeftOut: 0, deviceTextsCut: 0, attributesLeftOut: 0)
     }
     _ = try await ingest(plan("a", sampled: true), by: service)
     _ = try await ingest(plan("b", sampled: false), by: service)
-    let days = try await service.store.read { tx in try tx.rowsByDay(of: app, from: now.day) }
-    // of the sample: both operations, the line beside the first and the launch's own; then a report and its line of each,
-    // and the operation from outside the sample with its line
-    #expect(days.first?.origins.map(\.rows) == [RowsWritten(all: 10, sampled: 4, whole: 8)])
+    let days = try await service.store.read { tx in try tx.serviceDays(now.day, of: shop) }
+    // of the sample: both operations, the line beside the first and the launch's own; then a report, its batch's launch and
+    // its line of each, and the operation from outside the sample with its line
+    #expect(days.map(\.use.rows) == [Portion(all: 12, sampled: 4)])
   }
 }
 
 /// The SDKs sample a debug build at the service's rate as they do production, so a lower one leaves its rows out too.
 @Test func aDebugBuildsRowsInTheSampleAreCountedAsSampled() async throws {
-  try await withService { service, app, server in
+  try await withService { service, _, _ in
     _ = try await ingest(
       IngestPlan(
         batchID: "a", instance: "i-1", service: .ios,
         release: ReleaseName(version: "1", build: "1"),
         counts: false, startsSession: false, sampled: true, rate: half, debugIDs: [],
+        mapIDLeftOut: false,
         lines: [
           PlannedLine(line: line("one").line, contextOf: nil, weight: Estimated(weight: 0))
         ],
         operations: [span("t-1", "1", name: "pay").operation], reports: [], unreadable: 0,
         launch: ReportLaunch(
           osVersion: "18", deviceModel: "iPhone", appBinaries: [], sampledAt: nil),
-        appBinariesLeftOut: 0, deviceTextsCut: 0),
+        appBinariesLeftOut: 0, deviceTextsCut: 0, attributesLeftOut: 0),
       by: service)
     _ = try await service.ingest(
       batch(
@@ -1007,48 +1013,11 @@ private func ingest(_ plan: IngestPlan, by service: Service) async throws -> Ing
         parts: [part("t-2", sampledAt: quarter, spans: [span("t-2", "2")], lines: [line("two")])],
         loose: [PlannedLooseLine(line: line("three"), sampledAt: quarter, before: [])]),
       project: shop, now: now)
-    let days = try await service.store.read { tx in
-      try [app, server].flatMap { try tx.rowsByDay(of: $0, from: now.day) }
-    }
+    let days = try await service.store.read { tx in try tx.serviceDays(now.day, of: shop) }
     #expect(
-      days.flatMap(\.origins).map(\.rows) == [
-        RowsWritten(all: 2, sampled: 2, whole: 4), RowsWritten(all: 3, sampled: 3, whole: 12),
+      days.map(\.use.rows) == [
+        Portion(all: 2, sampled: 2), Portion(all: 3, sampled: 3),
       ])
-  }
-}
-
-/// The rows ingest counted are what the status line is read from.
-@Test func aServicePastItsRowsADayIsAStatusLine() async throws {
-  try await withService { service, app, _ in
-    func lines(at time: Timestamp) async throws -> [StatusLine] {
-      try await service.status(slug: "shop", now: time).lines.filter {
-        if case .rowsPastBudget = $0 { true } else { false }
-      }
-    }
-    try await service.store.write { tx in
-      _ = try tx.insertBatch(project: shop, service: app, batchID: "b", at: now)
-      try tx.countRows(
-        RowsWritten(all: rowsPerDayBudget, sampled: rowsPerDayBudget, whole: 2e6), of: app,
-        origin: app, at: now)
-    }
-    #expect(try await lines(at: now) == [])
-    try await service.store.write { tx in
-      try tx.countRows(
-        RowsWritten(all: rowsPerDayBudget, sampled: rowsPerDayBudget, whole: 2e6), of: app,
-        origin: app, at: now)
-    }
-    let past = try await lines(at: now)
-    #expect(
-      past == [
-        .rowsPastBudget(
-          StatusPlace(project: "shop", service: "ios"),
-          RowsPastBudget(
-            day: now.day, rows: 2 * rowsPerDayBudget, origin: "ios", rate: half, otherRows: 0,
-            rateToHold: quarter))
-      ])
-    let day: Int64 = 86_400_000_000
-    #expect(try await lines(at: now.adding(day)) == past)
-    #expect(try await lines(at: now.adding(2 * day)) == [])
   }
 }
 
@@ -1066,15 +1035,16 @@ private func ingest(_ plan: IngestPlan, by service: Service) async throws -> Ing
     let listed = ReportLaunch(
       osVersion: "26.1", deviceModel: "iPhone17,1", appBinaries: ["Shop"], sampledAt: .whole)
     try await service.store.write { tx in
-      let release = try tx.release(service: app, version: "1", build: "1", debugIDs: [])
-      let group = try tx.group(
-        service: app, fingerprint: "f", title: "t", outcome: .crash, release: release)
+      let release = try tx.ensureRelease(service: app, version: "1", build: "1", at: now)
+      let group = try #require(
+        try tx.group(
+          service: app, fingerprint: "f", title: "t", outcome: .crash, release: release, at: now))
       let id = try #require(
         try tx.insertReport(
           service: app, release: release, instance: "i-1", at: now, kind: .metricKitDiagnostic,
           dedupeKey: "k", loggedAt: nil, blobKey: "r", counts: true,
-          launch: tx.insertLaunch(listed, service: app, release: release, at: now)))
-      try tx.setSymbolication(
+          launch: tx.insertLaunch(listed, service: app, release: release, at: now).id))
+      _ = try tx.setSymbolication(
         .done(
           Resolved(
             outcome: .crash, unreadTrace: nil,
@@ -1083,11 +1053,9 @@ private func ingest(_ plan: IngestPlan, by service: Service) async throws -> Ing
                 type: "SIGABRT", message: nil,
                 frames: frames)
             ])), of: id)
-      _ = try tx.countError(
-        WaitingReport(
-          id: id, projectID: shop, serviceID: app, releaseID: release, instance: "i-1",
-          receivedAt: now, kind: .metricKitDiagnostic, blobKey: "r", counts: true, launch: listed,
-          attempts: 0, unendedReadings: 0), in: group)
+      try tx.setGroup(group, of: id)
+      _ = try tx.countErrors(
+        1, in: group, release: release, instance: "i-1", launch: listed, at: now)
       _ = try tx.openUntracked(
         project: shop,
         Untracked(
@@ -1095,7 +1063,7 @@ private func ingest(_ plan: IngestPlan, by service: Service) async throws -> Ing
           exposure: .whole(1),
           from: now.adding(-untrackedWeek), to: now), by: "vigil", at: now)
     }
-    let brief = try await service.brief("1")
+    let brief = try await service.brief("1", now: now)
     #expect(brief.contains("\n  \"Shop +0x23\""), "\(brief)")
     #expect(!brief.contains("\"UIKitCore +0x22\""), "\(brief)")
   }
@@ -1108,7 +1076,7 @@ private func ingest(_ plan: IngestPlan, by service: Service) async throws -> Ing
     try await service.store.write { tx in
       for index in 1...5 {
         let id = try tx.ensureService(project: shop, name: "s\(index)").id
-        let release = try tx.release(service: id, version: "1", build: "", debugIDs: [])
+        let release = try tx.ensureRelease(service: id, version: "1", build: "", at: now)
         _ = try tx.insertDeploy(
           of: release, at: now, range: .unknown(reason: .baseline),
           verification: .made(firstLookAt: now))
@@ -1159,7 +1127,7 @@ private func ingest(_ plan: IngestPlan, by service: Service) async throws -> Ing
       for (name, hoursApart) in [("near", 1), ("far", 30)] {
         let id = try tx.ensureService(project: shop, name: name).id
         for (version, at) in [("1", now), ("2", now.adding(Int64(hoursApart) * hour))] {
-          let release = try tx.release(service: id, version: version, build: "", debugIDs: [])
+          let release = try tx.ensureRelease(service: id, version: version, build: "", at: now)
           _ = try tx.insertDeploy(
             of: release, at: at, range: .unknown(reason: .baseline),
             verification: .made(firstLookAt: at))

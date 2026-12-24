@@ -152,4 +152,13 @@ extension WorkBudget {
       throw .tooMuchWork(error)
     }
   }
+
+  /// `allocate(_:)` for them.
+  mutating func draw(bytes count: Int) throws(TombstoneError) {
+    do {
+      try allocate(count)
+    } catch {
+      throw .tooMuchWork(error)
+    }
+  }
 }

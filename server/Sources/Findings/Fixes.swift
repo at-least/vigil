@@ -522,7 +522,9 @@ func whyItVerifiesNoFix(_ rule: FixRule, _ seen: Evidence, subject: SubjectSeen)
   -> UnsettledFix.Why?
 {
   if seen.unsymbolicated.errors > 0 {
-    return .unsymbolicated(errors: seen.unsymbolicated.errors)
+    let errors = seen.unsymbolicated.errors
+    return seen.unsymbolicated.missing.count == 0
+      ? .pastTheDaysGroups(errors: errors) : .unsymbolicated(errors: errors)
   }
   if seen.pendingReports > 0 {
     return .pendingReports(seen.pendingReports)

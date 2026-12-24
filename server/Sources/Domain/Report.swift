@@ -28,8 +28,9 @@ public struct FailedRead: Equatable, Sendable, Codable {
 }
 
 public enum Unresolved: String, Error, Equatable, Sendable, Codable, CaseIterable {
-  /// The body is not the JSON of a MetricKit payload, nests its frames past what JSONDecoder reads, or has a frame of the
-  /// thread that crashed whose offset is no `WholeNumber`.
+  /// The body is not the JSON of a MetricKit payload, nests its frames past what JSONDecoder reads, has a frame of the
+  /// thread that crashed whose offset is no `WholeNumber`, or does not say its release as one does, so that nobody knows
+  /// whose crash it is.
   case notAMetricKitPayload
   /// The body is not an android_exit item this build reads.
   case notAnExitRecord
@@ -122,7 +123,20 @@ public struct Resolved: Equatable, Sendable, Codable {
     self.unreadTrace = unreadTrace
     self.exceptions = exceptions
   }
+
+  /// The frames of its exceptions that are not in it.
+  public var framesLeftOut: Int { exceptions.reduce(0) { $0 + $1.framesLeftOut } }
+  /// Those and the ones in it.
+  public var frameCount: Int { exceptions.reduce(framesLeftOut) { $0 + $1.frames.count } }
+  /// The causes of its chain that are not in it, whose frames no count here has.
+  public var causesLeftOut: Int { exceptions.reduce(0) { $0 + $1.causesLeftOut } }
+  /// Those and the exceptions in it.
+  public var exceptionCount: Int { exceptions.count + causesLeftOut }
 }
+
+/// The most bytes of the Java stack of an exit record, which its body holds: the SDK keeps the beginning of a longer one, and
+/// ingest cuts one the same, so the last cause of a cut one is not its root.
+public let maxStackBytes = 128 << 10
 
 public struct Thrown: Equatable, Sendable, Codable {
   /// A Java class ("java.lang.IllegalStateException"), "ANR", a signal ("SIGSEGV"), a Mach exception
@@ -132,6 +146,12 @@ public struct Thrown: Equatable, Sendable, Codable {
   public var message: String?
   /// Innermost first.
   public var frames: [Frame]
+  /// How many more it has as it was sent, past the innermost in `frames`: the readers take `maxFramesPerException`, a line
+  /// that begins as a frame's and does not read as one is counted here alone, and a stored report's are bounded (Ingest's
+  /// `kept`).
+  public var framesLeftOut = 0
+  /// How many causes stand between the exception before it and it that are not read: a chain keeps its first and its last.
+  public var causesLeftOut = 0
 
   public init(type: String, message: String?, frames: [Frame]) {
     self.type = type

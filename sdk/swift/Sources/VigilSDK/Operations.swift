@@ -94,6 +94,9 @@ func cutBytes(_ text: String, to limit: Int) -> String {
 /// The most attributes a line or an operation keeps: a guess, measured on no app.
 let maxAttributes = 32
 
+/// The most bytes of a line's message: a guess, measured on no app.
+let maxMessageBytes = 64 << 10
+
 /// The most bytes of an operation's name or an attribute's key: a guess, measured on no app.
 let maxNameBytes = 128
 

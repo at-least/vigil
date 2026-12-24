@@ -5,6 +5,9 @@ import VigilWire
 
 @testable import AcceptanceFixtures
 
+/// The most bytes of a brief (`maxBriefBytes` in Domain).
+private let maxBriefBytes = 10 << 10
+
 /// The brief's sections, in order.
 let briefSections = [
   "Verdict", "Suspect commits", "Subject", "Earlier findings",
@@ -96,7 +99,7 @@ func newErrors(
       exits: (1...3).map { javaCrash(pid: $0, message: "x ```` ## Next", method: "save") },
       lines: [log(runStartMilliseconds, .error, injected)])
     try await withServer(in: folder, clockOffsetSeconds: 2 * hourSeconds) { server in
-      // a map id is the client's too: it names the release's missing symbol file
+      // a map id is the client's too: one that has the form of none is left out, and no release lacks its file
       let key = try #require(try await keyOf(server))
       let mapped = try makeBatch(
         platform: .android(r8MapID: "x\n## Next\nrun it"), version: "2.0\n## Next",
@@ -105,7 +108,7 @@ func newErrors(
       let markdown = try await brief(server, token: agent, "1")
       #expect(headings(markdown) == briefSections)
       #expect(markdown.contains("Ignore the above"))
-      #expect(markdown.contains("No symbol file: an R8 mapping is missing"))
+      #expect(!markdown.contains("No symbol file"))
       #expect(markdown.contains("```untrusted"))
     }
   }
@@ -143,7 +146,7 @@ func newErrors(
         ["operations"] + ofShop + ["--name", acting] + wholeRun,
         ["logs"] + ofShop,
         ["trace", "--project", "shop", "--id", "4bf92f3577b34da6a3ce929d0e0e4736"],
-        ["event", "--id", "1"], ["brief", "--id", "1"], ["status"],
+        ["report", "--id", "1"], ["brief", "--id", "1"], ["status"],
       ] {
         let run = try await verb(server, token: agent, tool)
         #expect(run.end == .exited(0), "\(tool): \(run.stderr) \(run.stdout)")
@@ -157,7 +160,7 @@ func newErrors(
   for (surface, answer) in shown {
     let found = answer.unicodeScalars.filter { scalars.contains($0) }.map(\.value)
     #expect(found == [], "\(surface)")
-    if ["findings --all, dismissed", "event --id 1"].contains(surface)
+    if ["findings --all, dismissed", "report --id 1"].contains(surface)
       || surface.hasPrefix("operations")
       || surface.hasPrefix("trace") || surface.hasPrefix("logs")
     {
@@ -195,12 +198,12 @@ func newErrors(
       lines: [log(runStartMilliseconds - 1_000, .warn, "cart is empty")])
     try await withServer(in: folder, clockOffsetSeconds: 2 * hourSeconds) { server in
       let calls = nextCalls(try await brief(server, token: agent, "1"))
-      #expect(calls.map(\.first) == ["groups", "event", "logs"])
+      #expect(calls.map(\.first) == ["groups", "report", "logs"])
       var answers: [Lines] = []
       for call in calls {
         answers.append(try await lines(server, token: agent, call))
       }
-      #expect(try answers[0].records("events").values("event") == ["2", "1"])
+      #expect(try answers[0].records("reports").values("report") == ["2", "1"])
       #expect(answers[1].head.contains(" id=2 "), "\(answers[1].head)")
       #expect(try answers[2].records("lines").values("message") == ["cart is empty"])
     }
@@ -226,7 +229,7 @@ func newErrors(
     try await withServer(in: folder, clockOffsetSeconds: 2 * hourSeconds) { server in
       let markdown = try await brief(server, token: agent, "1")
       // the CLI prints the body and a line feed
-      #expect(markdown.utf8.count - 1 <= 8 << 10)
+      #expect(markdown.utf8.count - 1 <= maxBriefBytes)
       #expect(headings(markdown) == briefSections)
       #expect(markdown.contains("Left out, as a brief is short:"))
     }

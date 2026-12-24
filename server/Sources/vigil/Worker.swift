@@ -1,4 +1,5 @@
 import Domain
+import Ingest
 import Journal
 import Service
 import Store
@@ -77,8 +78,8 @@ func drain(_ service: Service) async {
     switch step {
     case nil:
       return
-    case .symbolicated(let id, let read)?:
-      journal(Symbolicated(id, read))
+    case .symbolicated(let id, let read, let kept)?:
+      journal(Symbolicated(id, read, kept: kept))
     case .unresolved(let id, let reason)?:
       journal(NotRead(report: id.rawValue, reason: reason.rawValue))
     case .deleted(let id)?:
@@ -120,6 +121,10 @@ struct Symbolicated: JournalEvent {
   /// `<kind> <debug id>: <how many>, first <the first's start>: <why>`, listed as those are.
   var refusedNames: [String]?
   var moreRefusedNames: Int?
+  /// Those that are not stored, past what is read of an exception or `maxReadReportBytes`, nil where all are.
+  var framesLeftOut: Int?
+  /// The debug ids it named that are left out, nil where none is.
+  var debugIDsLeftOut: Int?
 
   enum CodingKeys: String, CodingKey {
     case msg, report, outcome, named, unnamed, unreadable
@@ -129,9 +134,11 @@ struct Symbolicated: JournalEvent {
     case moreUnreadableFiles = "more_unreadable_files"
     case refusedNames = "refused_names"
     case moreRefusedNames = "more_refused_names"
+    case framesLeftOut = "frames_left_out"
+    case debugIDsLeftOut = "debug_ids_left_out"
   }
 
-  init(_ id: ReportID, _ read: SymbolicatedReport) {
+  init(_ id: ReportID, _ read: SymbolicatedReport, kept: KeptReport) {
     let namings = Namings(read.resolved)
     report = id.rawValue
     outcome = read.resolved.outcome.rawValue
@@ -146,6 +153,9 @@ struct Symbolicated: JournalEvent {
     (refusedNames, moreRefusedNames) = listed(read.refusedNames) {
       "\($0.file.kind.rawValue) \($0.file.id): \($0.count), first \($0.first): \($0.why)"
     }
+    let notStored = kept.resolved.framesLeftOut
+    framesLeftOut = notStored > 0 ? notStored : nil
+    debugIDsLeftOut = kept.debugIDsLeftOut > 0 ? kept.debugIDsLeftOut : nil
   }
 }
 
@@ -311,6 +321,9 @@ struct SweepLine: JournalEvent {
   /// The counts a minute, and the installs that met a group in an hour.
   var minutes: Int
   var installs: Int
+  /// Those nobody registered that no call named for the kept days, and the groups that no event was counted of for as long.
+  var releases: Int
+  var groups: Int
   /// The transactions that deleted those rows.
   var pages: Int
   /// The days' directories of bodies.
@@ -319,7 +332,7 @@ struct SweepLine: JournalEvent {
   var longestStepMs: Int64
 
   enum CodingKeys: String, CodingKey {
-    case msg, reports, operations, lines, batches, minutes, installs, pages, days
+    case msg, reports, operations, lines, batches, minutes, installs, releases, groups, pages, days
     case durationMs = "duration_ms"
     case longestStepMs = "longest_step_ms"
   }
@@ -331,6 +344,8 @@ struct SweepLine: JournalEvent {
     batches = sweep.rows.batches
     minutes = sweep.rows.minutes
     installs = sweep.rows.installs
+    releases = sweep.rows.releases
+    groups = sweep.rows.groups
     pages = sweep.pages
     days = sweep.days
     durationMs = milliseconds(sweep.duration)

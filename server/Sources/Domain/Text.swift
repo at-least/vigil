@@ -78,6 +78,16 @@ public func beginning(of text: String, atMost bytes: Int) -> String {
   return String(kept)
 }
 
+/// `text` in at most `most` UTF-8 bytes: of a longer one its beginning, whole scalars, and after it how many bytes were left
+/// out, `+N_bytes`, as an answer says it of what it quotes.
+public func bounded(_ text: String, to most: Int) -> String {
+  let bytes = text.utf8.count
+  guard bytes > most else { return text }
+  // no note is longer than the one of all its bytes
+  let kept = beginning(of: text, atMost: most - "+\(bytes)_bytes".utf8.count)
+  return kept + "+\(bytes - kept.utf8.count)_bytes"
+}
+
 /// The most characters of a project's, a token's or a server's service's name.
 public let maxNameLength = 64
 
@@ -111,6 +121,32 @@ func listed(_ numbers: [String], naming: Int) -> String {
 /// A setup item's id is this and the project's slug.
 public let setupPrefix = "setup-"
 
+/// Why an error may have been read without a symbol file that is there, as each text that says one was missing or could not
+/// be read says it too.
+public let orOnADayThatReadsNone =
+  "or the error came when the project's day stored counts alone, when no symbol file is read"
+
+/// Why an error may be in no group for want of no symbol file that is missing.
+public let orOnAFullDay =
+  "\(orOnADayThatReadsNone), or had made its \(maxNewGroupsPerDay) new groups"
+
+/// Why errors that lacked no symbol file are in no group: the one cause there is.
+public let asTheDayHadMadeItsGroups =
+  "as the project's day had made its \(maxNewGroupsPerDay) new groups"
+
+/// What errors lacked of which no row names a file, as the day had `maxMissingListsPerDay` rows that do, with the call that
+/// lists what may be missing.
+public func lackedFilesOfNoName(project: String) -> String {
+  "lacked symbol files that vigil has no name of, as the project's day had named its \(maxMissingListsPerDay) lists of them: "
+    + "vigil brief --id \(setupPrefix)\(project) \(listsWhatTheStepsLeftOut)"
+}
+
+/// Beside the files that are named, where a row names none of its files or fewer than it lacked.
+public let andSomeLackedFilesOfNoName = "and some lacked files that vigil has no name of"
+
+/// What a setup item does for errors that lacked a symbol file, whose files it does not always name.
+private let listsWhatTheStepsLeftOut = "lists what the release steps left out"
+
 /// The deploys `unsettledFixWords` names: the first `naming` of each kind.
 public func deploysNamed(_ unsettled: [UnsettledFix], naming: Int) -> [DeployID] {
   var named: [DeployID] = []
@@ -143,8 +179,18 @@ public func unsettledFixWords(
   if !unread.isEmpty {
     sentences.append(
       "\(deploys(unread.map(\.deploy))) held the commit, but \(unread.count == 1 ? "its window" : "their windows") "
-        + "held unsymbolicated errors, any of which may be the error it fixed: vigil brief --id "
-        + "\(setupPrefix)\(project) names the missing symbol files.")
+        + "held unsymbolicated errors (a symbol file was missing or could not be read, \(orOnAFullDay)), any of which may be "
+        + "the error it fixed: vigil brief --id \(setupPrefix)\(project) \(listsWhatTheStepsLeftOut)."
+    )
+  }
+  let ungrouped = unsettled.filter {
+    if case .pastTheDaysGroups = $0.why { true } else { false }
+  }
+  if !ungrouped.isEmpty {
+    sentences.append(
+      "\(deploys(ungrouped.map(\.deploy))) held the commit, but \(ungrouped.count == 1 ? "its window" : "their windows") "
+        + "held errors that are in no group, \(asTheDayHadMadeItsGroups), any of which may be the error it fixed."
+    )
   }
   let pending = unsettled.compactMap { one -> (DeployID, Int)? in
     if case .pendingReports(let reports) = one.why { (one.deploy, reports) } else { nil }

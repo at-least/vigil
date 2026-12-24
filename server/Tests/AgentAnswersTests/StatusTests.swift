@@ -41,7 +41,7 @@ private func service(
 private func text(_ lines: [StatusLine], _ projects: [ProjectStatus], of asked: String? = nil)
   -> String
 {
-  statusText(ServerStatus(lines: lines, projects: projects), of: asked)
+  statusText(ServerStatus(lines: lines, projects: projects, releasesUnread: 0), of: asked)
 }
 
 /// A move of an operation: from 1 % of failures and 100 ms, or from no run, to 10 % and 900 ms.
@@ -102,7 +102,9 @@ private func moved(_ name: String, isNew: Bool = false) throws -> [MovedOperatio
   }
   func standing(_ projects: [ProjectStatus]) -> [StatusLine] {
     [.reportsFailed(3)]
-      + projects.map { .setupGap(StatusPlace(project: $0.slug, service: nil), gaps: 2) }
+      + projects.map {
+        .setupGap(StatusPlace(project: $0.slug, service: nil), gaps: 2, isAtLeast: false)
+      }
   }
   // one busy project: it alone is shortened
   let some = [project(1, services: 1), project(2, services: 40), project(3, services: 1)]
@@ -161,14 +163,33 @@ func aClientsTextInTheStatusEndsNoFieldAndBeginsNoLine(crafted: String) throws {
   let place = StatusPlace(project: "shop", service: "api")
   let library = DebugID(kind: .elf, id: "c0ffee")
   let week = UnsymbolicatedWeek(
-    errors: 2, missing: [library], awaited: 1, lastMinute: now.minute - 1, newestUnreadable: nil)
+    errors: 2, missing: [library], awaited: 1, lastMinute: now.minute - 1, newestUnreadable: nil,
+    areReleasesUnread: false)
   let quarter = try #require(SamplingRate(rawValue: 0.25))
-  func past(_ held: Double?) -> StatusLine {
-    .rowsPastBudget(
-      place,
-      RowsPastBudget(
-        day: now.day, rows: 1_800_000, origin: "ios", rate: quarter, otherRows: 1_100_000,
-        rateToHold: held.flatMap(SamplingRate.init)))
+  typealias Sender = (service: String, origin: String?, rows: Int, mebibytes: Int)
+  /// A day of `rows` with `mebibytes`, of which `ofRows` sent the most rows and `ofBytes` the most bytes, a quarter of each
+  /// by its origin's rate, if it has one.
+  func full(
+    _ rows: Int, mebibytes: Int, countsAlone: Bool = false, isOfDroppedBodies: Bool = false,
+    ofRows: Sender? = nil, ofBytes: Sender? = nil
+  ) -> StatusLine {
+    func sender(_ sent: Sender) -> FullDaySender {
+      FullDaySender(
+        service: sent.service,
+        use: DayUse(
+          rows: Portion(all: sent.rows, sampled: sent.origin == nil ? 0 : sent.rows / 4),
+          bytes: Portion(
+            all: sent.mebibytes << 20, sampled: sent.origin == nil ? 0 : sent.mebibytes << 18)),
+        origin: sent.origin.map { FullDaySender.Origin(service: $0, rate: quarter) })
+    }
+    return .dayFull(
+      StatusPlace(project: "shop", service: nil),
+      FullDay(
+        day: ProjectDay(
+          day: now.day, rows: rows, bytes: mebibytes << 20,
+          problemsAloneSince: now.adding(-7_200_000_000), countsAloneSince: countsAlone ? now : nil),
+        problemsAloneSince: now.adding(-7_200_000_000), isOfDroppedBodies: isOfDroppedBodies,
+        ofRows: ofRows.map(sender), ofBytes: ofBytes.map(sender)))
   }
   func unregistered(_ versions: [String], of count: Int) -> StatusLine {
     .unregistered(
@@ -199,19 +220,93 @@ func aClientsTextInTheStatusEndsNoFieldAndBeginsNoLine(crafted: String) throws {
     (
       .unsymbolicated(place, week),
       #"unsymbolicated shop api "elf c0ffee" in no group and no finding: 2 errors of 7 days, which lacked 1 symbol "#
-        + "file, 1 still missing: vigil brief --id setup-shop lists them, each with its step, as many as a brief holds"
+        + "file (or the error came when the project's day stored counts alone, when no symbol file is read, or had made its "
+        + "1000 new groups), 1 still missing: vigil brief --id setup-shop lists those among the first 1000 debug ids of their "
+        + "release, each with its step, as many as a brief holds"
+    ),
+    (
+      .unsymbolicated(
+        place,
+        UnsymbolicatedWeek(
+          errors: 2, missing: [], awaited: 0, lastMinute: now.minute - 1, newestUnreadable: nil,
+          areReleasesUnread: false)),
+      "unsymbolicated shop api - in no group and no finding: 2 errors of 7 days, as the project's day had made its 1000 new "
+        + "groups. This line goes at 2026-12-17T21:59:00Z"
+    ),
+    (
+      .tooManyNewGroups(StatusPlace(project: "shop", service: nil), day: now.day),
+      "tooManyNewGroups shop - - 1000 new groups on 2026-12-10, the most of a day: until 24:00 UTC an error whose group "
+        + "would be one more is counted for its release, in no group, so it opens no finding, and a deploy whose window holds "
+        + "one does not pass. No call lists it, but a logged error's line in vigil logs, and the next day makes the group of "
+        + "one that comes again. A group is made for each different stack or place in the source, so an app or a server has a few new ones a day: anyone "
+        + "who has the app can send made-up crashes, and vigil groups lists the groups"
     ),
     (.tooManyOperationNames(place, newest: ["GET /a/1", "b"]), #"api "GET /a/1","b" past 200 "#),
-    // rounded down, as the rows are to stay under
     (
-      past(0.1299),
-      "vigil-admin service set shop ios --rate 0.12 would have held them, but for the few problems an hour of each "
-        + "name that are kept at any rate; its rate now is 0.25"
+      full(
+        800_000, mebibytes: 800, ofRows: ("api", "ios", 400_000, 8),
+        ofBytes: ("api", "ios", 400_000, 8)),
+      "dayFull shop - - 2026-12-10 until 24:00 UTC: since 2026-12-10T19:59:00Z only problems are stored, with the lines "
+        + "that come with them (a sampled install's crash comes without the lines before it), at 800000 rows and 800 MiB of "
+        + "the \(rowsPerProjectDay) rows and 1024 MiB of a project's day. Lines are not counted, nor is a report that "
+        + "cannot be read; all else is. api sent the most rows and bytes, 400000 rows and 8 MiB, 100000 rows and 2 MiB of it sampled "
+        + "(vigil-admin service set shop ios --rate <rate>, 0.25 now). Where a service sent too much, it logs or crashes in a loop (vigil groups lists its crashes), or somebody else "
+        + "has its key: replace a server's: vigil-admin key create shop --kind server, give the new key to every server that "
+        + "has the old one, then vigil-admin key revoke"
     ),
-    (past(0.001_99), "vigil-admin service set shop ios --rate 0.0019 would have held them"),
+    // an app's key is in every copy of the app
     (
-      past(nil),
-      "no rate holds them, as 1100000 are reports, problems from outside the sample, a process's own"
+      full(800_000, mebibytes: 12, ofRows: ("ios", nil, 400_000, 8)),
+      "all else is. ios sent the most rows, 400000 rows and 8 MiB, none of it sampled, so no rate lowers it. Where a "
+        + "service sent too much, it logs or crashes in a loop (vigil groups lists its crashes), or somebody else has its key: never "
+        + "revoke an app's, which every copy of the app holds"
+    ),
+    (
+      full(
+        1_000_000, mebibytes: 1_024, countsAlone: true, ofRows: ("api", "api", 400_000, 8),
+        ofBytes: ("ios", "ios", 40, 400)),
+      "2026-12-10 until 24:00 UTC: nothing that came since 2026-12-10T21:59:00Z is stored, and from 2026-12-10T19:59:00Z "
+        + "till then only problems, with the lines that come with them (a sampled install's crash comes without the lines "
+        + "before it), at 1000000 rows and 1024 MiB of the \(rowsPerProjectDay) rows and 1024 MiB of a project's day. Lines "
+        + "are not counted, nor is a report that cannot be read; all else is (a crash whose "
+        + "frames need a symbol file in no group, so it opens no finding). api sent the most rows, 400000 rows and 8 MiB, "
+        + "100000 rows and 2 MiB of it sampled (vigil-admin service set shop api --rate <rate>, 0.25 now). ios "
+        + "sent the most bytes, 40 rows and 400 MiB, 10 rows and 100 MiB of it sampled (vigil-admin service set shop ios "
+        + "--rate <rate>, 0.25 now). "
+        + "Where a service sent too much, it logs or crashes in a loop (vigil groups lists its crashes), or somebody else "
+        + "has its key: replace a server's: vigil-admin key create shop --kind server, give the new key to every server that "
+        + "has the old one, then vigil-admin key revoke; never revoke an app's, which every copy of the app holds"
+    ),
+    (
+      full(
+        40_000, mebibytes: 512, isOfDroppedBodies: true, ofBytes: ("ios", "ios", 40, 400)),
+      "of a project's day. Bodies dropped since filled it, so it holds less. Lines are not counted, nor is a report that "
+        + "cannot be read; all else is. ios sent the most bytes, 40 rows and 400 MiB, 10 rows and 100 MiB of it sampled "
+    ),
+    (
+      .unsymbolicated(
+        place,
+        UnsymbolicatedWeek(
+          errors: 2, missing: LackedFiles([], of: 1, isAtLeast: true), awaited: 0,
+          lastMinute: now.minute - 1, newestUnreadable: nil, areReleasesUnread: false)),
+      "unsymbolicated shop api - in no group and no finding: 2 errors of 7 days, which lacked symbol files that vigil has no "
+        + "name of, as the project's day had named its 5000 lists of them: vigil brief --id setup-shop lists what the release "
+        + "steps left out. These errors stay unread, and this line goes at 2026-12-17T21:59:00Z"
+    ),
+    (
+      .tooManyDebugIDs(place, Listed([ReleaseName(version: "3.0", build: "9")], of: 2)),
+      #"tooManyDebugIDs shop api "3.0 (9)" 2 releases, the last met named, with 1000 debug ids, the most that vigil "#
+        + "keeps of one: any other id that a call named of them was left out, so a symbol file that only such an id is of is "
+        + "in no gap of the setup item, though errors may lack it. Anyone who has the app can send made-up ids. Upload the "
+        + "symbol files of a release you made whether a gap names them or not"
+    ),
+    (
+      .tooManyNewReleases(place, day: now.day),
+      "tooManyNewReleases shop api - 200 new releases on 2026-12-10 that nobody registered, the most of a day: a call of "
+        + "that day whose own release is one more is answered 429 until 00:00 UTC ends the day, which an SDK sends again, and "
+        + "the install's later batches wait behind it, its crashes too. Register a release you made, as its release step "
+        + "does, and they are taken at once. A crash report that names one more, as one of the version before an update "
+        + "does, is left out of the batch that brings it and is not sent again. Anyone who has the app can send made-up versions"
     ),
     (
       .unsettledFix(
@@ -224,6 +319,31 @@ func aClientsTextInTheStatusEndsNoFieldAndBeginsNoLine(crafted: String) throws {
     let answer = text([line], [])
     #expect(answer.contains(expected))
   }
+}
+
+/// A full day is the first thing to know of a project, so what it says leaves room in the status of all for the project's
+/// services, and for a line beside it.
+@Test func theStatusOfAllHasAFullDayWithAnotherLineOfItsProject() throws {
+  let place = StatusPlace(project: "shop", service: nil)
+  let rate = try #require(SamplingRate(rawValue: 0.25))
+  func most(_ service: String) -> FullDaySender {
+    let rows = Portion(all: 900_000, sampled: 800_000)
+    let bytes = Portion(all: 900 << 20, sampled: 800 << 20)
+    return FullDaySender(
+      service: service, use: DayUse(rows: rows, bytes: bytes),
+      origin: .init(service: service, rate: rate))
+  }
+  let full = FullDay(
+    day: ProjectDay(
+      day: now.day, rows: rowsPerProjectDay, bytes: bytesPerProjectDay, problemsAloneSince: now,
+      countsAloneSince: now),
+    problemsAloneSince: now, isOfDroppedBodies: false, ofRows: most("shop-api"),
+    ofBytes: most("android"))
+  let answer = text(
+    [.dayFull(place, full), .setupGap(place, gaps: 2, isAtLeast: false)],
+    [ProjectStatus(slug: "shop", services: [service("android"), service("shop-api")])])
+  #expect(answer.contains("\ndayFull shop - - 2026-12-10 until"), "\(answer)")
+  #expect(answer.contains("\nsetupGap shop - "), "\(answer)")
 }
 
 /// What a look three hours after the deploy found over the units sampled since, 60 unless given.
@@ -400,7 +520,13 @@ private func evidence(
     ),
     (
       decided(.inconclusive(reason: .unsymbolicated), unsymbolicated: lacked), "inconclusive",
-      "3 errors in its window lacked a symbol file: vigil brief --id setup-shop"
+      "3 errors in its window lacked a symbol file, \(orOnAFullDay): vigil brief --id setup-shop"
+    ),
+    (
+      decided(
+        .inconclusive(reason: .unsymbolicated),
+        unsymbolicated: Unsymbolicated(errors: 3, missing: [])), "inconclusive",
+      "3 errors in its window are in no group, as the project's day had made its 1000 new groups"
     ),
     (
       decided(.pass, pendingReports: 1), "pass",
@@ -429,20 +555,21 @@ private func evidence(
     let named = (1...min(files, maxMissingListed)).map { DebugID(kind: .elf, id: "file\($0)") }
     let week = UnsymbolicatedWeek(
       errors: 7, missing: LackedFiles(named, of: files, isAtLeast: isAtLeast), awaited: awaited,
-      lastMinute: now.minute - 1, newestUnreadable: unreadable)
+      lastMinute: now.minute - 1, newestUnreadable: unreadable, areReleasesUnread: false)
     let answer = text([.unsymbolicated(place, week)], [])
     return answer.split(separator: "\n").last.map(String.init) ?? ""
   }
   #expect(
     line(awaited: 1)
       == #"unsymbolicated shop api "elf file1","elf file2","elf file3" in no group and no finding: 7 errors of 7 days, "#
-      + "which lacked 5 symbol files, the first of them named, those still missing first, 1 still missing: vigil brief "
-      + "--id setup-shop lists them, each with its step, "
-      + "as many as a brief holds")
+      + "which lacked 5 symbol files (\(orOnAFullDay)), the first of them named, those still missing first, 1 still missing: vigil brief "
+      + "--id setup-shop lists those among the first 1000 debug ids of their release, each with its step, as many as a "
+      + "brief holds")
   // some missing and some not, however few
   let fewer = line(2, awaited: 1)
   #expect(
-    fewer.contains("lacked 2 symbol files, those still missing first, 1 still missing: "),
+    fewer.contains(
+      "lacked 2 symbol files (\(orOnAFullDay)), those still missing first, 1 still missing: "),
     "\(fewer)")
   #expect(!line(awaited: 5).contains("those still missing first"), "all of them are missing")
   let settled = line(awaited: 0)
@@ -453,7 +580,7 @@ private func evidence(
   #expect(settled.hasSuffix(missing + goes), "\(settled)")
   let unreadable =
     ". A file that was there could not be read, and until that is mended it may leave its release's later crashes unread "
-    + "too: vigil event --id 7, the newest error it left unread, says why (does_not_parse, has_no_slice_of_its_id or "
+    + "too: vigil report --id 7, the newest error it left unread, says why (does_not_parse, has_no_slice_of_its_id or "
     + "past_its_budget)"
   let there = line(awaited: 0, unreadable: ReportID(rawValue: 7))
   #expect(there.hasSuffix(missing + unreadable + goes), "\(there)")
@@ -461,7 +588,7 @@ private func evidence(
   let both = line(awaited: 1, unreadable: ReportID(rawValue: 7))
   #expect(
     both.hasSuffix(
-      "vigil brief --id setup-shop lists them, each with its step, as many as a brief holds"
+      "of their release, each with its step, as many as a brief holds"
         + unreadable), "\(both)")
 }
 
@@ -472,27 +599,30 @@ private func evidence(
     let named = (1...maxMissingListed).map { DebugID(kind: .elf, id: "file\($0)") }
     let week = UnsymbolicatedWeek(
       errors: 7, missing: LackedFiles(named, of: files, isAtLeast: isAtLeast), awaited: awaited,
-      lastMinute: now.minute - 1, newestUnreadable: nil)
+      lastMinute: now.minute - 1, newestUnreadable: nil, areReleasesUnread: false)
     return text([.unsymbolicated(StatusPlace(project: "shop", service: "api"), week)], [])
   }
   let some = line(30, isAtLeast: true, awaited: 20)
   #expect(
     some.contains(
-      "which lacked at least 30 symbol files, the first of them named, those still missing first, at least 20 still "
-        + "missing: vigil brief --id setup-shop lists them"), "\(some)")
+      "which lacked at least 30 symbol files (\(orOnAFullDay)), the first of them named, those still missing first, and some lacked "
+        + "files that vigil has no name of, at least 20 still missing: vigil brief --id setup-shop lists those"
+    ), "\(some)")
   let none = line(30, isAtLeast: true, awaited: 0)
   #expect(
     none.contains(
-      "which lacked at least 30 symbol files, the first of them named: none that vigil has the name of is missing now, as "
-        + "each was uploaded, before these errors or since, or its binary declared symbol-less. An error lacked more files "
-        + "than vigil keeps the names of, and whether those are missing is not known. These errors stay unread"
+      "which lacked at least 30 symbol files (\(orOnAFullDay)), the first of them named, and some lacked files that vigil has no "
+        + "name of: none that vigil has the name of is missing now, as each was uploaded, before these errors or since, or its "
+        + "binary declared symbol-less. These errors stay unread"
     ),
     "\(none)")
   for awaited in [0, 25] {
     let exact = line(25, isAtLeast: false, awaited: awaited)
-    #expect(exact.contains("which lacked 25 symbol files, the first of them named"), "\(exact)")
+    #expect(
+      exact.contains("which lacked 25 symbol files (\(orOnAFullDay)), the first of them named"),
+      "\(exact)")
     #expect(!exact.contains("at least"), "\(exact)")
-    #expect(!exact.contains("not known"), "\(exact)")
+    #expect(!exact.contains("no name of"), "\(exact)")
   }
 }
 
@@ -556,4 +686,26 @@ private func row(_ deploy: ComparedDeploy) -> [String] {
     text([], projects).contains("\(said), and vigil status --project <project> reads one project's")
   )
   #expect(text([], projects, of: "shop").contains(said))
+}
+
+/// A call reads the newest releases of a service for gaps, and says of how many it did not.
+@Test func theReleasesThatNoGapWasReadOfAreCounted() {
+  func said(_ unread: Int) -> String {
+    statusText(ServerStatus(lines: [], projects: [], releasesUnread: unread), of: nil)
+  }
+  #expect(
+    said(5_800).contains(
+      "; gaps are read of the newest 200 releases of a service that are registered or a server's, and of 200 that nobody "
+        + "registered, those with 3 installs or more first, then the newest: 5800 others are not read, so what they lack is in no gap, and no "
+        + "unregistered or tooManyDebugIDs line names them"),
+    "\(said(5_800))")
+  #expect(!said(0).contains("gaps are read"))
+}
+
+/// A release's missing files are counted no further than to know that there are more than a brief lists.
+@Test func theGapsOfAStatusLineMayBeAtLeastAsMany() {
+  let line = StatusLine.setupGap(
+    StatusPlace(project: "shop", service: nil), gaps: 21, isAtLeast: true)
+  let status = statusText(ServerStatus(lines: [line], projects: [], releasesUnread: 0), of: nil)
+  #expect(status.contains(" at least 21 gaps of the release steps: "), "\(status)")
 }

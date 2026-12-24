@@ -2,6 +2,27 @@ public import Domain
 import Foundation
 import OneSQLite
 
+/// Whose an app's production report is and when it arrived, which it is counted under.
+public struct ReportSender: Equatable, Sendable {
+  public var service: ServiceID
+  public var release: ReleaseID
+  public var instance: String
+  public var receivedAt: Timestamp
+  /// Its batch's, with the binaries its frames are told by (`reportLaunch`).
+  public var launch: ReportLaunch
+
+  public init(
+    service: ServiceID, release: ReleaseID, instance: String, receivedAt: Timestamp,
+    launch: ReportLaunch
+  ) {
+    self.service = service
+    self.release = release
+    self.instance = instance
+    self.receivedAt = receivedAt
+    self.launch = launch
+  }
+}
+
 /// A report the worker has not read, with what reading it takes.
 public struct WaitingReport: Equatable, Sendable {
   public var id: ReportID
@@ -20,6 +41,12 @@ public struct WaitingReport: Equatable, Sendable {
   public var attempts: Int
   /// The readings of it that began and that vigil ended before they did.
   public var unendedReadings: Int
+
+  public var sender: ReportSender {
+    ReportSender(
+      service: serviceID, release: releaseID, instance: instance, receivedAt: receivedAt,
+      launch: launch)
+  }
 }
 
 extension WaitingReport {
@@ -110,6 +137,20 @@ extension ReadTx {
   /// The report whose reading began and neither ended nor was taken back.
   public func reportBeingRead() throws -> ReportID? {
     try db.row(reportBeingReadQuery).map { try $0.raw("id") }
+  }
+
+  /// The binaries of its own that a launch of the release listed, nil where none did.
+  public func appBinaries(of release: ReleaseID) throws -> [String]? {
+    try db.row("SELECT app_binaries FROM releases WHERE id = \(release.rawValue)")?
+      .jsonIfAny("app_binaries")
+  }
+
+  /// Whether a report of the service is stored under the key.
+  public func hasReport(_ dedupeKey: String, of service: ServiceID) throws -> Bool {
+    try db.value(
+      """
+      SELECT EXISTS (SELECT 1 FROM reports WHERE service_id = \(service.rawValue) AND dedupe_key = \(dedupeKey))
+      """) ?? false
   }
 
   public func hasReport(_ id: ReportID) throws -> Bool {
@@ -216,17 +257,19 @@ extension WriteTx {
     }
   }
 
-  /// Stores what the worker read of a waiting report, whose reading so ended.
-  public func setSymbolication(_ symbolication: Symbolication, of report: ReportID) throws {
+  /// Stores what the worker read of a waiting report, whose reading so ended, and answers its bytes.
+  public func setSymbolication(_ symbolication: Symbolication, of report: ReportID) throws -> Int {
     let nextTryAt: Timestamp? =
       switch symbolication {
       case .failed(let failed): failed.nextTryAt
       case .waiting, .done, .raw: nil
       }
+    let stored = try storedJSON(symbolication)
     try db.execute(
       """
-      UPDATE reports SET symbolication = \(try storedJSON(symbolication)), next_try_at = \(nextTryAt?.rawValue),
+      UPDATE reports SET symbolication = \(stored), next_try_at = \(nextTryAt?.rawValue),
       is_being_read = 0 WHERE id = \(report.rawValue)
       """)
+    return stored.utf8.count
   }
 }

@@ -84,7 +84,7 @@ extension Settings {
     _ = try writableBlobs(place)
     do {
       try await Store.make(at: path)
-    } catch StoreError.logWithoutDatabase(let log) {
+    } catch StoreError.logWithoutDatabase(_, let log) {
       throw try leftByADatabase(at: path, log: log)
     } catch {
       throw Mistake(
@@ -145,7 +145,7 @@ extension Settings {
     // nothing, and what else it is refused for the caller says
     do {
       await (try await Store(path: path)).close()
-    } catch StoreError.logWithoutDatabase(let log) {
+    } catch StoreError.logWithoutDatabase(_, let log) {
       throw try leftByADatabase(at: path, log: log)
     } catch {}
   }
@@ -394,7 +394,7 @@ extension Settings {
       return store
     } catch let mistake as Mistake {
       throw mistake
-    } catch StoreError.logWithoutDatabase(let log) {
+    } catch StoreError.logWithoutDatabase(_, let log) {
       throw try leftByADatabase(at: path, log: log)
     } catch StoreError.notADatabase {
       throw Mistake(
@@ -402,7 +402,7 @@ extension Settings {
           "DATABASE_PATH is \(path), not a database vigil made"
           + (try ofASavedCopy(beside: path)
             ?? ": name vigil's own file, or, to start on an empty one, \(startingANewOne)"))
-    } catch StoreError.otherSchema(let version) {
+    } catch StoreError.otherSchema(_, let version) {
       throw Mistake(
         words:
           "DATABASE_PATH is \(path), a database of schema \(version), and this vigil reads schema "
@@ -523,6 +523,8 @@ func words(_ refusal: AdminRefusal) -> Mistake {
       words: "a project is named \(slug) already: vigil-admin key create \(slug) adds a key to it")
   case .noProject(let slug):
     Mistake(words: "no project is named \(slug): vigil-admin project create \(slug) creates it")
+  case .projectFolderIsALink(let slug, let error):
+    Mistake(words: "nothing of \(slug) is deleted: \(error), and run this again")
   case .projectNotDeleted(let slug, let error):
     Mistake(
       words:
@@ -532,10 +534,10 @@ func words(_ refusal: AdminRefusal) -> Mistake {
   case .symbolFilesLeft(let slug, let error):
     Mistake(
       words:
-        "\(slug) is deleted, its rows and keys too, but not all of its symbol files, which nobody needs and no command comes "
-        + "to again. Mend what the error names, and systemctl restart vigil deletes them; of each that it cannot delete "
-        + "either, the journal has a line, serve: symbol file not deleted, and of a folder that it cannot read, "
-        + "serve: symbol folder not read: \(error)")
+        "\(slug) is deleted, its rows and keys too, but not all of its symbol files, which nobody needs and no command comes to "
+        + "again. Mend what the error names, and systemctl restart vigil deletes them; of each file that it cannot delete "
+        + "either, the journal has a line, serve: symbol file not deleted, and of a folder that it cannot read, serve: "
+        + "symbol folder not read: \(error)")
   case .noKey(let length):
     // what was given is not said again, as it may be a token
     Mistake(
@@ -1062,6 +1064,9 @@ struct ProjectCommand: AsyncParsableCommand {
         "deleted \(slug), its files, keys and rows: rows=\(deleted.rows) pages=\(deleted.pages) "
           + "duration_ms=\(milliseconds(ContinuousClock.now - began)) "
           + "longest_page_ms=\(milliseconds(deleted.longestPage))")
+      for folder in deleted.foldersLeft {
+        print("\(folder.path) stays, which is empty: \(folder.why)")
+      }
     }
   }
 }

@@ -35,12 +35,27 @@ public struct WorkAnswer: Sendable {
   public var findings: [Finding]
   /// More findings follow the page.
   public var isCut: Bool
-  /// The projects whose release steps left gaps, with how many.
-  public var setup: [(project: String, gaps: Int)]
+  /// A project's setup item.
+  public struct SetupItem: Equatable, Sendable {
+    public var project: String
+    /// How many gaps its release steps left, or where `isAtLeast` the least that can be: 0 where one of its releases holds as
+    /// many debug ids as one may, so that a file may be missing that is in no gap.
+    public var gaps: Int
+    public var isAtLeast: Bool
+
+    public init(project: String, gaps: Int, isAtLeast: Bool) {
+      self.project = project
+      self.gaps = gaps
+      self.isAtLeast = isAtLeast
+    }
+  }
+  public var setup: [SetupItem]
+  /// How many releases were not read for a gap, past the `maxReleasesRead` newest of each kind of a service.
+  public var releasesUnread: Int
 
   public init(
     isOfAll: Bool, after: FindingID?, statusLines: Int, findings: [Finding], isCut: Bool,
-    setup: [(project: String, gaps: Int)]
+    setup: [SetupItem], releasesUnread: Int
   ) {
     self.isOfAll = isOfAll
     self.after = after
@@ -48,6 +63,7 @@ public struct WorkAnswer: Sendable {
     self.findings = findings
     self.isCut = isCut
     self.setup = setup
+    self.releasesUnread = releasesUnread
   }
 
   public var text: String {
@@ -61,11 +77,24 @@ public struct WorkAnswer: Sendable {
         ? "no status line stands"
         : "status lines that stand: \(statusLines), which vigil status reads"
     )
+    if !isCut, let words = unreadReleasesWords(releasesUnread) {
+      answer.remark(words)
+    }
+    if setup.contains(where: { $0.gaps == 0 }) {
+      answer.remark(
+        "a setup item of 0 gaps has a release that holds as many debug ids as vigil keeps, so a file may be missing that is "
+          + "in no gap: its tooManyDebugIDs line in vigil status names the release")
+    }
+    if findings.isEmpty, setup.contains(where: \.isAtLeast) {
+      answer.remark(atLeastLegend)
+    }
     if findings.isEmpty {
       let none = "no finding" + (after.map { " after \($0.rawValue)" } ?? "")
       let words =
         "\(none) \(isOfAll ? "exists" : "is open")"
-        + (setup.isEmpty ? " and no release step left a gap" : "")
+        + (setup.isEmpty
+          ? " and no release step\(releasesUnread > 0 ? " of the releases read" : "") left a gap"
+          : "")
         + (after == nil ? "" : ": vigil findings\(all) reads from the first")
       if setup.isEmpty {
         answer.remark("no data: \(words)")
@@ -97,11 +126,11 @@ public struct WorkAnswer: Sendable {
       "setup", setup,
       [
         .own("id") { setupPrefix + $0.project }, .own("project") { $0.project },
-        .own("gaps") { String($0.gaps) },
+        .own("gaps") { atLeast(String($0.gaps), $0.isAtLeast) },
       ]
     ) {
       "\($0) of \(items) setup items shown"
-        + (last == nil ? ": vigil status has a setupGap line of each" : "")
+        + (last == nil ? ": vigil status has a setupGap or a tooManyDebugIDs line of each" : "")
     } next: { _ in
       last.map { "vigil findings\(all) --cursor \($0)" } ?? "vigil status"
     }

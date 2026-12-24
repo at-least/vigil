@@ -21,6 +21,9 @@ public struct BriefGroup: Equatable, Sendable {
 public struct BriefGroupFacts: Sendable {
   public var title: String
   public var firstRelease: ReleaseID
+  /// Whether a release that met it before `firstRelease` is no longer kept.
+  public var isFirstReleaseSwept: Bool
+  public var madeAt: Timestamp
   public var firstVersion: String
   public var firstBuild: String
   /// Its events by release, by release id.
@@ -39,6 +42,8 @@ public struct BriefReport: Equatable, Sendable {
   /// Nil of one made in no trace, as a platform's is.
   public var traceID: String?
   public var isBodyKept: Bool
+  /// Whether an app's launch in the sample sent it, whose lines come by themselves.
+  public var isSampled: Bool
   /// Of the iOS app that sent it, as its grouping read them; empty of any other.
   public var appBinaries: [String]
   public var resolved: Resolved
@@ -124,7 +129,7 @@ extension ReadTx {
     guard
       let row = try db.row(
         """
-        SELECT groups.title, groups.first_release_id, releases.version, releases.build FROM groups
+        SELECT groups.title, groups.first_release_id, groups.first_release_is_swept, groups.made_at, releases.version, releases.build FROM groups
         JOIN releases ON releases.id = groups.first_release_id WHERE groups.id = \(group.rawValue)
         """)
     else { return nil }
@@ -142,24 +147,29 @@ extension ReadTx {
     }
     return BriefGroupFacts(
       title: try row["title"], firstRelease: try row.raw("first_release_id"),
+      isFirstReleaseSwept: try row["first_release_is_swept"], madeAt: try row.raw("made_at"),
       firstVersion: try row["version"],
       firstBuild: try row["build"], byRelease: byRelease)
   }
 
-  /// Of its service's releases before `release`, the newest `limit` whose unsymbolicated errors still counted may be of a
-  /// group whose frames the files `named` are of (`mayHaveHidden`), by release, each with those errors and the first
-  /// `maxMissingListed` of the files that may have hidden it, of each error those that its row names.
+  /// Of its service's releases before `release`, the newest `limit` whose unsymbolicated errors of the minutes before a group
+  /// was made, those still counted, may be of the group, whose frames the files `named` are of (`mayHaveHidden`), by
+  /// release, each with those errors and the first `maxMissingListed` of the files that may have hidden it, of each error
+  /// those that its row names.
   public func unsymbolicatedBefore(
-    _ release: ReleaseID, thatMayHaveHiddenAGroupNamedBy named: [DebugID], limit: Int
+    _ release: ReleaseID, madeAt: Timestamp, thatMayHaveHiddenAGroupNamedBy named: [DebugID],
+    limit: Int
   ) throws -> Listed<(version: String, build: String, lacked: LackedFiles, errors: Int)> {
     let hid = try mayHaveHidden(groupNamedBy: named)
-    let releases = try db.rows(unsymbolicatedBeforeQuery(release, lacking: hid, limit: limit))
+    let releases = try db.rows(
+      unsymbolicatedBeforeQuery(release, madeAt: madeAt, lacking: hid, limit: limit))
     return Listed(
       try releases.reversed().map { row in
         let release: ReleaseID = try row.raw("id")
         let files = try db.rows(
           lackedFilesQuery(
-            by: "release_id = \(release.rawValue)", that: hid, limit: maxMissingListed))
+            by: "release_id = \(release.rawValue) AND minute < \(madeAt.minute)", that: hid,
+            limit: maxMissingListed))
         return (
           version: try row["version"], build: try row["build"],
           lacked: LackedFiles(
@@ -167,6 +177,19 @@ extension ReadTx {
             isAtLeast: try row["is_cut"]),
           errors: try row["errors"]
         )
+      }, of: try among(releases))
+  }
+
+  /// Of its service's releases before `release`, the newest `limit` that have errors, still counted and of the minutes before a
+  /// group was made, whose day had no room for their group (`maxNewGroupsPerDay`), by release, each with those errors.
+  public func errorsPastTheDaysGroups(before release: ReleaseID, madeAt: Timestamp, limit: Int)
+    throws -> Listed<(version: String, build: String, errors: Int)>
+  {
+    let releases = try db.rows(
+      errorsPastTheDaysGroupsQuery(before: release, madeAt: madeAt, limit: limit))
+    return Listed(
+      try releases.reversed().map {
+        (version: try $0["version"], build: try $0["build"], errors: try $0["errors"])
       }, of: try among(releases))
   }
 
@@ -228,14 +251,15 @@ extension ReadTx {
         case .done(let resolved) = try row.json("symbolication") as Symbolication
       else { continue }
       seen.append(id)
+      let launch = try row["is_an_apps"] ? reportLaunch(row) : nil
       reports.append(
         BriefReport(
           id: id, receivedAt: try row.raw("received_at"), loggedAt: try row.rawIfAny("logged_at"),
           version: try row["version"],
           build: try row["build"],
           instance: try row["instance"], traceID: try row["trace_id"],
-          isBodyKept: try row["body_kept"],
-          appBinaries: try row["is_an_apps"] ? reportLaunch(row).appBinaries : [],
+          isBodyKept: try row["body_kept"], isSampled: launch?.sampledAt != nil,
+          appBinaries: launch?.appBinaries ?? [],
           resolved: resolved))
     }
     return reports
@@ -279,15 +303,35 @@ func newestLookQuery(inLogOf id: FindingID, of deploy: DeployID?, before entry: 
 }
 
 /// The read of `ReadTx.unsymbolicatedBefore`.
-func unsymbolicatedBeforeQuery(_ release: ReleaseID, lacking hid: SQL, limit: Int) -> SQL {
+func unsymbolicatedBeforeQuery(
+  _ release: ReleaseID, madeAt: Timestamp, lacking hid: SQL, limit: Int
+) -> SQL {
   """
   SELECT releases.id, releases.version, releases.build, SUM(unsymbolicated_minutes.count) AS errors,
-  MAX(\(sql: isCut)) AS is_cut, COUNT(*) OVER () AS among FROM unsymbolicated_minutes
-  JOIN releases ON releases.id = unsymbolicated_minutes.release_id
-  WHERE releases.service_id = (SELECT service_id FROM releases WHERE id = \(release.rawValue))
-  AND releases.id < \(release.rawValue)
+  MAX(\(sql: isCut)) AS is_cut, COUNT(*) OVER () AS among
+  \(sql: unsymbolicatedErrors(before: release, madeAt: madeAt))
   AND EXISTS (SELECT 1 FROM json_each(unsymbolicated_minutes.missing, '$.rows') AS file WHERE \(sql: hid))
   GROUP BY releases.id ORDER BY releases.id DESC LIMIT \(limit)
+  """
+}
+
+/// The read of `ReadTx.errorsPastTheDaysGroups`.
+func errorsPastTheDaysGroupsQuery(before release: ReleaseID, madeAt: Timestamp, limit: Int) -> SQL {
+  """
+  SELECT releases.version, releases.build, SUM(unsymbolicated_minutes.count) AS errors,
+  COUNT(*) OVER () AS among
+  \(sql: unsymbolicatedErrors(before: release, madeAt: madeAt)) AND NOT \(sql: lackedAFile)
+  GROUP BY releases.id ORDER BY releases.id DESC LIMIT \(limit)
+  """
+}
+
+/// The rows of `unsymbolicated_minutes` of the releases of its service before `release` and of the minutes before `madeAt`,
+/// with those releases.
+private func unsymbolicatedErrors(before release: ReleaseID, madeAt: Timestamp) -> SQL {
+  """
+  FROM unsymbolicated_minutes JOIN releases ON releases.id = unsymbolicated_minutes.release_id
+  WHERE releases.service_id = (SELECT service_id FROM releases WHERE id = \(release.rawValue))
+  AND releases.id < \(release.rawValue) AND unsymbolicated_minutes.minute < \(madeAt.minute)
   """
 }
 
@@ -295,7 +339,8 @@ func unsymbolicatedBeforeQuery(_ release: ReleaseID, lacking hid: SQL, limit: In
 /// a frame of the group (`named`: one that names it now, or one its declared symbol-less binary never gets), by its id; and
 /// any R8 mapping when a mapping names one, since each build has a mapping of its own id, so the same crash lacked another.
 private func mayHaveHidden(groupNamedBy named: [DebugID]) throws -> SQL {
-  let isOfAFrame: SQL = "file.value IN (SELECT value FROM json_each(\(try storedJSON(named))))"
+  let isOfAFrame: SQL =
+    "\(sql: fileAlone("file.value")) IN (SELECT value FROM json_each(\(try storedJSON(named))))"
   return named.contains { $0.kind == .r8Mapping }
     ? """
     (\(sql: isOfAFrame) OR json_extract(file.value, '$.kind') = \(SymbolFileKind.r8Mapping.rawValue))

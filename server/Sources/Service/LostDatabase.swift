@@ -16,6 +16,12 @@ extension Service {
   /// What was found lost of the database, nil while nothing was: from then on every write throws it.
   public var databaseLost: DatabaseLost? { store.lost }
 
+  /// Throws what was found lost before a batch's bodies are written: the write after them would refuse the batch, and they would
+  /// take the room of the disk that the copy needs.
+  func refuseWhereTheDatabaseIsLost() throws {
+    if let databaseLost { throw databaseLost }
+  }
+
   /// Where a copy begun at `now` goes: beside the database, the one folder that the unit lets vigil write, and under a name of
   /// its own second, which nothing else writes: `savedCopy` finds it by that name.
   public func copyPath(at now: Timestamp) -> String {
@@ -46,11 +52,11 @@ extension Service {
       try Blobs.place(URL(filePath: unfinished), at: URL(filePath: path))
       return notFlushed
     } catch let error as FlushFailed {
-      return String(describing: error)
+      return "the folder \(error.path) could not be flushed to the disk: \(errorWords(error.errno))"
     } catch {
       throw DatabaseNotCopied(
         reason:
-          "a whole copy is at \(unfinished), and could not be given its name \(path): \(error)",
+          "a whole copy is at \(unfinished), and could not be given its name: \(error)",
         lacksPages: false)
     }
   }

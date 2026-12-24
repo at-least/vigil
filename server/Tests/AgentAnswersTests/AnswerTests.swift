@@ -74,7 +74,7 @@ private func unquoted(_ field: Substring) -> String? {
 
 /// The same texts where a head line, a list, an attribute, a word or a sentence the server took for its own holds them.
 @Test(arguments: crafted) func clientTextEndsNoFieldWhereverAnAnswerHoldsIt(_ text: String) {
-  var answer = Answer("event", [.untrusted("version", text)])
+  var answer = Answer("report", [.untrusted("version", text)])
   answer.remark(text)
   answer.add(
     "rows", [text],
@@ -93,7 +93,7 @@ private func unquoted(_ field: Substring) -> String? {
   let isBare = shown == "a?[2K5"
   #expect(
     answer.text(atMost: maxAnswerBytes) == """
-      event version(untrusted)=\(one); \(sentence); cut: 0 of \(sentence)
+      report version(untrusted)=\(one); \(sentence); cut: 0 of \(sentence)
       rows: names(untrusted) attributes(untrusted) id what
       \(one),\(one) \(one)=\(one) \(isBare ? shown : one) \(sentence)
       """)

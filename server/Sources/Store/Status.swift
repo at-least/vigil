@@ -81,32 +81,6 @@ extension ReadTx {
     try db.value("SELECT COUNT(*) FROM operation_names WHERE service_id = \(service.rawValue)") ?? 0
   }
 
-  /// The rows the service's batches wrote on each day from `firstDay` on, newest day first, by the service whose rate
-  /// sampled them, the most sampled ones first.
-  public func rowsByDay(of service: ServiceID, from firstDay: Int64) throws -> [DayOfRows] {
-    var days: [DayOfRows] = []
-    for row in try db.rows(
-      """
-      SELECT day, services.name, services.settings, rows, sampled, whole FROM service_days
-      JOIN services ON services.id = service_days.origin_service_id
-      WHERE service_days.service_id = \(service.rawValue) AND service_days.day >= \(firstDay)
-      ORDER BY day DESC, sampled DESC, services.name
-      """)
-    {
-      let day: Int64 = try row["day"]
-      if days.last?.day != day {
-        days.append(DayOfRows(day: day, origins: []))
-      }
-      let settings: ServiceSettings = try row.json("settings")
-      days[days.count - 1].origins.append(
-        DayOfRows.Origin(
-          service: try row["name"], rate: settings.rate,
-          rows: RowsWritten(
-            all: try row["rows"], sampled: try row["sampled"], whole: try row["whole"])))
-    }
-    return days
-  }
-
   /// When the oldest report the worker has not read arrived.
   public func oldestWaitingReport() throws -> Timestamp? {
     try db.row(oldestWaitingReportQuery)?.rawIfAny("oldest")

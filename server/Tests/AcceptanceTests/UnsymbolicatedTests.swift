@@ -169,7 +169,7 @@ func twoReleases(_ credentials: Credentials, exits: @escaping () throws -> [API.
           await seen.set(try deploys(server).first { $0.version == "2.0" })
           // the crash still ends its session crashed, and its body is kept for whoever reads the release
           crashed = try sessions(server).1
-          let report = try await event(server, token: agent, 1)
+          let report = try await answeredReport(server, token: agent, 1)
           kept = [report.outcome, report.frames.first, report.lacked.first ?? nil]
           kept.append(report.body == nil ? "no body" : "body")
         }
@@ -310,7 +310,7 @@ func platformCrash(_ number: Int, version: String, build: String? = nil) throws 
         .status == 200)
     try await send(server, key: key, diagnostics: [try platformCrash(2, version: "1.4.0")])
     #expect(try await groupEvents(server, token: agent) == ["1:2"])
-    let lacked = try await event(server, token: agent, 2).lacked
+    let lacked = try await answeredReport(server, token: agent, 2).lacked
     #expect(!lacked.isEmpty)
     let present = lacked.filter { $0?.hasSuffix(" missing") != true }
     #expect(present == [])
@@ -349,7 +349,7 @@ func platformCrash(_ number: Int, version: String, build: String? = nil) throws 
     try await send(server, key: key, (1...5).map { obfuscatedCrash(pid: $0, mapID: otherMapID) })
     var kept: [Bool] = []
     for id in 1...5 {
-      kept.append(try await event(server, token: agent, Int64(id)).body != nil)
+      kept.append(try await answeredReport(server, token: agent, Int64(id)).body != nil)
     }
     #expect(kept == [true, true, true, false, false])
     #expect(try sessions(server).1 == 5)
@@ -386,7 +386,8 @@ func platformCrash(_ number: Int, version: String, build: String? = nil) throws 
       let words = try #require(after.first?.words)
       #expect(
         words.hasPrefix(
-          "in no group and no finding: 1 error of 7 days, which lacked 1 symbol file, 1 still missing: "
+          "in no group and no finding: 1 error of 7 days, which lacked 1 symbol file (or the error came when the project's day "
+            + "stored counts alone, when no symbol file is read, or had made its 1000 new groups), 1 still missing: "
         ))
       #expect(after.first?.names == "elf \(libcrasher)")
       #expect(words.contains("vigil brief --id setup-shop"))
@@ -404,8 +405,8 @@ func platformCrash(_ number: Int, version: String, build: String? = nil) throws 
       let line = try #require(settled.first)
       #expect(line.words.contains("none is missing now, "), "\(line.words)")
       #expect(!line.words.contains("vigil brief"), "\(line.words)")
-      // the file only came later, and the report's `event` says that it was missing
-      #expect(!line.words.contains("vigil event"), "\(line.words)")
+      // the file only came later, and the `report` tool says of it that it was missing
+      #expect(!line.words.contains("vigil report"), "\(line.words)")
       #expect(try await !brief(server, token: agent, "setup-shop").contains(libcrasher))
     }
     try await withServer(in: folder, clockOffsetSeconds: 8 * daySeconds) { server in
@@ -418,7 +419,7 @@ func platformCrash(_ number: Int, version: String, build: String? = nil) throws 
 }
 
 /// A file that was there and could not be read is no gap of the release step, and its uploader was told nothing: `status`
-/// names the newest error it left unread, whose `event` says why, and no newer one whose file was missing, beside the
+/// names the newest error it left unread, of which the `report` tool says why, and no newer one whose file was missing, beside the
 /// brief that lists that file and once it is there.
 @Test func statusLeadsToWhyAnUploadedFileNamedNothing() async throws {
   try await withServer { server in
@@ -437,7 +438,7 @@ func platformCrash(_ number: Int, version: String, build: String? = nil) throws 
       let unsymbolicated = standing.first { $0.line == "unsymbolicated" }
       return try #require(unsymbolicated).words
     }
-    let why = "vigil event --id 2, the newest error it left unread, says why"
+    let why = "vigil report --id 2, the newest error it left unread, says why"
     let both = try await words()
     #expect(both.contains("1 still missing: vigil brief --id setup-shop"), "\(both)")
     #expect(both.contains(why), "\(both)")
@@ -447,9 +448,10 @@ func platformCrash(_ number: Int, version: String, build: String? = nil) throws 
     let there = try await words()
     #expect(there.contains("none is missing now, "), "\(there)")
     #expect(there.contains(why), "\(there)")
-    #expect(try await event(server, token: agent, 3).lacked.contains("\(libcrasher) missing"))
     #expect(
-      try await event(server, token: agent, 2).lacked == ["\(otherMapID) past_its_budget"])
+      try await answeredReport(server, token: agent, 3).lacked.contains("\(libcrasher) missing"))
+    #expect(
+      try await answeredReport(server, token: agent, 2).lacked == ["\(otherMapID) past_its_budget"])
   }
 }
 
@@ -507,12 +509,12 @@ func platformCrash(_ number: Int, version: String, build: String? = nil) throws 
   #expect(late.contains(#"first release: "3.0" ("3.0")"#))
   #expect(late.contains("It may be older than its first release"), "\(late)")
   #expect(late.contains(#""2.0" ("2.0"): 3, lacking an R8 mapping "\#(anrMapID)""#), "\(late)")
-  #expect(late.contains("No commit of this deploy is a suspect yet"))
+  #expect(late.contains("These commits are the suspects, unless the error is one of"))
   // a crash whose frames no symbol file names is new in 3.0, its range the suspects
   let new = try #require(briefs.first { !$0.contains("com.example.Cart") })
   #expect(!new.contains("It may be older than its first release"))
   #expect(new.contains("The commits the deploy brought, newest first:\n\n- \(c9)"), "\(new)")
-  #expect(!new.contains("No commit of this deploy is a suspect yet"))
+  #expect(!new.contains("These commits are the suspects, unless the error is one of"))
 }
 
 /// A crash of a release no install of which reached the server (an exit record of the release before an update) names

@@ -183,7 +183,7 @@ private func refusal(_ server: Server, token: String, _ arguments: [String]) asy
       (["logs"] + ofShop + ["--text", ""], "text", "give it a value or leave it out"),
       (["logs", "--project", "", "--service", "android"], "project", "project is required"),
       (["trace", "--project", "shop", "--id", "4BF9"], "id", "32 lowercase hex digits"),
-      (["event", "--id", "first"], "id", "not a whole number"),
+      (["report", "--id", "first"], "id", "not a whole number"),
       (
         ["operations"] + ofShop + ["--name", "pay", "--skip", "3"], "skip",
         "and name asks for one"
@@ -315,7 +315,7 @@ private func refusal(_ server: Server, token: String, _ arguments: [String]) asy
       ["operations"] + ofShop + wholeRun,
       ["operations"] + ofShop + ["--name", "pay \(crafted)"] + wholeRun, ["logs"] + ofShop,
       ["trace", "--project", "shop", "--id", "4bf92f3577b34da6a3ce929d0e0e4736"],
-      ["event", "--id", "1"], ["event", "--id", "2"],
+      ["report", "--id", "1"], ["report", "--id", "2"],
     ] {
       // reading it holds every record to as many fields as its table names
       let answer = try await lines(server, token: agent, call)

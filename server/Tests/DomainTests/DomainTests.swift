@@ -413,3 +413,28 @@ let at = Timestamp(rawValue: 1_765_400_000_000_000)
     }
   }
 }
+
+/// What is left out is counted, no scalar is cut in two, and the whole with its count is within the bound.
+@Test func aTextPastItsBoundSaysHowMuchOfItWent() {
+  #expect(bounded("購物車", to: 9) == "購物車")
+  let long = String(repeating: "購", count: 100)
+  #expect(bounded(long, to: 30) == String(repeating: "購", count: 6) + "+282_bytes")
+  // one Character of any length is many scalars
+  let joined = "e" + String(repeating: "\u{301}", count: 1_000)
+  #expect(bounded(joined, to: 64).utf8.count <= 64)
+  #expect(bounded(joined, to: 64).hasSuffix("+1948_bytes"))
+}
+
+@Test func anIDHasTheFormOfItsKind() {
+  let uuid = "1c7f4b6f-7d2e-4f60-8b8c-3d4e5f6a7b8c"
+  #expect(SymbolFileKind.machO.isAnID(uuid))
+  for none in [
+    uuid.uppercased(), String(uuid.dropLast()), uuid + "0", String(uuid.dropLast()) + "g",
+    uuid.replacing("-", with: ""), "", "1c7f4b6f7-d2e-4f60-8b8c-3d4e5f6a7b8c",
+  ] {
+    #expect(!SymbolFileKind.machO.isAnID(none), "\(none)")
+  }
+  #expect(SymbolFileKind.elf.isAnID("ebd996d6f8168c0919d9d8c41867b9bf28f72a65"))
+  #expect(!SymbolFileKind.elf.isAnID("ebd996d6 "))
+  #expect(!SymbolFileKind.elf.isAnID(String(repeating: "a", count: 129)))
+}

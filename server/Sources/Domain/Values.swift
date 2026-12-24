@@ -91,6 +91,12 @@ public struct CommitSHA: RawRepresentable, Hashable, Sendable, Codable {
   }
 }
 
+/// Which commit `fix --commit` is given, as its help, its refusal and a brief say it. A branch's own commit is none where
+/// the merge makes another (a squash, a rebase), and a deploy registers those of the branch it is built from alone.
+public let fixCommit =
+  "the fix's whole commit SHA on the branch that is deployed, once it is merged there (git fetch origin, then git "
+  + "rev-parse origin/<that branch>; where more was merged since, the fix's own commit in git log origin/<that branch>)"
+
 /// An API token's name: who moved a finding.
 public struct TokenName: RawRepresentable, Hashable, Sendable, Codable {
   public var rawValue: String

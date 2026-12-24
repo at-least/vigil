@@ -50,6 +50,8 @@ public struct SampledOperation: Equatable, Sendable {
   public var attributes: [Attribute]
   /// It failed, or passed its time budget.
   public var isProblem: Bool
+  /// Whether its trace was in the sample.
+  public var isSampled: Bool
 }
 
 extension WriteTx {
@@ -299,7 +301,7 @@ func sampleOperationsQueries(service: ServiceID, name: String, problemsAlone: Bo
   let read: SQL = """
     SELECT operations.id, releases.version, releases.build, operations.instance, operations.trace_id,
     operations.span_id, operations.started_at, operations.received_at, operations.duration_us, operations.outcome,
-    operations.reason, operations.attributes, operations.problem FROM operations
+    operations.reason, operations.attributes, operations.problem, operations.sampled FROM operations
     JOIN releases ON releases.id = operations.release_id
     WHERE operations.service_id = \(service.rawValue) AND operations.name = \(name) AND operations.counts
     AND (operations.problem OR (\(!problemsAlone) AND operations.sampled))
@@ -486,7 +488,7 @@ extension ReadTx {
           startedAt: try row.raw("started_at"), receivedAt: try row.raw("received_at"),
           durationMicroseconds: try row["duration_us"], outcome: try row.raw("outcome"),
           reason: try row["reason"], attributes: try row.json("attributes"),
-          isProblem: try row["problem"]))
+          isProblem: try row["problem"], isSampled: try row["sampled"]))
     }
     return samples
   }

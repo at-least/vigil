@@ -194,12 +194,12 @@ extension Routes {
     case .operations: return .lines(try await query(.operations, arguments, now: now))
     case .trace: return .lines(try await trace(arguments))
     case .logs: return .lines(try await query(.logs, arguments, now: now))
-    case .event: return .lines(try await event(arguments))
+    case .report: return .lines(try await report(arguments))
     case .findings:
       return .lines(try await findings(arguments, now: now))
     case .brief:
       do {
-        return .markdown(try await service.brief(arguments["id"] ?? ""))
+        return .markdown(try await service.brief(arguments["id"] ?? "", now: now))
       } catch {
         throw words(error, narrower: [])
       }
@@ -278,8 +278,9 @@ extension Routes {
       APIError(
         status: .notFound, code: .notFound,
         detail:
-          "\(project)'s \(service) has no group \(group.rawValue): vigil groups --project \(project) --service "
-          + "\(service) lists them", parameter: "group")
+          "\(project)'s \(service) has no group \(group.rawValue), and one that no finding names goes "
+          + "\(keptDays) days after its last event: vigil groups --project \(project) --service \(service) lists them",
+        parameter: "group")
     case .noOperation(let name, let project, let service):
       APIError(
         status: .notFound, code: .notFound,

@@ -114,10 +114,10 @@ android "2.0" ("212")
 
 ## Next
 
-Find the cause in the samples and the suspect commits, fix it, and once the fix is merged run `vigil fix --id 7 --commit <its whole SHA>`. If no fix is needed, `vigil dismiss --id 7 --reason <why>`.
+Find the cause in the samples and the suspect commits, fix it, and then run `vigil fix --id 7 --commit <sha>` with the fix's whole commit SHA on the branch that is deployed, once it is merged there (git fetch origin, then git rev-parse origin/<that branch>; where more was merged since, the fix's own commit in git log origin/<that branch>). If no fix is needed, `vigil dismiss --id 7 --reason <why>`.
 
 Read further:
 
 - `vigil groups --project shop --service android --from 2025-12-10T20:53:20Z --group 3`: its reports and its count by hour
-- `vigil event --id 57`: the newest sample's frames, as many as its 16 KiB hold, and its body, which has the rest
+- `vigil report --id 57`: the newest sample's frames, as many as its 16 KiB hold, and its body, which has the rest
 - `vigil logs --project shop --service android --instance 0f8e2c1a-1111-4222-8333-944455556666 --from 2025-12-10T21:38:20Z --to 2025-12-10T21:49:20Z`: the newest sample's install's lines, to a minute past it

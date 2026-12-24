@@ -48,10 +48,25 @@ private let oneSDK =
   "the SDKs do one thing on every platform, and what is written of one (server/SPEC.md 5.1) is read as true of "
   + "the others"
 
+/// The server's bounds of a caller's text.
+private let bounds = "server/Sources/Ingest/TextBounds.swift"
 private func bothSDKs(
   _ what: String, _ kotlinPlace: SharedValue.Place, _ swiftPlace: SharedValue.Place
 ) -> SharedValue {
   SharedValue(what: what, why: oneSDK, places: [kotlinPlace, swiftPlace])
+}
+
+/// The most of a text, in the server and in each SDK.
+private func bound(_ what: String, _ kotlinPlace: SharedValue.Place, _ name: String) -> SharedValue
+{
+  SharedValue(
+    what: what,
+    why:
+      "ingest cuts what an SDK sends past the server's number, and an SDK that cuts at less than another loses what is taken",
+    places: [
+      kotlinPlace, constant(swift + "Operations.swift", name), constant(serverSDK, name),
+      constant(bounds, name),
+    ])
 }
 
 /// Of the apps' SDKs and the servers'.
@@ -190,21 +205,40 @@ let sharedValues: [SharedValue] =
       constant(kotlin + "Sampling.kt", "SETTINGS_MAX_AGE_MS"),
       constant(swift + "Sampling.swift", "maxAge", unit: 1_000),
       constant(serverSDK, "settingsMaxAge", unit: 1_000)),
-    everySDK(
+    bound(
+      "the bytes of a line's message", constant(kotlin + "Recorder.kt", "MAX_MESSAGE_BYTES"),
+      "maxMessageBytes"),
+    bound(
       "the attributes a line or an operation keeps",
-      constant(kotlin + "Operations.kt", "MAX_ATTRIBUTES"),
-      constant(swift + "Operations.swift", "maxAttributes"),
-      constant(serverSDK, "maxAttributes")),
-    everySDK(
+      constant(kotlin + "Operations.kt", "MAX_ATTRIBUTES"), "maxAttributes"),
+    bound(
       "the bytes of an operation's name or an attribute's key",
-      constant(kotlin + "Operations.kt", "MAX_NAME_BYTES"),
-      constant(swift + "Operations.swift", "maxNameBytes"),
-      constant(serverSDK, "maxNameBytes")),
-    everySDK(
-      "the bytes of an attribute's value",
-      constant(kotlin + "Operations.kt", "MAX_VALUE_BYTES"),
-      constant(swift + "Operations.swift", "maxValueBytes"),
-      constant(serverSDK, "maxValueBytes")),
+      constant(kotlin + "Operations.kt", "MAX_NAME_BYTES"), "maxNameBytes"),
+    bound(
+      "the bytes of an attribute's value or a failure's reason",
+      constant(kotlin + "Operations.kt", "MAX_VALUE_BYTES"), "maxValueBytes"),
+    SharedValue(
+      what: "the bytes of a crash's Java stack",
+      why: "ingest cuts what the SDK sends past the server's number, and the frames there are lost",
+      places: [
+        constant(kotlin + "Recorder.kt", "MAX_STACK_BYTES"),
+        constant(domain + "Report.swift", "maxStackBytes"),
+      ]),
+    SharedValue(
+      what:
+        "the bytes of an Android app's version, at four for each character it may have, the most that UTF-8 writes one in",
+      why: "vigil refuses every batch of an app whose version the SDK took and it finds too long",
+      places: [
+        constant(kotlin + "Vigil.kt", "MAX_FIELD_CHARS", unit: 4),
+        constant(bounds, "maxReleaseTextBytes"),
+      ]),
+    SharedValue(
+      what: "the bytes of a server's version and host",
+      why:
+        "the servers' SDK would start with one vigil refuses every batch of, or refuse one vigil takes",
+      places: [
+        constant(serverSDK, "maxSetUpBytes"), constant(bounds, "maxReleaseTextBytes"),
+      ]),
     bothSDKs(
       "the lines of a batch",
       constant(kotlin + "Recorder.kt", "MAX_LINES_PER_BATCH"),

@@ -1,3 +1,5 @@
+import Blobs
+
 #if canImport(Glibc)
   import Glibc
 #elseif canImport(Darwin)
@@ -55,8 +57,4 @@ struct SystemdNotifier: Sendable {
       throw NotTaken(reason: "it took \(sent) of \(bytes.count) bytes")
     }
   }
-}
-
-func errorWords(_ code: Int32) -> String {
-  unsafe "\(String(cString: strerror(code))) (errno \(code))"
 }

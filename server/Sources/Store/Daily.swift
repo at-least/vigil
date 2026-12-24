@@ -11,6 +11,10 @@ public struct Swept: Equatable, Sendable {
   public var minutes = 0
   /// Of `group_installs`: an install that met a group in an hour.
   public var installs = 0
+  /// Those nobody registered and no call named for the kept days.
+  public var releases = 0
+  /// Those that no event was counted of for the kept days and that no finding names.
+  public var groups = 0
 
   public init() {}
 
@@ -21,6 +25,8 @@ public struct Swept: Equatable, Sendable {
     sum.batches += page.batches
     sum.minutes += page.minutes
     sum.installs += page.installs
+    sum.releases += page.releases
+    sum.groups += page.groups
   }
 }
 
@@ -51,6 +57,12 @@ let yetToJudge: SQL = """
 /// Whether a row of `groups` is of the kind `FaultKind.loggedError`; each other is a crash's or a hang's.
 let isLoggedError: SQL = "groups.outcome = \(Outcome.loggedError.rawValue)"
 
+/// Whether a row of `groups` is new in the release: it met the group first, and no release that is no longer kept did before
+/// it, whose errors no commit of a later one brought.
+func isNewIn(_ release: SQL) -> SQL {
+  "(groups.first_release_id = \(sql: release) AND NOT groups.first_release_is_swept)"
+}
+
 /// Whether no finding names a row of `groups` and no deploy of `yetToJudge` is to judge it, which goes before. The `+` lets
 /// a finding be sought in `findings_by_group`, whose values are of no column.
 private let isGroupLeftToTheDailyPass: SQL = """
@@ -58,7 +70,7 @@ private let isGroupLeftToTheDailyPass: SQL = """
   AND NOT EXISTS (SELECT 1 FROM yet_to_judge CROSS JOIN error_minutes
   ON error_minutes.group_id = groups.id AND error_minutes.release_id = yet_to_judge.release_id
   AND error_minutes.minute >= yet_to_judge.first_minute
-  WHERE CASE WHEN groups.first_release_id <> yet_to_judge.release_id THEN judges
+  WHERE CASE WHEN NOT \(sql: isNewIn("yet_to_judge.release_id")) THEN judges
   WHEN \(sql: isLoggedError) THEN opens_new_logged_errors ELSE opens_new_crashes_and_hangs END)
   """
 
@@ -184,8 +196,9 @@ extension WriteTx {
 
   /// Deletes the next page of what is past its keeping: the reports, their launches, operations, lines and batches that
   /// arrived before `eventsBefore`, and after the last of them the counts of the minutes before `aggregatesBefore`
-  /// (installs by its hour). Nil once no such row is left: that call deletes the tool calls and the services' rows of the
-  /// days before its day, and the operations' names that no count is left of. A body's file is left for its day's
+  /// (installs by its hour), and then the groups that no event was counted of since both times (`sweepGroups`), and the releases
+  /// that nobody registered and no call named since (`sweepReleases`). Nil once no such row is left: that call deletes the tool calls and what the projects and the
+  /// services stored of the days before its day, and the operations' names that no count is left of. A body's file is left for its day's
   /// directory to take.
   public func sweepPage(eventsBefore: Timestamp, aggregatesBefore: Timestamp, rows: Int) throws
     -> Swept?
@@ -195,6 +208,9 @@ extension WriteTx {
     }
     let counts = try sweepCounts(before: aggregatesBefore, rows: rows)
     if counts != Swept() { return counts }
+    let named = min(eventsBefore, aggregatesBefore).day
+    if let groups = try sweepGroups(before: named, rows: rows) { return groups }
+    if let releases = try sweepReleases(before: named, rows: rows) { return releases }
     for statement in lastSwept(before: aggregatesBefore) { try db.execute(statement) }
     return nil
   }
@@ -297,7 +313,7 @@ func operationMinutesSwept(before minute: Int64, limit: Int) -> SQL {
 
 /// The deletions of the sweep's last transaction, which no page bounds: of the names that no operation came under for the
 /// kept days, each of which gives its place to another, a service having `maxOperationNames` at the most; and of the days
-/// of the services and of the tools, a few rows each a day.
+/// of the services, of the projects and of the tools, a few rows each a day.
 func lastSwept(before time: Timestamp) -> [SQL] {
   [
     """
@@ -305,6 +321,7 @@ func lastSwept(before time: Timestamp) -> [SQL] {
     WHERE service_id = operation_names.service_id AND name = operation_names.name)
     """,
     "DELETE FROM service_days WHERE day < \(time.day)",
+    "DELETE FROM project_days WHERE day < \(time.day)",
     "DELETE FROM tool_days WHERE day < \(time.day)",
   ]
 }

@@ -184,7 +184,7 @@ struct Routes: Sendable {
       return
     }
     // the rate limit's, which has a line of its own (`RateLimited`)
-    if error.status == .tooManyRequests, ingestPaths.contains(path) {
+    if error.status == .tooManyRequests, ingestPaths.contains(path), !error.isAStrangers {
       return
     }
     var line = Refused(

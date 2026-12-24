@@ -145,6 +145,15 @@ func aLostDatabaseIsSavedInOneCopyAndTakesNoReport(_ loss: Loss) async throws {
     #expect(try copies(in: server.folder) == [URL(filePath: copy).lastPathComponent])
     #expect(try told(of: copy) == theThree)
 
+    // no body is written first, for which a full disk may have no room
+    try run("chmod -R a-w blobs/reports", in: server.folder)
+    #expect(try await sendRecords(server, key: key, crash(4)).status == 503)
+    let withAnError = try await server.send(
+      .post, "/" + sendServerRecordsPath, headers: bearer(serverKey),
+      body: try serversBatch(textOf: 1, isAnError: true))
+    #expect(withAnError.status == 503)
+    try run("chmod -R u+w blobs/reports", in: server.folder)
+
     // each other kind of call that writes
     let settings = try await getSettings(server, key: key, settingsCall())
     #expect(settings.status == 503)

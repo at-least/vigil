@@ -86,6 +86,119 @@ import VigilWire
   }
 }
 
+/// The batches of a day are answered alike whatever of them is stored, and the journal says once of each bound of the day that
+/// it was reached, by the batch that reached it.
+@Test func aFullDaysBatchesAreAnsweredAsAnyAndTheJournalSaysOnceOfEachBound() async throws {
+  try await withServer { server in
+    let key = try await createProject(server, "shop")
+    let token = try await createToken(server, "daily-agent")
+    func send(_ message: String) async throws {
+      let answer = try await sendRecords(
+        server, key: key,
+        try makeBatch(start: true, logs: [log(runStartMilliseconds - 1_000, .info, message)]))
+      #expect(answer.status == 200)
+    }
+    /// Leaves the day room for one row before the part of its rows that `share` is.
+    func fill(to share: String) throws {
+      try command([
+        "sqlite3", "-bail", server.folder.appending(path: "vigil.db").path,
+        "UPDATE project_days SET rows = \(share) - 1",
+      ])
+    }
+    try await send("on an empty day")
+    try fill(to: "750000")
+    for message in ["the last of everything", "past the share", "past it again"] {
+      try await send(message)
+    }
+    try fill(to: "1000000")
+    // the row that reaches the day's whole number is a problem's, as no other is stored
+    for pid: Int32 in 1...3 {
+      let answer = try await sendRecords(
+        server, key: key, try makeBatch(start: true, exits: [exitRecord(reason: 4, pid: pid)]))
+      #expect(answer.status == 200)
+    }
+    #expect(
+      try await messages(server, token: token) == ["on an empty day", "the last of everything"])
+    try await waitForJournal(server, #""stores":"countsAlone""#)
+    let full = try server.journal().filter { $0.contains(#""msg":"ingest: day full""#) }
+    #expect(full.count == 2, "\(full)")
+    #expect(full.first?.contains(#""stores":"problemsAlone""#) == true, "\(full)")
+    #expect(full.last?.contains(#""stores":"countsAlone""#) == true, "\(full)")
+    let status = try await server.run(
+      ["status", "--project", "shop"], environment: ["VIGIL_TOKEN=\(token)"])
+    let told = status.stdout.split(separator: "\n").filter { $0.contains("dayFull") }
+    #expect(told.count == 1, "\(told)")
+    #expect(told.first?.contains("android sent the most rows, ") == true, "\(told)")
+  }
+}
+
+/// What an SDK is told of a new release past the day's most, and the journal, which writes no line a call: whoever has the
+/// app makes them. A batch of a release that is held is taken, and counts in its line the report that names a new one.
+@Test func aNewReleasePastTheDaysMostIsAnswered429TillTheDayIsOver() async throws {
+  try await withServer { server in
+    let key = try await createProject(server, "shop")
+    #expect(try await getSettings(server, key: key, settingsCall()).status == 200)
+    try command([
+      "sqlite3", "-bail", server.folder.appending(path: "vigil.db").path,
+      """
+      WITH RECURSIVE made(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM made WHERE i < 199)
+      INSERT INTO releases (service_id, version, build, made_day, seen_day)
+      SELECT service_id, 'made up ' || i, build, made_day, seen_day FROM releases, made
+      """,
+    ])
+    for _ in 0..<3 {
+      let refused = try await sendRecords(
+        server, key: key, try makeBatch(start: true, version: "2.0", build: "2.0"))
+      #expect(refused.status == 429)
+      let refusal = try errors(refused.body)
+      #expect(refusal.map(\.code) == ["BUSY"])
+      #expect(
+        refusal.first?.detail.hasPrefix(
+          "this call is of a new release, and today's calls named 200")
+          == true, "\(refusal)")
+      let wait = try #require(refused.header("Retry-After").flatMap(Int.init))
+      #expect((1...86_400).contains(wait))
+    }
+    var crash = exitRecord(reason: 4, pid: 1)
+    crash.releaseVersion = "2.0"
+    crash.releaseBuild = "2.0"
+    let held = try await sendRecords(
+      server, key: key, try makeBatch(start: true, exits: [crash]))
+    #expect(held.status == 200)
+    try await waitForJournal(server, #""msg":"ingest: stored""#)
+    let stored = try server.journal().first { $0.contains(#""msg":"ingest: stored""#) } ?? ""
+    #expect(stored.contains(#""reports":0,"#), "\(stored)")
+    #expect(stored.contains(#""unreadable":1}"#), "\(stored)")
+    try await waitForJournal(server, #""msg":"ingest: refused""#)
+    let lines = try server.journal().filter { $0.contains(#""msg":"ingest: refused""#) }
+    // serve's clock stands still, so all three are of one second
+    #expect(lines.count == 1, "\(lines)")
+    #expect(lines.first?.contains(#""status":429"#) == true, "\(lines)")
+    // as RUNBOOK.md registers the deploy check's
+    try await registerRelease(
+      server, ci: try await createToken(server, "release-step", scope: "ci"), "2.0",
+      [String(repeating: "0", count: 40)])
+    let registered = try await sendRecords(
+      server, key: key, try makeBatch(start: true, version: "2.0", build: "2.0"))
+    #expect(registered.status == 200)
+  }
+}
+
+/// What a caller is told of a version that is no release's: what is wrong, and what to send in its place.
+@Test func aVersionPastItsMostIsRefusedWithWhatToSend() async throws {
+  try await withServer { server in
+    let key = try await createProject(server, "shop")
+    let refused = try await sendRecords(
+      server, key: key, try makeBatch(start: true, version: String(repeating: "7", count: 1_025)))
+    #expect(refused.status == 400)
+    #expect(
+      try errors(refused.body).map(\.detail) == [
+        "launch.version is 1025 bytes long, past its most, 1024: it is not cut, as a cut one would name another release or "
+          + "host: send one of 1024 bytes at the most"
+      ])
+  }
+}
+
 @Test func aBatchPastTheBodyLimitIsRefused() async throws {
   try await withServer { server in
     let key = try await createProject(server, "shop")

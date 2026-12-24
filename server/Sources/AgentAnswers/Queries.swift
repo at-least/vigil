@@ -4,7 +4,7 @@ import Findings
 /// The groups one `groups` answer lists: a guess, measured on no app.
 public let maxGroupRows = 50
 /// The reports of a group one `groups --group` answer lists: a guess, measured on no app.
-public let maxGroupEventRows = 20
+public let maxGroupReportRows = 20
 /// The operations one `operations` answer lists: a guess, measured on no app.
 public let maxOperationRows = 30
 /// The releases an answer counts a group's events or an operation's runs by where it lists many, the newest: a guess,
@@ -110,7 +110,7 @@ public struct GroupsAnswer: Sendable {
           : "no data past the groups skipped")
     } else {
       answer.remark(
-        "--group <id> has one's events, each read by vigil event, and its count by hour")
+        "--group <id> has one's reports, each read by vigil report, and its events by hour")
       answer.remark(atLeastLegend)
     }
     answer.add(
@@ -135,7 +135,7 @@ public struct GroupAnswer: Sendable {
   public var of: ServiceWindow
   public var releases: [QueriedRelease]
   public var group: QueriedGroup
-  public var events: [GroupEvent]
+  public var reports: [GroupReport]
   public var skipped: Int
   /// More reports follow the given ones.
   public var isCut: Bool
@@ -143,43 +143,44 @@ public struct GroupAnswer: Sendable {
   public var hours: [GroupHour]
 
   public init(
-    of: ServiceWindow, releases: [QueriedRelease], group: QueriedGroup, events: [GroupEvent],
+    of: ServiceWindow, releases: [QueriedRelease], group: QueriedGroup, reports: [GroupReport],
     skipped: Int, isCut: Bool, hours: [GroupHour]
   ) {
     self.of = of
     self.releases = releases
     self.group = group
-    self.events = events
+    self.reports = reports
     self.skipped = skipped
     self.isCut = isCut
     self.hours = hours
   }
 
   public var text: String {
-    fitting(events.count) { answer(Array(events.prefix($0))) }
+    fitting(reports.count) { answer(Array(reports.prefix($0))) }
   }
 
-  private func answer(_ shownEvents: [GroupEvent]) -> Answer {
+  private func answer(_ shownReports: [GroupReport]) -> Answer {
     let id = group.id.rawValue
     var answer = Answer(
       "groups", of,
       [.own("group", String(id))] + (skipped > 0 ? [.own("skip", String(skipped))] : []))
-    if events.isEmpty {
+    if reports.isEmpty {
       answer.remark(
         skipped > 0
-          ? "no data past the events skipped"
+          ? "no data past the reports skipped"
           : group.events > 0
-            ? "none of its events in the window is stored: past the most a process sends of an error only their count is"
+            ? "no report of its events in the window is stored: past the most a process sends of an error, and past what a "
+              + "project stores in a day, only their count is"
             : "no data: no event of the group arrived in the window, and --from reaches back further"
       )
     } else {
-      answer.remark("vigil event --id <event> reads one, its body where it is kept")
+      answer.remark("vigil report --id <report> reads one, its body where it is kept")
     }
     if skipped == 0 {
       answer.remark(atLeastLegend)
     }
     let ofGroup = skipped == 0 ? group.byRelease.prefix(maxReleasesOfOne).map(\.release) : []
-    answer.add(releases, of: ofGroup + shownEvents.map(\.release))
+    answer.add(releases, of: ofGroup + shownReports.map(\.release))
     if skipped == 0 {
       answer.add("group", [group], groupColumns(of: of.kind, releases: maxReleasesOfOne)) {
         "\($0) of 1 group shown"
@@ -187,15 +188,15 @@ public struct GroupAnswer: Sendable {
     }
     let (of, skipped) = (of, skipped)
     answer.add(
-      "events", shownEvents,
+      "reports", shownReports,
       [
-        .own("event") { String($0.id.rawValue) }, .own("arrived") { shown($0.receivedAt) },
+        .own("report") { String($0.id.rawValue) }, .own("arrived") { shown($0.receivedAt) },
         .own("r") { String($0.release.rawValue) },
         .own("body") { $0.isBodyKept ? "kept" : "gone" }, .own("instance") { $0.instance },
         .own("trace") { $0.traceID },
-      ], isCut: isCut || shownEvents.count < events.count
+      ], isCut: isCut || shownReports.count < reports.count
     ) {
-      "the newest \($0) events shown" + (skipped > 0 ? " past those skipped" : "")
+      "the newest \($0) reports shown" + (skipped > 0 ? " past those skipped" : "")
     } next: {
       call("groups", of, "--group \(id) --skip \(skipped + $0)")
     }

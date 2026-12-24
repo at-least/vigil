@@ -34,9 +34,6 @@ private const val MAX_SUMMARY_BYTES = 128
  */
 internal const val MAX_TRACE_BYTES = 2 shl 20
 
-/** The most characters of a record's description and process name sent. */
-private const val MAX_DESCRIPTION_CHARS = 1024
-
 /** A release Android carries from a process's death to the launch that reads its record. */
 internal data class PlantedRelease(val version: String, val build: String)
 
@@ -116,8 +113,8 @@ internal fun readExits(am: ActivityManager, queued: Set<ExitKey>): List<AndroidE
             pssKB = info.pss,
             rssKB = info.rss,
             at = Instant.fromEpochMilliseconds(info.timestamp),
-            description = info.description?.let { cut(it, MAX_DESCRIPTION_CHARS) },
-            processName = cut(info.processName, MAX_DESCRIPTION_CHARS),
+            description = info.description?.let { cutBytes(it, MAX_VALUE_BYTES) },
+            processName = cutBytes(info.processName, MAX_VALUE_BYTES),
             pid = info.pid.toLong(),
             traceBase64 =
                 if (ExitKey(info.pid.toLong(), info.timestamp) !in queued) {

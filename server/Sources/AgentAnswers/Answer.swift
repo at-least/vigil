@@ -37,11 +37,12 @@ public struct Answer: Sendable {
   /// line's end after the last column. `isCut` says that more rows follow the given ones. Where not every row is shown,
   /// `cut` words it for the head line, given how many are, and `next` is the call that reads on, the answer's last line.
   /// `keeping` of its first rows are cut only once no other table has a row left to cut. `spare` of its last rows are cut
-  /// before every other table's rows but those that are spare too.
+  /// before every other table's rows but those that are spare too. `rest` says where what is cut of it is: once, after the
+  /// last cut of the tables that say the same.
   public mutating func add<Row>(
     _ name: String, _ rows: [Row], _ columns: [Column<Row>],
     sentence: (name: String, words: (Row) -> String)? = nil, isCut: Bool = false, keeping: Int = 0,
-    spare: Int = 0, cut: @escaping @Sendable (Int) -> String,
+    spare: Int = 0, cut: @escaping @Sendable (Int) -> String, rest: String? = nil,
     next: (@Sendable (Int) -> String)? = nil
   ) {
     guard !rows.isEmpty else { return }
@@ -64,7 +65,7 @@ public struct Answer: Sendable {
       WrittenTable(
         fields: "\(name): " + names.joined(separator: " "), rows: written, isCut: isCut,
         kept: min(keeping, written.count), needed: max(0, written.count - spare),
-        cut: { oneLine(cut($0)) },
+        cut: { oneLine(cut($0)) }, rest: rest.map(oneLine),
         next: following))
   }
 
@@ -76,7 +77,12 @@ public struct Answer: Sendable {
       let short = zip(tables, shown).filter { table, rows in
         table.isCut || rows < table.rows.count
       }
-      let cuts = short.map { table, rows in "cut: " + table.cut(rows) }
+      let cuts = short.enumerated().map { place, one in
+        let rest = one.0.rest
+        // where the rest is, is said once, after the last cut that it holds of
+        let isSaidLater = short.dropFirst(place + 1).contains { $0.0.rest == rest }
+        return "cut: " + one.0.cut(one.1) + (rest.map { isSaidLater ? "" : "; " + $0 } ?? "")
+      }
       // the first table cut is the one to read on in: the call after it leads to what a later one left out
       let next = short.lazy.compactMap { table, rows in table.next.map { "next: " + $0(rows) } }
         .prefix(1)
@@ -139,6 +145,7 @@ private struct WrittenTable: Sendable {
   /// How many of its first rows are not spare.
   var needed: Int
   var cut: @Sendable (Int) -> String
+  var rest: String?
   var next: (@Sendable (Int) -> String)?
 }
 

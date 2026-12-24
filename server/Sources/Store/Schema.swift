@@ -46,16 +46,32 @@ let schema: [SQL] = [
     UNIQUE ("project_id", "name")
   )
   """,
-  // the rows a day's batches of the service wrote, by the service whose rate sampled them: `sampled` those a lower rate
-  // would have left out, `whole` how many those would have been at a rate of 1
+  // what the project stored in a day, by which its next batch is stored, when each of its bounds was reached, and how many
+  // groups, and rows of `unsymbolicated_minutes` that name files, were made of what came
+  """
+  CREATE TABLE "project_days" (
+    "project_id" INTEGER NOT NULL REFERENCES "projects"("id") ON DELETE CASCADE,
+    "day" INTEGER NOT NULL,
+    "rows" INTEGER NOT NULL,
+    "bytes" INTEGER NOT NULL,
+    "problems_alone_since" INTEGER,
+    "counts_alone_since" INTEGER,
+    "new_groups" INTEGER NOT NULL DEFAULT 0,
+    "missing_lists" INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY ("project_id", "day")
+  )
+  """,
+  // what a day's batches of the service brought that was stored, a body that is dropped since too, by the service whose rate
+  // sampled it, which `status` tells of a full day: `sampled_` what a lower rate would have left out
   """
   CREATE TABLE "service_days" (
     "service_id" INTEGER NOT NULL REFERENCES "services"("id") ON DELETE CASCADE,
     "day" INTEGER NOT NULL,
     "origin_service_id" INTEGER NOT NULL REFERENCES "services"("id") ON DELETE CASCADE,
     "rows" INTEGER NOT NULL,
-    "sampled" INTEGER NOT NULL,
-    "whole" REAL NOT NULL,
+    "sampled_rows" INTEGER NOT NULL,
+    "bytes" INTEGER NOT NULL,
+    "sampled_bytes" INTEGER NOT NULL,
     PRIMARY KEY ("service_id", "day", "origin_service_id")
   )
   """,
@@ -69,10 +85,27 @@ let schema: [SQL] = [
     "registered_at" INTEGER,
     "commits" JSONTEXT,
     "app_binaries" JSONTEXT,
+    "debug_ids" INTEGER NOT NULL DEFAULT 0,
+    "made_day" INTEGER NOT NULL,
+    "seen_day" INTEGER NOT NULL,
     UNIQUE ("service_id", "version", "build")
   )
   """,
-  // the debug ids of the app's own a release named: a row each, as every report of a release may name one more
+  // the sweep asks for those that no call named for the kept days, beside every one that did
+  """
+  CREATE INDEX "releases_unregistered" ON "releases"("seen_day") WHERE \(sql: isUnregistered)
+  """,
+  // a call that names a new one asks how many were new that day, and `status` of the last two days
+  """
+  CREATE INDEX "releases_unregistered_by_day" ON "releases"("service_id", "made_day") WHERE \(sql: isUnregistered)
+  """,
+  // the gaps are read of a service's newest releases that a call named in the kept days, beside every other there ever was, as
+  // none of these is swept
+  """
+  CREATE INDEX "releases_registered" ON "releases"("service_id", "seen_day") WHERE \(sql: isRegisteredOrAServers)
+  """,
+  // the debug ids of the app's own a release named: a row each, as every report of a release may name one more, and
+  // `releases.debug_ids` says how many there are, so that adding one reads no other
   """
   CREATE TABLE "release_debug_ids" (
     "release_id" INTEGER NOT NULL REFERENCES "releases"("id") ON DELETE CASCADE,
@@ -153,6 +186,8 @@ let schema: [SQL] = [
   """
   CREATE INDEX "batch_launches_by_release" ON "batch_launches"("release_id")
   """,
+  // `first_release_id` is the first of the kept releases that met it, and `first_release_is_swept` whether the one that met it
+  // first is no longer kept, so that it is new in no release; `seen_day` is the last day on which an event of it was counted
   """
   CREATE TABLE "groups" (
     "id" INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -161,11 +196,18 @@ let schema: [SQL] = [
     "title" TEXT NOT NULL,
     "outcome" TEXT NOT NULL,
     "first_release_id" INTEGER NOT NULL REFERENCES "releases"("id") ON DELETE CASCADE,
+    "first_release_is_swept" INTEGER NOT NULL DEFAULT 0,
+    "made_at" INTEGER NOT NULL,
+    "seen_day" INTEGER NOT NULL,
     UNIQUE ("service_id", "fingerprint")
   )
   """,
   """
   CREATE INDEX "groups_by_first_release" ON "groups"("first_release_id")
+  """,
+  // the sweep asks for those that no event was counted of for the kept days, beside every one that had some
+  """
+  CREATE INDEX "groups_by_day" ON "groups"("seen_day")
   """,
   """
   CREATE TABLE "reports" (
@@ -297,6 +339,7 @@ let schema: [SQL] = [
   """
   CREATE INDEX "group_installs_by_time" ON "group_installs"("release_id", "hour")
   """,
+  // at most `maxShareValues` values of a dimension of a group, and `otherShares`
   """
   CREATE TABLE "group_shares" (
     "group_id" INTEGER NOT NULL REFERENCES "groups"("id") ON DELETE CASCADE,

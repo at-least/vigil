@@ -46,7 +46,7 @@ private func reportBodies(_ service: Service) throws -> [String] {
   try await withService { service, _, _ in
     let ids = try await store(mapping("0a"), in: service)
     let body = BlobKey.dated(.reports, project: shop, at: now, name: "body")
-    try service.blobs.write(Data(), to: body)
+    try await service.blobs.write(unnamed: [(key: body, bytes: Data())], by: .app)
     // the command's own connection, whose write waits while the file is there
     let root = service.blobs.root
     let held = root.appending(path: "database-fails")
@@ -56,8 +56,11 @@ private func reportBodies(_ service: Service) throws -> [String] {
         path: root.appending(path: "vigil.db").path, failingWhileFileAt: held.path),
       blobs: service.blobs)
     let deletion = Task { try await command.deleteProject(slug: "shop") }
-    let isBetween = try await becomesTrue { try reportBodies(service).isEmpty }
+    // the last that the pass before the first transaction deletes
+    let ofBodies = root.appending(path: "reports/1").path
+    let isBetween = try await becomesTrue { !FileManager.default.fileExists(atPath: ofBodies) }
     #expect(isBetween)
+    #expect(try reportBodies(service) == [])
     // killed here, each row still names a file that is there
     let named = try await service.store.read { tx in try tx.symbolFiles(project: shop, ids: ids) }
     let standing = try symbolFiles(service)
@@ -65,7 +68,7 @@ private func reportBodies(_ service: Service) throws -> [String] {
     #expect(named.count == 1)
     // what comes meanwhile goes with the rest: an upload, and a batch's body
     try await store(mapping("0b"), in: service)
-    try service.blobs.write(Data(), to: body)
+    try await service.blobs.write(unnamed: [(key: body, bytes: Data())], by: .app)
     #expect(try symbolFiles(service).count == 2)
     try FileManager.default.removeItem(at: held)
     let ended = await deletion.result
@@ -108,11 +111,13 @@ private func reportBodies(_ service: Service) throws -> [String] {
       let other = try #require(try tx.insertProject(slug: "other"))
       let ios = try tx.ensureService(project: other, name: "ios").id
       for (project, app) in [(shop, app), (other, ios)] {
-        let release = try tx.release(service: app, version: "1", build: "", debugIDs: [])
+        let release = try tx.ensureRelease(service: app, version: "1", build: "", at: now)
         _ = try tx.makeDeploy(of: release, at: now)
         for title in ["open", "fixed"] {
-          let group = try tx.group(
-            service: app, fingerprint: title, title: title, outcome: .crash, release: release)
+          let group = try #require(
+            try tx.group(
+              service: app, fingerprint: title, title: title, outcome: .crash, release: release,
+              at: now))
           _ = try tx.countErrors(
             1, in: group, release: release, instance: "i", launch: nil, at: now)
           let finding = try tx.openUntracked(

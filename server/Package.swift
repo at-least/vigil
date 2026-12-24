@@ -150,8 +150,11 @@ let package = Package(
     .testTarget(
       name: "ServiceTests",
       dependencies: [
-        "AgentAnswers", "Service", "Store", "Blobs", "Findings", "Ingest", "Reports", "Budget",
-        "Domain", "Verify", "VigilHarness", .product(name: "VigilWire", package: "swift"),
+        "AgentAnswers", "Service", "Store", "Blobs", "Brief", "Findings", "Ingest", "Keep",
+        "Reports",
+        "Budget", "Domain", "Grouping", "Symbolicate", "Verify", "VigilHarness",
+        .product(name: "VigilWire", package: "swift"),
+        .product(name: "VigilServerWire", package: "swift"),
       ],
       swiftSettings: strict),
     .target(name: "Tools", dependencies: ["Domain", "Findings"], swiftSettings: strict),
@@ -190,7 +193,7 @@ let package = Package(
     .testTarget(
       name: "HTTPTests",
       dependencies: [
-        "HTTP", "Domain", "VigilHarness",
+        "HTTP", "Blobs", "Budget", "Domain", "Ingest", "Service", "Store", "VigilHarness",
         .product(name: "VigilWire", package: "swift"),
         .product(name: "HTTPTypes", package: "swift-http-types"),
         .product(name: "HummingbirdCore", package: "hummingbird"),
@@ -203,7 +206,7 @@ let package = Package(
       name: "vigil",
       dependencies: [
         "AgentAnswers", "HTTP", "Service", "Store", "Blobs", "Domain", "Tools", "Outbound",
-        "Journal",
+        "Ingest", "Journal",
         "CVersion", "Verify",
         .product(name: "Logging", package: "swift-log"),
         .product(name: "VigilWire", package: "swift"),
@@ -215,7 +218,8 @@ let package = Package(
     .testTarget(
       name: "VigilTests",
       dependencies: [
-        "vigil", "Domain", "Journal", "Symbolicate", .product(name: "VigilWire", package: "swift"),
+        "vigil", "Domain", "Ingest", "Journal", "Symbolicate",
+        .product(name: "VigilWire", package: "swift"),
       ],
       swiftSettings: strict),
     // a server as a user's is, by Hummingbird and the servers' SDK, which the harness runs beside vigil
@@ -312,11 +316,11 @@ let package = Package(
       name: "ReaderFuzzTests", dependencies: ["ReaderFuzz", "VigilHarness"], swiftSettings: strict),
     .target(
       name: "Tombstone",
-      dependencies: ["Budget", "MarkRuns"], swiftSettings: strict),
+      dependencies: ["Budget", "Domain", "MarkRuns"], swiftSettings: strict),
     .testTarget(
       name: "TombstoneTests",
       dependencies: [
-        "Tombstone", "Budget", "CraftedInputs",
+        "Tombstone", "Budget", "CraftedInputs", "Domain",
       ],
       swiftSettings: strict),
     .target(

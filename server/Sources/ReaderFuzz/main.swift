@@ -161,7 +161,7 @@ func read(_ input: Input) {
     guard let id = try? MapID(mapping: input.bytes, budget: &header),
       let body = exitBody(javaStackTrace: Crafted.stackOfCauses(64, mapID: id.rawValue))
     else { return }
-    var report = WorkBudget(reading: body.count)
+    var report = WorkBudget(decodingJSON: body.count)
     guard let sent = try? Reports.read(.androidExit, body: body, budget: &report) else { return }
     // lookup: the mapping's bytes, found by its id
     _ = try? symbolicate(
@@ -179,13 +179,13 @@ func read(_ input: Input) {
       )
     }
   case .metricKit:
-    var budget = WorkBudget(reading: input.bytes.count)
+    var budget = WorkBudget(decodingJSON: input.bytes.count)
     _ = try? Reports.read(.metricKitDiagnostic, body: Data(input.bytes), budget: &budget)
   case .javaStack:
     guard let body = exitBody(javaStackTrace: String(decoding: input.bytes, as: UTF8.self)) else {
       return
     }
-    var budget = WorkBudget(reading: body.count)
+    var budget = WorkBudget(decodingJSON: body.count)
     _ = try? Reports.read(.androidExit, body: body, budget: &budget)
   case .cxxNames:
     for name in input.bytes.split(separator: UInt8(ascii: "\n")) {

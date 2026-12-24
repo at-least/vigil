@@ -23,8 +23,8 @@ extension WriteTx {
     let app = try ensureService(project: project, name: "ios").id
     let api = try ensureService(project: project, name: "api").id
     try insertIngestKey("key of \(slug)", project: project, kind: .app, at: start)
-    let release = try release(service: app, version: "1", build: "1", debugIDs: [])
-    let ofServer = try self.release(service: api, version: "1", build: "", debugIDs: [])
+    let release = try ensureRelease(service: app, version: "1", build: "1", at: start)
+    let ofServer = try self.ensureRelease(service: api, version: "1", build: "", at: start)
     let deploy = try db.insert(
       """
       INSERT INTO deploys (release_id, at, range, verification) VALUES (\(release.rawValue), 1, '{}', '{}')
@@ -34,8 +34,9 @@ extension WriteTx {
       INSERT INTO deploys (release_id, at, previous_id, range, verification)
       VALUES (\(ofServer.rawValue), 1, \(deploy), '{}', '{}')
       """)
-    let group = try group(
-      service: app, fingerprint: "f", title: "t", outcome: .crash, release: release)
+    let group = try #require(
+      try self.group(
+        service: app, fingerprint: "f", title: "t", outcome: .crash, release: release, at: start))
     try db.execute(
       "INSERT INTO group_releases VALUES (\(group.rawValue), \(release.rawValue), \(batches))")
     try db.execute("INSERT INTO group_shares VALUES (\(group.rawValue), 'os', '17', 1)")
@@ -55,7 +56,7 @@ extension WriteTx {
       _ = try operationName("pay", service: service)
       try db.execute(
         """
-        INSERT INTO service_days VALUES (\(service.rawValue), \(start.day), \(app.rawValue), 1, 1, 1)
+        INSERT INTO service_days VALUES (\(service.rawValue), \(start.day), \(app.rawValue), 1, 1, 1, 1)
         """)
       for batch in 0..<batches {
         let at = start.adding(Int64(batch) * minute)
@@ -292,7 +293,7 @@ private func reads(_ store: Store, _ statement: SQL) async throws -> [String] {
         (countsSwept(table, before: 1, limit: 10), ofReleases(table.text, by: index, "minute")))
     }
     let last = lastSwept(before: start)
-    try #require(last.count == 3)
+    try #require(last.count == 4)
     let byName = "USING PRIMARY KEY (service_id=? AND name=?"
     cases += [
       (
@@ -308,10 +309,10 @@ private func reads(_ store: Store, _ statement: SQL) async throws -> [String] {
         ]
       ),
       (last[0], ["SCAN operation_names", "SEARCH operation_minutes \(byName))"]),
-      (last[1], ["SCAN service_days"]),
-      (last[2], ["SEARCH tool_days USING INDEX sqlite_autoindex_tool_days_1 (day<?)"]),
+      (last[1], ["SCAN service_days"]), (last[2], ["SCAN project_days"]),
+      (last[3], ["SEARCH tool_days USING INDEX sqlite_autoindex_tool_days_1 (day<?)"]),
     ]
-    #expect(cases.count == 2 * arrivedTables.count + minuteTables.count + 5)
+    #expect(cases.count == 2 * arrivedTables.count + minuteTables.count + 6)
     for (statement, steps) in cases {
       let read = try await reads(store, statement)
       #expect(read == steps, "\(statement.text)")
@@ -391,12 +392,12 @@ private func reads(_ store: Store, _ statement: SQL) async throws -> [String] {
       try tx.db.execute(
         """
         WITH RECURSIVE n(i) AS (SELECT 2 UNION ALL SELECT i + 1 FROM n WHERE i < 40)
-        INSERT INTO releases (service_id, version, build) SELECT 1, 'made ' || i, '' FROM n
+        INSERT INTO releases (service_id, version, build, made_day, seen_day) SELECT 1, 'made ' || i, '', 1, 1 FROM n
         """)
       try tx.db.execute(
         """
-        INSERT INTO groups (service_id, fingerprint, title, outcome, first_release_id)
-        SELECT 1, 'made ' || id, 't', 'crash', id FROM releases WHERE version LIKE 'made %'
+        INSERT INTO groups (service_id, fingerprint, title, outcome, first_release_id, made_at, seen_day)
+        SELECT 1, 'made ' || id, 't', 'crash', id, 1, 1 FROM releases WHERE version LIKE 'made %'
         """)
       for statement: SQL in [
         "INSERT INTO group_shares SELECT id, 'os', '17', 1 FROM groups WHERE title = 't' AND fingerprint LIKE 'made %'",

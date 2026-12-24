@@ -128,16 +128,34 @@ public func shownLines(_ lines: [QueriedLine], limit: Int) -> [QueriedLine] {
   return (grave + others).sorted().map { lines[$0] }
 }
 
+/// The full days that `whyNotStored` names; the later ones it counts.
+private let maxNamedFullDays = 3
+
+/// Why a row that was sent may not be stored, as each query that answers of single rows says it: the keep rule, and the
+/// project's days, those it may have arrived on, that did not store everything.
+func whyNotStored(_ fullDays: [ProjectDay]) -> String {
+  let since = fullDays.compactMap(\.problemsAloneSince).sorted()
+  let named = since.prefix(maxNamedFullDays).map { "from \(shown($0)) until 24:00 UTC" }
+  return "or it came with a problem past those that vigil keeps, which is counted and not stored"
+    + (named.isEmpty
+      ? "" : ", or it arrived when the project's day was full: \(named.joined(separator: ", "))")
+    + (since.count > named.count
+      ? " and on \(counted(since.count - named.count, "later day"))" : "")
+}
+
 /// What `trace` answers: a trace's operations as a tree, its errors and its lines, across the services it reached.
 public struct TraceAnswer: Sendable {
   public var project: String
   public var id: String
   public var trace: QueriedTrace
+  /// Every kept day of the project that did not store everything.
+  public var fullDays: [ProjectDay]
 
-  public init(project: String, id: String, trace: QueriedTrace) {
+  public init(project: String, id: String, trace: QueriedTrace, fullDays: [ProjectDay]) {
     self.project = project
     self.id = id
     self.trace = trace
+    self.fullDays = fullDays
   }
 
   public var text: String {
@@ -163,7 +181,8 @@ public struct TraceAnswer: Sendable {
     guard let start = starts.min() else {
       answer.remark(
         "no data: no operation, line or error of the trace is stored in the project; one that arrived is kept "
-          + "\(keptDays) days, and of a trace outside the sample its problems alone are sent")
+          + "\(keptDays) days, and of a trace outside the sample its problems alone are sent, \(whyNotStored(fullDays))"
+      )
       return answer
     }
     let end =
@@ -178,11 +197,12 @@ public struct TraceAnswer: Sendable {
     let operations = shownOperations(tree, limit: limit.operations)
     let shownLines = shownLines(lines, limit: limit.lines)
     let errors = Array(
-      trace.errors.sorted { ($0.at, $0.event.rawValue) < ($1.at, $1.event.rawValue) }
+      trace.errors.sorted { ($0.at, $0.report.rawValue) < ($1.at, $1.report.rawValue) }
         .prefix(min(limit.operations, maxTraceErrorRows)))
     if operations.contains(where: { $0.parent == .missing }) {
       answer.remark(
-        "parent ? is an operation not stored: still to arrive, or outside the sample and no problem"
+        "parent ? is an operation not stored: still to arrive, or outside the sample and no problem, "
+          + whyNotStored(fullDays.filter { $0.day >= start.day })
       )
     }
     if operations.contains(where: { $0.parent == .ring }) {
@@ -191,7 +211,7 @@ public struct TraceAnswer: Sendable {
       )
     }
     if !errors.isEmpty {
-      answer.remark("vigil event --id <event> reads an error")
+      answer.remark("vigil report --id <report> reads an error")
     }
     var instances: [QueriedInstance] = []
     for one in operations.map(\.operation.from) + errors.map(\.from) + shownLines.map(\.from)
@@ -245,7 +265,7 @@ public struct TraceAnswer: Sendable {
     answer.add(
       "errors", errors,
       [
-        .own("event") { String($0.event.rawValue) }, .own("at_ms") { offset($0.at) },
+        .own("report") { String($0.report.rawValue) }, .own("at_ms") { offset($0.at) },
         .own("i") { place($0.from) }, .own("group") { $0.group.map { String($0.rawValue) } },
         .untrusted("title") { $0.title },
       ], isCut: errors.count < errorCount

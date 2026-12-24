@@ -18,8 +18,9 @@ private func sending(
     services: [
       ServiceFacts(
         name: "ios", lastBatchAt: now.adding(-secondsAgo * 1_000_000), hasDeploy: hasDeploy,
-        unregistered: nil, unsymbolicatedWeek: nil, newestPastTheNames: nil, rowsByDay: [])
-    ], fixes: fixes, setupGaps: setupGaps)
+        unregistered: nil, unsymbolicatedWeek: nil, newestPastTheNames: nil,
+        fullOfNewReleases: nil, fullReleases: nil)
+    ], fixes: fixes, setupGaps: (setupGaps, false), fullOfNewGroups: nil, fullDays: [])
 }
 
 @Test func aServicePastTheOperationNamesIsAStatusLine() {
@@ -31,81 +32,125 @@ private func sending(
     ])
 }
 
-/// Rows sampled at `rate`, beside `others` that come whatever it is.
-private func rows(_ sampled: Int, at rate: SamplingRate, others: Int = 0) -> RowsWritten {
-  var rows = RowsWritten.none
-  rows.add(sampled, sampledAt: rate)
-  rows.add(others, sampledAt: nil)
-  return rows
-}
-
-/// A server whose app sends it most of its traces lowers its rows by the app's rate, not its own, and by no rate those
-/// that come whatever it is.
-@Test func aDayPastTheRowsBudgetNamesTheRateOfTheOriginOfMostOfThem() throws {
-  let quarter = try #require(SamplingRate(rawValue: 0.25))
-  func past(_ origins: [DayOfRows.Origin]) -> RowsPastBudget? {
-    rowsPastBudget(DayOfRows(day: 20_000, origins: origins))
-  }
-  let own = DayOfRows.Origin(
-    service: "api", rate: .whole, rows: rows(100_000, at: .whole, others: 100_000))
+@Test func aDayFullOfNewReleasesIsAStatusLine() {
+  var project = sending("shop")
+  project.services[0].fullOfNewReleases = now.day - 1
   #expect(
-    past([
-      .init(service: "ios", rate: quarter, rows: rows(rowsPerDayBudget - 200_000, at: quarter)),
-      own,
-    ]) == nil)
-  let app = DayOfRows.Origin(
-    service: "ios", rate: quarter, rows: rows(1_600_000, at: quarter, others: 400_000))
-  let found = try #require(past([app, own]))
-  #expect(found.rows == 2_200_000)
-  #expect(found.origin == "ios")
-  #expect(found.rate == quarter)
-  // what is not sampled of the app's, and the server's own
-  #expect(found.otherRows == 600_000)
-  // 400,000 of the app's sampled rows are left room for, a quarter of them
-  #expect(found.rateToHold == SamplingRate(rawValue: 0.0625))
-  // what no rate leaves out is past it alone
-  let problems = DayOfRows.Origin(
-    service: "ios", rate: .whole, rows: rows(10, at: .whole, others: rowsPerDayBudget))
-  #expect(try #require(past([problems])).rateToHold == nil)
-  let none = DayOfRows.Origin(
-    service: "ios", rate: .whole, rows: rows(0, at: .whole, others: rowsPerDayBudget + 1))
-  #expect(try #require(past([none])).rateToHold == nil)
+    standingStatus(backlog: quiet, projects: [project], now: now) == [
+      .tooManyNewReleases(ios, day: now.day - 1)
+    ])
+  // the first batch of an app that a stranger filled the day of is refused, which is why none ever arrived
+  project.services[0].lastBatchAt = nil
+  #expect(
+    standingStatus(backlog: quiet, projects: [project], now: now) == [
+      .noSignal(ios), .tooManyNewReleases(ios, day: now.day - 1),
+    ])
 }
 
-/// The rate is changed at once and the day's rows stay: what they say is of the rate they were sampled at, so a rate that
-/// was lowered enough is not asked to be lowered again, and one not lowered enough is asked for the same rate.
-@Test func aDayPastTheRowsBudgetIsToldTillTheRateIsLowEnough() throws {
-  let tenth = try #require(SamplingRate(rawValue: 0.1))
-  let half = try #require(SamplingRate(rawValue: 0.5))
-  func toHold(now rate: SamplingRate) -> SamplingRate? {
-    rowsPastBudget(
-      DayOfRows(
-        day: 20_000,
-        origins: [
-          .init(service: "ios", rate: rate, rows: rows(4 * rowsPerDayBudget, at: .whole))
-        ]))?.rateToHold
-  }
-  #expect(toHold(now: .whole) == SamplingRate(rawValue: 0.25))
-  #expect(toHold(now: half) == SamplingRate(rawValue: 0.25))
-  #expect(toHold(now: tenth) == nil)
+@Test func releasesFullOfDebugIDsAreAStatusLine() {
+  var project = sending("shop")
+  let full: Listed = [ReleaseName(version: "2.0", build: "212")]
+  project.services[0].fullReleases = full
+  #expect(
+    standingStatus(backlog: quiet, projects: [project], now: now) == [.tooManyDebugIDs(ios, full)])
 }
 
-@Test func theNewestDayPastTheRowsBudgetIsTheOneLine() {
-  func day(_ day: Int64, _ count: Int) -> DayOfRows {
-    DayOfRows(
-      day: day, origins: [.init(service: "ios", rate: .whole, rows: rows(count, at: .whole))])
+/// What a service stored of a day: `sampled` rows by the rate of `origin`, beside `others` that come whatever it is, a byte each.
+private func stored(
+  _ service: String, by origin: String? = nil, now rate: SamplingRate = .whole, _ sampled: Int,
+  others: Int = 0, bytesEach: Int = 1
+) -> ServiceDay {
+  var use = DayUse.none
+  use.add(rows: sampled, bytes: sampled * bytesEach, isSampled: true)
+  use.add(rows: others, bytes: others * bytesEach, isSampled: false)
+  return ServiceDay(service: service, origin: origin ?? service, rate: rate, use: use)
+}
+
+private let hour: Int64 = 3_600_000_000
+
+/// The day `daysAgo` that was full for everything `hours` after it began, and for problems after `countsAlone`.
+private func full(
+  _ services: [ServiceDay], daysAgo: Int64 = 0, hours: Int64 = 6, countsAlone: Int64? = nil
+) -> FullDayFacts {
+  let day = now.day - daysAgo
+  let start = Timestamp(rawValue: day * 24 * hour)
+  let all = services.reduce(DayUse.none) { $0 + $1.use }
+  return FullDayFacts(
+    day: ProjectDay(
+      day: day, rows: all.rows.all, bytes: all.bytes.all,
+      problemsAloneSince: start.adding(hours * hour),
+      countsAloneSince: countsAlone.map { start.adding($0 * hour) }), services: services)
+}
+
+/// A server whose app sends it most of its traces lowers what it stores by the app's rate, not its own.
+@Test func aFullDayNamesTheServiceThatSentMostAndTheOriginOfMostOfIt() throws {
+  let quarter = try #require(SamplingRate(rawValue: 0.25))
+  let found = try #require(
+    fullDay(
+      full([
+        stored("api", 50_000, others: 9),
+        stored("api", by: "ios", now: quarter, 600_000),
+        stored("ios", now: quarter, 100_000),
+      ])))
+  let ofApi = DayUse(
+    rows: Portion(all: 650_009, sampled: 650_000), bytes: Portion(all: 650_009, sampled: 650_000))
+  #expect(
+    found.ofRows
+      == FullDaySender(service: "api", use: ofApi, origin: .init(service: "ios", rate: quarter)))
+  #expect(found.ofBytes == nil)
+  #expect(!found.isOfDroppedBodies)
+}
+
+/// A rate that sampled nothing of what came lowers none of it, whichever service has the first name.
+@Test func aFullDayOfWhichNothingWasSampledHasNoOrigin() throws {
+  let found = try #require(
+    fullDay(full([stored("api", 0, others: 750_000), stored("api", by: "ios", 0, others: 9)])))
+  #expect(try #require(found.ofRows).origin == nil)
+}
+
+/// The most of the rows or of the bytes is named where those reached the bound: a service that sent the most of what left
+/// the day room did not fill it. Bodies that the worker dropped since were bytes.
+@Test func aFullDayNamesTheServiceOfTheMostOfWhatReachedTheBound() throws {
+  func named(_ services: [ServiceDay], countsAlone: Int64? = nil) throws -> [String?] {
+    let found = try #require(fullDay(full(services, countsAlone: countsAlone)))
+    return [found.ofRows?.service, found.ofBytes?.service]
   }
-  func days(_ days: [DayOfRows]) -> [Int64] {
+  let crashing = stored("ios", 50, others: 1, bytesEach: bytesPerProjectDay / 50)
+  #expect(try named([stored("api", 750_000), crashing]) == ["api", "ios"])
+  #expect(try named([stored("api", 749_000), crashing]) == [nil, "ios"])
+  #expect(
+    try named([stored("api", 750_000), stored("ios", 9, bytesEach: 1_000_000)]) == ["api", nil])
+  // of a day that stored nothing past its whole number, three quarters of the rows did not fill it
+  #expect(try named([stored("api", 750_000), crashing], countsAlone: 12) == [nil, "ios"])
+  let dropped = [stored("api", 40_000), stored("ios", 50, bytesEach: 1_000_000)]
+  #expect(try named(dropped) == [nil, "ios"])
+}
+
+/// A bound that was reached stays so, though the bodies that reached it are dropped.
+@Test func aFullDayThatHoldsLessThanItsBoundWasFilledByBodiesThatAreDroppedSince() throws {
+  func isOfDroppedBodies(_ rows: Int, countsAlone: Int64? = nil) throws -> Bool {
+    try #require(fullDay(full([stored("ios", rows)], countsAlone: countsAlone))).isOfDroppedBodies
+  }
+  #expect(try !isOfDroppedBodies(750_000))
+  #expect(try isOfDroppedBodies(749_999))
+  #expect(try !isOfDroppedBodies(1_000_000, countsAlone: 12))
+  #expect(try isOfDroppedBodies(999_999, countsAlone: 12))
+}
+
+@Test func aFullDayIsToldTheDayItIsAndTheNext() {
+  func days(_ days: [FullDayFacts]) -> [Int64] {
     var project = sending("shop")
-    project.services[0].rowsByDay = days
+    project.fullDays = days
     return standingStatus(backlog: quiet, projects: [project], now: now).compactMap {
-      if case .rowsPastBudget(ios, let past) = $0 { past.day } else { nil }
+      if case .dayFull(shop, let full) = $0 { full.day.day } else { nil }
     }
   }
-  let (over, under) = (rowsPerDayBudget + 1, rowsPerDayBudget)
-  #expect(days([day(8, over), day(7, over)]) == [8])
-  #expect(days([day(8, under), day(7, over)]) == [7])
-  #expect(days([day(8, under), day(7, under)]) == [])
+  let (today, yesterday) = (
+    full([stored("ios", 750_000)]), full([stored("ios", 750_000)], daysAgo: 1)
+  )
+  #expect(days([yesterday]) == [now.day - 1])
+  #expect(days([today, yesterday]) == [now.day])
+  #expect(days([]) == [])
 }
 
 @Test func aProjectThatSendsAndWasDeployedHasNoStatusLine() {
@@ -137,7 +182,7 @@ private func rows(_ sampled: Int, at rate: SamplingRate, others: Int = 0) -> Row
 @Test func oneUnsymbolicatedErrorOfTheWeekIsAStatusLine() {
   let week = UnsymbolicatedWeek(
     errors: 1, missing: [DebugID(kind: .elf, id: "c0ffee")], awaited: 1, lastMinute: now.minute,
-    newestUnreadable: ReportID(rawValue: 7))
+    newestUnreadable: ReportID(rawValue: 7), areReleasesUnread: false)
   func lines(_ week: UnsymbolicatedWeek?) -> [StatusLine] {
     var project = sending("shop")
     project.services[0].unsymbolicatedWeek = week
@@ -203,15 +248,18 @@ private func rows(_ sampled: Int, at rate: SamplingRate, others: Int = 0) -> Row
 }
 
 @Test func theStatusLinesStandInOneOrderTheServersFirstThenEachProjects() {
-  let empty = ProjectFacts(slug: "empty", services: [], fixes: [], setupGaps: 0)
+  let empty = ProjectFacts(
+    slug: "empty", services: [], fixes: [], setupGaps: (0, false), fullOfNewGroups: nil,
+    fullDays: [])
   let never = ProjectFacts(
     slug: "new",
     services: [
       ServiceFacts(
         name: "api", lastBatchAt: nil, hasDeploy: false, unregistered: nil,
         unsymbolicatedWeek: .none,
-        newestPastTheNames: nil, rowsByDay: [])
-    ], fixes: [], setupGaps: 0)
+        newestPastTheNames: nil, fullOfNewReleases: nil,
+        fullReleases: nil)
+    ], fixes: [], setupGaps: (0, false), fullOfNewGroups: nil, fullDays: [])
   let stale = FixFacts(
     finding: FindingID(rawValue: 2), rule: .anyEvent, commit: commit,
     declaredAt: Timestamp(rawValue: now.rawValue - 8 * 86_400_000_000), deploys: [])
@@ -227,6 +275,6 @@ private func rows(_ sampled: Int, at rate: SamplingRate, others: Int = 0) -> Row
         .unsettledFix(
           shop, finding: FindingID(rawValue: 2), commit: commit,
           declaredAt: stale.declaredAt, []),
-        .setupGap(shop, gaps: 2),
+        .setupGap(shop, gaps: 2, isAtLeast: false),
       ])
 }

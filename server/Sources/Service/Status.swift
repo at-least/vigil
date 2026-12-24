@@ -19,8 +19,9 @@ extension Service {
       let keptFrom = sweepBounds(now: now, watching: try tx.watchingDeploys()).aggregatesBefore
         .minute
       var namesLeft = maxComparedNames
+      let standing = try standingLines(tx, of: projects, now: now)
       return ServerStatus(
-        lines: try standingLines(tx, of: projects, now: now),
+        lines: standing.lines,
         projects: try projects.map { project, services in
           let open = try tx.openFindings(project: project.id)
           return ProjectStatus(
@@ -34,7 +35,7 @@ extension Service {
                 },
                 open: open.filter { $0.service == service.id }.map { ($0.rule, $0.count) })
             })
-        })
+        }, releasesUnread: standing.unread)
     }
   }
 }
@@ -99,44 +100,59 @@ private func compared(
   )
 }
 
-/// The status lines of the server and of `projects` that stand now, read in `tx`.
+/// The status lines of the server and of `projects` that stand now, read in `tx`, and how many releases were not read for
+/// them (`newestReleases`).
 func standingLines(_ tx: ReadTx, of projects: [DeployedProject], now: Timestamp) throws
-  -> [StatusLine]
+  -> (lines: [StatusLine], unread: Int)
 {
+  var unread = 0
   let fixed = try tx.fixedFindings()
   let week = now.adding(-untrackedWeek).minute...now.minute
   let facts = try projects.map { project, services in
-    let gaps = try setupGaps(of: project.id, tx)
+    let (releases, unreadOfIt) = try newestReleases(
+      of: project.id, services: services.map(\.service.id), tx, now: now)
+    unread += unreadOfIt.reduce(0) { $0 + $1.count }
+    let gaps = setupGaps(of: releases)
     return ProjectFacts(
       slug: project.slug,
       services: try services.map { service, newest in
         ServiceFacts(
           name: service.name, lastBatchAt: service.lastBatchAt, hasDeploy: newest != nil,
-          unregistered: unregistered(gaps, of: service.name, project: project.slug),
+          unregistered: unregistered(gaps.rows, of: service.name, project: project.slug),
           unsymbolicatedWeek: try tx.unsymbolicated(
-            service: service.id, minutes: week, gaps: missingFiles(gaps, of: service.name)
+            service: service.id, of: project.id, minutes: week
           ).map {
             UnsymbolicatedWeek(
               errors: $0.errors, missing: $0.missing, awaited: $0.awaited,
               lastMinute: $0.lastMinute,
               newestUnreadable: try tx.newestReportOfAnUnreadableFile(
-                service: service.id, since: week.lowerBound))
+                service: service.id, since: week.lowerBound),
+              areReleasesUnread: unreadOfIt.contains { $0.service == service.id })
           },
           newestPastTheNames: try tx.newestPastTheOperationNames(
             of: service.id, minutes: week, limit: maxNewestNames),
-          rowsByDay: try tx.rowsByDay(of: service.id, from: now.day - 1))
+          fullOfNewReleases: try [now.day, now.day - 1].first { day in
+            try tx.unregisteredReleases(of: service.id, madeOn: day) >= maxNewReleasesPerDay
+          }, fullReleases: fullReleases(releases, of: service.name))
       },
       fixes: fixed.filter { $0.projectID == project.id }.map {
         FixFacts(
           finding: $0.id, rule: fixRule(of: $0.evidence, outcome: $0.groupOutcome),
           commit: $0.commit, declaredAt: $0.declaredAt, deploys: $0.deploys)
       },
-      setupGaps: gaps.count)
+      setupGaps: (gaps.count, gaps.isAtLeast),
+      fullOfNewGroups: try [now.day, now.day - 1].first { day in
+        try tx.newGroups(on: day, of: project.id) >= maxNewGroupsPerDay
+      },
+      fullDays: try tx.fullDays(of: project.id, from: now.day - 1).map {
+        FullDayFacts(day: $0, services: try tx.serviceDays($0.day, of: project.id))
+      })
   }
-  return standingStatus(
+  let lines = standingStatus(
     backlog: Backlog(
       waiting: try tx.waitingReports(), oldestWaitingAt: try tx.oldestWaitingReport(),
       failed: try tx.failedReports()), projects: facts, now: now)
+  return (lines, unread)
 }
 
 /// The app's releases that a gap says run unregistered. A server's are deploys all the same, which the setup item alone
@@ -159,9 +175,13 @@ private func unregistered(_ gaps: [Gap], of service: String, project: String)
   }
 }
 
-/// The symbol files a release step of the service still owes.
-private func missingFiles(_ gaps: [Gap], of service: String) -> [DebugID] {
-  gaps.compactMap { gap in
-    if case .noSymbolFile(service, _, _, let file, _) = gap { file } else { nil }
+/// The service's releases that hold as many debug ids as one may, nil of none.
+private func fullReleases(_ releases: [ProductionRelease], of service: String)
+  -> Listed<ReleaseName>?
+{
+  let full = releases.filter { $0.isFull && $0.service == service }.map {
+    ReleaseName(version: $0.version, build: $0.build)
   }
+  return full.isEmpty
+    ? nil : Listed(full.suffix(maxNewestNames).reversed(), of: full.count)
 }

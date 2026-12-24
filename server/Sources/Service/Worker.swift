@@ -3,6 +3,7 @@ import Budget
 public import Domain
 import Foundation
 import Grouping
+public import Ingest
 import Keep
 import Reports
 import Store
@@ -10,8 +11,8 @@ public import Symbolicate
 
 /// What the worker did with one report.
 public enum WorkerStep: Equatable, Sendable {
-  /// Its `resolved` is stored; the rest is the journal's alone.
-  case symbolicated(ReportID, SymbolicatedReport)
+  /// What is `kept` of it is stored; the rest is the journal's alone.
+  case symbolicated(ReportID, SymbolicatedReport, kept: KeptReport)
   case unresolved(ReportID, Unresolved)
   /// A file it needs could not be read: `cause` is the error, for the journal.
   case failed(ReportID, FailedRead, cause: String)
@@ -51,10 +52,13 @@ extension Service {
       try await waitWhileHeld()
     }
     let step: WorkerStep
+    // 0 of a body that was not read, whose bytes stay counted on its day
+    var bodyBytes = 0
     do {
       guard !isGivenUp else { throw Unresolved.neverEnded }
       let body = try readFile(.body, waiting.blobKey, blobs.read)
-      var budget = WorkBudget(reading: body.count)
+      bodyBytes = body.count
+      var budget = WorkBudget(decodingJSON: body.count)
       let sent = try Reports.read(waiting.kind, body: body, budget: &budget)
       // a platform's binary is never answered by an upload: a file of its id, uploaded by mistake, names no frame, so
       // a frame of the platform's is the same in every report; so is a declared symbol-less binary's
@@ -79,8 +83,10 @@ extension Service {
         files[file.debugID] = try readFile(
           .symbolFile(file.debugID), file.blobKey, blobs.readBytes)
       }
-      step = .symbolicated(
-        waiting.id, try symbolicate(sent, files: files, budget: &budget, sharing: sharing))
+      let read = try symbolicate(sent, files: files, budget: &budget, sharing: sharing)
+      var kept = kept(read.resolved)
+      kept.debugIDsLeftOut = sent.debugIDsLeftOut
+      step = .symbolicated(waiting.id, read, kept: kept)
     } catch let unresolved as Unresolved {
       step = .unresolved(waiting.id, unresolved)
     } catch let unread as FileUnread {
@@ -92,13 +98,14 @@ extension Service {
           cause: unread.cause)
       }
     }
-    let read = step
+    let (read, readBytes) = (step, bodyBytes)
     let (written, bodyGone) = try await store.write { tx -> (WorkerStep, Bool) in
       guard try tx.read.hasReport(waiting.id) else { return (.deleted(waiting.id), false) }
-      return (
-        read,
-        try record(read, of: waiting, appBinaries: appBinaries, symbolless: symbolless, tx: tx)
-      )
+      var written = read
+      let bodyGone = try record(
+        &written, of: waiting, bodyBytes: readBytes, appBinaries: appBinaries,
+        symbolless: symbolless, tx: tx)
+      return (written, bodyGone)
     }
     if bodyGone {
       // the body's day goes with the sweep, so a file left here costs nothing and stops no later report
@@ -128,22 +135,31 @@ extension Service {
     }
   }
 
-  /// Stores what was read of the report, answering whether its body goes.
+  /// Stores what was read of the report, with the debug ids that its release had no room for counted into `step`, and counts
+  /// its bytes on its day, answering whether its body goes.
   private func record(
-    _ step: WorkerStep, of waiting: WaitingReport, appBinaries: AppBinaries, symbolless: [String],
-    tx: WriteTx
+    _ step: inout WorkerStep, of waiting: WaitingReport, bodyBytes: Int, appBinaries: AppBinaries,
+    symbolless: [String], tx: WriteTx
   ) throws -> Bool {
     switch step {
-    case .symbolicated(let id, let read):
-      try tx.setSymbolication(.done(read.resolved), of: id)
-      return try settle(
-        waiting, read.resolved, appBinaries: appBinaries, symbolless: symbolless, tx: tx)
+    case .symbolicated(let id, let read, var kept):
+      let stored = try tx.setSymbolication(.done(kept.resolved), of: id)
+      if waiting.counts {
+        kept.debugIDsLeftOut += try tx.addDebugIDs(
+          appDebugIDs(of: read.resolved, appBinaries: appBinaries, symbolless: symbolless)
+            .map(\.withItsNameBounded), to: waiting.releaseID)
+        step = .symbolicated(id, read, kept: kept)
+      }
+      let bodyGoes = try settle(waiting, read.resolved, symbolless: symbolless, tx: tx)
+      try tx.addToDay(read: stored, bodyDropped: bodyGoes ? bodyBytes : 0, of: waiting)
+      return bodyGoes
     case .unresolved(let id, let reason):
-      try tx.setSymbolication(.raw(reason), of: id)
+      _ = try tx.setSymbolication(.raw(reason), of: id)
       try tx.dropBodyAndContext(of: id)
+      try tx.addToDay(read: 0, bodyDropped: bodyBytes, of: waiting)
       return true
     case .failed(let id, let failed, _):
-      try tx.setSymbolication(.failed(failed), of: id)
+      _ = try tx.setSymbolication(.failed(failed), of: id)
       return false
     case .deleted:
       return false
@@ -161,41 +177,28 @@ extension Service {
     }
   }
 
-  /// Answers whether the report's body goes.
+  /// Counts what was read of the report, and answers whether its body goes.
   private func settle(
-    _ report: WaitingReport, _ resolved: Resolved, appBinaries: AppBinaries, symbolless: [String],
-    tx: WriteTx
+    _ report: WaitingReport, _ resolved: Resolved, symbolless: [String], tx: WriteTx
   ) throws -> Bool {
     guard report.counts else {
       try tx.dropBodyAndContext(of: report.id)
       return true
     }
-    let ids = appDebugIDs(of: resolved, appBinaries: appBinaries, symbolless: symbolless)
-    if !ids.isEmpty {
-      try tx.addDebugIDs(ids, to: report.releaseID)
-    }
-    // an install outside the sample counted no session, so its crash ends none: crash_rate reads the sampled alone
-    if resolved.outcome.crashesItsSession, let rate = report.launch.sampledAt {
-      try tx.countCrashedSession(report, weight: Estimated(sampledAt: rate))
-    }
     let keeps: Bool
-    switch grouped(resolved, appBinaries: appBinaries, symbolless: symbolless) {
+    switch try tx.count(resolved, of: report.sender, symbolless: symbolless) {
     case .noError:
       keeps = false
-    case .unsymbolicated(let missing):
+    case .unsymbolicated(let inRelease):
       keeps = keepsBody(
-        reportsInRelease: try tx.countUnsymbolicated(
-          report, missing: missing, enough: keepFirstPerRelease + 1),
+        reportsInRelease: inRelease,
         keptThisHour: try tx.read.keptUnsymbolicatedBodies(
           of: report.releaseID, inHourOf: report.receivedAt, besides: report.id,
           enough: keepPerHour))
-    case .group(let key):
-      let group = try tx.group(
-        service: report.serviceID, fingerprint: key.fingerprint, title: key.title,
-        outcome: key.outcome, release: report.releaseID)
-      let reportsInRelease = try tx.countError(report, in: group)
+    case .group(let group, let inRelease):
+      try tx.setGroup(group, of: report.id)
       keeps = keepsBody(
-        reportsInRelease: reportsInRelease,
+        reportsInRelease: inRelease,
         keptThisHour: try tx.read.keptBodies(
           of: group, inHourOf: report.receivedAt, besides: report.id, enough: keepPerHour))
     }

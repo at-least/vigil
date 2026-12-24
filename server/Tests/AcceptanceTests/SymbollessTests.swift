@@ -62,9 +62,11 @@ func declareVendorBinary(_ server: Server) async throws {
           states.append(try await state(server, token: agent, "2"))
           let found = try await brief(server, token: agent, "2")
           #expect(found.contains("\n  \"\(vendorBinary) +0x66a\""), "\(found)")
-          // 3.0's unread error lacked the same file: 4.0's commits are no suspects
+          // 3.0's unread error lacked the same file, so it may have been this one
           #expect(found.contains("It may be older than its first release"), "\(found)")
-          #expect(found.contains("No commit of this deploy is a suspect yet"), "\(found)")
+          #expect(
+            found.contains("These commits are the suspects, unless the error is one of"), "\(found)"
+          )
           unsettled = try await status(server, token: agent).standing.filter {
             $0.line == "unsettledFix"
           }

@@ -122,5 +122,8 @@ internal fun cutBytes(text: String, limit: Int): String {
 /** The most bytes of an operation's name or an attribute's key: a guess, measured on no app. */
 internal const val MAX_NAME_BYTES = 128
 
-/** The most bytes of an attribute's value or a failure's reason: a guess, measured on no app. */
+/**
+ * The most bytes of an attribute's value, a failure's reason, or an exit record's description and
+ * process name: a guess, measured on no app.
+ */
 internal const val MAX_VALUE_BYTES = 1_024

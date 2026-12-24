@@ -91,7 +91,8 @@ private func cutForTheJournal(_ text: String) -> String {
 /// files' bytes and their parsing together stay within the bytes of `sharing` and the steps of their parsing within
 /// its steps, and within those of one file as large as all (the server's are `maxBytes` and `maxSteps`): files past
 /// its bytes together leave the report `tooMuchWork`, and one parsed once the others spent the rest is unreadable.
-/// Looking the frames up draws from one budget as large as the report's: a file whose lookups pass it is unreadable
+/// Looking the frames up draws from one budget of the report's steps, and of `baseBytes` at the most, as it holds them beside
+/// the files: a file whose lookups pass it is unreadable
 /// from that frame on, and what was named before stays. The report's `budget` is drawn for its frames alone.
 // lookup: a symbol file's bytes, found by its id
 public func symbolicate(
@@ -105,7 +106,7 @@ public func symbolicate(
   }
   var parsed = ParsedFiles(
     files: files, held: held, sharing: sharing,
-    lookups: WorkBudget(bytes: budget.bytesLimit, steps: budget.stepsLimit))
+    lookups: WorkBudget(bytes: min(budget.bytesLimit, baseBytes), steps: budget.stepsLimit))
   let isJava = report.exceptions.flatMap(\.frames).contains {
     if case .java = $0 { true } else { false }
   }
@@ -118,10 +119,12 @@ public func symbolicate(
         continue
       }
       var frames: [Frame] = []
+      var leftOut = 0
       for frame in exception.frames {
         try budget.step()
         guard frames.count < maxFramesPerException else {
-          break
+          leftOut += 1
+          continue
         }
         switch frame {
         case .java:
@@ -129,10 +132,13 @@ public func symbolicate(
         case .source(let source):
           frames.append(.source(source))
         case .native(let native):
-          frames += named(native, files: &parsed).prefix(maxFramesPerException - frames.count)
+          let all = named(native, files: &parsed)
+          let kept = all.prefix(maxFramesPerException - frames.count)
+          frames += kept
+          leftOut += all.count - kept.count
         }
       }
-      exceptions.append(Thrown(type: exception.type, message: exception.message, frames: frames))
+      exceptions.append(thrown(exception, type: exception.type, frames, leftOut: leftOut))
     }
   } catch {
     throw .tooMuchWork
@@ -141,6 +147,17 @@ public func symbolicate(
     resolved: Resolved(
       outcome: report.outcome, unreadTrace: report.unreadTrace, exceptions: exceptions),
     unreadableFiles: parsed.unreadable, refusedNames: parsed.refusedNames)
+}
+
+/// `exception` with the frames that it is named with, and how many are left out: `leftOut` of them here, as an inlined call is
+/// a frame of its own, beside those that its reader did.
+private func thrown(_ exception: SentException, type: String, _ frames: [Frame], leftOut: Int)
+  -> Thrown
+{
+  var thrown = Thrown(type: type, message: exception.message, frames: frames)
+  thrown.framesLeftOut = exception.framesLeftOut + leftOut
+  thrown.causesLeftOut = exception.causesLeftOut
+  return thrown
 }
 
 /// Each symbol file, parsed when a frame first asks for it.
@@ -290,11 +307,16 @@ private struct ParsedFiles {
     } else {
       return
     }
+    let why =
+      switch spent.resource {
+      case .bytes: "more than the lookups of any report may hold"
+      case .steps: "more than a report of its size needs"
+      }
     unreadable.append(
       UnreadableFile(
         file: id,
         reason:
-          "past its budget: looking up the report's frames takes more than \(spent.limit) \(spent.resource.rawValue), more than a report of its size needs"
+          "past its budget: looking up the report's frames takes more than \(spent.limit) \(spent.resource.rawValue), \(why)"
       ))
   }
 }
@@ -385,10 +407,12 @@ private func retraced(
     }
   }
   var frames: [Frame] = []
+  var leftOut = 0
   for frame in sent {
     try budget.step()
     guard frames.count < maxFramesPerException else {
-      break
+      leftOut += 1
+      continue
     }
     var answer = Remapped.unknown
     do throws(TooMuchWork) {
@@ -415,7 +439,9 @@ private func retraced(
     case (.read, .unknown):
       frames.append(.java(JavaFrame(frame, naming: .unnamed(id))))
     case (.read, .known(let originals)):
-      frames += originals.prefix(maxFramesPerException - frames.count).map {
+      let kept = originals.prefix(maxFramesPerException - frames.count)
+      leftOut += originals.count - kept.count
+      frames += kept.map {
         .java(
           JavaFrame(
             className: $0.className, method: $0.method, file: $0.file, line: $0.line,
@@ -423,7 +449,7 @@ private func retraced(
       }
     }
   }
-  return Thrown(type: type, message: exception.message, frames: frames)
+  return thrown(exception, type: type, frames, leftOut: leftOut)
 }
 
 extension JavaFrame {

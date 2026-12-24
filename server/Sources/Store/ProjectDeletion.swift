@@ -127,6 +127,7 @@ let tablesOfAProject: [TableOfAProject] = [
         name: "release_debug_ids", column: "release_id", key: "release_id, kind, debug_id"),
     ]),
   .init(name: "service_days", among: .services),
+  .init(name: "project_days", among: .project),
   .init(name: "instances", among: .services),
   .init(name: "services", among: .project),
   .init(name: "symbol_files", among: .project),

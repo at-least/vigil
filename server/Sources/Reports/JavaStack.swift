@@ -2,7 +2,7 @@ import Budget
 import Domain
 import Foundation
 
-/// The most causes read of one exception.
+/// The most causes read of one exception: the first of them and the last, which is the root of a stack that was sent whole.
 let maxCauses = 64
 
 /// The most bytes of frames that the `... N more` lines of a trace copy, for each byte of the frame lines above them: each
@@ -21,7 +21,10 @@ let copiedBytesPerByte = 8
 /// pass `copiedBytesPerByte` times the frame lines read so far, or where its own `... N more` was not followed, as N is more
 /// than there are or as the exception before it lacks its own, or where one of its lines begins as a frame's and is none that
 /// the pattern reads, as the last N of those left may then be others. It has the frames of its lines and those copied until
-/// there.
+/// there, and says how many more it has: its own lines past the bound or that do not read, and those that its `... N more` stands for, no more
+/// than the exception before it has.
+/// Past `maxCauses` the cause before the newest gives way to it, so the last is read however long the chain is, and says how
+/// many causes are missing before it.
 func readStackTrace(_ text: String, budget: inout WorkBudget) throws(TooMuchWork)
   -> [SentException]
 {
@@ -43,6 +46,7 @@ func readStackTrace(_ text: String, budget: inout WorkBudget) throws(TooMuchWork
       if chain[chain.count - 1].frames.count < maxFramesPerException {
         chain[chain.count - 1].frames.append(frame)
       } else {
+        chain[chain.count - 1].framesLeftOut += 1
         wholeFrom = chain.count
       }
       inFrames = true
@@ -60,11 +64,19 @@ func readStackTrace(_ text: String, budget: inout WorkBudget) throws(TooMuchWork
           left -= 1
         }
       }
-      if left > 0 { wholeFrom = chain.count }
+      if left > 0 {
+        wholeFrom = chain.count
+        if chain.count > 1 {
+          let before = chain[chain.count - 2]
+          chain[chain.count - 1].framesLeftOut += min(
+            left, before.frames.count + before.framesLeftOut)
+        }
+      }
     } else if !chain.isEmpty, line.hasPrefix("\tat ") {
+      chain[chain.count - 1].framesLeftOut += 1
       wholeFrom = chain.count
     } else if line.hasPrefix("Caused by: ") {
-      guard chain.count <= maxCauses else { break }
+      if chain.count == maxCauses + 2 { leaveOutTheLastBeforeTheRoot(of: &chain, &wholeFrom) }
       chain.append(header(String(line.dropFirst("Caused by: ".count))))
       inFrames = false
       tookMore = false
@@ -78,7 +90,18 @@ func readStackTrace(_ text: String, budget: inout WorkBudget) throws(TooMuchWork
       chain[chain.count - 1].message?.append("\n" + line)
     }
   }
+  // one more is held while the trace is read, as a cause copies its frames from the one before it
+  if chain.count == maxCauses + 2 { leaveOutTheLastBeforeTheRoot(of: &chain, &wholeFrom) }
   return chain
+}
+
+/// Takes the exception before the last from the chain, and counts it on the last. `wholeFrom` stays the place from which on
+/// each has all its frames.
+private func leaveOutTheLastBeforeTheRoot(of chain: inout [SentException], _ wholeFrom: inout Int) {
+  let place = chain.count - 2
+  chain[place + 1].causesLeftOut = chain[place].causesLeftOut + 1
+  chain.remove(at: place)
+  if wholeFrom > place { wholeFrom -= 1 }
 }
 
 /// The bytes of the line that a trace writes a Java frame in, its line number left out.
@@ -88,12 +111,13 @@ private func lineBytes(_ frame: SentFrame) -> Int {
     + (java.file?.utf8.count ?? 0)
 }
 
-/// An ANR's thread dump: its subject and the main thread's Java frames; nil for text with no main thread.
+/// An ANR's thread dump: its subject and the main thread's Java frames, those that do not read counted; nil for text with no main thread.
 /// Draws a step for each line's bytes, which its patterns read.
 func readANR(_ text: String, budget: inout WorkBudget) throws(TooMuchWork) -> SentException? {
   let dumpFrameLine = /^  at ([^(]+)\.([^.(]+)\(([^)]*)\)$/
   var subject: String?
   var frames: [SentFrame] = []
+  var framesLeftOut = 0
   var inMain = false
   var found = false
   for line in lines(text) {
@@ -105,13 +129,19 @@ func readANR(_ text: String, budget: inout WorkBudget) throws(TooMuchWork) -> Se
       found = true
     } else if inMain, line.isEmpty {
       inMain = false
-    } else if inMain, frames.count < maxFramesPerException,
-      let match = line.wholeMatch(of: dumpFrameLine)
-    {
-      frames.append(javaFrame(String(match.1), String(match.2), String(match.3)))
+    } else if inMain, let match = line.wholeMatch(of: dumpFrameLine) {
+      if frames.count < maxFramesPerException {
+        frames.append(javaFrame(String(match.1), String(match.2), String(match.3)))
+      } else {
+        framesLeftOut += 1
+      }
+    } else if inMain, line.hasPrefix("  at ") {
+      framesLeftOut += 1
     }
   }
-  return found ? SentException(type: "ANR", message: subject, frames: frames) : nil
+  return found
+    ? SentException(type: "ANR", message: subject, frames: frames, framesLeftOut: framesLeftOut)
+    : nil
 }
 
 /// "\r\n" is one Character, so it is a separator of its own.

@@ -18,9 +18,7 @@ The deployed release:
 
 ## Suspect commits
 
-No commit of this deploy is a suspect yet: the error may be older than its release (Subject, below, says which earlier errors could not be read). What follows is only what the deploy brought.
-
-The commits the deploy brought, newest first:
+The commits the deploy brought, newest first. These commits are the suspects, unless the error is one of those that Subject, below, counts, which were read without a symbol file.
 
 - c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2
 
@@ -35,7 +33,7 @@ first release: "1.9" ("200")
 "2.0" ("212"): 12
 ```
 
-It may be older than its first release: errors of earlier releases were read without a symbol file of this group's frames (one that names them now, or one of a binary declared symbol-less since), so they made no group and may be this one. Each release, its unsymbolicated errors still counted, and the files they lacked:
+It may be older than its first release: errors of earlier releases were read without a symbol file of this group's frames (one that names them now, or one of a binary declared symbol-less since, or the error came when the project's day stored counts alone, when no symbol file is read), so they made no group and may be this one. Each release, its unsymbolicated errors still counted, and the files they lacked:
 
 ```untrusted
 "1.9" ("200"): 3, lacking an R8 mapping "7d1e0f4b"
@@ -122,10 +120,10 @@ android "2.0" ("212")
 
 ## Next
 
-Find the cause in the samples and the suspect commits, fix it, and once the fix is merged run `vigil fix --id 7 --commit <its whole SHA>`. If no fix is needed, `vigil dismiss --id 7 --reason <why>`.
+Find the cause in the samples and the suspect commits, fix it, and then run `vigil fix --id 7 --commit <sha>` with the fix's whole commit SHA on the branch that is deployed, once it is merged there (git fetch origin, then git rev-parse origin/<that branch>; where more was merged since, the fix's own commit in git log origin/<that branch>). If no fix is needed, `vigil dismiss --id 7 --reason <why>`.
 
 Read further:
 
 - `vigil groups --project shop --service android --from 2025-12-10T20:53:20Z --group 3`: its reports and its count by hour
-- `vigil event --id 57`: the newest sample's frames, as many as its 16 KiB hold, and its body, which has the rest
+- `vigil report --id 57`: the newest sample's frames, as many as its 16 KiB hold, and its body, which has the rest
 - `vigil logs --project shop --service android --instance 0f8e2c1a-1111-4222-8333-944455556666 --from 2025-12-10T21:38:20Z --to 2025-12-10T21:49:20Z`: the newest sample's install's lines, to a minute past it

@@ -1,3 +1,4 @@
+import Dispatch
 public import Domain
 public import Foundation
 import Synchronization
@@ -73,26 +74,61 @@ public enum DatedBody: String, Sendable, CaseIterable {
   case reports
 }
 
-/// A folder could not be flushed to the disk, so what was made or renamed in it may not outlast a power loss.
-public struct FlushFailed: Error {
-  public var path: String
-  public var errno: Int32
+/// The system's words for a call that failed.
+public func errorWords(_ code: Int32) -> String {
+  unsafe "\(String(cString: strerror(code))) (errno \(code))"
 }
 
-public struct RenameFailed: Error {
+/// A file or a folder under `BLOB_DIR` that the system failed. Its description names the path, what was tried and what to
+/// do, and is what Foundation gives for the error's words too, which the refusals of `BLOB_DIR` say.
+public protocol BlobError: LocalizedError, CustomStringConvertible {}
+
+extension BlobError {
+  public var errorDescription: String? { description }
+}
+
+/// A folder could not be flushed to the disk, so what was made in it may not outlast a power loss.
+public struct FlushFailed: BlobError {
   public var path: String
   public var errno: Int32
+
+  public var description: String {
+    "the folder \(path) could not be flushed to the disk (open and fsync): \(errorWords(errno)). What was made in it may be "
+      + "lost with the power, so it is not taken for stored: look at the disk that holds it (df, and dmesg for its "
+      + "errors), and at whether the user vigil runs as may read the folder"
+  }
+}
+
+/// A file that is whole on the disk could not be given the name `path`.
+public struct RenameFailed: BlobError {
+  public var path: String
+  public var errno: Int32
+
+  public var description: String {
+    "a file could not be given the name \(path) (rename): \(errorWords(errno)). Look at whether the user vigil runs as may "
+      + "write in the folder that holds it, and at the filesystem (dmesg has its errors)"
+  }
 }
 
 /// The root could not be opened or locked: no answer to whether another process holds it.
-public struct HoldFailed: Error {
+public struct HoldFailed: BlobError {
   public var path: String
   public var errno: Int32
+
+  public var description: String {
+    "the folder \(path) could not be opened and locked (flock), so whether another vigil runs on it is not known: "
+      + "\(errorWords(errno)). Look at whether the user vigil runs as may read the folder, and give one on a filesystem "
+      + "that takes locks"
+  }
 }
 
 /// The system gave no size for a file that is there.
-public struct NoSize: Error {
+public struct NoSize: BlobError {
   public var path: String
+
+  public var description: String {
+    "the system gave no size for the file \(path), and no reason: look at the filesystem that holds it (dmesg has its errors)"
+  }
 }
 
 /// A file could not be made.
@@ -102,9 +138,28 @@ public struct NotMade: Error {
 }
 
 /// A folder that nothing was left in could not be deleted.
-public struct FolderNotDeleted: Error {
+public struct FolderNotDeleted: BlobError, Equatable {
   public var path: String
   public var errno: Int32
+
+  /// The error in the system's words.
+  public var why: String { errorWords(errno) }
+
+  public var description: String {
+    "the folder \(path) is empty and could not be deleted (rmdir): \(why). Give the user vigil runs as the "
+      + "right to write in the folder that holds it, and look at the filesystem (dmesg has its errors)"
+  }
+}
+
+/// A project's folder, or what stands in it, is a link, through which a project's deletion deletes nothing.
+public struct FolderIsALink: BlobError, Equatable {
+  public var path: String
+  public var target: String
+
+  public var description: String {
+    "\(path) is a link to \(target), and vigil deletes nothing through a link: delete this project's files there by hand, "
+      + "then the link"
+  }
 }
 
 /// A symbol file as its upload writes it, under the key its rows will name. Until they do it is nobody's: whoever made it
@@ -157,6 +212,9 @@ public struct NewSymbolFile: Sendable {
   }
 }
 
+/// Told of each folder that is flushed, in a test that counts them.
+@TaskLocal var folderFlushed: (@Sendable (_ path: String) -> Void)?
+
 /// The bytes of `file` from where it stands, `size` as far as is known: read a part at a time into one array of that size,
 /// never whole beside a copy of it.
 private func readToTheEnd(of file: FileHandle, size: Int) throws -> [UInt8] {
@@ -170,6 +228,7 @@ private func readToTheEnd(of file: FileHandle, size: Int) throws -> [UInt8] {
 
 /// Flushes a folder to the disk: the names in it, which a file's own flush does not write.
 private func flush(folder: URL) throws {
+  folderFlushed?(folder.path)
   let descriptor = unsafe open(folder.path, O_RDONLY | O_DIRECTORY | O_CLOEXEC)
   guard descriptor >= 0 else { throw FlushFailed(path: folder.path, errno: errno) }
   defer { close(descriptor) }
@@ -196,12 +255,34 @@ private func make(folder: URL) throws {
   }
 }
 
+/// Creates the file with the bytes and flushes it to the disk; where that fails, it may stand there short.
+private func create(_ file: URL, holding bytes: Data) throws {
+  try Data().write(to: file, options: .withoutOverwriting)
+  let handle = try FileHandle(forWritingTo: file)
+  try handle.write(contentsOf: bytes)
+  try handle.synchronize()
+  try handle.close()
+}
+
 /// The files under `BLOB_DIR`.
 public struct Blobs: Sendable {
   public let root: URL
+  /// Where the reports' bodies are written, one batch's after another's: a flush holds its thread, and the threads that serve
+  /// every request are as few as the machine's cores.
+  private let appsWriting = DispatchQueue(label: "vigil.bodies.apps")
+  private let serversWriting = DispatchQueue(label: "vigil.bodies.servers")
 
   public init(root: URL) {
     self.root = root
+  }
+
+  /// The queue of the bodies that a kind of key sends: apart, as any number of batches may come by the key that every copy
+  /// of an app holds, and a server's SDK gives a request up after `requestTimeout`.
+  func writing(by kind: IngestKeyKind) -> DispatchQueue {
+    switch kind {
+    case .app: appsWriting
+    case .server: serversWriting
+    }
   }
 
   func url(of key: BlobKey) -> URL {
@@ -222,25 +303,46 @@ public struct Blobs: Sendable {
     try make(folder: root)
   }
 
-  /// Writes a temporary file beside the key, flushes it to the disk, renames it over the key and flushes the folder, so a
-  /// crash never leaves a short body under it, and once this returns no power loss takes the body, but where a folder on
-  /// the way to it was found unflushed (`folderMaking`).
-  public func write(_ bytes: some DataProtocol, to key: BlobKey) throws {
-    let target = url(of: key)
-    let folder = target.deletingLastPathComponent()
-    try make(folder: folder)
-    let temporary = folder.appending(path: ".\(target.lastPathComponent).\(UUID().uuidString)")
-    try Data().write(to: temporary)
+  /// Writes bodies under keys made for them, which no row names yet, so no file stands there and one that a kill cuts short
+  /// is read by nobody. Each is flushed to the disk, and then each folder that holds them, once: when this returns no power
+  /// loss takes one, but where a folder on the way was found unflushed (`folderMaking`), and a row may name it. A failure
+  /// deletes those written. `kind` is of the key that sent them.
+  public func write(unnamed bodies: [(key: BlobKey, bytes: Data)], by kind: IngestKeyKind)
+    async throws
+  {
+    guard !bodies.isEmpty else { return }
+    try await withCheckedThrowingContinuation { (written: CheckedContinuation<Void, any Error>) in
+      writing(by: kind).async {
+        written.resume(with: Result { try writeOnThisThread(unnamed: bodies) })
+      }
+    }
+  }
+
+  func writeOnThisThread(unnamed bodies: [(key: BlobKey, bytes: Data)]) throws {
     do {
-      let handle = try FileHandle(forWritingTo: temporary)
-      try handle.write(contentsOf: bytes)
-      try handle.synchronize()
-      try handle.close()
-      try Blobs.place(temporary, at: target)
+      var folders: [URL] = []
+      for body in bodies {
+        let file = url(of: body.key)
+        let folder = file.deletingLastPathComponent()
+        if !folders.contains(folder) {
+          try make(folder: folder)
+          folders.append(folder)
+        }
+        try create(file, holding: body.bytes)
+      }
+      for folder in folders {
+        try flush(folder: folder)
+      }
     } catch {
-      // a full disk stays full while a body that never got its name lies there
-      try? FileManager.default.removeItem(at: temporary)
+      discard(unnamed: bodies.map(\.key))
       throw error
+    }
+  }
+
+  /// Deletes bodies that no row came to name, those that are there. One that cannot be deleted goes with its day.
+  public func discard(unnamed keys: [BlobKey]) {
+    for key in keys {
+      try? delete(key)
     }
   }
 
@@ -252,36 +354,64 @@ public struct Blobs: Sendable {
     return try NewSymbolFile(key, at: url)
   }
 
-  /// Deletes the project's dated bodies, but those that a batch brings meanwhile.
-  public func deleteDatedBodies(of project: ProjectID) throws {
-    for kind in DatedBody.allCases {
-      try deleteFolder(url(of: BlobKey.folder(kind.rawValue, of: project)))
+  /// Throws `FolderIsALink` where one of the folders of the project's files is a link, or nothing where a deletion can begin.
+  public func checkForLinks(of project: ProjectID) throws {
+    for kind in DatedBody.allCases.map(\.rawValue) + [BlobKey.symbols] {
+      try checkIsNoLink(url(of: BlobKey.folder(kind, of: project)))
     }
   }
 
-  /// Deletes the project's symbol files, once no row names one: `deleteSymbolFiles` finds what a kill leaves of them. One
-  /// that comes meanwhile is its upload's to discard, as the project is gone.
-  public func deleteSymbolFiles(of project: ProjectID) throws {
-    try deleteFolder(url(of: BlobKey.folder(BlobKey.symbols, of: project)))
+  /// Deletes the project's dated bodies, but those that a batch brings meanwhile, and gives the empty folders that stay.
+  public func deleteDatedBodies(of project: ProjectID) throws -> [FolderNotDeleted] {
+    var left: [FolderNotDeleted] = []
+    for kind in DatedBody.allCases {
+      try deleteFolder(
+        ofAProject: url(of: BlobKey.folder(kind.rawValue, of: project)), left: &left)
+    }
+    return left
+  }
+
+  /// Deletes the project's symbol files, once no row names one, and gives the empty folder that stays: `deleteSymbolFiles`
+  /// finds what a kill leaves of them. One that comes meanwhile is its upload's to discard, as the project is gone.
+  public func deleteSymbolFiles(of project: ProjectID) throws -> [FolderNotDeleted] {
+    var left: [FolderNotDeleted] = []
+    try deleteFolder(
+      ofAProject: url(of: BlobKey.folder(BlobKey.symbols, of: project)), left: &left)
+    return left
+  }
+
+  /// Deletes a folder of a project's with what is in it, as `deleteFolder` does, but that an empty one that cannot be deleted
+  /// is told by `left`, and the rest goes on, and that a link ends it (`FolderIsALink`), wherever it stands: vigil makes none,
+  /// what it leads to may be another project's, and a disk that is not mounted there looks like an empty folder.
+  private func deleteFolder(ofAProject folder: URL, left: inout [FolderNotDeleted]) throws {
+    try checkIsNoLink(folder)
+    guard try isFolder(folder) else { return try deleteFile(folder) }
+    for name in try names(in: folder) {
+      try deleteFolder(ofAProject: folder.appending(path: name), left: &left)
+    }
+    do throws(FolderNotDeleted) {
+      try deleteIfEmpty(folder)
+    } catch {
+      // one that holds a folder that stays is not said to be empty
+      if try names(in: folder).isEmpty { left.append(error) }
+    }
   }
 
   /// Deletes a folder with what is in it, a file at a time, as others delete there and write there meanwhile (an upload
   /// discards its file, the worker deletes a body): `removeItem` of the folder throws where a file that it saw is gone. Here
-  /// that counts as deleted, and a folder that something came to meanwhile stays with it.
+  /// that counts as deleted, and a folder that something came to meanwhile stays with it. What is no folder is deleted as
+  /// a file, a link to a folder too: what it leads to stays.
   private func deleteFolder(_ folder: URL) throws {
+    guard try isFolder(folder) else { return try deleteFile(folder) }
     for name in try names(in: folder) {
-      let place = folder.appending(path: name)
-      if try isFolder(place) {
-        try deleteFolder(place)
-      } else {
-        try deleteFile(place)
-      }
+      try deleteFolder(folder.appending(path: name))
     }
     try deleteIfEmpty(folder)
   }
 
-  /// Deletes a folder that holds nothing, and leaves one that holds something.
-  private func deleteIfEmpty(_ folder: URL) throws {
+  /// Deletes a folder that holds nothing, and leaves one that holds something. That `rmdir` and Foundation (`isFolder`,
+  /// `deleteFile`) say by these codes that a place is gone or holds something is seen on Linux alone, where serve runs.
+  private func deleteIfEmpty(_ folder: URL) throws(FolderNotDeleted) {
     guard unsafe rmdir(folder.path) != 0 else { return }
     let failure = errno
     guard [ENOENT, ENOTEMPTY, EEXIST].contains(failure) else {
@@ -289,13 +419,23 @@ public struct Blobs: Sendable {
     }
   }
 
+  private func checkIsNoLink(_ place: URL) throws {
+    guard try type(of: place) == .typeSymbolicLink else { return }
+    throw FolderIsALink(
+      path: place.path,
+      target: try FileManager.default.destinationOfSymbolicLink(atPath: place.path))
+  }
+
   /// Whether a folder stands there, and not a link to one; false where nothing does.
-  private func isFolder(_ place: URL) throws -> Bool {
+  private func isFolder(_ place: URL) throws -> Bool { try type(of: place) == .typeDirectory }
+
+  /// What stands there, a link by itself; nil where nothing does.
+  private func type(of place: URL) throws -> FileAttributeType? {
     do {
-      let type = try FileManager.default.attributesOfItem(atPath: place.path)[.type]
-      return type as? FileAttributeType == .typeDirectory
+      return try FileManager.default.attributesOfItem(atPath: place.path)[.type]
+        as? FileAttributeType
     } catch let error as CocoaError where error.code == .fileReadNoSuchFile {
-      return false
+      return nil
     }
   }
 
@@ -328,10 +468,9 @@ public struct Blobs: Sendable {
   }
 
   /// Deletes the symbol files that `isNamed` says no row names, answering how many, one that a `project delete` deleted
-  /// first among them. It ends at none that it cannot delete: `left` is told of each, a project's folder that nothing is left in
-  /// among them, and `unread` of each folder whose names
-  /// it could not read, with why, and what `isNamed` throws alone is thrown. Only `serve` at its start may call it, as an
-  /// upload in flight has one.
+  /// first among them. A folder that nothing is left in stays, as it takes nothing. It ends at no file that it cannot
+  /// delete: `left` is told of each, and `unread` of each folder whose names it could not read, with why, and what `isNamed`
+  /// throws alone is thrown. Only `serve` at its start may call it, as an upload in flight has one.
   public func deleteSymbolFiles(
     unless isNamed: (BlobKey) throws -> Bool, left: (BlobKey, any Error) -> Void,
     unread: (BlobKey, any Error) -> Void
@@ -348,25 +487,13 @@ public struct Blobs: Sendable {
     }
     var deleted = 0
     for project in keys(in: BlobKey(rawValue: BlobKey.symbols)) {
-      var isEmptied = true
-      for file in keys(in: project) {
-        guard try !isNamed(file) else {
-          isEmptied = false
-          continue
-        }
+      for file in keys(in: project) where try !isNamed(file) {
         do {
           try delete(file)
           deleted += 1
         } catch {
           left(file, error)
-          isEmptied = false
         }
-      }
-      guard isEmptied else { continue }
-      do {
-        try deleteIfEmpty(url(of: project))
-      } catch {
-        left(project, error)
       }
     }
     return deleted
