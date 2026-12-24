@@ -224,6 +224,14 @@ let sharedValues: [SharedValue] =
         constant(kotlin + "Recorder.kt", "MAX_STACK_BYTES"), constant(bounds, "maxStackBytes"),
       ]),
     SharedValue(
+      what:
+        "the bytes of an Android app's version, at four for each character it may have, the most that UTF-8 writes one in",
+      why: "vigil refuses every batch of an app whose version the SDK took and it finds too long",
+      places: [
+        constant(kotlin + "Vigil.kt", "MAX_FIELD_CHARS", unit: 4),
+        constant(bounds, "maxReleaseTextBytes"),
+      ]),
+    SharedValue(
       what: "the bytes of a server's version and host",
       why:
         "the servers' SDK would start with one vigil refuses every batch of, or refuse one vigil takes",

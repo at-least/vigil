@@ -340,7 +340,8 @@ extension APIError {
     case .tooLong(let parameter, let bytes, let most):
       self = .parameter(
         .invalid, parameter,
-        "\(parameter) is \(bytes) bytes long, past its most, \(most): it is not cut, as a cut one would name another"
+        "\(parameter) is \(bytes) bytes long, past its most, \(most): it is not cut, as a cut one would name another "
+          + "release or host: send one of \(most) bytes at the most"
       )
     case .notBase64(let parameter):
       self = .parameter(

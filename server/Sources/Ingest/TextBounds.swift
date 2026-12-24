@@ -1,8 +1,9 @@
 public import Domain
 
 // The most UTF-8 bytes kept of each text of a caller, an app's batch and a server's alike: whoever has an app's key may write
-// any, and an SDK's bound holds only an honest app. Each is the SDKs' own number or above it (checks/' SharedValues holds
-// them to one another), so nothing an SDK sent is cut again. A text past its bound is cut (`bounded`), but what names a
+// any, and an SDK's bound holds only an honest app. Where an SDK bounds a text too, the bound here is that SDK's own or above
+// it (checks/' SharedValues holds them to one another), so what an SDK cut is not cut again. No SDK bounds a name of the
+// source, and the Swift SDK of an app neither its version nor its build, so an honest app's may be past the bound here. A text past its bound is cut (`bounded`), but what names a
 // release, which is refused. What a launch says of its device and its binaries is bounded in Plan.swift, and a body, which
 // is read a report at a time, by its batch alone.
 

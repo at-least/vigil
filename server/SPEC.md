@@ -501,8 +501,10 @@ same refusal.
   `source`.
 - **Every text of a caller has a length** (server/Sources/Ingest/TextBounds.swift), an app's as a server's, since whoever
   has a copy of an app has its key, and what is read later by a count of rows (a page of `logs`, a trace, the reports a
-  setup brief searches) is only then of a bounded size. Each bound is the SDKs' own number or above it, which the gate
-  holds, so no text an SDK sent is cut again. A longer one is cut at a scalar and ends in how many bytes went,
+  setup brief searches) is only then of a bounded size. Where an SDK bounds a text too, the bound is that SDK's own or above it, which
+  the gate holds, so what an SDK cut is not cut again. No SDK bounds a name of the source (a file, a function, a class, a
+  method, a binary), and the Swift SDK of an app neither its version nor its build, so an honest app's may be past the bound
+  here. A longer text is cut at a scalar and ends in how many bytes went,
   `+N_bytes`, all within its bound, and the attributes past `maxAttributes` of a line or an operation are left out and
   counted in the batch's journal line. But a version, a build and a server's host past `maxReleaseTextBytes` refuse the
   call with a 400, as a cut one would name another release or machine; a report that names such a release of its own is

@@ -138,6 +138,21 @@ import VigilWire
   }
 }
 
+/// What a caller is told of a version that is no release's: what is wrong, and what to send in its place.
+@Test func aVersionPastItsMostIsRefusedWithWhatToSend() async throws {
+  try await withServer { server in
+    let key = try await createProject(server, "shop")
+    let refused = try await sendRecords(
+      server, key: key, try makeBatch(start: true, version: String(repeating: "7", count: 1_025)))
+    #expect(refused.status == 400)
+    #expect(
+      try errors(refused.body).map(\.detail) == [
+        "launch.version is 1025 bytes long, past its most, 1024: it is not cut, as a cut one would name another release or "
+          + "host: send one of 1024 bytes at the most"
+      ])
+  }
+}
+
 @Test func aBatchPastTheBodyLimitIsRefused() async throws {
   try await withServer { server in
     let key = try await createProject(server, "shop")
