@@ -160,16 +160,22 @@ private func escaped(_ text: String) -> String {
     let authorization =
       "Host: 127.0.0.1\r\nAuthorization: Bearer \(token)\r\nContent-Length: 0\r\n\r\n"
     let time = try await processorTime(server) {
-      for body in [#"{"id":"\#(run)","text":"x"}"#, #"{"\#(escaped(run))":"x"}"#] {
+      for (body, words) in [
+        (#"{"id":"\#(run)","text":"x"}"#, "no finding"),
+        (#"{"\#(escaped(run))":"x"}"#, "it takes id, text"),
+      ] {
         for _ in 0..<8 {
           let answer = try await server.send(
-            .post, "/api/v1/note", headers: [(name: "Authorization", value: "Bearer \(token)")],
+            .post, "/api/v1/findings/note",
+            headers: [(name: "Authorization", value: "Bearer \(token)")],
             body: Data(body.utf8))
-          #expect((400..<500).contains(answer.status))
+          let said = String(decoding: answer.body, as: UTF8.self)
+          #expect(said.contains(words), "\(said.prefix(400))")
         }
         let called = try await mcpCall(
           server, token: token, #"{"name":"note","arguments":\#(body)}"#)
         #expect(called.isError)
+        #expect(called.text.contains(words), "\(called.text.prefix(400))")
       }
       for _ in 0..<100 {
         let status = try server.status(
@@ -183,8 +189,9 @@ private func escaped(_ text: String) -> String {
   }
 }
 
-/// What is read before any key is: the headers and the path, as long as a request's head may be, and a body sent with no
-/// key's leave is not read at all.
+/// A request's head, as long as one may be: the path and `Authorization`, read before any key is known, and a batch's
+/// `Content-Encoding`, read after it. A body sent with no key's leave is not read at all. `Connection` is no head here: Hummingbird, and not vigil, compares it, as a String
+/// (server/SPEC.md 5.1).
 @Test func aStrangersHeadOfMarkRunsTakesWhatItsSizeDoes() async throws {
   try await withServer { server in
     let key = try await createProject(server, "shop")
@@ -254,7 +261,87 @@ private func escaped(_ text: String) -> String {
   }
 }
 
-/// JSON in UTF-16 is refused in words: its decoder takes it, and the cut reads UTF-8 alone.
+/// OneRPC refuses a method's body whose key or known value holds such a run. The body is cut before OneRPC reads it, so no
+/// crash of a batch is refused for one: here in a key no field has and in the known value that names the build.
+@Test func aMethodsBodyWithRunsInAKeyAndAValueIsStored() async throws {
+  try await withServer { server in
+    let key = try await createProject(server, "shop")
+    let long = "x" + String(repeating: "\u{301}", count: 31)
+    for written in [long, escaped(long)] {
+      let batch = String(
+        decoding: try makeBatch(exits: [javaCrash(pid: 1, message: long)]), as: UTF8.self)
+      let withRuns =
+        batch
+        .replacing(#""launchStart":"#, with: #""\#(written)":1,"launchStart":"#)
+        .replacing(#""environment":"production""#, with: #""environment":"\#(written)""#)
+      #expect(withRuns.components(separatedBy: written).count >= 3)
+      let answer = try await sendRecords(server, key: key, Data(withRuns.utf8))
+      #expect(answer.status == 200, "\(String(decoding: answer.body, as: UTF8.self))")
+    }
+    let stored = try server.journal().filter { $0.contains(#""msg":"ingest: stored""#) }
+    #expect(stored.count == 2)
+    let eachHoldsItsReport = stored.allSatisfy { $0.contains(#""reports":1"#) }
+    #expect(eachHoldsItsReport, "\(stored)")
+  }
+}
+
+/// A mark in a URL's value is written in six bytes, so it is one only once they are decoded.
+@Test func aQueryValueOfMarkRunsIsSaidBackCut() async throws {
+  try await withServer { server in
+    let token = try await createToken(server, "daily-agent")
+    let answer = try await server.send(
+      .get, "/api/v1/groups?project=x" + String(repeating: "%CC%81", count: 31) + "&service=ios",
+      headers: [(name: "Authorization", value: "Bearer \(token)")])
+    #expect(answer.status == 404)
+    let words = String(decoding: answer.body, as: UTF8.self)
+    let marks = words.unicodeScalars.count { $0 == "\u{301}" }
+    #expect(marks == 30, "\(words)")
+  }
+}
+
+/// An uploaded mapping's text is cut before it is stored, and a frame shows a class's name of it.
+@Test func aMappingsClassOfMarkRunsIsNamedCut() async throws {
+  try await withServer { server in
+    let key = try await createProject(server, "shop")
+    let ci = try await createToken(server, "release-step", scope: "ci")
+    let token = try await createToken(server, "daily-agent")
+    let mapping = mappingNamed(
+      anrMapID,
+      "app.C\(String(repeating: "\u{301}", count: 31)) -> a.b:\n    1:1:void load():42:42 -> c\n")
+    #expect(try await uploadSymbolFile(server, ci: ci, project: "shop", mapping).status == 200)
+    try await send(
+      server, key: key,
+      [
+        exitRecord(
+          reason: 4, pid: 1,
+          javaStackTrace: "java.lang.Error: x\n\tat a.b.c(r8-map-id-\(anrMapID):1)\n")
+      ])
+    // the file of a frame that gives none is named by its class, so the run stands in both
+    let kept = "C" + String(repeating: "\u{301}", count: 30)
+    let named = try await event(server, token: token, 1).frames.first
+    #expect(named == "app.\(kept).load (\(kept).java:42)")
+  }
+}
+
+/// The error of a JSON-RPC answer, whose id is null where the request's was not read.
+private func mcpError(_ server: Server, token: String, _ body: Data) async throws -> (
+  code: Int, message: String
+) {
+  struct Reply: Decodable {
+    struct Failure: Decodable {
+      var code: Int
+      var message: String
+    }
+    var error: Failure
+  }
+  let answer = try await server.send(
+    .post, "/mcp", headers: [(name: "Authorization", value: "Bearer \(token)")], body: body)
+  try #require(answer.status == 200)
+  let error = try JSONDecoder().decode(Reply.self, from: answer.body).error
+  return (error.code, error.message)
+}
+
+/// JSON in UTF-16 is refused in words: its decoder takes it, and the cut reads UTF-8 alone. MCP is answered in JSON-RPC.
 @Test func aBodyOfUTF16IsRefused() async throws {
   try await withServer { server in
     let key = try await createProject(server, "shop")
@@ -263,5 +350,44 @@ private func escaped(_ text: String) -> String {
       server, key: key, try #require(batch.data(using: .utf16LittleEndian)))
     #expect(answer.status == 400)
     #expect(String(decoding: answer.body, as: UTF8.self).contains("send the same JSON in UTF-8"))
+    let token = try await createToken(server, "daily-agent")
+    let ping = try #require(
+      #"{"jsonrpc":"2.0","id":1,"method":"ping"}"#.data(using: .utf16LittleEndian))
+    let (code, message) = try await mcpError(server, token: token, ping)
+    #expect(code == -32_700)
+    #expect(message.contains("send the same JSON in UTF-8"), "\(message)")
+  }
+}
+
+/// A gzip stream has a NUL among its first four bytes, as JSON in UTF-16 has, and is told as what it is: a batch may be sent
+/// so with its header, and no other body.
+@Test func aGzippedBodyThatNoHeaderNamesIsToldWhatItIs() async throws {
+  try await withServer { server in
+    let key = try await createProject(server, "shop")
+    let token = try await createToken(server, "daily-agent")
+    let batch = try gzip(makeBatch())
+    #expect(Array(batch.prefix(4)) == [0x1F, 0x8B, 8, 0])
+    let unnamed = try await sendRecords(server, key: key, batch)
+    #expect(unnamed.status == 400)
+    let ofBatch = String(decoding: unnamed.body, as: UTF8.self)
+    #expect(
+      ofBatch.contains(
+        "the body is gzip and no Content-Encoding says so: send it with Content-Encoding: gzip, or send the JSON plain"
+      ), "\(ofBatch)")
+    let twice = try await sendRecords(server, key: key, batch, gzipped: true)
+    #expect(twice.status == 400)
+    let ofTwice = String(decoding: twice.body, as: UTF8.self)
+    #expect(ofTwice.contains("the body is gzip within its gzip"), "\(ofTwice)")
+    let called = try await server.send(
+      .post, "/api/v1/findings/note", headers: [(name: "Authorization", value: "Bearer \(token)")],
+      body: try gzip(Data(#"{"id":"F1","text":"x"}"#.utf8)))
+    #expect(called.status == 400)
+    let ofCall = String(decoding: called.body, as: UTF8.self)
+    let words = "the body is gzip, which this route does not take: send the JSON plain"
+    #expect(ofCall.contains(words), "\(ofCall)")
+    let (code, message) = try await mcpError(
+      server, token: token, try gzip(Data(#"{"jsonrpc":"2.0","id":1,"method":"ping"}"#.utf8)))
+    #expect(code == -32_700)
+    #expect(message.contains(words), "\(message)")
   }
 }

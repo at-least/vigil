@@ -58,7 +58,7 @@ extension Routes {
           "the body is past \(verbBodyLimitBytes) bytes, more than any \(tool.name.rawValue) holds")
     }
     guard !sent.isEmpty else { return Arguments([]) }
-    let body = try decodableJSON(sent)
+    let body = try decodableJSON(sent, .takesNoGzip)
     do {
       return try JSONDecoder().decode(CallArguments.self, from: body).arguments
     } catch {

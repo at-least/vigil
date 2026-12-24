@@ -19,8 +19,37 @@ extension Request {
   }
 }
 
-/// A body of JSON, inflated, as its decoder is given it.
-func decodableJSON(_ body: Data) throws(APIError) -> Data {
+/// How the bytes of a body came to be what `decodableJSON` is given: what a gzip stream among them is told is by this.
+enum BodyCoding {
+  /// A batch's as it was sent, with no Content-Encoding of gzip.
+  case batchAsSent
+  /// A batch's, inflated once.
+  case batchInflated
+  /// Another route's: none but a batch's is inflated.
+  case takesNoGzip
+
+  /// What to do about a body that is gzip here.
+  fileprivate var wordsOfGzip: String {
+    switch self {
+    case .batchAsSent:
+      "the body is gzip and no Content-Encoding says so: send it with Content-Encoding: gzip, or send the JSON plain"
+    case .batchInflated:
+      "the body is gzip within its gzip: compress the JSON once, or send it plain"
+    case .takesNoGzip:
+      "the body is gzip, which this route does not take: send the JSON plain"
+    }
+  }
+}
+
+/// The two bytes every gzip stream begins with (RFC 1952), and no JSON.
+private let startOfGzip: [UInt8] = [0x1F, 0x8B]
+
+/// A body of JSON as its decoder is given it. A gzip stream is told first: one with no flags has a NUL for its fourth byte,
+/// as JSON in UTF-16 may.
+func decodableJSON(_ body: Data, _ coding: BodyCoding) throws(APIError) -> Data {
+  guard !body.starts(with: startOfGzip) else {
+    throw APIError(status: .badRequest, code: .invalid, detail: coding.wordsOfGzip)
+  }
   guard isUTF8(json: body) else {
     throw APIError(
       status: .badRequest, code: .invalid,

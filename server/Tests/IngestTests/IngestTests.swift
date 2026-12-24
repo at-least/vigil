@@ -202,6 +202,17 @@ extension API.SendRecords.Input {
   #expect(report.dedupeKey.count == "diagnostic:".count + 64)
 }
 
+/// A diagnostic's JSON stands in the batch's as a text, where a mark written as an escape is none.
+@Test func aDiagnosticsRunOfEscapedCombiningMarksIsCut() throws {
+  func payload(_ marks: Int) -> String {
+    #"{"crashDiagnostics":[],"x\#(String(repeating: #"\u0301"#, count: marks))":1}"#
+  }
+  var batch = iosBatch()
+  batch.records = [.metricKitDiagnostic(API.MetricKitDiagnostic(payloadJSON: payload(31)))]
+  let report = try #require(try plan(batch).reports.first)
+  #expect(report.body == Data(payload(30).utf8))
+}
+
 @Test func onlyAProductionLaunchsFirstBatchCountsItsSession() throws {
   var batch = iosBatch()
   batch.launch.environment = .debug

@@ -155,9 +155,9 @@ extension Routes {
     }
     switch request.headers[.contentEncoding] {
     case nil:
-      return try decodableJSON(Data(bytes))
+      return try decodableJSON(Data(bytes), .batchAsSent)
     case let encoding? where isWord("identity", encoding):
-      return try decodableJSON(Data(bytes))
+      return try decodableJSON(Data(bytes), .batchAsSent)
     case let encoding? where isWord("gzip", encoding):
       let inflated: [UInt8]
       do {
@@ -168,7 +168,7 @@ extension Routes {
         throw APIError(
           status: .badRequest, code: .invalid, detail: "the body is not gzip: \(detail)")
       }
-      return try decodableJSON(Data(inflated))
+      return try decodableJSON(Data(inflated), .batchInflated)
     case let other?:
       throw APIError(
         status: .unsupportedMediaType, code: .unsupportedMediaType,

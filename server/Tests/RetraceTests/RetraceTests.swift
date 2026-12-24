@@ -268,3 +268,22 @@ func stacksRetraceAsR8RetraceDoes(name: String) throws {
   }
   #expect(frames.count == maxFramesPerFrame)
 }
+
+/// A header's JSON is cut as it is read, as the cut of an uploaded mapping's text sees no mark in an escape.
+@Test func aHeadersRunOfEscapedCombiningMarksIsCut() throws {
+  let escaped = String(repeating: #"\u0301"#, count: 31)
+  let mapping = try parse(
+    Data(
+      ("app.Cart -> a.b:\n" + #"# {"id":"sourceFile","fileName":"x\#(escaped).kt"}"#
+        + "\n    1:1:void load():42:42 -> c\n").utf8))
+  let remapped = try remapAll(
+    [ObfuscatedFrame(className: "a.b", method: "c", line: 1)], thrown: nil, using: [mapping])
+  #expect(
+    remapped == [
+      .known([
+        OriginalFrame(
+          className: "app.Cart", method: "load",
+          file: "x\(String(repeating: "\u{301}", count: 30)).kt", line: 42)
+      ])
+    ])
+}

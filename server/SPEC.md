@@ -466,14 +466,25 @@ same refusal.
   canonical order, which costs the square of the longest run of marks in it, so MarkRuns takes what is past
   `maxMarksInARow` out of each run before a caller's text is a String that anything compares: a crash whose message
   holds such a run is kept. What is text whole is cut as it comes in, before it is stored: the JSON of every route's
-  body once inflated, a server's batch, a tool's call and MCP's among them (`decodableJSON(_:)` in HTTP, whether a mark
+  body once inflated, a server's batch, a tool's call and MCP's among them (`decodableJSON(_:_:)` in HTTP, whether a mark
   stands as itself or as an escape); in a batch, the MetricKit payload, whose JSON stands in the batch's as a text, and
   an ANR's text, which stands as base64; a query's value once percent-decoded; an uploaded R8 mapping and a
   registration's lines. A tombstone and a native symbol file are stored with what they hold, and each of their strings
   is cut every time it is read (Tombstone's `WireField.string`, DebugInfo's `string(decoding:budget:)`), as are a
-  mapping's JSON headers and the names SwiftDemangle makes of punycode. A URL holds none, as NIO's parser refuses one that is not ASCII, and a header is
-  read by its bytes, before any key is known. JSON in UTF-16 or UTF-32, which Foundation's decoder takes and the cut does
-  not read, is refused.
+  mapping's JSON headers, the names SwiftDemangle makes of punycode and the names CxxDemangle prints, whose arrays of
+  characters are numbers in the mangled name and marks in the demangled one. A URL holds none, as NIO's parser refuses
+  one that is not ASCII. Of a request's headers vigil reads three, each by its bytes: `Authorization`, before any key is
+  known, and once the caller's is, a batch's `Content-Encoding` and a symbol file's `Content-Length`. **One header's run
+  is not cut**: after each request Hummingbird compares `Connection` with `close` as a String, at whatever length a header
+  may have. vigil relies on the proxy in front of it to drop a client's `Connection`, which is for one hop alone, as Caddy
+  does. JSON in UTF-16 or UTF-32, which Foundation's decoder takes and the cut does not read, is refused, and so is a
+  gzip stream where JSON is read: a batch's that no `Content-Encoding` names or that was compressed twice, and any tool's
+  call or MCP request, whose routes take none. Each is told in words of its own; MCP answers both as JSON-RPC's parse
+  error (-32700).
+- **OneRPC refuses a run too**, with a 400 for a method's body that holds one in a key, or in the value of a field whose
+  values the schema lists (`environment`, a severity, an outcome), by a count of its own (`OneRPCWire.whyCostly`); it
+  takes one in any other text. The cut comes before it and leaves nothing it refuses, which a test holds, so no crash is
+  refused for a run.
 - **The answer** to a stored batch, now or before, is 200 with its `batchID` and the settings. An SDK takes nothing
   else for stored: a 200 without the `batchID` is the answer of something in front of vigil (Caddy gives an empty
   one where no route matches), which stored nothing, and the batch waits as after a 5xx. Deleting it would lose every

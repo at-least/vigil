@@ -37,13 +37,24 @@ func decodePunycodeUTF8Fails(input: [UInt8]) {
   }
 }
 
-/// 100 times U+0301 after an x, of which the most a name keeps in a row stand (MarkRuns), as the printer compares it with
+/// 31 times U+0301 after an x, of which the most a name keeps in a row stand (MarkRuns), as the printer compares it with
 /// the names of the standard library's types.
 @Test func aNamesRunOfCombiningMarksIsCut() throws {
-  let identifier = "x_xbb" + String(repeating: "a", count: 99)
+  let identifier = "x_xbb" + String(repeating: "a", count: 30)
   var budget = WorkBudget.ofAName
   let decoded = try decodePunycodeUTF8(Array(identifier.utf8), budget: &budget)
-  #expect(decoded == Array(("x" + String(repeating: "\u{301}", count: 100)).utf8))
+  #expect(decoded == Array(("x" + String(repeating: "\u{301}", count: 31)).utf8))
   let name = try demangle("$s4main00\(identifier.utf8.count)\(identifier)yyF", options: .init())
   #expect(name == "main.x" + String(repeating: "\u{301}", count: 30) + "() -> ()")
+}
+
+/// An identifier is put together of words of those before it and of its own bytes, whose marks then stand in a row though the
+/// mangled name has a length between them: here the word that ends with 16, and 15 more.
+@Test func aRunOfCombiningMarksMadeByAWordIsCut() throws {
+  func marks(_ count: Int) -> String { String(repeating: "\u{301}", count: count) }
+  let word = "word\(marks(16))"
+  let name = try demangle(
+    "$s4main\(word.utf8.count)\(word)0B\(marks(15).utf8.count)\(marks(15))yyF",
+    options: .init())
+  #expect(name.hasSuffix("word\(marks(30))() -> ()"), "\(name)")
 }

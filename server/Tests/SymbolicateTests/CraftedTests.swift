@@ -169,6 +169,28 @@ private func javaCrash(frames: [String]) throws -> SentReport {
   #expect(functions == [named(30)])
 }
 
+/// A C++ name prints a char array's literals, each a number in the mangled name, as the bytes of a string, and a vendor's
+/// operator right after its operand: the marks of the one or the other stand in a row in the demangled name alone.
+@Test func aRunOfCombiningMarksMadeByDemanglingIsCut() throws {
+  func marks(_ count: Int) -> String { String(repeating: "\u{301}", count: count) }
+  func source(_ name: String) -> String { "\(name.utf8.count)\(name)" }
+  let bytes = "x\(marks(31))".utf8.map { "Lc\($0)E" }.joined()
+  let names = [
+    "_Z1fIXtlA63_c\(bytes)EEEvv",
+    "_Z1fIXv2\(source("o\(marks(20))"))L_Z\(source("a\(marks(20))"))EL_Z\(source("b"))EEEvv",
+    "_Z1fIXv2\(source(marks(20)))L_Z\(source("a\(marks(20))"))EL_Z\(source("b"))EEEvv",
+  ]
+  var budget = WorkBudget(reading: 0)
+  let read = try symbolicate(
+    try crash(at: [0x10, 0x20, 0x30]), files: [craftedLibrary: Crafted.elfFunctions(named: names)],
+    budget: &budget, sharing: allThereIs)
+  #expect(
+    nativeFrames(read.resolved).map(\.function) == [
+      "f<\"x\(marks(30))\">()", "f<a\(marks(20))o\(marks(20))b>()",
+      "f<a\(marks(30))b>()",
+    ])
+}
+
 /// Each of a library's functions has a name past its budget: the frames whose names the report's lookups still held are
 /// given raw, the next leaves the file unreadable, and the report is answered whole.
 @Test func aLibraryWhoseLookupsPassTheReportsBudgetIsUnreadableFromThere() throws {
