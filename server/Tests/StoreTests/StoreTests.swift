@@ -1219,6 +1219,17 @@ let launch = ReportLaunch(
   }
 }
 
+/// The sweep deletes a launch while every other write waits, and SQLite looks for a report of it, by its foreign key's
+/// column alone, before each: this is that look, as a query. The key's own look has no plan to read.
+@Test func aLaunchsReportsAreFoundThroughTheirOwnIndex() async throws {
+  try await withStore { store, _ in
+    let plan = try await store.storedValues(
+      ["detail"], "EXPLAIN QUERY PLAN SELECT 1 FROM reports WHERE launch_id = 1")
+    #expect(
+      plan == [["TEXT SEARCH reports USING COVERING INDEX reports_by_launch (launch_id=?)"]])
+  }
+}
+
 /// The worker asks it for each error it settles that made no group, in the transaction every other write waits for.
 @Test func aReleasesKeptBodiesAreFoundThroughTheirOwnIndex() async throws {
   try await withStore { store, _ in

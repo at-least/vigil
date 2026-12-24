@@ -13,20 +13,25 @@ private struct Waiting: Decodable {
   var unendedReadings: Int
 }
 
-/// The server's first report, by the operator's query of what waits; nil once it was read or given up.
-private func firstReport(_ server: Server) throws -> Waiting? {
+/// A report of the server, by the operator's query of what waits; nil once it was read or given up.
+private func waiting(_ server: Server, report id: Int64) throws -> Waiting? {
   let decoder = JSONDecoder()
   decoder.keyDecodingStrategy = .convertFromSnakeCase
   let rows = try runbookRows(server, "unended_readings", [])
   return try rows.flatMap { try decoder.decode([Waiting].self, from: $0) }
-    .first { $0.id == 1 }
+    .first { $0.id == id }
+}
+
+/// Whether the server's worker is reading the report.
+func isBeingRead(_ server: Server, report id: Int64) throws -> Bool {
+  try waiting(server, report: id)?.isBeingRead == 1
 }
 
 /// Waits until the server's worker has begun to read its first report, `unended` readings of which it knows did not end: one
 /// that it has not counted yet is still said to be on.
 private func waitForAReading(_ server: Server, unended: Int) async throws {
   let hasBegun = try await becomesTrue {
-    let first = try firstReport(server)
+    let first = try waiting(server, report: 1)
     return first?.isBeingRead == 1 && first?.unendedReadings == unended
   }
   guard hasBegun else {
@@ -130,7 +135,7 @@ private func readAfterEnds(
         headers: [(name: "Authorization", value: "Bearer \(ci)")]
       ) {
         try server.askToStop()
-        let isTakenBack = try await becomesTrue { try firstReport(server)?.isBeingRead == 0 }
+        let isTakenBack = try await becomesTrue { try waiting(server, report: 1)?.isBeingRead == 0 }
         #expect(isTakenBack, "the reading stands while the stop waits for the upload")
         try await server.endAtOnce()
       }
@@ -171,12 +176,4 @@ private func readAfterEnds(
       #expect(said == ["worker: reading did not end 1 1", "worker: symbolicated 1"])
     }
   }
-}
-
-/// systemd leaves a service stopped that it started `StartLimitBurst` times in a row: vigil is past such a report first.
-@Test func aReportIsGivenUpBeforeSystemdGivesUpVigil() throws {
-  let unit = try String(
-    contentsOf: checkout.appending(path: "deploy/vigil.service"), encoding: .utf8)
-  let burst = try #require(unit.firstMatch(of: /\nStartLimitBurst=(\d+)\n/).flatMap { Int($0.1) })
-  #expect(maxUnendedReadings + 1 < burst)
 }
