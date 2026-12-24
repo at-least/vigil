@@ -701,18 +701,12 @@ func operation(
     let planned = try plan(batch)
     #expect(planned.reports.map(\.release) == [planned.release], "\(version) \(build)")
   }
-  // a later diagnostic that names its release is the payload's
-  var batch = iosBatch()
-  let payload =
-    #"{"crashDiagnostics":[{"diagnosticMetaData":{"appVersion":"","appBuildVersion":""}}],"#
-    + #""hangDiagnostics":[{"diagnosticMetaData":{"appVersion":"1.3.9","appBuildVersion":"200"}}]}"#
-  batch.records = [.metricKitDiagnostic(API.MetricKitDiagnostic(payloadJSON: payload))]
-  #expect(try plan(batch).reports.map(\.release) == [ReleaseName(version: "1.3.9", build: "200")])
 }
 
-/// A diagnostic whose release is not written as one is stored under the launch's and counted, never in silence, and spoils no
-/// other of its payload: the first that names a release names the payload's.
-@Test func aDiagnosticWhoseReleaseCannotBeReadIsCounted() throws {
+/// A payload is of the release of the diagnostic that is read of it, its first crash, and of no other's: one that cannot be
+/// read is stored under the launch's and counted, never in silence, and one that names none is the launch's. Where there is
+/// no crash, the first of its other diagnostics that names a release names the payload's.
+@Test func aPayloadIsOfTheReleaseOfTheCrashThatIsRead() throws {
   func planned(_ payload: String) throws -> (release: ReleaseName, unread: Int) {
     var batch = iosBatch()
     batch.records = [.metricKitDiagnostic(API.MetricKitDiagnostic(payloadJSON: payload))]
@@ -727,18 +721,27 @@ func operation(
   for payload in [
     "no JSON", "[1]", #"{"crashDiagnostics":7}"#, #"{"crashDiagnostics":[7]}"#,
     #"{"crashDiagnostics":[\#(unread)]}"#,
-    #"{"crashDiagnostics":[{}],"hangDiagnostics":[\#(unread)]}"#,
+    #"{"crashDiagnostics":[\#(unread),\#(named)]}"#,
+    #"{"crashDiagnostics":[\#(unread)],"hangDiagnostics":[\#(named)]}"#,
+    #"{"crashDiagnostics":"none","hangDiagnostics":[\#(named)]}"#,
+    #"{"hangDiagnostics":[{},\#(unread)]}"#,
   ] {
     #expect(try planned(payload) == (launched, 1), "\(payload)")
   }
   for payload in [
-    #"{"crashDiagnostics":[\#(unread),\#(named)]}"#,
-    #"{"crashDiagnostics":"none","hangDiagnostics":[\#(named)]}"#,
+    #"{"crashDiagnostics":[\#(named),\#(unread)]}"#,
+    #"{"crashDiagnostics":[\#(named)],"hangDiagnostics":7}"#,
+    #"{"crashDiagnostics":[],"hangDiagnostics":[\#(unread),{},\#(named)]}"#,
+    #"{"crashDiagnostics":null,"hangDiagnostics":7,"cpuExceptionDiagnostics":[\#(named)]}"#,
   ] {
     #expect(
       try planned(payload) == (ReleaseName(version: "1.3.9", build: "200"), 0), "\(payload)")
   }
-  for payload in ["{}", #"{"crashDiagnostics":null}"#, #"{"crashDiagnostics":[{}]}"#] {
+  for payload in [
+    "{}", #"{"crashDiagnostics":null}"#, #"{"crashDiagnostics":[{}]}"#,
+    #"{"crashDiagnostics":[{}],"hangDiagnostics":[\#(named)]}"#,
+    #"{"crashDiagnostics":[{},\#(named)],"hangDiagnostics":[\#(unread)]}"#,
+  ] {
     #expect(try planned(payload) == (launched, 0), "\(payload)")
   }
 }

@@ -58,17 +58,19 @@ private struct Payload: Decodable {
   var crashDiagnostics: First<CrashDiagnostic>?
 }
 
-/// The release that a MetricKit payload's diagnostics name.
+/// The release of a MetricKit payload: that of its first crash, which is the diagnostic read of it, whatever another names;
+/// of a payload with no crash, the first that one of its other diagnostics names.
 public enum DiagnosticRelease: Equatable, Sendable {
-  /// The first that one of them names: a version and a build, neither empty.
+  /// A version and a build, neither empty.
   case named(ReleaseName)
-  /// They were read, and none names one.
+  /// It was read, and names none.
   case unnamed
-  /// The payload was not read, or one of its diagnostics was not and no other names a release: whose it is nobody knows.
+  /// The payload was not read, or its first crash was not, or it has none and names no release where one was not read:
+  /// whose it is nobody knows.
   case unread
 }
 
-/// The release of each diagnostic of a payload, read by itself: one that is written as none is spoils no other.
+/// The release of a payload, each diagnostic read by itself: one that is written as none is spoils no other.
 private struct NamedRelease: Decodable {
   enum List: String, CodingKey, CaseIterable {
     case crashDiagnostics, hangDiagnostics, cpuExceptionDiagnostics, diskWriteExceptionDiagnostics
@@ -107,11 +109,19 @@ private struct NamedRelease: Decodable {
       if try !payload.contains(list) || payload.decodeNil(forKey: list) { continue }
       guard var diagnostics = try? payload.nestedUnkeyedContainer(forKey: list) else {
         release = .unread
+        // what may be a crash is none that another diagnostic names the release of
+        if list == .crashDiagnostics { return }
         continue
       }
       // bounded: one turn an element of the JSON, whose bytes are drawn before it is decoded
       while !diagnostics.isAtEnd {
-        switch try diagnostics.decode(Diagnostic.self).release {
+        let read = try diagnostics.decode(Diagnostic.self).release
+        // the crash that is read: the release of any other is not its own
+        if list == .crashDiagnostics {
+          release = read
+          return
+        }
+        switch read {
         case .named(let name):
           release = .named(name)
           return

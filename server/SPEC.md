@@ -1348,8 +1348,10 @@ none).
   vigil runs would hold the queue all the same, with no time limit to end it; none is known, as every reader's work has
   a bound (hazard 10).
 - A MetricKit payload's first crash diagnostic is read: no payload holding two, or a hang diagnostic, has been seen. Its
-  release is the first that a diagnostic of it names, each read by itself (`DiagnosticRelease`). Where none names one and one
-  could not be read, or the payload could not, nobody knows whose it is: it is stored under the release that sent it, the
+  release is that crash's own (`DiagnosticRelease`), and the launch's where the crash names none, whatever another diagnostic
+  names, as the crash would else be another release's; only a payload with no crash is of the first release that one of its other
+  diagnostics names, each read by itself. Where the crash's could not be read, or the payload could not, or it has no crash and
+  names no release where one could not be read, nobody knows whose it is: it is stored under the release that sent it, the
   journal's `ingest: stored` counts it (`releases_unread`), and the worker leaves it `raw(notAMetricKitPayload)`, so it is no
   crash of that release. What the decoder holds of a payload is drawn (`bytesPerJSONByteDecoded`), which leaves one readable
   up to 4 MiB of the 5 that a batch may bring: those seen are of 20 and 30 KB. A longer one is `raw(tooMuchWork)`, its
