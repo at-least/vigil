@@ -100,21 +100,14 @@ extension WriteTx {
   }
 
   /// Adds a production install of the release, by its digest (`installDigest`), while it has fewer than
-  /// `liveInstalls`, the rule's whole need, answering how many distinct ones it then has; nil when the install was
-  /// not added.
-  public func addInstall(_ digest: Int64, to release: ReleaseID) throws -> Int? {
-    let added = try db.execute(
+  /// `liveInstalls`, the rule's whole need, answering whether it was added.
+  public func addInstall(_ digest: Int64, to release: ReleaseID) throws -> Bool {
+    try db.execute(
       """
       INSERT INTO release_installs (release_id, install) SELECT \(release.rawValue), \(digest)
       WHERE (SELECT COUNT(*) FROM release_installs WHERE release_id = \(release.rawValue)) < \(liveInstalls)
       ON CONFLICT DO NOTHING
-      """)
-    guard added > 0 else { return nil }
-    return try db.value(
-      """
-      SELECT COUNT(*) FROM release_installs WHERE release_id = \(release.rawValue)
-      """)
-      ?? 0
+      """) > 0
   }
 
   /// Makes the release a deploy at `now`, after the one of its service made last, whatever a clock set back since says
@@ -311,6 +304,18 @@ extension ReadTx {
   public func isDeployed(_ release: ReleaseID) throws -> Bool {
     try db.value("SELECT EXISTS (SELECT 1 FROM deploys WHERE release_id = \(release.rawValue))")
       ?? false
+  }
+
+  /// Whether an app's release is live and registered, and no deploy yet. A server's has no installs, and is a deploy by its
+  /// first production process alone.
+  public func isReadyToDeploy(_ release: ReleaseID) throws -> Bool {
+    try db.value(
+      """
+      SELECT registered_at IS NOT NULL
+      AND (SELECT COUNT(*) FROM release_installs WHERE release_id = releases.id) >= \(liveInstalls)
+      AND NOT EXISTS (SELECT 1 FROM deploys WHERE release_id = releases.id)
+      FROM releases WHERE id = \(release.rawValue)
+      """) ?? false
   }
 
   /// The reports the worker has not read.

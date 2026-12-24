@@ -39,6 +39,17 @@ public enum AppPlatform: String, Hashable, Sendable, Codable, CaseIterable {
   case ios, android
 }
 
+/// A release's version and build, as the client sent them; a server's has no build, and so an empty one.
+public struct ReleaseName: Hashable, Sendable {
+  public var version: String
+  public var build: String
+
+  public init(version: String, build: String) {
+    self.version = version
+    self.build = build
+  }
+}
+
 /// One of a project's programs: an app's, named by its platform, or a server's, by the name its SDK is configured with.
 public struct StoredService: Equatable, Sendable {
   public var id: ServiceID

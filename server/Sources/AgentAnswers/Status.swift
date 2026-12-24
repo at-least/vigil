@@ -428,8 +428,18 @@ private struct StandingLine {
       name = "noDeploy"
       self.place = place
       words =
-        "it sends, and nothing of it is verified, as no release is a deploy: an app's is one at \(liveInstalls) "
-        + "production installs, a server's at its first production record or settings call"
+        "it sends, and nothing of it is verified, as no release is a deploy: an app's is one once its release step "
+        + "registered it and \(liveInstalls) production installs ran it, a server's at its first production record or "
+        + "settings call"
+    case .unregistered(let place, let releases):
+      name = "unregistered"
+      self.place = place
+      let (shown, count) = (releases.newest.rows, releases.newest.count)
+      names = shown.map { releaseText(version: $0.version, build: $0.build) }
+      words =
+        "\(counted(count, "release"))\(count > shown.count ? ", the last met named," : "") at \(liveInstalls) production "
+        + "installs or more and never registered, so no deploy, and no verdict judges \(count == 1 ? "it" : "them"). "
+        + "Where it is yours, register it, and it is a deploy from then on: \(releases.step)"
     case .unsymbolicated(let place, let unread):
       name = "unsymbolicated"
       self.place = place

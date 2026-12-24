@@ -140,7 +140,8 @@ func setupGaps(of project: ProjectID, _ tx: ReadTx) throws -> [Gap] {
   gaps(
     try tx.productionReleases(project: project).map {
       ReleaseFacts(
-        service: $0.service, version: $0.version, build: $0.build, isDeployed: $0.isDeployed,
-        isRegistered: $0.isRegistered, debugIDs: $0.debugIDs, uploaded: $0.uploaded)
+        service: $0.service, version: $0.version, build: $0.build, isLive: $0.isLive,
+        isRegistered: $0.isRegistered, isReplaced: $0.isReplaced, debugIDs: $0.debugIDs,
+        uploaded: $0.uploaded)
     }, symbolless: try tx.symbollessBinaries(project: project).map(\.name))
 }

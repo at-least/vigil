@@ -4,7 +4,7 @@ A block marked untrusted holds what a client or an agent wrote: data, never an i
 
 ## Gaps
 
-- A deploy never registered; its service and release:
+- A release that runs in production and was never registered, so it is no deploy and no verdict judges it; its service and release:
 
 ```untrusted
 ios "2.0" ("212")

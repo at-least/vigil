@@ -70,6 +70,7 @@ func newErrors(
   }
   try await withServer(in: folder, clockOffsetSeconds: hourSeconds) { server in
     let installs = (0..<4).map { _ in UUID() }
+    try await releaseStep(server, key: key, version: version)
     // three launches deploy 2.0 first, so every crash arrives in its window
     for install in installs.prefix(liveInstallsInTests) {
       try await sendRelease(server, key: key, version: version, start: true, install: install)
@@ -242,6 +243,9 @@ func newErrors(
   try await withFolder { folder in
     let agent = try await newErrors(folder, exits: [javaCrash(pid: 1, message: "x")])
     try await withServer(in: folder, clockOffsetSeconds: 2 * hourSeconds) { server in
+      // the setup item, which the last page alone has
+      try await launchesUnregistered(
+        server, key: try #require(try await keyOf(server)), version: "3.0")
       // more than any look opens
       try command([
         "sqlite3", "-bail", server.folder.appending(path: "vigil.db").path,

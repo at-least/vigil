@@ -77,7 +77,7 @@ private func moved(_ name: String, isNew: Bool = false) throws -> [MovedOperatio
     text([.noDeploy(StatusPlace(project: "shop", service: "web"))], [shop]) == """
       status; a>b: b is the last of its newest deploy's window, 24 hours at most, and a as long just before the deploy, where the verdict is of the whole window; 40/10 is an estimate of 40 from 10 sampled; 12+ is at least 12, where a count stopped at the most it holds
       standing: line project service names(untrusted) what
-      noDeploy shop web - it sends, and nothing of it is verified, as no release is a deploy: an app's is one at 3 production installs, a server's at its first production record or settings call
+      noDeploy shop web - it sends, and nothing of it is verified, as no release is a deploy: an app's is one once its release step registered it and 3 production installs ran it, a server's at its first production record or settings call
       services: project service release(untrusted) deployed verdict sessions_or_roots/sampled crashed errors_per_session_or_root failed_or_over_budget open_findings verdict_why
       shop ios "2.0 (212)" 2026-12-10T21:59:00Z watching 1000/1000>400/400 0.5%>10% 1%>25% 1%>1% crashRate:1,newError:2 next look 2026-12-10T21:59:00Z
       shop web - - - - - - - - -
@@ -167,7 +167,24 @@ func aClientsTextInTheStatusEndsNoFieldAndBeginsNoLine(crafted: String) throws {
         day: now.day, rows: 1_800_000, origin: "ios", rate: quarter, otherRows: 1_100_000,
         rateToHold: held.flatMap(SamplingRate.init)))
   }
+  func unregistered(_ versions: [String], of count: Int) -> StatusLine {
+    .unregistered(
+      place,
+      UnregisteredReleases(
+        newest: Listed(versions.map { ReleaseName(version: $0, build: "9") }, of: count),
+        step: "post its commits"))
+  }
   let words: [(StatusLine, String)] = [
+    (
+      unregistered(["3.0"], of: 1),
+      #"unregistered shop api "3.0 (9)" 1 release at 3 production installs or more and never registered, so no deploy, "#
+        + "and no verdict judges it. Where it is yours, register it, and it is a deploy from then on: post its commits"
+    ),
+    (
+      unregistered(["3.0", "2.9"], of: 5),
+      #"unregistered shop api "3.0 (9)","2.9 (9)" 5 releases, the last met named, at 3 production installs or more and "#
+        + "never registered, so no deploy, and no verdict judges them. "
+    ),
     (.noSignal(place), "noSignal shop api - no batch ever arrived"),
     (
       .staleSignal(place, lastAt: now),

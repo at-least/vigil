@@ -584,8 +584,8 @@ compares them with the server's events.
   settings, or a server's process's (its `build` empty); `counts` whether it was a production call, `deploy` when it
   made one.
 - `symbols: stored` (`project`, `symbol_files`): an upload, with the id of each symbol file it held.
-- `releases: registered` (`project`, `service`, `version`, `build`, `commits`): CI's registration, with how many
-  commits.
+- `releases: registered` (`project`, `service`, `version`, `build`, `commits`, `deploy`?): CI's registration, with how
+  many commits, and the `deploy` it made of an app's release that enough installs ran already.
 - `worker: symbolicated` (`report`, `outcome`, `named`, `unnamed`, `unreadable`, `no_symbol_file`, `unread_trace`?,
   `unreadable_files`?, `more_unreadable_files`?, `refused_names`?, `more_refused_names`?): a report read. The two lists
   hold the first `maxListedFiles` (server/Sources/vigil/Worker.swift) files each, and the `more_` counts how many are
@@ -697,11 +697,11 @@ SELECT r.version, r.build, sum(s.units_estimated) AS units, sum(s.units_sampled)
 FROM exposure_minutes s JOIN releases r ON r.id = s.release_id WHERE s.service_id = ? GROUP BY r.id;
 ```
 
-4. Why an app's release is no deploy yet (it needs `liveInstalls` production installs; `?` the service's id; a server's
+4. Why an app's release is no deploy yet (it needs a registration and `liveInstalls` production installs; `?` the service's id; a server's
    is one at its first production record or settings call, so one that is none sent nothing from production):
 
 ```sql
-SELECT r.version, r.build, count(*) FROM release_installs i JOIN releases r ON r.id = i.release_id
+SELECT r.version, r.build, r.registered_at IS NOT NULL AS registered, count(*) AS installs FROM release_installs i JOIN releases r ON r.id = i.release_id
 WHERE r.service_id = ? GROUP BY r.id;
 ```
 

@@ -111,6 +111,7 @@ func standingLines(_ tx: ReadTx, of projects: [DeployedProject], now: Timestamp)
       services: try services.map { service, newest in
         ServiceFacts(
           name: service.name, lastBatchAt: service.lastBatchAt, hasDeploy: newest != nil,
+          unregistered: unregistered(gaps, of: service.name, project: project.slug),
           unsymbolicatedWeek: try tx.unsymbolicated(service: service.id, minutes: week).map {
             UnsymbolicatedWeek(
               errors: $0.errors, missing: $0.missing, lastMinute: $0.lastMinute,
@@ -133,6 +134,26 @@ func standingLines(_ tx: ReadTx, of projects: [DeployedProject], now: Timestamp)
     backlog: Backlog(
       waiting: try tx.waitingReports(), oldestWaitingAt: try tx.oldestWaitingReport(),
       failed: try tx.failedReports()), projects: facts, now: now)
+}
+
+/// The app's releases that a gap says run unregistered. A server's are deploys all the same, which the setup item alone
+/// names.
+private func unregistered(_ gaps: [Gap], of service: String, project: String)
+  -> UnregisteredReleases?
+{
+  guard ServiceKind(named: service) == .app else { return nil }
+  let owed = gaps.compactMap { gap -> (release: ReleaseName, step: String)? in
+    if case .notRegistered(service, let version, let build) = gap {
+      (ReleaseName(version: version, build: build), gap.step(project: project))
+    } else {
+      nil
+    }
+  }
+  return owed.last.map { last in
+    UnregisteredReleases(
+      newest: Listed(owed.suffix(maxNewestNames).reversed().map(\.release), of: owed.count),
+      step: last.step)
+  }
 }
 
 /// The symbol files a release step of the service still owes.

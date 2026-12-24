@@ -76,12 +76,28 @@ public struct UnsymbolicatedWeek: Equatable, Sendable {
   }
 }
 
+/// An app's releases that `liveInstalls` production installs ran and no release step registered, so none is a deploy: those
+/// since the newest that is one.
+public struct UnregisteredReleases: Equatable, Sendable {
+  /// The last met first, the first `maxNewestNames` of them.
+  public var newest: Listed<ReleaseName>
+  /// The release step's part that registers one, as the setup item's gap says it.
+  public var step: String
+
+  public init(newest: Listed<ReleaseName>, step: String) {
+    self.newest = newest
+    self.step = step
+  }
+}
+
 /// What a service's status lines are read from.
 public struct ServiceFacts: Sendable {
   public var name: String
   /// When its newest batch arrived, if one has.
   public var lastBatchAt: Timestamp?
   public var hasDeploy: Bool
+  /// An app's live releases that no release step registered, nil of none.
+  public var unregistered: UnregisteredReleases?
   /// Its unsymbolicated errors of the last `untrackedWeek`, nil of none.
   public var unsymbolicatedWeek: UnsymbolicatedWeek?
   /// Of a service past `maxOperationNames` in that time, the newest names counted together.
@@ -90,12 +106,13 @@ public struct ServiceFacts: Sendable {
   public var rowsByDay: [DayOfRows]
 
   public init(
-    name: String, lastBatchAt: Timestamp?, hasDeploy: Bool, unsymbolicatedWeek: UnsymbolicatedWeek?,
-    newestPastTheNames: [String]?, rowsByDay: [DayOfRows]
+    name: String, lastBatchAt: Timestamp?, hasDeploy: Bool, unregistered: UnregisteredReleases?,
+    unsymbolicatedWeek: UnsymbolicatedWeek?, newestPastTheNames: [String]?, rowsByDay: [DayOfRows]
   ) {
     self.name = name
     self.lastBatchAt = lastBatchAt
     self.hasDeploy = hasDeploy
+    self.unregistered = unregistered
     self.unsymbolicatedWeek = unsymbolicatedWeek
     self.newestPastTheNames = newestPastTheNames
     self.rowsByDay = rowsByDay
@@ -169,6 +186,8 @@ public enum StatusLine: Equatable, Sendable {
   case staleSignal(StatusPlace, lastAt: Timestamp)
   /// The service sends, and no release of it became a deploy: nothing of it is verified.
   case noDeploy(StatusPlace)
+  /// Production runs releases of the app that were never registered, so nothing of them is verified.
+  case unregistered(StatusPlace, UnregisteredReleases)
   /// A service's errors of the last week that joined no group, any of them: each is a crash no finding can name.
   case unsymbolicated(StatusPlace, UnsymbolicatedWeek)
   /// The service has more operation names than `maxOperationNames`: those past them, `newest` the last to arrive, are
@@ -188,7 +207,8 @@ public enum StatusLine: Equatable, Sendable {
     switch self {
     case .reportsWaiting, .reportsFailed: nil
     case .noSignal(let place), .staleSignal(let place, _), .noDeploy(let place),
-      .unsymbolicated(let place, _), .tooManyOperationNames(let place, _),
+      .unregistered(let place, _), .unsymbolicated(let place, _),
+      .tooManyOperationNames(let place, _),
       .rowsPastBudget(let place, _), .unsettledFix(let place, _, _, _, _), .setupGap(let place, _):
       place.project
     }
@@ -241,6 +261,9 @@ private func standing(_ service: ServiceFacts, at place: StatusPlace, now: Times
   }
   if !service.hasDeploy {
     lines.append(.noDeploy(place))
+  }
+  if let releases = service.unregistered {
+    lines.append(.unregistered(place, releases))
   }
   if let week = service.unsymbolicatedWeek {
     lines.append(.unsymbolicated(place, week))

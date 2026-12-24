@@ -110,17 +110,6 @@ public struct DeployFacts: Equatable, Sendable {
   }
 }
 
-/// A release's version and build, as the client sent them.
-public struct ReleaseName: Equatable, Sendable {
-  public var version: String
-  public var build: String
-
-  public init(version: String, build: String) {
-    self.version = version
-    self.build = build
-  }
-}
-
 /// A release's unsymbolicated errors that lacked `lacked`.
 public struct UnreadBefore: Equatable, Sendable {
   public var release: ReleaseName

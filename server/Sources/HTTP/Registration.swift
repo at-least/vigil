@@ -60,9 +60,9 @@ extension Routes {
         status: .badRequest, code: .invalid,
         detail: "a registration is at most \(registrationLimitBytes) bytes of commits")
     }
-    let commits: [CommitSHA]
+    let registered: RegisteredRelease
     do {
-      commits = try await service.register(
+      registered = try await service.register(
         slug: slug, service: serviceName, version: version, build: build, commits: body,
         now: clock())
     } catch {
@@ -70,9 +70,9 @@ extension Routes {
     }
     journal(
       Registered(
-        project: slug, service: serviceName, version: version, build: build, commits: commits.count)
-    )
-    return jsonResponse(.ok, encoded(RegistrationAnswer(commits: commits.count)))
+        project: slug, service: serviceName, version: version, build: build,
+        commits: registered.commits.count, deploy: registered.deploy?.rawValue))
+    return jsonResponse(.ok, encoded(RegistrationAnswer(commits: registered.commits.count)))
   }
 
   func words(_ refusal: RegistrationRefusal) -> APIError {
@@ -106,6 +106,8 @@ struct Registered: JournalEvent {
   var version: String
   var build: String
   var commits: Int
+  /// The deploy it made of an app's release that enough installs ran already.
+  var deploy: Int64?
 }
 
 struct RegistrationAnswer: Encodable {

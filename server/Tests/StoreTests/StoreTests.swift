@@ -224,16 +224,16 @@ let launch = ReportLaunch(
   }
 }
 
-@Test func theThirdDistinctInstallIsCounted() async throws {
+@Test func aReleaseKeepsNoMoreInstallsThanADeployNeeds() async throws {
   try await withStore { store, _ in
-    let counts = try await store.write { tx in
+    let added = try await store.write { tx in
       _ = try tx.insertProject(slug: "a")
       _ = try tx.ensureService(project: project, name: "ios")
       let release = try tx.release(service: service, version: "1", build: "1", debugIDs: [])
       return try [1, 2, 1, 3, 4].map { try tx.addInstall($0, to: release) }
     }
-    // the fourth is not kept: three deploy the release, and a fourth row would only grow with users
-    #expect(counts == [1, 2, nil, 3, nil])
+    // the fourth is not kept: a row more would only grow with users
+    #expect(added == [true, true, false, true, false])
   }
 }
 

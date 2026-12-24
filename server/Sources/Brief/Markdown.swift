@@ -735,7 +735,14 @@ func gapsText(_ gaps: [Gap], project: String, lacking: [Lacking], shown: Int) ->
   for gap in gaps.prefix(shown) {
     switch gap {
     case .notRegistered(let service, let version, let build):
-      out += "- A deploy never registered; its service and release:\n\n"
+      switch ServiceKind(named: service) {
+      case .app:
+        out +=
+          "- A release that runs in production and was never registered, so it is no deploy and no verdict judges it; its "
+          + "service and release:\n\n"
+      case .server:
+        out += "- A deploy never registered; its service and release:\n\n"
+      }
       out += fenced(
         service + " " + releaseText(ReleaseName(version: version, build: build)))
       out += "\n  Step: \(gap.step(project: project))\n"

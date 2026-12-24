@@ -14,17 +14,6 @@ public func installDigest(_ install: String, of release: ReleaseID) -> Int64 {
   return digest.prefix(8).reduce(0) { $0 << 8 | Int64($1) }
 }
 
-/// A release as the client names it.
-public struct ReleaseName: Hashable, Sendable {
-  public var version: String
-  public var build: String
-
-  public init(version: String, build: String) {
-    self.version = version
-    self.build = build
-  }
-}
-
 /// What storing a batch writes, decided from the batch alone.
 public struct IngestPlan: Equatable, Sendable {
   public var batchID: String

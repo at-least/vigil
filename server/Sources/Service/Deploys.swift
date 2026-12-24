@@ -32,6 +32,14 @@ struct LookNotPutOff: Error, CustomStringConvertible {
   }
 }
 
+/// What a registration stored.
+public struct RegisteredRelease: Equatable, Sendable {
+  /// Newest first.
+  public var commits: [CommitSHA]
+  /// The deploy it made of an app's release that was live already.
+  public var deploy: DeployID?
+}
+
 /// A registration refused, worded once by HTTP.
 public enum RegistrationRefusal: Error, Equatable, Sendable {
   case noProject(slug: String)
@@ -78,14 +86,15 @@ extension Service {
     }
   }
 
-  /// Registers a release's commits, newest first, and fills the ranges of its deploy and the one after it.
+  /// Registers a release's commits, newest first, fills the ranges of its deploy and the one after it, and makes an app's
+  /// release that was live already a deploy.
   public func register(
     slug: String, service name: String, version: String, build: String, commits text: String,
     now: Timestamp
-  ) async throws(RegistrationRefusal) -> [CommitSHA] {
+  ) async throws(RegistrationRefusal) -> RegisteredRelease {
     let commits = try parseCommits(text)
     do {
-      try await store.write { tx in
+      let deploy = try await store.write { tx in
         guard let project = try tx.read.project(slug: slug) else {
           throw RegistrationRefusal.noProject(slug: slug)
         }
@@ -95,13 +104,14 @@ extension Service {
         for deploy in try tx.read.deploysRangedBy(release: release) {
           try tx.setRange(range(try tx.read.rangeInputs(of: deploy)), of: deploy)
         }
+        return try tx.deployWhereReady(release, at: now)
       }
+      return RegisteredRelease(commits: commits, deploy: deploy)
     } catch let refusal as RegistrationRefusal {
       throw refusal
     } catch {
       throw .storage(String(describing: error))
     }
-    return commits
   }
 }
 

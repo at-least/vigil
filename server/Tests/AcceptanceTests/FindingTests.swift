@@ -314,6 +314,9 @@ actor WorkRows {
       try await launches(
         server, key: await credentials.key, version: "2.0", count: 4,
         exits: [crashG(1), javaCrash(pid: 2, message: "y", method: "pay")])
+      for version in ["2.1", "2.2"] {
+        try await launchesUnregistered(server, key: await credentials.key, version: version)
+      }
     },
     { server in
       let agent = await credentials.agent

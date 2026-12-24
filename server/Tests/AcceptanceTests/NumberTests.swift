@@ -171,6 +171,8 @@ private func appSamples() -> [NumberSample] {
       for version in ["1.3.0", "1.4.0"] {
         try await launches(server, key: appKey, version: version, count: 4)
       }
+      // the build the samples' installs run
+      try await releaseStep(server, key: appKey, version: "1.4.0", build: "212")
       func send(_ body: Data, _ schema: String) async throws -> Response {
         let (path, key) =
           schema == "v1" ? (API.SendRecords.path, appKey) : (sendServerRecordsPath, serverKey)

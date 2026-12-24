@@ -18,7 +18,7 @@ private func sending(
     services: [
       ServiceFacts(
         name: "ios", lastBatchAt: now.adding(-secondsAgo * 1_000_000), hasDeploy: hasDeploy,
-        unsymbolicatedWeek: nil, newestPastTheNames: nil, rowsByDay: [])
+        unregistered: nil, unsymbolicatedWeek: nil, newestPastTheNames: nil, rowsByDay: [])
     ], fixes: fixes, setupGaps: setupGaps)
 }
 
@@ -158,6 +158,18 @@ private func rows(_ sampled: Int, at rate: SamplingRate, others: Int = 0) -> Row
       == Timestamp(rawValue: (now.minute + 1) * 60_000_000).adding(untrackedWeek))
 }
 
+/// Whether the service has a deploy or not: what runs beside it unregistered is judged by none.
+@Test(arguments: [true, false]) func anUnregisteredReleaseIsAStatusLine(hasDeploy: Bool) {
+  let releases = UnregisteredReleases(
+    newest: [ReleaseName(version: "2.0", build: "212")], step: "register it")
+  var project = sending("shop")
+  project.services[0].hasDeploy = hasDeploy
+  project.services[0].unregistered = releases
+  #expect(
+    standingStatus(backlog: quiet, projects: [project], now: now)
+      == (hasDeploy ? [] : [.noDeploy(ios)]) + [.unregistered(ios, releases)])
+}
+
 @Test func aFixNoDeploySettledInAWeekIsAStatusLineWhileNoneThatHoldsItWatches() {
   let declared = Timestamp(rawValue: now.rawValue - 7 * 86_400_000_000)
   let decided = FixDeploy(
@@ -203,7 +215,8 @@ private func rows(_ sampled: Int, at rate: SamplingRate, others: Int = 0) -> Row
     slug: "new",
     services: [
       ServiceFacts(
-        name: "api", lastBatchAt: nil, hasDeploy: false, unsymbolicatedWeek: .none,
+        name: "api", lastBatchAt: nil, hasDeploy: false, unregistered: nil,
+        unsymbolicatedWeek: .none,
         newestPastTheNames: nil, rowsByDay: [])
     ], fixes: [], setupGaps: 0)
   let stale = FixFacts(

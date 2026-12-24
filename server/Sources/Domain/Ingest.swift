@@ -1,5 +1,7 @@
-/// An app's release is a deploy once this many production installs have sent a batch of it or asked for settings naming
-/// it: the developer's own device and the first testers run a build before it is out.
+/// An app's release is live once this many production installs have sent a batch of it or asked for settings naming it: the
+/// developer's own device and the first testers run a build before it is out. It is a deploy once it is live and registered,
+/// whichever comes last: an app's key is in every copy of the app, so installs alone may be made up, of a release that ships
+/// next or of one that never does, and only the release step has a `ci` token.
 public let liveInstalls = 3
 
 /// Calls (a batch or a settings call) a project may make in one second with its keys of one kind.
@@ -107,7 +109,7 @@ public enum CommitRange: Equatable, Sendable, Codable {
 public enum UnknownRange: String, Sendable, Codable, CaseIterable {
   /// A service's first deploy: there is no earlier one to start from.
   case baseline
-  /// This release or the previous deploy's was never registered.
+  /// This release or the previous deploy's was never registered: a server's, as an app's is no deploy until it is.
   case notRegistered
   /// The previous deploy's commit is not among the registered ones (a shallow checkout).
   case previousCommitMissing

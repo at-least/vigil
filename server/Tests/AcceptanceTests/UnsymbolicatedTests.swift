@@ -523,7 +523,10 @@ func platformCrash(_ number: Int, version: String, build: String? = nil) throws 
     var exit = try nativeCrash(pid: 1)
     exit.releaseVersion = "1.0"
     exit.releaseBuild = "1.0"
-    try await launches(server, key: key, version: "2.0", count: 4, exits: [exit])
+    try await launchesUnregistered(server, key: key, version: "2.0")
+    try await sendRelease(
+      server, key: key, version: "2.0", start: true, exits: [exit], install: UUID())
+    try await waitForTheWorker(server)
     let listed = try await work(server, token: agent, all: true)
     #expect(listed.map(\.id) == ["setup-shop"])
     // beside the release's registration, which never came

@@ -30,8 +30,8 @@ to it. Each record carries its sampling weight, so counts and rates are estimate
 on one machine holds a cluster's traffic: what is written grows with the rate, and what is kept with problems and days.
 
 CI and a server's deploy step register each release with its commits, and an app's release step uploads its symbol
-files. A release becomes a **deploy** once it runs in production, and vigil then compares it with the releases
-before. Whatever got worse becomes a **finding**: a new or returning crash or error, a higher crash rate or error
+files. A release becomes a **deploy** once it runs in production, an app's only where its release step registered it, and
+vigil then compares it with the releases before. Whatever got worse becomes a **finding**: a new or returning crash or error, a higher crash rate or error
 rate, an operation that fails more, takes longer or is used less. A problem that no finding names yet, an older one
 included, becomes a finding too, a few at a time, by the daily pass (`untracked`): an existing crash is an agent's work
 as much as a new one. The agent takes open findings, reads each one's brief, fixes the code and names the fix commit.
@@ -98,7 +98,7 @@ One name per concept, in code, SQL, CLI and JSON alike.
 | project | one codebase; it has ingest keys, and its apps and servers are its services |
 | service | one of a project's programs: an app's, named by its platform (`ios`, `android`), or a server's, by the name the servers' SDK is configured with there, never `ios` or `android`; its kind is `app` or `server`, told by its name |
 | release | (service, version, build): what an app's SDK reads from the build and its release step registers; a server's version, the commit its SDK is configured with, with no build |
-| registration | CI's or a deploy step's record of a release's commits; never a deploy |
+| registration | CI's or a deploy step's record of a release's commits; a deploy of an app's release that is live already, never of one that is not |
 | instance | one running copy of a service: an app's **install** (one copy on one device, a random UUID the SDK keeps; never an account) or a server's process (a random UUID its SDK makes at the process's start) |
 | session | one start of an instance: an app's launch with the SDK started in it, a server's process start |
 | line | one log line an instance wrote: time, severity, message, attributes, and the trace and span it was written in |
@@ -112,7 +112,8 @@ One name per concept, in code, SQL, CLI and JSON alike.
 | exposure | what a rate is over: an app's sessions, a server's root operations, each estimated by weight |
 | group | the errors with one fingerprint in a service |
 | unsymbolicated error | an error read while a symbol file its deciding frames need was missing or unreadable: it joins no group and is counted for its release (6.2) |
-| deploy | an app's release whose `production` launches came from `liveInstalls` installs, its testers' included, or a server's release at its first production record or settings call; with its commit range |
+| live | an app's release that `liveInstalls` production installs ran, its testers' included |
+| deploy | an app's release that is registered and live, from whichever came last on, or a server's release at its first production record or settings call; with its commit range |
 | verification | the window after a deploy, over its exposure, ending in a verdict: pass, regressed or inconclusive |
 | finding | one thing to do, with its subject, state, evidence and log |
 | symbol-less binary | a binary of the app's own that a person declared, by its file name in a project, to have no symbol file and never get one (a vendor's library); its frames are read as a platform's are (6.2) |
@@ -599,8 +600,8 @@ such a file.
   line of anything else refused: a registration. The step needs no previous release's name: a range starts after the
   previous deploy's newest commit, of the same service, which must be among them. An app's release step sends it last,
   so a release whose symbol files were refused is not registered; a server's deploy step sends it before the new release
-  starts, so the deploy its first production record or settings call makes has its range. It never makes a deploy, and
-  CI never waits for a verdict.
+  starts, so the deploy its first production record or settings call makes has its range. It makes a deploy only of an
+  app's release that is live already (6.1), and CI never waits for a verdict.
   `service=` is `ios` or `android`, or a server's own name (`isName`), which takes no `build=`: one sent with it is
   refused, as it is an app's registration under a mistyped name.
 - `project create` prints the curl calls, the apps' SDKs' start call and the servers' SDK's configuration, which reads its
@@ -673,7 +674,10 @@ no quote.
   mended the file may leave its release's later crashes unread too, and the report's `event` says why, and once none is
   missing says that these errors stay unread and when the line goes, 6.5), `noSignal` (nothing ever arrived
   for a service, or for a project that has none), `staleSignal` (nothing for `signalStaleAfter`), `noDeploy` (a service
-  sends, and no release of it became a deploy), `unsettledFix` (a fix no deploy settled, 6.5), `setupGap` (a release
+  sends, and no release of it became a deploy), `unregistered` (an app's live releases that were never registered, so no
+  deploy, with the release step's call that registers the last met; those a release met later has replaced as a deploy are
+  left out, as one registered now would be the newest deploy, and as a version that a stranger made up goes with the next
+  real one), `unsettledFix` (a fix no deploy settled, 6.5), `setupGap` (a release
   step's gaps, by the setup item's id), `tooManyOperationNames` (a service past `maxOperationNames`, with its newest
   names counted as `(other)`) and `rowsPastBudget` (a service that stored more rows a day than `rowsPerDayBudget`, with
   the rate that would have kept it under, of the origin whose traces made most of its rows: a server's rows from an
@@ -701,7 +705,8 @@ no quote.
   the HTTP parser answers a URL past its length with no words; it is counted in its own transaction; a refused one is
   counted after it.
 - **The setup item** is `setup-<project slug>`. A gap is a production release's (one a production instance sent; a
-  batch of another environment names no debug id, as a debug build's binaries are not the release step's): a deploy with no registration, or
+  batch of another environment names no debug id, as a debug build's binaries are not the release step's): a live release
+  of an app with no registration that no deploy of a release met later replaced, a server's deploy with none, or
   a debug id of the app's own with no symbol file. Its brief lists each gap with the step that fills it, the project's name in the step's URL. A missing
   symbol file has two ways out, and the gap's step says both: the release step uploads the file, or, for a binary
   no symbol file exists for (a vendor's library shipped stripped), a person declares it symbol-less with the admin
@@ -1137,12 +1142,21 @@ none).
 - A report's release is the one it names (an exit record's planted release, a diagnostic's own version and build),
   and the launch's when it names none (a version or a build left out or empty).
 - A production batch or settings call adds its install to `release_installs`; the `liveInstalls`th distinct install
-  makes the app's release a deploy at that moment, registered or not, whether those installs are sampled or not: every
+  makes the app's release live, whether those installs are sampled or not: every
   install names each release it runs once, in `GetSettings` (5.1), which writes nothing past that install. More than
   one, because the developer's own device and the first testers run a build before it is out; how many is a guess,
-  measured on no app. A server's release is a deploy at its first production record or its first production
+  measured on no app.
+- An app's release is a deploy once it is both registered and live (`isReadyToDeploy`): at that install, or at a
+  registration that comes after it. An app's key is in every copy of the app, so anyone sends any number of made-up
+  installs of any version; a registration takes a `ci` token, which no app holds. So no stranger makes a deploy of a
+  release that never was, which the next real one would be compared with, nor begins the window of one before its release
+  step ran. The cost, stated: from its registration on, made-up installs may begin a release's window before its users
+  have it, as its testers may; and a release whose step never registered it is judged by nothing, which `status` says
+  (`unregistered`).
+- A server's release is a deploy at its first production record or its first production
   `GetServerSettings` naming it, whichever comes first, sent with the `server` key no app holds: a deploy step replaces
-  the release on every instance within minutes, and no tester runs it first.
+  the release on every instance within minutes, and no tester runs it first. An unregistered one is a deploy too, with
+  no commits: who holds that key can write the server's every record, so a registration would keep nobody out.
 - Only `production` counts toward deploys, sessions and rules. A record of any other environment, `debug` or a word
   this server does not know, is stored and judged by nothing.
 - A record's weight is set once, at ingest, from what the record says of itself, so no weight is sent that could
@@ -1332,8 +1346,8 @@ installs.
 
 - A deploy's commit range is the registered commits newer than the previous deploy's commit, of the same service; a
   service's first deploy has none (`unknown(.baseline)`). It is unknown when that
-  commit is not among them (a shallow checkout) or either release was never registered; a late registration fills it
-  in, and a fix declared meanwhile is then brought by that deploy, which judges it at its verdict if it still watches
+  commit is not among them (a shallow checkout) or either release, a server's, was never registered; a late registration
+  fills it in, and a fix declared meanwhile is then brought by that deploy, which judges it at its verdict if it still watches
   (a verdict already given judged no fix, and `status` says it as an `unsettledFix`). A release a later deploy
   replaced adds nothing.
 - **A service's first deploy is a baseline.** Its verdict is `inconclusive(reason: .baseline)` and it opens nothing: on an
@@ -1341,7 +1355,7 @@ installs.
   are found by the daily pass instead (`untracked`, 6.5), which its watching holds back from no subject. A fix it
   brings is judged at its verdict as at any other deploy's (6.5): judging one reads only the window after the deploy,
   which a baseline has.
-- An app's verification first looks an hour after its deploy (at the deploy its release has `liveInstalls` installs),
+- An app's verification first looks an hour after its deploy (at the deploy its release may have no more than `liveInstalls` installs),
   then hourly, and decides when the release has `sessionsToDecide` sampled sessions and every production report of its
   window after is read (a waiting or failed report's crash is not yet counted, and a verdict without it would pass a
   release that crashed; a debug launch's report counts toward no rule, so it holds nothing back), or at
@@ -1588,7 +1602,7 @@ installs.
   deploy that waits for a fix alone, `waitsFor`, as it has had sessions enough and found nothing, and may wait past
   `untrackedWeek`; a group new in a watching deploy's release is left to its next look whatever it waits for, but where
   its last look left a new error out, as then none of its looks opens another, 6.4); only what came from the
-  deploy's minute on is left to it, as what the first installs met before is in none of its windows. No age, install or event count is
+  deploy's minute on is left to it, as what its installs met before is in none of its windows. No age, install or event count is
   waited for: an existing crash is an agent's work as much as a new one, and an agent that finds one install's bad day
   dismisses it. A project has at most `untrackedPerProject` open, crash and hang groups first, then logged errors', then
   operations' (an app that logs many errors would otherwise hold its crashes back), then the most events of the week
@@ -2185,11 +2199,14 @@ What the server or an SDK needs is taken in this order:
     `aGapOfABinaryThatCanBeDeclaredSaysBothWaysOut`.
 13. **Deploys and verification.** The registration route and commit ranges, `Verify` written to section 6.4, the
     verification pass, findings opened by verdicts. Depends on 12. Tests:
-    `aReleaseIsDeployedByThreeProductionInstalls`, `theFirstDeployIsABaseline`, `aNewCrashInTheReleaseIsNewError`,
+    `aRegisteredReleaseIsDeployedByThreeProductionInstalls`, `madeUpSettingsCallsMakeNoDeploy`,
+    `aRegisteredReleaseIsADeployAtTheInstallItLackedAndNotBefore`,
+    `aReleaseRegisteredAfterItsInstallsRanItIsADeployFromThenOn`,
+    `theDeployBeforeARealOneIsNeverAReleaseThatWasNotRegistered`, `theFirstDeployIsABaseline`, `aNewCrashInTheReleaseIsNewError`,
     `aCrashFromATestFlightTesterOpensAFinding`,
     `aRisingGroupIsErrorRate`, `aDoubledCrashRateIsCrashRate`, `aServersClockStandsStillUntilTheTestMovesIt`, `aReleasesFirstLaunchesCountInItsWindowThoughTheMachinesMinuteEndsBetweenThem`,
     `aHaltedRolloutEndsInconclusive`,
-    `aLateRegistrationFillsTheRange`, `noDataIsNeverAPass`, `aReturnInAnOlderDeployStillWatchingOpensNothing`,
+    `anAppsReleaseThatRanUnregisteredIsADeployFromItsRegistrationOn`, `noDataIsNeverAPass`, `aReturnInAnOlderDeployStillWatchingOpensNothing`,
     `anOldBuildWithoutTheFixOpensNoReturn`, `aGroupCrashingInTwoLiveReleasesHasOneFinding`,
     `aRisingGroupWithAnUntrackedFindingHasOneFinding`, `aDeployWithAnUnsymbolicatedCrashInItsWindowCannotPass`,
     `aVerdictInconclusiveForTooFewSessionsStillNamesItsUnsymbolicatedErrors`,
@@ -2229,7 +2246,8 @@ What the server or an SDK needs is taken in this order:
     plain JSON; the iOS e2e app (e2e/ios) and its release step are made. Depends on 7, 16. Tests: `swift test` in
     sdk/swift, the real sender to a harness server, the iOS e2e of section 8.
 19. **The server's status lines and no page.** What no finding holds, decided by `standingStatus` from values, and no
-    page. Depends on 15. Tests: `aProjectThatNeverSentAndOneWithNoDeployAreStatusLines`, `noPageIsServed`,
+    page. Depends on 15. Tests: `aProjectThatNeverSentAndOneWithNoDeployAreStatusLines`,
+    `theStatusNamesTheReleasesThatRunUnregisteredUntilALaterOneIsADeploy`, `noPageIsServed`,
     `aHeadIsAnsweredAsItsGetWithoutTheBody`, `reportsNobodyReadAreStatusLines`,
     `reportsWaitingLessThanTenMinutesAreNoBacklog`, `aSignalIsStaleFromADayOld`,
     `oneUnsymbolicatedErrorOfTheWeekIsAStatusLine`,
