@@ -121,10 +121,12 @@
     // answered: whether the server is left is told by its process below, and this only says why
     let killServer = adb.joined(separator: " ") + " kill-server"
     let ending: String
+    var hasAnswered0 = false
     do {
       let ended = try run(
         "/usr/bin/timeout", [adbLimit] + adb + ["kill-server"], environment: variables, in: folder)
       ending = "\(killServer): \(ended.end) and \"\(ended.text)\""
+      hasAnswered0 = ended.end == .exited(0)
     } catch {
       ending = "\(killServer), run by /usr/bin/timeout: \(error)"
     }
@@ -140,6 +142,14 @@
           wanted: none; fix: kill <pid> for each, and have withEmulator end what it left. The adb server was asked to end \
           by \(ending)
           """)
+      } else if !hasAnswered0 {
+        FileHandle.standardError.write(
+          Data(
+            """
+            withEmulator: the run's adb server was asked to end by \(ending); wanted exited(0). None of what the run \
+            started is left alive, so this fails no test.
+
+            """.utf8))
       }
     } catch {
       faults.append(

@@ -260,6 +260,7 @@
             "server/Sources",
             "server/Tests/AndroidEndToEndTests",
             "sdk/android/build.gradle",
+            "sdk/android/gradle.properties",
             "sdk/android/src/main",
             "sdk/swift/Package.swift",
             "sdk/swift/Sources",
