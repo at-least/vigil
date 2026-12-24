@@ -286,7 +286,14 @@ find -L /proc/$(systemctl show --property=MainPID --value vigil)/fd -maxdepth 1 
 It prints /var/lib/vigil/vigil.db, vigil.db-shm and vigil.db-wal, and at times a file of blobs/, and keeps what it printed. Where
 one of the three is missing, it is given again, as a vigil just started may not have them open yet. Where one is still missing, has
 another path or `(deleted)` after it, or vigil.db is of 0 bytes, vigil may hold the only whole copy: it is not stopped, and "A log
-without its database" comes first. `/proc/0/fd: No such file or directory` says that vigil does not run.
+without its database" comes first.
+
+The look does not show a log that somebody emptied while vigil ran (`>`, `truncate`, a clean-up of a full disk). The stop may then
+break vigil.db, which until then is whole but for its last writes. So vigil is not stopped either:
+`runuser -u vigil -- cat /var/lib/vigil/vigil.db > /root/vigil-emptied-log-$(date -u +%Y%m%dT%H%M%S).db`
+is given at once, and vigil's maintainer is asked, as no way back from there is given here.
+
+`/proc/0/fd: No such file or directory` says that vigil does not run.
 
 ```
 systemctl stop vigil; systemctl show --property=ActiveState,MainPID vigil
@@ -468,24 +475,23 @@ aside. On a new box, Install's steps 1 to 4 and `systemctl enable vigil` come be
 
 The look before a stop printed something else than the three files at their paths; or no vigil runs, and a filled vigil.db-wal or
 -journal is left without its vigil.db. What is done follows from what the look printed: once vigil is stopped, nobody can ask it
-which files it had open. That is in the last /root/vigil-look-<time> that is not empty, which is kept until vigil runs on a whole
-database again.
+which files it had open. That is in the last /root/vigil-look-<time> that is not empty since the vigil that was stopped here was
+started; where no vigil ran there is none, and an older one says nothing. It is kept until vigil runs on a whole database again.
 
 Until the stop nothing is moved or opened, and the box is not restarted. Where the third of the ways below follows, the copy or the
 backup that is to take the database's place is looked for first: what vigil stored since is given up, and each file that the look
-printed as `(deleted)` is gone with the stop, as no way to save one is given here, which nobody tried. With no copy and no backup
-vigil is not stopped, but its maintainer is asked.
+printed as `(deleted)` is gone with the stop, as no way to save one is given here, which nobody tried. With neither, vigil is not
+stopped for the third way, but its maintainer is asked.
 
 Then `systemctl stop vigil`. After it, and until one of these three is done, no program opens any of the files: not `sqlite3`, not
 `vigil-admin`, not a start of vigil. The first that fits is taken:
 
-1. Files were only moved: nothing that the look printed is `(deleted)`, vigil.db is not of 0 bytes, and nothing was put in their
+1. Files were only moved: none of the three is printed as `(deleted)`, vigil.db is not of 0 bytes, and nothing was put in their
    place, a vigil.db-journal neither. Every one that was moved goes back where it was, all of them together. The database is whole
    and nothing is given up. Where no vigil ran, the look printed nothing, and this fits only where whoever moved the files says that
    it was within their disk or while no vigil ran.
-2. The look printed /var/lib/vigil/vigil.db, not `(deleted)` and not of 0 bytes: its log alone was lost. SQLite writes the log into
-   the file at its end; one that was emptied it cannot, and may break the file. A vigil.db-wal that is at the path now, and that the
-   look did not print there, is another file's and is renamed
+2. The look printed /var/lib/vigil/vigil.db, not `(deleted)` and not of 0 bytes: its log alone was lost. A vigil.db-wal that is at
+   the path now, and that the look did not print there, is another file's and is renamed
    (`runuser -u vigil -- mv /var/lib/vigil/vigil.db-wal /var/lib/vigil/lost-wal-$(date -u +%Y%m%dT%H%M%S)`), and so is a
    vigil.db-journal, to lost-journal-<time>.
 3. All else: whatever lies at the path and whatever was moved is kept as it is, unopened. A vigil.db-wal and a vigil.db-journal are

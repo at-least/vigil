@@ -152,7 +152,11 @@ private struct Box {
         cd /
         # or the line of the start before is read
         rm -f "$box/journal"
+        "$box/bin/date" -u +%Y%m%dT%H%M%S > "$box/started"
+        # `reading` names a file that vigil has open, as it has one of blobs/ while it reads it
+        exec 9< "$(cat "$box/reading" 2> /dev/null || echo /dev/null)"
         env -i "${settings[@]}" "$box/opt/vigil/bin/vigil" serve > "$box/journal" 2>&1 < /dev/null &
+        exec 9<&-
         echo $! > "$box/main"
         until grep -qs 'serve: listening' "$box/journal"; do
           kill -0 $! 2> /dev/null || { rm "$box/main"; touch "$box/failed"; cat "$box/journal" >&2; exit 1; }
@@ -326,12 +330,28 @@ private struct Box {
     }.filter { !$0.hasPrefix("blobs/") && !$0.hasSuffix(" \(machine.path)/journal") }.sorted()
   }
 
-  /// The way of "A log without its database" that what the last look kept in /root leads to, and what lies in
-  /// /var/lib/vigil.
+  /// The lines of the look that "A log without its database" goes by: of the last file that is not empty since vigil was
+  /// started, and nil where there is none.
+  func keptLook() throws -> [Substring]? {
+    let text = try run(
+      """
+      for look in root/vigil-look-*; do
+        [ ! -s "$look" ] || [[ "${look#root/vigil-look-}" < "$(cat started)" ]] || last=$look
+      done
+      [ -z "$last" ] || cat "$last"
+      """
+    ).text
+    return text.isEmpty ? nil : text.split(separator: "\n")
+  }
+
+  /// The way of "A log without its database" that what the look kept in /root leads to, and what lies in /var/lib/vigil.
   func wayBack() throws -> WayBack {
-    let kept = try run("cat \"$(ls root/vigil-look-* | tail -n 1)\"").text
-    let lines = kept.split(separator: "\n").filter {
-      $0.contains("/vigil.db") || $0.contains("/lost.db")
+    guard let printed = try keptLook() else {
+      throw HarnessError(description: "no look is kept since vigil was started")
+    }
+    // the three, by their names or by the one that a test moved the first to; the others are of blobs/
+    let lines = printed.filter {
+      $0.contains(/\/(?:vigil\.db|vigil\.db-shm|vigil\.db-wal|lost\.db)(?: \(deleted\))?$/)
     }
     try hold(lines.count, 3, "the files that the look kept")
     // what lies at a name of the three and is none that the look printed was put there
@@ -944,12 +964,14 @@ private struct RunbookCommandsTests {
     let way: WayBack
     /// The line that puts every file that was moved back where it was.
     var movingBack = ":"
-    /// The batches that vigil stores after that, beside the 4 before it, which stand in the log until vigil stops.
+    /// The batches that vigil stores after the look, beside the 4 before it, which stand in the log until vigil stops.
     var storedAfter = 0
     /// Whether vigil was started anew before that and has stored nothing since: its log is then of 0 bytes.
     var isJustStarted = false
-    /// Whether the look at the file alone finds that it is none to go back to, and the third way is taken.
-    var isNoCopy = false
+    /// Whether the look is given once more after the stop, which prints nothing.
+    var isLookedAgain = false
+    /// Whether vigil had a file of blobs/ open that was deleted since.
+    var hasADeletedBlob = false
   }
 
   /// "A log without its database" by what the look printed: each way back is done as the page
@@ -969,11 +991,15 @@ private struct RunbookCommandsTests {
     Loss(
       testDescription: "moved with its log, and put back alone",
       line: "mv vigil.db* ..; mv ../vigil.db .", printed: "/lib/vigil.db-wal", way: .movingBack,
-      movingBack: "mv ../vigil.db-* .", storedAfter: 1),
+      movingBack: "mv ../vigil.db-* .", storedAfter: 1, isLookedAgain: true),
     Loss(
       testDescription: "moved with its log of 0 bytes", line: "mv vigil.db* ..",
       printed: "/lib/vigil.db", way: .movingBack, movingBack: "mv ../vigil.db* .",
       isJustStarted: true),
+    Loss(
+      testDescription: "moved with its log while a file of blobs was read",
+      line: "mv vigil.db* ..; rm blobs/read", printed: "/lib/vigil.db", way: .movingBack,
+      movingBack: "mv ../vigil.db* .", hasADeletedBlob: true),
     // what is wrong here the look does not print
     Loss(
       testDescription: "moved, and another in its place",
@@ -995,15 +1021,17 @@ private struct RunbookCommandsTests {
       testDescription: "log replaced", line: "echo x > new; mv new vigil.db-wal",
       printed: "vigil.db-wal (deleted)", way: .theFileAlone, storedAfter: 1),
     Loss(
-      testDescription: "log emptied", line: "truncate -s 0 vigil.db-wal", printed: "vigil.db-wal",
-      way: .theFileAlone, isNoCopy: true),
-    Loss(
       testDescription: "log deleted, and a journal in its place",
       line: "rm vigil.db-wal; echo x > vigil.db-journal", printed: "vigil.db-wal (deleted)",
       way: .theFileAlone, storedAfter: 1),
   ])
   func aLostDatabaseComesBackByWhatTheLookPrinted(_ loss: Loss) async throws {
     try await withBox { box, key in
+      if loss.hasADeletedBlob {
+        try box.run(
+          "echo body > var/lib/vigil/blobs/read; realpath var/lib/vigil/blobs/read > reading")
+        try box.run("systemctl restart vigil")
+      }
       try await box.store(2, key: key)
       try box.give("Backup", "VACUUM INTO")
       try await box.store(2, key: key)
@@ -1015,21 +1043,22 @@ private struct RunbookCommandsTests {
       let looked = try box.look()
       let isTold = looked.contains { $0.contains(loss.printed) }
       #expect(isTold, "\(looked)")
-      #expect(looked.count == 3)
+      let isBlobTold = looked.contains { $0.hasSuffix("/blobs/read (deleted)") }
+      #expect(isBlobTold == loss.hasADeletedBlob, "\(looked)")
+      #expect(looked.count == (loss.hasADeletedBlob ? 4 : 3))
       #expect(try box.wayBack() == loss.way, "\(looked)")
       try await box.store(loss.storedAfter, key: key)
       try box.give("A stop", "systemctl stop")
+      if loss.isLookedAgain {
+        let again = try box.attempt("A stop", "find -L /proc").text
+        #expect(again.contains("/proc/0/fd"), "\(again)")
+        #expect(try box.wayBack() == loss.way)
+      }
 
       switch loss.way {
       case .movingBack: try box.run("cd var/lib/vigil && \(loss.movingBack)")
-      case .theFileAlone where !loss.isNoCopy: try box.renameTheLogs()
-      case .theFileAlone, .restore:
-        if loss.isNoCopy {
-          let looked = try box.attempt(
-            "Restore", "integrity_check", ["vigil-ready-<time>": "vigil"]
-          ).text
-          #expect(!looked.hasPrefix("ok\n1\n"), "\(looked)")
-        }
+      case .theFileAlone: try box.renameTheLogs()
+      case .restore:
         let atTheStop = try box.lostFiles(in: box.state)
         try box.renameTheLogs()
         // where the file was moved nothing may be left for it to name
@@ -1051,12 +1080,60 @@ private struct RunbookCommandsTests {
     }
   }
 
+  /// A look of a vigil that ran before says nothing of the one that runs now, nor of none.
+  @Test func aLookFromBeforeTheStartOfVigilIsNoneOfItsOwn() async throws {
+    try await withBox { box, _ in
+      try box.requireTheWholeDatabaseOpen()
+      #expect(try box.keptLook() != nil)
+      try box.run("systemctl restart vigil")
+      #expect(try box.keptLook() == nil)
+      let page = try words(of: "RUNBOOK.md")
+      #expect(
+        page.contains(
+          "that is not empty since the vigil that was stopped here was started; where no vigil ran there is none, and an "
+            + "older one says nothing"))
+    }
+  }
+
+  /// A log that is emptied under the running vigil has a hole where its first frames were, and a stop writes that into the
+  /// file as zeros. The look before a stop shows nothing of it.
+  @Test func aCopyOfTheFileBeforeTheStopIsWholeWhereTheLogWasEmptied() async throws {
+    try await withBox { box, key in
+      try await box.store(2, key: key)
+      // the end of vigil writes the log into the file
+      try box.run("systemctl restart vigil")
+      try await box.store(1, key: key)
+      try box.run("truncate -s 0 var/lib/vigil/vigil.db-wal")
+      try await box.store(1, key: key)
+      try box.requireTheWholeDatabaseOpen()
+
+      let command =
+        "runuser -u vigil -- cat /var/lib/vigil/vigil.db > /root/vigil-emptied-log-$(date -u +%Y%m%dT%H%M%S).db"
+      #expect(try words(of: "RUNBOOK.md").contains("`\(command)` is given at once"))
+      #expect(try box.run(box.onThisMachine(command)).end == .exited(0))
+      let copy = try box.run("cd root && echo vigil-emptied-log-*.db").text
+      try box.give(
+        "Restore", "file=",
+        ["<the database's file>": copy.trimmingCharacters(in: .whitespacesAndNewlines)])
+      let ofTheCopy = try box.give("Restore", "integrity_check")
+      #expect(ofTheCopy.hasPrefix("ok\n1\n"), "\(ofTheCopy)")
+      #expect(try box.batches(in: try box.made("ready")) == 2)
+
+      try box.give("A stop", "systemctl stop")
+      let ofTheFile = try box.attempt(
+        "Restore", "integrity_check", ["vigil-ready-<time>": "vigil"]
+      ).text
+      #expect(!ofTheFile.hasPrefix("ok\n"), "\(ofTheFile)")
+      #expect(ofTheFile.contains("malformed"), "\(ofTheFile)")
+    }
+  }
+
   /// The words by which the page decides, and by which `wayBack` does.
   @Test func theThreeWaysStandInTheirOrder() throws {
     let page = try words(of: "RUNBOOK.md")
     var rest = page[...]
     for part in [
-      "The first that fits is taken: 1. Files were only moved: nothing that the look printed is `(deleted)`, vigil.db is not of 0 bytes, and nothing was put in their place",
+      "The first that fits is taken: 1. Files were only moved: none of the three is printed as `(deleted)`, vigil.db is not of 0 bytes, and nothing was put in their place",
       "Every one that was moved goes back where it was, all of them together",
       "2. The look printed /var/lib/vigil/vigil.db, not `(deleted)` and not of 0 bytes",
       "3. All else: whatever lies at the path and whatever was moved is kept as it is, unopened",
