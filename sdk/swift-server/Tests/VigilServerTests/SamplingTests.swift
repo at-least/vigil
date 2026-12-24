@@ -1,4 +1,5 @@
 import Foundation
+import Synchronization
 import Testing
 import Tracing
 import VigilServerWire
@@ -26,6 +27,30 @@ func aCallersTraceIDDecidesNothing(_ traceID: String) {
         sent.allSatisfy { $0.traceID == traceID && $0.sampledAt == rate && $0.origin == shop })
     }
     #expect(draws.count == requests * 2, "one for each request")
+  }
+}
+
+/// The system's generator may take its time, and every logger call and span's end waits for the lock. Here the recorder's
+/// lock is taken once more for each number, for which one drawn under it would wait for ever: the alarm ends that.
+@Test func aNumberIsDrawnBeforeTheLockIsTaken() async {
+  await #expect(processExitsWith: .exitCode(3)) {
+    alarm(10)
+    let drawnBy = Mutex<Recorder?>(nil)
+    let drawn = Mutex(0)
+    let recorder = Recorder(
+      service: shop,
+      draw: {
+        let recorder = drawnBy.withLock { $0 }
+        recorder?.with { _, _ in }
+        drawn.withLock { $0 += 1 }
+        return 0
+      })
+    recorder.with { $0.take(settings(rate: 1), at: $1) }
+    drawnBy.withLock { $0 = recorder }
+    recorder.request(traceparent: "00-\(callersTrace)-00f067aa0ba902b7-00")
+    recorder.request()
+    recorder.log("asked")
+    exit(Int32(drawn.withLock { $0 }))
   }
 }
 

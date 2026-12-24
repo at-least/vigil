@@ -15,8 +15,6 @@ struct LoggedLine: Sendable {
 /// own clock, which never steps back.
 struct Recording: Sendable {
   let service: String
-  /// A number in [0, 1), drawn for each local root that begins here and for each line written in no span.
-  private let draw: @Sendable () -> Double
   private(set) var queue: Queue
   private var settings: HeldSettings?
   private var held = HeldTraces()
@@ -36,12 +34,8 @@ struct Recording: Sendable {
   /// What the held traces and the queue have together, the batch being sent among it.
   var bytes: Int { held.bytes + queue.bytes }
 
-  init(
-    service: String, limit: Int, now: ContinuousClock.Instant,
-    draw: @escaping @Sendable () -> Double
-  ) {
+  init(service: String, limit: Int, now: ContinuousClock.Instant) {
     self.service = service
-    self.draw = draw
     queue = Queue(limit: limit)
     minuteBegan = now
   }
@@ -63,13 +57,15 @@ struct Recording: Sendable {
     given.insert(bootstrap)
   }
 
-  /// A local root of the trace begins, whose sampling this answers: `end` or `leave` is called for it once.
+  /// A local root of the trace begins, whose sampling this answers, by `draw` where it decides: `end` or `leave` is called
+  /// for it once.
   mutating func begin(
-    traceID: String, carried: VigilEntry?, isFlagged: Bool, at now: ContinuousClock.Instant
+    traceID: String, carried: VigilEntry?, isFlagged: Bool, draw: Double,
+    at now: ContinuousClock.Instant
   ) -> Sampling {
     let sampling = VigilServer.sampling(
       carried: carried, isFlagged: isFlagged, running: running.sampling(of: traceID, at: now),
-      service: service, settings: settings(at: now), draw: draw())
+      service: service, settings: settings(at: now), draw: draw)
     running.begin(traceID, sampling, at: now)
     return sampling
   }
@@ -96,14 +92,17 @@ struct Recording: Sendable {
     makeRoom(at: now)
   }
 
-  mutating func log(_ logged: LoggedLine, at now: ContinuousClock.Instant) {
+  /// A line written in no span is sampled by `draw`.
+  mutating func log(_ logged: LoggedLine, draw: Double, at now: ContinuousClock.Instant) {
     hasRecorded = true
     if isClosed { return }
-    record(logged, at: now)
+    record(logged, draw: draw, at: now)
     makeRoom(at: now)
   }
 
-  private mutating func record(_ logged: LoggedLine, at now: ContinuousClock.Instant) {
+  private mutating func record(
+    _ logged: LoggedLine, draw: Double, at now: ContinuousClock.Instant
+  ) {
     let settings = settings(at: now)
     let threshold = settings?.threshold ?? .error
     let errorSite = logged.line.severity.isAtOrAbove(threshold) ? logged.site : nil
@@ -113,7 +112,7 @@ struct Recording: Sendable {
       remember(logged, isSampled: span.sampling.isSampled)
       return
     }
-    let sampledAt = settings.flatMap { draw() < $0.rate ? $0.rate : nil }
+    let sampledAt = settings.flatMap { draw < $0.rate ? $0.rate : nil }
     if let errorSite {
       send(logged.line, errorSite: errorSite, sampledAt: sampledAt, at: now)
     } else if sampledAt != nil {
@@ -272,6 +271,8 @@ struct Recording: Sendable {
 final class Recorder: Sendable {
   private let recording: Mutex<Recording>
   let now: @Sendable () -> ContinuousClock.Instant
+  /// A number in [0, 1), drawn for each local root that begins here and for each line.
+  private let draw: @Sendable () -> Double
 
   init(
     service: String, limit: Int = maxRecorderBytes,
@@ -279,8 +280,24 @@ final class Recorder: Sendable {
     draw: @escaping @Sendable () -> Double = { Double.random(in: 0..<1) }
   ) {
     self.now = now
-    recording = Mutex(
-      Recording(service: service, limit: limit, now: now(), draw: draw))
+    self.draw = draw
+    recording = Mutex(Recording(service: service, limit: limit, now: now()))
+  }
+
+  /// A local root of the trace begins, whose sampling this answers. Its number is drawn before the lock is taken, for which
+  /// every logger call waits, so one is drawn too where an entry or a running request decides.
+  func begin(traceID: String, carried: VigilEntry?, isFlagged: Bool) -> Sampling {
+    let draw = draw()
+    return with {
+      $0.begin(traceID: traceID, carried: carried, isFlagged: isFlagged, draw: draw, at: $1)
+    }
+  }
+
+  /// Its number is drawn before the lock is taken too, and for a line in a span, whose trace is sampled already, for
+  /// nothing.
+  func log(_ logged: LoggedLine) {
+    let draw = draw()
+    with { $0.log(logged, draw: draw, at: $1) }
   }
 
   func with<Answer: Sendable>(

@@ -46,7 +46,7 @@ struct VigilLogHandler: LogHandler {
       site: API.ServerSite(
         fileID: event.file, function: event.function, line: Int(clamping: event.line)),
       span: ServiceContext.current?.localSpan)
-    recorder.with { $0.log(line, at: $1) }
+    recorder.log(line)
   }
 }
 

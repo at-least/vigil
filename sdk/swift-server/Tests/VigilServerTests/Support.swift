@@ -51,7 +51,7 @@ final class Draws: Sendable {
   }
 }
 
-/// A recorder on `clock` that holds `answer`, every root and every line in no span that it samples by itself drawn `draw`.
+/// A recorder on `clock` that holds `answer`, each root and each line drawn `draw`.
 func makeRecorder(
   _ answer: API.ServerSettings? = settings(), clock: Clock = Clock(), draw: Double = 0.999,
   limit: Int = maxRecorderBytes
@@ -144,8 +144,7 @@ extension Recorder {
     _ message: String, _ severity: API.ServerSeverity = .info, line: Int = 1,
     in context: ServiceContext? = nil
   ) {
-    let call = logged(message, severity, line: line, in: context)
-    with { $0.log(call, at: $1) }
+    log(logged(message, severity, line: line, in: context))
   }
 }
 
