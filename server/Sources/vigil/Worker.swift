@@ -229,9 +229,12 @@ private func journal(_ outcome: VerifyOutcome) {
   case .failed(let deploy, let error):
     journal(VerifyFailed(deploy: deploy.rawValue, error: error))
   case .looked(let one):
-    guard case .decide(let verdict, let evidence) = one.look else {
+    guard case .decide(let verdict, let evidence, let found) = one.look else {
       if !one.opened.isEmpty {
-        journal(FoundAtOnce(deploy: one.deploy.rawValue, findings: one.opened.map(\.rawValue)))
+        journal(
+          FoundAtOnce(
+            deploy: one.deploy.rawValue, findings: one.opened.map(\.rawValue),
+            leftOut: one.leftOut))
       }
       return
     }
@@ -240,7 +243,7 @@ private func journal(_ outcome: VerifyOutcome) {
         deploy: one.deploy.rawValue, verdict: verdict,
         before: evidence.before.units.sampled, after: evidence.after.units.sampled,
         of: evidence.service,
-        regressions: evidence.regressions.count,
+        regressions: found.count, leftOut: one.leftOut,
         unsymbolicated: evidence.unsymbolicated.errors, pendingReports: evidence.pendingReports,
         findings: one.opened.map(\.rawValue)))
   }
@@ -312,6 +315,13 @@ struct FoundAtOnce: JournalEvent {
   var msg = "verify: found"
   var deploy: Int64
   var findings: [Int64]
+  /// The new errors it saw that no finding names.
+  var leftOut: Int
+
+  enum CodingKeys: String, CodingKey {
+    case msg, deploy, findings
+    case leftOut = "left_out"
+  }
 }
 
 struct VerifyFailed: JournalEvent {
@@ -334,6 +344,8 @@ struct VerdictLine: JournalEvent {
   /// Of a server: whether its window was a whole day its release served, on which alone volume is judged.
   var holdsAWholeDay: Bool?
   var regressions: Int
+  /// Those of them that no finding names.
+  var leftOut: Int
   /// The release's errors in the window that made no group.
   var unsymbolicated: Int
   /// The release's production reports in the window still to be read at the verdict.
@@ -342,6 +354,7 @@ struct VerdictLine: JournalEvent {
 
   enum CodingKeys: String, CodingKey {
     case msg, deploy, verdict, regressions, unsymbolicated, findings
+    case leftOut = "left_out"
     case beforeSessionsSampled = "before_sessions_sampled"
     case afterSessionsSampled = "after_sessions_sampled"
     case beforeRootOperationsSampled = "before_root_operations_sampled"
@@ -352,11 +365,13 @@ struct VerdictLine: JournalEvent {
 
   init(
     deploy: Int64, verdict: Verdict, before: Sampled, after: Sampled, of service: JudgedService,
-    regressions: Int, unsymbolicated: Int, pendingReports: Int, findings: [Int64]
+    regressions: Int, leftOut: Int, unsymbolicated: Int, pendingReports: Int,
+    findings: [Int64]
   ) {
     self.deploy = deploy
     self.verdict = verdict
     self.regressions = regressions
+    self.leftOut = leftOut
     self.unsymbolicated = unsymbolicated
     self.pendingReports = pendingReports
     self.findings = findings

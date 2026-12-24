@@ -113,7 +113,7 @@ func standingLines(_ tx: ReadTx, of projects: [DeployedProject], now: Timestamp)
           name: service.name, lastBatchAt: service.lastBatchAt, hasDeploy: newest != nil,
           unsymbolicatedWeek: try tx.unsymbolicated(service: service.id, minutes: week).map {
             UnsymbolicatedWeek(
-              $0.errors, lastMinute: $0.lastMinute,
+              errors: $0.errors, missing: $0.missing, lastMinute: $0.lastMinute,
               newestUnreadable: try tx.newestReportOfAnUnreadableFile(
                 service: service.id, since: week.lowerBound),
               gaps: missingFiles(gaps, of: service.name))

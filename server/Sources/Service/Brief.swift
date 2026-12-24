@@ -46,15 +46,14 @@ private func finding(_ id: FindingID, _ tx: ReadTx) throws -> Brief? {
     of deploy: DeployID? = nil, finding subject: (FindingSubject) -> Bool
   ) throws -> Look? {
     for line in log.reversed() {
-      let (evidence, looked): (Evidence, DeployID)
+      let (evidence, found, looked): (Evidence, Regression, DeployID)
       switch line.entry {
-      case .opened(let its, let deploy), .recurred(let its, let deploy):
-        (evidence, looked) = (its, deploy)
-      case .openedUntracked, .note, .moved: continue
+      case .opened(let its, let regression, let deploy),
+        .recurred(let its, let regression?, let deploy):
+        (evidence, found, looked) = (its, regression, deploy)
+      case .recurred(_, nil, _), .openedUntracked, .note, .moved: continue
       }
-      guard deploy == nil || deploy == looked,
-        let found = evidence.regressions.first(where: { subject($0.subject) })
-      else { continue }
+      guard deploy == nil || deploy == looked, subject(found.subject) else { continue }
       return Look(deploy: try existing(looked), evidence: evidence, found: found)
     }
     return nil
@@ -234,7 +233,7 @@ private func finding(_ id: FindingID, _ tx: ReadTx) throws -> Brief? {
 
 private func deployNamed(by entry: FindingLogEntry) -> DeployID? {
   switch entry {
-  case .opened(_, let deploy), .recurred(_, let deploy): deploy
+  case .opened(_, _, let deploy), .recurred(_, _, let deploy): deploy
   case .moved(let state): state.verifiedBy
   case .openedUntracked, .note: nil
   }

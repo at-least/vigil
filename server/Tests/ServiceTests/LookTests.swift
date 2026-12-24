@@ -1,7 +1,9 @@
 import Blobs
 import Domain
+import Findings
 import Foundation
 import Testing
+import Verify
 import VigilHarness
 
 @testable import Service
@@ -44,3 +46,110 @@ private let hour: Int64 = 3_600_000_000
       ])
   }
 }
+
+/// An app's key is in every copy of the app, so a stranger makes any number of groups new in a release: a look of them all
+/// opens as many findings as a rule has room for, those with the most events, and what it writes, each log entry and the
+/// verdict's list among it, stays small.
+@Test func aLookOverThousandsOfNewErrorsOpensAFewAndWritesLittle() async throws {
+  try await withFolder { folder in
+    let path = folder.appending(path: "vigil.db").path
+    try await Store.make(at: path)
+    let groups = 5_000
+    let firstLook = now.adding(hour)
+    func opened() async throws -> Service {
+      Service(store: try await Store(path: path), blobs: Blobs(root: folder))
+    }
+    /// Looks at what is due at `time`, and answers with it the bytes it wrote: the log of the writes is empty as a
+    /// database opens, and holds each page written since.
+    func looked(at time: Timestamp) async throws -> (one: LookedAt, bytes: Int) {
+      let service = try await opened()
+      var looks: [LookedAt] = []
+      try await service.verifyDue(now: time) { outcome in
+        if case .looked(let one) = outcome { looks.append(one) }
+      }
+      let bytes = try Data(contentsOf: URL(filePath: path + "-wal")).count
+      await service.store.close()
+      return (try #require(looks.count == 1 ? looks[0] : nil), bytes)
+    }
+    let made = try await opened()
+    let deploy = try await made.store.write { tx in
+      _ = try tx.insertProject(slug: "shop")
+      let ios = try tx.ensureService(project: shop, name: "ios").id
+      let before = try tx.release(service: ios, version: "1", build: "", debugIDs: [])
+      let baseline = try tx.makeDeploy(of: before, at: now.adding(-24 * hour))
+      try tx.setVerification(
+        .decided(verdict: .inconclusive(reason: .baseline), evidence: nothingSeen, found: .nothing),
+        of: baseline)
+      let release = try tx.release(service: ios, version: "2", build: "", debugIDs: [])
+      let deploy = try tx.makeDeploy(of: release, at: now)
+      for id in 1...groups {
+        let group = try tx.group(
+          service: ios, fingerprint: "f\(id)", title: "t", outcome: .loggedError, release: release)
+        // the last made have the most events
+        _ = try tx.countErrors(
+          id, in: group, release: release, instance: "i", launch: nil, at: now)
+      }
+      return deploy
+    }
+    await made.store.close()
+    let mostFirst = (1...Int64(groups)).reversed()
+
+    let first = try await looked(at: firstLook)
+    #expect(first.one.opened.count == maxNamedOfARule)
+    #expect(first.one.leftOut == groups - maxNamedOfARule)
+    // a page or two for each finding, its log entry and their indexes
+    #expect(first.bytes < 100_000, "\(first.bytes)")
+
+    // the next look has no room for another, and the daily pass takes those with the most events left
+    let next = try await looked(at: firstLook.adding(hour))
+    #expect(next.one.opened.isEmpty)
+    #expect(next.one.leftOut == groups - maxNamedOfARule)
+    #expect(next.bytes < 20_000, "\(next.bytes)")
+    let service = try await opened()
+    try await service.dailyPass(now: firstLook.adding(2 * hour)) { _ in }
+    let named = try await service.store.read { tx in
+      try (1...Int64(maxNamedOfARule + untrackedPerProject)).map {
+        try tx.finding(FindingID(rawValue: $0))?.subject
+      }
+    }
+    let rules =
+      Array(repeating: GroupRule.newError, count: maxNamedOfARule)
+      + Array(repeating: .untracked, count: untrackedPerProject)
+    let mostNamed = zip(mostFirst, rules).map {
+      FindingSubject.group(id: GroupID(rawValue: $0), rule: $1)
+    }
+    #expect(named == mostNamed)
+    await service.store.close()
+
+    let verdict = try await looked(at: now.adding(adoptionDeadline))
+    #expect(verdict.one.opened.isEmpty)
+    let ended = try await opened()
+    let verification = try await ended.store.read { tx in
+      try tx.newestDeploy(of: ServiceID(rawValue: 1))?.verification
+    }
+    await ended.store.close()
+    guard case .decided(.regressed, _, let found) = verification else {
+      Issue.record("deploy \(deploy) is \(String(describing: verification))")
+      return
+    }
+    #expect(
+      found.counts == [
+        RuleCount(
+          rule: .newError, found: groups,
+          leftOut: groups - maxNamedOfARule - untrackedPerProject)
+      ])
+    #expect(found.regressions.count == maxListedRegressions)
+    // those a finding names first, by their ids
+    let listed = found.regressions.prefix(rules.count).map(\.subject)
+    let withAFinding = mostFirst.prefix(rules.count).reversed().map {
+      FindingSubject.group(id: GroupID(rawValue: $0), rule: .newError)
+    }
+    #expect(listed == withAFinding)
+    #expect(verdict.bytes < 60_000, "\(verdict.bytes)")
+  }
+}
+
+private let nothingSeen = Evidence(
+  service: .app, lookedAt: now, before: Exposure(units: .whole(0), crashed: .whole(0)),
+  after: Exposure(units: .whole(0), crashed: .whole(0)), unitsToDecide: Sampled(records: 100),
+  unsymbolicated: .none, pendingReports: 0)

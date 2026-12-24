@@ -214,7 +214,7 @@ extension WriteTx {
   func makeDeploy(of release: ReleaseID, at now: Timestamp) throws -> DeployID {
     let deploy = try insertDeploy(
       of: release, at: now, range: .unknown(reason: .notRegistered),
-      verification: .watching(nextLookAt: firstLook(deployedAt: now), waitsFor: []))
+      verification: .made(firstLookAt: firstLook(deployedAt: now)))
     try setRange(range(try read.rangeInputs(of: deploy)), of: deploy)
     return deploy
   }

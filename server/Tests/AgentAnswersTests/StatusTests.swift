@@ -14,7 +14,7 @@ private func side(_ sessions: Int, crashed: Int = 0, errors: Int = 0, failed: Do
 }
 
 private func deploy(
-  version: String = "2.0", _ verification: Verification = .watching(nextLookAt: now, waitsFor: []),
+  version: String = "2.0", _ verification: Verification = .made(firstLookAt: now),
   previousWithin: Timestamp? = nil,
   before: ComparedDeploy.Side = side(1_000, crashed: 5, errors: 10),
   after: ComparedDeploy.Side = side(400, crashed: 40, errors: 100),
@@ -157,7 +157,7 @@ func aClientsTextInTheStatusEndsNoFieldAndBeginsNoLine(crafted: String) throws {
   let place = StatusPlace(project: "shop", service: "api")
   let library = DebugID(kind: .elf, id: "c0ffee")
   let week = UnsymbolicatedWeek(
-    Unsymbolicated(errors: 2, missing: [library]), lastMinute: now.minute - 1,
+    errors: 2, missing: [library], lastMinute: now.minute - 1,
     newestUnreadable: nil, gaps: [library])
   let quarter = try #require(SamplingRate(rawValue: 0.25))
   func past(_ held: Double?) -> StatusLine {
@@ -205,47 +205,67 @@ func aClientsTextInTheStatusEndsNoFieldAndBeginsNoLine(crafted: String) throws {
 
 /// What a look over 60 sessions sampled after the deploy found.
 private func evidence(
-  _ unsymbolicated: Unsymbolicated, _ found: [Regression] = [], pendingReports: Int = 0,
-  before: Int = 500
+  _ unsymbolicated: Unsymbolicated, pendingReports: Int = 0, before: Int = 500
 ) -> Evidence {
   Evidence(
     service: .app, lookedAt: now, before: Exposure(units: .whole(before), crashed: .whole(0)),
     after: Exposure(units: .whole(60), crashed: .whole(0)),
     unitsToDecide: Sampled(records: 100),
-    regressions: found, unsymbolicated: unsymbolicated, pendingReports: pendingReports)
+    unsymbolicated: unsymbolicated, pendingReports: pendingReports)
 }
 
 /// Why a verdict is what it is, or when the deploy is looked at next, in the server's own words.
 @Test func eachVerdictSaysWhyItIsWhatItIs() {
   func decided(
-    _ verdict: Verdict, _ found: [Regression] = [], unsymbolicated: Unsymbolicated = .none,
+    _ verdict: Verdict, _ found: [RuleCount] = [], unsymbolicated: Unsymbolicated = .none,
     pendingReports: Int = 0
   ) -> Verification {
     .decided(
       verdict: verdict,
-      evidence: evidence(unsymbolicated, found, pendingReports: pendingReports))
+      evidence: evidence(unsymbolicated, pendingReports: pendingReports),
+      found: Found(regressions: [], counts: found))
   }
-  func new(_ group: Int64) -> Regression {
-    .newError(
-      group: GroupID(rawValue: group), events: WholeCount(problems: 1), over: Estimated(weight: 60))
-  }
-  let crashes = Regression.crashRate(
-    service: ServiceID(rawValue: 1),
-    risen: Risen(
-      before: .zero, after: Sampled(records: 1), expected: Expected(count: 0),
-      unsmoothed: Expected(count: 0), over: Sampled(records: 60)))
   let lacked = Unsymbolicated(errors: 3, missing: [DebugID(kind: .elf, id: "c0ffee")])
   let why: [(Verification, String)] = [
-    (.watching(nextLookAt: now, waitsFor: []), "watching", "next look 2026-12-10T21:59:00Z"),
+    (.made(firstLookAt: now), "watching", "next look 2026-12-10T21:59:00Z"),
     (
-      .watching(nextLookAt: now, waitsFor: [FindingID(rawValue: 4), FindingID(rawValue: 7)]),
+      .watching(
+        nextLookAt: now, waitsFor: [FindingID(rawValue: 4), FindingID(rawValue: 7)],
+        newErrorsLeftOut: 0),
       "watching",
       "next look 2026-12-10T21:59:00Z, held back to judge the fixes of findings 4, 7"
     ),
+    (
+      .watching(nextLookAt: now, waitsFor: [], newErrorsLeftOut: 280), "watching",
+      "next look 2026-12-10T21:59:00Z; no finding names newError:280: the daily pass opens those that go on, a few at a "
+        + "time, and vigil groups --project shop --service ios lists them"
+    ),
     (decided(.pass), "pass", "-"),
     (
-      decided(.regressed, [new(1), crashes, new(2)]),
-      "regressed", "found crashRate:1,newError:2"
+      decided(
+        .regressed,
+        [
+          RuleCount(rule: .newError, found: 2, leftOut: 0),
+          RuleCount(rule: .crashRate, found: 1, leftOut: 0),
+        ]), "regressed", "found crashRate:1,newError:2"
+    ),
+    (
+      decided(
+        .regressed,
+        [
+          RuleCount(rule: .newError, found: 300, leftOut: 280),
+          RuleCount(rule: .errorRate, found: 21, leftOut: 1),
+          RuleCount(rule: .failureRate, found: 22, leftOut: 2),
+          RuleCount(rule: .duration, found: 23, leftOut: 3),
+          RuleCount(rule: .volume, found: 20, leftOut: 0),
+        ]), "regressed",
+      "found duration:23,errorRate:21,failureRate:22,newError:300,volume:20; "
+        + "no finding names errorRate:1,newError:280: the daily pass opens those that go on, a few at a time, and vigil "
+        + "groups --project shop --service ios lists them; "
+        + "no finding names failureRate:2: the daily pass opens those that go on, a few at a time, and vigil operations "
+        + "--project shop --service ios lists them; "
+        + "no finding names duration:3: nothing opens one later, and vigil operations --project shop --service ios lists "
+        + "them"
     ),
     (
       decided(.inconclusive(reason: .baseline)), "inconclusive",
@@ -260,7 +280,8 @@ private func evidence(
     ),
     (
       .decided(
-        verdict: .inconclusive(reason: .tooFewBefore), evidence: evidence(.none, before: 40)),
+        verdict: .inconclusive(reason: .tooFewBefore), evidence: evidence(.none, before: 40),
+        found: .nothing),
       "inconclusive",
       "40 before it of the 100 sessions sampled a comparison needs"
     ),
@@ -291,7 +312,7 @@ private func evidence(
   let files = (1...5).map { DebugID(kind: .elf, id: "file\($0)") }
   func line(awaiting gaps: [DebugID], unreadable: ReportID? = nil) -> String {
     let week = UnsymbolicatedWeek(
-      Unsymbolicated(errors: 7, missing: files), lastMinute: now.minute - 1,
+      errors: 7, missing: files, lastMinute: now.minute - 1,
       newestUnreadable: unreadable,
       gaps: gaps)
     let answer = text([.unsymbolicated(StatusPlace(project: "shop", service: "api"), week)], [])
@@ -305,7 +326,7 @@ private func evidence(
       + "as many as a brief holds")
   // some missing and some not, however few
   let two = UnsymbolicatedWeek(
-    Unsymbolicated(errors: 7, missing: [files[0], files[1]]), lastMinute: now.minute - 1,
+    errors: 7, missing: [files[0], files[1]], lastMinute: now.minute - 1,
     newestUnreadable: nil, gaps: [files[1]])
   let fewer = text([.unsymbolicated(StatusPlace(project: "shop", service: "api"), two)], [])
   #expect(fewer.contains(#" "elf file2","elf file1" "#), "\(fewer)")
@@ -356,7 +377,8 @@ private func row(_ deploy: ComparedDeploy) -> [String] {
 /// Counts are swept after `keptDays`, and a deploy never: beside a time before it that is not all there it is compared
 /// with nothing, and nothing of it is said to have moved.
 @Test func aDeployWhoseTimeBeforeIsNotKeptIsNotCompared() {
-  var old = deploy(.decided(verdict: .pass, evidence: evidence(.none)), previousWithin: now)
+  var old = deploy(
+    .decided(verdict: .pass, evidence: evidence(.none), found: .nothing), previousWithin: now)
   old.comparison = nil
   let shop = ProjectStatus(slug: "shop", services: [service(newest: old)])
   let answer = text([], [shop])
@@ -374,7 +396,7 @@ private func row(_ deploy: ComparedDeploy) -> [String] {
 @Test func aTimeBeforeThatHoldsAnotherDeploySaysSo() {
   let row = row(
     deploy(
-      .decided(verdict: .pass, evidence: evidence(.none)),
+      .decided(verdict: .pass, evidence: evidence(.none), found: .nothing),
       previousWithin: now.adding(-3_600_000_000)))
   #expect(
     row.dropFirst(10).joined(separator: " ")

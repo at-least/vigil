@@ -250,7 +250,7 @@ let launch = ReportLaunch(
           _ = try tx.insertDeploy(
             of: try tx.release(service: service, version: version, build: "", debugIDs: []), at: at,
             range: .unknown(reason: .notRegistered),
-            verification: .watching(nextLookAt: at.adding(3_600_000_000), waitsFor: []))
+            verification: .made(firstLookAt: at.adding(3_600_000_000)))
         }
         return (
           try tx.read.dueDeploys(now: later, limit: 10).map { try tx.read.dueDeploy($0) },
@@ -277,10 +277,10 @@ let launch = ReportLaunch(
       let second = try tx.release(service: service, version: "2", build: "2", debugIDs: [])
       _ = try tx.insertDeploy(
         of: first, at: now, range: .unknown(reason: .baseline),
-        verification: .watching(nextLookAt: now, waitsFor: []))
+        verification: .made(firstLookAt: now))
       _ = try tx.insertDeploy(
         of: second, at: now, range: .known(commits: [CommitSHA(rawValue: "4c17")]),
-        verification: .watching(nextLookAt: now, waitsFor: []))
+        verification: .made(firstLookAt: now))
     }
     let rows = try await store.storedValues(
       ["id", "release_id", "at", "previous_id", "range", "verification"],
@@ -290,12 +290,12 @@ let launch = ReportLaunch(
         [
           "INTEGER 1", "INTEGER 1", "INTEGER 1796939940123456", "NULL",
           #"TEXT {"unknown":{"reason":"baseline"}}"#,
-          #"TEXT {"watching":{"nextLookAt":1796939940123456,"waitsFor":[]}}"#,
+          #"TEXT {"watching":{"newErrorsLeftOut":0,"nextLookAt":1796939940123456,"waitsFor":[]}}"#,
         ],
         [
           "INTEGER 2", "INTEGER 2", "INTEGER 1796939940123456", "INTEGER 1",
           #"TEXT {"known":{"commits":["4c17"]}}"#,
-          #"TEXT {"watching":{"nextLookAt":1796939940123456,"waitsFor":[]}}"#,
+          #"TEXT {"watching":{"newErrorsLeftOut":0,"nextLookAt":1796939940123456,"waitsFor":[]}}"#,
         ],
       ])
   }
@@ -1089,6 +1089,7 @@ let launch = ReportLaunch(
           "CORRELATED", "SEARCH finding_log USING INDEX finding_log_by_finding (finding_id=?)",
           "CORRELATED",
           "SEARCH error_minutes USING INDEX sqlite_autoindex_error_minutes_1 (group_id=?)",
+          "CORRELATED", "SEARCH findings USING COVERING INDEX findings_by_group (<expr>=?)",
         ]
       ),
       (
@@ -1552,16 +1553,20 @@ func crashRate(_ service: ServiceID) -> Regression {
     let evidence = Evidence(
       service: .app, lookedAt: now, before: Exposure(units: .whole(0), crashed: .whole(0)),
       after: Exposure(units: .whole(0), crashed: .whole(0)),
-      unitsToDecide: Sampled(records: 100), regressions: written, unsymbolicated: .none,
+      unitsToDecide: Sampled(records: 100), unsymbolicated: .none,
       pendingReports: 0)
-    let verification = Verification.decided(verdict: .regressed, evidence: evidence)
+    let verification = Verification.decided(
+      verdict: .regressed, evidence: evidence,
+      found: Found(
+        regressions: written,
+        counts: LookRule.allCases.map { RuleCount(rule: $0, found: 2, leftOut: 1) }))
     let (findings, release) = try await store.write { tx in
       _ = try tx.insertProject(slug: "a")
       _ = try tx.ensureService(project: project, name: "ios")
       let release = try tx.release(service: service, version: "1", build: "1", debugIDs: [])
       let deploy = try tx.insertDeploy(
         of: release, at: now, range: .unknown(reason: .baseline),
-        verification: .watching(nextLookAt: now, waitsFor: []))
+        verification: .made(firstLookAt: now))
       // whose service is a group's finding's
       let made = try tx.group(
         service: service, fingerprint: "f", title: "t", outcome: .crash, release: release)
@@ -1569,7 +1574,7 @@ func crashRate(_ service: ServiceID) -> Regression {
       try tx.setVerification(verification, of: deploy)
       let findings = try written.map {
         try tx.openFinding(
-          project: project, regression: $0, deploy: deploy, verdict: evidence, by: "vigil", at: now)
+          project: project, regression: $0, deploy: deploy, look: evidence, by: "vigil", at: now)
       }
       return (findings, release)
     }
@@ -1581,7 +1586,7 @@ func crashRate(_ service: ServiceID) -> Regression {
         (try tx.finding(id), try tx.findingLog(id).map(\.entry))
       }
       #expect(finding?.evidence == .regression(regression, deploy: DeployID(rawValue: 1)))
-      #expect(log == [.opened(evidence, deploy: DeployID(rawValue: 1))])
+      #expect(log == [.opened(evidence, found: regression, deploy: DeployID(rawValue: 1))])
     }
   }
 }
@@ -1593,7 +1598,7 @@ func crashRate(_ service: ServiceID) -> Regression {
     let evidence = Evidence(
       service: .app, lookedAt: now, before: Exposure(units: .whole(0), crashed: .whole(0)),
       after: Exposure(units: .whole(0), crashed: .whole(0)),
-      unitsToDecide: Sampled(records: 100), regressions: [], unsymbolicated: .none,
+      unitsToDecide: Sampled(records: 100), unsymbolicated: .none,
       pendingReports: 0)
     let fix = CommitSHA(rawValue: "c9c9c9c9c9c9c9c9c9c9c9c9c9c9c9c9c9c9c9c9")
     // the look's groups, each as `<id> <whether it was verified>`, where these findings are the only ones, oldest first
@@ -1607,7 +1612,7 @@ func crashRate(_ service: ServiceID) -> Regression {
           "UPDATE releases SET commits = \(try storedJSON(registered)) WHERE id = 2")
         for (found, state) in findings {
           let finding = try tx.openFinding(
-            project: project, regression: found, deploy: DeployID(rawValue: 1), verdict: evidence,
+            project: project, regression: found, deploy: DeployID(rawValue: 1), look: evidence,
             by: "vigil", at: now)
           if state == .open { continue }
           try tx.move(
@@ -1705,7 +1710,7 @@ func crashRate(_ service: ServiceID) -> Regression {
     let evidence = Evidence(
       service: .app, lookedAt: now, before: Exposure(units: .whole(0), crashed: .whole(0)),
       after: Exposure(units: .whole(0), crashed: .whole(0)),
-      unitsToDecide: Sampled(records: 100), regressions: [], unsymbolicated: .none,
+      unitsToDecide: Sampled(records: 100), unsymbolicated: .none,
       pendingReports: 0)
     let read = try await store.write { tx in
       _ = try tx.insertProject(slug: "a")
@@ -1735,7 +1740,7 @@ func crashRate(_ service: ServiceID) -> Regression {
           by: "vigil", at: now)
         let byRate = try tx.openFinding(
           project: project,
-          regression: crashRate(service), deploy: DeployID(rawValue: 1), verdict: evidence,
+          regression: crashRate(service), deploy: DeployID(rawValue: 1), look: evidence,
           by: "vigil", at: now)
         for finding in [byGroup, byRate] {
           try tx.move(
@@ -1791,7 +1796,7 @@ func crashRate(_ service: ServiceID) -> Regression {
       }
       let deploy = try tx.insertDeploy(
         of: release, at: now, range: .unknown(reason: .baseline),
-        verification: .watching(nextLookAt: now, waitsFor: []))
+        verification: .made(firstLookAt: now))
       return try tx.read.crashGroups(ofReleaseOf: deploy, limit: 10).map(\.title)
     }
     #expect(listed == ["crash", "hang"])
@@ -1805,7 +1810,7 @@ func crashRate(_ service: ServiceID) -> Regression {
     let evidence = Evidence(
       service: .app, lookedAt: now, before: Exposure(units: .whole(0), crashed: .whole(0)),
       after: Exposure(units: .whole(0), crashed: .whole(0)),
-      unitsToDecide: Sampled(records: 100), regressions: [], unsymbolicated: .none,
+      unitsToDecide: Sampled(records: 100), unsymbolicated: .none,
       pendingReports: 0)
     let settled = try await store.write { tx in
       _ = try tx.insertProject(slug: "a")
@@ -1813,7 +1818,7 @@ func crashRate(_ service: ServiceID) -> Regression {
       let group = GroupID(rawValue: 1)
       let finding = try tx.openFinding(
         project: project, regression: newError(group), deploy: DeployID(rawValue: 1),
-        verdict: evidence, by: "vigil", at: now)
+        look: evidence, by: "vigil", at: now)
       try tx.standFor(
         .regression(errorRate(group), deploy: DeployID(rawValue: 2)), finding: finding)
       return try (1...3).map { try tx.read.hasSettled(finding, by: DeployID(rawValue: $0)) }
@@ -1962,7 +1967,7 @@ func crashRate(_ service: ServiceID) -> Regression {
         try tx.insertDeploy(
           of: try tx.release(service: service, version: "\(minute)", build: "", debugIDs: []),
           at: now.adding(minute * 60_000_000), range: .unknown(reason: .notRegistered),
-          verification: .watching(nextLookAt: now, waitsFor: []))
+          verification: .made(firstLookAt: now))
       }
       return try made.map { try tx.read.dueDeploy($0).watched.replacedAt }
     }
@@ -2089,7 +2094,7 @@ func crashRate(_ service: ServiceID) -> Regression {
     let evidence = Evidence(
       service: .app, lookedAt: now, before: Exposure(units: .whole(0), crashed: .whole(0)),
       after: Exposure(units: .whole(0), crashed: .whole(0)),
-      unitsToDecide: Sampled(records: 100), regressions: [], unsymbolicated: .none,
+      unitsToDecide: Sampled(records: 100), unsymbolicated: .none,
       pendingReports: 0)
     try await store.write { tx in
       _ = try tx.insertProject(slug: "a")
@@ -2098,10 +2103,10 @@ func crashRate(_ service: ServiceID) -> Regression {
       let second = try tx.release(service: service, version: "2", build: "2", debugIDs: [])
       _ = try tx.insertDeploy(
         of: first, at: now, range: .unknown(reason: .baseline),
-        verification: .watching(nextLookAt: now, waitsFor: []))
+        verification: .made(firstLookAt: now))
       _ = try tx.insertDeploy(
         of: second, at: now, range: .unknown(reason: .notRegistered),
-        verification: .watching(nextLookAt: now, waitsFor: []))
+        verification: .made(firstLookAt: now))
       let group = try tx.group(
         service: service, fingerprint: "f", title: "t", outcome: .crash, release: first)
       let new = try tx.group(
@@ -2137,29 +2142,38 @@ func crashRate(_ service: ServiceID) -> Regression {
       #expect(
         try held() == ["pay": true, otherOperations: false, "group 1": true, "group 2": true])
       try tx.setVerification(
-        .watching(nextLookAt: now, waitsFor: [FindingID(rawValue: 1)]), of: DeployID(rawValue: 2))
+        .watching(nextLookAt: now, waitsFor: [FindingID(rawValue: 1)], newErrorsLeftOut: 0),
+        of: DeployID(rawValue: 2))
       // a group new in its release is opened by its next look, with the commits that may have brought it
       #expect(
         try held() == ["pay": false, otherOperations: false, "group 1": false, "group 2": true])
+      // but by none where its last look had no room for them all, whatever else it is yet to judge
+      try tx.setVerification(
+        .watching(nextLookAt: now, waitsFor: [], newErrorsLeftOut: 1), of: DeployID(rawValue: 2))
+      #expect(
+        try held() == ["pay": true, otherOperations: false, "group 1": true, "group 2": false])
+      try tx.setVerification(
+        .watching(nextLookAt: now, waitsFor: [FindingID(rawValue: 1)], newErrorsLeftOut: 0),
+        of: DeployID(rawValue: 2))
 
       _ = try tx.openFinding(
         project: project,
         regression: .duration(
           operation: OperationName(service: service, name: "pay"), p95BeforeMicroseconds: 100_000,
           p95AfterMicroseconds: 400_000, runs: Sampled(records: 500)),
-        deploy: DeployID(rawValue: 1), verdict: evidence, by: "vigil", at: now)
+        deploy: DeployID(rawValue: 1), look: evidence, by: "vigil", at: now)
       #expect(try held()["pay"] == false)
       // what came before its deploy's minute is in none of its windows, so no verdict is left to judge it
       try tx.db.execute("UPDATE deploys SET at = \(now.adding(60_000_000).rawValue) WHERE id = 2")
       #expect(try held()["group 2"] == false)
-      try tx.setVerification(.watching(nextLookAt: now, waitsFor: []), of: DeployID(rawValue: 2))
+      try tx.setVerification(.made(firstLookAt: now), of: DeployID(rawValue: 2))
       let heldByTheWait = try held().filter(\.value).keys.sorted()
       #expect(heldByTheWait.isEmpty)
       // nor is one judged by a deploy that has decided
       try tx.db.execute("UPDATE deploys SET at = \(now.rawValue) WHERE id = 2")
       #expect(try held()["group 2"] == true)
       try tx.setVerification(
-        .decided(verdict: .pass, evidence: evidence), of: DeployID(rawValue: 2))
+        .decided(verdict: .pass, evidence: evidence, found: .nothing), of: DeployID(rawValue: 2))
       let heldByTheDecided = try held().filter(\.value).keys.sorted()
       #expect(heldByTheDecided.isEmpty)
       let failures = FindingSubject.operation(service: service, name: "pay", rule: .failureRate)
@@ -2236,7 +2250,7 @@ func crashRate(_ service: ServiceID) -> Regression {
         releases.append(release)
         _ = try tx.insertDeploy(
           of: release, at: now, range: .unknown(reason: .notRegistered),
-          verification: .watching(nextLookAt: now, waitsFor: []))
+          verification: .made(firstLookAt: now))
         let group = try tx.group(
           service: service, fingerprint: version, title: "t", outcome: .crash, release: release)
         for (minute, count) in [(-1, 3), (0, 40), (9, 500)] as [(Int64, Int)] {
@@ -2249,10 +2263,10 @@ func crashRate(_ service: ServiceID) -> Regression {
         _ = try tx.openFinding(
           project: project,
           regression: newError(group), deploy: DeployID(rawValue: Int64(releases.count)),
-          verdict: Evidence(
+          look: Evidence(
             service: .app, lookedAt: now, before: Exposure(units: .whole(0), crashed: .whole(0)),
             after: Exposure(units: .whole(0), crashed: .whole(0)),
-            unitsToDecide: Sampled(records: 100), regressions: [], unsymbolicated: .none,
+            unitsToDecide: Sampled(records: 100), unsymbolicated: .none,
             pendingReports: 0), by: "vigil", at: now)
       }
       let newest = try #require(try tx.read.newestDeploy(of: ios))

@@ -203,7 +203,9 @@ private func statusAnswer(_ status: ServerStatus, asked: String?, shortened: [St
     sentence: (
       name: "verdict_why",
       words: { service in
-        service.1.newest.map { deployWords($0, project: service.0) } ?? "-"
+        service.1.newest.map {
+          deployWords($0, project: service.0, service: service.1.name)
+        } ?? "-"
       }
     )
   ) { "\($0) of \(services.count) services shown" + unshown }
@@ -269,46 +271,55 @@ private func share(_ count: Double, of units: Counted) -> String? {
 func verdictWord(_ verification: Verification) -> String {
   switch verification {
   case .watching: "watching"
-  case .decided(.pass, _): "pass"
-  case .decided(.regressed, _): "regressed"
-  case .decided(.inconclusive, _): "inconclusive"
+  case .decided(.pass, _, _): "pass"
+  case .decided(.regressed, _, _): "regressed"
+  case .decided(.inconclusive, _, _): "inconclusive"
   }
 }
 
 /// What a deploy's verdict rests on, and that the time compared with holds another deploy of the service.
-private func deployWords(_ deploy: ComparedDeploy, project: String) -> String {
-  let verdict = verdictWords(deploy.verification, project: project)
+private func deployWords(_ deploy: ComparedDeploy, project: String, service: String) -> String {
+  let verdict = verdictWords(deploy.verification, project: project, service: service)
   guard let previous = deploy.previousWithin, deploy.comparison != nil else { return verdict }
   let both = "a holds the deploy before it too, at \(shown(previous))"
   return verdict == "-" ? both : "\(verdict); \(both)"
 }
 
 /// When a deploy is looked at next, or why its verdict is what it is and what it could not see; `-` for nothing to add.
-func verdictWords(_ verification: Verification, project: String) -> String {
+func verdictWords(_ verification: Verification, project: String, service: String) -> String {
   let evidence: Evidence
   var words: [String] = []
   switch verification {
-  case .watching(let next, let waitsFor):
-    return "next look \(shown(next))"
-      + (waitsFor.isEmpty
-        ? ""
-        : ", held back to judge the fixes of findings \(waitsFor.map { String($0.rawValue) }.joined(separator: ", "))")
-  case .decided(let verdict, let found):
-    evidence = found
-    if !found.regressions.isEmpty {
-      words.append("found " + byRule(found.regressions.map(\.subject)))
+  case .watching(let next, let waitsFor, let newErrorsLeftOut):
+    words.append(
+      "next look \(shown(next))"
+        + (waitsFor.isEmpty
+          ? ""
+          : ", held back to judge the fixes of findings \(waitsFor.map { String($0.rawValue) }.joined(separator: ", "))")
+    )
+    if newErrorsLeftOut > 0 {
+      words += leftOutWords([(.newError, newErrorsLeftOut)], project: project, service: service)
+    }
+    return words.joined(separator: "; ")
+  case .decided(let verdict, let seen, let found):
+    evidence = seen
+    if !found.counts.isEmpty {
+      words.append("found " + ruleCounts(found.counts.map { ($0.rule.rawValue, $0.found) }))
+      words += leftOutWords(
+        found.counts.filter { $0.leftOut > 0 }.map { ($0.rule, $0.leftOut) },
+        project: project, service: service)
     }
     if case .inconclusive(let reason) = verdict {
-      let have = found.after.units.sampled.records
-      let need = "\(found.unitsToDecide.records) \(found.service.kind.units) sampled"
+      let have = seen.after.units.sampled.records
+      let need = "\(seen.unitsToDecide.records) \(seen.service.kind.units) sampled"
       switch reason {
       case .baseline: words.append("the service's first deploy, compared with nothing")
       case .noData: words.append("nothing sampled in its window")
       case .deadline: words.append("its window ended at \(have) of the \(need) it needs")
       case .tooFewBefore:
         words.append(
-          "\(found.before.units.sampled.records) before it of the "
-            + "\(leastToCompare(of: found.service.kind).records) \(found.service.kind.units) sampled a comparison needs"
+          "\(seen.before.units.sampled.records) before it of the "
+            + "\(leastToCompare(of: seen.service.kind).records) \(seen.service.kind.units) sampled a comparison needs"
         )
       case .unsymbolicated: break
       }
@@ -326,17 +337,34 @@ func verdictWords(_ verification: Verification, project: String) -> String {
   return words.isEmpty ? "-" : words.joined(separator: "; ")
 }
 
-/// How many of each rule.
-private func byRule(_ subjects: [FindingSubject]) -> String {
-  var counts: [(rule: String, count: Int)] = []
-  for rule in subjects.map(ruleWord) {
-    if let index = counts.firstIndex(where: { $0.rule == rule }) {
-      counts[index].count += 1
-    } else {
-      counts.append((rule, 1))
-    }
+/// How many of what a deploy found no finding names, by what becomes of them: the daily pass finds a group and an
+/// operation that fails, and nothing after the verdict one that is slower or reached less.
+private func leftOutWords(
+  _ leftOut: [(rule: LookRule, count: Int)], project: String, service: String
+) -> [String] {
+  func call(_ tool: String) -> String {
+    "vigil \(tool) --project \(project) --service \(service)"
   }
-  return ruleCounts(counts)
+  let ways: [(rules: [LookRule], what: String)] = [
+    (
+      [.newError, .errorReturned, .errorRate],
+      "the daily pass opens those that go on, a few at a time, and \(call("groups")) lists them"
+    ),
+    (
+      [.failureRate],
+      "the daily pass opens those that go on, a few at a time, and \(call("operations")) lists them"
+    ),
+    (
+      [.duration, .volume, .crashRate],
+      "nothing opens one later, and \(call("operations")) lists them"
+    ),
+  ]
+  return ways.compactMap { way in
+    let ofIt = leftOut.filter { way.rules.contains($0.rule) }
+    return ofIt.isEmpty
+      ? nil
+      : "no finding names \(ruleCounts(ofIt.map { ($0.rule.rawValue, $0.count) })): \(way.what)"
+  }
 }
 
 /// `crashRate:1,newError:2`, by the rules' names wherever a line counts them.

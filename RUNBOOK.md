@@ -629,12 +629,15 @@ compares them with the server's events.
 - `worker: not read` (`report`, `reason`): a report that will not be read, and why (a case of `Unresolved` in
   server/Sources/Domain/Report.swift). `neverEnded` is one whose readings ended vigil, each said by `worker: reading did not end`.
 - `worker: deleted meanwhile` (`report`): its project was deleted, or the sweep took it, before its read.
-- `verify: found` (`deploy`, `findings`): a look opened findings before its verdict.
+- `verify: found` (`deploy`, `findings`, `left_out`): a look opened findings before its verdict; `left_out` how many new
+  errors it saw that no finding names, as a rule has room for `maxNamedOfARule`: the daily pass takes them, and `vigil
+  status` says the number of the last look.
 - `verdict` (`deploy`, `verdict`, `before_sessions_sampled`?, `after_sessions_sampled`?,
-  `before_root_operations_sampled`?, `after_root_operations_sampled`?, `holds_a_whole_day`?, `regressions`,
+  `before_root_operations_sampled`?, `after_root_operations_sampled`?, `holds_a_whole_day`?, `regressions`, `left_out`,
   `unsymbolicated`, `pending_reports`, `findings`): a deploy decided, on the sessions sampled of an app or the root
   operations sampled of a server. A server's says whether its window was a whole day its release served, as an
   operation's volume is judged on such a day alone;
+  `regressions` is how many its rules found, and `left_out` how many of them no finding names;
   `pending_reports` the window's production reports still to be read at the verdict (waiting, or a failed read due
   again; none the worker gave up on, `worker: not read`), whose crashes are in none of its counts,
   so it verifies no fix.
@@ -704,7 +707,8 @@ WHERE r.service_id = ? GROUP BY r.id;
 
 5. Every deploy of a project, as `vigil status` has each service's newest alone: why it got its verdict, or when its
    next look is, its commit range and the findings its looks opened (`verification` holds
-   `decided.verdict` and `decided.evidence`: service, before, after, regressions, unitsToDecide, unsymbolicated, pendingReports); the
+   `decided.verdict`, `decided.evidence`, what it compared, and `decided.found`: how many each rule found, how many of them
+   no finding names, and the first `maxListedRegressions` themselves); the
    journal's `verdict` line says the same:
 
 ```sql

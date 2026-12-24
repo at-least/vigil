@@ -141,8 +141,8 @@ enum FindingEvidence: Codable {           // what opened it, with the rate it wa
   case untracked(Untracked)                // the daily pass: the subject's week
 }
 enum FindingLogEntry: Codable {
-  case opened(Evidence, deploy: DeployID), openedUntracked(Untracked), note(String), moved(FindingState),
-    recurred(Evidence, deploy: DeployID)
+  case opened(Evidence, found: Regression, deploy: DeployID), openedUntracked(Untracked), note(String),
+    moved(FindingState), recurred(Evidence, found: Regression?, deploy: DeployID)
 }
 ```
 
@@ -176,10 +176,10 @@ not with its traffic, and its rate is lowered where they grow past what a day sh
 `rowsPastBudget`). The reads that `eachQueryReadsItsRowsThroughAnIndex` lists, of the agents' queries, of a deploy's
 look and of the daily pass, each seek what grows with a service's days in an index by what they ask (a service, a group,
 a name, a trace, a time), so their cost is those rows and never the table's. The findings, of which a fault has a few and
-an event none, are gone through whole where a read asks of many groups or names: once for all the groups of a look, and
-once for the groups and once for the operations of each project in the daily pass. A look then asks for the newest finding
-of each regression's subject: a group's it seeks in an index, and for an operation's or a crash rate's it goes through
-them all again.
+an event none, are gone through whole where a read asks of many groups or names: once for all the groups of a look, once
+for the operations of a verdict that found one of them worse, and once for the groups and once for the operations of each
+project in the daily pass. A look then asks for the newest finding of each subject it settles, of which a rule has few:
+a group's it seeks in an index, and for an operation's or a crash rate's it goes through them all again.
 
 - `projects(id, slug UNIQUE)`, `ingest_keys(key, project_id, kind, created_at)` (`kind` `app` or `server`; `key list` names the newest of each),
   `api_tokens(name, hash, scope, created_at)`
@@ -650,8 +650,8 @@ no quote.
   is one or two sentences, as every session holds them all; how an answer is read (`readingAnswers`) is said once, in
   what MCP's initialize answers and in the CLI's help.
 - **`status`**, the first call of a session: for each project and service, its newest deploy against the time before it
-  (the verdict with why it is what it is, the exposure, the crash rate of an app, the error and failure rates, and the
-  `maxMovedOperations` operations whose failures or p95 moved most, a guess, measured on no app), the open findings by
+  (the verdict with why it is what it is and how many of what its looks found no finding names, the exposure, the crash
+  rate of an app, the error and failure rates, and the `maxMovedOperations` operations whose failures or p95 moved most, a guess, measured on no app), the open findings by
   rule, and the server's own status. The two sides are the last of the deploy's window and as many minutes just before
   the deploy, `comparedWindow` of each at most (`comparedMinutes`; a guess, measured on no app): an app's whole window
   is weeks of every operation's minutes, read at each session's start. The verdict is of the whole window, and the head
@@ -1353,6 +1353,22 @@ installs.
   a deploy decide later; waiting dilutes the early bias, since a crash ends a session at once and a healthy one ends
   when the user leaves. The window before is as long as the window after, over the service's other releases. A halted
   rollout ends inconclusive at the deadline unless a rule found a regression. No data is `inconclusive`, never `pass`.
+- **A look opens a bounded number of findings.** An app's key is in every copy of the app, so anyone makes groups, in a
+  release of their choosing, and operations up to `maxOperationNames`; and an honest release with hundreds of new errors
+  has one or two causes. So a look opens findings of a rule's subjects until `maxNamedOfARule` of those the rule found
+  have one, those it counted most first (`Settling`). A subject that a finding names already meets it whatever its count,
+  and is one of that number, so the deploy's next look opens none of those left out: it counts them, as `status` says.
+  A group left out, and an operation whose failures were, is the daily pass's, which opens a few at a time, and takes the
+  release's new groups from then on though the deploy still watches (6.5). The cost, stated: such a finding names no
+  suspect commit until a look of the deploy sees its subject again. Nothing opens a finding of a slower operation that was
+  left out, or of one reached less: the verdict counts it, and `status` names the tool that lists the operations.
+  `crash_rate` has one subject a service, and `error_returned` those alone whose fix a deploy verified, so neither leaves
+  one out.
+- What a look compared is stored with each finding it opens and each it logs a recurrence on, beside the one regression of
+  that finding's subject (`FindingLogEntry`). The list of all that a verdict found is stored once, with the deploy, up to
+  `maxListedRegressions` of them (`Found`), with how many each rule found and how many it left out. The symbol files that
+  the window's unsymbolicated errors lacked are named up to `maxMissingListed`, and counted. So a look writes a few pages,
+  however many groups it saw.
 - A server's window after ends at `serverWindow`, one day's cycle of its traffic, or at the service's next deploy,
   whichever comes first, and it decides there and not before, however many root operations it has: its night and its day
   differ, and the next release replaces it on every instance within minutes. Its looks before that open the findings of
@@ -1568,8 +1584,9 @@ installs.
   deploy, no baseline, has yet to judge (that verdict judges it, with the deploy's commits as suspects, and would open a
   second finding of the subject; a baseline's verdict opens nothing, so its watching holds nothing back; nor does a
   deploy that waits for a fix alone, `waitsFor`, as it has had sessions enough and found nothing, and may wait past
-  `untrackedWeek`, though a group new in its release is left to its next look); only what came from the deploy's minute
-  on is left to it, as what the first installs met before is in none of its windows. No age, install or event count is
+  `untrackedWeek`; a group new in a watching deploy's release is left to its next look whatever it waits for, but where
+  its last look left a new error out, as then none of its looks opens another, 6.4); only what came from the
+  deploy's minute on is left to it, as what the first installs met before is in none of its windows. No age, install or event count is
   waited for: an existing crash is an agent's work as much as a new one, and an agent that finds one install's bad day
   dismisses it. A project has at most `untrackedPerProject` open, crash and hang groups first, then logged errors', then
   operations' (an app that logs many errors would otherwise hold its crashes back), then the most events of the week
@@ -2189,6 +2206,9 @@ What the server or an SDK needs is taken in this order:
 15. **The daily run.** Untracked, the stale fix, the sweep, the watchdog. Depends on 14. Tests:
     `aGroupNoFindingNamedOpensOneOnTheDailyPass`, `untrackedKeepsThreeOpenPerProject`,
     `aBaselinesGroupsOpenUntrackedFindingsWithoutWaitingForItsVerdict`,
+    `aLookOverThousandsOfNewErrorsOpensAFewAndWritesLittle`, `aRuleOpensTheMostCountedWhileItHasRoom`,
+    `aProblemIsHeldBackOnlyByADeployYetToJudgeIt`,
+    `onePassLooksAtTheLongestDueDeploysAndTheNextPassAtTheRest`,
     `anUntrackedGroupWaitsWhileANonBaselineDeployWatchesIt`, `aStaleFixSaysWhichDeploysHeldItAndWhyNoneSettledIt`,
     `theSweepDeletesAReportPastRetention`, `theSweepKeepsWhatAVerificationReads`,
     `whatADailyPassDidIsJournaledThoughItStopsAfterIt`, `aVerdictIsJournaledThoughALaterLookEndsThePass`,

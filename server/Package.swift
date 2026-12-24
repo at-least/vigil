@@ -123,7 +123,7 @@ let package = Package(
       name: "ServiceTests",
       dependencies: [
         "AgentAnswers", "Service", "Store", "Blobs", "Findings", "Ingest", "Reports", "Budget",
-        "Domain", "VigilHarness",
+        "Domain", "Verify", "VigilHarness",
       ],
       swiftSettings: strict),
     .target(name: "Tools", dependencies: ["Domain", "Findings"], swiftSettings: strict),

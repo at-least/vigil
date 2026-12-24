@@ -8,8 +8,10 @@ public import Verify
 public struct LookedAt: Equatable, Sendable {
   public var deploy: DeployID
   public var look: Look
-  /// The findings its verdict opened.
+  /// The findings it opened.
   public var opened: [FindingID]
+  /// How many of the regressions it found no finding names (`maxNamedOfARule`).
+  public var leftOut: Int
 }
 
 /// What one due deploy's look did.
@@ -144,30 +146,56 @@ private func lookAt(_ deploy: DueDeploy, now: Timestamp, tx: WriteTx) throws -> 
       after: minutes.after)
   }
   let look = look(deploy.watched, now: now, windows: windows)
-  let evidence: Evidence
+  let (evidence, found) =
+    switch look {
+    case .wait(_, let evidence, let found), .decide(_, let evidence, let found): (evidence, found)
+    }
+  let settling = try settling(found, of: deploy, groups: groups, tx: tx)
   switch look {
-  case .wait(let next, let found):
+  case .wait(let next, _, _):
+    // it finds new and returned errors alone, and a returned one has the finding it was verified by
     try tx.setVerification(
-      .watching(nextLookAt: next, waitsFor: mayDecide ? waitsFor : []), of: deploy.id)
-    evidence = found
-  case .decide(let verdict, let decided):
-    try tx.setVerification(.decided(verdict: verdict, evidence: decided), of: deploy.id)
-    evidence = decided
+      .watching(
+        nextLookAt: next, waitsFor: mayDecide ? waitsFor : [],
+        newErrorsLeftOut: settling.leftOut.count), of: deploy.id)
+  case .decide(let verdict, _, _):
+    try tx.setVerification(
+      .decided(verdict: verdict, evidence: evidence, found: settling.asFound), of: deploy.id)
   }
   // before the regressions: one of a fault whose fix this verdict verifies is a finding of its own, where logged on the
   // fixed one it would go with it
   if case .decide = look {
     for fix in fixes {
-      try judge(fix, of: deploy, evidence: evidence, now: now, tx: tx)
+      try judge(fix, of: deploy, evidence: evidence, found: found, now: now, tx: tx)
     }
   }
   var opened: [FindingID] = []
-  for regression in evidence.regressions {
+  for regression in settling.named {
     if let finding = try settle(regression, of: deploy, evidence: evidence, now: now, tx: tx) {
       opened.append(finding)
     }
   }
-  return LookedAt(deploy: deploy.id, look: look, opened: opened)
+  return LookedAt(
+    deploy: deploy.id, look: look, opened: opened, leftOut: settling.leftOut.count)
+}
+
+/// Which of a look's regressions meet a finding or open one, by what the findings name.
+private func settling(
+  _ found: [Regression], of deploy: DueDeploy, groups: [GroupWindowCount], tx: WriteTx
+) throws -> Settling {
+  // lookup: asked of each regression alone
+  let namedGroups = Set(groups.filter(\.isNamed).map(\.group))
+  let namedOperations =
+    found.contains { if case .operation = $0.subject { true } else { false } }
+    ? try tx.read.namedOperations(of: deploy.serviceID) : []
+  return Settling(found) { regression in
+    switch regression.subject {
+    case .group(let group, _): namedGroups.contains(group)
+    case .operation: namedOperations.contains { $0.isOfTheSameFault(as: regression.subject) }
+    // a service has one, so its rule always has room for it
+    case .crashRate: false
+    }
+  }
 }
 
 /// What a look's regression does to the findings of its subject: an open or fixed one notes it, a verified one is
@@ -179,7 +207,7 @@ private func settle(
   let found = FindingEvidence.regression(regression, deploy: deploy.id)
   func open() throws -> FindingID {
     try tx.openFinding(
-      project: deploy.projectID, regression: regression, deploy: deploy.id, verdict: evidence,
+      project: deploy.projectID, regression: regression, deploy: deploy.id, look: evidence,
       by: vigil, at: now)
   }
   guard
@@ -201,9 +229,11 @@ private func settle(
   case .openFinding:
     return try open()
   case .logRecurrence:
-    try tx.log(.recurred(evidence, deploy: deploy.id), on: newest.id, by: vigil, at: now)
+    try tx.log(
+      .recurred(evidence, found: regression, deploy: deploy.id), on: newest.id, by: vigil, at: now)
   case .reopen:
-    try tx.log(.recurred(evidence, deploy: deploy.id), on: newest.id, by: vigil, at: now)
+    try tx.log(
+      .recurred(evidence, found: regression, deploy: deploy.id), on: newest.id, by: vigil, at: now)
     // a later dismissal holds at the rate it reopened at
     try tx.standFor(found, finding: newest.id)
     try tx.move(newest.id, to: .open, by: vigil, at: now)
@@ -248,13 +278,14 @@ private func broughtFixes(
 
 /// Judges a fix this deploy brought on its decided window after.
 private func judge(
-  _ fix: BroughtFix, of deploy: DueDeploy, evidence: Evidence, now: Timestamp, tx: WriteTx
+  _ fix: BroughtFix, of deploy: DueDeploy, evidence: Evidence, found: [Regression],
+  now: Timestamp, tx: WriteTx
 ) throws {
   let finding = fix.finding
   let state: FindingState
   let judgment = judgeFix(
     of: finding.subject, evidence: finding.evidence, outcome: finding.groupOutcome, by: deploy.id,
-    seen: evidence, held: fix.seen)
+    seen: evidence, found: found, held: fix.seen)
   switch judgment {
   case .waiting: return
   case .verified: state = fix.fix.verified(byDeploy: deploy.id, at: now)
@@ -262,7 +293,10 @@ private func judge(
     state = fix.fix.recurred()
     // an earlier look may have logged it with a new or returned error
     if try !tx.read.hasSettled(finding.id, by: deploy.id) {
-      try tx.log(.recurred(evidence, deploy: deploy.id), on: finding.id, by: vigil, at: now)
+      let ofItsFault = found.first { $0.subject.isOfTheSameFault(as: finding.subject) }
+      try tx.log(
+        .recurred(evidence, found: ofItsFault, deploy: deploy.id), on: finding.id, by: vigil,
+        at: now)
     }
   }
   try tx.move(finding.id, to: state, by: vigil, at: now)

@@ -314,9 +314,8 @@ func counted(sampled: Int, estimated: Double) -> Counted {
       seen: Evidence(
         service: .app, lookedAt: now, before: Exposure(units: .whole(0), crashed: .whole(0)),
         after: Exposure(units: .whole(100), crashed: .whole(0)),
-        unitsToDecide: Sampled(records: 100),
-        regressions: again.map { [$0] } ?? [], unsymbolicated: .none, pendingReports: 0),
-      held: seen(runs(100)))
+        unitsToDecide: Sampled(records: 100), unsymbolicated: .none, pendingReports: 0),
+      found: again.map { [$0] } ?? [], held: seen(runs(100)))
   }
   #expect(judged(found, found: nil) == .waiting)
   #expect(judged(found, found: failureRate(after: 2, expected: 1)) == .recurred)
@@ -378,7 +377,7 @@ func judgeFix(_ found: FindingEvidence, _ operation: OperationCounts, sessions: 
     seen: Evidence(
       service: .app, lookedAt: now, before: Exposure(units: .whole(0), crashed: .whole(0)),
       after: Exposure(units: .whole(sessions), crashed: .whole(0)),
-      unitsToDecide: Sampled(records: 100), regressions: [], unsymbolicated: .none,
+      unitsToDecide: Sampled(records: 100), unsymbolicated: .none,
       pendingReports: 0), subject: seen(operation))
 }
 
@@ -533,7 +532,7 @@ func judgeFix(_ found: FindingEvidence, _ operation: OperationCounts, sessions: 
   let few = Evidence(
     service: .app, lookedAt: now, before: Exposure(units: .whole(0), crashed: .whole(0)),
     after: Exposure(units: .whole(50), crashed: .whole(0)),
-    unitsToDecide: minSessions, regressions: [], unsymbolicated: .none, pendingReports: 0)
+    unitsToDecide: minSessions, unsymbolicated: .none, pendingReports: 0)
   func judged(_ events: Int) -> FixJudgment {
     judgeFix(
       fixRule(of: logged, outcome: .loggedError), seen: few,
@@ -632,7 +631,7 @@ func judgeFix(
     seen: Evidence(
       service: .app, lookedAt: now, before: Exposure(units: .whole(0), crashed: .whole(0)),
       after: after,
-      unitsToDecide: Sampled(records: 100), regressions: [],
+      unitsToDecide: Sampled(records: 100),
       unsymbolicated: Unsymbolicated(errors: unsymbolicated, missing: []),
       pendingReports: pendingReports),
     subject: SubjectSeen(groupEvents: WholeCount(problems: groupEvents)))
@@ -689,9 +688,9 @@ func decidedDeploy(
         service: .app, lookedAt: hours(looked),
         before: Exposure(units: .whole(0), crashed: .whole(0)),
         after: Exposure(units: sessions, crashed: .whole(0)),
-        unitsToDecide: Sampled(records: 100), regressions: [],
+        unitsToDecide: Sampled(records: 100),
         unsymbolicated: Unsymbolicated(errors: unsymbolicated, missing: []),
-        pendingReports: pendingReports)))
+        pendingReports: pendingReports), found: .nothing))
 }
 
 @Test func eachDeployThatHeldAFixSaysWhyItSettledNothing() {
@@ -710,7 +709,7 @@ func decidedDeploy(
         9, registered: 2, looked: 4, sessions: .whole(280), unsymbolicated: 4, pendingReports: 3),
       FixDeploy(
         deploy: DeployID(rawValue: 7), registeredAt: hours(9),
-        verification: .watching(nextLookAt: hours(10), waitsFor: [])),
+        verification: .made(firstLookAt: hours(10))),
     ], rule: .anyEvent, declaredAt: hours(1))
   #expect(
     unsettled == [
@@ -908,7 +907,7 @@ func judged(_ found: Regression, _ window: [OriginSeen], holdsAWholeDay: Bool = 
     seen: Evidence(
       service: .app, lookedAt: now, before: Exposure(units: .whole(0), crashed: .whole(0)),
       after: Exposure(units: .whole(2_000), crashed: .whole(0)), unitsToDecide: minSessions,
-      regressions: [], unsymbolicated: .none, pendingReports: 0),
+      unsymbolicated: .none, pendingReports: 0),
     subject: SubjectSeen(
       operation: runs(ran, failed: failed), origins: window, holdsAWholeDay: holdsAWholeDay))
 }
@@ -1058,11 +1057,11 @@ func day(_ sampled: Int, weight: Double, origin: Int64 = 1, leastRate: Double? =
       service: .server(day), lookedAt: hours(4),
       before: Exposure(units: .whole(2_000), crashed: .whole(0)),
       after: Exposure(units: .whole(2_000), crashed: .whole(0)),
-      unitsToDecide: Sampled(records: 1_000), regressions: [], unsymbolicated: .none,
+      unitsToDecide: Sampled(records: 1_000), unsymbolicated: .none,
       pendingReports: 0)
     let held = FixDeploy(
       deploy: DeployID(rawValue: 3), registeredAt: hours(2),
-      verification: .decided(verdict: .pass, evidence: evidence))
+      verification: .decided(verdict: .pass, evidence: evidence, found: .nothing))
     #expect(unsettledFix([held], rule: rule, declaredAt: hours(1)).map(\.why) == [why])
   }
 }

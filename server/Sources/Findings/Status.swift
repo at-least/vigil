@@ -62,14 +62,16 @@ public struct UnsymbolicatedWeek: Equatable, Sendable {
   /// When the newest of them is as old as `untrackedWeek`.
   public var endsAt: Timestamp
 
-  /// The errors of `week`, the last of them in `lastMinute`, where the release step's gaps still name `gaps`.
+  /// The `errors`, the last of them in `lastMinute`, that lacked the symbol files `missing`, sorted, where the release
+  /// step's gaps still name `gaps`.
   public init(
-    _ week: Unsymbolicated, lastMinute: Int64, newestUnreadable: ReportID?, gaps: [DebugID]
+    errors: Int, missing: [DebugID], lastMinute: Int64, newestUnreadable: ReportID?,
+    gaps: [DebugID]
   ) {
-    errors = week.errors
+    self.errors = errors
     self.newestUnreadable = newestUnreadable
-    awaited = week.missing.filter(gaps.contains)
-    settled = week.missing.filter { !gaps.contains($0) }
+    awaited = missing.filter(gaps.contains)
+    settled = missing.filter { !gaps.contains($0) }
     endsAt = Timestamp(rawValue: (lastMinute + 1) * 60_000_000).adding(untrackedWeek)
   }
 }

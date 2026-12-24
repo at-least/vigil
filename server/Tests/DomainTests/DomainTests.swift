@@ -413,3 +413,11 @@ let at = Timestamp(rawValue: 1_765_400_000_000_000)
     }
   }
 }
+
+/// An app's key is enough to send errors that lack any number of files, and each look stores what it compared.
+@Test func aLookNamesTheFirstFilesItsErrorsLackedAndCountsTheRest() {
+  let files = (0..<maxMissingListed + 5).map { DebugID(kind: .elf, id: "\(100 + $0)") }
+  let lacked = Unsymbolicated(errors: 30, missing: files)
+  #expect(lacked.missing == Listed(Array(files.prefix(maxMissingListed)), of: files.count))
+  #expect(Unsymbolicated(errors: 1, missing: [files[0]]).missing == [files[0]])
+}

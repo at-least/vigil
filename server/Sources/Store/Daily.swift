@@ -11,7 +11,7 @@ public struct GroupWeek: Equatable, Sendable {
   public var units: Counted
   /// A crash, a hang or a logged error.
   public var outcome: Outcome
-  /// It has events in a release whose deploy, no baseline, may yet open a finding of it (`isYetToJudge`).
+  /// It has events in a release whose deploy, no baseline, may yet open a finding of it (`isYetToJudge`, `isYetToOpenItsNew`).
   public var isJudgedByAWatchingDeploy: Bool
 }
 
@@ -25,10 +25,16 @@ public struct Swept: Equatable, Sendable {
 }
 
 /// Whether a row of `deploys` has a verdict to come that may find something: one that holds its verdict back for a fix
-/// alone (`waitsFor`) has had sessions enough and found nothing, and may wait past the week the daily pass reads. A
-/// group new in its release is its own all the same: its next look opens it, with the commits that may have brought it.
+/// alone (`waitsFor`) has had sessions enough and found nothing, and may wait past the week the daily pass reads.
 let isYetToJudge: SQL = """
   json_array_length(deploys.verification, '$.watching.waitsFor') = 0
+  """
+
+/// Whether a row of `deploys` may yet open a group new in its release: its next look does, with the commits that may have
+/// brought it, whatever the verdict waits for, but where its last look left one out, as then none of its looks opens
+/// another (`maxNamedOfARule`).
+let isYetToOpenItsNew: SQL = """
+  json_extract(deploys.verification, '$.watching.newErrorsLeftOut') = 0
   """
 
 /// The minute a deploy's window after begins at. An app's release is a deploy at its third install, so what the first two met
@@ -46,8 +52,8 @@ func unnamedGroupsQuery(project: ProjectID, minutes: ClosedRange<Int64>) -> SQL 
   EXISTS (SELECT 1 FROM error_minutes JOIN deploys ON deploys.release_id = error_minutes.release_id
   WHERE error_minutes.group_id = groups.id AND deploys.previous_id IS NOT NULL
   AND error_minutes.minute >= \(sql: firstMinuteJudged)
-  AND (\(sql: isYetToJudge) OR (groups.first_release_id = deploys.release_id
-  AND \(sql: isWatching)))) AS judged
+  AND CASE WHEN groups.first_release_id = deploys.release_id THEN \(sql: isYetToOpenItsNew)
+  ELSE \(sql: isYetToJudge) END) AS judged
   FROM week JOIN groups ON groups.id = week.group_id
   WHERE groups.id NOT IN (SELECT json_extract(subject, '$.group.id') FROM findings
   WHERE json_extract(subject, '$.group.id') IS NOT NULL)

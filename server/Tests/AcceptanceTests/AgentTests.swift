@@ -240,9 +240,17 @@ func newErrors(
 
 @Test func theWorkListPagesByItsCursor() async throws {
   try await withFolder { folder in
-    let agent = try await newErrors(
-      folder, exits: (0..<51).map { javaCrash(pid: Int32($0 + 1), message: "x", method: "m\($0)") })
+    let agent = try await newErrors(folder, exits: [javaCrash(pid: 1, message: "x")])
     try await withServer(in: folder, clockOffsetSeconds: 2 * hourSeconds) { server in
+      // more than any look opens
+      try command([
+        "sqlite3", "-bail", server.folder.appending(path: "vigil.db").path,
+        """
+        WITH RECURSIVE more(id) AS (SELECT 2 UNION ALL SELECT id + 1 FROM more WHERE id < 51)
+        INSERT INTO findings (id, project_id, subject, state, opened_at, evidence)
+        SELECT more.id, project_id, subject, state, opened_at, evidence FROM findings, more WHERE findings.id = 1;
+        """,
+      ])
       let first = try await lines(server, token: agent, ["findings"])
       #expect(try ListedWork.all(of: first).map(\.id) == (1...50).map(String.init))
       #expect(first.head.contains("cut: 50 findings shown"), "\(first.head)")

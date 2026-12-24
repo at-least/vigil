@@ -100,7 +100,7 @@ func markdown(_ setup: SetupBrief, shown: Int) -> String {
 /// What a window's unsymbolicated errors hide, and the symbol files that would have named them.
 func unsymbolicatedText(_ unsymbolicated: Unsymbolicated, rows: Int) -> String {
   guard unsymbolicated.errors > 0 else { return "" }
-  let shown = unsymbolicated.missing.prefix(rows)
+  let shown = unsymbolicated.missing.rows.prefix(rows)
   let ids = shown.map { "\($0.kind.rawValue) \(name($0.id))" }.joined(
     separator: "\n")
   let more =
@@ -346,7 +346,7 @@ func markdown(_ brief: Brief, _ trim: Trim) -> String {
 /// Notes shows the newest entries alone. Nothing where none did.
 func sawItAgainText(_ log: [LoggedEntry]) -> String {
   let looks = log.compactMap { line in
-    if case .recurred(let evidence, let deploy) = line.entry {
+    if case .recurred(let evidence, _, let deploy) = line.entry {
       (deploy: deploy, at: evidence.lookedAt, release: line.release)
     } else {
       nil
@@ -773,7 +773,7 @@ func noteText(_ line: LoggedEntry, _ trim: Trim, inVerdict: DeployID?) -> String
     sentenceEnd(naming: deploy, of: line.release, inVerdict: inVerdict)
   }
   switch line.entry {
-  case .opened(_, let deploy):
+  case .opened(_, _, let deploy):
     return head + "opened by deploy \(deploy.rawValue)'s look" + ended(deploy)
   case .openedUntracked:
     return head + "opened by the daily pass.\n"
@@ -781,7 +781,7 @@ func noteText(_ line: LoggedEntry, _ trim: Trim, inVerdict: DeployID?) -> String
     return head + "a note:\n\n" + fenced(cut(text, to: trim.noteBytes))
   case .moved(let state):
     return head + "moved to \(stateWord(state))" + ended(state.verifiedBy)
-  case .recurred(let evidence, let deploy):
+  case .recurred(let evidence, _, let deploy):
     return head
       + "recurred: deploy \(deploy.rawValue)'s look at \(shown(evidence.lookedAt)) saw its subject again"
       + ended(deploy)

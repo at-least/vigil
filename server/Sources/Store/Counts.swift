@@ -169,7 +169,7 @@ extension WriteTx {
 }
 
 extension ReadTx {
-  /// The release's unsymbolicated errors in the minutes, with every symbol file they lacked.
+  /// The release's unsymbolicated errors in the minutes, as a look's evidence holds them.
   public func unsymbolicated(release: ReleaseID, minutes: ClosedRange<Int64>) throws
     -> Unsymbolicated
   {
@@ -192,7 +192,7 @@ extension ReadTx {
   /// The unsymbolicated errors of every release of the service in the minutes, with every symbol file they lacked, and
   /// the minute of the newest; nil where there is none.
   public func unsymbolicated(service: ServiceID, minutes: ClosedRange<Int64>) throws
-    -> (errors: Unsymbolicated, lastMinute: Int64)?
+    -> (errors: Int, missing: [DebugID], lastMinute: Int64)?
   {
     let rows = try db.rows(unsymbolicatedQuery(service: service, minutes: minutes))
     // lookup: stored sorted below
@@ -204,7 +204,7 @@ extension ReadTx {
       errors += try row["errors"] as Int
       last = max(last ?? .min, try row["last"])
     }
-    return last.map { (Unsymbolicated(errors: errors, missing: missing.sorted()), $0) }
+    return last.map { (errors, missing.sorted(), $0) }
   }
 
   /// The release's unsymbolicated errors but `report` that arrived in `time`'s hour and keep their bodies, those past

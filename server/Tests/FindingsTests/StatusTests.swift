@@ -139,7 +139,7 @@ private func rows(_ sampled: Int, at rate: SamplingRate, others: Int = 0) -> Row
     DebugID(kind: .elf, id: "c0ffee"), DebugID(kind: .r8Mapping, id: "5cb7")
   )
   let week = UnsymbolicatedWeek(
-    Unsymbolicated(errors: 1, missing: [library, mapping]), lastMinute: now.minute,
+    errors: 1, missing: [library, mapping], lastMinute: now.minute,
     newestUnreadable: ReportID(rawValue: 7), gaps: [mapping])
   func lines(_ week: UnsymbolicatedWeek?) -> [StatusLine] {
     var project = sending("shop")
@@ -168,11 +168,11 @@ private func rows(_ sampled: Int, at rate: SamplingRate, others: Int = 0) -> Row
         service: .app, lookedAt: declared.adding(-1),
         before: Exposure(units: .whole(0), crashed: .whole(0)),
         after: Exposure(units: .whole(0), crashed: .whole(0)),
-        unitsToDecide: Sampled(records: 100), regressions: [],
-        unsymbolicated: .none, pendingReports: 0)))
+        unitsToDecide: Sampled(records: 100),
+        unsymbolicated: .none, pendingReports: 0), found: .nothing))
   let watching = FixDeploy(
     deploy: DeployID(rawValue: 4), registeredAt: now,
-    verification: .watching(nextLookAt: now, waitsFor: []))
+    verification: .made(firstLookAt: now))
   func lines(declaredAt: Timestamp, _ deploys: [FixDeploy]) -> [StatusLine] {
     standingStatus(
       backlog: quiet,

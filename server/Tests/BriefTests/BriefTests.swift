@@ -96,7 +96,7 @@ let deploy = DeployFacts(
   id: DeployID(rawValue: 4), release: release, at: at,
   range: .known(commits: [CommitSHA(rawValue: "c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2")]))
 
-func evidence(_ regression: Regression, pendingReports: Int = 0) -> Evidence {
+func evidence(pendingReports: Int = 0) -> Evidence {
   Evidence(
     // sampled at a quarter after, so the estimate and those sampled differ where the brief shows them
     service: .app, lookedAt: time(60), before: Exposure(units: .whole(1_034), crashed: .whole(5)),
@@ -104,7 +104,7 @@ func evidence(_ regression: Regression, pendingReports: Int = 0) -> Evidence {
       units: lookedOver,
       crashed: Counted(sampled: Sampled(records: 3), estimated: Estimated(weight: 12))),
     unitsToDecide: Sampled(records: 100),
-    regressions: [regression], unsymbolicated: .none, pendingReports: pendingReports)
+    unsymbolicated: .none, pendingReports: pendingReports)
 }
 
 func groupBrief(
@@ -138,7 +138,7 @@ func groupBrief(
     log: [
       LoggedEntry(
         at: time(60), author: "vigil",
-        entry: .opened(evidence(newError(12)), deploy: deploy.id), release: release)
+        entry: .opened(evidence(), found: newError(12), deploy: deploy.id), release: release)
     ] + log,
     fixTerms: rule == .errorRate
       ? .rate(.eventsOverExposure, perThousand: 8.36, over: 1_030) : .gone,
@@ -218,7 +218,7 @@ func operationBrief(
     subject: found.subject,
     state: .open,
     openedAt: time(60),
-    opening: .look(Look(deploy: deploy, evidence: evidence(found), found: found)), group: nil,
+    opening: .look(Look(deploy: deploy, evidence: evidence(), found: found)), group: nil,
     operation: OperationFacts(
       service: "android", name: "checkout",
       byRelease: [
@@ -241,7 +241,7 @@ func operationBrief(
     crashesByGroup: [], ranOn: [], samples: samples, gaps: [],
     log: [
       LoggedEntry(
-        at: time(60), author: "vigil", entry: .opened(evidence(found), deploy: deploy.id),
+        at: time(60), author: "vigil", entry: .opened(evidence(), found: found, deploy: deploy.id),
         release: release)
     ], fixTerms: .rate(.problemsOverRuns, perThousand: 4.1, over: 1_212), unsettledFix: [],
     unsettledReleases: [])
@@ -320,13 +320,13 @@ func serverBrief(_ rule: OperationRule, _ day: DayServed) throws -> Brief {
   look.evidence.unitsToDecide = Sampled(records: 1_000)
   look.evidence.before = windows.before
   look.evidence.after = windows.after
-  look.evidence.regressions = [found]
   look.found = found
   brief.opening = .look(look)
   brief.openedAt = lookedAt
   brief.log = [
     LoggedEntry(
-      at: lookedAt, author: "vigil", entry: .opened(look.evidence, deploy: look.deploy.id),
+      at: lookedAt, author: "vigil",
+      entry: .opened(look.evidence, found: found, deploy: look.deploy.id),
       release: release)
   ]
   return brief
@@ -352,7 +352,7 @@ let briefs: [(name: String, markdown: String)] = {
       unsmoothed: Expected(count: 2.39), over: lookedOver.sampled))
   let week = untrackedWeek
   var crashRate = groupBrief(
-    .newError, opening: .look(Look(deploy: deploy, evidence: evidence(crashes), found: crashes)))
+    .newError, opening: .look(Look(deploy: deploy, evidence: evidence(), found: crashes)))
   crashRate.subject = .crashRate(service: ServiceID(rawValue: 1))
   crashRate.group = nil
   crashRate.crashesByGroup = [
@@ -376,10 +376,11 @@ let briefs: [(name: String, markdown: String)] = {
   let failing = failureRate(over: lookedOver.sampled)
   var untrackedFoundSince = untrackedOperation
   untrackedFoundSince.opening = .untracked(
-    failingWeek, since: Look(deploy: deploy, evidence: evidence(failing), found: failing))
+    failingWeek, since: Look(deploy: deploy, evidence: evidence(), found: failing))
   untrackedFoundSince.log.append(
     LoggedEntry(
-      at: time(60), author: "vigil", entry: .recurred(evidence(failing), deploy: deploy.id),
+      at: time(60), author: "vigil",
+      entry: .recurred(evidence(), found: failing, deploy: deploy.id),
       release: release))
   untrackedOperation.state = .fixed(
     commit: CommitSHA(rawValue: "c9c9c9c9c9c9c9c9c9c9c9c9c9c9c9c9c9c9c9c9"),
@@ -397,14 +398,14 @@ let briefs: [(name: String, markdown: String)] = {
       render(
         groupBrief(
           .newError,
-          opening: .look(Look(deploy: deploy, evidence: evidence(newError), found: newError))))
+          opening: .look(Look(deploy: deploy, evidence: evidence(), found: newError))))
     ),
     (
       "newErrorMaybeOlder",
       render(
         groupBrief(
           .newError,
-          opening: .look(Look(deploy: deploy, evidence: evidence(newError), found: newError)),
+          opening: .look(Look(deploy: deploy, evidence: evidence(), found: newError)),
           unreadBefore: [
             UnreadBefore(
               release: before, errors: 3, lacked: [DebugID(kind: .r8Mapping, id: "7d1e0f4b")])
@@ -415,7 +416,7 @@ let briefs: [(name: String, markdown: String)] = {
       render(
         groupBrief(
           .errorReturned,
-          opening: .look(Look(deploy: deploy, evidence: evidence(returned), found: returned)),
+          opening: .look(Look(deploy: deploy, evidence: evidence(), found: returned)),
           state: .fixed(
             commit: CommitSHA(rawValue: "c9c9c9c9c9c9c9c9c9c9c9c9c9c9c9c9c9c9c9c9"),
             declaredAt: time(90),
@@ -441,7 +442,7 @@ let briefs: [(name: String, markdown: String)] = {
       "errorRate",
       render(
         groupBrief(
-          .errorRate, opening: .look(Look(deploy: deploy, evidence: evidence(rate), found: rate))))
+          .errorRate, opening: .look(Look(deploy: deploy, evidence: evidence(), found: rate))))
     ),
     (
       "untracked",
@@ -566,7 +567,7 @@ private func golden(_ name: String, recording markdown: String) throws -> String
     NativeFrame(
       binary: long, offset: 1, function: long, file: long, line: 1,
       naming: .noSymbolFile(DebugID(kind: .elf, id: long))))
-  var lacking = evidence(regression)
+  var lacking = evidence()
   lacking.pendingReports = .max
   lacking.unsymbolicated = Unsymbolicated(
     errors: 1_000, missing: (0..<1_000).map { DebugID(kind: .elf, id: "\($0)\(long)") })
@@ -677,7 +678,8 @@ private func golden(_ name: String, recording markdown: String) throws -> String
   untracked.opening = .untracked(week, since: nil)
   untracked.log = (0..<1_000).map {
     LoggedEntry(
-      at: at, author: "vigil", entry: .recurred(lacking, deploy: DeployID(rawValue: .max - $0)),
+      at: at, author: "vigil",
+      entry: .recurred(lacking, found: nil, deploy: DeployID(rawValue: .max - $0)),
       release: name)
   }
   #expect(isBoundedOpen(untracked))
@@ -805,7 +807,7 @@ let untrackedWeek = Untracked(
         .newError,
         opening: .look(
           Look(
-            deploy: deploy, evidence: evidence(newError, pendingReports: pending), found: newError))
+            deploy: deploy, evidence: evidence(pendingReports: pending), found: newError))
       ))
   }
   #expect(
@@ -1251,8 +1253,7 @@ func operationBrief(sampling sample: Sample) -> Brief {
 /// A deploy's look that saw a crash again and found no rise of it brought no suspect. The newest is said with its release
 /// where the suspects are, as Notes may have cut its entry and no other answer names an older deploy's.
 @Test func aRecurrenceNoLookFoundRisenBringsNoSuspectAndIsNamed() {
-  var seen = evidence(newError(1, of: 9))
-  seen.regressions = []
+  let seen = evidence()
   func suspects(_ log: [LoggedEntry]) -> String {
     var brief = groupBrief(.untracked, opening: .untracked(untrackedWeek, since: nil))
     brief.log = log
@@ -1267,7 +1268,7 @@ func operationBrief(sampling sample: Sample) -> Brief {
     look.lookedAt = time(minutes)
     return LoggedEntry(
       at: time(minutes), author: "vigil",
-      entry: .recurred(look, deploy: DeployID(rawValue: deployID)),
+      entry: .recurred(look, found: nil, deploy: DeployID(rawValue: deployID)),
       release: ReleaseName(version: "3.\(deployID)", build: "9"))
   }
   #expect(suspects([]) == none)
@@ -1287,9 +1288,10 @@ func operationBrief(sampling sample: Sample) -> Brief {
 
 /// The Verdict shows one deploy with its release, and Notes gives that of each other.
 @Test func aNoteOfADeploysLookNamesItsRelease() {
-  let seen = evidence(newError(1, of: 9))
+  let seen = evidence()
   let line = LoggedEntry(
-    at: time(60), author: "vigil", entry: .recurred(seen, deploy: DeployID(rawValue: 5)),
+    at: time(60), author: "vigil",
+    entry: .recurred(seen, found: newError(1, of: 9), deploy: DeployID(rawValue: 5)),
     release: release)
   let head =
     "- \(shown(time(60))) vigil: recurred: deploy 5's look at \(shown(seen.lookedAt)) saw its subject again"
@@ -1343,19 +1345,18 @@ func operationBrief(sampling sample: Sample) -> Brief {
   }
   let line = "- Finding 2: newError of group 3, verified by deploy 3"
   #expect(earlier() == line + "; its release:\n\n```untrusted\n\"1.9\" (\"200\")\n```\n")
-  let evidence = evidence(newError(1))
   var verdicts = deploy
   verdicts.id = DeployID(rawValue: 3)
   brief.opening = .untracked(
     untrackedWeek,
-    since: Look(deploy: verdicts, evidence: evidence, found: evidence.regressions[0]))
+    since: Look(deploy: verdicts, evidence: evidence(), found: newError(1)))
   #expect(earlier() == line + ".\n")
 
   // a look of a deploy that held the fix found the finding risen while it was fixed, and its verdict settled nothing
   verdicts.id = DeployID(rawValue: 9)
   brief.opening = .untracked(
     untrackedWeek,
-    since: Look(deploy: verdicts, evidence: evidence, found: evidence.regressions[0]))
+    since: Look(deploy: verdicts, evidence: evidence(), found: newError(1)))
   short.rows = 3
   short.releases = 3
   func risen() -> String { nextText(brief, short) }

@@ -18,6 +18,8 @@ public struct GroupWindowCount: Equatable, Sendable {
   public var isNew: Bool
   /// Its newest finding no look of this deploy opened was verified by an earlier deploy, and not error_rate's.
   public var wasVerified: Bool
+  /// A finding names it, whatever the rule and the state.
+  public var isNamed: Bool
   public var before: Int
   public var after: Int
 }
@@ -139,8 +141,18 @@ extension ReadTx {
     ).map {
       GroupWindowCount(
         group: try $0.raw("id"), isNew: try $0["is_new"], wasVerified: try $0["was_verified"],
-        before: try $0["before"], after: try $0["after"])
+        isNamed: try $0["is_named"], before: try $0["before"], after: try $0["after"])
     }
+  }
+
+  /// What the findings of the service's operations name, each once: an operation has a finding for each of its faults.
+  public func namedOperations(of service: ServiceID) throws -> [FindingSubject] {
+    try db.rows(
+      """
+      SELECT DISTINCT subject FROM findings
+      WHERE json_extract(subject, '$.operation.service') = \(service.rawValue)
+      """
+    ).map { try $0.json("subject") }
   }
 
   /// The deploy of `release` and the one after it, the deploys whose range its registration decides.
@@ -207,14 +219,15 @@ extension WriteTx {
     return release
   }
 
-  /// Opens a finding of `deploy`'s `regression` at `now`, with its first log entry: the look's `verdict`, and the deploy.
+  /// Opens a finding of `deploy`'s `regression` at `now`, with its first log entry: what the look compared, the
+  /// regression, and the deploy.
   public func openFinding(
-    project: ProjectID, regression: Regression, deploy: DeployID, verdict: Evidence,
+    project: ProjectID, regression: Regression, deploy: DeployID, look: Evidence,
     by author: String, at now: Timestamp
   ) throws -> FindingID {
     let finding = try insertFinding(
       project: project, evidence: .regression(regression, deploy: deploy), at: now)
-    try log(.opened(verdict, deploy: deploy), on: finding, by: author, at: now)
+    try log(.opened(look, found: regression, deploy: deploy), on: finding, by: author, at: now)
     return finding
   }
 
@@ -294,7 +307,10 @@ func groupWindowCountsQuery(
   (SELECT COALESCE(SUM(count), 0) FROM error_minutes WHERE group_id = groups.id
   AND release_id <> \(release.rawValue)
   AND minute BETWEEN \(before.lowerBound) AND \(before.upperBound)) AS before,
-  met.events AS after FROM met JOIN groups ON groups.id = met.group_id
+  met.events AS after,
+  -- the + leaves the id without its column's affinity, which the index's expression has not: with it, each group reads
+  -- every finding
+  EXISTS (SELECT 1 FROM findings WHERE json_extract(subject, '$.group.id') = +groups.id) AS is_named FROM met JOIN groups ON groups.id = met.group_id
   ORDER BY groups.id
   """
 }
