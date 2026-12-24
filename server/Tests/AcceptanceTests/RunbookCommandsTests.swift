@@ -4,41 +4,58 @@ import Testing
 import VigilHarness
 import VigilWire
 
-/// The sections of RUNBOOK.md whose commands stop vigil, copy its data and put a copy back, each up to the next heading.
-private let sections = [
-  "#### 2b. In its place", "## A stop", "## Upgrade", "### The way back", "## Restore", "## Backup",
-]
-
-/// A command of those sections, as it stands in its code block.
+/// A command of RUNBOOK.md, as it stands in its code block.
 private struct PageCommand: Hashable {
   let section: String
+  /// The text between the block before this one, or the section's heading, and this one.
+  let prose: String
   let text: String
 }
 
+/// The commands that stop vigil, copy its data and put a copy back: Install's step 2b, and each from the heading of A stop
+/// to the first chapter's after Backup.
 private func pageCommands() throws -> [PageCommand] {
-  try runbookCommands().filter { sections.contains($0.section) }
+  let all = try runbookCommands()
+  guard let first = all.firstIndex(where: { $0.section == "## A stop" }),
+    let last = all.lastIndex(where: { $0.section == "## Backup" })
+  else { throw HarnessError(description: "RUNBOOK.md has no commands of A stop or of Backup") }
+  return all.filter { $0.section == "#### 2b. In its place" } + all[first...last]
 }
 
-/// Every code block of RUNBOOK.md that is of no language, in its order; in the sections above each is one command.
+/// The one of them that holds `part`.
+private func pageCommand(_ part: String) throws -> PageCommand {
+  let found = try pageCommands().filter { $0.text.contains(part) }
+  return try #require(found.count == 1 ? found.first : nil, "\(part) is in \(found.count)")
+}
+
+/// Every code block of RUNBOOK.md that is of no language, in its order.
 private func runbookCommands() throws -> [PageCommand] {
   let runbook = try String(contentsOf: checkout.appending(path: "RUNBOOK.md"), encoding: .utf8)
   var section = ""
+  var prose: [Substring] = []
   var block: [Substring]?
   var commands: [PageCommand] = []
   for line in runbook.split(separator: "\n", omittingEmptySubsequences: false) {
     let isFence = line.drop { $0 == " " }.hasPrefix("```")
     if isFence, let lines = block {
       if lines.first?.hasPrefix("```") != true {
-        commands.append(PageCommand(section: section, text: lines.joined(separator: "\n")))
+        // a sentence is read whole, wherever its lines end
+        let words = prose.joined(separator: " ").split(whereSeparator: \.isWhitespace)
+        commands.append(
+          PageCommand(
+            section: section, prose: words.joined(separator: " "),
+            text: lines.joined(separator: "\n")))
       }
-      block = nil
+      (block, prose) = (nil, [])
     } else if isFence {
       // one of a language ends too, and is dropped by its first line
       block = line.hasSuffix("```") ? [] : [line]
     } else if block != nil {
       block?.append(line)
     } else if line.hasPrefix("#") {
-      section = String(line)
+      (section, prose) = (String(line), [])
+    } else {
+      prose.append(line)
     }
   }
   return commands
@@ -71,8 +88,11 @@ private struct Box {
     mkdir -p bin root opt/vigil/bin var/lib
     printf '%s\n' "DATABASE_PATH=$1/var/lib/vigil/vigil.db" PUBLIC_URL=http://127.0.0.1 LISTEN_ADDR=127.0.0.1:0 > settings
     # each binary is a file of its own that has the built vigil run
-    printf '#!/bin/sh\n# the old one\nexec "%s" "$@"\n' "$2" > opt/vigil/bin/vigil
-    printf '#!/bin/sh\n# the new one\nexec "%s" "$@"\n' "$2" > new
+    for one in old new; do
+      printf '#!/bin/sh\n# the %s one\n[ "$1" != version ] || { echo "vigil %s"; exit; }\n[ "$1" != serve ] || echo %s > "%s/serves"\nexec "%s" "$@"\n' \
+        $one $one $one "$1" "$2" > $one
+    done
+    mv old opt/vigil/bin/vigil
     cat > bin/systemctl << 'EOF'
     #!/bin/bash
     # main holds the number of the unit's process while one runs
@@ -89,7 +109,12 @@ private struct Box {
         [ "$main" = 0 ] || { kill "$main"; tail --pid="$main" -s 0.05 -f /dev/null; }
         rm -f "$box/main"
         ;;
-      'reset-failed vigil') rm -f "$box/failed" ;;
+      'reset-failed vigil')
+        # systemd has let go of a unit that nothing holds and that did not fail
+        [ -e "$box/failed" ] || { echo 'Unit vigil.service not loaded.' >&2; exit 1; }
+        rm "$box/failed"
+        ;;
+      'restart vigil') "$0" stop vigil && "$0" start vigil ;;
       'start vigil')
         # after a start that failed systemd tries again until it gives up, and then refuses the next
         [ ! -e "$box/failed" ] || { echo 'start of the service was attempted too often' >&2; exit 1; }
@@ -126,6 +151,31 @@ private struct Box {
     echo x >> "$box/dates"
     exec /usr/bin/date -d "@$((1800000000 + $(wc -l < "$box/dates")))" "$@"
     EOF
+    cat > bin/mv << 'EOF'
+    #!/bin/bash
+    # where the box has the file `loss`, power is lost once the first file is moved
+    box=$(dirname "$0")/..
+    [ -e "$box/loss" ] || exec /usr/bin/mv "$@"
+    rm "$box/loss"
+    files=() to=
+    while [ $# -gt 0 ]; do
+      case "$1" in
+        -t) to=$2; shift ;;
+        -*) ;;
+        *) files+=("$1") ;;
+      esac
+      shift
+    done
+    /usr/bin/mv "${files[0]}" "${to:-${files[-1]}}"
+    kill -9 "$PPID"
+    EOF
+    cat > bin/mount << 'EOF'
+    #!/bin/bash
+    # the disk is the folder `disk`, and is mounted over an empty one
+    box=$(realpath "$(dirname "$0")/..")
+    [ "$*" = "$box/var/lib/vigil" ] || { echo "mount: this stand-in knows no $*" >&2; exit 1; }
+    rmdir "$1" && exec /usr/bin/mv -T "$box/disk" "$1"
+    EOF
     # only a loss of power would show what is not flushed
     printf '#!/bin/sh\n' > bin/sync
     chmod +x bin/* opt/vigil/bin/vigil new
@@ -159,7 +209,7 @@ private struct Box {
     text = try text.replacing(/vigil-(copy|aside|ready|backup)-<time>/) {
       "vigil-\($0.output.1)-\(try time(of: $0.output.1))"
     }
-    guard text.firstMatch(of: /<[a-z]/) == nil else {
+    guard text.firstMatch(of: /<[a-z-]/) == nil else {
       throw HarnessError(description: "a name in <> is not given: \(text)")
     }
     // as an interactive shell of root's does, which goes on after a command that failed
@@ -241,17 +291,50 @@ private struct Box {
     }.filter { !$0.hasPrefix("blobs/") && !$0.hasSuffix(" \(machine.path)/journal") }.sorted()
   }
 
-  /// Restore from the look at the folder that was made ready to the last look, which has to print what the first one did.
-  func putReadyInPlace(binaryOfTheCopy: Bool) throws {
-    let looked = try give("Restore", "integrity_check").split(separator: "\n").map(String.init)
+  /// The binary that a folder goes back with.
+  enum Binary {
+    case ofTheCopy, installed
+    /// That of a /opt/vigil/bin/vigil-replaced-<time>, by its name.
+    case replaced(String)
+  }
+
+  /// Restore from the look at the folder that was made ready, or at `folder` of /var/lib, to the last look, which has to
+  /// print what the first one did. `inBetween` is done before the folder has its name.
+  func putInPlace(_ folder: String? = nil, binary: Binary, inBetween: () throws -> Void = {}) throws
+  {
+    let name = folder.map { ["vigil-ready-<time>": $0] } ?? [:]
+    let looked = try give("Restore", "integrity_check", name).split(separator: "\n").map(
+      String.init)
     try hold(Array(looked.prefix(2)), ["ok", "1"], "the look at the copy")
-    try hold(try give("Restore", "sync && mv"), "", "the last rename")
-    if binaryOfTheCopy { try give("The way back", "vigil-replaced") }
-    try give("Restore", "systemctl start")
-    try requireTheWholeDatabaseOpen()
+    switch binary {
+    case .ofTheCopy: try give("The way back", "vigil-replaced")
+    case .replaced(let name):
+      let ofTheCopy = onThisMachine("/root/vigil-copy-<time>/vigil")
+      try give(
+        "The way back", "vigil-replaced", [ofTheCopy: onThisMachine("/opt/vigil/bin/\(name)")])
+    case .installed: break
+    }
+    try inBetween()
+    try hold(try give("Restore", "sync && mv", name), "", "the last rename")
+    try startAgain()
     let last = try give("Restore", "/vigil/vigil.db \"SELECT")
     try hold(
       last.split(separator: "\n").map(String.init), Array(looked.dropFirst(2)), "the last look")
+  }
+
+  /// Restore's start, and the look at what vigil runs on.
+  func startAgain() throws {
+    try give("Restore", "systemctl start")
+    try requireTheWholeDatabaseOpen()
+  }
+
+  /// Ends vigil as a loss of power does, which leaves the last writes in the log alone.
+  func kill() throws {
+    try run("kill -9 $(cat main); tail --pid=$(cat main) -s 0.05 -f /dev/null")
+    let looked = try attempt("A stop", "find -L /proc").text
+    try hold(looked.contains("/proc/0/fd"), true, "the look where no vigil runs, \(looked)")
+    try give("A stop", "systemctl stop")
+    try hold(try run("test -s var/lib/vigil/vigil.db-wal").end, .exited(0), "a log that is left")
   }
 
   // MARK: What is stored
@@ -272,6 +355,12 @@ private struct Box {
     }
   }
 
+  /// Creates a project, and answers its app key.
+  func createProject() throws -> String {
+    let said = try run("env $(cat settings) opt/vigil/bin/vigil project create shop").text
+    return String(try #require(said.firstMatch(of: /ingest key (\w+)/), "\(said)").output.1)
+  }
+
   /// The batches that the database in `folder` holds, with those of its log.
   func batches(in folder: URL) throws -> Int {
     let text = try command([
@@ -287,23 +376,21 @@ private struct Box {
   }
 
   /// An upgrade by the page, to the new binary; Install's step 2a is a build and a copy between machines.
-  func upgrade(afterAKill: Bool = false) throws {
+  func upgrade(afterAKill: Bool = false, startsInBetween: Bool = false) throws {
     try run("cp -p new opt/vigil/bin/vigil.new")
     if afterAKill {
-      // which leaves the last writes in the log alone
-      try run("kill -9 $(cat main); tail --pid=$(cat main) -s 0.05 -f /dev/null")
-      let looked = try attempt("A stop", "find -L /proc").text
-      try hold(looked.contains("/proc/0/fd"), true, "the look where no vigil runs, \(looked)")
-      try give("A stop", "systemctl stop")
-      try hold(try run("test -s var/lib/vigil/vigil.db-wal").end, .exited(0), "a log that is left")
+      try kill()
     } else {
       try stop()
     }
+    let before = try run("opt/vigil/bin/vigil version").text
     let said = try give("Upgrade", "copy=")
-    try hold(said, "copied: \(try made("copy").path)\n", "the copy")
+    if startsInBetween { try run("systemctl start vigil") }
+    try hold(said, "copied: \(try made("copy").path) with \(before)", "the copy")
     try give("2b. In its place", "mv -T")
-    try give("Upgrade", "systemctl start")
+    try give("Upgrade", "systemctl restart")
     try hold(try installed(), "# the new one\n", "the binary after an upgrade")
+    try hold(try run("cat serves").text, "new\n", "the vigil that runs after an upgrade")
   }
 
   /// The old binary on the present database.
@@ -311,7 +398,7 @@ private struct Box {
     try stop()
     try give("The way back", "vigil-replaced")
     try hold(try installed(), "# the old one\n", "the binary after the way back")
-    return try attempt("The way back", "systemctl start")
+    return try attempt("The way back", "systemctl restart")
   }
 }
 
@@ -321,10 +408,9 @@ private func withBox(_ body: (Box, _ key: String) async throws -> Void) async th
     // /tmp may be a link, and what vigil has open is named by its real path
     let box = try Box(at: folder.resolvingSymlinksInPath())
     try box.run("systemctl start vigil")
-    let said = try box.run("env $(cat settings) opt/vigil/bin/vigil project create shop").text
-    let key = try #require(said.firstMatch(of: /ingest key (\w+)/), "\(said)").output.1
+    let key = try box.createProject()
     do {
-      try await body(box, String(key))
+      try await body(box, key)
       try box.run("systemctl stop vigil")
     } catch {
       try box.run("systemctl stop vigil")
@@ -348,6 +434,13 @@ private struct RunbookCommandsTests {
       #expect(back.end == .exited(0), "\(back.text)")
       try await box.store(1, key: key)
       #expect(try box.batches(in: box.state) == 6)
+
+      // a loss of power after the copy starts the old binary again
+      try box.upgrade(startsInBetween: true)
+      // an upgrade that is given again after one that failed goes back to the failed one, and says so
+      try box.upgrade()
+      try box.upgrade()
+      #expect(try box.run("\(try box.made("copy").path)/vigil version").text == "vigil new\n")
     }
   }
 
@@ -371,7 +464,7 @@ private struct RunbookCommandsTests {
       try box.give("A stop", "systemctl stop")
       try box.give("Restore", "aside=")
       try box.give("Restore", "vigil.tar")
-      try box.putReadyInPlace(binaryOfTheCopy: false)
+      try box.putInPlace(binary: .installed)
       #expect(try box.batches(in: box.state) == 2)
       #expect(try box.installed() == "# the old one\n")
       // one binary was kept, the one that the folder put aside ran on
@@ -423,7 +516,7 @@ private struct RunbookCommandsTests {
         try FileManager.default.removeItem(at: aside.appending(path: "blobs"))
       }
       let ready = try box.give(
-        "Restore", isOfAnUpgrade ? "vigil.tar" : "cat >", placeholders)
+        "Restore", isOfAnUpgrade ? "vigil.tar" : "test ! -s", placeholders)
       #expect(ready == "ready: \(try box.made("ready").path)\n")
       switch copy {
       case .backupWithItsArchive:
@@ -433,7 +526,7 @@ private struct RunbookCommandsTests {
       case .backupsFileAlone: try box.give("Restore", "cp -aT")
       case .ofAnUpgrade, .ofAnUpgradeAfterAKill, .backupsFileAndNoBlobs: break
       }
-      try box.putReadyInPlace(binaryOfTheCopy: isOfAnUpgrade)
+      try box.putInPlace(binary: isOfAnUpgrade ? .ofTheCopy : .installed)
 
       #expect(try box.batches(in: box.state) == 2)
       #expect(try box.batches(in: aside) == 5)
@@ -449,16 +542,20 @@ private struct RunbookCommandsTests {
 
       // the folder that was put aside goes back by the same steps, with its name for that of the one made ready
       guard copy == .ofAnUpgrade else { return }
+      let replaced = try FileManager.default.contentsOfDirectory(
+        atPath: box.machine.appending(path: "opt/vigil/bin").path
+      ).filter { $0.hasPrefix("vigil-replaced-") }
       try box.stop()
-      try box.run("mv '\(aside.path)' '\(try box.made("ready").path)'")
       try box.give("Restore", "aside=")
-      try box.putReadyInPlace(binaryOfTheCopy: false)
+      try box.putInPlace(
+        aside.lastPathComponent, binary: .replaced(try #require(replaced.first, "none was kept")))
+      #expect(try box.installed() == "# the new one\n")
       #expect(try box.batches(in: box.state) == 5)
       #expect(try box.batches(in: try box.made("aside")) == 3)
     }
   }
 
-  /// systemd makes the folder and vigil refuses to start: neither hides the copy that comes.
+  /// systemd makes the folder and vigil refuses to start: neither hides the copy that comes, nor runs another binary on it.
   @Test func aStartBeforeTheCopyCameMakesNothingThatHidesIt() async throws {
     try await withBox { box, key in
       try await box.store(2, key: key)
@@ -466,21 +563,239 @@ private struct RunbookCommandsTests {
       try await box.store(3, key: key)
       try box.stop()
       try box.give("Restore", "aside=")
-      let started = try box.run("systemctl start vigil")
-      #expect(started.end == .exited(1))
-      #expect(started.text.contains("where no database is"), "\(started.text)")
-      #expect(try FileManager.default.contentsOfDirectory(atPath: box.state.path) == [])
+      func expectARefusedStart() throws {
+        let started = try box.run("systemctl reset-failed vigil; systemctl start vigil")
+        #expect(started.end == .exited(1))
+        #expect(started.text.contains("where no database is"), "\(started.text)")
+        #expect(try FileManager.default.contentsOfDirectory(atPath: box.state.path) == [])
+      }
+      try expectARefusedStart()
       try box.give("Restore", "vigil.tar")
-      try box.putReadyInPlace(binaryOfTheCopy: true)
+      try box.putInPlace(binary: .ofTheCopy, inBetween: expectARefusedStart)
       #expect(try box.batches(in: box.state) == 2)
+      #expect(try box.installed() == "# the old one\n")
+      let rename = try pageCommand("sync && mv -T")
+      #expect(
+        rename.prose.contains("go back by Upgrade's way back"),
+        "the page gives the copy its name before its binary is in place: \(rename.prose)")
 
-      // and a folder that holds anything is neither replaced nor taken for the copy's
-      try box.stop()
+      // a folder that holds anything is neither replaced nor taken for the copy's, and is put aside by the same steps
       try box.give("Restore", "vigil.tar")
       let refused = try box.attempt("Restore", "sync && mv")
       #expect(refused.end == .exited(1))
       #expect(refused.text.contains("Directory not empty"), "\(refused.text)")
+      try await box.store(1, key: key)
+      try box.stop()
+      try box.give("Restore", "aside=")
+      try box.putInPlace(binary: .installed)
       #expect(try box.batches(in: box.state) == 2)
+      #expect(try box.batches(in: try box.made("aside")) == 3)
+    }
+  }
+
+  /// A file whose last writes are in the log beside it is not taken for the whole, and has them once both are given.
+  @Test(arguments: ["-wal", "-journal"])
+  func aBackupsFileGoesBackWithTheLogBesideIt(_ log: String) async throws {
+    try await withBox { box, key in
+      try await box.store(2, key: key)
+      let file = box.machine.appending(path: "found.sqlite").path
+      if log == "-wal" {
+        try box.kill()
+        try box.run("cp var/lib/vigil/vigil.db \(file); cp var/lib/vigil/vigil.db-wal \(file)-wal")
+        try box.run("systemctl start vigil")
+      } else {
+        try box.give("Backup", "VACUUM INTO")
+        // a write that was cut short: its first pages are in the file, and what they were in the journal
+        let made = try box.made("backup").appending(path: "vigil.db").path
+        let cut = """
+          PRAGMA journal_mode = delete;
+          CREATE TABLE filler (text);
+          INSERT INTO filler SELECT hex(randomblob(500)) FROM generate_series(1, 2000);
+          PRAGMA cache_size = 5;
+          BEGIN;
+          UPDATE filler SET text = 'cut';
+          DELETE FROM batches;
+          .shell cp \(made) \(file); cp \(made)-journal \(file)-journal
+          """
+        let ran = try box.run("sqlite3 -init /dev/null \(made) << 'EOF'\n\(cut)\nEOF")
+        #expect(ran.end == .exited(0), "\(ran.text)")
+      }
+      try await box.store(3, key: key)
+      let ofTheFile = ["<the database's file>": file]
+      let refused = try box.attempt("Restore", "test ! -s", ofTheFile)
+      #expect(refused.end == .exited(1))
+      #expect(refused.text.isEmpty, "\(refused.text)")
+      let folders = try FileManager.default.contentsOfDirectory(atPath: box.state.path + "/..")
+      #expect(folders == ["vigil"])
+
+      try box.give(
+        "Restore", "$file$log", ofTheFile.merging(["<-wal or -journal>": log]) { $1 })
+      if log == "-journal" {
+        let looked = try box.attempt("Restore", "integrity_check")
+        #expect(looked.end == .exited(1))
+        #expect(
+          looked.text.contains("attempt to write a readonly database"), "\(looked.text)")
+        let look = try pageCommand("integrity_check").text.replacing("-readonly ", with: "")
+        let ready = try box.made("ready").path
+        let taken = try box.run(look.replacing("/var/lib/vigil-ready-<time>", with: ready))
+        #expect(taken.text.hasPrefix("ok\n1\n"), "\(taken.text)")
+      }
+      try box.stop()
+      try box.give("Restore", "aside=")
+      try box.putInPlace(binary: .installed)
+      #expect(try box.batches(in: box.state) == 2)
+      #expect(try box.batches(in: try box.made("aside")) == 5)
+    }
+  }
+
+  /// A look given earlier tells nothing of a vigil that was started since, nor of a program that is no unit's.
+  @Test func nothingIsCopiedOrPutAsideWhileAProcessHasTheDatabaseOpen() async throws {
+    try await withBox { box, key in
+      try await box.store(2, key: key)
+      let commands = [
+        ("Upgrade", "copy="), ("Restore", "aside="), ("A folder that is a disk's own", "aside="),
+      ]
+      func expectNothingDone(_ opener: String) throws {
+        let before = try box.run("find root var").text
+        for (section, part) in commands {
+          let ran = try box.attempt(section, part)
+          #expect(ran.end == .exited(1), "\(opener), \(section): \(ran.text)")
+          #expect(
+            ran.text.contains(/^\/proc\/\d+\/fd\/\d+\n/), "\(opener), \(section): \(ran.text)")
+        }
+        #expect(try box.run("find root var").text == before, "\(opener)")
+      }
+      try expectNothingDone("a vigil that was started again")
+      try box.stop()
+      // a statement has it open the file, and its input, which it holds open itself, never ends
+      try box.run(
+        """
+        mkfifo input
+        (echo $BASHPID > reader; exec sqlite3 -init /dev/null var/lib/vigil/vigil.db <> input > /dev/null 2>&1) &
+        echo 'SELECT count(*) FROM projects;' > input
+        until readlink /proc/$(cat reader)/fd/* | grep -q /vigil.db; do sleep 0.02; done
+        """)
+      try expectNothingDone("a sqlite3 given by hand")
+      try box.run("cp var/lib/vigil/vigil.db kept; rm var/lib/vigil/vigil.db")
+      try expectNothingDone("one that has the deleted file")
+      try box.run("kill $(cat reader); tail --pid=$(cat reader) -s 0.05 -f /dev/null")
+      try box.run("mv kept var/lib/vigil/vigil.db")
+      try box.give("Upgrade", "copy=")
+      try box.give("Restore", "aside=")
+      #expect(try box.batches(in: try box.made("aside")) == 2)
+    }
+  }
+
+  /// Where the disk was not mounted, what vigil stored in the folder beneath stays, and the disk's rows are back.
+  @Test func aDiskThatWasNotMountedComesBackBesideWhatWasStoredBeneath() async throws {
+    try await withBox { box, key in
+      try await box.store(2, key: key)
+      try box.stop()
+      try box.run("mv var/lib/vigil disk; mkdir var/lib/vigil")
+      try box.run("env $(cat settings) opt/vigil/bin/vigil init; systemctl start vigil")
+      try await box.store(3, key: try box.createProject())
+
+      try box.stop()
+      try box.give("Restore", "aside=")
+      try box.give("Restore", "&& mount")
+      try box.startAgain()
+      #expect(try box.batches(in: box.state) == 2)
+      #expect(try box.batches(in: try box.made("aside")) == 3)
+    }
+  }
+
+  /// Moved one by one, the files are cut short at a place where vigil refuses to start and not where it runs on fewer rows.
+  @Test func aDisksOwnFolderIsMovedSoThatNoStartRunsOnAPartOfIt() async throws {
+    try await withBox { box, key in
+      try await box.store(2, key: key)
+      try box.upgrade(afterAKill: true)
+      try await box.store(3, key: key)
+      try box.kill()
+      func expectARefusedStart() throws {
+        let before = try box.run("find var -type f -exec cksum {} +").text
+        let started = try box.run("systemctl reset-failed vigil; systemctl start vigil")
+        #expect(started.end == .exited(1))
+        #expect(started.text.contains("no database is"), "\(started.text)")
+        #expect(try box.run("find var -type f -exec cksum {} +").text == before)
+      }
+      let ofADisk = "A folder that is a disk's own"
+
+      try box.run("touch loss")
+      #expect(try box.attempt(ofADisk, "aside=").end != .exited(0))
+      try expectARefusedStart()
+      try box.run("cd var/lib/vigil && mv vigil.db-* blobs aside-*")
+      let first = try box.run("echo var/lib/vigil/aside-*").text.trimmingCharacters(
+        in: .whitespacesAndNewlines)
+      #expect(try box.batches(in: box.machine.appending(path: first)) == 5)
+
+      // the copy that is made ready has a log too
+      let copy = try box.made("copy").appending(path: "vigil.tar").path
+      try box.run(
+        "mkdir -m 0750 var/lib/vigil/ready-1 && tar -C var/lib/vigil/ready-1 -xpf - < \(copy)")
+      let looked = try box.give(
+        "Restore", "integrity_check", ["vigil-ready-<time>": "vigil/ready-1"])
+      #expect(looked.hasPrefix("ok\n1\n"), "\(looked)")
+      try box.run("touch loss")
+      let name = ["ready-<time>": "ready-1"]
+      #expect(try box.attempt(ofADisk, "ready-<time>", name).end != .exited(0))
+      try expectARefusedStart()
+      try box.give(ofADisk, "ready-<time>", name)
+      try box.startAgain()
+      #expect(try box.batches(in: box.state) == 2)
+
+      // and whole, with no loss between; a copy has nothing of what was put aside there
+      try box.stop()
+      try box.give("Upgrade", "copy=")
+      let held = try box.run("tar -tf \(try box.made("copy").path)/vigil.tar").text
+      #expect(held.contains("./vigil.db\n"), "\(held)")
+      #expect(!held.contains("aside-"), "\(held)")
+      let said = try box.give(ofADisk, "aside=")
+      let aside = try #require(said.wholeMatch(of: /put aside: (\S+)\n/), "\(said)").output.1
+      #expect(try box.batches(in: URL(filePath: String(aside))) == 2)
+    }
+  }
+
+  /// A backup of a file that took the lost one's place says that it was made, and lacks what vigil stored since.
+  @Test func theLookBeforeABackupTellsAReplacedDatabase() async throws {
+    try await withBox { box, key in
+      try await box.store(2, key: key)
+      try box.run("cd var/lib/vigil && sqlite3 -init /dev/null vigil.db 'VACUUM INTO \"new.db\"'")
+      try box.run("cd var/lib/vigil && rm vigil.db-wal vigil.db-shm; mv new.db vigil.db")
+      try await box.store(3, key: key)
+      let backup = try pageCommand("VACUUM INTO")
+      #expect(
+        backup.prose.contains(
+          "the first command of A stop: where vigil runs and it does not print the three"),
+        "\(backup.prose)")
+      let isLost = try box.look().map { $0.hasSuffix(" (deleted)") }
+      #expect(isLost == [true, true, true])
+      #expect(try box.give("Backup", "VACUUM INTO").hasPrefix("backed up: "))
+      #expect(try box.batches(in: try box.made("backup")) == 2)
+    }
+  }
+
+  /// The schema's version stays the same where its source is edited in place, and the source tells.
+  @Test func anUpgradesChangeOfTheSchemaIsToldByItsSource() async throws {
+    try await withBox { box, _ in
+      let made = try box.run(
+        """
+        set -e
+        mkdir -p server/Sources/Store
+        git init --quiet
+        for one in old new; do
+          echo $one > server/Sources/Store/Schema.swift
+          git add server
+          git -c user.name=one -c user.email=one@example.com commit --quiet --message $one
+          git tag $one
+        done
+        """)
+      #expect(made.end == .exited(0), "\(made.text)")
+      func change(to new: String) throws -> String {
+        try box.give(
+          "Upgrade", "Schema.swift", ["<the old commit>": "old", "<the new one>": new])
+      }
+      #expect(try change(to: "new").contains("server/Sources/Store/Schema.swift | "))
+      #expect(try change(to: "old") == "")
     }
   }
 
@@ -561,23 +876,38 @@ private struct RunbookCommandsTests {
   /// beside it, and what reads or writes in one runs as that user, `sqlite3` with no file of settings and to read alone.
   @Test func rootOpensNothingInAFolderOfVigilsUser() throws {
     var opening: [String] = []
+    var givenByName = 0
     for one in try pageCommands() {
-      // the words of root's own commands, without what is quoted for a shell of vigil's user
-      let ofRoot = one.text.replacing(/'[^']*'/, with: "''").replacing("<time>", with: "")
-        .replacing(/\$\(date [^)]*\)/, with: "").replacing("\\\n", with: " ")
+      // the words of root's own commands, without what is quoted for a shell of vigil's user; a name in <> may hold a
+      // quote
+      let ofRoot = one.text.replacing("<time>", with: "").replacing(
+        /<[a-z-][^<>]*>/, with: "GIVEN"
+      )
+      .replacing(/'[^']*'/, with: "''")
+      .replacing(/\$\(date [^)]*\)/, with: "").replacing("\\\n", with: " ")
       for command in ofRoot.split(separator: "&&").map(String.init) {
         let words = command.split(whereSeparator: \.isWhitespace)
         let isNamed = words.contains { word in
           ["/var/lib/", "$ready", "$aside"].contains { word.contains($0) }
         }
         let program = words.first { !$0.contains("=") }.map(String.init) ?? "="
-        let mayName = ["=", "runuser", "mv", "install", "findmnt", "echo"].contains(program)
+        let mayName = [
+          "=", "runuser", "mv", "install", "findmnt", "echo", "mkdir", "mount",
+        ].contains(program)
         if isNamed, !mayName { opening.append(command) }
-        // root's shell opens where it writes to
-        if command.contains(/>\s*"?(?:\/var\/lib|\$ready|\$aside)/) { opening.append(command) }
+        // root's shell opens where it writes to and what it reads
+        if command.contains(/[<>]\s*"?(?:\/var\/lib|\$ready|\$aside)/) { opening.append(command) }
+        // and a file that the reader names, of which the page says that it lies in no folder of vigil's user
+        if command.contains(/[<>]\s*(?:GIVEN|"?\$file)/) {
+          givenByName += 1
+          if !one.prose.contains(/not (?:lie )?under \/var\/lib either|but under \/var\/lib/) {
+            opening.append(command)
+          }
+        }
       }
     }
     #expect(opening == [])
+    #expect(givenByName == 4)
     let ofSQL = try runbookCommands().map(\.text).filter { $0.contains("sqlite3 ") }
     let unguarded = ofSQL.filter { command in
       // the one that a key is put back by writes
@@ -591,7 +921,7 @@ private struct RunbookCommandsTests {
   /// Last in the suite, which has given them all by then: run alone it fails.
   @Test func everyCommandOfThePageIsGivenByATest() throws {
     let page = try pageCommands()
-    #expect(Set(page.map(\.section)) == Set(sections))
+    #expect(page.contains { $0.section == "### The way back" })
     let missing = given.withLock { given in page.filter { !given.contains($0) }.map(\.text) }
     #expect(missing == [], "no test of this suite gave these")
   }
