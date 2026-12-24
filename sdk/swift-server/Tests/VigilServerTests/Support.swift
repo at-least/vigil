@@ -5,8 +5,8 @@ import VigilServerWire
 
 @testable import VigilServer
 
-/// A trace whose first 8 bytes are a half of 2^64: sampled at a rate above 0.5, and not at 0.5.
-let halfTrace = "80000000000000000000000000000001"
+/// The trace a caller names, where a test needs one.
+let callersTrace = "4bf92f3577b34da6a3ce929d0e0e4736"
 
 /// The service every test's process is of.
 let shop = "shop-api"
@@ -31,13 +31,39 @@ final class Clock: Sendable {
   }
 }
 
-/// A recorder on `clock` that holds `answer`, every line it samples by itself drawn `draw`.
+/// The numbers a recorder draws, in their order and then from the first again.
+final class Draws: Sendable {
+  private let numbers: [Double]
+  private let drawn = Mutex(0)
+
+  init(_ numbers: [Double]) {
+    self.numbers = numbers
+  }
+
+  /// How many were drawn.
+  var count: Int { drawn.withLock { $0 } }
+
+  func next() -> Double {
+    drawn.withLock {
+      defer { $0 += 1 }
+      return numbers[$0 % numbers.count]
+    }
+  }
+}
+
+/// A recorder on `clock` that holds `answer`, each root and each line written in no span drawn `draw`.
 func makeRecorder(
   _ answer: API.ServerSettings? = settings(), clock: Clock = Clock(), draw: Double = 0.999,
-  queueBytes: Int = serverQueueBytes
+  limit: Int = maxRecorderBytes
+) -> Recorder {
+  makeRecorder(answer, clock: clock, draws: Draws([draw]), limit: limit)
+}
+
+func makeRecorder(
+  _ answer: API.ServerSettings?, clock: Clock = Clock(), draws: Draws, limit: Int = maxRecorderBytes
 ) -> Recorder {
   let recorder = Recorder(
-    service: shop, queueBytes: queueBytes, now: { clock.now }, draw: { draw })
+    service: shop, limit: limit, now: { clock.now }, draw: { draws.next() })
   if let answer {
     recorder.with { $0.take(answer, at: $1) }
   }
@@ -51,7 +77,7 @@ extension Recorder {
       let records = recording.takeBatch(at: Date(timeIntervalSince1970: 1_765_400_000))
       recording.finishBatch()
       return records
-    }
+    }.map(\.asSent)
   }
 
   /// A request's trace, from the headers that brought it to its end: a root span of `name`, `inside` run in it.
@@ -118,8 +144,7 @@ extension Recorder {
     _ message: String, _ severity: API.ServerSeverity = .info, line: Int = 1,
     in context: ServiceContext? = nil
   ) {
-    let call = logged(message, severity, line: line, in: context)
-    with { $0.log(call, at: $1) }
+    log(logged(message, severity, line: line, in: context))
   }
 }
 
@@ -137,4 +162,22 @@ extension [API.ServerRecord] {
   var own: [String] {
     compactMap { if case .own(let line) = $0 { line.message } else { nil } }
   }
+}
+
+/// The processor's time of this thread that `work` takes: none of the time another process has the processor in.
+func processorTime(_ work: () -> Void) -> Duration {
+  func now() -> Duration {
+    var time = timespec()
+    unsafe clock_gettime(CLOCK_THREAD_CPUTIME_ID, &time)
+    return .seconds(Int64(time.tv_sec)) + .nanoseconds(Int64(time.tv_nsec))
+  }
+  let began = now()
+  work()
+  return now() - began
+}
+
+/// `text` and `count` marks that combine with its last letter, of two kinds in turn: one Character, of two bytes a mark,
+/// which Swift's `==`, `hasPrefix` and hash of a String take the square of its length for.
+func marked(_ text: String, count: Int = 60_000) -> String {
+  text + String(repeating: "\u{301}\u{316}", count: count / 2)
 }

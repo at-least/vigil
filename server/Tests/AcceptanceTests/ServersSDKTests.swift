@@ -123,8 +123,8 @@ private func beginning(_ id: String) -> [String: String] {
   ["traceparent": "00-\(id)-00f067aa0ba902b7-00"]
 }
 
-/// A trace whose first 8 bytes are a half of 2^64: sampled at a rate above 0.5 alone.
-private func halfTrace(_ last: Int) -> String { "800000000000000000000000000000a\(last)" }
+/// A trace a caller names, which says nothing of whether it is sampled.
+private func callersTrace(_ last: Int) -> String { "4bf92f3577b34da6a3ce929d0e0e47a\(last)" }
 
 /// Makes the project's service, as its first process's call for the settings does, and sets its rate.
 private func makeService(_ server: Server, key: String, _ service: String, rate: String)
@@ -172,14 +172,21 @@ private func makeService(_ server: Server, key: String, _ service: String, rate:
   }
 }
 
+/// The least rate a service can have. The SDK draws for each trace, so one in a million of these tests' is sampled there.
+private let oneInAMillion = "0.000001"
+
+/// What a failure says that such a draw gives too.
+private let orADraw: Comment =
+  "a draw under the rate, one in a million for each trace, gives the same failure"
+
 /// A request's trace is sent whole when anything in it fails, at a rate that samples none; and one with no problem is not.
 @Test func aProblemsTraceIsSentWholeWhateverTheRate() async throws {
   try await withServerOnTheMachinesClock { server in
     _ = try await createProject(server, "shop")
     let key = try await createServerKey(server, "shop")
-    try await makeService(server, key: key, "shop-api", rate: "0.000001")
+    try await makeService(server, key: key, "shop-api", rate: oneInAMillion)
     try await withSDK(server, key: key, service: "shop-api") { vigil in
-      for (trace, fails) in [(halfTrace(1), false), (halfTrace(2), true)] {
+      for (trace, fails) in [(callersTrace(1), false), (callersTrace(2), true)] {
         let request = answered("GET /cart", beginning(trace), by: vigil)
         let query = vigil.tracer.startSpan("SELECT cart", context: request.context)
         if fails {
@@ -190,17 +197,17 @@ private func makeService(_ server: Server, key: String, _ service: String, rate:
       }
     }
     let agent = try await createToken(server, "daily-agent")
-    #expect(try await readTrace(server, token: agent, halfTrace(1)).operations.isEmpty)
-    let whole = try await readTrace(server, token: agent, halfTrace(2)).operations
+    #expect(try await readTrace(server, token: agent, callersTrace(1)).operations.isEmpty, orADraw)
+    let whole = try await readTrace(server, token: agent, callersTrace(2)).operations
     #expect(whole.map(\.name) == ["GET /cart", "SELECT cart"])
     #expect(whole.map(\.outcome) == ["ok", "failed"])
     #expect(whole.map(\.reason) == [nil, "no such table"])
     // the caller is no service of the project's, and the query began in the request
     #expect(whole.map(\.parent) == ["?", "1"])
     // the failure counts for itself, and the request it was in for nothing
-    let sampling = try traceSampling(server, halfTrace(2)).operations
-    #expect(sampling.map(\.weight) == [0, 1])
-    #expect(sampling.map(\.sampled) == [0, 0])
+    let sampling = try traceSampling(server, callersTrace(2)).operations
+    #expect(sampling.map(\.weight) == [0, 1], orADraw)
+    #expect(sampling.map(\.sampled) == [0, 0], orADraw)
   }
 }
 
@@ -210,12 +217,12 @@ private func makeService(_ server: Server, key: String, _ service: String, rate:
   try await withServerOnTheMachinesClock { server in
     _ = try await createProject(server, "shop")
     let key = try await createServerKey(server, "shop")
-    try await makeService(server, key: key, "shop-api", rate: "0.8")
-    try await makeService(server, key: key, "billing", rate: "0.25")
+    try await makeService(server, key: key, "shop-api", rate: "1")
+    try await makeService(server, key: key, "billing", rate: oneInAMillion)
     try await withSDK(server, key: key, service: "shop-api") { shop in
       try await withSDK(server, key: key, service: "billing") { billing in
         for (trace, first, second) in [
-          (halfTrace(1), shop, billing), (halfTrace(2), billing, shop),
+          (callersTrace(1), shop, billing), (callersTrace(2), billing, shop),
         ] {
           let begun = answered("begun", beginning(trace), by: first)
           answered("reached", headers(of: begun, by: first), by: second).end()
@@ -225,15 +232,17 @@ private func makeService(_ server: Server, key: String, _ service: String, rate:
     }
     // the first's own parent is the caller's, which is none of the project's
     let agent = try await createToken(server, "daily-agent")
-    let sampled = try await readTrace(server, token: agent, halfTrace(1)).operations
+    let sampled = try await readTrace(server, token: agent, callersTrace(1)).operations
     #expect(sampled.map(\.name) == ["begun", "reached"])
     #expect(sampled.map(\.service) == ["shop-api", "billing"])
     #expect(sampled.map(\.parent) == ["?", "1"])
-    let sampling = try traceSampling(server, halfTrace(1)).operations
+    let sampling = try traceSampling(server, callersTrace(1)).operations
     #expect(sampling.map(\.origin) == ["shop-api", "shop-api"])
-    #expect(sampling.map(\.weight) == [1.25, 1.25])
-    let other = try await readTrace(server, token: agent, halfTrace(2))
-    #expect(other.operations.isEmpty, "outside billing's sample, and so outside shop-api's")
+    #expect(sampling.map(\.sampled) == [1, 1])
+    #expect(sampling.map(\.weight) == [1, 1])
+    let other = try await readTrace(server, token: agent, callersTrace(2))
+    #expect(
+      other.operations.isEmpty, "outside billing's sample, and so outside shop-api's; \(orADraw)")
   }
 }
 
@@ -264,7 +273,7 @@ private func makeService(_ server: Server, key: String, _ service: String, rate:
       // where it fails before it serves, too
       defer { serves.finish() }
       try await withSDK(server, key: key, service: "shop-api") { vigil in
-        let request = answered("GET /cart", beginning(halfTrace(1)), by: vigil)
+        let request = answered("GET /cart", beginning(callersTrace(1)), by: vigil)
         request.setStatus(SpanStatus(code: .error, message: "no stock"))
         request.end()
         serves.finish()
@@ -276,7 +285,7 @@ private func makeService(_ server: Server, key: String, _ service: String, rate:
     running.cancel()
     await #expect(throws: CancellationError.self) { try await running.value }
     let agent = try await createToken(server, "daily-agent")
-    let read = try await readTrace(server, token: agent, halfTrace(1))
+    let read = try await readTrace(server, token: agent, callersTrace(1))
     #expect(read.operations.map(\.name) == ["GET /cart"])
   }
 }
@@ -464,7 +473,7 @@ private func storedSpansAndLines(_ server: Server) throws -> StoredSpansAndLines
       try await launches(server, key: appKey, version: "219", count: 1)
       let set = try await server.run(["service", "set", "shop", "android", "--rate", "0.8"])
       #expect(set.end == .exited(0), "\(set.stderr)")
-      try await makeService(server, key: key, "shop-api", rate: "0.000001")
+      try await makeService(server, key: key, "shop-api", rate: oneInAMillion)
 
       let ids = server.folder.appending(path: "traces")
       try await server.withTracedServer(service: "shop-api", key: key) { address in

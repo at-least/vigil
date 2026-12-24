@@ -14,55 +14,29 @@ struct LoggedLine: Sendable {
 /// What a process records and holds until it is sent. It decides alone: every method is given the time, by the process's
 /// own clock, which never steps back.
 struct Recording: Sendable {
-  /// The spans and the lines of a local root and what it began, held until the root ends.
-  private struct HeldTrace {
-    var traceID: String
-    var sampling: Sampling
-    var since: ContinuousClock.Instant
-    var spans: [API.Span] = []
-    var lines: [API.SpanLine] = []
-    var bytes = 0
-  }
-
-  /// What the cap on problems sent whole is of.
-  private enum Subject: Hashable {
-    case error(API.ServerSite, API.ServerSeverity)
-    case operation(String, origin: String)
-  }
-
-  /// A subject's problems past the cap in this minute.
-  private struct Counted {
-    var subject: Subject
-    var count = 0
-    /// The first one's, a logged error's.
-    var message: String
-  }
-
   let service: String
-  /// A number in [0, 1) drawn for each line written in no span, as such a line has no trace to be sampled by.
-  private let draw: @Sendable () -> Double
   private(set) var queue: Queue
   private var settings: HeldSettings?
-  // lookup: by the local root's span id; `tick` sorts what it takes by time
-  private var heldTraces: [String: HeldTrace] = [:]
+  private var held = HeldTraces()
+  private(set) var running = RunningTraces()
   /// The last `contextLines` lines of the process, oldest first, and whether each was sent as sampled.
   private var ring: [(line: API.ContextLine, isSampled: Bool)] = []
   private var minuteBegan: ContinuousClock.Instant
-  // lookup: how many traces this minute sent whole for each subject
-  private var sentWhole: [Subject: Int] = [:]
-  /// In the order each was first met.
-  private var counted: [Counted] = []
+  private var problems = ProblemMinute()
+  /// Whether a line or a span was recorded since the start, sent or not.
+  private(set) var hasRecorded = false
+  /// What the server asked its `Vigil` for, by the call it is for.
+  private(set) var given: Set<Bootstrap> = []
   /// The last send is over, as `Vigil.run` is about to return: a record of a server that runs on is dropped, which else
   /// would wait for a send that never comes.
   private var isClosed = false
 
-  init(
-    service: String, queueBytes: Int, now: ContinuousClock.Instant,
-    draw: @escaping @Sendable () -> Double
-  ) {
+  /// What the held traces and the queue have together, the batch being sent among it.
+  var bytes: Int { held.bytes + queue.bytes }
+
+  init(service: String, limit: Int, now: ContinuousClock.Instant) {
     self.service = service
-    self.draw = draw
-    queue = Queue(limit: queueBytes)
+    queue = Queue(limit: limit)
     minuteBegan = now
   }
 
@@ -77,46 +51,70 @@ struct Recording: Sendable {
     settings.flatMap { now - $0.answeredAt <= rateHeldFor ? $0 : nil }
   }
 
-  func sampling(
-    traceID: String, carried: VigilEntry?, isFlagged: Bool, at now: ContinuousClock.Instant
-  ) -> Sampling {
-    VigilServer.sampling(
-      traceID: traceID, carried: carried, isFlagged: isFlagged, service: service,
-      settings: settings(at: now))
+  // MARK: What the server does
+
+  mutating func give(for bootstrap: Bootstrap) {
+    given.insert(bootstrap)
   }
 
-  // MARK: What the server does
+  /// A local root of the trace begins, whose sampling this answers, by `draw` where it decides: `end` or `leave` is called
+  /// for it once.
+  mutating func begin(
+    traceID: String, carried: VigilEntry?, isFlagged: Bool, draw: Double,
+    at now: ContinuousClock.Instant
+  ) -> Sampling {
+    let sampling = VigilServer.sampling(
+      carried: carried, isFlagged: isFlagged, running: running.sampling(of: traceID, at: now),
+      service: service, settings: settings(at: now), draw: draw)
+    running.begin(traceID, sampling, at: now)
+    return sampling
+  }
+
+  /// The span is gone, and will not end.
+  mutating func leave(_ place: LocalSpan) {
+    if place.spanID == place.root {
+      running.end(place.traceID)
+    }
+  }
 
   /// A span's end: it is held with its trace, which goes when the span is the trace's root here.
   mutating func end(_ span: API.Span, _ place: LocalSpan, at now: ContinuousClock.Instant) {
+    leave(place)
+    hasRecorded = true
     if isClosed { return }
     var span = span
     span.isPastBudget =
       settings(at: now)?.isPastBudget(span.name, microseconds: span.durationMicroseconds) ?? false
-    hold(place, at: now) {
-      $0.spans.append(span)
-      $0.bytes += span.wireBytes
-    }
+    hold(place, at: now) { $0.add(span) }
     if place.spanID == place.root {
       release(place.root, at: now)
     }
+    makeRoom(at: now)
   }
 
-  mutating func log(_ logged: LoggedLine, at now: ContinuousClock.Instant) {
+  /// A line written in no span is sampled by `draw`, and is outside the sample without one. One in a span goes by its trace's
+  /// sampling, so it has none.
+  mutating func log(_ logged: LoggedLine, draw: Double?, at now: ContinuousClock.Instant) {
+    hasRecorded = true
     if isClosed { return }
+    record(logged, draw: draw, at: now)
+    makeRoom(at: now)
+  }
+
+  private mutating func record(
+    _ logged: LoggedLine, draw: Double?, at now: ContinuousClock.Instant
+  ) {
     let settings = settings(at: now)
     let threshold = settings?.threshold ?? .error
-    let errorSite = logged.line.severity.rank >= threshold.rank ? logged.site : nil
+    let errorSite = logged.line.severity.isAtOrAbove(threshold) ? logged.site : nil
     if let span = logged.span {
       let line = API.SpanLine(spanID: span.spanID, line: logged.line, errorSite: errorSite)
-      hold(span, at: now) {
-        $0.lines.append(line)
-        $0.bytes += line.wireBytes
-      }
+      hold(span, at: now) { $0.add(line) }
       remember(logged, isSampled: span.sampling.isSampled)
       return
     }
-    let sampledAt = settings.flatMap { draw() < $0.rate ? $0.rate : nil }
+    let sampledAt: Double? =
+      if let draw, let rate = settings?.rate, draw < rate { rate } else { nil }
     if let errorSite {
       send(logged.line, errorSite: errorSite, sampledAt: sampledAt, at: now)
     } else if sampledAt != nil {
@@ -135,12 +133,8 @@ struct Recording: Sendable {
   ) {
     if sampledAt == nil {
       beginMinute(at: now)
-      let subject = Subject.error(errorSite, line.severity)
-      guard isUnderCap(subject) else {
-        count(subject, message: line.message)
-        return
-      }
-      sentWhole[subject, default: 0] += 1
+      let problem = Problem(subject: .error(errorSite, line.severity), message: line.message)
+      guard problems.takesWhole([problem]) else { return }
     }
     var before: [API.ContextLine] = []
     var bytes = 0
@@ -168,74 +162,52 @@ struct Recording: Sendable {
   private mutating func hold(
     _ place: LocalSpan, at now: ContinuousClock.Instant, _ add: (inout HeldTrace) -> Void
   ) {
-    var trace =
-      heldTraces.removeValue(forKey: place.root)
-      ?? HeldTrace(traceID: place.traceID, sampling: place.sampling, since: now)
-    add(&trace)
-    let isFull =
-      trace.spans.count + trace.lines.count >= maxHeldRecords || trace.bytes >= maxHeldBytes
-    heldTraces[place.root] = trace
-    if isFull {
+    if held.add(to: place, at: now, add) {
       release(place.root, at: now)
+    }
+  }
+
+  /// Keeps the held traces and the queue within their one limit. Past it, while the held traces are the larger part, those
+  /// held longest are released, one after another, as one past its time is, until the two are under the limit or the held
+  /// ones are no larger than the queue; and while the queue is, its oldest record goes. A trace of the sample that is
+  /// released only moves to the queue and makes no room, so one record past the limit may release up to half of the limit
+  /// in traces, and then drop the queue's oldest. So traces are held whole while a queue that vigil does not take is full,
+  /// and what waits to be sent stays while many requests are open.
+  private mutating func makeRoom(at now: ContinuousClock.Instant) {
+    while bytes > queue.limit {
+      if held.bytes <= queue.bytes, queue.dropOldest() { continue }
+      guard let oldest = held.oldest else { return }
+      release(oldest.root, at: now)
     }
   }
 
   /// Sends what is held of the local root's trace: whole when it is sampled, or when it holds a problem of a site or an
   /// operation the minute has sent few of; and else counts its problems. What comes of it later is held anew.
   private mutating func release(_ root: String, at now: ContinuousClock.Instant) {
-    guard let trace = heldTraces.removeValue(forKey: root) else { return }
+    guard let trace = held.remove(root) else { return }
     if !trace.sampling.isSampled {
-      let problems = problems(of: trace)
-      guard !problems.isEmpty else { return }
+      let found = found(in: trace)
+      guard !found.isEmpty else { return }
       beginMinute(at: now)
-      guard problems.contains(where: { isUnderCap($0.subject) }) else {
-        for problem in problems {
-          count(problem.subject, message: problem.message)
-        }
-        return
-      }
-      for subject in Set(problems.map(\.subject)) {
-        sentWhole[subject, default: 0] += 1
-      }
+      guard problems.takesWhole(found) else { return }
     }
-    queue.append(
-      .trace(
-        API.TracePart(
-          traceID: trace.traceID, origin: trace.sampling.origin,
-          sampledAt: trace.sampling.sampledAt,
-          // held as they ended; those that began in one instant stay so
-          spans: trace.spans.enumerated().sorted {
-            ($0.element.start, $0.offset) < ($1.element.start, $1.offset)
-          }.map(\.element),
-          lines: trace.lines)))
+    queue.append(.trace(trace.part), bytes: trace.bytes)
   }
 
-  private func problems(of trace: HeldTrace) -> [(subject: Subject, message: String)] {
+  private func found(in trace: HeldTrace) -> [Problem] {
     trace.spans.filter(\.isProblem).map {
-      (.operation($0.name, origin: trace.sampling.origin), "")
+      Problem(subject: .operation($0.name, origin: trace.sampling.origin), message: "")
     }
       + trace.lines.compactMap { line in
-        line.errorSite.map { (.error($0, line.line.severity), line.line.message) }
+        line.errorSite.map {
+          Problem(subject: .error($0, line.line.severity), message: line.line.message)
+        }
       }
   }
 
   // MARK: The cap on problems sent whole
 
-  private func isUnderCap(_ subject: Subject) -> Bool {
-    sentWhole[subject, default: 0] < problemTracesPerMinute
-  }
-
-  private mutating func count(_ subject: Subject, message: String) {
-    let index =
-      counted.firstIndex { $0.subject == subject }
-      ?? {
-        counted.append(Counted(subject: subject, message: message))
-        return counted.count - 1
-      }()
-    counted[index].count += 1
-  }
-
-  /// Ends the minute that is over: one count record of each subject it counted problems of.
+  /// Ends the minute that is over: its counts are sent.
   private mutating func beginMinute(at now: ContinuousClock.Instant) {
     guard now - minuteBegan >= .seconds(60) else { return }
     minuteBegan = now
@@ -243,19 +215,9 @@ struct Recording: Sendable {
   }
 
   private mutating func sendCounts() {
-    for problems in counted {
-      let subject: API.CountedSubject =
-        switch problems.subject {
-        case .error(let site, let severity):
-          .loggedError(
-            API.CountedError(site: site, severity: severity, message: problems.message))
-        case .operation(let name, let origin):
-          .operation(API.CountedOperation(name: name, origin: origin))
-        }
-      queue.append(.counted(API.CountedProblems(of: subject, count: problems.count)))
+    for problems in problems.end() {
+      queue.append(.counted(problems))
     }
-    counted = []
-    sentWhole = [:]
   }
 
   // MARK: The sender's calls
@@ -263,12 +225,17 @@ struct Recording: Sendable {
   /// What no call of the server's brings: the end of a minute, and of a trace's time to be held.
   mutating func tick(at now: ContinuousClock.Instant) {
     beginMinute(at: now)
-    releaseHeld(at: now) { now - $0 >= maxHeldTrace }
+    while let oldest = held.oldest, now - oldest.since >= maxHeldTrace {
+      release(oldest.root, at: now)
+    }
+    makeRoom(at: now)
   }
 
   /// At a stop: every held trace and count goes into the queue.
   mutating func finish(at now: ContinuousClock.Instant) {
-    releaseHeld(at: now) { _ in true }
+    while let oldest = held.oldest {
+      release(oldest.root, at: now)
+    }
     sendCounts()
   }
 
@@ -282,33 +249,20 @@ struct Recording: Sendable {
     return unsent
   }
 
-  private mutating func releaseHeld(
-    at now: ContinuousClock.Instant, where isDue: (ContinuousClock.Instant) -> Bool
-  ) {
-    let due = heldTraces.filter { isDue($0.value.since) }.sorted {
-      ($0.value.since, $0.key) < ($1.value.since, $1.key)
-    }
-    for (root, _) in due {
-      release(root, at: now)
-    }
-  }
-
   /// Whether the settings are to be asked for: none were answered, or the last answer is a day old.
   func areSettingsDue(at now: ContinuousClock.Instant) -> Bool {
     settings.map { now - $0.answeredAt > settingsMaxAge } ?? true
   }
 
   mutating func takeBatch(at now: Date) -> [API.ServerRecord] {
-    // room for the batch's own fields, its process's among them: only a version or a host of thousands of characters,
-    // which nothing refuses, would take more
-    queue.takeBatch(bytesAtMost: batchLimitBytes - (16 << 10), at: now)
+    queue.takeBatch(bytesAtMost: batchLimitBytes - batchFieldsBytes, at: now)
   }
 
   mutating func finishBatch() {
     queue.finishBatch()
   }
 
-  /// A line of the SDK's own.
+  /// A line of the SDK's own, of some hundred bytes: the next record or `tick` makes room for it.
   mutating func say(_ message: String) {
     queue.append(.own(ownLine(message, at: Date())))
   }
@@ -319,15 +273,33 @@ struct Recording: Sendable {
 final class Recorder: Sendable {
   private let recording: Mutex<Recording>
   let now: @Sendable () -> ContinuousClock.Instant
+  /// A number in [0, 1), drawn for each local root that begins here and for each line written in no span.
+  private let draw: @Sendable () -> Double
 
   init(
-    service: String, queueBytes: Int = serverQueueBytes,
+    service: String, limit: Int = maxRecorderBytes,
     now: @escaping @Sendable () -> ContinuousClock.Instant = { ContinuousClock.now },
     draw: @escaping @Sendable () -> Double = { Double.random(in: 0..<1) }
   ) {
     self.now = now
-    recording = Mutex(
-      Recording(service: service, queueBytes: queueBytes, now: now(), draw: draw))
+    self.draw = draw
+    recording = Mutex(Recording(service: service, limit: limit, now: now()))
+  }
+
+  /// A local root of the trace begins, whose sampling this answers. Its number is drawn before the lock is taken, for which
+  /// every logger call waits, so one is drawn too where an entry or a running request decides.
+  func begin(traceID: String, carried: VigilEntry?, isFlagged: Bool) -> Sampling {
+    let draw = draw()
+    return with {
+      $0.begin(traceID: traceID, carried: carried, isFlagged: isFlagged, draw: draw, at: $1)
+    }
+  }
+
+  /// The number of a line written in no span is drawn before the lock is taken too. One in a span, whose trace is sampled
+  /// already, has none drawn, as the system's generator may ask the kernel for each, and most lines of a request are in one.
+  func log(_ logged: LoggedLine) {
+    let draw = logged.span == nil ? draw() : nil
+    with { $0.log(logged, draw: draw, at: $1) }
   }
 
   func with<Answer: Sendable>(

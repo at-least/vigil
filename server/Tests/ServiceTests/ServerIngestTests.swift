@@ -680,6 +680,22 @@ extension Service {
   }
 }
 
+/// The servers' SDK counts the operations past those that a minute tells apart as one, by vigil's own name for the rest,
+/// which is no operation: it takes none of the service's places, and a deploy judges none by it.
+@Test func aServersCountOfItsOtherOperationsIsNoOperations() async throws {
+  try await withService { service, _, _ in
+    let sent = try await service.send(
+      batch(counted: [
+        PlannedCount(subject: .operation(otherOperations, origin: "shop-api"), count: 195)
+      ]))
+    #expect(sent.counted == 195)
+    #expect(try await service.store.storedRows("operation_names", ["name"]).isEmpty)
+    #expect(
+      try await service.store.storedRows("operation_minutes", ["name", "problems"], by: "name")
+        == [["TEXT (other)", "INTEGER 195"]])
+  }
+}
+
 @Test func aCountAloneMakesItsGroupWithItsTitle() async throws {
   try await withService { service, _, _ in
     _ = try await service.send(

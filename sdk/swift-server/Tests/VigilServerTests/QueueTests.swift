@@ -16,7 +16,7 @@ private let now = Date(timeIntervalSince1970: 1_765_400_000)
 /// Bounded in what it holds, the newest kept, and what went said in the apps' words by the next batch.
 @Test func theServerQueueDropsItsOldestPastItsBound() {
   let one = loose("0", isError: true).wireBytes
-  let recorder = makeRecorder(settings(rate: 1), draw: 0, queueBytes: one * 4)
+  let recorder = makeRecorder(settings(rate: 1), draw: 0, limit: one * 4)
   recorder.log("0", .error)
   recorder.log("1", .error)
   for n in 2..<6 {

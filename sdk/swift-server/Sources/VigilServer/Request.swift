@@ -196,9 +196,14 @@ private let registeredMethods: Set<String> = [
   "UPDATE", "UPDATEREDIRECTREF", "VERSION-CONTROL",
 ]
 
+/// The bytes of the longest of them.
+private let maxRegisteredMethodBytes = registeredMethods.map(\.utf8.count).max() ?? 0
+
 /// The name a span is counted, budgeted and stored under, within `maxNameBytes`. A request's says its method first, as
 /// frameworks name one by its route's pattern alone and `GET /orders` and `POST /orders` are two operations; one that
-/// says it already (`GET /orders`, Hummingbird's `HTTP GET route not found`) stays as it is.
+/// says it already (`GET /orders`, Hummingbird's `HTTP GET route not found`) stays as it is. The method, and with a
+/// framework that names a request by its path the name, are the caller's, of any length, so both are compared by their
+/// bytes: as Strings, or as Characters, a run of marks in one takes the square of its length.
 func operationName(
   _ given: String, ofKind kind: SpanKind, _ attributes: SpanAttributes
 ) -> String {
@@ -206,14 +211,20 @@ func operationName(
   guard kind == .server, let method = method(attributes) else {
     return cutBytes(name, to: maxNameBytes)
   }
-  func says(_ words: String) -> Bool { name == words || name.hasPrefix(words + " ") }
-  if registeredMethods.contains(method) {
+  func says(_ words: String) -> Bool {
+    guard name.utf8.starts(with: words.utf8) else { return false }
+    let next = name.utf8.dropFirst(words.utf8.count).first
+    return next == nil || next == UInt8(ascii: " ")
+  }
+  // asked of a method no longer than one registered: a Set hashes the String
+  if method.utf8.count <= maxRegisteredMethodBytes, registeredMethods.contains(method) {
     let saysIt = says(method) || says("HTTP \(method)")
     return cutBytes(saysIt ? name : "\(method) \(name)", to: maxNameBytes)
   }
   // `HTTP` in the method's place, as the conventions have it
   let said = ["HTTP \(method)", method, "HTTP"].first(where: says) ?? ""
-  let rest = name.dropFirst(said.count).drop { $0 == " " }
+  let rest = Substring(
+    name.utf8.dropFirst(said.utf8.count).drop { $0 == UInt8(ascii: " ") })
   return cutBytes(rest.isEmpty ? "HTTP" : "HTTP \(rest)", to: maxNameBytes)
 }
 

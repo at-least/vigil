@@ -108,7 +108,7 @@ One name per concept, in code, SQL, CLI and JSON alike.
 | logged error | a line at or above its service's threshold (`error` unless set), sent as a report of its own with its **site**, where it was logged: Swift's `#fileID`, `#function` and `#line`, the JVM's stack past the SDK, or a server's logger call's `file`, `function` and `line`; its **event** is an app's launch that logged it (sent once a launch with its count) or a server's one occurrence (5.4) |
 | error | a report that is a crash, a hang or a logged error; a kill is a report, not an error, and a crashed session when the user could see the process (6.2); a logged error crashes no session |
 | problem | what is always sent, whatever the sampling: an error, a kill the user saw, a failed operation, an operation past its time budget |
-| sampling | which instances (an app's, by its install id) or traces (a server's, by trace id) send what is not a problem; a record's **weight** is the inverse of the rate it was sampled at, and a problem's is 1; a record is **sampled** when its install or trace was, a problem's too, and only sampled records are an operation's rate rules' population (6.3); a trace's decision is made where it begins and followed, at its rate, by every service it reaches, and the service whose rate made it is the record's **origin** |
+| sampling | which instances (an app's, by its install id) or traces (a server's, by a number drawn where one begins) send what is not a problem; a record's **weight** is the inverse of the rate it was sampled at, and a problem's is 1; a record is **sampled** when its install or trace was, a problem's too, and only sampled records are an operation's rate rules' population (6.3); a trace's decision is made where it begins and followed, at its rate, by every service it reaches, and the service whose rate made it is the record's **origin** |
 | exposure | what a rate is over: an app's sessions, a server's root operations, each estimated by weight |
 | group | the errors with one fingerprint in a service |
 | unsymbolicated error | an error read while a symbol file its deciding frames need was missing or unreadable: it joins no group and is counted for its release (6.2) |
@@ -244,7 +244,7 @@ them all again.
   read or group is a fault of vigil's (`ServerErrorNotGrouped`), which no record a server may send meets: the batch is
   answered 500, the journal names the site, and the batch is stored whole once vigil is mended, where its process still
   lives. The cost, stated: that process sends the one unanswered batch until it is stored, so all it records meanwhile
-  waits behind it, the oldest of it dropped past `serverQueueBytes`, and a stop or a deploy of the server loses the batch
+  waits behind it, the oldest of it dropped past `maxRecorderBytes`, and a stop or a deploy of the server loses the batch
   and what waited.
 - `groups(id, service_id, fingerprint, title, outcome, first_release_id, UNIQUE(service_id, fingerprint))`,
   `first_release_id` the release of its first production report, which new_error reads: the fingerprint is the
@@ -906,9 +906,10 @@ have changed vigil's. `Ingest.plan` refuses a batch with 400 (`IngestRefusal` li
 (`isName`) or is an app's among the reasons, as a server's batch would write into that app's service; a line of a
 severity it does not know is skipped and counted, but a logged error of one refuses the batch, as a problem is never
 left out in silence. The 400 drops every request the batch holds, so the SDK sends nothing that earns it: its set-up
-refuses a service, a version or a host the plan would, before the server serves (and a key that is no printable ASCII, as
-no header holds one that ends in a line's end; and a URL that holds a user or a password; nothing the SDK says holds
-the key, also where an answer repeats it, or a URL's user or password), a span a library named "" goes as
+refuses a service, a version or a host the plan would, before the server serves (and a key, a version or a host of more
+than `maxSetUpBytes`, as the last two go with every batch, and a full one would then be past ingest's limit; and a key
+that is no printable ASCII, as no header holds one that ends in a line's end; and a URL that holds a user or a password;
+nothing the SDK says holds the key, also where an answer repeats it, or a URL's user or password), a span a library named "" goes as
 `unnamed`, and a duration is read off a clock that never steps back. A rate or an origin vigil does not hold is no such reason, as a process cut off
 from vigil cannot know its rate was changed: what was sampled by it is stored as outside the sample, its problems
 counted whole and the rest as their context, its origin the server itself where the project has no service of the name.
@@ -918,17 +919,25 @@ What is outside the sample with no problem is not stored, whoever said it was; t
 are changed without a deploy; until it has them it sends its problems alone. Its queue is in memory, sent each
 `sendInterval` and at a graceful stop, for `stopTimeout` at most: a process that dies loses the records of its last
 seconds, as a server's own crash is not vigil's to see (9). A batch vigil did not answer as stored, its whole answer
-within `requestTimeout`, is sent again as it was, under its own id, after a wait that doubles to `maxBackoff`; one it refused is dropped. The queue holds at most
-`serverQueueBytes` (a guess, measured on no server), the batch on its way among them, each record counted at no less than
-the bytes it is sent as: past it the
-oldest records go, and a `warn` line of its own at the head of the next batch says what went in the apps' words,
+within `requestTimeout`, is sent again as it was, under its own id, after a wait that doubles to `maxBackoff`; one it refused is dropped. The queue and
+the traces held (below) have at most `maxRecorderBytes` together (a guess, measured on no server), the batch on its way
+among them, each record counted at no less than the bytes it is sent as. Past it the larger of the two gives way. Where
+that is the held traces, those held longest are released (below), one after another, until the two are under the limit or
+the held ones are no larger than the queue. One of the sample only moves to the queue by it, which makes no room, so one
+record past the limit may release up to half of the limit in traces, and then drop the queue's oldest. Where it is the
+queue, its oldest records go, and a `warn` line of its own at the head of the next batch says what went in the apps' words,
 `vigil.queue status=full dropped_lines=N dropped_payloads=M dropped_starts=0`, so one query reads every SDK's trims.
 No trim takes that line, as it is in no queue, but it goes with its batch where vigil refuses that or a stop loses it, so
 here too the numbers are the least that was lost. A
 refused batch, and a refused call for the settings, is such a line too, in the apps' words; a batch's with how many were
 refused since the start, and only at each doubling of that count, as its reason names a record's place and value and may
 be a new one each time. What vigil cannot be told, as
-it does not answer (a send that fails, once a streak, and what a stop lost), is a line on the process's standard error. A round of sends ends with the batch that took all that
+it does not answer (a send that fails, once a streak, and what a stop lost), is a line on the process's standard error. So
+is a bootstrap the server forgot, as vigil sees such a server ask for its settings and send nothing: its status says that
+no batch ever arrived (`noSignal`), as of one with no traffic, and no setup gap names it. Where neither a line nor a span was recorded, the line gives the missing
+calls to write, `bootstrapWait` after the start and as `Vigil.run` ends, but where the body threw, as it may have ended
+before them. A quiet server that is set up is known by having asked its `Vigil` for the handler and the tracer, and is
+told nothing. A round of sends ends with the batch that took all that
 waited, and what is recorded meanwhile waits for the next, so a server that records without a pause sends each
 `sendInterval` all the same. A logger call and a span's
 end hand their record over and return: neither waits on the queue, the network or a lock held across a send, and neither
@@ -982,15 +991,34 @@ app's, as any app binary holds an app key and one forged record would make a ser
   fraction, which an app's SDK writes), so a sampled install's request is sampled on every server it reaches, at the
   app's rate and with the app's service as its origin, and a flag of 0 sends its problems alone there too. The entry is
   followed only when its rate is one that service of the project held in the last `rateHeldFor`, as vigil's last answer
-  said: any caller can send headers, and a forged rate would be a forged weight. A trace with no such entry, or one not
+  said: any caller can send headers, and a forged rate would be a forged weight. A true rate is no proof of who wrote it,
+  which is known and not prevented: whoever knows one, as each third party that a server calls reads it in `tracestate`,
+  chooses by the flag whether its requests are in the sample. A trace with no such entry, or one not
   followed (a flag set by another vendor's tracer, a rate no service has), is decided by the server itself, its trace id
-  kept: by its trace id's first 8 bytes, as a fraction, under the server's rate, the same test on every server, so a
-  trace is sampled on all of them or none, with the server as its origin, and its outgoing `tracestate` carries the
+  kept: by one number drawn for the request from the system's generator, sampled where it is under the server's rate, with
+  the server as its origin. The trace id decides nothing, as the caller chooses it: one that could put its requests into
+  the sample would have each stand for the inverse of the rate, so that many which succeed hide a regression and many
+  which fail make one. A trace of which a request runs in the process already is not drawn for again: another of its
+  requests that carries no entry to follow goes by the running one's sampling, so a caller that makes two at once, or a
+  service that calls back and keeps no `tracestate`, leaves no trace with a part missing. The process holds a trace's
+  sampling for that no longer than its requests run, and follows it for `maxHeldTrace` at most, as
+  long as a trace is held whole: a client may name one trace for all it asks, whose requests never cease to overlap. What
+  is lost, and known: where a foreign trace reaches two servers with no server of the project before them, or two
+  processes of one, as each process keeps its own running traces, each draws for itself, and one may keep its part where
+  the other does not. So may two requests of one trace in one process, where nothing of it ran there in between, or where
+  the first has been open for longer than `maxHeldTrace` and the trace comes back without its entry. The requests of one trace that overlap are in the sample or out of it together, so
+  they are fewer samples than their number; and those which follow a request begun before the settings came are in no
+  estimate, for `maxHeldTrace` at most. The trace's outgoing `tracestate` carries the
   server's entry on, first, and the other vendors' entries in their order, within `maxEntries`, the most entries the
   recommendation allows, and `maxTracestateBytes`, the bytes it has every participant pass on at least, as a caller's
   header may be of any length: where some must go, whole ones do, those over
   `largeEntryBytes` first and then the last ones. A request passed on in no span of this server's has its `tracestate` go
-  on as it came, within the same bounds, as its `traceparent` does. A server's own rate so bounds only the traces that
+  on as it came where it is within the two bounds, and else cut the same way, as its `traceparent` does. The caller's
+  header is read once, as the request comes, before the server knows who sent it, and no more of it is kept than what is
+  written on. One over `maxReadTracestateBytes`, which is more than a server takes of a header, or with a byte in an
+  entry that the recommendation allows in none (all but printable ASCII; around an entry it has spaces and tabs), is as
+  one that did not come, and an entry of vigil's whose service is no name (`isName`) is no entry. So what is compared
+  with the rates held, while every logger call waits, is at most a name long. A server's own rate so bounds only the traces that
   begin there: its rows from an app's requests are lowered by the app's rate (`rowsPastBudget` names it). Each part of a
   trace goes with the rate it was sampled at, or none, and its origin, from which ingest sets its records' weights (6.1).
 - **A held trace.** The SDK holds a local root's spans and the lines written in them until that root ends, then sends
@@ -1002,17 +1030,25 @@ app's, as any app binary holds an app key and one forged record would make a ser
   the operation name and its origin, with how many more came, which ingest adds to the counts of the minute it takes the
   batch in, as it counts every record (`error_minutes`, `group_releases`, `operation_minutes`' `problems`) and stores no
   row for (a site's first message goes with its count, which titles a group that no error sent whole has made): a
-  server's loop would otherwise send every request whole, and its counts stay whole. An error logged in no span and
+  server's loop would otherwise send every request whole, and its counts stay whole. A minute tells the first `maxProblemOperations`
+  operations it meets apart, each once for each origin it has (a guess, measured on no server): a framework that names a span by its path has as
+  many operations as a caller makes up, and each would be sent whole and then be a record that pushes real ones out of the
+  queue. The operations past them are one together for each origin, `(other)`, under the same cap, and counted by that
+  name, which is vigil's own for those past `maxOperationNames`, so no deploy judges them; one of the server's own that first fails in a minute whose
+  places a caller took is among them, and known by name again in each
+  later minute whose places are not taken before it fails, as a caller may take them again. A site is a place of
+  the program's source and a severity, which no caller makes up, so the code bounds how many there are. An error logged in no span and
   outside the sample is under the same cap of its site, and past it counted the same; a sampled one is sent whatever the
   cap, as a sampled trace is. A sampled trace is sent whole whatever the cap, as
   `failure_rate`'s population is the sampled traces and a cap on them would bias it. A trace held past `maxHeldTrace`,
-  or of `maxHeldRecords` records or `maxHeldBytes` bytes (guesses, measured on no server), is sent or left on what it
-  holds; what follows keeps its sampling, and a later part that holds a problem is sent all the same. A line written in no span is sent when it is a
+  or of `maxHeldRecords` records or `maxHeldBytes` bytes (guesses, measured on no server), is released: sent
+  or left on what it holds, as those held longest are where all that is held and waits is past `maxRecorderBytes`
+  (above); what follows keeps its sampling, and a later part that holds a problem is sent all the same. A line written in no span is sent when it is a
   problem, with the last `contextLines` lines of the process before it (a ring in memory, of which the oldest past
   `maxContextBytes` are left out; each keeps the span it was
   written in; one sent as sampled is left out, as it is stored of itself, and one sent as another problem's context is
   sent again, as it may be deleted with that one, so a line of a trace sent later may be stored twice, once of weight
-  0), and else by the rate on a number drawn for it: it has no id every server would hash alike, and it stands for itself.
+  0), and else by the rate on a number drawn for it, as it has no trace whose sampling it could go by, and it stands for itself.
 - A server's deploy step registers its release (5.2) with `service=` and `version=` its commit; no build.
 
 ### 5.5 Server admin
@@ -1280,7 +1316,8 @@ installs.
   whose sample changed between the two, counts one crash where its session was not counted, or not where it was, a cost
   stated), and `failure_rate`, `duration` and `volume` the sampled operations (a failure an install or a trace outside
   the sample sent is in its name's `problems`, never in theirs, 6.1), each origin's a population of its own: whether an
-  install or a trace is sampled is a hash of its id, which nothing about its outcome moves, so within one origin the
+  install is sampled is a hash of its id, and a trace that a server begins a number drawn as it begins, and nothing about
+  its outcome moves either, so within one origin the
   sampled operations' failure share and durations are the whole's, at any rate and across a rate changed between the
   windows. A server's operations mix origins (its own traces and each app's), whose shares of the sample move with their
   rates, so a rule reads each origin apart and sums: `rose` (6.4) takes the failures sampled against the sum of each
@@ -2281,7 +2318,7 @@ What the server or an SDK needs is taken in this order:
 25. **The servers' SDK.** `VigilServer` in sdk/swift-server, which takes
     `serverSDKPackages` alone (the gate's dependency check holding it to that list, and its gate part on Linux and on macOS) and which a
     server takes by this repository's git URL with the trait `Server`, an app pinning none of those packages: its `LogHandler`, `Tracer` and `Instrument`, the held trace, sampling at the local root
-    by a followed `vigil=` entry or the trace id, the per-minute cap on problem traces and its count records, the
+    by a followed `vigil=` entry, a request of the trace that runs there or a number drawn, the per-minute cap on problem traces and its count records, the
     bounded in-memory queue and ring, and sends that make no record of their own. The servers' API (5.4). Ingest of
     server batches, whose key's kind the path tells before the body is read: services of kind `server`, their instances'
     hosts, a release a deploy at its first production record or settings call, the registration's `service=`, root
@@ -2298,8 +2335,11 @@ What the server or an SDK needs is taken in this order:
     `aServerBatchWithoutAVersionIsRefused`, `aServerBatchWithAnAppsKeyIsRefused`,
     `aSpanAnAppsOperationMadeIsStillAServersRoot`, `aServersVolumeIsJudgedOnAWholeWindowAlone`,
     `aTraceSampledOnOneServerIsSampledOnEvery`, `aProblemsTraceIsSentWholeWhateverTheRate`,
-    `aTraceIsSampledAlikeOnEveryServer`, `anAppsFailedRequestAndTheServersLinesAreOneTrace`,
+    `aCallersTraceIDDecidesNothing`, `aServerFollowsTheEntryOfTheServerBeforeItInTheSampleAndOutOfIt`,
+    `requestsOfOneTraceAtTheSameTimeAreSampledAlike`, `anAppsFailedRequestAndTheServersLinesAreOneTrace`,
     `aServerDeployDecidesAtTheEndOfItsWindow`, `aServerSendsAFewProblemTracesAMinuteAndCountsTheRest`,
+    `theOperationsPastAMinutesBoundAreCountedAsOne`, `theOperationsPastAMinutesBoundAreOneOfEachOrigin`,
+    `aServersCountOfItsOtherOperationsIsNoOperations`,
     `aSampledTraceIsSentWholePastTheProblemCap`, `aCarriedRateNoAppHasIsDecidedByTheServer`,
     `aFlagWithoutVigilsEntryIsDecidedByTheServer`, `aServersOperationsAreJudgedByOriginAndSummed`,
     `aServersVolumeIsJudgedOnADayItsReleaseServed`, `aServersFixesAreVerifiedByTheNextWholeDay`,
