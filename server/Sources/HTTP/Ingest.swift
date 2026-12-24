@@ -250,7 +250,8 @@ struct IngestHandler: OneRPCSignedInHandler {
         IngestStored(
           project: project.slug, batch: plan.batchID, lines: stored.lines,
           operations: stored.operations, pastKeep: stored.pastKeep, reports: stored.reports,
-          duplicateReports: stored.duplicateReports, unreadable: plan.unreadable,
+          duplicateReports: stored.duplicateReports,
+          unreadable: plan.unreadable + stored.newReleasesLeftOut,
           releasesUnread: plan.releasesUnread,
           appBinariesLeftOut: plan.appBinariesLeftOut, deviceTextsCut: plan.deviceTextsCut,
           attributesLeftOut: plan.attributesLeftOut,
@@ -290,7 +291,7 @@ struct IngestHandler: OneRPCSignedInHandler {
   }
 }
 
-/// The refusal of a call that names a new release past the day's most: 429, as an SDK keeps what is answered so and sends it
+/// The refusal of a call whose own release is a new one past the day's most: 429, as an SDK keeps what is answered so and sends it
 /// again. Whoever has the app may have named the others, so the journal counts such calls as it does any stranger's.
 private func tooManyNewReleases(at time: Timestamp) -> APIError {
   let day: Int64 = 86_400_000_000
@@ -298,9 +299,9 @@ private func tooManyNewReleases(at time: Timestamp) -> APIError {
   return APIError(
     status: .tooManyRequests, code: .busy,
     detail:
-      "this call names a new release, and today's calls named \(maxNewReleasesPerDay) others that nobody registered, the "
+      "this call is of a new release, and today's calls named \(maxNewReleasesPerDay) others that nobody registered, the "
       + "most of a day (UTC): register the release and its calls are taken at once, or send again after "
-      + "meta.retry_after_seconds, when the day is over",
+      + "meta.retry_after_seconds, when the day is over; until one of the two the install's later batches wait behind it",
     retryAfterSeconds: Int(left / 1_000_000) + 1, isAStrangers: true)
 }
 

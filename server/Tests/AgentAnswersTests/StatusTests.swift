@@ -223,8 +223,11 @@ func aClientsTextInTheStatusEndsNoFieldAndBeginsNoLine(crafted: String) throws {
     ),
     (
       .tooManyNewReleases(place, day: now.day),
-      "tooManyNewReleases shop api - 200 new releases on 2026-12-10 that nobody registered, the most of a day: until it "
-        + "was over, each call that named one more was answered 429, which an SDK sends again. "
+      "tooManyNewReleases shop api - 200 new releases on 2026-12-10 that nobody registered, the most of a day: until the "
+        + "day is over (00:00 UTC), each call whose own release is one more is answered 429, which an SDK sends again, and "
+        + "the install's later batches wait behind it, its crashes too. Register a release you made, as its release step "
+        + "does, and they are taken at once. A crash report that names one more, as one of the version before an update "
+        + "does, is left out of the batch that brings it. Anyone who has the app can send made-up versions"
     ),
     (
       .unsettledFix(

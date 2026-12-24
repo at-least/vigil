@@ -39,6 +39,12 @@ private func sending(
     standingStatus(backlog: quiet, projects: [project], now: now) == [
       .tooManyNewReleases(ios, day: now.day - 1)
     ])
+  // the first batch of an app that a stranger filled the day of is refused, which is why none ever arrived
+  project.services[0].lastBatchAt = nil
+  #expect(
+    standingStatus(backlog: quiet, projects: [project], now: now) == [
+      .noSignal(ios), .tooManyNewReleases(ios, day: now.day - 1),
+    ])
 }
 
 @Test func releasesFullOfDebugIDsAreAStatusLine() {

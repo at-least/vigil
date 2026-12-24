@@ -256,7 +256,20 @@ curl -X POST https://vigil.example.com/v1/SendRecords \
 It answers 200 and `{"batchID":"<the batch's>","settings":{…}}`; a 200 without it is Caddy's, not vigil's: its route to
 127.0.0.1:9003 is missing (step 4). `at` or `pid` must differ from an earlier check's (a report is stored once), as must
 `batchID`. The body is sdk/swift/Schema/v1's `SendRecords` input: a key left out is answered 400, unless its field is
-written `T?` there. Then:
+written `T?` there.
+
+A 429 whose words begin "this call is of a new release" says that vigil works and that nothing is wrong with it: the day's calls
+named as many new releases as vigil makes of an app in a day (`maxNewReleasesPerDay`), as anyone who has the app can, and the
+check's is one more. The check's release is registered, with a commit that no build is made from, and the batch is sent again:
+
+```
+printf '%040d\n' 0 | curl --fail-with-body --data-binary @- -H @<(printf 'Authorization: Bearer <a ci token>\n') \
+  "https://vigil.example.com/api/v1/releases?project=<the key's project>&service=android&version=deploy-check&build=<vigil version>"
+```
+
+No install that counts runs it, so it is no deploy; its row stays, as no sweep takes a registered release.
+
+Once it answered 200:
 
 ```sql
 SELECT r.id, r.kind, r.symbolication, r.counts, l.launch FROM reports r JOIN batch_launches l ON l.id = r.launch_id
@@ -268,7 +281,7 @@ WHERE r.instance = 'dec0de00-0000-4000-8000-000000000001';
 ```
 
 and the journal has `ingest: stored` with `"reports":1,"session":false`, then `worker: symbolicated`. Each check
-leaves a `releases` row `deploy-check` of its build, which the sweep takes once no call named it for the kept days.
+leaves a `releases` row `deploy-check` of its build, which the sweep takes once no call named it for the kept days, where nobody registered it.
 
 ## A stop
 
@@ -638,8 +651,9 @@ in the next line of that kind, however much later that comes, and by none where 
   key vigil knows (401) or with the project's key of the other kind (403): of those one line a second at most for each
   `status`, `path` and project of the key. A 403's `project` is the one whose key it is. A 401's line cannot say whose key it
   was, as vigil does not know it: send one call with the key at hand, and a 401 says that it is that one. A 429 with `calls`
-  is of an app's calls that named a new release past the day's `maxNewReleasesPerDay`: `status` has the line
-  `tooManyNewReleases` of it, and nothing is lost where the real releases are registered.
+  is of an app's calls whose own release is new past the day's `maxNewReleasesPerDay`: `status` has the line
+  `tooManyNewReleases` of it. The later batches of an install that is answered so wait behind the refused one, and nothing is
+  lost where the real releases are registered.
 - `ingest: refused` (`project`, `key`, `limit`, `detail`): a 429, past the requests a second with the project's keys of
   that kind (`key`, `app` or `server`). A second's first is written, the rest of that second are not.
 - `ingest: old format refused` (`path`, `status`, `answered`): installed builds of an SDK from before `SendRecords`
@@ -688,8 +702,9 @@ in the next line of that kind, however much later that comes, and by none where 
   frameworks than that or its device says itself in hundreds of bytes. `past_keep` counts the problem operations from
   outside the sample that the keep rule (server/SPEC.md 6.3) counts and stores no row of. `unreadable` counts the records
   that were left out: lines of a severity this vigil does not know, as a later SDK may send, and reports past
-  `maxReportsPerBatch` or that name a release longer than `maxReleaseTextBytes`, with the lines sent as their context, of
-  which no app's SDK sends any. `releases_unread` counts the MetricKit payloads stored under the release that sent them, as
+  `maxReportsPerBatch` or that name a release longer than `maxReleaseTextBytes`, of which no app's SDK sends any, and reports
+  that name a new release on a day whose most are spent (`tooManyNewReleases` of `status`), all with the lines sent as their
+  context. `releases_unread` counts the MetricKit payloads stored under the release that sent them, as
   what they say of their own could not be read: such a one is no crash of that release, and its row says
   `notAMetricKitPayload`. `attributes_left_out` counts the attributes past `maxAttributes` of a line or an
   operation, which no SDK sends, and `debug_ids_left_out` the ids of the app's own its launch named that have the form of

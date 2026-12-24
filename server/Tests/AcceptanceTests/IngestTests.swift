@@ -87,7 +87,7 @@ import VigilWire
 }
 
 /// What an SDK is told of a new release past the day's most, and the journal, which writes no line a call: whoever has the
-/// app makes them.
+/// app makes them. A batch of a release that is held is taken, and counts in its line the report that names a new one.
 @Test func aNewReleasePastTheDaysMostIsAnswered429TillTheDayIsOver() async throws {
   try await withServer { server in
     let key = try await createProject(server, "shop")
@@ -102,24 +102,39 @@ import VigilWire
     ])
     for _ in 0..<3 {
       let refused = try await sendRecords(
-        server, key: key, try makeBatch(start: true, version: "2.0"))
+        server, key: key, try makeBatch(start: true, version: "2.0", build: "2.0"))
       #expect(refused.status == 429)
       let refusal = try errors(refused.body)
       #expect(refusal.map(\.code) == ["BUSY"])
       #expect(
         refusal.first?.detail.hasPrefix(
-          "this call names a new release, and today's calls named 200")
+          "this call is of a new release, and today's calls named 200")
           == true, "\(refusal)")
       let wait = try #require(refused.header("Retry-After").flatMap(Int.init))
       #expect((1...86_400).contains(wait))
     }
-    let held = try await sendRecords(server, key: key, try makeBatch(start: true))
+    var crash = exitRecord(reason: 4, pid: 1)
+    crash.releaseVersion = "2.0"
+    crash.releaseBuild = "2.0"
+    let held = try await sendRecords(
+      server, key: key, try makeBatch(start: true, exits: [crash]))
     #expect(held.status == 200)
+    try await waitForJournal(server, #""msg":"ingest: stored""#)
+    let stored = try server.journal().first { $0.contains(#""msg":"ingest: stored""#) } ?? ""
+    #expect(stored.contains(#""reports":0,"#), "\(stored)")
+    #expect(stored.contains(#""unreadable":1}"#), "\(stored)")
     try await waitForJournal(server, #""msg":"ingest: refused""#)
     let lines = try server.journal().filter { $0.contains(#""msg":"ingest: refused""#) }
     // serve's clock stands still, so all three are of one second
     #expect(lines.count == 1, "\(lines)")
     #expect(lines.first?.contains(#""status":429"#) == true, "\(lines)")
+    // as RUNBOOK.md registers the deploy check's
+    try await registerRelease(
+      server, ci: try await createToken(server, "release-step", scope: "ci"), "2.0",
+      [String(repeating: "0", count: 40)])
+    let registered = try await sendRecords(
+      server, key: key, try makeBatch(start: true, version: "2.0", build: "2.0"))
+    #expect(registered.status == 200)
   }
 }
 

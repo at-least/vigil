@@ -734,7 +734,8 @@ no quote.
   name that are kept at any rate.
   `tooManyNewReleases` is an app on which
   the calls of today or yesterday named `maxNewReleasesPerDay` new releases that nobody registered, the newer of the two
-  days: until it was over every other new one was refused (6.1). `tooManyDebugIDs` names the last met of a service's releases
+  days, said beside `noSignal` too, as its first batch may be the refused one: until the day is over each call whose own
+  release is one more is refused, and the install's later batches wait behind it (6.1). `tooManyDebugIDs` names the last met of a service's releases
   that hold `maxDebugIDsPerRelease` debug ids and that a call named in the last `untrackedWeek`: any other id was left out,
   so a file that only such an id is of is in no gap, and a release step uploads its files whether a gap names them or not.
   At most `maxStatusBytes` (a guess, measured on no app): the projects with the most to
@@ -1215,12 +1216,16 @@ none).
   200 and changes nothing. A server's batch is the same, its records of one process; its origins are looked up by name
   and never made, as a server's batch would else make an app's service.
 - A call of an app that names a release which its service does not hold makes it, but past `maxNewReleasesPerDay` (a guess,
-  measured on no app) of a day (UTC) that nobody registered: the batch or the settings call is then answered 429 (`BUSY`,
-  `Retry-After` the time until the day is over) and leaves nothing, whether it is the call's own release or one that a report
-  of it names. The rate limit does not do this: a batch may name a release with each of its reports, so a second of calls
-  within it could make thousands. A release that is held is taken whatever the day made, and so is one that is registered,
-  before its first call or after a refusal: the release step alone keeps a real one free of what a stranger named. An SDK
-  keeps what is answered so and sends it again by its backoff. A server's release is not counted, as an app's key names none.
+  measured on no app) of a day (UTC) that nobody registered. A batch or a settings call whose own release is one more is then
+  answered 429 (`BUSY`, `Retry-After` the time until the day is over) and leaves nothing. The app SDKs send an install's oldest
+  batch first and stop at one that is to be sent later, so the install's later batches wait behind it, its crashes too, until
+  the day is over or the release is registered, which lets them in. A report of a batch that is taken which names one more (an
+  exit record or a diagnostic of the build before) is left out with the lines sent as its context, and counted as
+  `unreadable`: were the batch refused for it, a stranger who spends each day's most would hold back a registered release's
+  batches without end. The rate limit does not do this: a batch may name a release with each of its reports, so a second of
+  calls within it could make thousands. A release that is held is taken whatever the day made, and so is one that is
+  registered, before its first call or after a refusal: the release step alone keeps a real one free of what a stranger
+  named. A server's release is not counted, as an app's key names none.
 - 429 (`BUSY`) past `callsPerProjectPerSecond` requests a second per project and kind of key (a flood with the key any
   app binary holds shuts out no server), from an actor `serve` owns; the first refusal of a second is logged.
 - One type reads every request's body (`Bodies` in server/Sources/HTTP/Bodies.swift), up to the bound of its route, whose

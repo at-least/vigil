@@ -203,7 +203,7 @@ public enum StatusLine: Equatable, Sendable {
   /// The service stored more rows a day than `rowsPerDayBudget`: the newest such day of today and yesterday.
   case rowsPastBudget(StatusPlace, RowsPastBudget)
   /// The app's calls named as many new releases on the day as one may make unregistered (`maxNewReleasesPerDay`): each call
-  /// that named one more was refused until the day was over.
+  /// whose own release is one more is refused until the day is over.
   case tooManyNewReleases(StatusPlace, day: Int64)
   /// Releases of the service that hold as many debug ids as one may (`maxDebugIDsPerRelease`): what else named one of them
   /// was left out, and a file that only such an id is of is in no gap.
@@ -268,8 +268,11 @@ public func standingStatus(backlog: Backlog, projects: [ProjectFacts], now: Time
 private func standing(_ service: ServiceFacts, at place: StatusPlace, now: Timestamp)
   -> [StatusLine]
 {
-  // one that never sent has nothing else to say
-  guard let last = service.lastBatchAt else { return [.noSignal(place)] }
+  let fullDay = service.fullOfNewReleases.map { StatusLine.tooManyNewReleases(place, day: $0) }
+  // one that never sent has nothing else to say but why it may be: a day full of new releases refuses its first batch
+  guard let last = service.lastBatchAt else {
+    return [.noSignal(place)] + (fullDay.map { [$0] } ?? [])
+  }
   var lines: [StatusLine] = []
   if now >= last.adding(signalStaleAfter) {
     lines.append(.staleSignal(place, lastAt: last))
@@ -289,8 +292,8 @@ private func standing(_ service: ServiceFacts, at place: StatusPlace, now: Times
   if let past = service.rowsByDay.lazy.compactMap(rowsPastBudget).first {
     lines.append(.rowsPastBudget(place, past))
   }
-  if let day = service.fullOfNewReleases {
-    lines.append(.tooManyNewReleases(place, day: day))
+  if let fullDay {
+    lines.append(fullDay)
   }
   if let releases = service.fullReleases {
     lines.append(.tooManyDebugIDs(place, releases))

@@ -22,6 +22,8 @@ public struct StoredBatch: Equatable, Sendable {
   public var reports: Int
   /// Reports stored before under the same dedupe key, from another batch.
   public var duplicateReports: Int
+  /// Reports of a new release past the day's `maxNewReleasesPerDay` and the lines sent as their context, left out.
+  public var newReleasesLeftOut: Int
   /// The debug ids its launch named that have the form of none, or that its release has no room for.
   public var debugIDsLeftOut: Int
   public var session: Bool
@@ -71,12 +73,15 @@ extension Service {
         if plan.sampled, !settings.holds(plan.rate, at: now) {
           throw IngestRefusal.rateNotHeld(parameter: "launch.rate", value: plan.rate.rawValue)
         }
-        let release = try tx.ensureAppRelease(plan.release, of: service, at: now)
+        guard let release = try tx.appRelease(plan.release, of: service, at: now) else {
+          throw TooManyNewReleases()
+        }
         if plan.counts, !plan.launch.appBinaries.isEmpty {
           try tx.setAppBinaries(plan.launch.appBinaries, of: release)
         }
         var stored = StoredBatch(
           lines: 0, operations: 0, pastKeep: 0, reports: 0, duplicateReports: 0,
+          newReleasesLeftOut: 0,
           debugIDsLeftOut: plan.mapIDLeftOut ? 1 : 0, session: plan.startsSession,
           deploy: nil)
         // a debug build of the same version has binaries of its own no release step uploads
@@ -91,18 +96,19 @@ extension Service {
         if plan.counts {
           stored.deploy = try tx.countInstall(plan.instance, of: release, at: now)
         }
-        var reportIDs: [ReportID?] = []
+        var insertions: [ReportInsertion] = []
         if !plan.reports.isEmpty {
           let launch = try tx.insertLaunch(plan.launch, service: service, release: release, at: now)
           for (report, key) in zip(plan.reports, keys) {
-            reportIDs.append(
+            insertions.append(
               try insertReport(
                 report, body: key, of: plan, launch: launch, service: service, release: release,
                 now: now, tx: tx))
           }
         }
-        stored.reports = reportIDs.count { $0 != nil }
-        stored.duplicateReports = reportIDs.count - stored.reports
+        stored.reports = insertions.count { $0.id != nil }
+        stored.duplicateReports = insertions.count { $0 == .storedBefore }
+        stored.newReleasesLeftOut = insertions.count { $0 == .ofANewReleasePastTheMost }
         // a report comes whatever the rate, and the lines beside it; the rest of a launch in the sample would be left out
         // with it, past the keep rule, though it is a problem
         var written = RowsWritten.none
@@ -164,11 +170,18 @@ extension Service {
           case nil:
             context = nil
           case .report(let place):
-            // a report stored before keeps the context it came with
-            guard let id = reportIDs[place] else { continue }
-            context = .report(id)
+            switch insertions[place] {
+            case .stored(let id):
+              context = .report(id)
+            case .storedBefore:
+              // it keeps the context it came with
+              continue
+            case .ofANewReleasePastTheMost:
+              stored.newReleasesLeftOut += 1
+              continue
+            }
           case .operation(let place):
-            // so does an operation
+            // an operation stored before does too
             guard let id = operationIDs[place] else { continue }
             context = .operation(id)
           }
@@ -182,7 +195,7 @@ extension Service {
         }
         try tx.countRows(written, of: service, origin: service, at: now)
         return (
-          .stored(stored), settings, zip(keys, reportIDs).filter { $0.1 == nil }.map(\.0)
+          .stored(stored), settings, zip(keys, insertions).filter { $0.1.id == nil }.map(\.0)
         )
       }
       blobs.discard(unnamed: unnamed)
@@ -206,7 +219,9 @@ extension Service {
     do {
       return try await store.write { tx in
         let held = try tx.ensureService(project: project, name: plan.service.rawValue)
-        let release = try tx.ensureAppRelease(plan.release, of: held.id, at: now)
+        guard let release = try tx.appRelease(plan.release, of: held.id, at: now) else {
+          throw TooManyNewReleases()
+        }
         let deploy = plan.counts ? try tx.countInstall(plan.instance, of: release, at: now) : nil
         return (held.settings, deploy)
       }
@@ -219,24 +234,24 @@ extension Service {
 /// Why `ingest` stored nothing: the batch refused, or the store failed.
 public enum IngestFailure: Error {
   case refused(IngestRefusal)
-  /// It names a new release past the day's `maxNewReleasesPerDay`: to be sent again, as nothing is wrong with it.
+  /// The call's own release is a new one past the day's `maxNewReleasesPerDay`: to be sent again, as nothing is wrong with it.
   case tooManyNewReleases
   case unexpected(any Error)
 }
 
-/// A release named past the day's `maxNewReleasesPerDay`, which ends the transaction of the call that named it.
+/// A call's own release is new past the day's `maxNewReleasesPerDay`, which ends the call's transaction.
 private struct TooManyNewReleases: Error {}
 
 extension WriteTx {
-  /// The release that an app's call names, made where the service has none of the name and the day has room for one more: one
-  /// that is held, as each that was registered is, is taken whatever the day made.
-  func ensureAppRelease(_ name: ReleaseName, of service: ServiceID, at now: Timestamp) throws
-    -> ReleaseID
+  /// The release that an app's call or a report of it names, made where the service has none of the name and the day has room
+  /// for one more, nil where it has none: one that is held, as each that was registered is, is taken whatever the day made.
+  func appRelease(_ name: ReleaseName, of service: ServiceID, at now: Timestamp) throws
+    -> ReleaseID?
   {
     guard
       try read.hasRelease(service: service, name)
         || read.unregisteredReleases(of: service, madeOn: now.day) < maxNewReleasesPerDay
-    else { throw TooManyNewReleases() }
+    else { return nil }
     return try ensureRelease(service: service, version: name.version, build: name.build, at: now)
   }
 
@@ -281,19 +296,33 @@ extension ReadTx {
   }
 }
 
-/// Stores the report whose body is under `body`, answering its id, or nil when its dedupe key was stored before.
+/// What became of a report of a batch.
+private enum ReportInsertion: Equatable {
+  case stored(ReportID)
+  /// Its dedupe key was stored before.
+  case storedBefore
+  /// It names a new release and the day has no room for one more (`maxNewReleasesPerDay`). The batch is stored without it, as
+  /// an SDK sends an install's batches in order and each behind a refused one would wait, for a name that a stranger can
+  /// keep out day after day.
+  case ofANewReleasePastTheMost
+
+  var id: ReportID? { if case .stored(let id) = self { id } else { nil } }
+}
+
+/// Stores the report whose body is under `body`.
 private func insertReport(
   _ report: PlannedReport, body: BlobKey, of plan: IngestPlan, launch: BatchLaunchID,
   service: ServiceID, release: ReleaseID, now: Timestamp, tx: WriteTx
-) throws -> ReportID? {
-  let reportRelease =
-    report.release == plan.release
-    ? release
-    : try tx.ensureAppRelease(report.release, of: service, at: now)
-  return try tx.insertReport(
+) throws -> ReportInsertion {
+  guard
+    let reportRelease = report.release == plan.release
+      ? release : try tx.appRelease(report.release, of: service, at: now)
+  else { return .ofANewReleasePastTheMost }
+  let id = try tx.insertReport(
     service: service, release: reportRelease, instance: plan.instance, at: now,
     kind: report.kind, dedupeKey: report.dedupeKey, loggedAt: report.loggedAt,
     blobKey: body.rawValue, counts: plan.counts, launch: launch)
+  return id.map(ReportInsertion.stored) ?? .storedBefore
 }
 
 extension BlobKey {
