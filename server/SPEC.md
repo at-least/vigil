@@ -682,8 +682,8 @@ unsent at the start, its lines counted as a trim's are. A send HttpURLConnection
 break, a permission) is a failed send, said once a streak, and a batch refused with 400 is deleted, said in a
 `vigil.send status=refused` line once a launch for each reason (a launch vigil refuses would otherwise send that line,
 refused in turn, at every tick), and a URL that is none or not http's or https's fails no
-`start`: every send waits; any other runtime exception on the SDK's thread that writes (Android's, across IPC), and
-whatever else the one that sends throws, stops recording for the launch with one line, as a disk failure does. A sealed batch file the SDK cannot decode is deleted unsent, said in
+`start`: every send waits; whatever else is thrown on the SDK's thread that writes or on the one that sends (Android's
+exceptions across IPC, an Error as the heap has no room left), stops recording for the launch with one line, as a disk failure does. A sealed batch file the SDK cannot decode is deleted unsent, said in
 a `vigil.send status=refused` line, and a settings call refused with 400 in a `vigil.settings status=refused` line
 (asked again at the next launch); the Android SDK says on `System.err` when the settings a launch asked for are on the
 disk, as the server's `settings: answered` comes before the install has them; a launch or line file it cannot decode is read as nothing, counted in the next

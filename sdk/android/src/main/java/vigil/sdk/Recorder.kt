@@ -34,8 +34,9 @@ import vigil.sdk.api.Settings
  *
  * A disk failure (a full disk is reported from the field) stops the recorder for the rest of the
  * launch and is written to System.err, which Android sends to logcat: the app it runs in must not
- * fail over its logging. Without [run] the executor would keep a disk failure in a Future nobody
- * reads and, for the tick, stop calling it, both silently.
+ * fail over its logging. So does whatever else is thrown on that thread, an Error too: without
+ * [run] the executor would keep it in a Future nobody reads and, for the tick, stop calling it,
+ * both silently.
  *
  * [kept] is the settings the launch was sampled by, read once by [Vigil.open]: null where none were
  * kept or none could be read, and the launch asks for them. [budgets] is each operation's time
@@ -114,15 +115,10 @@ internal class Recorder(
 
     private fun run(work: () -> Unit) {
         if (stopped) return
-        try {
-            work()
-        } catch (e: IOException) {
-            halt(e)
-        } catch (e: RuntimeException) {
-            // Android throws one across IPC: left in the executor's Future, it would stop the tick
-            // for good, saying nothing
-            halt(e)
-        }
+        // whatever is thrown is caught: the disk's exceptions, Android's across IPC, and an Error
+        // too, as an app near its heap's limit meets one here. Left in the executor's Future, it
+        // would stop the tick for good, saying nothing
+        runCatching(work).onFailure(::halt)
     }
 
     private fun halt(cause: Throwable) {

@@ -820,6 +820,25 @@ class RecorderTest {
     }
 
     /**
+     * An Error on the recorder's thread, as the heap of an app near its limit has no room for a
+     * trace, stops the recorder with one line, as a full disk does: the executor alone would keep
+     * it to itself.
+     */
+    @Test
+    fun anErrorOnTheRecordersThreadStopsTheRecorderWithOneLine() {
+        recorder.start()
+        recorder.settle()
+        recorder.reportExits { throw OutOfMemoryError("a trace") }
+        info("op=app action=start")
+        recorder.tickNow()
+        assertEquals(
+            listOf("vigil stopped recording: java.lang.OutOfMemoryError: a trace"),
+            errLines(),
+        )
+        assertEquals("nothing is sent after the stop", 1, sent.size)
+    }
+
+    /**
      * Android's record of a crashed process has no stack: the one kept at the crash rides in the
      * record of its pid that died after it, whatever reason Android gave, and in no older record of
      * the same pid. A kept stack waits for its record, for a day.
