@@ -41,8 +41,7 @@ extension Routes {
       guard let commit = CommitSHA(sha: given) else {
         throw APIError.parameter(
           .invalid, "commit",
-          "commit is \(shownArgument(given)), not a whole SHA: give git rev-parse HEAD's 40 hex digits, which the release "
-            + "step's registration names")
+          "commit is \(shownArgument(given)), not a whole SHA: give \(fixCommit)")
       }
       return try await moved { () throws(VerbRefusal) in
         try await service.fix(id, commit: commit, by: token, now: now, answering: answer)
@@ -62,7 +61,7 @@ extension Routes {
         try await service.reopen(
           id, reason: arguments["reason"] ?? "", by: token, now: now, answering: answer)
       }
-    case .status, .findings, .brief, .groups, .operations, .trace, .logs, .event:
+    case .status, .findings, .brief, .groups, .operations, .trace, .logs, .report:
       fatalError("the tool \(name.rawValue) was run as a verb on a finding, which it is not")
     }
   }

@@ -523,7 +523,7 @@ private struct StandingLine {
             + "brief holds")
         + (unread.newestUnreadable.map {
           ". A file that was there could not be read, and until that is mended it may leave its release's later crashes "
-            + "unread too: vigil event --id \($0.rawValue), the newest error it left unread, says why (does_not_parse, "
+            + "unread too: vigil report --id \($0.rawValue), the newest error it left unread, says why (does_not_parse, "
             + "has_no_slice_of_its_id or past_its_budget)"
         } ?? "")
         + (unread.awaited == 0

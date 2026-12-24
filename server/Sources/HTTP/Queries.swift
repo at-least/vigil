@@ -75,22 +75,22 @@ extension Routes {
     }
   }
 
-  func event(_ arguments: Arguments) async throws -> String {
+  func report(_ arguments: Arguments) async throws -> String {
     let id = arguments.number("id") ?? 0
-    let event: EventAnswer?
+    let report: ReportAnswer?
     do {
-      event = try await service.event(
+      report = try await service.report(
         ReportID(rawValue: Int64(id)), skip: arguments.number("skip") ?? 0)
     } catch {
       throw words(error, narrower: [])
     }
-    guard let event else {
+    guard let report else {
       throw APIError(
         status: .notFound, code: .notFound,
-        detail: "no event has the id \(id): groups --group lists a group's, and trace a trace's",
+        detail: "no report has the id \(id): groups --group lists a group's, and trace a trace's",
         parameter: "id")
     }
-    return event.text
+    return report.text
   }
 
   /// What reads less than the query as it was asked: the last quarter of its window, and what leaves out most of its rows.

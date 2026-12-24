@@ -16,8 +16,8 @@ import VigilWire
         + [javaCrash(pid: 5, message: "x")])
     let markdown = try await brief(server, token: agent, "setup-shop")
     #expect(
-      markdown.contains("`vigil event --id <id>` reads each: 3, 2, 1"), "\(markdown)")
-    let newest = try await event(server, token: agent, 3)
+      markdown.contains("`vigil report --id <id>` reads each: 3, 2, 1"), "\(markdown)")
+    let newest = try await answeredReport(server, token: agent, 3)
     #expect(newest.body != nil)
   }
 }
@@ -54,15 +54,15 @@ import VigilWire
     try await send(server, key: key, (1...25).map { javaCrash(pid: Int32($0), message: "x") })
     let group = try #require(try await groups(server, token: agent).first?.id)
     let first = try await reports(server, token: agent, group: group)
-    let shown = try first.records("events").map { try $0.value("event") }
+    let shown = try first.records("reports").map { try $0.value("report") }
     #expect(shown == (6...25).reversed().map(String.init))
-    #expect(first.head.contains("; cut: the newest 20 events shown"), "\(first.head)")
+    #expect(first.head.contains("; cut: the newest 20 reports shown"), "\(first.head)")
     let next = try #require(first.next.first)
     #expect(next.hasSuffix(" --group \(group) --skip 20"), "\(next)")
     let second = try await lines(
       server, token: agent, next.split(separator: " ").dropFirst().map(String.init))
     #expect(
-      try second.records("events").values("event") == ["5", "4", "3", "2", "1"])
+      try second.records("reports").values("report") == ["5", "4", "3", "2", "1"])
     #expect(second.next == [])
     #expect(second.records("group").isEmpty, "a later page holds its reports alone")
   }

@@ -42,7 +42,7 @@ private func rows(_ answer: String) -> [String] {
   #expect(
     answer == """
       groups project=shop service=ios \(asked); \
-      --group <id> has one's events, each read by vigil event, and its count by hour; 12+ is at least 12, where a count stopped at the most it holds
+      --group <id> has one's reports, each read by vigil report, and its events by hour; 12+ is at least 12, where a count stopped at the most it holds
       releases: r release(untrusted)
       5 "5.0 (5)"
       4 "4.0 (4)"
@@ -62,7 +62,7 @@ private func rows(_ answer: String) -> [String] {
     return of
   }
   let answer = GroupAnswer(
-    of: window(), releases: [], group: one, events: [], skipped: 0, isCut: false, hours: []
+    of: window(), releases: [], group: one, reports: [], skipped: 0, isCut: false, hours: []
   ).text
   let line = try #require(rows(answer).first { $0.hasPrefix("7 crash ") })
   let counts = try #require(line.split(separator: " ").dropFirst(4).first).split(separator: ",")
@@ -127,11 +127,11 @@ private func rows(_ answer: String) -> [String] {
 }
 
 @Test func aGroupIsItsNewestReportsAndItsHours() {
-  func answer(events: Int, isCut: Bool, skipped: Int, counted: Int = 12) -> String {
+  func answer(reports: Int, isCut: Bool, skipped: Int, counted: Int = 12) -> String {
     GroupAnswer(
       of: window(), releases: [release(2)], group: group(7, events: counted),
-      events: (0..<events).map {
-        GroupEvent(
+      reports: (0..<reports).map {
+        GroupReport(
           id: ReportID(rawValue: Int64(90 - $0)), receivedAt: noon.adding(120_000),
           release: ReleaseID(rawValue: 2), instance: "i-1", isBodyKept: $0 == 0,
           traceID: $0 == 0 ? "0a" : nil)
@@ -140,29 +140,29 @@ private func rows(_ answer: String) -> [String] {
     ).text
   }
   #expect(
-    answer(events: 2, isCut: false, skipped: 0) == """
+    answer(reports: 2, isCut: false, skipped: 0) == """
       groups project=shop service=ios \(asked) group=7; \
-      vigil event --id <event> reads one, its body where it is kept; 12+ is at least 12, where a count stopped at the most it holds
+      vigil report --id <report> reads one, its body where it is kept; 12+ is at least 12, where a count stopped at the most it holds
       releases: r release(untrusted)
       2 "2.0 (2)"
       group: id outcome events installs events/installs@r title(untrusted)
       7 crash 12 10+ 3/2@2 "cart is gone"
-      events: event arrived r body instance trace
+      reports: report arrived r body instance trace
       90 2026-12-22T12:00:00.120Z 2 kept i-1 0a
       89 2026-12-22T12:00:00.120Z 2 gone i-1 -
       hours: hour events
       2026-12-22T12:00:00Z 12
       """)
-  let second = answer(events: 1, isCut: true, skipped: 20)
-  #expect(second.contains("; cut: the newest 1 events shown past those skipped"), "\(second)")
+  let second = answer(reports: 1, isCut: true, skipped: 20)
+  #expect(second.contains("; cut: the newest 1 reports shown past those skipped"), "\(second)")
   #expect(!second.contains("\ngroup: "), "\(second)")
   #expect(rows(second).last?.hasSuffix(" --group 7 --skip 21") == true, "\(second)")
   // a server's events past its cap are counted with no report
   #expect(
-    answer(events: 0, isCut: false, skipped: 0).contains(
-      "; none of its events in the window is stored: "))
+    answer(reports: 0, isCut: false, skipped: 0).contains(
+      "; no report of its events in the window is stored: "))
   #expect(
-    answer(events: 0, isCut: false, skipped: 0, counted: 0).contains(
+    answer(reports: 0, isCut: false, skipped: 0, counted: 0).contains(
       "; no data: no event of the group "))
 }
 

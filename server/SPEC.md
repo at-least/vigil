@@ -520,7 +520,7 @@ same refusal.
   call with a 400, as a cut one would name another release or machine; a report that names such a release of its own is
   left out alone, counted as `unreadable`. What the worker reads of a report is stored in `maxReadReportBytes`:
   the type and the message of every exception, as the last cause is the root, then the innermost frame of each, then the next
-  of each, as far as there is room, with how many of each are left out, which `event` and a brief count and say. It
+  of each, as far as there is room, with how many of each are left out, which `report` and a brief count and say. It
   is grouped by all of its frames; the bodies are as long as their batch, but for a Java
   stack's `maxStackBytes`, and are read one at a time.
 - **A run of combining marks is cut, not refused.** Swift compares and hashes a String that is not ASCII by its
@@ -733,7 +733,7 @@ no quote.
   not declared symbol-less, asked of the file itself, as a release that is full has no gap of it), both numbers "at least" where an error lacked more than its row names
   (`isAtLeast`), of which nobody knows whether they are missing; it names the setup item's brief while one is missing, the
   newest kept report that a file which was there and could not be read left unread, where there is one, as until that is
-  mended the file may leave its release's later crashes unread too, and the report's `event` says why, and once none is
+  mended the file may leave its release's later crashes unread too, and `report` says of it why, and once none is
   missing says that these errors stay unread and when the line goes, 6.5), `noSignal` (nothing ever arrived
   for a service, or for a project that has none), `staleSignal` (nothing for `signalStaleAfter`), `noDeploy` (a service
   sends, and no release of it became a deploy), `unregistered` (an app's live releases that were never registered, so no
@@ -770,7 +770,7 @@ no quote.
   cursor names it, and one with nothing after it says that no finding after that id is open and names the call that
   reads from the first, never that none is open. `brief --id`, `fix --id --commit` (refused for a commit a deployed
   release registered; the commit is required, a whole SHA, as MCP runs no git and a short one matches no registered
-  commit), `note --id --text`, `dismiss --id --reason`, `reopen --id --reason`. An id is a finding's number or
+  commit; which one, the tool's help, a refusal and a brief say in the words of `fixCommit`, server/Sources/Domain/Values.swift), `note --id --text`, `dismiss --id --reason`, `reopen --id --reason`. An id is a finding's number or
   `setup-<slug>`. A note's text and a verb's reason hold at most `maxVerbTextBytes` (the tool table's, so the CLI and
   MCP refuse a longer one in the same words): a finding's brief shows its log. A verb is a POST whose arguments are its
   body, one JSON object as MCP's tools/call takes (the CLI sends it so; a query's arguments are the URL's query), since
@@ -828,7 +828,7 @@ no quote.
     were cut where it has not.
   - Next: what the finding's state asks for and, of an open one, the queries that read further, each with the arguments
     that name this finding's and what its answer has of it: its group's (of a crash rate, the group with most crashes)
-    or its operation's since what opened it, and its newest sample's `event` (which says whether the sample's body is
+    or its operation's since what opened it, and its newest sample's `report` (which says whether the sample's body is
     still kept), `trace` and `logs`. A finding that is fixed waits for a deploy, and names those that held the commit
     and settled nothing, with their releases while the brief has room, the newest first to stay, and says there how many
     it gives or that it gives none, and where the Verdict shows one of those deploys, that it leaves its release to that.
@@ -851,20 +851,20 @@ no quote.
   holds a dozen frames of the system between the app's two ends. Known as the app's is a frame of its source, one a
   symbol file named or was tried on (an app uploads those of its own binaries alone), one of a binary its iOS app
   listed, as its grouping read them, and one inside its APK; a Java frame of a release that names no R8 mapping is the
-  one not told apart. A native frame names its binary by its file's name, and `event` by the whole path. A symbol file
+  one not told apart. A native frame names its binary by its file's name, and `report` by the whole path. A symbol file
   that named no frame is numbered at its report's end, as many frames of a report lack the same one, with why in
-  `event`'s words (`LackedFile.State`): it is missing, or it was uploaded and does not parse, holds no slice of its id,
+  `report`'s words (`LackedFile.State`): it is missing, or it was uploaded and does not parse, holds no slice of its id,
   is past its budget (uploading it again changes nothing: it is right where the build wrote it, and the journal says
   which bound it passed) or names nothing at the frame. `brief --id setup-<slug>` lists the setup item's gaps with their steps (the words `Setup`'s `Gap.step` holds for `status` too)
   and, under a missing symbol file, the ids of the newest `maxLackingReports` reports with a kept body one of whose
-  frames lacked it, each read with `event --id`: an unsymbolicated error is in no group, so no query lists it, and the
+  frames lacked it, each read with `report --id`: an unsymbolicated error is in no group, so no query lists it, and the
   brief is where whoever fills the gap finds the bodies 6.3 keeps. Each rule's golden file is
   server/testdata/brief/<rule>.md, rewritten by `RECORD_BRIEFS=1` on BriefTests.
 - **Five queries** with typed, closed parameters, each needing what it reads (a project and a service, or an id), so
   none answers a whole table. A query exists only where the brief cannot know the window.
   - `groups`: a service's groups with their `outcome`, events and installs, of an app, or processes, of a server, in
     the window and by its newest releases, those with most events first; with `--group`, the group, its newest reports
-    (each one's id, whether its body is kept, its instance and its trace) and its count by hour.
+    (each one's id, whether its body is kept, its instance and its trace) and its events by hour.
   - `operations`: a service's operations by name and release: count, failure rate, over-budget rate, p50 and p95, and
     its problems, those with most problems first; with `--name`, by release and by hour, and its kept problems'
     reasons, each with the newest one's trace.
@@ -885,11 +885,11 @@ no quote.
     `maxLogsPage` (the window, the page and its bound are each a guess, measured on no app); the next starts at the time
     of the first line left out, past how many at that time were read. A long message is cut in a page, and shown to
     `maxLoneLineBytes` alone.
-  - `event --id`: a report's exceptions and frames, with the symbol files that left a frame unnamed, those of the frames
+  - `report --id`: a report's exceptions and frames, with the symbol files that left a frame unnamed, those of the frames
     shown first and then those of every other frame of the report, of which the ones that could not be read stand before
     the rest, as `status` sends its reader here for them, and which give way to the frames where the answer has no
     room; then the body its client sent, in parts at its lines' ends: the first few beside the frames, which were read
-    from it, and the rest by `--skip`. What is cut of an event's exceptions and frames its body has, those too
+    from it, and the rest by `--skip`. What is cut of a report's exceptions and frames its body has, those too
     that are past `maxReadReportBytes` and so not kept beside it, which the head line counts by exception; once the body is no
     longer kept no call answers it, and the head line says so.
 
@@ -899,8 +899,8 @@ no quote.
   rows. A report read late still counts at the minute it arrived in, and may move a group between two pages: a page is
   of what is stored as it is read, and a session that must have every group reads the pages again. A page holds one row
   at least, whatever the texts beside it, so that call always goes on. Of every other list the head line says what was
-  cut and what has the rest: an earlier `--to` has older hours and releases, `logs` a trace's lines, the body an event's
-  exceptions and frames; an event's further symbol files, a trace's further operations that ended ok, and an operation's
+  cut and what has the rest: an earlier `--to` has older hours and releases, `logs` a trace's lines, the body a report's
+  exceptions and frames; a report's further symbol files, a trace's further operations that ended ok, and an operation's
   rarer reasons, no call lists.
   What the rows of a table share (a release, an instance, a trace) is a small table before them, named by its number, so
   no row repeats a commit's or a trace's whole id. Counts are by whole minutes (installs by whole hours), each estimate
@@ -2471,7 +2471,7 @@ What the server or an SDK needs is taken in this order:
     a MetricKit diagnostic's crashed thread), `Symbolicate` (pure, given the symbol files' bytes), the worker, which
     logs how many frames had a symbol file and still got no name (so a reader's gap shows in production) and names
     each file that was there and could not be read, with why (`unreadable_files`), and each with names past what is
-    read of one, by length, nesting, what they print or their own budget (`refused_names`), and the `event` tool. Depends on 2, 3, 10. Tests: recorded tombstones, ANR dumps and the iPhone payload; a tombstone
+    read of one, by length, nesting, what they print or their own budget (`refused_names`), and the `report` tool. Depends on 2, 3, 10. Tests: recorded tombstones, ANR dumps and the iPhone payload; a tombstone
     holding a group; `aReportLeftWaitingByAStopIsSymbolicatedAtStart`, `aLateSymbolFileLeavesStoredReportsAlone`,
     `anEventIsItsBodyBesideItsFrames`, `aReportWaitsWhileTheDatabaseFailsAndIsReadOnceItAnswers`.
 12. **Grouping and counts.** `Grouping`, `Keep`, the counts and debug ids in the worker's transaction, crashed sessions,

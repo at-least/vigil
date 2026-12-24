@@ -254,9 +254,9 @@ func findingOne(_ folder: URL) async throws -> String {
     try await withServer(in: folder, clockOffsetSeconds: 31 * daySeconds) { server in
       try await waitForTheStartPasses(server)
       let gone = try await server.run(
-        ["event", "--id", "1"], environment: ["VIGIL_TOKEN=\(agent)"])
+        ["report", "--id", "1"], environment: ["VIGIL_TOKEN=\(agent)"])
       #expect(try errors(Data(gone.stdout.utf8)).map(\.code) == ["NOT_FOUND"])
-      #expect(try await event(server, token: agent, 2).isRead)
+      #expect(try await answeredReport(server, token: agent, 2).isRead)
       // the first day's report body went with its day's directory, its operation and lines with their rows
       let left = try blobFiles(server)
       #expect(left.count == 1)
@@ -332,13 +332,13 @@ func findingOne(_ folder: URL) async throws -> String {
     // the read is due again a minute after it failed, which comes while serve runs
     try await withServer(in: folder, clockOffsetSeconds: 59) { server in
       try await waitForTheStartPasses(server)
-      let failed = try await event(server, token: agent, 1)
+      let failed = try await answeredReport(server, token: agent, 1)
       #expect(
         failed.answer.head.contains(" of its release could not be read 1 times"),
         "\(failed.answer.head)")
       try server.clock.advance(seconds: 1)
       try await waitForJournal(server, #""msg":"worker: symbolicated""#)
-      #expect(try await event(server, token: agent, 1).isRead)
+      #expect(try await answeredReport(server, token: agent, 1).isRead)
     }
   }
 }

@@ -1437,7 +1437,7 @@ private func files(_ ids: ClosedRange<Int>) -> [DebugID] {
             count: 2)
         ),
         (
-          groupEventsQuery(group, window: window, skip: 0, limit: 10),
+          groupReportsQuery(group, window: window, skip: 0, limit: 10),
           ["reports USING INDEX reports_by_group (group_id=? AND received_at>? AND received_at<?)"]
         ),
         (

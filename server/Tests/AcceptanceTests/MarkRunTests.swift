@@ -87,7 +87,7 @@ private func escaped(_ text: String) -> String {
       let isCut = groups.contains { $0.title.contains(cut) }
       #expect(isCut)
       for report in Int64(1)...5 {
-        #expect(try await event(server, token: token, report).isRead)
+        #expect(try await answeredReport(server, token: token, report).isRead)
       }
       #expect(try await messages(server, token: token) == [cut])
     }
@@ -241,7 +241,7 @@ private func escaped(_ text: String) -> String {
             reason: 4, pid: $0,
             javaStackTrace: "java.lang.Error: x\n\tat a.b.c(r8-map-id-\(anrMapID):1)\n")
         })
-      let named = try await event(server, token: token, 1).frames.first
+      let named = try await answeredReport(server, token: token, 1).frames.first
       #expect(named?.contains(cut) == true, "\(named ?? "-")")
     }
     #expect(time < mostProcessorTime, "\(time)")
@@ -321,7 +321,7 @@ private func escaped(_ text: String) -> String {
       ])
     // the file of a frame that gives none is named by its class, so the run stands in both
     let kept = "C" + String(repeating: "\u{301}", count: 30)
-    let named = try await event(server, token: token, 1).frames.first
+    let named = try await answeredReport(server, token: token, 1).frames.first
     #expect(named == "app.\(kept).load (\(kept).java:42)")
   }
 }

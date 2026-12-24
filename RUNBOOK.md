@@ -448,7 +448,7 @@ aside. On a new box, Install's steps 1 to 4 and `systemctl enable vigil` come be
    ```
 
    or stays empty. A row whose file is missing keeps its counts: a report not read yet is then never read (`worker: not read`,
-   `bodyMissing`), the `event` tool fails for one that was read, and a symbol file is waited for until it is uploaded again.
+   `bodyMissing`), the `report` tool fails for one that was read, and a symbol file is waited for until it is uploaded again.
 
    Then the look:
 
@@ -743,11 +743,11 @@ in the next line of that kind, however much later that comes, and by none where 
   as an app's batch has them. The one before it counts the frames, the outermost of each exception, that are past `maxReadReportBytes`
   (server/Sources/Ingest/TextBounds.swift) and not stored: its body has all, while it is kept. The two lists
   hold the first `maxListedFiles` (server/Sources/vigil/Worker.swift) files each, and the `more_` counts how many are
-  left out; `event` has every file that could not be read of the frames that are stored, as far as its answer has room. `unread_trace` when a native
+  left out; `report` has every file that could not be read of the frames that are stored, as far as its answer has room. `unread_trace` when a native
   crash's exit record gave no frames (why, a case of `UnreadTrace` in server/Sources/Domain/Report.swift);
   `unreadable_files` each a kind and debug id of an uploaded file that names no frame, or none from some frame on, then a
   colon and why, cut with `…` where it is long. The report is stored and not read again, so what is done of it is for the
-  reports after it; `event` and a brief say of each such file `does_not_parse`, `has_no_slice_of_its_id` or
+  reports after it; `report` and a brief say of each such file `does_not_parse`, `has_no_slice_of_its_id` or
   `past_its_budget`, which are these three in their order:
   - `malformed symbol file`, with what was found: the file is not what the build made. Upload the build's own again, from
     the release step (DESIGN.md).
@@ -1000,5 +1000,5 @@ vigil runs no agent and keeps no schedule: the developer opens a Claude Code ses
 knows: reports stuck, a service silent or never deployed, a fix no deploy settled, a release step's gaps), then `vigil
 findings`, each finding's brief, and the verbs. What a brief lacks is read further by the queries, each answer naming
 the calls that go on from it: `vigil groups`, `operations`, `logs` of a service, `trace` of one request across the app
-and the servers, `event` of one report. What an answer does not say of the past (every deploy, every release's exposure)
+and the servers, `report` of one report. What an answer does not say of the past (every deploy, every release's exposure)
 the queries above read here. A finding no agent took waits in the work list until one does.

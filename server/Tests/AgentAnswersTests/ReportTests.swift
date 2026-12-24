@@ -12,10 +12,10 @@ private func java(_ naming: Naming, file: String? = "Cart.kt") -> Frame {
   .java(JavaFrame(className: "app.shop.Cart", method: "load", file: file, line: 8, naming: naming))
 }
 
-private func event(
+private func answered(
   _ symbolication: Symbolication, body: String? = "a body\n", skipped: Int = 0
 ) -> String {
-  EventAnswer(
+  ReportAnswer(
     report: StoredReport(
       id: ReportID(rawValue: 9), project: "shop", service: "android", version: "2.0", build: "212",
       instance: "i-1", receivedAt: noon, loggedAt: nil, traceID: nil, group: GroupID(rawValue: 3),
@@ -33,20 +33,20 @@ private func crash(_ frames: [Frame], causes: Int = 0, message: String = "x") ->
         count: 1 + causes)))
 }
 
-@Test func anEventsFramesNameTheSymbolFileEachLacked() {
+@Test func aReportsFramesNameTheSymbolFileEachLacked() {
   let native = Frame.native(
     NativeFrame(
       binary: "libcart.so", offset: 0x1a2b, function: nil, file: nil, line: nil,
       naming: .noSymbolFile(library)))
   #expect(
-    event(
+    answered(
       crash([
         java(.named(by: mapping)), java(.unnamed(mapping), file: "r8-map-id-7d1e"),
         java(.unreadable(mapping, why: .malformed), file: nil), native, native,
         java(.unreadable(mapping, why: .noSliceOfItsID)),
         java(.unreadable(mapping, why: .pastItsBudget)),
       ])) == """
-        event id=9 project=shop service=android release(untrusted)="2.0 (212)" kind=androidExit \
+        report id=9 project=shop service=android release(untrusted)="2.0 (212)" kind=androidExit \
         arrived=2026-12-22T12:00:00Z instance=i-1 trace=-; read as crash; \
         vigil groups --project shop --service android --group 3 has its group
         exceptions: e type(untrusted) message(untrusted)
@@ -74,17 +74,17 @@ private func unreadable(_ id: String) -> Frame {
   java(.unreadable(DebugID(kind: .r8Mapping, id: id), why: .malformed))
 }
 
-/// `status` leads to a report by an unreadable file of any of its frames, so its event names that file past the frames
+/// `status` leads to a report by an unreadable file of any of its frames, so its answer names that file past the frames
 /// it shows, after those of the frames shown.
-@Test func anEventNamesTheFilesOfTheFramesItDoesNotShow() {
-  let shown = Array(repeating: java(.noSymbolFile(library)), count: maxEventFrames)
-  let past = event(crash(shown + [unreadable("deep")]))
+@Test func aReportNamesTheFilesOfTheFramesItDoesNotShow() {
+  let shown = Array(repeating: java(.noSymbolFile(library)), count: maxReportAnswerFrames)
+  let past = answered(crash(shown + [unreadable("deep")]))
   #expect(
     past.contains(
       "state\n1 elf \"ebd9\" missing\n2 r8Mapping \"deep\" does_not_parse\nframes: "), "\(past)")
   #expect(past.contains("; cut: 40 of 41 frames shown"), "\(past)")
   // those that could not be read stand before the missing, of the frames not shown alone, as the list is cut at its end
-  let many = event(
+  let many = answered(
     crash(
       shown + (1...1_000).map { java(.noSymbolFile(DebugID(kind: .elf, id: "gone\($0)"))) }
         + [java(.unnamed(mapping)), unreadable("deep")]))
@@ -97,18 +97,18 @@ private func unreadable(_ id: String) -> Frame {
   // the frames of an exception that is not shown
   let last = Thrown(type: "java.lang.Error", message: "x", frames: [unreadable("last")])
   let first = Thrown(type: "java.lang.Error", message: "x", frames: [java(.asSent)])
-  let exceptions = Array(repeating: first, count: maxEventExceptions) + [last]
-  let deep = event(.done(Resolved(outcome: .crash, unreadTrace: nil, exceptions: exceptions)))
+  let exceptions = Array(repeating: first, count: maxReportAnswerExceptions) + [last]
+  let deep = answered(.done(Resolved(outcome: .crash, unreadTrace: nil, exceptions: exceptions)))
   #expect(deep.contains("state\n1 r8Mapping \"last\" does_not_parse\n"), "\(deep)")
 }
 
 /// The files of frames that are not shown take the room that is left: they are cut before a frame shown and the file it
 /// lacked, and after the parts of the body that another call answers.
 @Test func theFilesOfFramesNotShownGiveWayToTheFramesShown() {
-  let shown = (1...maxEventFrames).map { unreadable("shown\($0)") }
+  let shown = (1...maxReportAnswerFrames).map { unreadable("shown\($0)") }
   let past = (1...1_000).map { unreadable("past\($0)") }
   let body = String(repeating: "b", count: 8 * maxBodyPartBytes)
-  let answer = event(crash(shown + past), body: body)
+  let answer = answered(crash(shown + past), body: body)
   #expect(answer.utf8.count <= maxAnswerBytes)
   let rows = answer.split(separator: "\n")
   #expect(rows.count { $0.hasPrefix("1 ") && $0.contains("app.shop.Cart.load") } == 40)
@@ -120,18 +120,18 @@ private func unreadable(_ id: String) -> Frame {
       "; cut: \(40 + files) of 1040 symbol files that left a frame unnamed, those of the frames shown first; "
         + "no call lists the rest"), "\(answer.prefix(400))")
   #expect(answer.contains("; cut: 1 of the 8 parts of its body shown"), "\(answer)")
-  #expect(answer.hasSuffix("\nnext: vigil event --id 9 --skip 1"), "\(answer.suffix(80))")
+  #expect(answer.hasSuffix("\nnext: vigil report --id 9 --skip 1"), "\(answer.suffix(80))")
 }
 
 /// Those of the exceptions that are not shown are counted together, and once the body is gone nothing has them.
-@Test func anEventCountsTheFramesThatAreNotKept() {
+@Test func aReportCountsTheFramesThatAreNotKept() {
   var cut = Thrown(type: "java.lang.Error", message: "x", frames: [java(.asSent)])
   cut.framesLeftOut = 3
   let whole = Thrown(type: "java.lang.Error", message: "x", frames: [java(.asSent)])
   let read = Resolved(
     outcome: .crash, unreadTrace: nil,
-    exceptions: [whole, cut] + Array(repeating: cut, count: maxEventExceptions))
-  let answer = event(.done(read), body: nil)
+    exceptions: [whole, cut] + Array(repeating: cut, count: maxReportAnswerExceptions))
+  let answer = answered(.done(read), body: nil)
   #expect(
     answer.contains(
       "; 27 of its 37 frames, the outermost of each exception, are past what vigil keeps of a read report, and a symbol "
@@ -140,7 +140,7 @@ private func unreadable(_ id: String) -> Frame {
     ),
     "\(answer)")
   #expect(answer.contains("; cut: 8 of 37 frames shown, the innermost first; "), "\(answer)")
-  #expect(!event(crash([java(.asSent)])).contains("past what vigil keeps"))
+  #expect(!answered(crash([java(.asSent)])).contains("past what vigil keeps"))
 }
 
 /// A brief says a state in a sentence.
@@ -149,7 +149,7 @@ private func unreadable(_ id: String) -> Frame {
   #expect(LackedFile.State.hasNoSliceOfItsID.words == "has no slice of its id")
 }
 
-@Test func anEventNotReadSaysWhy() {
+@Test func aReportNotReadSaysWhy() {
   let failed = FailedRead(file: .symbolFile(library), earlierAttempts: 1, now: noon)
   for (symbolication, words) in [
     (Symbolication.waiting, "not read yet: ask again in a minute"),
@@ -159,11 +159,11 @@ private func unreadable(_ id: String) -> Frame {
       "not read: an unstripped ELF library of its release could not be read 2 times"
     ),
   ] {
-    let answer = event(symbolication)
+    let answer = answered(symbolication)
     #expect(answer.contains("; \(words)"), "\(answer)")
     #expect(!answer.contains("exceptions: "), "\(answer)")
   }
-  #expect(event(.waiting, body: nil).contains("; its body is no longer kept"))
+  #expect(answered(.waiting, body: nil).contains("; its body is no longer kept"))
 }
 
 /// The parts, end to end, are the body: a line longer than a part is cut at a character.
@@ -181,19 +181,19 @@ private func unreadable(_ id: String) -> Frame {
   #expect(bodyParts(String(repeating: "a line\n", count: 1_000)).allSatisfy { $0.hasSuffix("\n") })
 }
 
-/// What is cut of an event whose body is gone no other call answers, though its frames are kept.
-@Test func anEventWithNoBodyNamesNoneForWhatItCut() {
-  let gone = event(crash([java(.asSent)], causes: 9), body: nil)
+/// What is cut of a report whose body is gone no other call answers, though its frames are kept.
+@Test func aReportWithNoBodyNamesNoneForWhatItCut() {
+  let gone = answered(crash([java(.asSent)], causes: 9), body: nil)
   #expect(gone.contains("; its body is no longer kept"), "\(gone)")
   #expect(gone.contains("after what it caused; no call answers the rest"), "\(gone)")
   #expect(gone.contains("8 of 10 frames shown, the innermost first; no call answers the rest"))
   #expect(!gone.contains("the body has"), "\(gone)")
 }
 
-@Test func anEventIsCutInItsExceptionsFramesAndBody() {
+@Test func aReportIsCutInItsExceptionsFramesAndBody() {
   let body = (0..<200).map { "line \($0) of the body, long enough to fill a part or more\n" }
     .joined()
-  let answer = event(crash([java(.asSent)], causes: 9), body: body)
+  let answer = answered(crash([java(.asSent)], causes: 9), body: body)
   let parts = bodyParts(body).count
   for words in [
     "cut: 8 of 10 exceptions shown", "cut: 8 of 10 frames shown",
@@ -201,20 +201,21 @@ private func unreadable(_ id: String) -> Frame {
   ] {
     #expect(answer.contains("; \(words)"), "\(words): \(answer)")
   }
-  #expect(answer.hasSuffix("\nnext: vigil event --id 9 --skip 4"), "\(answer.suffix(80))")
-  let second = event(crash([java(.asSent)]), body: body, skipped: 4)
+  #expect(answer.hasSuffix("\nnext: vigil report --id 9 --skip 4"), "\(answer.suffix(80))")
+  let second = answered(crash([java(.asSent)]), body: body, skipped: 4)
   #expect(!second.contains("frames: "))
   #expect(second.contains(" skip=4"))
   #expect(second.contains("\n5 \"line "), "\(second)")
-  #expect(event(crash([]), body: body, skipped: parts).contains("; no data past the parts"))
+  #expect(answered(crash([]), body: body, skipped: parts).contains("; no data past the parts"))
   // texts as long as a client may send them
   let long = String(repeating: "a", count: 9_000)
-  let crafted = event(crash([java(.asSent, file: long)], causes: 9, message: long), body: body)
+  let crafted = answered(crash([java(.asSent, file: long)], causes: 9, message: long), body: body)
   #expect(crafted.utf8.count <= maxAnswerBytes)
   // they leave out frames before the body's first part, whose next call would be this one again
   #expect(crafted.contains("\n1 \"line 0 of "), "\(crafted.suffix(300))")
   let quotes = String(repeating: "\"", count: 9_000)
-  let quoting = event(crash([java(.asSent, file: quotes)], causes: 9, message: quotes), body: body)
+  let quoting = answered(
+    crash([java(.asSent, file: quotes)], causes: 9, message: quotes), body: body)
   #expect(quoting.utf8.count <= maxAnswerBytes)
-  #expect(quoting.hasSuffix("\nnext: vigil event --id 9 --skip 1"), "\(quoting.suffix(80))")
+  #expect(quoting.hasSuffix("\nnext: vigil report --id 9 --skip 1"), "\(quoting.suffix(80))")
 }

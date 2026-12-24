@@ -430,12 +430,13 @@ private func listedTools(_ server: Server, token: String) async throws -> [Liste
     let token = try await createToken(server, "daily-agent")
     // a Double holds no 2^53 + 1
     let call = try await mcpCall(
-      server, token: token, #"{"name":"event","arguments":{"id":9007199254740993}}"#)
+      server, token: token, #"{"name":"report","arguments":{"id":9007199254740993}}"#)
     #expect(call.isError)
     let refusal = try errors(Data(call.text.utf8))
     #expect(refusal.map(\.code) == ["NOT_FOUND"])
     #expect(
-      refusal.first?.detail.hasPrefix("no event has the id 9007199254740993") == true, "\(refusal)")
+      refusal.first?.detail.hasPrefix("no report has the id 9007199254740993") == true, "\(refusal)"
+    )
   }
 }
 
@@ -457,9 +458,9 @@ private func listedTools(_ server: Server, token: String) async throws -> [Liste
     let calls = lines.map { $0.prefix { $0 != "," } }
     #expect(
       calls == [
-        "brief  0 calls", "dismiss  0 calls", "event  0 calls", "findings  0 calls",
-        "fix  0 calls", "groups  0 calls", "logs  2 calls", "note  0 calls",
-        "operations  0 calls", "reopen  0 calls", "status  1 call", "trace  0 calls",
+        "brief  0 calls", "dismiss  0 calls", "findings  0 calls", "fix  0 calls",
+        "groups  0 calls", "logs  2 calls", "note  0 calls", "operations  0 calls",
+        "reopen  0 calls", "report  0 calls", "status  1 call", "trace  0 calls",
       ])
     let logs = lines.first { $0.hasPrefix("logs") }
     #expect(logs?.contains("(cli-agent 1 call, ") == true, "\(counts.stdout)")

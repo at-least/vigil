@@ -38,7 +38,7 @@ let mxProbe = "3aa44474-dc71-3f3c-aded-94c8db9fbbbb"
       #expect(read.count == reports, "\(read)")
       let token = try await createToken(server, "daily-agent")
       for id in 1...reports {
-        #expect(try await event(server, token: token, Int64(id)).isRead)
+        #expect(try await answeredReport(server, token: token, Int64(id)).isRead)
       }
     }
   }
@@ -62,10 +62,10 @@ let mxProbe = "3aa44474-dc71-3f3c-aded-94c8db9fbbbb"
       try await sendRecords(server, key: key, makeBatch(exits: [try nativeCrash(pid: 8)])).status
         == 200)
     try await waitForTheWorker(server)
-    let before = try await event(server, token: token, 1)
+    let before = try await answeredReport(server, token: token, 1)
     #expect(before.lacked.first == "\(libcrasher) missing")
     #expect(before.frames.first?.contains("write_through_null") == false)
-    let after = try await event(server, token: token, 2)
+    let after = try await answeredReport(server, token: token, 2)
     #expect(after.frames.first?.contains(" write_through_null") == true, "\(after.frames)")
     #expect(after.lacked.first == .some(nil))
   }
@@ -88,7 +88,7 @@ let mxProbe = "3aa44474-dc71-3f3c-aded-94c8db9fbbbb"
     let batch = try makeBatch(diagnostics: [payload], platform: ios)
     #expect(try await sendRecords(server, key: key, batch).status == 200)
     try await waitForTheWorker(server)
-    let crash = try await event(server, token: token, 1)
+    let crash = try await answeredReport(server, token: token, 1)
     #expect(crash.outcome == "crash")
     #expect(crash.types == ["EXC_BAD_ACCESS"])
     let thrown = try #require(crash.answer.records("exceptions").first)
@@ -137,12 +137,12 @@ let mxProbe = "3aa44474-dc71-3f3c-aded-94c8db9fbbbb"
         makeBatch(exits: [try nativeCrash(pid: 7), javaCrash(pid: 8, message: "x")])
       ).status == 200)
     try await waitForTheWorker(server)
-    let failed = try await event(server, token: token, 1).answer.head
+    let failed = try await answeredReport(server, token: token, 1).answer.head
     #expect(
       failed.contains(
         "; not read: an unstripped ELF library of its release could not be read 1 times"),
       "\(failed)")
-    #expect(try await event(server, token: token, 2).isRead)
+    #expect(try await answeredReport(server, token: token, 2).isRead)
     try await waitForJournal(server, #""msg":"worker: failed""#)
     let journaled = try server.journal().filter { $0.contains(#""msg":"worker: failed""#) }
     let others = journaled.filter { !$0.contains(libcrasher) }
@@ -166,7 +166,7 @@ let mxProbe = "3aa44474-dc71-3f3c-aded-94c8db9fbbbb"
     try await withServer(in: folder) { server in
       try await waitForTheWorker(server)
       let token = try await createToken(server, "daily-agent")
-      let read = try await event(server, token: token, 1)
+      let read = try await answeredReport(server, token: token, 1)
       #expect(
         read.answer.head.contains("; not read, and never will be: bodyMissing"),
         "\(read.answer.head)")
@@ -184,7 +184,7 @@ let mxProbe = "3aa44474-dc71-3f3c-aded-94c8db9fbbbb"
       "java.lang.Error: \(long)\n\tat a.B.c(B.kt:1)\n"
       + String(repeating: "Caused by: java.lang.Error: y\n\tat a.B.c(B.kt:1)\n", count: 20)
     try await send(server, key: key, [exitRecord(reason: 4, pid: 1, javaStackTrace: stack)])
-    let crash = try await event(server, token: token, 1)
+    let crash = try await answeredReport(server, token: token, 1)
     #expect(crash.types.count == 8)
     #expect(
       crash.answer.head.contains(

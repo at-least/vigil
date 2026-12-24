@@ -71,7 +71,7 @@ import VigilWire
       javaStackTrace: "java.lang.IllegalStateException: x\n\tat a.b.c(r8-map-id-\(anrMapID):1)\n")
     try await send(server, key: key, [crash])
     #expect(
-      try await event(server, token: token, 1).frames.first
+      try await answeredReport(server, token: token, 1).frames.first
         == "com.example.Cart.load (Cart.java:42)")
   }
 }
@@ -107,16 +107,16 @@ private func deepStack(root: String) -> String {
     try await withServer(in: folder, clockOffsetSeconds: 2 * hourSeconds) { server in
       try await waitForJournal(server, #""msg":"serve: caught up""#)
       let token = try await createToken(server, "daily-agent")
-      let event = try await server.run(
-        ["event", "--id", "1"], environment: ["VIGIL_TOKEN=\(token)"]
+      let answer = try await server.run(
+        ["report", "--id", "1"], environment: ["VIGIL_TOKEN=\(token)"]
       ).stdout
-      #expect(event.contains("\n4 \"java.net.SocketException\" \"the root\"\n"), "\(event)")
-      #expect(event.contains(" of 2400 frames shown, the innermost first; "), "\(event)")
+      #expect(answer.contains("\n4 \"java.net.SocketException\" \"the root\"\n"), "\(answer)")
+      #expect(answer.contains(" of 2400 frames shown, the innermost first; "), "\(answer)")
       #expect(
-        event.contains(
+        answer.contains(
           "; 801 of its 2400 frames, the outermost of each exception, are past what vigil keeps of a read report, and a "
             + "symbol file that only they lacked is not named: 200 of exception 1, 200 of exception 2, 200 of exception "
-            + "3, 201 of exception 4; the body has all as they were sent; "), "\(event)")
+            + "3, 201 of exception 4; the body has all as they were sent; "), "\(answer)")
       let brief = try await brief(server, token: token, "1")
       #expect(
         brief.contains("\ncaused by \"java.net.SocketException\": \"the root\"\n"), "\(brief)")

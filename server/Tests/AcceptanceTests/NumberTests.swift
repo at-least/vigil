@@ -281,10 +281,10 @@ private func askEverything(_ server: Server, token: String) async throws {
     let groups = try Lines(
       await answered(server, token: token, ["groups"] + asked + wholeRun))
     for group in try groups.records("groups").values("id").compactMap(\.self) {
-      let events = try Lines(
+      let listed = try Lines(
         await answered(server, token: token, ["groups", "--group", group] + asked + wholeRun))
-      for event in try events.records("events").values("event").compactMap(\.self) {
-        try await answered(server, token: token, ["event", "--id", event])
+      for report in try listed.records("reports").values("report").compactMap(\.self) {
+        try await answered(server, token: token, ["report", "--id", report])
       }
     }
     // the days the numbers sent as times are in: the first the API takes is before any a call can name
@@ -310,7 +310,7 @@ private func askEverything(_ server: Server, token: String) async throws {
     let service = ["--project", "shop", "--service", "android"]
     var calls: [[String]] = []
     for value in whole {
-      calls += [["event", "--id", value], ["event", "--id", "1", "--skip", value]]
+      calls += [["report", "--id", value], ["report", "--id", "1", "--skip", value]]
       calls += [["findings", "--cursor", value], ["groups", "--group", value] + service]
       calls += ["groups", "operations", "logs"].map { [$0, "--skip", value] + service }
       calls += [["logs", "--limit", value] + service, ["brief", "--id", value]]

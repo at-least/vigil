@@ -152,14 +152,14 @@ extension Service {
         let group = try tx.group(
           id, service: service.id, window: window, releases: maxReleasesOfOne + 1)
       else { throw QueryRefusal.noGroup(id, project: slug, service: name) }
-      let events = try tx.groupEvents(
-        id, window: window, skip: skip, limit: maxGroupEventRows + 1)
-      let page = Array(events.prefix(maxGroupEventRows))
+      let reports = try tx.groupReports(
+        id, window: window, skip: skip, limit: maxGroupReportRows + 1)
+      let page = Array(reports.prefix(maxGroupReportRows))
       return GroupAnswer(
         of: of,
         releases: try tx.releases(
           group.byRelease.prefix(maxReleasesOfOne).map(\.release) + page.map(\.release)),
-        group: group, events: page, skipped: skip, isCut: events.count > page.count,
+        group: group, reports: page, skipped: skip, isCut: reports.count > page.count,
         hours: skip > 0 ? [] : try tx.groupHours(id, window: window, limit: maxHourRows + 1))
     }
   }
@@ -240,9 +240,9 @@ extension Service {
   }
 
   /// A report with its body where that is kept, past the first `skip` parts of it; nil where no report has the id.
-  public func event(_ id: ReportID, skip: Int) async throws(QueryRefusal) -> EventAnswer? {
+  public func report(_ id: ReportID, skip: Int) async throws(QueryRefusal) -> ReportAnswer? {
     guard let report = try await query({ tx in try tx.report(id) }) else { return nil }
-    return EventAnswer(report: report, body: try report.blobKey.map(body), skipped: skip)
+    return ReportAnswer(report: report, body: try report.blobKey.map(body), skipped: skip)
   }
 
   /// Counts one call of a tool by a token on the day of `now`, and the bytes of its answer.

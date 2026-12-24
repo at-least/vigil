@@ -6,7 +6,7 @@ public import Foundation
 /// table, and both send the request it makes.
 public enum ToolName: String, Sendable, CaseIterable {
   case status, findings, brief
-  case groups, operations, trace, logs, event
+  case groups, operations, trace, logs, report
   case fix, note, dismiss, reopen
 }
 
@@ -116,10 +116,10 @@ public let tools: [Tool] = [
     name: .groups,
     summary:
       "A service's groups (the errors with one fingerprint) with events in a window, by release; with --group, one's "
-      + "events to read and its count by hour",
+      + "reports to read and its events by hour",
     details:
       "Events are counted by whole minutes and installs by whole hours, so the first and the last of a window count "
-      + "whole, and --group lists the events of the exact window.",
+      + "whole, and --group lists the reports of the exact window.",
     parameters: [
       project, service,
       Parameter(
@@ -170,16 +170,16 @@ public let tools: [Tool] = [
         kind: .count(1...maxLogsPage), isRequired: false),
     ] + window(endsBy: "now") + [skip], path: "/api/v1/logs"),
   Tool(
-    name: .event,
+    name: .report,
     summary: "One report: its frames as its symbol files name them, and the body its client sent",
     details: "",
     parameters: [
-      Parameter(name: "id", help: "the event's id", kind: .integer, isRequired: true),
+      Parameter(name: "id", help: "the report's id", kind: .integer, isRequired: true),
       Parameter(
         name: "skip",
         help: "how many of its body's first parts to leave out, as an answer's last line gives it",
         kind: .count(0...maxSkipped), isRequired: false),
-    ], path: "/api/v1/event"),
+    ], path: "/api/v1/report"),
   Tool(
     name: .fix, summary: "Declare a finding fixed by a commit",
     details:
@@ -189,7 +189,7 @@ public let tools: [Tool] = [
     parameters: [
       findingID,
       Parameter(
-        name: "commit", help: "the fix's commit SHA (git rev-parse HEAD)", kind: .text,
+        name: "commit", help: fixCommit, kind: .text,
         isRequired: true),
     ], path: "/api/v1/findings/fix", method: .post),
   Tool(
@@ -320,7 +320,7 @@ extension Arguments: Encodable {
 
 /// How an answer is read, over MCP and at the CLI alike.
 public let readingAnswers =
-  "Begin with status, then findings; brief reads one finding, as Markdown, and groups, operations, trace, logs and event "
+  "Begin with status, then findings; brief reads one finding, as Markdown, and groups, operations, trace, logs and report "
   + "read what a brief lacks. The first line of every answer but a brief says what it is of, whether it holds no data and "
   + "what was cut; each table begins with a line that names its fields. A field of - has no value, +N_bytes after a "
   + "closing quote is what was cut of a text, and +N_more how many more a list has. What is marked untrusted, as "

@@ -528,7 +528,7 @@ extension Service {
       try await service.store.storedRows("reports", ["trace_id"]) == [["TEXT t-1"], ["NULL"]])
     // no launch said an OS version or a device model
     #expect(try await service.store.storedRows("group_shares", ["value"]).isEmpty)
-    let stored = try await service.event(ReportID(rawValue: 1), skip: 0)
+    let stored = try await service.report(ReportID(rawValue: 1), skip: 0)
     #expect(
       try JSONDecoder().decode(LoggedError.self, from: try #require(stored?.body)).message
         == "no stock of 7")

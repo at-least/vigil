@@ -190,7 +190,7 @@ extension Routes {
     case .operations: return .lines(try await query(.operations, arguments, now: now))
     case .trace: return .lines(try await trace(arguments))
     case .logs: return .lines(try await query(.logs, arguments, now: now))
-    case .event: return .lines(try await event(arguments))
+    case .report: return .lines(try await report(arguments))
     case .findings:
       return .lines(try await findings(arguments, now: now))
     case .brief:

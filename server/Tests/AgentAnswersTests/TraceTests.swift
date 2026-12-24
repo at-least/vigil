@@ -100,14 +100,14 @@ private func shape(_ operations: [TracedOperation]) -> [String] {
       ],
       errors: [
         TracedError(
-          event: ReportID(rawValue: 9), from: api, at: start.adding(45_000),
+          report: ReportID(rawValue: 9), from: api, at: start.adding(45_000),
           group: GroupID(rawValue: 3), title: "no stock")
       ], hasMore: false)
   ).text
   #expect(
     answer == """
       trace project=shop id=0a; at_ms counts from 2026-12-22T11:59:59.995Z, each row's by its own instance's clock; \
-      vigil event --id <event> reads an error
+      vigil report --id <report> reads an error
       releases: r release(untrusted)
       1 "2.0 (212)"
       2 "c1"
@@ -117,7 +117,7 @@ private func shape(_ operations: [TracedOperation]) -> [String] {
       operations: n parent at_ms took outcome i name(untrusted) reason(untrusted) attributes(untrusted)
       1 - 5 1.5ms ok 1 "checkout" - -
       2 1 45 1.5ms failed 2 "POST /orders" "http 500" -
-      errors: event at_ms i group title(untrusted)
+      errors: report at_ms i group title(untrusted)
       9 50 2 3 "no stock"
       lines: at_ms severity i n message(untrusted) attributes(untrusted)
       0 info 1 - "tapped pay" -
@@ -285,12 +285,13 @@ private func shape(_ operations: [TracedOperation]) -> [String] {
       operations: [first, last], lines: from,
       errors: (0..<20).map {
         TracedError(
-          event: ReportID(rawValue: $0), from: app, at: start.adding(-$0), group: nil, title: quotes
+          report: ReportID(rawValue: $0), from: app, at: start.adding(-$0), group: nil,
+          title: quotes
         )
       }, hasMore: false)
   ).text
   #expect(answer.utf8.count <= maxAnswerBytes)
   #expect(answer.contains(" 9223372036854775.8ms failed "), "\(answer.prefix(900))")
   // the errors by their time, not as they arrived
-  #expect(answer.contains("\nerrors: event at_ms i group title(untrusted)\n19 "))
+  #expect(answer.contains("\nerrors: report at_ms i group title(untrusted)\n19 "))
 }

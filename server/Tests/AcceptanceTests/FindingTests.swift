@@ -171,7 +171,7 @@ func fixTimeline(
       #expect(try await groupsOf(server, token: agent, findings) == ["1:1"])
       let deployed = try deploys(server).first { $0.version == "2.0" }
       #expect(deployed?.findings == [1])
-      let kept = try await reports(server, token: agent, group: 1).records("events")
+      let kept = try await reports(server, token: agent, group: 1).records("reports")
       #expect(try kept.values("body") == ["kept"])
     },
   ])
@@ -481,7 +481,17 @@ actor DeployRows {
       }
       #expect(try await state(server, token: agent, "1") == "open")
       let short = try await verb(server, token: agent, ["fix", "--id", "1", "--commit", "c9c9c9c"])
-      #expect(try errors(Data(short.stdout.utf8)).map(\.code) == ["PARAMETER_ERROR.INVALID"])
+      let refusal = try errors(Data(short.stdout.utf8))
+      #expect(refusal.map(\.code) == ["PARAMETER_ERROR.INVALID"])
+      // the refusal, the help and the brief ask for the same commit: the one on the branch that is deployed
+      let asked =
+        "the fix's whole commit SHA on the branch that is deployed, once it is merged there (git rev-parse origin/main "
+        + "after the merge)"
+      #expect(refusal.first?.detail.hasSuffix(": give \(asked)") == true, "\(refusal)")
+      let help = try await server.run(["fix", "--help"]).stdout
+      #expect(help.contains("--commit  \(asked)"), "\(help)")
+      let brief = try await brief(server, token: agent, "1")
+      #expect(brief.contains("`vigil fix --id 1 --commit <sha>` with \(asked)."), "\(brief)")
       let fixed = try await verb(
         server, token: agent,
         ["fix", "--id", "1", "--commit", c9])

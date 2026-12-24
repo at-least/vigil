@@ -417,7 +417,7 @@ private func settings(_ server: Server, key: String, process: API.ServerProcess)
     // the line stands with the operation it was written in, and the error with its group's next call
     let written = try read.records("lines").map { [try $0.value("n"), try $0.value("message")] }
     #expect(written == [["3", "no stock of 7"]])
-    let errors = try read.records("errors").map { [try $0.value("event"), try $0.value("group")] }
+    let errors = try read.records("errors").map { [try $0.value("report"), try $0.value("group")] }
     #expect(errors == [["1", "1"]])
     let ofBank = try await lines(
       server, token: agent, ["trace", "--project", "bank", "--id", trace])

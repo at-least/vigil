@@ -83,7 +83,7 @@ func send(
     #expect(try sessions(server) == (0, 0))
     #expect(try await groups(server, token: token) == [])
     for id in [Int64(1), 2] {
-      #expect(try await event(server, token: token, id).outcome == "crash")
+      #expect(try await answeredReport(server, token: token, id).outcome == "crash")
     }
     // the worker deletes a body after its transaction, then writes its line
     try await waitForJournal(server, #""msg":"worker: symbolicated""#, count: 2)
@@ -150,9 +150,9 @@ func send(
     #expect(groups.map(\.seen) == ["1"])
     let group = try #require(groups.first?.id)
     #expect(groups.map(\.outcome) == ["crash"])
-    let events = try await reports(server, token: token, group: group).records("events")
-    #expect(try events.values("event") == ["5", "4", "3", "2", "1"])
-    #expect(try events.values("body") == ["gone", "gone", "kept", "kept", "kept"])
+    let listed = try await reports(server, token: token, group: group).records("reports")
+    #expect(try listed.values("report") == ["5", "4", "3", "2", "1"])
+    #expect(try listed.values("body") == ["gone", "gone", "kept", "kept", "kept"])
     try await waitForJournal(server, #""msg":"worker: symbolicated""#, count: 5)
     let bodies = try blobFiles(server).filter { $0.hasPrefix("reports/") }
     #expect(bodies.count == 3)
@@ -225,7 +225,7 @@ func send(
     #expect(trace.tables.isEmpty)
     for unknown in [
       ["groups"] + ofShop + ["--group", "99"], ["operations"] + ofShop + ["--name", "checkout"],
-      ["event", "--id", "99"], ["groups", "--project", "shop", "--service", "ios"],
+      ["report", "--id", "99"], ["groups", "--project", "shop", "--service", "ios"],
       ["trace", "--project", "nosuch", "--id", String(repeating: "0a", count: 16)],
     ] {
       let other = try await server.run(unknown, environment: ["VIGIL_TOKEN=\(token)"])
@@ -258,7 +258,7 @@ func timeless(_ text: String) -> String {
         let ofShop = ["--project", "shop", "--service", "android"]
         for question in [
           ["groups"] + ofShop + wholeRun, ["groups"] + ofShop + ["--group", "1"] + wholeRun,
-          ["event", "--id", "3"],
+          ["report", "--id", "3"],
         ] {
           let run = try await server.run(question, environment: ["VIGIL_TOKEN=\(token)"])
           texts.append(timeless(run.stdout))

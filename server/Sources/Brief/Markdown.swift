@@ -688,7 +688,7 @@ func sampleText(_ sample: Sample, of brief: Brief, _ trim: Trim, _ cuts: inout [
     if shown < count {
       cuts.append(
         "\(subject): \(shown) of its \(count) frames shown, the innermost of each exception shown and those known as "
-          + "the app's own first; `vigil event --id \(report.id.rawValue)` has "
+          + "the app's own first; `vigil report --id \(report.id.rawValue)` has "
           + (framesOfEvent(report.resolved) ?? "the others") + eventHolds
           + (report.isBodyKept ? ", and its body the rest" : "")
           + (notKept > 0
@@ -724,20 +724,20 @@ func sampleText(_ sample: Sample, of brief: Brief, _ trim: Trim, _ cuts: inout [
   return out + linesText(sample, subject, instance: instance, trim, &cuts)
 }
 
-/// What bounds the frames `event` answers beside their number: their text may be long.
+/// What bounds the frames `report` answers beside their number: their text may be long.
 let eventHolds = ", as many as its \(maxAnswerBytes >> 10) KiB hold"
 
-/// Which frames of a report `event` answers where the report has more than it answers of any, else nil.
+/// Which frames of a report `report` answers where the report has more than it answers of any, else nil.
 func framesOfEvent(_ resolved: Resolved) -> String? {
-  let isPastExceptions = resolved.exceptions.count > maxEventExceptions
+  let isPastExceptions = resolved.exceptions.count > maxReportAnswerExceptions
   guard
     isPastExceptions
       || resolved.exceptions.contains(where: {
-        $0.frames.count + $0.framesLeftOut > maxEventFrames
+        $0.frames.count + $0.framesLeftOut > maxReportAnswerFrames
       })
   else { return nil }
-  return "the innermost \(maxEventFrames) of each "
-    + (isPastExceptions ? "of its first \(maxEventExceptions) exceptions" : "exception")
+  return "the innermost \(maxReportAnswerFrames) of each "
+    + (isPastExceptions ? "of its first \(maxReportAnswerExceptions) exceptions" : "exception")
 }
 
 /// The lines beside a sample, its instance's last or its trace's.
@@ -827,7 +827,7 @@ func gapsText(_ gaps: [Gap], project: String, lacking: [Lacking], shown: Int) ->
       out += "\n  Step: \(gap.step(project: project))\n"
       if let reports = lacking.first(where: { $0.file == id })?.reports, !reports.isEmpty {
         out +=
-          "  Its newest kept errors that lacked it, which made no group; `vigil event --id <id>` reads "
+          "  Its newest kept errors that lacked it, which made no group; `vigil report --id <id>` reads "
           + "each: \(reports.map { String($0.rawValue) }.joined(separator: ", "))\n"
       }
     }
@@ -870,8 +870,8 @@ func nextText(_ brief: Brief, _ trim: Trim) -> String {
   switch brief.state {
   case .open:
     return
-      "Find the cause in the samples and the suspect commits, fix it, and once the fix is merged run "
-      + "`vigil fix --id \(id) --commit <its whole SHA>`. If no fix is needed, `vigil dismiss --id \(id) "
+      "Find the cause in the samples and the suspect commits, fix it, and then run "
+      + "`vigil fix --id \(id) --commit <sha>` with \(fixCommit). If no fix is needed, `vigil dismiss --id \(id) "
       + "--reason <why>`.\n" + readFurtherText(brief)
   case .fixed(let commit, _, _):
     return
@@ -954,7 +954,7 @@ func readFurtherText(_ brief: Brief) -> String {
     if case .report(let report) = newest.of {
       calls.append(
         (
-          "vigil event --id \(report.id.rawValue)",
+          "vigil report --id \(report.id.rawValue)",
           (framesOfEvent(report.resolved).map { "of the newest sample's frames \($0)" }
             ?? "the newest sample's frames") + eventHolds
             + (report.isBodyKept

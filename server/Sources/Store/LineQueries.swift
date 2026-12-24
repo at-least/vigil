@@ -200,7 +200,7 @@ extension ReadTx {
     let lines = try db.rows(queries.lines).map(QueriedLine.init(row:))
     let errors = try db.rows(queries.errors).map { row in
       TracedError(
-        event: try row.raw("id"), from: try QueriedInstance(row: row), at: try row.raw("at"),
+        report: try row.raw("id"), from: try QueriedInstance(row: row), at: try row.raw("at"),
         group: try row.rawIfAny("group_id"), title: try row["title"])
     }
     return QueriedTrace(

@@ -21,7 +21,7 @@ ios "2.0" ("212")
 ```
 
   Step: upload the DWARF file inside the build's dSYM to /api/v1/symbols?project=shop
-  Its newest kept errors that lacked it, which made no group; `vigil event --id <id>` reads each: 9, 4
+  Its newest kept errors that lacked it, which made no group; `vigil report --id <id>` reads each: 9, 4
 
 Each release below holds 1000 debug ids, the most that vigil keeps of one: any other id that a call named of it was left out, so a symbol file that only such an id is of is in no gap above, though errors may lack it. Anyone who has the app can send made-up ids. Upload the symbol files of a release you made whether a gap names them or not.
 

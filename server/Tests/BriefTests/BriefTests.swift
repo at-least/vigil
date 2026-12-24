@@ -1304,7 +1304,7 @@ func operationBrief(sampling sample: Sample) -> Brief {
   }
 }
 
-/// What `event` would answer is known here: a report past those the keep rule keeps the body of has none to read.
+/// What `report` would answer is known here: a report past those the keep rule keeps the body of has none to read.
 @Test func nextNamesTheNewestSamplesBodyOnlyWhereItIsKept() {
   for (isBodyKept, has) in [
     (true, ", and its body, which has the rest"), (false, "; its body is no longer kept"),
@@ -1316,7 +1316,7 @@ func operationBrief(sampling sample: Sample) -> Brief {
     let markdown = nextText(brief, floor)
     #expect(
       markdown.contains(
-        "- `vigil event --id 57`: the newest sample's frames, as many as its 16 KiB hold\(has)\n"),
+        "- `vigil report --id 57`: the newest sample's frames, as many as its 16 KiB hold\(has)\n"),
       "\(markdown)")
   }
 }
@@ -1610,7 +1610,7 @@ func operationBrief(sampling sample: Sample) -> Brief {
   #expect(
     markdown.contains(
       "\n- report 57: 12 of its 17 frames shown, the innermost of each exception shown and those known as the "
-        + "app's own first; `vigil event --id 57` has the others, as many as its 16 KiB hold, and its body the rest\n"
+        + "app's own first; `vigil report --id 57` has the others, as many as its 16 KiB hold, and its body the rest\n"
     ), "\(markdown)")
 }
 
@@ -1662,12 +1662,12 @@ func operationBrief(sampling sample: Sample) -> Brief {
   #expect(text.contains("\n  \"libcart.so +0x1a2b cart_save\""), "\(text)")
 }
 
-/// `event` shows as many frames of an exception, and as many exceptions, so a report with more has the rest in its body
+/// `report` shows as many frames of an exception, and as many exceptions, so a report with more has the rest in its body
 /// alone, and no longer once that is gone.
 @Test(arguments: [
-  (frames: maxEventFrames, causes: maxEventExceptions, of: nil as String?),
-  (maxEventFrames + 1, 1, "the innermost 40 of each exception"),
-  (1, maxEventExceptions + 1, "the innermost 40 of each of its first 8 exceptions"),
+  (frames: maxReportAnswerFrames, causes: maxReportAnswerExceptions, of: nil as String?),
+  (maxReportAnswerFrames + 1, 1, "the innermost 40 of each exception"),
+  (1, maxReportAnswerExceptions + 1, "the innermost 40 of each of its first 8 exceptions"),
 ]) func eventIsSaidToShowTheFramesItDoes(_ shape: (frames: Int, causes: Int, of: String?)) {
   let frame = Frame.source(SourceFrame(fileID: "Shop/Cart.swift", function: "save()", line: 1))
   for isBodyKept in [true, false] {
@@ -1686,10 +1686,10 @@ func operationBrief(sampling sample: Sample) -> Brief {
     let markdown = render(brief)
     let holds = ", as many as its 16 KiB hold"
     let inCuts =
-      "`vigil event --id 57` has \(shape.of ?? "the others")\(holds)"
+      "`vigil report --id 57` has \(shape.of ?? "the others")\(holds)"
       + (isBodyKept ? ", and its body the rest\n" : "\n")
     let inNext =
-      "- `vigil event --id 57`: "
+      "- `vigil report --id 57`: "
       + (shape.of.map { "of the newest sample's frames \($0)" } ?? "the newest sample's frames")
       + holds
       + (isBodyKept ? ", and its body, which has the rest\n" : "; its body is no longer kept\n")

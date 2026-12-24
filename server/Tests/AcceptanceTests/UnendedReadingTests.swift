@@ -90,7 +90,7 @@ private func readAfterEnds(
     return try await withServer(in: folder, environment: lever) { server in
       try await waitForTheWorker(server)
       try await waitForJournal(server, #""msg":"worker: symbolicated""#, count: read)
-      let first = try await event(server, token: secret, 1)
+      let first = try await answeredReport(server, token: secret, 1)
       return (try readings(server), said, (first.isRead, first.answer.head))
     }
   }

@@ -33,8 +33,8 @@ func groupsQuery(service: ServiceID, window: Window, skip: Int, limit: Int) -> S
   """
 }
 
-/// The read of `ReadTx.groupEvents`.
-func groupEventsQuery(_ group: GroupID, window: Window, skip: Int, limit: Int) -> SQL {
+/// The read of `ReadTx.groupReports`.
+func groupReportsQuery(_ group: GroupID, window: Window, skip: Int, limit: Int) -> SQL {
   """
   SELECT id, received_at, release_id, instance, blob_key IS NOT NULL AS body_kept, trace_id FROM reports
   WHERE group_id = \(group.rawValue)
@@ -149,11 +149,11 @@ extension ReadTx {
   }
 
   /// The group's reports that arrived in the window, the newest first, past the first `skip`, at most `limit`.
-  public func groupEvents(_ group: GroupID, window: Window, skip: Int, limit: Int) throws
-    -> [GroupEvent]
+  public func groupReports(_ group: GroupID, window: Window, skip: Int, limit: Int) throws
+    -> [GroupReport]
   {
-    try db.rows(groupEventsQuery(group, window: window, skip: skip, limit: limit)).map { row in
-      GroupEvent(
+    try db.rows(groupReportsQuery(group, window: window, skip: skip, limit: limit)).map { row in
+      GroupReport(
         id: try row.raw("id"), receivedAt: try row.raw("received_at"),
         release: try row.raw("release_id"), instance: try row["instance"],
         isBodyKept: try row["body_kept"], traceID: try row["trace_id"])

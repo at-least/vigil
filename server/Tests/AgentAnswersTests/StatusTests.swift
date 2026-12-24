@@ -484,7 +484,7 @@ private func evidence(
   #expect(settled.hasSuffix(missing + goes), "\(settled)")
   let unreadable =
     ". A file that was there could not be read, and until that is mended it may leave its release's later crashes unread "
-    + "too: vigil event --id 7, the newest error it left unread, says why (does_not_parse, has_no_slice_of_its_id or "
+    + "too: vigil report --id 7, the newest error it left unread, says why (does_not_parse, has_no_slice_of_its_id or "
     + "past_its_budget)"
   let there = line(awaited: 0, unreadable: ReportID(rawValue: 7))
   #expect(there.hasSuffix(missing + unreadable + goes), "\(there)")

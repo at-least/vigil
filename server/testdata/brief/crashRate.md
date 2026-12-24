@@ -60,7 +60,7 @@ android "2.0" ("212")
 
 ## Next
 
-Find the cause in the samples and the suspect commits, fix it, and once the fix is merged run `vigil fix --id 7 --commit <its whole SHA>`. If no fix is needed, `vigil dismiss --id 7 --reason <why>`.
+Find the cause in the samples and the suspect commits, fix it, and then run `vigil fix --id 7 --commit <sha>` with the fix's whole commit SHA on the branch that is deployed, once it is merged there (git rev-parse origin/main after the merge). If no fix is needed, `vigil dismiss --id 7 --reason <why>`.
 
 Read further:
 

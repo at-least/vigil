@@ -41,9 +41,9 @@ func loggedError(_ message: String, line: Int) -> API.LoggedError {
       #expect(
         groups.map(\.title) == ["Shop/Checkout.swift pay(for:): order 41 failed"])
       let group = try #require(groups.first?.id)
-      let listed = try await reports(server, token: token, group: group).records("events")
-      #expect(try listed.values("event") == ["2", "1"])
-      #expect(try await event(server, token: token, 1).outcome == "loggedError")
+      let listed = try await reports(server, token: token, group: group).records("reports")
+      #expect(try listed.values("report") == ["2", "1"])
+      #expect(try await answeredReport(server, token: token, 1).outcome == "loggedError")
       let text = try await brief(server, token: token, "1")
       #expect(text.contains("\n  \"pay(for:) (Shop/Checkout.swift:12)\"\n"), "\(text)")
       #expect(try sessions(server) == (8, 0))

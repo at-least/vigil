@@ -178,7 +178,7 @@ public struct TraceAnswer: Sendable {
     let operations = shownOperations(tree, limit: limit.operations)
     let shownLines = shownLines(lines, limit: limit.lines)
     let errors = Array(
-      trace.errors.sorted { ($0.at, $0.event.rawValue) < ($1.at, $1.event.rawValue) }
+      trace.errors.sorted { ($0.at, $0.report.rawValue) < ($1.at, $1.report.rawValue) }
         .prefix(min(limit.operations, maxTraceErrorRows)))
     if operations.contains(where: { $0.parent == .missing }) {
       answer.remark(
@@ -191,7 +191,7 @@ public struct TraceAnswer: Sendable {
       )
     }
     if !errors.isEmpty {
-      answer.remark("vigil event --id <event> reads an error")
+      answer.remark("vigil report --id <report> reads an error")
     }
     var instances: [QueriedInstance] = []
     for one in operations.map(\.operation.from) + errors.map(\.from) + shownLines.map(\.from)
@@ -245,7 +245,7 @@ public struct TraceAnswer: Sendable {
     answer.add(
       "errors", errors,
       [
-        .own("event") { String($0.event.rawValue) }, .own("at_ms") { offset($0.at) },
+        .own("report") { String($0.report.rawValue) }, .own("at_ms") { offset($0.at) },
         .own("i") { place($0.from) }, .own("group") { $0.group.map { String($0.rawValue) } },
         .untrusted("title") { $0.title },
       ], isCut: errors.count < errorCount

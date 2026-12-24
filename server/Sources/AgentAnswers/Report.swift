@@ -1,20 +1,20 @@
 public import Domain
 public import Foundation
 
-/// What an `event` answer holds at most, each a guess, measured on no app.
-public let maxEventExceptions = 8
-public let maxEventFrames = 40
-public let maxEventMessageBytes = 1 << 10
+/// What an `report` answer holds at most, each a guess, measured on no app.
+public let maxReportAnswerExceptions = 8
+public let maxReportAnswerFrames = 40
+public let maxReportAnswerMessageBytes = 1 << 10
 /// The parts of a body its report's answer begins it with: the frames and the messages were read from it.
-public let maxEventBodyParts = 4
+public let maxReportAnswerBodyParts = 4
 /// The most bytes of one frame: a tombstone names its binary by its whole path.
 let maxFrameBytes = 300
 /// The most bytes of one part.
 let maxBodyPartBytes = 1 << 10
 
-/// What `event` answers: a report's frames as its symbol files named them, then the body its client sent, in parts. A
+/// What `report` answers: a report's frames as its symbol files named them, then the body its client sent, in parts. A
 /// later page, past `skipped` parts, holds parts alone.
-public struct EventAnswer: Sendable {
+public struct ReportAnswer: Sendable {
   public var report: StoredReport
   /// Nil once it is no longer kept.
   public var body: Data?
@@ -30,7 +30,7 @@ public struct EventAnswer: Sendable {
     let id = report.id.rawValue
     let rest = body == nil ? "no call answers the rest" : "the body has all as they were sent"
     var answer = Answer(
-      "event",
+      "report",
       [
         .own("id", String(id)), .own("project", report.project), .own("service", report.service),
         .untrusted("release", releaseText(version: report.version, build: report.build)),
@@ -48,7 +48,8 @@ public struct EventAnswer: Sendable {
       answer.remark("no data past the parts of its body skipped")
     }
     let page = Array(
-      parts.enumerated().dropFirst(skipped).prefix(skipped == 0 ? maxEventBodyParts : parts.count))
+      parts.enumerated().dropFirst(skipped).prefix(
+        skipped == 0 ? maxReportAnswerBodyParts : parts.count))
     let skipped = skipped
     answer.add(
       "body", page,
@@ -60,7 +61,7 @@ public struct EventAnswer: Sendable {
       "\($0) of the \(parts.count) parts of its body shown"
         + (skipped > 0 ? " past those skipped" : "")
     } next: {
-      "vigil event --id \(id) --skip \(skipped + $0)"
+      "vigil report --id \(id) --skip \(skipped + $0)"
     }
     return answer.text(atMost: maxAnswerBytes)
   }
@@ -94,17 +95,17 @@ public struct EventAnswer: Sendable {
       if let notKept = notKept(of: resolved) {
         answer.remark("\(notKept); \(rest)")
       }
-      let exceptions = Array(resolved.exceptions.prefix(maxEventExceptions).enumerated())
+      let exceptions = Array(resolved.exceptions.prefix(maxReportAnswerExceptions).enumerated())
       let count = resolved.exceptions.count
       answer.add(
         "exceptions", exceptions,
         [
           .own("e") { String($0.offset + 1) }, .untrusted("type") { $0.element.type },
-          .untrusted("message", atMost: maxEventMessageBytes) { $0.element.message },
+          .untrusted("message", atMost: maxReportAnswerMessageBytes) { $0.element.message },
         ], isCut: exceptions.count < count
       ) { "\($0) of \(count) exceptions shown, each cause after what it caused; \(rest)" }
       let frames = exceptions.flatMap { place, thrown in
-        thrown.frames.prefix(maxEventFrames).map { (exception: place + 1, frame: $0) }
+        thrown.frames.prefix(maxReportAnswerFrames).map { (exception: place + 1, frame: $0) }
       }
       let all = resolved.frameCount
       let framesShown = frames.map(\.frame)
@@ -144,13 +145,15 @@ public struct EventAnswer: Sendable {
   }
 }
 
-/// How many frames of the report are not kept, and of which exceptions, those an event shows; nil where all are.
+/// How many frames of the report are not kept, and of which exceptions, those its answer shows; nil where all are.
 func notKept(of resolved: Resolved) -> String? {
   guard resolved.framesLeftOut > 0 else { return nil }
-  let shown = resolved.exceptions.prefix(maxEventExceptions).enumerated().filter {
+  let shown = resolved.exceptions.prefix(maxReportAnswerExceptions).enumerated().filter {
     $0.element.framesLeftOut > 0
   }
-  let others = resolved.exceptions.dropFirst(maxEventExceptions).reduce(0) { $0 + $1.framesLeftOut }
+  let others = resolved.exceptions.dropFirst(maxReportAnswerExceptions).reduce(0) {
+    $0 + $1.framesLeftOut
+  }
   let ofEach =
     shown.map { "\($0.element.framesLeftOut) of exception \($0.offset + 1)" }
     + (others > 0 ? ["\(others) of those not shown"] : [])
