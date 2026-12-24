@@ -510,7 +510,8 @@ The other lines that are not JSON are a start's refusal (`vigil: …`, stderr) a
 a library's, at `LOG_LEVEL` or above, its fields in `metadata`.
 
 Each line of vigil's own is below, under its level, as `msg` (its keys; `?` after one a line may leave out). The gate
-compares them with the server's events.
+compares them with the server's events. A line longer than journald takes as one entry has each long text cut, which ends
+with `…+<n> bytes`; one that is too long even so keeps `time`, `level` and `msg`, with `line_bytes`, how long it was.
 
 **error**: the server or what it depends on failed. An `api: refused` or `ingest: refused` (**notice**, below) with a
 `status` of 500 or more is of this level too.
@@ -550,16 +551,21 @@ compares them with the server's events.
 
 **notice**: a client or a person was refused.
 
-- `ingest: refused` (`method`, `path`, `status`, `code`, `detail`, `project`?, `token`?): a batch or a settings call
-  refused; `project` once the key named one. A 400 is a batch the SDK then drops for good.
+- `ingest: refused` (`method`, `path`, `status`, `code`, `detail`, `project`?, `token`?, `calls`?): a batch or a settings
+  call refused; `project` once the key named one. A 400 is a batch the SDK then drops for good. With `calls`, one with no
+  key vigil knows (401) or with the project's key of the other kind (403): of those one line a second at most for each
+  `status`, `calls` how many were refused since the line before, and the rest is the newest's. To find whose key is wrong
+  among many, read `path` and `detail` over some seconds, or send one call with the key at hand: its answer says the same.
 - `ingest: refused` (`project`, `key`, `limit`, `detail`): a 429, past the requests a second with the project's keys of
   that kind (`key`, `app` or `server`). A second's first is written, the rest of that second are not.
 - `ingest: old format refused` (`path`, `status`, `answered`): installed builds of an SDK from before `SendRecords`
   are sending to `/v1/batches`; each is answered 400 so the build drops the batch and stops. At most one line a
   second, `answered` the calls since the line before. Expected for months after an app moved to `SendRecords`, and
   nothing to fix on the box.
-- `api: refused` (`method`, `path`, `status`, `code`, `detail`, `project`?, `token`?): an agent's or CI's call
-  refused; `token` once it was read, `project` when the request named one. MCP answers a body that it does not read 200 with
+- `api: refused` (`method`, `path`, `status`, `code`, `detail`, `project`?, `token`?, `calls`?): an agent's or CI's call
+  refused, or one of nobody's; `token` once it was read, `project` when the request named one. With `calls`, one with no
+  token vigil knows (401) or for what vigil has not (404 of a path, 405 of a method): of those one line a second at most
+  for each `status`, as `ingest: refused` has. MCP answers a body that it does not read 200 with
   a JSON-RPC error, and writes this line, always with `status` 400, for one past its bound on size, a gzip stream and one in
   UTF-16 or UTF-32 alone: one that is no JSON (-32700) or no request of JSON-RPC's (-32600) has no line. A release step's missing part
   that vigil refused is one of these lines, or an `api: unexpected` one where the server failed; with neither, it never reached vigil: it was

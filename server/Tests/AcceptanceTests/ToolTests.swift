@@ -65,6 +65,43 @@ import VigilWire
   }
 }
 
+/// A caller with no key vigil knows makes as many refusals as it likes: those of a second are one line, which says how
+/// many, the newest's path and why.
+@Test func strangersRefusalsAreALineASecond() async throws {
+  try await withServer { server in
+    struct Line: Decodable, Equatable {
+      var msg: String
+      var status: Int
+      var path: String
+      var calls: Int?
+    }
+    func refuse(_ count: Int) async throws {
+      for _ in 0..<count {
+        #expect(
+          try await server.send(
+            .post, "/v1/SendRecords", headers: [(name: "Authorization", value: "Bearer no key")],
+            body: Data("{}".utf8)
+          ).status == 401)
+        #expect(try await server.send(.get, "/nothing").status == 404)
+        #expect(try await server.send(.post, "/health").status == 405)
+      }
+    }
+    try await refuse(10)
+    try server.clock.advance(seconds: 1)
+    try await refuse(10)
+    let lines = try server.journal().filter { $0.contains("refused") }
+      .map { try JSONDecoder().decode(Line.self, from: Data($0.utf8)) }
+    let ofASecond = { (calls: Int) in
+      [
+        Line(msg: "ingest: refused", status: 401, path: "/v1/SendRecords", calls: calls),
+        Line(msg: "api: refused", status: 404, path: "/nothing", calls: calls),
+        Line(msg: "api: refused", status: 405, path: "/health", calls: calls),
+      ]
+    }
+    #expect(lines == ofASecond(1) + ofASecond(10), "\(lines)")
+  }
+}
+
 @Test func aMissingParameterIsRequiredOnEveryPath() async throws {
   try await withServer { server in
     let token = try await createToken(server, "daily-agent")
@@ -180,6 +217,54 @@ private func listedTools(_ server: Server, token: String) async throws -> [Liste
       #expect(!message.contains("\n"), "\(message.prefix(400))")
       #expect(message.contains(/"\+[0-9]+_bytes/), "\(message.prefix(400))")
     }
+    // the values of the other routes' calls, those of a URL as long as a request's head may be
+    let ci = try await createToken(server, "release-step", scope: "ci")
+    let long = "x " + String(repeating: "a", count: 500_000)
+    let inURL = String(repeating: "a", count: 60_000)
+    let (install, batchID) = (UUID(), UUID())
+    let batch = try makeBatch(start: true, install: install, batchID: batchID)
+    func withLong(_ id: UUID) -> Data {
+      Data(
+        String(decoding: batch, as: UTF8.self)
+          .replacing(id.uuidString.lowercased(), with: long).utf8)
+    }
+    let releases = "/api/v1/releases?project=shop"
+    for (path, secret, headers, body) in [
+      ("/v1/SendRecords", key, [], withLong(batchID)),
+      ("/v1/SendRecords", key, [], withLong(install)),
+      ("/v1/SendRecords", key, [(name: "Content-Encoding", value: inURL)], batch),
+      ("\(releases)&service=ios&version=1&build=1", ci, [], Data(long.utf8)),
+      ("\(releases)&service=\(inURL)&version=1", ci, [], Data()),
+      ("\(releases)&service=shop-api&version=1&build=\(inURL)", ci, [], Data()),
+      ("/api/v1/releases?project=\(inURL)&service=ios&version=1&build=1", ci, [], Data(c1.utf8)),
+      ("/api/v1/symbols?project=\(inURL)", ci, [], Data(long.utf8)),
+      ("/\(inURL)", ci, [], Data(long.utf8)),
+    ] as [(String, String, [(name: String, value: String)], Data)] {
+      let answer = try await server.send(
+        .post, path, headers: [(name: "Authorization", value: "Bearer \(secret)")] + headers,
+        body: body)
+      let call = "\(path.prefix(80)) \(headers.map(\.name))"
+      #expect((400..<500).contains(answer.status), "\(call): \(answer.status)")
+      let detail = try errors(answer.body).first?.detail ?? ""
+      #expect(detail.utf8.count <= 2 << 10, "\(call): \(detail.utf8.count) bytes")
+      // a commit's line is cut before, with no word of how much
+      let isSaid = body != Data(long.utf8) || !path.hasPrefix(releases)
+      if isSaid {
+        #expect(detail.contains(/"\+[0-9]+_bytes/), "\(call): \(detail.prefix(400))")
+      }
+    }
+    // what is stored and not refused is said too
+    let answered = try await getSettings(
+      server, key: key,
+      API.GetSettings.Input(
+        installID: UUID().uuidString.lowercased(), version: long, build: "1",
+        environment: .production, platform: .android(r8MapID: nil)))
+    #expect(answered.status == 200)
+    let journal = try server.journal()
+    let answeredLine = journal.filter { $0.contains(#""msg":"settings: answered""#) }
+    #expect(answeredLine.count == 1)
+    // what journald takes in one entry (`maxLineBytes` in Journal), the line's end among them
+    #expect(journal.map(\.utf8.count).max() ?? 0 < 48 << 10)
   }
 }
 

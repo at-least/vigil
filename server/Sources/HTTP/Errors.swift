@@ -1,3 +1,4 @@
+import AgentAnswers
 import Domain
 import Foundation
 import Hummingbird
@@ -37,6 +38,9 @@ struct APIError: Error {
   /// A failure of the server's own, never sent: the one `api: unexpected` line the route that answers it writes, with
   /// its method and path, which no `words` that makes the refusal knows.
   var cause: String?
+  /// Whether the caller may be anybody: it sent no key or token that vigil knows, or a key of the other kind, or it asked for
+  /// a path or a method that vigil has not, for which none is read.
+  var isAStrangers = false
 
   static func parameter(_ code: ErrorCode, _ name: String, _ detail: String) -> APIError {
     APIError(status: .badRequest, code: code, detail: detail, parameter: name)
@@ -58,6 +62,17 @@ struct APIError: Error {
     HTTP.response(
       status, contentType: "application/json", body, retryAfterSeconds: retryAfterSeconds)
   }
+}
+
+/// A text of a caller's as a refusal says it back: a call may hold megabytes of it, and what is no word of vigil's stands
+/// quoted and cut in a refusal as in an answer.
+func shownArgument(_ text: String) -> String {
+  quoted(text, atMost: maxFieldBytes)
+}
+
+/// What makes the project a call named, as the end of its refusal: with the name where one could have it.
+func creating(_ slug: String) -> String {
+  "vigil-admin project create \(isName(slug) ? slug : "<slug>") creates it"
 }
 
 /// JSON through the one encoder; every answer's types are plain values, so encoding cannot fail. Every JSON the

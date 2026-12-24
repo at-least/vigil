@@ -37,6 +37,39 @@ struct Stuck: JournalEvent {
   #expect(line == #"{"level":"error","msg":"worker: stopped","time":"1970-01-01T00:00:00.000Z"}"#)
 }
 
+struct Long: JournalEvent {
+  var level: JournalLevel { .info }
+  var msg = "settings: answered"
+  var version: String
+  var names: [String] = []
+  var deploy: Int64 = 9_007_199_254_740_993
+}
+
+@Test func aLinePastWhatJournaldTakesInOneHasItsTextsCutAndIsStillALine() throws {
+  func written(_ line: Long) throws -> Data {
+    try withinALine(
+      OneRPCWire.encoder.encode(stamped(line, time: Date(timeIntervalSince1970: 0))))
+  }
+  let short = Long(version: "1.0")
+  #expect(
+    try written(short)
+      == OneRPCWire.encoder.encode(stamped(short, time: Date(timeIntervalSince1970: 0))))
+
+  // a character of two bytes on the cut's place
+  let long = try written(Long(version: "a" + String(repeating: "é", count: 2 << 20), names: ["b"]))
+  #expect(
+    String(decoding: long, as: UTF8.self)
+      == #"{"deploy":9007199254740993,"level":"info","msg":"settings: answered","names":["b"],"time":"1970-01-01T00:00:00.000Z","version":"a"#
+      + String(repeating: "é", count: 255) + "…+\(2 * ((2 << 20) - 255)) bytes\"}")
+
+  let many = Long(version: "1.0", names: Array(repeating: "name", count: 10_000))
+  let whole = try OneRPCWire.encoder.encode(stamped(many, time: Date(timeIntervalSince1970: 0)))
+  #expect(
+    String(decoding: try written(many), as: UTF8.self)
+      == #"{"level":"info","line_bytes":\#(whole.count),"msg":"settings: answered","time":"1970-01-01T00:00:00.000Z"}"#
+  )
+}
+
 /// Lines past what a pipe takes at once, from as many threads: none is written into another's midst. The reader begins
 /// once every writer has begun, so each of them waits for room with its line half written, or for its turn.
 @Test func linesWrittenAtOnceEachStayWhole() async throws {

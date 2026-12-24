@@ -191,7 +191,8 @@ func status(_ server: Server, token: String) async throws -> ReadStatus {
     }
     // a probe's HEAD of /health is no refusal: only the paths that refuse a GET are
     let refused = try server.journal().filter { $0.contains(#""msg":"api: refused""#) }
-    #expect(refused.count == 4, "\(refused)")
+    // of a caller with no token one line a second, and serve's clock stands still
+    #expect(refused.count == 2, "\(refused)")
     let ofHealth = refused.filter { $0.contains(#""path":"/health""#) }
     #expect(ofHealth.isEmpty, "\(refused)")
   }

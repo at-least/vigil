@@ -257,7 +257,8 @@ private func escaped(_ text: String) -> String {
     #expect(answer.status == 400)
     let words = String(decoding: answer.body, as: UTF8.self)
     #expect(
-      words.contains("line 1 of the body, \(cut), is no commit's SHA"), "\(words.prefix(400))")
+      words.contains("line 1 of the body, \\\"\(cut)\\\", is no commit's SHA"),
+      "\(words.prefix(400))")
   }
 }
 

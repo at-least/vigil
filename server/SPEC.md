@@ -832,9 +832,9 @@ no quote.
   holds a call's arguments.
 - **One error shape** everywhere, App Store Connect's: `errors[]` of status, `code`, title, detail, `source.parameter`,
   and `meta.retry_after_seconds` in the body (and in `Retry-After`), since MCP hands a model the body alone. A tool's
-  refusal says an argument back as an answer does a client's text, quoted and cut (`shownArgument`), its name in
-  `source.parameter` too where the tool takes none of that name: an agent passes on what it read, and a call holds up to
-  a MiB of it. `code` is an enum, `ErrorCode` in server/Sources/HTTP/Errors.swift, which lists them: `QUERY_TIMEOUT` is
+  refusal, and every other route's, says a caller's text back as an answer does a client's, quoted and cut
+  (`shownArgument`), an argument's name in `source.parameter` too where the tool takes none of that name: an agent passes
+  on what it read, and a call holds up to its route's bound of it. `code` is an enum, `ErrorCode` in server/Sources/HTTP/Errors.swift, which lists them: `QUERY_TIMEOUT` is
   never retried unchanged, `BUSY` is retried after its time. Its privacy thresholds and noise are not taken: they would
   hide what debugging needs.
 - Agent reads run on the pool's read-only connections, each interrupted past `queryTimeLimit` and answered
@@ -1072,7 +1072,10 @@ reader's snapshot answers beside a writer that fails, and ingest needs the write
 the writer. Each refusal and decision is one JSON journal line (`ingest: refused` with the `project` once its key named
 one, `ingest: old format refused`, `api: refused` with the `token`'s name once it was read and the `project` the request
 named, `verdict`, `untracked`, `sweep`; `serve: caught up` once the start's passes ran), so a run can be explained from
-the journal. Every line on stdout is JSON with `time` (UTC to the millisecond, `2026-12-11T07:27:18.123Z`, so the lines
+the journal. What a caller with no key or token that vigil knows, or with a project's key of the other kind, is refused has
+one line a second of each kind, with how many it stands for (`calls`), as journald drops every line of the unit, verdicts
+too, past its rate. No line is longer than journald takes as one entry (`maxLineBytes` in Journal): a longer one has its
+texts cut where it is written. Every line on stdout is JSON with `time` (UTC to the millisecond, `2026-12-11T07:27:18.123Z`, so the lines
 of one second keep their order), `level` and `msg`; a line the journal does not take (a full disk, a reader gone) is
 dropped, and serve ignores SIGPIPE, so no write of a line ends the server; one line is written at a time, stderr's among
 them, so none is cut by another task's: the server's own lines are typed events
@@ -1629,7 +1632,7 @@ Each was met in the Go server this one replaces or in the Swift ports, but 16, w
    exception, a cost stated: an operation past the keep rule (6.3) has no row to conflict with, so one sent again under
    another batch's id is counted again; an SDK sends a batch again under its own id. Held by the schema and acceptance
    tests, and the exception by `aProblemPastTheKeepRuleSentAgainIsCountedAgain`.
-9. **State shared between tasks** (the rate limiter, the old format's refusal count). Each is an `actor`
+9. **State shared between tasks** (the rate limiter, the counts of strangers' refusals). Each is an `actor`
    owned by `serve`. Held by Swift 6's strict concurrency.
 10. **Deep recursion on input from outside.** A Swift stack overflow kills the process. Every recursive reader has a
     length and a depth bound that throws: the demanglers, DebugInfo (`maxResolveFunctionDepth`, its trees walked
@@ -2085,7 +2088,7 @@ What the server or an SDK needs is taken in this order:
    `tool-calls`, and the first tool, `logs`. Also `VigilHarness` and `AcceptanceTests`. Depends on 8.
    Tests: `aBatchSentAgainIsStoredOnce` (its lines, read with `logs`), `aLineOfAnUnknownSeverityIsLeftOut`,
    `aBurstPastTheRateLimitIsAnswered429`, `anOldSDKsBatchIsAnswered400SoItsBuildDropsIt`,
-   `aBatchPastTheBodyLimitIsRefused`, `cliMistakesAreAnsweredInTheirWords`, `aToolsCallThatIsRedirectedIsFollowedNowhere`,
+   `aBatchPastTheBodyLimitIsRefused`, `strangersRefusalsAreALineASecond`, `cliMistakesAreAnsweredInTheirWords`, `aToolsCallThatIsRedirectedIsFollowedNowhere`,
    `aSettingServeCannotStartOnIsRefusedNamingItAndItsFix`, `aPathWrittenWrongIsRefusedAndNeverMadeAnEmptyDatabase`,
    `initNamesWhatStandsWhereTheDatabaseIsWanted`, `projectCreateNeedsAPublicURLAppsCanReach`,
    `whatVigilCreatesOnlyItsUserAndGroupRead`, `serveDeletesWhatAKilledUploadLeftAtItsStart`,

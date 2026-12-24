@@ -26,12 +26,21 @@ actor IngestLimiter {
   }
 }
 
-/// The batches sent to /v1/batches answered since the journal last said them: `serve` owns the one count.
-actor OldFormatRefusals {
-  private var tally = RefusalTally()
+/// The refusals that whoever likes makes as many of as they like, each kind with a line a second at most: `serve` owns the
+/// one count of each.
+actor StrangersCalls {
+  enum Kind: Hashable {
+    /// A batch sent to /v1/batches.
+    case oldFormat
+    case refused(Refused.Message, status: Int)
+  }
 
-  func count(at second: Int64) -> Int? {
-    tally.count(at: second)
+  // lookup: a kind's tally, one for each of the few kinds
+  private var tallies: [Kind: RefusalTally] = [:]
+
+  /// Counts a refusal answered in `second`, and answers the count to journal unless a line of that second said one.
+  func count(_ kind: Kind, at second: Int64) -> Int? {
+    tallies[kind, default: RefusalTally()].count(at: second)
   }
 }
 
@@ -52,7 +61,7 @@ extension Routes {
     } catch {
       // past the limit every SDK holds a batch to, or cut off: the answer is the same
     }
-    if let answered = await oldFormat.count(at: clock().rawValue / 1_000_000) {
+    if let answered = await strangersCalls.count(.oldFormat, at: clock().rawValue / 1_000_000) {
       journal(OldFormatRefused(answered: answered))
     }
     return APIError(
@@ -71,13 +80,14 @@ extension Routes {
     guard let key = bearer(request) else {
       throw APIError(
         status: .unauthorized, code: .notAuthorized,
-        detail: "send the project's ingest key as Authorization: Bearer <key>")
+        detail: "send the project's ingest key as Authorization: Bearer <key>", isAStrangers: true)
     }
     guard let (project, kind) = try await service.project(ingestKey: key) else {
       throw APIError(
         status: .unauthorized, code: .notAuthorized,
         detail:
-          "the ingest key is no project's: vigil-admin key list <project> names a project's keys")
+          "the ingest key is no project's: vigil-admin key list <project> names a project's keys",
+        isAStrangers: true)
     }
     // only a project's servers' environments hold a server key, and every app binary holds an app key
     guard kind == wanted else {
@@ -91,9 +101,10 @@ extension Routes {
             + "holds it: start the server's SDK with the server key vigil-admin key list \(project.slug) names, or "
             + "vigil-admin key create \(project.slug) --kind server makes"
         }
-      var refusal = APIError(status: .forbidden, code: .forbidden, detail: detail)
-      refusal.project = project.slug
-      throw refusal
+      // an app's key is in every copy of the app, and this refusal comes before the rate limit
+      throw APIError(
+        status: .forbidden, code: .forbidden, detail: detail, project: project.slug,
+        isAStrangers: true)
     }
     switch await limiter.admit(
       IngestLimiter.Caller(project: project.id, kind: kind), at: time.rawValue / 1_000_000)
@@ -172,7 +183,7 @@ extension Routes {
     case let other?:
       throw APIError(
         status: .unsupportedMediaType, code: .unsupportedMediaType,
-        detail: "Content-Encoding \(other) is not taken: send gzip or a plain body")
+        detail: "Content-Encoding \(shownArgument(other)) is not taken: send gzip or a plain body")
     }
   }
 }
@@ -271,7 +282,7 @@ extension APIError {
   init(_ refusal: IngestRefusal) {
     switch refusal {
     case .notAUUID(let parameter, let value):
-      self = .parameter(.invalid, parameter, "\(parameter) is \(value), not a UUID")
+      self = .parameter(.invalid, parameter, "\(parameter) is \(shownArgument(value)), not a UUID")
     case .timeOutOfRange(let parameter, let date):
       self = .parameter(
         .invalid, parameter,
@@ -301,7 +312,8 @@ extension APIError {
           + "GetSettings answers")
     case .notAnID(let parameter, let value, let hexDigits):
       self = .parameter(
-        .invalid, parameter, "\(parameter) is \(value), not \(hexDigits) lowercase hex digits")
+        .invalid, parameter,
+        "\(parameter) is \(shownArgument(value)), not \(hexDigits) lowercase hex digits")
     case .halfASpan(let parameter):
       self = .parameter(
         .invalid, parameter,
@@ -346,14 +358,14 @@ extension APIError {
     case .notAServersName(let parameter, let value):
       self = .parameter(
         .invalid, parameter,
-        "\(parameter) is \(value): a server is named with a lower-case letter, then lower-case letters, digits and "
+        "\(parameter) is \(shownArgument(value)): a server is named with a lower-case letter, then lower-case letters, digits and "
           + "hyphens, at most \(maxNameLength), and never "
           + AppPlatform.allCases.map(\.rawValue).joined(separator: " or ") + ", which name the apps"
       )
     case .unknownWord(let parameter, let value, let known):
       self = .parameter(
         .invalid, parameter,
-        "\(parameter) is \(value), which this server does not know: it takes \(known.joined(separator: ", "))"
+        "\(parameter) is \(shownArgument(value)), which this server does not know: it takes \(known.joined(separator: ", "))"
       )
     }
   }

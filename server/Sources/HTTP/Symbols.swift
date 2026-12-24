@@ -22,7 +22,7 @@ extension Routes {
     guard let project = try await service.project(slug: slug) else {
       throw APIError(
         status: .notFound, code: .notFound,
-        detail: "no project is named \(slug): vigil-admin project create \(slug) creates it",
+        detail: "no project is named \(shownArgument(slug)): \(creating(slug))",
         parameter: "project")
     }
     let tooLarge = APIError(

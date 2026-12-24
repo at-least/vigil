@@ -10,7 +10,7 @@ import Tools
 struct Routes: Sendable {
   let service: Service
   let limiter = IngestLimiter()
-  let oldFormat = OldFormatRefusals()
+  let strangersCalls = StrangersCalls()
   let version: String
   let reportsStored: @Sendable () -> Void
   /// The time now: main reads the clock and hands it here.
@@ -72,7 +72,7 @@ struct Routes: Sendable {
       }
     } catch {
       let refusal = error as? APIError ?? .unexpected(cause: String(describing: error))
-      refused(request, refusal)
+      await refused(request, refusal)
       return refusal.response
     }
   }
@@ -86,13 +86,14 @@ struct Routes: Sendable {
     if !taken.isEmpty {
       return APIError(
         status: .methodNotAllowed, code: .methodNotAllowed,
-        detail: "\(path) takes \(taken.joined(separator: " or ")), not \(method.rawValue)")
+        detail: "\(path) takes \(taken.joined(separator: " or ")), not \(method.rawValue)",
+        isAStrangers: true)
     }
     return APIError(
       status: .notFound, code: .notFound,
       detail:
-        "nothing at \(method.rawValue) \(path): `vigil help` lists the commands, as MCP's "
-        + "tools/list does")
+        "nothing at \(method.rawValue) \(shownArgument(path)): `vigil help` lists the commands, as MCP's "
+        + "tools/list does", isAStrangers: true)
   }
 
   func health() async throws -> Response {
@@ -119,12 +120,14 @@ struct Routes: Sendable {
     guard let secret = bearer(request) else {
       throw APIError(
         status: .unauthorized, code: .notAuthorized,
-        detail: "send a \(scope.rawValue) token as Authorization: Bearer <token> (\(create))")
+        detail: "send a \(scope.rawValue) token as Authorization: Bearer <token> (\(create))",
+        isAStrangers: true)
     }
     guard let token = try await service.token(secret: secret) else {
       throw APIError(
         status: .unauthorized, code: .notAuthorized,
-        detail: "the token is not one vigil knows: vigil-admin token list names the tokens")
+        detail: "the token is not one vigil knows: vigil-admin token list names the tokens",
+        isAStrangers: true)
     }
     guard token.scope == scope else {
       throw APIError(
@@ -151,7 +154,9 @@ struct Routes: Sendable {
     }
   }
 
-  func refused(_ request: Request, _ error: APIError) {
+  /// The journal's line of a refusal. One that whoever likes makes as many of as they like has one a second at most, as
+  /// journald drops every line of the unit past its rate, the server's own verdicts among them.
+  func refused(_ request: Request, _ error: APIError) async {
     let path = request.uri.path
     let project = error.project ?? request.parameter("project")
     if let cause = error.cause {
@@ -164,12 +169,18 @@ struct Routes: Sendable {
     if error.status == .tooManyRequests {
       return
     }
-    journal(
-      Refused(
-        msg: ingestPaths.contains(path) ? .ingest : .api,
-        method: request.method.rawValue,
-        path: path, status: Int(error.status.code), code: error.code, detail: error.detail,
-        project: project, token: error.token))
+    var line = Refused(
+      msg: ingestPaths.contains(path) ? .ingest : .api, method: request.method.rawValue, path: path,
+      status: Int(error.status.code), code: error.code, detail: error.detail, project: project,
+      token: error.token)
+    if error.isAStrangers {
+      guard
+        let calls = await strangersCalls.count(
+          .refused(line.msg, status: line.status), at: clock().rawValue / 1_000_000)
+      else { return }
+      line.calls = calls
+    }
+    journal(line)
   }
 }
 
@@ -196,6 +207,9 @@ struct Refused: JournalEvent {
   var project: String?
   /// The token's name.
   var token: String?
+  /// On the lines of a caller with no key or token that vigil knows, or with a key of the other kind: how many calls of
+  /// one `msg` and `status` were refused since the line before this one, this one among them. The rest says the newest.
+  var calls: Int?
 }
 
 struct Unexpected: JournalEvent {

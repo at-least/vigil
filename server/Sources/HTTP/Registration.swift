@@ -34,7 +34,7 @@ extension Routes {
       guard isName(serviceName) else {
         throw APIError.parameter(
           .invalid, "service",
-          "service is \(serviceName): an app's release is registered as "
+          "service is \(shownArgument(serviceName)): an app's release is registered as "
             + AppPlatform.allCases.map(\.rawValue).joined(separator: " or ")
             + ", and a server's by the name its SDK is configured with: a lower-case letter, then lower-case letters, "
             + "digits and hyphens, at most \(maxNameLength)")
@@ -43,7 +43,7 @@ extension Routes {
       if let build = request.parameter("build") {
         throw APIError.parameter(
           .invalid, "build",
-          "build is \(build.isEmpty ? "empty" : build), and \(serviceName) is a server's service, whose release is its version alone: leave "
+          "build is \(build.isEmpty ? "empty" : shownArgument(build)), and \(serviceName) is a server's service, whose release is its version alone: leave "
             + "build out, or register an app's release as "
             + AppPlatform.allCases.map(\.rawValue).joined(separator: " or "))
       }
@@ -80,13 +80,13 @@ extension Routes {
     case .noProject(let slug):
       APIError(
         status: .notFound, code: .notFound,
-        detail: "no project is named \(slug): vigil-admin project create \(slug) creates it",
+        detail: "no project is named \(shownArgument(slug)): \(creating(slug))",
         parameter: "project")
     case .notACommit(let line, let text):
       APIError(
         status: .badRequest, code: .invalid,
         detail:
-          "line \(line) of the body, \(text), is no commit's SHA: send git log --format=%H, one SHA a line"
+          "line \(line) of the body, \(shownArgument(text)), is no commit's SHA: send git log --format=%H, one SHA a line"
       )
     case .noCommits:
       APIError(

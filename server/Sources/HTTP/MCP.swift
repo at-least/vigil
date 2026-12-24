@@ -135,7 +135,7 @@ extension Routes {
       body = try decodableJSON(try await readMCP(request), .takesNoGzip)
     } catch var refusal as APIError {
       refusal.token = token.name.rawValue
-      refused(request, refusal)
+      await refused(request, refusal)
       // in JSON-RPC, as any body that is no JSON: a client may show its model no other answer
       return rpc(nil, error: RPCError(code: parseError, message: "parse error: \(refusal.detail)"))
     }

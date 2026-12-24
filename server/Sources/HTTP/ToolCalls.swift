@@ -28,12 +28,6 @@ struct ToolAnswer {
   }
 }
 
-/// An argument's name or value as a refusal says it back: a call may hold a MiB of a text a client wrote, and what is no
-/// word of vigil's stands quoted and cut in a refusal as in an answer.
-func shownArgument(_ text: String) -> String {
-  quoted(text, atMost: maxFieldBytes)
-}
-
 /// The most bytes of a verb's body: past any text the tool table takes, so that table's limit is what refuses one.
 let verbBodyLimitBytes = 1 << 20
 
