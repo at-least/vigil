@@ -842,6 +842,29 @@ extension String {
   }
 }
 
+/// An `install_id` that holds a good id and does not read now (iOS keeps a file closed until the first unlock after a
+/// restart, a disk answers an error) stays: the launch records nothing and says so, and the next that reads it is of the
+/// same install.
+@Test(.ownFolder) func anInstallIDThatCannotBeReadNowStaysAndTheLaunchRecordsNothing() async throws
+{
+  let dir = try temporaryDirectory().appending(path: "vigil")
+  let recording = Recording()
+  let first = recording.open(dir, version: "2.1")
+  await first.tickNow()
+  let kept = first.installID
+  let file = dir.appending(path: "install_id").path
+  try FileManager.default.setAttributes([.posixPermissions: 0], ofItemAtPath: file)
+  let closed = recording.open(dir, version: "2.2")
+  closed.log(.info, "nav login", site: site)
+  await closed.tickNow()
+  #expect(recording.said.lines.count == 1)
+  #expect(recording.said.lines.first?.hasPrefix("vigil stopped recording: ") == true)
+  #expect(recording.sender.asked.map(\.version) == ["2.1"], "the closed launch asks nothing")
+  try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: file)
+  #expect(try String(contentsOfFile: file, encoding: .utf8) == kept)
+  #expect(recording.open(dir, version: "2.3").installID == kept)
+}
+
 /// No other work of the recorder's seals a line under a batch's share, so one that arrives was sent by the timer, and a
 /// second by its repeat.
 @Test(.ownFolder) func theTimerSendsWhatWasLoggedSinceItsLastTick() async throws {

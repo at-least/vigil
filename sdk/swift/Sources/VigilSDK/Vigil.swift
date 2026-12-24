@@ -174,9 +174,10 @@ public enum Vigil: Sendable {
     return recorder
   }
 
-  /// The install's id from `install_id`, written first when absent. A file that cannot be read as a UUID is replaced
-  /// by a new id, as the Android SDK does, and `replaced` says so: stopping instead would stop every later launch.
-  /// Only a disk that cannot be written throws.
+  /// The install's id from `install_id`, written first when absent. A file that holds no UUID, or a directory in its
+  /// place, is replaced by a new id, as the Android SDK does, and `replaced` says so: stopping instead would stop every
+  /// later launch. A disk that cannot be written throws, and so does a file that cannot be read now, which stays:
+  /// replaced, a good id would be lost to an error that a later launch does not meet, and the install be another.
   private static func storedInstallID(in dir: URL) throws -> (String, replaced: Bool) {
     var dir = dir
     try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
@@ -185,10 +186,11 @@ public enum Vigil: Sendable {
     try dir.setResourceValues(values)
     let idFile = dir.appendingPathComponent("install_id")
     let exists = FileManager.default.fileExists(atPath: idFile.path)
-    if exists, let text = try? String(contentsOf: idFile, encoding: .utf8),
-      let id = UUID(uuidString: text)
-    {
-      return (id.uuidString.lowercased(), false)
+    if exists, try idFile.resourceValues(forKeys: [.isDirectoryKey]).isDirectory != true {
+      let text = String(decoding: try Data(contentsOf: idFile), as: UTF8.self)
+      if let id = UUID(uuidString: text) {
+        return (id.uuidString.lowercased(), false)
+      }
     }
     if exists {
       try FileManager.default.removeItem(at: idFile)

@@ -2,6 +2,7 @@ package vigil.sdk
 
 import java.io.ByteArrayOutputStream
 import java.io.File
+import java.io.IOException
 import java.io.PrintStream
 import java.util.UUID
 import org.junit.Assert.assertEquals
@@ -125,6 +126,24 @@ class VigilTest {
             listOf("vigil.install status=unreadable_id action=new_install"),
             sent.flatMap { it.logs }.map { it.message },
         )
+    }
+
+    /**
+     * An `install_id` that holds a good id and does not read now (a disk's error, no file
+     * descriptor left) stays: the launch is given the error, which stops its recording, and the
+     * next that reads it is of the same install. So another process leaves it too.
+     */
+    @Test
+    fun anInstallIdThatCannotBeReadNowStays() {
+        val kept = Vigil.storedInstallId(dir).id
+        val file = File(dir, "install_id")
+        file.setReadable(false)
+        for (read in listOf(Vigil::storedInstallId, Vigil::otherProcessInstallId)) {
+            assertThrows(IOException::class.java) { read(dir) }
+        }
+        file.setReadable(true)
+        assertEquals(kept, file.readText())
+        assertEquals(Vigil.StoredInstallId(kept, replaced = false), Vigil.storedInstallId(dir))
     }
 
     @Test

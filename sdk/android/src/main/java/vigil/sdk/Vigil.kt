@@ -166,7 +166,7 @@ public object Vigil {
             } catch (e: IOException) {
                 UUID.randomUUID().toString().also {
                     System.err.println(
-                        "vigil could not write the install's id in process $process ($e): this " +
+                        "vigil could not read or write the install's id in process $process ($e): this " +
                             "process names itself $it",
                     )
                 }
@@ -413,16 +413,14 @@ public object Vigil {
         return r
     }
 
-    /** The install's id as `install_id` holds it, or null where it holds none: nothing written. */
+    /**
+     * The install's id as `install_id` holds it, or null where it holds none: nothing written. A
+     * file that is there and does not read now throws, as it may hold the id.
+     */
     internal fun readInstallId(dir: File): String? {
         val file = File(dir, "install_id")
-        val kept =
-            try {
-                if (file.isFile && file.length() <= UUID_CHARS) file.readText() else ""
-            } catch (expected: IOException) {
-                ""
-            }
-        return kept.takeIf { isInstallId(it) }
+        if (!file.isFile || file.length() > UUID_CHARS) return null
+        return file.readText().takeIf { isInstallId(it) }
     }
 
     /** The install's id, and whether a file that held none was replaced by it. */
@@ -431,8 +429,9 @@ public object Vigil {
     /**
      * The install's id, kept in `install_id`; a file that holds no lowercase UUID (empty, as was
      * met, cut, or a directory in its place) is replaced by a new id, as vigil refuses a batch
-     * whose launch names none: stopping instead would stop every later launch. Only a disk that
-     * cannot be written throws.
+     * whose launch names none: stopping instead would stop every later launch. A disk that cannot
+     * be written throws, and so does a file that cannot be read now, which stays: replaced, a good
+     * id would be lost to an error that a later launch does not meet, and the install be another.
      */
     internal fun storedInstallId(dir: File): StoredInstallId {
         // an id kept is read whole without the lock (it is renamed into place): the lock is taken
@@ -446,7 +445,9 @@ public object Vigil {
                 return@holdingInstallIdLock StoredInstallId(it, replaced = false)
             }
             val replaced = file.exists()
-            if (replaced) file.deleteRecursively()
+            // a file is replaced as the new one is renamed into place, so another process that
+            // reads meanwhile meets no gap; a directory that stays fails that rename
+            if (file.isDirectory) file.deleteRecursively()
             StoredInstallId(writtenInstallId(file), replaced)
         }
     }
