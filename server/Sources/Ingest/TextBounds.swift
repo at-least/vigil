@@ -1,0 +1,122 @@
+public import Domain
+
+// The most UTF-8 bytes kept of each text of a caller, an app's batch and a server's alike: whoever has an app's key may write
+// any, and an SDK's bound holds only an honest app. Each is the SDKs' own number or above it (checks/' SharedValues holds
+// them to one another), so nothing an SDK sent is cut again. A text past its bound is cut (`bounded`), but what names a
+// release, which is refused. What a launch says of its device and its binaries is bounded in Plan.swift, and a body, which
+// is read a report at a time, by its batch alone.
+
+/// Of a line's or a logged error's message, a Java stack in it included. A guess, measured on no app.
+public let maxMessageBytes = 64 << 10
+
+/// Of an operation's name and of an attribute's key. A guess, measured on no app.
+public let maxNameBytes = 128
+
+/// Of an attribute's value, of an operation's reason, and of an exit record's description and process name. A guess,
+/// measured on no app.
+public let maxValueBytes = 1_024
+
+/// The most attributes kept of a line or an operation, the first it lists; the batch's journal line counts the others. A
+/// guess, measured on no app.
+public let maxAttributes = 32
+
+/// Of a version, a build and a server's host. A commit's hash has 64 at most and a host's name 255.
+public let maxReleaseTextBytes = 1_024
+
+/// Of each name of the source: a file, a function, a class, a method, a binary. A guess, measured on no app.
+public let maxSourceNameBytes = 1_024
+
+/// Of the Java stack of an exit record, which its body holds.
+public let maxStackBytes = 128 << 10
+
+/// The bytes of a report as the worker read it (`kept(_:)`), its texts and `bytesPerFrame` for each frame: as many as the most
+/// frames of one exception with 512 each, where a frame's names have some 100. JSON writes a control character of them
+/// in six bytes. A guess, measured on no app.
+public let maxReadReportBytes = 512 << 10
+
+/// What a frame is counted as beside its names: the keys, numbers and the symbol file's id of its JSON.
+let bytesPerFrame = 256
+
+/// A read report as it is stored, and what of it is not, which the worker's journal line says.
+public struct KeptReport: Equatable, Sendable {
+  public var resolved: Resolved
+  public var causesLeftOut = 0
+  /// Those of the causes left out among them.
+  public var framesLeftOut = 0
+}
+
+/// `read` in `maxReadReportBytes`: each of its texts bounded, then its exceptions, the thrown first, and of each
+/// its frames, the innermost first, until the room is spent. It is grouped by all it was read with.
+public func kept(_ read: Resolved) -> KeptReport {
+  var kept = KeptReport(
+    resolved: Resolved(outcome: read.outcome, unreadTrace: read.unreadTrace, exceptions: []))
+  var room = maxReadReportBytes
+  for thrown in read.exceptions {
+    guard room > 0 else {
+      kept.causesLeftOut += 1
+      kept.framesLeftOut += thrown.frames.count
+      continue
+    }
+    var one = Thrown(
+      type: bounded(thrown.type, to: maxSourceNameBytes),
+      message: thrown.message.map { bounded($0, to: min(maxMessageBytes, room)) }, frames: [])
+    room -= one.type.utf8.count + (one.message?.utf8.count ?? 0)
+    for frame in thrown.frames {
+      let (frame, bytes) = bounded(frame)
+      guard bytes <= room else {
+        room = 0
+        break
+      }
+      room -= bytes
+      one.frames.append(frame)
+    }
+    kept.framesLeftOut += thrown.frames.count - one.frames.count
+    kept.resolved.exceptions.append(one)
+  }
+  return kept
+}
+
+/// `frame` with each of its names bounded, and what it is counted as.
+private func bounded(_ frame: Frame) -> (Frame, bytes: Int) {
+  func name(_ text: String) -> String { bounded(text, to: maxSourceNameBytes) }
+  let kept: Frame
+  let names: [String?]
+  switch frame {
+  case .java(var java):
+    java.className = name(java.className)
+    java.method = name(java.method)
+    java.file = java.file.map(name)
+    (kept, names) = (.java(java), [java.className, java.method, java.file])
+  case .native(var native):
+    native.binary = name(native.binary)
+    native.function = native.function.map(name)
+    native.file = native.file.map(name)
+    (kept, names) = (.native(native), [native.binary, native.function, native.file])
+  case .source(let source):
+    let source = bounded(source)
+    (kept, names) = (.source(source), [source.fileID, source.function])
+  }
+  return (kept, bytesPerFrame + names.reduce(0) { $0 + ($1?.utf8.count ?? 0) })
+}
+
+func bounded(_ source: SourceFrame) -> SourceFrame {
+  SourceFrame(
+    fileID: bounded(source.fileID, to: maxSourceNameBytes),
+    function: bounded(source.function, to: maxSourceNameBytes), line: source.line)
+}
+
+/// An attribute as it is kept.
+func bounded(key: String, value: String) -> Attribute {
+  Attribute(key: bounded(key, to: maxNameBytes), value: bounded(value, to: maxValueBytes))
+}
+
+/// A version, a build or a server's host: refused empty, as no batch is counted without it, and past its bound, as a cut
+/// one would name another.
+func releaseText(_ text: String, parameter: String) throws(IngestRefusal) -> String {
+  guard !text.isEmpty else { throw .empty(parameter: parameter) }
+  let bytes = text.utf8.count
+  guard bytes <= maxReleaseTextBytes else {
+    throw .tooLong(parameter: parameter, bytes: bytes, most: maxReleaseTextBytes)
+  }
+  return text
+}

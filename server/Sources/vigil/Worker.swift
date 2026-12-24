@@ -1,4 +1,5 @@
 import Domain
+import Ingest
 import Journal
 import Service
 import Store
@@ -71,8 +72,8 @@ func drain(_ service: Service) async {
     switch step {
     case nil:
       return
-    case .symbolicated(let id, let read)?:
-      journal(Symbolicated(id, read))
+    case .symbolicated(let id, let read, let kept)?:
+      journal(Symbolicated(id, read, kept: kept))
     case .unresolved(let id, let reason)?:
       journal(NotRead(report: id.rawValue, reason: reason.rawValue))
     case .deleted(let id)?:
@@ -114,6 +115,9 @@ struct Symbolicated: JournalEvent {
   /// `<kind> <debug id>: <how many>, first <the first's start>: <why>`, listed as those are.
   var refusedNames: [String]?
   var moreRefusedNames: Int?
+  /// What of it is past `maxReadReportBytes` and not stored, each nil where all is.
+  var causesLeftOut: Int?
+  var framesLeftOut: Int?
 
   enum CodingKeys: String, CodingKey {
     case msg, report, outcome, named, unnamed, unreadable
@@ -123,9 +127,11 @@ struct Symbolicated: JournalEvent {
     case moreUnreadableFiles = "more_unreadable_files"
     case refusedNames = "refused_names"
     case moreRefusedNames = "more_refused_names"
+    case causesLeftOut = "causes_left_out"
+    case framesLeftOut = "frames_left_out"
   }
 
-  init(_ id: ReportID, _ read: SymbolicatedReport) {
+  init(_ id: ReportID, _ read: SymbolicatedReport, kept: KeptReport) {
     let namings = Namings(read.resolved)
     report = id.rawValue
     outcome = read.resolved.outcome.rawValue
@@ -140,6 +146,8 @@ struct Symbolicated: JournalEvent {
     (refusedNames, moreRefusedNames) = listed(read.refusedNames) {
       "\($0.file.kind.rawValue) \($0.file.id): \($0.count), first \($0.first): \($0.why)"
     }
+    causesLeftOut = kept.causesLeftOut > 0 ? kept.causesLeftOut : nil
+    framesLeftOut = kept.framesLeftOut > 0 ? kept.framesLeftOut : nil
   }
 }
 

@@ -139,7 +139,9 @@ extension ReadTx {
 }
 
 /// The most rows of a kind one answer reads of a trace in a service, the first to arrive: a client chooses a trace's id, and may send
-/// any number of rows under one. A guess, measured on no app.
+/// any number of rows under one. Of each at its texts' bounds (Ingest's TextBounds) an answer holds up to 205 MB of lines, each a
+/// message of 64 KiB and 32 attributes of 1,152 bytes, and 76 MB of operations; attributes of control characters alone are
+/// six times as long in their JSON. A guess, measured on no app.
 public let maxTraceRows = 2_000
 
 /// The three reads of `ReadTx.trace` of one service, each by its table's index of traces and services, so another project's

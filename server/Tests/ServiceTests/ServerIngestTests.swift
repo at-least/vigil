@@ -62,7 +62,7 @@ private func batch(
 ) -> ServerPlan {
   ServerPlan(
     batchID: id, process: process, parts: parts, looseLines: loose, counted: counted, ownLines: own,
-    unreadable: 0)
+    unreadable: 0, attributesLeftOut: 0)
 }
 
 private func part(
@@ -815,7 +815,7 @@ extension Service {
           )
         }, unreadable: 0,
         launch: ReportLaunch(osVersion: "26.1", deviceModel: "x", appBinaries: [], sampledAt: nil),
-        appBinariesLeftOut: 0, deviceTextsCut: 0)
+        appBinariesLeftOut: 0, deviceTextsCut: 0, attributesLeftOut: 0)
     }
     for (project, batchID, reports) in [
       (shop, "b-1", 3), (ProjectID(rawValue: 2), "b-1", 3), (shop, "b-2", 0),
@@ -882,7 +882,7 @@ extension Service {
         operations: [run], reports: [], unreadable: 0,
         launch: ReportLaunch(
           osVersion: "18", deviceModel: "iPhone", appBinaries: [], sampledAt: nil),
-        appBinariesLeftOut: 0, deviceTextsCut: 0)
+        appBinariesLeftOut: 0, deviceTextsCut: 0, attributesLeftOut: 0)
       guard case .stored(let stored) = try await ingest(plan, by: service) else {
         throw TestFailure(description: "not stored")
       }
@@ -974,7 +974,7 @@ private func ingest(_ plan: IngestPlan, by service: Service) async throws -> Ing
         ], unreadable: 0,
         launch: ReportLaunch(
           osVersion: "18", deviceModel: "iPhone", appBinaries: [], sampledAt: nil),
-        appBinariesLeftOut: 0, deviceTextsCut: 0)
+        appBinariesLeftOut: 0, deviceTextsCut: 0, attributesLeftOut: 0)
     }
     _ = try await ingest(plan("a", sampled: true), by: service)
     _ = try await ingest(plan("b", sampled: false), by: service)
@@ -999,7 +999,7 @@ private func ingest(_ plan: IngestPlan, by service: Service) async throws -> Ing
         operations: [span("t-1", "1", name: "pay").operation], reports: [], unreadable: 0,
         launch: ReportLaunch(
           osVersion: "18", deviceModel: "iPhone", appBinaries: [], sampledAt: nil),
-        appBinariesLeftOut: 0, deviceTextsCut: 0),
+        appBinariesLeftOut: 0, deviceTextsCut: 0, attributesLeftOut: 0),
       by: service)
     _ = try await service.ingest(
       batch(

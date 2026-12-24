@@ -92,7 +92,7 @@ struct ServerIngestHandler: OneRPCSignedInHandler {
           lines: stored.lines, operations: stored.operations, reports: stored.reports,
           counted: stored.counted, pastKeep: stored.pastKeep, roots: stored.roots,
           notHeld: stored.notHeld, leftOut: stored.leftOut, unreadable: plan.unreadable,
-          deploy: stored.deploy?.rawValue))
+          attributesLeftOut: plan.attributesLeftOut, deploy: stored.deploy?.rawValue))
     case .alreadyStored:
       journal(IngestAlreadyStored(project: project.slug, batch: plan.batchID))
     }
@@ -163,6 +163,7 @@ struct ServerBatchStored: JournalEvent {
   /// The trace parts and lines outside the sample with no problem, which are not stored.
   var leftOut: Int
   var unreadable: Int
+  var attributesLeftOut: Int
   var deploy: Int64?
 
   enum CodingKeys: String, CodingKey {
@@ -171,6 +172,7 @@ struct ServerBatchStored: JournalEvent {
     case pastKeep = "past_keep"
     case notHeld = "rate_not_held"
     case leftOut = "left_out"
+    case attributesLeftOut = "attributes_left_out"
   }
 }
 

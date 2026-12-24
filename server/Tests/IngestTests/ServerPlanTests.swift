@@ -386,3 +386,17 @@ private func refusal(_ records: API.ServerRecord..., process: API.ServerProcess 
   #expect(planned.unreadable == 2)
   #expect(planned.ownLines.map(\.message) == ["of the SDK"])
 }
+
+/// Each names something, which a cut one would name another of.
+@Test func aServersVersionOrHostPastTheMostIsRefused() throws {
+  let longest = String(repeating: "7", count: maxReleaseTextBytes)
+  let planned = try plan(batch([], process: process(version: longest, host: longest))).process
+  #expect(planned.release.version == longest)
+  #expect(planned.host == longest)
+  #expect(throws: IngestRefusal.tooLong(parameter: "process.host", bytes: 1_025, most: 1_024)) {
+    try plan(batch([], process: process(host: longest + "7")))
+  }
+  #expect(throws: IngestRefusal.tooLong(parameter: "process.version", bytes: 1_025, most: 1_024)) {
+    try plan(API.GetServerSettings.Input(process: process(version: longest + "7")))
+  }
+}

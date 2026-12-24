@@ -3,6 +3,7 @@ import Budget
 public import Domain
 import Foundation
 import Grouping
+public import Ingest
 import Keep
 import Reports
 import Store
@@ -10,8 +11,8 @@ public import Symbolicate
 
 /// What the worker did with one report.
 public enum WorkerStep: Equatable, Sendable {
-  /// Its `resolved` is stored; the rest is the journal's alone.
-  case symbolicated(ReportID, SymbolicatedReport)
+  /// What is `kept` of it is stored; the rest is the journal's alone.
+  case symbolicated(ReportID, SymbolicatedReport, kept: KeptReport)
   case unresolved(ReportID, Unresolved)
   /// A file it needs could not be read: `cause` is the error, for the journal.
   case failed(ReportID, FailedRead, cause: String)
@@ -79,8 +80,8 @@ extension Service {
         files[file.debugID] = try readFile(
           .symbolFile(file.debugID), file.blobKey, blobs.readBytes)
       }
-      step = .symbolicated(
-        waiting.id, try symbolicate(sent, files: files, budget: &budget, sharing: sharing))
+      let read = try symbolicate(sent, files: files, budget: &budget, sharing: sharing)
+      step = .symbolicated(waiting.id, read, kept: kept(read.resolved))
     } catch let unresolved as Unresolved {
       step = .unresolved(waiting.id, unresolved)
     } catch let unread as FileUnread {
@@ -134,8 +135,8 @@ extension Service {
     tx: WriteTx
   ) throws -> Bool {
     switch step {
-    case .symbolicated(let id, let read):
-      try tx.setSymbolication(.done(read.resolved), of: id)
+    case .symbolicated(let id, let read, let kept):
+      try tx.setSymbolication(.done(kept.resolved), of: id)
       return try settle(
         waiting, read.resolved, appBinaries: appBinaries, symbolless: symbolless, tx: tx)
     case .unresolved(let id, let reason):
@@ -171,6 +172,9 @@ extension Service {
       return true
     }
     let ids = appDebugIDs(of: resolved, appBinaries: appBinaries, symbolless: symbolless)
+      .map {
+        NamedDebugID($0.debugID, binary: $0.binary.map { bounded($0, to: maxBinaryNameBytes) })
+      }
     if !ids.isEmpty {
       try tx.addDebugIDs(ids, to: report.releaseID)
     }

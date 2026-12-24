@@ -746,3 +746,47 @@ func operation(
   #expect(planned.lines.map(\.contextOf) == [.report(maxReportsPerBatch - 1)])
   #expect(planned.unreadable == past + 1)
 }
+
+/// A cut version or build would be another release's, so one past the most is refused, in a batch as in a settings call.
+@Test func aVersionOrABuildPastTheMostIsRefused() throws {
+  let longest = String(repeating: "7", count: maxReleaseTextBytes)
+  var batch = iosBatch()
+  (batch.launch.version, batch.launch.build) = (longest, longest)
+  #expect(try plan(batch).release == ReleaseName(version: longest, build: longest))
+  batch.launch.build += "7"
+  #expect(throws: IngestRefusal.tooLong(parameter: "launch.build", bytes: 1_025, most: 1_024)) {
+    try plan(batch)
+  }
+  batch.launch.version += "77"
+  #expect(throws: IngestRefusal.tooLong(parameter: "launch.version", bytes: 1_026, most: 1_024)) {
+    try plan(batch)
+  }
+  let call = API.GetSettings.Input(
+    installID: batch.launch.installID, version: longest, build: longest + "7",
+    environment: .production, platform: batch.launch.platform)
+  #expect(throws: IngestRefusal.tooLong(parameter: "build", bytes: 1_025, most: 1_024)) {
+    try plan(call)
+  }
+}
+
+/// It would else be stored as the launch's: it is left out with the lines sent as its context, and the others are kept.
+@Test func aReportThatNamesAReleasePastTheMostIsLeftOut() throws {
+  let long = String(repeating: "7", count: maxReleaseTextBytes + 1)
+  var batch = androidBatch()
+  batch.launch.sampled = false
+  batch.launchStart = false
+  try batch.changeExit(1) { $0.releaseBuild = long }
+  batch.records[0] = line(at: 1_765_400_000_001, .fatal, "checkout failed", contextOf: 1)
+  batch.records.append(line(at: 1_765_400_000_002, .fatal, "it hung", contextOf: 2))
+  batch.records.append(
+    .metricKitDiagnostic(
+      API.MetricKitDiagnostic(
+        payloadJSON:
+          #"{"crashDiagnostics":[{"diagnosticMetaData":{"appVersion":"\#(long)","appBuildVersion":"1"}}]}"#
+      )))
+  let planned = try plan(batch)
+  #expect(planned.reports.map(\.dedupeKey) == ["exit:\(planned.instance):4243:1765399990500"])
+  #expect(planned.lines.map(\.line.message) == ["it hung"])
+  #expect(planned.lines.map(\.contextOf) == [.report(0)])
+  #expect(planned.unreadable == 3)
+}

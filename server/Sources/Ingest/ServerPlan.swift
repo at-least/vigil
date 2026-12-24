@@ -16,6 +16,8 @@ public struct ServerPlan: Equatable, Sendable {
   /// The lines left out, which the batch's journal line counts: those of a severity this build does not know, and the
   /// logged errors past `maxErrorsPerServerBatch` with the lines before them.
   public var unreadable: Int
+  /// The attributes of its lines and spans past `maxAttributes` of each.
+  public var attributesLeftOut: Int
 }
 
 /// The process a server's batch or settings call is of.
@@ -153,7 +155,7 @@ public func plan(_ batch: API.SendServerRecords.Input) throws(IngestRefusal) -> 
   let process = try planned(batch.process)
   var plan = ServerPlan(
     batchID: batchID, process: process, parts: [], looseLines: [], counted: [], ownLines: [],
-    unreadable: 0)
+    unreadable: 0, attributesLeftOut: 0)
   var errors = 0
   // a line of a severity this build does not know is left out, and the batch's others kept
   func read(_ sent: API.ServerLine, span: SpanRef?, parameter: String) throws(IngestRefusal)
@@ -164,9 +166,12 @@ public func plan(_ batch: API.SendServerRecords.Input) throws(IngestRefusal) -> 
       plan.unreadable += 1
       return nil
     }
+    plan.attributesLeftOut += max(0, sent.attributes.count - maxAttributes)
     return Line(
-      at: at, severity: severity, message: sent.message,
-      attributes: sent.attributes.map { Attribute(key: $0.key, value: $0.value) }, span: span)
+      at: at, severity: severity, message: bounded(sent.message, to: maxMessageBytes),
+      attributes: sent.attributes.prefix(maxAttributes).map {
+        bounded(key: $0.key, value: $0.value)
+      }, span: span)
   }
   // but a logged error of one is refused, as a problem is never left out in silence
   func read(
@@ -204,6 +209,7 @@ public func plan(_ batch: API.SendServerRecords.Input) throws(IngestRefusal) -> 
       for (index, span) in part.spans.enumerated() {
         spans.append(
           try planned(span, traceID: traceID, parameter: "\(parameter).spans[\(index)]"))
+        plan.attributesLeftOut += max(0, span.attributes.count - maxAttributes)
       }
       var lines: [PlannedServerLine] = []
       for (index, written) in part.lines.enumerated() {
@@ -283,15 +289,13 @@ private func planned(_ process: API.ServerProcess) throws(IngestRefusal) -> Plan
   guard isName(process.service), ServiceKind(named: process.service) == .server else {
     throw .notAServersName(parameter: "process.service", value: process.service)
   }
-  for (parameter, value) in [("process.version", process.version), ("process.host", process.host)]
-  where value.isEmpty {
-    throw .empty(parameter: parameter)
-  }
   return PlannedProcess(
-    service: process.service, release: ReleaseName(version: process.version, build: ""),
+    service: process.service,
+    release: ReleaseName(
+      version: try releaseText(process.version, parameter: "process.version"), build: ""),
     counts: process.environment == .production,
     instance: try lowercaseUUID(process.instance, parameter: "process.instance"),
-    host: process.host)
+    host: try releaseText(process.host, parameter: "process.host"))
 }
 
 /// The rate a record was sampled at, nil outside the sample.
@@ -337,15 +341,17 @@ private func planned(_ span: API.Span, traceID: String, parameter: String) throw
   }
   return PlannedSpan(
     operation: PlannedOperation(
-      name: span.name,
+      name: bounded(span.name, to: maxNameBytes),
       span: SpanRef(
         traceID: traceID,
         spanID: try hexID(span.spanID, digits: spanIDDigits, parameter: "\(parameter).spanID")),
       parentSpanID: parentSpanID,
       startedAt: try timestamp(span.start, parameter: "\(parameter).start"),
       durationMicroseconds: span.durationMicroseconds, outcome: outcome,
-      reason: outcome == .failed ? span.reason : nil,
-      attributes: span.attributes.map { Attribute(key: $0.key, value: $0.value) }, count: 1),
+      reason: outcome == .failed ? span.reason.map { bounded($0, to: maxValueBytes) } : nil,
+      attributes: span.attributes.prefix(maxAttributes).map {
+        bounded(key: $0.key, value: $0.value)
+      }, count: 1),
     isRoot: isRoot, isPastBudget: span.isPastBudget)
 }
 
@@ -367,17 +373,18 @@ private func planned(_ problems: API.CountedProblems, parameter: String) throws(
         atMilliseconds: 0,
         severity: try severity(
           error.severity, parameter: "\(parameter).of.loggedError.severity"),
-        message: error.message, count: problems.count, site: .swift(frame(error.site))))
+        message: bounded(error.message, to: maxMessageBytes), count: problems.count,
+        site: .swift(frame(error.site))))
   case .operation(let operation):
     for (field, value) in [("name", operation.name), ("origin", operation.origin)]
     where value.isEmpty {
       throw .empty(parameter: "\(parameter).of.operation.\(field)")
     }
-    subject = .operation(operation.name, origin: operation.origin)
+    subject = .operation(bounded(operation.name, to: maxNameBytes), origin: operation.origin)
   }
   return PlannedCount(subject: subject, count: problems.count)
 }
 
 private func frame(_ site: API.ServerSite) -> SourceFrame {
-  SourceFrame(fileID: site.fileID, function: site.function, line: site.line)
+  bounded(SourceFrame(fileID: site.fileID, function: site.function, line: site.line))
 }

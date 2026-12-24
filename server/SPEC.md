@@ -365,7 +365,7 @@ record with it, and the running launch cannot know which rates vigil still holds
 after the start. An operation named "" is not recorded, said in a `warn` line,
 `vigil.operation status=refused reason=empty_name`, as vigil refuses one; nor one begun while `maxRunningOperations` others run (a guess,
 measured on no app), `reason=too_many_running`, as an app that never ends one would grow what the SDK keeps of them
-past any bound. A line or an operation keeps its first `maxAttributes` attributes ordered by key (by its Unicode scalars as sent, unnormalized: Swift's `<` on a String compares them normalized), as a Swift dictionary keeps no order. Its `traceparent` is
+past any bound. A line's message is cut at `maxMessageBytes`, and its logged error's with it. A line or an operation keeps its first `maxAttributes` attributes ordered by key (by its Unicode scalars as sent, unnormalized: Swift's `<` on a String compares them normalized), as a Swift dictionary keeps no order. Its `traceparent` is
 `00-<trace id>-<span id>-<flags>`, the ids random, the flags `01` for a sampled launch and `00` for any other; its
 `tracestate` is `vigil=s:<service>;r:<rate>` (an app's service is its platform, `ios` or `android`), the rate written as the shortest decimal that reads back as it, in
 plain digits with no trailing zero (`1`, `0.5`, `0.0001`), as `sdk/testdata/sampling.json` holds each SDK to, and it
@@ -487,6 +487,16 @@ same refusal.
   their context, and counted as `unreadable`; a body that is wrong as a whole, or that holds a fraction or a number past
   Int64 in an integer field, whose place Foundation's decoder does not give, has no field to name, and its answer no
   `source`.
+- **Every text of a caller has a length** (server/Sources/Ingest/TextBounds.swift), an app's as a server's, since whoever
+  has a copy of an app has its key, and what is read later by a count of rows (a page of `logs`, a trace, the reports a
+  setup brief searches) is only then of a bounded size. Each bound is the SDKs' own number or above it, which the gate
+  holds, so no text an SDK sent is cut again. A longer one is cut at a scalar and ends in how many bytes went,
+  `+N_bytes`, all within its bound, and the attributes past `maxAttributes` of a line or an operation are left out and
+  counted in the batch's journal line. But a version, a build and a server's host past `maxReleaseTextBytes` refuse the
+  call with a 400, as a cut one would name another release or machine; a report that names such a release of its own is
+  left out alone, counted as `unreadable`. What the worker reads of a report is stored in `maxReadReportBytes`, its
+  first frames where it is more, and is grouped by all of them; the bodies are as long as their batch, but for a Java
+  stack's `maxStackBytes`, and are read one at a time.
 - **A run of combining marks is cut, not refused.** Swift compares and hashes a String that is not ASCII by its
   canonical order, which costs the square of the longest run of marks in it, so MarkRuns takes what is past
   `maxMarksInARow` out of each run before a caller's text is a String that anything compares: a crash whose message
@@ -578,10 +588,10 @@ it sends its executable's LC_UUID and the bundle's binaries (`platform.ios.appBi
 frame's binary but not whose it is. Android's debuggable build is `debug`, any other `production`.
 
 What the Android SDK reads from the device or the app is read up to a bound, so no batch it seals passes its limit and
-no read holds the app: a line's message, its stack included, is cut at `MAX_MESSAGE_CHARS`, and the launch's lines are
+no read holds the app: a line's message, its stack included, is cut at `MAX_MESSAGE_BYTES`, and the launch's lines are
 sealed once they pass `SEAL_BYTES` as well as at `MAX_LINES_PER_BATCH`; a record's trace is read up to
 `MAX_TRACE_BYTES` and left out past it (a cut tombstone reads as nothing); a kept Java stack is cut at
-`MAX_STACK_CHARS`, a record's description and process name at `MAX_DESCRIPTION_CHARS`, the launch's version, device
+`MAX_STACK_BYTES`, a record's description and process name at `MAX_VALUE_BYTES`, the launch's version, device
 model and OS version at `MAX_FIELD_CHARS`; a summary past Android's 128 bytes is not planted,
 and its records name no release; vigil's error answer is read up to `MAX_ANSWER_BYTES`; a record's trace is read only for
 a record not already queued, as Android returns its whole history at every launch; a record is known by its pid and

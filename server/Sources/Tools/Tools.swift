@@ -253,7 +253,8 @@ private let skip = Parameter(
 /// The most rows a page leaves out: past any table's.
 public let maxSkipped = 1_000_000_000
 
-/// The lines of a page of `logs` when none is asked, and the most one holds: each a guess, measured on no app.
+/// The lines of a page of `logs` when none is asked, and the most one holds: each a guess, measured on no app. A page of the most,
+/// each line at its texts' bounds (Ingest's TextBounds), is 20 MB read, and cut to its answer's bound.
 public let defaultLogsPage = 50
 public let maxLogsPage = 200
 

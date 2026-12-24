@@ -679,23 +679,25 @@ in the next line of that kind, however much later that comes, and by none where 
 **info**: what was stored and decided.
 
 - `ingest: stored` (`project`, `batch`, `lines`, `operations`, `past_keep`, `reports`, `duplicate_reports`, `unreadable`,
-  `app_binaries_left_out`, `device_texts_cut`, `session`, `deploy`?): an app's batch; `deploy` when it made one.
+  `app_binaries_left_out`, `device_texts_cut`, `attributes_left_out`, `session`, `deploy`?): an app's batch; `deploy` when it made one.
   `app_binaries_left_out` counts the names its launch listed past what one is kept with (`maxAppBinaries` and
   `maxBinaryNameBytes`), whose frames are read as the platform's are, and `device_texts_cut` how many of its OS version
   and device model were cut to `maxDeviceTextBytes`: 0 of both is what an app's own launch has, unless it embeds more
   frameworks than that or its device says itself in hundreds of bytes. `past_keep` counts the problem operations from
   outside the sample that the keep rule (server/SPEC.md 6.3) counts and stores no row of. `unreadable` counts the records
   that were left out: lines of a severity this vigil does not know, as a later SDK may send, and reports past
-  `maxReportsPerBatch` with the lines sent as their context, of which no app's SDK sends any.
+  `maxReportsPerBatch` or that name a release longer than `maxReleaseTextBytes`, with the lines sent as their context, of
+  which no app's SDK sends any. `attributes_left_out` counts the attributes past `maxAttributes` of a line or an
+  operation, which no SDK sends.
 - `ingest: stored` (`project`, `service`, `batch`, `lines`, `operations`, `reports`, `counted`, `past_keep`, `roots`,
-  `rate_not_held`, `left_out`, `unreadable`, `deploy`?): a server's batch; `reports` its logged errors, `counted` the
+  `rate_not_held`, `left_out`, `unreadable`, `attributes_left_out`, `deploy`?): a server's batch; `reports` its logged errors, `counted` the
   problems it only said the number of, `past_keep` the trace parts and lines whose problems are all past the keep rule
   (counted, and of them the logged errors' rows alone stored), and `roots` its sampled root operations, which are its exposure.
   `left_out` counts the trace parts and lines outside the sample that held no problem, which are not stored, and
   `rate_not_held` those sampled at a rate, or by a service, vigil does not hold, taken as outside it. That is above 0 for a
   process cut off from vigil for longer than `rateHeldFor` while `service set` changed a rate, until its next batch is answered.
   `unreadable` counts the lines that were left out: those of a severity this vigil does not know, and logged errors past
-  `maxErrorsPerServerBatch` with the lines before them, of which the servers' SDK sends none.
+  `maxErrorsPerServerBatch` with the lines before them, of which the servers' SDK sends none. `attributes_left_out` is as an app's.
 - `ingest: already stored` (`project`, `batch`): a batch sent again.
 - `settings: answered` (`project`, `service`, `version`, `build`, `counts`, `deploy`?): an install's
   settings, or a server's process's (its `build` empty); `counts` whether it was a production call, `deploy` when it
@@ -704,7 +706,9 @@ in the next line of that kind, however much later that comes, and by none where 
 - `releases: registered` (`project`, `service`, `version`, `build`, `commits`, `deploy`?): CI's registration, with how
   many commits, and the `deploy` it made of an app's release that enough installs ran already.
 - `worker: symbolicated` (`report`, `outcome`, `named`, `unnamed`, `unreadable`, `no_symbol_file`, `unread_trace`?,
-  `unreadable_files`?, `more_unreadable_files`?, `refused_names`?, `more_refused_names`?): a report read. The two lists
+  `unreadable_files`?, `more_unreadable_files`?, `refused_names`?, `more_refused_names`?, `causes_left_out`?,
+  `frames_left_out`?): a report read. The last two count what of it is past `maxReadReportBytes`
+  (server/Sources/Ingest/TextBounds.swift) and not stored: its body has all, while it is kept. The two lists
   hold the first `maxListedFiles` (server/Sources/vigil/Worker.swift) files each, and the `more_` counts how many are
   left out; `event` has every file that could not be read, as far as its answer has room. `unread_trace` when a native
   crash's exit record gave no frames (why, a case of `UnreadTrace` in server/Sources/Domain/Report.swift);

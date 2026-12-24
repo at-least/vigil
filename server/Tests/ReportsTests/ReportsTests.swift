@@ -385,13 +385,13 @@ func payload(depth: Int) -> Data {
   let jvm = LoggedError(
     atMilliseconds: 1, severity: .error, message: "x", count: 1,
     site: .jvm(
-      (0..<12).map { (index: Int) in
+      (0..<3).map { (index: Int) in
         LoggedError.JVMFrame(
           className: "a.b", method: "m\(index)", file: "r8-map-id-d4", line: index)
       }))
   let frames = try readReport(.loggedError, body: try JSONEncoder().encode(jvm)).exceptions
     .flatMap(\.frames)
-  #expect(frames.count == 8)
+  #expect(frames.count == 3)
   #expect(
     frames.first
       == .java(SentJavaFrame(className: "a.b", method: "m0", file: "r8-map-id-d4", line: 0)))

@@ -347,6 +347,24 @@ extension String {
   #expect(recording.sender.sent.count == 2, "a stored batch is deleted")
 }
 
+/// vigil cuts a message past the most, so a longer one is cut here, where it is written: the line's and its logged error's.
+@Test(.ownFolder) func aLongMessageIsCutByItsBytes() async throws {
+  let recording = Recording()
+  let recorder = try recording.recorder()
+  recorder.start()
+  recorder.log(
+    .error, String(repeating: "購", count: 30_000),
+    site: API.SwiftSite(fileID: "Shop/Pay.swift", function: "pay()", line: 1))
+  await recorder.tickNow()
+  let cut = String(repeating: "購", count: 21_845)
+  let sent = recording.sender.sent
+  #expect(sent.flatMap(\.messages).map(\.utf8.count) == [cut.utf8.count])
+  let logged = sent.flatMap(\.records).compactMap { record -> String? in
+    if case .loggedError(let error) = record { error.message } else { nil }
+  }
+  #expect(logged == [cut])
+}
+
 /// Two MetricKit payloads handed over at once, each under a batch's limit and together past it, both arrive: the queue an
 /// app runs with holds several batches.
 @Test(.ownFolder) func payloadsPastABatchsLimitTogetherAllArriveWhereVigilAnswers() async throws {

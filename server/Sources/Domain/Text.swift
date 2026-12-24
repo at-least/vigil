@@ -78,6 +78,16 @@ public func beginning(of text: String, atMost bytes: Int) -> String {
   return String(kept)
 }
 
+/// `text` in at most `most` UTF-8 bytes: of a longer one its beginning, whole scalars, and after it how many bytes were left
+/// out, `+N_bytes`, as an answer says it of what it quotes.
+public func bounded(_ text: String, to most: Int) -> String {
+  let bytes = text.utf8.count
+  guard bytes > most else { return text }
+  // no note is longer than the one of all its bytes
+  let kept = beginning(of: text, atMost: most - "+\(bytes)_bytes".utf8.count)
+  return kept + "+\(bytes - kept.utf8.count)_bytes"
+}
+
 /// The most characters of a project's, a token's or a server's service's name.
 public let maxNameLength = 64
 

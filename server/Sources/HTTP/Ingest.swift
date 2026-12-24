@@ -251,6 +251,7 @@ struct IngestHandler: OneRPCSignedInHandler {
           operations: stored.operations, pastKeep: stored.pastKeep, reports: stored.reports,
           duplicateReports: stored.duplicateReports, unreadable: plan.unreadable,
           appBinariesLeftOut: plan.appBinariesLeftOut, deviceTextsCut: plan.deviceTextsCut,
+          attributesLeftOut: plan.attributesLeftOut,
           session: stored.session, deploy: stored.deploy?.rawValue))
     case .alreadyStored:
       journal(IngestAlreadyStored(project: project.slug, batch: plan.batchID))
@@ -314,6 +315,11 @@ extension APIError {
     case .empty(let parameter):
       self = .parameter(
         .invalid, parameter, "\(parameter) is empty: no batch is counted without it")
+    case .tooLong(let parameter, let bytes, let most):
+      self = .parameter(
+        .invalid, parameter,
+        "\(parameter) is \(bytes) bytes long, past its most, \(most): it is not cut, as a cut one would name another"
+      )
     case .notBase64(let parameter):
       self = .parameter(
         .invalid, parameter, "\(parameter) is not base64: the exit record's trace stream")
@@ -418,6 +424,7 @@ struct IngestStored: JournalEvent {
   var unreadable: Int
   var appBinariesLeftOut: Int
   var deviceTextsCut: Int
+  var attributesLeftOut: Int
   var session: Bool
   var deploy: Int64?
 
@@ -427,6 +434,7 @@ struct IngestStored: JournalEvent {
     case duplicateReports = "duplicate_reports"
     case appBinariesLeftOut = "app_binaries_left_out"
     case deviceTextsCut = "device_texts_cut"
+    case attributesLeftOut = "attributes_left_out"
   }
 }
 

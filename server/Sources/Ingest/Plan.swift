@@ -36,7 +36,7 @@ public struct IngestPlan: Equatable, Sendable {
   public var operations: [PlannedOperation]
   public var reports: [PlannedReport]
   /// The records left out, which the batch's journal line counts: the lines of a severity this build does not know, and the
-  /// reports past `maxReportsPerBatch` with the lines sent as their context.
+  /// reports past `maxReportsPerBatch` or that name a release past `maxReleaseTextBytes`, with the lines sent as their context.
   public var unreadable: Int
   /// What the launch said of where it ran, which its reports are read beside.
   public var launch: ReportLaunch
@@ -44,6 +44,8 @@ public struct IngestPlan: Equatable, Sendable {
   public var appBinariesLeftOut: Int
   /// How many of the launch's OS version and device model were cut to `maxDeviceTextBytes`.
   public var deviceTextsCut: Int
+  /// The attributes of its lines and operations past `maxAttributes` of each.
+  public var attributesLeftOut: Int
 }
 
 /// The most reports of an app's batch that are kept, the first it lists: each has a body, a file flushed to the disk by
@@ -142,6 +144,8 @@ public enum IngestRefusal: Error, Equatable, Sendable {
   case timeOutOfRange(parameter: String, date: Date)
   /// A field no batch is counted without, sent as "".
   case empty(parameter: String)
+  /// A version, a build or a server's host of more than `maxReleaseTextBytes`.
+  case tooLong(parameter: String, bytes: Int, most: Int)
   case notBase64(parameter: String)
   /// A number the platform keeps in 32 bits (Android's reason, status, importance and pid) past them.
   case notInt32(parameter: String, value: Int)
@@ -190,11 +194,9 @@ public func plan(_ batch: API.SendRecords.Input) throws(IngestRefusal) -> Ingest
   let launch = batch.launch
   // before the records, as each logged error's dedupe key holds it
   let batchID = try lowercaseUUID(batch.batchID, parameter: "batchID")
-  for (parameter, value) in [("launch.version", launch.version), ("launch.build", launch.build)]
-  where value.isEmpty {
-    throw .empty(parameter: parameter)
-  }
-  let release = ReleaseName(version: launch.version, build: launch.build)
+  let release = ReleaseName(
+    version: try releaseText(launch.version, parameter: "launch.version"),
+    build: try releaseText(launch.build, parameter: "launch.build"))
   let instance = try lowercaseUUID(launch.installID, parameter: "launch.installID")
   guard let rate = SamplingRate(rawValue: launch.rate) else {
     throw .notARate(parameter: "launch.rate", value: launch.rate)
@@ -213,7 +215,7 @@ public func plan(_ batch: API.SendRecords.Input) throws(IngestRefusal) -> Ingest
   var reports: [PlannedReport] = []
   var unreadable = 0
   for (place, record) in batch.records.enumerated() {
-    let report: PlannedReport
+    let report: PlannedReport?
     switch record {
     case .line:
       places.append(.line)
@@ -231,6 +233,11 @@ public func plan(_ batch: API.SendRecords.Input) throws(IngestRefusal) -> Ingest
       report = try planned(
         record, place: place, instance: instance, batchID: batchID, launchRelease: release,
         threshold: threshold)
+    }
+    guard let report else {
+      places.append(.leftOut)
+      unreadable += 1
+      continue
     }
     places.append(.kept(.report(reports.count)))
     reports.append(report)
@@ -279,8 +286,10 @@ public func plan(_ batch: API.SendRecords.Input) throws(IngestRefusal) -> Ingest
     lines.append(
       PlannedLine(
         line: Line(
-          at: at, severity: severity, message: log.message,
-          attributes: log.attributes.map { Attribute(key: $0.key, value: $0.value) },
+          at: at, severity: severity, message: bounded(log.message, to: maxMessageBytes),
+          attributes: log.attributes.prefix(maxAttributes).map {
+            bounded(key: $0.key, value: $0.value)
+          },
           span: span),
         contextOf: contextOf,
         weight: contextOf == nil ? Estimated(sampledAt: rate) : Estimated(weight: 0)))
@@ -303,7 +312,14 @@ public func plan(_ batch: API.SendRecords.Input) throws(IngestRefusal) -> Ingest
       deviceModel: beginning(of: launch.deviceModel, atMost: maxDeviceTextBytes),
       appBinaries: kept, sampledAt: launch.sampled ? rate : nil),
     appBinariesLeftOut: appBinaries.count - kept.count,
-    deviceTextsCut: device.count { $0.utf8.count > maxDeviceTextBytes })
+    deviceTextsCut: device.count { $0.utf8.count > maxDeviceTextBytes },
+    attributesLeftOut: batch.records.reduce(0) { sum, record in
+      switch record {
+      case .line(let line): sum + max(0, line.attributes.count - maxAttributes)
+      case .operation(let operation): sum + max(0, operation.attributes.count - maxAttributes)
+      case .androidExit, .metricKitDiagnostic, .loggedError: sum
+      }
+    })
 }
 
 /// What became of a record of the batch, as a line that names it for its problem asks.
@@ -314,13 +330,15 @@ private enum PlacedRecord {
   case kept(ContextTarget)
 }
 
-/// The report a record is, `place` its place in the batch.
+/// The report a record is, `place` its place in the batch; nil of one that names a release of its own past
+/// `maxReleaseTextBytes`, which is left out: under the launch's it would be another's.
 private func planned(
   _ record: API.BatchRecord, place: Int, instance: String, batchID: String,
   launchRelease: ReleaseName, threshold: Severity
-) throws(IngestRefusal) -> PlannedReport {
+) throws(IngestRefusal) -> PlannedReport? {
   switch record {
   case .androidExit(let exit):
+    guard isBounded(exit.releaseVersion, exit.releaseBuild) else { return nil }
     let stored = try stored(exit, parameter: "records[\(place)].androidExit")
     // the trace's own size: a tombstone's fields are a step each, at least 2 bytes apart
     var budget = WorkBudget(reading: stored.trace?.count ?? 0)
@@ -349,15 +367,13 @@ public struct SettingsPlan: Equatable, Sendable {
 }
 
 public func plan(_ call: API.GetSettings.Input) throws(IngestRefusal) -> SettingsPlan {
-  for (parameter, value) in [("version", call.version), ("build", call.build)]
-  where value.isEmpty {
-    throw .empty(parameter: parameter)
-  }
   // the release's debug ids are its launches': a settings call says where to send, and names no binary
   let (service, _, _) = try program(call.platform, parameter: "platform")
   return SettingsPlan(
     instance: try lowercaseUUID(call.installID, parameter: "installID"), service: service,
-    release: ReleaseName(version: call.version, build: call.build),
+    release: ReleaseName(
+      version: try releaseText(call.version, parameter: "version"),
+      build: try releaseText(call.build, parameter: "build")),
     counts: call.environment == .production)
 }
 
@@ -392,7 +408,7 @@ private func planned(_ operation: API.Operation, place: Int) throws(IngestRefusa
     operation.outcome.rawValue, of: API.OperationOutcome.known.map(\.rawValue),
     parameter: "\(parameter).outcome")
   return PlannedOperation(
-    name: operation.name,
+    name: bounded(operation.name, to: maxNameBytes),
     span: SpanRef(
       traceID: try hexID(
         operation.traceID, digits: traceIDDigits, parameter: "\(parameter).traceID"),
@@ -402,8 +418,11 @@ private func planned(_ operation: API.Operation, place: Int) throws(IngestRefusa
     },
     startedAt: try timestamp(operation.start, parameter: "\(parameter).start"),
     durationMicroseconds: microseconds(milliseconds: operation.durationMs),
-    outcome: outcome, reason: outcome == .failed ? operation.reason : nil,
-    attributes: operation.attributes.map { Attribute(key: $0.key, value: $0.value) },
+    outcome: outcome,
+    reason: outcome == .failed ? operation.reason.map { bounded($0, to: maxValueBytes) } : nil,
+    attributes: operation.attributes.prefix(maxAttributes).map {
+      bounded(key: $0.key, value: $0.value)
+    },
     count: operation.count)
 }
 
@@ -478,8 +497,9 @@ private func stored(_ exit: API.AndroidExit, parameter: String) throws(IngestRef
     reason: try int32(exit.reason, "reason"), status: try int32(exit.status, "status"),
     importance: try int32(exit.importance, "importance"), pssKB: exit.pssKB, rssKB: exit.rssKB,
     atMilliseconds: try milliseconds(exit.at, parameter: "\(parameter).at"),
-    description: exit.description, processName: exit.processName, pid: try int32(exit.pid, "pid"),
-    trace: trace, javaStackTrace: exit.javaStackTrace)
+    description: exit.description.map { bounded($0, to: maxValueBytes) },
+    processName: bounded(exit.processName, to: maxValueBytes), pid: try int32(exit.pid, "pid"),
+    trace: trace, javaStackTrace: exit.javaStackTrace.map { bounded($0, to: maxStackBytes) })
 }
 
 /// The logged error as the server keeps it, `parameter` naming it in the batch.
@@ -500,22 +520,26 @@ private func stored(_ logged: API.LoggedError, threshold: Severity, parameter: S
   let site: LoggedError.Site
   switch logged.site {
   case .swift(let swift):
-    site = .swift(SourceFrame(fileID: swift.fileID, function: swift.function, line: swift.line))
+    site = .swift(
+      bounded(SourceFrame(fileID: swift.fileID, function: swift.function, line: swift.line)))
   case .jvm(let jvm):
     guard !jvm.frames.isEmpty else {
       throw .empty(parameter: "\(parameter).site.jvm.frames")
     }
     // Java writes an unknown line as a negative number
     site = .jvm(
-      jvm.frames.map {
+      jvm.frames.prefix(maxSiteFrames).map {
         LoggedError.JVMFrame(
-          className: $0.className, method: $0.method, file: $0.file,
+          className: bounded($0.className, to: maxSourceNameBytes),
+          method: bounded($0.method, to: maxSourceNameBytes),
+          file: $0.file.map { bounded($0, to: maxSourceNameBytes) },
           line: $0.line.flatMap { $0 >= 0 ? $0 : nil })
       })
   }
   return LoggedError(
     atMilliseconds: try milliseconds(logged.at, parameter: "\(parameter).at"),
-    severity: severity, message: logged.message, count: logged.count, site: site)
+    severity: severity, message: bounded(logged.message, to: maxMessageBytes), count: logged.count,
+    site: site)
 }
 
 /// A body the server keeps: plain values, which always encode.
@@ -532,6 +556,11 @@ func encoded(_ value: some Encodable) -> Data {
 private func named(version: String?, build: String?) -> ReleaseName? {
   guard let version, let build, !version.isEmpty, !build.isEmpty else { return nil }
   return ReleaseName(version: version, build: build)
+}
+
+/// Whether a version and a build that a report names could be a release's.
+private func isBounded(_ version: String?, _ build: String?) -> Bool {
+  [version, build].allSatisfy { ($0?.utf8.count ?? 0) <= maxReleaseTextBytes }
 }
 
 private func planExit(_ exit: AndroidExit, instance: String, launchRelease: ReleaseName)
@@ -576,13 +605,14 @@ private struct DiagnosticPayload: Decodable {
   }
 }
 
-private func planDiagnostic(_ payloadJSON: String, launchRelease: ReleaseName) -> PlannedReport {
+private func planDiagnostic(_ payloadJSON: String, launchRelease: ReleaseName) -> PlannedReport? {
   // JSON written in the batch's: a mark it wrote as an escape is none in the batch
   let body = withoutLongMarkRuns(inJSON: Data(payloadJSON.utf8))
   // a payload whose fields cannot be read is still stored: the worker reports what it cannot read
   let named =
     isUTF8(json: body)
     ? (try? JSONDecoder().decode(DiagnosticPayload.self, from: body))?.release : nil
+  guard isBounded(named?.version, named?.build) else { return nil }
   let digest = lowercaseHex(SHA256.hash(data: body))
   return PlannedReport(
     kind: .metricKitDiagnostic, release: named ?? launchRelease, dedupeKey: "diagnostic:\(digest)",

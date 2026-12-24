@@ -14,7 +14,10 @@ public struct GroupKey: Equatable, Sendable {
 
 /// The frames of each exception a group is told by: past them, a frame is the same bug called from elsewhere.
 public let framesPerFingerprint = 5
-let maxTitleCharacters = 200
+
+/// The most UTF-8 bytes of a group's title, whole scalars: 200 Chinese characters. Never counted in characters, as one of
+/// those may be a letter with any number that join it. A guess, measured on no app.
+let maxTitleBytes = 600
 
 /// What grouping makes of a read report.
 public enum Grouped: Equatable, Sendable {
@@ -66,7 +69,7 @@ public func grouped(_ resolved: Resolved, appBinaries: AppBinaries, symbolless: 
   return .group(
     GroupKey(
       fingerprint: lowercaseHex(digest),
-      title: String(title.prefix(maxTitleCharacters)), outcome: resolved.outcome))
+      title: beginning(of: title, atMost: maxTitleBytes), outcome: resolved.outcome))
 }
 
 /// A logged error's frames from the app's call of the SDK's `log`: the SDK's own frames before it go, all of them

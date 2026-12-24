@@ -1,5 +1,6 @@
 import Domain
 import Foundation
+import Ingest
 import Testing
 import VigilWire
 
@@ -26,7 +27,9 @@ private func report(of files: Int) -> SymbolicatedReport {
 
 private func line(_ read: SymbolicatedReport) throws -> Data {
   try written(
-    stamped(Symbolicated(ReportID(rawValue: .max), read), time: Date(timeIntervalSince1970: 0)))
+    stamped(
+      Symbolicated(ReportID(rawValue: .max), read, kept: kept(read.resolved)),
+      time: Date(timeIntervalSince1970: 0)))
 }
 
 private struct Listed: Decodable {

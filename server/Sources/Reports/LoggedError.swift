@@ -49,8 +49,8 @@ public struct LoggedError: Equatable, Sendable, Codable {
   }
 }
 
-/// The most frames of a logged error's JVM site read: the SDK sends 8.
-let maxSiteFrames = 8
+/// The most frames of a logged error's JVM site kept, by ingest: the SDK sends 8.
+public let maxSiteFrames = 8
 
 /// A logged error as one exception of its severity, whose frames are its site.
 func read(_ logged: LoggedError, budget: inout WorkBudget) throws(TooMuchWork) -> SentReport {
@@ -60,7 +60,7 @@ func read(_ logged: LoggedError, budget: inout WorkBudget) throws(TooMuchWork) -
   case .swift(let source):
     frames = [.source(source)]
   case .jvm(let stack):
-    frames = stack.prefix(maxSiteFrames).map {
+    frames = stack.map {
       .java(SentJavaFrame(className: $0.className, method: $0.method, file: $0.file, line: $0.line))
     }
   }

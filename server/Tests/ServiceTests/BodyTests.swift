@@ -173,7 +173,7 @@ private struct NotStored: Error {}
           service: "shop-api", release: ReleaseName(version: "4b5887e", build: ""), counts: true,
           instance: "i-1", host: "web-1"),
         parts: [], looseLines: (0..<20).map { error($0 + (id == "b" ? 100 : 0), line: $0 % 2) },
-        counted: [], ownLines: [], unreadable: 0)
+        counted: [], ownLines: [], unreadable: 0, attributesLeftOut: 0)
     }
     let sent = Task { try await serve.ingest(plan("a"), project: shop, now: now) }
     let areThere = try await becomesTrue {

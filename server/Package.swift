@@ -151,7 +151,9 @@ let package = Package(
       name: "ServiceTests",
       dependencies: [
         "AgentAnswers", "Service", "Store", "Blobs", "Findings", "Ingest", "Keep", "Reports",
-        "Budget", "Domain", "Verify", "VigilHarness", .product(name: "VigilWire", package: "swift"),
+        "Budget", "Domain", "Grouping", "Verify", "VigilHarness",
+        .product(name: "VigilWire", package: "swift"),
+        .product(name: "VigilServerWire", package: "swift"),
       ],
       swiftSettings: strict),
     .target(name: "Tools", dependencies: ["Domain", "Findings"], swiftSettings: strict),
@@ -203,7 +205,7 @@ let package = Package(
       name: "vigil",
       dependencies: [
         "AgentAnswers", "HTTP", "Service", "Store", "Blobs", "Domain", "Tools", "Outbound",
-        "Journal",
+        "Ingest", "Journal",
         "CVersion", "Verify",
         .product(name: "Logging", package: "swift-log"),
         .product(name: "VigilWire", package: "swift"),
@@ -215,7 +217,8 @@ let package = Package(
     .testTarget(
       name: "VigilTests",
       dependencies: [
-        "vigil", "Domain", "Journal", "Symbolicate", .product(name: "VigilWire", package: "swift"),
+        "vigil", "Domain", "Ingest", "Journal", "Symbolicate",
+        .product(name: "VigilWire", package: "swift"),
       ],
       swiftSettings: strict),
     // a server as a user's is, by Hummingbird and the servers' SDK, which the harness runs beside vigil
