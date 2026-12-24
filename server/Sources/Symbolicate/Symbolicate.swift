@@ -307,11 +307,16 @@ private struct ParsedFiles {
     } else {
       return
     }
+    let why =
+      switch spent.resource {
+      case .bytes: "more than the lookups of any report may hold"
+      case .steps: "more than a report of its size needs"
+      }
     unreadable.append(
       UnreadableFile(
         file: id,
         reason:
-          "past its budget: looking up the report's frames takes more than \(spent.limit) \(spent.resource.rawValue), more than a report of its size needs"
+          "past its budget: looking up the report's frames takes more than \(spent.limit) \(spent.resource.rawValue), \(why)"
       ))
   }
 }

@@ -1424,7 +1424,8 @@ none).
   bring (`BatchPlanner`), as all that `appBytesHeld` has room for would take a gigabyte together. Those seen are of 20 and 30 KB.
 - What serve holds at its most fits the memory that RUNBOOK.md asks of the box, held by
   `whatServeMayHoldFitsTheMemoryThatTheRunbookAsks`, which has the sum: the files of the report being read (`maxBytes`), the
-  report and its lookups (`baseBytes`) beside them, one upload (`maxBytes`), one payload that ingest decodes, and the bodies of every share.
+  report and its lookups (`baseBytes`) beside them, one upload (`maxBytes`), one payload that ingest decodes, the bodies of every share, SQLite's
+  caches, and a reserve, a guess, for what no bound holds: the process itself, the connections' buffers, the calls' and the daily pass's rows.
 - A logged error is read as one exception: its type is its severity, its message the instance's, its frames its site,
   a Swift site (an app's or a server's) one frame that needs no symbol file and a JVM site's frames retraced as a
   Java stack's (a missing mapping leaves it unsymbolicated, as a crash's).

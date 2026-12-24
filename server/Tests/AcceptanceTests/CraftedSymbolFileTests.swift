@@ -135,7 +135,7 @@ private func whyPastItsBudget(_ line: ReadLine) throws -> Substring {
   #expect(
     why.wholeMatch(
       of:
-        /looking up the report's frames takes more than \d+ bytes, more than a report of its size needs/
+        /looking up the report's frames takes more than \d+ bytes, more than the lookups of any report may hold/
     ) != nil, "\(why)")
   #expect(came.reads == ["worker: symbolicated 1", "worker: symbolicated 2"])
   #expect(came.readsSinceTheRestart == ["worker: symbolicated 3"])

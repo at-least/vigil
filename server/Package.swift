@@ -193,7 +193,7 @@ let package = Package(
     .testTarget(
       name: "HTTPTests",
       dependencies: [
-        "HTTP", "Budget", "Domain", "Ingest", "VigilHarness",
+        "HTTP", "Blobs", "Budget", "Domain", "Ingest", "Service", "Store", "VigilHarness",
         .product(name: "VigilWire", package: "swift"),
         .product(name: "HTTPTypes", package: "swift-http-types"),
         .product(name: "HummingbirdCore", package: "hummingbird"),

@@ -245,7 +245,25 @@ private func javaCrash(frames: [String]) throws -> SentReport {
     ])
   #expect(
     read.unreadableFiles.map(\.reason) == [
-      "past its budget: looking up the report's frames takes more than \(1 << 20) bytes, more than a report of its size needs"
+      "past its budget: looking up the report's frames takes more than \(1 << 20) bytes, more than the lookups of any report may hold"
+    ])
+}
+
+/// A report whose size gives it more than `baseBytes` has no more than that for its lookups, as serve holds them beside the
+/// files that a report may name: here a frame becomes 1,024, whose names together are some 100 MB.
+@Test func aReportsLookupsHoldNoMoreThanAnyReportsMay() throws {
+  let mapping = Crafted.mappingOfLongName(length: 100_000, mapID: craftedID)
+  var budget = WorkBudget(bytes: 4 * baseBytes, steps: maxSteps)
+  let read = try symbolicate(
+    try javaCrash(frames: ["a.a"]), files: [craftedMapping: mapping], budget: &budget,
+    sharing: allThereIs)
+  #expect(
+    read.resolved.exceptions.flatMap(\.frames).map(\.naming) == [
+      .unreadable(craftedMapping, why: .pastItsBudget)
+    ])
+  #expect(
+    read.unreadableFiles.map(\.reason) == [
+      "past its budget: looking up the report's frames takes more than \(baseBytes) bytes, more than the lookups of any report may hold"
     ])
 }
 

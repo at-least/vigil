@@ -35,7 +35,7 @@ debian/packages.txt says why each package is there: the run section is what the 
 check holds the binary to it), the server section what this runbook's commands use. Swift's runtime is inside the
 binary.
 
-Memory: 4 GiB free for vigil, beside what the box's other services take, read a crash and an upload at once whatever
+Memory: 5 GiB free for vigil, beside what the box's other services take, read a crash and an upload at once whatever
 their sizes. A symbol file is read whole for each report that names it, and let go with it. A report with a mapping of
 65 MB takes some 200 MiB while it is read, the file itself counted, and one with a native file of 156 MB some 800 MiB.
 The most is `maxBytes` (server/Sources/Budget/WorkBudget.swift), 1.5 GiB, for the files of the one report read at a time with what
@@ -46,7 +46,9 @@ however many come: `appBytesHeld` of the apps', `keyedBytesHeld` of the servers'
 `oldFormatBytesHeld` of `/v1/batches`, which no batch of a present SDK is sent to
 (server/Sources/HTTP/Bodies.swift, which says what each byte of them takes in memory while its answer is made), a MetricKit
 payload among them decoded one at a time (`BatchPlanner`, server/Sources/HTTP/Ingest.swift), and
-connections by `maxConnections` (server/Sources/HTTP/Connections.swift). A box with less serves until a file needs it. Then Linux kills
+connections by `maxConnections` (server/Sources/HTTP/Connections.swift). SQLite's caches and a reserve for all that no
+bound holds, the process itself first of it, are the rest (`whatServeMayHoldFitsTheMemoryThatTheRunbookAsks` has the sum).
+A box with less serves until a file needs it. Then Linux kills
 vigil, and `journalctl -u vigil` has systemd's `Failed with result 'oom-kill'`; systemd starts it again after 2 s, and the
 new vigil writes `worker: reading did not end` with the report and how many of its readings ended so, and reads it again.
 After `maxUnendedReadings` (server/Sources/Service/Worker.swift) of them the report is given up (`worker: not read`, reason
@@ -816,7 +818,7 @@ in the next line of that kind, however much later that comes, and by none where 
     - `more than an input of its size needs`: no build tool makes such a file, or a real one costs more than the numbers
       beside `maxBytes` were measured to: where the file is the build's own, measure it before they are raised.
     - `looking up the report's frames`: the report's frames took more, and not the file, which is right where the build
-      wrote it: a report's lookups share one budget, and an exception's mappings are said together, as which of them
+      wrote it: a report's lookups share one budget (`baseBytes`, beside `maxBytes`, and steps by the report's size), and an exception's mappings are said together, as which of them
       spent it is not told.
 
   `refused_names` each a kind and debug id of a file that was read, then how many of the mangled names the report's
