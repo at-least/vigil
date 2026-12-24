@@ -113,8 +113,10 @@ struct ServerIngestHandler: OneRPCSignedInHandler {
         for: process, project: project.id, now: time)
       journal(
         SettingsAnswered(
-          project: project.slug, service: process.service, version: process.release.version,
-          build: process.release.build, counts: process.counts, deploy: deploy?.rawValue))
+          project: project.slug, service: process.service,
+          version: CallersText(process.release.version),
+          build: CallersText(process.release.build), counts: process.counts,
+          deploy: deploy?.rawValue))
       return API.GetServerSettings.Output(settings: serversWire(answer))
     } catch {
       throw .unexpected(error)

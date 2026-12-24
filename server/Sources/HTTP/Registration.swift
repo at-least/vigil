@@ -62,7 +62,9 @@ extension Routes {
     }
     journal(
       Registered(
-        project: slug, service: serviceName, version: version, build: build, commits: commits.count)
+        project: slug, service: serviceName, version: CallersText(version),
+        build: CallersText(build),
+        commits: commits.count)
     )
     return jsonResponse(.ok, encoded(RegistrationAnswer(commits: commits.count)))
   }
@@ -95,8 +97,8 @@ struct Registered: JournalEvent {
   var msg = "releases: registered"
   var project: String
   var service: String
-  var version: String
-  var build: String
+  var version: CallersText
+  var build: CallersText
   var commits: Int
 }
 

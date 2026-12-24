@@ -80,8 +80,8 @@ extension Routes {
       if let cause = refusal.cause {
         journal(
           Unexpected(
-            method: tool.method.rawValue, path: tool.path, error: cause,
-            project: arguments["project"], token: token.name.rawValue))
+            method: tool.method.rawValue, path: CallersText(tool.path), error: cause,
+            project: arguments["project"].map(CallersText.init), token: token.name.rawValue))
       }
       outcome = refusal.code.rawValue
       answer = ToolAnswer(
@@ -96,8 +96,9 @@ extension Routes {
       } catch {
         journal(
           Unexpected(
-            method: tool.method.rawValue, path: tool.path, error: "not counted: \(error)",
-            project: arguments["project"], token: token.name.rawValue))
+            method: tool.method.rawValue, path: CallersText(tool.path),
+            error: "not counted: \(error)",
+            project: arguments["project"].map(CallersText.init), token: token.name.rawValue))
       }
     }
     let duration = ContinuousClock.now - started

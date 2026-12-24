@@ -128,15 +128,43 @@ struct Stamped<Event: Encodable>: Encodable {
 /// longer one, neither of them JSON.
 let maxLineBytes = 48 << 10
 
-/// The bytes of a line from which its texts are cut, far under `maxLineBytes`: whoever has an app's key has a line written
-/// with a text of theirs for each call, and the journal's room, which its older lines are deleted for, is the box's. Of
-/// vigil's own lines those with a list may be longer, and lose nothing: `worker: symbolicated` names files in texts that are
-/// shorter than `maxTextBytesOfALongLine` each, and a verdict's findings are numbers. A refusal's `detail` keeps its beginning,
-/// which says what was refused.
+/// The bytes of a line from which its texts are cut, vigil's own too, far under `maxLineBytes`, as the journal's room, which its
+/// older lines are deleted for, is the box's. Of vigil's own lines those with a list may be longer, and lose nothing:
+/// `worker: symbolicated` names files in texts that are shorter than `maxCutTextBytes` each, and a verdict's findings are
+/// numbers. A refusal's `detail` keeps its beginning, which says what was refused.
 let longLineBytes = 4 << 10
 
-/// The most bytes of one text in a line that is past `longLineBytes`.
-let maxTextBytesOfALongLine = 512
+/// The most bytes that are kept of a text that is cut: of a caller's in any line (`CallersText`), and of each in a line that
+/// is past `longLineBytes`.
+let maxCutTextBytes = 512
+
+/// A text that whoever calls writes as they like, in a line that they have written as often as they may call: it is cut here,
+/// whatever the line's length, as a version of some thousand bytes, sent as often as an app's key allows, would fill the
+/// journal by itself.
+public struct CallersText: Encodable {
+  private let text: String
+
+  public init(_ text: String) {
+    self.text = cut(text)
+  }
+
+  public func encode(to encoder: any Encoder) throws {
+    var container = encoder.singleValueContainer()
+    try container.encode(text)
+  }
+}
+
+/// `text` up to `maxCutTextBytes`, which says then how many bytes it lost.
+private func cut(_ text: String) -> String {
+  guard text.utf8.count > maxCutTextBytes else { return text }
+  // a character in the cut's midst is left out whole
+  var end = text.utf8.index(text.startIndex, offsetBy: maxCutTextBytes)
+  while end.samePosition(in: text.unicodeScalars) == nil {
+    end = text.utf8.index(before: end)
+  }
+  let kept = text[..<end]
+  return "\(kept)…+\(text.utf8.count - kept.utf8.count) bytes"
+}
 
 /// A line's JSON as the journal takes it: as it is, or, past `longLineBytes`, with each of its texts cut, which says how
 /// many bytes it lost. One of so many texts or numbers that it is past `maxLineBytes` even so keeps its `time`, `level` and
@@ -161,14 +189,7 @@ func withinALine(_ json: Data) throws -> Data {
 private func cuttingTexts(_ value: Any) -> Any {
   switch value {
   case let text as String:
-    guard text.utf8.count > maxTextBytesOfALongLine else { return text }
-    // a character in the cut's midst is left out whole
-    var end = text.utf8.index(text.startIndex, offsetBy: maxTextBytesOfALongLine)
-    while end.samePosition(in: text.unicodeScalars) == nil {
-      end = text.utf8.index(before: end)
-    }
-    let kept = text[..<end]
-    return "\(kept)…+\(text.utf8.count - kept.utf8.count) bytes"
+    return cut(text)
   case let values as [Any]:
     return values.map(cuttingTexts)
   case let object as [String: Any]:

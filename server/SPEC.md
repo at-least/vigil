@@ -1119,11 +1119,14 @@ one, `ingest: old format refused`, `api: refused` with the `token`'s name once i
 named, `verdict`, `untracked`, `sweep`; `serve: caught up` once the start's passes ran), so a run can be explained from
 the journal. What a caller with no key or token that vigil knows, or with a project's key of the other kind, is refused has
 one line a second of each kind, as journald drops every line of the unit, verdicts too, past its rate. The kind is the
-`msg`, the `status`, the path where it is one of vigil's own routes and the project where the key is one's, so no
-stranger's refusal hides a release step's or another project's; that of a body not read whole is its `msg` alone, and the
+`msg`, the `status`, the path where it is one of vigil's own routes and the project where the key is one's, so a
+refusal of another route, and a 403 of another project, are never hidden. A 401 names nobody: on one route a stranger's may
+stand for a release step's or another app's. The kind of a body not read whole is its `msg` alone, and the
 share where there was no room. A line stands for all of its kind since the line
 before it (`calls`), however long ago that was, and says the newest's words; those that no line has said when vigil stops are
-said by none. A line past `longLineBytes` (Journal) has its texts cut where it is written, and one that is past what
+said by none. A caller's
+version, build, path or project is cut in any line (`CallersText` in Journal), as the caller has a line written for each call. A
+line past `longLineBytes` has each of its texts cut where it is written, and one that is past what
 journald takes as one entry even so (`maxLineBytes`) keeps its `time`, `level` and `msg`. No line holds a
 character that a terminal acts on: it is written through what an answer is (`shownJSON`). Every line on stdout is JSON with `time` (UTC to the millisecond, `2026-12-11T07:27:18.123Z`, so the lines
 of one second keep their order), `level` and `msg`; a line the journal does not take (a full disk, a reader gone) is
@@ -1160,18 +1163,26 @@ none).
     what it says that it inflates to before a byte of that is made, which the stream says at its end alone. A body gives
     its room back once its answer is made. One that finds none, in its midst too, is answered 429 (`BUSY`, `Retry-After` as
     the rate limit's). The body of `/v1/batches` is dropped part by part and takes `leastBytesHeld` alone; that route answers
-    400 however its body ends, so that the build which sends there drops the batch. A symbol file takes no room of any
+    400 however its body ends, so a build which sends there drops the batch where the answer reaches it. Where vigil closes the
+    connection while the build still writes, as behind a body that stalls or that a stop meets, that build takes it for a
+    send that failed, and sends the batch again. A symbol file takes no room of any
     share, as one may be larger than all: `symbolFileLimitBytes` bounds one, and nothing how many are sent at once.
   - A body brings `leastBodyBytesPerSecond` over each `bodyStretch` at the least, and is whole within `wholeBodyTime`, but
-    for a symbol file, which needs a token, holds no room and may be large. One that fails either, and one the caller
+    for a symbol file, which needs a token, holds no room and may be large, and a body of `/v1/batches`, whose build would
+    send it for ever and whose room is nobody else's. What `wholeBodyTime` loses: the Swift SDK sends its JSON plain, up to a
+    batch's limit, the oldest batch first, and goes on to no other while that one fails. So a phone whose network never brings
+    the oldest within the time sends none of those behind it either, and past the queue's limit the SDK deletes some of them.
+    The time is a guess, and its comment has the rate that it asks of a batch at the limit. One that fails either, and one the caller
     ends before its end, is answered 408 (`INCOMPLETE_BODY`), and the connection of the first is closed. A stop
     leaves a body one stretch more, a symbol file too, so it ends within the unit's `TimeoutStopSec`; what still comes of a
     body whose request is answered has as long.
   - What a stranger can still do: with the key of one app, keep that project's apps out; with the keys of two projects'
     apps, keep all apps out, by `appBytesHeld / leastBytesHeld` connections that each send a head and no body, all sent anew in
-    each `bodyStretch`, by fewer that together bring `appBytesHeld` in each `wholeBodyTime`, or by gzipped bodies that
-    inflate to much (the comment on `appBytesHeld` has the sums); and with no key, by `maxConnections` connections that ask for nothing or read no answer, keep every
-    caller out. What the bounds save is the server's memory, its other callers and what is stored; an address that sends
+    each `bodyStretch`, by fewer that together bring `appBytesHeld` in each `wholeBodyTime`, which is far more to send, or by gzipped bodies that
+    inflate to much (the comment on `appBytesHeld` has the sums); with no key, by `maxConnections` connections that ask for nothing or read no answer, keep every
+    caller out; and with no key, by `mostWaitingForHealth` calls of `/health` while a write runs, have the box's own check
+    answered 429, and whoever has an app's key can make such writes (RUNBOOK.md, of `/health`, says how that is told from a
+    writer that is stuck). What the bounds save is the server's memory, its other callers and what is stored; an address that sends
     too much is the proxy's to refuse.
   - An SDK drops a batch on 400 alone, so it keeps one answered 429 or 408 and sends it again by its backoff, but at a
     server's own stop: its SDK then sends what is left once more, within `Vigil.stopTimeout`, gives up what does not go, and says on
@@ -1184,7 +1195,9 @@ none).
   hold, so `/health` answers the box's own check while those are all being read. Past them vigil accepts none: a caller, that check among them, waits
   unanswered until one closes, and the journal says `serve: connections full`. One with no request on it, or with a head
   that does not end, is closed after `idleTimeout`, longer than Caddy keeps one open to vigil between two requests; one
-  whose caller does not read its answer stays open until that caller closes it.
+  whose caller does not read its answer stays open until that caller closes it, where the answer is larger than the
+  socket's buffers or is one of many asked for on that connection. A small one counts as written, and `idleTimeout` closes
+  behind it.
 - A report's release is the one it names (an exit record's planted release, a diagnostic's own version and build),
   and the launch's when it names none (a version or a build left out or empty).
 - A production batch or settings call adds its install to `release_installs`; the `liveInstalls`th distinct install

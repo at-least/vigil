@@ -29,13 +29,13 @@ actor IngestLimiter {
 /// one count of each.
 actor StrangersCalls {
   enum Kind: Hashable {
-    /// A batch sent to /v1/batches.
+    /// A batch sent to `oldFormatPath`.
     case oldFormat
     case body(BodyNotRead.Message)
     case noRoom(BodyShare)
     /// `path` is one of vigil's own, nil of what is none of them, and `project` the one the caller's key is of, never one
-    /// that the request names: whoever likes makes no kind more, and none hides the refusal of another route's or project's
-    /// caller.
+    /// that the request names: whoever likes makes no kind more. None hides the refusal of another route, nor a 403 that
+    /// names another project. A 401 names nobody, so on one route a stranger's may stand for a release step's or another app's.
     case refused(Refused.Message, status: Int, path: String?, project: String?)
   }
 
@@ -52,6 +52,9 @@ actor StrangersCalls {
 /// OneRPC gives them.
 let sendRecordsPath = "/" + API.SendRecords.path
 let getSettingsPath = "/" + API.GetSettings.path
+
+/// The route of an SDK from before `SendRecords`.
+let oldFormatPath = "/v1/batches"
 
 extension Routes {
   /// The route an installed build of an SDK before `SendRecords` still sends to. Such an SDK drops a batch on 400 alone
@@ -74,7 +77,7 @@ extension Routes {
     return APIError(
       status: .badRequest, code: .invalid,
       detail:
-        "/v1/batches is no route vigil takes: the batch is dropped. This build of the app holds a vigil "
+        "\(oldFormatPath) is no route vigil takes: the batch is dropped. This build of the app holds a vigil "
         + "SDK before its current tag, which sends to \(sendRecordsPath)"
     ).response
   }
@@ -269,8 +272,9 @@ struct IngestHandler: OneRPCSignedInHandler {
         for: plan, project: project.id, now: time)
       journal(
         SettingsAnswered(
-          project: project.slug, service: plan.service.rawValue, version: plan.release.version,
-          build: plan.release.build, counts: plan.counts, deploy: deploy?.rawValue))
+          project: project.slug, service: plan.service.rawValue,
+          version: CallersText(plan.release.version),
+          build: CallersText(plan.release.build), counts: plan.counts, deploy: deploy?.rawValue))
       return API.GetSettings.Output(settings: wire(settings))
     } catch {
       throw .unexpected(error)
@@ -433,8 +437,8 @@ struct SettingsAnswered: JournalEvent {
   var msg = "settings: answered"
   var project: String
   var service: String
-  var version: String
-  var build: String
+  var version: CallersText
+  var build: CallersText
   var counts: Bool
   var deploy: Int64?
 }
@@ -446,11 +450,11 @@ struct IngestAlreadyStored: JournalEvent {
   var batch: String
 }
 
-/// Batches sent to /v1/batches, each answered 400: one line a second at most.
+/// Batches sent to `oldFormatPath`, each answered 400: one line a second at most.
 struct OldFormatRefused: JournalEvent {
   var level: JournalLevel { .notice }
   var msg = "ingest: old format refused"
-  var path = "/v1/batches"
+  var path = oldFormatPath
   var status = 400
   /// How many were answered since the line before this one.
   var answered: Int

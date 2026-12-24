@@ -23,7 +23,7 @@ struct Routes: Sendable {
     (.get, "/health"), (.post, sendRecordsPath), (.post, getSettingsPath),
     (.post, sendServerRecordsPath), (.post, getServerSettingsPath), (.post, "/mcp"),
     (.post, symbolsPath),
-    (.post, "/api/v1/releases"), (.post, "/v1/batches"),
+    (.post, "/api/v1/releases"), (.post, oldFormatPath),
   ]
 
   /// A HEAD is answered as the GET of its path without the body, so a probe that sends one reads the status a
@@ -47,7 +47,7 @@ struct Routes: Sendable {
         return try await ingest(request)
       case (.post, sendServerRecordsPath), (.post, getServerSettingsPath):
         return try await ingestServer(request)
-      case (.post, "/v1/batches"):
+      case (.post, oldFormatPath):
         return await refuseOldFormat(request)
       case (.post, "/mcp"):
         let token = try await token(request, scope: .agent)
@@ -174,7 +174,8 @@ struct Routes: Sendable {
     if let cause = error.cause {
       journal(
         Unexpected(
-          method: request.method.rawValue, path: path, error: cause, project: project,
+          method: request.method.rawValue, path: CallersText(path), error: cause,
+          project: project.map(CallersText.init),
           token: error.token))
       return
     }
@@ -183,8 +184,10 @@ struct Routes: Sendable {
       return
     }
     var line = Refused(
-      msg: ingestPaths.contains(path) ? .ingest : .api, method: request.method.rawValue, path: path,
-      status: Int(error.status.code), code: error.code, detail: error.detail, project: project,
+      msg: ingestPaths.contains(path) ? .ingest : .api, method: request.method.rawValue,
+      path: CallersText(path), status: Int(error.status.code), code: error.code,
+      detail: error.detail,
+      project: project.map(CallersText.init),
       token: error.token)
     if error.isAStrangers {
       guard
@@ -217,12 +220,13 @@ struct Refused: JournalEvent {
   var level: JournalLevel { status >= 500 ? .error : .notice }
   var msg: Message
   var method: String
-  var path: String
+  var path: CallersText
   var status: Int
   var code: ErrorCode
+  /// vigil's own words, each text of the caller's in them cut where it is quoted.
   var detail: String
   /// The project the key is of, or the one the request named.
-  var project: String?
+  var project: CallersText?
   /// The token's name.
   var token: String?
   /// On the lines of a caller that may be anybody (`APIError.isAStrangers`): how many calls of one kind
@@ -235,9 +239,9 @@ struct Unexpected: JournalEvent {
   var level: JournalLevel { .error }
   var msg = "api: unexpected"
   var method: String
-  var path: String
+  var path: CallersText
   var error: String
   /// As `Refused`'s: the project the key is of or the request named, and the token's name once it was read.
-  var project: String?
+  var project: CallersText?
   var token: String?
 }

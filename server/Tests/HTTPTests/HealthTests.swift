@@ -35,7 +35,7 @@ private let start = Timestamp(rawValue: 1_700_000_000_000_000)
   #expect(said.count == mostWaitingForHealth)
   #expect(said.first != .some(nil))
   #expect(said.allSatisfy { $0 == said.first })
-  // the answer that stands is waited for by none, so any number has it
+  // the answer is used again within its second, by one call after another, more of them than may wait
   for _ in 0...mostWaitingForHealth {
     #expect(await answers.answer(at: start) { await writer.ask() } == said.first)
   }

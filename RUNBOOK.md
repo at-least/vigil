@@ -41,7 +41,8 @@ their sizes. A symbol file is read whole for each report that names it, and let 
 The most is `maxBytes` (server/Sources/Budget/WorkBudget.swift), 1.5 GiB, for the files of the one report read at a time with what
 is made of them, and as much again for each symbol file being uploaded, its body counted; uploads sent at once are not
 bounded in number, so a release step sends its files one after another. The bodies of every other call are bounded together,
-however many come: `appBytesHeld` of the apps' and `keyedBytesHeld` of the servers', the agents' and the release steps'
+however many come: `appBytesHeld` of the apps', `keyedBytesHeld` of the servers', the agents' and the release steps', and
+`oldFormatBytesHeld` of `/v1/batches`, which no batch of a present SDK is sent to
 (server/Sources/HTTP/Bodies.swift, which says what each byte of them takes in memory while its answer is made), and
 connections by `maxConnections` (server/Sources/HTTP/Connections.swift). A box with less serves until a file needs it. Then Linux kills
 vigil, and `journalctl -u vigil` has systemd's `Failed with result 'oom-kill'`; systemd starts it again after 2 s, and the
@@ -559,8 +560,9 @@ The other lines that are not JSON are a start's refusal (`vigil: …`, stderr) a
 a library's, at `LOG_LEVEL` or above, its fields in `metadata`.
 
 Each line of vigil's own is below, under its level, as `msg` (its keys; `?` after one a line may leave out). The gate
-compares them with the server's events. A line longer than `longLineBytes` (server/Sources/Journal/Journal.swift) has each long text cut,
-which ends with `…+<n> bytes`; one that is longer than journald takes as one entry even so keeps `time`, `level` and `msg`,
+compares them with the server's events. A long version, build, path or project that a caller gave is
+cut in any line, and in a line longer than `longLineBytes` (server/Sources/Journal/Journal.swift) each long text is. A text that
+was cut ends with `…+<n> bytes`. A line that is longer than journald takes as one entry even so keeps `time`, `level` and `msg`,
 with `line_bytes`, how long it was. A `?` in a caller's text may stand for a character that a terminal acts on.
 
 A line with `calls` stands for as many calls of its kind as were refused since the line of that kind before it, and its other
@@ -617,14 +619,16 @@ in the next line of that kind, however much later that comes, and by none where 
 - `ingest: refused` (`project`, `key`, `limit`, `detail`): a 429, past the requests a second with the project's keys of
   that kind (`key`, `app` or `server`). A second's first is written, the rest of that second are not.
 - `ingest: old format refused` (`path`, `status`, `answered`): installed builds of an SDK from before `SendRecords`
-  are sending to `/v1/batches`; each is answered 400 so the build drops the batch and stops. At most one line a
+  are sending to `/v1/batches`; each is answered 400 so the build drops the batch and stops. Where vigil closes the
+  connection while the build still writes, as behind a body that stalls or that a stop meets, the answer does not reach it, and
+  it sends the batch again. At most one line a
   second, `answered` the calls since the line before. Expected for months after an app moved to `SendRecords`, and
   nothing to fix on the box.
 - `body: cut off` (`path`, `bytes`, `calls`): a caller went away before its body's end, or went on with what is no
   HTTP, `bytes` of it read, as a phone that loses its network does. An SDK sends its batch again. One line a second at most.
 - `body: too slow` (`path`, `bytes`, `calls`): a body brought less than `leastBodyBytesPerSecond` over a
-  `bodyStretch` (server/Sources/HTTP/Connections.swift), was not whole within `wholeBodyTime`, which a symbol file may
-  pass, or was still coming a stretch after vigil was told to stop. It was
+  `bodyStretch` (server/Sources/HTTP/Connections.swift), was not whole within `wholeBodyTime`, which a symbol file and a body
+  of `/v1/batches` may pass, or was still coming a stretch after vigil was told to stop. It was
   answered 408 and its connection closed. An SDK sends its batch again; a release step ends with the answer printed and is
   run again. One line a second at most.
 - `body: no room` (`path`, `bytes`, `share`, `project_at_its_half`, `project`?, `token`?, `calls`): the bodies of that
@@ -633,7 +637,9 @@ in the next line of that kind, however much later that comes, and by none where 
   call was refused, not who holds the room; but with `project_at_its_half` true the share has room, and the apps of that same
   project hold as much of it as one project's may. An SDK sends its batch again; a release step ends with
   the answer printed and is run again. Many of these for long, with `ingest: stored` lines beside them, are more than the
-  box takes; with none, somebody holds bodies open. One line a second at most for each `share`.
+  box takes. With none of those, look first at the database's writer, as a batch keeps its room while it waits for a write
+  that is long: `serve: pass running long` names a pass that is, and `/health` waits or answers 429. Where `/health` answers
+  `ok`, somebody holds bodies open. One line a second at most for each `share`.
 
   Of these three, a body of `/v1/batches` was answered 400 whatever ended it, as that route answers all.
 - `api: refused` (`method`, `path`, `status`, `code`, `detail`, `project`?, `token`?, `calls`?): an agent's or CI's call
@@ -746,8 +752,10 @@ names each run, outside `-u vigil`, for as long as the journal is kept.
 `vigil status` has a `reportsWaiting` line once reports wait longer than `backlogStaleAfter`. `/health` asks the database's
 writer, so while a long write runs it waits, and once `mostWaitingForHealth` calls wait the next is answered 429 at once:
 vigil answers and its writer is busy, so batches wait too, and the box's check fails (`curl -f` exits 22). It is no sign
-that vigil is down, and nothing to restart for; one that lasts past a minute is the write `serve: pass running long` names,
-or somebody's flood of `/health` beside it (`api: refused`, `status` 429). A 503 is a writer that fails (`api: unexpected`).
+that vigil is down, and nothing to restart for. Who has no key can bring it about by many calls of `/health` while a write runs.
+Where the 429s last past a minute, the other lines tell which it is. While `ingest: stored` lines come between them the
+writer works, and it is a flood of `/health` (`api: refused`, `path` `/health`, with many `calls`), which is the proxy's to
+refuse. Where none comes, one write holds the writer: `serve: pass running long` names it where it is a pass. A 503 is a writer that fails (`api: unexpected`).
 
 ## Diagnosis: the database
 

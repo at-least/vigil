@@ -125,7 +125,8 @@ private func serversBatch(textOf bytes: Int) throws -> Data {
 }
 
 /// What the tests of a full share send: each body that comes slowly holds the least of a body, and one more than fits is
-/// sent, so the line of the one refused says that the others hold theirs. They hold it for `bodyStretch` in HTTP.
+/// sent, so the line of the one refused says that the others hold theirs. They hold it for two of `bodyStretch` in HTTP, as
+/// each begins with what the first one asks (`leastBodyBytesPerSecond`), which is far less than the least it holds.
 private struct SlowApps {
   let server: Server
   static let least = 128 << 10
@@ -134,7 +135,7 @@ private struct SlowApps {
   func sending<T>(_ key: String, _ count: Int, _ body: () async throws -> T) async throws -> T {
     try await server.whilePosting(
       "/v1/SendRecords", declaringBytes: batchLimitBytes, headers: bearer(key),
-      sending: Data("{".utf8), count: count, body)
+      sending: Data(repeating: UInt8(ascii: " "), count: 16 << 10), count: count, body)
   }
 
   /// The lines that say there was no room, once there are `count`, the clock then a second on, so the next refusal has its

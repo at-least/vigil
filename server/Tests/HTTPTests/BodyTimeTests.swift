@@ -123,10 +123,12 @@ func aBodyThatBringsTooLittleInAStretchIsEndedAndItsConnectionClosesBehindTheAns
   #expect(connection.reader.tooSlow == 0)
 }
 
-/// A symbol file is large and takes no room: it may take as long as it likes at the least rate, and is ended where it stalls.
-@Test func aSymbolFileHasTheLeastRateAloneAndIsEndedWhereItStalls() throws {
+/// A symbol file is large and takes no room, and an old build whose connection is closed sends its batch for ever: either may
+/// take as long as it likes at the least rate, and is ended where it stalls.
+@Test(arguments: ["/api/v1/symbols?project=shop", "/v1/batches"])
+func aBodyWithNoWholeTimeHasTheLeastRateAloneAndIsEndedWhereItStalls(_ path: String) throws {
   let connection = try Connection()
-  try connection.head("/api/v1/symbols?project=shop")
+  try connection.head(path)
   for _ in 0..<100 {
     try connection.body(leastOfAStretch)
     connection.pass(bodyStretch)

@@ -62,7 +62,8 @@ extension Routes {
     } catch {
       journal(
         Unexpected(
-          method: HTTPRequest.Method.get.rawValue, path: "/health", error: String(describing: error)
+          method: HTTPRequest.Method.get.rawValue, path: CallersText("/health"),
+          error: String(describing: error)
         ))
       let refusal = APIError(
         status: .serviceUnavailable, code: .serviceUnavailable,

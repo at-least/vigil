@@ -55,6 +55,28 @@ struct Long: JournalEvent {
       + "\n")
 }
 
+/// In a line of any length, as whoever calls has a line written for each call.
+@Test func aCallersTextIsCutInAShortLineToo() throws {
+  func inALine(_ text: String) throws -> String {
+    struct Line: JournalEvent {
+      var level: JournalLevel { .info }
+      var version: CallersText
+      var error: String
+    }
+    let vigils = String(repeating: "v", count: maxCutTextBytes + 1)
+    let line = String(
+      decoding: try written(
+        stamped(
+          Line(version: CallersText(text), error: vigils), time: Date(timeIntervalSince1970: 0))),
+      as: UTF8.self)
+    #expect(line.contains(vigils), "vigil's own text is whole in a line that is not long")
+    return try #require(line.firstMatch(of: /"version":"([^"]*)"/).map { String($0.output.1) })
+  }
+  let most = String(repeating: "a", count: maxCutTextBytes)
+  #expect(try inALine(most) == most)
+  #expect(try inALine(most + "bc") == most + "…+2 bytes")
+}
+
 @Test func aLongLineHasItsTextsCutAndIsStillALine() throws {
   func fitted(_ line: Long) throws -> Data {
     try withinALine(
@@ -70,7 +92,7 @@ struct Long: JournalEvent {
   let whole = Long(version: String(repeating: "a", count: longLineBytes - 1 - bare))
   #expect(try fitted(whole).count == longLineBytes - 1)
   let cut = try fitted(Long(version: whole.version + "a"))
-  #expect(cut.count < bare + maxTextBytesOfALongLine + 20, "\(cut.count)")
+  #expect(cut.count < bare + maxCutTextBytes + 20, "\(cut.count)")
 
   // past what is cut by its texts alone: a list of short ones and a number are kept whole
   let listed = Long(version: "1.0", names: Array(repeating: "name", count: 2_000))

@@ -46,7 +46,8 @@ enum BodyOwner: Equatable {
 /// What it takes to keep every app's batches out, as an app's key is no secret: the keys of two projects' apps, as one
 /// project has `appBytesHeldOfAProject` at the most, and `appBytesHeld / leastBytesHeld` connections, each with a head
 /// alone, which `bodyStretch` ends: so many heads are sent anew in each stretch, 17 a second. Whoever sends fewer and longer
-/// bodies sends `appBytesHeld` in each `wholeBodyTime`, 273 KiB a second, on as few as 8 connections. Gzipped bodies of a few
+/// bodies sends `appBytesHeld` in each `wholeBodyTime`, 55 KiB a second, on as few as 8 connections: far more than the heads
+/// alone. Gzipped bodies of a few
 /// KB do it too, each of which holds what it inflates to for as long as its answer takes to make, a wait for the writer
 /// among it. A body holds what it brought and a step at the most, so none holds room by the length it declares.
 let appBytesHeld = 32 << 20

@@ -281,7 +281,8 @@ private func listedTools(_ server: Server, token: String) async throws -> [Liste
       }
     }
     // what is stored and not refused is said too
-    for version in [long, String(long.prefix(40_000))] {
+    let versions = [long, String(long.prefix(40_000)), String(long.prefix(3_900))]
+    for version in versions {
       let answered = try await getSettings(
         server, key: key,
         API.GetSettings.Input(
@@ -291,7 +292,9 @@ private func listedTools(_ server: Server, token: String) async throws -> [Liste
     }
     let journal = try server.journal()
     let answeredLine = journal.filter { $0.contains(#""msg":"settings: answered""#) }
-    #expect(answeredLine.count == 2)
+    #expect(answeredLine.count == versions.count)
+    // a caller's text is cut in a short line too
+    #expect(answeredLine.map(\.utf8.count).max() ?? 0 < 1 << 10)
     // where a line's texts are cut (`longLineBytes` in Journal), the line's end among them
     #expect(journal.map(\.utf8.count).max() ?? 0 < 4 << 10)
   }

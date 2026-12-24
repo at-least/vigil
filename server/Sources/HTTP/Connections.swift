@@ -17,7 +17,8 @@ let idleTimeout: TimeAmount = .minutes(3)
 /// that the shares read hold fewer than it (`leastBytesHeld`), and so do the calls of `/health` that wait for the writer
 /// (`mostWaitingForHealth`). What else holds one is bounded by time alone: one that asks for nothing by `idleTimeout`, what
 /// still comes of a body that was refused by `bodyStretch`, and a symbol file by its rate. By nothing is an answer whose
-/// caller does not read it, `/health`'s among them, which stays until that caller closes. So whoever holds this many keeps
+/// caller does not read it, where it is larger than the socket's buffers, or one of many asked for on one connection: it
+/// stays until that caller closes. A small one counts as written once the system has it, and `idleTimeout` closes behind it. So whoever holds this many keeps
 /// every other caller out, with no key: what stops them is the proxy's to do. It is under 1,024, the files a systemd service may have open where its unit
 /// says nothing, less what the database and the bodies' files take. A guess, measured on no server.
 let maxConnections = 768
@@ -71,10 +72,21 @@ let leastBodyBytesPerSecond = 1 << 10
 /// on no phone.
 let bodyStretch: TimeAmount = .seconds(15)
 
-/// The most time for a whole body, whatever it brings, so a slow one gives its room back: a batch at its limit comes within
-/// it at 350 kbit/s, and one that a slower network sends is ended, kept by its SDK and sent again, on a better network as may be. A
-/// symbol file has none, as it takes no room, may be large and needs a token. A guess, measured on no phone.
-let wholeBodyTime: TimeAmount = .minutes(2)
+/// The most time for a whole body, whatever it brings, so a slow one gives its room back. A guess, measured on no phone,
+/// between two costs. The longer it is, the less whoever holds a share has to send (`appBytesHeld`). The shorter, the more
+/// phones it shuts out: a batch at its limit, which the Swift SDK sends plain, comes within it at 70 kbit/s. An SDK sends its
+/// oldest batch first and no other while that one fails, so a phone whose network never brings the oldest one in this time
+/// sends none of those behind it either, and past its queue's limit the SDK deletes some of them.
+///
+/// Two routes have none (`hasAWholeTime`). A symbol file takes no room, may be large and needs a token. And a build that
+/// sends to `/v1/batches` takes a connection that is closed in its midst as a send that failed, and sends the batch for ever,
+/// while the answer it is to read drops it; the room it holds is nobody else's.
+let wholeBodyTime: TimeAmount = .minutes(10)
+
+/// Whether a body sent to `path` has to be whole within `wholeBodyTime`.
+private func hasAWholeTime(_ path: String) -> Bool {
+  ![symbolsPath, oldFormatPath].contains(path)
+}
 
 /// What a request's body ends with where it did not come in its time.
 struct BodyTooSlow: Error {}
@@ -101,7 +113,7 @@ final class BodyTime: ChannelDuplexHandler, RemovableChannelHandler {
   /// Whether its reader was told that it is too slow.
   private var isEnded = false
   private var stretch: Scheduled<Void>?
-  /// The end of the newest body's whole time, none of a symbol file's.
+  /// The end of the newest body's whole time, where it has one.
   private var whole: Scheduled<Void>?
 
   func channelRead(context: ChannelHandlerContext, data: NIOAny) {
@@ -112,7 +124,7 @@ final class BodyTime: ChannelDuplexHandler, RemovableChannelHandler {
       isLastStretch = isStopping
       beginStretch(context)
       whole?.cancel()
-      if URI(request.path ?? "/").path != symbolsPath {
+      if hasAWholeTime(URI(request.path ?? "/").path) {
         whole = context.eventLoop.assumeIsolated().scheduleTask(in: wholeBodyTime) {
           self.endBody(context)
         }
