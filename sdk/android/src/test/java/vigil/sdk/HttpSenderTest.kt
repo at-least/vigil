@@ -2,6 +2,7 @@ package vigil.sdk
 
 import com.sun.net.httpserver.HttpServer
 import java.net.InetSocketAddress
+import java.util.concurrent.atomic.AtomicInteger
 import java.util.zip.GZIPInputStream
 import kotlinx.serialization.serializer
 import org.junit.After
@@ -24,6 +25,7 @@ class HttpSenderTest {
     private var storedBody =
         """{"batchID":"0b6f3a5e-6c1d-4e5f-9a7b-2c3d4e5f6a7b",""" +
             """"settings":{"rate":1,"threshold":"error","budgets":[]}}"""
+    private var location: String? = null
     private var path = ""
     private var got = ByteArray(0)
     private var auth = ""
@@ -45,6 +47,7 @@ class HttpSenderTest {
                 }
             val b = (if (status == 200) storedBody else errorBody).toByteArray()
             ex.responseHeaders.add("Content-Type", "application/json")
+            location?.let { ex.responseHeaders.add("Location", it) }
             ex.sendResponseHeaders(status, b.size.toLong())
             ex.responseBody.write(b)
             ex.close()
@@ -184,6 +187,32 @@ class HttpSenderTest {
             Sent.Later("http 502: " + ("<html>Bad Gateway</html>" + " ".repeat(176))),
             sender.send(batch),
         )
+    }
+
+    /**
+     * What answers at vigil's address may name any other, whose answer is none of vigil's: a
+     * redirect is an answer like any that stored nothing, and the batch stays.
+     */
+    @Test
+    fun aRedirectIsNotFollowed() {
+        val asked = AtomicInteger()
+        val elsewhere = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        elsewhere.createContext("/") { ex ->
+            asked.incrementAndGet()
+            ex.sendResponseHeaders(400, -1)
+            ex.close()
+        }
+        elsewhere.start()
+        try {
+            location = "http://127.0.0.1:${elsewhere.address.port}/"
+            for (moved in listOf(301, 302, 303, 307, 308)) {
+                status = moved
+                assertEquals(Sent.Later("http $moved: an empty body"), sender.send(batch))
+            }
+            assertEquals("the other address was asked nothing", 0, asked.get())
+        } finally {
+            elsewhere.stop(0)
+        }
     }
 
     /** A URL the app gave that is none fails no `start`: every send is later. */

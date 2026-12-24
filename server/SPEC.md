@@ -494,7 +494,9 @@ has answered once.
 
 Every batch goes to `POST /v1/SendRecords`, and the settings come from `POST /v1/GetSettings`, both with the project's `app`
 ingest key as `Authorization: Bearer`, answered 200 and the batch's `batchID` with the settings, or a status and the error
-shape, where 400 alone tells the SDK to drop the batch. Android sends gzipped (`java.util.zip`); iOS sends plain, as
+shape, where 400 alone tells the SDK to drop the batch. None of the SDKs follows a redirect, as what answers at vigil's
+address may name any other, which would be sent the device's lines or whose 400 would delete them: it is an answer that
+stored nothing, and the batch goes again. Android sends gzipped (`java.util.zip`); iOS sends plain, as
 Foundation has deflate and not the gzip frame. A batch is sealed on the device as the JSON it sends. Each
 SDK has a limit of the whole queue (`queueLimitBytes`, `QUEUE_LIMIT_BYTES`), several times a batch's, so what is handed
 over together (two MetricKit payloads, a launch's exit records) is kept and sent, and one order: every tick, the

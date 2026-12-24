@@ -98,7 +98,7 @@ private struct Transport: OneRPCSignedInTransport {
     http.httpBody = request.body
     let answer: (Data, URLResponse)
     do {
-      answer = try await session.data(for: http)
+      answer = try await session.data(for: http, delegate: NoRedirects())
     } catch {
       throw Failure(description: error.localizedDescription)
     }
@@ -106,5 +106,16 @@ private struct Transport: OneRPCSignedInTransport {
       throw Failure(description: "no HTTP response")
     }
     return OneRPCResponse(status: response.statusCode, body: answer.0)
+  }
+}
+
+/// Follows no redirect: what answers at vigil's address may name any other, which would be sent the device's lines, and
+/// whose 400 would delete them. The redirect is then the call's answer, which stored nothing.
+private final class NoRedirects: NSObject, URLSessionTaskDelegate {
+  func urlSession(
+    _ session: URLSession, task: URLSessionTask,
+    willPerformHTTPRedirection response: HTTPURLResponse, newRequest request: URLRequest
+  ) async -> URLRequest? {
+    nil
   }
 }

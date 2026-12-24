@@ -138,6 +138,9 @@ internal class HttpSender(private val url: String, private val key: String) : Se
             opened = c
             c.requestMethod = request.verb.name
             c.doOutput = true
+            // what answers at vigil's address may name any other: left to follow it, Android would
+            // ask that one by a GET, and a 400 from there would delete the batch
+            c.instanceFollowRedirects = false
             c.connectTimeout = TIMEOUT_MS
             c.readTimeout = TIMEOUT_MS
             c.setFixedLengthStreamingMode(zipped.size)

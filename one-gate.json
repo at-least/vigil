@@ -429,7 +429,7 @@
         {
           "step": "unit",
           "swift-test": { "package": "sdk/swift" },
-          "reads": ["sdk/swift", "sdk/testdata"]
+          "reads": ["sdk/swift", "sdk/testdata", "sdk/swift-server/Tests/VigilServerTests/Listener.swift"]
         }
       ]
     }

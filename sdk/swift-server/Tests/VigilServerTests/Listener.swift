@@ -14,6 +14,8 @@ struct ListenerError: Error {
 
 /// A port of this machine's that answers each connection's one request by what a test scripts, byte for byte: what a
 /// server that hangs, or a proxy, may send and no HTTP library would.
+///
+/// The tests of the apps' Swift SDK compile this file too, by a link in sdk/swift/Tests/VigilSDKTests.
 final class Listener: Sendable {
   /// What a connection is sent once its request was read, and what comes of it then.
   struct Answer: Sendable {

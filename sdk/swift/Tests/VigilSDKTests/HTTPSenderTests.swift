@@ -197,6 +197,24 @@ private final class StubProtocol: URLProtocol {
     #expect(try await sender().send(batch) == .later("http 502: <html>Bad Gateway</html>"))
   }
 
+  /// What answers at vigil's address may name any other: it is asked nothing, and the batch stays.
+  @Test func aRedirectIsNotFollowed() async throws {
+    let elsewhere = try Listener([.whole("400 Bad Request")])
+    defer { elsewhere.stop() }
+    let moved = try Listener([
+      .whole(
+        "307 Temporary Redirect", headers: ["Location: \(try elsewhere.url.absoluteString)/"])
+    ])
+    defer { moved.stop() }
+    let sender = HTTPSender(
+      url: try moved.url, key: "key-1", session: URLSession(configuration: .ephemeral))
+    #expect(await sender.send(batch) == .later("http 307: an empty body"))
+    #expect(moved.requests.count == 1)
+    #expect(
+      elsewhere.requests.isEmpty,
+      "a redirect followed carries the device's lines to an address the app did not name")
+  }
+
   @Test func aRequestTheNetworkFailsIsLater() async throws {
     StubProtocol.failure = URLError(.notConnectedToInternet)
     guard case .later(let reason) = try await sender().send(batch) else {
