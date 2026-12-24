@@ -110,7 +110,7 @@ extension WriteTx {
     let lines = try db.execute("DELETE FROM lines WHERE received_at < \(eventsBefore.rawValue)")
     let reports = try db.execute("DELETE FROM reports WHERE received_at < \(eventsBefore.rawValue)")
     // a launch arrived with its reports, so none of them is left
-    try db.execute("DELETE FROM batch_launches WHERE received_at < \(eventsBefore.rawValue)")
+    try db.execute(launchesSwept(before: eventsBefore))
     let operations = try db.execute(
       "DELETE FROM operations WHERE received_at < \(eventsBefore.rawValue)")
     let batches = try db.execute("DELETE FROM batches WHERE received_at < \(eventsBefore.rawValue)")
@@ -132,4 +132,9 @@ extension WriteTx {
     return Swept(
       reports: reports, operations: operations, lines: lines, batches: batches, minutes: minutes)
   }
+}
+
+/// The write of `WriteTx.sweep` that deletes the launches: SQLite looks for a report of each, by its foreign key.
+func launchesSwept(before time: Timestamp) -> SQL {
+  "DELETE FROM batch_launches WHERE received_at < \(time.rawValue)"
 }
