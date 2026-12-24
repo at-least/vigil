@@ -157,7 +157,7 @@ private func lookAt(_ deploy: DueDeploy, now: Timestamp, tx: WriteTx) throws -> 
     try tx.setVerification(
       .watching(
         nextLookAt: next, waitsFor: mayDecide ? waitsFor : [],
-        newErrorsLeftOut: settling.leftOut.count), of: deploy.id)
+        newErrorsLeftOut: settling.leftOut.count, lastLook: evidence), of: deploy.id)
   case .decide(let verdict, _, _):
     try tx.setVerification(
       .decided(verdict: verdict, evidence: evidence, found: settling.asFound), of: deploy.id)

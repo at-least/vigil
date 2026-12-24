@@ -2142,18 +2142,21 @@ func crashRate(_ service: ServiceID) -> Regression {
       #expect(
         try held() == ["pay": true, otherOperations: false, "group 1": true, "group 2": true])
       try tx.setVerification(
-        .watching(nextLookAt: now, waitsFor: [FindingID(rawValue: 1)], newErrorsLeftOut: 0),
+        .watching(
+          nextLookAt: now, waitsFor: [FindingID(rawValue: 1)], newErrorsLeftOut: 0, lastLook: nil),
         of: DeployID(rawValue: 2))
       // a group new in its release is opened by its next look, with the commits that may have brought it
       #expect(
         try held() == ["pay": false, otherOperations: false, "group 1": false, "group 2": true])
       // but by none where its last look had no room for them all, whatever else it is yet to judge
       try tx.setVerification(
-        .watching(nextLookAt: now, waitsFor: [], newErrorsLeftOut: 1), of: DeployID(rawValue: 2))
+        .watching(nextLookAt: now, waitsFor: [], newErrorsLeftOut: 1, lastLook: nil),
+        of: DeployID(rawValue: 2))
       #expect(
         try held() == ["pay": true, otherOperations: false, "group 1": true, "group 2": false])
       try tx.setVerification(
-        .watching(nextLookAt: now, waitsFor: [FindingID(rawValue: 1)], newErrorsLeftOut: 0),
+        .watching(
+          nextLookAt: now, waitsFor: [FindingID(rawValue: 1)], newErrorsLeftOut: 0, lastLook: nil),
         of: DeployID(rawValue: 2))
 
       _ = try tx.openFinding(

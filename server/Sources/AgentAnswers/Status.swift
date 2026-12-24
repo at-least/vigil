@@ -290,13 +290,13 @@ func verdictWords(_ verification: Verification, project: String, service: String
   let evidence: Evidence
   var words: [String] = []
   switch verification {
-  case .watching(let next, let waitsFor, let newErrorsLeftOut):
-    words.append(
-      "next look \(shown(next))"
-        + (waitsFor.isEmpty
-          ? ""
-          : ", held back to judge the fixes of findings \(waitsFor.map { String($0.rawValue) }.joined(separator: ", "))")
-    )
+  case .watching(let next, let waitsFor, let newErrorsLeftOut, let lastLook):
+    words.append("next look \(shown(next))" + (lastLook.map { ": " + soFarWords($0) } ?? ""))
+    if !waitsFor.isEmpty {
+      words.append(
+        "held back to judge the fixes of findings "
+          + waitsFor.map { String($0.rawValue) }.joined(separator: ", "))
+    }
     if newErrorsLeftOut > 0 {
       words += leftOutWords([(.newError, newErrorsLeftOut)], project: project, service: service)
     }
@@ -335,6 +335,21 @@ func verdictWords(_ verification: Verification, project: String, service: String
       "still unread at the verdict: \(counted(evidence.pendingReports, "report")) of its window")
   }
   return words.isEmpty ? "-" : words.joined(separator: "; ")
+}
+
+/// What a watching deploy's last look had of what its verdict needs, and what it had yet to read.
+private func soFarWords(_ look: Evidence) -> String {
+  let kind = look.service.kind
+  let have =
+    "\(look.after.units.sampled.records) of the \(look.unitsToDecide.records) \(kind.units) sampled "
+  let needed =
+    switch kind {
+    case .app: "it needs"
+    // however many it has, it decides at its window's end
+    case .server: "a pass needs at its window's end"
+    }
+  return have + needed
+    + (look.pendingReports > 0 ? ", \(counted(look.pendingReports, "report")) unread" : "")
 }
 
 /// How many of what a deploy found no finding names, by what becomes of them: the daily pass finds a group and an

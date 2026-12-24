@@ -1,3 +1,4 @@
+import AgentAnswers
 import Blobs
 import Domain
 import Findings
@@ -146,6 +147,42 @@ private let hour: Int64 = 3_600_000_000
     }
     #expect(listed == withAFinding)
     #expect(verdict.bytes < 60_000, "\(verdict.bytes)")
+  }
+}
+
+/// An app's deploy may watch for two weeks, so `status` says what its last look had of what the verdict waits for.
+@Test func aWatchingDeploySaysWhatItsLastLookHadAndNeeds() async throws {
+  try await withService { service, app, _ in
+    try await service.store.write { tx in
+      for (version, sessions, at) in [("1", 1_000, now.adding(-1)), ("2", 12, now)] {
+        let release = try tx.release(service: app, version: version, build: "", debugIDs: [])
+        let deploy = try tx.makeDeploy(of: release, at: at)
+        // the window before holds the first release's sessions, whose verdict is none's here
+        if version == "1" { try tx.setNextLook(now.adding(30 * 24 * hour), of: deploy) }
+        for _ in 0..<sessions {
+          try tx.countUnit(
+            service: app, release: release, at: version == "1" ? now.adding(-hour / 2) : now,
+            weight: Estimated(weight: 1))
+        }
+        guard version == "2" else { continue }
+        for pid in 1...3 {
+          let launch = try tx.insertLaunch(
+            ReportLaunch(osVersion: "26.1", deviceModel: "d", appBinaries: [], sampledAt: .whole),
+            service: app, release: release, at: now)
+          _ = try tx.insertReport(
+            service: app, release: release, instance: "i", at: now, kind: .androidExit,
+            dedupeKey: "\(pid)", loggedAt: nil, blobKey: "r\(pid)", counts: true, launch: launch)
+        }
+      }
+    }
+    try await service.verifyDue(now: now.adding(hour)) { _ in }
+    let status = try await service.status(slug: "shop", now: now.adding(hour))
+    let row = statusText(status, of: "shop").split(separator: "\n").first {
+      $0.contains(" watching ")
+    }
+    #expect(
+      row?.hasSuffix(": 12 of the 2500 sessions sampled it needs, 3 reports unread") == true,
+      "\(String(describing: row))")
   }
 }
 

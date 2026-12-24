@@ -118,12 +118,14 @@ public enum Verification: Equatable, Sendable, Codable {
   /// `waitsFor` are the fixes its verdict is held back for, its sessions otherwise enough (`isWorthWaitingFor`).
   /// `newErrorsLeftOut` are the groups new in its release that its last look opened no finding of (`maxNamedOfARule`): while
   /// there is one, the daily pass takes the release's new groups, as no look of the deploy opens another.
-  case watching(nextLookAt: Timestamp, waitsFor: [FindingID], newErrorsLeftOut: Int)
+  /// `lastLook` is what that look compared, which says what the verdict waits for; nil until the first.
+  case watching(
+    nextLookAt: Timestamp, waitsFor: [FindingID], newErrorsLeftOut: Int, lastLook: Evidence?)
   case decided(verdict: Verdict, evidence: Evidence, found: Found)
 
   /// A deploy no look was at yet, the first at `firstLookAt`.
   public static func made(firstLookAt: Timestamp) -> Verification {
-    .watching(nextLookAt: firstLookAt, waitsFor: [], newErrorsLeftOut: 0)
+    .watching(nextLookAt: firstLookAt, waitsFor: [], newErrorsLeftOut: 0, lastLook: nil)
   }
 }
 

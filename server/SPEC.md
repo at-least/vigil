@@ -1347,7 +1347,9 @@ installs.
   release that crashed; a debug launch's report counts toward no rule, so it holds nothing back), or at
   `adoptionDeadline`, since an app reaches users over days of review and staged rollout. Every look's evidence holds how
   many production reports of its window were still to be read (`pendingReports`), as a verdict at that end, and a
-  baseline's, is on what was read: the verdict's journal line and a brief say the number. `sessionsToDecide` is the
+  baseline's, is on what was read: the verdict's journal line and a brief say the number. A deploy that watches keeps what
+  its last look compared (`lastLook`), so `status` says what it waits for: the units sampled it had of those it needs, and
+  the reports unread. `sessionsToDecide` is the
   sessions in which a doubled crash rate would show `roseMinCount` crashes, held between `minSessions` and
   `maxSessionsToDecide`, counted as sampled, not by weight: the test's power is in what was sampled, so a low rate makes
   a deploy decide later; waiting dilutes the early bias, since a crash ends a session at once and a healthy one ends
