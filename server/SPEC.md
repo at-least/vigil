@@ -988,7 +988,14 @@ app's, as any app binary holds an app key and one forged record would make a ser
   the operation name and its origin, with how many more came, which ingest adds to the counts of the minute it takes the
   batch in, as it counts every record (`error_minutes`, `group_releases`, `operation_minutes`' `problems`) and stores no
   row for (a site's first message goes with its count, which titles a group that no error sent whole has made): a
-  server's loop would otherwise send every request whole, and its counts stay whole. An error logged in no span and
+  server's loop would otherwise send every request whole, and its counts stay whole. A minute tells `maxProblemSubjects`
+  operations apart, and as many sites (a guess, measured on no server): a framework that names a span by its path has as
+  many operations as a caller makes up, and each would be sent whole and then be a record that pushes real ones out of the
+  queue. The operations past them are one together for each origin, `(other)`, under the same cap, and counted by that
+  name, which is vigil's own for those past `maxOperationNames`, so no deploy judges them. The errors of the sites past
+  them are one together under the cap too; past it they are in no count, as a count names a site and none stands for the
+  rest, and a `warn` line of the SDK's own says how many at the minute's end, `vigil.problem status=dropped
+  reason=too_many_sites dropped_payloads=N`. An error logged in no span and
   outside the sample is under the same cap of its site, and past it counted the same; a sampled one is sent whatever the
   cap, as a sampled trace is. A sampled trace is sent whole whatever the cap, as
   `failure_rate`'s population is the sampled traces and a cap on them would bias it. A trace held past `maxHeldTrace`,
@@ -1907,7 +1914,7 @@ Each was met in the Go server this one replaces or in the Swift ports, but 16, w
   - A value two languages or two programs must each write is one in all of them, read in its own unit: the table
     `sharedValues` of checks/Sources/GateChecks/SharedValues.swift names each with what breaks when one differs. The
     lines an SDK writes of its own (`vigil.queue status=full`) have the same words in both of the apps', and each of the
-    servers' SDK's is one of theirs.
+    servers' SDK's is one of theirs, but for those that no app can log (`serversOwnLines` there).
   - No document gives the value of a constant of the server or the SDKs beside its name: the code alone says it.
   - RUNBOOK.md lists each journal line with its level and fields as the `JournalEvent` types have them, and the
     settings, the port and the unit's values as the binary and deploy/vigil.service do.
@@ -2233,6 +2240,8 @@ What the server or an SDK needs is taken in this order:
     `aCallersTraceIDDecidesNothing`, `aServerFollowsTheEntryOfTheServerBeforeItInTheSampleAndOutOfIt`,
     `requestsOfOneTraceAtTheSameTimeAreSampledAlike`, `anAppsFailedRequestAndTheServersLinesAreOneTrace`,
     `aServerDeployDecidesAtTheEndOfItsWindow`, `aServerSendsAFewProblemTracesAMinuteAndCountsTheRest`,
+    `theOperationsPastAMinutesBoundAreCountedAsOne`, `theErrorsOfTheSitesPastAMinutesBoundAreDroppedAndSaid`,
+    `aServersCountOfItsOtherOperationsIsNoOperations`,
     `aSampledTraceIsSentWholePastTheProblemCap`, `aCarriedRateNoAppHasIsDecidedByTheServer`,
     `aFlagWithoutVigilsEntryIsDecidedByTheServer`, `aServersOperationsAreJudgedByOriginAndSummed`,
     `aServersVolumeIsJudgedOnADayItsReleaseServed`, `aServersFixesAreVerifiedByTheNextWholeDay`,

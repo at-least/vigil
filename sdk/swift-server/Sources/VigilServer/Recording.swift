@@ -14,19 +14,6 @@ struct LoggedLine: Sendable {
 /// What a process records and holds until it is sent. It decides alone: every method is given the time, by the process's
 /// own clock, which never steps back.
 struct Recording: Sendable {
-  /// What the cap on problems sent whole is of.
-  private enum Subject: Hashable {
-    case error(API.ServerSite, API.ServerSeverity)
-    case operation(String, origin: String)
-  }
-
-  /// A subject's problems past the cap in this minute.
-  private struct Counted {
-    var count = 0
-    /// The first one's, a logged error's.
-    var message: String
-  }
-
   let service: String
   /// A number in [0, 1), drawn for each local root that begins here and for each line written in no span.
   private let draw: @Sendable () -> Double
@@ -37,12 +24,7 @@ struct Recording: Sendable {
   /// The last `contextLines` lines of the process, oldest first, and whether each was sent as sampled.
   private var ring: [(line: API.ContextLine, isSampled: Bool)] = []
   private var minuteBegan: ContinuousClock.Instant
-  // lookup: how many traces this minute sent whole for each subject
-  private var sentWhole: [Subject: Int] = [:]
-  // lookup: each is found by its subject, and sent in the order of `countedSubjects`
-  private var counted: [Subject: Counted] = [:]
-  /// The keys of `counted`, in the order each was first met.
-  private var countedSubjects: [Subject] = []
+  private var problems = ProblemMinute()
   /// Whether a line or a span was recorded since the start, sent or not.
   private(set) var hasRecorded = false
   /// What the server asked its `Vigil` for, by the call it is for.
@@ -150,12 +132,8 @@ struct Recording: Sendable {
   ) {
     if sampledAt == nil {
       beginMinute(at: now)
-      let subject = Subject.error(errorSite, line.severity)
-      guard isUnderCap(subject) else {
-        count(subject, message: line.message)
-        return
-      }
-      sentWhole[subject, default: 0] += 1
+      let problem = Problem(subject: .error(errorSite, line.severity), message: line.message)
+      guard problems.takesWhole([problem]) else { return }
     }
     var before: [API.ContextLine] = []
     var bytes = 0
@@ -207,45 +185,28 @@ struct Recording: Sendable {
   private mutating func release(_ root: String, at now: ContinuousClock.Instant) {
     guard let trace = held.remove(root) else { return }
     if !trace.sampling.isSampled {
-      let problems = problems(of: trace)
-      guard !problems.isEmpty else { return }
+      let found = found(in: trace)
+      guard !found.isEmpty else { return }
       beginMinute(at: now)
-      guard problems.contains(where: { isUnderCap($0.subject) }) else {
-        for problem in problems {
-          count(problem.subject, message: problem.message)
-        }
-        return
-      }
-      for subject in Set(problems.map(\.subject)) {
-        sentWhole[subject, default: 0] += 1
-      }
+      guard problems.takesWhole(found) else { return }
     }
     queue.append(.trace(trace.part), bytes: trace.bytes)
   }
 
-  private func problems(of trace: HeldTrace) -> [(subject: Subject, message: String)] {
+  private func found(in trace: HeldTrace) -> [Problem] {
     trace.spans.filter(\.isProblem).map {
-      (.operation($0.name, origin: trace.sampling.origin), "")
+      Problem(subject: .operation($0.name, origin: trace.sampling.origin), message: "")
     }
       + trace.lines.compactMap { line in
-        line.errorSite.map { (.error($0, line.line.severity), line.line.message) }
+        line.errorSite.map {
+          Problem(subject: .error($0, line.line.severity), message: line.line.message)
+        }
       }
   }
 
   // MARK: The cap on problems sent whole
 
-  private func isUnderCap(_ subject: Subject) -> Bool {
-    sentWhole[subject, default: 0] < problemTracesPerMinute
-  }
-
-  private mutating func count(_ subject: Subject, message: String) {
-    if counted[subject] == nil {
-      countedSubjects.append(subject)
-    }
-    counted[subject, default: Counted(message: message)].count += 1
-  }
-
-  /// Ends the minute that is over: one count record of each subject it counted problems of.
+  /// Ends the minute that is over: its counts are sent.
   private mutating func beginMinute(at now: ContinuousClock.Instant) {
     guard now - minuteBegan >= .seconds(60) else { return }
     minuteBegan = now
@@ -253,21 +214,13 @@ struct Recording: Sendable {
   }
 
   private mutating func sendCounts() {
-    for subject in countedSubjects {
-      guard let problems = counted[subject] else { continue }
-      let counted: API.CountedSubject =
-        switch subject {
-        case .error(let site, let severity):
-          .loggedError(
-            API.CountedError(site: site, severity: severity, message: problems.message))
-        case .operation(let name, let origin):
-          .operation(API.CountedOperation(name: name, origin: origin))
-        }
-      queue.append(.counted(API.CountedProblems(of: counted, count: problems.count)))
+    let (counted, ofOtherSites) = problems.end()
+    for problems in counted {
+      queue.append(.counted(problems))
     }
-    counted = [:]
-    countedSubjects = []
-    sentWhole = [:]
+    if ofOtherSites > 0 {
+      say("vigil.problem status=dropped reason=too_many_sites dropped_payloads=\(ofOtherSites)")
+    }
   }
 
   // MARK: The sender's calls

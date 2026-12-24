@@ -156,6 +156,14 @@ let sharedValues: [SharedValue] =
       places: [
         constant(domain + "Text.swift", "maxNameLength"), constant(serverSDK, "maxNameLength"),
       ]),
+    SharedValue(
+      what: "the name of the operations past those that are told apart",
+      why:
+        "vigil would take the servers' SDK's count of the rest as an operation of that name, and judge it",
+      places: [
+        constant(domain + "Operations.swift", "otherOperations"),
+        constant(serverSDK, "otherOperations"),
+      ]),
     serversName("what a service's name begins with", "nameFirst"),
     serversName("what follows in a service's name", "nameRest"),
     SharedValue(
@@ -516,9 +524,13 @@ private func number(_ expression: String, in text: String, depth: Int) -> Int? {
 /// a batch's limit and Swift what each held, as each seals another way (server/SPEC.md 5.1).
 private let platformsOwnLines = ["vigil.queue status=too_large"]
 
+/// A line of the servers' SDK that no app's can log, by its beginning: a server alone tells a bounded number of sites
+/// apart in a minute, as an app sends a logged error once a launch with its count (server/SPEC.md 5.4).
+private let serversOwnLines = ["vigil.problem status=dropped reason=too_many_sites"]
+
 /// Each `vigil.<what> status=…` line an SDK logs of itself is in the same words on both platforms, so one query reads
-/// both: `*` stands for what either puts into it. A line of the servers' SDK is one of theirs, or one query would read
-/// an app's trims and not a server's.
+/// both: `*` stands for what either puts into it. A line of the servers' SDK is one of theirs, but for `serversOwnLines`, or
+/// one query would read an app's trims and not a server's.
 func sdkLines(_ files: [RepositoryFile]) -> [Finding] {
   func lines(_ folder: String, _ end: String) -> Set<String> {
     Set(
@@ -537,7 +549,9 @@ func sdkLines(_ files: [RepositoryFile]) -> [Finding] {
       )
     ]
   }
-  let servers = lines(serverSDKFolder, ".swift")
+  let servers = lines(serverSDKFolder, ".swift").filter { line in
+    !serversOwnLines.contains { line.hasPrefix($0) }
+  }
   var findings: [Finding] = []
   if servers.isEmpty || !servers.isSubset(of: android) {
     findings.append(
@@ -546,7 +560,8 @@ func sdkLines(_ files: [RepositoryFile]) -> [Finding] {
         message:
           "logs \(servers.count) `vigil.<what> status=` lines of its own, of them \(servers.subtracting(android).sorted()) "
           + "in no words of the apps' SDKs: write theirs, \(android.sorted()), as one query reads every SDK's lines, or "
-          + "correct ownLines in \(thisFile) if they are written another way"))
+          + "add the beginning of one that no app can log to serversOwnLines with why, or correct ownLines in \(thisFile) if they are written another way"
+      ))
   }
   guard android != ios else { return findings }
   return findings + [

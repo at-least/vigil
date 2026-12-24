@@ -151,6 +151,71 @@ private let unsampled = settings(rate: 0.000_001)
   #expect(recorder.sent().parts.count == 1, "a minute begun anew")
 }
 
+/// A framework that names a span by its path has as many operations as a caller makes up. Each past the bound would be sent
+/// whole, and then be a record of the queue, which pushes real ones out.
+@Test func theOperationsPastAMinutesBoundAreCountedAsOne() {
+  let clock = Clock()
+  let recorder = makeRecorder(unsampled, clock: clock)
+  recorder.request("GET /cart", failed: true)
+  for n in 1..<(maxProblemSubjects + 200) {
+    recorder.request("GET /\(n)", failed: true)
+  }
+  #expect(recorder.sent().parts.count == maxProblemSubjects + problemTracesPerMinute)
+  // one met before them is told apart still, and so is a site, as they have room of their own
+  for _ in 0..<problemTracesPerMinute {
+    recorder.request("GET /cart", failed: true)
+  }
+  for _ in 0..<(problemTracesPerMinute + 2) {
+    recorder.log("no stock", .error)
+  }
+  let known = recorder.sent()
+  #expect(known.parts.count == problemTracesPerMinute - 1)
+  #expect(known.loose.count == problemTracesPerMinute)
+  clock.advance(by: .seconds(60))
+  recorder.with { $0.tick(at: $1) }
+  let sent = recorder.sent()
+  #expect(
+    sent.counted == [
+      API.CountedProblems(
+        of: .operation(API.CountedOperation(name: "GET /cart", origin: shop)), count: 1),
+      API.CountedProblems(
+        of: .operation(API.CountedOperation(name: "(other)", origin: shop)),
+        count: 200 - problemTracesPerMinute),
+      API.CountedProblems(
+        of: .loggedError(
+          API.CountedError(
+            site: API.ServerSite(fileID: "Shop/Cart.swift", function: "pay()", line: 1),
+            severity: .error, message: "no stock")), count: 2),
+    ])
+  #expect(sent.own.isEmpty)
+  recorder.request("GET /1", failed: true)
+  #expect(recorder.sent().parts.count == 1, "a minute begun anew")
+}
+
+/// No count of the API names a site that is none, so what is not counted is said.
+@Test func theErrorsOfTheSitesPastAMinutesBoundAreDroppedAndSaid() {
+  let recorder = makeRecorder(unsampled)
+  for line in 0..<(maxProblemSubjects + 200) {
+    recorder.log("no stock", .error, line: line)
+  }
+  // the lines before each error go with it, so they fill more than one batch
+  var whole = 0
+  while case let sent = recorder.sent(), !sent.isEmpty {
+    whole += sent.loose.count
+    #expect(sent.own.isEmpty)
+  }
+  #expect(whole == maxProblemSubjects + problemTracesPerMinute)
+  recorder.request("GET /cart", failed: true)
+  #expect(recorder.sent().parts.count == 1, "the operations have room of their own")
+  recorder.with { $0.finish(at: $1) }
+  let last = recorder.sent()
+  #expect(last.counted.isEmpty)
+  #expect(
+    last.own == [
+      "vigil.problem status=dropped reason=too_many_sites dropped_payloads=\(200 - problemTracesPerMinute)"
+    ])
+}
+
 /// A failure is counted for the service whose trace it is, the app here, whichever server ran the operation.
 @Test func aCountOfAnAppsFailuresNamesTheApp() {
   let recorder = makeRecorder(

@@ -45,9 +45,18 @@ let maxHeldBytes = 1 << 20
 /// problems: a guess, measured on no server.
 let problemTracesPerMinute = 5
 
+/// The most operations whose problems of a minute are told apart, and as many sites of logged errors: far over a real
+/// server's, and five times the operation names that vigil keeps of a service. A guess, measured on no server.
+let maxProblemSubjects = 1_000
+
+/// The name of the operations past `maxProblemSubjects` where they are counted, vigil's own for those past the names it
+/// keeps of a service: it judges none by it.
+let otherOperations = "(other)"
+
 /// The most bytes of what a process records and has not yet sent, as they are sent: its held traces and its queue together,
-/// the batch on its way among it. Beside it are kept the last `contextLines` lines of the process, and for each site and
-/// operation with a problem in a minute its counts, with the first message of a site past its cap. A guess, measured on no server.
+/// the batch on its way among it. Beside it are kept the last `contextLines` lines of the process, and the
+/// counts of the minute's operations and sites, `maxProblemSubjects` of each, with the first message of a site past its cap. A guess, measured on no
+/// server.
 let maxRecorderBytes = 64 << 20
 
 /// How often the queue is sent: a guess, measured on no server.
