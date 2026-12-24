@@ -1,10 +1,20 @@
 import Blobs
+import Budget
 public import Domain
-import Foundation
+public import Foundation
+import MarkRuns
 import Store
+import Symbolicate
 
 /// The project a symbol file was uploaded to was deleted before the file was stored.
 public struct ProjectDeleted: Error {}
+
+/// What an upload stored: the ids read from inside its file, and the first replaced file that could not be deleted, which no
+/// row names, with why.
+public struct StoredUpload: Sendable {
+  public var ids: [DebugID]
+  public var replacedLeft: (key: String, error: String)?
+}
 
 extension Service {
   public func project(slug: String) async throws -> Project? {
@@ -17,42 +27,70 @@ extension Service {
     try blobs.hold()
   }
 
-  /// Deletes what an upload killed midway left on the disk, answering how many files; only `serve` calls it, at its
-  /// start, once it holds the blobs, as an upload in flight to another has such a file.
-  public func deleteInterruptedUploads() throws -> Int {
-    try blobs.deleteInterruptedSymbolFileWrites()
+  /// Deletes the symbol files that no row names, answering how many: what an upload killed midway left, what one was
+  /// replacing and what a project's deletion was deleting as it was killed. Only `serve` calls it, at its start, once it holds the blobs, as an upload in flight to
+  /// another has such a file.
+  public func deleteInterruptedUploads() async throws -> Int {
+    let blobs = self.blobs
+    return try await store.read { tx in
+      try blobs.deleteSymbolFiles { try tx.namesSymbolFile($0.rawValue) }
+    }
   }
 
-  /// Stores a symbol file under each id read from inside it, replacing an earlier upload of that id; `ProjectDeleted`
-  /// where the project was deleted since the caller found it. The bodies are written before the transaction and placed
-  /// last in it, once their rows are taken: an upload that fails before that leaves no file, and what a row named as it
-  /// was; one that fails as it is placed or committed may leave a whole file with no row, which the next upload of the id
-  /// replaces and the project's deletion deletes.
-  public func storeSymbolFile(_ data: [UInt8], ids: [DebugID], project: ProjectID, now: Timestamp)
-    async throws
-  {
-    var bodies: [UnplacedBody] = []
+  /// Stores a symbol file once, for each id read from inside it: `receive` is given what appends a part of the body to the
+  /// file, and `readAlone` runs what it is given while it runs no other's, as the file is whole in memory from when its ids'
+  /// reading begins until that ends, with what the reading makes of it no more than `maxBytes`. Throws `UploadRefusal` of a
+  /// file that is refused, `ProjectDeleted` where the project was deleted since the caller found it, and what the two threw.
+  ///
+  /// Whether a file stays is told by the rows alone. The file is whole before the transaction that has its ids' rows name
+  /// it, and one that no row came to name is deleted here. An earlier upload's is deleted once that transaction is
+  /// committed, where its last id was taken from it, and a project's once its rows are gone (`deleteProject`).
+  /// `deleteInterruptedUploads` finds what a kill leaves of each.
+  public func storeSymbolFile(
+    project: ProjectID, now: Timestamp,
+    receiving receive: (_ append: (Data) throws -> Void) async throws -> Void,
+    readingAlone readAlone: (_ read: () throws -> [DebugID]) async throws -> [DebugID]
+  ) async throws -> StoredUpload {
+    let file = try blobs.newSymbolFile(of: project)
+    let ids: [DebugID]
+    let replaced: [String]
     do {
-      for id in ids {
-        bodies.append(try blobs.writeBeside(.symbolFile(id, project: project), data))
-      }
-      let written = bodies
-      try await store.write { tx in
+      try await receive { part in try file.append(part) }
+      ids = try await readAlone { try readIDs(of: file) }
+      try file.flushBytes()
+      replaced = try await store.write { tx in
         guard try tx.read.hasProject(project) else { throw ProjectDeleted() }
-        for id in ids {
-          try tx.upsertSymbolFile(
-            project: project, debugID: id,
-            blobKey: BlobKey.symbolFile(id, project: project).rawValue, at: now)
-        }
-        for body in written {
-          try body.place()
-        }
+        try file.flushName()
+        return try tx.setSymbolFile(
+          file.key.rawValue, answersFor: ids, project: project, at: now)
       }
     } catch {
-      for body in bodies {
-        body.discard()
-      }
+      file.discard()
       throw error
     }
+    var stored = StoredUpload(ids: ids)
+    for key in replaced.map(BlobKey.init(rawValue:)) where blobs.exists(key) {
+      do {
+        try blobs.delete(key)
+      } catch {
+        // stored all the same, so the caller is answered that
+        stored.replacedLeft = stored.replacedLeft ?? (key.rawValue, String(describing: error))
+      }
+    }
+    return stored
+  }
+
+  /// The ids the file answers for. A mapping's long runs of marks are cut in the file: it is text whole, while a native
+  /// file's strings lie at offsets, and are cut where DebugInfo reads one.
+  private func readIDs(of file: NewSymbolFile) throws -> [DebugID] {
+    var bytes = try file.bytes()
+    let ids = try identify(bytes, sharing: maxBytes)
+    if ids.contains(where: { $0.kind == .r8Mapping }) {
+      let sent = bytes.count
+      cutLongMarkRuns(inText: &bytes)
+      // a cut takes bytes out and changes none, so a mapping as long as it was sent is as it was sent
+      if bytes.count != sent { try file.replace(with: bytes) }
+    }
+    return ids
   }
 }

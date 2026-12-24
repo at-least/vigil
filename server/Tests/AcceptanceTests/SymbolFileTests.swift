@@ -56,7 +56,8 @@ struct Uploaded: Decodable, Equatable {
         #expect(try JSONDecoder().decode(Uploaded.self, from: response.body).symbolFiles == ids)
       }
     }
-    #expect(try blobFiles(server).count == 5)
+    // the universal file is one, though it answers for two ids, and each was replaced by its second upload
+    #expect(try blobFiles(server).count == cases.count)
   }
 }
 
@@ -105,16 +106,15 @@ struct Uploaded: Decodable, Equatable {
   }
 }
 
-/// A deletion that a folder stopped leaves the project, so the same command ends it once the folder is mended.
+/// A deletion that a folder of dated bodies stopped leaves the project, so the same command ends it once the folder is mended.
 @Test func aDeletionThatDidNotEndIsEndedByTheSameCommand() async throws {
   try await withServer { server in
     let key = try await createProject(server, "shop")
-    let ci = try await createToken(server, "release-step", scope: "ci")
-    let upload = try await uploadSymbolFile(
-      server, ci: ci, project: "shop", try fixture("symbolicate/libcrasher.so"))
-    #expect(upload.status == 200)
+    #expect(
+      try await sendRecords(server, key: key, makeBatch(exits: [try nativeCrash(pid: 7)])).status
+        == 200)
     let files = FileManager.default
-    let folder = server.folder.appending(path: "blobs/symbols/1/elf").path
+    let folder = server.folder.appending(path: "blobs/reports/1").path
     try files.setAttributes([.posixPermissions: 0o555], ofItemAtPath: folder)
     defer { try? files.setAttributes([.posixPermissions: 0o755], ofItemAtPath: folder) }
     let stopped = try await server.run(["project", "delete", "shop"])
@@ -131,6 +131,38 @@ struct Uploaded: Decodable, Equatable {
     #expect(ended.end == .exited(0), "\(ended.stderr)")
     #expect(try blobFiles(server).isEmpty)
     #expect(try await server.run(["key", "list", "shop"]).end == .exited(2))
+  }
+}
+
+/// The symbol files go once the project's rows are gone, so what a folder keeps of them no command comes to again, and a
+/// start does.
+@Test func theSymbolFilesThatADeletionLeavesAreDeletedAtTheNextStart() async throws {
+  try await withFolder { folder in
+    let files = FileManager.default
+    let place = folder.appending(path: "blobs/symbols/1").path
+    try await withServer(in: folder) { server in
+      _ = try await createProject(server, "shop")
+      let ci = try await createToken(server, "release-step", scope: "ci")
+      let upload = try await uploadSymbolFile(
+        server, ci: ci, project: "shop", try fixture("symbolicate/libcrasher.so"))
+      #expect(upload.status == 200)
+      try files.setAttributes([.posixPermissions: 0o555], ofItemAtPath: place)
+      let deleted = try await server.run(["project", "delete", "shop"])
+      try files.setAttributes([.posixPermissions: 0o755], ofItemAtPath: place)
+      #expect(deleted.end == .exited(2), "\(deleted.stdout)")
+      #expect(
+        deleted.stderr.contains(
+          "shop is deleted, its rows and keys too, but not all of its symbol files, which no command comes to again. Mend "
+            + "what the error names, and systemctl restart vigil deletes what is left: "),
+        "\(deleted.stderr)")
+      #expect(try await server.run(["key", "list", "shop"]).end == .exited(2))
+      #expect(try blobFiles(server).count == 1)
+    }
+    try await withServer(in: folder) { server in
+      #expect(try blobFiles(server).isEmpty)
+      let said = try server.journal().filter { $0.contains("serve: interrupted uploads deleted") }
+      #expect(said.count == 1, "\(said)")
+    }
   }
 }
 

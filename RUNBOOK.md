@@ -39,8 +39,9 @@ Memory: 4 GiB free for vigil, beside what the box's other services take, read a 
 their sizes. A symbol file is read whole for each report that names it, and let go with it. A report with a mapping of
 65 MB takes some 200 MiB while it is read, the file itself counted, and one with a native file of 156 MB some 800 MiB.
 The most is `maxBytes` (server/Sources/Budget/WorkBudget.swift), 1.5 GiB, for the files of the one report read at a time with what
-is made of them, and as much again for each symbol file being uploaded, its body counted; uploads sent at once are not
-bounded in number, so a release step sends its files one after another. The bodies of every other call are bounded together,
+is made of them, and as much again for the one symbol file whose ids are read at a time, itself counted. An upload that is still
+coming, or waits for another's ids to be read, is on the disk alone, of which `mostUploads`
+(server/Sources/HTTP/Symbols.swift) take `symbolFileLimitBytes` each at the most, beside the files that are kept. The bodies of every other call are bounded together,
 however many come: `appBytesHeld` of the apps', `keyedBytesHeld` of the servers', the agents' and the release steps', and
 `oldFormatBytesHeld` of `/v1/batches`, which no batch of a present SDK is sent to
 (server/Sources/HTTP/Bodies.swift, which says what each byte of them takes in memory while its answer is made), and
@@ -151,7 +152,8 @@ PUBLIC_URL=https://vigil.example.com
 - A proxy that keeps a connection to vigil open between two requests for longer than `idleTimeout`
   (server/Sources/HTTP/Connections.swift) at times sends a request on one that vigil is closing, and answers it with a 502:
   give it a shorter time. Caddy's default (`keepalive` of `reverse_proxy`) is shorter.
-- Optional: `BLOB_DIR` (default blobs/ beside the database; elsewhere it needs `ReadWritePaths=` in step 3's drop-in),
+- Optional: `BLOB_DIR` (default blobs/ beside the database; elsewhere it needs `ReadWritePaths=` in step 3's drop-in; it is
+  one database's alone, as a start deletes every symbol file in it that its database does not name),
   `LISTEN_ADDR` (default 127.0.0.1:9003), `LOG_LEVEL` (the libraries' records: trace, debug, info, notice, warning,
   error or critical; default notice).
 - Never `CLOCK_FILE`, `WORKER_OFF`, `DATABASE_FAILS_WHILE` or `READING_HELD_WHILE`: they are the tests' levers,
@@ -435,6 +437,8 @@ aside. On a new box, Install's steps 1 to 4 and `systemctl enable vigil` come be
 
    or stays empty. A row whose file is missing keeps its counts: a report not read yet is then never read (`worker: not read`,
    `bodyMissing`), the `event` tool fails for one that was read, and a symbol file is waited for until it is uploaded again.
+   So is one that was uploaded anew after the copy was made, where blobs/ is that of the folder put aside: the copy's row names the
+   earlier file, which that upload deleted.
 
    Then the look:
 
@@ -507,7 +511,8 @@ what led here goes on from its stop, and where that has none, The way back's las
 
 While vigil runs, the first command of A stop: where vigil runs and it does not print the three files as it says there, vigil has
 another database than the one that would be copied, and no backup is made. No `project delete` runs beside a backup, as it takes
-files before their rows, and one that stopped midway is ended first, by the same command. Then:
+files that the copied database still names, and one that stopped midway is ended first, by the same command. Nor does a release step: an
+upload of a file that was uploaded before deletes the earlier one, which the copied database still names. Then:
 
 ```
 backup=/root/vigil-backup-$(date -u +%Y%m%dT%H%M%S) && mkdir -m 0700 "$backup" &&
@@ -531,7 +536,8 @@ another machine.
   `TimeoutStopSec` (deploy/vigil.service) where a report is long to read, past which systemd kills it: a
   batch that still waits then was not answered, so its SDK sends it again. A body that a caller
   is still sending has `bodyStretch` (server/Sources/HTTP/Connections.swift) from the signal, and is then answered 408: an
-  SDK sends its batch again. A symbol file has no longer: a release step whose upload a stop ended is run again.
+  SDK sends its batch again. A symbol file has no longer, and one that came whole and
+  waits for others' ids to be read is answered 429 at once: a release step whose upload a stop ended is run again.
   Reports still waiting are read at the next start, as is one whose reading the stop cut off, and that counts nothing
   against it: serve takes the reading back at the signal. In two cases it counts as one that ended vigil. Where the
   database takes no write then, a full disk's, the journal says `worker: reading not taken back`. Where a write under way
@@ -542,11 +548,12 @@ another machine.
   batch, its session, its counts and its reports are one transaction, and a waiting report is read at the next start, but
   for one whose reading such ends cut off `maxUnendedReadings` times (server/Sources/Service/Worker.swift): it is given up,
   its body deleted (`worker: not read`, `neverEnded`).
-  What can stay behind is a body file whose transaction never committed, which its day's sweep deletes, a whole symbol
-  file whose upload was not answered, which the same upload sent again replaces, and the temporary file of one cut
-  midway, which the next start deletes (`serve: interrupted uploads deleted`).
+  What can stay behind is a body file whose transaction never committed, which its day's sweep deletes, and a symbol
+  file that the database does not name, of an upload cut midway, one that another replaced or a deleted project's, which the next start deletes
+  (`serve: interrupted uploads deleted`). An upload that was not answered is sent again.
 - A `project delete` killed, or stopped by a file or the database: the project, its rows and its keys are there, and
-  some or all of its files may be gone. The same command run again ends it.
+  some or all of its reports' bodies may be gone: the same command run again ends it. Or, where only symbol files were left to delete, the
+  project is gone, which a command that was not killed says, and the next start deletes them.
 - A full disk: ingest answers 500 (the SDK keeps its batch and sends it again), reads go on, and with
   space back it goes on without a restart.
 
@@ -608,6 +615,8 @@ in the next line of that kind, however much later that comes, and by none where 
   the look's and the write's: a deploy whose row takes no write stops the pass so each second. What the looks before it
   opened or decided has its line (`verify: found`, `verdict`), and so has one that failed; a look that found nothing has
   none, and no `verify: pass` counts any of them.
+- `symbols: replaced file not deleted` (`project`, `file`, `error`): an upload is stored, and the file it took the place of, under
+  `BLOB_DIR`, could not be deleted. The next start deletes it; `error` says what to mend.
 - `daily: stopped` (`error`): the database or the disk failed under the daily pass; it runs again an hour later. What it
   did before has its lines, `untracked` and `sweep`.
 - `systemd: notify failed` (`state`, `socket`, `error`): serve could not reach systemd's socket; the watchdog will
@@ -661,7 +670,9 @@ in the next line of that kind, however much later that comes, and by none where 
   refused, or one of nobody's; `token` once it was read, `project` when the request named one. With `calls`, one with no
   token vigil knows (401) or for what vigil has not (404 of a path, 405 of a method): of those one line a second at most
   for each `status` and `path`, and one for all the paths that vigil has not. A 429 of `/health` is such a line too: as many calls as may
-  (`mostWaitingForHealth`, server/Sources/HTTP/Health.swift) waited for the database's writer. MCP answers a body that it refuses 200 with a JSON-RPC error, and writes this
+  (`mostWaitingForHealth`, server/Sources/HTTP/Health.swift) waited for the database's writer. So is a 429 of `/api/v1/symbols`: as many uploads as may be (`mostUploads`,
+  server/Sources/HTTP/Symbols.swift) were under way, or vigil stopped while this one waited for others' ids to be read, and nothing of it is stored: its
+  release step is run again. MCP answers a body that it refuses 200 with a JSON-RPC error, and writes this
   line with `status` 400 and the error's words. A release step's missing part
   that vigil refused is one of these lines, a `body:` one, or an `api: unexpected` one where the server failed. Where a line of that
   second with `calls`, whatever it counts, has the step's path or is a `body:` one, it may be another's: the step's call may be counted in it,
@@ -758,7 +769,8 @@ in the next line of that kind, however much later that comes, and by none where 
   These three are written within a second; a change made while serve is stopped has systemd-run's line alone.
 - `serve: listening` (`host`, `port`?, `version`): serve takes calls from here on, with the commit the binary was built from.
 - `serve: caught up`: the start's passes ran.
-- `serve: interrupted uploads deleted` (`files`): temporary files of uploads a kill cut midway, deleted at the start.
+- `serve: interrupted uploads deleted` (`files`): the symbol files that the database did not name, deleted at the start: of uploads a
+  kill cut midway, and those that were being deleted as it came.
 
 An admin command leaves no line of vigil's: `journalctl -g 'Started \[systemd-run\] /opt/vigil/bin/vigil '`
 names each run, outside `-u vigil`, for as long as the journal is kept.

@@ -29,7 +29,10 @@ public func serve(
       availableConnectionsDelegate: OpenConnections(clock: clock)),
     onServerRunning: { channel in
       journal(Listening(host: host, port: channel.localAddress?.port, version: version))
-      callAtTheSignal(stopping)
+      callAtTheSignal {
+        stopping()
+        Task { await api.uploads.stop() }
+      }
       listening()
     }, logger: logger)
   do {

@@ -17,6 +17,27 @@ extension Server {
         + headers.map { "\($0.name): \($0.value)\r\n" }.joined() + "\r\n")
   }
 
+  /// The status that a POST is answered whose body is `chunk`, `count` times, each sent as a chunk of its own: it declares no
+  /// length. The answer may come before the last of them is sent.
+  public func statusOfPost(
+    _ path: String, headers: [(name: String, value: String)], inChunksOf chunk: Data, count: Int
+  ) throws -> Int {
+    let connection = try connected(toPort: port)
+    defer { close(connection) }
+    let lines = headers.map { "\($0.name): \($0.value)\r\n" }.joined()
+    try sendWhole(
+      Array(
+        "POST \(path) HTTP/1.1\r\nHost: 127.0.0.1\r\nTransfer-Encoding: chunked\r\n\(lines)\r\n"
+          .utf8),
+      on: connection)
+    let framed =
+      Array("\(String(chunk.count, radix: 16))\r\n".utf8) + Array(chunk) + Array("\r\n".utf8)
+    for _ in 0..<count {
+      try sendWhole(framed, on: connection)
+    }
+    return try statusAnswered(toHead: Array("0\r\n\r\n".utf8), on: connection)
+  }
+
   /// Runs `body` while `count` POSTs that each declare a body of `length` bytes, and send `beginning` alone of it, are under
   /// way at the server, as ones over a slow line are; each ends in the midst of its body once `body` returns. A GET is
   /// sent before each in the same bytes, and answered before `body` runs: the server then has the POST's head too.

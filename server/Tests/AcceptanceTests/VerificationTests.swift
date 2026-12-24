@@ -162,7 +162,7 @@ func findingOneOfTwo(
       // each read of the crash fails
       try FileManager.default.setAttributes(
         [.posixPermissions: 0o000],
-        ofItemAtPath: server.folder.appending(path: "blobs/symbols/1/elf/\(libcrasher)").path)
+        ofItemAtPath: try theSymbolFile(in: server.folder).path)
       try await launches(
         server, key: await credentials.key, version: "3.0", count: 100,
         exits: [try nativeCrash(pid: 7)])
@@ -192,7 +192,7 @@ func findingOneOfTwo(
   func setSymbolFileMode(_ server: Server, _ mode: Int) throws {
     try FileManager.default.setAttributes(
       [.posixPermissions: mode],
-      ofItemAtPath: server.folder.appending(path: "blobs/symbols/1/elf/\(libcrasher)").path)
+      ofItemAtPath: try theSymbolFile(in: server.folder).path)
   }
   func look(_ server: Server) async throws {
     let agent = await credentials.agent
@@ -274,7 +274,7 @@ func findingOneOfTwo(
             server, ci: ci, project: "shop", fixture("symbolicate/libcrasher.so")
           ).status == 200
         else { throw HarnessError(description: "the symbol file was refused") }
-        let file = server.folder.appending(path: "blobs/symbols/1/elf/\(libcrasher)")
+        let file = try theSymbolFile(in: server.folder)
         await folder.set(file)
         try FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: file.path)
         try await launches(server, key: key, version: "1.0", count: 4)
@@ -335,7 +335,7 @@ func findingOneOfTwo(
         // each read of a crash fails from here on
         try FileManager.default.setAttributes(
           [.posixPermissions: 0o000],
-          ofItemAtPath: server.folder.appending(path: "blobs/symbols/1/elf/\(libcrasher)").path)
+          ofItemAtPath: try theSymbolFile(in: server.folder).path)
         try await launches(server, key: key, version: "1.0", count: 100)
       }
     ),

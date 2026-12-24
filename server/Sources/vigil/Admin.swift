@@ -498,6 +498,11 @@ func words(_ refusal: AdminRefusal) -> Mistake {
         "\(slug) is not deleted: its rows and keys are there, and some or all of its files may be gone. Mend what the "
         + "error names, if anything, and run vigil-admin project delete \(slug) again, which ends it: \(error)"
     )
+  case .symbolFilesLeft(let slug, let error):
+    Mistake(
+      words:
+        "\(slug) is deleted, its rows and keys too, but not all of its symbol files, which no command comes to again. Mend what "
+        + "the error names, and systemctl restart vigil deletes what is left: \(error)")
   case .noKey(let length):
     // what was given is not said again, as it may be a token
     Mistake(
@@ -624,7 +629,7 @@ struct Serve: AsyncParsableCommand {
   private func serve(_ service: Service, settings: Settings) async throws {
     let (host, port) = try settings.listenHostAndPort()
     try settings.holdBlobs(of: service)
-    let interrupted = try service.deleteInterruptedUploads()
+    let interrupted = try await service.deleteInterruptedUploads()
     if interrupted > 0 {
       journal(InterruptedUploadsDeleted(files: interrupted))
     }
@@ -832,7 +837,8 @@ struct PassRunningLong: JournalEvent {
   }
 }
 
-/// Symbol file uploads a kill ended midway left temporary files, which this start deleted.
+/// Symbol files that no row names, as a kill ended their upload or came before an upload deleted what it replaced: this
+/// start deleted them.
 struct InterruptedUploadsDeleted: JournalEvent {
   var level: JournalLevel { .info }
   var msg = "serve: interrupted uploads deleted"

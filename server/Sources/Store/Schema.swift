@@ -412,6 +412,10 @@ let schema: [SQL] = [
     PRIMARY KEY ("project_id", "kind", "debug_id")
   )
   """,
+  // an upload asks of each file it took an id from, and a start of each file on the disk, whether a row names it
+  """
+  CREATE INDEX "symbol_files_by_blob_key" ON "symbol_files"("blob_key")
+  """,
   """
   CREATE TABLE "tool_days" (
     "day" INTEGER NOT NULL,

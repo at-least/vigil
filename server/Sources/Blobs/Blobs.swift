@@ -21,19 +21,17 @@ public struct BlobKey: RawRepresentable, Hashable, Sendable, Codable {
     return BlobKey(rawValue: "\(kind.rawValue)/\(project.rawValue)/\(path)/\(name)")
   }
 
-  public static func symbolFile(_ debugID: DebugID, project: ProjectID) -> BlobKey {
-    BlobKey(
-      rawValue: "\(symbols)/\(project.rawValue)/\(debugID.kind.rawValue)/\(debugID.id)")
+  /// A key of its own for each symbol file uploaded, which the rows of all the ids it answers for name.
+  static func newSymbolFile(of project: ProjectID) -> BlobKey {
+    BlobKey(rawValue: "\(symbols)/\(project.rawValue)/\(UUID().uuidString.lowercased())")
   }
 
   /// The folder of the symbol files, beside one for each `DatedBody`.
   static let symbols = "symbols"
 
-  /// Every folder that holds bodies of the project.
-  static func folders(of project: ProjectID) -> [BlobKey] {
-    (DatedBody.allCases.map(\.rawValue) + [symbols]).map {
-      BlobKey(rawValue: "\($0)/\(project.rawValue)")
-    }
+  /// The folder of the project's bodies of one kind.
+  static func folder(_ kind: String, of project: ProjectID) -> BlobKey {
+    BlobKey(rawValue: "\(kind)/\(project.rawValue)")
   }
 }
 
@@ -97,24 +95,71 @@ public struct NoSize: Error {
   public var path: String
 }
 
-/// A body that is whole on the disk under a temporary name, and under its key once it is placed.
-public struct UnplacedBody: Sendable {
-  let temporary: URL
-  let target: URL
+/// A file could not be made.
+public struct NotMade: Error {
+  public var path: String
+  public var errno: Int32
+}
 
-  /// Renames the file over its key, and flushes the folder that holds the name, so a body placed outlasts a power loss,
-  /// but where a folder on the way to it was found unflushed (`folderMaking`).
-  public func place() throws {
-    guard unsafe rename(temporary.path, target.path) == 0 else {
-      throw RenameFailed(path: target.path, errno: errno)
-    }
-    try flush(folder: target.deletingLastPathComponent())
+/// A symbol file as its upload writes it, under the key its rows will name. Until they do it is nobody's: whoever made it
+/// discards it where no row comes to name it, and `Blobs.deleteSymbolFiles` finds what a kill left.
+public struct NewSymbolFile: Sendable {
+  public let key: BlobKey
+  private let url: URL
+  /// Open to write and to read, so a deletion of the folder meanwhile fails no read of what was written.
+  private let handle: FileHandle
+
+  fileprivate init(_ key: BlobKey, at url: URL) throws {
+    let descriptor = unsafe open(url.path, O_RDWR | O_CREAT | O_EXCL | O_CLOEXEC, 0o666)
+    guard descriptor >= 0 else { throw NotMade(path: url.path, errno: errno) }
+    self.key = key
+    self.url = url
+    handle = FileHandle(fileDescriptor: descriptor, closeOnDealloc: true)
   }
 
-  /// Deletes the file, where it was not placed: a full disk stays full while a body that never got its name lies there.
+  public func append(_ part: some DataProtocol) throws {
+    try handle.write(contentsOf: part)
+  }
+
+  /// What was written, as an array.
+  public func bytes() throws -> [UInt8] {
+    let size = try handle.seekToEnd()
+    try handle.seek(toOffset: 0)
+    return try readToTheEnd(of: handle, size: Int(size))
+  }
+
+  /// Writes `bytes` in place of all that was written.
+  public func replace(with bytes: [UInt8]) throws {
+    try handle.truncate(atOffset: 0)
+    try handle.seek(toOffset: 0)
+    try handle.write(contentsOf: bytes)
+  }
+
+  public func flushBytes() throws {
+    try handle.synchronize()
+  }
+
+  /// Flushes the folder that holds the name, so once a row names the file no power loss takes it, but where a folder on the
+  /// way to it was found unflushed (`folderMaking`). The folder is there while the project's row is.
+  public func flushName() throws {
+    try flush(folder: url.deletingLastPathComponent())
+  }
+
+  /// Deletes the file, where no row names it: a full disk would stay full of a large upload that was not stored.
   public func discard() {
-    try? FileManager.default.removeItem(at: temporary)
+    try? FileManager.default.removeItem(at: url)
   }
+}
+
+/// The bytes of `file` from where it stands, `size` as far as is known: read a part at a time into one array of that size,
+/// never whole beside a copy of it.
+private func readToTheEnd(of file: FileHandle, size: Int) throws -> [UInt8] {
+  var bytes: [UInt8] = []
+  bytes.reserveCapacity(size)
+  while let part = try file.read(upToCount: 1 << 20), !part.isEmpty {
+    bytes.append(contentsOf: part)
+  }
+  return bytes
 }
 
 /// Flushes a folder to the disk: the names in it, which a file's own flush does not write.
@@ -162,46 +207,51 @@ public struct Blobs: Sendable {
     try make(folder: root)
   }
 
-  /// Writes a temporary file, flushes it to the disk, renames it over the key and flushes the folder, so a crash never
-  /// leaves a short body under it, and once this returns no power loss takes the body, but where a folder on the way to
-  /// it was found unflushed (`folderMaking`).
+  /// Writes a temporary file beside the key, flushes it to the disk, renames it over the key and flushes the folder, so a
+  /// crash never leaves a short body under it, and once this returns no power loss takes the body, but where a folder on
+  /// the way to it was found unflushed (`folderMaking`).
   public func write(_ bytes: some DataProtocol, to key: BlobKey) throws {
-    let body = try writeBeside(key, bytes)
-    do {
-      try body.place()
-    } catch {
-      body.discard()
-      throw error
-    }
-  }
-
-  /// Writes the body whole to a temporary file beside its key, flushed to the disk: what stands under the key stays
-  /// until the body is placed there. The caller places it or discards it.
-  public func writeBeside(_ key: BlobKey, _ bytes: some DataProtocol) throws -> UnplacedBody {
     let target = url(of: key)
-    try make(folder: target.deletingLastPathComponent())
-    let body = UnplacedBody(
-      temporary: target.deletingLastPathComponent().appending(
-        path: ".\(target.lastPathComponent).\(UUID().uuidString)"), target: target)
-    try Data().write(to: body.temporary)
+    let folder = target.deletingLastPathComponent()
+    try make(folder: folder)
+    let temporary = folder.appending(path: ".\(target.lastPathComponent).\(UUID().uuidString)")
+    try Data().write(to: temporary)
     do {
-      // written from the caller's bytes as they are: a symbol file of 500 MiB is not copied into a Data first
-      let handle = try FileHandle(forWritingTo: body.temporary)
+      let handle = try FileHandle(forWritingTo: temporary)
       try handle.write(contentsOf: bytes)
       try handle.synchronize()
       try handle.close()
+      guard unsafe rename(temporary.path, target.path) == 0 else {
+        throw RenameFailed(path: target.path, errno: errno)
+      }
     } catch {
-      body.discard()
+      // a full disk stays full while a body that never got its name lies there
+      try? FileManager.default.removeItem(at: temporary)
       throw error
     }
-    return body
+    try flush(folder: folder)
   }
 
-  /// Deletes every folder that holds bodies of the project.
-  public func deleteBodies(of project: ProjectID) throws {
-    for key in BlobKey.folders(of: project) where exists(key) {
+  /// Makes the empty file of a symbol file the project is sent.
+  public func newSymbolFile(of project: ProjectID) throws -> NewSymbolFile {
+    let key = BlobKey.newSymbolFile(of: project)
+    let url = url(of: key)
+    try make(folder: url.deletingLastPathComponent())
+    return try NewSymbolFile(key, at: url)
+  }
+
+  /// Deletes the project's dated bodies.
+  public func deleteDatedBodies(of project: ProjectID) throws {
+    for key in DatedBody.allCases.map({ BlobKey.folder($0.rawValue, of: project) })
+    where exists(key) {
       try delete(key)
     }
+  }
+
+  /// Deletes the project's symbol files, once no row names one: `deleteSymbolFiles` finds what a kill leaves of them.
+  public func deleteSymbolFiles(of project: ProjectID) throws {
+    let key = BlobKey.folder(BlobKey.symbols, of: project)
+    if exists(key) { try delete(key) }
   }
 
   /// Writes and deletes a file in the root, throwing where a body could not be written: a root that does not exist
@@ -224,19 +274,17 @@ public struct Blobs: Sendable {
     return false
   }
 
-  /// Deletes the temporary files a write killed midway left under `symbols/`, answering how many: nothing else
-  /// deletes there, where a dated body's goes with its day. Only `serve` at its start may call it, as another
-  /// process's upload in flight has one.
-  public func deleteInterruptedSymbolFileWrites() throws -> Int {
+  /// Deletes the symbol files that `isNamed` says no row names, answering how many. Only `serve` at its start may call it,
+  /// as an upload in flight has one.
+  public func deleteSymbolFiles(unless isNamed: (BlobKey) throws -> Bool) throws -> Int {
     var deleted = 0
     let symbols = root.appending(path: BlobKey.symbols)
     for project in try names(in: symbols) {
-      for kind in try names(in: symbols.appending(path: project)) {
-        let folder = symbols.appending(path: "\(project)/\(kind)")
-        for name in try names(in: folder) where name.hasPrefix(".") {
-          try FileManager.default.removeItem(at: folder.appending(path: name))
-          deleted += 1
-        }
+      for name in try names(in: symbols.appending(path: project)) {
+        let key = BlobKey(rawValue: "\(BlobKey.symbols)/\(project)/\(name)")
+        guard try !isNamed(key) else { continue }
+        try delete(key)
+        deleted += 1
       }
     }
     return deleted
@@ -255,17 +303,12 @@ public struct Blobs: Sendable {
     return size
   }
 
-  /// A body as an array, held once: read a part at a time into one array of its size, never whole beside a copy of it.
+  /// A body as an array.
   public func readBytes(_ key: BlobKey) throws -> [UInt8] {
     let size = try size(of: key)
     let file = try FileHandle(forReadingFrom: url(of: key))
     defer { try? file.close() }
-    var bytes: [UInt8] = []
-    bytes.reserveCapacity(size)
-    while let part = try file.read(upToCount: 1 << 20), !part.isEmpty {
-      bytes.append(contentsOf: part)
-    }
-    return bytes
+    return try readToTheEnd(of: file, size: size)
   }
 
   public func exists(_ key: BlobKey) -> Bool {

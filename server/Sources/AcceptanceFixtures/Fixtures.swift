@@ -163,6 +163,16 @@ func uploadSymbolFile(_ server: Server, ci: String, project: String, _ body: Dat
     headers: [(name: "Authorization", value: "Bearer \(ci)")], body: body)
 }
 
+/// The one symbol file of the run's first project, which was uploaded once, in the folder its server runs on.
+func theSymbolFile(in folder: URL) throws -> URL {
+  let files = folder.appending(path: "blobs/symbols/1")
+  let names = try FileManager.default.contentsOfDirectory(atPath: files.path)
+  guard names.count == 1 else {
+    throw HarnessError(description: "not one symbol file in \(files.path): \(names)")
+  }
+  return files.appending(path: names[0])
+}
+
 /// Every regular file under the server's blob directory, relative to it.
 func blobFiles(_ server: Server) throws -> [String] {
   let root = server.folder.appending(path: "blobs")

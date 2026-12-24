@@ -52,9 +52,9 @@ private func mode(_ path: String) throws -> Int {
 /// the running one's upload in flight.
 @Test func aSecondServeIsRefusedAndDeletesNoUploadInFlight() async throws {
   try await withServer { server in
-    let kinds = server.folder.appending(path: "blobs/symbols/1/elf")
-    try FileManager.default.createDirectory(at: kinds, withIntermediateDirectories: true)
-    let inFlight = kinds.appending(path: ".abc.6F1C")
+    let files = server.folder.appending(path: "blobs/symbols/1")
+    try FileManager.default.createDirectory(at: files, withIntermediateDirectories: true)
+    let inFlight = files.appending(path: "in-flight")
     try Data("half a symbol file".utf8).write(to: inFlight)
     for (address, words) in [
       ("junk", "LISTEN_ADDR is junk, not <host>:<port>"),
@@ -68,14 +68,28 @@ private func mode(_ path: String) throws -> Int {
   }
 }
 
+/// Killed in the midst of an upload, vigil leaves its file, which the next start tells from one that was stored by the rows.
 @Test func serveDeletesWhatAKilledUploadLeftAtItsStart() async throws {
   try await withFolder { folder in
-    let kinds = folder.appending(path: "blobs/symbols/1/elf")
-    try FileManager.default.createDirectory(at: kinds, withIntermediateDirectories: true)
-    try Data("half a symbol file".utf8).write(to: kinds.appending(path: ".abc.6F1C"))
-    try Data("a symbol file".utf8).write(to: kinds.appending(path: "abc"))
+    let stored = try await withServer(in: folder) { server in
+      _ = try await createProject(server, "shop")
+      let ci = try await createToken(server, "release-step", scope: "ci")
+      let library = try fixture("symbolicate/libcrasher.so")
+      #expect(try await uploadSymbolFile(server, ci: ci, project: "shop", library).status == 200)
+      let stored = try blobFiles(server)
+      try await server.whilePosting(
+        "/api/v1/symbols?project=shop", declaringBytes: library.count,
+        headers: [(name: "Authorization", value: "Bearer \(ci)")], sending: library.prefix(1_000)
+      ) {
+        let isComing = try await becomesTrue { try blobFiles(server).count == 2 }
+        #expect(isComing)
+        try await server.endAtOnce()
+      }
+      #expect(try blobFiles(server).count == 2)
+      return stored
+    }
     try await withServer(in: folder) { server in
-      #expect(try blobFiles(server) == ["symbols/1/elf/abc"])
+      #expect(try blobFiles(server) == stored)
       let lines = try server.journal().filter {
         $0.contains(#""msg":"serve: interrupted uploads deleted""#)
       }

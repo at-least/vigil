@@ -129,7 +129,7 @@ let mxProbe = "3aa44474-dc71-3f3c-aded-94c8db9fbbbb"
         server, ci: ci, project: "shop", fixture("symbolicate/libcrasher.so")
       )
       .status == 200)
-    let file = server.folder.appending(path: "blobs/symbols/1/elf/\(libcrasher)")
+    let file = try theSymbolFile(in: server.folder)
     try FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: file.path)
     #expect(
       try await sendRecords(

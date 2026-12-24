@@ -111,20 +111,42 @@ import VigilHarness
   }
 }
 
-@Test func theTemporaryFilesAKilledUploadLeftAreDeleted() async throws {
+@Test func theSymbolFilesThatNoRowNamesAreDeletedAndNoOther() async throws {
   try await withFolder { root in
     let blobs = Blobs(root: root)
-    try blobs.write(Data(), to: BlobKey(rawValue: "symbols/1/elf/abc"))
-    try blobs.write(Data(), to: BlobKey(rawValue: "symbols/1/elf/.abc.6F1C"))
-    try blobs.write(Data(), to: BlobKey(rawValue: "symbols/2/r8Mapping/.abcd1234.77AA"))
-    try blobs.write(Data(), to: BlobKey(rawValue: "reports/1/2026/12/10/21/.b1.6F1C"))
-    #expect(try blobs.deleteInterruptedSymbolFileWrites() == 2)
-    #expect(blobs.exists(BlobKey(rawValue: "symbols/1/elf/abc")))
-    #expect(!blobs.exists(BlobKey(rawValue: "symbols/1/elf/.abc.6F1C")))
-    #expect(!blobs.exists(BlobKey(rawValue: "symbols/2/r8Mapping/.abcd1234.77AA")))
-    // a dated body's goes with its day
-    #expect(blobs.exists(BlobKey(rawValue: "reports/1/2026/12/10/21/.b1.6F1C")))
-    #expect(try Blobs(root: root.appending(path: "none")).deleteInterruptedSymbolFileWrites() == 0)
+    let (named, unnamed) = (
+      try blobs.newSymbolFile(of: ProjectID(rawValue: 1)).key,
+      try blobs.newSymbolFile(of: ProjectID(rawValue: 2)).key
+    )
+    let report = BlobKey(rawValue: "reports/1/2026/12/10/21/b1")
+    try blobs.write(Data(), to: report)
+    let deleted = try blobs.deleteSymbolFiles { $0 == named }
+    #expect(deleted == 1)
+    #expect(blobs.exists(named))
+    #expect(!blobs.exists(unnamed))
+    // a dated body goes with its day
+    #expect(blobs.exists(report))
+    let ofNoFolder = try Blobs(root: root.appending(path: "none")).deleteSymbolFiles { _ in false }
+    #expect(ofNoFolder == 0)
+  }
+}
+
+/// Read back as it was written, longer than a part it is read by, and once replaced as it then is.
+@Test func aNewSymbolFileHoldsWhatWasAppendedOrWhatReplacedIt() async throws {
+  try await withFolder { root in
+    let blobs = Blobs(root: root)
+    let file = try blobs.newSymbolFile(of: ProjectID(rawValue: 1))
+    let part = (0..<(1 << 20 + 7)).map { UInt8(truncatingIfNeeded: $0 &* 31 >> 3) }
+    try file.append(part)
+    try file.append(part)
+    #expect(try file.bytes() == part + part)
+    try file.replace(with: [1, 2, 3])
+    #expect(try file.bytes() == [1, 2, 3])
+    try file.flushBytes()
+    try file.flushName()
+    #expect(try blobs.readBytes(file.key) == [1, 2, 3])
+    file.discard()
+    #expect(!blobs.exists(file.key))
   }
 }
 

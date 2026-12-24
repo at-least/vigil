@@ -1,0 +1,124 @@
+import Blobs
+import Domain
+import Foundation
+import Testing
+
+@testable import Service
+@testable import Store
+
+private let shop = ProjectID(rawValue: 1)
+private let now = Timestamp(rawValue: 1_765_400_000_000_000)
+
+/// The universal dSYM of the fixtures, and each slice of it as a file by itself.
+private func universalFile() throws -> (whole: Data, slices: [Data]) {
+  let testdata = URL(filePath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+    .deletingLastPathComponent().appending(path: "testdata")
+  let whole = try Data(contentsOf: testdata.appending(path: "debuginfo/names.dSYM"))
+  func number(at place: Int) -> Int {
+    whole[place..<place + 4].reduce(0) { $0 << 8 | Int($1) }
+  }
+  // fat_header, its magic and count, then a fat_arch each: cputype, cpusubtype, offset, size, align, all big-endian
+  let slices = (0..<number(at: 4)).map { index in
+    let arch = 8 + 20 * index
+    let offset = number(at: arch + 8)
+    return Data(whole[offset..<offset + number(at: arch + 12)])
+  }
+  return (whole, slices)
+}
+
+/// What each id's row names, read.
+private func read(_ ids: [DebugID], in service: Service) async throws -> [Data] {
+  let files = try await service.store.read { tx in try tx.symbolFiles(project: shop, ids: ids) }
+  return try files.map { try service.blobs.read(BlobKey(rawValue: $0.blobKey)) }
+}
+
+/// A universal file is one on the disk, read by each of its ids. It stays while one of them names it, whatever the others were
+/// uploaded anew as, and goes with the last.
+@Test func aUniversalFileStandsOnceAndGoesWithItsLastId() async throws {
+  try await withService { service, _, _ in
+    let (whole, slices) = try universalFile()
+    let ids = try await store(whole, in: service)
+    #expect(ids.count == 2)
+    #expect(try symbolFiles(service).count == 1)
+    #expect(try await read(ids, in: service) == [whole, whole])
+
+    #expect(try await store(slices[0], in: service) == [ids[0]])
+    #expect(try symbolFiles(service).count == 2)
+    #expect(try await read(ids, in: service) == [slices[0], whole])
+
+    #expect(try await store(slices[1], in: service) == [ids[1]])
+    #expect(try symbolFiles(service).count == 2)
+    #expect(try await read(ids, in: service) == slices)
+
+    #expect(try await store(whole, in: service) == ids)
+    #expect(try symbolFiles(service).count == 1)
+    #expect(try await read(ids, in: service) == [whole, whole])
+  }
+}
+
+/// A kill between an upload's transaction and its deletion of the file it replaced leaves that file, as one before the
+/// transaction leaves the upload's own: a start deletes both, and none that a row names.
+@Test func aStartDeletesTheFilesThatNoRowNames() async throws {
+  try await withService { service, _, _ in
+    try await store(mapping("0a"), in: service)
+    let named = try symbolFiles(service)
+    try service.blobs.newSymbolFile(of: shop).append(mapping("0a"))
+    try service.blobs.newSymbolFile(of: ProjectID(rawValue: 7)).append(mapping("0b"))
+    #expect(try symbolFiles(service).count == 3)
+    #expect(try await service.deleteInterruptedUploads() == 2)
+    #expect(try symbolFiles(service) == named)
+    #expect(try await service.deleteInterruptedUploads() == 0)
+  }
+}
+
+/// A file that the disk holds no longer, as a backup may lack one, is no reason to refuse the upload that brings it back.
+@Test func anUploadReplacesAFileThatIsGone() async throws {
+  try await withService { service, _, _ in
+    let ids = try await store(mapping("0a", "first"), in: service)
+    try service.blobs.deleteSymbolFiles(of: shop)
+    try await store(mapping("0a", "second"), in: service)
+    #expect(try await read(ids, in: service) == [mapping("0a", "second")])
+  }
+}
+
+/// An upload is stored once its rows are, so a replaced file that cannot be deleted is told of beside its ids: the next start
+/// deletes it.
+@Test func aReplacedFileThatStaysIsToldOfAndTheUploadIsStored() async throws {
+  try await withService { service, _, _ in
+    try await store(mapping("0a", "first"), in: service)
+    let old = try #require(try symbolFiles(service).first)
+    // a folder in its place, whose own folder gives nothing up
+    let place = service.blobs.root.appending(path: old)
+    try FileManager.default.removeItem(at: place)
+    try FileManager.default.createDirectory(
+      at: place.appending(path: "held/in"), withIntermediateDirectories: true)
+    try FileManager.default.setAttributes(
+      [.posixPermissions: 0o555], ofItemAtPath: place.appending(path: "held").path)
+    defer {
+      try? FileManager.default.setAttributes(
+        [.posixPermissions: 0o755], ofItemAtPath: place.appending(path: "held").path)
+    }
+    let stored = try await service.storeSymbolFile(
+      project: shop, now: now, receiving: { append in try append(mapping("0a", "second")) },
+      readingAlone: { read in try read() })
+    #expect(stored.ids == [DebugID(kind: .r8Mapping, id: "0a")])
+    #expect(stored.replacedLeft?.key == old)
+    #expect(try await read(stored.ids, in: service) == [mapping("0a", "second")])
+  }
+}
+
+/// A mapping is stored with its long runs of marks cut, whole in the parts it came in.
+@Test func aMappingIsStoredWithItsLongRunsOfMarksCut() async throws {
+  try await withService { service, _, _ in
+    let (kept, sent) = (30, 1_000)
+    func body(_ marks: Int) -> Data {
+      mapping("0a", "a" + String(repeating: "\u{301}", count: marks) + " -> b:\n")
+    }
+    let ids = try await service.storeSymbolFile(
+      project: shop, now: now,
+      receiving: { append in for byte in body(sent) { try append(Data([byte])) } },
+      readingAlone: { read in try read() }
+    ).ids
+    #expect(try await read(ids, in: service) == [body(kept)])
+  }
+}

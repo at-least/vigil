@@ -10,6 +10,8 @@ public enum AdminRefusal: Error, Equatable, Sendable {
   /// A file or the database failed as the project was deleted: its rows and keys are there, and the same command run
   /// again ends the deletion.
   case projectNotDeleted(slug: String, String)
+  /// The project is deleted, but a file failed as its symbol files were: the next start of serve deletes what is left.
+  case symbolFilesLeft(slug: String, String)
   case noKey(length: Int)
   case tokenExists(name: String)
   case noToken(name: String)
@@ -87,23 +89,30 @@ extension Service {
     }
   }
 
-  /// Deletes the project's files, rows and keys: the files first, so the project is there until the last of them is gone,
-  /// and a deletion that failed or was killed midway is ended by the same command run again.
+  /// Deletes the project's files, rows and keys. The dated bodies go before the rows, so the project is there until the last
+  /// of them is gone, and a deletion that failed or was killed before that is ended by the same command run again. The symbol
+  /// files go after the rows, as every other of theirs does (`storeSymbolFile`): what a kill leaves of them no row names, and
+  /// a start deletes it.
   public func deleteProject(slug: String) async throws(AdminRefusal) {
     try await admin {
       let project = try await existing(slug)
       do {
         // most of them before the transaction, which holds the writer
-        try blobs.deleteBodies(of: project.id)
+        try blobs.deleteDatedBodies(of: project.id)
         let blobs = self.blobs
         try await store.write { tx in
-          // and those that came since: an upload places its file in a write transaction, so after this one, where its
+          // and those that came since: a batch places its bodies in a write transaction, so after this one, where its
           // project is gone, it places none
-          try blobs.deleteBodies(of: project.id)
+          try blobs.deleteDatedBodies(of: project.id)
           try tx.deleteProject(project.id)
         }
       } catch {
         throw AdminRefusal.projectNotDeleted(slug: slug, String(describing: error))
+      }
+      do {
+        try blobs.deleteSymbolFiles(of: project.id)
+      } catch {
+        throw AdminRefusal.symbolFilesLeft(slug: slug, String(describing: error))
       }
     }
   }

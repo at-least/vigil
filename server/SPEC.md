@@ -306,22 +306,27 @@ them all again.
   the fixed ones by id and a group's by the group's id, `evidence` a `FindingEvidence` (the deploy whose look opened it with the regression it found
   and the rate it found, or the untracked subject's week), and `finding_log(id, finding_id, at, author, entry JSON)`,
   indexed by finding_id: one log, so who moved a finding with which words is one read.
-- `symbol_files(project_id, debug_id, kind, blob_key, uploaded_at)`, primary key (project_id, kind, debug_id)
+- `symbol_files(project_id, debug_id, kind, blob_key, uploaded_at)`, primary key (project_id, kind, debug_id), indexed by
+  blob_key: the ids one file answers for name that one file
 - `tool_days(day, tool, token, calls, bytes)`: how often each agent tool is called, and the bytes of what it answered.
 - `symbolless_binaries(project_id, name, reason, declared_at)`, primary key (project_id, name): the declared
   symbol-less binaries, with why a person declared each
 
 Bodies are files under `BLOB_DIR` (default `blobs/` beside `DATABASE_PATH`): a report's body and a symbol file; lines
-and operations are rows. A row names its body by `blob_key`. A body is written to a temporary file and renamed over its
-key, so a crash never leaves a short body that reads as whole, and the file, the folder it is renamed in and each folder
-this write makes for it are flushed to the disk (`Blobs.write`) before the transaction of its row commits, which SQLite
+and operations are rows. A row names its body by `blob_key`. A report's body is written to a temporary file and renamed over its
+key, and a symbol file, which comes for longer, to a new key that no row names until it is whole, so a crash never leaves a
+short body that reads as whole. The file, its folder and each folder
+this write makes for it are flushed to the disk (`Blobs.write`, `NewSymbolFile`) before the transaction of its row commits, which SQLite
 flushes too (`synchronous` stands at its default, FULL), so a power loss takes nothing that was answered 2xx, but where a
 kill came between the making of a folder and its flush, or that flush failed: the next write finds the folder there and
-does not flush it, so until the system writes it by itself a power loss takes it with what it holds; a write that fails
-deletes its temporary file (a full disk would stay full of a large upload that never got its name), and `serve` deletes at its start those a kill left
-under `symbols/` (`serve: interrupted uploads deleted`), where nothing else deletes; it holds a lock of `BLOB_DIR` until it ends,
-and a second `serve` there is refused, as it would delete the first's uploads in flight; a dated body's goes with its
-day. What vigil creates is its user's and group's to read and no one else's: every command sets its umask to 027
+does not flush it, so until the system writes it by itself a power loss takes it with what it holds. A write that fails
+deletes its file (a full disk would stay full of a large upload that no row names), and a dated body's that a kill left goes with
+its day. Whether a symbol file stays, the rows alone tell: it stays while one of them names it. The upload that takes a
+file's last id from it deletes it once its own transaction is committed, one that no row came to name deletes its own, a project's
+deletion deletes the project's once its rows are gone, and
+`serve` deletes at its start each file under `symbols/` that no row names, which is what a kill leaves of any of them
+(`serve: interrupted uploads deleted`). It holds a lock of `BLOB_DIR` until it ends, and a second `serve` there is refused,
+as it would delete the first's uploads in flight. What vigil creates is its user's and group's to read and no one else's: every command sets its umask to 027
 at the entry (the admin commands run outside the unit and its `UMask=`) and sets the database, its `-wal` and `-shm`
 to 0640 when it opens them, so a file made readable by all is private from the next command on. The database holds
 the ingest keys, the tokens' hashes and users' lines. A dated body's key is `<dir>/<project>/YYYY/MM/DD/HH/…`, so the
@@ -586,10 +591,17 @@ such a file.
   reads the id from the file (the R8 mapping's `# pg_map_id`, each Mach-O slice's LC_UUID in lower case, an ELF's
   whole GNU build id in lower-case hex, as a tombstone's frame names it), so a release step needs bash and curl and no
   vigil command, and answers the ids it read. A mapping without `pg_map_id` is refused: nothing in the app would
-  name it; so is a stripped binary, which names no line. The body is stored once per id, under
-  `symbols/<project>/<kind>/<debug id>`, an upload of the same kind and id replacing it. The file is written beside its
-  key before the transaction and renamed over it as the last thing in it, so an upload whose row is refused replaces
-  nothing; one whose project was deleted meanwhile leaves no file and is answered 404.
+  name it; so is a stripped binary, which names no line. The body goes to its file on the disk as it comes, stands there
+  once, under `symbols/<project>/<upload>`, and each id's row names it. An upload of the same kind and id takes that id for
+  its own file, and the other ids of the earlier one are read from there as before (section 4 has when a file is deleted).
+  An upload whose rows are refused replaces nothing; one whose project was deleted meanwhile leaves no file and is
+  answered 404.
+  At most `mostUploads` are under way at once (`Uploads`): their bodies come side by side, and one at a time has its ids read, as
+  that holds the whole file in memory. The others, whole on the disk, wait for that in the order they came whole. No body waits
+  unread, as its connection would be idle and closed after `idleTimeout`, and nobody would learn that its caller went away.
+  One past them is answered 429 (`BUSY`, `Retry-After`) unread, and so is one that still waits to be read at a stop; the words tell who
+  runs the release step to run it again, as its curl ends with the answer printed. An upload that stalls, or whose caller goes
+  away in its midst, loses its place, the first by the least rate of every body (6.1).
   A proxy in front of vigil may take less than vigil does and answer a large file with a 413 of its own: no answer of
   vigil's to an upload is a 413, its own refusal of a file past the limit being a 400, so nothing in the journal tells
   of it. `project create` says so beside the call it prints, and RUNBOOK.md's Install step 4 gives the way past the
@@ -1166,7 +1178,7 @@ none).
     400 however its body ends, so a build which sends there drops the batch where the answer reaches it. Where vigil closes the
     connection while the build still writes, as behind a body that stalls or that a stop meets, that build takes it for a
     send that failed, and sends the batch again. A symbol file takes no room of any
-    share, as one may be larger than all: `symbolFileLimitBytes` bounds one, and nothing how many are sent at once.
+    share, as one may be larger than all and goes to the disk as it comes: `symbolFileLimitBytes` bounds one, and `mostUploads` how many come at once (5.2).
   - A body brings `leastBodyBytesPerSecond` over each `bodyStretch` at the least, and is whole within `wholeBodyTime`, but
     for a symbol file, which needs a token, holds no room and may be large, and a body of `/v1/batches`, whose build would
     send it for ever and which takes no room from whoever has a key. What `wholeBodyTime` loses: the Swift SDK sends its JSON plain, up to a
@@ -1235,7 +1247,8 @@ none).
   Every other report waits: one worker task drains `reports` whose symbolication is `waiting`, in id order, and is woken
   by ingest. A start first counts the reading that the vigil before it did not end (below); its first pass is then the
   ordinary one, which finds what waits in the rows, and ingest never answers 503 for a full queue. A report whose body or symbol file cannot be read is `failed` (`worker: failed`), its body kept,
-  and the pass goes on, so one such report holds no other; it is due again a minute later, the wait doubling with each
+  and the pass goes on, so one such report holds no other (one whose symbol file an upload replaced meanwhile is read with the new one at its next
+  attempt); it is due again a minute later, the wait doubling with each
   attempt up to a day, and the tick wakes the worker each second, so a due one is read without a batch. A body whose
   file is gone is `raw`, and so is one whose reading costs more than its budget (`tooMuchWork`, hazard 10). A failure of
   the database ends the pass (`worker: stopped`), and the report stays due.
@@ -1735,7 +1748,7 @@ Each was met in the Go server this one replaces or in the Swift ports, but 16, w
    another batch's id is counted again; an SDK sends a batch again under its own id. Held by the schema and acceptance
    tests, and the exception by `aProblemPastTheKeepRuleSentAgainIsCountedAgain`.
 9. **State shared between tasks** (the rate limiter, the room of the bodies held, the counts of strangers' refusals,
-   `/health`'s newest answer). Each is an `actor`
+   the uploads under way, `/health`'s newest answer). Each is an `actor`
    owned by `serve`. Held by Swift 6's strict concurrency.
 10. **Deep recursion on input from outside.** A Swift stack overflow kills the process. Every recursive reader has a
     length and a depth bound that throws: the demanglers, DebugInfo (`maxResolveFunctionDepth`, its trees walked
@@ -1776,7 +1789,8 @@ Each was met in the Go server this one replaces or in the Swift ports, but 16, w
     others spent the rest names no frame, so a report naming many large files costs no more than one budget. A file
     that was read holds of it what its table or its mapping does, all that was made to read it being let go
     (`SymbolTable(reading:)`), and one that was refused holds nothing; the steps of either are spent. An upload
-    is held once, its parts appended as they arrive, and it and what its reading makes of it hold `maxBytes` at the most. Work is shared rather than
+    is held once, read from its file once it is whole, and it and what its reading makes of it hold `maxBytes` at the most, of
+    one upload at a time. Work is shared rather than
     repeated: an ELF or Mach-O string table's string (a symbol's or a section's name) is decoded once however many names
     point at it, the symbols' sort ranks each name's string once, a section name longer than any DWARF section's is not
     copied, and an entry of the DWARF is drawn for what it holds at each decode, its list of attributes and its strings,
@@ -2202,9 +2216,9 @@ What the server or an SDK needs is taken in this order:
    `Refusal`, `Line`) in server/. Tests: `theGeneratedFilesAreWhatTheSchemaGenerates`; the stored JSON
    of a finding's subject and state.
 8. **Storage.** OneSQLite, the schema of section 4, `Store` (the only target importing OneSQLite, `WriteTx` and `ReadTx`),
-   `Blobs` (temporary file and rename, dated keys). Depends on 6, 7. Tests: Store tests on SQLite files of their own;
+   `Blobs` (temporary file and rename, dated keys, a symbol file's new key). Depends on 6, 7. Tests: Store tests on SQLite files of their own;
    the TEXT-column allow-list; the planted `await` inside `Store.write` fails to build;
-   `aWriteThatFailsLeavesNoTemporaryFile`, `theTemporaryFilesAKilledUploadLeftAreDeleted`,
+   `aWriteThatFailsLeavesNoTemporaryFile`, `theSymbolFilesThatNoRowNamesAreDeletedAndNoOther`,
    `theSweepLeavesNoEmptyMonthOrYear`.
 9. **Ingest and admin.** Hummingbird 2 in the HTTP target alone (held by the gate's import and manifest checks),
    `Outbound` (AsyncHTTPClient), the `Ingest` decision target (a batch's plan, the rate window), `Service` (the calls
@@ -2232,7 +2246,15 @@ What the server or an SDK needs is taken in this order:
    `serveGoesOnWhenItsJournalsReaderIsGone`, `serveGoesOnWhenItsJournalCannotBeWritten`.
 10. **Symbol files.** `POST /api/v1/symbols`, reading each kind's id, refusing a mapping without `pg_map_id`.
     Depends on 1, 9. Tests: `eachKindOfSymbolFileIsFoundByItsId`, `aMappingWithoutAMapIdIsRefused`,
-    `aSymbolFileDeclaredPastTheLimitIsRefusedUnread`,
+    `aSymbolFileDeclaredPastTheLimitIsRefusedUnread`, `aSymbolFileSentInChunksIsRefusedWhereItPassesTheLimit`,
+    `aUniversalFileStandsOnceAndGoesWithItsLastId`, `aStartDeletesTheFilesThatNoRowNames`,
+    `anUploadReplacesAFileThatIsGone`, `aReplacedFileThatStaysIsToldOfAndTheUploadIsStored`,
+    `aDeletionTakesTheSymbolFilesOnceNoRowNamesThem`, `theSymbolFilesThatADeletionLeavesAreDeletedAtTheNextStart`,
+    `anUploadWhoseProjectIsDeletedAsItComesLeavesNoFile`, `anUploadIsStoredBesideOneThatStillComes`,
+    `uploadsAreReadOneAtATimeInTheOrderTheyCameWhole`,
+    `anUploadPastTheMostIsToldToComeAgainAndThoseWhoseCallersGoLeaveTheirPlaces`,
+    `aStopEndsTheWaitsOfTheUploadsAndStoresTheOneThatIsRead`,
+    `anUploadIsOnTheDiskAndNotInMemoryWhileItComes`, `uploadsSentAtOnceTakeTheMemoryOfOne`,
     `aDeletedProjectTakesItsFilesAndItsKeys`.
 11. **Reports read and symbolicated.** `Tombstone` (its own reader of protobuf's wire format for the dozen fields
     of `tombstone.proto` it reads, at one AOSP tag: a package and its generated code for them would be most of the

@@ -14,9 +14,9 @@ let idleTimeout: TimeAmount = .minutes(3)
 
 /// The most connections open at once, but for up to three more, as NIO accepts four at a time. Past it vigil accepts none: a caller's waits, connected and unanswered, in the
 /// system's queue until one closes, `/health`'s among them, and past that queue's length it does not connect. The bodies
-/// that the shares read hold fewer than it (`leastBytesHeld`), and so do the calls of `/health` that wait for the writer
-/// (`mostWaitingForHealth`). What else holds one is bounded by time alone: one that asks for nothing by `idleTimeout`, what
-/// still comes of a body that was refused by `bodyStretch`, and a symbol file by its rate. By nothing is an answer whose
+/// that the shares read hold fewer than it (`leastBytesHeld`), and so do the uploads (`mostUploads`) and the calls of `/health` that
+/// wait for the writer (`mostWaitingForHealth`). What else holds one is bounded by time alone: one that asks for nothing by `idleTimeout`, and what
+/// still comes of a body that was refused by `bodyStretch`. By nothing is an answer whose
 /// caller does not read it, where it is larger than the socket's buffers, or one of many asked for on one connection: it
 /// stays until that caller closes. A small one counts as written once the system has it, and `idleTimeout` closes behind it. So whoever holds this many keeps
 /// every other caller out, with no key: what stops them is the proxy's to do. It is under 1,024, the files a systemd service may have open where its unit

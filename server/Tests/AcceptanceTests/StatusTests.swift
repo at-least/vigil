@@ -202,7 +202,6 @@ func status(_ server: Server, token: String) async throws -> ReadStatus {
 
 @Test func reportsNobodyReadAreStatusLines() async throws {
   try await withFolder { folder in
-    let file = folder.appending(path: "blobs/symbols/1/elf/\(libcrasher)")
     let agent = try await withServer(in: folder) { server in
       let key = try await createProject(server, "shop")
       let ci = try await createToken(server, "release-step", scope: "ci")
@@ -210,7 +209,8 @@ func status(_ server: Server, token: String) async throws -> ReadStatus {
         server, ci: ci, project: "shop", fixture("symbolicate/libcrasher.so"))
       #expect(uploaded.status == 200)
       // a symbol file the worker cannot open: the report's read fails
-      try FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: file.path)
+      try FileManager.default.setAttributes(
+        [.posixPermissions: 0o000], ofItemAtPath: try theSymbolFile(in: folder).path)
       let sent = try await sendRecords(
         server, key: key, makeBatch(exits: [try nativeCrash(pid: 7)]))
       #expect(sent.status == 200)
